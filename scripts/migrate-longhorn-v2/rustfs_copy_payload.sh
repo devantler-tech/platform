@@ -21,7 +21,8 @@ awk '
     destination++
     if (index("," $6 ",", ",rw,")) destinationWritable++
   }
-  END { exit !(source == 1 && sourceReadOnly == 1 && destination == 1 && destinationWritable == 1) }
+  $5 ~ "^/(source|destination)/" { nested++ }
+  END { exit !(source == 1 && sourceReadOnly == 1 && destination == 1 && destinationWritable == 1 && !nested) }
 ' /proc/self/mountinfo
 test -r /source
 test -w /destination
@@ -66,6 +67,9 @@ if [[ -n "$unexpected" ]]; then
   exit 1
 fi
 if [[ "$retry" == true && -n "$destination_entry" ]]; then
+  # An interrupted extraction can leave the source's read-only directory modes.
+  find /destination -xdev -mindepth 1 -path /destination/lost+found -prune -o \
+    -type d -uid 10001 -exec chmod u+rwx -- {} \;
   find /destination -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf --one-file-system -- {} +
   destination_entry=$(find /destination -mindepth 1 -maxdepth 1 ! -name lost+found -printf x -quit)
   test -z "$destination_entry"

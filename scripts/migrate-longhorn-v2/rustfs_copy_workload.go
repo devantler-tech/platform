@@ -151,7 +151,14 @@ func (c client) awaitRustFSCopyWorkload(ctx context.Context, desired object, own
 }
 
 func rustFSCopyDigest(log string) (string, error) {
-	digest, ok := strings.CutPrefix(strings.TrimSuffix(log, "\n"), "RUSTFS_COPY=VERIFIED checksum=")
+	const receipt = "RUSTFS_COPY=VERIFIED checksum="
+	lines := strings.Split(strings.TrimSuffix(log, "\n"), "\n")
+	for _, line := range lines[:len(lines)-1] {
+		if strings.HasPrefix(line, receipt) {
+			return "", errRustFSCopy
+		}
+	}
+	digest, ok := strings.CutPrefix(lines[len(lines)-1], receipt)
 	if !ok || !retentionDigest.MatchString(digest) {
 		return "", errRustFSCopy
 	}

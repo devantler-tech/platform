@@ -35,6 +35,8 @@ func TestRustFSCopyBindsOnlyRetainedV1AndQualifiedV2(t *testing.T) {
 	runner := containers[0].(object)
 	mounts := value(runner, "volumeMounts").([]any)
 	if len(volumes) != 2 || len(containers) != 1 || len(mounts) != 2 ||
+		text(volumes[0].(object), "name") != "source" || text(mounts[0].(object), "name") != "source" ||
+		text(volumes[1].(object), "name") != "destination" || text(mounts[1].(object), "name") != "destination" ||
 		text(volumes[0].(object), "persistentVolumeClaim", "claimName") != record.Original.Name ||
 		value(volumes[0].(object), "persistentVolumeClaim", "readOnly") != true ||
 		value(mounts[0].(object), "readOnly") != true || text(mounts[0].(object), "mountPath") != "/source" ||
@@ -51,5 +53,31 @@ func TestRustFSCopyBindsOnlyRetainedV1AndQualifiedV2(t *testing.T) {
 	record.Detached = false
 	if _, err := rustFSCopyPod(record, run, source); err == nil {
 		t.Fatal("an unqualified or still attached V2 stage cannot be copied to")
+	}
+}
+
+func TestRustFSCopyDigestRequiresOneFinalReceipt(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	receipt := "RUSTFS_COPY=VERIFIED checksum=" + digest
+	diagnostic := "tar: bucket/file: time stamp is in the future"
+	tests := []struct {
+		name string
+		log  string
+		want string
+	}{
+		{"plain receipt", receipt + "\n", digest},
+		{"diagnostic before receipt", diagnostic + "\n" + receipt + "\n", digest},
+		{"duplicate receipts", receipt + "\n" + receipt + "\n", ""},
+		{"malformed preceding receipt", "RUSTFS_COPY=VERIFIED checksum=wrong\n" + receipt + "\n", ""},
+		{"diagnostic after receipt", receipt + "\n" + diagnostic + "\n", ""},
+		{"diagnostic only", diagnostic + "\n", ""},
+	}
+	for _, trial := range tests {
+		t.Run(trial.name, func(t *testing.T) {
+			got, err := rustFSCopyDigest(trial.log)
+			if got != trial.want || (err == nil) != (trial.want != "") {
+				t.Fatalf("digest = %q, error = %v, want %q", got, err, trial.want)
+			}
+		})
 	}
 }

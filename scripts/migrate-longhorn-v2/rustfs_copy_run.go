@@ -31,7 +31,8 @@ func runRustFSCopy(ctx context.Context, c client, run, source string, input rust
 			return err
 		}
 	}
-	for range 30 {
+	const maxAdvances = 30
+	for pass := range maxAdvances + 1 {
 		cm, err := c.get(ctx, "configmap", "longhorn-system", rustFSCopyJournalName, false)
 		if err != nil {
 			return err
@@ -46,6 +47,9 @@ func runRustFSCopy(ctx context.Context, c client, run, source string, input rust
 		}
 		if record.Phase == "original-serving" {
 			return errors.New("RustFS cutover stopped and the original writer was restored")
+		}
+		if pass == maxAdvances {
+			break
 		}
 		if err := c.advanceRustFSCopyOperation(ctx, cm, record); err != nil {
 			if rustFSCanRestoreBeforeStop(record) && !record.EarlyRestore && ctx.Err() == nil {
@@ -79,23 +83,31 @@ func (c client) rebindRustFSCopyAttempt(ctx context.Context, input rustFSCopyInp
 }
 
 func verifyInterruptedRustFSCopyAttempt(ctx context.Context, c client, run, source string) error {
-	const path = ".github/workflows/prepare-longhorn-v2-node.yaml"
-	latest, err := readFinishedMigrationRun(ctx, c, run, source)
-	if err != nil || latest.Path != path {
-		return errors.Join(err, errRustFSCopy)
-	}
-	first := latest
-	if latest.Attempt != 1 {
-		first, err = readFinishedMigrationRunAttempt(ctx, c, run, source, true)
-		if err != nil || first.Path != path {
-			return errors.Join(err, errRustFSCopy)
-		}
+	first, err := readFirstFinishedRustFSRun(ctx, c, run, source)
+	if err != nil {
+		return err
 	}
 	switch first.Conclusion {
 	case "failure", "cancelled", "timed_out":
 		return nil
 	}
 	return errRustFSCopy
+}
+
+func readFirstFinishedRustFSRun(ctx context.Context, c client, run, source string) (finishedMigrationRun, error) {
+	const path = ".github/workflows/prepare-longhorn-v2-node.yaml"
+	latest, err := readFinishedMigrationRun(ctx, c, run, source)
+	if err != nil || latest.Path != path {
+		return finishedMigrationRun{}, errors.Join(err, errRustFSCopy)
+	}
+	if latest.Attempt == 1 {
+		return latest, nil
+	}
+	first, err := readFinishedMigrationRunAttempt(ctx, c, run, source, true)
+	if err != nil || first.Path != path {
+		return finishedMigrationRun{}, errors.Join(err, errRustFSCopy)
+	}
+	return first, nil
 }
 
 func (c client) advanceRustFSCopyOperation(ctx context.Context, cm object, record rustFSCopyRecord) error {

@@ -58,9 +58,8 @@ func (c client) readRustFSCopyPreflight(ctx context.Context, completedStage, run
 	if err != nil || stage.AttemptRun != completedStage || !stage.Detached {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
-	previous, err := readFinishedMigrationRun(ctx, c, completedStage, stage.AttemptSource)
-	if err != nil || previous.Attempt != 1 || previous.Conclusion != "success" ||
-		previous.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" {
+	previous, err := readFirstFinishedRustFSRun(ctx, c, completedStage, stage.AttemptSource)
+	if err != nil || previous.Conclusion != "success" {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
 	original, _, err := observeRustFS(ctx, c, source)
