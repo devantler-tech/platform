@@ -62,6 +62,10 @@ func readActualBudgetResidualStorage(ctx context.Context, c client, priorRun, pr
 	}
 	claim := claims[0]
 	name := text(claim, "spec", "volumeName")
+	allClaims, err := c.list(ctx, "persistentvolumeclaims", "*")
+	if err != nil || !hasOnlyActualBudgetResidualClaim(allClaims, benchmarkIdentity(claim), name) {
+		return zero, errors.Join(err, errActualBudgetResidual)
+	}
 	if !benchmarkDynamicVolume.MatchString(name) {
 		return zero, errActualBudgetResidual
 	}
@@ -187,9 +191,14 @@ func proveActualBudgetResidualInactive(ctx context.Context, c client, namespace 
 	if err != nil || len(pods) != 0 {
 		return errors.Join(err, errActualBudgetResidual)
 	}
-	restore, err := c.get(ctx, "restores.velero.io", "velero", namespace, true)
-	if err != nil || restore != nil {
+	restores, err := c.list(ctx, "restores.velero.io", "velero")
+	if err != nil || !recoveredStorageInventory(restores, "velero.io/v1", "Restore", "velero") {
 		return errors.Join(err, errActualBudgetResidual)
+	}
+	for _, restore := range restores {
+		if actualBudgetResidualRestoreTargetsNamespace(restore, namespace) {
+			return errActualBudgetResidual
+		}
 	}
 	downloads, err := c.list(ctx, "datadownloads.velero.io", "velero")
 	if err != nil || !recoveredStorageInventory(downloads, "velero.io/v2alpha1", "DataDownload", "velero") {
@@ -210,6 +219,47 @@ func proveActualBudgetResidualInactive(ctx context.Context, c client, namespace 
 		}
 	}
 	return nil
+}
+
+func actualBudgetResidualRestoreTargetsNamespace(restore object, namespace string) bool {
+	if text(restore, "metadata", "name") == namespace {
+		return true
+	}
+	for _, target := range valueObject(restore, "spec", "namespaceMapping") {
+		name, ok := target.(string)
+		if !ok || name == namespace {
+			return true
+		}
+	}
+	included, _ := value(restore, "spec", "includedNamespaces").([]any)
+	for _, target := range included {
+		name, ok := target.(string)
+		if !ok || name == namespace {
+			return true
+		}
+	}
+	return false
+}
+
+func hasOnlyActualBudgetResidualClaim(claims []object, expected benchmarkResource, pv string) bool {
+	if expected.Namespace == actualBudgetNamespace || !stageResourceMatches(expected, actualBudgetClaim, expected.Namespace) ||
+		!benchmarkDynamicVolume.MatchString(pv) {
+		return false
+	}
+	found := false
+	for _, claim := range claims {
+		id := benchmarkIdentity(claim)
+		volume := text(claim, "spec", "volumeName")
+		if id.Namespace != expected.Namespace && id.UID != expected.UID && volume != pv {
+			continue
+		}
+		if found || id != expected || volume != pv ||
+			!recoveredNativeObject(claim, "v1", "PersistentVolumeClaim", expected.Namespace) {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 func verifyActualBudgetResidualReferences(ctx context.Context, c client, namespace string, pv, backend object) error {

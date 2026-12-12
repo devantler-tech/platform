@@ -83,6 +83,9 @@ func actualBudgetResidualReadAllowed(program string, args ...string) bool {
 				"restores.velero.io", "podvolumerestores.velero.io", "datadownloads.velero.io"}, args[3]) {
 			return false
 		}
+		if args[3] == "persistentvolumeclaims" && slices.Equal(args[4:], []string{"--output=json", "--all-namespaces"}) {
+			return true
+		}
 		return actualBudgetResidualKubeFlags(args[4:])
 	default:
 		return false
