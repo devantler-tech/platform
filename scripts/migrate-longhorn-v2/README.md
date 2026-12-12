@@ -666,6 +666,11 @@ fences and instance-manager seals as normal V1 cleanup. A missing asset
 requires a matching deletion intent. An ambiguous fence creation or a changed
 runtime epoch holds recovery. A cleaned failure is never a usable baseline.
 
+Protected runs verified both recovery paths and established a fresh V1 baseline.
+[Unstarted recovery](https://github.com/devantler-tech/platform/actions/runs/45200043233),
+[bound recovery](https://github.com/devantler-tech/platform/actions/runs/45247772394),
+and [fresh benchmark](https://github.com/devantler-tech/platform/actions/runs/45260798550).
+
 New V1 benchmarks use the first permanent worker and check its free requested
 memory before creating scratch resources. The V2 comparison uses the worker
 recorded in its completed V1 baseline. Existing baselines retain their original

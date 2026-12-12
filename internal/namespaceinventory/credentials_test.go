@@ -125,12 +125,6 @@ func TestNativeClientRefusesDynamicExternalOrAmbiguousCredentials(t *testing.T) 
 	}
 }
 
-func TestCredentialLoaderRefusesOutsideProtectedDispatch(t *testing.T) {
-	if _, _, err := LoadProtectedClient(func(string) string { return "" }); err == nil {
-		t.Fatal("credential loader admitted an unverified dispatch")
-	}
-}
-
 func emailRecoveryDispatch() map[string]string {
 	return map[string]string{
 		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
@@ -147,12 +141,12 @@ func emailRecoveryDispatch() map[string]string {
 // every refusal happens before a credential file is read.
 func TestEmailRecoveryLoaderRefusesOutsideItsConfirmedDispatch(t *testing.T) {
 	for _, change := range []struct{ key, value string }{
-		{"GITHUB_WORKFLOW_REF", "devantler-tech/platform/.github/workflows/observe-longhorn-namespace-inventory.yaml@refs/heads/main"},
+		{"GITHUB_WORKFLOW_REF", "devantler-tech/platform/.github/workflows/observe-longhorn-migration-headroom.yaml@refs/heads/main"},
 		{"GITHUB_ACTOR", "another"},
 		{"GITHUB_RUN_ATTEMPT", "2"},
 		{"EMAIL_DATA_RECOVERY_CONFIRM", "observe-email-data-recovery"},
 		{"GITHUB_SHA", "main"},
-		{"KUBECONFIG", "/dev/shm/longhorn-namespace-inventory.Ab12Cd34/kubeconfig"},
+		{"KUBECONFIG", "/dev/shm/longhorn-v2.Ab12Cd34/kubeconfig"},
 		{"KUBECONFIG", "/dev/shm/email-data-recovery.Ab12Cd34/../kubeconfig"},
 	} {
 		env := emailRecoveryDispatch()

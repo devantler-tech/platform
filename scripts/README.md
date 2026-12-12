@@ -46,7 +46,6 @@ record of how a procedure works.
   of the emergency-access entry without printing it.
 - [`verify-arc-app-identity`](verify-arc-app-identity/README.md) — proof run by
   a manual workflow. Its `--preflight` mode alone needs no credentials.
-- [`observe-longhorn-namespace-inventory`](observe-longhorn-namespace-inventory/README.md)
   — a protected metadata observation before benchmark cleanup work. It
   authorizes no deletion.
 - [`replace-wedding-standby`](replace-wedding-standby/README.md) — a
