@@ -1,0 +1,33 @@
+# The GitHub token broker (apps/github-broker/) reads its two App credentials
+# and nothing else, through its OpenBao role `github-broker`. Read on the two
+# data paths is all its ExternalSecret needs: External Secrets reads a key's
+# metadata only for `metadataPolicy: Fetch`, which it does not set.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: infra-github-broker
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: infra-github-broker
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: infra-github-broker
+    policy: |
+      path "secret/data/infrastructure/github/apps/botantler-1" {
+        capabilities = ["read"]
+      }
+      path "secret/data/infrastructure/github/apps/botantler-2" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

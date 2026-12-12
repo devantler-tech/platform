@@ -1,0 +1,20 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: testkube
+  namespace: flux-system
+spec:
+  interval: 60m
+  retryInterval: 2m
+  timeout: 10m
+  path: providers/hetzner/infrastructure/controllers/testkube
+  sourceRef:
+    kind: OCIRepository
+    name: flux-system
+  dependsOn:
+    - name: testkube-dependencies
+  wait: true
+  prune: true
+  # Keep the HelmRelease alive while the new Flux Kustomization adopts it.
+  deletionPolicy: Orphan

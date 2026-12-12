@@ -110,31 +110,3 @@ func generatedLimit(o object, namespaceUID string) bool {
 	rule, ok := generatedLimits[text(o, "kind")+"/"+text(child(o, "metadata"), "name")]
 	return ok && kyvernoGenerated(o, "v1", rule[0], rule[1], namespaceUID)
 }
-
-// trust-manager distributes the platform CA bundle to every namespace as one
-// ConfigMap owned by its cluster-scoped Bundle. It holds only public CA
-// certificates under its single target key.
-const trustBundle = "cloudflare-origin-ca"
-
-func trustBundleConfigMap(o object, bundleUID string) bool {
-	m := child(o, "metadata")
-	owners := items(m, "ownerReferences")
-	if bundleUID == "" || text(o, "apiVersion") != "v1" || text(o, "kind") != "ConfigMap" || text(m, "name") != trustBundle || text(m, "uid") == "" || m["deletionTimestamp"] != nil || len(owners) != 1 {
-		return false
-	}
-	owner := owners[0]
-	if text(owner, "apiVersion") != "trust.cert-manager.io/v1alpha1" || text(owner, "kind") != "Bundle" || text(owner, "name") != trustBundle || text(owner, "uid") != bundleUID || owner["controller"] != true {
-		return false
-	}
-	if labels := child(m, "labels"); len(labels) != 1 || labels["trust.cert-manager.io/bundle"] != trustBundle {
-		return false
-	}
-	for key := range o {
-		if key != "apiVersion" && key != "kind" && key != "metadata" && key != "data" {
-			return false
-		}
-	}
-	data := child(o, "data")
-	_, certificates := data["ca-certificates.crt"].(string)
-	return len(data) == 1 && certificates
-}

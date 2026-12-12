@@ -1,0 +1,80 @@
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
+  name: platform-data-product-e2e
+  labels:
+    team: platform
+    category: e2e
+spec:
+  config:
+    revision:
+      type: string
+      description: Published Flux revision or GitHub Actions checkout
+      pattern: "^([0-9a-f]{40}|latest@sha256:[0-9a-f]{64})$"
+    domain:
+      type: string
+      description: Public Platform domain
+      pattern: "^platform\\.devantler\\.tech$"
+    ksailReleases:
+      type: string
+      description: Whether the deployed sample exposes the KSail release interface
+      pattern: "^(true|false)$"
+    publisherReview:
+      type: string
+      description: Whether the deployed publisher exposes the review interface
+      pattern: "^(true|false)$"
+  content:
+    files:
+      - path: /data/data-product-http.sh
+        contentFrom:
+          configMapKeyRef:
+            name: platform-data-product-http
+            key: data-product-http.sh
+  container:
+    image: docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+    workingDir: /data
+    securityContext:
+      runAsNonRoot: true
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]
+    env:
+      - name: TESTED_REVISION
+        value: "{{ config.revision }}"
+      - name: PLATFORM_DOMAIN
+        value: "{{ config.domain }}"
+      - name: KSAIL_RELEASES
+        value: "{{ config.ksailReleases }}"
+      - name: PUBLISHER_REVIEW
+        value: "{{ config.publisherReview }}"
+    resources:
+      requests:
+        cpu: "100m"
+        memory: 96Mi
+  pod:
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 10001
+      fsGroup: 10001
+      seccompProfile:
+        type: RuntimeDefault
+  job:
+    activeDeadlineSeconds: 240
+  steps:
+    - name: Record the submitted revision
+      run:
+        shell: |
+          set -eu
+          mkdir -p /data/artifacts
+          printf '%s\n' "$TESTED_REVISION" > /data/artifacts/revision.txt
+    - name: Use the public data product routes
+      run:
+        command: [bash, -e, -u, -o, pipefail, -c]
+        args:
+          - bash /data/data-product-http.sh "$PLATFORM_DOMAIN" "$KSAIL_RELEASES" "$PUBLISHER_REVIEW" 2>&1 | tee /data/artifacts/data-product-http.log
+    - name: Collect the revision and public HTTP evidence
+      condition: always
+      workingDir: /data/artifacts
+      artifacts:
+        paths: [revision.txt, data-product-http.log]

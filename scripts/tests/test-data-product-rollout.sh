@@ -28,8 +28,8 @@ printf 'synthetic dedicated kubeconfig\n' >"${scratch}/kubeconfig"
 index="sha256:$(printf 'a%.0s' {1..64})"
 child="sha256:$(printf 'b%.0s' {1..64})"
 chart="sha256:$(printf 'c%.0s' {1..64})"
-apps="sha256:$(printf 'd%.0s' {1..64})"
-readonly index child chart apps
+root_digest="sha256:$(printf 'd%.0s' {1..64})"
+readonly index child chart root_digest
 real_jq="$(command -v jq)"
 real_yq="$(command -v yq)"
 readonly real_jq real_yq
@@ -141,11 +141,11 @@ def slice($name): {apiVersion:"discovery.k8s.io/v1",kind:"EndpointSlice",metadat
 def route($suffix;$host;$backend): {apiVersion:"gateway.networking.k8s.io/v1",kind:"HTTPRoute",metadata:meta("data-product-controller-"+$suffix;"data-product-controller"),
   spec:{parentRefs:[{name:"platform",namespace:"kube-system",sectionName:"https"}],hostnames:[$host+".example.com"],rules:[{matches:[{path:{type:"PathPrefix",value:"/"}}],backendRefs:[$backend],filters:(if $suffix == "registry" then [] else [{type:"RequestHeaderModifier",requestHeaderModifier:{remove:["Cookie","Authorization"]}}] end)}]},
   status:{parents:[{parentRef:{group:"gateway.networking.k8s.io",kind:"Gateway",name:"platform",namespace:"kube-system",sectionName:"https"},controllerName:"io.cilium/gateway-controller",conditions:[condition("Accepted"),condition("ResolvedRefs")]}]}};
-{apps:{apiVersion:"kustomize.toolkit.fluxcd.io/v1",kind:"Kustomization",metadata:meta("apps";"flux-system"),spec:{suspend:false,sourceRef:{kind:"OCIRepository",name:"flux-system"}},status:{observedGeneration:3,conditions:[condition("Ready")],lastAppliedRevision:("latest@"+$apps)}},
- root:{apiVersion:"source.toolkit.fluxcd.io/v1",kind:"OCIRepository",metadata:meta("flux-system";"flux-system"),spec:{suspend:false,verify:root_verify},status:{observedGeneration:3,conditions:[condition("Ready"),condition("SourceVerified")],artifact:{revision:("latest@"+$apps),digest:("sha256:"+([range(64)|"e"]|join("")))}}},
+{infrastructure:{apiVersion:"kustomize.toolkit.fluxcd.io/v1",kind:"Kustomization",metadata:meta("infrastructure";"flux-system"),spec:{suspend:false,sourceRef:{kind:"OCIRepository",name:"flux-system"}},status:{observedGeneration:3,conditions:[condition("Ready")],lastAppliedRevision:("latest@"+$root_digest)}},
+ root:{apiVersion:"source.toolkit.fluxcd.io/v1",kind:"OCIRepository",metadata:meta("flux-system";"flux-system"),spec:{suspend:false,verify:root_verify},status:{observedGeneration:3,conditions:[condition("Ready"),condition("SourceVerified")],artifact:{revision:("latest@"+$root_digest),digest:("sha256:"+([range(64)|"e"]|join("")))}}},
  chart:{apiVersion:"source.toolkit.fluxcd.io/v1",kind:"OCIRepository",metadata:meta("data-product-controller";"data-product-controller"),spec:{suspend:false,url:"oci://ghcr.io/devantler-tech/charts/khoist",ref:{digest:$chart},verify:chart_verify},status:{observedGeneration:3,conditions:[condition("Ready"),condition("SourceVerified")],artifact:{revision:$chart,digest:("sha256:"+([range(64)|"e"]|join("")))}}},
  product:{apiVersion:"data.devantler.tech/v1alpha1",kind:"DataProduct",metadata:meta("harbour-observations";"data-product-controller"),spec:{outputs:[{name:"observations",url:"https://harbour-data.example.com/api/observations",contractUrl:"https://harbour-data.example.com/openapi.json"}]},status:{observedGeneration:3,conditions:[condition("Ready")]}},
- helm:{apiVersion:"helm.toolkit.fluxcd.io/v2",kind:"HelmRelease",metadata:meta("data-product-controller";"data-product-controller"),spec:{suspend:false,chartRef:{kind:"OCIRepository",name:"data-product-controller"},upgrade:{chartNameChangeStrategy:"InPlaceUpdate"},values:{image:{repository:$repo,tag:"1.20.0",digest:$index},controller:{replicas:2},demoProduct:{enabled:true,replicas:2,publicBaseURL:"https://harbour-data.example.com"},route:{enabled:true,host:"data-products.example.com"},connectorReadiness:{enabled:false},contractReadiness:{enabled:false},contractProbe:{enabled:false}}},status:{observedGeneration:3,conditions:[condition("Ready")],lastAttemptedRevision:("1.20.0+"+$chart[7:19]),lastAttemptedRevisionDigest:$chart,lastAttemptedConfigDigest:("sha256:"+([range(64)|"f"]|join(""))),history:[{name:"data-product-controller",namespace:"data-product-controller",chartName:"khoist",chartVersion:("1.20.0+"+$chart[7:19]),ociDigest:$chart,configDigest:("sha256:"+([range(64)|"f"]|join(""))),status:"deployed",version:10}]}},
+ helm:{apiVersion:"helm.toolkit.fluxcd.io/v2",kind:"HelmRelease",metadata:(meta("data-product-controller";"data-product-controller") | .labels += {"kustomize.toolkit.fluxcd.io/name":"infrastructure","kustomize.toolkit.fluxcd.io/namespace":"flux-system"}),spec:{suspend:false,chartRef:{kind:"OCIRepository",name:"data-product-controller"},upgrade:{chartNameChangeStrategy:"InPlaceUpdate"},values:{image:{repository:$repo,tag:"1.20.0",digest:$index},controller:{replicas:2},demoProduct:{enabled:true,replicas:2,publicBaseURL:"https://harbour-data.example.com"},route:{enabled:true,host:"data-products.example.com"},connectorReadiness:{enabled:false},contractReadiness:{enabled:false},contractProbe:{enabled:false}}},status:{observedGeneration:3,conditions:[condition("Ready")],lastAttemptedRevision:("1.20.0+"+$chart[7:19]),lastAttemptedRevisionDigest:$chart,lastAttemptedConfigDigest:("sha256:"+([range(64)|"f"]|join(""))),history:[{name:"data-product-controller",namespace:"data-product-controller",chartName:"khoist",chartVersion:("1.20.0+"+$chart[7:19]),ociDigest:$chart,configDigest:("sha256:"+([range(64)|"f"]|join(""))),status:"deployed",version:10}]}},
  "deployment-controller":(deployment("data-product-controller";"controller") | .spec.template.spec.containers[0].env=[
    {name:"CONNECTOR_READINESS_ENABLED",value:"false"},{name:"CONTRACT_READINESS_ENABLED",value:"false"}]),
  "deployment-harbour":deployment("data-product-controller-harbour";"product"),
@@ -177,7 +177,7 @@ def route($suffix;$host;$backend): {apiVersion:"gateway.networking.k8s.io/v1",ki
  "route-publisher-review":route("publisher-review";"publisher-review";{name:"data-product-controller-publisher-review",port:80}),
  gateway:{apiVersion:"gateway.networking.k8s.io/v1",kind:"Gateway",metadata:meta("platform";"kube-system"),spec:{gatewayClassName:"cilium",listeners:[{name:"https",protocol:"HTTPS",port:443,tls:{mode:"Terminate"}}]},status:{conditions:[condition("Accepted"),condition("Programmed")],listeners:[{name:"https",conditions:[condition("Accepted"),condition("ResolvedRefs"),condition("Programmed")]}]}}}
 JQ
-jq -n --arg index "$index" --arg child "$child" --arg chart "$chart" --arg apps "$apps" \
+jq -n --arg index "$index" --arg child "$child" --arg chart "$chart" --arg root_digest "$root_digest" \
   --arg repo 'ghcr.io/devantler-tech/khoist' -f "${scratch}/fixtures.jq" >"${scratch}/all.json"
 while IFS= read -r key; do jq --arg key "$key" '.[$key]' "${scratch}/all.json" >"${scratch}/healthy/${key}.json"; done < <(jq -r 'keys[]' "${scratch}/all.json")
 printf '[false,false,false]\n' >"${scratch}/healthy/expected-flags.json"
@@ -186,7 +186,7 @@ jq '[."deployment-publisher-review".spec.template.spec.containers[] | select(.na
 jq '.helm.spec.values.image' "${scratch}/all.json" >"${scratch}/healthy/expected-image.json"
 jq '{url:.chart.spec.url,digest:.chart.spec.ref.digest}' "${scratch}/all.json" >"${scratch}/healthy/expected-chart.json"
 jq '."deployment-probe".spec.template.spec.containers' "${scratch}/all.json" >"${scratch}/healthy/expected-probe.json"
-jq '.root.spec.verify' "${scratch}/all.json" >"${scratch}/apps-verify.json"
+jq '.root.spec.verify' "${scratch}/all.json" >"${scratch}/root-verify.json"
 
 cat >"${scratch}/bin/kubectl" <<'SH'
 #!/usr/bin/env bash
@@ -201,7 +201,7 @@ shift 9
 resource=$1 name=${2:-}
 key=''
 case "$namespace:$resource:$name" in
-  flux-system:kustomizations.kustomize.toolkit.fluxcd.io:apps) key=apps ;;
+  flux-system:kustomizations.kustomize.toolkit.fluxcd.io:infrastructure) key=infrastructure ;;
   flux-system:ocirepositories.source.toolkit.fluxcd.io:flux-system) key=root ;;
   data-product-controller:ocirepositories.source.toolkit.fluxcd.io:data-product-controller) key=chart ;;
   data-product-controller:helmreleases.helm.toolkit.fluxcd.io:data-product-controller) key=helm ;;
@@ -240,12 +240,12 @@ printf '%s\n' "$key" >>"$FIXTURE/reads"
 # Reproduce a loaded runner spending a control's whole budget before the first
 # snapshot is judged: the first read stalls until the verifier's deadline kills it.
 # The starved-once control reruns without its mode; starved-always keeps stalling.
-if [[ "$key" == apps ]]; then
+if [[ "$key" == infrastructure ]]; then
   case "${MODE:-}" in
     starved-once | starved-always) sleep 30 ;;
   esac
 fi
-if [[ "$key" == apps && "${MODE:-}" == hang ]]; then
+if [[ "$key" == infrastructure && "${MODE:-}" == hang ]]; then
   (trap '' TERM; sleep 30) &
   printf '%s\n' "$!" >"$FIXTURE/child.pid"
   wait
@@ -473,14 +473,14 @@ run_case() {
   if [[ "$mode" == dropped-at-deadline ]]; then shell_init="${scratch}/deadline-clock.sh"; fi
   if [[ -f "$fixture/expected-probe-runtime" ]]; then probe_runtime=$(cat "$fixture/expected-probe-runtime"); fi
   PATH="${scratch}/bin:$PATH" REAL_JQ="$real_jq" REAL_YQ="$real_yq" FIXTURE="$fixture" MODE="$mode" KUBECONFIG="${scratch}/kubeconfig" \
-    PUBLIC_PROBE_CONFIG="${root_dir}/k8s/bases/tests/data-product/config-map.yaml" \
+    PUBLIC_PROBE_CONFIG="${root_dir}/k8s/bases/apps/tests/data-product/config-map.yaml" \
     BASH_ENV="$shell_init" ROLLOUT_FIXTURE_SCRIPT="$script" \
-    EXPECTED_HELM_FILE="${root_dir}/k8s/bases/apps/data-product-controller/helm-release.yaml" \
-    EXPECTED_CHART_FILE="${root_dir}/k8s/bases/apps/data-product-controller/oci-repository.yaml" \
-    EXPECTED_PUBLISHER_FILE="${root_dir}/k8s/bases/apps/data-product-controller/deployment-publisher-review.yaml" \
-    EXPECTED_PROBE_FILE="${root_dir}/k8s/bases/apps/data-product-controller/deployment-contract-probe.yaml" \
+    EXPECTED_HELM_FILE="${root_dir}/k8s/bases/infrastructure/controllers/khoist/helm-release.yaml" \
+    EXPECTED_CHART_FILE="${root_dir}/k8s/bases/infrastructure/controllers/khoist/oci-repository.yaml" \
+    EXPECTED_PUBLISHER_FILE="${root_dir}/k8s/bases/infrastructure/controllers/khoist/deployment-publisher-review.yaml" \
+    EXPECTED_PROBE_FILE="${root_dir}/k8s/bases/infrastructure/controllers/khoist/deployment-contract-probe.yaml" \
     bash "$script" --context synthetic-ci --domain example.com --image-digest "$index" \
-    --runtime-digest "$child" --probe-runtime-digest "$probe_runtime" --chart-digest "$chart" --apps-digest "$apps" --apps-verify-file "${scratch}/apps-verify.json" --timeout "$timeout_seconds" \
+    --runtime-digest "$child" --probe-runtime-digest "$probe_runtime" --chart-digest "$chart" --root-digest "$root_digest" --root-verify-file "${scratch}/root-verify.json" --timeout "$timeout_seconds" \
     >"$fixture/stdout" 2>"$fixture/stderr" || result=$?
   if [[ "$expected" == pass ]]; then
     local expected_state expected_pods public_count ksail publisher
@@ -670,10 +670,10 @@ jq -e 'has("httpStatus") == false and .curlExit == 0' "${scratch}/receipt-invali
 mkdir "${scratch}/initial-unready"
 cp "${scratch}/healthy/"*.json "${scratch}/initial-unready/"
 jq '.status.observedGeneration=2 | .metadata.labels.private="PRIVATE-ERROR-CANARY"' \
-  "${scratch}/healthy/apps.json" >"${scratch}/initial-unready/apps.json"
+  "${scratch}/healthy/infrastructure.json" >"${scratch}/initial-unready/infrastructure.json"
 run_case initial-unready fail '' 10
 [[ -s "${scratch}/initial-unready/rejections" ]] || fail 'initial-unready: predicate was not exercised'
-jq -e '.failure=="deadline_exceeded" and .phase=="initial_readiness" and .role=="apps" and .reason=="predicate_not_ready"' \
+jq -e '.failure=="deadline_exceeded" and .phase=="initial_readiness" and .role=="infrastructure" and .reason=="predicate_not_ready"' \
   "${scratch}/initial-unready/stdout" >/dev/null || fail 'initial-unready: snapshot refusal has no safe diagnostic'
 
 run_case initial-unreadable fail forbidden 10
@@ -703,11 +703,11 @@ jq -e '.failure=="deadline_exceeded" and .phase=="initial_readiness" and .role==
 # including the final pair. Reach all three pairs before judging the refusal.
 mkdir -p "${scratch}/final-moving-public/after"
 cp "${scratch}/healthy/"*.json "${scratch}/final-moving-public/"
-jq '.metadata.labels.settled="yes"' "${scratch}/healthy/apps.json" >"${scratch}/final-moving-public/after/apps.json"
+jq '.metadata.labels.settled="yes"' "${scratch}/healthy/infrastructure.json" >"${scratch}/final-moving-public/after/infrastructure.json"
 run_case final-moving-public fail flap-public-failure 20
-[[ $(cat "${scratch}/final-moving-public/apps.count") == 6 && $(wc -l <"${scratch}/final-moving-public/urls") -eq 3 ]] ||
+[[ $(cat "${scratch}/final-moving-public/infrastructure.count") == 6 && $(wc -l <"${scratch}/final-moving-public/urls") -eq 3 ]] ||
   fail 'final-moving-public: did not reach three moving pairs with failed public checks'
-jq -e '.failure == "rollout_changed" and .changed == ["apps.metadata.labels"] and (has("phase") or has("role") or has("reason")) == false' "${scratch}/final-moving-public/stdout" >/dev/null ||
+jq -e '.failure == "rollout_changed" and .changed == ["infrastructure.metadata.labels"] and (has("phase") or has("role") or has("reason")) == false' "${scratch}/final-moving-public/stdout" >/dev/null ||
   fail 'final-moving-public: final moving snapshot retained an unvalidated public failure'
 for mode in dns-failure tls-failure tls-handshake-failure; do
   run_case "$mode" fail "$mode" 15
@@ -757,12 +757,12 @@ require_rejection() {
 # A starved first run is retried once and must then record the real rejection.
 mkdir "${scratch}/starved-once"
 cp "${scratch}/healthy/"*.json "${scratch}/starved-once/"
-jq '.status.observedGeneration=2' "${scratch}/healthy/apps.json" >"${scratch}/starved-once/apps.json"
+jq '.status.observedGeneration=2' "${scratch}/healthy/infrastructure.json" >"${scratch}/starved-once/infrastructure.json"
 require_rejection starved-once 3 starved-once >"${scratch}/starved-once.out"
 cat "${scratch}/starved-once.out"
 grep -qx 'RETRY: starved-once: the budget ran out before any snapshot was judged' "${scratch}/starved-once.out" ||
   fail 'starved-once: the starved control was not retried'
-jq -e '.failure=="deadline_exceeded" and .phase=="initial_readiness" and .role=="apps" and .reason=="predicate_not_ready"' \
+jq -e '.failure=="deadline_exceeded" and .phase=="initial_readiness" and .role=="infrastructure" and .reason=="predicate_not_ready"' \
   "${scratch}/starved-once/stdout" >/dev/null || fail 'starved-once: the retry did not reach the predicate'
 # A control that stays starved still fails, so the retry cannot hide a predicate that never runs.
 mkdir "${scratch}/starved-always"
@@ -793,11 +793,11 @@ while IFS='|' read -r verdict report; do
   [[ "$actual" == "$verdict" ]] || fail "starved-reports: $report was classified $actual"
 done <<'REPORTS'
 starved|{"complete":false,"failure":"deadline_exceeded"}
-starved|{"complete":false,"failure":"deadline_exceeded","phase":"initial_readiness","role":"apps","reason":"deadline_exceeded"}
+starved|{"complete":false,"failure":"deadline_exceeded","phase":"initial_readiness","role":"infrastructure","reason":"deadline_exceeded"}
 starved|{"complete":false,"failure":"deadline_exceeded","phase":"initial_readiness","role":"snapshot","reason":"deadline_exceeded"}
-judged|{"complete":false,"failure":"deadline_exceeded","phase":"initial_readiness","role":"apps","reason":"predicate_not_ready"}
+judged|{"complete":false,"failure":"deadline_exceeded","phase":"initial_readiness","role":"infrastructure","reason":"predicate_not_ready"}
 judged|{"complete":false,"failure":"deadline_exceeded","phase":"initial_readiness","role":"snapshot","reason":"observation_invalid"}
-judged|{"complete":false,"failure":"deadline_exceeded","phase":"rollout_stability","role":"apps","reason":"deadline_exceeded"}
+judged|{"complete":false,"failure":"deadline_exceeded","phase":"rollout_stability","role":"infrastructure","reason":"deadline_exceeded"}
 judged|{"complete":false,"failure":"deadline_exceeded","phase":"public_contract","role":"sample_health","reason":"request_timeout"}
 judged|{"complete":false,"failure":"read_incomplete","phase":"initial_readiness","role":"chart","reason":"read_incomplete"}
 judged|{"complete":false,"failure":"invalid_verification_policy"}
@@ -1043,11 +1043,11 @@ done
 expected_urls=11
 mkdir -p "${scratch}/active-settled-label/after"
 cp "${scratch}/active/"*.json "${scratch}/active-settled-label/"
-jq '.metadata.labels.settled="yes"' "${scratch}/active/apps.json" >"${scratch}/active-settled-label/after/apps.json"
+jq '.metadata.labels.settled="yes"' "${scratch}/active/infrastructure.json" >"${scratch}/active-settled-label/after/infrastructure.json"
 expected_urls=22
 run_case active-settled-label pass
 expected_urls=11
-jq -e '.retaken == 1 and .settled == ["apps.metadata.labels"]' "${scratch}/active-settled-label/stdout" >/dev/null ||
+jq -e '.retaken == 1 and .settled == ["infrastructure.metadata.labels"]' "${scratch}/active-settled-label/stdout" >/dev/null ||
   fail 'active-settled-label: the active report did not name the change that settled'
 # active_mutation verifies that an active-profile mutation reaches snapshot rejection.
 # active_mutation_impl checks one private copy of the active declaration and workload fixtures.
@@ -1143,8 +1143,8 @@ for key in pods replicasets endpoints; do jq '.kind="List" | .apiVersion="v1"' "
 run_case generic-lists pass
 mkdir -p "${scratch}/warming/after"
 cp "${scratch}/healthy/"*.json "${scratch}/warming/"
-cp "${scratch}/healthy/apps.json" "${scratch}/warming/after/apps.json"
-jq '.status.conditions[0].status="False"' "${scratch}/healthy/apps.json" >"${scratch}/warming/apps.json"
+cp "${scratch}/healthy/infrastructure.json" "${scratch}/warming/after/infrastructure.json"
+jq '.status.conditions[0].status="False"' "${scratch}/healthy/infrastructure.json" >"${scratch}/warming/infrastructure.json"
 run_case warming pass
 mkdir "${scratch}/scaled-down-old-rs"
 cp "${scratch}/healthy/"*.json "${scratch}/scaled-down-old-rs/"
@@ -1158,9 +1158,9 @@ jq '.items += [(.items[5] | .metadata.name="unrelated" | .metadata.uid="unrelate
 run_case unrelated-workload pass
 mutate_case incomplete-page pods '.metadata.continue="next-page"' 10
 mutate_case malformed-unrelated-inventory pods '.items += [(.items[5] | .metadata.namespace="foreign" | .metadata.uid=null | .metadata.ownerReferences[0].name="unrelated-rs" | .metadata.ownerReferences[0].uid="unrelated-rs-uid")]' 10
-mutate_case wrong-publication apps '.status.lastAppliedRevision="latest@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"'
-mutate_case stale-apps apps '.status.observedGeneration=2'
-mutate_case duplicate-ready apps '.status.conditions += [.status.conditions[0]]'
+mutate_case wrong-publication infrastructure '.status.lastAppliedRevision="latest@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"'
+mutate_case stale-infrastructure infrastructure '.status.observedGeneration=2'
+mutate_case duplicate-ready infrastructure '.status.conditions += [.status.conditions[0]]'
 mutate_case unverified-chart chart '.status.conditions[1].status="False"'
 mutate_case wrong-chart-revision chart '.status.artifact.revision="sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"'
 mutate_case no-file-digest chart 'del(.status.artifact.digest)'
@@ -1190,7 +1190,7 @@ mutate_case registry-bypass route-registry '.spec.rules[0].backendRefs=[{name:"d
 mutate_case wrong-gateway-listener gateway '.spec.listeners[0].protocol="HTTP"'
 mutate_case gateway-not-programmed gateway '.status.conditions[1].status="False"'
 for mode in forbidden empty multi http-failure redirect wrong-body unsafe-storage; do run_case "$mode" fail "$mode"; done
-for key in apps chart helm deployment-publisher-review route-publisher-review gateway pods root product service-publisher-review; do
+for key in infrastructure chart helm deployment-publisher-review route-publisher-review gateway pods root product service-publisher-review; do
   name="changed-$key"
   mkdir -p "${scratch}/$name/after"
   cp "${scratch}/healthy/"*.json "${scratch}/$name/"
@@ -1204,24 +1204,24 @@ done
 # moving rollout: the pair is retaken, public checks included, and accepted.
 mkdir -p "${scratch}/settled-label/after"
 cp "${scratch}/healthy/"*.json "${scratch}/settled-label/"
-jq '.metadata.labels.settled="yes"' "${scratch}/healthy/apps.json" >"${scratch}/settled-label/after/apps.json"
+jq '.metadata.labels.settled="yes"' "${scratch}/healthy/infrastructure.json" >"${scratch}/settled-label/after/infrastructure.json"
 expected_urls=22
 run_case settled-label pass
 expected_urls=11
 # The accepted report says a pair was retaken and names what had moved, so the
 # cause of a settled difference can be read from a deploy that passed (#4545).
-jq -e '.retaken == 1 and .settled == ["apps.metadata.labels"]' "${scratch}/settled-label/stdout" >/dev/null ||
+jq -e '.retaken == 1 and .settled == ["infrastructure.metadata.labels"]' "${scratch}/settled-label/stdout" >/dev/null ||
   fail 'settled-label: the accepted report did not name the change that settled'
 # Two different objects moving in turn are both named, in a report that still
 # passes because the third pair agreed.
 mkdir -p "${scratch}/settled-twice/after" "${scratch}/settled-twice/after2"
 cp "${scratch}/healthy/"*.json "${scratch}/settled-twice/"
-jq '.metadata.labels.settled="yes"' "${scratch}/healthy/apps.json" >"${scratch}/settled-twice/after/apps.json"
+jq '.metadata.labels.settled="yes"' "${scratch}/healthy/infrastructure.json" >"${scratch}/settled-twice/after/infrastructure.json"
 jq '.metadata.labels.settled="yes"' "${scratch}/healthy/product.json" >"${scratch}/settled-twice/after2/product.json"
 expected_urls=33
 run_case settled-twice pass '' 60
 expected_urls=11
-jq -e '.retaken == 2 and .settled == ["apps.metadata.labels","product.metadata.labels"]' "${scratch}/settled-twice/stdout" >/dev/null ||
+jq -e '.retaken == 2 and .settled == ["infrastructure.metadata.labels","product.metadata.labels"]' "${scratch}/settled-twice/stdout" >/dev/null ||
   fail 'settled-twice: the accepted report did not name every change that settled'
 # A rollout that never moved reports neither field: their presence is the signal.
 run_case first-pair-agreed pass
@@ -1230,20 +1230,20 @@ jq -e '(has("retaken") or has("settled")) == false' "${scratch}/first-pair-agree
 # The same change is still refused when the state it settles into is wrong.
 mkdir -p "${scratch}/settled-wrong/after"
 cp "${scratch}/healthy/"*.json "${scratch}/settled-wrong/"
-jq '.status.conditions[0].status="False"' "${scratch}/healthy/apps.json" >"${scratch}/settled-wrong/after/apps.json"
+jq '.status.conditions[0].status="False"' "${scratch}/healthy/infrastructure.json" >"${scratch}/settled-wrong/after/infrastructure.json"
 # Reach both snapshots before testing the retained change name. A three-second
 # budget can expire during the first collection on a loaded runner.
 run_case settled-wrong fail '' 15
-jq -e '.failure == "deadline_exceeded" and .changed == ["apps.status.conditions"]' "${scratch}/settled-wrong/stdout" >/dev/null ||
+jq -e '.failure == "deadline_exceeded" and .changed == ["infrastructure.status.conditions"]' "${scratch}/settled-wrong/stdout" >/dev/null ||
   fail 'settled-wrong: a rollout that settled into a wrong state was not refused with the change named'
 # Public checks that fail once while the rollout moves are retaken with it.
 mkdir -p "${scratch}/moving-public/after"
 cp "${scratch}/healthy/"*.json "${scratch}/moving-public/"
-jq '.metadata.labels.settled="yes"' "${scratch}/healthy/apps.json" >"${scratch}/moving-public/after/apps.json"
+jq '.metadata.labels.settled="yes"' "${scratch}/healthy/infrastructure.json" >"${scratch}/moving-public/after/infrastructure.json"
 expected_urls=12
 run_case moving-public pass flaky-public
 expected_urls=11
-jq -e '.retaken == 1 and .settled == ["apps.metadata.labels"]' "${scratch}/moving-public/stdout" >/dev/null ||
+jq -e '.retaken == 1 and .settled == ["infrastructure.metadata.labels"]' "${scratch}/moving-public/stdout" >/dev/null ||
   fail 'moving-public: the accepted report did not name the change that settled'
 # Against a rollout that holds still, one failed public check refuses the deploy.
 # This reason requires a failed public request and two complete snapshots.
@@ -1255,12 +1255,13 @@ jq -e '.failure == "public_contract_incomplete" and has("changed") == false' "${
 # names the change and must not carry the discarded attempt's public role.
 mkdir -p "${scratch}/moved-then-wrong-public/after"
 cp "${scratch}/healthy/"*.json "${scratch}/moved-then-wrong-public/"
-jq '.status.conditions[0].status="False"' "${scratch}/healthy/apps.json" >"${scratch}/moved-then-wrong-public/after/apps.json"
+jq '.status.conditions[0].status="False"' "${scratch}/healthy/infrastructure.json" >"${scratch}/moved-then-wrong-public/after/infrastructure.json"
 run_case moved-then-wrong-public fail flaky-public 15
-jq -e '.failure == "deadline_exceeded" and .changed == ["apps.status.conditions"] and .phase=="rollout_stability" and .role=="apps" and .reason=="predicate_not_ready"' "${scratch}/moved-then-wrong-public/stdout" >/dev/null ||
+jq -e '.failure == "deadline_exceeded" and .changed == ["infrastructure.status.conditions"] and .phase=="rollout_stability" and .role=="infrastructure" and .reason=="predicate_not_ready"' "${scratch}/moved-then-wrong-public/stdout" >/dev/null ||
   fail 'moved-then-wrong-public: a deadline after a moved rollout carried the abandoned public failure'
-mutate_case foreign-source-ref apps '.spec.sourceRef.name="foreign"' 3
-mutate_case foreign-source-namespace apps '.spec.sourceRef.namespace="foreign"' 3
+mutate_case foreign-source-ref infrastructure '.spec.sourceRef.name="foreign"' 3
+mutate_case foreign-source-namespace infrastructure '.spec.sourceRef.namespace="foreign"' 3
+mutate_case helm-still-owned-by-apps helm '.metadata.labels["kustomize.toolkit.fluxcd.io/name"]="apps"' 3
 mutate_case root-advanced root '.status.artifact.revision="latest@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"' 3
 mutate_case root-unverified root '.status.conditions[1].status="False"' 3
 mutate_case root-stale root '.status.observedGeneration=2' 3
@@ -1325,16 +1326,16 @@ done
 mkdir "${scratch}/declared-policy-update"
 cp "${scratch}/healthy/"*.json "${scratch}/declared-policy-update/"
 fixture_pool_drain
-cp "${scratch}/apps-verify.json" "${scratch}/saved-policy.json"
-jq '.matchOIDCIdentity[0].subject="new-explicit-declared-publisher"' "${scratch}/saved-policy.json" >"${scratch}/apps-verify.json"
-jq --slurpfile policy "${scratch}/apps-verify.json" '.spec.verify=$policy[0]' "${scratch}/healthy/root.json" >"${scratch}/declared-policy-update/root.json"
+cp "${scratch}/root-verify.json" "${scratch}/saved-policy.json"
+jq '.matchOIDCIdentity[0].subject="new-explicit-declared-publisher"' "${scratch}/saved-policy.json" >"${scratch}/root-verify.json"
+jq --slurpfile policy "${scratch}/root-verify.json" '.spec.verify=$policy[0]' "${scratch}/healthy/root.json" >"${scratch}/declared-policy-update/root.json"
 run_case declared-policy-update pass
-cp "${scratch}/saved-policy.json" "${scratch}/apps-verify.json"
-printf '[]\n' >"${scratch}/apps-verify.json"
+cp "${scratch}/saved-policy.json" "${scratch}/root-verify.json"
+printf '[]\n' >"${scratch}/root-verify.json"
 run_case invalid-policy fail '' 3
-printf '%16385s' ' ' >"${scratch}/apps-verify.json"
+printf '%16385s' ' ' >"${scratch}/root-verify.json"
 run_case oversized-policy fail '' 3
-cp "${scratch}/saved-policy.json" "${scratch}/apps-verify.json"
+cp "${scratch}/saved-policy.json" "${scratch}/root-verify.json"
 run_case bounded-preflight fail preflight-timeout 1
 # Two seconds of deliberate preflight plus a three-second startup/cleanup budget
 # reaches the hanging plugin; the child still sleeps far beyond the deadline.

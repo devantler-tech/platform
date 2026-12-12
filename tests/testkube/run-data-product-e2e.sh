@@ -3,7 +3,7 @@ set -euo pipefail
 
 test "$GITHUB_REPOSITORY" = devantler-tech/platform
 test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
-declaration=k8s/bases/apps/data-product-controller
+declaration=k8s/bases/infrastructure/controllers/khoist
 domain=$(yq -er '.data.domain | select(tag == "!!str")' k8s/clusters/prod/bootstrap/config-map.yaml)
 test "$domain" = platform.devantler.tech
 releases=$(yq -o=json '.spec.values.demoProduct.ksailReleases.enabled // false' "$declaration/helm-release.yaml" |
@@ -21,7 +21,7 @@ bash tests/testkube/install-runner.sh "$KUBE_CONTEXT" 2>&1 | tee "$results/runne
 kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" label namespace testkube \
   pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=latest --overwrite
 kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube \
-  apply -k k8s/bases/tests/data-product
+  apply -k k8s/bases/apps/tests/data-product
 
 testkube run testworkflow platform-data-product-e2e --namespace testkube --watch --tag "git-sha=$GITHUB_SHA" \
   --config "revision=$GITHUB_SHA" --config "domain=$domain" \

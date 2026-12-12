@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -18,6 +19,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -31,33 +33,69 @@ import (
 const (
 	namespace            = "business-site"
 	productionContext    = "admin@prod"
-	verifierPolicy       = "business-site-google-calendar-verifier"
 	secretMetadataAccept = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
+	probeLogLimit        = 1024
+	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:4be08773120bf666e3deb503ccfa83057dd5d60be7454abcd63554d2dada30d6"
+	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:4716ce3855fa6dd5b06b183448d84e1695151c7b521e6edcde7195610476b727"
 )
 
 //go:embed resources.yaml
-var resourcesYAML string
+var jobYAML string
+
+//go:embed google-projection.yaml
+var googleProjectionYAML string
+
+//go:embed icloud-projection.yaml
+var iCloudProjectionYAML string
 
 var (
-	jobResource        = schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"}
-	policyResource     = schema.GroupVersionResource{Group: "cilium.io", Version: "v2", Resource: "ciliumnetworkpolicies"}
-	projectionResource = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets"}
-	runIDPattern       = regexp.MustCompile(`^[1-9][0-9]{0,14}$`)
+	errCalendarCheckFailed = errors.New("calendar check failed")
+	jobResource            = schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"}
+	podResource            = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
+	policyResource         = schema.GroupVersionResource{Group: "cilium.io", Version: "v2", Resource: "ciliumnetworkpolicies"}
+	projectionResource     = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets"}
+	runIDPattern           = regexp.MustCompile(`^[1-9][0-9]{0,14}$`)
+	runtimeImage           = regexp.MustCompile(`^ghcr\.io/devantler-tech/business-site@sha256:[0-9a-f]{64}$`)
 )
+
+type calendarCheck struct {
+	provider   string
+	image      string
+	projection string
+}
+
+func selectCalendarCheck(provider string) (calendarCheck, error) {
+	switch provider {
+	case "google":
+		return calendarCheck{provider, googleRuntimeImage, googleProjectionYAML}, nil
+	case "icloud":
+		return calendarCheck{provider, iCloudRuntimeImage, iCloudProjectionYAML}, nil
+	default:
+		return calendarCheck{}, errors.New("unknown calendar check")
+	}
+}
+
+func (c calendarCheck) policyName() string {
+	return "business-site-" + c.provider + "-calendar-verifier"
+}
 
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fmt.Println("Google Calendar free/busy verified and temporary resources removed")
+	fmt.Println("Calendar free/busy verified and temporary resources removed")
 }
 
 func run() error {
-	if len(os.Args) != 1 || os.Getenv("GITHUB_REPOSITORY") != "devantler-tech/platform" ||
+	if len(os.Args) != 2 || os.Getenv("GITHUB_REPOSITORY") != "devantler-tech/platform" ||
 		os.Getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" || os.Getenv("GITHUB_REF") != "refs/heads/main" ||
 		os.Getenv("GITHUB_RUN_ATTEMPT") != "1" || os.Getenv("KUBECONFIG") == "" {
 		return errors.New("calendar check requires a protected first-attempt dispatch")
+	}
+	check, err := selectCalendarCheck(os.Args[1])
+	if err != nil {
+		return err
 	}
 	config, err := productionConfig(os.Getenv("KUBECONFIG"))
 	if err != nil {
@@ -81,7 +119,7 @@ func run() error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(signalCtx, 5*time.Minute)
 	defer cancel()
-	return verifyCalendar(ctx, kube, strictSecretMetadata(metadataClient), os.Getenv("GITHUB_RUN_ID"))
+	return verifyCalendar(ctx, kube, strictSecretMetadata(metadataClient), boundedProbeLogs(metadataClient), os.Getenv("GITHUB_RUN_ID"), check)
 }
 
 func productionConfig(path string) (*rest.Config, error) {
@@ -95,6 +133,7 @@ func productionConfig(path string) (*rest.Config, error) {
 }
 
 type secretPresence func(context.Context, string) (bool, error)
+type probeLogReader func(context.Context, string) ([]byte, error)
 
 // Request only the metadata representation and close the response without reading it.
 func strictSecretMetadata(client *rest.RESTClient) secretPresence {
@@ -112,23 +151,36 @@ func strictSecretMetadata(client *rest.RESTClient) secretPresence {
 	}
 }
 
-func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists secretPresence, runID string) (result error) {
+func boundedProbeLogs(client *rest.RESTClient) probeLogReader {
+	return func(ctx context.Context, pod string) ([]byte, error) {
+		body, err := client.Get().AbsPath("/api/v1").Namespace(namespace).Resource("pods").Name(pod).
+			SubResource("log").Param("container", "verify").Param("limitBytes", strconv.Itoa(probeLogLimit)).
+			SetHeader("Accept", "text/plain").MaxRetries(0).WarningHandlerWithContext(rest.NoWarnings{}).Stream(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = body.Close() }()
+		return io.ReadAll(io.LimitReader(body, probeLogLimit+1))
+	}
+}
+
+func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists secretPresence, readLogs probeLogReader, runID string, check calendarCheck) (result error) {
 	if !runIDPattern.MatchString(runID) {
 		return errors.New("invalid calendar check run ID")
 	}
-	name := "google-calendar-check-" + runID
-	bundle, err := decodeResources(name)
+	name := check.provider + "-calendar-check-" + runID
+	bundle, err := decodeResources(name, check)
 	if err != nil {
 		return err
 	}
 	// Flux installs the DNS policy through the platform's normal admission
 	// path. This runner only observes it before making any credential changes.
-	policy, err := kube.Resource(policyResource).Namespace(namespace).Get(ctx, verifierPolicy, metav1.GetOptions{})
+	policy, err := kube.Resource(policyResource).Namespace(namespace).Get(ctx, check.policyName(), metav1.GetOptions{})
 	if err != nil {
 		return errors.New("calendar check network policy unavailable")
 	}
 	label, found, err := unstructured.NestedString(policy.Object, "spec", "endpointSelector", "matchLabels", "app.kubernetes.io/name")
-	if err != nil || !found || label != verifierPolicy {
+	if err != nil || !found || label != check.policyName() {
 		return errors.New("calendar check network policy unavailable")
 	}
 	present, err := secretExists(ctx, name)
@@ -163,12 +215,81 @@ func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists se
 		if current.GetUID() != uid {
 			return false, errors.New("calendar check Job identity changed")
 		}
-		return jobComplete(current)
+		complete, err := jobComplete(current)
+		if !errors.Is(err, errCalendarCheckFailed) {
+			return complete, err
+		}
+		projected, projectionErr := secretExists(ctx, name)
+		if projectionErr != nil {
+			return false, err
+		}
+		if !projected {
+			return false, errors.New("calendar check credential projection missing at failure")
+		}
+		return false, probeFailure(ctx, kube, current, check, readLogs)
 	})
 }
 
-func decodeResources(name string) ([]*unstructured.Unstructured, error) {
-	source := strings.NewReader(strings.ReplaceAll(resourcesYAML, "RUN_RESOURCE_NAME", name))
+// Only diagnose the pod controlled by this exact check, before removing it.
+func probeFailure(ctx context.Context, kube dynamic.Interface, job *unstructured.Unstructured, check calendarCheck, readLogs probeLogReader) error {
+	selector, err := labels.ValidatedSelectorFromSet(labels.Set{"batch.kubernetes.io/controller-uid": string(job.GetUID())})
+	if err != nil {
+		return errCalendarCheckFailed
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	pods, err := kube.Resource(podResource).Namespace(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String(), Limit: 2})
+	if err != nil || len(pods.Items) != 1 || pods.GetContinue() != "" {
+		return errCalendarCheckFailed
+	}
+	pod := &pods.Items[0]
+	owner := metav1.GetControllerOf(pod)
+	if owner == nil || owner.UID != job.GetUID() || owner.APIVersion != "batch/v1" || owner.Kind != "Job" ||
+		owner.Name != job.GetName() || pod.GetNamespace() != namespace || !strings.HasPrefix(pod.GetName(), job.GetName()+"-") {
+		return errCalendarCheckFailed
+	}
+	output, err := readLogs(ctx, pod.GetName())
+	if err != nil || len(output) > probeLogLimit {
+		return errCalendarCheckFailed
+	}
+	return calendarFailureMessage(check.provider, string(output))
+}
+
+func calendarFailureMessage(provider, output string) error {
+	banner := "could not verify Google Calendar free/busy: "
+	if provider == "icloud" {
+		banner = "could not verify iCloud Calendar free/busy: "
+	}
+	// Match the complete verifier verdict. Never forward log content verbatim.
+	switch strings.TrimSuffix(output, "\n") {
+	case banner + "credential projection unavailable":
+		return fmt.Errorf("%w: credential projection unavailable", errCalendarCheckFailed)
+	case banner + "calendar configuration rejected":
+		return fmt.Errorf("%w: calendar configuration rejected", errCalendarCheckFailed)
+	case banner + "availability query failed":
+		return fmt.Errorf("%w: availability query failed", errCalendarCheckFailed)
+	case "could not verify iCloud Calendar free/busy: expected busy interval absent":
+		if provider == "icloud" {
+			return fmt.Errorf("%w: expected busy interval absent", errCalendarCheckFailed)
+		}
+	}
+	return errCalendarCheckFailed
+}
+
+func decodeResources(name string, check calendarCheck) ([]*unstructured.Unstructured, error) {
+	if !runtimeImage.MatchString(check.image) {
+		return nil, errors.New("calendar check requires an approved immutable image")
+	}
+	if strings.Count(jobYAML, googleRuntimeImage) != 1 {
+		return nil, errors.New("calendar check manifest has an unexpected image pin")
+	}
+	render := strings.NewReplacer(
+		"RUN_RESOURCE_NAME", name,
+		"CALENDAR_VERIFIER", check.policyName(),
+		"CALENDAR_PROVIDER", check.provider,
+	)
+	job := strings.Replace(jobYAML, googleRuntimeImage, check.image, 1)
+	source := strings.NewReader(render.Replace(job + "---\n" + check.projection))
 	decoder := yaml.NewYAMLOrJSONDecoder(source, 4096)
 	var resources []*unstructured.Unstructured
 	for _, kind := range []string{"Job", "ExternalSecret"} {
@@ -201,7 +322,7 @@ func jobComplete(job *unstructured.Unstructured) (bool, error) {
 		}
 		switch condition["type"] {
 		case "Failed":
-			return false, errors.New("calendar check failed")
+			return false, errCalendarCheckFailed
 		case "Complete":
 			complete = true
 		}

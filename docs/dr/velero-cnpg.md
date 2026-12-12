@@ -9,30 +9,107 @@ contents, and Postgres data.
 ## Architecture
 
 ```
-                ┌─────────────────────────────────────┐
-                │  Cloudflare R2                      │
-                │  bucket: <your-bucket>              │
-                │    velero/<env>/   (this layer)     │
-                │    cnpg/<env>/     (this layer)     │
-                └─────────────────────────────────────┘
-                              ▲           ▲
-                              │           │
-                       ┌──────┴───┐  ┌────┴───────────────┐
-                       │ Velero   │  │ CloudNativePG      │
-                       │ Kopia    │  │ Cluster + Barman   │
-                       │ uploader │  │ (per-Cluster)      │
-                       └──────────┘  └────────────────────┘
+ ┌─────────────────────────────┐   ┌─────────────────────────────┐
+ │ R2 recovery bucket          │   │ R2 shared bucket            │
+ │ (r2_recovery_bucket)        │   │ (r2_bucket)                 │
+ │   velero-recovery/          │   │   velero/<env>/             │
+ │     Velero `default`        │   │     Velero `previous`,      │
+ │                             │   │     read-only               │
+ │                             │   │   cnpg/<env>/               │
+ └─────────────────────────────┘   └─────────────────────────────┘
+              ▲                          ▲              ▲
+              │ writes                   │ reads        │ writes
+         ┌────┴─────┐                    │     ┌────────┴───────────┐
+         │ Velero   ├────────────────────┘     │ CloudNativePG      │
+         │ Kopia    │                          │ Cluster + Barman   │
+         │ uploader │                          │ (per-Cluster)      │
+         └──────────┘                          └────────────────────┘
 ```
 
 The shared `platform-backups` credential is SOPS-encrypted per environment in
 `k8s/clusters/<env>/bootstrap/secret.enc.yaml`, seeded into OpenBao at
 `infrastructure/backup/r2` by the `seed-r2-credentials` PushSecret, and
 materialised into the Velero and participating CNPG namespaces by
-ExternalSecrets. Wedding's tenant-isolated destination uses a separate
+ExternalSecrets.
+
+Velero's `default` backup location is the recovery bucket
+(`r2_recovery_bucket`, under the `r2_recovery_prefix_velero` prefix), reached
+with that bucket's own credential. The `recovery` SecretStore in the `velero`
+namespace (`k8s/bases/infrastructure/velero/`) logs in as the
+`velero-recovery-reader` ServiceAccount, whose OpenBao role reads only the
+recovery bucket credential (`recovery/r2-credential`) and the location's
+generated repository password (`infrastructure/velero/repository`). The
+`velero-repo-credentials` ExternalSecret writes both into Velero's repository
+Secret in one update: the password as `repository-password` and the credential
+as `cloud`, which the location reads. Until it has, the location fails
+validation and Velero opens or creates no repository there. Velero reads the
+password and the credential separately, so a repository prepared in the same
+instant as that update could still be created with the earlier password. The
+window is a fraction of a millisecond. Such a repository cannot be opened with
+the generated password, so every volume backup in its namespace fails. After the
+switch, check that each BackupRepository of `default` (its `volumeNamespace`)
+has a Completed PodVolumeBackup or DataUpload from a later backup. One that no
+backup has used yet stays unproven until one does; if it fails then, the
+`velero-daily-full` backup is not Completed and the daily backup result alert
+reports it ([alerting.md](./alerting.md)). That alert reports any failure, so
+it does not show that a repository is affected. Repair one only when all of
+these hold: its PodVolumeBackups or DataUploads failed because the repository
+could not be opened with its password; no PodVolumeBackup or DataUpload in that
+namespace has ever Completed at `default`, so it holds no backup data; and the
+maintainer has approved the deletion, which cannot be undone. Then delete that
+namespace's objects under `<r2_recovery_prefix_velero>/kopia/<namespace>/` in
+the recovery bucket, then its BackupRepository. The next backup creates it
+again with the generated password. Other backups at the location stay listed.
+The rebuild workflow writes the
+current recovery bucket credential into the restored OpenBao before Velero
+reads it (`scripts/seed-openbao-recovery-credential.sh`).
+
+The location every backup went to before, the shared bucket under
+`r2_prefix_velero`, stays as the read-only `previous` location with the shared
+credential (`velero-r2-credentials`). Its backups stay listed and their
+Kubernetes objects can still be restored, but Velero no longer holds the password
+their volume data was written with, so a volume from there restores by hand, with
+the Kopia CLI, using the shared credential and the password at
+`infrastructure/velero/repo` against `<r2_prefix_velero>/kopia/<namespace>/`.
+Velero deletes nothing in a read-only location: once their retention has passed,
+those backups and the location are removed explicitly. A rebuild restores only
+from `default`, so until the first full backup there has completed, a rebuild
+finds no backup to restore: its Velero step fails, after OpenBao is restored,
+the deploy credentials are refreshed and the keys are locked. A rebuild that
+does not restore OpenBao starts with a
+new generated password, which cannot open the repositories already in the
+recovery bucket: point `r2_recovery_prefix_velero` at a new prefix for that
+cluster (the rebuild's summary says so). A rebuild that restores writes the
+credential into the fresh vault first, to fetch the snapshot, so until its
+Velero step resyncs from the restored vault, `default` is reachable with the
+fresh vault's password. A backup in that window fails in a namespace that
+already has a repository, and in one that has none creates a repository the
+restored password cannot open. The only schedule runs at 02:17 UTC, so after a
+restoring rebuild that spanned it, run the repository check above.
+
+Reverting the location change is not a quick switch back. Removing the
+ExternalSecret deletes Velero's repository Secret with it, and Velero recreates
+that Secret only when its server starts, so restart the Velero server after the
+revert. Backup records that moved to `previous` stay there once that location is
+gone: delete those records (only the records, with `kubectl delete`, not
+`velero backup delete`), and the `default` sync lists them again from the bucket.
+
+That password stays at `infrastructure/velero/repo`, where Velero's
+former PushSecret left it. No manifest writes or deletes that path any more:
+the running OpenBao keeps the value, a restore brings it back from any
+snapshot taken while it was there, and a re-initialised OpenBao has none.
+A snapshot taken before the password moved holds it only at the older
+`infrastructure/backup/velero-repo` path, and `infrastructure/velero/repo` stays
+empty after restoring one. The `vault-config` Job then keeps the older copy
+and logs a warning on each run: copy its `repository-password` field to
+`infrastructure/velero/repo` as `vault-admin`, without printing it, and the
+Job's next run removes the older copy.
+
+Wedding's tenant-isolated destination uses a separate
 `wedding-db-backups` bucket and credential, with
 `secret-wedding-db-backup-r2.enc.yaml`, the `seed-wedding-db-backup-r2`
-PushSecret, and the dedicated `apps/wedding-app/backup/r2` OpenBao path. The two
-credential branches rotate independently. The tenant source selects
+PushSecret, and the dedicated `apps/wedding-app/backup/r2` OpenBao path. The shared
+and Wedding credentials rotate independently. The tenant source selects
 `wedding-db-dedicated` for the live Wedding Cluster; the platform's production
 tenant patch preserves its `wedding-db-20260909` archive identity. That dedicated
 credential is the only backup credential in the `wedding-app` namespace: the shared `wedding-db`
@@ -81,7 +158,10 @@ Use **Verify Wedding Shared Backup Coverage** to confirm the prefix is still emp
 - Chart: `vmware-tanzu/velero` (HelmRepository at
   `https://vmware-tanzu.github.io/helm-charts`), Velero 1.18.
 - Namespace: `velero`.
-- BackupStorageLocation: `default` → R2, prefix `velero/<env>`.
+- BackupStorageLocations: `default` → the recovery bucket
+  (`r2_recovery_bucket`), prefix `r2_recovery_prefix_velero`
+  (`velero-recovery`); `previous` → the shared bucket, prefix
+  `r2_prefix_velero` (`velero/<env>`), read-only.
 - Daily schedule `daily-full` at 02:17, 14-day TTL, all namespaces except
   `kube-system`, `velero`, `flux-system` and the disposable `longhorn-benchmark`.
   A rebuild creates `flux-system` from Git and the cluster bootstrap, so no
@@ -92,6 +172,29 @@ Use **Verify Wedding Shared Backup Coverage** to confirm the prefix is still emp
   `Recreate` strategy — **no PDB** (a single leader-elected pod with a PDB
   would deadlock rolling upgrades). The node-agent runs as a DaemonSet on
   every node (required for both Kopia FSB and the CSI data mover).
+- **prod only: file-system backup transfer pods wait for room.** For each
+  Kopia FSB volume, the node-agent starts a short-lived transfer pod on the
+  source pod's node. Velero binds it with `spec.nodeName`, which skips the
+  scheduler: if the node's memory is fully requested at that moment, the
+  kubelet refuses the pod and the volume backup is canceled (#4723). The
+  scheduler packs pods onto the busiest nodes on purpose, so this happens.
+  The `velero-pod-volume-backup-scheduling` MutatingAdmissionPolicy moves the
+  binding into a required node affinity on the same node's name. The pod then
+  waits in the scheduler queue until the node has room, and Velero's prepare
+  timeout (`--data-mover-prepare-timeout`) still ends a wait that never
+  succeeds. The pod keeps its requests and default priority, so it never
+  preempts an application. It tolerates `NoSchedule` taints, as `nodeName`
+  did. The policy also sets the source folder's host-path type to
+  `Directory`. If the source pod goes away while its transfer pod waits, the
+  mount then fails and the volume backup fails at the prepare timeout. With
+  no type, the container runtime would create an empty folder and Kopia
+  would back it up as a success. A source Velero already typed `Directory`
+  is handled the same way; any other type leaves the pod as Velero made it.
+  If the policy cannot run, the pod is created exactly as Velero made it.
+  Restore pods are unchanged. Test: `scripts/tests/velero-transfer-admission`,
+  run against both the newest Kubernetes libraries and the minor release
+  production runs (Kubernetes before 1.36.5 fails a pod's creation when a
+  patch value holds a list of `Object` initializers).
 
 ### Backup method: per-StorageClass (prod) vs uniform FSB (local)
 
@@ -103,7 +206,9 @@ captured. *How* each volume is captured depends on its storage backend:
 | ---------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------ |
 | Longhorn (`longhorn` SC) | CSI snapshot → Kopia data mover → R2 | Crash-consistent; also backs up PVCs of scaled-to-zero apps (no running pod needed). |
 | hcloud + `backup.platform.devantler.tech/volume-data=independently-mirrored` (`openbao/vault-snapshots` only) | Skipped by Velero; the OpenBao CronJob mirrors raft snapshots directly to R2 | The PVC is unmounted during Velero's window, so FSB cannot read it, and Hetzner block storage has no CSI snapshot support. |
-| other hcloud claims (OpenBao data/audit and Coroot telemetry) | File-system backup (Kopia) → R2 | hcloud-csi has no snapshot support; mounted controller-created claims use the fail-safe FSB path. The copy is file-level and taken while ClickHouse runs, so Coroot telemetry restores best-effort only ([#3673](https://github.com/devantler-tech/platform/issues/3673)). |
+| Coroot ClickHouse data and Keeper claims (any class, matched by the Coroot operator's labels) | Skipped by Velero; the claim objects are still backed up | They hold only logs, traces and profiles, of which Coroot keeps less than a day. A file-level read of these busy disks failed on most nights, so the maintainer chose to leave them out (2026-12-07). After a restore ClickHouse starts empty. |
+| other hcloud claims (OpenBao data/audit, Coroot's Prometheus) | File-system backup (Kopia) → R2 | hcloud-csi has no snapshot support; mounted controller-created claims use the fail-safe FSB path. |
+| Pending (unbound) claims of any class (prod) | Data skipped; the claim object is still backed up | A Pending claim has no volume and holds no data. Without the rule, the CSI action fails on it and the nightly backup ends `PartiallyFailed`. The rule does not match Lost claims; the other rules still apply to them. |
 | anything else / new PVCs | File-system backup (Kopia) → R2 | Fail-safe default. |
 
 The routing is declarative through storage attributes, not per-pod annotations:
@@ -117,10 +222,25 @@ The routing is declarative through storage attributes, not per-pod annotations:
   carries `backup.platform.devantler.tech/volume-data=independently-mirrored`.
   Only `openbao/vault-snapshots` carries the marker; its CronJob mirrors every
   raft snapshot directly to R2, and no pod mounts it during Velero's window.
-  OpenBao data/audit storage, Coroot telemetry storage, future hcloud claims,
+  OpenBao data/audit storage, Coroot's Prometheus, future hcloud claims,
   and unknown storage classes retain the fail-safe FSB fallback.
   `snapshotMoveData: true` makes the Longhorn data mover upload CSI snapshots to
   R2 (so they are not tied to Longhorn at restore time).
+- **prod only: Coroot's ClickHouse telemetry is not backed up.** The nightly
+  policy skips the Coroot ClickHouse data and Keeper claims by the labels the
+  Coroot operator sets. Kopia stops a volume backup at the first file that
+  vanishes mid-read (Velero always sets fail-fast), and ClickHouse deletes
+  data parts while it merges, so that read was canceled on most nights
+  (#4869). Pausing ClickHouse's cleanup during the read was tried and is not
+  enough: Coroot writes about 40 GB a day into each 35 GiB disk, so a paused
+  disk fills before a long read ends. The disks hold only logs, traces and
+  profiles, of which Coroot keeps less than a day, so the maintainer chose on
+  2026-12-07 to leave them out. Coroot's metrics (Prometheus) and settings
+  (`coroot-db`) are still backed up. After a restore ClickHouse starts empty
+  and fills again as telemetry arrives. Keeper is skipped together with the
+  data: its replication records without the matching data would stop
+  ClickHouse from creating its replicated tables again. Test:
+  `scripts/tests/test-velero-data-mover-resources.sh`.
 - **local/CI:** no Volume Policy and no CSI (the docker `local-path` provider
   cannot snapshot) → every mounted volume uses FSB, so the CI restore drill
   still regression-tests the production fallback path.
@@ -179,9 +299,9 @@ CSI snapshots need cluster-wide plumbing that the hetzner overlay adds:
   earlier `wedding-db` ObjectStore on the shared path is retired (#3253).
   The earlier reusable `cnpg-r2-credentials` Secret in `cnpg-system` was
   removed because no `Cluster` could reference it across namespaces.
-- Live example: `umami-db` — `k8s/bases/apps/umami/external-secret-db-backup.yaml`
+- Live example: `umami-db` — `k8s/bases/infrastructure/umami/external-secret-db-backup.yaml`
   projects `umami-db-backup-r2`, which the `Cluster` in
-  `k8s/bases/apps/umami/cluster.yaml` references (with a
+  `k8s/bases/infrastructure/umami/cluster.yaml` references (with a
   `ScheduledBackup` in `scheduled-backup.yaml`).
 - When the next CNPG-backed app lands, choose its isolation boundary explicitly.
   A shared platform consumer can copy the Umami projection and use a distinct

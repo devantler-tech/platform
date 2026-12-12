@@ -7,17 +7,17 @@ umask 077
 # --context NAME --domain PUBLIC_DOMAIN --image-digest sha256:...
 # --runtime-digest sha256:... (repeat) --chart-digest sha256:...
 # --probe-runtime-digest sha256:... (repeat, resolved from the declared probe image)
-# --apps-digest sha256:... --apps-verify-file /absolute/public-policy.json [--timeout SECONDS]
+# --root-digest sha256:... --root-verify-file /absolute/public-policy.json [--timeout SECONDS]
 # Expected readiness activation comes from this checkout's Helm declaration.
 # Browser authentication remains a separate acceptance check. This helper reads no Secrets or authenticated URLs.
-context='' domain='' image_digest='' chart_digest='' apps_digest='' apps_verify_file='' timeout_seconds=300
+context='' domain='' image_digest='' chart_digest='' root_digest='' root_verify_file='' timeout_seconds=300
 runtime_digests=() scratch='' active='' watchdog='' changed='' started_at=$SECONDS
 probe_runtime_digests=()
 phase='' public_started_after=''
 readonly repository='ghcr.io/devantler-tech/khoist'
 readonly namespace='data-product-controller'
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-expected_helm_file="$root/k8s/bases/apps/data-product-controller/helm-release.yaml"
+expected_helm_file="$root/k8s/bases/infrastructure/controllers/khoist/helm-release.yaml"
 readonly expected_helm_file
 expected_publisher_file="$(dirname "$expected_helm_file")/deployment-publisher-review.yaml"
 readonly expected_publisher_file
@@ -70,7 +70,7 @@ fail() {
       read -r saved_role saved_reason extra <"$failure_file" || true
       if [[ -z "$extra" ]]; then
         case "$saved_role" in
-          apps | root | chart | helm | product | release-product | release-flags | replicasets | pods | endpoints | readiness | controller-flags | workloads | backends | routes | gateway | service-harbour | service-publisher-review | deployment-controller | deployment-harbour | deployment-publisher-review | deployment-probe | probe-account | observer-role | observer-binding | probe-policy | route-registry | route-harbour | route-publisher-review | snapshot)
+          infrastructure | root | chart | helm | product | release-product | release-flags | replicasets | pods | endpoints | readiness | controller-flags | workloads | backends | routes | gateway | service-harbour | service-publisher-review | deployment-controller | deployment-harbour | deployment-publisher-review | deployment-probe | probe-account | observer-role | observer-binding | probe-policy | route-registry | route-harbour | route-publisher-review | snapshot)
             case "$saved_reason" in
               read_incomplete | predicate_not_ready | observation_invalid)
                 role=$saved_role
@@ -113,8 +113,8 @@ while (($#)); do
     --runtime-digest) runtime_digests+=("$2") ;;
     --probe-runtime-digest) probe_runtime_digests+=("$2") ;;
     --chart-digest) chart_digest=$2 ;;
-    --apps-digest) apps_digest=$2 ;;
-    --apps-verify-file) apps_verify_file=$2 ;;
+    --root-digest | --apps-digest) root_digest=$2 ;;
+    --root-verify-file | --apps-verify-file) root_verify_file=$2 ;;
     --timeout) timeout_seconds=$2 ;;
     *) fail invalid_arguments 2 ;;
   esac
@@ -122,12 +122,12 @@ while (($#)); do
 done
 [[ -n "$context" && ${#context} -le 253 && "$context" != *$'\n'* && "$context" != *$'\r'* ]] || fail invalid_arguments 2
 [[ ${KUBECONFIG:-} == /* && "$KUBECONFIG" != *:* && -f "$KUBECONFIG" && -r "$KUBECONFIG" ]] || fail invalid_arguments 2
-[[ "$apps_verify_file" == /* && -f "$apps_verify_file" && -r "$apps_verify_file" ]] || fail invalid_arguments 2
+[[ "$root_verify_file" == /* && -f "$root_verify_file" && -r "$root_verify_file" ]] || fail invalid_arguments 2
 [[ ${#domain} -le 253 && "$domain" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ && ! "$domain" =~ ^[0-9.]+$ ]] || fail invalid_arguments 2
 case "$domain" in *.local | *.localhost | *.lan | *.invalid | *.test) fail invalid_arguments 2 ;; esac
 [[ ${#runtime_digests[@]} -gt 0 && ${#runtime_digests[@]} -le 8 ]] || fail invalid_arguments 2
 [[ ${#probe_runtime_digests[@]} -gt 0 && ${#probe_runtime_digests[@]} -le 8 ]] || fail invalid_arguments 2
-for value in "$image_digest" "$chart_digest" "$apps_digest" "${runtime_digests[@]}" "${probe_runtime_digests[@]}"; do
+for value in "$image_digest" "$chart_digest" "$root_digest" "${runtime_digests[@]}" "${probe_runtime_digests[@]}"; do
   [[ "$value" =~ ^sha256:[a-f0-9]{64}$ ]] || fail invalid_arguments 2
 done
 [[ "$timeout_seconds" =~ ^[1-9][0-9]{0,2}$ && "$timeout_seconds" -le 600 ]] || fail invalid_arguments 2
@@ -236,15 +236,15 @@ probe_repository=${probe_image%@*}
 probe_repository=${probe_repository%%:*}
 # read_verify_policy validates and copies the single public artifact identity policy.
 read_verify_policy() {
-  [[ $(wc -c <"$apps_verify_file") -le 16384 ]] || return 1
+  [[ $(wc -c <"$root_verify_file") -le 16384 ]] || return 1
   jq -se 'length==1 and (.[0]|type=="object" and keys==["matchOIDCIdentity","provider"] and
     .provider=="cosign" and (.matchOIDCIdentity|type=="array" and length==1 and
       all(.[]; type=="object" and keys==["issuer","subject"] and
-        (.issuer|type=="string" and length>0) and (.subject|type=="string" and length>0))))' "$apps_verify_file" >/dev/null || return 1
-  jq -c '.' "$apps_verify_file" >"$scratch/apps-verify.json"
+        (.issuer|type=="string" and length>0) and (.subject|type=="string" and length>0))))' "$root_verify_file" >/dev/null || return 1
+  jq -c '.' "$root_verify_file" >"$scratch/root-verify.json"
 }
 bounded read_verify_policy || fail invalid_verification_policy 2
-apps_verify=$(<"$scratch/apps-verify.json")
+root_verify=$(<"$scratch/root-verify.json")
 
 cat >"$scratch/project.jq" <<'JQ'
 def metadata: {name,namespace,uid,generation,deletionTimestamp,labels,
@@ -291,7 +291,7 @@ if $role == "pods" or $role == "replicasets" or $role == "endpoints" then
         targetRef:(.targetRef|{apiVersion:(if .apiVersion==null or .apiVersion=="" then "v1" else .apiVersion end),kind,name,namespace,uid})}]} else workload end]}
   else error("incomplete inventory") end
 elif $role|startswith("deployment-") then workload
-elif $role == "apps" then {apiVersion,kind,metadata:(.metadata|metadata),spec:{suspend:.spec.suspend,sourceRef:.spec.sourceRef},
+elif $role == "infrastructure" then {apiVersion,kind,metadata:(.metadata|metadata),spec:{suspend:.spec.suspend,sourceRef:.spec.sourceRef},
   status:{observedGeneration:.status.observedGeneration,conditions:(.status.conditions|conditions),lastAppliedRevision:.status.lastAppliedRevision}}
 elif $role == "chart" or $role == "root" then {apiVersion,kind,metadata:(.metadata|metadata),
   spec:{suspend:.spec.suspend,url:.spec.url,ref:{digest:.spec.ref.digest},verify:.spec.verify},
@@ -502,13 +502,13 @@ def route($name;$host;$backend;$public):
 .helm.spec.values.image.tag as $tag |
 def demand($role): if . then true else error({role:$role,reason:"predicate_not_ready"}) end;
 try (
-((.apps|identity("Kustomization";"kustomize.toolkit.fluxcd.io/v1";"apps";"flux-system") and
+((.infrastructure|identity("Kustomization";"kustomize.toolkit.fluxcd.io/v1";"infrastructure";"flux-system") and
   (.spec.suspend//false)==false and .status.observedGeneration==.metadata.generation and ready(["Ready"]) and
   .spec.sourceRef.kind=="OCIRepository" and .spec.sourceRef.name=="flux-system" and (.spec.sourceRef.namespace//"flux-system")=="flux-system" and
-  (.status.lastAppliedRevision|revision($apps_digest))) | demand("apps")) and
+  (.status.lastAppliedRevision|revision($root_digest))) | demand("infrastructure")) and
 ((.root|identity("OCIRepository";"source.toolkit.fluxcd.io/v1";"flux-system";"flux-system") and
   (.spec.suspend//false)==false and .status.observedGeneration==.metadata.generation and ready(["Ready","SourceVerified"]) and
-  .spec.verify==$apps_verify and (.status.artifact.revision|revision($apps_digest)) and (.status.artifact.digest|digest)) | demand("root")) and
+  .spec.verify==$root_verify and (.status.artifact.revision|revision($root_digest)) and (.status.artifact.digest|digest)) | demand("root")) and
 ((.chart|identity("OCIRepository";"source.toolkit.fluxcd.io/v1";"data-product-controller";$namespace) and
   (.spec.suspend//false)==false and .status.observedGeneration==.metadata.generation and ready(["Ready","SourceVerified"]) and
   .spec.url=="oci://ghcr.io/devantler-tech/charts/khoist" and .spec.ref.digest==$chart_digest and
@@ -516,6 +516,8 @@ try (
   # The cached file digest differs from the upstream OCI manifest revision.
   (.status.artifact.revision|revision($chart_digest)) and (.status.artifact.digest|digest)) | demand("chart")) and
 ((.helm|identity("HelmRelease";"helm.toolkit.fluxcd.io/v2";"data-product-controller";$namespace) and
+  .metadata.labels["kustomize.toolkit.fluxcd.io/name"]=="infrastructure" and
+  .metadata.labels["kustomize.toolkit.fluxcd.io/namespace"]=="flux-system" and
   (.spec.suspend//false)==false and .status.observedGeneration==.metadata.generation and ready(["Ready"]) and
   .spec.upgradeChartNameChangeStrategy=="InPlaceUpdate" and
   .spec.chartRef.kind=="OCIRepository" and .spec.chartRef.name=="data-product-controller" and (.spec.chartRef.namespace//$namespace)==$namespace and
@@ -622,7 +624,7 @@ inventory_products() {
 collect() {
   local directory=$1
   mkdir -p "$directory"
-  read_resource "$directory" apps flux-system kustomizations.kustomize.toolkit.fluxcd.io apps
+  read_resource "$directory" infrastructure flux-system kustomizations.kustomize.toolkit.fluxcd.io infrastructure
   read_resource "$directory" root flux-system ocirepositories.source.toolkit.fluxcd.io flux-system
   read_resource "$directory" chart "$namespace" ocirepositories.source.toolkit.fluxcd.io data-product-controller
   read_resource "$directory" helm "$namespace" helmreleases.helm.toolkit.fluxcd.io data-product-controller
@@ -675,7 +677,7 @@ probe_runtime_json=$(<"$scratch/probe-runtime-digests.json")
 check() {
   local result=0
   jq -ce --arg repository "$repository" --arg namespace "$namespace" --arg domain "$domain" --arg image_digest "$image_digest" --arg expected_tag "$expected_tag" --arg readiness_state "$expected_state" --argjson ksail_enabled "$expected_releases" --argjson publisher_enabled "$expected_publisher" \
-    --arg chart_digest "$chart_digest" --arg apps_digest "$apps_digest" --argjson apps_verify "$apps_verify" --argjson runtime_digests "$runtime_json" \
+    --arg chart_digest "$chart_digest" --arg root_digest "$root_digest" --argjson root_verify "$root_verify" --argjson runtime_digests "$runtime_json" \
     --arg probe_image "$probe_image" --arg probe_repository "$probe_repository" --argjson probe_runtime_digests "$probe_runtime_json" \
     -f "$scratch/check.jq" "$1/snapshot" >"$scratch/check-result" 2>/dev/null || result=$?
   if ((result == 0)); then
@@ -697,7 +699,7 @@ check() {
 }
 
 # Read the same probe that Flux supplies to Testkube.
-probe_config="$root/k8s/bases/tests/data-product/config-map.yaml"
+probe_config="$root/k8s/bases/apps/tests/data-product/config-map.yaml"
 yq -er '.data["data-product-http.sh"] | select(tag == "!!str" and length > 0)' "$probe_config" \
   >"$scratch/data-product-http.sh" 2>/dev/null || fail invalid_public_probe
 # shellcheck source=/dev/null

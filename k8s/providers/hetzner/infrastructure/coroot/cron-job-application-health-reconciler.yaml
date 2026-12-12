@@ -665,8 +665,8 @@ spec:
                           . as $all |
                           [$all[] | .message as $s | select(
                             ($s | test("^time=\"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z\" level=error msg=\"error encountered while scanning stdout\" ")) and
-                            ((($s | contains(" backup-storage-location=velero/default cmd=/plugins/velero-plugin-for-aws controller=backup-storage-location "))) or
-                             (($s | contains(" backupLocation=velero/default cmd=/plugins/velero-plugin-for-aws controller=backup-sync ")))) and
+                            ((($s | test(" backup-storage-location=velero/(default|previous) cmd=/plugins/velero-plugin-for-aws controller=backup-storage-location "))) or
+                             (($s | test(" backupLocation=velero/(default|previous) cmd=/plugins/velero-plugin-for-aws controller=backup-sync ")))) and
                             ($s | endswith("error=\"read |0: file already closed\" logSource=\"pkg/plugin/clientmgmt/process/logrus_adapter.go:90\""))
                           )] as $ok | "\($all|length):\($ok|length)"
                         ')

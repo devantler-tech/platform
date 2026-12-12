@@ -12,7 +12,8 @@
 #                    snapshot exists in the local restore directory, it restores
 #                    the newest snapshot automatically instead of aborting
 #                    (docs/dr/openbao.md).
-#   2. store-keys  — persists unseal key + root token in a K8s Secret
+#   2. store-keys  — persists unseal key + root token in a K8s Secret and
+#                    labels it so Velero leaves it out of every backup
 #
 # Main container (vault-config):
 #   1. Enables KV v2 secrets engine
@@ -20,17 +21,20 @@
 #   3. Configures Kubernetes auth (in-cluster auto-discovery for CA + token reviewer)
 #   4. Creates least-privilege policies
 #   5. Creates auth roles mapping ServiceAccounts to policies
-#   6. Configures OIDC auth (Dex) for human admin access
-#   7. Enables the Database secrets engine
+#
+# The apps' policies and sign-in roles, the Database secrets engine and the
+# maintainer's sign-in through Dex are Crossplane managed resources
+# (providers/hetzner/apps/openbao/).
 #
 # The file audit device is declared in the openbao HelmRelease config
 # (declarative-only — OpenBao rejects runtime audit enables via API),
 # so no runtime step is needed here for auditing.
 #
 # On fresh install the init containers auto-initialize the vault and create
-# the openbao-unseal Secret. On Velero restore the Secret and PVC are both
-# restored, so the postStart hook on the server pod already unseals — the
-# init containers detect this and skip initialization.
+# the openbao-unseal Secret. Velero never backs the Secret up: a rebuild
+# recreates it from the locked copy in the recovery bucket
+# (scripts/open-openbao-unseal-copy.sh, docs/dr/openbao.md) before this Job
+# runs, and the init containers then restore the matching raft snapshot.
 #
 # Safe to re-run — every step checks state before writing.
 apiVersion: batch/v1
@@ -122,10 +126,6 @@ spec:
         - name: shared
           emptyDir:
             medium: Memory
-        - name: oidc-secrets
-          secret:
-            secretName: vault-config-oidc
-            optional: true
         # Local scratch for the newest raft snapshot, populated by the
         # fetch-snapshot initContainer from the OFF-CLUSTER mirror (Cloudflare R2
         # in prod, in-cluster MinIO locally) -- NOT the single-attach RWO
@@ -249,7 +249,7 @@ spec:
                 echo "vault-snapshot-r2 Secret not synced yet -- skipping snapshot"
                 stop_fetch
               fi
-              # ${r2_endpoint}/${r2_bucket} are Flux post-build substitutions
+              # ${r2_endpoint}/${r2_recovery_bucket} are Flux post-build substitutions
               # (Cloudflare R2 in prod, in-cluster MinIO locally) -- the same vars
               # the vault-snapshot CronJob/init-job use to MIRROR; here we READ.
               mc alias set backup "${r2_endpoint}" \
@@ -257,14 +257,14 @@ spec:
               # Newest by name (openbao-YYYYMMDD-HHMMSS.snap sorts chronologically).
               LATEST="$DR_SNAPSHOT_NAME"
               if [ "$STRICT_RESTORE" = false ]; then
-                LATEST=$(mc ls "backup/${r2_bucket}/openbao-snapshots/" 2>/dev/null \
+                LATEST=$(mc ls "backup/${r2_recovery_bucket}/openbao-snapshots/" 2>/dev/null \
                   | awk '$NF ~ /^openbao-[0-9]{8}-[0-9]{6}\.snap$/ {print $NF}' | sort | tail -n1)
               fi
               if [ -z "$LATEST" ]; then
                 echo "No snapshot in the mirror yet -- nothing to fetch."
                 stop_fetch
               fi
-              mc cp "backup/${r2_bucket}/openbao-snapshots/$LATEST" "/snapshots/$LATEST" || discard_snapshot
+              mc cp "backup/${r2_recovery_bucket}/openbao-snapshots/$LATEST" "/snapshots/$LATEST" || discard_snapshot
               test -s "/snapshots/$LATEST" || discard_snapshot
               if [ "$STRICT_RESTORE" = true ]; then
                 printf '%s  %s\n' "$DR_SNAPSHOT_SHA256" "/snapshots/$LATEST" | sha256sum -c - || discard_snapshot
@@ -494,20 +494,20 @@ spec:
               else
                 echo "Vault is already initialized."
 
-                # Copy keys from the mounted Secret (Velero restore or previous init)
+                # Copy keys from the mounted Secret (locked-copy restore or previous init)
                 if [ -f /openbao/unseal/unseal-key ] && [ -f /openbao/unseal/root-token ]; then
                   cat /openbao/unseal/unseal-key > /shared/unseal-key
                   cat /openbao/unseal/root-token > /shared/root-token
                 elif [ -f /openbao/unseal/unseal-key ]; then
                   echo "WARNING: unseal-key present but root-token missing from openbao-unseal Secret."
-                  echo "Restore the Secret from Velero backup or delete it and re-initialize."
+                  echo "Recreate the Secret from its locked copy (docs/dr/openbao.md) or delete it and re-initialize."
                   cat /openbao/unseal/unseal-key > /shared/unseal-key
                 fi
               fi
 
               if [ ! -f /shared/unseal-key ]; then
                 echo "ERROR: vault is initialized but no unseal key is available."
-                echo "Restore the openbao-unseal Secret from Velero backup or re-initialize."
+                echo "Recreate the openbao-unseal Secret from its locked copy (docs/dr/openbao.md) or re-initialize."
                 exit 1
               fi
               UNSEAL_KEY=$(cat /shared/unseal-key)
@@ -553,15 +553,15 @@ spec:
               if [ "$UNSEALED_ANY" = "false" ]; then
                 echo "ERROR: no pod could be unsealed — the stored key may not match this cluster."
                 echo "After an automated snapshot restore this means the openbao-unseal Secret"
-                echo "and the snapshot are from different generations — restore the matching"
-                echo "pair (same backup day) and re-run. See docs/dr/openbao.md and"
+                echo "and the snapshot are from different generations — recreate the Secret from"
+                echo "the locked copy taken at or before the snapshot and re-run. See docs/dr/openbao.md and"
                 echo "docs/dr/openbao-raft-ha-migration.md for recovery."
                 exit 1
               fi
               echo "Unseal phase complete."
         # --- 2. Persist credentials in K8s Secret (only on fresh init) ---
         - name: store-keys
-          image: docker.io/alpine/k8s:1.37.2@sha256:7a82aeefea3d554a43a8676b137f2b88bae6c1fe11c13862b191b3a086cc28c0
+          image: docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -599,6 +599,15 @@ spec:
               else
                 echo "Vault was already initialized — no new keys to store."
               fi
+              # Keep the keys out of Velero on every run, including a Secret
+              # a rebuild or an older init created without the label. The
+              # locked copy in the recovery bucket replaces the backup
+              # (scripts/lock-openbao-unseal-key.sh, docs/dr/openbao.md).
+              # The Secret always exists here (vault-init stops without it),
+              # so a failed label fails the Job instead of being skipped.
+              kubectl -n openbao label secret openbao-unseal \
+                velero.io/exclude-from-backup=true --overwrite >/dev/null
+              echo "Secret openbao-unseal is excluded from Velero backups."
       containers:
         - name: vault-config
           image: quay.io/openbao/openbao:2.5.3@sha256:fdc6da21ca6963560c32336fd7feb9cf2d5e52668f1a1647205a4b41171f0806
@@ -626,9 +635,6 @@ spec:
           volumeMounts:
             - name: shared
               mountPath: /shared
-              readOnly: true
-            - name: oidc-secrets
-              mountPath: /vault-config/oidc
               readOnly: true
           resources:
             requests:
@@ -758,31 +764,29 @@ spec:
               # The Velero kopia repository password used to be mirrored to
               # secret/infrastructure/backup/velero-repo, which the broad
               # infra-backup-readonly policy grants read on. It now lands at
-              # secret/infrastructure/velero/repo instead (see the PushSecret in
-              # vault-seed/), but a PushSecret only writes the new path -- it never
-              # migrates or removes the old one. Left in place, the old entry stays
-              # readable by every infra-backup-readonly holder, so the isolation
-              # would not actually have happened.
+              # secret/infrastructure/velero/repo instead. Nothing writes either
+              # path any more: the PushSecret that kept the second one is
+              # retired, and the value it wrote stays there. A PushSecret never
+              # migrated or removed the old entry, so this step retires it.
               #
-              # Destroy the old entry, but ONLY once the new path is confirmed to
-              # hold the password, so a run that happens before ESO has synced can
-              # never leave the platform with neither copy. `kv metadata delete`
-              # removes every version plus the metadata (a plain `kv delete` only
-              # soft-deletes the latest version and is trivially undeleted, which
-              # would not remove the exposure). Both branches are idempotent, so a
-              # later Job re-run is a no-op once the migration has completed.
+              # Destroy the old entry, but ONLY while the newer path holds the
+              # password, so no run can leave the platform with neither copy.
+              # `kv metadata delete` removes every version plus the metadata (a
+              # plain `kv delete` only soft-deletes the latest version, which can
+              # be undeleted). Deleting absent metadata succeeds, so a later run
+              # is a no-op; any other error fails the Job (set -e) instead of
+              # reading as "already retired". A failed read of the newer path
+              # keeps the old entry and warns, as an absent or empty field does:
+              # `-field` exits 0 for an empty value, so grep requires at least
+              # one character, and the value never reaches the log.
               if bao kv get -mount=secret -field=repository-password \
-                   infrastructure/velero/repo >/dev/null 2>&1; then
-                if bao kv metadata get -mount=secret \
-                     infrastructure/backup/velero-repo >/dev/null 2>&1; then
-                  echo "Retiring pre-isolation copy at secret/infrastructure/backup/velero-repo..."
-                  bao kv metadata delete -mount=secret infrastructure/backup/velero-repo
-                  echo "Retired: the Velero repository password now lives only at secret/infrastructure/velero/repo."
-                else
-                  echo "No pre-isolation Velero repository password copy present (already retired)."
-                fi
+                   infrastructure/velero/repo 2>/dev/null | grep -q .; then
+                echo "Retiring any pre-isolation copy at secret/infrastructure/backup/velero-repo..."
+                bao kv metadata delete -mount=secret infrastructure/backup/velero-repo
+                echo "No pre-isolation copy remains: the Velero repository password lives at secret/infrastructure/velero/repo."
               else
-                echo "WARNING: secret/infrastructure/velero/repo is not populated yet -- leaving the old copy at secret/infrastructure/backup/velero-repo in place until the PushSecret has synced."
+                echo "WARNING: secret/infrastructure/velero/repo does not hold the Velero repository password, so any copy at secret/infrastructure/backup/velero-repo stays in place."
+                echo "If that copy exists, copy its repository-password field to secret/infrastructure/velero/repo as vault-admin, without printing it; the next run of this Job then removes the old copy."
               fi
 
               # --- 1g. Retire Crossview's generated credentials ---
@@ -797,6 +801,40 @@ spec:
                 echo "Retiring secret/$retired..."
                 bao kv metadata delete -mount=secret "$retired"
               done
+
+              # --- 1h. Give the recovery bucket credential its own key (create-only) ---
+              # vault-snapshot-r2 reads the credential of the bucket that holds
+              # OpenBao's snapshots from secret/recovery/r2-credential, through
+              # the `recovery-credential` SecretStore (openbao/backup/), whose
+              # role reads that one key (step 5). While the key is absent, copy
+              # the credential into it from the path the r2_recovery_credential
+              # setting names: the shared credential locally, the bucket's own
+              # credential in prod. A fresh vault holds neither until it is
+              # seeded, so that run copies nothing and a later run does.
+              #
+              # The two fields go from the reads to the write through a pipe as
+              # JSON; the reads' errors and the write's output and errors go to
+              # /dev/null, so no value is printed, logged or stored outside
+              # OpenBao. `-cas=0` writes only while the key does not exist, so
+              # a value already there is never replaced. A failed copy writes
+              # nothing and the next run tries again.
+              recovery_source="${r2_recovery_credential}"
+              recovery_key=recovery/r2-credential
+              if bao kv metadata get -mount=secret "$recovery_key" >/dev/null 2>&1; then
+                echo "Recovery bucket credential already present at secret/$recovery_key (leaving as-is)."
+              elif ! bao kv get -mount=secret "$recovery_source" >/dev/null 2>&1; then
+                echo "No recovery bucket credential at secret/$recovery_source yet -- nothing to copy to secret/$recovery_key."
+              elif {
+                printf '{"access_key_id":'
+                bao kv get -mount=secret -format=json -field=access_key_id "$recovery_source"
+                printf ',"secret_access_key":'
+                bao kv get -mount=secret -format=json -field=secret_access_key "$recovery_source"
+                printf '}'
+              } 2>/dev/null | bao kv put -mount=secret -cas=0 "$recovery_key" - >/dev/null 2>&1; then
+                echo "Copied the recovery bucket credential from secret/$recovery_source to secret/$recovery_key."
+              else
+                echo "WARNING: the recovery bucket credential could not be copied to secret/$recovery_key; the next run tries again."
+              fi
 
               # --- 2. Enable Kubernetes auth ---
               if ! bao auth list -format=json | grep -q '"kubernetes/"'; then
@@ -828,34 +866,19 @@ spec:
               }
               POLICY
 
-              bao policy write infra-monitoring-readonly - <<'POLICY'
-              path "secret/data/infrastructure/monitoring/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              bao policy write infra-hcloud-readonly - <<'POLICY'
-              path "secret/data/infrastructure/hcloud/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              bao policy write infra-tls-readonly - <<'POLICY'
-              path "secret/data/infrastructure/tls/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Read the retired GHCR image-pull credential. First-party packages are
-              # public and nothing renders a `ghcr-auth` ExternalSecret any more
-              # (platform#6272); this read stays only until the orphaned
-              # ascoachingogvaner one, which its prune-disabled skeleton keeps, is
-              # deleted. Remove the policy and its role entry with that cleanup.
-              bao policy write infra-ghcr-readonly - <<'POLICY'
-              path "secret/data/infrastructure/ghcr/*" {
-                capabilities = ["read"]
-              }
-              POLICY
+              # Four readers that nothing reads any more (monorepo#5328): no
+              # ExternalSecret reads monitoring, TLS, Hetzner Cloud or GHCR
+              # values. The last one, ascoachingogvaner's orphaned `ghcr-auth`
+              # (platform#6272), is deleted. Drop the policies; the shared
+              # External Secrets role below no longer names them. Deleting an
+              # absent policy succeeds, so re-runs are no-ops, and a restored
+              # snapshot cannot bring the grants back. Values stay in OpenBao
+              # until the maintainer deletes them, and the Hetzner Cloud token
+              # is still seeded.
+              bao policy delete infra-monitoring-readonly
+              bao policy delete infra-hcloud-readonly
+              bao policy delete infra-tls-readonly
+              bao policy delete infra-ghcr-readonly
 
               # Crossplane's GitHub App key left the cluster (#6606): its provider gets
               # a token from the GitHub token broker. Drop the role and the read
@@ -865,24 +888,6 @@ spec:
               bao delete auth/kubernetes/role/github-config
               bao policy delete infra-github-readonly
 
-              # The GitHub token broker (providers/hetzner/apps/github-broker)
-              # reads its two App credentials and nothing else. Read on the two
-              # data paths is all its ExternalSecret needs: External Secrets'
-              # Vault provider (v2.15.0, providers/v1/vault/client_get.go) reads
-              # a key's metadata only for `metadataPolicy: Fetch`, which it does
-              # not set. The one-off seeding write is gone with its workflow, and
-              # `bao policy write` replaces the whole policy, so the next Job run
-              # removes it. The shared `external-secrets` role (vault-seed-write)
-              # never reaches these paths.
-              bao policy write infra-github-broker - <<'POLICY'
-              path "secret/data/infrastructure/github/apps/botantler-1" {
-                capabilities = ["read"]
-              }
-              path "secret/data/infrastructure/github/apps/botantler-2" {
-                capabilities = ["read"]
-              }
-              POLICY
-
               # ARC uses the platform runtime App. Its entry is granted only to the
               # namespaced ARC credential reader.
               bao policy write infra-arc-app-readonly - <<'POLICY'
@@ -891,230 +896,9 @@ spec:
               }
               POLICY
 
-              bao policy write app-fleetdm-readonly - <<'POLICY'
-              path "secret/data/apps/fleetdm/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Read the OpenBao-rotated PostgreSQL credential for the umami app
-              # user (Database secrets engine static role). Consumed by ESO via
-              # the VaultDynamicSecret generator in the umami namespace.
-              # umami-blue / umami-green are the two login colours the
-              # umami-db-rotation CronJob alternates between (#4107).
-              bao policy write app-umami-db-readonly - <<'POLICY'
-              path "database/static-creds/umami" {
-                capabilities = ["read"]
-              }
-              path "database/static-creds/umami-blue" {
-                capabilities = ["read"]
-              }
-              path "database/static-creds/umami-green" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Only the Stalwart booking check uses this credential reader.
-              bao policy write app-business-site-stalwart-calendar-readonly - <<'BUSINESS_SITE_STALWART_POLICY'
-              {
-                "path": {
-                  "secret/data/apps/business-site/portal-calendar-stalwart": {"capabilities": ["read"]},
-                  "auth/token/lookup-self": {"capabilities": ["read"]},
-                  "auth/token/revoke-self": {"capabilities": ["update"]}
-                }
-              }
-              BUSINESS_SITE_STALWART_POLICY
-
-              # The umami-db-rotation CronJob (openbao namespace) reads each
-              # colour's static-role METADATA (last_vault_rotation, never the
-              # password) and rotates the idle colour. No static-creds read.
-              bao policy write umami-db-rotator - <<'POLICY'
-              path "database/static-roles/umami-blue" {
-                capabilities = ["read"]
-              }
-              path "database/static-roles/umami-green" {
-                capabilities = ["read"]
-              }
-              path "database/rotate-role/umami-blue" {
-                capabilities = ["update"]
-              }
-              path "database/rotate-role/umami-green" {
-                capabilities = ["update"]
-              }
-              POLICY
-
-              # The business site reads five exact entries: its owner-maintained
-              # public disclosure, its send-only SES SMTP credential seeded by
-              # the protected workflow (platform#5400), and the portal's
-              # owner-maintained Numina and Stripe billing keys (platform#6337)
-              # and its owner-maintained Google Calendar credential.
-              # It has no value writer, metadata listing or shared
-              # infrastructure policy.
-              bao policy write app-business-site-disclosure-readonly - <<'BUSINESS_SITE_POLICY'
-              {
-                "path": {
-                  "secret/data/apps/business-site/public-disclosure": {
-                    "capabilities": ["read"]
-                  },
-                  "secret/data/apps/business-site/smtp": {
-                    "capabilities": ["read"]
-                  },
-                  "secret/data/apps/business-site/numina": {
-                    "capabilities": ["read"]
-                  },
-                  "secret/data/apps/business-site/stripe": {
-                    "capabilities": ["read"]
-                  },
-                  "secret/data/apps/business-site/portal-calendar-google": {
-                    "capabilities": ["read"]
-                  },
-                  "auth/token/lookup-self": {
-                    "capabilities": ["read"]
-                  },
-                  "auth/token/revoke-self": {
-                    "capabilities": ["update"]
-                  }
-                }
-              }
-              BUSINESS_SITE_POLICY
-
-              # The preview's store may read only its new credentials and CA.
-              # Keep the customer Dex's reader confined to the one shared value.
-              bao policy write app-business-site-preview-readonly - <<'BUSINESS_SITE_PREVIEW_POLICY'
-              {
-                "path": {
-                  "secret/data/apps/business-site-dev/oidc": {"capabilities": ["read"]},
-                  "secret/data/apps/business-site-dev/portal-migrator": {"capabilities": ["read"]},
-                  "secret/data/apps/business-site-dev/portal-web": {"capabilities": ["read"]},
-                  "secret/data/apps/business-site-dev/portal-db-ca": {"capabilities": ["read"]},
-                  "auth/token/lookup-self": {"capabilities": ["read"]},
-                  "auth/token/revoke-self": {"capabilities": ["update"]}
-                }
-              }
-              BUSINESS_SITE_PREVIEW_POLICY
-
-              bao policy write app-business-site-preview-dex-readonly - <<'BUSINESS_SITE_PREVIEW_DEX_POLICY'
-              {
-                "path": {
-                  "secret/data/apps/business-site-dev/oidc": {"capabilities": ["read"]},
-                  "auth/token/lookup-self": {"capabilities": ["read"]},
-                  "auth/token/revoke-self": {"capabilities": ["update"]}
-                }
-              }
-              BUSINESS_SITE_PREVIEW_DEX_POLICY
-
-              # The calendar checker uses a dedicated store and a single
-              # owner-maintained record for the selected personal calendar.
-              bao policy write app-business-site-icloud-calendar-readonly - <<'BUSINESS_SITE_ICLOUD_POLICY'
-              {
-                "path": {
-                  "secret/data/apps/business-site/portal-calendar-icloud": {"capabilities": ["read"]},
-                  "auth/token/lookup-self": {"capabilities": ["read"]},
-                  "auth/token/revoke-self": {"capabilities": ["update"]}
-                }
-              }
-              BUSINESS_SITE_ICLOUD_POLICY
-
-              bao policy write app-wedding-readonly - <<'POLICY'
-              path "secret/data/apps/wedding-app/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Tenant-scoped policy for wedding-app's OWN namespaced SecretStore
-              # (k8s/bases/apps/wedding-app/secretstore.yaml) and the ExternalSecret
-              # the tenant ships in its deploy/ artifact. Read + seed-write, confined
-              # to secret/{data,metadata}/apps/wedding-app/* so the tenant can both
-              # seed (generator/PushSecret) and read its own app secrets and can
-              # never reach infra or another tenant's path. Bound via the dedicated
-              # `wedding-app` Kubernetes auth role below — NOT the broad shared
-              # `external-secrets` role used by the ClusterSecretStore.
-              bao policy write app-wedding-app - <<'POLICY'
-              path "secret/data/apps/wedding-app/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/wedding-app/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              POLICY
-
-              # The private zone trial seeds and reads only its own admission key.
-              bao policy write app-world-at-ruin - <<'POLICY'
-              path "secret/data/apps/world-at-ruin/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/world-at-ruin/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              POLICY
-
-              bao policy write app-umami-readonly - <<'POLICY'
-              path "secret/data/apps/umami/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # The shared External Secrets role projects the kagent federation
-              # and Claude subscription sign-in records.
-              bao policy write app-kagent-readonly - <<'POLICY'
-              path "secret/data/apps/kagent/anthropic-federation" {
-                capabilities = ["read"]
-              }
-              path "secret/data/apps/kagent/claude-sign-in" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Customer sign-in (apps/customer-identity, business-site#302)
-              # reads ZITADEL's master key, and later the customer Dex's
-              # ZITADEL client, through the shared `external-secrets`
-              # ClusterSecretStore role.
-              bao policy write app-customer-identity-readonly - <<'POLICY'
-              path "secret/data/apps/customer-identity/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
               # Crossview was removed from the platform; drop its retired read
               # policy. Deleting an absent policy succeeds, so re-runs are no-ops.
               bao policy delete app-crossview-readonly
-
-              # Actual Budget reads its bank-sync credentials through the shared
-              # External Secrets role. The seed creates placeholders for the
-              # operator to replace with the issued credentials.
-              bao policy write app-actual-budget-readonly - <<'POLICY'
-              path "secret/data/apps/actual-budget/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Read-only view of ascoachingogvaner's app path for the shared
-              # ClusterSecretStore bundle: the cert-manager simply.com DNS01
-              # solver consumes the tenant-owned simply.com API credentials
-              # (apps/ascoachingogvaner/simply) to issue the tenant's
-              # certificate on the shared Gateway.
-              bao policy write app-ascoachingogvaner-readonly - <<'POLICY'
-              path "secret/data/apps/ascoachingogvaner/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Tenant-scoped policy for ascoachingogvaner's OWN namespaced
-              # SecretStore (k8s/bases/apps/ascoachingogvaner/secretstore.yaml)
-              # and the ExternalSecrets the tenant ships in its deploy/ artifact
-              # (today: the simply.com credentials for its tenant-owned
-              # external-dns). Read + seed-write, confined to
-              # secret/{data,metadata}/apps/ascoachingogvaner/* — mirrors
-              # app-wedding-app. Bound via the dedicated `ascoachingogvaner`
-              # Kubernetes auth role below.
-              bao policy write app-ascoachingogvaner - <<'POLICY'
-              path "secret/data/apps/ascoachingogvaner/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/ascoachingogvaner/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              POLICY
 
               bao policy write infra-oidc-readonly - <<'POLICY'
               path "secret/data/infrastructure/oidc/*" {
@@ -1122,63 +906,10 @@ spec:
               }
               POLICY
 
-              # UniFi controller API credentials read by the `unifi` tenant's
-              # ExternalSecret (providers/hetzner/unifi/). Not bootstrap-critical
-              # — the network keeps serving while the reconcile waits.
-              bao policy write infra-unifi-readonly - <<'POLICY'
-              path "secret/data/infrastructure/unifi/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # AWS bootstrap IAM access key read by the future `aws` tenant's
-              # ExternalSecret (platform#2325; seeded as a placeholder in step 1e).
-              # Scoped to the aws path only — the tenant role below carries just
-              # this policy, mirroring github-config/unifi isolation.
-              bao policy write infra-aws-readonly - <<'POLICY'
-              path "secret/data/infrastructure/aws/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # The company mail server's receiving aliases, which the
-              # maintainer keeps in OpenBao as their single source (#5481).
-              # Read only: the shared External Secrets role projects them into
-              # private-mail and never writes them.
-              bao policy write infra-email-aliases-readonly - <<'POLICY'
-              path "secret/data/infrastructure/email/aliases" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Dedicated node-storage key reader; neither account credentials
-              # nor metadata enumeration or writes belong to this identity. Its
-              # role adds no default policy, so the two token paths External
-              # Secrets uses to validate the store and end the session are here.
-              bao policy write infra-email-storage-readonly - <<'POLICY'
-              path "secret/data/infrastructure/email/storage" {
-                capabilities = ["read"]
-              }
-              path "auth/token/lookup-self" {
-                capabilities = ["read"]
-              }
-              path "auth/token/revoke-self" {
-                capabilities = ["update"]
-              }
-              POLICY
-
-              # Only the mail check's namespaced SecretStore reads this key.
-              bao policy write infra-email-drift-readonly - <<'POLICY'
-              path "secret/data/infrastructure/email/drift-check" {
-                capabilities = ["read"]
-              }
-              path "auth/token/lookup-self" {
-                capabilities = ["read"]
-              }
-              path "auth/token/revoke-self" {
-                capabilities = ["update"]
-              }
-              POLICY
+              # The mail aliases reader, infra-email-aliases-readonly, which
+              # the shared External Secrets role below carries, is a
+              # Crossplane Policy now (providers/hetzner/apps/openbao/,
+              # monorepo#5328).
 
               # The one-time mailbox history copy was removed from the platform
               # (#5481); drop its role and the read policy only that role held.
@@ -1188,18 +919,6 @@ spec:
               # maintainer deletes them.
               bao delete auth/kubernetes/role/email-history-import
               bao policy delete infra-icloud-readonly
-
-              # Read-only replacement preflight (#5836): the Raft membership the
-              # quorum judge decides on, and revoking its own token when done.
-              # Health needs no token, so it is not granted here.
-              bao policy write openbao-replacement-observer - <<'POLICY'
-              path "sys/storage/raft/configuration" {
-                capabilities = ["read"]
-              }
-              path "auth/token/revoke-self" {
-                capabilities = ["update"]
-              }
-              POLICY
 
               bao policy write vault-snapshot-readonly - <<'POLICY'
               path "sys/health" {
@@ -1212,11 +931,47 @@ spec:
               }
               POLICY
 
-              bao policy write vault-admin - <<'POLICY'
-              path "*" {
-                capabilities = ["create", "read", "update", "delete", "list", "sudo"]
+              # The recovery bucket credential (step 1h) and nothing else: read
+              # on its one key, which only this policy,
+              # velero-recovery-readonly below and the operator's vault-admin
+              # reach. Its role adds no default
+              # policy, so the two token paths External Secrets uses to validate
+              # the store and end the session are here.
+              bao policy write recovery-credential-readonly - <<'POLICY'
+              path "secret/data/recovery/r2-credential" {
+                capabilities = ["read"]
+              }
+              path "auth/token/lookup-self" {
+                capabilities = ["read"]
+              }
+              path "auth/token/revoke-self" {
+                capabilities = ["update"]
               }
               POLICY
+
+              # Velero's reader for its `default` backup location: read on the
+              # recovery bucket credential and on that location's repository
+              # password, and nothing else.
+              # Its role adds no default policy, so the two token paths External
+              # Secrets uses to validate the store and end the session are here.
+              bao policy write velero-recovery-readonly - <<'POLICY'
+              path "secret/data/recovery/r2-credential" {
+                capabilities = ["read"]
+              }
+              path "secret/data/infrastructure/velero/repository" {
+                capabilities = ["read"]
+              }
+              path "auth/token/lookup-self" {
+                capabilities = ["read"]
+              }
+              path "auth/token/revoke-self" {
+                capabilities = ["update"]
+              }
+              POLICY
+
+              # `vault-admin`, which only the maintainer's sign-in through
+              # Dex grants, is a Crossplane Policy now
+              # (providers/hetzner/apps/openbao/, monorepo#5328).
 
               bao policy write vault-seed-write - <<'POLICY'
               # Write access for seeding vault from PushSecrets.
@@ -1228,13 +983,7 @@ spec:
               path "secret/data/infrastructure/dns/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/data/infrastructure/monitoring/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/data/infrastructure/hcloud/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/infrastructure/tls/*" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/data/infrastructure/oidc/*" {
@@ -1243,7 +992,10 @@ spec:
               path "secret/data/infrastructure/git/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/data/infrastructure/velero/*" {
+              # Velero's repository password, seeded once by a create-only
+              # PushSecret. Exact key only: no seed reaches another Velero key,
+              # such as the earlier password at infrastructure/velero/repo.
+              path "secret/data/infrastructure/velero/repository" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/data/apps/fleetdm/*" {
@@ -1328,13 +1080,7 @@ spec:
               path "secret/metadata/infrastructure/dns/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/metadata/infrastructure/monitoring/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/metadata/infrastructure/hcloud/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/infrastructure/tls/*" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/infrastructure/oidc/*" {
@@ -1343,7 +1089,7 @@ spec:
               path "secret/metadata/infrastructure/git/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/metadata/infrastructure/velero/*" {
+              path "secret/metadata/infrastructure/velero/repository" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/fleetdm/*" {
@@ -1408,54 +1154,337 @@ spec:
               }
               POLICY
 
-              # --- 5. Create auth roles ---
-              echo "Writing Kubernetes auth roles..."
-
-              # Collector environments have separate mailbox/company credentials.
-              # Neither identity can read the other's entry or acquire a default policy.
-              configure_bookkeeper_secrets() {
-                for collector_environment in prod dev; do
-                  collector_namespace=business-site
-                  if [ "$collector_environment" = dev ]; then
-                    collector_namespace=business-site-dev
-                  fi
-                  bao policy write "app-bookkeeper-$collector_environment-readonly" - <<BOOKKEEPER_POLICY
-              {
-                "path": {
-                  "secret/data/apps/bookkeeper/$collector_environment": {
-                    "capabilities": ["read"]
-                  },
-                  "auth/token/lookup-self": {
-                    "capabilities": ["read"]
-                  },
-                  "auth/token/revoke-self": {
-                    "capabilities": ["update"]
-                  }
-                }
+              # Crossplane's access to OpenBao (platform#7304). This is the one
+              # bootstrap step Crossplane cannot do itself: upbound-provider-vault
+              # needs a token before it can manage anything, so this Job keeps
+              # writing these two policies and the two roles in step 5.
+              #
+              # `openbao-crossplane` is what the provider may change: each
+              # policy that has moved out of this Job, by name, under both API
+              # paths, each Kubernetes sign-in role that has moved, by name,
+              # the Database secrets engine: its mount (and the mount's tune
+              # path), its connection and its static roles, each by path, and
+              # the maintainer's sign-in through Dex: the `oidc` method, its
+              # config and its `admin` role.
+              # It is not granted `database/static-creds/...`, so it cannot
+              # read a password back. Managing the engine still means it can
+              # change where the connection points and the SQL a rotation
+              # runs, so it is trusted like the database's own setup.
+              # Managing the sign-in method and the `vault-admin` policy means
+              # it decides who signs in as `vault-admin` and what that grants,
+              # so it is trusted like OpenBao's own administrators. Every path
+              # grants exactly create, read and update, except two of the
+              # sign-in method's. OpenBao reports an enabled method at
+              # `sys/mounts/auth/oidc`, which is only read. Enabling one takes
+              # `sudo` on `sys/auth/oidc`, so that path grants update and sudo:
+              # enough to enable the method again if it is ever gone, not to
+              # disable or move it. Never a wildcard: that would let the
+              # provider's token rewrite `openbao-crossplane` or
+              # `crossplane-token-minter`, or the roles that sign in ESO and
+              # Crossplane, and grant itself any secret. Delete is left out
+              # because the managed resources never claim it. Add a path here in
+              # the same change that moves a policy, a role, an engine object or
+              # a sign-in method to providers/hetzner/apps/openbao/;
+              # scripts/tests/vault-email-credentials keeps the lists equal.
+              bao policy write openbao-crossplane - <<'POLICY'
+              path "sys/policy/app-actual-budget-readonly" {
+                capabilities = ["create", "read", "update"]
               }
-              BOOKKEEPER_POLICY
-                  bao write "auth/kubernetes/role/bookkeeper-$collector_environment" - <<BOOKKEEPER_ROLE
-              {
-                "bound_service_account_names": ["bookkeeper-secret-reader"],
-                "bound_service_account_namespaces": ["$collector_namespace"],
-                "token_policies": ["app-bookkeeper-$collector_environment-readonly"],
-                "token_no_default_policy": true,
-                "token_ttl": 3600,
-                "token_max_ttl": 3600
+              path "sys/policies/acl/app-actual-budget-readonly" {
+                capabilities = ["create", "read", "update"]
               }
-              BOOKKEEPER_ROLE
-                done
+              path "sys/policy/app-ascoachingogvaner-readonly" {
+                capabilities = ["create", "read", "update"]
               }
-              configure_bookkeeper_secrets
-
-              # The business site and customer identity read the same SMTP
-              # record through the shared store. The dedicated seed role
-              # creates the record only when it is missing.
-              bao policy write app-business-site-smtp-readonly - <<'POLICY'
-              path "secret/data/apps/business-site/smtp" {
+              path "sys/policies/acl/app-ascoachingogvaner-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-ascoachingogvaner" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-ascoachingogvaner" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-bookkeeper-dev-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-bookkeeper-dev-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-bookkeeper-prod-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-bookkeeper-prod-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-disclosure-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-disclosure-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-icloud-calendar-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-icloud-calendar-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-preview-dex-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-preview-dex-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-preview-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-preview-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-smtp-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-smtp-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-business-site-stalwart-calendar-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-business-site-stalwart-calendar-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-customer-identity-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-customer-identity-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-fleetdm-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-fleetdm-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-kagent-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-kagent-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-umami-db-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-umami-db-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-umami-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-umami-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-wedding-app" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-wedding-app" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-wedding-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-wedding-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/app-world-at-ruin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-world-at-ruin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/business-site-smtp-seed" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/business-site-smtp-seed" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/infra-anthropic-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-anthropic-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/infra-aws-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-aws-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/infra-email-aliases-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-email-aliases-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/infra-email-drift-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-email-drift-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/infra-email-storage-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-email-storage-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/infra-github-broker" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-github-broker" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/infra-healthchecks-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-healthchecks-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/infra-unifi-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-unifi-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/openbao-replacement-observer" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/openbao-replacement-observer" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/umami-db-rotator" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/umami-db-rotator" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/vault-admin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/vault-admin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/anthropic" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/app-world-at-ruin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/ascoachingogvaner" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/aws" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/bookkeeper-dev" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/bookkeeper-prod" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/business-site" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/business-site-icloud-calendar" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/business-site-preview" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/business-site-preview-dex" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/business-site-smtp-seed" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/business-site-stalwart-calendar" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/email-drift-check" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/email-storage" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/github-broker" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/healthchecks" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/openbao-replacement-observer" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/umami-db-rotated" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/umami-db-rotator" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/unifi" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/wedding-app" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/mounts/database" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/mounts/database/tune" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "database/config/umami-postgres" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "database/static-roles/umami" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "database/static-roles/umami-blue" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "database/static-roles/umami-green" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/auth/oidc" {
+                capabilities = ["update", "sudo"]
+              }
+              path "sys/mounts/auth/oidc" {
                 capabilities = ["read"]
               }
+              path "sys/mounts/auth/oidc/tune" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/oidc/config" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/oidc/role/admin" {
+                capabilities = ["create", "read", "update"]
+              }
               POLICY
+
+              # `crossplane-token-minter` may only mint tokens from the
+              # `crossplane` token role, which carries `openbao-crossplane` and
+              # nothing else.
+              bao policy write crossplane-token-minter - <<'POLICY'
+              path "auth/token/create/crossplane" {
+                capabilities = ["update"]
+              }
+              POLICY
+
+              # --- 5. Create auth roles ---
+              # The roles of the apps and of the tenants that read their own
+              # credentials are Crossplane AuthBackendRoles now
+              # (providers/hetzner/apps/openbao/, monorepo#5328).
+              echo "Writing Kubernetes auth roles..."
 
               # ESO needs broad read access for ExternalSecrets + write for PushSecrets.
               # This role is bound to the ESO controller's own SA via the
@@ -1463,27 +1492,7 @@ spec:
               bao write auth/kubernetes/role/external-secrets \
                 bound_service_account_names=external-secrets \
                 bound_service_account_namespaces=external-secrets \
-                policies=infra-backup-readonly,infra-dns-readonly,infra-monitoring-readonly,infra-hcloud-readonly,infra-tls-readonly,infra-ghcr-readonly,app-fleetdm-readonly,app-wedding-readonly,app-umami-readonly,app-kagent-readonly,app-customer-identity-readonly,app-actual-budget-readonly,app-ascoachingogvaner-readonly,infra-oidc-readonly,infra-email-aliases-readonly,app-business-site-smtp-readonly,vault-seed-write \
-                ttl=1h
-
-              # Dedicated role for the umami VaultDynamicSecret generator (the
-              # `external-secrets` SA in the umami namespace, per ESO #4629).
-              # Scoped to the umami DB static-creds read.
-              bao write auth/kubernetes/role/umami-db-rotated \
-                bound_service_account_names=external-secrets \
-                bound_service_account_namespaces=umami \
-                policies=app-umami-db-readonly \
-                ttl=1h
-
-              # Dedicated role for the GitHub token broker. Authenticates the
-              # broker's own `github-broker` ServiceAccount (used by its
-              # namespaced SecretStore, providers/hetzner/apps/github-broker/)
-              # and carries ONLY `infra-github-broker`. Inert where the broker is
-              # not deployed.
-              bao write auth/kubernetes/role/github-broker \
-                bound_service_account_names=github-broker \
-                bound_service_account_namespaces=github-broker \
-                policies=infra-github-broker \
+                policies=infra-backup-readonly,infra-dns-readonly,app-fleetdm-readonly,app-wedding-readonly,app-umami-readonly,app-kagent-readonly,app-customer-identity-readonly,app-actual-budget-readonly,app-ascoachingogvaner-readonly,infra-oidc-readonly,infra-email-aliases-readonly,app-business-site-smtp-readonly,vault-seed-write \
                 ttl=1h
 
               # Inert until the opt-in ARC component creates this service
@@ -1494,170 +1503,25 @@ spec:
                 policies=infra-arc-app-readonly \
                 ttl=1h
 
-              # Dedicated tenant role for the unifi app. Authenticates the app's
-              # own `unifi` ServiceAccount (used by its namespaced SecretStore,
-              # providers/hetzner/apps/unifi/secret-store.yaml) and carries ONLY
-              # `infra-unifi-readonly` (read on secret/data/infrastructure/unifi/*)
-              # — never the broad `external-secrets` bundle — so the tenant reads
-              # its UniFi controller credentials + WireGuard keys and nothing else.
-              bao write auth/kubernetes/role/unifi \
-                bound_service_account_names=unifi \
-                bound_service_account_namespaces=unifi \
-                policies=infra-unifi-readonly \
-                ttl=1h
+              # The token role Crossplane's token is minted from. Its tokens are
+              # orphans, so they outlive the short login that asks for them;
+              # they carry only `openbao-crossplane`, cannot be renewed and
+              # expire after three hours. The ExternalSecret mints a new one
+              # every hour (providers/hetzner/apps/openbao/).
+              bao write auth/token/roles/crossplane \
+                allowed_policies=openbao-crossplane \
+                orphan=true \
+                renewable=false \
+                token_explicit_max_ttl=3h
 
-              # Dedicated tenant role for the aws tenant (platform#2325).
-              # Authenticates the tenant's own `aws` ServiceAccount (used by its
-              # namespaced SecretStore once the devantler-tech/aws tenant wiring
-              # lands) and carries ONLY `infra-aws-readonly` (read on
-              # secret/data/infrastructure/aws/*) — never the broad
-              # `external-secrets` bundle — so the tenant reads its bootstrap IAM
-              # access key and nothing else. Declared ahead of the namespace/SA:
-              # an auth role is inert config until something authenticates with it.
-              bao write auth/kubernetes/role/aws \
-                bound_service_account_names=aws \
-                bound_service_account_namespaces=aws \
-                policies=infra-aws-readonly \
-                ttl=1h
-
-              # Prepared independently of activation; this scoped role neither
-              # seeds a key nor widens the shared External Secrets role.
-              bao write auth/kubernetes/role/email-storage - <<'EMAIL_STORAGE_ROLE'
-              {
-                "bound_service_account_names": ["private-mail"],
-                "bound_service_account_namespaces": ["private-mail"],
-                "token_policies": ["infra-email-storage-readonly"],
-                "token_no_default_policy": true,
-                "token_ttl": 3600,
-                "token_max_ttl": 3600
-              }
-              EMAIL_STORAGE_ROLE
-
-              # Credential replay may seed an empty record. A restored record
-              # stays authoritative until an operator deliberately rotates it.
-              bao policy write business-site-smtp-seed - <<'POLICY'
-              path "secret/data/apps/business-site/smtp" {
-                capabilities = ["create", "read"]
-              }
-              path "auth/token/revoke-self" {
-                capabilities = ["update"]
-              }
-              POLICY
-
-              bao write auth/kubernetes/role/business-site-smtp-seed - <<'BUSINESS_SITE_SMTP_SEED_ROLE'
-              {
-                "audience": "vault",
-                "bound_service_account_names": ["business-site-smtp-seed"],
-                "bound_service_account_namespaces": ["aws"],
-                "token_policies": ["business-site-smtp-seed"],
-                "token_no_default_policy": true,
-                "token_ttl": 600,
-                "token_max_ttl": 600
-              }
-              BUSINESS_SITE_SMTP_SEED_ROLE
-
-              bao write auth/kubernetes/role/email-drift-check - <<'EMAIL_DRIFT_ROLE'
-              {
-                "bound_service_account_names": ["private-mail-drift-check"],
-                "bound_service_account_namespaces": ["private-mail"],
-                "token_policies": ["infra-email-drift-readonly"],
-                "token_no_default_policy": true,
-                "token_ttl": 3600,
-                "token_max_ttl": 3600
-              }
-              EMAIL_DRIFT_ROLE
-
-              bao write auth/kubernetes/role/business-site-stalwart-calendar - <<'BUSINESS_SITE_STALWART_ROLE'
-              {
-                "audience": "vault",
-                "bound_service_account_names": ["business-site-stalwart-calendar"],
-                "bound_service_account_namespaces": ["business-site"],
-                "token_policies": ["app-business-site-stalwart-calendar-readonly"],
-                "token_no_default_policy": true,
-                "token_ttl": 600,
-                "token_max_ttl": 600
-              }
-              BUSINESS_SITE_STALWART_ROLE
-
-              # The source-owned SecretStore uses only this namespaced identity.
-              # Explicit JSON preserves array/boolean types; no default policy is
-              # added to the exact-entry reader. The tenant owner supplies values.
-              bao write auth/kubernetes/role/business-site - <<'BUSINESS_SITE_ROLE'
-              {
-                "bound_service_account_names": ["business-site"],
-                "bound_service_account_namespaces": ["business-site"],
-                "token_policies": ["app-business-site-disclosure-readonly"],
-                "token_no_default_policy": true,
-                "token_ttl": 3600,
-                "token_max_ttl": 3600
-              }
-              BUSINESS_SITE_ROLE
-
-              bao write auth/kubernetes/role/business-site-preview - <<'BUSINESS_SITE_PREVIEW_ROLE'
-              {
-                "bound_service_account_names": ["business-site-preview-secrets"],
-                "bound_service_account_namespaces": ["business-site-dev"],
-                "token_policies": ["app-business-site-preview-readonly"],
-                "token_no_default_policy": true,
-                "token_ttl": 3600,
-                "token_max_ttl": 3600
-              }
-              BUSINESS_SITE_PREVIEW_ROLE
-
-              bao write auth/kubernetes/role/business-site-preview-dex - <<'BUSINESS_SITE_PREVIEW_DEX_ROLE'
-              {
-                "bound_service_account_names": ["business-site-preview-dex-secrets"],
-                "bound_service_account_namespaces": ["customer-identity"],
-                "token_policies": ["app-business-site-preview-dex-readonly"],
-                "token_no_default_policy": true,
-                "token_ttl": 3600,
-                "token_max_ttl": 3600
-              }
-              BUSINESS_SITE_PREVIEW_DEX_ROLE
-
-              bao write auth/kubernetes/role/business-site-icloud-calendar - <<'BUSINESS_SITE_ICLOUD_ROLE'
-              {
-                "audience": "vault",
-                "bound_service_account_names": ["business-site-icloud-calendar"],
-                "bound_service_account_namespaces": ["business-site"],
-                "token_policies": ["app-business-site-icloud-calendar-readonly"],
-                "token_no_default_policy": true,
-                "token_ttl": 600,
-                "token_max_ttl": 600
-              }
-              BUSINESS_SITE_ICLOUD_ROLE
-
-              # Dedicated tenant role for wedding-app. Authenticates the tenant's
-              # own `wedding-app` ServiceAccount (used by its namespaced
-              # SecretStore + deploy/ ExternalSecret) and carries ONLY the
-              # path-scoped `app-wedding-app` policy — never the broad
-              # `external-secrets` bundle — so the tenant is confined to
-              # secret/{data,metadata}/apps/wedding-app/*. This is what lets
-              # wedding-app source its app secrets from OpenBao via a namespaced
-              # store instead of SOPS, with per-tenant Vault isolation.
-              bao write auth/kubernetes/role/wedding-app \
-                bound_service_account_names=wedding-app \
-                bound_service_account_namespaces=wedding-app \
-                policies=app-wedding-app \
-                ttl=1h
-
-              bao write auth/kubernetes/role/app-world-at-ruin \
-                bound_service_account_names=world-at-ruin \
-                bound_service_account_namespaces=world-at-ruin \
-                policies=app-world-at-ruin \
-                ttl=1h
-
-              # Dedicated tenant role for ascoachingogvaner — same shape as
-              # wedding-app above. Authenticates the tenant's own
-              # `ascoachingogvaner` ServiceAccount (used by its namespaced
-              # SecretStore + deploy/ ExternalSecret) and carries ONLY the
-              # path-scoped `app-ascoachingogvaner` policy, confining the
-              # tenant to secret/{data,metadata}/apps/ascoachingogvaner/*.
-              bao write auth/kubernetes/role/ascoachingogvaner \
-                bound_service_account_names=ascoachingogvaner \
-                bound_service_account_namespaces=ascoachingogvaner \
-                policies=app-ascoachingogvaner \
-                ttl=1h
+              # Who mints it: ESO's VaultDynamicSecret generator, logging in as
+              # the openbao namespace's own `crossplane-token-minter`
+              # ServiceAccount.
+              bao write auth/kubernetes/role/crossplane-token-minter \
+                bound_service_account_names=crossplane-token-minter \
+                bound_service_account_namespaces=openbao \
+                policies=crossplane-token-minter \
+                ttl=10m
 
               # Snapshot CronJob needs health check read
               bao write auth/kubernetes/role/vault-snapshot \
@@ -1666,83 +1530,49 @@ spec:
                 policies=vault-snapshot-readonly \
                 ttl=15m
 
-              # Minted per run by the protected replacement preflight (#5836);
-              # no default policy, and a token that outlives a run expires fast.
-              bao write auth/kubernetes/role/openbao-replacement-observer - <<'REPLACEMENT_OBSERVER_ROLE'
+              # The recovery bucket credential's reader: the openbao namespace's
+              # `recovery-credential-reader` ServiceAccount, which only the
+              # `recovery-credential` SecretStore (openbao/backup/) uses. Its
+              # token carries only `recovery-credential-readonly`, no default
+              # policy, and is bound to the `vault` audience.
+              bao write auth/kubernetes/role/recovery-credential-reader - <<'RECOVERY_CREDENTIAL_ROLE'
               {
-                "bound_service_account_names": ["openbao-replacement-observer"],
+                "audience": "vault",
+                "bound_service_account_names": ["recovery-credential-reader"],
                 "bound_service_account_namespaces": ["openbao"],
-                "token_policies": ["openbao-replacement-observer"],
+                "token_policies": ["recovery-credential-readonly"],
                 "token_no_default_policy": true,
-                "token_ttl": 300,
-                "token_max_ttl": 300
+                "token_ttl": 600,
+                "token_max_ttl": 600
               }
-              REPLACEMENT_OBSERVER_ROLE
+              RECOVERY_CREDENTIAL_ROLE
 
-              # Weekly umami blue/green credential rotation (#4107).
-              bao write auth/kubernetes/role/umami-db-rotator \
-                bound_service_account_names=umami-db-rotator \
-                bound_service_account_namespaces=openbao \
-                policies=umami-db-rotator \
-                ttl=15m
+              # Velero's prepared reader: the velero namespace's
+              # `velero-recovery-reader` ServiceAccount, which only the
+              # `recovery` SecretStore (infrastructure/velero/) uses. Its token
+              # carries only `velero-recovery-readonly`, no default policy, and
+              # is bound to the `vault` audience.
+              bao write auth/kubernetes/role/velero-recovery-reader - <<'VELERO_RECOVERY_ROLE'
+              {
+                "audience": "vault",
+                "bound_service_account_names": ["velero-recovery-reader"],
+                "bound_service_account_namespaces": ["velero"],
+                "token_policies": ["velero-recovery-readonly"],
+                "token_no_default_policy": true,
+                "token_ttl": 600,
+                "token_max_ttl": 600
+              }
+              VELERO_RECOVERY_ROLE
 
-              # --- 6. Enable OIDC auth (Dex) ---
-              if ! bao auth list -format=json | grep -q '"oidc/"'; then
-                echo "Enabling OIDC auth method..."
-                bao auth enable oidc
-              else
-                echo "OIDC auth already enabled."
-              fi
+              # The replacement preflight's policy and role,
+              # openbao-replacement-observer, are Crossplane resources now
+              # (providers/hetzner/apps/openbao/, monorepo#5328). Only the
+              # replacement workflows use them.
 
-              DEX_SECRET=$(cat /vault-config/oidc/dex-client-secret 2>/dev/null || echo "")
-              if [ -n "$DEX_SECRET" ]; then
-                # Dex lives in the 'infrastructure' Flux layer and isn't
-                # reachable when this Job first runs from
-                # 'infrastructure-controllers'. The OIDC config write
-                # validates the discovery URL, so it will 400 until Dex is
-                # up. Treat that as expected on first pass — Flux will
-                # recreate this Job on the next reconcile once Dex is
-                # ready (force annotation), and the block will succeed.
-                echo "Configuring OIDC auth with Dex..."
-                if bao write auth/oidc/config \
-                  oidc_discovery_url="https://dex.${domain}" \
-                  oidc_client_id="public-client" \
-                  oidc_client_secret="$DEX_SECRET" \
-                  default_role="admin"; then
-
-                  # bound_claims is a map. OpenBao's CLI cannot set map
-                  # values through key=value arguments, so write the complete
-                  # role as a typed JSON document.
-                  bao write auth/oidc/role/admin - <<'OIDC_ROLE_JSON'
-                  {
-                    "bound_audiences": ["public-client"],
-                    "allowed_redirect_uris": [
-                      "https://vault.${domain}/ui/vault/auth/oidc/oidc/callback",
-                      "http://localhost:8250/oidc/callback"
-                    ],
-                    "user_claim": "email",
-                    "groups_claim": "groups",
-                    "oidc_scopes": ["openid", "email", "profile", "groups"],
-                    "bound_claims": {
-                      "email": ["${admin_email}"],
-                      "groups": ["devantler-tech:maintainers"]
-                    },
-                    "policies": ["vault-admin"],
-                    "ttl": "8h"
-                  }
-              OIDC_ROLE_JSON
-
-                  # Make OIDC the default auth method on the login page
-                  bao auth tune -listing-visibility=unauth oidc/
-                  echo "OIDC auth configured."
-                else
-                  echo "OIDC discovery URL not yet reachable (Dex not ready) -- skipping."
-                  echo "It will be configured on the next vault-config reconciliation."
-                fi
-              else
-                echo "OIDC secret not yet available -- skipping OIDC configuration."
-                echo "It will be configured on the next vault-config reconciliation."
-              fi
+              # --- 6. OIDC auth (Dex) ---
+              # The maintainer's sign-in through Dex, its method and its
+              # `admin` role, are Crossplane managed resources now
+              # (providers/hetzner/apps/openbao/, monorepo#5328).
 
               # NOTE: the file audit device used to be enabled here at
               # runtime. OpenBao rejects that path -- `bao audit enable`
@@ -1764,85 +1594,9 @@ spec:
               # full shape (both `type` and `path` are required). No
               # runtime step is needed for OpenBao to start auditing.
 
-              # --- 7. Enable the Database secrets engine ---
-              if ! bao secrets list -format=json | grep -q '"database/"'; then
-                echo "Enabling database secrets engine..."
-                bao secrets enable database
-              else
-                echo "Database secrets engine already enabled."
-              fi
-
-              # --- 8. Database secrets engine: umami PostgreSQL static-role rotation ---
-              # OpenBao owns and rotates the 'umami' PostgreSQL user's password on
-              # a 7-day static-role schedule; ESO reads the current value via the
-              # VaultDynamicSecret generator in the umami namespace. The connection
-              # admin is the CNPG-managed postgres superuser (stable, not rotated),
-              # whose password is synced into KV by the umami db-superuser PushSecret.
-              UMAMI_DB_SUPER=$(bao kv get -mount=secret -field=postgres-password apps/umami/db 2>/dev/null || echo "")
-              if [ -n "$UMAMI_DB_SUPER" ]; then
-                # Writing the connection validates connectivity, so this fails
-                # until umami-db (CNPG, apps layer) is up. Treat that as expected
-                # on early passes -- Flux recreates this Job (force annotation)
-                # and the block succeeds once PostgreSQL is reachable.
-                echo "Configuring umami PostgreSQL database connection..."
-                if bao write database/config/umami-postgres \
-                  plugin_name=postgresql-database-plugin \
-                  allowed_roles="umami,umami-blue,umami-green" \
-                  connection_url="postgresql://{{username}}:{{password}}@umami-db-rw.umami.svc.cluster.local:5432/umami?sslmode=require" \
-                  username="postgres" \
-                  password="$UMAMI_DB_SUPER" 2>/dev/null; then
-
-                  # Create the static role only if absent: creation triggers an
-                  # initial rotation of the 'umami' user's password (the umami
-                  # ExternalSecret then picks it up). Guarding avoids re-rotating
-                  # on every idempotent Job re-run. App user only, never superuser.
-                  if ! bao read database/static-roles/umami >/dev/null 2>&1; then
-                    bao write database/static-roles/umami \
-                      db_name=umami-postgres \
-                      username="umami" \
-                      rotation_period="${umami_db_rotation_period:=168h}"
-                    echo "umami PostgreSQL static role created."
-                  else
-                    echo "umami PostgreSQL static role already exists."
-                  fi
-
-                  # Blue/green login colours (#4107). Rotating a static role
-                  # revokes its old password at once, so the app logs in as
-                  # whichever colour was rotated most recently while the other
-                  # colour stays valid for old pods; the umami-db-rotation
-                  # CronJob rotates only the idle (older) colour. Both are
-                  # NOLOGIN-owner `umami` members created by CNPG
-                  # (cluster.yaml), and every rotation also re-asserts
-                  # `SET role = 'umami'` so Prisma migrations keep creating
-                  # objects owned by `umami`. OpenBao requires a rotation_period;
-                  # 504h (21 days) is a BACKSTOP that never fires while the
-                  # weekly CronJob runs (each colour is rotated every 14 days)
-                  # and still bounds a credential's life if the CronJob stops.
-                  for COLOUR in blue green; do
-                    if bao read "database/static-roles/umami-$COLOUR" >/dev/null 2>&1; then
-                      echo "umami-$COLOUR static role already exists."
-                    elif bao write "database/static-roles/umami-$COLOUR" \
-                      db_name=umami-postgres \
-                      username="umami_$COLOUR" \
-                      rotation_period="${umami_db_colour_backstop_period:=504h}" \
-                      rotation_statements="ALTER ROLE \"{{name}}\" WITH PASSWORD '{{password}}'; ALTER ROLE \"{{name}}\" SET role = 'umami';"; then
-                      echo "umami-$COLOUR static role created."
-                    else
-                      # The login role is created by CNPG in the apps layer,
-                      # which reconciles AFTER this Job, and this Job re-runs
-                      # only when its spec changes. So the roles ship in their
-                      # own earlier deploy (#4324) and already exist when this
-                      # runs; a DR rebuild restores these static roles from the
-                      # raft snapshot instead.
-                      echo "umami_$COLOUR PostgreSQL role not ready yet -- skipping umami-$COLOUR."
-                    fi
-                  done
-                else
-                  echo "umami PostgreSQL not reachable yet -- skipping DB role config."
-                  echo "It will be configured on the next vault-config reconciliation."
-                fi
-              else
-                echo "umami PostgreSQL superuser credential not in KV yet -- skipping DB role config."
-              fi
+              # --- 7. Database secrets engine ---
+              # Its mount, the connection to Umami's PostgreSQL and the static
+              # roles that rotate Umami's logins are Crossplane managed resources
+              # now (providers/hetzner/apps/openbao/, monorepo#5328).
 
               echo "Vault configuration complete."
