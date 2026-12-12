@@ -11,6 +11,7 @@ import (
 
 func TestRustFSCopyPreflightBindsTheSuccessfulFirstStage(t *testing.T) {
 	stage := rustFSDetachedCopyFixture()
+	stage.AttemptDispatchSource = strings.Repeat("d", 40)
 	runID, err := strconv.ParseInt(stage.AttemptRun, 10, 64)
 	if err != nil {
 		t.Fatal(err)
@@ -23,7 +24,7 @@ func TestRustFSCopyPreflightBindsTheSuccessfulFirstStage(t *testing.T) {
 	valueObject(journal, "metadata")["resourceVersion"] = "1"
 	source := strings.Repeat("c", 40)
 	first := finishedMigrationRun{
-		ID: runID, Status: "completed", Conclusion: "success", Source: stage.AttemptSource,
+		ID: runID, Status: "completed", Conclusion: "success", Source: stage.AttemptDispatchSource,
 		Branch: "main", Event: "workflow_dispatch", Attempt: 1, Path: ".github/workflows/prepare-longhorn-v2-node.yaml",
 	}
 	rejectedRerun := first
@@ -33,7 +34,9 @@ func TestRustFSCopyPreflightBindsTheSuccessfulFirstStage(t *testing.T) {
 	failedFirst := first
 	failedFirst.Conclusion = "failure"
 	foreignFirst := first
-	foreignFirst.Source = source
+	foreignFirst.Source = stage.AttemptSource
+	foreignLatest := rejectedRerun
+	foreignLatest.Source = stage.AttemptSource
 
 	tests := []struct {
 		name          string
@@ -45,7 +48,8 @@ func TestRustFSCopyPreflightBindsTheSuccessfulFirstStage(t *testing.T) {
 		{"rejected rerun after success", rejectedRerun, first, true, true},
 		{"rerun still active", activeRerun, first, false, false},
 		{"first attempt failed", rejectedRerun, failedFirst, true, false},
-		{"first attempt from another source", rejectedRerun, foreignFirst, true, false},
+		{"first attempt from the runtime SHA", rejectedRerun, foreignFirst, true, false},
+		{"latest attempt from the runtime SHA", foreignLatest, first, false, false},
 	}
 	for _, trial := range tests {
 		t.Run(trial.name, func(t *testing.T) {

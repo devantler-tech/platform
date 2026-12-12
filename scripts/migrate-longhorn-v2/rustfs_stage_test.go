@@ -150,7 +150,9 @@ func TestRustFSStageRecoveryUsesThePriorDispatchSource(t *testing.T) {
 		fence := errors.New("fixture stops before a journal write")
 		c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
 			switch {
-			case data == nil && program == "kubectl" && len(args) > 2 && args[2] == "get":
+			case data == nil && program == "kubectl" && len(args) > 4 && args[2] == "get" && args[3] == "configmap" && args[4] == rustFSCopyJournalName:
+				return nil, nil
+			case data == nil && program == "kubectl" && len(args) > 4 && args[2] == "get" && args[3] == "configmap" && args[4] == rustFSStageRecordName:
 				return json.Marshal(cm)
 			case data == nil && program == "gh" && slices.Equal(args, []string{"api", "repos/devantler-tech/platform/actions/runs/" + old.AttemptRun + "/attempts/1"}):
 				return json.Marshal(object{"status": "completed", "conclusion": "failure", "head_sha": head, "head_branch": "main",

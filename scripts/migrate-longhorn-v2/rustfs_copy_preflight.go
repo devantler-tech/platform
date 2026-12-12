@@ -58,7 +58,7 @@ func (c client) readRustFSCopyPreflight(ctx context.Context, completedStage, run
 	if err != nil || stage.AttemptRun != completedStage || !stage.Detached {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
-	previous, err := readFirstFinishedRustFSRun(ctx, c, completedStage, stage.AttemptSource)
+	previous, err := readFirstFinishedRustFSRun(ctx, c, completedStage, stage.workflowSource())
 	if err != nil || previous.Conclusion != "success" {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
