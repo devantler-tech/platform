@@ -98,6 +98,10 @@ func main() {
 		_, authorization = authorizeOpenBaoAuditBackupObservation(os.Getenv)
 	case backupOpenBaoAuditOperation:
 		_, authorization = authorizeOpenBaoAuditBackup(os.Getenv)
+	case replayOpenBaoAuditOperation:
+		_, authorization = authorizeOpenBaoAuditReplay(os.Getenv)
+	case recoverOpenBaoAuditReplayOperation:
+		_, authorization = authorizeOpenBaoAuditReplayRecovery(os.Getenv)
 	case fleetDMStageOperation:
 		_, authorization = authorizeFleetDMStage(os.Getenv)
 	case fleetDMCutoverOperation, fleetDMResumeOperation, fleetDMRestoreOperation:
@@ -584,6 +588,27 @@ func main() {
 	if operation == backupOpenBaoAuditOperation {
 		c := client{run: execute, context: "admin@prod"}
 		if err := dispatchOpenBaoAuditBackup(ctx, c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == replayOpenBaoAuditOperation || operation == recoverOpenBaoAuditReplayOperation {
+		token := os.Getenv("HCLOUD_TOKEN")
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+			return readOpenBaoProviderVolume(ctx, nil, token, handle)
+		}
+		var err error
+		if operation == replayOpenBaoAuditOperation {
+			err = dispatchOpenBaoAuditReplay(ctx, c)
+		} else {
+			err = recoverOpenBaoAuditReplayOriginal(ctx, c)
+			if err == nil {
+				fmt.Println("OPENBAO_AUDIT_REPLAY_RECOVERY=VERIFIED original=DETACHED_RETAINED scope=RECLAIMED")
+			}
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

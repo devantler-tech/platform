@@ -118,6 +118,8 @@ name: Prepare Longhorn V2 Migration
             observe-openbao-audit-archive,
             observe-openbao-audit-backup,
             backup-openbao-audit,
+            replay-openbao-audit,
+            recover-openbao-audit-replay,
             copy-codex-sign-in-v2,
           ]
       node:
@@ -506,6 +508,14 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^backup-openbao-audit:openbao-[012]:[0-9a-f]{64}$ ]]
               ;;
+            replay-openbao-audit)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^replay-openbao-audit:openbao-[012]:[1-9][0-9]{0,18}:[a-f0-9]{64}$ ]]
+              ;;
+            recover-openbao-audit-replay)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^recover-openbao-audit-replay:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
+              ;;
             retain-provider-source)
               existing_targets='(observability|openbao|kube-system|customer-identity|business-site)/[a-z0-9][-a-z0-9.]*'
               provider_targets="(${existing_targets}|fleetdm/data-fleetdm-mysql-0)"
@@ -657,12 +667,19 @@ jobs:
               inputs.operation != 'migrate-fleetdm-mysql-v2' && inputs.operation != 'resume-fleetdm-mysql-v2' &&
               inputs.operation != 'restore-fleetdm-mysql-original' &&
               inputs.operation != 'observe-orphaned-spire-storage' && inputs.operation != 'retire-orphaned-spire-storage' &&
-              inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' }}
+              inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' &&
+              inputs.operation != 'replay-openbao-audit' && inputs.operation != 'recover-openbao-audit-replay' }}
         env:
           GH_TOKEN: ${{ github.token }}
           LONGHORN_RUNTIME_INVENTORY_SOURCE: ${{ steps.recovery-source.outputs.sha }}
           LONGHORN_FLEETDM_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
           LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Replay or recover the confirmed OpenBao audit archive
+        if: ${{ inputs.operation == 'replay-openbao-audit' || inputs.operation == 'recover-openbao-audit-replay' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Verify the confirmed orphaned SPIRE storage record
         if: ${{ inputs.operation == 'observe-orphaned-spire-storage' || inputs.operation == 'retire-orphaned-spire-storage' }}

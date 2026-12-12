@@ -131,6 +131,18 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		if fields == nil || fields[1] != originalRun || originalRun == getenv("GITHUB_RUN_ID") {
 			return nil, nil, errors.New("protected OpenBao stage retirement admission dispatch is unverified")
 		}
+	case getenv("LONGHORN_V2_OPERATION") == "replay-openbao-audit":
+		operation, confirmation = "replay-openbao-audit", getenv("LONGHORN_V2_CONFIRM")
+		fields := openBaoAuditReplayConfirm.FindStringSubmatch(confirmation)
+		if originalRun != "" || fields == nil || fields[1] == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected OpenBao audit replay admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "recover-openbao-audit-replay":
+		operation, confirmation = "recover-openbao-audit-replay", getenv("LONGHORN_V2_CONFIRM")
+		fields := openBaoAuditRecoveryConfirm.FindStringSubmatch(confirmation)
+		if fields == nil || fields[1] != originalRun || originalRun == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected OpenBao audit replay recovery inventory is unverified")
+		}
 	case getenv("LONGHORN_V2_OPERATION") == "copy-codex-sign-in-v2":
 		operation, confirmation = "copy-codex-sign-in-v2", getenv("LONGHORN_V2_CONFIRM")
 		if originalRun != "" || !codexSignInCopyConfirm.MatchString(confirmation) {
@@ -222,6 +234,10 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		scope = directOpenBaoCreate
 	case "retire-openbao-stage":
 		scope = directOpenBaoStageRetirement
+	case "replay-openbao-audit":
+		scope = directCreateScope(openBaoAuditReplayScopePrefix + getenv("GITHUB_RUN_ID"))
+	case "recover-openbao-audit-replay":
+		scope = directOpenBaoAuditRecoveryRead
 	case "copy-codex-sign-in-v2":
 		scope = directCodexSignInCopy
 	case "migrate-fleetdm-mysql-v2", "resume-fleetdm-mysql-v2":
@@ -292,22 +308,28 @@ func newProductionClient(raw *clientcmdapi.Config) (*http.Client, *url.URL, erro
 type directCreateScope string
 
 const (
-	directReclaimCreate          directCreateScope = "reclaim"
-	directUmamiCreate            directCreateScope = "umami"
-	directWeddingCreate          directCreateScope = "wedding-app"
-	directKeeperCreate           directCreateScope = "keeper"
-	directIdentityCreate         directCreateScope = "customer-identity"
-	directPortalCreate           directCreateScope = "business-site"
-	directOpenBaoCreate          directCreateScope = "openbao"
-	directOpenBaoStageRetirement directCreateScope = "openbao-stage-retirement"
-	directCodexSignInCopy        directCreateScope = "codex-sign-in"
-	directFleetDMCreate          directCreateScope = "fleetdm"
+	directReclaimCreate            directCreateScope = "reclaim"
+	directUmamiCreate              directCreateScope = "umami"
+	directWeddingCreate            directCreateScope = "wedding-app"
+	directKeeperCreate             directCreateScope = "keeper"
+	directIdentityCreate           directCreateScope = "customer-identity"
+	directPortalCreate             directCreateScope = "business-site"
+	directOpenBaoCreate            directCreateScope = "openbao"
+	directOpenBaoStageRetirement   directCreateScope = "openbao-stage-retirement"
+	directCodexSignInCopy          directCreateScope = "codex-sign-in"
+	directFleetDMCreate            directCreateScope = "fleetdm"
+	directOpenBaoAuditRecoveryRead directCreateScope = "openbao-audit-recovery-read"
 )
 
 var corootKeeperCutoverConfirm = regexp.MustCompile(`^migrate-coroot-keeper-v2:[0-2]:[a-f0-9]{64}$`)
 var openBaoPairCutoverConfirm = regexp.MustCompile(`^migrate-openbao-v2-pair:openbao-[0-2]:[a-f0-9]{64}(?::([1-9][0-9]{0,18}))?$`)
 var openBaoPairResumeConfirm = regexp.MustCompile(`^resume-openbao-v2-pair:openbao-[0-2]:[a-f0-9]{64}:([1-9][0-9]{0,18})$`)
 var openBaoStageRetirementConfirm = regexp.MustCompile(`^retire-openbao-stage:openbao-[0-2]:([1-9][0-9]{0,18}):(data|audit)$`)
+var openBaoAuditReplayConfirm = regexp.MustCompile(`^replay-openbao-audit:openbao-[0-2]:([1-9][0-9]{0,18}):[a-f0-9]{64}$`)
+var openBaoAuditRecoveryConfirm = regexp.MustCompile(`^recover-openbao-audit-replay:([1-9][0-9]{0,18}):[a-f0-9]{40}:[a-f0-9]{64}$`)
+
+const openBaoAuditReplayScopePrefix = "openbao-audit-replay:"
+
 var openBaoStageReclaimPV = regexp.MustCompile(`^/api/v1/persistentvolumes/pvc-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
 var codexSignInCopyConfirm = regexp.MustCompile(`^copy-codex-sign-in-v2:[a-f0-9]{64}:prod-worker-[123]$`)
 var fleetDMCutoverConfirm = regexp.MustCompile(`^migrate-fleetdm-mysql-v2:([1-9][0-9]{0,18}):[a-f0-9]{40}:[a-f0-9]{64}$`)
@@ -408,7 +430,8 @@ func (scope directCreateScope) permits(path string) bool {
 	case directFleetDMCreate:
 		return path == "/api/v1/namespaces/fleetdm/pods" || path == "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
 	default:
-		return false
+		run, audit := strings.CutPrefix(string(scope), openBaoAuditReplayScopePrefix)
+		return audit && runPattern.MatchString(run) && path == "/api/v1/namespaces/openbao-audit-restore-"+run+"/pods"
 	}
 }
 
