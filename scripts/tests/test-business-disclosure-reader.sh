@@ -139,7 +139,7 @@ valid_policy() {
 }
 
 valid_role "${role}" || fail 'role must bind one exact identity and one read-only policy with a bounded lifetime'
-valid_policy "${policy}" || fail 'policy must read only the selected disclosure, mail, billing and Google calendar entries'
+valid_policy "${policy}" || fail 'policy must read only the selected disclosure, mail, billing, company checkout and Google calendar entries'
 
 for kind in role policy; do
   if [ "${kind}" = role ]; then value="${role}"; else value="${policy}"; fi
@@ -178,6 +178,9 @@ for change in \
   '.path["secret/data/apps/business-site/numina"].capabilities += ["update"]' \
   '.path["secret/data/apps/business-site/stripe"].capabilities += ["create"]' \
   '.path["secret/metadata/apps/business-site/stripe"] = {"capabilities": ["read", "list"]}' \
+  '.path["secret/data/apps/business-site/stripe-test"].capabilities += ["update"]' \
+  '.path["secret/metadata/apps/business-site/stripe-test"] = {"capabilities": ["list"]}' \
+  'del(.path["secret/data/apps/business-site/stripe-test"])' \
   '.path["secret/data/apps/business-site/portal-calendar-google"].capabilities += ["update"]' \
   '.path["secret/metadata/apps/business-site/portal-calendar-google"] = {"capabilities": ["list"]}' \
   'del(.path["secret/data/apps/business-site/portal-calendar-google"])' \
