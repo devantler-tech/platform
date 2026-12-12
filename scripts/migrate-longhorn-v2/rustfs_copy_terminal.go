@@ -5,6 +5,8 @@ import (
 	"errors"
 )
 
+var errRustFSV2ProcessChanged = errors.New("RustFS restarted before the first routed process could be verified")
+
 // A journal write can succeed before the initiating workflow reads it back.
 // Check the recorded result without rebinding a completed attempt or replaying
 // any write. Normal client writes are allowed after the verified transfer.
@@ -66,14 +68,25 @@ func (c client) confirmRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, 
 }
 
 func (c client) verifyRustFSExposedV2(ctx context.Context, r rustFSCopyRecord, storage cnpgStorageEnvironment) error {
+	if r.Phase == "v2-verified" {
+		if err := c.verifyRustFSWitnessedProcess(ctx, r); err != nil {
+			return errors.Join(errReadinessTerminal, err)
+		}
+	}
 	before, err := c.readRustFSV2Serving(ctx, r, storage, true)
 	if err != nil {
 		return err
+	}
+	if r.Phase == "v2-verified" && !r.witnessedV2Process(before) {
+		return errors.Join(errReadinessTerminal, errRustFSV2ProcessChanged)
 	}
 	if err := c.verifyRustFSObjectRead(ctx, before.Pod); err != nil {
 		return err
 	}
 	after, err := c.readRustFSV2Serving(ctx, r, storage, true)
+	if err == nil && r.Phase == "v2-verified" && !r.witnessedV2Process(after) {
+		return errors.Join(errReadinessTerminal, errRustFSV2ProcessChanged)
+	}
 	if err != nil || after != before {
 		return errors.Join(err, errRustFSCopy)
 	}

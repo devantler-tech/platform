@@ -151,6 +151,40 @@ func (c client) openRustFSService(ctx context.Context, r rustFSCopyRecord) error
 	if err := sourceCurrent(ctx, c.run, r.AttemptSource); err != nil {
 		return err
 	}
+	return c.patchRustFSServiceOpen(ctx, service)
+}
+
+func (c client) openRustFSServiceToVerifiedV2(ctx context.Context, r rustFSCopyRecord) error {
+	service, paused, err := c.observeRustFSService(ctx, r)
+	if err != nil || !paused || r.Phase != "v2-verified" || r.RetainedClaimFence.BindingUID == "" {
+		return errors.Join(err, errRustFSCopy)
+	}
+	if err := sourceCurrent(ctx, c.run, r.AttemptSource); err != nil {
+		return err
+	}
+	if err := c.verifyRustFSWitnessedProcess(ctx, r); err != nil {
+		return err
+	}
+	return c.patchRustFSServiceOpen(ctx, service)
+}
+
+func (c client) verifyRustFSWitnessedProcess(ctx context.Context, r rustFSCopyRecord) error {
+	pod, err := c.get(ctx, "pod", rustFSNamespace, r.ServingPod.Name, true)
+	if err != nil {
+		return err
+	}
+	if !recoveredNativeObject(pod, "v1", "Pod", rustFSNamespace) ||
+		!podReferencesClaim(pod, rustFSTarget) || podReferencesClaim(pod, rustFSClaim) {
+		return errRustFSV2ProcessChanged
+	}
+	process, err := rustFSRunningProcess(pod)
+	if err != nil || !r.witnessedV2Process(rustFSV2Serving{Pod: benchmarkIdentity(pod), Process: process}) {
+		return errors.Join(err, errRustFSV2ProcessChanged)
+	}
+	return nil
+}
+
+func (c client) patchRustFSServiceOpen(ctx context.Context, service object) error {
 	annotations := maps.Clone(valueObject(service, "metadata", "annotations"))
 	delete(annotations, rustFSServiceHold)
 	return c.patch(ctx, "service", rustFSNamespace, service,

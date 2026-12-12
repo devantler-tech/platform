@@ -105,6 +105,13 @@ func (c client) rustFSCopyActivationStep(ctx context.Context, cm object, r rustF
 		return c.advanceRustFSCopy(ctx, cm, r, next)
 	}
 	if value(deployment, "spec", "replicas") == float64(0) {
+		selected, err := c.findRustFSActivationReplicaSet(ctx, deployment, r)
+		if err != nil {
+			return err
+		}
+		if r.ActivationReplacement != (benchmarkResource{}) || benchmarkIdentity(selected) != r.ActivationReplicaSet {
+			return c.rebindRustFSActivationReplicaSet(ctx, cm, r, deployment, selected, policy)
+		}
 		edits, err := c.prepareRustFSV2Scale(ctx, r, deployment, policy)
 		if err != nil {
 			return err
@@ -116,7 +123,7 @@ func (c client) rustFSCopyActivationStep(ctx context.Context, cm object, r rustF
 		}
 		return c.patch(ctx, "deployment", rustFSNamespace, deployment, edits...)
 	}
-	if r.Phase != "v2-start-requested" {
+	if r.Phase != "v2-start-requested" || r.ActivationReplacement != (benchmarkResource{}) {
 		return errRustFSCopy
 	}
 	return c.finishRustFSV2Replica(ctx, cm, r, policy)
@@ -224,6 +231,7 @@ func (c client) finishRustFSV2Replica(ctx context.Context, cm object, r rustFSCo
 	}
 	next := r
 	next.Phase, next.ServingPod = "v2-verified", serving.Pod
+	next.ServingContainer, next.V2ObjectWitness = serving.Process.Container, serving.Witness
 	return c.advanceRustFSCopy(ctx, cm, r, next)
 }
 
@@ -274,18 +282,25 @@ func (c client) exposeRustFSVerifiedV2(ctx context.Context, cm object, r rustFSC
 		}); err != nil {
 			return err
 		}
-		if verified.Pod != r.ServingPod {
+		if !r.witnessedV2Process(verified) || verified.Witness != r.V2ObjectWitness {
 			next := r
 			next.ServingPod = verified.Pod
+			next.ServingContainer, next.V2ObjectWitness = verified.Process.Container, verified.Witness
 			return c.advanceRustFSCopy(ctx, cm, r, next)
 		}
-		if err := c.openRustFSService(ctx, r); err != nil {
+		if err := c.openRustFSServiceToVerifiedV2(ctx, r); err != nil {
 			return err
 		}
 	}
 	if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
 		return c.verifyRustFSExposedV2(ctx, r, storage)
 	}); err != nil {
+		if errors.Is(err, errRustFSV2ProcessChanged) {
+			// A container can restart while the Service patch is in flight.
+			// Restore the hold before recording any new process witness.
+			_, holdErr := c.pauseRustFSService(ctx, r)
+			return holdErr
+		}
 		return err
 	}
 	if err := c.removeRustFSCopyFence(ctx, r, rustFSHelmProgressFence(r), r.HelmFence); err != nil {

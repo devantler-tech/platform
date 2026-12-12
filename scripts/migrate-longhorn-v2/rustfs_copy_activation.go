@@ -51,6 +51,7 @@ func rustFSActivationReplicaSet(rs, deployment object, r rustFSCopyRecord) bool 
 
 func rustFSStartV2DeploymentChanges(deployment, rs object, r rustFSCopyRecord) ([]object, error) {
 	if !r.valid() || (r.Phase != "activation-requested" && r.Phase != "v2-start-requested") ||
+		r.ActivationReplacement != (benchmarkResource{}) || benchmarkIdentity(rs) != r.ActivationReplicaSet ||
 		!rustFSActivationTemplate(deployment, r) || !rustFSActivationReplicaSet(rs, deployment, r) {
 		return nil, errRustFSCopy
 	}

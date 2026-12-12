@@ -576,9 +576,9 @@ func main() {
 			os.Exit(1)
 		}
 		if operation == rustFSRestoreOperation {
-			fmt.Println("RUSTFS_ORIGINAL_SERVING=VERIFIED authenticatedObjectRead=MATCHED destination=DETACHED")
+			fmt.Println("RUSTFS_ORIGINAL_SERVING=VERIFIED authenticatedObjectRead=VERIFIED destination=DETACHED")
 		} else {
-			fmt.Println("RUSTFS_V2_SERVING=VERIFIED replicaDomains=3 authenticatedObjectRead=MATCHED original=RETAINED")
+			fmt.Println("RUSTFS_V2_SERVING=VERIFIED replicaDomains=3 authenticatedObjectRead=VERIFIED original=RETAINED")
 		}
 		return
 	}

@@ -22,6 +22,9 @@ func rustFSOriginalRestorePodTemplate(controller object, r rustFSCopyRecord) boo
 }
 
 func rustFSCanRestoreStoppedOriginal(r rustFSCopyRecord) bool {
+	if r.ActivationReplacement != (benchmarkResource{}) {
+		return false
+	}
 	return r.valid() && (r.Phase == "source-stop-requested" || r.Exited > 0 && rustFSStoppedBeforeV2(r.Phase))
 }
 

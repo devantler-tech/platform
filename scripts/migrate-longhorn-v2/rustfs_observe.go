@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 )
@@ -81,6 +82,11 @@ func readRustFSSourceWithRelease(ctx context.Context, c client, releaseOK func(o
 }
 
 func readRustFSSourceWithRoute(ctx context.Context, c client, releaseOK func(object) bool, exposed bool) (rustFSSource, error) {
+	return readRustFSSourceWithDeployment(ctx, c, releaseOK, rustFSDeploymentReady, exposed, benchmarkResource{})
+}
+
+func readRustFSSourceWithDeployment(ctx context.Context, c client, releaseOK, deploymentOK func(object) bool, exposed bool,
+	ownedReadOnlyMarker benchmarkResource) (rustFSSource, error) {
 	var o rustFSObjects
 	var zero rustFSSource
 	for _, read := range []struct {
@@ -111,6 +117,11 @@ func readRustFSSourceWithRoute(ctx context.Context, c client, releaseOK func(obj
 	if o.pods, err = c.list(ctx, "pods", rustFSNamespace); err != nil {
 		return zero, err
 	}
+	if ownedReadOnlyMarker != (benchmarkResource{}) {
+		o.pods = slices.DeleteFunc(o.pods, func(pod object) bool {
+			return benchmarkIdentity(pod) == ownedReadOnlyMarker
+		})
+	}
 	pod, err := rustFSServingPod(o.pods)
 	if err != nil {
 		return zero, err
@@ -135,7 +146,7 @@ func readRustFSSourceWithRoute(ctx context.Context, c client, releaseOK func(obj
 			return zero, err
 		}
 	}
-	return rustFSSourceIdentityWithRoute(o, releaseOK, exposed)
+	return rustFSSourceIdentityWithDeployment(o, releaseOK, deploymentOK, exposed)
 }
 
 func rustFSSourceIdentity(o rustFSObjects) (rustFSSource, error) {
@@ -147,8 +158,12 @@ func rustFSSourceIdentityWithRelease(o rustFSObjects, releaseOK func(object) boo
 }
 
 func rustFSSourceIdentityWithRoute(o rustFSObjects, releaseOK func(object) bool, exposed bool) (rustFSSource, error) {
+	return rustFSSourceIdentityWithDeployment(o, releaseOK, rustFSDeploymentReady, exposed)
+}
+
+func rustFSSourceIdentityWithDeployment(o rustFSObjects, releaseOK, deploymentOK func(object) bool, exposed bool) (rustFSSource, error) {
 	var zero rustFSSource
-	if !releaseOK(o.release) || !rustFSDeploymentReady(o.deployment) ||
+	if !releaseOK(o.release) || !deploymentOK(o.deployment) ||
 		!recoveredNativeObject(o.replicaSet, "apps/v1", "ReplicaSet", rustFSNamespace) ||
 		!cnpgOperatorOwner(o.replicaSet, "Deployment", o.deployment) {
 		return zero, errRustFSSource

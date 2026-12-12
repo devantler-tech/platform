@@ -69,7 +69,7 @@ func (c client) rebindRustFSCopyAttempt(ctx context.Context, input rustFSCopyInp
 	record, err := readRustFSCopyRecord(cm)
 	if err != nil || record.Stage.AttemptRun != input.StageRun || record.AttemptRun != input.PriorAttempt ||
 		record.Phase == "serving-v2" || record.Phase == "original-serving" ||
-		(restoringOriginal && !rustFSCanRestoreStoppedOriginal(record) && (!record.EarlyRestore || !rustFSCanRestoreBeforeStop(record))) ||
+		(restoringOriginal && !rustFSCanRestoreStoppedOriginal(record) && !rustFSCanRestoreBeforeStop(record)) ||
 		(!restoringOriginal && record.Restore.Requested) ||
 		record.Restore.Pod != (benchmarkResource{}) {
 		return errors.Join(err, errRustFSCopy)
@@ -143,7 +143,10 @@ func (c client) advanceRustFSCopyOperation(ctx context.Context, cm object, recor
 }
 
 func (c client) requestRustFSEarlyRestore(ctx context.Context, cm object, r rustFSCopyRecord) error {
-	if _, err := c.readRustFSUnstoppedOriginal(ctx, r); err != nil {
+	if !rustFSCanRestoreBeforeStop(r) || r.EarlyRestore {
+		return errRustFSCopy
+	}
+	if _, _, err := c.readRustFSUnstoppedOriginal(ctx, r); err != nil {
 		return err
 	}
 	next := r
@@ -151,17 +154,19 @@ func (c client) requestRustFSEarlyRestore(ctx context.Context, cm object, r rust
 	if err := c.advanceRustFSCopy(ctx, cm, r, next); err != nil {
 		return err
 	}
-	fresh, err := c.get(ctx, "configmap", "longhorn-system", rustFSCopyJournalName, false)
-	if err != nil || benchmarkIdentity(fresh) != benchmarkIdentity(cm) {
-		return errors.Join(err, errRustFSCopy)
+	for range 4 {
+		current, err := c.get(ctx, "configmap", "longhorn-system", rustFSCopyJournalName, false)
+		observed, decodeErr := readRustFSCopyRecord(current)
+		if err != nil || decodeErr != nil || benchmarkIdentity(current) != benchmarkIdentity(cm) ||
+			observed.Run != r.Run || observed.AttemptRun != r.AttemptRun || observed.AttemptSource != r.AttemptSource || !observed.EarlyRestore {
+			return errors.Join(err, decodeErr, errRustFSCopy)
+		}
+		if observed.Phase == "original-serving" {
+			return nil
+		}
+		if err := c.restoreRustFSBeforeStop(ctx, current, observed); err != nil {
+			return err
+		}
 	}
-	if err := c.restoreRustFSBeforeStop(ctx, fresh, next); err != nil {
-		return err
-	}
-	cleaned, err := c.get(ctx, "configmap", "longhorn-system", rustFSCopyJournalName, false)
-	if err != nil || benchmarkIdentity(cleaned) != benchmarkIdentity(fresh) {
-		return errors.Join(err, errRustFSCopy)
-	}
-	next.EarlyCleanupComplete = true
-	return c.restoreRustFSBeforeStop(ctx, cleaned, next)
+	return errRustFSCopy
 }

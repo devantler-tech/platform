@@ -1,6 +1,76 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestRustFSFirstV2RouteRequiresTheWitnessedContainer(t *testing.T) {
+	for _, restarted := range []bool{false, true} {
+		t.Run(map[bool]string{false: "witnessed", true: "restarted in the same Pod"}[restarted], func(t *testing.T) {
+			_, r := rustFSActivationFixture(t)
+			r.Phase = "v2-verified"
+			r.RetainedClaimFence.BindingUID = rustFSFixtureUID(31)
+			pod := rustFSServingFixture().pods[0]
+			r.ServingPod = benchmarkIdentity(pod)
+			container := value(pod, "spec", "containers").([]any)[0].(object)
+			for _, volume := range value(pod, "spec", "volumes").([]any) {
+				if claim := valueObject(volume.(object), "persistentVolumeClaim"); text(claim, "claimName") == rustFSClaim {
+					claim["claimName"] = rustFSTarget
+				}
+			}
+			original, err := rustFSRunningProcess(pod)
+			if err != nil || text(container, "name") != rustFSWorkload {
+				t.Fatal("invalid fixture", err)
+			}
+			r.ServingContainer = original.Container
+			if restarted {
+				value(pod, "status", "containerStatuses").([]any)[0].(object)["containerID"] = "containerd://" + strings.Repeat("d", 64)
+			}
+			selector := rustFSServiceTarget()
+			selector[rustFSServiceHold] = r.Run
+			service := rustFSObject("v1", "Service", rustFSNamespace, rustFSWorkload, 29,
+				object{"type": "ClusterIP", "clusterIP": "10.96.0.10", "selector": selector}, nil)
+			valueObject(service, "metadata")["annotations"] = object{
+				"meta.helm.sh/release-name": rustFSRelease, "meta.helm.sh/release-namespace": rustFSNamespace,
+				rustFSServiceHold: r.Run + ":" + r.Source,
+			}
+			patched := false
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if program == "git" {
+					return []byte(r.AttemptSource + "\trefs/heads/main\n"), nil
+				}
+				cmd := strings.Join(args[2:], " ")
+				switch {
+				case cmd == "get service rustfs --output=json --namespace=ate-system":
+					return json.Marshal(service)
+				case cmd == "get pod "+r.ServingPod.Name+" --output=json --namespace=ate-system --ignore-not-found":
+					return json.Marshal(pod)
+				case strings.HasPrefix(cmd, "patch service rustfs "):
+					patched = true
+					if !strings.Contains(string(data), r.Service.UID) {
+						t.Fatalf("the patch must compare the exact Service: %s", data)
+					}
+					return nil, nil
+				default:
+					t.Fatalf("unexpected command: %s %v", program, args)
+					return nil, nil
+				}
+			}}
+			err = c.openRustFSServiceToVerifiedV2(t.Context(), r)
+			if restarted {
+				if patched || !errors.Is(err, errRustFSV2ProcessChanged) {
+					t.Fatalf("a new container must not receive the old witness: patched=%t, err=%v", patched, err)
+				}
+			} else if err != nil || !patched {
+				t.Fatalf("the witnessed writer must be eligible: patched=%t, err=%v", patched, err)
+			}
+		})
+	}
+}
 
 func TestRustFSServiceFenceAcceptsOnlyTheOwnedSelector(t *testing.T) {
 	tests := []struct {

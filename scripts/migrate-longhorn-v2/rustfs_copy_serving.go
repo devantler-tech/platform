@@ -10,6 +10,7 @@ type rustFSV2Serving struct {
 	Pod, ReplicaSet, Attachment, Endpoint benchmarkResource
 	Node, Address                         string
 	Process                               rustFSProcess
+	Witness                               string
 }
 
 func (c client) proveRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, storage cnpgStorageEnvironment) (rustFSV2Serving, error) {
@@ -24,18 +25,33 @@ func (c client) proveRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, st
 	if err != nil {
 		return zero, err
 	}
+	// The cold copy checksum covers the final cleanly stopped source. A
+	// pre-stop object sample can legitimately predate an accepted client write.
 	witness, err := c.rustFSObjectWitness(ctx, before.Pod)
-	if err != nil || witness != r.ObjectWitness {
+	if err != nil {
 		return zero, errors.Join(err, errRustFSObjectStore)
 	}
 	after, err := c.readRustFSV2Serving(ctx, r, storage, false)
 	if err != nil || after != before {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
+	again, err := c.rustFSObjectWitness(ctx, before.Pod)
+	if err != nil || again != witness {
+		return zero, errors.Join(err, errRustFSObjectStore)
+	}
+	final, err := c.readRustFSV2Serving(ctx, r, storage, false)
+	if err != nil || final != before {
+		return zero, errors.Join(err, errRustFSCopy)
+	}
 	if err := sourceCurrent(ctx, c.run, r.AttemptSource); err != nil {
 		return zero, err
 	}
-	return after, nil
+	final.Witness = witness
+	return final, nil
+}
+
+func (r rustFSCopyRecord) witnessedV2Process(serving rustFSV2Serving) bool {
+	return serving.Pod == r.ServingPod && serving.Process.Container == r.ServingContainer
 }
 
 func (c client) readRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, storage cnpgStorageEnvironment, exposed bool) (rustFSV2Serving, error) {

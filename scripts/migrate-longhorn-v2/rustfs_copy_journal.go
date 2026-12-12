@@ -26,6 +26,8 @@ type rustFSCopyRecord struct {
 	ActivationFence                        benchmarkFenceReceipt
 	RetainedClaimFence                     benchmarkFenceReceipt
 	ActivationReplicaSet, ServingPod       benchmarkResource
+	ActivationReplacement                  benchmarkResource `json:",omitzero"`
+	ServingContainer, V2ObjectWitness      string
 	Backup                                 rustFSBackupReceipt
 	Restore                                rustFSOriginalRestore
 	Digest, ObjectWitness, ReleaseSpec     string
@@ -92,6 +94,20 @@ func (r rustFSCopyRecord) valid() bool {
 			(r.Phase != "v2-verified" && r.Phase != "serving-v2")) {
 		return false
 	}
+	if r.ServingPod == zero {
+		if r.ServingContainer != "" || r.V2ObjectWitness != "" {
+			return false
+		}
+	} else if !postgresContainerID.MatchString(r.ServingContainer) || r.ServingContainer == r.Original.Container ||
+		!retentionDigest.MatchString(r.V2ObjectWitness) {
+		return false
+	}
+	if r.ActivationReplacement != zero && ((r.Phase != "activation-requested" && r.Phase != "v2-start-requested") ||
+		r.Restore.Requested || r.ActivationFence.BindingUID == "" ||
+		!stageResourceMatches(r.ActivationReplacement, r.ActivationReplacement.Name, rustFSNamespace) ||
+		r.ActivationReplacement.UID == r.ActivationReplicaSet.UID || r.ActivationReplacement.UID == r.Original.ReplicaSet.UID) {
+		return false
+	}
 	switch r.Phase {
 	case "qualified":
 		return r.Marker == zero && r.stopFenceReceipts() == [4]benchmarkFenceReceipt{}
@@ -156,6 +172,15 @@ func (r rustFSCopyRecord) accepts(next rustFSCopyRecord) bool {
 	}
 	if r.Restore.Requested {
 		return false
+	}
+	if r.ActivationReplacement != (benchmarkResource{}) {
+		expected.ActivationReplicaSet = r.ActivationReplacement
+		expected.ActivationReplacement = benchmarkResource{}
+		return expected == next
+	}
+	if next.ActivationReplacement != (benchmarkResource{}) {
+		expected.ActivationReplacement = next.ActivationReplacement
+		return expected == next
 	}
 	if rustFSCanRestoreBeforeStop(r) {
 		switch {
@@ -236,6 +261,7 @@ func (r rustFSCopyRecord) accepts(next rustFSCopyRecord) bool {
 		}
 	case "v2-start-requested":
 		expected.Phase, expected.ServingPod = "v2-verified", next.ServingPod
+		expected.ServingContainer, expected.V2ObjectWitness = next.ServingContainer, next.V2ObjectWitness
 	case "v2-verified":
 		if r.RetainedClaimFence.BindingUID == "" {
 			if !extendRustFSCopyFence(r.RetainedClaimFence, next.RetainedClaimFence) {
@@ -244,6 +270,7 @@ func (r rustFSCopyRecord) accepts(next rustFSCopyRecord) bool {
 			expected.RetainedClaimFence = next.RetainedClaimFence
 		} else if next.Phase == r.Phase {
 			expected.ServingPod = next.ServingPod
+			expected.ServingContainer, expected.V2ObjectWitness = next.ServingContainer, next.V2ObjectWitness
 		} else {
 			expected.Phase = "serving-v2"
 		}

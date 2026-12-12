@@ -48,16 +48,16 @@ func (c client) advanceRustFSOriginalRestore(ctx context.Context, cm object, r r
 	if r.EarlyRestore {
 		return c.restoreRustFSBeforeStop(ctx, cm, r)
 	}
+	if !r.Restore.Requested && rustFSCanRestoreBeforeStop(r) {
+		if _, _, err := c.readRustFSUnstoppedOriginal(ctx, r); err == nil {
+			return c.requestRustFSEarlyRestore(ctx, cm, r)
+		}
+		return c.recordRustFSStoppedOriginalRestore(ctx, cm, r)
+	}
 	if !rustFSCanRestoreStoppedOriginal(r) {
 		return errRustFSCopy
 	}
 	if !r.Restore.Requested {
-		if r.Phase == "source-stop-requested" {
-			if _, err := c.readRustFSUnstoppedOriginal(ctx, r); err == nil {
-				return c.requestRustFSEarlyRestore(ctx, cm, r)
-			}
-			return c.recordRustFSStoppedOriginalRestore(ctx, cm, r)
-		}
 		// Restarting the retained original uses its verified native binding,
 		// detached storage and ownership fence. It reads no offsite backup.
 		next := r

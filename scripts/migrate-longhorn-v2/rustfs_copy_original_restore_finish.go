@@ -61,6 +61,11 @@ func (c client) finishRustFSOriginalRestore(ctx context.Context, cm object, r ru
 	if err := c.restoreRustFSOriginalRelease(ctx, r); err != nil {
 		return err
 	}
+	if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
+		return c.releaseRustFSOriginalDeploymentOwner(ctx, r)
+	}); err != nil {
+		return err
+	}
 	if err := waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
 		var err error
 		original, err = c.proveRustFSOriginalRestored(ctx, r, false, false)
@@ -73,9 +78,26 @@ func (c client) finishRustFSOriginalRestore(ctx context.Context, cm object, r ru
 	return c.advanceRustFSCopy(ctx, cm, r, next)
 }
 
-func (c client) proveRustFSOriginalRestored(ctx context.Context, r rustFSCopyRecord, allowPaused, requireMatchingWitness bool) (rustFSSource, error) {
+func (c client) releaseRustFSOriginalDeploymentOwner(ctx context.Context, r rustFSCopyRecord) error {
+	deployment, err := c.get(ctx, "deployment", rustFSNamespace, rustFSWorkload, false)
+	if err != nil || !rustFSDeploymentReady(deployment) || benchmarkIdentity(deployment) != r.Original.Deployment {
+		return errors.Join(err, errRustFSCopy)
+	}
+	owner := value(deployment, "metadata", "annotations", rustFSCopyOwner)
+	if owner == nil {
+		return nil
+	}
+	if owner != r.Run+":"+r.Source || sourceCurrent(ctx, c.run, r.AttemptSource) != nil {
+		return errors.Join(errReadinessTerminal, errRustFSCopy)
+	}
+	return c.patch(ctx, "deployment", rustFSNamespace, deployment,
+		object{"op": "test", "path": rustFSDeploymentOwnerPath, "value": owner},
+		object{"op": "remove", "path": rustFSDeploymentOwnerPath})
+}
+
+func (c client) proveRustFSOriginalRestored(ctx context.Context, r rustFSCopyRecord, allowPaused, held bool) (rustFSSource, error) {
 	var zero rustFSSource
-	if requireMatchingWitness {
+	if held {
 		if err := c.verifyRustFSServicePaused(ctx, r); err != nil {
 			return zero, err
 		}
@@ -84,7 +106,11 @@ func (c client) proveRustFSOriginalRestored(ctx context.Context, r rustFSCopyRec
 		return rustFSRecordedRelease(release, r) &&
 			(rustFSReleaseReady(release) || (allowPaused && rustFSOwnsRecordedPause(release, r)))
 	}
-	before, err := readRustFSSourceWithRoute(ctx, c, releaseReady, !requireMatchingWitness)
+	deploymentReady := func(deployment object) bool {
+		return rustFSDeploymentReady(deployment) &&
+			(allowPaused || value(deployment, "metadata", "annotations", rustFSCopyOwner) == nil)
+	}
+	before, err := readRustFSSourceWithDeployment(ctx, c, releaseReady, deploymentReady, !held, benchmarkResource{})
 	if err != nil || before.Claim != r.Original.Claim || before.PV != r.Original.PV || before.Volume != r.Original.Volume ||
 		before.Deployment != r.Original.Deployment || before.Pod == r.Original.Pod || before.Container == r.Original.Container {
 		return zero, errors.Join(err, errRustFSCopy)
@@ -93,25 +119,26 @@ func (c client) proveRustFSOriginalRestored(ctx context.Context, r rustFSCopyRec
 	if err != nil || !rustFSOwnsOriginalPod(pod, before) {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
-	if err := c.verifyRustFSClientRoutes(ctx, pod, !requireMatchingWitness); err != nil {
+	if err := c.verifyRustFSClientRoutes(ctx, pod, !held); err != nil {
 		return zero, err
 	}
-	if requireMatchingWitness {
-		witness, err := c.rustFSObjectWitness(ctx, before.Pod)
-		if err != nil || witness != r.ObjectWitness {
-			return zero, errors.Join(err, errRustFSObjectStore)
+	if held {
+		// The same retained binding can contain writes accepted before the
+		// hold. The stopped source's older S3 sample is only a preflight check.
+		if _, err := c.rustFSObjectWitness(ctx, before.Pod); err != nil {
+			return zero, err
 		}
 	} else if err := c.verifyRustFSObjectRead(ctx, before.Pod); err != nil {
 		return zero, err
 	}
-	after, err := readRustFSSourceWithRoute(ctx, c, releaseReady, !requireMatchingWitness)
+	after, err := readRustFSSourceWithDeployment(ctx, c, releaseReady, deploymentReady, !held, benchmarkResource{})
 	if err != nil || after != before {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
 	if err := c.verifyRustFSStageDetached(ctx, r.Stage); err != nil {
 		return zero, err
 	}
-	if requireMatchingWitness {
+	if held {
 		if err := c.verifyRustFSServicePaused(ctx, r); err != nil {
 			return zero, err
 		}

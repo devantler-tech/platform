@@ -139,6 +139,8 @@ func TestRustFSCopyJournalRequiresAnOwnedWriterBeforeV2Start(t *testing.T) {
 	verified := start
 	verified.Phase = "v2-verified"
 	verified.ServingPod = benchmarkResource{Name: "rustfs-new-template-abcde", UID: rustFSFixtureUID(28), Namespace: rustFSNamespace}
+	verified.ServingContainer = "containerd://" + strings.Repeat("d", 64)
+	verified.V2ObjectWitness = strings.Repeat("e", 64)
 	retainedPolicy := verified
 	retainedPolicy.RetainedClaimFence.PolicyUID = rustFSFixtureUID(30)
 	retained := retainedPolicy
@@ -151,6 +153,8 @@ func TestRustFSCopyJournalRequiresAnOwnedWriterBeforeV2Start(t *testing.T) {
 	}
 	replacement := retained
 	replacement.ServingPod = benchmarkResource{Name: "rustfs-new-template-replacement", UID: rustFSFixtureUID(32), Namespace: rustFSNamespace}
+	replacement.ServingContainer = "containerd://" + strings.Repeat("e", 64)
+	replacement.V2ObjectWitness = strings.Repeat("f", 64)
 	if verified.accepts(replacement) || !retained.accepts(replacement) {
 		t.Fatal("renewing the held writer proof requires the retained source fence")
 	}
@@ -167,6 +171,14 @@ func TestRustFSCopyJournalRequiresAnOwnedWriterBeforeV2Start(t *testing.T) {
 	restore.Restore.Requested = true
 	if rustFSCanRestoreStoppedOriginal(start) || start.accepts(restore) {
 		t.Fatal("an uncertain or completed first V2 write must forbid original activation")
+	}
+	rebind := start
+	rebind.ActivationReplacement = benchmarkResource{Name: start.ActivationReplicaSet.Name, UID: rustFSFixtureUID(33), Namespace: rustFSNamespace}
+	rebound := start
+	rebound.ActivationReplicaSet = rebind.ActivationReplacement
+	if start.accepts(rebound) || !start.accepts(rebind) || !rebind.accepts(rebound) ||
+		rebind.accepts(verified) || rustFSCanRestoreStoppedOriginal(rebound) {
+		t.Fatal("an interrupted activation must rebind exactly the recorded replacement V2 writer")
 	}
 	otherAttempt := serving
 	otherAttempt.AttemptRun = "12345678908"
@@ -224,6 +236,43 @@ func TestRustFSEarlyRollbackIntentBlocksShutdown(t *testing.T) {
 	terminalAfterCleanup.Phase = "original-serving"
 	if !stop.accepts(cleaned) || !cleaned.accepts(terminalAfterCleanup) {
 		t.Fatal("the rollback must preserve the recorded but unexercised stop intent")
+	}
+}
+
+func TestRustFSEarlyRollbackCanReverseTheOwnedScaleBeforeDeletion(t *testing.T) {
+	for _, trial := range []string{"still running", "restarted", "deleting", "replaced", "foreign hold", "different deployment generation", "missing intent"} {
+		t.Run(trial, func(t *testing.T) {
+			deployment, r := rustFSActivationFixture(t)
+			r.Phase, r.Exited, r.EarlyRestore = "source-stop-requested", 0, true
+			r.Copy, r.Digest = benchmarkResource{}, ""
+			pod := rustFSServingFixture().pods[0]
+			valueObject(pod, "metadata")["finalizers"] = []any{rustFSCopyExitHold}
+			valueObject(pod, "metadata")["annotations"] = object{rustFSCopyOwner: r.Run + ":" + r.Source}
+			switch trial {
+			case "restarted":
+				value(pod, "status", "containerStatuses").([]any)[0].(object)["containerID"] = "containerd://" + strings.Repeat("d", 64)
+			case "deleting":
+				valueObject(pod, "metadata")["deletionTimestamp"] = "2026-12-04T20:00:02Z"
+			case "replaced":
+				valueObject(pod, "metadata")["uid"] = rustFSFixtureUID(52)
+			case "foreign hold":
+				valueObject(pod, "metadata", "annotations")[rustFSCopyOwner] = "foreign"
+			case "different deployment generation":
+				valueObject(deployment, "metadata")["generation"] = float64(3)
+			case "missing intent":
+				r.EarlyRestore = false
+			}
+			changes, err := rustFSReverseStopChanges(deployment, pod, r)
+			allowed := trial == "still running" || trial == "restarted"
+			if (err == nil) != allowed {
+				t.Fatalf("allowed=%t, changes=%v, error=%v", allowed, changes, err)
+			}
+			if allowed && (len(changes) != 4 || text(changes[1], "path") != rustFSDeploymentOwnerPath ||
+				text(changes[1], "value") != r.Run+":"+r.Source || value(changes[2], "value") != 1 ||
+				text(changes[3], "op") != "remove") {
+				t.Fatalf("reversing scale must compare and remove only the owned Deployment marker: %v", changes)
+			}
+		})
 	}
 }
 
