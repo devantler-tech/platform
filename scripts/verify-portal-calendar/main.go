@@ -35,8 +35,8 @@ const (
 	productionContext    = "admin@prod"
 	secretMetadataAccept = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
 	probeLogLimit        = 1024
-	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:4be08773120bf666e3deb503ccfa83057dd5d60be7454abcd63554d2dada30d6"
-	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:4716ce3855fa6dd5b06b183448d84e1695151c7b521e6edcde7195610476b727"
+	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:267f4e9065654ce7011fd099cca8f15f6a84dc2420c0169ceae48ba02691e278"
+	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:267f4e9065654ce7011fd099cca8f15f6a84dc2420c0169ceae48ba02691e278"
 )
 
 //go:embed resources.yaml
