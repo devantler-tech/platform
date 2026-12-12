@@ -180,7 +180,7 @@ func main() {
 		_, authorization = authorizeActualBudgetRestore(os.Getenv)
 	case detachedV1SourceOperation:
 		detachedVolume, authorization = authorizeDetachedV1Source(os.Getenv)
-	case releasedV1ArchiveOperation:
+	case releasedV1ArchiveOperation, releasedV1DatabaseArchiveOperation:
 		_, authorization = authorizeReleasedV1Archive(os.Getenv)
 	case retainV1SourceOperation:
 		authorization = authorizeV1SourceRetention(os.Getenv)
@@ -876,7 +876,7 @@ func main() {
 		fmt.Printf("COROOT_APPLICATION_V2_STAGE=VERIFIED ordinal=%d replicas=3 source=UNCHANGED\n", ordinal)
 		return
 	}
-	if operation == releasedV1ArchiveOperation {
+	if operation == releasedV1ArchiveOperation || operation == releasedV1DatabaseArchiveOperation {
 		input, err := authorizeReleasedV1Archive(os.Getenv)
 		if err == nil {
 			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
@@ -886,7 +886,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		fmt.Println("WEDDING_HISTORICAL_ARCHIVE=VERIFIED engine=v2 originalStorage=RETAINED originalReference=RESTORED")
+		if input.Database {
+			fmt.Println("RELEASED_DATABASE_V1_ARCHIVE=VERIFIED engine=v2 originalStorage=RETAINED originalReference=RESTORED")
+		} else {
+			fmt.Println("WEDDING_HISTORICAL_ARCHIVE=VERIFIED engine=v2 originalStorage=RETAINED originalReference=RESTORED")
+		}
 		return
 	}
 	if operation == signInCopyOperation {

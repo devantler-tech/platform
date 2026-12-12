@@ -112,6 +112,7 @@ name: Prepare Longhorn V2 Migration
             retry-rejected-actual-budget-v2,
             observe-detached-v1-source,
             archive-released-wedding-v1,
+            archive-released-database-v1,
             retain-v1-source,
             retain-provider-source,
             observe-fleetdm-mysql-v2,
@@ -497,10 +498,10 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^observe-detached-v1-source:pvc-${uid_re}$ ]]
               ;;
-            archive-released-wedding-v1)
+            archive-released-wedding-v1|archive-released-database-v1)
               uid_re='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
-                 "${LONGHORN_V2_CONFIRM}" =~ ^archive-released-wedding-v1:pvc-${uid_re}:[0-9a-f]{64}:prod-worker-[123]$ ]]
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:pvc-${uid_re}:[0-9a-f]{64}:prod-worker-[123]$ ]]
               ;;
             observe-elastic-v2-evacuation|observe-elastic-v2-enrollment|record-elastic-v2-service-baseline)
               uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
