@@ -400,7 +400,7 @@ fi
 evaluator="${COVERAGE_EVALUATOR:-}"
 if [[ -z "${evaluator}" ]]; then
   evaluator="${work_dir}/evaluator"
-  (cd "${root_dir}" && go build -o "${evaluator}" ./scripts/mirror-wedding-backup-catalogue) ||
+  (cd "${root_dir}" && go build -o "${evaluator}" ./scripts/evaluate-wedding-backup-coverage) ||
     fail 'could not build the evaluator'
 fi
 readonly evaluator
