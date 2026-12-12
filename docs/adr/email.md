@@ -22,7 +22,7 @@ a separate decision if direct outbound delivery cannot be established.
 
 ## Shared preparation resources
 
-The `k8s/bases/apps/private-mail` bundle supplies the shared storage and
+The `k8s/bases/infrastructure/stalwart/server` bundle supplies the shared storage and
 initialization resources. The shared and local application layers omit mail;
 production includes this base through the administration bundle below. Rendering
 the base directly tests preparation, while the provider renders verify that only
@@ -48,7 +48,7 @@ messages, and must not be used as evidence that an existing volume is empty.
 
 ## Administration opt-in
 
-The separate `k8s/bases/apps/private-mail-administration` bundle inherits the
+The separate `k8s/bases/infrastructure/stalwart/administration` bundle inherits the
 preparation resources. Production includes it with encrypted settings; the
 shared and local application layers keep mail disabled.
 Its initializer must finish and stop recovery before Kubernetes starts the
@@ -571,7 +571,7 @@ normal protected deployment and the exact declared rules on every node before a
 separate revision enables administration.
 
 That prerequisite also owns the namespace and claim through the storage-only
-`k8s/bases/apps/private-mail-storage` bundle. It starts no process and exposes no
+`k8s/bases/infrastructure/stalwart/storage` bundle. It starts no process and exposes no
 service. Preparation and administration inherit those same persistent identities.
 When activation replaces the production storage-only reference, remove that direct
 reference so the inherited resources are declared only once. A failed activation
@@ -592,14 +592,9 @@ the existing deployment sequence and signer isolation without a manual node
 configuration change. Public mail activation and migration retain their separate
 acceptance requirements.
 
-After the protected rollout, the dispatch-only **Verify Email Storage
-Recovery** workflow checks the original failed deployment's ownership window.
-Run it from `main` with confirmation `verify-private-mail-storage-recovery`.
-It uses the existing production reader while holding the deployment lock, makes
-no cluster changes, and prints only a fixed verdict. Inventory, errors and
-temporary credential files are not published. A missing read or incomplete scan
-is unverified, never a pass. This verifies ownership recovery, not mail backup
-or restore acceptance.
+The production pipeline runs the shared Flux ownership check after recovering
+from a failed deployment. The [storage operations guide](../operations/email-storage-encryption.md#recovery-verification)
+records the retained mail storage result and links to the current recovery checks.
 
 ## Sources
 

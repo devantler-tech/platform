@@ -1,0 +1,32 @@
+# Only the Stalwart booking check uses this credential reader, through the
+# `business-site-stalwart-calendar` role in the vault-config Job.
+#
+# Moved out of the vault-config Job (platform#7304). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: app-business-site-stalwart-calendar-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: app-business-site-stalwart-calendar-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: app-business-site-stalwart-calendar-readonly
+    policy: |
+      {
+        "path": {
+          "secret/data/apps/business-site/portal-calendar-stalwart": {"capabilities": ["read"]},
+          "auth/token/lookup-self": {"capabilities": ["read"]},
+          "auth/token/revoke-self": {"capabilities": ["update"]}
+        }
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

@@ -1,0 +1,34 @@
+# The shared External Secrets role projects the kagent federation record and the
+# Claude and OpenAI subscriptions' sign-in records.
+#
+# Moved out of the vault-config Job (platform#7304). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: app-kagent-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: app-kagent-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: app-kagent-readonly
+    policy: |
+      path "secret/data/apps/kagent/anthropic-federation" {
+        capabilities = ["read"]
+      }
+      path "secret/data/apps/kagent/claude-sign-in" {
+        capabilities = ["read"]
+      }
+      path "secret/data/apps/kagent/openai-sign-in" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

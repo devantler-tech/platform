@@ -28,8 +28,8 @@ CI runs for which paths.
 
 - [`render-helm-chart`](render-helm-chart/README.md) builds the Helm renderer
   that the post-renderer and disruption-budget guards use.
-- [`reconcile-talos-kernel-args`](reconcile-talos-kernel-args/README.md) is
-  part of the offline Talos configuration check.
+- [validate-talos-machine-configs.sh](validate-talos-machine-configs.sh) runs the
+  offline Talos gate with the production KSail release and the pinned talosctl.
 - [`tests/fixtures/cosign-verify-failures`](tests/fixtures/cosign-verify-failures/README.md)
   holds inputs for a diagnostic classifier.
 
@@ -46,7 +46,6 @@ record of how a procedure works.
   of the emergency-access entry without printing it.
 - [`verify-arc-app-identity`](verify-arc-app-identity/README.md) — proof run by
   a manual workflow. Its `--preflight` mode alone needs no credentials.
-- [`observe-longhorn-namespace-inventory`](observe-longhorn-namespace-inventory/README.md)
   — a protected metadata observation before benchmark cleanup work. It
   authorizes no deletion.
 - [`replace-wedding-standby`](replace-wedding-standby/README.md) — a

@@ -1,0 +1,12 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: fleetdm
+  namespace: fleetdm
+spec:
+  # maxUnavailable: 1 is the platform-wide drain-safe PDB pattern (issue #1880):
+  # it keeps a node drainable with Fleet's single replica.
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: fleet

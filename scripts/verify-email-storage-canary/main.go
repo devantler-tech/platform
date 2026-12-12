@@ -317,7 +317,7 @@ func (r *runner) bindVolume(ctx context.Context, claim reference) error {
 			return false, err
 		}
 		r.volumeName, r.volumeUID = name, uid
-		if text(child(volume, "status"), "robustness") != "healthy" {
+		if status := child(volume, "status"); text(status, "state") != "attached" || text(status, "robustness") != "healthy" {
 			return false, nil
 		}
 		if r.engine == "v1" {
@@ -376,15 +376,18 @@ func (r *runner) positive(ctx context.Context, phase string) (reference, error) 
 			return false, errors.New("probe-definition")
 		}
 		state := text(child(pod, "status"), "phase")
-		if state == "Failed" {
+		if state == "Failed" || state == "Succeeded" {
 			return false, errors.New("probe-failed")
 		}
-		if state != "Succeeded" {
+		if state != "Running" {
 			return false, nil
 		}
 		logs, err := r.k.call(ctx, nil, "logs", ref.name, "--namespace="+r.namespace, "--container=probe", "--limit-bytes=1024")
 		if err != nil {
 			return false, err
+		}
+		if len(logs) == 0 {
+			return false, nil
 		}
 		if !probeSucceeded(pod, ref.uid, string(logs), phase) {
 			return false, errors.New("probe-receipt")

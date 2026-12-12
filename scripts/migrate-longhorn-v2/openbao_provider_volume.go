@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -11,11 +12,18 @@ import (
 	"github.com/devantler-tech/platform/internal/strictjson"
 )
 
+var errProviderVolumeNotFound = errors.New("the authenticated provider reports no volume")
+
+func parseProviderVolumeHandle(handle string) (int64, bool) {
+	id, err := strconv.ParseInt(handle, 10, 64)
+	return id, err == nil && id > 0 && id < 1<<53 && strconv.FormatInt(id, 10) == handle
+}
+
 // The provider's native response contains the authoritative assignee. CLI
 // versions that project only the deprecated server field cannot prove detach.
 func readOpenBaoProviderVolume(ctx context.Context, transport http.RoundTripper, token, handle string) (object, error) {
-	id, err := strconv.ParseInt(handle, 10, 64)
-	if token == "" || err != nil || id <= 0 || id >= 1<<53 || strconv.FormatInt(id, 10) != handle {
+	id, valid := parseProviderVolumeHandle(handle)
+	if token == "" || !valid {
 		return nil, errOpenBaoProviderStorage
 	}
 	if transport == nil {
@@ -38,6 +46,15 @@ func readOpenBaoProviderVolume(ctx context.Context, transport http.RoundTripper,
 	}
 	raw, readErr := io.ReadAll(io.LimitReader(response.Body, benchmarkProviderReplyLimit+1))
 	closeErr := response.Body.Close()
+	if response.StatusCode == http.StatusNotFound && readErr == nil && closeErr == nil &&
+		len(raw) <= benchmarkProviderReplyLimit && strictjson.Validate(raw, map[string][]string{
+		"": {"error"}, "error": {"code"},
+	}) == nil {
+		var native struct{ Error struct{ Code string } }
+		if json.Unmarshal(raw, &native) == nil && native.Error.Code == "not_found" {
+			return nil, errProviderVolumeNotFound
+		}
+	}
 	if response.StatusCode != http.StatusOK || readErr != nil || closeErr != nil ||
 		len(raw) > benchmarkProviderReplyLimit || strictjson.Validate(raw, map[string][]string{
 		"":              {"volume"},

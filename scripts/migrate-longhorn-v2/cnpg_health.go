@@ -59,12 +59,19 @@ func healthyCNPGPods(cluster object, allPods []object) ([]object, error) {
 }
 
 func healthyCNPGPodsWithRetention(cluster object, allPods []object, retainedStandby string) ([]object, error) {
+	return healthyCNPGPodsForObservation(cluster, allPods, retainedStandby, false)
+}
+
+func healthyCNPGPodsForObservation(cluster object, allPods []object, retainedStandby string, readOnlyStreamStage bool) ([]object, error) {
 	primary := text(cluster, "status", "currentPrimary")
 	name, ns := text(cluster, "metadata", "name"), text(cluster, "metadata", "namespace")
 	expectedInstances := hostDatabases[ns+"/"+name].instances
 	profile, transitioning := cnpgStandbyTransition(cluster)
 	if transitioning {
 		expectedInstances = float64(profile.Instances)
+	}
+	if readOnlyStreamStage && retainedStandby == "" && cnpgStreamingStandbyStage(cluster) {
+		expectedInstances = 3
 	}
 	expectedClaimCount := expectedInstances
 	if retainedStandby != "" {
@@ -148,6 +155,34 @@ func healthyCNPGPodsWithRetention(cluster object, allPods []object, retainedStan
 		ordered = append(ordered, pod)
 	}
 	return ordered, nil
+}
+
+// The first streaming standby rollout has its own read-only acceptance
+// scope. It must not grant access to archive-based replacement operations.
+func cnpgStreamingStandbyStage(cluster object) bool {
+	source := cnpgSource{Namespace: text(cluster, "metadata", "namespace"), Name: text(cluster, "metadata", "name")}
+	switch source {
+	case cnpgSource{Namespace: "ate-system", Name: "substrate-db"}, cnpgSource{Namespace: "kagent", Name: "kagent-db"}:
+	default:
+		return false
+	}
+	if value(cluster, "spec", "instances") != float64(3) ||
+		text(cluster, "spec", "imageName") != "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie" ||
+		text(cluster, "spec", "storage", "storageClass") != "longhorn-v2" ||
+		text(cluster, "spec", "storage", "size") != "5Gi" ||
+		value(cluster, "spec", "storage", "resizeInUseVolumes") != false ||
+		value(cluster, "spec", "walStorage") != nil || value(cluster, "spec", "tablespaces") != nil ||
+		value(cluster, "spec", "backup", "barmanObjectStore") != nil {
+		return false
+	}
+	plugins, _ := value(cluster, "spec", "plugins").([]any)
+	for _, plugin := range plugins {
+		cfg, _ := plugin.(object)
+		if value(cfg, "isWALArchiver") == true {
+			return false
+		}
+	}
+	return true
 }
 
 // CNPG stops counting a detached claim immediately, even while its exact

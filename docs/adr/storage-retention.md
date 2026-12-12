@@ -36,7 +36,7 @@ What the protection costs:
 - A namespace or release that a failed candidate created stays when `main` is restored. The heal
   job and a daily check report such leftovers (#3502), but nothing removes them.
 - Retiring a claim, a release or a namespace takes two merged revisions and a manual deletion
-  (`AGENTS.md`, "Persistence retirement is always two-stage").
+  ([production lane](../production-lane.md), "Persistence retirement is always two-stage").
 
 One tree already protects itself at the resource layer instead. The UniFi tree prunes, and its
 managed resources are stripped of the `Delete` management policy, so removing one from Git never

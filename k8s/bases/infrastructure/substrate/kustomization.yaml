@@ -3,14 +3,11 @@
 # opts in, because Substrate needs the beta Pod Certificate and
 # ClusterTrustBundle APIs its Talos patch enables, and gVisor workers.
 #
-# It lives in the infrastructure layer, not with the controllers, because it
-# consumes cert-manager, External Secrets and CNPG resources that layer
-# provides; its releases order themselves through dependsOn.
+# Reconcile the runtime releases alongside their certificates, secrets and database.
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - namespace.yaml
   - issuer.yaml
   - certificate-actor-id-ca.yaml
   - certificate-actor-id-jwt.yaml
@@ -41,11 +38,9 @@ resources:
   - cluster.yaml
   - oci-repository-atelet.yaml
   - oci-repository-control-plane.yaml
-  - oci-repository-crds.yaml
   - oci-repository-podcert.yaml
   - helm-release-atelet.yaml
   - helm-release-control-plane.yaml
-  - helm-release-crds.yaml
   - helm-release-podcert.yaml
   - cilium-network-policy-atelet.yaml
   - cilium-network-policy-coroot.yaml

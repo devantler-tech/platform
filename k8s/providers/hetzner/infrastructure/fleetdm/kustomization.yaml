@@ -1,0 +1,35 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../../bases/infrastructure/fleetdm/
+  - role-port-forward.yaml
+  - role-binding-port-forward.yaml
+patches:
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: fleetdm
+      namespace: fleetdm
+    patch: |
+      - op: add
+        path: /spec/values/mysql/primary/persistence/storageClass
+        value: longhorn-v2
+      # Keep MySQL's current placement through the storage cutover.
+      - op: add
+        path: /spec/postRenderers/0/kustomize/patches/-
+        value:
+          target:
+            kind: StatefulSet
+            name: fleetdm-mysql
+          patch: |
+            apiVersion: apps/v1
+            kind: StatefulSet
+            metadata:
+              name: fleetdm-mysql
+            spec:
+              template:
+                spec:
+                  nodeSelector:
+                    platform.devantler.tech/baseline-worker: "true"

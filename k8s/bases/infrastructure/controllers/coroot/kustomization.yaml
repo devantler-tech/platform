@@ -2,8 +2,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # This is the operator layer: it provides the `coroot.com/v1` CRD (via the
-# coroot-operator HelmRelease) plus the namespace, network policy, SSO route
-# and heartbeat. The `Coroot` CR itself deliberately lives one layer down, in
+# coroot-operator HelmRelease) plus the namespace, network policy and SSO
+# route. The `Coroot` CR itself deliberately lives one layer down, in
 # `bases/infrastructure/coroot/`, so the CRD exists before the CR is applied —
 # see that directory's coroot.yaml for the deadlock rationale.
 resources:
@@ -14,10 +14,6 @@ resources:
   - service.yaml
   - cilium-network-policy.yaml
   - cilium-network-policy-allow-gateway-to-coroot-mcp.yaml
-  - cron-job.yaml
-  # Heartbeat monitor URL, held in a Secret rather than substituted into the
-  # CronJob spec above (see that file and secret-cluster-heartbeat.yaml):
-  - secret-cluster-heartbeat.yaml
   # Degraded-CNPG-cluster alert (one resource per file, per the naming convention):
   - service-account-cnpg-degraded-alert.yaml
   - secret-cnpg-degraded-alert.yaml

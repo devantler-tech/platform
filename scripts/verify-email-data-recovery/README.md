@@ -55,9 +55,10 @@ by `mailboxes`, `messages`, `calendars`, `calendar-objects`, `identities`,
 differ from the source's.
 
 A fresh Velero filesystem backup selects the Email pod and includes its related
-claim, which the controller needs to capture persistent data. Scratch-volume
-receipts may coexist; acceptance requires the exact data-volume receipt, not
-the backup's overall Completed phase. Velero reads explicitly select its API
+claim, which the controller needs to capture persistent data. The drill uses the
+daily backup's volume policy to skip temporary volumes and checks that the
+policy is available before writing a marker. Acceptance requires the exact
+data-volume receipt and a completed backup. Velero reads explicitly select its API
 group so another installed Backup resource cannot shadow the recovery object.
 The restore uses the completed, source-bound Kopia snapshot as bytes;
 backed-up pods, hooks, routes and credentials are not replayed. A fixed recovery
@@ -94,8 +95,7 @@ unknown policies or changed specs retain the namespace and recovery key.
 It also recognizes what the platform adds to every namespace: Kyverno's
 `default-limitrange` and `default-resourcequota`, bound by their generate
 labels to the created namespace UID and to the `add-default-limitrange` and
-`add-ns-quota` rules, and trust-manager's `cloudflare-origin-ca` ConfigMap,
-bound to its controlling Bundle's UID with its single CA key.
+`add-ns-quota` rules.
 
 Before every disposal step that could remove the namespace, the driver also
 reads its complete inventory: every namespaced, deletable resource of every
@@ -160,7 +160,8 @@ credentials.
 4. `setup`: the candidate's setup with production's arguments and its readback. Only they
    select the version, and they refuse a volume without a finished migration.
 5. `retire`: marks both copies as production does. A test compares the arguments, paths
-   and limits of these three steps with the overlay (`private-mail-1x`).
+   and limits of setup and the serving container with the
+   [production mail overlay](../../k8s/providers/hetzner/infrastructure/stalwart).
 6. `server`: the candidate, started as it would serve. The folder, the counts, every
    message's identity and flags and the bytes of the newest 50 of at most 4 MiB each must be unchanged, the
    outgoing queue may hold only reports that this server wrote itself, and the update-rules task must import the pinned rules.

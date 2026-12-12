@@ -1,0 +1,13 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ascoachingogvaner-external-dns-records
+  namespace: ascoachingogvaner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ascoachingogvaner-external-dns-records
+subjects:
+  - kind: ServiceAccount
+    name: external-dns
+    namespace: ascoachingogvaner

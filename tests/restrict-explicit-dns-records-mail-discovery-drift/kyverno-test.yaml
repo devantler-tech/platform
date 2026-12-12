@@ -9,10 +9,10 @@ resources:
   - resources.yaml
 variables: ../restrict-explicit-dns-records-create/values.yaml
 results:
-  # Another policy id makes every sender fetch the policy again, so it needs a
-  # reviewed change to the allow-list; the old approval does not cover it.
+  # Another policy id or report address requires a reviewed allow-list change.
   - policy: restrict-explicit-dns-records
     resources:
       - private-mail/mail-discovery
+      - private-mail/mail-tls-reports
     kind: DNSEndpoint
     result: fail

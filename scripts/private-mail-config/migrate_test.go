@@ -183,7 +183,7 @@ case "$command" in
   prepare) [ ! -e "$dir/fail-prepare" ] ;;
   run)
     path=$(sed 's/.*"path":"\([^"]*\)".*/\1/' "$target")
-    mkdir "$path" && echo copy >"$path/copied"
+    mkdir "$path" && echo copy >"$path/copied" && echo MANIFEST-000001 >"$path/CURRENT"
     if [ "$kind" = preview ]; then [ ! -e "$dir/fail-preview" ]; exit; fi
     cat "$dir/target/.private-mail-store-generation" >"$dir/marker-while-copying"
     [ ! -e "$dir/during" ] || . "$dir/during"

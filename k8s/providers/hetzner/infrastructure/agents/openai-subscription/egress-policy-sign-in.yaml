@@ -1,0 +1,13 @@
+# The subscription's way to its plan: the sign-in store, and the plan's sign-in
+# and Codex service, which the run reaches with the sign-in it holds, so the
+# gateway adds no credential. No other agent names this policy.
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: openai-sign-in
+  namespace: agentic-engineer
+spec:
+  destinations:
+    - origin: http://openai-sign-in.kagent-credentials.svc.cluster.local:8080
+    - origin: https://chatgpt.com
+    - origin: https://auth.openai.com

@@ -1,0 +1,9 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Each binding in the agentic-engineer namespace supplies its own credential
+# and egress policy. Give each store a distinct name and selector.
+resources:
+  - deployment-lane-store.yaml
+  - persistent-volume-claim-lane-store.yaml
+  - service-lane-store.yaml

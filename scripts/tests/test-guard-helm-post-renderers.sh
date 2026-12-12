@@ -249,7 +249,7 @@ EOF
     '  namespace: flux-system' 'spec:' '  path: ./__PROVIDER__/apps' >"$k8s/clusters/base/flux.yaml"
   printf '%s\n' 'apiVersion: kustomize.config.k8s.io/v1beta1' 'kind: Kustomization' 'resources:' '  - config-map.yaml' \
     '  - flux-instance.yaml' >"$k8s/bootstrap/test/kustomization.yaml"
-  cp "$repo_root/k8s/providers/docker/infrastructure/controllers/flux-instance/flux-instance.yaml" \
+  cp "$repo_root/k8s/bases/bootstrap/flux-instance/flux-instance.yaml" \
     "$k8s/bootstrap/test/flux-instance.yaml"
   variables 3
   printf '%s\n' 'apiVersion: kustomize.config.k8s.io/v1beta1' 'kind: Kustomization' 'resources:' \

@@ -1,6 +1,6 @@
 ---
-# longhorn-wffc — Longhorn StorageClass with volumeBindingMode WaitForFirstConsumer,
-# and the cluster default. New PVCs bind lazily: the scheduler places the consuming
+# longhorn-wffc — legacy V1 Longhorn StorageClass with WaitForFirstConsumer.
+# Explicit claims bind lazily: the scheduler places the consuming
 # pod FIRST (honouring node affinity and the restrict-storage-to-baseline-workers
 # policy), then the Longhorn volume is provisioned where the pod landed. This stops
 # stateful pods being dragged onto autoscaler overflow nodes by an eagerly-bound
@@ -18,7 +18,7 @@ kind: StorageClass
 metadata:
   name: longhorn-wffc
   annotations:
-    storageclass.kubernetes.io/is-default-class: "true"
+    storageclass.kubernetes.io/is-default-class: "false"
 provisioner: driver.longhorn.io
 allowVolumeExpansion: true
 reclaimPolicy: Delete

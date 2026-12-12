@@ -119,7 +119,7 @@ The platform uses a **hybrid SOPS + OpenBao** model:
   with integrated Raft storage (`openbao_replicas`: 1 by default, 3 in prod).
 - **External Secrets Operator** syncs secrets from OpenBao into native K8s
   `Secret` objects via `ExternalSecret` and `ClusterSecretStore` CRs.
-- **PushSecret** CRs in `k8s/bases/infrastructure/vault-seed/` seed
+- **PushSecret** CRs in `k8s/bases/infrastructure/openbao/seed/` seed
   OpenBao from both generators and SOPS-decrypted Flux variable Secrets.
 
 ### Secret categories

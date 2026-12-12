@@ -129,6 +129,12 @@ func verifyHealthyCopies(s inventory, required int, excludedNode string) error {
 
 var errHostStorageTransition = errors.New("post-drain volume attachment is still settling")
 
+// unsettledStorageState preserves the strict refusal while permitting a
+// caller that only reads storage to take a fresh, complete snapshot.
+type unsettledStorageState string
+
+func (e unsettledStorageState) Error() string { return string(e) }
+
 // verifyHostDrainRedundancy distinguishes an ordinary attachment transition
 // from failed evidence without allowing that transition to satisfy readiness.
 func verifyHostDrainRedundancy(s inventory) error {
@@ -178,7 +184,11 @@ func verifyStorageCopies(s inventory, required int, excludedNode string, drainin
 		attached := state == "attached" && (health == "healthy" || returningHost && health == "degraded")
 		suitable := attached || state == "detached" && (health == "healthy" || health == "unknown") || transition && (health == "healthy" || health == "unknown" || health == "degraded")
 		if !suitable {
-			return errors.New("volume health is not suitable for node maintenance")
+			const refusal = "volume health is not suitable for node maintenance"
+			if transitionalAttachmentState(state, health) {
+				return unsettledStorageState(refusal)
+			}
+			return errors.New(refusal)
 		}
 		var currentEngine object
 		for _, e := range s.engines {
@@ -189,15 +199,21 @@ func verifyStorageCopies(s inventory, required int, excludedNode string, drainin
 				currentEngine = e
 			}
 		}
-		if currentEngine == nil || text(currentEngine, "spec", "dataEngine") != engine ||
-			state == "attached" && text(currentEngine, "status", "currentState") != "running" ||
-			state == "detached" && text(currentEngine, "status", "currentState") != "stopped" ||
-			transition && !transitionalInstanceState(text(currentEngine, "status", "currentState")) {
-			return errors.New("the volume's current engine identity and state are not proven")
+		const engineRefusal = "the volume's current engine identity and state are not proven"
+		if currentEngine == nil || text(currentEngine, "spec", "dataEngine") != engine {
+			return errors.New(engineRefusal)
+		}
+		currentEngineState := text(currentEngine, "status", "currentState")
+		if state == "attached" && currentEngineState != "running" || state == "detached" && currentEngineState != "stopped" ||
+			transition && !transitionalInstanceState(currentEngineState) {
+			if transitionalInstanceState(currentEngineState) {
+				return unsettledStorageState(engineRefusal)
+			}
+			return errors.New(engineRefusal)
 		}
 		modes, _ := value(currentEngine, "status", "replicaModeMap").(map[string]any)
 		if state == "attached" && modes == nil {
-			return errors.New("attached volume has no live replica-mode evidence")
+			return unsettledStorageState("attached volume has no live replica-mode evidence")
 		}
 		copies := map[string]bool{}
 		for _, r := range s.replicas {
@@ -230,7 +246,7 @@ func verifyStorageCopies(s inventory, required int, excludedNode string, drainin
 			copies[node] = true
 		}
 		if len(copies) < required {
-			return errors.New("the required healthy copies on distinct eligible nodes are not proven for every volume")
+			return unsettledStorageState("the required healthy copies on distinct eligible nodes are not proven for every volume")
 		}
 		transitioning = transitioning || transition
 	}
@@ -238,4 +254,11 @@ func verifyStorageCopies(s inventory, required int, excludedNode string, drainin
 		return errHostStorageTransition
 	}
 	return nil
+}
+
+func transitionalAttachmentState(state, health string) bool {
+	if health != "healthy" && health != "unknown" && health != "degraded" {
+		return false
+	}
+	return state == "attached" || state == "attaching" || state == "detached" || state == "detaching"
 }

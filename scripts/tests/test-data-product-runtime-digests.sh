@@ -7,13 +7,17 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 scratch="$(mktemp -d)"
 trap 'rm -rf "${scratch}"' EXIT
 mkdir -p "${scratch}/bin" "${scratch}/scripts" "${scratch}/k8s/clusters/prod/bootstrap" \
-  "${scratch}/k8s/bases/apps/data-product-controller" \
-  "${scratch}/k8s/providers/hetzner/infrastructure/controllers/flux-instance"
+  "${scratch}/k8s/bases/infrastructure/controllers/khoist" \
+  "${scratch}/k8s/bases/bootstrap/flux-instance" \
+  "${scratch}/k8s/clusters/prod/bootstrap/flux-instance/patches"
 for file in k8s/clusters/prod/bootstrap/config-map.yaml \
-  k8s/bases/apps/data-product-controller/helm-release.yaml \
-  k8s/bases/apps/data-product-controller/deployment-contract-probe.yaml \
-  k8s/bases/apps/data-product-controller/oci-repository.yaml \
-  k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml; do
+  k8s/bases/infrastructure/controllers/khoist/helm-release.yaml \
+  k8s/bases/infrastructure/controllers/khoist/deployment-contract-probe.yaml \
+  k8s/bases/infrastructure/controllers/khoist/oci-repository.yaml \
+  k8s/bases/bootstrap/flux-instance/kustomization.yaml \
+  k8s/bases/bootstrap/flux-instance/flux-instance.yaml \
+  k8s/clusters/prod/bootstrap/flux-instance/kustomization.yaml \
+  k8s/clusters/prod/bootstrap/flux-instance/patches/configure-production-profile.yaml; do
   cp "${root_dir}/${file}" "${scratch}/${file}"
 done
 index="sha256:$(printf 'a%.0s' {1..64})"
@@ -24,9 +28,9 @@ probe_index="sha256:$(printf 'e%.0s' {1..64})"
 probe_child="sha256:$(printf 'f%.0s' {1..64})"
 probe_image="ghcr.io/devantler-tech/khoist:9.0.5@${probe_index}"
 export probe_index probe_child probe_image
-probe_manifest="${scratch}/k8s/bases/apps/data-product-controller/deployment-contract-probe.yaml"
+probe_manifest="${scratch}/k8s/bases/infrastructure/controllers/khoist/deployment-contract-probe.yaml"
 probe_image="$probe_image" yq -i '.spec.template.spec.containers[0].image = strenv(probe_image)' "$probe_manifest"
-image_manifest="${scratch}/k8s/bases/apps/data-product-controller/helm-release.yaml"
+image_manifest="${scratch}/k8s/bases/infrastructure/controllers/khoist/helm-release.yaml"
 index="$index" yq -i '.spec.values.image.digest = strenv(index)' "$image_manifest"
 yq -r '.runs.steps[] | select(.name == "Verify the deployed data product UI release") | .run' \
   "${root_dir}/.github/actions/deploy-prod/action.yml" >"${scratch}/verify.sh"
@@ -57,7 +61,7 @@ while (($#)); do
     --runtime-digest) actual+=("$2"); shift 2 ;;
     --probe-runtime-digest) actual_probe+=("$2"); shift 2 ;;
     --image-digest) [[ "$2" == "$index" ]] || exit 93; shift 2 ;;
-    --context|--domain|--chart-digest|--apps-digest|--apps-verify-file) shift 2 ;;
+    --context|--domain|--chart-digest|--root-digest|--root-verify-file) shift 2 ;;
     *) exit 94 ;;
   esac
 done

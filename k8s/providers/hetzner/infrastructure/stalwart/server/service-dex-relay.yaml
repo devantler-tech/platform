@@ -1,0 +1,16 @@
+# Reserve a stable address in the static service range for Stalwart's hosts entry.
+apiVersion: v1
+kind: Service
+metadata:
+  name: private-mail-dex-relay
+  namespace: private-mail
+spec:
+  type: ClusterIP
+  clusterIP: 10.96.0.41
+  selector:
+    app.kubernetes.io/name: private-mail-dex-relay
+  ports:
+    - name: tls
+      port: 443
+      targetPort: tls
+      protocol: TCP

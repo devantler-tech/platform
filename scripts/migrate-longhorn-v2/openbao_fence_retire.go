@@ -36,12 +36,12 @@ func (j openBaoPairJournal) removeAdmissionFence(ctx context.Context, index int)
 			!matchesOwnedBenchmarkFence(policy, binding, desired, benchmarkFenceReceipt{PolicyUID: policyID.UID, BindingUID: bindingID.UID}) {
 			return errOpenBaoProviderStorage
 		}
-		if err := removeScratch(ctx, j.client, r.Plan.Source, keeperBindingKind, "",
+		if err := removeScratch(ctx, j.client, j.mutationSource(), keeperBindingKind, "",
 			keeperPolicyAPI+"validatingadmissionpolicybindings/"+name, binding); err != nil {
 			return err
 		}
 	}
-	return removeScratch(ctx, j.client, r.Plan.Source, keeperPolicyKind, "", keeperPolicyAPI+"validatingadmissionpolicies/"+name, policy)
+	return removeScratch(ctx, j.client, j.mutationSource(), keeperPolicyKind, "", keeperPolicyAPI+"validatingadmissionpolicies/"+name, policy)
 }
 
 func (j openBaoPairJournal) removeCopyIsolation(ctx context.Context) error {
@@ -59,7 +59,7 @@ func (j openBaoPairJournal) removeCopyIsolation(ctx context.Context) error {
 		if benchmarkIdentity(gate) != r.CopyAssets[1] || !matchOpenBaoCopyGate(gate, gate, plan, plan.Run+":"+plan.Source) {
 			return errOpenBaoProviderStorage
 		}
-		if err := removeScratch(ctx, j.client, plan.Source, "configmap", openBaoNamespace,
+		if err := removeScratch(ctx, j.client, j.mutationSource(), "configmap", openBaoNamespace,
 			"/api/v1/namespaces/"+openBaoNamespace+"/configmaps/"+r.CopyAssets[1].Name, gate); err != nil {
 			return err
 		}
@@ -73,6 +73,6 @@ func (j openBaoPairJournal) removeCopyIsolation(ctx context.Context) error {
 	if benchmarkIdentity(policy) != r.CopyAssets[0] || !matchOpenBaoNewCopyAsset(0, policy, desired, plan) {
 		return errOpenBaoProviderStorage
 	}
-	return removeScratch(ctx, j.client, plan.Source, kind, openBaoNamespace,
+	return removeScratch(ctx, j.client, j.mutationSource(), kind, openBaoNamespace,
 		"/apis/cilium.io/v2/namespaces/"+openBaoNamespace+"/ciliumnetworkpolicies/"+r.CopyAssets[0].Name, policy)
 }

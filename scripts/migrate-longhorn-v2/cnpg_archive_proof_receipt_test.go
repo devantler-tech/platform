@@ -46,7 +46,11 @@ func TestCNPGArchiveProofReceiptBindsOnlyTheRecoveredClaimAndBackup(t *testing.T
 
 func recoveredArchiveReceiptFixture(t *testing.T) cnpgProofRecord {
 	t.Helper()
-	f := newRecoveredStorageFixture(t)
+	return newRecoveredStorageFixture(t).archiveReceipt(t)
+}
+
+func (f recoveredStorageFixture) archiveReceipt(t *testing.T) cnpgProofRecord {
+	t.Helper()
 	storage, err := f.bind()
 	if err != nil {
 		t.Fatal(err)

@@ -76,23 +76,31 @@ func readInputs(dir string, placeholders map[string]string) (inputs, error) {
 			return fail()
 		}
 		seen[name] = true
-		if name == "useForwardedClientIP" || name == "useProxyClientIP" {
+		if name == "useForwardedClientIP" || name == "useProxyClientIP" || name == "bookkeeperReceiptRouting" {
 			value, decodeErr := d.Token()
-			forwarded, valid := value.(bool)
+			enabled, valid := value.(bool)
 			if decodeErr != nil || !valid {
 				return fail()
 			}
-			if name == "useForwardedClientIP" {
-				v.UseForwardedClientIP = forwarded
-			} else {
-				v.UseProxyClientIP = forwarded
+			switch name {
+			case "useForwardedClientIP":
+				v.UseForwardedClientIP = enabled
+			case "useProxyClientIP":
+				v.UseProxyClientIP = enabled
+			case "bookkeeperReceiptRouting":
+				v.BookkeeperReceiptRouting = enabled
 			}
 			continue
 		}
-		if name == "maintainerAliases" {
-			var value json.RawMessage
-			if d.Decode(&value) != nil || bytes.Equal(bytes.TrimSpace(value), []byte("null")) || json.Unmarshal(value, &v.MaintainerAliases) != nil || v.MaintainerAliases == nil {
+		if name == "maintainerAliases" || name == "agentAliases" {
+			var aliases []string
+			if d.Decode(&aliases) != nil || aliases == nil {
 				return fail()
+			}
+			if name == "maintainerAliases" {
+				v.MaintainerAliases = aliases
+			} else {
+				v.AgentAliases = aliases
 			}
 			continue
 		}
@@ -108,6 +116,8 @@ func readInputs(dir string, placeholders map[string]string) (inputs, error) {
 			target = &v.Maintainer
 		case "agent":
 			target = &v.Agent
+		case "agentPreviousName":
+			target = &v.AgentPreviousName
 		case "administrator":
 			target = &v.Administrator
 		default:
@@ -115,6 +125,9 @@ func readInputs(dir string, placeholders map[string]string) (inputs, error) {
 		}
 		var value json.RawMessage
 		if d.Decode(&value) != nil || string(value) == "null" || json.Unmarshal(value, target) != nil {
+			return fail()
+		}
+		if name == "agentPreviousName" && *target == "" {
 			return fail()
 		}
 	}
@@ -241,6 +254,7 @@ func command(args []string, log io.Writer) int {
 	if err != nil || validateInventoryFor(inventory, v.RuntimeVersion) != nil || validateRecipientOwnership(inventory, v) != nil {
 		return fail()
 	}
+	v.nativeOIDCInstalled = observesNativeOIDC(inventory)
 	v.accountIDs, v.domainID, err = managedAccountIDs(inventory, v)
 	if err != nil {
 		return fail()

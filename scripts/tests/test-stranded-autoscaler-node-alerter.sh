@@ -9,6 +9,7 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 manifest="${root_dir}/k8s/providers/hetzner/infrastructure/coroot/cron-job-stranded-autoscaler-node-alerter.yaml"
 role="${root_dir}/k8s/providers/hetzner/infrastructure/coroot/cluster-role-stranded-autoscaler-node-alerter.yaml"
 kustomization="${root_dir}/k8s/providers/hetzner/infrastructure/kustomization.yaml"
+coroot_kustomization="${root_dir}/k8s/providers/hetzner/infrastructure/coroot/kustomization.yaml"
 ksail_config="${root_dir}/ksail.prod.yaml"
 work_dir="$(mktemp -d)"
 trap 'rm -rf "${work_dir}"' EXIT
@@ -38,9 +39,12 @@ for pool in ${config_pools}; do
 done
 
 # ---- Wiring and least privilege -------------------------------------------
+yq -e '.resources | any_c(. == "coroot/")' "${kustomization}" >/dev/null ||
+  fail 'the Hetzner infrastructure overlay must include Coroot'
 for file in cron-job service-account cluster-role cluster-role-binding; do
-  grep -Fqx "  - coroot/${file}-stranded-autoscaler-node-alerter.yaml" "${kustomization}" ||
-    fail "${file} is not listed in the hetzner infrastructure kustomization"
+  MANIFEST="${file}-stranded-autoscaler-node-alerter.yaml" \
+    yq -e '.resources | any_c(. == strenv(MANIFEST))' "${coroot_kustomization}" >/dev/null ||
+    fail "${file} is not listed in the Coroot kustomization"
 done
 [ "$(yq -o=json '.rules' "${role}" | jq -c .)" = '[{"apiGroups":[""],"resources":["nodes"],"verbs":["list"]},{"apiGroups":["longhorn.io"],"resources":["nodes"],"verbs":["list"]}]' ] ||
   fail 'the ClusterRole must grant list on nodes and Longhorn nodes, and nothing else'

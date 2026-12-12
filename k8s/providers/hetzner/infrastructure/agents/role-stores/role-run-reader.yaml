@@ -1,0 +1,17 @@
+# Each role store's recorded runs, read through the Kubernetes API
+# (kubectl get --raw /api/v1/namespaces/agentic-engineer/services/<role>-lane-store-reader/proxy/<path>).
+# Only get, and only on the two role stores' readers, which serve runs/ and
+# nothing else: neither store's memory is reachable this way. The first lane
+# store's own reader (claude-api/) serves its whole volume and is not named here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: run-reader
+  namespace: agentic-engineer
+rules:
+  - apiGroups: [""]
+    resources: [services/proxy]
+    resourceNames:
+      - agentic-engineer-lane-store-reader
+      - agent-improver-lane-store-reader
+    verbs: [get]

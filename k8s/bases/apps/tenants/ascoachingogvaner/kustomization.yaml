@@ -1,0 +1,34 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Phase A of the skeleton->Tenant-CR handover (#1932/#2486): when the KRO swap
+# de-inventories these objects from the `apps` Kustomization, Flux must NOT
+# garbage-collect them — kro adopts them in place (the tenant namespace holds
+# the live database; the tenant Kustomization's finalizer would GC the whole
+# app). Applied once here rather than per file so it also covers any object
+# added to the skeleton before Phase B; none of these resources carries a pod
+# template, so the annotation propagates to top-level metadata only. The whole
+# directory is deleted at Phase B.
+commonAnnotations:
+  kustomize.toolkit.fluxcd.io/prune: disabled
+resources:
+  # external-dns-rbac stays platform-side: it grants the tenant's external-dns
+  # SA privileged cross-namespace reads (the kube-system Gateway, cluster-wide
+  # namespaces) that a tenant's `edit` role cannot self-grant. The matching
+  # CiliumNetworkPolicies (networkpolicy.yaml, external-dns-networkpolicy.yaml)
+  # and the namespaced SecretStore now live in the tenant repo's deploy/.
+  - role-binding-external-dns.yaml
+  - role-binding-external-dns-kube-system.yaml
+  # DNSEndpoint rights for the tenant's mail records: applying them (its Flux
+  # identity) and reading them (its external-dns). Phase B must carry them over.
+  - role-dns-records.yaml
+  - role-binding-dns-records.yaml
+  - role-external-dns-records.yaml
+  - role-binding-external-dns-records.yaml
+  - cluster-role-binding.yaml
+  - namespace.yaml
+  - network-policy.yaml
+  - role-binding-ascoachingogvaner.yaml
+  - service-account.yaml
+  - oci-repository.yaml
+  - flux-kustomization.yaml

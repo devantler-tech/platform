@@ -9,7 +9,7 @@ spec:
     # Velero and CNPG backup/restore access, plus the OpenBao raft-snapshot
     # mirror (vault-backup CronJob + init Job). Cilium drops a flow unless
     # BOTH the client's egress AND the server's ingress allow it, so the
-    # egress rule in bases/infrastructure/vault-backup/cilium-network-policy.yaml is
+    # egress rule in bases/infrastructure/openbao/backup/cilium-network-policy.yaml is
     # not sufficient on its own — its missing counterpart here crashlooped
     # vault-snapshot-init's mirror container in CI (mc i/o timeout) and
     # wedged the infrastructure health gate.

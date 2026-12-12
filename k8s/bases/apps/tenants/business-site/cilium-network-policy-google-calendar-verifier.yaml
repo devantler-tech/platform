@@ -1,0 +1,33 @@
+# Flux owns the verifier's cross-namespace DNS rule. The protected job checks
+# this policy before it creates any temporary resources.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: business-site-google-calendar-verifier
+  namespace: business-site
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: business-site-google-calendar-verifier
+  egress:
+    - toFQDNs:
+        - matchName: oauth2.googleapis.com
+        - matchName: www.googleapis.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchName: oauth2.googleapis.com
+              - matchName: www.googleapis.com

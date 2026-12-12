@@ -10,6 +10,10 @@ func TestBackupAndDownloadCannotRestoreBackedUpWorkloads(t *testing.T) {
 	if !i.permitsMutation("Backup", text(child(b, "metadata"), "namespace"), text(child(b, "metadata"), "name")) || spec["snapshotVolumes"] != false || spec["defaultVolumesToFsBackup"] != true {
 		t.Fatal("backup left the fixed filesystem-data path")
 	}
+	policy := child(spec, "resourcePolicy")
+	if len(policy) != 2 || text(policy, "kind") != "configmap" || text(policy, "name") != "velero-daily-volume-policies" {
+		t.Fatal("recovery backup must use the daily backup's policy to skip scratch volumes")
+	}
 	namespaces, _ := spec["includedNamespaces"].([]any)
 	resources, _ := spec["includedResources"].([]any)
 	if len(namespaces) != 1 || namespaces[0] != "private-mail" || len(resources) != 2 || resources[0] != "pods" || resources[1] != "persistentvolumeclaims" || spec["includeClusterResources"] != false || text(child(child(spec, "labelSelector"), "matchLabels"), "statefulset.kubernetes.io/pod-name") != "private-mail-0" {

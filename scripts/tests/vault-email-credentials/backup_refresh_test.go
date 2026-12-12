@@ -55,7 +55,7 @@ func TestBackupRefreshRequiresTheOwnedCompletedSnapshotAndMirror(t *testing.T) {
 			if err := os.Chmod(work, 0700); err != nil {
 				t.Fatal(err)
 			}
-			raw, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/vault-backup/cron-job.yaml"))
+			raw, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/openbao/backup/cron-job.yaml"))
 			if err != nil {
 				t.Fatal(err)
 			}

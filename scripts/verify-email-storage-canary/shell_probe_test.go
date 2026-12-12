@@ -10,7 +10,12 @@ import (
 )
 
 func TestPinnedImageShellProbeRequiresTheOriginalStoredContent(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "probe")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "probe")
+	if err := os.WriteFile(filepath.Join(dir, "sleep"), []byte("#!/bin/sh\n[ \"$#\" = 1 ] && [ \"$1\" = 300 ] && printf 'mount held\\n'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	run := func(phase string) (string, error) {
 		pod := podManifest("email-storage-canary-123", phase, "123")
 		argv := items(child(pod, "spec"), "containers")[0]["command"].([]any)
@@ -20,7 +25,7 @@ func TestPinnedImageShellProbeRequiresTheOriginalStoredContent(t *testing.T) {
 	}
 	for _, phase := range []string{"write", "read", "recovery"} {
 		out, err := run(phase)
-		if err != nil || out != "EMAIL_VOLUME_PROBE=PASS phase="+phase+"\n" {
+		if err != nil || out != "EMAIL_VOLUME_PROBE=PASS phase="+phase+"\nmount held\n" {
 			t.Fatalf("ordinary storage probe failed: %q", out)
 		}
 	}

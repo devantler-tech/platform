@@ -1,0 +1,13 @@
+# What the subscription's Agents are: the shared context and plugin, on the
+# subscription's model. The role is chosen per Agent (harness.yaml).
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: claude-subscription
+  namespace: agentic-engineer
+spec:
+  modelConfig:
+    name: claude-subscription
+  systemPromptFrom:
+    name: agent-context
+    key: system-prompt

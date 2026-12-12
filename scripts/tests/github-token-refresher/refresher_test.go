@@ -35,12 +35,17 @@ import (
 )
 
 const (
-	k8s      = "../../../k8s/"
-	apps     = k8s + "providers/hetzner/apps/"
-	leaf     = k8s + "providers/hetzner/github-tokens"
-	token    = "ghs_ExampleInstallationToken0123456789"
-	identity = "header.broker-identity.ABCXYZ019_-z"
-	apiToken = "header.api-identity.ABCXYZ019_-z"
+	k8s                   = "../../../k8s/"
+	apps                  = k8s + "providers/hetzner/apps/"
+	infraTenants          = k8s + "providers/hetzner/infrastructure/tenants"
+	crossplaneCredentials = k8s + "bases/apps/github-credentials/crossplane"
+	agents                = k8s + "providers/hetzner/infrastructure/agents/"
+	infra                 = k8s + "providers/hetzner/infrastructure/"
+	leaf                  = k8s + "bases/apps/github-credentials/runtime/tokens"
+	credentialStage       = "apps-github-credentials"
+	token                 = "ghs_ExampleInstallationToken0123456789"
+	identity              = "header.broker-identity.ABCXYZ019_-z"
+	apiToken              = "header.api-identity.ABCXYZ019_-z"
 	// Both are the same for every workload, in the base.
 	interval, staleAfter = 300, 1500
 )
@@ -60,7 +65,7 @@ func at(t *testing.T, v any, path ...any) any {
 
 // workload is one deployment of the refresher: how it is rendered, who it is and what it must write.
 type workload struct {
-	// refresher is applied by the leaf that nothing waits for, and destination, which it fills, by apps.
+	// The leaf runs the refresher. An earlier stage applies its destination.
 	refresher, destination, identity, namespace, accountNamespace, secret, data string
 	fields                                                                      func(string) map[string]string
 }
@@ -69,7 +74,7 @@ func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) 
 
 var workloads = []workload{
 	{
-		leaf + "/agentic-engineer", apps + "agentic-engineer/github-token", "agentic-engineer", "agentic-engineer", "kagent-credentials",
+		leaf + "/agentic-engineer", agents + "claude-api/github-token", "agentic-engineer", "agentic-engineer", "kagent-credentials",
 		"brokered-github-token", `{token: .token, basic: ("x-access-token:" + .token | @base64)}`,
 		// The gateway sends `Bearer <token>` and `Basic <base64 of user:token>`; a Secret adds its own base64.
 		func(t string) map[string]string {
@@ -77,17 +82,10 @@ var workloads = []workload{
 		},
 	},
 	{
-		leaf + "/crossplane-github", apps + "github-config-token", "crossplane-github", "github-config", "github-config",
+		leaf + "/crossplane-github", crossplaneCredentials, "crossplane-github", "github-config", "github-config",
 		"brokered-github-credentials", `{credentials: ({token: .token, owner: "devantler-tech"} | tojson)}`,
 		func(t string) map[string]string {
 			return map[string]string{"credentials": b64(`{"token":"` + t + `","owner":"devantler-tech"}`)}
-		},
-	},
-	{
-		leaf + "/claude-engineer", apps + "claude-engineer/github-token", "claude-engineer", "agentic-engineer", "claude-credentials",
-		"brokered-claude-github-token", `{token: .token, basic: ("x-access-token:" + .token | @base64)}`,
-		func(t string) map[string]string {
-			return map[string]string{"token": b64(t), "basic": b64(b64("x-access-token:" + t))}
 		},
 	},
 }
@@ -105,7 +103,9 @@ func build(t *testing.T, dir string) []map[string]any {
 		if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
 			t.Fatal(err)
 		}
-		docs = append(docs, doc)
+		if doc != nil {
+			docs = append(docs, doc)
+		}
 	}
 	return docs
 }
@@ -573,7 +573,6 @@ func TestTokensOutliveTheirUse(t *testing.T) {
 	const lifetime = 3600
 	use := map[string]int64{
 		"agentic-engineer": 300, // the gateway keeps a credential for five minutes (agentgateway v1.7.0)
-		"claude-engineer":  300, // through the same gateway
 		// provider-upjet-github v0.23.0 keeps a client for 30 minutes (tfSetupCacheTTL).
 		"crossplane-github": 1800,
 	}
@@ -582,7 +581,7 @@ func TestTokensOutliveTheirUse(t *testing.T) {
 			t.Errorf("%s: unknown use, a token may be used after it expires, or one failed refresh makes it stale", w.identity)
 		}
 	}
-	provider, err := os.ReadFile(k8s + "providers/hetzner/infrastructure/crossplane/provider.yaml")
+	provider, err := os.ReadFile(k8s + "bases/infrastructure/crossplane/provider.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -617,19 +616,49 @@ func reviewed(t *testing.T) map[string]any {
 	}
 	var layer []map[string]any
 	for _, doc := range build(t, k8s+"clusters/prod") {
-		if doc["kind"] == "Kustomization" && at(t, doc, "metadata", "name") == "github-tokens" {
+		if doc["kind"] == "Kustomization" && at(t, doc, "metadata", "name") == credentialStage {
 			layer = append(layer, doc)
 		}
 	}
-	all := map[string]any{"layer": plain(layer), "applied by the layer": plain(build(t, leaf))}
+	var refreshers []map[string]any
+	if len(layer) == 1 {
+		for _, doc := range build(t, k8s+at(t, layer[0], "spec", "path").(string)) {
+			if at(t, doc, "metadata", "namespace") != "github-broker" {
+				refreshers = append(refreshers, doc)
+			}
+		}
+	}
+	all := map[string]any{"layer": plain(layer), "applied by the layer": plain(refreshers)}
+	appObjects := build(t, apps)
+	resourceKey := func(doc map[string]any) string {
+		return fmt.Sprint(doc["apiVersion"], "/", doc["kind"], "/", at(t, doc, "metadata", "namespace"), "/", at(t, doc, "metadata", "name"))
+	}
+	appResources := make(map[string]map[string]any, len(appObjects))
+	for _, doc := range appObjects {
+		appResources[resourceKey(doc)] = doc
+	}
 	for _, w := range workloads {
-		all["filled for "+w.identity] = plain(build(t, w.destination))
+		destination := build(t, w.destination)
+		if w.destination == crossplaneCredentials {
+			// Review the effective production objects while preserving their existing Flux owner.
+			for i, doc := range destination {
+				key := resourceKey(doc)
+				effective, ok := appResources[key]
+				if !ok {
+					t.Fatalf("the production apps stage does not render %s", key)
+				}
+				destination[i] = effective
+			}
+		}
+		all["filled for "+w.identity] = plain(destination)
 	}
 	// Where the gateway puts the tokens of the agents and of the Claude lane: which servers get one, and in which form.
 	var gateway []map[string]any
-	for _, doc := range build(t, strings.TrimSuffix(apps, "/")) {
-		if raw, err := json.Marshal(doc); err != nil || doc["kind"] == "EgressPolicy" && bytes.Contains(raw, []byte(`"brokered-`)) {
-			gateway = append(gateway, doc)
+	for _, docs := range [][]map[string]any{appObjects, build(t, infra), build(t, infraTenants)} {
+		for _, doc := range docs {
+			if raw, err := json.Marshal(doc); err != nil || doc["kind"] == "EgressPolicy" && bytes.Contains(raw, []byte(`"brokered-`)) {
+				gateway = append(gateway, doc)
+			}
 		}
 	}
 	all["given by the gateway"] = plain(gateway)
@@ -706,6 +735,10 @@ func TestManifests(t *testing.T) {
 	for _, doc := range build(t, leaf) {
 		own[identity(doc)] = true
 	}
+	crossplaneDestination := map[string]bool{}
+	for _, doc := range build(t, crossplaneCredentials) {
+		crossplaneDestination[identity(doc)] = true
+	}
 	layers := 0
 	for _, doc := range build(t, k8s+"clusters/prod") {
 		if doc["kind"] != "Kustomization" {
@@ -714,29 +747,37 @@ func TestManifests(t *testing.T) {
 		layers++
 		name := at(t, doc, "metadata", "name").(string)
 		depends, err := json.Marshal(doc["spec"].(map[string]any)["dependsOn"])
-		if err != nil || bytes.Contains(depends, []byte("github-tokens")) {
+		if err != nil || bytes.Contains(depends, []byte(credentialStage)) {
 			t.Errorf("%s waits for the refreshers (%v)", name, err)
 		}
-		if name == "github-tokens" {
+		if name == credentialStage {
 			continue
 		}
 		for _, applied := range build(t, k8s+at(t, doc, "spec", "path").(string)) {
 			raw, err := json.Marshal(applied)
-			if err != nil || own[identity(applied)] || bytes.Contains(raw, []byte("/etc/github-token-refresher/refresh.sh")) {
-				t.Errorf("%s also applies %s", name, identity(applied))
+			key := identity(applied)
+			if err != nil || own[key] || bytes.Contains(raw, []byte("/etc/github-token-refresher/refresh.sh")) {
+				t.Errorf("%s also applies %s", name, key)
+			}
+			if name != "apps" && crossplaneDestination[key] {
+				t.Errorf("%s competes with apps for the create-only credential bundle %s", name, key)
 			}
 		}
 	}
 	if layers < 8 || len(own) != 4*len(workloads) {
 		t.Error("did not read the layers", layers)
 	}
-	for file, entry := range map[string]string{"agentic-engineer/kustomization.yaml": "\n  - github-token\n", "claude-engineer/kustomization.yaml": "\n  - github-token\n", "kustomization.yaml": "\n  - github-config-token/\n"} {
-		if raw, err := os.ReadFile(apps + file); err != nil || !bytes.Contains(raw, []byte(entry)) {
+	for file, entry := range map[string]string{
+		agents + "claude-api/kustomization.yaml":                "\n  - github-token\n",
+		infraTenants + "/kustomization.yaml":                    "\n  - ../../../../bases/infrastructure/tenants/\n",
+		k8s + "bases/infrastructure/tenants/kustomization.yaml": "\n  - github-config/\n",
+	} {
+		if raw, err := os.ReadFile(file); err != nil || !bytes.Contains(raw, []byte(entry)) {
 			t.Errorf("%s does not deploy %s (%v)", file, strings.TrimSpace(entry), err)
 		}
 	}
 	// Crossplane's provider would work anonymously with a missing key or a document without a token.
-	for _, doc := range build(t, apps+"github-config-token") {
+	for _, doc := range build(t, crossplaneCredentials) {
 		if doc["kind"] == "Secret" {
 			data, _ := doc["stringData"].(map[string]any)
 			first, ok := data["credentials"].(string)
@@ -750,7 +791,7 @@ func TestManifests(t *testing.T) {
 	for _, w := range workloads {
 		allowed := map[string]int{filepath.Clean(w.destination): 2, filepath.Clean(w.refresher): 1}
 		if w.identity != "crossplane-github" {
-			allowed[apps+w.identity+"/egress-policy-github.yaml"] = 1
+			allowed[filepath.Join(filepath.Dir(w.destination), "kustomization.yaml")] = 1
 		}
 		named := map[string]int{}
 		err = filepath.WalkDir(k8s, func(path string, d os.DirEntry, err error) error {

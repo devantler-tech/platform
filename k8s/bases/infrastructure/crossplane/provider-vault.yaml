@@ -1,0 +1,20 @@
+# upbound-provider-vault reconciles OpenBao's configuration (policies first,
+# then auth roles, mounts and the database engine) from Git instead of the
+# imperative vault-config Job (monorepo#5328, platform#7304). OpenBao speaks the
+# Vault API, so the upstream provider fits and no own provider is needed.
+#
+# The name is the one Crossplane derives from the package (`<org>-<repo>`), as
+# guard-crossplane-provider-name-parity.sh requires. Its package is verified
+# against Upbound's build identity by check-upbound-package-signatures.sh.
+# Resource-bounded via deployment-runtime-config-vault.yaml. Its credentials,
+# ProviderConfig and managed resources live in the apps layer
+# (providers/hetzner/apps/openbao/), which applies after this layer has
+# installed the CRDs.
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: upbound-provider-vault
+spec:
+  package: xpkg.upbound.io/upbound/provider-vault:v4.1.1
+  runtimeConfigRef:
+    name: provider-vault

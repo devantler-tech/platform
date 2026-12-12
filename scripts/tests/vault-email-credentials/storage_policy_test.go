@@ -6,45 +6,97 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func emailStoragePolicy(t *testing.T) (string, map[string]any) {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/vault-config/job.yaml"))
+	return readerPolicyAndRole(t, "infra-email-storage-readonly", "email-storage")
+}
+
+// readerPolicyAndRole reads a reader's OpenBao policy and the
+// forProvider of its Kubernetes sign-in role. Both are Crossplane resources
+// that Flux deploys from the OpenBao bundles (monorepo#5328).
+func readerPolicyAndRole(t *testing.T, policyName, roleName string) (string, map[string]any) {
+	t.Helper()
+	var policy, roleFile string
+	for _, document := range openbaoDocuments(t) {
+		switch {
+		case isKind(document, "vault", "Policy") && document.Metadata.Name == policyName:
+			if policy != "" {
+				t.Fatalf("Policy %s is declared twice", policyName)
+			}
+			policy = document.Spec.ForProvider.Policy
+		case isKind(document, "kubernetes", "AuthBackendRole") && document.Metadata.Name == roleName:
+			if roleFile != "" {
+				t.Fatalf("AuthBackendRole %s is declared twice", roleName)
+			}
+			roleFile = document.resource
+		}
+	}
+	if policy == "" || roleFile == "" {
+		t.Fatal("declared reader policy or role is missing")
+	}
+	data, err := os.ReadFile(roleFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	extract := func(pattern string) string {
-		t.Helper()
-		match := regexp.MustCompile(pattern).FindSubmatch(data)
-		if len(match) != 2 {
-			t.Fatal("declared Email key policy or role is missing")
+	var role struct {
+		Spec struct {
+			ForProvider map[string]any `yaml:"forProvider"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal(data, &role); err != nil || role.Spec.ForProvider == nil {
+		t.Fatal("declared reader role cannot be read")
+	}
+	return policy, role.Spec.ForProvider
+}
+
+func TestEmailDriftKeyRoleReadsOnlyOneRecord(t *testing.T) {
+	policy, role := readerPolicyAndRole(t, "infra-email-drift-readonly", "email-drift-check")
+	wantPolicy := `
+		path "secret/data/infrastructure/email/drift-check" {
+			capabilities = ["read"]
 		}
-		return string(match[1])
+		path "auth/token/lookup-self" {
+			capabilities = ["read"]
+		}
+		path "auth/token/revoke-self" {
+			capabilities = ["update"]
+		}
+	`
+	if !reflect.DeepEqual(strings.Fields(policy), strings.Fields(wantPolicy)) {
+		t.Fatal("the drift key reader must access only its exact secret and its own session")
 	}
-	policy := extract(`(?ms)^ +bao policy write infra-email-storage-readonly - <<'POLICY'\n(.*?)^ +POLICY\n`)
-	roleJSON := extract(`(?ms)^ +bao write auth/kubernetes/role/email-storage - <<'EMAIL_STORAGE_ROLE'\n(.*?)^ +EMAIL_STORAGE_ROLE\n`)
-	var role map[string]any
-	if err := json.Unmarshal([]byte(roleJSON), &role); err != nil {
-		t.Fatal("declared storage role is not valid JSON")
+	wantRole := map[string]any{
+		"backend": "kubernetes", "roleName": "email-drift-check",
+		"boundServiceAccountNames":      []any{"private-mail-drift-check"},
+		"boundServiceAccountNamespaces": []any{"private-mail"},
+		"tokenPolicies":                 []any{"infra-email-drift-readonly"},
+		"tokenNoDefaultPolicy":          true,
+		"tokenTtl":                      3600,
+		"tokenMaxTtl":                   3600,
 	}
-	return policy, role
+	if !reflect.DeepEqual(role, wantRole) {
+		t.Fatal("the drift key's role must bind only its namespaced identity and exact policy")
+	}
 }
 
 func TestEmailStorageRoleHasOneNamespacedReader(t *testing.T) {
 	_, role := emailStoragePolicy(t)
 	want := map[string]any{
-		"bound_service_account_names":      []any{"private-mail"},
-		"bound_service_account_namespaces": []any{"private-mail"},
-		"token_policies":                   []any{"infra-email-storage-readonly"},
-		"token_no_default_policy":          true,
-		"token_ttl":                        float64(3600),
-		"token_max_ttl":                    float64(3600),
+		"backend": "kubernetes", "roleName": "email-storage",
+		"boundServiceAccountNames":      []any{"private-mail"},
+		"boundServiceAccountNamespaces": []any{"private-mail"},
+		"tokenPolicies":                 []any{"infra-email-storage-readonly"},
+		"tokenNoDefaultPolicy":          true,
+		"tokenTtl":                      3600,
+		"tokenMaxTtl":                   3600,
 	}
 	if !reflect.DeepEqual(role, want) {
 		t.Fatal("Email storage role must bind exactly its namespaced identity and sole bounded reader policy")

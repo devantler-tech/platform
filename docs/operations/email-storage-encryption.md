@@ -2,7 +2,7 @@
 
 Production serves the mail store from one encrypted volume, the claim
 `email-data-encrypted-1x` on Longhorn's V2 engine with three replicas. The server
-starts only on a copy that the migration finished and that no other server may serve
+starts only on a copy that the migration finished, and never on an empty claim
 ([the upgrade to 1.2.1](email-server-upgrade.md#which-store-may-start)).
 
 ## What is protected, and what is not
@@ -70,8 +70,8 @@ privately (#5540; runs 40868827752 and 41732028996).
 
 ## The earlier copies, and going back
 
-Three earlier copies are kept with `Retain`. The Pod still holds the first for the
-containers that run before the server; no pod mounts the other two.
+Three earlier copies are kept with `Retain`. No pod mounts them, and the daily backup
+leaves them out ([what older backups hold](email-server-upgrade.md#what-the-backups-hold)).
 
 - `email-data-encrypted-v2`: the store of 0.16.27 until the switch, on the V2 engine, with
   the same key. A mark beside it keeps every server from starting on it.
@@ -90,6 +90,18 @@ namespace and all four claims are retained if their configuration is removed.
 
 References: [Longhorn 1.13 volume encryption](https://longhorn.io/docs/1.13.0/advanced-resources/security/volume-encryption/),
 [Longhorn storage-class parameters](https://longhorn.io/docs/1.13.0/references/storage-class-parameters/).
+
+## Recovery verification
+
+The protected production check on 26 October 2026 returned
+`MAIL_STORAGE_RECOVERY=PASS` for ownership of the retained mail storage after
+the failed deployment. [Recovery run](https://github.com/devantler-tech/platform/actions/runs/40363885703/job/121716241757)
+
+After a failed rollout, the production pipeline runs the
+[shared Flux orphan check](../../scripts/check-flux-orphaned-objects.sh) to
+verify that recovery left no objects from that rollout outside Flux inventory.
+Use the [Email data recovery procedure](../../scripts/verify-email-data-recovery/README.md)
+to verify backup and restore, and the canary below to verify storage encryption.
 
 ## Isolated native storage canary
 

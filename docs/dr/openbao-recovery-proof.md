@@ -3,17 +3,18 @@
 ## Existing account recovery
 
 The main-only account verification workflow reads the fixed deployment facts and a fresh
-off-cluster snapshot. Recovery credentials come from a completed Velero resource
-backup at the same declared storage destination. It never reads the running
-service's recovery-key Secret. Moving credential custody remains a separate
-operation after the complete recovery proof passes.
+off-cluster snapshot. Recovery credentials come from the newest locked copy of
+the root token and unseal key in the recovery bucket, which the workflow opens
+with `scripts/open-openbao-unseal-copy.sh` into its private memory handoff
+before collection starts. It never reads the running service's recovery-key
+Secret. Moving credential custody remains a separate operation after the
+complete recovery proof passes.
 
-The reader binds the backup namespace, resource coverage, completion window and
-storage destination before downloading its exact archive with an immutable
-conditional read. Archive size and expansion are bounded. Only the fixed recovery
-resource is decoded in memory; nothing is extracted to the host filesystem.
-Duplicate or conflicting resource copies, incomplete gzip data, bad checksums
-and unrelated locations refuse success. Legacy custody-copy evidence retains its
+The opener requires the `prod` environment's recovery key to match the
+recipient the repository locks to, refuses a partial listing, and accepts only
+the exact compact object the lock stores, with each value in its fixed shape.
+The reader then admits the two opened files only when each is a private file of
+the runner user holding just its well-formed value. Legacy custody-copy evidence retains its
 specific completed snapshot-job window. Active canonical recovery instead reads
 the newest independent snapshot from the complete bounded listing within the
 last 24 hours, with at most five minutes of clock skew. It does not accept a
@@ -51,11 +52,11 @@ container to a random label before removing it, including a lost start response.
 An unreadable cleanup result is explicitly unverified.
 
 CI creates synthetic snapshots for both custody layouts with the actual pinned
-server, archives their recovery credentials and removes the original credential
-files. Every restore
-obtains its credentials from the archive reader. It requires successful
+server and removes the original credential files. Every restore receives its
+credentials as the workflow hands them over and admits them through the same
+reader the collection uses. It requires successful
 restoration, rejects a corrupted snapshot, rejects an altered expected record,
-rejects an archived wrong unseal key, and refuses expectations for the other
+rejects a wrong unseal key, and refuses expectations for the other
 custody layout. Local tests without the explicit native test setting skip that
 container exercise and are not evidence that a restore worked.
 

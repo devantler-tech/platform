@@ -318,7 +318,7 @@ data:
             href: https://khoist.devantler.tech
             description: Publish, discover and compose reusable data products through standard APIs.
     # Analytics is populated dynamically from the gethomepage.dev annotations on
-    # Umami's Flagger-generated HTTPRoute (k8s/bases/apps/umami/canary.yaml,
+    # Umami's Flagger-generated HTTPRoute (k8s/bases/infrastructure/umami/canary.yaml,
     # spec.service.apex.annotations).
   # Bookmarks are grouped by WHAT YOU GO THERE TO DO, matching how services.yaml
   # and the settings.yaml layout already group by function (Governance, Cloud,

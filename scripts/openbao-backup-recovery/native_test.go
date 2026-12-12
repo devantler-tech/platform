@@ -77,14 +77,13 @@ func testPinnedRecovery(t *testing.T, suffix string) {
 	if err != nil {
 		t.Fatal("missing synthetic recovery credential")
 	}
-	object := credentialSecret(t, string(rootToken), string(unsealKey))
-	archive := credentialArchive(t, credentialArchiveEntry{name: legacyKeyPath, body: object}, credentialArchiveEntry{name: preferredKeyPath, body: object})
+	locked := recoveryCredentials{Root: string(rootToken), Unseal: string(unsealKey)}
 	clear(rootToken)
 	clear(unsealKey)
-	clear(object)
-	defer clear(archive)
-	// Every restore now obtains its keys through the independent archive path.
-	// Removing the originals prevents a healthy fixture from hiding a live-key fallback.
+	// Every restore obtains its keys the way the workflow hands them over:
+	// opened from their locked copy into the private handoff, then admitted by
+	// lockedCopyCredentials. Removing the originals prevents a healthy fixture
+	// from hiding a fallback to the fixture's own files.
 	for _, name := range []string{"root-token", "unseal-key"} {
 		if os.Remove(filepath.Join(fixture, name)) != nil {
 			t.Fatal("could not remove original synthetic credentials")
@@ -107,24 +106,17 @@ func testPinnedRecovery(t *testing.T, suffix string) {
 					t.Fatal("could not prepare private synthetic handoff")
 				}
 			}
-			recovered, err := readCredentialArchive(archive)
-			if err != nil {
-				t.Fatal("could not recover independent synthetic credentials")
-			}
+			opened := locked
 			if test == "wrong-unseal-key" {
-				badObject := credentialSecret(t, recovered.Root, strings.Repeat("A", 43)+"=")
-				badArchive := credentialArchive(t, credentialArchiveEntry{name: legacyKeyPath, body: badObject}, credentialArchiveEntry{name: preferredKeyPath, body: badObject})
-				recovered, err = readCredentialArchive(badArchive)
-				clear(badObject)
-				clear(badArchive)
-				if err != nil {
-					t.Fatal("wrong-key archive did not reach native cryptographic verification")
+				opened.Unseal = strings.Repeat("A", 43) + "="
+			}
+			for name, value := range map[string]string{"root-token": opened.Root, "unseal-key": opened.Unseal} {
+				if writePrivate(filepath.Join(dir, name), []byte(value)) != nil {
+					t.Fatal("could not prepare the opened synthetic credential")
 				}
 			}
-			for name, value := range map[string]string{"root-token": recovered.Root, "unseal-key": recovered.Unseal} {
-				if writePrivate(filepath.Join(dir, name), []byte(value)) != nil {
-					t.Fatal("could not prepare independently recovered synthetic credential")
-				}
+			if _, err := lockedCopyCredentials(dir); err != nil {
+				t.Fatal("the opened synthetic credentials did not reach native cryptographic verification")
 			}
 			switch test {
 			case "pre-capture-snapshot":

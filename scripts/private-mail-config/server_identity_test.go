@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -24,12 +25,10 @@ func namedInputs(t *testing.T, args ...string) inputs {
 		t.Fatal(err)
 	}
 	var names deploymentNames
-	for _, arg := range args {
-		name, value, _ := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
-		option := map[string]*hostnameOption{"hostname": &names.hostname, "web-hostname": &names.webHostname}[name]
-		if option == nil || option.Set(value) != nil {
-			t.Fatalf("fixture flag %s refused", arg)
-		}
+	flags := flag.NewFlagSet("deployment", flag.ContinueOnError)
+	names.register(flags)
+	if err := flags.Parse(args); err != nil {
+		t.Fatal(err)
 	}
 	names.apply(&v)
 	return v
@@ -281,20 +280,20 @@ func TestServicesReadbackRefusesAStoredPOP3Entry(t *testing.T) {
 	}
 }
 
-// The MTA-STS policy names the host the server calls itself and nothing else, in
-// the mode that refuses nothing. Readback compares the hosts exactly, so a host,
-// mode or lifetime changed in the web interface is drift.
+// The MTA-STS policy names only the mail host. Enforcement requires a
+// deployment opt-in. Readback detects a different host, mode or lifetime.
 func TestTheSenderTLSPolicyIsDeclaredAndReadBackExactly(t *testing.T) {
 	for _, test := range []struct {
-		args []string
-		host string
+		args                  []string
+		host, mode, otherMode string
 	}{
-		{nil, "mail.example.test"},
-		{[]string{"--hostname=smtp.example.test"}, "smtp.example.test"},
+		{nil, "mail.example.test", "testing", "enforce"},
+		{[]string{"--hostname=smtp.example.test"}, "smtp.example.test", "testing", "enforce"},
+		{[]string{"--hostname=smtp.example.test", "--mta-sts-enforce"}, "smtp.example.test", "enforce", "testing"},
 	} {
 		declared := renderWithNames(t, test.args...)["MtaSts"].Value
 		want := map[string]any{
-			"mode": "testing", "maxAge": float64(7 * 24 * 60 * 60 * 1000),
+			"mode": test.mode, "maxAge": float64(7 * 24 * 60 * 60 * 1000),
 			"mxHosts": map[string]any{test.host: true},
 		}
 		if !reflect.DeepEqual(declared, want) {
@@ -304,7 +303,7 @@ func TestTheSenderTLSPolicyIsDeclaredAndReadBackExactly(t *testing.T) {
 			t.Fatalf("%v: the declared sender TLS policy was refused", test.args)
 		}
 		for field, drifted := range map[string]any{
-			"mode": "enforce", "maxAge": float64(24 * 60 * 60 * 1000),
+			"mode": test.otherMode, "maxAge": float64(24 * 60 * 60 * 1000),
 			"mxHosts": map[string]any{test.host: true, "other.example.test": true},
 		} {
 			stored := maps.Clone(want)

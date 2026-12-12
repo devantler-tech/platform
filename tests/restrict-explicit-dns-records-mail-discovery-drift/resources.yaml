@@ -14,3 +14,19 @@ spec:
       providerSpecific:
         - name: cloudflare/proxied
           value: "false"
+---
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: mail-tls-reports
+  namespace: private-mail
+spec:
+  endpoints:
+    - dnsName: _smtp._tls.devantler.tech
+      recordTTL: 300
+      recordType: TXT
+      targets:
+        - v=TLSRPTv1;rua=mailto:reports@example.invalid
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"

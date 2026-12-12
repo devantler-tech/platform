@@ -11,5 +11,22 @@ data:
   # Velero / CNPG namespace themselves with per-env prefixes — set in
   # each clusters/<env>/bootstrap/variables-cluster-config-map.yaml.
   r2_bucket: platform-backups
+  # The bucket that holds OpenBao's raft snapshots, and the OpenBao path the
+  # vault-config Job copies that bucket's credential from into its own key,
+  # secret/recovery/r2-credential, which vault-snapshot-r2 reads. The copy
+  # runs only while that key is absent, so this path is only its one-time
+  # source: a rotation writes secret/recovery/r2-credential itself
+  # (docs/dr/runbook.md, Scenario 7). A cluster that keeps its snapshots in a
+  # bucket of their own overrides both in its variables-cluster.
+  r2_recovery_bucket: platform-backups
+  r2_recovery_credential: infrastructure/backup/r2
   cloudflare_zone: devantler.tech
   r2_prefix_velero: velero
+  # Velero's `default` backup location: this prefix in the recovery bucket.
+  # It differs from r2_prefix_velero so the two never meet where both buckets
+  # are the same one, as here; r2_prefix_velero stays the read-only `previous`
+  # location until that location is retired. Only prod keeps Velero in its own
+  # recovery bucket today; a second cluster that shares a recovery bucket with
+  # another overrides this in its variables-cluster, so their repositories
+  # never meet.
+  r2_recovery_prefix_velero: velero-recovery

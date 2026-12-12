@@ -188,6 +188,10 @@ readonly longhorn_retirement_pattern='ghcr.io/devantler-tech/platform-longhorn-i
 readonly longhorn_v2_pattern='ghcr.io/devantler-tech/platform-longhorn-manager'
 readonly longhorn_fio_pattern='ghcr.io/devantler-tech/platform-longhorn-fio'
 readonly mail_submission_pattern='ghcr.io/devantler-tech/platform-mail-submission'
+readonly alert_publisher_pattern='ghcr.io/devantler-tech/platform-alert-publisher'
+readonly umami_provider_pattern='ghcr.io/devantler-tech/provider-umami'
+readonly healthchecks_provider_pattern='ghcr.io/devantler-tech/provider-healthchecks'
+readonly anthropic_provider_pattern='ghcr.io/devantler-tech/provider-anthropic'
 readonly app_pattern='ghcr.io/devantler-tech/*'
 fixture_rules_json="$(yq -o=json '.rules' "${root_dir}/talos/cluster/verify-first-party-images.yaml" | jq '
   map({imagePattern: .image, skip: (.skip // false), deny: (.deny // false),
@@ -259,7 +263,11 @@ write_healthy_rules() {
     resource_obj 0018 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_v2_pattern}"
     resource_obj 0019 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_fio_pattern}"
     resource_obj 0020 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${mail_submission_pattern}"
-    resource_obj 0021 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${app_pattern}"
+    resource_obj 0021 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${alert_publisher_pattern}"
+    resource_obj 0022 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${umami_provider_pattern}"
+    resource_obj 0023 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${healthchecks_provider_pattern}"
+    resource_obj 0024 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${anthropic_provider_pattern}"
+    resource_obj 0025 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${app_pattern}"
   } | write_rules "${node}"
 }
 
@@ -285,7 +293,7 @@ run_script() {
 healthy_node good
 output="$(run_script TALOS_NODES=good 2>&1)" || fail "case 1: expected exit 0 for a node that can enforce"
 require_text "${output}" 'OK   good' 'case 1: reports the healthy node'
-require_text "${output}" '22 rule(s) in phase running' 'case 1: counts every declared running rule'
+require_text "${output}" '26 rule(s) in phase running' 'case 1: counts every declared running rule'
 require_text "${output}" 'with exact declared decisions' 'case 1: confirms complete rule decisions were compared'
 require_text "${output}" 'All 1 node(s) can enforce image verification.' 'case 1: reports the summary'
 
@@ -362,11 +370,12 @@ status=0
 output="$(run_script TALOS_NODES=analysissignerdrift 2>&1)" || status=$?
 [[ "${status}" -eq 1 ]] || fail 'legacy KSail release signer must not satisfy the analysis route'
 
-# A complete node policy must include both dedicated mail routes, and must not
+# A complete node policy must include its dedicated exact routes, and must not
 # substitute the ordinary application publisher while retaining its pattern.
 app_verifier=$(jq -c --arg pattern "${app_pattern}" \
   '.[] | select(.imagePattern == $pattern) | .keylessVerifier' <<<"${fixture_rules_json}")
-for pattern in "${mail_pattern}" "${mail_candidate_pattern}"; do
+for pattern in "${mail_pattern}" "${mail_candidate_pattern}" "${alert_publisher_pattern}" "${umami_provider_pattern}" \
+  "${healthchecks_provider_pattern}" "${anthropic_provider_pattern}"; do
   healthy_node oldmailpolicy
   mail_rules="${fixtures}/oldmailpolicy/resources/${rules_type}"
   jq -s --arg pattern "${pattern}" 'map(select(.spec.imagePattern != $pattern))[]' \
@@ -374,7 +383,7 @@ for pattern in "${mail_pattern}" "${mail_candidate_pattern}"; do
   mv "${work_dir}/changed-rules.json" "${mail_rules}"
   status=0
   output="$(run_script TALOS_NODES=oldmailpolicy 2>&1)" || status=$?
-  [[ "${status}" -eq 1 ]] || fail "missing exact mail route must fail: ${pattern}"
+  [[ "${status}" -eq 1 ]] || fail "missing exact route must fail: ${pattern}"
   require_text "${output}" 'declared rule set' 'missing mail route must name policy drift'
 
   healthy_node mailsignerdrift

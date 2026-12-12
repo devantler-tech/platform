@@ -1,0 +1,6 @@
+- op: test
+  path: /spec/template/spec/initContainers/1/name
+  value: configure
+- op: add
+  path: /spec/template/spec/initContainers/1/args/-
+  value: --oidc-issuer=https://dex.${domain}

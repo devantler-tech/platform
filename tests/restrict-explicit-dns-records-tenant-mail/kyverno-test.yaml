@@ -1,0 +1,29 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-explicit-dns-records-tenant-mail
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-explicit-dns-records.yaml
+resources:
+  - resources.yaml
+variables: ../restrict-explicit-dns-records-create/values.yaml
+results:
+  - policy: restrict-explicit-dns-records
+    resources:
+      - ascoachingogvaner/mail
+    kind: DNSEndpoint
+    result: pass
+  # The same records from another tenant, or under another name, are refused.
+  - policy: restrict-explicit-dns-records
+    resources:
+      - wedding-app/mail
+      - ascoachingogvaner/mail-records
+    kind: DNSEndpoint
+    result: fail
+  # The tenant cannot claim a name in the platform's zone.
+  - policy: restrict-explicit-dns-records
+    resources:
+      - ascoachingogvaner/platform-host
+    kind: DNSEndpoint
+    result: fail

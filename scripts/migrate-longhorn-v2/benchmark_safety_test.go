@@ -61,6 +61,49 @@ func TestBaselineRefusesTemporaryOrChangedReplicaPlacement(t *testing.T) {
 	}
 }
 
+func TestV2BenchmarkAllowsElasticWorkloadsAndKeepsScratchOnTheBaselineWorkers(t *testing.T) {
+	s := benchmarkInventoryFixture()
+	for _, group := range [][]object{s.volumes, s.replicas, s.engines} {
+		for _, resource := range group {
+			valueObject(resource, "spec")["dataEngine"] = "v2"
+		}
+	}
+	const elastic = "elastic-worker"
+	node := resource(elastic)
+	node["status"] = object{"conditions": readyConditions()}
+	s.nodes = append(s.nodes, node)
+	storage := resource(elastic)
+	storage["spec"] = object{"allowScheduling": true, "disks": object{"data": object{"path": "/data"}}}
+	storage["status"] = object{"conditions": readyConditions(), "diskStatus": object{"data": object{"diskUUID": "disk-elastic", "conditions": readyConditions()}}}
+	s.storageNodes = append(s.storageNodes, storage)
+	moveToElastic := func(r object) {
+		spec := valueObject(r, "spec")
+		spec["nodeID"], spec["diskID"] = elastic, "disk-elastic"
+	}
+	moveToElastic(s.replicas[3])
+	machines, err := benchmarkMachines(s, "v2")
+	if err != nil {
+		t.Fatal("a production replica on elastic storage blocked a controlled V2 comparison", err)
+	}
+	original := scratchReplicas(s, "active")
+	if err := verifyTrialComparable(s, "v2", machines, "active", original); err != nil {
+		t.Fatal("the scratch volume still covers all three benchmark workers", err)
+	}
+	meta := valueObject(s.replicas[0], "metadata")
+	originalUID := meta["uid"]
+	for _, uid := range []any{"", value(s.replicas[1], "metadata", "uid")} {
+		meta["uid"] = uid
+		if err := verifyTrialComparable(s, "v2", machines, "active", scratchReplicas(s, "active")); err == nil {
+			t.Fatal("scratch replicas with missing or duplicate identity passed the pre-trial check", err)
+		}
+	}
+	meta["uid"] = originalUID
+	moveToElastic(s.replicas[0])
+	if err := verifyTrialComparable(s, "v2", machines, "active", scratchReplicas(s, "active")); !errors.Is(err, errScratchRebuilt) {
+		t.Fatal("a scratch volume on elastic storage passed the pre-trial check", err)
+	}
+}
+
 func TestComparisonCannotRunWithAnIncompleteOrForeignBaseline(t *testing.T) {
 	s := benchmarkInventoryFixture()
 	machines, err := benchmarkMachines(s, "v1")

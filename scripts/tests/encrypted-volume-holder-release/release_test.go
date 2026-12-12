@@ -23,6 +23,7 @@ type object = map[string]any
 const (
 	sha          = "6e2693c866bc045f03254f8a3e249796652180a0"
 	volume       = "pvc-6a149990-5a81-496d-bf0a-54f347e9cd9d"
+	backendPath  = "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes/" + volume
 	holderPath   = "/api/v1/namespaces/kubescape/pods/node-agent-holder"
 	otherPath    = "/api/v1/namespaces/kubescape/pods/node-agent-other"
 	daemonSet    = "/apis/apps/v1/namespaces/kubescape/daemonsets/node-agent"
@@ -87,7 +88,7 @@ func newAPI() *apiFixture {
 	a.add("/api/v1/persistentvolumes/"+volume, "v1", "PersistentVolume", volume, "", "uid-volume", object{
 		"spec": object{"csi": object{"driver": "driver.longhorn.io"}, "claimRef": object{"namespace": "private-mail", "name": "email-data-encrypted"}},
 	})
-	a.add("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes/"+volume, "longhorn.io/v1beta2", "Volume", volume, "longhorn-system", "uid-backend", object{"spec": object{"encrypted": true}})
+	a.add(backendPath, "longhorn.io/v1beta2", "Volume", volume, "longhorn-system", "uid-backend", object{"spec": object{"encrypted": true, "dataEngine": "v1"}})
 	a.add(attachPath, "storage.k8s.io/v1", "VolumeAttachment", "csi-old", "", "uid-attachment-old", object{
 		"spec":   object{"nodeName": "prod-worker-2", "attacher": "driver.longhorn.io", "source": object{"persistentVolumeName": volume}},
 		"status": object{"attached": true},
@@ -296,14 +297,37 @@ func refusedBeforeDeleting(t *testing.T, a *apiFixture, stage string) {
 func TestReleasesTheOneHolderAndObservesTheOrdinaryMove(t *testing.T) {
 	a := newAPI()
 	output, err := runRelease(t, a, volume, sha)
-	if err != nil || !strings.Contains(output, "=OBSERVED volume="+volume+" node=prod-worker-2") || !strings.Contains(output, "=DELETED pod=node-agent-holder") || !strings.Contains(output, "=REPLACED replacement=node-agent-new/uid-new") || !strings.Contains(output, "=COMPLETE") {
+	if err != nil || !strings.Contains(output, "=OBSERVED engine=v1") || !strings.Contains(output, "=DELETED\n") || !strings.Contains(output, "=REPLACED\n") || !strings.Contains(output, "=COMPLETE detached=ORDINARY") {
 		t.Fatalf("release did not complete: err=%v output=%s", err, output)
+	}
+	for _, private := range []string{volume, "prod-worker-2", "node-agent-holder", "uid-holder", "uid-attachment-old", "node-agent-new", "uid-new"} {
+		if strings.Contains(output, private) {
+			t.Fatalf("release reported private identity %q", private)
+		}
 	}
 	if len(a.deleted) != 1 || a.deleted[0] != holderPath {
 		t.Fatalf("only the holder may be deleted, deleted %v", a.deleted)
 	}
 	if _, ok := a.objects[otherPath]; !ok {
 		t.Fatal("another node's agent was touched")
+	}
+}
+
+func TestReleasesV2HolderAndRecordsItsEncryptedDevice(t *testing.T) {
+	a := newAPI()
+	a.objects[backendPath]["spec"].(object)["dataEngine"] = "v2"
+	a.pluginLog = strings.ReplaceAll(stuckClose, volume, volume+"-encrypted")
+	a.talos = nodeAtHold()
+	a.talos["before/list_dev_mapper"] = links(volume+" -> ../dm-2", volume+"-encrypted -> ../dm-3")
+	a.talos["after/list_dev_mapper"] = links(volume + " -> ../dm-2")
+
+	output, err := runRelease(t, a, volume, sha)
+	if err != nil || !strings.Contains(output, "device=253:3 namespaces_with_device=2") ||
+		!strings.Contains(output, "device=absent namespaces_with_device=0") || !strings.Contains(output, "=COMPLETE") {
+		t.Fatalf("V2 release did not record the encrypted device and complete: err=%v output=%s", err, output)
+	}
+	if len(a.deleted) != 1 || a.deleted[0] != holderPath {
+		t.Fatalf("only the holder may be deleted, deleted %v", a.deleted)
 	}
 }
 
@@ -364,7 +388,13 @@ func TestPreconditionsRefuseBeforeAnyDeletion(t *testing.T) {
 		mutate      func(*apiFixture)
 	}{
 		{"not encrypted", "backend", func(a *apiFixture) {
-			a.objects["/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes/"+volume]["spec"].(object)["encrypted"] = false
+			a.objects[backendPath]["spec"].(object)["encrypted"] = false
+		}},
+		{"missing data engine", "data-engine", func(a *apiFixture) {
+			delete(a.objects[backendPath]["spec"].(object), "dataEngine")
+		}},
+		{"unknown data engine", "data-engine", func(a *apiFixture) {
+			a.objects[backendPath]["spec"].(object)["dataEngine"] = "future"
 		}},
 		{"another driver", "volume", func(a *apiFixture) {
 			a.objects["/api/v1/persistentvolumes/"+volume]["spec"].(object)["csi"].(object)["driver"] = "other"
@@ -379,6 +409,15 @@ func TestPreconditionsRefuseBeforeAnyDeletion(t *testing.T) {
 		{"no stuck close logged", "no-stuck-close", func(a *apiFixture) { a.pluginLog = "level=info msg=\"NodeUnstageVolume succeeded\"\n" }},
 		{"stuck close of another volume", "no-stuck-close", func(a *apiFixture) {
 			a.pluginLog = strings.ReplaceAll(stuckClose, volume, "pvc-00000000-0000-0000-0000-000000000000")
+		}},
+		{"v2 refuses the bare mapper", "no-stuck-close", func(a *apiFixture) {
+			a.objects[backendPath]["spec"].(object)["dataEngine"] = "v2"
+		}},
+		{"command for a different mapper", "no-stuck-close", func(a *apiFixture) {
+			a.pluginLog = strings.Replace(stuckClose, "luksClose "+volume, "luksClose "+volume+"-encrypted", 1)
+		}},
+		{"command and error on separate lines", "no-stuck-close", func(a *apiFixture) {
+			a.pluginLog = strings.Replace(stuckClose, "stderr Device", "stderr\nDevice", 1)
 		}},
 		{"daemon set degraded", "daemon-set", func(a *apiFixture) { a.objects[daemonSet]["status"].(object)["numberReady"] = 5 }},
 		{"daemon set rolling", "daemon-set", func(a *apiFixture) { a.objects[daemonSet]["status"].(object)["observedGeneration"] = 39 }},

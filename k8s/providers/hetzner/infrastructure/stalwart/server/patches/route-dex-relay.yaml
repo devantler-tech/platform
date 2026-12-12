@@ -1,0 +1,6 @@
+- op: add
+  path: /spec/template/spec/hostAliases
+  value:
+    - ip: 10.96.0.41
+      hostnames:
+        - dex.${domain}

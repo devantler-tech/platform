@@ -68,20 +68,82 @@ func main() {
 		authorization = authorizeCNPGObservation(os.Getenv)
 	case observeCNPGStreamOperation:
 		authorization = authorizeCNPGStreamObservation(os.Getenv)
+	case observeCNPGStreamingRecoveryOperation:
+		authorization = authorizeCNPGStreamingRecoveryObservation(os.Getenv)
+	case copyCNPGStreamingRecoveryOperation:
+		_, _, authorization = authorizeCNPGStreamingRecoveryCopy(os.Getenv)
 	case observeCorootKeeperOperation:
 		authorization = authorizeCorootKeeperObservation(os.Getenv)
 	case observeCorootClickHouseOperation:
 		authorization = authorizeCorootClickHouseObservation(os.Getenv)
+	case observeCorootPrometheusOperation:
+		authorization = authorizeCorootPrometheusObservation(os.Getenv)
+	case corootPrometheusStageOperation:
+		_, _, authorization = authorizeCorootPrometheusStage(os.Getenv)
+	case observeCorootApplicationOperation:
+		authorization = authorizeCorootApplicationObservation(os.Getenv)
+	case observeSPIREOrphan, retireSPIREOrphan:
+		_, authorization = authorizeSPIREOrphan(os.Getenv, operation)
+	case observeAbsentProviderOperation, retireAbsentProviderOperation:
+		_, _, authorization = authorizeAbsentProviderMetadata(os.Getenv, operation)
+	case fleetDMMySQLObservationOperation:
+		authorization = authorizeFleetDMMySQLObservation(os.Getenv)
+	case rustFSObserveOperation:
+		authorization = authorizeRustFSObservation(os.Getenv)
+	case rustFSStageOperation:
+		_, authorization = authorizeRustFSStage(os.Getenv)
+	case rustFSCopyOperation, rustFSResumeOperation, rustFSRestoreOperation:
+		_, authorization = authorizeRustFSCopy(os.Getenv)
+	case observeLaneStoreOperation, backupLaneStoreOperation:
+		_, authorization = authorizeLaneStoreBackup(os.Getenv, operation)
+	case observeOpenBaoAuditArchiveOperation:
+		authorization = authorizeOpenBaoAuditArchiveObservation(os.Getenv)
+	case observeOpenBaoAuditBackupOperation:
+		_, authorization = authorizeOpenBaoAuditBackupObservation(os.Getenv)
+	case backupOpenBaoAuditOperation:
+		_, authorization = authorizeOpenBaoAuditBackup(os.Getenv)
+	case observeOpenBaoAuditReplayOperation:
+		_, _, authorization = authorizeOpenBaoAuditReplayObservation(os.Getenv)
+	case replayOpenBaoAuditOperation:
+		_, authorization = authorizeOpenBaoAuditReplay(os.Getenv)
+	case recoverOpenBaoAuditReplayOperation:
+		_, authorization = authorizeOpenBaoAuditReplayRecovery(os.Getenv)
+	case fleetDMStageOperation:
+		_, authorization = authorizeFleetDMStage(os.Getenv)
+	case fleetDMCutoverOperation, fleetDMResumeOperation, fleetDMRestoreOperation:
+		_, authorization = authorizeFleetDMCutover(os.Getenv, operation)
+	case fleetDMTemplateAdoptOperation, fleetDMTemplateResumeOperation:
+		_, authorization = authorizeFleetDMTemplateAdoption(os.Getenv, operation)
+	case fleetDMTemplateHandbackOperation:
+		_, authorization = authorizeFleetDMTemplateHandback(os.Getenv)
+	case corootClickHouseStageOperation:
+		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
+	case corootClickHouseCutoverOperation, corootClickHouseResumeOperation, corootClickHouseRollbackOperation:
+		_, authorization = authorizeCorootClickHouseCutover(os.Getenv)
+	case corootApplicationStageOperation, corootApplicationRecoverStage:
+		_, _, authorization = authorizeCorootApplicationStage(os.Getenv, operation)
+	case corootClickHouseExpandOperation:
+		_, authorization = authorizeCorootClickHouseExpansion(os.Getenv)
+	case corootClickHouseExpansionObservation:
+		authorization = authorizeCorootClickHouseExpansionObservation(os.Getenv)
+	case signInCopyOperation:
+		_, _, authorization = authorizeSignInCopy(os.Getenv)
 	case corootKeeperCutoverOperation:
 		_, authorization = authorizeCorootKeeperCutover(os.Getenv)
 	case transferCorootKeeperOperation:
 		_, authorization = authorizeCorootKeeperOperation(os.Getenv, operation)
+	case observeKeeperTemplateOperation, adoptKeeperTemplateOperation:
+		_, authorization = authorizeKeeperTemplate(os.Getenv, operation)
 	case openBaoPairOperation:
 		_, _, authorization = authorizeOpenBaoPair(os.Getenv)
 	case openBaoPairResumeOperation:
 		_, _, authorization = authorizeOpenBaoPairResume(os.Getenv)
+	case openBaoStageRetirementOperation:
+		_, authorization = authorizeOpenBaoStageRetirement(os.Getenv)
 	case cnpgArchiveProofOperation:
 		authorization = authorizeCNPGArchiveProof(os.Getenv)
+	case observeCNPGProofRetirementOperation, retireCNPGProofOperation:
+		_, _, authorization = authorizeCNPGProofRetirement(os.Getenv, operation)
 	case umamiArchiveIsolationResumeOperation:
 		_, authorization = authorizeUmamiArchiveIsolationResume(os.Getenv)
 	case umamiArchiveDataResumeOperation:
@@ -116,6 +178,8 @@ func main() {
 		_, authorization = authorizeActualBudgetRestore(os.Getenv)
 	case detachedV1SourceOperation:
 		detachedVolume, authorization = authorizeDetachedV1Source(os.Getenv)
+	case releasedV1ArchiveOperation:
+		_, authorization = authorizeReleasedV1Archive(os.Getenv)
 	case retainV1SourceOperation:
 		authorization = authorizeV1SourceRetention(os.Getenv)
 	case retainProviderSourceOperation:
@@ -128,6 +192,10 @@ func main() {
 		authorization = authorizeProviderVolumeFootprint(os.Getenv)
 	case runtimeInventoryOperation:
 		authorization = authorizeRuntimeInventory(os.Getenv)
+	case observeElasticEvacuationOperation:
+		_, authorization = authorizeElasticEvacuationObservation(os.Getenv)
+	case observeElasticEnrollmentOperation, recordElasticServiceBaselineOperation:
+		_, authorization = authorizeElasticStorageObservation(os.Getenv, operation)
 	default:
 		authorization = authorizeRefresh(os.Getenv)
 	}
@@ -137,6 +205,67 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Minute)
 	defer cancel()
+	if operation == recordElasticServiceBaselineOperation {
+		target, err := authorizeElasticStorageObservation(os.Getenv, operation)
+		var recorded bool
+		if err == nil {
+			recorded, err = runElasticServiceBaseline(ctx, target, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Elastic service baseline held:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("ELASTIC_V2_SERVICE_BASELINE=VERIFIED updated=%t providerProtection=RETAINED\n", recorded)
+		return
+	}
+	if operation == observeElasticEnrollmentOperation {
+		target, err := authorizeElasticStorageObservation(os.Getenv, operation)
+		if err == nil {
+			err = runElasticEnrollmentObservation(ctx, target, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Elastic V2 enrollment observation held:", err)
+			os.Exit(1)
+		}
+		fmt.Println("ELASTIC_V2_ENROLLMENT=VERIFIED localRaw=true providerProtected=true writes=0")
+		return
+	}
+	if operation == observeElasticEvacuationOperation {
+		target, err := authorizeElasticEvacuationObservation(os.Getenv)
+		if err == nil {
+			err = runElasticEvacuationObservation(ctx, target, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Elastic V2 evacuation observation held:", err)
+			os.Exit(1)
+		}
+		fmt.Println("ELASTIC_V2_EVACUATION=VERIFIED providerProtection=RETAINED writes=0")
+		return
+	}
+	if operation == observeCNPGProofRetirementOperation || operation == retireCNPGProofOperation {
+		target, digest, err := authorizeCNPGProofRetirement(os.Getenv, operation)
+		if err == nil {
+			source, run := os.Getenv("GITHUB_SHA"), os.Getenv("GITHUB_RUN_ID")
+			if operation == observeCNPGProofRetirementOperation {
+				c := client{run: cnpgProofRetirementReadCommand, context: "admin@prod"}
+				var phase string
+				digest, phase, err = observeCNPGProofRetirement(ctx, c, target, os.Getenv("LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE"), run)
+				if err == nil {
+					fmt.Printf("CNPG_PROOF_RETIREMENT=OBSERVED database=%s phase=%s digest=%s writes=0\n", target, phase, digest)
+					return
+				}
+			} else {
+				c := client{run: execute, context: "admin@prod"}
+				err = runCNPGProofRetirement(ctx, c, target, digest, source, run)
+				if err == nil {
+					fmt.Printf("CNPG_PROOF_RETIREMENT=VERIFIED database=%s recoveredVolumesRemoved=1 servingArchive=VERIFIED originalProof=PRESERVED\n", target)
+					return
+				}
+			}
+		}
+		fmt.Fprintln(os.Stderr, "Database recovery proof retirement held:", err)
+		os.Exit(1)
+	}
 	if operation == detachedV1SourceOperation {
 		c := client{run: detachedV1SourceReadCommand, context: "admin@prod"}
 		receipt, err := c.observeDetachedV1Source(ctx, os.Getenv("GITHUB_SHA"), detachedVolume)
@@ -178,6 +307,20 @@ func main() {
 		fmt.Println("LONGHORN_NATIVE_SEED=SOURCE_CLEANED transfer=KOPIA v2Restore=UNVERIFIED reattachment=UNVERIFIED migration=UNVERIFIED")
 		return
 	}
+	if operation == observeCorootApplicationOperation {
+		receipt, err := runCorootApplicationObservation(ctx, os.Getenv("GITHUB_SHA"), os.Getenv("HCLOUD_TOKEN"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Coroot application storage observation held:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_APPLICATION_V2_SOURCE=VERIFIED members=2 providerDisks=2 destinationGiB=10 scope=%s writes=0\n", receipt.Source)
+		for ordinal, confirmation := range receipt.Recovery {
+			if confirmation != "" {
+				fmt.Printf("COROOT_APPLICATION_V2_PROBE_RECOVERY=AVAILABLE ordinal=%d confirmation=%s writes=0\n", ordinal, confirmation)
+			}
+		}
+		return
+	}
 	if operation == runtimeInventoryOperation {
 		receipt, err := observeRuntimeInventory(ctx, client{run: runtimeInventoryReadCommand, context: "admin@prod"}, os.Getenv("LONGHORN_RUNTIME_INVENTORY_SOURCE"))
 		if err != nil {
@@ -201,7 +344,7 @@ func main() {
 	if operation == "observe-database" {
 		observationContext, stop := context.WithTimeout(ctx, 5*time.Minute)
 		defer stop()
-		observation, err := observeCNPGMigration(observationContext, client{run: execute, context: "admin@prod"}, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_SHA"))
+		observation, err := observeServingCNPGMigration(observationContext, client{run: execute, context: "admin@prod"}, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_SHA"))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Database migration observation held:", err)
 			os.Exit(1)
@@ -342,7 +485,33 @@ func main() {
 		if binding.State.InRecovery {
 			role = "standby"
 		}
-		fmt.Printf("CNPG_STREAM_SOURCE=VERIFIED role=%s tlsRefs=BOUND tlsHandshake=UNVERIFIED walSenders=AVAILABLE storage=BOUND writes=0\n", role)
+		fmt.Printf("CNPG_STREAM_SOURCE=VERIFIED role=%s tlsRefs=BOUND tlsHandshake=VERIFIED walSenders=AVAILABLE storage=BOUND writes=0\n", role)
+		return
+	}
+	if operation == observeCNPGStreamingRecoveryOperation {
+		c := client{run: execute, context: "admin@prod"}
+		binding, err := readCNPGStreamingRecoverySource(ctx, c, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_SHA"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		confirmation, err := cnpgStreamingRecoveryScope(binding)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "the current streaming source scope could not be encoded")
+			os.Exit(1)
+		}
+		fmt.Printf("CNPG_STREAM_RECOVERY_SOURCE=VERIFIED engine=v2 role=standby tls=VERIFIED prerequisites=VERIFIED confirmation=%s writes=0\n", confirmation)
+		return
+	}
+	if operation == copyCNPGStreamingRecoveryOperation {
+		confirmation, node, _ := authorizeCNPGStreamingRecoveryCopy(os.Getenv)
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		if err := copyCNPGStreamingRecovery(ctx, c, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_RUN_ID"),
+			os.Getenv("GITHUB_SHA"), confirmation, node); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("CNPG_STREAM_RECOVERY=VERIFIED engine=v2 backup=RETAINED manifest=VERIFIED wal=REPLAYED addresses=ISOLATED originalClaims=UNCHANGED")
 		return
 	}
 	if operation == observeCorootKeeperOperation {
@@ -360,6 +529,31 @@ func main() {
 		}
 		return
 	}
+	if operation == observeSPIREOrphan || operation == retireSPIREOrphan {
+		confirmation, _ := authorizeSPIREOrphan(os.Getenv, operation)
+		c := client{run: execute, context: "admin@prod"}
+		digest, retired, err := runSPIREOrphan(ctx, c, nil, os.Getenv("HCLOUD_TOKEN"), os.Getenv("GITHUB_SHA"), operation, confirmation)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Orphaned SPIRE storage verification held")
+			os.Exit(1)
+		}
+		if operation == observeSPIREOrphan {
+			fmt.Printf("SPIRE_ORPHAN=VERIFIED provider=ABSENT retainedPV=VERIFIED claimAbsent=%t writes=0 confirmation=%s\n", retired, digest)
+		} else {
+			fmt.Printf("SPIRE_ORPHAN=RETIRED provider=ABSENT retainedPV=VERIFIED claimAbsent=%t\n", retired)
+		}
+		return
+	}
+	if operation == observeAbsentProviderOperation || operation == retireAbsentProviderOperation {
+		c := client{run: execute, context: "admin@prod"}
+		receipt, err := dispatchAbsentProviderMetadata(ctx, c, os.Getenv, operation)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Absent provider metadata verification held")
+			os.Exit(1)
+		}
+		fmt.Println(receipt)
+		return
+	}
 	if operation == observeCorootClickHouseOperation {
 		c := client{run: execute, context: "admin@prod"}
 		receipt, err := observeCorootClickHouse(ctx, c, os.Getenv("GITHUB_SHA"))
@@ -369,6 +563,328 @@ func main() {
 		}
 		fmt.Printf("COROOT_CLICKHOUSE_STORAGE=VERIFIED members=2 providerVolumes=2 tables=%d replicated=%d local=%d views=%d maxReplicaDelaySeconds=%d writes=0\n",
 			receipt.Tables, receipt.Replicated, receipt.Local, receipt.Views, receipt.MaxReplicaDelaySeconds)
+		for ordinal, confirmation := range receipt.CopyConfirmation {
+			fmt.Printf("COROOT_CLICKHOUSE_COPY_SCOPE ordinal=%d confirmation=%s\n", ordinal, confirmation)
+		}
+		return
+	}
+	if operation == observeCorootPrometheusOperation {
+		c := client{run: execute, context: "admin@prod"}
+		history, confirmation, err := observeCorootPrometheus(ctx, c, os.Getenv("GITHUB_SHA"), time.Now())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_PROMETHEUS_SOURCE=VERIFIED storage=RETAINED history=READ at=%d historyDigest=%s writes=0 confirmation=%s\n",
+			history.Time, history.Digest, confirmation)
+		return
+	}
+	if operation == corootPrometheusStageOperation {
+		at, confirmation, err := authorizeCorootPrometheusStage(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runCorootPrometheusStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), at, confirmation)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("PROMETHEUS_V2_STAGE=VERIFIED size=20Gi replicaDomains=3 original=UNCHANGED")
+		return
+	}
+	if operation == fleetDMMySQLObservationOperation {
+		c := client{run: execute, context: "admin@prod"}
+		digest, err := observeFleetDMMySQL(ctx, c, os.Getenv("LONGHORN_FLEETDM_OBSERVATION_SOURCE"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Fleet MySQL observation held:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("FLEETDM_MYSQL_SOURCE=VERIFIED storage=RETAINED applicationSchema=VERIFIED writes=0 confirmation=%s\n", digest)
+		return
+	}
+	if operation == rustFSObserveOperation {
+		c := client{run: execute, context: "admin@prod"}
+		_, confirmation, err := observeRustFS(ctx, c, os.Getenv("LONGHORN_RUSTFS_OBSERVATION_SOURCE"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("RUSTFS_SOURCE=VERIFIED storage=RETAINED readyServingEndpoint=VERIFIED writes=0 confirmation=%s\n", confirmation)
+		return
+	}
+	if operation == rustFSStageOperation {
+		input, err := authorizeRustFSStage(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runRustFSStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), input)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("RUSTFS_V2_STAGE=VERIFIED size=10Gi target=DETACHED original=UNCHANGED")
+		return
+	}
+	if operation == rustFSCopyOperation || operation == rustFSResumeOperation || operation == rustFSRestoreOperation {
+		input, err := authorizeRustFSCopy(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			if operation == rustFSRestoreOperation {
+				err = runRustFSOriginalRestore(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), input)
+			} else {
+				err = runRustFSCopy(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), input)
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if operation == rustFSRestoreOperation {
+			fmt.Println("RUSTFS_ORIGINAL_SERVING=VERIFIED authenticatedObjectRead=VERIFIED destination=DETACHED")
+		} else {
+			fmt.Println("RUSTFS_V2_SERVING=VERIFIED replicaDomains=3 authenticatedObjectRead=VERIFIED original=RETAINED")
+		}
+		return
+	}
+	if operation == observeLaneStoreOperation || operation == backupLaneStoreOperation {
+		c := client{run: execute, context: "admin@prod"}
+		if err := dispatchLaneStoreBackup(ctx, c, operation); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == observeOpenBaoAuditArchiveOperation {
+		c := client{run: execute, context: "admin@prod"}
+		if err := dispatchOpenBaoAuditArchiveObservation(ctx, c, os.Getenv("GITHUB_SHA")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == observeOpenBaoAuditBackupOperation {
+		c := client{run: openBaoAuditBackupReadCommand, context: "admin@prod"}
+		if err := dispatchOpenBaoAuditBackupObservation(ctx, c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == backupOpenBaoAuditOperation {
+		c := client{run: execute, context: "admin@prod"}
+		if err := dispatchOpenBaoAuditBackup(ctx, c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == observeOpenBaoAuditReplayOperation {
+		token := os.Getenv("HCLOUD_TOKEN")
+		c := client{run: openBaoAuditReplayReadCommand, context: "admin@prod"}
+		c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+			return readOpenBaoProviderVolume(ctx, nil, token, handle)
+		}
+		if err := dispatchOpenBaoAuditReplayObservation(ctx, c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == replayOpenBaoAuditOperation || operation == recoverOpenBaoAuditReplayOperation {
+		token := os.Getenv("HCLOUD_TOKEN")
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+			return readOpenBaoProviderVolume(ctx, nil, token, handle)
+		}
+		var err error
+		if operation == replayOpenBaoAuditOperation {
+			err = dispatchOpenBaoAuditReplay(ctx, c)
+		} else {
+			err = recoverOpenBaoAuditReplayOriginal(ctx, c)
+			if err == nil {
+				fmt.Println("OPENBAO_AUDIT_REPLAY_RECOVERY=VERIFIED original=DETACHED_RETAINED scope=RECLAIMED")
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == corootClickHouseExpandOperation || operation == corootClickHouseExpansionObservation {
+		token := os.Getenv("HCLOUD_TOKEN")
+		c := client{run: execute, context: "admin@prod"}
+		c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+			return readOpenBaoProviderVolume(ctx, nil, token, handle)
+		}
+		if operation == corootClickHouseExpansionObservation {
+			observationContext, cancel := context.WithTimeout(ctx, 4*time.Minute)
+			defer cancel()
+			qualified, err := qualifyCorootClickHouseExpansion(observationContext, c, os.Getenv("GITHUB_SHA"))
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "Coroot ClickHouse source expansion observation held:", err)
+				os.Exit(1)
+			}
+			fmt.Printf("COROOT_CLICKHOUSE_SOURCE_EXPANSION_SCOPE=VERIFIED ordinal=0 sizeGiB=%d confirmation=%s writes=0\n",
+				qualified.SizeGiB, qualified.Confirmation)
+			return
+		}
+		scope, err := authorizeCorootClickHouseExpansion(os.Getenv)
+		var capacity uint64
+		if err == nil {
+			capacity, err = runCorootClickHouseExpansion(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), scope)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Coroot ClickHouse source expansion held:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_CLICKHOUSE_SOURCE_EXPANSION=VERIFIED ordinal=0 sizeGiB=%d filesystem=EXPANDED servingProcesses=UNCHANGED\n", capacity)
+		return
+	}
+	if operation == fleetDMStageOperation {
+		digest, err := authorizeFleetDMStage(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runFleetDMStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), digest)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("FLEETDM_MYSQL_V2_STAGE=VERIFIED size=20Gi replicaDomains=3 original=UNCHANGED")
+		return
+	}
+	if operation == fleetDMCutoverOperation || operation == fleetDMResumeOperation || operation == fleetDMRestoreOperation {
+		input, err := authorizeFleetDMCutover(os.Getenv, operation)
+		if err == nil {
+			token := os.Getenv("HCLOUD_TOKEN")
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+				return readOpenBaoProviderVolume(ctx, nil, token, handle)
+			}
+			source := os.Getenv("GITHUB_SHA")
+			if operation == fleetDMResumeOperation {
+				source = input.RuntimeSource
+			}
+			err = runFleetDMCutover(ctx, c, os.Getenv("GITHUB_RUN_ID"), source, input)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if input.RestoreOriginal {
+			fmt.Println("FLEETDM_MYSQL_ORIGINAL=RESTORED application=HEALTHY originalProvider=BOUND")
+		} else {
+			fmt.Println("FLEETDM_MYSQL_V2=VERIFIED application=HEALTHY originalProvider=DETACHED_RETAINED")
+		}
+		return
+	}
+	if operation == fleetDMTemplateHandbackOperation {
+		adoption, err := authorizeFleetDMTemplateHandback(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runFleetDMTemplateHandback(ctx, c, os.Getenv("GITHUB_SHA"), os.Getenv("LONGHORN_FLEETDM_RESUME_DIGEST"), adoption)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("FLEETDM_MYSQL_V2_TEMPLATE=DECLARATIVE application=HEALTHY")
+		return
+	}
+	if operation == fleetDMTemplateAdoptOperation || operation == fleetDMTemplateResumeOperation {
+		boundRun, err := authorizeFleetDMTemplateAdoption(os.Getenv, operation)
+		if err == nil {
+			token := os.Getenv("HCLOUD_TOKEN")
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+				return readOpenBaoProviderVolume(ctx, nil, token, handle)
+			}
+			cutoverRun, previous := boundRun, ""
+			if operation == fleetDMTemplateResumeOperation {
+				cutoverRun, previous = "", boundRun
+			}
+			err = runFleetDMTemplateAdoption(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), cutoverRun, previous)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("FLEETDM_MYSQL_V2_TEMPLATE=ACTIVE application=HEALTHY servingPod=UNCHANGED fluxRelease=HELD")
+		return
+	}
+	if operation == corootClickHouseStageOperation {
+		ordinal, confirmation, err := authorizeCorootClickHouseStage(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			_, err = runCorootClickHouseStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), ordinal, confirmation)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_CLICKHOUSE_STAGE=VERIFIED ordinal=%d replicas=3 source=UNCHANGED\n", ordinal)
+		return
+	}
+	if operation == corootClickHouseCutoverOperation || operation == corootClickHouseResumeOperation || operation == corootClickHouseRollbackOperation {
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		receipt, err := dispatchCorootClickHouseCutover(ctx, c, os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Coroot ClickHouse cutover held:", err)
+			os.Exit(1)
+		}
+		if receipt.Rollback == "source-ready" {
+			fmt.Printf("COROOT_CLICKHOUSE_ORIGINAL=RESTORED ordinal=%d engine=provider sql=VERIFIED\n", receipt.Stage.Ordinal)
+		} else {
+			fmt.Printf("COROOT_CLICKHOUSE_REPLACEMENT=VERIFIED ordinal=%d engine=v2 replicas=3 originalStorage=RETAINED sql=VERIFIED\n", receipt.Stage.Ordinal)
+		}
+		return
+	}
+	if operation == corootApplicationStageOperation || operation == corootApplicationRecoverStage {
+		ordinal, confirmation, err := authorizeCorootApplicationStage(os.Getenv, operation)
+		token := os.Getenv("HCLOUD_TOKEN")
+		if err == nil && token == "" {
+			err = errCorootApplicationStage
+		}
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			c.readProviderVolume = func(ctx context.Context, handle string) (object, error) {
+				return readOpenBaoProviderVolume(ctx, nil, token, handle)
+			}
+			_, err = runCorootApplicationStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), ordinal, confirmation, operation == corootApplicationRecoverStage)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_APPLICATION_V2_STAGE=VERIFIED ordinal=%d replicas=3 source=UNCHANGED\n", ordinal)
+		return
+	}
+	if operation == releasedV1ArchiveOperation {
+		input, err := authorizeReleasedV1Archive(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runReleasedV1Archive(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), input)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("WEDDING_HISTORICAL_ARCHIVE=VERIFIED engine=v2 originalStorage=RETAINED originalReference=RESTORED")
+		return
+	}
+	if operation == signInCopyOperation {
+		digest, node, err := authorizeSignInCopy(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runSignInCopy(ctx, c, signInCopyRecord{
+				Run: os.Getenv("GITHUB_RUN_ID"), Source: os.Getenv("GITHUB_SHA"), Confirmation: digest, Node: node,
+			})
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 	if operation == corootKeeperCutoverOperation {
@@ -395,6 +911,20 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("COROOT_KEEPER_V2_LEADER=VERIFIED quorum=HEALTHY providerMember=FOLLOWER")
+		return
+	}
+	if operation == observeKeeperTemplateOperation || operation == adoptKeeperTemplateOperation {
+		digest, err := authorizeKeeperTemplate(os.Getenv, operation)
+		var receipt string
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			receipt, err = runKeeperTemplateAdoption(ctx, c, os.Getenv("GITHUB_SHA"), os.Getenv("GITHUB_RUN_ID"), digest)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Coroot Keeper template adoption held:", err)
+			os.Exit(1)
+		}
+		fmt.Println(receipt)
 		return
 	}
 	if operation == openBaoPairOperation {
@@ -428,6 +958,19 @@ func main() {
 		} else {
 			fmt.Println("OPENBAO_ORIGINAL_PAIR=RESTORED volumes=2 raft=VERIFIED")
 		}
+		return
+	}
+	if operation == openBaoStageRetirementOperation {
+		input, err := authorizeOpenBaoStageRetirement(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runOpenBaoStageRetirement(ctx, c, input, os.Getenv("HCLOUD_TOKEN"), os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "OpenBao stage retirement held:", err)
+			os.Exit(1)
+		}
+		fmt.Println("OPENBAO_STAGING_VOLUME=RETIRED volumeCount=1 servingPair=VERIFIED providerOriginals=RETAINED")
 		return
 	}
 	if operation == temporaryReserveObservation {

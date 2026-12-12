@@ -29,6 +29,9 @@ func (j *openBaoPairJournal) resumeWithV2Pair(ctx context.Context, token, releas
 	if err := j.removeAdmissionFence(ctx, 0); err != nil {
 		return err
 	}
+	if err := j.requeueMissingOpenBaoMember(ctx, token); err != nil {
+		return err
+	}
 	var replacement benchmarkResource
 	if err := waitReadyWithin(ctx, 6*time.Minute, func(ctx context.Context) error {
 		var err error
@@ -40,7 +43,7 @@ func (j *openBaoPairJournal) resumeWithV2Pair(ctx context.Context, token, releas
 	if err := verifyOpenBaoRaftMember(ctx, j.client, replacement, release, false); err != nil {
 		return err
 	}
-	if err := sourceCurrent(ctx, j.client.run, r.Plan.Source); err != nil {
+	if err := sourceCurrent(ctx, j.client.run, j.mutationSource()); err != nil {
 		return err
 	}
 	const deliver = `unset HCLOUD_TOKEN; exec "${RUNNER_TEMP:?}/bin/replace-openbao-pod" deliver --timeout 5m`

@@ -1,0 +1,31 @@
+# Lets World at Ruin read and write its own entries.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the role the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the role in OpenBao.
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: app-world-at-ruin
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/app-world-at-ruin
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: kubernetes
+    roleName: app-world-at-ruin
+    boundServiceAccountNames:
+      - world-at-ruin
+    boundServiceAccountNamespaces:
+      - world-at-ruin
+    tokenPolicies:
+      - app-world-at-ruin
+    tokenTtl: 3600
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

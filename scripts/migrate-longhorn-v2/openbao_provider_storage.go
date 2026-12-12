@@ -100,7 +100,7 @@ func bindOpenBaoProviderStorage(target string, stateful object, pods, claims, pv
 			providerVolumeBytes(text(claim, "spec", "resources", "requests", "storage")) != mount.size {
 			return zero, errOpenBaoProviderStorage
 		}
-		attachment, err := bindOpenBaoProviderAttachment(attachments, rows[0].PV, node)
+		attachment, err := bindProviderVolumeAttachment(attachments, rows[0].PV, node)
 		if err != nil || !openBaoExactStorageMount(pod, mount.name) {
 			return zero, errOpenBaoProviderStorage
 		}
@@ -225,8 +225,13 @@ func uniqueOpenBaoObject(items []object, name string) object {
 
 func openBaoOriginalStorageMember(pod, stateful object) bool {
 	revision := text(stateful, "status", "updateRevision")
+	return revision != "" && text(pod, "metadata", "labels", "controller-revision-hash") == revision &&
+		openBaoRunningStorageMember(pod, stateful)
+}
+
+func openBaoRunningStorageMember(pod, stateful object) bool {
 	if !recoveredNativeObject(pod, "v1", "Pod", openBaoNamespace) || text(pod, "status", "phase") != "Running" ||
-		!ready(valueObject(pod, "status")) || revision == "" || text(pod, "metadata", "labels", "controller-revision-hash") != revision ||
+		!ready(valueObject(pod, "status")) ||
 		value(pod, "spec", "securityContext", "runAsUser") != float64(100) ||
 		value(pod, "spec", "securityContext", "runAsGroup") != float64(1000) ||
 		value(pod, "spec", "securityContext", "fsGroup") != float64(1000) {
@@ -269,23 +274,4 @@ func openBaoExactStorageMount(pod object, name string) bool {
 		}
 	}
 	return matches == 1
-}
-
-func bindOpenBaoProviderAttachment(attachments []object, pv, node string) (benchmarkResource, error) {
-	var identity benchmarkResource
-	for _, attachment := range attachments {
-		if text(attachment, "spec", "source", "persistentVolumeName") != pv {
-			continue
-		}
-		if identity.UID != "" || !recoveredNativeObject(attachment, "storage.k8s.io/v1", "VolumeAttachment", "") ||
-			text(attachment, "spec", "attacher") != hetznerCSIDriver || text(attachment, "spec", "nodeName") != node ||
-			value(attachment, "status", "attached") != true {
-			return benchmarkResource{}, errOpenBaoProviderStorage
-		}
-		identity = benchmarkIdentity(attachment)
-	}
-	if identity.UID == "" {
-		return benchmarkResource{}, errOpenBaoProviderStorage
-	}
-	return identity, nil
 }

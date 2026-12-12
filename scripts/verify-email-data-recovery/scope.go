@@ -8,9 +8,11 @@ import (
 type invocation struct {
 	run, revision, namespace string
 	readOnly, rehearsal      bool
+	backupOnly               bool
 }
 
 const recoveryPreflightConfirm = "verify-email-data-recovery-preflight"
+const mailboxBackupConfirm = "verify-email-data-backup"
 
 var (
 	recoveryRunPattern      = regexp.MustCompile(`^[1-9][0-9]{6,19}$`)
@@ -20,6 +22,9 @@ var (
 func (i invocation) permitsMutation(kind, namespace, name string) bool {
 	if i.readOnly || !recoveryRunPattern.MatchString(i.run) || !recoveryRevisionPattern.MatchString(i.revision) || i.namespace != "email-data-recovery-"+i.run {
 		return false
+	}
+	if i.backupOnly {
+		return kind == "Backup" && namespace == "velero" && name == i.namespace+"-backup"
 	}
 	if namespace == "" {
 		return (kind == "Namespace" || kind == "StorageClass") && name == i.namespace
@@ -65,9 +70,12 @@ func authorizeDataRecovery(env func(string) string) (invocation, error) {
 	}
 	run, revision := env("GITHUB_RUN_ID"), env("GITHUB_SHA")
 	confirm := env("EMAIL_DATA_RECOVERY_CONFIRM")
-	if (confirm != "verify-email-data-recovery" && confirm != recoveryPreflightConfirm && confirm != rehearsalConfirm) ||
+	if (confirm != "verify-email-data-recovery" && confirm != recoveryPreflightConfirm && confirm != rehearsalConfirm && confirm != mailboxBackupConfirm) ||
 		!recoveryRunPattern.MatchString(run) || !recoveryRevisionPattern.MatchString(revision) {
 		return invocation{}, errors.New("dispatch")
 	}
-	return invocation{run: run, revision: revision, namespace: "email-data-recovery-" + run, readOnly: confirm == recoveryPreflightConfirm, rehearsal: confirm == rehearsalConfirm}, nil
+	return invocation{
+		run: run, revision: revision, namespace: "email-data-recovery-" + run,
+		readOnly: confirm == recoveryPreflightConfirm, rehearsal: confirm == rehearsalConfirm, backupOnly: confirm == mailboxBackupConfirm,
+	}, nil
 }

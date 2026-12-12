@@ -95,15 +95,17 @@ func negativeMount(pod object, events []object, uid, volume, mode string) bool {
 	return false
 }
 func probeSucceeded(pod object, uid, logs, phase string) bool {
-	if uid == "" || text(child(pod, "metadata"), "uid") != uid || text(child(pod, "status"), "phase") != "Succeeded" || logs != "EMAIL_VOLUME_PROBE=PASS phase="+phase+"\n" {
+	meta := child(pod, "metadata")
+	if uid == "" || text(meta, "uid") != uid || meta["deletionTimestamp"] != nil ||
+		text(child(pod, "status"), "phase") != "Running" || logs != "EMAIL_VOLUME_PROBE=PASS phase="+phase+"\n" {
 		return false
 	}
 	cs := items(child(pod, "status"), "containerStatuses")
-	if len(cs) != 1 || text(cs[0], "name") != "probe" || text(cs[0], "imageID") == "" {
+	if len(cs) != 1 || text(cs[0], "name") != "probe" || text(cs[0], "imageID") == "" || cs[0]["restartCount"] != float64(0) {
 		return false
 	}
-	terminated := child(child(cs[0], "state"), "terminated")
-	return terminated["exitCode"] == float64(0)
+	state := child(cs[0], "state")
+	return len(state) == 1 && text(child(state, "running"), "startedAt") != ""
 }
 func deletionBody(uid string) ([]byte, error) {
 	if !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,127}$`).MatchString(uid) {

@@ -1,0 +1,66 @@
+# The Claude API: Agentic Engineer and Agent Improver on the provider's template
+# and kagent's native harness, funded by the Anthropic workspace's credit. The
+# model is the provider's own and signs in through the shared model proxy
+# (../model-proxy/); each role's memory store (../role-stores/) and the shared
+# context are the roles'. GitHub, the read-only cluster view, the credentials
+# namespace and the workers' identity are kept here for every provider.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - model-config.yaml
+  - agent-template.yaml
+  - harness.yaml
+  - agent-agentic-engineer.yaml
+  - agent-agent-improver.yaml
+  - ../../../../../bases/infrastructure/agents/github-egress/
+  - namespace-credentials.yaml
+  - service-account-workers.yaml
+  - github-token
+  - password-model-placeholder.yaml
+  - external-secret-model-placeholder.yaml
+  - service-account-cluster-reader.yaml
+  - cluster-role-agentic-engineer-cluster-reader.yaml
+  - cluster-role-binding-agentic-engineer-cluster-reader.yaml
+  - role-agentic-engineer-cluster-reader.yaml
+  - role-binding-agentic-engineer-cluster-reader.yaml
+  - deployment-cluster-reader.yaml
+  - service-cluster-reader.yaml
+  - egress-policy-cluster-reader.yaml
+  - cilium-network-policy-agents.yaml
+  - cilium-network-policy-cluster-reader.yaml
+patches:
+  # Every provider's Agents use this policy, and they can upload releases: the
+  # base renders only the GitHub API and Git HTTPS origins.
+  - target:
+      kind: EgressPolicy
+      name: github
+    patch: |-
+      - op: replace
+        path: /spec/destinations/0/authentication/secretKeyRef/name
+        value: brokered-github-token
+      - op: replace
+        path: /spec/destinations/1/authentication/secretKeyRef/name
+        value: brokered-github-token
+      - op: add
+        path: /spec/destinations/1
+        value:
+          origin: https://uploads.github.com
+          authentication:
+            header: Authorization
+            prefix: "Bearer "
+            secretKeyRef:
+              name: brokered-github-token
+              key: token
+      - op: add
+        path: /spec/destinations/-
+        value: {origin: https://codeload.github.com}
+      - op: add
+        path: /spec/destinations/-
+        value: {origin: https://objects.githubusercontent.com}
+      - op: add
+        path: /spec/destinations/-
+        value: {origin: https://raw.githubusercontent.com}
+      - op: add
+        path: /spec/destinations/-
+        value: {origin: https://release-assets.githubusercontent.com}

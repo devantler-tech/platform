@@ -93,7 +93,7 @@ func readObject(filename string) (object, error) {
 	return o, nil
 }
 func loadRecipe(root string) (recipe, error) {
-	paths := []string{"k8s/bases/infrastructure/vault-seed/push-secret-seed-wedding-db-backup-r2.yaml", "k8s/bases/apps/wedding-app/external-secret-db-backup-dedicated.yaml", "k8s/bases/apps/wedding-app/object-store-dedicated.yaml", "k8s/providers/docker/infrastructure/controllers/minio/deployment.yaml"}
+	paths := []string{"k8s/bases/infrastructure/openbao/seed/push-secret-seed-wedding-db-backup-r2.yaml", "k8s/bases/apps/tenants/wedding-app/external-secret-db-backup-dedicated.yaml", "k8s/bases/apps/tenants/wedding-app/object-store-dedicated.yaml", "k8s/providers/docker/infrastructure/controllers/minio/deployment.yaml"}
 	items := make([]object, 4)
 	for i, p := range paths {
 		var err error

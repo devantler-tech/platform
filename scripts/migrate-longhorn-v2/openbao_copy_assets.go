@@ -56,7 +56,12 @@ sleep 300
 	spec := valueObject(pod, "spec")
 	security := valueObject(spec, "securityContext")
 	security["fsGroup"], security["fsGroupChangePolicy"] = float64(1000), "OnRootMismatch"
-	spec["containers"] = []any{openBaoVolumeContainer("verify", []any{"bash", "-ec", inspect}, mounts)}
+	verify := openBaoVolumeContainer("verify", []any{"bash", "-ec", inspect}, mounts)
+	// Stage while the original member still serves. The verifier only checks
+	// two freshly mounted filesystems and sleeps. The later copier keeps its
+	// separate CPU reservation after the member has stopped.
+	valueObject(verify, "resources", "requests")["cpu"] = "25m"
+	spec["containers"] = []any{verify}
 	return pod
 }
 

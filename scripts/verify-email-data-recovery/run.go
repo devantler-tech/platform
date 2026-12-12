@@ -53,16 +53,17 @@ func (d *recoveryDriver) preflight(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	d.stage = "namespace-policy-source"
-	d.namespacePolicies, err = loadNamespacePolicies()
-	if err != nil {
-		return "", err
-	}
-	// Disposal needs the complete inventory; without its credential no
-	// recovery starts, rather than leaving a copy that cannot be removed.
-	d.stage = "inventory-credential"
-	if err = d.useCompleteInventory(d.env); err != nil {
-		return "", err
+	if !d.i.backupOnly {
+		d.stage = "namespace-policy-source"
+		d.namespacePolicies, err = loadNamespacePolicies()
+		if err != nil {
+			return "", err
+		}
+		// Disposal needs the complete inventory before a restore starts.
+		d.stage = "inventory-credential"
+		if err = d.useCompleteInventory(d.env); err != nil {
+			return "", err
+		}
 	}
 	d.stage = "backup-controller"
 	velero, found, err := d.lookup(ctx, "Deployment", "velero", "velero")
@@ -88,6 +89,13 @@ func (d *recoveryDriver) preflight(ctx context.Context) (string, error) {
 	if err != nil || !found || text(child(repo, "spec"), "volumeNamespace") != "private-mail" || text(child(repo, "spec"), "backupStorageLocation") != "default" || text(child(repo, "spec"), "repositoryType") != "kopia" || text(child(repo, "status"), "phase") != "Ready" {
 		return "", errors.New("backup-repository")
 	}
+	if !d.i.rehearsal {
+		d.stage = "backup-volume-policy"
+		policy, present, policyErr := d.lookup(ctx, "ConfigMap", recoveryBackupVolumePolicy, "velero")
+		if policyErr != nil || !present || text(child(policy, "data"), "policy.yaml") == "" {
+			return "", errors.New("backup-volume-policy")
+		}
+	}
 	if !d.i.readOnly {
 		if err = d.noBackupOverlap(ctx, time.Now()); err != nil {
 			return "", err
@@ -99,7 +107,7 @@ func (d *recoveryDriver) preflight(ctx context.Context) (string, error) {
 			return "", errors.New("invocation-collision")
 		}
 	}
-	if d.i.rehearsal {
+	if d.i.rehearsal || d.i.backupOnly {
 		return "", nil
 	}
 	d.stage = "mailbox-credential"
@@ -192,10 +200,38 @@ func (d *recoveryDriver) execute(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	snapshot, err := d.takeBackup(ctx, after)
+	if err != nil {
+		return err
+	}
+	sourceAfter, err := d.takeCensus(ctx, "source", original)
+	if err != nil {
+		return err
+	}
+	reader, _, err := d.restore(ctx, snapshot)
+	if err != nil {
+		return err
+	}
+	return d.proveRestored(ctx, reader, original, marker, sourceBefore, sourceAfter)
+}
+
+func (d *recoveryDriver) backupServingMailbox(ctx context.Context) error {
+	if _, err := d.preflight(ctx); err != nil {
+		return err
+	}
+	d.stage = "serving-source"
+	if err := d.sourceRetained(ctx); err != nil {
+		return err
+	}
+	_, err := d.takeBackup(ctx, time.Now().UTC().Truncate(time.Second))
+	return err
+}
+
+func (d *recoveryDriver) takeBackup(ctx context.Context, after time.Time) (string, error) {
 	d.stage = "backup"
 	backup, err := d.create(ctx, backupManifest(d.i))
 	if err != nil {
-		return err
+		return "", err
 	}
 	var completed object
 	err = waitRecovery(ctx, 8*time.Minute, func() (bool, error) {
@@ -214,32 +250,24 @@ func (d *recoveryDriver) execute(ctx context.Context) error {
 		return false, nil
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
 	volumes, err := d.list(ctx, "PodVolumeBackup", "velero", "velero.io/backup-uid="+backup.uid)
 	if err != nil {
-		return errors.New("backup-volume-count")
+		return "", errors.New("backup-volume-count")
 	}
 	volume, err := sourceVolumeBackup(volumes, d.source.volume)
 	if err != nil {
-		return err
+		return "", err
 	}
 	snapshot, err := proveBackup(completed, volume, d.source, d.i, backup.uid, after)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err = d.sourceRetained(ctx); err != nil {
-		return err
+		return "", err
 	}
-	sourceAfter, err := d.takeCensus(ctx, "source", original)
-	if err != nil {
-		return err
-	}
-	reader, _, err := d.restore(ctx, snapshot)
-	if err != nil {
-		return err
-	}
-	return d.proveRestored(ctx, reader, original, marker, sourceBefore, sourceAfter)
+	return snapshot, nil
 }
 
 // restore reads one backup of the source's volume into new, isolated storage and

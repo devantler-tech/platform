@@ -130,9 +130,10 @@ process with both filesystems mounted) and it exercises the DR restore path.
    (If migrating from file storage where no raft snapshot exists, use
    `bao operator migrate` instead — see the alternative path below — or
    re-seed via the `vault-config`/`vault-seed` Jobs if the secret material is
-   reproducible. Most KV/dynamic-secret config here is re-seedable from
-   `vault-config`, but **app data and rotated DB passwords are not** — prefer a
-   real snapshot restore.)
+   reproducible. Most KV and secrets-engine config here is re-seedable from
+   `vault-config` and the Crossplane resources in
+   `k8s/providers/hetzner/apps/openbao/`, but **app data and rotated DB
+   passwords are not** — prefer a real snapshot restore.)
 6. **Verify**: `bao status` on all 3 (unsealed, one leader), `bao secrets list`,
    and confirm a sample ExternalSecret re-syncs.
 7. **Land the manifest** (values + `openbao_replicas: "3"` + drop the openbao

@@ -1,0 +1,92 @@
+# The Claude subscription: Agentic Engineer and Agent Improver on one template
+# and one harness. The sign-in and its store are the subscription's own; each
+# role's memory store (../role-stores/), GitHub, the read-only cluster view and
+# the shared context are the roles' (../claude-api/,
+# ../../../../../bases/infrastructure/agents/context/).
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../../../bases/infrastructure/agents/claude/
+  - agent-agent-improver.yaml
+  - deployment.yaml
+  - service.yaml
+  - cilium-network-policy.yaml
+  - model-config.yaml
+  - egress-policy-sign-in.yaml
+  - external-secret-sign-in.yaml
+patches:
+  - path: agent-agentic-engineer.yaml
+    target:
+      kind: Agent
+      name: claude
+    options:
+      allowNameChange: true
+  - path: agent-template.yaml
+    target:
+      kind: AgentTemplate
+      name: claude
+    options:
+      allowNameChange: true
+  - path: harness.yaml
+    target:
+      kind: Harness
+      name: claude
+    options:
+      allowNameChange: true
+  - target:
+      kind: Harness
+      name: claude
+    patch: |-
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_SIGN_IN_URL
+          value: http://claude-sign-in.kagent-credentials.svc.cluster.local:8080/token
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_SWITCH_URL
+          value: https://api.github.com/repos/devantler-tech/monorepo/issues/5270
+      - op: add
+        path: /spec/env/-
+        value:
+          name: CLAUDE_CODE_EFFORT_LEVEL
+          value: xhigh
+      - op: add
+        path: /spec/env/-
+        value:
+          name: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
+          value: "1"
+      # Placeholders the gateway replaces, and the read-only cluster view.
+      - op: add
+        path: /spec/env/-
+        value:
+          name: GH_TOKEN
+          value: kagent-credential-injected
+      - op: add
+        path: /spec/env/-
+        value:
+          name: KUBECONFIG
+          value: /opt/kagent-lane/kubeconfig
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_MEMORY_STORE_BINDINGS
+          value: >-
+            [
+              {"agent":"agentic-engineer/agentic-engineer-claude-subscription","role":"agentic-engineer","origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080"},
+              {"agent":"agentic-engineer/agent-improver-claude-subscription","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"}
+            ]
+replacements:
+  # The subscription runs its own harness image: carry it to the plugin mount
+  # and the wrapper's check of that mount, as the base does for its own image.
+  - source:
+      kind: Harness
+      name: claude-subscription
+      fieldPath: spec.workload.image
+    targets:
+      - select: {kind: Harness, name: claude-subscription}
+        fieldPaths: ["spec.env.[name=LANE_PLUGIN_OCI].value"]
+      - select: {kind: AgentTemplate, name: claude-subscription}
+        fieldPaths: [spec.plugins.0.source.oci]

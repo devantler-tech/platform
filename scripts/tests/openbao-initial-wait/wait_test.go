@@ -16,7 +16,7 @@ import (
 // Run the manifest's actual shell entrypoint. Only the remote CLI and the
 // three-second backoff are replaced; initialization and recovery guards run.
 func TestInitialMemberWait(t *testing.T) {
-	data, err := os.ReadFile("../../../k8s/bases/infrastructure/vault-config/job.yaml")
+	data, err := os.ReadFile("../../../k8s/bases/infrastructure/openbao/config/job.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

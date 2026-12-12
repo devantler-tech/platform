@@ -17,7 +17,8 @@ import (
 // Only fixed, reviewed public vocabulary crosses the publisher boundary.
 // Source labels, resource identities, diagnostics and URLs are never inputs.
 var routes = map[string]string{
-	"cnpg-degraded": "Database health requires investigation",
+	"cnpg-degraded":    "Database health requires investigation",
+	"mail-drift-check": "Company mail configuration check requires attention",
 }
 
 var (

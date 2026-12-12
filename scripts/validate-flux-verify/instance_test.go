@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -312,20 +313,26 @@ metadata:
 	}
 }
 
-// TestRealFluxInstanceValidates pins the checked-in manifest itself, so the
-// contract is asserted against what actually ships rather than only against
-// fixtures. The path is relative to this package's directory.
+const productionFluxOverlay = "../../k8s/clusters/prod/bootstrap/flux-instance"
+
+func renderFluxInstance(t *testing.T, overlay string) []byte {
+	t.Helper()
+
+	command := exec.CommandContext(t.Context(), "kubectl", "kustomize", overlay)
+	command.Stderr = os.Stderr
+	manifest, err := command.Output()
+	if err != nil {
+		t.Fatalf("render %s: %v", overlay, err)
+	}
+
+	return manifest
+}
+
+// TestRealFluxInstanceValidates checks the rendered instance shipped to production.
 func TestRealFluxInstanceValidates(t *testing.T) {
 	t.Parallel()
 
-	const path = "../../k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml"
-
-	manifest, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
-	}
-
-	if err := validateInstance(manifest); err != nil {
+	if err := validateInstance(renderFluxInstance(t, productionFluxOverlay)); err != nil {
 		t.Fatalf("the shipped FluxInstance should carry an effective verify patch: %v", err)
 	}
 }
@@ -341,18 +348,12 @@ func TestRealHalvesAgree(t *testing.T) {
 		t.Fatalf("read cluster config: %v", err)
 	}
 
-	manifest, err := os.ReadFile(
-		"../../k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml")
-	if err != nil {
-		t.Fatalf("read FluxInstance: %v", err)
-	}
-
 	configBlock, err := configVerifyBlock(config)
 	if err != nil {
 		t.Fatalf("cluster config half: %v", err)
 	}
 
-	instanceBlock, err := instanceVerifyBlock(manifest)
+	instanceBlock, err := instanceVerifyBlock(renderFluxInstance(t, productionFluxOverlay))
 	if err != nil {
 		t.Fatalf("FluxInstance half: %v", err)
 	}

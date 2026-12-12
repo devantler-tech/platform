@@ -55,9 +55,17 @@ type openBaoPairRecord struct {
 }
 
 type openBaoPairJournal struct {
-	client client
-	id     benchmarkResource
-	record openBaoPairRecord
+	client       client
+	id           benchmarkResource
+	record       openBaoPairRecord
+	resumeSource string
+}
+
+func (j openBaoPairJournal) mutationSource() string {
+	if j.resumeSource != "" {
+		return j.resumeSource
+	}
+	return j.record.Plan.Source
 }
 
 func verifyOpenBaoPairPlan(plan openBaoPairPlan, run, source string) error {
@@ -375,7 +383,7 @@ func (j *openBaoPairJournal) advance(ctx context.Context, next openBaoPairRecord
 	if err != nil {
 		return err
 	}
-	if err := sourceCurrent(ctx, j.client.run, j.record.Plan.Source); err != nil {
+	if err := sourceCurrent(ctx, j.client.run, j.mutationSource()); err != nil {
 		return err
 	}
 	if err := j.client.patch(ctx, "configmap", openBaoPairJournalNamespace, current,
