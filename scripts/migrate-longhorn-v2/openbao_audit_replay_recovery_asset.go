@@ -1,9 +1,6 @@
 package main
 
-import (
-	"context"
-	"reflect"
-)
+import "context"
 
 func (j *openBaoAuditReplayJournal) recoverPendingAsset(ctx context.Context, c client, source string) error {
 	record := j.record
@@ -31,23 +28,7 @@ func (j *openBaoAuditReplayJournal) recoverPendingAsset(ctx context.Context, c c
 		}
 	}
 	id := benchmarkIdentity(current)
-	desired := asset.manifest
-	if asset.role == "comparator" {
-		nodeName := text(current, "spec", "nodeName")
-		var node object
-		if nodeName != "" {
-			node, err = c.get(ctx, "node", "", nodeName, false)
-			if err != nil {
-				return err
-			}
-		}
-		desired, err = copyPodDesiredTopology(current, desired, node, nodeName)
-		if err != nil || !reflect.DeepEqual(value(current, "spec", "nodeSelector"), value(desired, "spec", "nodeSelector")) ||
-			text(current, "spec", "serviceAccountName") != "default" {
-			return errOpenBaoAuditArchive
-		}
-	}
-	if !openBaoAuditReplayAssetMatches(current, desired, id) {
+	if !c.matchesOpenBaoAuditReplayAsset(ctx, current, asset.manifest, id) {
 		return errOpenBaoAuditArchive
 	}
 	return j.recordAssetFrom(ctx, c, asset.role, id, source)

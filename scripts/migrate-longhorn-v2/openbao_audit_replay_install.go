@@ -132,10 +132,21 @@ func (j *openBaoAuditReplayJournal) createAsset(ctx context.Context, c client, a
 	}
 	id := benchmarkIdentity(created)
 	current, err := c.get(ctx, asset.resource, ns, name, false)
-	if err != nil || !openBaoAuditReplayAssetMatches(current, asset.manifest, id) {
+	if err != nil || !c.matchesOpenBaoAuditReplayAsset(ctx, current, asset.manifest, id) {
 		return errOpenBaoAuditArchive
 	}
 	return j.recordAsset(ctx, c, asset.role, id)
+}
+
+func (c client) matchesOpenBaoAuditReplayAsset(ctx context.Context, current, desired object, id benchmarkResource) bool {
+	if text(desired, "kind") == "Pod" {
+		var err error
+		desired, err = c.expectedCopyPodTopology(ctx, current, desired, text(current, "spec", "nodeName"))
+		if err != nil || text(current, "spec", "serviceAccountName") != "default" {
+			return false
+		}
+	}
+	return openBaoAuditReplayAssetMatches(current, desired, id)
 }
 
 func openBaoAuditReplayAssetMatches(current, desired object, id benchmarkResource) bool {

@@ -9,8 +9,17 @@ import (
 )
 
 func TestAuditReplayRecoveryRecordsOnlyTheReservedComparator(t *testing.T) {
-	for _, drift := range []string{"", "different namespace UID", "changed comparator mount"} {
-		t.Run(drift, func(t *testing.T) {
+	for _, trial := range []struct {
+		name, drift string
+		create      bool
+	}{
+		{name: "recover unbound"},
+		{name: "recover in different namespace", drift: "different namespace UID"},
+		{name: "recover unsafe mount", drift: "changed comparator mount"},
+		{name: "create and bind before readback", create: true},
+		{name: "create with invalid topology", create: true, drift: "wrong topology"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
 			record := openBaoAuditReplayRecordFixture(t)
 			snapshot := record.Evidence.Snapshot
 			ns := openBaoAuditRestoreNamespacePrefix + record.Run
@@ -26,7 +35,10 @@ func TestAuditReplayRecoveryRecordsOnlyTheReservedComparator(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			record.OriginalRebind, record.Pending = true, "comparator"
+			record.OriginalRebind = true
+			if !trial.create {
+				record.Pending = "comparator"
+			}
 			journalObject, err := record.manifest()
 			if err != nil {
 				t.Fatal(err)
@@ -49,15 +61,33 @@ func TestAuditReplayRecoveryRecordsOnlyTheReservedComparator(t *testing.T) {
 			setID(comparator, uid(13))
 			namespace["status"] = object{"phase": "Active"}
 			valueObject(comparator, "spec")["serviceAccountName"] = "default"
-			switch drift {
+			nodeName := "prod-worker-1"
+			node := object{"apiVersion": "v1", "kind": "Node", "metadata": object{
+				"name": nodeName, "uid": uid(15), "resourceVersion": "24", "labels": object{
+					"kubernetes.io/hostname": nodeName, "topology.kubernetes.io/region": "fixture",
+					"topology.kubernetes.io/zone": "zone-1", openBaoAuditBaselineWorker: "true",
+				},
+			}}
+			if trial.create {
+				valueObject(comparator, "spec")["nodeName"] = nodeName
+				labels := valueObject(comparator, "metadata", "labels")
+				labels["topology.kubernetes.io/region"], labels["topology.kubernetes.io/zone"] = "fixture", "zone-1"
+			}
+			switch trial.drift {
 			case "different namespace UID":
 				setID(namespace, uid(14))
 			case "changed comparator mount":
 				value(comparator, "spec", "volumes").([]any)[0].(object)["persistentVolumeClaim"] =
 					object{"claimName": openBaoAuditOriginalClaim, "readOnly": false}
+			case "wrong topology":
+				valueObject(comparator, "metadata", "labels")["topology.kubernetes.io/zone"] = "unknown"
 			}
 			journal := openBaoAuditReplayJournal{identity: benchmarkIdentity(journalObject), record: record}
 			source := strings.Repeat("c", 40)
+			if trial.create {
+				source = record.Source
+			}
+			podCreated := !trial.create
 			writes := 0
 			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
 				if program == "git" {
@@ -66,10 +96,23 @@ func TestAuditReplayRecoveryRecordsOnlyTheReservedComparator(t *testing.T) {
 				if program == "kubectl" && len(args) >= 5 {
 					kind, name := args[3], args[4]
 					if args[2] == "get" {
-						fixtures := map[string]object{"pod": comparator, "namespace": namespace, "configmap": journalObject}
+						if kind == "pod" && !podCreated {
+							return nil, nil
+						}
+						fixtures := map[string]object{"pod": comparator, "namespace": namespace, "configmap": journalObject, "node": node}
 						if item := fixtures[kind]; item != nil && name == text(item, "metadata", "name") {
 							return json.Marshal(item)
 						}
+					}
+					if args[2] == "create" && trial.create && !podCreated {
+						var submitted object
+						if err := json.Unmarshal(data, &submitted); err != nil || text(submitted, "metadata", "name") != openBaoAuditCompareName ||
+							value(submitted, "spec", "nodeName") != nil || journal.record.Pending != "comparator" {
+							t.Fatalf("unexpected comparator create: %v", err)
+						}
+						setID(submitted, uid(13))
+						podCreated = true
+						return json.Marshal(submitted)
 					}
 					if args[2] == "patch" && kind == "configmap" && name == journal.identity.Name {
 						var changes []object
@@ -84,13 +127,29 @@ func TestAuditReplayRecoveryRecordsOnlyTheReservedComparator(t *testing.T) {
 				t.Fatalf("unexpected command: %s %v", program, args)
 				return nil, nil
 			}}
-			err = journal.recoverPendingAsset(t.Context(), c, source)
-			if drift == "" {
-				if err != nil || writes != 1 || journal.record.Pending != "" || journal.record.Source != record.Source ||
-					journal.record.Assets["comparator"] != benchmarkIdentity(comparator) {
-					t.Fatalf("the exact comparator was not recorded for handback: %v", err)
+			reservations := 0
+			if trial.create {
+				desired, err := openBaoAuditComparePod(record.Run)
+				if err != nil {
+					t.Fatal(err)
 				}
-			} else if err == nil || writes != 0 || journal.record.Pending != "comparator" {
+				err = journal.createAsset(t.Context(), c, openBaoAuditReplayAsset{"comparator", "pod", desired})
+				reservations = 1
+				if (err != nil) != (trial.drift != "") {
+					t.Fatalf("unexpected created comparator validation: %v", err)
+				}
+			} else {
+				err = journal.recoverPendingAsset(t.Context(), c, source)
+				if (err != nil) != (trial.drift != "") {
+					t.Fatalf("unexpected pending comparator validation: %v", err)
+				}
+			}
+			if trial.drift == "" {
+				if writes != reservations+1 || journal.record.Pending != "" || journal.record.Source != record.Source ||
+					journal.record.Assets["comparator"] != benchmarkIdentity(comparator) {
+					t.Fatal("the exact comparator was not recorded for handback")
+				}
+			} else if writes != reservations || journal.record.Pending != "comparator" {
 				t.Fatal("an unrelated or writable comparator was accepted")
 			}
 		})
