@@ -58,8 +58,18 @@ func runFleetDMTemplateAdoption(ctx context.Context, c client, run, source, cuto
 		if err := c.openFleetDMTemplateAdoption(ctx, cutover, run, source, storage.Disks); err != nil {
 			return err
 		}
-	} else if err := c.resumeFleetDMTemplateAdoption(ctx, cutover, run, source, previous); err != nil {
-		return err
+	} else {
+		verifyActive := func(ctx context.Context, record fleetDMTemplateAdoptionRecord) error {
+			release, err := verifyFleetDMActiveTemplate(ctx, c, record, storage.Disks)
+			if err != nil || !record.ownsActiveV2HelmRelease(release) ||
+				value(release, "metadata", "labels", fleetDMFluxReconcile) != nil {
+				return errors.Join(err, errFleetDMTemplateAdoption)
+			}
+			return nil
+		}
+		if err := c.resumeFleetDMTemplateAdoption(ctx, cutover, run, source, previous, verifyActive); err != nil {
+			return err
+		}
 	}
 	for range 12 {
 		cm, err := c.get(ctx, "configmap", fleetDMCutoverJournalNamespace, fleetDMTemplateAdoptionJournalName, false)
@@ -87,23 +97,35 @@ func (r fleetDMTemplateAdoptionRecord) matchesCutover(cutover fleetDMCutoverReco
 		r.PV == cutover.Witness.Stage.PV && r.Volume == cutover.Witness.Stage.Volume
 }
 
-func (c client) resumeFleetDMTemplateAdoption(ctx context.Context, cutover fleetDMCutoverRecord, run, source, previous string) error {
+func (c client) resumeFleetDMTemplateAdoption(ctx context.Context, cutover fleetDMCutoverRecord, run, source, previous string,
+	verifyActive func(context.Context, fleetDMTemplateAdoptionRecord) error,
+) error {
 	cm, err := c.get(ctx, "configmap", fleetDMCutoverJournalNamespace, fleetDMTemplateAdoptionJournalName, false)
 	if err != nil {
 		return err
 	}
 	record, err := readFleetDMTemplateAdoptionRecord(cm)
-	if err != nil || record.AttemptRun != previous || record.Phase == "template-active" || !record.matchesCutover(cutover) {
+	if err != nil || record.AttemptRun != previous || !record.matchesCutover(cutover) {
 		return errors.Join(err, errFleetDMTemplateAdoption)
 	}
 	finished, err := readFinishedMigrationRun(ctx, c, previous, record.AttemptSource)
-	if err != nil || finished.Attempt != 1 {
+	if err != nil || finished.Attempt != 1 || finished.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" {
 		return errors.Join(err, errFleetDMTemplateAdoption)
 	}
 	switch finished.Conclusion {
 	case "failure", "cancelled", "timed_out":
 	default:
 		return errFleetDMTemplateAdoption
+	}
+	if record.Phase == "template-active" {
+		// The prior run can write the final checkpoint and lose its readback.
+		// Prove the live template and owned hold before recording a new attempt.
+		if verifyActive == nil {
+			return errFleetDMTemplateAdoption
+		}
+		if err := verifyActive(ctx, record); err != nil {
+			return err
+		}
 	}
 	record.AttemptRun, record.AttemptSource = run, source
 	return c.advanceFleetDMTemplateAdoption(ctx, cm, record)

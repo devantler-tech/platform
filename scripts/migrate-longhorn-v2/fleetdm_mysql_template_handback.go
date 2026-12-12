@@ -97,7 +97,7 @@ func runFleetDMTemplateHandback(ctx context.Context, c client, source, digest, a
 	if err != nil {
 		return err
 	}
-	release, err := verifyFleetDMTemplateHandbackLive(ctx, c, record, storage.Disks)
+	release, err := verifyFleetDMActiveTemplate(ctx, c, record, storage.Disks)
 	if err != nil {
 		return err
 	}
@@ -110,7 +110,7 @@ func runFleetDMTemplateHandback(ctx context.Context, c client, source, digest, a
 		writeErr = c.patch(ctx, "helmrelease", fleetDMNamespace, release, changes...)
 	}
 	err = waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
-		current, err := verifyFleetDMTemplateHandbackLive(ctx, c, record, storage.Disks)
+		current, err := verifyFleetDMActiveTemplate(ctx, c, record, storage.Disks)
 		if err != nil {
 			return err
 		}
@@ -126,7 +126,7 @@ func runFleetDMTemplateHandback(ctx context.Context, c client, source, digest, a
 	return sourceCurrent(ctx, c.run, source)
 }
 
-func verifyFleetDMTemplateHandbackLive(ctx context.Context, c client, r fleetDMTemplateAdoptionRecord, disks []cnpgRecoveryDiskBinding) (object, error) {
+func verifyFleetDMActiveTemplate(ctx context.Context, c client, r fleetDMTemplateAdoptionRecord, disks []cnpgRecoveryDiskBinding) (object, error) {
 	desired, strategy, err := r.objects()
 	if err != nil {
 		return nil, err
