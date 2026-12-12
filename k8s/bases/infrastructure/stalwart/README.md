@@ -16,6 +16,8 @@ starts `infrastructure-stalwart`. [Infrastructure access policies](../openbao/in
 | [Client identity](client-identity) | [Proxy transport](client-identity/proxy), selected by production, and the [direct transport](client-identity/direct) alternative |
 | [Storage](storage) | Namespace and original claim |
 | [Encrypted storage](encrypted-storage) | Encrypted storage classes and claims |
+| [Drift check](drift-check) | Management access and scheduled configuration verification |
+| [Dex relay](dex-relay) | Optional private path to the configured issuer |
 
 [Bulwark webmail](../../../providers/hetzner/apps/bulwark) has its own deployment.
 
