@@ -11,12 +11,20 @@ import (
 func (j *rustFSReplayJournal) retire(ctx context.Context, c client, currentSource, earlierRun string, plan rustFSReplayPlan) error {
 	record := j.record
 	if !record.Compared || record.Retired || plan.Source != record.Observation ||
+		(earlierRun != "" && earlierRun != record.Run) ||
 		sourceCurrent(ctx, c.run, currentSource) != nil {
 		return errRustFSReplayScope
 	}
+	if err := j.verifyCompletedRestore(ctx, c, plan); err != nil {
+		return err
+	}
 	if !record.Retiring {
-		if err := j.verifyReader(ctx, c, plan); err != nil {
-			return err
+		// A recovery invocation has already rebound the terminal owner's
+		// comparison. Its deadline-bound reader may have stopped since then.
+		if earlierRun == "" {
+			if err := j.verifyReader(ctx, c, plan); err != nil {
+				return err
+			}
 		}
 		next := j.record
 		next.Retiring = true
@@ -175,12 +183,19 @@ func (j rustFSReplayJournal) readRetiringStorage(ctx context.Context, c client, 
 	return pv, claim, nil
 }
 
+func (j rustFSReplayJournal) verifyCompletedRestore(ctx context.Context, c client, plan rustFSReplayPlan) error {
+	restoreID := j.record.resource("restore")
+	restore, err := c.get(ctx, "restores.velero.io", restoreID.Namespace, restoreID.Name, false)
+	if err != nil || !rustFSReplayRestoreMatches(restore, plan.Assets.restore, j.record.Run, restoreID) || cleanVeleroResult(restore) != nil {
+		return errRustFSReplayScope
+	}
+	return nil
+}
+
 func (j *rustFSReplayJournal) finalize(ctx context.Context, c client, currentSource, earlierRun string, plan rustFSReplayPlan) error {
 	record := j.record
-	restoreID := record.resource("restore")
-	restore, err := c.get(ctx, "restores.velero.io", restoreID.Namespace, restoreID.Name, false)
-	if err != nil || !rustFSReplayRestoreMatches(restore, plan.Assets.restore, record.Run, restoreID) || cleanVeleroResult(restore) != nil {
-		return errRustFSReplayScope
+	if err := j.verifyCompletedRestore(ctx, c, plan); err != nil {
+		return err
 	}
 	id := record.resource("modifiers")
 	modifier, err := c.get(ctx, "configmap", id.Namespace, id.Name, true)

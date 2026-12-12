@@ -156,4 +156,59 @@ func TestRustFSReplayRecordBindsTheArchiveAndOwnedScratchResources(t *testing.T)
 			}
 		})
 	}
+	for _, trial := range []struct {
+		name, earlierRun                        string
+		replaced, wantReader, wantRetirementCAS bool
+	}{
+		{name: "normal retirement still verifies the reader", wantReader: true},
+		{name: "interrupted retirement uses the durable comparison", earlierRun: run, wantRetirementCAS: true},
+		{name: "foreign earlier run cannot use the comparison", earlierRun: "12345678909"},
+		{name: "changed restore is kept for investigation", earlierRun: run, replaced: true},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			record := create(true)
+			record.Compared = true
+			assets, err := rustFSReplayAssets(run, scope, "docker.io/velero/velero@sha256:"+record.HelperDigest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restore := assets.restore
+			metadata := valueObject(restore, "metadata")
+			metadata["uid"], metadata["resourceVersion"] = record.resource("restore").UID, "10"
+			restore["status"] = object{"phase": "Completed", "completionTimestamp": "2026-12-12T02:20:00Z"}
+			if trial.replaced {
+				metadata["uid"] = rustFSFixtureUID(99)
+			}
+			reader, journal := false, false
+			source := strings.Repeat("d", 40)
+			fake := client{context: "admin@prod", run: func(_ context.Context, payload []byte, program string, args ...string) ([]byte, error) {
+				if len(payload) != 0 {
+					t.Fatal("the test must stop before any cleanup write")
+				}
+				if program == "git" {
+					return []byte(source + "\trefs/heads/main\n"), nil
+				}
+				switch {
+				case slices.Contains(args, "restores.velero.io"):
+					return json.Marshal(restore)
+				case slices.Contains(args, "pod"):
+					reader = true
+				case slices.Contains(args, "configmap"):
+					journal = true
+				default:
+					t.Fatalf("unexpected API read %v", args)
+				}
+				return nil, errors.New("stop at the next gate")
+			}}
+			receipt := rustFSReplayJournal{
+				identity: benchmarkResource{Name: namespace, Namespace: rustFSReplayJournalNamespace, UID: rustFSFixtureUID(50)},
+				record:   record,
+			}
+			plan := rustFSReplayPlan{Source: record.Observation, Assets: assets}
+			if err := receipt.retire(t.Context(), fake, source, trial.earlierRun, plan); err == nil ||
+				reader != trial.wantReader || journal != trial.wantRetirementCAS {
+				t.Fatalf("unexpected retirement gate, reader=%v journal=%v error=%v", reader, journal, err)
+			}
+		})
+	}
 }
