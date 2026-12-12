@@ -193,7 +193,8 @@ chmod +x "${work}/real-claude"
 git init --quiet --initial-branch main "${work}/source"
 mkdir -p "${work}/source/.claude"
 printf '{}\n' >"${work}/source/.claude/settings.json"
-git -C "${work}/source" add .claude/settings.json
+printf '# Test portfolio\n' >"${work}/source/AGENTS.md"
+git -C "${work}/source" add .claude/settings.json AGENTS.md
 git -C "${work}/source" -c user.name=test -c user.email=test@example.com commit --quiet -m first
 first="$(git -C "${work}/source" rev-parse HEAD)"
 mkdir -p "${work}/plugin/.claude-plugin" "${work}/plugin/agents"
@@ -211,6 +212,8 @@ printf '31 29 0:30 / %s ro - overlay overlay ro\n' "${native_volume}" >"${work}/
 mkdir -p "${native_plugin}/.claude-plugin" "${native_plugin}/agents"
 printf '{"name":"agentic-engineering","version":"10.0.0"}\n' >"${native_plugin}/.claude-plugin/plugin.json"
 cp "${plugin}/agents/agentic-engineer.agent.md" "${native_plugin}/agents/"
+sed -e "s|/run/kagent/artifacts|${native_mount}|" -e "s|/proc/self/mountinfo|${work}/mountinfo|" \
+  "${context}/lane-bootstrap" >"${work}/lane-bootstrap"
 checkout=/data/workspace/monorepo
 repo_url=https://github.com/devantler-tech/monorepo.git
 grep -Fxq "  checkout=${checkout}" "${wrapper}" || fail "the wrapper does not use the fixed checkout ${checkout}"
@@ -222,8 +225,8 @@ make_wrapper() {
   sed -e "s|${real}|${work}/real-claude|g" -e "s|^  checkout=${checkout}\$|  checkout=$2|" \
     -e "s|^  repo_url=${repo_url}\$|  repo_url=$3|" \
     -e "s|/usr/local/bin/lane-state|${work}/lane-state|g" \
-    -e "s|^plugin=.*$|plugin=${plugin}|" -e "s|/run/kagent/artifacts|${native_mount}|" \
-    -e "s|/proc/self/mountinfo|${work}/mountinfo|" \
+    -e "s|^plugin=.*$|plugin=${plugin}|" \
+    -e "s|/opt/kagent-lane/bootstrap|${work}/lane-bootstrap|g" \
     -e 's#^    sleep 5 ||#    sleep 0.1 ||#' -e 's|ticks % 12|ticks % 2|' -e 's|^    sleep 10 |    sleep 1 |' \
     "${wrapper}" >"$1"
 }
@@ -864,12 +867,14 @@ if grep -Eq '^(lane_|arg=|prompt=)' "${work}/unset/env"; then fail 'a run withou
 
 # The image's `codex` wrapper runs a bound app-server through lane-state with its role's store, and
 # with the sign-in's store when the binding names one; every other call reaches Codex unchanged.
+cp "${plugin}/agents/agent-improver.agent.md" "${native_plugin}/agents/"
 cat >"${work}/codex-lane-state" <<'SH'
 #!/bin/sh
 if [ "$1" = --resolve-binding ]; then
   printf '%s\n' "${STUB_BINDING}"
   exit 0
 fi
+printf '%s\n' "${LANE_CODEX_CHECKOUT:-}" >"${STUB_WORKSPACE}"
 printf '%s|' lane-state "$@" >"${STUB_ARGS}"
 SH
 cat >"${work}/codex-real" <<'SH'
@@ -877,21 +882,42 @@ cat >"${work}/codex-real" <<'SH'
 printf '%s|' codex "$@" >"${STUB_ARGS}"
 SH
 chmod +x "${work}/codex-lane-state" "${work}/codex-real"
+codex_checkout="${work}/codex-workspace/monorepo"
+codex_plugin="${work}/codex-data/kagent/agentic-engineering"
 sed -e "s|/usr/local/bin/lane-state|${work}/codex-lane-state|g" -e "s|/usr/local/bin/codex|${work}/codex-real|g" \
+  -e "s|/opt/kagent-lane/bootstrap|${work}/lane-bootstrap|g" \
+  -e "s|/data/workspace/monorepo|${codex_checkout}|g" -e "s|/data/kagent/agentic-engineering|${codex_plugin}|g" \
+  -e "s|https://github.com/devantler-tech/monorepo.git|file://${work}/source|g" \
   "${context}/codex" >"${work}/codex"
 grep -q "${work}/codex-real" "${work}/codex" || fail 'the stub could not stand in for Codex'
 role_store=http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080
 sign_in_store=http://openai-sign-in.kagent-credentials.svc.cluster.local:8080
 codex_call() {
-  STUB_ARGS="${work}/codex-args" sh "${work}/codex" "$@" || fail "the Codex wrapper failed: $*"
+  STUB_ARGS="${work}/codex-args" STUB_WORKSPACE="${work}/codex-cwd" LANE_PLUGIN_OCI="${native_image}" \
+    sh "${work}/codex" "$@" || fail "the Codex wrapper failed: $*"
   cat "${work}/codex-args"
 }
 [[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agentic-engineer ${role_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|${work}/codex-real|app-server|--stdio|" ]] ||
   fail 'an API binding did not run app-server through its role store alone'
+[[ "$(cat "${work}/codex-cwd")" == "${codex_checkout}" &&
+"$(git -C "${codex_checkout}" rev-parse --show-toplevel)" == "$(cd "${codex_checkout}" && pwd -P)" &&
+-f "${codex_checkout}/AGENTS.md" ]] ||
+  fail 'a bound Codex run did not prepare a complete portfolio checkout before app-server'
+[[ "$(readlink "${codex_plugin}")" == "${native_plugin}" ]] ||
+  fail 'a bound Codex run did not expose the reviewed plugin from its immutable OCI mount'
 [[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
   fail 'a plan binding did not run app-server with its sign-in store'
 [[ "$(LANE_MEMORY_STORE_BINDINGS='[]' codex_call --version)" == "codex|--version|" ]] ||
   fail 'a call other than app-server did not reach Codex unchanged'
+mkdir -p "${codex_checkout}/.codex"
+touch "${codex_checkout}/.codex/config.toml"
+rm "${work}/codex-args"
+if refusal="$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agentic-engineer ${role_store}" \
+  STUB_ARGS="${work}/codex-args" LANE_PLUGIN_OCI="${native_image}" sh "${work}/codex" app-server --stdio 2>&1)"; then
+  fail 'a portfolio checkout with a Codex configuration reached app-server'
+fi
+[[ ! -e "${work}/codex-args" && "${refusal}" == 'codex: the portfolio checkout lacks its contract or sets Codex configuration' ]] ||
+  fail 'a portfolio-local Codex configuration did not stop the bound run before inference'
 
 grep -Fq 'bash scripts/tests/test-kagent-claude-harness-wrapper.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'

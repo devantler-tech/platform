@@ -4,6 +4,40 @@ set -eu
 if [ "${1:-}" = app-server ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
   # The role, its store and, for a provider that signs in with a plan, the sign-in's store.
   lane_binding="$(/usr/local/bin/lane-state --resolve-binding)"
+  lane_role="${lane_binding%% *}"
+  # shellcheck source=scripts/kagent-harness/lane-bootstrap
+  . /opt/kagent-lane/bootstrap
+  plugin="$(lane_plugin_directory "${LANE_PLUGIN_OCI:-}")"
+  case "${lane_role}" in
+    agentic-engineer | agent-improver) ;;
+    *)
+      echo 'codex: unknown portfolio role' >&2
+      exit 1
+      ;;
+  esac
+  if [ ! -f "${plugin}/agents/${lane_role}.agent.md" ]; then
+    echo 'codex: the reviewed role is missing from the plugin' >&2
+    exit 1
+  fi
+  # The shared prompt and its verifier use /opt/agent-plugins/agentic-engineering.
+  # The image points that path at this link into the same mounted OCI artifact.
+  plugin_link=/data/kagent/agentic-engineering
+  if [ ! -L "${plugin_link}" ] && [ ! -e "${plugin_link}" ]; then
+    mkdir -p "$(dirname "${plugin_link}")"
+    ln -s -- "${plugin}" "${plugin_link}"
+  fi
+  if [ "$(readlink "${plugin_link}")" != "${plugin}" ]; then
+    echo 'codex: the installed plugin does not match the reviewed OCI mount' >&2
+    exit 1
+  fi
+  LANE_CODEX_CHECKOUT=/data/workspace/monorepo
+  lane_prepare_checkout "${LANE_CODEX_CHECKOUT}" https://github.com/devantler-tech/monorepo.git
+  if [ ! -f "${LANE_CODEX_CHECKOUT}/AGENTS.md" ] ||
+    [ -e "${LANE_CODEX_CHECKOUT}/.codex/config.toml" ] || [ -L "${LANE_CODEX_CHECKOUT}/.codex/config.toml" ]; then
+    echo 'codex: the portfolio checkout lacks its contract or sets Codex configuration' >&2
+    exit 1
+  fi
+  export LANE_CODEX_CHECKOUT GH_TELEMETRY=0
   lane_stores="${lane_binding#* }"
   lane_origin="${lane_stores%% *}"
   if [ "${lane_origin}" != "${lane_stores}" ]; then

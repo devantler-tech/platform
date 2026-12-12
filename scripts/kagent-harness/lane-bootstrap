@@ -1,0 +1,55 @@
+#!/bin/sh
+# Shared startup checks for the portfolio's coding harnesses.
+
+lane_prepare_checkout() (
+  checkout=$1
+  repo_url=$2
+  if [ ! -e "${checkout}" ] && [ ! -L "${checkout}" ]; then
+    mkdir -p "$(dirname "${checkout}")"
+    # Older images used this fixed path for an interrupted clone.
+    rm -rf -- "${checkout}.partial"
+    partial="$(mktemp -d "${checkout}.partial.XXXXXX")"
+    trap 'rm -rf -- "${partial}"' EXIT
+    git -c http.extraHeader='Authorization: Basic kagent-credential-injected' \
+      clone --quiet --depth 1 --branch main "${repo_url}" "${partial}" >&2 || exit 1
+    mv -- "${partial}" "${checkout}" || exit 1
+  fi
+  top="$(git -C "${checkout}" rev-parse --show-toplevel 2>/dev/null || true)"
+  if [ -L "${checkout}" ] || [ -z "${top}" ] ||
+    [ "$(cd "${top}" && pwd -P)" != "$(cd "${checkout}" && pwd -P)" ] ||
+    [ "$(git -C "${checkout}" config --get remote.origin.url)" != "${repo_url}" ]; then
+    echo 'agent bootstrap: expected a complete portfolio checkout' >&2
+    exit 1
+  fi
+)
+
+lane_plugin_directory() (
+  # Kagent mounts OCI artifacts read-only at the SHA-256 of their references.
+  image=${1%@sha256:*}
+  digest=${1##*@sha256:}
+  if { [ "${image}" != ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin ] &&
+    [ "${image}" != ghcr.io/devantler-tech/platform-kagent-claude-harness ]; } ||
+    ! printf '%s' "${digest}" | grep -Eq '^[0-9a-f]{64}$'; then
+    echo 'agent bootstrap: invalid native plugin image reference' >&2
+    exit 1
+  fi
+  hash="$(printf '%s' "$1" | sha256sum)"
+  mount="/run/kagent/artifacts/${hash%% *}"
+  mounted_plugin="${mount}/opt/agent-plugins/agentic-engineering"
+  # Check the volume's mount flags. A caller can lack write access on a writable
+  # volume, and that would give weaker custody of the installed plugin.
+  if ! awk -v mount="${mount}" '
+      $5 == mount { count++; readonly = ($6 ~ /(^|,)ro(,|$)/) }
+      END { exit !(count == 1 && readonly) }
+    ' /proc/self/mountinfo; then
+    echo 'agent bootstrap: the native plugin volume is missing or writable' >&2
+    exit 1
+  fi
+  if [ "$(realpath -- "${mounted_plugin}" 2>/dev/null)" != "${mounted_plugin}" ] ||
+    [ -e "${mounted_plugin}/plugin.json" ] ||
+    ! jq -e '.name == "agentic-engineering"' "${mounted_plugin}/.claude-plugin/plugin.json" >/dev/null 2>&1; then
+    echo 'agent bootstrap: the volume does not contain the complete plugin' >&2
+    exit 1
+  fi
+  printf '%s\n' "${mounted_plugin}"
+)

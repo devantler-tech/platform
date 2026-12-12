@@ -30,6 +30,7 @@ type codexTurn struct {
 // Each app-server process belongs to one kagent turn. Record the request
 // before forwarding it so its reply and notifications can arrive in any order.
 type codexInvocation struct {
+	checkout string
 	mu       sync.Mutex
 	threadID string
 	startID  string
@@ -38,9 +39,17 @@ type codexInvocation struct {
 func (i *codexInvocation) send(in io.Reader, out io.Writer) error {
 	frames := codexFrames(in)
 	for frames.Scan() {
+		request := frames.Bytes()
 		var frame codexFrame
-		if err := json.Unmarshal(frames.Bytes(), &frame); err != nil {
+		if err := json.Unmarshal(request, &frame); err != nil {
 			return errors.New("invalid app-server request")
+		}
+		if i.checkout != "" && (frame.Method == "thread/start" || frame.Method == "thread/resume") {
+			routed, err := codexCheckoutRequest(request, frame.Params, i.checkout)
+			if err != nil {
+				return err
+			}
+			request = routed
 		}
 		if frame.Method == "turn/start" {
 			var start struct{ ThreadID string }
@@ -55,11 +64,27 @@ func (i *codexInvocation) send(in io.Reader, out io.Writer) error {
 			i.threadID, i.startID = start.ThreadID, string(frame.ID)
 			i.mu.Unlock()
 		}
-		if _, err := out.Write(append(frames.Bytes(), '\n')); err != nil {
+		if _, err := out.Write(append(request, '\n')); err != nil {
 			return err
 		}
 	}
 	return frames.Err()
+}
+
+// Kagent passes its workspace root explicitly. Use the same checkout for both
+// the app-server process and the native thread so Codex loads its AGENTS.md.
+func codexCheckoutRequest(request, paramsJSON []byte, checkout string) ([]byte, error) {
+	var params map[string]json.RawMessage
+	if err := json.Unmarshal(paramsJSON, &params); err != nil || params == nil {
+		return nil, errors.New("invalid app-server thread parameters")
+	}
+	params["cwd"], _ = json.Marshal(checkout)
+	var frame map[string]json.RawMessage
+	if err := json.Unmarshal(request, &frame); err != nil {
+		return nil, errors.New("invalid app-server thread request")
+	}
+	frame["params"], _ = json.Marshal(params)
+	return json.Marshal(frame)
 }
 
 func (i *codexInvocation) identity() (string, string) {
@@ -70,7 +95,9 @@ func (i *codexInvocation) identity() (string, string) {
 
 func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workspace string, record *runRecord) ([]byte, bool, error) {
 	record.Harness = harnessCodex
+	checkout := os.Getenv("LANE_CODEX_CHECKOUT")
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
+	command.Dir = checkout
 	command.WaitDelay = time.Second
 	command.Env = append(os.Environ(), "LANE_MEMORY_DIR="+workspace)
 	input, err := command.StdinPipe()
@@ -88,7 +115,7 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		_ = writer.Close()
 		return nil, false, err
 	}
-	invocation := &codexInvocation{}
+	invocation := &codexInvocation{checkout: checkout}
 	if stdin == nil {
 		_ = input.Close()
 	} else {

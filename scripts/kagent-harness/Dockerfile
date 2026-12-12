@@ -71,7 +71,7 @@ FROM ghcr.io/fluxcd/flux-cli:v2.10.1@sha256:0253c5c82a8d98858f33dfe722afdfde83aa
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS plugin
-ARG AGENT_PLUGINS_COMMIT=aa16d25028cf1427b498d700218707b25fd9788a
+ARG AGENT_PLUGINS_COMMIT=2b3c15cf3e676bc34d8da25eed54f2817e55391a
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 USER 0
 # hadolint ignore=DL3018
@@ -146,6 +146,9 @@ COPY --chmod=0644 codex-system.toml /etc/codex/config.toml
 RUN ln -s /tmp/codex-requirements.toml /etc/codex/requirements.toml
 COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 codex /usr/local/sbin/codex
+COPY --chmod=0644 lane-bootstrap /opt/kagent-lane/bootstrap
+RUN install -d -m 0755 /opt/agent-plugins && \
+    ln -s /data/kagent/agentic-engineering /opt/agent-plugins/agentic-engineering
 COPY --chmod=0644 kubeconfig /opt/kagent-lane/kubeconfig
 ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
 USER 65532:65532
@@ -171,6 +174,7 @@ COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/
 RUN mkdir -p /usr/local/libexec/claude-code && \
     mv /usr/local/bin/claude /usr/local/libexec/claude-code/claude
 COPY --chmod=0755 claude /usr/local/bin/claude
+COPY --chmod=0644 lane-bootstrap /opt/kagent-lane/bootstrap
 COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact
 # The wrapper clones the monorepo with git and edits the plugin registry with jq.

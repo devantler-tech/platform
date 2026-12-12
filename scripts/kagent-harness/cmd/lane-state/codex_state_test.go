@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -15,6 +18,58 @@ printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"}}}' \
   '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"root","turn":{"id":"main","status":"completed"}}}'
 `
 const nativeStart = `{"jsonrpc":"2.0","id":3,"method":"turn/start","params":{"threadId":"root","input":[]}}` + "\n"
+
+func TestCodexRunsInManagedCheckout(t *testing.T) {
+	checkout := t.TempDir()
+	recording := filepath.Join(t.TempDir(), "frames")
+	t.Setenv("LANE_CODEX_CHECKOUT", checkout)
+	t.Setenv("TEST_CODEX_RECORDING", recording)
+
+	const script = `
+		{ pwd -P; IFS= read -r thread; printf '%s\n' "$thread"; IFS= read -r turn; printf '%s\n' "$turn"; } >"$TEST_CODEX_RECORDING"
+		printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"turn":{"id":"main"}}}' \
+		  '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"root","turn":{"id":"main","status":"completed"}}}'
+	`
+	for _, method := range []string{"thread/start", "thread/resume"} {
+		t.Run(method, func(t *testing.T) {
+			client := strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"` + method +
+				`","params":{"cwd":"/data/workspace","model":"test-model","threadId":"root"}}` + "\n" + nativeStart)
+			_, success, err := runCodex(t.Context(), []string{"sh", "-ec", script}, client, io.Discard, io.Discard, t.TempDir(), &runRecord{})
+			if err != nil || !success {
+				t.Fatalf("app-server test turn failed: %v", err)
+			}
+			data, err := os.ReadFile(recording)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := filepath.EvalSymlinks(checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+			if len(lines) != 3 || lines[0] != want {
+				t.Fatalf("app-server started in %q, want %q", lines[0], want)
+			}
+			var request struct {
+				Method string
+				Params struct {
+					Cwd      string
+					Model    string
+					ThreadID string
+				}
+			}
+			if err := json.Unmarshal([]byte(lines[1]), &request); err != nil {
+				t.Fatal(err)
+			}
+			if request.Method != method || request.Params.Cwd != checkout || request.Params.Model != "test-model" || request.Params.ThreadID != "root" {
+				t.Fatalf("the app-server did not receive the managed checkout and original thread parameters: %s", lines[1])
+			}
+			if lines[2]+"\n" != nativeStart {
+				t.Fatalf("the original turn was modified: %s", lines[2])
+			}
+		})
+	}
+}
 
 func TestCodexBuffersRootCompletionBeforeArbitraryStartAcknowledgment(t *testing.T) {
 	store := newTestStore(t)
