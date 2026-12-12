@@ -42,6 +42,7 @@ const (
 	agents                = k8s + "providers/hetzner/infrastructure/agents/"
 	infra                 = k8s + "providers/hetzner/infrastructure/"
 	leaf                  = k8s + "providers/hetzner/github-tokens"
+	credentialStage       = "apps-github-credentials"
 	token                 = "ghs_ExampleInstallationToken0123456789"
 	identity              = "header.broker-identity.ABCXYZ019_-z"
 	apiToken              = "header.api-identity.ABCXYZ019_-z"
@@ -615,11 +616,19 @@ func reviewed(t *testing.T) map[string]any {
 	}
 	var layer []map[string]any
 	for _, doc := range build(t, k8s+"clusters/prod") {
-		if doc["kind"] == "Kustomization" && at(t, doc, "metadata", "name") == "github-tokens" {
+		if doc["kind"] == "Kustomization" && at(t, doc, "metadata", "name") == credentialStage {
 			layer = append(layer, doc)
 		}
 	}
-	all := map[string]any{"layer": plain(layer), "applied by the layer": plain(build(t, leaf))}
+	var refreshers []map[string]any
+	if len(layer) == 1 {
+		for _, doc := range build(t, k8s+at(t, layer[0], "spec", "path").(string)) {
+			if at(t, doc, "metadata", "namespace") != "github-broker" {
+				refreshers = append(refreshers, doc)
+			}
+		}
+	}
+	all := map[string]any{"layer": plain(layer), "applied by the layer": plain(refreshers)}
 	appObjects := build(t, apps)
 	resourceKey := func(doc map[string]any) string {
 		return fmt.Sprint(doc["apiVersion"], "/", doc["kind"], "/", at(t, doc, "metadata", "namespace"), "/", at(t, doc, "metadata", "name"))
@@ -738,10 +747,10 @@ func TestManifests(t *testing.T) {
 		layers++
 		name := at(t, doc, "metadata", "name").(string)
 		depends, err := json.Marshal(doc["spec"].(map[string]any)["dependsOn"])
-		if err != nil || bytes.Contains(depends, []byte("github-tokens")) {
+		if err != nil || bytes.Contains(depends, []byte(credentialStage)) {
 			t.Errorf("%s waits for the refreshers (%v)", name, err)
 		}
-		if name == "github-tokens" {
+		if name == credentialStage {
 			continue
 		}
 		for _, applied := range build(t, k8s+at(t, doc, "spec", "path").(string)) {

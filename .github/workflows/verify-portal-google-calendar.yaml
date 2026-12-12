@@ -41,10 +41,42 @@ jobs:
             *) exit 1 ;;
           esac
 
+      - name: Select signed main under the production lock
+        id: source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          workflow=.github/workflows/verify-portal-google-calendar.yaml
+          repo="repos/$GITHUB_REPOSITORY"
+          [[ "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/$workflow@refs/heads/main" &&
+             "$GITHUB_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+
+          current=$(gh api "$repo/commits/main" |
+            jq -er 'select(.commit.verification.verified == true) | .sha | select(test("^[0-9a-f]{40}$"))')
+          if [[ "$current" != "$GITHUB_WORKFLOW_SHA" ]]; then
+            gh api "$repo/commits/$GITHUB_WORKFLOW_SHA" |
+              jq -e --arg sha "$GITHUB_WORKFLOW_SHA" '.sha == $sha and .commit.verification.verified == true' >/dev/null
+            gh api "$repo/compare/$GITHUB_WORKFLOW_SHA...$current" |
+              jq -e '.status == "ahead"' >/dev/null
+            workflow_blob() {
+              gh api "$repo/contents/$workflow?ref=$1" |
+                jq -er --arg path "$workflow" 'select(.type == "file" and .path == $path) | .sha | select(test("^[0-9a-f]{40}$"))'
+            }
+            dispatch_blob=$(workflow_blob "$GITHUB_WORKFLOW_SHA")
+            current_blob=$(workflow_blob "$current")
+            if [[ "$dispatch_blob" != "$current_blob" ]]; then
+              printf 'The workflow changed while this check waited. Dispatch the reviewed workflow again.\n' >&2
+              exit 1
+            fi
+          fi
+          printf 'sha=%s\n' "$current" >> "$GITHUB_OUTPUT"
+
       - name: Check out the selected immutable source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ steps.source.outputs.sha }}
           persist-credentials: false
 
       - name: Set up the repository Go version
@@ -63,13 +95,17 @@ jobs:
           go build -trimpath -o "$RUNNER_TEMP/verify-portal-calendar" ./scripts/verify-portal-calendar
 
       - name: Recheck the current signed main source
+        id: freshness
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          SELECTED_SHA: ${{ steps.source.outputs.sha }}
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/commits/main" |
-            jq -e --arg sha "$GITHUB_SHA" '.sha == $sha and .commit.verification.verified == true' >/dev/null
+            jq -e --arg sha "$SELECTED_SHA" '.sha == $sha and .commit.verification.verified == true' >/dev/null
+          printf 'Calendar verifier source %s. Workflow source %s.\n' \
+            "$SELECTED_SHA" "$GITHUB_WORKFLOW_SHA" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify the selected calendar and remove temporary resources
         shell: bash

@@ -70,14 +70,14 @@ func TestNativeEmptyMetadataListMayContainNullItems(t *testing.T) {
 	}
 }
 
-func TestFixedLonghornCalibrationReadsMetadataWithoutRetirementAuthority(t *testing.T) {
-	result, err := observeFixtureInNamespace(t, "", "longhorn-system")
-	if err != nil || len(result.Bindings()) != 2 {
-		t.Fatalf("fixed calibration failed: %v", err)
-	}
-	result, err = observeFixtureInNamespace(t, "native empty list", "longhorn-system")
-	if err == nil || len(result.Bindings()) != 0 {
-		t.Fatal("empty production calibration accepted")
+func TestInventoryRejectsTheLonghornSystemNamespace(t *testing.T) {
+	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("an out-of-scope namespace started an API request")
+		return nil, errors.New("outside the reviewed namespaces")
+	})}
+	endpoint := &url.URL{Scheme: "https", Host: "reviewed.invalid"}
+	if _, err := observeNamespace(t.Context(), client, endpoint, "longhorn-system", "namespace-uid"); err == nil {
+		t.Fatal("the Longhorn system namespace was accepted")
 	}
 }
 
@@ -479,8 +479,6 @@ func observeFixtureInNamespace(t *testing.T, failure, namespace string) (Invento
 	var result Inventory
 	var err error
 	switch namespace {
-	case "longhorn-system":
-		result, err = CalibrateLonghornSystem(ctx, server.Client(), endpoint, "namespace-uid")
 	case testEmailNamespace:
 		result, err = ObserveEmailRecovery(ctx, server.Client(), endpoint, namespace, "namespace-uid")
 	case testAuditNamespace:

@@ -8,6 +8,8 @@ resources:
   - fleetdm/
   # Production analytics, including its database and one-shot provisioning.
   - umami/
+  # Testkube needs CloudNativePG and External Secrets before it can start.
+  - testkube/
   # Apply the OIDC-dependent release with the Gateway. Its namespace, signed
   # source, policy and route remain in controllers, which must finish first.
   - ../../../bases/infrastructure/ksail-operator/

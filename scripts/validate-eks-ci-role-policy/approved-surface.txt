@@ -72,9 +72,7 @@ kro.run/v1alpha1|Tenant|flux-system|business-site-dev f39697232f017e5a4b976978ec
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|apps 6ab22c8a1703a8bfa1755b55c4ceccdf26b94af4ed510ba48251e673b95fefb9
 
-kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|github-broker 26741fcf9237efdc46c073ae66141af20d6e1f417ba18ba48d0cf0be17f3c8a1
-
-kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|github-tokens a7e49c559b348997309b9144ad03b3b201fc100c2bdbba568825aec4345d73ff
+kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|apps-github-credentials 698877ff9d190e5faa9441cea59c891093111ecc010145fcd4f3005be5ca2ada
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure 9f1a9d875f4c26786c23c805bfce054f5fe7b12614c07afc9efaeb9019dd6232
 

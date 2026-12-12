@@ -28,7 +28,7 @@ func TestFleetDMResumeBindsEveryRequiredProductionRoot(t *testing.T) {
 			roots := map[string]string{
 				"flux-system": "./clusters/prod", "bootstrap": "clusters/prod/bootstrap",
 				"infrastructure-controllers": "providers/hetzner/infrastructure/controllers", "infrastructure": "providers/hetzner/infrastructure",
-				"platform-health": "providers/hetzner/health", "infrastructure-tests": "providers/hetzner/infrastructure/tests",
+				"apps-platform-health": "providers/hetzner/health", "infrastructure-tests": "providers/hetzner/infrastructure/tests",
 			}
 			readSource := 0
 			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, executable string, args ...string) ([]byte, error) {

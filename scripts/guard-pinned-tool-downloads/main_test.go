@@ -271,8 +271,8 @@ func repositoryDownloads(t *testing.T) []download {
 
 // These minimums catch a scan that misses workflow files. Change them with the workflows when downloads are removed.
 const (
-	minimumPinnedDownloads  = 46
-	minimumKubectlDownloads = 30
+	minimumPinnedDownloads  = 45
+	minimumKubectlDownloads = 29
 )
 
 // Every pinned tool download in the workflows retries within bounds, and the same step checks the

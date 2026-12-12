@@ -31,7 +31,8 @@ func (r rustFSStageRecord) valid() bool {
 	if !validBenchmarkOwner(r.Run, r.Source) || !validBenchmarkOwner(r.AttemptRun, r.AttemptSource) ||
 		r.Run == r.AttemptRun && r.Source != r.AttemptSource ||
 		r.AttemptDispatchSource != "" && (r.AttemptDispatchSource == r.AttemptSource || !validBenchmarkOwner(r.AttemptRun, r.AttemptDispatchSource)) ||
-		!retentionDigest.MatchString(r.Confirmation) || !inventoryTarget.MatchString(r.Node) {
+		!retentionDigest.MatchString(r.Confirmation) ||
+		(!inventoryTarget.MatchString(r.Node) && !inventoryTemporaryNode.MatchString(r.Node)) {
 		return false
 	}
 	originalPV := "pvc-" + r.Original.UID

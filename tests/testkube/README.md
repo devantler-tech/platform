@@ -41,7 +41,7 @@ commit and verdicts.
 
 The [production cluster](../../k8s/clusters/prod) declares the Flux
 Kustomizations alongside the other production layers. All four depend on the
-[Testkube controller](../../k8s/providers/hetzner/infrastructure/controllers/testkube).
+[Testkube release in apps](../../k8s/providers/hetzner/apps/testkube).
 Flux waits for an authenticated PostgreSQL query and the artifact storage
 credentials before starting the runner. The deployment layers keep their
 existing readiness gates.

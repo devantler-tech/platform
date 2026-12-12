@@ -18,61 +18,16 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
-var credentialPath = regexp.MustCompile(`^/dev/shm/longhorn-namespace-inventory\.[A-Za-z0-9]+/kubeconfig$`)
 var benchmarkCredentialPath = regexp.MustCompile(`^/dev/shm/longhorn-v2\.[A-Za-z0-9]+/kubeconfig$`)
 var sourcePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 var runPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 var cnpgNameRecoveryPattern = regexp.MustCompile(`^(recover-(?:umami|wedding|provider-cnpg)-standby-name):((?:umami|wedding|customer-identity|business-site-portal)-db)-[1-9][0-9]*:([1-9][0-9]{0,18}):[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[1-9][0-9]{0,18}:[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[1-9][0-9]{0,18})?$`)
 
-// Dispatch is the verified source commit and run of a protected observation.
-type Dispatch struct{ Source, Run string }
-
-// AuthorizeProtectedDispatch accepts only the confirmed first attempt of the
-// observation workflow on main, on a GitHub-hosted runner.
-func AuthorizeProtectedDispatch(getenv func(string) string) (Dispatch, error) {
-	for key, want := range map[string]string{
-		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
-		"GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted",
-		"GITHUB_WORKFLOW_REF":        "devantler-tech/platform/.github/workflows/observe-longhorn-namespace-inventory.yaml@refs/heads/main",
-		"LONGHORN_NAMESPACE_CONFIRM": "observe-longhorn-namespace-inventory",
-	} {
-		if getenv(key) != want {
-			return Dispatch{}, errors.New("protected namespace observation dispatch is unverified")
-		}
-	}
-	if !sourcePattern.MatchString(getenv("GITHUB_SHA")) || !runPattern.MatchString(getenv("GITHUB_RUN_ID")) {
-		return Dispatch{}, errors.New("namespace observation source and run are required")
-	}
-	return Dispatch{getenv("GITHUB_SHA"), getenv("GITHUB_RUN_ID")}, nil
-}
-
-// LoadProtectedClient reads only the private memory-backed credential created
-// by the confirmed first-attempt workflow. It never loads an ambient context,
-// credential file named by kubeconfig content, or authentication plugin.
-func LoadProtectedClient(getenv func(string) string) (*http.Client, *url.URL, error) {
-	if _, err := AuthorizeProtectedDispatch(getenv); err != nil {
-		return nil, nil, err
-	}
-	path := getenv("KUBECONFIG")
-	if !credentialPath.MatchString(path) || filepath.Clean(path) != path {
-		return nil, nil, errors.New("fixed memory-backed kubeconfig is required")
-	}
-	raw, err := readPrivateKubeconfig(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	config, err := clientcmd.Load(raw)
-	if err != nil {
-		return nil, nil, errors.New("protected kubeconfig could not be decoded")
-	}
-	return newProductionClient(config)
-}
-
 var emailRecoveryCredentialPath = regexp.MustCompile(`^/dev/shm/email-data-recovery\.[A-Za-z0-9]+/kubeconfig$`)
 
 // LoadEmailRecoveryClient reads only the private memory-backed credential of
-// the confirmed first-attempt Email recovery dispatch. It shares credential
-// validation, never authorization, with the benchmark observer.
+// the confirmed first-attempt Email recovery dispatch. It validates the
+// dispatch before loading its explicitly scoped client configuration.
 func LoadEmailRecoveryClient(getenv func(string) string) (*http.Client, *url.URL, error) {
 	for key, want := range map[string]string{
 		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",

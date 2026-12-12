@@ -14,6 +14,6 @@ spec:
     name: flux-system
   dependsOn:
     - name: infrastructure-controllers
-    - name: testkube
+    - name: apps
   wait: true
   prune: true

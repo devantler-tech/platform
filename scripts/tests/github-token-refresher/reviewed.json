@@ -806,7 +806,7 @@
         "annotations": {
           "ksail.devantler.tech/reconcile-exclude": "true"
         },
-        "name": "github-tokens",
+        "name": "apps-github-credentials",
         "namespace": "flux-system"
       },
       "spec": {
@@ -818,7 +818,7 @@
         ],
         "force": false,
         "interval": "10m",
-        "path": "providers/hetzner/github-tokens",
+        "path": "providers/hetzner/apps/github-credentials",
         "postBuild": {
           "substituteFrom": [
             {
