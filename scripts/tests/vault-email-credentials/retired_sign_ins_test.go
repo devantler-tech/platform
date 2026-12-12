@@ -201,7 +201,13 @@ func TestNoWorkloadPolicyReachesRetiredSignIns(t *testing.T) {
 	if _, ok := managed["app-business-site-preview-dex-readonly"]; ok {
 		t.Error("Crossplane must not recreate the standalone preview sign-in policy")
 	}
-	for _, retired := range []string{"bao delete auth/kubernetes/role/email-history-import", "bao policy delete infra-icloud-readonly"} {
+	for _, retired := range []string{
+		"bao delete auth/kubernetes/role/email-history-import",
+		"bao policy delete infra-icloud-readonly",
+		"bao delete auth/kubernetes/role/business-site-preview-dex",
+		"bao policy delete app-business-site-preview-dex-readonly",
+		"bao kv delete -mount=secret apps/business-site-dev/oidc",
+	} {
 		if got := len(regexp.MustCompile(`(?m)^ +`+regexp.QuoteMeta(retired)+`$`).FindAll(data, -1)); got != 1 {
 			t.Errorf("the configuration must run %q exactly once, found %d", retired, got)
 		}

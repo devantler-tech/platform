@@ -920,6 +920,12 @@ spec:
               bao delete auth/kubernetes/role/email-history-import
               bao policy delete infra-icloud-readonly
 
+              # Retire the separate portal preview (#7511). Soft deletion
+              # leaves the retired credential version recoverable in KV v2.
+              bao delete auth/kubernetes/role/business-site-preview-dex
+              bao policy delete app-business-site-preview-dex-readonly
+              bao kv delete -mount=secret apps/business-site-dev/oidc
+
               bao policy write vault-snapshot-readonly - <<'POLICY'
               path "sys/health" {
                 capabilities = ["read"]
