@@ -53,7 +53,7 @@ resources:
   # wait-gated controllers layer the never-syncing Secret would deadlock the
   # bootstrap dependency chain. Not bootstrap-critical: existing DNS records
   # keep serving while it waits for the token.
-  - external-dns/
+  - ../../../bases/infrastructure/external-dns/
   - openbao/seed/
   # Retain replacement snapshot storage before any Job starts consuming it.
   # The original claim remains intact throughout recovery (#5376).
