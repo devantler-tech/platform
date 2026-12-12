@@ -1,4 +1,4 @@
-# Lets the anthropic tenant's own ServiceAccount (apps/anthropic/) read
+# Lets the anthropic tenant's own ServiceAccount (bases/infrastructure/tenants/anthropic/) read
 # the federation settings of its ClusterProviderConfig, and nothing else.
 #
 # Created by Crossplane, never by the vault-config Job. Delete is left out of

@@ -82,22 +82,17 @@ yq -N -o=json 'select(.kind == "HelmRelease" and .metadata.name == "testkube")' 
       and (.values["testkube-api"] | .skipDBCreation == true and .postgresql.secretName == "testkube-db-app"))
   ' >/dev/null
 
-while read -r layer path; do
-  LAYER="$layer" yq -N -o=json '
-    select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and .metadata.name == (strenv(LAYER) + "-tests"))
-  ' "$scratch/prod.yaml" | jq -es --arg layer "$layer" --arg path "$path" '
-    length == 1 and
-    (.[0].spec | .sourceRef == {"kind":"OCIRepository","name":"flux-system"}
+test_path=providers/hetzner/apps/tests
+yq -N -o=json '
+  select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and (.metadata.name | test("-tests$")))
+' "$scratch/prod.yaml" | jq -es --arg path "$test_path" '
+  length == 1 and
+  (.[0] | .metadata.name == "apps-tests"
+    and (.spec | .sourceRef == {"kind":"OCIRepository","name":"flux-system"}
       and .wait == true
       and .path == $path
-      and ([.dependsOn[].name] | sort) == ([$layer, "apps"] | unique))' >/dev/null
-  kubectl kustomize "k8s/$path" >"$scratch/$layer.yaml"
-done <<'LAYERS'
-bootstrap clusters/prod/bootstrap/tests
-infrastructure-controllers providers/hetzner/infrastructure/controllers/tests
-infrastructure providers/hetzner/infrastructure/tests
-apps providers/hetzner/apps/tests
-LAYERS
+      and .dependsOn == [{"name":"apps"}]))' >/dev/null
+kubectl kustomize "k8s/$test_path" >"$scratch/apps.yaml"
 
 yq -N -o=json 'select(.kind == "CronJob")' "$scratch/apps.yaml" |
   jq -es '
@@ -140,4 +135,4 @@ shellcheck "$scratch/data-product-http.sh"
 cron_args='.spec.jobTemplate.spec.template.spec.containers[0].args[0]'
 yq -N -er "select(.kind == \"CronJob\") | $cron_args" "$scratch/apps.yaml" >"$scratch/submit.sh"
 shellcheck --shell sh "$scratch/submit.sh"
-printf 'PASS: four Flux test layers, one automatic production trigger, and an isolated Actions entry point\n'
+printf 'PASS: one Flux test stage, one automatic production trigger, and an isolated Actions entry point\n'

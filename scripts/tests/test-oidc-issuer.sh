@@ -108,7 +108,7 @@ grep -Fxq '  - ../../../bases/infrastructure/oidc-issuer/' "${root}/k8s/provider
 # with the same spelling to name Dex.
 # named_elsewhere <root>: the files outside the app, below <root>/k8s, that name the issuer.
 named_elsewhere() {
-  local broker="$1/k8s/providers/hetzner/apps/github-broker" file want
+  local broker="$1/k8s/bases/apps/github-credentials" file want
   grep -rlE 'oidc-issuer|oidc\.(\$\{[A-Za-z_]+[}:]|platform\.devantler\.tech)' "$1/k8s" |
     while IFS= read -r file; do
       case "${file}" in
@@ -124,8 +124,8 @@ named_elsewhere() {
           fi
           want=''
           ;;
-        "${broker}/server/config-map-gate.yaml") want='ConfigMap github-broker' ;;
-        "${broker}/server/deployment.yaml") want='Deployment github-broker' ;;
+        "${broker}/runtime/broker/config-map-gate.yaml") want='ConfigMap github-broker' ;;
+        "${broker}/runtime/broker/deployment.yaml") want='Deployment github-broker' ;;
         "${broker}/cilium-network-policy.yaml") want='CiliumNetworkPolicy github-broker' ;;
         *) want='' ;;
       esac
@@ -173,17 +173,17 @@ a: b\n---\nkind: TLSRoute\nmetadata: {name: x}\nspec: {hostnames: ["*"]}\n
 CASES
 # The broker's three files are excepted only as what they are.
 while IFS=$'\t' read -r name line; do
-  mkdir -p "${work}/elsewhere-${count}/k8s/providers/hetzner/apps/github-broker/server"
-  printf '%b' "${line}" >"${work}/elsewhere-${count}/k8s/providers/hetzner/apps/github-broker/${name}"
+  mkdir -p "${work}/elsewhere-${count}/k8s/bases/apps/github-credentials/runtime/broker"
+  printf '%b' "${line}" >"${work}/elsewhere-${count}/k8s/bases/apps/github-credentials/${name}"
   [[ -n "$(named_elsewhere "${work}/elsewhere-${count}")" ]] || fail "a broker file may name the issuer: ${name} ${line}"
   count=$((count + 1))
 done <<'CASES'
-server/config-map-gate.yaml	kind: HTTPRoute\nmetadata: {namespace: github-broker}\nspec: {hostnames: ["oidc.${domain}"]}\n
-server/config-map-gate.yaml	kind: ConfigMap\nmetadata: {namespace: github-broker}\ndata: {a: "oidc.${domain}"}\n---\nkind: HTTPRoute\nmetadata: {namespace: github-broker}\n
-server/deployment.yaml	kind: Deployment\nmetadata: {namespace: oidc-issuer}\n
+runtime/broker/config-map-gate.yaml	kind: HTTPRoute\nmetadata: {namespace: github-broker}\nspec: {hostnames: ["oidc.${domain}"]}\n
+runtime/broker/config-map-gate.yaml	kind: ConfigMap\nmetadata: {namespace: github-broker}\ndata: {a: "oidc.${domain}"}\n---\nkind: HTTPRoute\nmetadata: {namespace: github-broker}\n
+runtime/broker/deployment.yaml	kind: Deployment\nmetadata: {namespace: oidc-issuer}\n
 cilium-network-policy.yaml	kind: CiliumNetworkPolicy\nmetadata: {namespace: oidc-issuer}\n
 cilium-network-policy.yaml	kind: CiliumClusterwideNetworkPolicy\nmetadata: {name: oidc-issuer}\n
-server/http-route.yaml	kind: HTTPRoute\nmetadata: {namespace: github-broker}\nspec: {hostnames: ["oidc.${domain}"]}\n
+runtime/broker/http-route.yaml	kind: HTTPRoute\nmetadata: {namespace: github-broker}\nspec: {hostnames: ["oidc.${domain}"]}\n
 CASES
 
 mail_fixture="${work}/elsewhere-${count}"

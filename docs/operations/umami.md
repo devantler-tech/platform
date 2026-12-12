@@ -1,11 +1,10 @@
 # Umami teams, websites and logins
 
 Umami is the platform's web analytics. Its teams, websites, the customer's login and that login's
-team membership are declared in Git as Crossplane managed resources in
-`k8s/providers/hetzner/apps/umami/`. `devantler-tech-provider-umami`
-(`k8s/providers/hetzner/infrastructure/crossplane/provider-umami.yaml`) reconciles them through
-Umami's API. Nothing here is set up in the Umami UI or by a script: a change goes in as a pull
-request, and the provider applies it within a minute of the deploy.
+team membership are declared as Crossplane managed resources in the shared
+[Umami configuration](../../k8s/bases/infrastructure/umami/configuration/).
+`infrastructure-tenants` applies them after the Umami service and its provider
+are ready. The provider reconciles them through Umami's API.
 
 There is one recorded exception: Umami's admin password. Umami creates its admin login with the
 default password and offers no setting or API to choose the first one. The `umami-provision-tenants`

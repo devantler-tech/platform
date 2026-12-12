@@ -253,7 +253,7 @@ func TestRuntimeTokenAndOrganizationUseTheApprovedExactRecord(t *testing.T) {
 }
 
 func TestIdentityPushPublishesTheMatchingOrganization(t *testing.T) {
-	doc := manifest(t, "k8s/providers/hetzner/apps/customer-identity/push-secret-portal-zitadel-token.yaml")
+	doc := manifest(t, "k8s/bases/apps/customer-identity/push-secret-portal-zitadel-token.yaml")
 	items := field(t, doc, "spec", "data").([]any)
 	if len(items) != 2 {
 		t.Fatal("the exact record must contain its token and proved organization")

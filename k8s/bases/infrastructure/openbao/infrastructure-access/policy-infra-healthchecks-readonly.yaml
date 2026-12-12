@@ -1,5 +1,5 @@
 # Read access to the Healthchecks.io API key, for the `healthchecks` tenant's
-# ExternalSecret (apps/healthchecks/), through its OpenBao role `healthchecks`.
+# ExternalSecret (bases/infrastructure/tenants/healthchecks/), through its OpenBao role `healthchecks`.
 # Not bootstrap-critical: the checks keep running in Healthchecks while the
 # reconcile waits.
 #

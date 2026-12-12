@@ -25,6 +25,18 @@ spec:
     secretRef:
       name: sops-age
   wait: true
+  healthCheckExprs:
+    # FluxInstance records the observed generation on its Ready condition.
+    # Wait for the new Flux components and CRDs before applying later stages.
+    - apiVersion: fluxcd.controlplane.io/v1
+      kind: FluxInstance
+      failed: >-
+        has(status.conditions) && status.conditions.exists(c, c.type == 'Stalled' && c.status == 'True' &&
+        has(c.observedGeneration) && c.observedGeneration == metadata.generation)
+      current: >-
+        !has(metadata.deletionTimestamp) && has(status.conditions) &&
+        status.conditions.exists(c, c.type == 'Ready' && c.status == 'True' &&
+        has(c.observedGeneration) && c.observedGeneration == metadata.generation)
   prune: true
   # Immutable conflicts require an operator plan; individual Jobs opt into recreation.
   force: false

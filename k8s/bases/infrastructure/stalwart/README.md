@@ -1,9 +1,9 @@
 # Stalwart
 
-Stalwart provides platform email. The [production infrastructure overlay](../../../providers/hetzner/infrastructure)
-selects the [Stalwart entrypoint](../../../providers/hetzner/infrastructure/stalwart).
-It combines the shared packages with production routing, DNS, and startup patches
-for the migrated store.
+Stalwart provides platform email. The [production Flux stage](../../../clusters/prod/flux-kustomization-infrastructure-stalwart.yaml)
+reconciles the [Stalwart entry point](../../../providers/hetzner/infrastructure/stalwart).
+The entry point combines these shared packages with production routing, DNS, and
+startup patches for the migrated store.
 
 In production, Flux waits for `infrastructure-tenants` to provide the SMTP
 credential and the OpenBao grants for aliases and encrypted storage before it
@@ -20,6 +20,11 @@ starts `infrastructure-stalwart`. [Infrastructure access policies](../openbao/in
 [Bulwark webmail](../../../providers/hetzner/apps/bulwark) has its own deployment.
 
 ## Operations
+
+The protected deployment checks pruning protection and resource identity
+before transferring Flux ownership. After applying the new revision, it checks
+that the new stage is the sole owner and that the original UIDs survived.
+[Deployment verification](../../../../.github/actions/deploy-prod/action.yml) · [Pruning preflight](https://github.com/devantler-tech/platform/actions/runs/48868672466)
 
 - [Company email](../../../../docs/adr/email.md)
 - [Client transport](../../../../docs/operations/email-proxy-identity.md)

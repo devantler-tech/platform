@@ -1,0 +1,395 @@
+# Production uses the large profile, HA placement and signed root verification.
+# Update the existing controller patches in place and keep the shared Helm CRD patch last.
+---
+- op: add
+  path: /spec/cluster/size
+  value: large
+- op: replace
+  path: /spec/kustomize/patches/0
+  value:
+    target:
+      kind: Deployment
+      name: kustomize-controller
+    patch: |
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: manager
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --requeue-dependency=5s
+      # The production image-verification handoff deliberately restarts this
+      # Deployment so no pre-suspension policy execution survives the
+      # credential boundary. The listener needs a few seconds to bind after
+      # process start; probing immediately creates a connect-refused event
+      # even though the controller becomes Ready normally. Keep the
+      # security restart and delay only its readiness observation.
+      - op: add
+        path: /spec/template/spec/containers/0/readinessProbe/initialDelaySeconds
+        value: 5
+      # The handoff terminates the old leader after its replacement starts.
+      # Without a pre-stop grace period the process exits before kube-proxy
+      # removes the terminating endpoint, and kubelet records a transient
+      # readiness connection refusal. Keep the listener alive long enough
+      # for endpoint propagation; Kubernetes sends SIGTERM after this sleep.
+      - op: add
+        path: /spec/template/spec/containers/0/lifecycle
+        value:
+          preStop:
+            sleep:
+              seconds: 10
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      # The policy handoff restarts this Deployment, then flux-operator
+      # removes the imperative restartedAt annotation in a cleanup rollout.
+      # Require each replacement to stay Ready across Coroot's observation
+      # interval before retiring an old replica. This preserves two stable
+      # instances during both rollouts instead of hiding the transient risk;
+      # two 30-second stages remain inside the handoff's two-minute timeout.
+      - op: add
+        path: /spec/minReadySeconds
+        value: 30
+      - op: add
+        path: /spec/template/spec/affinity
+        value:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: In
+                      values: [prod-worker-1]
+                - matchExpressions:
+                    - key: storage.platform.devantler.tech/migration-pool
+                      operator: In
+                      values: [v1, v2]
+          podAntiAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchLabels:
+                    app: kustomize-controller
+                topologyKey: kubernetes.io/hostname
+  # Run kustomize-/helm-/notification-controller active/standby (HA) for
+  # node-failure resilience: each binary runs --enable-leader-election and
+  # holds a coordination.k8s.io Lease, so a 2nd replica is a warm standby (one
+  # active leader, one standby that takes the Lease within its TTL when the
+  # leader's node fails). Upstream ships replicas: 1, which is why Coroot flags
+  # each as "single instance - not resilient to node failure"; bumping these
+  # three to 2 clears that.
+  # Each replicated controller also gets the same 30-second readiness floor.
+  # Besides the policy-handoff restart above, this makes every Flux-managed
+  # rollout prove a replacement is stably Ready before an old replica leaves.
+  #
+  # PATCH BY NAME, and DELIBERATELY DO NOT patch source-controller.
+  # source-controller is the one controller that cannot run a ready warm
+  # standby: its readiness probe targets the artifact file server on :9090, a
+  # leader-election runnable that only starts on the active leader, so the
+  # standby blocks in "attempting to acquire leader lease", never opens :9090,
+  # and stays 0/1 — wedging the Deployment at 1/2, the FluxInstance at
+  # "source-controller status: InProgress", and the infrastructure-controllers
+  # health-check into a 25m timeout that FREEZES all GitOps delivery.
+  # An earlier attempt used a label-selector replicas:2 over all
+  # part-of=flux controllers + a name-targeted replicas:1 override for
+  # source-controller. That did NOT work: raw `kustomize build` honours patch
+  # order and yields 1, but flux-operator resolves the overlapping label- and
+  # name-targeted patches the other way, so source-controller stayed at 2
+  # (verified live via a forced FluxInstance reconcile). A controller must
+  # also have exactly one name-targeted patch: flux-operator only applied the
+  # first of two duplicate kustomize-controller targets, which silently left
+  # it at one replica. Deployment patch targets must also omit `namespace`:
+  # flux-operator applies component patches before the namespace transformer,
+  # so a namespaced Deployment selector silently matches nothing. The robust
+  # fix is therefore one unnamespaced patch per HA controller and no
+  # source-controller replicas patch, so source-controller keeps the base
+  # manifest's single replica with zero ambiguity. (topologySpread + ndots
+  # below still target the whole part-of=flux set by label — those don't
+  # conflict and are safe at 1 replica.) flux-operator itself stays
+  # single-replica: its chart exposes no replicas/leaderElection (0.50.0), so
+  # it relies on reschedule.
+- op: replace
+  path: /spec/kustomize/patches/1
+  value:
+    target:
+      kind: Deployment
+      name: helm-controller
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      - op: add
+        path: /spec/minReadySeconds
+        value: 30
+      - op: add
+        path: /spec/template/spec/affinity
+        value:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: node-role.kubernetes.io/control-plane
+                      operator: Exists
+          podAntiAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchLabels:
+                    app: helm-controller
+                topologyKey: kubernetes.io/hostname
+      - op: add
+        path: /spec/template/spec/tolerations
+        value:
+          - key: node-role.kubernetes.io/control-plane
+            operator: Exists
+            effect: NoSchedule
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: manager
+      - op: test
+        path: /spec/template/spec/containers/0/image
+        value: fluxcd/helm-controller:v1.6.5
+      - op: replace
+        path: /spec/template/spec/containers/0/image
+        value: ghcr.io/fluxcd/helm-controller:v1.7.1@sha256:54526cc6ed1202d71d44c310676448065664f3255ad671d9a69ac26f904e617a
+- op: add
+  path: /spec/kustomize/patches/2
+  value:
+    target:
+      kind: Deployment
+      name: notification-controller
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      - op: add
+        path: /spec/minReadySeconds
+        value: 30
+      - op: add
+        path: /spec/template/spec/affinity
+        value:
+          podAntiAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchLabels:
+                    app: notification-controller
+                topologyKey: kubernetes.io/hostname
+  # Spread the four Flux controllers across worker nodes. The three
+  # replicated controller patches above require each active/standby pair to
+  # use different hostnames. This additional aggregate spread distributes
+  # the whole controller set with skew <= 1.
+  # On 2026-05-28 kustomize-controller landed on prod-worker-2 when that
+  # node's Cilium ClusterIP datapath degraded after an OOMKill; it then
+  # crash-looped on "dial tcp 10.96.0.1:443: i/o timeout" and GitOps
+  # reconciliation stalled — so the fix for the underlying OOM could not be
+  # applied (a deadlock GitOps cannot self-heal from). Keeping the
+  # controllers spread means a single bad worker cannot decapitate
+  # reconciliation. The aggregate rule is soft (ScheduleAnyway); the
+  # same-controller anti-affinity above is the required HA guarantee.
+- op: add
+  path: /spec/kustomize/patches/3
+  value:
+    target:
+      kind: Deployment
+      labelSelector: app.kubernetes.io/part-of=flux
+    patch: |
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/part-of: flux
+  # The Flux controllers poll external endpoints on every interval —
+  # source-controller fetches ghcr.io OCI artifacts + Helm repo indexes,
+  # kustomize-controller and helm-controller pull OCI artifacts/charts from
+  # external registries, and notification-controller posts to external
+  # webhook receivers. With the default ndots:5 each external (dotted) name
+  # is tried against the four-entry cluster search path FIRST, producing
+  # thousands of guaranteed-NXDOMAIN queries per hour against CoreDNS
+  # (Coroot flags this as a DNS warning on these apps). ndots:1 makes any
+  # dotted name resolve absolute-first; the search path remains a fallback.
+  # This is safe for in-cluster controller-to-controller traffic because
+  # Flux addresses its own services by trailing-dot absolute FQDN
+  # (source-controller advertises itself via
+  # --storage-adv-addr=source-controller.flux-system.svc.cluster.local.),
+  # which bypasses search-path expansion at any ndots value — so nothing
+  # relies on it.
+  #
+  # Applied to the whole controller set via the shared
+  # app.kubernetes.io/part-of=flux label (same selector as the topology
+  # spread above) rather than per-controller, so every current and future
+  # Flux controller inherits it. The image-reflector/image-automation
+  # controllers are not installed (see header), so this covers the four
+  # listed components.
+- op: add
+  path: /spec/kustomize/patches/4
+  value:
+    target:
+      kind: Deployment
+      labelSelector: app.kubernetes.io/part-of=flux
+    patch: |
+      - op: add
+        path: /spec/template/spec/dnsConfig
+        value:
+          options:
+            - name: ndots
+              value: "1"
+  # Give every Flux controller container the uid AND gid its own image
+  # already declares, so Kubescape C-0013 (non-root containers) passes on
+  # its own terms rather than through an exception.
+  #
+  # 🔴 SET BOTH FIELDS, NEVER runAsGroup ALONE. None of the four
+  # controllers sets runAsUser at container or pod level — only
+  # runAsNonRoot: true — so adding just runAsGroup leaves the OCI spec with
+  # an empty uid and a group ("":65534), which containerd refuses, and the
+  # patch meant to close a posture gap stops the controller starting
+  # instead. That failure mode is documented in add-security-context.yaml
+  # and it lands on kustomize-/source-controller, i.e. the components a
+  # revert would have to run through.
+  #
+  # 65534 is measured, not chosen: ghcr.io/fluxcd/{source,kustomize,helm,
+  # notification}-controller all declare USER 65534:65534 in their image
+  # config (read from the registry 2026-08-29). Do NOT reuse 65532 here —
+  # that is the flux-operator image family's uid, and it is patched at its
+  # own HelmRelease.
+  #
+  # Targeted by the shared app.kubernetes.io/part-of=flux label, the same
+  # selector the topology-spread and ndots patches use, so it covers the
+  # four installed components and any future one from the same family. The
+  # `op: test` guard asserts container 0 is `manager` before writing, so a
+  # future chart that reorders containers fails the patch loudly instead of
+  # writing a uid onto the wrong container.
+- op: add
+  path: /spec/kustomize/patches/5
+  value:
+    target:
+      kind: Deployment
+      labelSelector: app.kubernetes.io/part-of=flux
+    patch: |
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: manager
+      - op: add
+        path: /spec/template/spec/containers/0/securityContext/runAsUser
+        value: 65534
+      - op: add
+        path: /spec/template/spec/containers/0/securityContext/runAsGroup
+        value: 65534
+  # Supply the two NON-PRIVILEGE C-0211 fields that the cluster-wide
+  # add-security-context mutation cannot reach here. That policy excludes
+  # flux-system, and correctly so — the exclusion protects privilege, user
+  # and group fields on a namespace whose controllers need elevated access.
+  # fsGroupChangePolicy and seLinuxOptions are neither: the first only
+  # governs ownership-relabel behaviour on volume mount, and the second is a
+  # documented no-op on this AppArmor cluster (runc ignores SELinux labels
+  # when SELinux is not the active LSM), retained as CIS-5.7.3
+  # defence-in-depth. The values are kept identical to
+  # add-security-context.yaml so a workload does not read differently
+  # depending on which surface supplied the field.
+  #
+  # 🔴 PATCHED HERE RATHER THAN BY NAMESPACE OPT-IN, and that is the whole
+  # point. The mutation runs on Pod CREATE, so it only ever reaches the
+  # running pod; Kubescape scores the STORED WORKLOAD SPEC, which no pod
+  # mutation ever touches. Measured on velero (#3239): it is opted in, all
+  # 56 of its pods carry both fields, and its Deployment template carries
+  # neither. A kustomize patch writes the template itself, so it moves both
+  # surfaces at once — the only route here that does.
+  #
+  # Same app.kubernetes.io/part-of=flux selector as the three patches above,
+  # which resolves to exactly the four installed controllers (measured live
+  # 2026-09-03: helm-, kustomize-, notification- and source-controller, each
+  # with one container and zero initContainers). flux-operator and
+  # tofu-controller do NOT carry that label and are deliberately untouched —
+  # the first is patched at its own HelmRelease, and the second is the
+  # documented tf-runner exemption in add-security-context.yaml.
+  #
+  # Pod-level securityContext already exists on all four (fsGroup: 1337,
+  # read live 2026-09-03), so `add` writes into an existing object rather
+  # than failing on a missing parent. The `op: test` guard matches the
+  # runAsUser/runAsGroup patch above: if a future chart reorders containers,
+  # this fails loudly instead of writing onto the wrong one.
+- op: add
+  path: /spec/kustomize/patches/6
+  value:
+    target:
+      kind: Deployment
+      labelSelector: app.kubernetes.io/part-of=flux
+    patch: |
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: manager
+      - op: add
+        path: /spec/template/spec/securityContext/fsGroupChangePolicy
+        value: OnRootMismatch
+      - op: add
+        path: /spec/template/spec/containers/0/securityContext/seLinuxOptions
+        value: {}
+  # Enforce cosign signature verification on the ROOT source — the
+  # flux-system OCIRepository every controller, tenant binding and policy
+  # arrives through. Without this the root artifact is pulled from a mutable
+  # tag with nothing checking who produced it.
+  #
+  # PATCH THROUGH THE OPERATOR, not from the cluster config and not from a
+  # hand-written OCIRepository override. flux-operator generates this
+  # resource and is its Apply field manager, owning
+  # url/ref/interval/provider/secretRef. Two consequences, both measured
+  # live: KSail's spec.workload.flux.verify (ksail.prod.yaml) is applied
+  # only on the bootstrap path — on a routine deploy KSail writes no spec
+  # key on this resource at all, so that setting never reaches an existing
+  # cluster; and a full in-repo override would contend with the operator for
+  # those five fields on the root source, where losing the reconcile fight
+  # stops all GitOps delivery. A kustomize patch avoids both: the operator
+  # itself writes the field, so it lands under the manager that already owns
+  # the resource — no second writer, no field contention, no SSA pruning
+  # question. This is flux-operator's documented route for exactly this
+  # case ("OCI sync with Cosign verification").
+  #
+  # The subjects are pinned to the three workflows that legitimately publish
+  # this artifact, on the refs they publish from, rather than `@.+` — so a
+  # signature these same workflows produce on any other ref is not trusted:
+  #   ci.yaml on the merge-queue ref  — automatic deploy on merge
+  #   cd.yaml on main                 — manual workflow_dispatch deploy
+  #   dr-rebuild.yaml on main         — disaster recovery, which republishes
+  #                                     this artifact while rebuilding prod
+  #                                     from zero; omitting it would leave a
+  #                                     recovery producing a correctly-signed
+  #                                     artifact that Flux still refuses.
+  # They are kept identical to spec.workload.flux.verify in ksail.prod.yaml,
+  # which covers the bootstrap path; scripts/validate-flux-verify asserts
+  # both halves on every pull request.
+  #
+  # ⚠️ A MISTARGETED KUSTOMIZE PATCH RENDERS NOTHING, EXITS 0 AND WARNS
+  # NOBODY (measured with kubectl kustomize on this file). A typo in the
+  # target below yields a security control that is present here, absent from
+  # the cluster, and green in CI. scripts/validate-flux-verify checks the
+  # target, and the effect is confirmed by reading the live resource back:
+  #   kubectl get ocirepository/flux-system -n flux-system -o yaml | grep -A5 verify
+- op: add
+  path: /spec/kustomize/patches/7
+  value:
+    target:
+      kind: OCIRepository
+      name: flux-system
+      namespace: flux-system
+    patch: |
+      - op: add
+        path: /spec/verify
+        value:
+          provider: cosign
+          # 🔴 EXACTLY ONE ENTRY. cosign's keyless verification rejects a
+          # multi-entry matchOIDCIdentity outright — "unsupported: multiple
+          # identities are not supported at this time" — and it fails CLOSED
+          # for the whole set, so a list verifies nothing while looking
+          # stricter than a single matcher. Flux documents the field as an
+          # OR'd list and the schema accepts one, so a list is both
+          # docs-valid and schema-valid and still refuses every artifact.
+          # Alternation therefore lives INSIDE the subject regex.
+          # The three trusted signers, in order: ci.yaml (automatic prod
+          # deploy, signs under the merge-queue ref), cd.yaml (manual
+          # workflow_dispatch from main), dr-rebuild.yaml (disaster recovery
+          # from main, which republishes this same artifact).
+          # scripts/validate-flux-verify fails the build on any list longer
+          # than one, so this cannot regress silently.
+          matchOIDCIdentity:
+            - issuer: '^https://token\.actions\.githubusercontent\.com$'
+              subject: '^https://github\.com/devantler-tech/platform/\.github/workflows/(ci\.yaml@refs/heads/gh-readonly-queue/main/.+|(cd|dr-rebuild)\.yaml@refs/heads/main)$'

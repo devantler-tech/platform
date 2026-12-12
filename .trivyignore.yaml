@@ -544,7 +544,7 @@ misconfigurations:
       Secret, and cannot create, change or delete one.
   - id: KSV-0113
     paths:
-      - k8s/providers/hetzner/apps/customer-identity/role.yaml
+      - k8s/bases/apps/customer-identity/role.yaml
     statement: >-
       This is a namespaced Role in the customer-identity namespace, bound to the
       customer-identity/customer-identity-setup ServiceAccount of the ZITADEL setup CronJob. Its one
@@ -909,7 +909,7 @@ misconfigurations:
       named key, not credential values.
   - id: KSV-01010
     paths:
-      - k8s/providers/hetzner/apps/github-broker/server/config-map-gate.yaml
+      - k8s/bases/apps/github-credentials/runtime/broker/config-map-gate.yaml
     statement: >-
       The ConfigMap is the GitHub token broker's Envoy caller-gate configuration; Trivy matches the
       key segments of the metadata path the gate reads verified token claims from, not credential

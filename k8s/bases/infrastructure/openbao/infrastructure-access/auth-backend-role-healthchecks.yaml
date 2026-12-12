@@ -1,4 +1,4 @@
-# Lets the healthchecks tenant's own ServiceAccount (apps/healthchecks/) read
+# Lets the healthchecks tenant's own ServiceAccount (bases/infrastructure/tenants/healthchecks/) read
 # its Healthchecks.io API key, and nothing else.
 #
 # Created by Crossplane, never by the vault-config Job. Delete is left out of

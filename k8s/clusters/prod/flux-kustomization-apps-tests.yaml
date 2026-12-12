@@ -8,7 +8,7 @@ spec:
   interval: 60m
   retryInterval: 2m
   timeout: 5m
-  path: providers/hetzner/apps/tests
+  path: providers/__PROVIDER__/apps/tests
   sourceRef:
     kind: OCIRepository
     name: flux-system
