@@ -94,6 +94,8 @@ func main() {
 		_, authorization = authorizeRustFSStage(os.Getenv)
 	case rustFSCopyOperation, rustFSResumeOperation, rustFSRestoreOperation:
 		_, authorization = authorizeRustFSCopy(os.Getenv)
+	case rustFSAdoptionOperation:
+		_, authorization = authorizeRustFSAdoption(os.Getenv)
 	case observeLaneStoreOperation, backupLaneStoreOperation:
 		_, authorization = authorizeLaneStoreBackup(os.Getenv, operation)
 	case observeOpenBaoAuditArchiveOperation:

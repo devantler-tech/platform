@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"reflect"
 	"slices"
 	"strings"
@@ -90,4 +91,37 @@ func readRustFSAdoptionFixture(t *testing.T) object {
 		t.Fatal(err)
 	}
 	return release
+}
+
+func TestRustFSAdoptionEntryPointRequiresTheProtectedMainDispatch(t *testing.T) {
+	const helper = "PLATFORM_TEST_RUSTFS_ADOPTION_MAIN"
+	if os.Getenv(helper) == "1" {
+		os.Args = os.Args[:1]
+		main()
+		return
+	}
+	for name, confirm := range map[string]string{
+		"typed cutover run":    "adopt-rustfs-v2:99887766",
+		"staging confirmation": "stage-rustfs-v2:99887766",
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := dispatchFixture()
+			env["LONGHORN_V2_OPERATION"], env["LONGHORN_V2_NODE"] = rustFSAdoptionOperation, ""
+			env["LONGHORN_V2_DATABASE"], env["LONGHORN_V2_CONFIRM"] = "", confirm
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRustFSAdoptionEntryPointRequiresTheProtectedMainDispatch$")
+			cmd.Dir = t.TempDir()
+			cmd.Env = append(os.Environ(), helper+"=1")
+			for key, val := range env {
+				cmd.Env = append(cmd.Env, key+"="+val)
+			}
+			output, err := cmd.CombinedOutput()
+			expected := errRustFSCopy.Error()
+			if name == "typed cutover run" {
+				expected = "Reviewed capacity configuration is unreadable."
+			}
+			if err == nil || strings.TrimSpace(string(output)) != expected {
+				t.Fatalf("the executable did not enforce the confirmed handback: %v: %s", err, output)
+			}
+		})
+	}
 }
