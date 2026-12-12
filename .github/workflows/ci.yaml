@@ -3665,7 +3665,9 @@ jobs:
       - name: 📌 Install the reviewed YAML parser
         env:
           GOBIN: ${{ runner.temp }}/portal-agent-tools
-        run: go install github.com/mikefarah/yq/v4@v4.54.1
+        run: |
+          go install github.com/mikefarah/yq/v4@v4.54.1
+          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
 
       - name: 📦 Pull the declared Dex image
         shell: bash
@@ -3673,7 +3675,7 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          image=$("$RUNNER_TEMP/portal-agent-tools/yq" -er '.spec.values.image | .repository + ":" + .tag' \
+          image=$(yq -er '.spec.values.image | .repository + ":" + .tag' \
             k8s/providers/hetzner/apps/customer-identity/helm-release-dex.yaml)
           [[ "$image" =~ ^ghcr\.io/devantler-tech/platform-dex:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]]
           docker_config=$(mktemp -d "$RUNNER_TEMP/portal-agent-registry.XXXXXXXX")
