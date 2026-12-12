@@ -165,3 +165,17 @@ func observeMailOIDC(ctx context.Context, run executor, out io.Writer) int {
 	}
 	return code
 }
+
+// runOIDCEntry checks the dispatch before reading the serving pod.
+func runOIDCEntry(ctx context.Context, env func(string) string, run executor, out io.Writer) int {
+	if env("GITHUB_REPOSITORY") == "devantler-tech/platform" && env("GITHUB_EVENT_NAME") == "workflow_dispatch" && env("GITHUB_REF") == "refs/heads/main" && env("GITHUB_RUN_ATTEMPT") == "1" && run != nil {
+		switch env("MAIL_ACCESS_CONFIRM") {
+		case mailOIDCConfirm:
+			return observeMailOIDC(ctx, run, out)
+		case mailOIDCEgressConfirm:
+			return observeMailOIDCEgress(ctx, run, out)
+		}
+	}
+	_, _ = io.WriteString(out, "MAIL_PROBE_STATE=INCONCLUSIVE\n")
+	return 3
+}

@@ -1,11 +1,11 @@
 ---
-name: Read Email Probe State
+name: Read Email OIDC State
 
 "on":
   workflow_dispatch:
     inputs:
       confirm:
-        description: "Type read-email-probe-state, read-email-oidc-provider, or read-email-oidc-egress"
+        description: "Type read-email-oidc-provider or read-email-oidc-egress"
         required: true
         type: string
 
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   observe:
-    name: Compare existing Email probe and access state
+    name: Observe Email identity-provider connectivity
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: prod
@@ -34,8 +34,7 @@ jobs:
              "${GITHUB_EVENT_NAME}" == workflow_dispatch &&
              "${GITHUB_REF}" == refs/heads/main &&
              "${GITHUB_RUN_ATTEMPT}" == 1 &&
-             ( "${MAIL_ACCESS_CONFIRM}" == read-email-probe-state ||
-               "${MAIL_ACCESS_CONFIRM}" == read-email-oidc-provider ||
+             ( "${MAIL_ACCESS_CONFIRM}" == read-email-oidc-provider ||
                "${MAIL_ACCESS_CONFIRM}" == read-email-oidc-egress ) ]]
 
       - name: Checkout the reviewed dispatch revision

@@ -59,7 +59,7 @@ func TestOIDCObservationReportsServingPodNetworkFailure(t *testing.T) {
 			return nil, nil
 		}
 	}
-	code := runAccessEntry(t.Context(), func(key string) string { return env[key] }, run, nil, nil, &log)
+	code := runOIDCEntry(t.Context(), func(key string) string { return env[key] }, run, &log)
 	const want = "MAIL_OIDC_PROVIDER=UNREACHABLE oauth=HTTP_404 openid=TCP_TIMEOUT ipv4=HTTP_200 keys=HTTP_200\n"
 	if code != 1 || log.String() != want || reads != 2 || probes != 1 {
 		t.Fatalf("expected a bound provider failure, got %d %q with %d reads and %d probes", code, log.String(), reads, probes)
