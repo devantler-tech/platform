@@ -227,8 +227,10 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		if database == "business-site-portal-db" {
 			scope = directPortalCreate
 		}
-	case "migrate-coroot-keeper-v2", "migrate-coroot-clickhouse-v2", "resume-coroot-clickhouse-v2":
-		scope = directObservabilityCreate
+	case "migrate-coroot-keeper-v2":
+		scope = directKeeperCreate
+	case "migrate-coroot-clickhouse-v2", "resume-coroot-clickhouse-v2":
+		scope = directClickHouseCreate
 	case "migrate-openbao-v2-pair", "resume-openbao-v2-pair":
 		scope = directOpenBaoCreate
 	case "retire-openbao-stage":
@@ -302,11 +304,13 @@ func newProductionClient(raw *clientcmdapi.Config) (*http.Client, *url.URL, erro
 
 type directCreateScope string
 
+const directClickHouseCreate directCreateScope = "clickhouse"
+
 const (
 	directReclaimCreate          directCreateScope = "reclaim"
 	directUmamiCreate            directCreateScope = "umami"
 	directWeddingCreate          directCreateScope = "wedding-app"
-	directObservabilityCreate    directCreateScope = "observability"
+	directKeeperCreate           directCreateScope = "keeper"
 	directIdentityCreate         directCreateScope = "customer-identity"
 	directPortalCreate           directCreateScope = "business-site"
 	directOpenBaoCreate          directCreateScope = "openbao"
@@ -410,7 +414,7 @@ func (scope directCreateScope) permits(path string) bool {
 	case directUmamiCreate, directWeddingCreate, directIdentityCreate, directPortalCreate:
 		base := "/api/v1/namespaces/" + string(scope)
 		return path == base+"/pods" || path == base+"/persistentvolumeclaims" || path == "/apis/batch/v1/namespaces/"+string(scope)+"/jobs"
-	case directObservabilityCreate:
+	case directKeeperCreate, directClickHouseCreate:
 		return path == "/api/v1/namespaces/observability/pods" || path == "/api/v1/namespaces/observability/persistentvolumeclaims"
 	case directOpenBaoCreate:
 		return path == "/api/v1/namespaces/openbao/pods" || path == "/api/v1/namespaces/openbao/persistentvolumeclaims"
