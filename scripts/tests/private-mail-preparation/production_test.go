@@ -34,6 +34,17 @@ func TestProductionStalwartFollowsInfrastructureTenants(t *testing.T) {
 	if len(appsDependencies) != 1 || mapping(t, appsDependencies[0])["name"] != "infrastructure-stalwart" {
 		t.Fatal("production apps must wait for Stalwart before reconciling")
 	}
+
+	tenants := object(t, stages, "Kustomization", "infrastructure-tenants")
+	tenantPath, ok := mapping(t, tenants["spec"])["path"].(string)
+	if !ok || tenantPath == "" {
+		t.Fatal("production must configure an infrastructure tenant path")
+	}
+	aliases := object(t, render(t, "k8s/"+tenantPath), "Policy", "infra-email-aliases-readonly")
+	metadata := mapping(t, aliases["metadata"])
+	if metadata["namespace"] != "openbao" || mapping(t, metadata["annotations"])["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
+		t.Fatal("the infrastructure tenant stage must reconcile the protected aliases policy before Stalwart")
+	}
 }
 
 // TestProductionAdministrationUsesEncryptedSettings checks the production configuration boundary.
