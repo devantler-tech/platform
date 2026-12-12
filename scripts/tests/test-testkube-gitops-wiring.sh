@@ -20,10 +20,16 @@ yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "infrastruc
     (.[0].spec | .dependsOn == [{"name":"infrastructure-controllers"}]
       and .path == "providers/hetzner/infrastructure" and .wait == true)
   ' >/dev/null
+yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "infrastructure-tenants")' "$scratch/prod.yaml" |
+  jq -es '
+    length == 1 and
+    (.[0].spec | .dependsOn == [{"name":"infrastructure"}] and .path == "providers/hetzner/infrastructure/tenants"
+      and .wait == true)
+  ' >/dev/null
 yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "apps")' "$scratch/prod.yaml" |
   jq -es '
     length == 1 and
-    (.[0].spec | .dependsOn == [{"name":"infrastructure"}] and .path == "providers/hetzner/apps" and .wait == true)
+    (.[0].spec | .dependsOn == [{"name":"infrastructure-tenants"}] and .path == "providers/hetzner/apps" and .wait == true)
   ' >/dev/null
 yq -N -o=json 'select(.kind == "Cluster" and .metadata.name == "testkube-db")' "$scratch/dependencies.yaml" |
   jq -es 'length == 1 and .[0].spec.storage.storageClass == "longhorn-v2"' >/dev/null

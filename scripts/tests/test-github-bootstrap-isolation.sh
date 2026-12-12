@@ -8,14 +8,22 @@ readonly work
 trap 'rm -rf "${work}"' EXIT
 cd "${root_dir}"
 
-kubectl kustomize k8s/providers/hetzner/apps >"${work}/apps.yaml"
-bash scripts/guard-github-bootstrap-isolation.sh "${work}/apps.yaml"
-# A parent that checks application health must retain that check. Only the
-# asynchronous GitHub API operations are detached from the delivery gate.
+guard_command=$(yq -er '.runs.steps[] | select(.name == "🧭 Validate GitHub bootstrap isolation") | .run' \
+  .github/actions/deploy-prod/action.yml)
+if [[ "${guard_command}" != 'bash scripts/guard-github-bootstrap-isolation.sh' ]]; then
+  printf 'FAIL: production deploy must use the shared GitHub readiness guard\n' >&2
+  exit 1
+fi
+bash scripts/guard-github-bootstrap-isolation.sh
+# Both parent stages keep their readiness checks. GitHub API operations have
+# their own reconciliation and can finish asynchronously.
 kubectl kustomize k8s/clusters/prod >"${work}/cluster.yaml"
-yq -e 'select(.kind == "Kustomization" and .metadata.name == "apps") | .spec.wait == true' "${work}/cluster.yaml" >/dev/null
+for stage in infrastructure-tenants apps; do
+  STAGE="${stage}" yq -e 'select(.kind == "Kustomization" and .metadata.name == strenv(STAGE)) | .spec.wait == true' \
+    "${work}/cluster.yaml" >/dev/null
+done
 
-yq 'select(.kind == "Kustomization" and .metadata.name == "github-config")' "${work}/apps.yaml" >"${work}/github.yaml"
+cp k8s/bases/infrastructure/tenants/github-config/flux-kustomization.yaml "${work}/github.yaml"
 for mutation in '.spec.wait = true' '.spec.healthChecks = [{"apiVersion": "repo.github.m.upbound.io/v1alpha1", "kind": "Repository", "name": "pending", "namespace": "github-config"}]'; do
   yq "${mutation}" "${work}/github.yaml" >"${work}/regression.yaml"
   if bash scripts/guard-github-bootstrap-isolation.sh "${work}/regression.yaml" >"${work}/result" 2>&1; then

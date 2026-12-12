@@ -83,7 +83,7 @@ const (
 )
 
 func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
-	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	source, ok := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
 	if !ok {
 		t.Fatal("missing runtime settings template")
@@ -126,7 +126,7 @@ func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
 // cancellation before ordering, and company-funded orders in the fixed company
 // workspace. Invoice and card billing still require separate decisions.
 func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
-	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	source, ok := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
 	if !ok {
 		t.Fatal("missing runtime settings template")
@@ -161,7 +161,7 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 }
 
 func TestCompanyTestPaymentUsesOnlyItsDedicatedVaultRecord(t *testing.T) {
-	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	const record = "apps/business-site/stripe-test"
 	want := map[string]string{"company_stripe_key": "api-key", "company_stripe_webhook_secret": "webhook-secret", "company_stripe_tax_rate": "tax-rate-id"}
 	items, ok := field(t, doc, "spec", "data").([]any)
@@ -195,7 +195,7 @@ func TestCompanyTestPaymentUsesOnlyItsDedicatedVaultRecord(t *testing.T) {
 }
 
 func TestCompanyTestPaymentStartsOnlyWithWellFormedInputs(t *testing.T) {
-	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	source := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
 	settings := render(t, source)
 	for _, expected := range []string{
@@ -223,7 +223,7 @@ func TestCompanyTestPaymentStartsOnlyWithWellFormedInputs(t *testing.T) {
 }
 
 func TestRuntimeTokenAndOrganizationUseTheApprovedExactRecord(t *testing.T) {
-	doc := manifest(t, "k8s/providers/hetzner/apps/business-site/external-secret-runtime.yaml")
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	if got := field(t, doc, "spec", "target", "template", "data", "portal-zitadel-token"); got != "{{ .portal_zitadel_token }}" {
 		t.Fatalf("wrong projected token template: %v", got)
 	}

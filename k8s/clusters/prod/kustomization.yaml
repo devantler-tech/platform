@@ -5,6 +5,7 @@ resources:
   - ../base
   - flux-kustomization-bootstrap-tests.yaml
   - flux-kustomization-infrastructure-controllers-tests.yaml
+  - flux-kustomization-infrastructure-tenants.yaml
   - flux-kustomization-infrastructure-tests.yaml
   - flux-kustomization-apps-tests.yaml
   # Production-only leaf health signal; nothing depends on it (platform#6269).
@@ -23,6 +24,15 @@ patches:
       data:
         cluster_name: prod
         provider: hetzner
+  - patch: |
+      apiVersion: kustomize.toolkit.fluxcd.io/v1
+      kind: Kustomization
+      metadata:
+        name: apps
+        namespace: flux-system
+      spec:
+        dependsOn:
+          - name: infrastructure-tenants
   # Prod has heavier components (Longhorn, Coroot's operator + ClickHouse +
   # Prometheus, etc.) that need more time to reconcile than the 3m base
   # timeout allows; adding margin gives the full chain

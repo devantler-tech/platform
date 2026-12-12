@@ -23,8 +23,7 @@ type crossplaneRole struct {
 	Policies        []string
 }
 
-// openbaoDocument is one document in a file that the openbao apps kustomization
-// deploys, with the fields the checks below read.
+// openbaoDocument represents an object in a managed OpenBao bundle.
 type openbaoDocument struct {
 	resource   string
 	APIVersion string `yaml:"apiVersion"`
@@ -50,37 +49,43 @@ type openbaoDocument struct {
 	} `yaml:"spec"`
 }
 
-// openbaoDocuments reads every document the openbao apps kustomization deploys.
+// openbaoDocuments reads the infrastructure and apps OpenBao bundles.
 func openbaoDocuments(t *testing.T) []openbaoDocument {
 	t.Helper()
-	dir := filepath.Join(repositoryRoot(), "k8s/providers/hetzner/apps/openbao")
-	raw, err := os.ReadFile(filepath.Join(dir, "kustomization.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var kustomization struct {
-		Resources []string `yaml:"resources"`
-	}
-	if err := yaml.Unmarshal(raw, &kustomization); err != nil {
-		t.Fatal(err)
-	}
 	var documents []openbaoDocument
-	for _, resource := range kustomization.Resources {
-		data, err := os.ReadFile(filepath.Join(dir, resource))
+	for _, path := range []string{
+		"k8s/bases/infrastructure/openbao/infrastructure-access",
+		"k8s/providers/hetzner/apps/openbao",
+	} {
+		dir := filepath.Join(repositoryRoot(), path)
+		raw, err := os.ReadFile(filepath.Join(dir, "kustomization.yaml"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		decoder := yaml.NewDecoder(bytes.NewReader(data))
-		for {
-			document := openbaoDocument{resource: resource}
-			err := decoder.Decode(&document)
-			if errors.Is(err, io.EOF) {
-				break
-			}
+		var kustomization struct {
+			Resources []string `yaml:"resources"`
+		}
+		if err := yaml.Unmarshal(raw, &kustomization); err != nil {
+			t.Fatal(err)
+		}
+		for _, resource := range kustomization.Resources {
+			resourcePath := filepath.Join(dir, resource)
+			data, err := os.ReadFile(resourcePath)
 			if err != nil {
-				t.Fatalf("%s: %v", resource, err)
+				t.Fatal(err)
 			}
-			documents = append(documents, document)
+			decoder := yaml.NewDecoder(bytes.NewReader(data))
+			for {
+				document := openbaoDocument{resource: resourcePath}
+				err := decoder.Decode(&document)
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				if err != nil {
+					t.Fatalf("%s: %v", resourcePath, err)
+				}
+				documents = append(documents, document)
+			}
 		}
 	}
 	return documents
@@ -101,8 +106,8 @@ func leavesDelete(document openbaoDocument) bool {
 }
 
 // crossplaneOpenBao reads what Crossplane manages in OpenBao (platform#7304):
-// each Policy and each Kubernetes AuthBackendRole in a file that the openbao
-// apps kustomization deploys. Policies are keyed by name, roles by role name.
+// each Policy and each Kubernetes AuthBackendRole in the OpenBao bundles.
+// Policies are keyed by name, roles by role name.
 // A resource whose names disagree is an error, because its external name is
 // what adopts the policy or role the Job wrote.
 func crossplaneOpenBao(t *testing.T) (map[string]string, map[string]crossplaneRole) {

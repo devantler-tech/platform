@@ -7,6 +7,7 @@ import (
 )
 
 var errFleetDMResumeRelease = errors.New("the authenticated Platform artifact is not current on the FleetDM production roots")
+var errStorageMigrationRelease = errors.New("the authenticated artifact is not current on the production storage roots")
 
 const (
 	fleetDMFluxNamespace  = "flux-system"
@@ -19,16 +20,23 @@ func validFleetDMAppliedDigest(raw string) bool {
 	return hasPrefix && retentionDigest.MatchString(hex)
 }
 
+func (c client) verifyFleetDMResumeRelease(ctx context.Context, digest string) error {
+	if c.verifyStorageMigrationRelease(ctx, digest) != nil {
+		return errFleetDMResumeRelease
+	}
+	return nil
+}
+
 // The workflow verifies the digest's signed build provenance before passing
 // it in. Confirm the native artifact and serving roots still use that digest.
-func (c client) verifyFleetDMResumeRelease(ctx context.Context, digest string) error {
+func (c client) verifyStorageMigrationRelease(ctx context.Context, digest string) error {
 	if c.context != "admin@prod" || !validFleetDMAppliedDigest(digest) {
-		return errFleetDMResumeRelease
+		return errStorageMigrationRelease
 	}
 	revision := "latest@" + digest
 	source, err := c.get(ctx, fleetDMFluxSourceKind, fleetDMFluxNamespace, fleetDMFluxNamespace, false)
 	if err != nil || !fleetDMFluxSourceMatches(source, revision) {
-		return errFleetDMResumeRelease
+		return errStorageMigrationRelease
 	}
 	roots := []struct{ name, path string }{
 		{"flux-system", "./clusters/prod"}, {"bootstrap", "clusters/prod/bootstrap"},
@@ -47,14 +55,14 @@ func (c client) verifyFleetDMResumeRelease(ctx context.Context, digest string) e
 			(sourceNS != "" && sourceNS != fleetDMFluxNamespace) ||
 			text(root, "status", "lastAppliedRevision") != revision || text(root, "status", "lastAttemptedRevision") != revision ||
 			!fleetDMFluxCurrentCondition(root, "Ready") {
-			return errFleetDMResumeRelease
+			return errStorageMigrationRelease
 		}
 	}
 	after, err := c.get(ctx, fleetDMFluxSourceKind, fleetDMFluxNamespace, fleetDMFluxNamespace, false)
 	if err != nil || benchmarkIdentity(after) != benchmarkIdentity(source) ||
 		value(after, "metadata", "generation") != value(source, "metadata", "generation") ||
 		!fleetDMFluxSourceMatches(after, revision) {
-		return errFleetDMResumeRelease
+		return errStorageMigrationRelease
 	}
 	return nil
 }
