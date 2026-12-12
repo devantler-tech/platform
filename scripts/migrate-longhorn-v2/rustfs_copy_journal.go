@@ -16,6 +16,7 @@ type rustFSCopyRecord struct {
 	Original                               rustFSSource
 	ExplicitHelmSuspend                    bool
 	EarlyRestore                           bool `json:",omitempty"`
+	EarlyCleanupComplete                   bool `json:",omitempty"`
 	Marker, Copy                           benchmarkResource
 	CopyRetryRun                           string `json:",omitempty"`
 	ReusedStage                            bool   `json:",omitempty"`
@@ -77,7 +78,8 @@ func (r rustFSCopyRecord) valid() bool {
 	if r.CopyRetryRun != "" && (r.Exited == 0 || !validCanonicalRunID(r.CopyRetryRun) || r.CopyRetryRun == r.Run) {
 		return false
 	}
-	if r.EarlyRestore && !rustFSBeforeStop(r.Phase) && r.Phase != "original-serving" {
+	if (r.EarlyRestore && (!rustFSBeforeStop(r.Phase) && r.Phase != "original-serving" || r.Restore.Requested)) ||
+		(r.EarlyCleanupComplete && !r.EarlyRestore) {
 		return false
 	}
 	if r.ActivationReplicaSet != zero && (!stageResourceMatches(r.ActivationReplicaSet, r.ActivationReplicaSet.Name, rustFSNamespace) ||
@@ -111,7 +113,7 @@ func (r rustFSCopyRecord) valid() bool {
 	case "serving-v2":
 		return r.Digest != "" && r.ServingPod != zero && r.RetainedClaimFence.BindingUID != ""
 	case "original-serving":
-		return r.StopRequested == 0 && r.Exited == 0 && r.Copy == zero && r.Digest == ""
+		return r.EarlyRestore && (r.StopRequested == 0 || r.EarlyCleanupComplete) && r.Exited == 0 && r.Copy == zero && r.Digest == ""
 	}
 	return false
 }
@@ -142,7 +144,7 @@ func (r rustFSCopyRecord) accepts(next rustFSCopyRecord) bool {
 		expected.AttemptRun, expected.AttemptSource = next.AttemptRun, next.AttemptSource
 		return expected == next
 	}
-	if r.Phase == "source-stop-requested" && next.Restore.Requested {
+	if r.Phase == "source-stop-requested" && !r.EarlyRestore && next.Restore.Requested {
 		expected.Phase, expected.Exited = "source-stopped", next.Exited
 		expected.Restore.Requested = true
 		return expected == next
@@ -158,6 +160,9 @@ func (r rustFSCopyRecord) accepts(next rustFSCopyRecord) bool {
 		switch {
 		case !r.EarlyRestore && next.EarlyRestore:
 			expected.EarlyRestore = true
+			return expected == next
+		case r.EarlyRestore && !r.EarlyCleanupComplete:
+			expected.EarlyCleanupComplete = true
 			return expected == next
 		case r.EarlyRestore:
 			expected.Phase = "original-serving"

@@ -135,10 +135,27 @@ func TestRustFSEarlyRollbackIntentBlocksShutdown(t *testing.T) {
 	if rollback.accepts(stop) {
 		t.Fatal("the pending rollback cannot advance toward source shutdown")
 	}
+	intent := stop
+	intent.EarlyRestore = false
+	if !current.accepts(intent) || !intent.accepts(stop) {
+		t.Fatal("a recorded stop intent must permit recovery while the original is still running")
+	}
 	terminal := rollback
 	terminal.Phase = "original-serving"
-	if current.accepts(terminal) || !rollback.accepts(terminal) {
-		t.Fatal("only a recorded rollback can complete with the original serving")
+	cleaned := rollback
+	cleaned.EarlyCleanupComplete = true
+	terminalAfterCleanup := cleaned
+	terminalAfterCleanup.Phase = "original-serving"
+	if current.accepts(terminal) || rollback.accepts(terminal) || !rollback.accepts(cleaned) ||
+		!cleaned.accepts(terminalAfterCleanup) {
+		t.Fatal("a rollback must record cleanup before certifying the original writer")
+	}
+	cleaned = stop
+	cleaned.EarlyCleanupComplete = true
+	terminalAfterCleanup = cleaned
+	terminalAfterCleanup.Phase = "original-serving"
+	if !stop.accepts(cleaned) || !cleaned.accepts(terminalAfterCleanup) {
+		t.Fatal("the rollback must preserve the recorded but unexercised stop intent")
 	}
 }
 

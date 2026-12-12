@@ -27,11 +27,11 @@ func runRustFSOriginalRestore(ctx context.Context, c client, run, source string,
 			return err
 		}
 		r, err := readRustFSCopyRecord(cm)
-		if err != nil || !rustFSCanRestoreStoppedOriginal(r) || r.AttemptRun != run || r.AttemptSource != source ||
+		if err != nil || r.AttemptRun != run || r.AttemptSource != source ||
 			r.Stage.AttemptRun != input.StageRun {
 			return errors.Join(err, errRustFSCopy)
 		}
-		if r.Restore.Pod != (benchmarkResource{}) {
+		if r.Restore.Pod != (benchmarkResource{}) || (r.Phase == "original-serving" && r.EarlyRestore) {
 			return nil
 		}
 		if err := c.advanceRustFSOriginalRestore(ctx, cm, r); err != nil {
@@ -45,8 +45,17 @@ func (c client) advanceRustFSOriginalRestore(ctx context.Context, cm object, r r
 	if err := sourceCurrent(ctx, c.run, r.AttemptSource); err != nil {
 		return err
 	}
+	if r.EarlyRestore {
+		return c.restoreRustFSBeforeStop(ctx, cm, r)
+	}
+	if !rustFSCanRestoreStoppedOriginal(r) {
+		return errRustFSCopy
+	}
 	if !r.Restore.Requested {
 		if r.Phase == "source-stop-requested" {
+			if _, err := c.readRustFSUnstoppedOriginal(ctx, r); err == nil {
+				return c.requestRustFSEarlyRestore(ctx, cm, r)
+			}
 			return c.recordRustFSStoppedOriginalRestore(ctx, cm, r)
 		}
 		// Restarting the retained original uses its verified native binding,

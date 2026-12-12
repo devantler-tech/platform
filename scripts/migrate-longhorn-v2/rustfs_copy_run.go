@@ -69,7 +69,7 @@ func (c client) rebindRustFSCopyAttempt(ctx context.Context, input rustFSCopyInp
 	record, err := readRustFSCopyRecord(cm)
 	if err != nil || record.Stage.AttemptRun != input.StageRun || record.AttemptRun != input.PriorAttempt ||
 		record.Phase == "serving-v2" || record.Phase == "original-serving" ||
-		(restoringOriginal && !rustFSCanRestoreStoppedOriginal(record)) ||
+		(restoringOriginal && !rustFSCanRestoreStoppedOriginal(record) && !(record.EarlyRestore && rustFSCanRestoreBeforeStop(record))) ||
 		(!restoringOriginal && record.Restore.Requested) ||
 		record.Restore.Pod != (benchmarkResource{}) {
 		return errors.Join(err, errRustFSCopy)
@@ -143,6 +143,9 @@ func (c client) advanceRustFSCopyOperation(ctx context.Context, cm object, recor
 }
 
 func (c client) requestRustFSEarlyRestore(ctx context.Context, cm object, r rustFSCopyRecord) error {
+	if _, err := c.readRustFSUnstoppedOriginal(ctx, r); err != nil {
+		return err
+	}
 	next := r
 	next.EarlyRestore = true
 	if err := c.advanceRustFSCopy(ctx, cm, r, next); err != nil {
@@ -152,5 +155,13 @@ func (c client) requestRustFSEarlyRestore(ctx context.Context, cm object, r rust
 	if err != nil || benchmarkIdentity(fresh) != benchmarkIdentity(cm) {
 		return errors.Join(err, errRustFSCopy)
 	}
-	return c.restoreRustFSBeforeStop(ctx, fresh, next)
+	if err := c.restoreRustFSBeforeStop(ctx, fresh, next); err != nil {
+		return err
+	}
+	cleaned, err := c.get(ctx, "configmap", "longhorn-system", rustFSCopyJournalName, false)
+	if err != nil || benchmarkIdentity(cleaned) != benchmarkIdentity(fresh) {
+		return errors.Join(err, errRustFSCopy)
+	}
+	next.EarlyCleanupComplete = true
+	return c.restoreRustFSBeforeStop(ctx, cleaned, next)
 }

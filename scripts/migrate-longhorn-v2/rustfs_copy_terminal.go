@@ -17,18 +17,23 @@ func (c client) confirmRustFSCopyCompletion(ctx context.Context, input rustFSCop
 	if err != nil {
 		return false, err
 	}
-	complete := r.Phase == "serving-v2" || r.Restore.Pod != (benchmarkResource{})
+	earlyOriginal := r.Phase == "original-serving" && r.EarlyRestore
+	complete := r.Phase == "serving-v2" || r.Restore.Pod != (benchmarkResource{}) || (restoringOriginal && earlyOriginal)
 	if !complete {
 		return false, nil
 	}
 	if r.Stage.AttemptRun != input.StageRun || r.AttemptRun != input.PriorAttempt ||
-		restoringOriginal != (r.Restore.Pod != (benchmarkResource{})) {
+		restoringOriginal != (r.Restore.Pod != (benchmarkResource{}) || earlyOriginal) {
 		return false, errRustFSCopy
 	}
 	if err := verifyInterruptedRustFSCopyAttempt(ctx, c, r.AttemptRun, r.AttemptSource); err != nil {
 		return false, err
 	}
-	if restoringOriginal {
+	if earlyOriginal {
+		if err := c.verifyRustFSEarlyOriginalAvailable(ctx, r, true); err != nil {
+			return false, err
+		}
+	} else if restoringOriginal {
 		if _, err := c.proveRustFSOriginalRestored(ctx, r, false, false); err != nil {
 			return false, err
 		}

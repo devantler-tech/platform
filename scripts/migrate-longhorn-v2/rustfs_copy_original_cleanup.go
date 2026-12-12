@@ -16,15 +16,12 @@ func (c client) restoreRustFSBeforeStop(ctx context.Context, cm object, r rustFS
 	if err != nil || decodeErr != nil || benchmarkIdentity(current) != benchmarkIdentity(cm) || actual != r {
 		return errors.Join(err, decodeErr, errRustFSCopy)
 	}
-	deployment, err := c.get(ctx, "deployment", rustFSNamespace, rustFSWorkload, false)
-	if err != nil || benchmarkIdentity(deployment) != r.Original.Deployment || !rustFSDeploymentReady(deployment) ||
-		value(deployment, "metadata", "annotations", rustFSCopyOwner) != nil {
-		return errors.Join(err, errRustFSCopy)
+	if r.EarlyCleanupComplete {
+		return c.finishRustFSEarlyRestore(ctx, cm, r)
 	}
-	writer, err := c.get(ctx, "pod", rustFSNamespace, r.Original.Pod.Name, false)
-	if err != nil || !rustFSOwnsOriginalPod(writer, r.Original) || !conditionsTrue(valueObject(writer, "status"), "Ready") ||
-		value(writer, "metadata", "deletionTimestamp") != nil || rustFSOriginalContainer(writer, r.Original) == nil {
-		return errors.Join(err, errRustFSCopy)
+	writer, err := c.readRustFSUnstoppedOriginal(ctx, r)
+	if err != nil {
+		return err
 	}
 	if err := c.removeRustFSEarlyMarker(ctx, r); err != nil {
 		return err
@@ -50,24 +47,51 @@ func (c client) restoreRustFSBeforeStop(ctx context.Context, cm object, r rustFS
 	if err := c.removeRustFSEarlyFences(ctx, r); err != nil {
 		return err
 	}
-	if err := c.openRustFSService(ctx, r); err != nil {
+	next := r
+	next.EarlyCleanupComplete = true
+	return c.advanceRustFSCopy(ctx, cm, r, next)
+}
+
+func (c client) readRustFSUnstoppedOriginal(ctx context.Context, r rustFSCopyRecord) (object, error) {
+	deployment, err := c.get(ctx, "deployment", rustFSNamespace, rustFSWorkload, false)
+	if err != nil || benchmarkIdentity(deployment) != r.Original.Deployment || !rustFSDeploymentReady(deployment) ||
+		value(deployment, "metadata", "annotations", rustFSCopyOwner) != nil {
+		return nil, errors.Join(err, errRustFSCopy)
+	}
+	writer, err := c.get(ctx, "pod", rustFSNamespace, r.Original.Pod.Name, false)
+	if err != nil || !rustFSOwnsOriginalPod(writer, r.Original) || !conditionsTrue(valueObject(writer, "status"), "Ready") ||
+		value(writer, "metadata", "deletionTimestamp") != nil {
+		return nil, errors.Join(err, errRustFSCopy)
+	}
+	if _, err := rustFSRunningProcess(writer); err != nil || (!r.EarlyRestore && rustFSOriginalContainer(writer, r.Original) == nil) {
+		return nil, errors.Join(err, errRustFSCopy)
+	}
+	return writer, nil
+}
+
+func (c client) finishRustFSEarlyRestore(ctx context.Context, cm object, r rustFSCopyRecord) error {
+	if err := c.verifyRustFSStageDetached(ctx, r.Stage); err != nil {
 		return err
+	}
+	_, paused, err := c.observeRustFSService(ctx, r)
+	if err != nil {
+		return err
+	}
+	if paused {
+		if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
+			return c.verifyRustFSEarlyOriginalAvailable(ctx, r, false)
+		}); err != nil {
+			return err
+		}
+		if err := c.openRustFSService(ctx, r); err != nil {
+			return err
+		}
 	}
 	if err := c.restoreRustFSOriginalRelease(ctx, r); err != nil {
 		return err
 	}
-	witness, err := c.rustFSObjectWitness(ctx, r.Original.Pod)
-	if err != nil || !retentionDigest.MatchString(witness) {
-		return errors.Join(err, errRustFSObjectStore)
-	}
 	if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
-		live, err := readRustFSSource(ctx, c)
-		// The EndpointSlice can be recreated when the same Service reopens.
-		live.Endpoint = r.Original.Endpoint
-		if err != nil || live != r.Original {
-			return errors.Join(err, errRustFSCopy)
-		}
-		return nil
+		return c.verifyRustFSEarlyOriginalAvailable(ctx, r, true)
 	}); err != nil {
 		return err
 	}
@@ -76,12 +100,39 @@ func (c client) restoreRustFSBeforeStop(ctx context.Context, cm object, r rustFS
 	return c.advanceRustFSCopy(ctx, cm, r, next)
 }
 
+func (c client) verifyRustFSEarlyOriginalAvailable(ctx context.Context, r rustFSCopyRecord, exposed bool) error {
+	releaseReady := func(release object) bool {
+		return rustFSRecordedRelease(release, r) &&
+			(rustFSReleaseReady(release) || (!exposed && rustFSOwnsRecordedPause(release, r)))
+	}
+	before, err := readRustFSSourceWithRoute(ctx, c, releaseReady, exposed)
+	if err != nil || before.Claim != r.Original.Claim || before.PV != r.Original.PV ||
+		before.Volume != r.Original.Volume || before.Deployment != r.Original.Deployment {
+		return errors.Join(err, errRustFSCopy)
+	}
+	pod, err := c.get(ctx, "pod", rustFSNamespace, before.Pod.Name, false)
+	if err != nil || !rustFSOwnsOriginalPod(pod, before) {
+		return errors.Join(err, errRustFSCopy)
+	}
+	if err := c.verifyRustFSClientRoutes(ctx, pod, exposed); err != nil {
+		return err
+	}
+	if err := c.verifyRustFSObjectRead(ctx, before.Pod); err != nil {
+		return err
+	}
+	after, err := readRustFSSourceWithRoute(ctx, c, releaseReady, exposed)
+	if err != nil || after != before {
+		return errors.Join(err, errRustFSCopy)
+	}
+	return nil
+}
+
 func rustFSCanRestoreBeforeStop(r rustFSCopyRecord) bool {
 	return r.valid() && rustFSBeforeStop(r.Phase)
 }
 
 func rustFSBeforeStop(phase string) bool {
-	return phase == "qualified" || phase == "marker-requested" || phase == "marker-observed"
+	return phase == "qualified" || phase == "marker-requested" || phase == "marker-observed" || phase == "source-stop-requested"
 }
 
 func (c client) removeRustFSEarlyMarker(ctx context.Context, r rustFSCopyRecord) error {
