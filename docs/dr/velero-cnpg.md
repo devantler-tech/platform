@@ -122,10 +122,8 @@ every shared consumer's backups, so it must not return to a tenant namespace.
 `Verify Wedding Backup Denial` runs in the platform's observability namespace,
 using its existing shared credential and a run-owned copy of only the dedicated
 keys. It can be rerun after a rotation without restoring shared tenant access.
-The completed catalogue-copy and incident-specific recovery workflows are
-removed. Their catalogue evaluator remains because the read-only coverage
-proof uses it. The predecessor Wedding catalogue was removed from the shared
-bucket on 26 October 2026 (#4481); recovery uses only the dedicated bucket.
+Wedding recovery uses the dedicated bucket. The predecessor catalogue was
+removed from the shared bucket on 26 October 2026 (#4481).
 Dispatch `Verify Wedding Shared Backup Coverage` on `main` with
 `confirm=verify-wedding-shared-backup-coverage`. The workflow lists the retired
 prefix using the shared credential in `umami` and reports `EMPTY` after a
@@ -269,24 +267,16 @@ CSI snapshots need cluster-wide plumbing that the hetzner overlay adds:
 
 > **Transient disk during the backup window.** For each Longhorn PVC the data
 > mover provisions a short-lived PVC from the snapshot, then a node-agent pod
-> copies it to R2 and deletes the staging resources. Production keeps the
-> source's class (`longhorn` or `longhorn-wffc`) by default. Single-replica
-> staging is opt-in: an explicitly reviewed validation rollout sets both
-> `velero_backup_pvc_storage_class: longhorn-backup` and
-> `velero_backup_wffc_pvc_storage_class: longhorn-backup` in the production
-> bootstrap ConfigMap. Each unset setting retains its corresponding source class.
-> Velero's [backupPVC mapping](https://velero.io/docs/v1.18/data-movement-backup-pvc-configuration/)
-> then selects this single-replica, immediate-binding class only for intermediate
-> copies of those two source classes. Source volumes keep their existing
-> redundancy, and restore destinations keep their own storage classes. Staging
-> reserves one source-volume-sized replica instead of three, but still needs
-> schedulable disk space; it does not resolve exhausted source-volume capacity.
-> A staging-replica failure fails that upload. Keep the default off until a
-> complete backup upload and a representative restore have been verified.
-> Record that evidence on #6320 before a separate reviewed activation changes
-> the default; return the settings to `longhorn` and `longhorn-wffc`, respectively,
-> to disable staging. Check uploads from both source classes during validation;
-> switching only one leaves the other's intermediate copies unchanged.
+> copies it to R2 and deletes the staging resources. The production
+> [backupPVC mapping](https://velero.io/docs/v1.18/data-movement-backup-pvc-configuration/)
+> sends `longhorn` copies to `longhorn-backup` and both Longhorn V2 source
+> classes to `longhorn-backup-v2`. The `longhorn-wffc` source class retains its
+> own staging class. The disposable classes use one replica, immediate binding,
+> and a `Delete` reclaim policy. Source volumes and restore destinations keep
+> their own durable classes. Each intermediate copy still needs one
+> source-volume-sized replica of schedulable space. Verify upload completion,
+> intermediate volume removal, and a representative restore before counting
+> the backup toward recovery.
 
 ## CloudNativePG
 

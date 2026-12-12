@@ -25,7 +25,7 @@
       "customType": "regex",
       "description": "Track the exact Flux base separately from the adjacent-minor Helm controller override. Changing either requires native composition and recovery proof.",
       "managerFilePatterns": [
-        "/^k8s/providers/(?:docker|hetzner)/infrastructure/controllers/flux-instance/flux-instance\\.yaml$/"
+        "/^k8s/bases/bootstrap/flux-instance/flux-instance\\.yaml$/"
       ],
       "matchStrings": [
         "\\n    version: \"(?<currentValue>2\\.[0-9]+\\.[0-9]+)\""
@@ -39,7 +39,8 @@
       "customType": "regex",
       "description": "Track the signed Helm controller in FluxInstance patches. An update needs the generated CRD and the matching SDK audit.",
       "managerFilePatterns": [
-        "/^k8s/providers/(?:docker|hetzner)/infrastructure/controllers/flux-instance/flux-instance\\.yaml$/"
+        "/^k8s/bases/bootstrap/flux-instance/flux-instance\\.yaml$/",
+        "/^k8s/clusters/prod/bootstrap/flux-instance/patches/configure-production-profile\\.yaml$/"
       ],
       "matchStrings": [
         "value: ghcr\\.io/fluxcd/helm-controller:(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)@(?<currentDigest>sha256:[a-f0-9]{64})"

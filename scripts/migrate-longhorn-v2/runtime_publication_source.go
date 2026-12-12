@@ -7,17 +7,15 @@ import (
 
 func runtimePublicationRoots() map[string]string {
 	return map[string]string{
-		"bootstrap": "clusters/prod/bootstrap", "flux-instance": "providers/hetzner/infrastructure/controllers/flux-instance",
-		"infrastructure-controllers": "providers/hetzner/infrastructure/controllers", "infrastructure": "providers/hetzner/infrastructure",
-		"apps": "providers/hetzner/apps", "platform-health": "providers/hetzner/health",
-		"github-broker":                    "providers/hetzner/apps/github-broker/server",
-		"github-tokens":                    "providers/hetzner/github-tokens",
-		"testkube":                         "providers/hetzner/tests/runner",
-		"testkube-dependencies":            "providers/hetzner/tests/runner/dependencies",
-		"bootstrap-tests":                  "clusters/prod/tests/bootstrap",
-		"infrastructure-controllers-tests": "clusters/prod/tests/infrastructure-controllers",
-		"infrastructure-tests":             "clusters/prod/tests/infrastructure",
-		"apps-tests":                       "clusters/prod/tests/apps",
+		"bootstrap":                  "clusters/prod/bootstrap",
+		"infrastructure-controllers": "providers/hetzner/infrastructure/controllers",
+		"infrastructure":             "providers/hetzner/infrastructure",
+		"infrastructure-tenants":     "providers/hetzner/infrastructure/tenants",
+		"infrastructure-stalwart":    "providers/hetzner/infrastructure/stalwart",
+		"apps":                       "providers/hetzner/apps",
+		"apps-platform-health":       "providers/hetzner/health",
+		"apps-github-credentials":    "providers/hetzner/apps/github-credentials",
+		"apps-tests":                 "providers/hetzner/apps/tests",
 	}
 }
 

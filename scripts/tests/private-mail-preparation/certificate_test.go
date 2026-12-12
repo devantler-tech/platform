@@ -9,7 +9,7 @@ import (
 // it. Only the certificate may: any other secret it mounts takes effect at a
 // restart that is announced first.
 func TestRenewedCertificateRestartsTheServer(t *testing.T) {
-	for _, path := range []string{"k8s/bases/apps/mail/administration", "k8s/providers/hetzner/apps"} {
+	for _, path := range []string{"k8s/bases/infrastructure/stalwart/administration", productionInfrastructure} {
 		t.Run(path, func(t *testing.T) {
 			objects := render(t, path)
 			written := mapping(t, object(t, objects, "Certificate", "private-mail")["spec"])["secretName"]

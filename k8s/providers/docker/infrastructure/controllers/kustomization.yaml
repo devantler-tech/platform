@@ -33,8 +33,7 @@ resources:
   - ../../../../bases/infrastructure/controllers/cloudnative-pg/
   # --- Core: docker-provider-local ----------------------------------------
   - coredns/
-  # flux-instance/ is applied by its own Flux Kustomization (flux-instance),
-  # ahead of this layer: see k8s/clusters/base/flux-kustomization-flux-instance.yaml.
+  # The cluster bootstrap overlay applies flux-instance before this layer.
   - namespace.yaml
   - cilium-network-policy.yaml
   #
@@ -61,8 +60,6 @@ resources:
   # VM stack (local/CI-only; add the kubevirt CR patch below):
   #   - ../../../../bases/infrastructure/controllers/cdi/
   #   - ../../../../bases/infrastructure/controllers/kubevirt/
-  # Chaos engineering (game-day fault injection; see docs/chaos-engineering.md):
-  #   - ../../../../bases/infrastructure/controllers/chaos-mesh/
   # Utilities:
   #   - ../../../../bases/infrastructure/controllers/reloader/
   # KSail prerequisites (pair with infrastructure/ksail-operator release):

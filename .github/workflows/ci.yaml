@@ -378,6 +378,7 @@ jobs:
               - 'scripts/tests/test-data-product-runtime-digests.sh'
               - 'scripts/verify-data-product-rollout.sh'
               - 'scripts/tests/test-oauth2-proxy-sso-redirects.sh'
+              - 'scripts/flux-render.lib.sh'
               - 'scripts/tests/test-customer-login-navigation.sh'
               - 'scripts/tests/longhorn-ui-readonly/**'
               - 'scripts/tests/test-dex-theme-mount.sh'
@@ -519,26 +520,13 @@ jobs:
               # The probe re-checks its negative control with this script just
               # before the pull, so a change to it re-runs the probe's suite.
               - 'scripts/verify-image-unsigned.sh'
-              # The #2284 ipcache diagnostic, its test and its workflow are one
-              # contract: the test pins that the script stays read-only and prints
-              # no address into a public log, so a change to any of them re-runs it.
-              - 'scripts/diagnose-cilium-ext-authz-ipcache.sh'
-              - 'scripts/tests/test-diagnose-cilium-ext-authz-ipcache.sh'
-              - '.github/workflows/diagnose-cilium-ext-authz-ipcache.yaml'
               # The #2284 cross-node datapath probe, its test and its workflow are
-              # one contract for the same reason: the test pins what the probe may
+              # one contract: the test pins what the probe may
               # write to production, that it cleans up, and that no address reaches
               # the public log.
               - 'scripts/probe-cilium-externalauth-crossnode.sh'
               - 'scripts/tests/test-probe-cilium-externalauth-crossnode.sh'
               - '.github/workflows/probe-cilium-externalauth-crossnode.yaml'
-              # The #5448 denied-peer probe, its test and its workflow are one contract:
-              # the test pins what the probe may write to production, that it cleans
-              # up, and that no address reaches the public log.
-              - 'scripts/probe-gateway-denied-peer.sh'
-              - 'scripts/tests/test-probe-gateway-denied-peer.sh'
-              - 'scripts/tests/gateway-denied-peer-wire/**'
-              - '.github/workflows/probe-gateway-denied-peer.yaml'
               - 'scripts/generate-kubescape-exceptions/**'
               - 'scripts/tests/test-kubescape-self-hosted-scan-persistence.sh'
               - 'scripts/tests/test-kubescape-storage-hotfix.sh'
@@ -687,7 +675,7 @@ jobs:
               - 'scripts/tests/test-flux-strict-substitution.sh'
               - 'scripts/tests/test-codex-engineer-lane.sh'
               - 'scripts/tests/test-verify-agent-flux-handoff.sh'
-              - 'scripts/verify-agent-flux-handoff.sh'
+              - 'scripts/verify-flux-handoff.sh'
               - 'scripts/tests/test-codex-egress-proxy.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
@@ -1170,9 +1158,8 @@ jobs:
           go test ./scripts/validate-ksail-pins
           go run ./scripts/validate-ksail-pins
 
-      # The read-only shared-catalogue coverage proof still uses this evaluator.
-      - name: 💒 Validate Wedding backup catalogue evaluator
-        run: go test ./scripts/mirror-wedding-backup-catalogue
+      - name: 💒 Validate Wedding backup coverage evaluator
+        run: go test ./scripts/evaluate-wedding-backup-coverage
 
       - name: 💒 Validate isolated Wedding bootstrap proof
         run: go test ./scripts/verify-wedding-backup-bootstrap
@@ -1195,7 +1182,7 @@ jobs:
             | sha256sum --check
           tar --extract --gzip --file "$native_hubble/hubble.tar.gz" --directory "$native_hubble"
           export HUBBLE_TEST_BIN="$native_hubble/hubble"
-          go test -race ./internal/hubblepolicy ./scripts/verify-arc-transport ./scripts/diagnose-email-startup
+          go test -race ./internal/hubblepolicy ./scripts/verify-arc-transport
           shellcheck scripts/verify-arc-transport.sh scripts/tests/test-verify-arc-transport.sh
           bash scripts/tests/test-verify-arc-transport.sh
 
@@ -1254,11 +1241,6 @@ jobs:
         run: |
           shellcheck scripts/verify-wedding-shared-backup-coverage.sh scripts/verify-wedding-shared-backup-coverage-pod.sh scripts/tests/test-verify-wedding-shared-backup-coverage.sh
           bash scripts/tests/test-verify-wedding-shared-backup-coverage.sh
-
-      - name: Validate generated autoscaler cleanup
-        run: |
-          shellcheck scripts/cleanup-orphan-generated-vpas.sh scripts/tests/test-cleanup-orphan-generated-vpas.sh
-          bash scripts/tests/test-cleanup-orphan-generated-vpas.sh
 
       - name: 💾 Validate two-stage PVC retirement
         # A merge-group artifact is speculative, but a PVC deletion is not: its
@@ -1360,16 +1342,16 @@ jobs:
       # would otherwise drop silently (#2996).
       - name: 🔐 Validate Flux verification is in effect
         run: |
+          set -euo pipefail
           go test ./scripts/validate-flux-verify
-          go run ./scripts/validate-flux-verify \
-            ksail.prod.yaml \
-            k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml
+          flux_instance="$(kubectl kustomize k8s/clusters/prod/bootstrap/flux-instance)"
+          go run ./scripts/validate-flux-verify ksail.prod.yaml /dev/stdin <<<"${flux_instance}"
 
       - name: 🧩 Verify the exact reversible controller profile natively
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          shellcheck scripts/guard-controller-helm-profile.sh scripts/tests/test-controller-helm-profile.sh
+          shellcheck -x scripts/guard-controller-helm-profile.sh scripts/tests/test-controller-helm-profile.sh
           tool_dir="$(mktemp -d "$RUNNER_TEMP/flux-profile.XXXXXX")"
           archive="$tool_dir/flux-operator.tar.gz"
           curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 \
@@ -1687,9 +1669,9 @@ jobs:
 
           go test ./scripts/validate-matcher-efficacy
 
+          flux_instance="$(kubectl kustomize k8s/clusters/prod/bootstrap/flux-instance)"
           MATCHER_JSON="$(go run ./scripts/validate-matcher-efficacy --print-matcher \
-            ksail.prod.yaml \
-            k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml)"
+            ksail.prod.yaml /dev/stdin <<<"${flux_instance}")"
           # 🔴 DECODE AS JSON, never line-per-value. A matcher value may legitimately
           # contain a newline — a YAML literal block is valid for these fields — and a
           # line-based read would take only its first line, verifying against a
@@ -2007,7 +1989,7 @@ jobs:
           bash scripts/tests/test-data-product-rollout.sh
           shellcheck scripts/tests/test-data-product-runtime-digests.sh
           bash scripts/tests/test-data-product-runtime-digests.sh
-          shellcheck scripts/tests/test-oauth2-proxy-sso-redirects.sh
+          shellcheck -x scripts/tests/test-oauth2-proxy-sso-redirects.sh
           bash scripts/tests/test-oauth2-proxy-sso-redirects.sh
           shellcheck scripts/tests/test-customer-login-navigation.sh
           bash scripts/tests/test-customer-login-navigation.sh
@@ -2571,20 +2553,9 @@ jobs:
           shellcheck scripts/probe-image-signature-enforcement.sh scripts/tests/test-probe-image-signature-enforcement.sh
           bash scripts/tests/test-probe-image-signature-enforcement.sh
 
-      - name: 🔎 Validate Cilium ExternalAuth ipcache diagnostic
-        if: needs.changes.outputs.k8s == 'true'
-        # The diagnostic needs prod and runs only on dispatch. Its test fakes
-        # kubectl from fixtures, and pins what makes dispatching it safe: only
-        # `get` plus one exact `exec cilium-dbg bpf ipcache list`, and no address
-        # in the public log. Both conclusive verdicts carry a one-fixture control.
-        run: |
-          shellcheck scripts/diagnose-cilium-ext-authz-ipcache.sh scripts/tests/test-diagnose-cilium-ext-authz-ipcache.sh
-          bash scripts/tests/test-diagnose-cilium-ext-authz-ipcache.sh
-
       - name: 🧪 Validate Cilium ExternalAuth cross-node probe
         if: needs.changes.outputs.k8s == 'true'
-        # The probe needs prod and runs only on dispatch, and unlike the ipcache
-        # diagnostic it WRITES while it runs. Its test fakes kubectl from fixtures
+        # The probe needs prod and writes while it runs. Its offline test fakes kubectl
         # and pins what makes dispatching it acceptable: no exec/patch and only
         # run-scoped deletes, cleanup whenever anything was created, nothing created
         # over leftovers, pods pinned to the right nodes, no address in the public
@@ -2592,15 +2563,6 @@ jobs:
         run: |
           shellcheck scripts/probe-cilium-externalauth-crossnode.sh scripts/tests/test-probe-cilium-externalauth-crossnode.sh
           bash scripts/tests/test-probe-cilium-externalauth-crossnode.sh
-
-      - name: 🚧 Validate Gateway denied-peer probe
-        if: needs.changes.outputs.k8s == 'true'
-        # The probe needs prod, runs only on dispatch and writes while it runs. Its
-        # test pins verdicts and cleanup, then executes both rendered transport modes with
-        # real curl and synthetic loopback HTTP/TLS peers.
-        run: |
-          shellcheck scripts/probe-gateway-denied-peer.sh scripts/tests/test-probe-gateway-denied-peer.sh
-          bash scripts/tests/test-probe-gateway-denied-peer.sh
 
       - name: 🔐 Validate Cilium mutual-auth policy scope
         if: needs.changes.outputs.k8s == 'true'
@@ -2912,7 +2874,7 @@ jobs:
         # checks its rendered limits: suspended, one run at a time, the sign-in out
         # of logs and transcripts, the named hosts only, and no per-token route.
         run: |
-          shellcheck scripts/tests/test-codex-engineer-lane.sh scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-agent-flux-handoff.sh
+          shellcheck scripts/tests/test-codex-engineer-lane.sh scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-flux-handoff.sh
           bash scripts/tests/test-codex-engineer-lane.sh
           bash scripts/tests/test-verify-agent-flux-handoff.sh
           shellcheck scripts/tests/test-codex-egress-proxy.sh
@@ -3100,21 +3062,8 @@ jobs:
 
       - name: 🔗 Validate the pod-security exception still matches its mutation's scope
         if: needs.changes.outputs.k8s == 'true'
-        # The exception suppresses C-0016/C-0055 everywhere EXCEPT the fourteen
-        # namespaces its compensating mutation does not reach. #2824 happened because
-        # those two scopes drifted apart in silence, and the narrowing that fixed it
-        # left the agreement resting on a code comment. Both directions of drift read
-        # as compliance: a namespace added to the mutation's exclusions and not the
-        # exception re-creates the original defect, and one removed from the
-        # exclusions but left in the exception enforces controls where the mutation
-        # now runs, producing findings that are not real gaps.
-        #
-        # The comparison is NOT against the exclusion list: add-pod-security-context
-        # excludes sixteen namespaces, and two of them (cert-manager and keda)
-        # are reached by the by-name add-imageuid rule. Reading exclusions
-        # alone reports two false differences on a correct tree, and the natural way
-        # to silence that is to add them to the exception — the very drift this
-        # catches (#3224).
+        # Keep the Kubescape exception aligned with both Kyverno mutation rules.
+        # The separate image-UID rule provides pod security in cert-manager and keda.
         run: |
           bash scripts/guard-pod-security-exception-scope.sh
           bash scripts/tests/test-guard-pod-security-exception-scope.sh
@@ -3351,8 +3300,9 @@ jobs:
 
       - name: Verify the Flux Testkube layers and trigger ownership
         run: |
-          shellcheck scripts/tests/test-testkube-gitops-wiring.sh
+          shellcheck scripts/tests/test-testkube-gitops-wiring.sh scripts/tests/test-github-broker-testkube.sh
           bash scripts/tests/test-testkube-gitops-wiring.sh
+          bash scripts/tests/test-github-broker-testkube.sh
 
       - name: ✉️ Prove the disabled mail service's preparation runtime
         if: needs.changes.outputs.k8s == 'true'

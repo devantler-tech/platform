@@ -15,6 +15,7 @@ var errRustFSStage = errors.New("the isolated RustFS V2 staging reservation is u
 
 type rustFSStageRecord struct {
 	Run, Source, AttemptRun, AttemptSource string
+	AttemptDispatchSource                  string `json:",omitempty"`
 	Confirmation, Node, ProbeRun           string
 	Original, OriginalPV, OriginalVolume   benchmarkResource
 	Claim, Probe, PV, Volume               benchmarkResource
@@ -29,7 +30,9 @@ func (r rustFSStageRecord) valid() bool {
 	var zero benchmarkResource
 	if !validBenchmarkOwner(r.Run, r.Source) || !validBenchmarkOwner(r.AttemptRun, r.AttemptSource) ||
 		r.Run == r.AttemptRun && r.Source != r.AttemptSource ||
-		!retentionDigest.MatchString(r.Confirmation) || !inventoryTarget.MatchString(r.Node) {
+		r.AttemptDispatchSource != "" && (r.AttemptDispatchSource == r.AttemptSource || !validBenchmarkOwner(r.AttemptRun, r.AttemptDispatchSource)) ||
+		!retentionDigest.MatchString(r.Confirmation) ||
+		(!inventoryTarget.MatchString(r.Node) && !inventoryTemporaryNode.MatchString(r.Node)) {
 		return false
 	}
 	originalPV := "pvc-" + r.Original.UID
@@ -60,6 +63,13 @@ func (r rustFSStageRecord) valid() bool {
 		r.PV.UID != r.Volume.UID
 }
 
+func (r rustFSStageRecord) workflowSource() string {
+	if r.AttemptDispatchSource != "" {
+		return r.AttemptDispatchSource
+	}
+	return r.AttemptSource
+}
+
 func (r rustFSStageRecord) accepts(next rustFSStageRecord) bool {
 	if !r.valid() || !next.valid() || next == r {
 		return false
@@ -69,6 +79,7 @@ func (r rustFSStageRecord) accepts(next rustFSStageRecord) bool {
 	switch {
 	case next.AttemptRun != r.AttemptRun:
 		expected.AttemptRun, expected.AttemptSource = next.AttemptRun, next.AttemptSource
+		expected.AttemptDispatchSource = next.AttemptDispatchSource
 		expected.Confirmation = next.Confirmation
 		if r.Claim != zero && r.Probe == zero && next.Probe != zero {
 			expected.Probe, expected.ProbeRun = next.Probe, r.AttemptRun

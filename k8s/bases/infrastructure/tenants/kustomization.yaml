@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - anthropic/
+  - aws/
+  - github-config/
+  - healthchecks/
+  - unifi/
+  # Apply the analytics configuration after Umami and its provider are ready.
+  - ../umami/configuration/
+transformers:
+  - annotations-transformer-flux-handoff.yaml

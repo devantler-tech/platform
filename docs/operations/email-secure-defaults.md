@@ -47,7 +47,7 @@ so senders refresh their cached policy.
 
 People sign in with GitHub before they reach the mail server's own sign-in,
 account and administration pages at `stalwart.${domain}`. The route
-(`k8s/bases/apps/mail/administration/http-route.yaml`) sends everything
+(`k8s/bases/infrastructure/stalwart/administration/http-route.yaml`) sends everything
 to oauth2-proxy except these paths, which go straight to the server as before:
 
 | Open path | Match | Who calls it |
@@ -58,7 +58,7 @@ to oauth2-proxy except these paths, which go straight to the server as before:
 | `/.well-known/jmap` | exact | The webmail, in the browser and on its server (its readiness check too). |
 | `/.well-known/caldav`, `/.well-known/carddav` | exact | Calendar and contact apps, and the webmail's server, to find `/dav`. |
 | `/.well-known/oauth-authorization-server` | exact | The webmail's server, to find the sign-in page. |
-| `/healthz/ready` | exact | `scripts/diagnose-email-startup`, which asks from outside. |
+| `/healthz/ready` | exact | Stalwart readiness for the approved webmail origin. |
 
 `/jmap` and `/dav` ask for a mailbox sign-in themselves (without one, the JMAP
 session document names no account). `/auth/token` takes only a code or token the
@@ -202,12 +202,52 @@ kubectl -n private-mail create job --from=cronjob/private-mail-drift-check "$job
 kubectl -n private-mail logs --follow --pod-running-timeout=5m "job/$job"
 ```
 
+For the production drift exercise, run **Verify Scheduled Mail Drift** from
+protected main during a clear production window. Provision a short-lived
+exercise credential with OAuth client query, get, create and destroy permissions as
+`EMAIL_DRIFT_WRITER_API_KEY` in the production environment. Keep the hourly
+check's key read-only. Plan for the operation to reach its exercise step
+30 seconds to three minutes before the next scheduled check.
+
+The preceding scheduled check must confirm it can detect an exercise
+registration. The exercise creates one randomly named, expiring OAuth
+registration with no grants, scopes, redirects or credential. The next
+scheduled check detects the registration, then the exercise deletes it and
+verifies its absence. Existing OAuth registrations are never edited. Verify the
+alert on the maintainer's GitHub channel and its recovery after the next clean
+scheduled check. Revoke the exercise credential and remove its environment
+secret after the run. A normal cancellation forwards the runner signal to the
+exercise so it can remove its registration and record the result in the
+encrypted output. If the readback is missing or unverified, including after a
+runner loss, use the protected Stalwart administration path to check the
+registration inventory before trying another exercise. Remove only the
+expired disposable registration from that run.
+
 A failed run is not retried. The mail alert publisher checks every 15 minutes
 for a failed run, two and a half hours without a finished run, or a missing
 CronJob. It opens or updates an issue in the Platform repository and records
 recovery on the same issue when a later scheduled run finishes successfully.
 Use the Job log to distinguish configuration drift from a check that could
 not run. The issue contains the alert state and no mail configuration details.
+
+## Bookkeeper receipt routing
+
+On Stalwart 1.x, the private `bookkeeperReceiptRouting` setting opts the setup
+and drift check into receipt routing. The SMTP DATA scripts remove any supplied
+receipt marker. They add one for mail to the maintainer or a declared alias
+when the single From domain passes DMARC, has a verified DKIM signature from
+that exact domain, and passes the spam filter.
+
+The maintainer's mailbox rule uses the marker, the approved sender address,
+and a PDF attachment to copy the message to the receipt folder. Keep the
+existing personal filter in effect with a Sieve include. Activate the new
+script against the observed JMAP `ifInState` value, then verify the active script
+and the folder's read-only share. Bookkeeper independently verifies the
+original message signature and the attached PDF.
+
+For rollback, reactivate the previous personal script with a fresh state
+check before turning off receipt routing in the private settings. Keep the
+sender list and mailbox details in the approved private configuration.
 
 ## Other outgoing mail
 

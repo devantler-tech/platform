@@ -47,7 +47,7 @@ Secrets.
 
 The diff gives each changed resource a heading with its kind, namespace, name,
 change type, and Flux stage, such as
-`StatefulSet private-mail/private-mail [apps] (modified) [flux-system/apps]`.
+`StatefulSet private-mail/private-mail [apps] (modified) [flux-system/infrastructure-stalwart]`.
 Resources without an explicit namespace show `<unset>`. Secret payload changes
 appear under their resource heading with the contents omitted.
 

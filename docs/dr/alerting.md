@@ -120,7 +120,7 @@ stays quiet by design, exactly as the old Alertmanager did.
   cluster without Crossplane, and is independent of any Flux health gate.
 - **Flux evaluates the same two predicates natively (platform#6269).** The
   production-only leaf Kustomization
-  `clusters/prod/flux-kustomization-platform-health.yaml` applies one inert ConfigMap and
+  `clusters/prod/flux-kustomization-apps-platform-health.yaml` applies one inert ConfigMap and
   health-checks every Provider and CNPG Cluster by name with
   `healthCheckExprs` matching the two CronJobs above; its 15-minute `timeout`
   plays the role of their grace, and a failure reaches Slack through the
@@ -234,7 +234,7 @@ The check is declared in Git, not in the Healthchecks UI. The
 [`devantler-tech/healthchecks`](https://github.com/devantler-tech/healthchecks)
 tenant publishes it as a Crossplane `Check` (5 minute timeout, 10 minute grace,
 the GitHub integration as its channel), and the platform applies that release
-into the `healthchecks` namespace (`k8s/providers/hetzner/apps/healthchecks/`).
+into the `healthchecks` namespace (`k8s/bases/infrastructure/tenants/healthchecks/`).
 The provider creates the check and writes its ping URL to the Check's
 connection Secret, `cluster-heartbeat-ping`, which the Job mounts read-only. The
 ping URL is the check's credential: it is never in Git, never substituted into

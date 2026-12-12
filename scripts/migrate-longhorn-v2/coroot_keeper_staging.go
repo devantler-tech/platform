@@ -134,6 +134,11 @@ func storageCopyVolumePodShapeMismatch(observed, desired object, namespace, owne
 					return "spec." + key + "." + field
 				}
 			}
+			for _, field := range []string{"terminationMessagePath", "terminationMessagePolicy"} {
+				if expected, specified := spec[field]; specified && have[field] != expected {
+					return "spec." + key + "." + field
+				}
+			}
 		}
 	}
 	return ""
