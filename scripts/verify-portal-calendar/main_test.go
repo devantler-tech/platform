@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -297,6 +298,30 @@ func TestProbeRejectsMalformedRunIDBeforeAccess(t *testing.T) {
 	err := verifyCalendar(t.Context(), nil, nil, nil, "../a-shared-resource", calendarCheck{}, credentialTimeout)
 	if err == nil || !strings.Contains(err.Error(), "invalid calendar check run ID") {
 		t.Fatal("invalid run ID admitted")
+	}
+}
+
+func TestGoogleCredentialFailureReportsOnlyAnExactFieldVerdict(t *testing.T) {
+	const google = "could not verify Google Calendar free/busy: "
+	const icloud = "could not verify iCloud Calendar free/busy: "
+	const generic = "calendar check failed"
+	for _, trial := range []struct {
+		name, provider, log, want string
+	}{
+		{"calendar ID", "google", google + "calendar ID rejected\n", generic + ": calendar ID rejected"},
+		{"service-account key", "google", google + "service-account key rejected\n", generic + ": service-account key rejected"},
+		{"legacy verifier", "google", google + "calendar configuration rejected\n", generic + ": calendar configuration rejected"},
+		{"another provider", "icloud", google + "calendar ID rejected\n", generic},
+		{"altered provider prefix", "icloud", icloud + "service-account key rejected\n", generic},
+		{"extra field value", "google", google + "calendar ID rejected: private fixture value\n", generic},
+		{"additional line", "google", google + "service-account key rejected\nprivate fixture value\n", generic},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			err := calendarFailureMessage(trial.provider, trial.log)
+			if !errors.Is(err, errCalendarCheckFailed) || err.Error() != trial.want {
+				t.Fatal("wrong protected calendar failure verdict")
+			}
+		})
 	}
 }
 
