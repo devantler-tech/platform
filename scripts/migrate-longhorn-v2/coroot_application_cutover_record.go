@@ -27,7 +27,8 @@ type corootApplicationCutoverRecord struct {
 var corootApplicationCutoverPhases = [...]string{
 	"planned", "pod-policy-created", "pod-binding-created", "claim-policy-created", "claim-binding-created",
 	"fences-ready", "eviction-requested", "original-stopped",
-	"copy-policy-created", "copy-gate-created", "copy-pod-created", "copy-permitted", "copy-verified", "storage-released",
+	"copy-policy-created", "copy-gate-created", "copy-pod-created", "copy-permitted", "copy-verified",
+	"copy-retired", "release-requested", "storage-released",
 	"replacement-created", "destination-bound", "serving-v2",
 }
 

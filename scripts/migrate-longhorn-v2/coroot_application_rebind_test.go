@@ -37,6 +37,33 @@ func TestCorootApplicationRebindPreservesNativeRetention(t *testing.T) {
 	}
 }
 
+func TestCorootApplicationClaimReleaseRequiresOriginalRetainBinding(t *testing.T) {
+	r, original, _, _ := corootApplicationRebindFixture(t)
+	target := (corootApplicationCutoverRecord{Stage: r.Stage}).claimReleaseTargets()[0]
+	if !target.matches(nil, original) {
+		t.Fatal("the exact Released provider volume did not preserve its original reference")
+	}
+	claim := object{
+		"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+		"metadata": object{"name": target.claim.Name, "namespace": target.claim.Namespace, "uid": target.claim.UID, "resourceVersion": "7"},
+		"spec":     object{"volumeName": target.pv.Name, "storageClassName": target.class},
+		"status":   object{"phase": "Bound"},
+	}
+	valueObject(original, "status")["phase"] = "Bound"
+	if !target.matches(claim, original) || target.matches(nil, original) {
+		t.Fatal("the still-Bound provider volume must have its exact claim")
+	}
+	valueObject(claim, "metadata")["uid"] = rustFSFixtureUID(78)
+	if target.matches(claim, original) {
+		t.Fatal("a replacement claim cannot inherit release authority")
+	}
+	valueObject(original, "status")["phase"] = "Released"
+	valueObject(original, "spec")["persistentVolumeReclaimPolicy"] = "Delete"
+	if target.matches(nil, original) {
+		t.Fatal("release would not preserve the provider volume")
+	}
+}
+
 func TestCorootApplicationRebindRejectsUnqualifiedStorage(t *testing.T) {
 	for _, trial := range []struct {
 		name string
