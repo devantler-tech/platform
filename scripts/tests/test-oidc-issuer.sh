@@ -13,7 +13,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-app="${root}/k8s/providers/hetzner/infrastructure/oidc-issuer"
+app="${root}/k8s/bases/infrastructure/oidc-issuer"
 readonly mail_issuer_patch='k8s/providers/hetzner/infrastructure/stalwart/server/patches/enable-native-oidc.yaml'
 # Under TMPDIR, so a local Docker VM that shares only the home folder can mount it.
 work="$(mktemp -d "${TMPDIR:-/tmp}/oidc-issuer.XXXXXX")"
@@ -100,7 +100,7 @@ check() {
 kubectl kustomize "${app}" | yq -o=json -I=0 '.' | jq -s '.' >"${work}/app.json" || fail 'the app does not render'
 reason="$(check "${work}/app.json")" || fail 'the checks did not run'
 [[ -z "${reason}" ]] || fail "${reason}"
-grep -Fxq '  - oidc-issuer/' "${root}/k8s/providers/hetzner/infrastructure/kustomization.yaml" ||
+grep -Fxq '  - ../../../bases/infrastructure/oidc-issuer/' "${root}/k8s/providers/hetzner/infrastructure/kustomization.yaml" ||
   fail 'the issuer is missing from production infrastructure'
 # Nothing outside the app may lead here, answer for this host, open the namespace or bind the account. So
 # nothing there names any of them, in whatever kind of file and however it is written. The token broker
@@ -112,7 +112,7 @@ named_elsewhere() {
   grep -rlE 'oidc-issuer|oidc\.(\$\{[A-Za-z_]+[}:]|platform\.devantler\.tech)' "$1/k8s" |
     while IFS= read -r file; do
       case "${file}" in
-        "$1/k8s/bases/infrastructure/oidc-issuer/"* | "$1/k8s/providers/hetzner/infrastructure/oidc-issuer/"* | \
+        "$1/k8s/bases/infrastructure/oidc-issuer/"* | \
           "$1/k8s/providers/hetzner/infrastructure/kustomization.yaml") continue ;;
         "$1/${mail_issuer_patch}")
           if yq -N -o=json -I=0 '.' "${file}" 2>/dev/null |

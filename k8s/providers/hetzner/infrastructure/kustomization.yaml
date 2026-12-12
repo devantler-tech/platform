@@ -3,7 +3,8 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../../bases/infrastructure/
-  - oidc-issuer/
+  # Production serves Kubernetes OIDC discovery through the platform Gateway.
+  - ../../../bases/infrastructure/oidc-issuer/
   - fleetdm/
   # Production mail service, with its storage, DNS and Gateway routes.
   - stalwart/
@@ -55,7 +56,7 @@ resources:
   # wait-gated controllers layer the never-syncing Secret would deadlock the
   # bootstrap dependency chain. Not bootstrap-critical: existing DNS records
   # keep serving while it waits for the token.
-  - external-dns/
+  - ../../../bases/infrastructure/external-dns/
   - openbao/seed/
   # Retain replacement snapshot storage before any Job starts consuming it.
   # The original claim remains intact throughout recovery (#5376).
