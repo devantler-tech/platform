@@ -52,23 +52,19 @@
 # the whole: a secret split over pieces would pass. Without LANE_SIGN_IN_URL
 # nothing changes.
 set -eu
+# shellcheck source=scripts/kagent-harness/lane-bootstrap
+. /opt/kagent-lane/bootstrap
 lane_provider_names='(ANTHROPIC|AWS|AZURE|CLAUDE_CODE_USE|CLAUDE_CODE_SKIP|CLOUD_ML|GOOGLE|GCLOUD|OPENAI|VERTEX)_[A-Za-z0-9_]*|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_API_[A-Za-z0-9_]*'
 lane_prepare_prompt_run() {
   plugin_id=agentic-engineering@devantler-plugins
   checkout=/data/workspace/monorepo
   repo_url=https://github.com/devantler-tech/monorepo.git
-  if [ ! -d "${checkout}" ]; then
-    partial="${checkout}.partial"
-    mkdir -p "$(dirname "${checkout}")"
-    rm -rf "${partial}"
-    git -c http.extraHeader='Authorization: Basic kagent-credential-injected' \
-      clone --quiet --depth 1 --branch main "${repo_url}" "${partial}" >&2
-    mv "${partial}" "${checkout}"
-  fi
-  top="$(git -C "${checkout}" rev-parse --show-toplevel 2>/dev/null || true)"
-  [ -n "${top}" ] && [ "$(cd "${top}" && pwd -P)" = "$(cd "${checkout}" && pwd -P)" ] &&
-    [ -f "${checkout}/.claude/settings.json" ] ||
-    { echo "claude wrapper: ${checkout} is not a complete checkout" >&2; exit 1; }
+  lane_prepare_checkout "${checkout}" "${repo_url}"
+  [ -f "${checkout}/.claude/settings.json" ] ||
+    {
+      echo "claude wrapper: ${checkout} is not a complete checkout" >&2
+      exit 1
+    }
   for settings in "${checkout}/.claude/settings.json" "${checkout}/.claude/settings.local.json"; do
     [ -e "${settings}" ] || continue
     jq -es '
@@ -116,20 +112,7 @@ lane_plugin_subpath=opt/agent-plugins/agentic-engineering
 plugin=/${lane_plugin_subpath}
 lane_native_plugin=0
 if [ "${lane_prompt}" = 1 ] && [ "${LANE_PLUGIN_OCI+x}" = x ]; then
-  # kagent binds digest-pinned plugin images read-only under the SHA-256 of
-  # the image reference. Require the exact directory the controller passed.
-  lane_plugin_image="${LANE_PLUGIN_OCI%@sha256:*}"
-  lane_plugin_digest="${LANE_PLUGIN_OCI##*@sha256:}"
-  if { [ "${lane_plugin_image}" != ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin ] &&
-    [ "${lane_plugin_image}" != ghcr.io/devantler-tech/platform-kagent-claude-harness ]; } ||
-    [ "${#lane_plugin_digest}" -ne 64 ] ||
-    ! printf '%s' "${lane_plugin_digest}" | grep -Eq '^[0-9a-f]{64}$'; then
-    echo 'claude: invalid native plugin image reference' >&2
-    exit 1
-  fi
-  lane_artifact_hash="$(printf '%s' "${LANE_PLUGIN_OCI}" | sha256sum)"
-  lane_artifact_mount="/run/kagent/artifacts/${lane_artifact_hash%% *}"
-  plugin="${lane_artifact_mount}/${lane_plugin_subpath}"
+  plugin="$(lane_plugin_directory "${LANE_PLUGIN_OCI}")"
   lane_previous=""
   lane_plugin_args=0
   for lane_arg in "$@"; do
@@ -140,21 +123,6 @@ if [ "${lane_prompt}" = 1 ] && [ "${LANE_PLUGIN_OCI+x}" = x ]; then
   done
   if [ "${lane_plugin_args}" -ne 1 ]; then
     echo 'claude: kagent must supply the pinned native plugin exactly once' >&2
-    exit 1
-  fi
-  # W_OK answers the caller's permissions. Check the actual OCI volume's
-  # mount flags, which apply to every file in the plugin.
-  if ! awk -v mount="${lane_artifact_mount}" '
-      $5 == mount { count++; readonly = ($6 ~ /(^|,)ro(,|$)/) }
-      END { exit !(count == 1 && readonly) }
-    ' /proc/self/mountinfo; then
-    echo 'claude: the native plugin volume is missing or writable' >&2
-    exit 1
-  fi
-  if [ "$(realpath -- "${plugin}" 2>/dev/null)" != "${plugin}" ] ||
-    [ -e "${plugin}/plugin.json" ] ||
-    ! jq -e '.name == "agentic-engineering"' "${plugin}/.claude-plugin/plugin.json" >/dev/null 2>&1; then
-    echo 'claude: the native volume does not contain the complete Claude plugin' >&2
     exit 1
   fi
   lane_native_plugin=1
