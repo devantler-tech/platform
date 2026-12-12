@@ -35,8 +35,8 @@ spec:
   dependsOn:
     - name: apps
   prune: true
-  # Keep the health marker intact if the readiness check changes owner.
-  deletionPolicy: Orphan
+  # The inert ConfigMap is the only inventory entry and retires with this stage.
+  deletionPolicy: MirrorPrune
   # Must stay false: with `wait: true` Flux ignores spec.healthChecks. The
   # enforce-flux-best-practices policy allows it for this identity only.
   wait: false

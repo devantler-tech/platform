@@ -14,7 +14,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 app="${root}/k8s/bases/infrastructure/oidc-issuer"
-readonly mail_issuer_patch='k8s/providers/hetzner/apps/mail/server/patches/enable-native-oidc.yaml'
+readonly mail_issuer_patch='k8s/providers/hetzner/infrastructure/stalwart/server/patches/enable-native-oidc.yaml'
 # Under TMPDIR, so a local Docker VM that shares only the home folder can mount it.
 work="$(mktemp -d "${TMPDIR:-/tmp}/oidc-issuer.XXXXXX")"
 container=''

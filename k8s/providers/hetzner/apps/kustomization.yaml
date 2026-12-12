@@ -4,7 +4,6 @@ kind: Kustomization
 resources:
   - ../../../bases/apps/
   - tenants/
-  - mail/
   # Bulwark, the company mailbox's webmail (#6662): a third-party app, so
   # production only (ADR 0016), at mail.${domain} behind GitHub SSO.
   - bulwark/

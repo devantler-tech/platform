@@ -27,8 +27,8 @@ trap cleanup EXIT
 go -C "$root" run ./scripts/generate-kubescape-exceptions -o "$scratch/exceptions.json"
 for bundle in server administration client-identity/proxy; do
   bundle_name=${bundle##*/}
-  ksail workload validate "$root/k8s/bases/apps/mail/$bundle" --strict --ignore-missing-schemas=false
-  kubectl kustomize "$root/k8s/bases/apps/mail/$bundle" >"$scratch/$bundle_name.yaml"
+  ksail workload validate "$root/k8s/bases/infrastructure/stalwart/$bundle" --strict --ignore-missing-schemas=false
+  kubectl kustomize "$root/k8s/bases/infrastructure/stalwart/$bundle" >"$scratch/$bundle_name.yaml"
   ksail workload scan "$scratch/$bundle_name.yaml" --no-render --framework nsa,mitre \
     --exceptions "$scratch/exceptions.json" --compliance-threshold 100 \
     --format json -o "$scratch/$bundle_name-scan.json"

@@ -11,7 +11,7 @@ import (
 // stay denied from every source, and management from every source but the drift
 // check (TestDriftCheckNetworkIsExactInBothDirections).
 func TestProductionAdmitsMailPortsFromItsLoadBalancerOnly(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
+	objects := render(t, productionInfrastructure)
 	service := object(t, objects, "Service", "private-mail-public")
 	address, ok := mapping(t, mapping(t, service["metadata"])["annotations"])["load-balancer.hetzner.cloud/private-ipv4"].(string)
 	if !ok || address == "" || mapping(t, service["spec"])["externalTrafficPolicy"] != "Local" {

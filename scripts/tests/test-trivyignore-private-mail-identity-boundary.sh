@@ -23,9 +23,9 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly REPO_ROOT
 readonly IGNOREFILE="$REPO_ROOT/.trivyignore.yaml"
-readonly SET_PATH='k8s/bases/apps/mail/server/stateful-set.yaml'
-readonly SERVE_PATH='k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml'
-readonly PROXY_PATH='k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml'
+readonly SET_PATH='k8s/bases/infrastructure/stalwart/server/stateful-set.yaml'
+readonly SERVE_PATH='k8s/bases/infrastructure/stalwart/administration/patches/serve-after-initialization.yaml'
+readonly PROXY_PATH='k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/add-client-proxy.yaml'
 readonly DOCKERFILE='scripts/private-mail-config/Dockerfile'
 readonly PROBE_PATH='k8s/bases/apps/trivyignore-private-mail-probe/stateful-set.yaml'
 EXPECTED_PATHS="$(printf '%s\n' "$SET_PATH" "$SERVE_PATH" "$PROXY_PATH" | LC_ALL=C sort)"

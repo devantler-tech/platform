@@ -759,9 +759,9 @@ misconfigurations:
   # nothing but 2000:2000 runs here and that the images are still the measured digest.
   - id: KSV-0020
     paths:
-      - k8s/bases/apps/mail/server/stateful-set.yaml
-      - k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml
-      - k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml
+      - k8s/bases/infrastructure/stalwart/server/stateful-set.yaml
+      - k8s/bases/infrastructure/stalwart/administration/patches/serve-after-initialization.yaml
+      - k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/add-client-proxy.yaml
     statement: >-
       UID 2000 is the stalwart user the digest-pinned Stalwart image defines and runs as; the
       bootstrap image is built from that digest with USER 2000:2000, and the mail store on the data
@@ -769,9 +769,9 @@ misconfigurations:
       runs at it and that the measured image digest is unchanged.
   - id: KSV-0021
     paths:
-      - k8s/bases/apps/mail/server/stateful-set.yaml
-      - k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml
-      - k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml
+      - k8s/bases/infrastructure/stalwart/server/stateful-set.yaml
+      - k8s/bases/infrastructure/stalwart/administration/patches/serve-after-initialization.yaml
+      - k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/add-client-proxy.yaml
     statement: >-
       GID 2000 is the stalwart group the same digest-pinned image defines (/etc/group
       stalwart:x:2000) and that the UID entry above runs with; fsGroup 2000 owns the mail store.
@@ -785,8 +785,8 @@ misconfigurations:
   # (`setcap -r` in scripts/private-mail-config/Dockerfile) and adds nothing.
   - id: KSV-0022
     paths:
-      - k8s/bases/apps/mail/server/stateful-set.yaml
-      - k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml
+      - k8s/bases/infrastructure/stalwart/server/stateful-set.yaml
+      - k8s/bases/infrastructure/stalwart/administration/patches/serve-after-initialization.yaml
     statement: >-
       The Stalwart binary's effective file capability requires NET_BIND_SERVICE in the bounding
       set for it to execute at all; each container drops every other capability and runs as the
@@ -800,9 +800,9 @@ misconfigurations:
   # digest-pinned. Writing the digest into these files as well would leave copies to keep in step.
   - id: KSV-0013
     paths:
-      - k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml
-      - k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml
-      - k8s/providers/hetzner/apps/mail/server/cron-job-drift-check.yaml
+      - k8s/bases/infrastructure/stalwart/administration/patches/serve-after-initialization.yaml
+      - k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/add-client-proxy.yaml
+      - k8s/providers/hetzner/infrastructure/stalwart/server/cron-job-drift-check.yaml
     statement: >-
       The files name only the image repository; the kustomization's images transformer and
       replacements pin every rendered container to the signed bootstrap image digest.
@@ -814,8 +814,8 @@ misconfigurations:
   # overlays build on.
   - id: KSV-0118
     paths:
-      - k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml
-      - k8s/providers/hetzner/apps/mail/server/patches/serve-from-encrypted-storage.yaml
+      - k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/add-client-proxy.yaml
+      - k8s/providers/hetzner/infrastructure/stalwart/server/patches/serve-from-encrypted-storage.yaml
     statement: >-
       These patches add a hardened container or change volumes on a StatefulSet whose pod
       securityContext is set by serve-after-initialization; the rendered pod does not use the

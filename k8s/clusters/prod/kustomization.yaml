@@ -10,6 +10,7 @@ resources:
   - flux-kustomization-infrastructure-tenants.yaml
   - flux-kustomization-infrastructure-tests.yaml
   - flux-kustomization-apps-tests.yaml
+  - flux-kustomization-infrastructure-stalwart.yaml
   # Production-only leaf health signal; nothing depends on it (platform#6269).
   - flux-kustomization-apps-platform-health.yaml
   # Production-only leaf that applies the GitHub token broker's pods, so a
@@ -39,7 +40,7 @@ patches:
         namespace: flux-system
       spec:
         dependsOn:
-          - name: infrastructure-tenants
+          - name: infrastructure-stalwart
   # Prod has heavier components (Longhorn, Coroot's operator + ClickHouse +
   # Prometheus, etc.) that need more time to reconcile than the 3m base
   # timeout allows; adding margin gives the full chain
