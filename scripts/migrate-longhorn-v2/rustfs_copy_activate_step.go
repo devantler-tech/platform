@@ -12,22 +12,24 @@ func (c client) retireRustFSCopyWorker(ctx context.Context, cm object, r rustFSC
 	if r.Phase != "copy-verified" || c.verifyRustFSCopyPaused(ctx, r) != nil {
 		return errRustFSCopy
 	}
-	pod, err := c.get(ctx, "pod", rustFSNamespace, r.Copy.Name, true)
+	desired, err := rustFSCopyPod(r.Stage, r.Run, r.Source)
+	if err != nil {
+		return err
+	}
+	pod, err := c.readRustFSDataCopy(ctx, r, desired)
 	if err != nil {
 		return err
 	}
 	if pod != nil {
-		desired, err := rustFSCopyPod(r.Stage, r.Run, r.Source)
-		if err != nil {
-			return err
+		if value(pod, "metadata", "deletionTimestamp") == nil {
+			checked, raw, err := c.awaitRustFSCopyWorkload(ctx, desired, r.Copy, "copy", 30*time.Second)
+			digest, decodeErr := rustFSCopyDigest(raw)
+			if err != nil || decodeErr != nil || digest != r.Digest || benchmarkIdentity(checked) != r.Copy {
+				return errors.Join(err, decodeErr, errRustFSCopy)
+			}
+			pod = checked
 		}
-		checked, raw, err := c.awaitRustFSCopyWorkload(ctx, desired, r.Copy, "copy", 30*time.Second)
-		digest, decodeErr := rustFSCopyDigest(raw)
-		if err != nil || decodeErr != nil || digest != r.Digest || benchmarkIdentity(checked) != r.Copy {
-			return errors.Join(err, decodeErr, errRustFSCopy)
-		}
-		if err := removeScratch(ctx, c, r.AttemptSource, "pod", rustFSNamespace,
-			"/api/v1/namespaces/"+rustFSNamespace+"/pods/"+r.Copy.Name, checked); err != nil {
+		if err := c.removeRustFSObservedWorkload(ctx, r.AttemptSource, pod); err != nil {
 			return err
 		}
 	}

@@ -71,24 +71,18 @@ func rustFSCanRestoreBeforeStop(r rustFSCopyRecord) bool {
 }
 
 func (c client) removeRustFSEarlyMarker(ctx context.Context, r rustFSCopyRecord) error {
-	name := "rustfs-v2-marker-" + r.Run
-	pod, err := c.get(ctx, "pod", rustFSNamespace, name, true)
-	if err != nil || pod == nil {
-		return err
-	}
-	if r.Marker == (benchmarkResource{}) || benchmarkIdentity(pod) != r.Marker ||
-		text(pod, "metadata", "annotations", rustFSCopyOwner) != r.Run+":"+r.Source {
+	if !rustFSCanRestoreBeforeStop(r) {
 		return errRustFSCopy
 	}
 	desired, err := rustFSMutationMarkerPod(r.Stage, r.Original, r.Run, r.Source)
 	if err != nil {
 		return err
 	}
-	expected, err := c.expectedCopyPodTopology(ctx, pod, desired, r.Original.Node)
-	if err != nil || !matchStorageCopyVolumePod(pod, pod, expected, rustFSNamespace, rustFSCopyOwner) {
-		return errors.Join(err, errRustFSCopy)
+	pod, err := c.readRustFSCopyMarker(ctx, r, desired)
+	if err != nil || pod == nil {
+		return err
 	}
-	return removeScratch(ctx, c, r.AttemptSource, "pod", rustFSNamespace, "/api/v1/namespaces/"+rustFSNamespace+"/pods/"+name, pod)
+	return c.removeRustFSObservedWorkload(ctx, r.AttemptSource, pod)
 }
 
 func (c client) removeRustFSEarlyFences(ctx context.Context, r rustFSCopyRecord) error {

@@ -121,21 +121,16 @@ func (c client) findRustFSOriginalRestoreReplicaSet(ctx context.Context, dep obj
 }
 
 func (c client) stopRustFSCopyForOriginalRestore(ctx context.Context, r rustFSCopyRecord) error {
-	name := "rustfs-v2-copy-" + r.Run
-	pod, err := c.get(ctx, "pod", rustFSNamespace, name, true)
-	if err != nil || pod == nil {
-		return err
-	}
-	if r.Copy == (benchmarkResource{}) || benchmarkIdentity(pod) != r.Copy {
+	if !r.Restore.Requested || !rustFSCanRestoreStoppedOriginal(r) {
 		return errRustFSCopy
 	}
 	desired, err := rustFSCopyPod(r.Stage, r.Run, r.Source)
 	if err != nil {
 		return err
 	}
-	expected, err := c.expectedCopyPodTopology(ctx, pod, desired, r.Stage.Node)
-	if err != nil || !matchStorageCopyVolumePod(pod, pod, expected, rustFSNamespace, rustFSCopyOwner) {
-		return errors.Join(err, errRustFSCopy)
+	pod, err := c.readRustFSDataCopy(ctx, r, desired)
+	if err != nil || pod == nil {
+		return err
 	}
-	return removeScratch(ctx, c, r.AttemptSource, "pod", rustFSNamespace, "/api/v1/namespaces/"+rustFSNamespace+"/pods/"+name, pod)
+	return c.removeRustFSObservedWorkload(ctx, r.AttemptSource, pod)
 }

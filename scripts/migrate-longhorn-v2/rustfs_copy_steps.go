@@ -22,9 +22,20 @@ func (c client) rustFSCopyMarkerStep(ctx context.Context, cm object, r rustFSCop
 		if err != nil || current != r.Original {
 			return errors.Join(err, errRustFSCopy)
 		}
-		next.Marker, err = c.createRustFSCopyWorkload(ctx, r, desired)
+		pod, err := c.readRustFSCopyMarker(ctx, r, desired)
 		if err != nil {
 			return err
+		}
+		if pod == nil {
+			next.Marker, err = c.createRustFSCopyWorkload(ctx, r, desired)
+			if err != nil {
+				return err
+			}
+		} else {
+			if value(pod, "metadata", "deletionTimestamp") != nil {
+				return errRustFSCopy
+			}
+			next.Marker = benchmarkIdentity(pod)
 		}
 	} else {
 		_, log, err := c.awaitRustFSCopyWorkload(ctx, desired, r.Marker, "marker", 3*time.Minute)
@@ -44,17 +55,19 @@ func (c client) closeRustFSMarkerWitness(ctx context.Context, r rustFSCopyRecord
 	if r.Phase != "marker-observed" || r.MarkerTime == 0 {
 		return errRustFSCopy
 	}
-	pod, err := c.get(ctx, "pod", rustFSNamespace, r.Marker.Name, true)
+	desired, err := rustFSMutationMarkerPod(r.Stage, r.Original, r.Run, r.Source)
+	if err != nil {
+		return err
+	}
+	pod, err := c.readRustFSCopyMarker(ctx, r, desired)
 	if err != nil {
 		return err
 	}
 	if pod != nil {
-		if benchmarkIdentity(pod) != r.Marker || text(pod, "status", "phase") != "Succeeded" ||
-			text(pod, "metadata", "annotations", rustFSCopyOwner) != r.Run+":"+r.Source {
+		if text(pod, "status", "phase") != "Succeeded" {
 			return errRustFSCopy
 		}
-		if err := removeScratch(ctx, c, r.AttemptSource, "pod", rustFSNamespace,
-			"/api/v1/namespaces/"+rustFSNamespace+"/pods/"+r.Marker.Name, pod); err != nil {
+		if err := c.removeRustFSObservedWorkload(ctx, r.AttemptSource, pod); err != nil {
 			return err
 		}
 	}
@@ -85,6 +98,20 @@ func (c client) rustFSCopyDataStep(ctx context.Context, cm object, r rustFSCopyR
 	}
 	next := r
 	if r.Copy == (benchmarkResource{}) {
+		pod, err := c.readRustFSDataCopy(ctx, r, desired)
+		if err != nil {
+			return err
+		}
+		if pod != nil {
+			if value(pod, "metadata", "deletionTimestamp") != nil {
+				return errRustFSCopy
+			}
+			next.Copy = benchmarkIdentity(pod)
+			if err := c.verifyRustFSCopyConsumers(ctx, r, next.Copy); err != nil {
+				return err
+			}
+			return c.advanceRustFSCopy(ctx, cm, r, next)
+		}
 		if err := proveReferenceFenceOnServingAPIs(ctx, c, r.AttemptSource, r.Stage.AttemptRun, policies[1],
 			r.ConsumerFence, func(ctx context.Context, peer *http.Client, address *url.URL) error {
 				return probeRustFSConsumerAdmission(ctx, peer, address, r, policies[1])
@@ -113,14 +140,21 @@ func (c client) rustFSCopyDataStep(ctx context.Context, cm object, r rustFSCopyR
 		if err := c.verifyRustFSCopyPaused(ctx, r); err != nil {
 			return err
 		}
-		for _, claim := range []string{r.Original.Claim.Name, r.Stage.Claim.Name} {
-			if err := c.verifyV2StageConsumers(ctx, rustFSNamespace, claim, r.Copy, errRustFSCopy); err != nil {
-				return err
-			}
+		if err := c.verifyRustFSCopyConsumers(ctx, r, r.Copy); err != nil {
+			return err
 		}
 		next.Phase = "copy-verified"
 	}
 	return c.advanceRustFSCopy(ctx, cm, r, next)
+}
+
+func (c client) verifyRustFSCopyConsumers(ctx context.Context, r rustFSCopyRecord, copyID benchmarkResource) error {
+	for _, claim := range []string{r.Original.Claim.Name, r.Stage.Claim.Name} {
+		if err := c.verifyV2StageConsumers(ctx, rustFSNamespace, claim, copyID, errRustFSCopy); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c client) verifyRustFSCopyPaused(ctx context.Context, r rustFSCopyRecord) error {
