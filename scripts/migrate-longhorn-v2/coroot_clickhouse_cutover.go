@@ -19,9 +19,9 @@ func runFirstCorootClickHouseCutover(ctx context.Context, c client, run, source 
 	return journal.execute(ctx, disks)
 }
 
-func resumeCorootClickHouseCutover(ctx context.Context, c client, run, source, prior string, ordinal int,
-	confirmation string, disks []cnpgRecoveryDiskBinding) (corootClickHouseCutoverRecord, error) {
-	journal, err := bindInterruptedClickHouseCutover(ctx, c, run, source, prior, ordinal, confirmation, false)
+func resumeCorootClickHouseCutover(ctx context.Context, c client, run string, input corootClickHouseCutoverInput,
+	disks []cnpgRecoveryDiskBinding) (corootClickHouseCutoverRecord, error) {
+	journal, err := bindInterruptedClickHouseCutover(ctx, c, run, input, false)
 	if err != nil {
 		return journal.record, err
 	}
@@ -31,9 +31,10 @@ func resumeCorootClickHouseCutover(ctx context.Context, c client, run, source, p
 	return journal.execute(ctx, disks)
 }
 
-func bindInterruptedClickHouseCutover(ctx context.Context, c client, run, source, prior string, ordinal int,
-	confirmation string, rollback bool) (corootClickHouseCutoverJournal, error) {
+func bindInterruptedClickHouseCutover(ctx context.Context, c client, run string, input corootClickHouseCutoverInput,
+	rollback bool) (corootClickHouseCutoverJournal, error) {
 	var none corootClickHouseCutoverJournal
+	source, prior, ordinal, confirmation := input.RuntimeSource, input.Prior, input.Ordinal, input.Confirmation
 	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || run == prior ||
 		!benchmarkRunPattern.MatchString(prior) || ordinal < 0 || ordinal > 1 || !retentionDigest.MatchString(confirmation) {
 		return none, errCorootClickHouseCutover
@@ -54,11 +55,19 @@ func bindInterruptedClickHouseCutover(ctx context.Context, c client, run, source
 	if (rollback && (!record.canReopenOriginal() || record.Rollback == "source-ready")) || (!rollback && record.Rollback != "") {
 		return none, errCorootClickHouseCutover
 	}
-	previous, err := previousMigrationRun(ctx, c, prior, record.AttemptSource)
-	if err != nil || text(previous, "path") != ".github/workflows/prepare-longhorn-v2-node.yaml" {
+	const workflowPath = ".github/workflows/prepare-longhorn-v2-node.yaml"
+	workflowSource := record.attemptWorkflowSource()
+	previous, err := readFinishedMigrationRun(ctx, c, prior, workflowSource)
+	if err != nil || previous.Path != workflowPath {
 		return none, errors.Join(err, errCorootClickHouseCutover)
 	}
-	switch text(previous, "conclusion") {
+	if previous.Attempt != 1 {
+		previous, err = readFinishedMigrationRunAttempt(ctx, c, prior, workflowSource, true)
+		if err != nil || previous.Path != workflowPath {
+			return none, errors.Join(err, errCorootClickHouseCutover)
+		}
+	}
+	switch previous.Conclusion {
 	case "failure", "cancelled", "timed_out":
 	default:
 		return none, errCorootClickHouseCutover
@@ -70,6 +79,7 @@ func bindInterruptedClickHouseCutover(ctx context.Context, c client, run, source
 	journal := corootClickHouseCutoverJournal{client: c, identity: benchmarkIdentity(cm), record: record}
 	continued := record
 	continued.AttemptRun, continued.AttemptSource = run, source
+	continued.AttemptDispatchSource = input.DispatchSource
 	if err := journal.write(ctx, continued); err != nil {
 		return journal, err
 	}

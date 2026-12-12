@@ -18,7 +18,7 @@ resources:
   - ../../../bases/infrastructure/controllers/khoist/
   - agents/
   # Verify the copied sign-in with a separate Job that Flux can prune on rollback.
-  - agents/codex-subscription/probe-v2/
+  - agents/codex-subscription/job-probe.yaml
   # Re-adopt the retained release without activating a runner. Suspension does
   # not drain an installed scale set; runtime acceptance remains a separate gate.
   - retained-ksail-analysis/
@@ -42,9 +42,8 @@ resources:
   # `infrastructure` layer (not `infrastructure/controllers/`) because these are
   # pkg.crossplane.io CRs that need the Crossplane CRDs the core HelmRelease in
   # controllers/crossplane/ installs first — same controller-then-CR ordering as
-  # Coroot/Flagger. Establishes the namespaced github CRDs the github-config app
-  # (bases/apps/github-config/) consumes. Prod-only (Crossplane is Hetzner-only).
-  - crossplane/
+  # Coroot/Flagger. Installs the CRDs used by the infrastructure tenants.
+  - ../../../bases/infrastructure/crossplane/
   # Native admission guard for the EKS CI identity (platform#6270).
   - ci-identity/
   # external-dns lives in this `infrastructure` layer (not

@@ -526,13 +526,6 @@ jobs:
               - 'scripts/probe-cilium-externalauth-crossnode.sh'
               - 'scripts/tests/test-probe-cilium-externalauth-crossnode.sh'
               - '.github/workflows/probe-cilium-externalauth-crossnode.yaml'
-              # The #5448 denied-peer probe, its test and its workflow are one contract:
-              # the test pins what the probe may write to production, that it cleans
-              # up, and that no address reaches the public log.
-              - 'scripts/probe-gateway-denied-peer.sh'
-              - 'scripts/tests/test-probe-gateway-denied-peer.sh'
-              - 'scripts/tests/gateway-denied-peer-wire/**'
-              - '.github/workflows/probe-gateway-denied-peer.yaml'
               - 'scripts/generate-kubescape-exceptions/**'
               - 'scripts/tests/test-kubescape-self-hosted-scan-persistence.sh'
               - 'scripts/tests/test-kubescape-storage-hotfix.sh'
@@ -681,7 +674,7 @@ jobs:
               - 'scripts/tests/test-flux-strict-substitution.sh'
               - 'scripts/tests/test-codex-engineer-lane.sh'
               - 'scripts/tests/test-verify-agent-flux-handoff.sh'
-              - 'scripts/verify-agent-flux-handoff.sh'
+              - 'scripts/verify-flux-handoff.sh'
               - 'scripts/tests/test-codex-egress-proxy.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
@@ -1164,9 +1157,8 @@ jobs:
           go test ./scripts/validate-ksail-pins
           go run ./scripts/validate-ksail-pins
 
-      # The read-only shared-catalogue coverage proof still uses this evaluator.
-      - name: 💒 Validate Wedding backup catalogue evaluator
-        run: go test ./scripts/mirror-wedding-backup-catalogue
+      - name: 💒 Validate Wedding backup coverage evaluator
+        run: go test ./scripts/evaluate-wedding-backup-coverage
 
       - name: 💒 Validate isolated Wedding bootstrap proof
         run: go test ./scripts/verify-wedding-backup-bootstrap
@@ -1189,7 +1181,7 @@ jobs:
             | sha256sum --check
           tar --extract --gzip --file "$native_hubble/hubble.tar.gz" --directory "$native_hubble"
           export HUBBLE_TEST_BIN="$native_hubble/hubble"
-          go test -race ./internal/hubblepolicy ./scripts/verify-arc-transport ./scripts/diagnose-email-startup
+          go test -race ./internal/hubblepolicy ./scripts/verify-arc-transport
           shellcheck scripts/verify-arc-transport.sh scripts/tests/test-verify-arc-transport.sh
           bash scripts/tests/test-verify-arc-transport.sh
 
@@ -2571,15 +2563,6 @@ jobs:
           shellcheck scripts/probe-cilium-externalauth-crossnode.sh scripts/tests/test-probe-cilium-externalauth-crossnode.sh
           bash scripts/tests/test-probe-cilium-externalauth-crossnode.sh
 
-      - name: 🚧 Validate Gateway denied-peer probe
-        if: needs.changes.outputs.k8s == 'true'
-        # The probe needs prod, runs only on dispatch and writes while it runs. Its
-        # test pins verdicts and cleanup, then executes both rendered transport modes with
-        # real curl and synthetic loopback HTTP/TLS peers.
-        run: |
-          shellcheck scripts/probe-gateway-denied-peer.sh scripts/tests/test-probe-gateway-denied-peer.sh
-          bash scripts/tests/test-probe-gateway-denied-peer.sh
-
       - name: 🔐 Validate Cilium mutual-auth policy scope
         if: needs.changes.outputs.k8s == 'true'
         # An authentication stanza is still an allow rule. Reject a cluster-wide
@@ -2890,7 +2873,7 @@ jobs:
         # checks its rendered limits: suspended, one run at a time, the sign-in out
         # of logs and transcripts, the named hosts only, and no per-token route.
         run: |
-          shellcheck scripts/tests/test-codex-engineer-lane.sh scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-agent-flux-handoff.sh
+          shellcheck scripts/tests/test-codex-engineer-lane.sh scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-flux-handoff.sh
           bash scripts/tests/test-codex-engineer-lane.sh
           bash scripts/tests/test-verify-agent-flux-handoff.sh
           shellcheck scripts/tests/test-codex-egress-proxy.sh

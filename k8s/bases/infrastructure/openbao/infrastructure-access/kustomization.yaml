@@ -1,0 +1,17 @@
+# Access required before apps can reconcile. The OpenBao bootstrap Job
+# provides Crossplane's sign-in after the server is ready.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - service-account.yaml
+  - vault-dynamic-secret.yaml
+  - external-secret.yaml
+  - provider-config.yaml
+  - policy-infra-aws-readonly.yaml
+  - policy-infra-unifi-readonly.yaml
+  - policy-infra-email-drift-readonly.yaml
+  - policy-infra-email-storage-readonly.yaml
+  - auth-backend-role-aws.yaml
+  - auth-backend-role-unifi.yaml
+  - auth-backend-role-email-drift-check.yaml
+  - auth-backend-role-email-storage.yaml

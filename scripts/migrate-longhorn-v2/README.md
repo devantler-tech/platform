@@ -946,7 +946,13 @@ metadata records gone and the original checkpoint still present.
 
 For an interrupted attempt, use
 `resume-coroot-clickhouse-v2:<ordinal>:<digest>:<prior-run>` with the exact
-terminal run ID. When the original claim still has its exact bound provider
+terminal run ID. Once the workflow holds the production lock, it authenticates
+the current production artifact and verifies the native roots before binding
+the next attempt. It can follow a newer signed main only when the reviewed
+recovery and storage inputs match. The journal separately records the workflow
+revision when the selected runtime revision differs.
+
+When the original claim still has its exact bound provider
 PV, `rollback-coroot-clickhouse-v2:<ordinal>:<digest>:<prior-run>` can reopen
 that member on the preserved disk. The rollback keeps the staged volume for
 inspection. A later cutover requires a newly verified destination.

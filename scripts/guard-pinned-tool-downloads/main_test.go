@@ -269,6 +269,12 @@ func repositoryDownloads(t *testing.T) []download {
 	return out
 }
 
+// These minimums catch a scan that misses workflow files. Change them with the workflows when downloads are removed.
+const (
+	minimumPinnedDownloads  = 45
+	minimumKubectlDownloads = 29
+)
+
 // Every pinned tool download in the workflows retries within bounds, and the same step checks the
 // checksum after it.
 func TestEveryPinnedToolDownloadRetriesWithinBounds(t *testing.T) {
@@ -286,12 +292,8 @@ func TestEveryPinnedToolDownloadRetriesWithinBounds(t *testing.T) {
 			t.Errorf("%s: %s\n  %s", d.where, p, d.statement)
 		}
 	}
-	// The scope is not allowed to go quiet: these counts are what the workflows hold. A drop
-	// means the scan lost them, unless the same change deleted those workflows and lowers them.
-	// Retiring the four retained-email workflows removes four pinned kubectl downloads from
-	// main's coverage floors of 44 pinned downloads and 35 kubectl downloads.
-	if pinned < 40 || kubectl < 31 {
-		t.Fatalf("found %d pinned downloads (%d kubectl); expected at least 40 (31): the scan is not seeing the workflows", pinned, kubectl)
+	if pinned < minimumPinnedDownloads || kubectl < minimumKubectlDownloads {
+		t.Fatalf("found %d pinned downloads (%d kubectl); expected at least %d (%d): the scan may be missing workflows", pinned, kubectl, minimumPinnedDownloads, minimumKubectlDownloads)
 	}
 	t.Logf("pinned tool downloads checked: %d (%d kubectl)", pinned, kubectl)
 }
@@ -445,7 +447,7 @@ func TestChecksumMismatchFailsOnceAndIsNeverRetried(t *testing.T) {
 		})
 		ran++
 	}
-	if ran < 31 {
-		t.Fatalf("exercised %d kubectl downloads; expected at least 31", ran)
+	if ran < minimumKubectlDownloads {
+		t.Fatalf("exercised %d kubectl downloads; expected at least %d", ran, minimumKubectlDownloads)
 	}
 }

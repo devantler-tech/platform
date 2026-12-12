@@ -3,20 +3,21 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../base
-  - flux-kustomization-testkube-dependencies.yaml
-  - flux-kustomization-testkube.yaml
+  - flux-kustomization-infrastructure-controllers-testkube-dependencies.yaml
+  - flux-kustomization-infrastructure-controllers-testkube.yaml
   - flux-kustomization-bootstrap-tests.yaml
   - flux-kustomization-infrastructure-controllers-tests.yaml
+  - flux-kustomization-infrastructure-tenants.yaml
   - flux-kustomization-infrastructure-tests.yaml
   - flux-kustomization-apps-tests.yaml
   # Production-only leaf health signal; nothing depends on it (platform#6269).
-  - flux-kustomization-platform-health.yaml
+  - flux-kustomization-apps-platform-health.yaml
   # Production-only leaf that applies the GitHub token broker's pods, so a
   # broker without its keys never gates `apps` (#6605).
-  - flux-kustomization-github-broker.yaml
+  - flux-kustomization-apps-github-broker.yaml
   # Production-only leaf that keeps the workloads' GitHub tokens fresh, so a
   # broker that gives none never gates `apps` (#6606).
-  - flux-kustomization-github-tokens.yaml
+  - flux-kustomization-apps-github-tokens.yaml
 
 # Template inputs for this cluster. cluster-meta drives the replacements
 # below; it is annotated local-config and never applied to the cluster.
@@ -30,6 +31,15 @@ patches:
       data:
         cluster_name: prod
         provider: hetzner
+  - patch: |
+      apiVersion: kustomize.toolkit.fluxcd.io/v1
+      kind: Kustomization
+      metadata:
+        name: apps
+        namespace: flux-system
+      spec:
+        dependsOn:
+          - name: infrastructure-tenants
   # Prod has heavier components (Longhorn, Coroot's operator + ClickHouse +
   # Prometheus, etc.) that need more time to reconcile than the 3m base
   # timeout allows; adding margin gives the full chain

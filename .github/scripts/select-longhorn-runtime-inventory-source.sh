@@ -26,6 +26,21 @@ case "${LONGHORN_V2_OPERATION:-}" in
       refuse 'the exact database proof observation is required'
     observation_input=scripts/resolve-prod-convergence
     ;;
+  observe-rustfs-v2)
+    [[ -z "${LONGHORN_V2_NODE:-}" && -z "${LONGHORN_V2_DATABASE:-}" &&
+      "${LONGHORN_V2_CONFIRM:-}" == observe-rustfs-v2 ]] ||
+      refuse 'the exact RustFS observation confirmation is required'
+    ;;
+  stage-rustfs-v2)
+    [[ -z "${LONGHORN_V2_NODE:-}" && -z "${LONGHORN_V2_DATABASE:-}" &&
+      "${LONGHORN_V2_CONFIRM:-}" =~ ^stage-rustfs-v2:[0-9a-f]{64}$ ]] ||
+      refuse 'the exact RustFS observation digest is required'
+    ;;
+  resume-coroot-clickhouse-v2)
+    [[ -z "${LONGHORN_V2_DATABASE:-}" &&
+      "${LONGHORN_V2_CONFIRM:-}" =~ ^resume-coroot-clickhouse-v2:[01]:[0-9a-f]{64}:[1-9][0-9]{0,18}$ ]] ||
+      refuse 'the exact ClickHouse member, observation digest and interrupted run are required'
+    ;;
   resume-fleetdm-mysql-v2)
     [[ -z "${LONGHORN_V2_DATABASE:-}" && "${LONGHORN_V2_CONFIRM:-}" =~ ^resume-fleetdm-mysql-v2:[1-9][0-9]{0,18}$ ]] ||
       refuse 'the exact FleetDM recovery run is required'
@@ -80,13 +95,28 @@ if [[ "$LONGHORN_V2_OPERATION" == resume-fleetdm-mysql-v2 ]]; then
     ':(exclude)scripts/tests/test-umami-provisioning-bootstrap.sh' ||
     refuse 'the tested FleetDM writer or production scope changed'
 else
+  storage_inputs=()
+  case "$LONGHORN_V2_OPERATION" in
+    stage-rustfs-v2 | observe-rustfs-v2)
+      storage_inputs=(scripts/resolve-prod-convergence ksail.prod.yaml
+        k8s/clusters/prod k8s/bases/infrastructure/substrate k8s/providers/hetzner/infrastructure)
+      ;;
+    resume-coroot-clickhouse-v2)
+      storage_inputs=(scripts/resolve-prod-convergence ksail.prod.yaml
+        k8s/clusters/base k8s/clusters/prod k8s/bases/infrastructure/cluster-policies
+        k8s/bases/infrastructure/coroot k8s/bases/infrastructure/controllers/coroot
+        k8s/bases/infrastructure/controllers/cilium k8s/bases/infrastructure/controllers/velero
+        k8s/bases/infrastructure/velero k8s/providers/hetzner/infrastructure)
+      ;;
+  esac
   checkout_git diff --quiet --no-ext-diff "$original" "$current" -- \
     .github/workflows/prepare-longhorn-v2-node.yaml \
     .github/scripts/select-longhorn-runtime-inventory-source.sh .github/scripts/setup-talosctl.sh .github/scripts/release-asset-download.sh \
     scripts/verify-prod-recovery-source.sh \
     scripts/use-prod-stable-api-endpoint.sh \
-    scripts/migrate-longhorn-v2 internal vendor go.mod go.sum go.work go.work.sum ${observation_input:+"$observation_input"} ||
-    refuse 'the current reader or its protected workflow differs from the tested revision'
+    scripts/migrate-longhorn-v2 internal vendor go.mod go.sum go.work go.work.sum ${observation_input:+"$observation_input"} \
+    ${storage_inputs[@]+"${storage_inputs[@]}"} ||
+    refuse 'the operation or its protected inputs differ from the tested revision'
 fi
 checkout_git switch --quiet --detach "$current" || refuse 'cannot bind the runner checkout to current main'
 printf '%s\n' "$current"

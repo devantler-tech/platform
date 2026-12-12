@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
 # Copy the production SOPS key set (the prod environment's SOPS_AGE_KEY) into
 # flux-system/sops-age, the Secret Flux decrypts this repository's encrypted
-# files with. A deploy does not rewrite that Secret: KSail writes it only when
-# it creates the cluster. Run this after changing SOPS_AGE_KEY, for example to
-# add a key or to retire one.
+# files with. KSail writes the Secret when it creates the cluster or sets up
+# Flux again. Use this script to sync SOPS_AGE_KEY after adding or retiring a key.
 #
-# Nothing is written unless SOPS_AGE_KEY opens the data key of every encrypted
-# file in this checkout outside k8s/clusters/local, so the cluster can always
-# decrypt what main deploys, and unless no Flux Kustomization that decrypts is
-# suspended. The
-# Secret is replaced as a whole, then read back and compared. Every Flux
-# Kustomization that decrypts with it is then asked to reconcile, and the run
-# waits until each has handled that request and is Ready, which proves the
-# cluster decrypts with the keys it now holds.
+# Before writing, verify that SOPS_AGE_KEY opens the data key of every encrypted
+# file under k8s/, excluding k8s/clusters/local, and that none of the Flux
+# Kustomizations using the Secret are suspended. The script replaces it and
+# compares the readback. It asks every Flux Kustomization that uses the Secret
+# to reconcile and waits for each to report Ready on that request. This proves
+# Flux can decrypt with the keys it now holds.
 #
 # Usage: sync-flux-sops-key.sh <work dir>
 #   The work dir is a private tmpfs directory the caller removes. It reads:
@@ -26,7 +23,10 @@ set -Eeuo pipefail
 umask 077
 stage=input
 fail() {
-  printf 'FLUX_SOPS_KEY=UNVERIFIED stage=%s\n' "$stage" >&2
+  # A failed command substitution also triggers the parent's ERR trap.
+  if ((BASH_SUBSHELL == 0)); then
+    printf 'FLUX_SOPS_KEY=UNVERIFIED stage=%s\n' "$stage" >&2
+  fi
   exit 2
 }
 trap 'fail' ERR
