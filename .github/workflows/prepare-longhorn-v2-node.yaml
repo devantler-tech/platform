@@ -588,7 +588,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           # A code-only main can legitimately keep the previous signed artifact.
-          fetch-depth: ${{ (inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2') && 64 || 1 }}
+          fetch-depth: ${{ (inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2') && 64 || 1 }}
       - name: Require current main
         id: recovery-source
         shell: bash
@@ -601,6 +601,7 @@ jobs:
                 "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ||
                 "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ||
                 "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2 ||
+                "${LONGHORN_V2_OPERATION}" == resume-coroot-clickhouse-v2 ||
                 "${LONGHORN_V2_OPERATION}" == resume-fleetdm-mysql-v2 ]]; then
             source_sha="$(bash .github/scripts/select-longhorn-runtime-inventory-source.sh)"
             ./scripts/verify-prod-recovery-source.sh "${source_sha}"
@@ -613,6 +614,8 @@ jobs:
               printf 'LONGHORN_RUSTFS_STAGE_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2 ]]; then
               printf 'LONGHORN_RUSTFS_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+            elif [[ "${LONGHORN_V2_OPERATION}" == resume-coroot-clickhouse-v2 ]]; then
+              printf 'LONGHORN_CLICKHOUSE_RESUME_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" == resume-fleetdm-mysql-v2 ]]; then
               printf 'LONGHORN_FLEETDM_RESUME_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             else
@@ -662,7 +665,7 @@ jobs:
         run: ./scripts/use-prod-stable-api-endpoint.sh
       - name: Authenticate the active production artifact for the selected source
         id: recovery-release
-        if: ${{ inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' }}
+        if: ${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -775,6 +778,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_CLICKHOUSE_RESUME_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          LONGHORN_CLICKHOUSE_RESUME_DIGEST: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Observe or expand the scoped Coroot ClickHouse source
         if: ${{ inputs.operation == 'observe-coroot-v2-clickhouse-expansion' || inputs.operation == 'expand-coroot-v2-clickhouse-source' }}
