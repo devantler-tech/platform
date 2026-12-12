@@ -18,21 +18,29 @@ func TestClickHouseServingPeerVerifiesAllReplicatedTablesDuringOneMemberStop(t *
 		ReadOnly: "0", SessionExpired: "0", PartsToCheck: "0", DelaySeconds: "0", LostParts: "0",
 		ActiveReplicas: 1, TotalReplicas: 2, QueueErrorAbsent: 1, KeeperErrorAbsent: 1,
 	}
-	if !corootClickHousePeerReplicasWritable(member, tables, []corootClickHouseReplica{healthy}) {
-		t.Fatal("the independently verified member must be allowed to serve while its peer is stopped")
+	if err := verifyCorootClickHousePeerReplicasWritable(member, tables, []corootClickHouseReplica{healthy}); err != nil {
+		t.Fatalf("the independently verified member must be allowed to serve while its peer is stopped: %v", err)
 	}
 	readOnly := healthy
 	readOnly.ReadOnly = "1"
 	foreign := healthy
 	foreign.Replica = "coroot-clickhouse-shard-0-0"
-	for _, replicas := range [][]corootClickHouseReplica{{readOnly}, {foreign}, {healthy, healthy}} {
-		if corootClickHousePeerReplicasWritable(member, tables, replicas) {
-			t.Fatal("a read-only, foreign or duplicated replica cannot prove the surviving member's service")
+	for _, trial := range []struct {
+		replicas []corootClickHouseReplica
+		reason   string
+	}{
+		{[]corootClickHouseReplica{readOnly}, "read-only or lacks a healthy Keeper session"},
+		{[]corootClickHouseReplica{foreign}, "unexpected table or Keeper identity"},
+		{[]corootClickHouseReplica{healthy, healthy}, "unexpected table or Keeper identity"},
+	} {
+		if err := verifyCorootClickHousePeerReplicasWritable(member, tables, trial.replicas); err == nil || !strings.Contains(err.Error(), trial.reason) {
+			t.Fatalf("the serving peer check did not report %q: %v", trial.reason, err)
 		}
 	}
 	tables = append(tables, corootClickHouseTable{Database: "fixture", Name: "metrics", Engine: "ReplicatedMergeTree"})
-	if corootClickHousePeerReplicasWritable(member, tables, []corootClickHouseReplica{healthy}) {
-		t.Fatal("every replicated table must have current serving proof")
+	if err := verifyCorootClickHousePeerReplicasWritable(member, tables, []corootClickHouseReplica{healthy}); err == nil ||
+		!strings.Contains(err.Error(), "replicated tables lack current proof") {
+		t.Fatalf("every replicated table must have current serving proof: %v", err)
 	}
 }
 
