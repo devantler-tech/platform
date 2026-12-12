@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+var errCorootClickHousePeerWorkPending = errors.New("the serving ClickHouse peer has recoverable queue work")
+
 func (j corootClickHouseCutoverJournal) verifyServingPeer(ctx context.Context) error {
 	_, err := j.readVerifiedServingPeer(ctx, false)
 	return err
@@ -75,11 +77,21 @@ func (j corootClickHouseCutoverJournal) readVerifiedServingPeer(ctx context.Cont
 	if err != nil {
 		return none, err
 	}
-	replicas, err := j.client.readCorootClickHouseReplicas(ctx, before, members, servingOnly)
-	if err != nil {
-		return none, fmt.Errorf("read the serving ClickHouse replication state: %w", err)
+	qualify := func() error {
+		replicas, err := j.client.readCorootClickHouseReplicas(ctx, before, members, servingOnly)
+		if err != nil {
+			return fmt.Errorf("read the serving ClickHouse replication state: %w", err)
+		}
+		return verifyCorootClickHousePeerReplicasWritable(before.Pod.Name, tables, replicas)
 	}
-	if err := verifyCorootClickHousePeerReplicasWritable(before.Pod.Name, tables, replicas); err != nil {
+	err = qualify()
+	if errors.Is(err, errCorootClickHousePeerWorkPending) {
+		if waitErr := waitForCorootClickHouseTransientFetch(ctx, j.client, before); waitErr != nil {
+			return none, fmt.Errorf("%w: %w", err, waitErr)
+		}
+		err = qualify()
+	}
+	if err != nil {
 		return none, err
 	}
 	if servingOnly != "" {
@@ -148,6 +160,7 @@ func verifyCorootClickHousePeerReplicasWritable(member string, tables []corootCl
 		}
 		expected[name] = row.Engine
 	}
+	var pending error
 	for _, row := range replicas {
 		name := table{row.Database, row.Name}
 		engine, exists := expected[name]
@@ -164,7 +177,11 @@ func verifyCorootClickHousePeerReplicasWritable(member string, tables []corootCl
 			return fmt.Errorf("the serving ClickHouse replica has unchecked or lost parts: %w", errCorootClickHouseCutover)
 		}
 		if reason := row.queueHoldReason(); reason != "" {
-			return fmt.Errorf("the serving ClickHouse replication queue is unqualified (%s): %w", reason, errCorootClickHouseCutover)
+			hold := fmt.Errorf("the serving ClickHouse replication queue is unqualified (%s): %w", reason, errCorootClickHouseCutover)
+			if !row.hasKeeperWorkToRecheck() {
+				return hold
+			}
+			pending = fmt.Errorf("%w: %w", errCorootClickHousePeerWorkPending, hold)
 		}
 		if _, err := strconv.ParseUint(row.DelaySeconds, 10, 64); err != nil {
 			return fmt.Errorf("the serving ClickHouse replica delay is unverified: %w", errCorootClickHouseCutover)
@@ -174,5 +191,5 @@ func verifyCorootClickHousePeerReplicasWritable(member string, tables []corootCl
 	if len(expected) != 0 {
 		return fmt.Errorf("some serving ClickHouse replicated tables lack current proof: %w", errCorootClickHouseCutover)
 	}
-	return nil
+	return pending
 }
