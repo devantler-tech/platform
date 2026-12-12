@@ -42,7 +42,7 @@ func (r rustFSCopyRecord) valid() bool {
 		r.Run == r.Stage.AttemptRun || !stageResourceMatches(r.StageID, rustFSStageRecordName, "longhorn-system") ||
 		!stageResourceMatches(r.Service, rustFSWorkload, rustFSNamespace) ||
 		r.Original.Claim != r.Stage.Original || r.Original.PV != r.Stage.OriginalPV ||
-		r.Original.Volume != r.Stage.OriginalVolume || !inventoryTarget.MatchString(r.Original.Node) ||
+		r.Original.Volume != r.Stage.OriginalVolume || !rustFSCopySourceWorker(r.Original.Node) ||
 		!postgresContainerID.MatchString(r.Original.Container) || r.Original.Generation == 0 ||
 		!stageResourceMatches(r.Original.Release, rustFSRelease, rustFSNamespace) ||
 		!stageResourceMatches(r.Original.Deployment, rustFSWorkload, rustFSNamespace) ||

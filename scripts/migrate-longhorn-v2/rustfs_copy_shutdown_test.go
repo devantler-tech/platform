@@ -31,7 +31,7 @@ func TestRustFSCopyShutdownFencePinsOneNativeDeletion(t *testing.T) {
 
 func TestRustFSCopyWitnessUsesOnlyTheOriginalClaim(t *testing.T) {
 	r := rustFSDetachedCopyFixture()
-	serving := rustFSSource{Node: "prod-worker-2", Claim: r.Original, PV: r.OriginalPV,
+	serving := rustFSSource{Node: "autoscale-longhorn-v1-1234567890abcdef", Claim: r.Original, PV: r.OriginalPV,
 		Volume: r.OriginalVolume, Container: "containerd://" + strings.Repeat("a", 64)}
 	pod, err := rustFSMutationMarkerPod(r, serving, "12345678907", strings.Repeat("c", 40))
 	if err != nil {
@@ -44,9 +44,15 @@ func TestRustFSCopyWitnessUsesOnlyTheOriginalClaim(t *testing.T) {
 		text(pod, "spec", "nodeSelector", "kubernetes.io/hostname") != serving.Node {
 		t.Fatal("the marker reader must use only the exact original on its serving node")
 	}
-	serving.Claim = r.Claim
-	if _, err := rustFSMutationMarkerPod(r, serving, "12345678907", strings.Repeat("c", 40)); err == nil {
+	foreign := serving
+	foreign.Claim = r.Claim
+	if _, err := rustFSMutationMarkerPod(r, foreign, "12345678907", strings.Repeat("c", 40)); err == nil {
 		t.Fatal("a different claim must not qualify as the native shutdown witness")
+	}
+	foreign = serving
+	foreign.Node = "autoscale-cx43-1234567890abcdef"
+	if _, err := rustFSMutationMarkerPod(r, foreign, "12345678907", strings.Repeat("c", 40)); err == nil {
+		t.Fatal("an unrelated autoscaler worker must not qualify as a source")
 	}
 }
 

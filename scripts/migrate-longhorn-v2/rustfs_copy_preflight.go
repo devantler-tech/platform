@@ -88,6 +88,13 @@ func (c client) readRustFSCopyPreflight(ctx context.Context, completedStage, run
 		!slices.ContainsFunc(storage.Disks, func(d cnpgRecoveryDiskBinding) bool { return d.Node == stage.Node }) {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
+	if inventoryTemporaryNode.MatchString(original.Node) &&
+		!slices.ContainsFunc(storage.Disks, func(d cnpgRecoveryDiskBinding) bool { return d.Node == original.Node }) {
+		return zero, errRustFSCopy
+	}
+	if err := verifyKeeperCopyHostname(ctx, c, original.Node); err != nil {
+		return zero, err
+	}
 	if err := c.verifyV2StageConsumers(ctx, rustFSNamespace, rustFSClaim, original.Pod, errRustFSCopy); err != nil {
 		return zero, err
 	}
@@ -112,4 +119,8 @@ func (c client) readRustFSCopyPreflight(ctx context.Context, completedStage, run
 		return zero, errors.Join(err, errRustFSCopy)
 	}
 	return rustFSCopyPreflight{StageID: benchmarkIdentity(cm), Service: benchmarkIdentity(service), Stage: stage, Original: original, ObjectWitness: witness, Backup: backup}, nil
+}
+
+func rustFSCopySourceWorker(name string) bool {
+	return inventoryTarget.MatchString(name) || inventoryTemporaryNode.MatchString(name)
 }

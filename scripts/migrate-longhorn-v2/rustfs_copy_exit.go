@@ -12,7 +12,7 @@ func rustFSOwnsOriginalPod(pod object, original rustFSSource) bool {
 		benchmarkIdentity(pod) == original.Pod && original.Pod.Namespace == rustFSNamespace &&
 		isolationUID.MatchString(original.Pod.UID) && isolationUID.MatchString(original.ReplicaSet.UID) &&
 		original.ReplicaSet.Namespace == rustFSNamespace && text(pod, "spec", "nodeName") == original.Node &&
-		inventoryTarget.MatchString(original.Node) && rustFSDataMount(valueObject(pod, "spec")) &&
+		rustFSCopySourceWorker(original.Node) && rustFSDataMount(valueObject(pod, "spec")) &&
 		cnpgOperatorOwner(pod, "ReplicaSet", object{"metadata": object{"name": original.ReplicaSet.Name, "uid": original.ReplicaSet.UID}})
 }
 

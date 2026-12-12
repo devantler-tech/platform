@@ -11,7 +11,7 @@ import (
 func rustFSMutationMarkerPod(r rustFSStageRecord, serving rustFSSource, run, source string) (object, error) {
 	if !r.valid() || !r.Detached || !validBenchmarkOwner(run, source) || run == r.Run || run == r.AttemptRun ||
 		serving.Claim != r.Original || serving.PV != r.OriginalPV || serving.Volume != r.OriginalVolume ||
-		!inventoryTarget.MatchString(serving.Node) || !postgresContainerID.MatchString(serving.Container) {
+		!rustFSCopySourceWorker(serving.Node) || !postgresContainerID.MatchString(serving.Container) {
 		return nil, errRustFSCopy
 	}
 	const script = `set -euo pipefail
