@@ -75,10 +75,13 @@ a snapshot and none is available, the restore guard refuses re-initialization.
 
 ## What stays in the `vault-config` Job
 
-The rest of OpenBao's configuration is Crossplane managed resources in
-`k8s/providers/hetzner/apps/openbao/`, which the `apps` layer applies. Flux
-applies `apps` only once `infrastructure` is Ready, so the Job keeps exactly
-what a rebuild needs before then (monorepo#5328):
+Crossplane manages OpenBao configuration after the provider and API are ready
+in `infrastructure`. The `infrastructure-tenants` stage applies
+`k8s/bases/infrastructure/openbao/infrastructure-access/`, which contains the
+shared Crossplane connection and access for AWS, UniFi and Stalwart.
+The `apps` stage supplies the remaining configuration from
+`k8s/providers/hetzner/apps/openbao/`. The bootstrap Job configures what the
+cluster needs before Crossplane can take over (monorepo#5328):
 
 | What the Job writes | Why it cannot wait for Crossplane |
 | --- | --- |

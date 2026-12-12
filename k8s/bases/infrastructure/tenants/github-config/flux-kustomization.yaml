@@ -20,11 +20,8 @@ spec:
   wait: false
   # Immutable conflicts require an operator plan; individual Jobs opt into recreation.
   force: false
-  # Runs as the app SA: the GitHub managed resources are applied with only the
-  # namespace-scoped authority in rbac.yaml. This Kustomization is itself applied
-  # by the `apps` Flux Kustomization; it must NOT dependsOn it (deadlock) — it
-  # retries benignly until the provider (infrastructure layer) has established
-  # the namespaced CRDs.
+  # The tenant applies GitHub resources with its namespace-scoped Role after
+  # Crossplane and its provider APIs are ready.
   serviceAccountName: github-config
   sourceRef:
     kind: OCIRepository
