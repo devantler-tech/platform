@@ -1,0 +1,22 @@
+---
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: github-upstream
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/github-upstream
+spec:
+  forProvider:
+    backend: kubernetes
+    roleName: github-upstream
+    boundServiceAccountNames:
+      - github-upstream-secret-reader
+    boundServiceAccountNamespaces:
+      - agentic-engineer
+    tokenPolicies:
+      - github-upstream
+    tokenTtl: 900
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

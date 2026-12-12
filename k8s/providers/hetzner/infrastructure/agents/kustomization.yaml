@@ -19,9 +19,20 @@ resources:
   - model-proxy/
   - openai-api/
   - openai-subscription/
+  - github-upstream/
 transformers:
   - annotations-transformer-flux-handoff.yaml
 patches:
+  - target:
+      group: api.kagent.dev
+      version: v1alpha3
+      kind: Agent
+      namespace: agentic-engineer
+    patch: |-
+      - op: add
+        path: /spec/egressPolicyRefs/-
+        value:
+          name: github-upstream
   # Keep the protection metadata on the live placeholders while the token
   # refresher remains the only writer of their data.
   - target:
