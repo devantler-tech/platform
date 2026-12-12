@@ -12,3 +12,12 @@ patches:
       - op: add
         path: /spec/storage/storageClass
         value: longhorn-v2
+      - op: add
+        path: /spec/priorityClassName
+        value: hcloud-volume-workload
+      # CNPG compares container environments when deciding to replace a Pod.
+      - op: add
+        path: /spec/env
+        value:
+          - name: PLATFORM_DATABASE_PRIORITY_CLASS
+            value: hcloud-volume-workload
