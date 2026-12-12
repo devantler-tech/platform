@@ -58,7 +58,7 @@ to oauth2-proxy except these paths, which go straight to the server as before:
 | `/.well-known/jmap` | exact | The webmail, in the browser and on its server (its readiness check too). |
 | `/.well-known/caldav`, `/.well-known/carddav` | exact | Calendar and contact apps, and the webmail's server, to find `/dav`. |
 | `/.well-known/oauth-authorization-server` | exact | The webmail's server, to find the sign-in page. |
-| `/healthz/ready` | exact | `scripts/diagnose-email-startup`, which asks from outside. |
+| `/healthz/ready` | exact | Stalwart readiness for the approved webmail origin. |
 
 `/jmap` and `/dav` ask for a mailbox sign-in themselves (without one, the JMAP
 session document names no account). `/auth/token` takes only a code or token the
