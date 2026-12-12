@@ -15,8 +15,8 @@ patches:
     patch: |
       - op: add
         path: /spec/values/mysql/primary/persistence/storageClass
-        value: hcloud
-      # hcloud volumes must stay on the static workers that retain attachments.
+        value: longhorn-v2
+      # Keep MySQL's current placement through the storage cutover.
       - op: add
         path: /spec/postRenderers/0/kustomize/patches/-
         value:

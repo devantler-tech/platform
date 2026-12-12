@@ -77,14 +77,18 @@ func (c client) restoreFleetDMTemplateRollout(ctx context.Context, cm object) er
 }
 
 func (r fleetDMTemplateAdoptionRecord) ownsActiveV2HelmRelease(release object) bool {
+	return r.activeV2HelmRelease(release) &&
+		text(release, "metadata", "annotations", fleetDMPauseOwner) == r.Run+":"+r.Source &&
+		text(release, "metadata", "annotations", fleetDMFluxReconcile) == "disabled"
+}
+
+func (r fleetDMTemplateAdoptionRecord) activeV2HelmRelease(release object) bool {
 	suspend := value(release, "spec", "suspend")
 	generation, ok := nativeObservationUint(value(release, "metadata", "generation"))
 	observed, observedOK := nativeObservationUint(value(release, "status", "observedGeneration"))
 	status := valueObject(release, "status")
 	return r.Serving.matchesReleaseImage(release) && fleetDMExactHelmRelease(release, r.Release) &&
 		ok && observedOK && generation > 0 && generation == observed &&
-		text(release, "metadata", "annotations", fleetDMPauseOwner) == r.Run+":"+r.Source &&
-		text(release, "metadata", "annotations", fleetDMFluxReconcile) == "disabled" &&
 		text(release, "spec", "values", "mysql", "primary", "persistence", "storageClass") == "longhorn-v2" &&
 		(!r.ExplicitHelmSuspend && suspend == nil || r.ExplicitHelmSuspend && suspend == false) &&
 		conditionsTrue(status, "Ready") && !conditionsTrue(status, "Reconciling")

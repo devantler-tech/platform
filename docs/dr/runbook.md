@@ -379,12 +379,13 @@ decrypts is suspended, and it passes only when every such layer has reconciled a
 is Ready. A rebuild reads
 `SOPS_AGE_KEY` itself, so it works at every step below.
 
-1. Make the new key on your own machine and keep it in your password manager. Only
-   its public half goes into the repository; the private key goes only into the
-   `prod` environment's secret:
+1. Use age 1.3 or later to generate the hybrid production identity on your own
+   machine. Keep it in your password manager and put the public recipient in
+   the repository. Store the private identity in the `prod` environment's secret.
 
    ```bash
-   umask 077; age-keygen -o ~/prod-new.agekey
+   umask 077
+   age-keygen -pq -o ~/prod-new.agekey
    ```
 
 2. Set the `prod` environment's `SOPS_AGE_KEY` to the old and the new key, one per line.
