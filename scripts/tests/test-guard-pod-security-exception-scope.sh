@@ -53,7 +53,7 @@ assert_rc() { # <label> <expected> <actual>
 
 assert_mentions() { # <label> <needle>
   assertions=$((assertions + 1))
-  if grep -Fq -- "$2" <<< "$GUARD_OUT"; then
+  if grep -Fq -- "$2" <<<"$GUARD_OUT"; then
     printf '  ok   %s (names %s)\n' "$1" "$2"
   else
     printf '  FAIL %s: output does not name %s\n' "$1" "$2"
@@ -87,7 +87,7 @@ assert_mentions 'reports the unreached count' '13 namespace(s) unreached'
 # is the imageuid carve-out, asserted on the real files rather than a fixture.
 for ns in cert-manager keda; do
   assertions=$((assertions + 1))
-  if grep -Fq -- "$ns" <<< "$GUARD_OUT"; then
+  if grep -Fq -- "$ns" <<<"$GUARD_OUT"; then
     printf '  FAIL imageuid carve-out: %s was reported as a difference\n' "$ns"
     failures=$((failures + 1))
   else
