@@ -194,6 +194,7 @@ func TestRustFSEarlyRestoreRecoversOnlyAnIntendedMarker(t *testing.T) {
 			r.Phase, r.Marker = phase, benchmarkResource{}
 			r.MarkerTime, r.StopRequested, r.Exited = 0, 0, 0
 			r.ShutdownFence, r.ConsumerFence, r.PVFence = benchmarkFenceReceipt{}, benchmarkFenceReceipt{}, benchmarkFenceReceipt{}
+			r.HelmFence = benchmarkFenceReceipt{}
 			pod, err := rustFSMutationMarkerPod(r.Stage, r.Original, r.Run, r.Source)
 			if err != nil {
 				t.Fatal(err)

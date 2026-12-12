@@ -31,7 +31,7 @@ func runRustFSCopy(ctx context.Context, c client, run, source string, input rust
 			return err
 		}
 	}
-	const maxAdvances = 30
+	const maxAdvances = 36
 	for pass := range maxAdvances + 1 {
 		cm, err := c.get(ctx, "configmap", "longhorn-system", rustFSCopyJournalName, false)
 		if err != nil {

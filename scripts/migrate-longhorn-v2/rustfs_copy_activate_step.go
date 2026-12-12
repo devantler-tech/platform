@@ -288,6 +288,9 @@ func (c client) exposeRustFSVerifiedV2(ctx context.Context, cm object, r rustFSC
 	}); err != nil {
 		return err
 	}
+	if err := c.removeRustFSCopyFence(ctx, r, rustFSHelmProgressFence(r), r.HelmFence); err != nil {
+		return err
+	}
 	next := r
 	next.Phase = "serving-v2"
 	return c.advanceRustFSCopy(ctx, cm, r, next)

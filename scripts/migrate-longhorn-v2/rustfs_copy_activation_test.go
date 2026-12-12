@@ -209,6 +209,7 @@ func rustFSActivationFixture(t *testing.T) (object, rustFSCopyRecord) {
 		ShutdownFence: benchmarkFenceReceipt{PolicyUID: rustFSFixtureUID(18), BindingUID: rustFSFixtureUID(19)},
 		ConsumerFence: benchmarkFenceReceipt{PolicyUID: rustFSFixtureUID(20), BindingUID: rustFSFixtureUID(21)},
 		PVFence:       benchmarkFenceReceipt{PolicyUID: rustFSFixtureUID(32), BindingUID: rustFSFixtureUID(33)},
+		HelmFence:     benchmarkFenceReceipt{PolicyUID: rustFSFixtureUID(34), BindingUID: rustFSFixtureUID(35)},
 		Digest:        strings.Repeat("d", 64), ObjectWitness: strings.Repeat("e", 64), Phase: "activation-requested",
 		ReleaseSpec: strings.Repeat("f", 64),
 		Backup: rustFSBackupReceipt{

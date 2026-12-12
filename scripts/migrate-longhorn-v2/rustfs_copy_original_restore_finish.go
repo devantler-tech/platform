@@ -55,6 +55,9 @@ func (c client) finishRustFSOriginalRestore(ctx context.Context, cm object, r ru
 	if err := c.openRustFSService(ctx, r); err != nil {
 		return err
 	}
+	if err := c.removeRustFSCopyFence(ctx, r, rustFSHelmProgressFence(r), r.HelmFence); err != nil {
+		return err
+	}
 	if err := c.restoreRustFSOriginalRelease(ctx, r); err != nil {
 		return err
 	}

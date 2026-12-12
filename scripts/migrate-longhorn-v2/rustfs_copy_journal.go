@@ -22,6 +22,7 @@ type rustFSCopyRecord struct {
 	ReusedStage                            bool   `json:",omitempty"`
 	MarkerTime, StopRequested, Exited      int64
 	ShutdownFence, ConsumerFence, PVFence  benchmarkFenceReceipt
+	HelmFence                              benchmarkFenceReceipt `json:",omitzero"`
 	ActivationFence                        benchmarkFenceReceipt
 	RetainedClaimFence                     benchmarkFenceReceipt
 	ActivationReplicaSet, ServingPod       benchmarkResource
@@ -56,7 +57,7 @@ func (r rustFSCopyRecord) valid() bool {
 		r.MarkerTime != 0 && r.MarkerTime < start.Unix() {
 		return false
 	}
-	for _, proof := range [...]benchmarkFenceReceipt{r.ShutdownFence, r.ConsumerFence, r.PVFence, r.ActivationFence, r.RetainedClaimFence} {
+	for _, proof := range [...]benchmarkFenceReceipt{r.ShutdownFence, r.ConsumerFence, r.PVFence, r.HelmFence, r.ActivationFence, r.RetainedClaimFence} {
 		if proof.PolicyUID != "" && !isolationUID.MatchString(proof.PolicyUID) ||
 			proof.BindingUID != "" && (!isolationUID.MatchString(proof.BindingUID) ||
 				proof.PolicyUID == "" || proof.PolicyUID == proof.BindingUID) {
@@ -67,7 +68,7 @@ func (r rustFSCopyRecord) valid() bool {
 		return false
 	}
 	if r.StopRequested != 0 && (r.MarkerTime <= 0 || r.StopRequested < r.MarkerTime ||
-		r.ShutdownFence.BindingUID == "" || r.ConsumerFence.BindingUID == "" || r.PVFence.BindingUID == "") ||
+		r.ShutdownFence.BindingUID == "" || r.ConsumerFence.BindingUID == "" || r.PVFence.BindingUID == "" || r.HelmFence.BindingUID == "") ||
 		r.Exited != 0 && (r.StopRequested == 0 || r.Exited < r.StopRequested) {
 		return false
 	}
@@ -93,9 +94,9 @@ func (r rustFSCopyRecord) valid() bool {
 	}
 	switch r.Phase {
 	case "qualified":
-		return r.Marker == zero && r.stopFenceReceipts() == [3]benchmarkFenceReceipt{}
+		return r.Marker == zero && r.stopFenceReceipts() == [4]benchmarkFenceReceipt{}
 	case "marker-requested":
-		return r.MarkerTime == 0 && r.stopFenceReceipts() == [3]benchmarkFenceReceipt{}
+		return r.MarkerTime == 0 && r.stopFenceReceipts() == [4]benchmarkFenceReceipt{}
 	case "marker-observed":
 		return r.MarkerTime > 0 && r.StopRequested == 0
 	case "source-stop-requested":
@@ -195,6 +196,11 @@ func (r rustFSCopyRecord) accepts(next rustFSCopyRecord) bool {
 				return false
 			}
 			expected.PVFence = next.PVFence
+		case r.HelmFence != next.HelmFence:
+			if !extendRustFSCopyFence(r.HelmFence, next.HelmFence) {
+				return false
+			}
+			expected.HelmFence = next.HelmFence
 		default:
 			expected.Phase, expected.StopRequested = "source-stop-requested", next.StopRequested
 			expected.ObjectWitness = next.ObjectWitness

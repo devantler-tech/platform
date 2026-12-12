@@ -13,10 +13,11 @@ const (
 	rustFSShutdownPolicy = iota
 	rustFSConsumerPolicy
 	rustFSVolumePolicy
+	rustFSHelmPolicy
 )
 
-func (r rustFSCopyRecord) stopFenceReceipts() [3]benchmarkFenceReceipt {
-	return [3]benchmarkFenceReceipt{r.ShutdownFence, r.ConsumerFence, r.PVFence}
+func (r rustFSCopyRecord) stopFenceReceipts() [4]benchmarkFenceReceipt {
+	return [4]benchmarkFenceReceipt{r.ShutdownFence, r.ConsumerFence, r.PVFence, r.HelmFence}
 }
 
 func rustFSCopyPolicies(r rustFSCopyRecord) ([]object, error) {
@@ -28,7 +29,7 @@ func rustFSCopyPolicies(r rustFSCopyRecord) ([]object, error) {
 	if err != nil {
 		return nil, err
 	}
-	policies := []object{shutdown, consumer, rustFSVolumeAliasFence(r)}
+	policies := []object{shutdown, consumer, rustFSVolumeAliasFence(r), rustFSHelmProgressFence(r)}
 	for _, policy := range policies {
 		valueObject(policy, "metadata")["annotations"] = object{rustFSCopyOwner: r.Run + ":" + r.Source}
 	}
@@ -36,7 +37,7 @@ func rustFSCopyPolicies(r rustFSCopyRecord) ([]object, error) {
 }
 
 func (c client) advanceRustFSCopyFence(ctx context.Context, cm object, r rustFSCopyRecord, policy object, index int) error {
-	if r.Phase != "marker-observed" || index < rustFSShutdownPolicy || index > rustFSVolumePolicy {
+	if r.Phase != "marker-observed" || index < rustFSShutdownPolicy || index > rustFSHelmPolicy {
 		return errRustFSCopy
 	}
 	receipt, err := c.advanceRustFSFenceReceipt(ctx, r, policy, r.stopFenceReceipts()[index])
@@ -51,6 +52,8 @@ func (c client) advanceRustFSCopyFence(ctx context.Context, cm object, r rustFSC
 		next.ConsumerFence = receipt
 	case rustFSVolumePolicy:
 		next.PVFence = receipt
+	case rustFSHelmPolicy:
+		next.HelmFence = receipt
 	}
 	return c.advanceRustFSCopy(ctx, cm, r, next)
 }
@@ -169,6 +172,12 @@ func (c client) proveRustFSCopyFences(ctx context.Context, r rustFSCopyRecord, p
 						return probeRustFSShutdownAdmission(ctx, peer, address, r, live, policy)
 					case rustFSVolumePolicy:
 						return probeRustFSVolumeFence(ctx, peer, address, r, policy)
+					case rustFSHelmPolicy:
+						release, err := c.get(ctx, "helmrelease", rustFSNamespace, rustFSRelease, false)
+						if err != nil {
+							return err
+						}
+						return probeRustFSHelmProgress(ctx, peer, address, r, release, policy)
 					}
 					return probeRustFSConsumerAdmission(ctx, peer, address, r, policy)
 				})

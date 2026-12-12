@@ -384,6 +384,8 @@ type directAPIPeer struct {
 
 const directRustFSCopy directCreateScope = "rustfs-copy"
 
+const rustFSHelmStatusPath = "/apis/helm.toolkit.fluxcd.io/v2/namespaces/ate-system/helmreleases/substrate/status"
+
 var rustFSShutdownPodPath = regexp.MustCompile(`^/api/v1/namespaces/ate-system/pods/rustfs-[a-z0-9][a-z0-9-]{0,62}$`)
 
 func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -395,7 +397,9 @@ func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 		req.Header.Get("Content-Type") == "application/json" && peer.createScope.permits(req.URL.Path)
 	patch := req.Method == http.MethodPatch && (peer.createScope == "" || peer.createScope == directReclaimCreate ||
 		(peer.createScope == directOpenBaoStageRetirement && req.URL.RawPath == "" &&
-			req.Header.Get("Content-Type") == "application/json-patch+json" && openBaoStageReclaimPV.MatchString(req.URL.Path)))
+			req.Header.Get("Content-Type") == "application/json-patch+json" && openBaoStageReclaimPV.MatchString(req.URL.Path)) ||
+		(peer.createScope == directRustFSCopy && req.URL.RawPath == "" &&
+			req.Header.Get("Content-Type") == "application/json-patch+json" && req.URL.Path == rustFSHelmStatusPath))
 	remove := req.Method == http.MethodDelete && peer.createScope == directRustFSCopy && req.URL.RawPath == "" &&
 		req.Header.Get("Content-Type") == "application/json" && rustFSShutdownPodPath.MatchString(req.URL.Path)
 	allowed := patch || create || remove
