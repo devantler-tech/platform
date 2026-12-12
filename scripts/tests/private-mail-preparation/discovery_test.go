@@ -19,12 +19,17 @@ var clientAddressFilter = map[string]any{
 	},
 }
 
+func renderProductionMailInfrastructure(t *testing.T) []map[string]any {
+	t.Helper()
+	return append(render(t, "k8s/providers/hetzner/infrastructure"), render(t, productionInfrastructure)...)
+}
+
 // Every route to the mail server's client proxy must set the client address
 // itself, whichever names and paths it serves and however many backends a rule
 // has. A rule without a backend, such as a redirect, does not reach the proxy.
 func TestEveryMailRouteSetsTheClientAddress(t *testing.T) {
 	seen := map[string]bool{}
-	routes := append(render(t, productionInfrastructure), render(t, "k8s/providers/hetzner/apps")...)
+	routes := append(renderProductionMailInfrastructure(t), render(t, "k8s/providers/hetzner/apps")...)
 	for _, item := range routes {
 		metadata, _ := item["metadata"].(map[string]any)
 		if item["kind"] != "HTTPRoute" {
@@ -116,7 +121,7 @@ func TestMailDiscoveryServesOnlyItsDocuments(t *testing.T) {
 // unreadable to the Gateway. They admit routes from the mail namespace only, so no
 // other namespace can answer these names on the trusted certificate.
 func TestMailDiscoveryCertificateIsTheOnlyOneTheGatewayReads(t *testing.T) {
-	infrastructure := render(t, productionInfrastructure)
+	infrastructure := renderProductionMailInfrastructure(t)
 	certificate := mapping(t, object(t, infrastructure, "Certificate", "mail-discovery")["spec"])
 	if certificate["secretName"] != "mail-discovery-tls" || !reflect.DeepEqual(certificate["dnsNames"], []any{"autoconfig.devantler.tech", "mta-sts.devantler.tech"}) {
 		t.Fatalf("the discovery certificate must cover exactly the two names, got %v", certificate["dnsNames"])
@@ -179,7 +184,7 @@ func TestTheMTASTSRecordBelongsToTheDeclaredPolicy(t *testing.T) {
 		enforceFlag = "--mta-sts-enforce"
 		enforcing   = false
 	)
-	infrastructure := render(t, productionInfrastructure)
+	infrastructure := renderProductionMailInfrastructure(t)
 	want := []any{map[string]any{
 		"dnsName":    "_mta-sts.devantler.tech",
 		"recordTTL":  300,
@@ -248,7 +253,7 @@ func TestTheMTASTSRecordBelongsToTheDeclaredPolicy(t *testing.T) {
 
 func TestTLSReportsGoToTheApprovedAddress(t *testing.T) {
 	const recordName = "_smtp._tls.devantler.tech"
-	infrastructure := render(t, productionInfrastructure)
+	infrastructure := renderProductionMailInfrastructure(t)
 	reporting := object(t, infrastructure, "DNSEndpoint", "mail-tls-reports")
 	if namespace := mapping(t, reporting["metadata"])["namespace"]; namespace != "private-mail" {
 		t.Fatalf("TLS reporting must be owned by private-mail, got %v", namespace)

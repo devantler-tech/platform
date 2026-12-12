@@ -90,7 +90,7 @@ scripts/tests/production-authorization-rules.yaml
 scripts/tests/test-flux-force-safety.sh
 scripts/tests/test-pvc-prune-safety.sh
 scripts/use-prod-stable-api-endpoint.sh
-scripts/verify-agent-flux-handoff.sh
+scripts/verify-flux-handoff.sh
 scripts/verify-data-product-rollout.sh
 scripts/verify-gateway-routes-applied.sh
 scripts/verify-kubelet-config-readback.sh

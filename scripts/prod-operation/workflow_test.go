@@ -81,6 +81,54 @@ func operate(t *testing.T) (job, []byte) {
 	return j, raw
 }
 
+func TestProductionRecipientsMatchSOPS(t *testing.T) {
+	raw, err := os.ReadFile("../../.sops.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Rules []struct {
+			PathRegex string `yaml:"path_regex"`
+			Age       string
+		} `yaml:"creation_rules"`
+	}
+	if err := yaml.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	operateJob, _ := operate(t)
+	want := operateJob.Env["PROD_OPERATION_RECIPIENT"]
+	if !strings.HasPrefix(want, "age1pq1") || strings.Contains(want, ",") {
+		t.Fatal("production operation must use one hybrid age recipient")
+	}
+	for _, path := range []string{
+		"k8s/clusters/prod/bootstrap/secret-variables-gateway-receiver.enc.yaml",
+		"k8s/providers/hetzner/apps/mail/server/secret-settings.enc.yaml",
+	} {
+		var recipient string
+		for _, rule := range config.Rules {
+			matches, err := regexp.MatchString(rule.PathRegex, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if matches {
+				recipient = rule.Age
+				break
+			}
+		}
+		if recipient != want {
+			t.Errorf("production operation recipient differs from the effective SOPS rule for %s", path)
+		}
+	}
+	source, err := os.ReadFile("../gateway-receiver-binding/main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := regexp.MustCompile(`(?m)^const recipient = "([^"]+)"$`).FindSubmatch(source)
+	if len(binding) != 2 || string(binding[1]) != want {
+		t.Fatal("gateway receiver recipient differs from the production SOPS recipient")
+	}
+}
+
 func TestReusableWorkflowBoundary(t *testing.T) {
 	j, _ := operate(t)
 	w, _ := load(t, reusablePath)

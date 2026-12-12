@@ -32,20 +32,17 @@ Broadening coverage (VLANs/WLANs/firewall) and a cross-resource reference for
 
 | Piece                                                                                                                                                     | Path                                               |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| Provider install (prod): `Provider` + `DeploymentRuntimeConfig` + `ManagedResourceActivationPolicy`                                                       | `k8s/providers/hetzner/infrastructure/crossplane/` |
-| Tenant (ns, SA/RBAC, netpol, namespaced `SecretStore`, `ProviderConfig`, credential + WireGuard `ExternalSecret`s, `OCIRepository`, Flux `Kustomization`) | `k8s/providers/hetzner/apps/unifi/`                |
-| OpenBao read policy (`infra-unifi-readonly`), as a Crossplane `Policy`                                                                                    | `k8s/providers/hetzner/apps/openbao/`              |
-| Dedicated `unifi` auth role, as a Crossplane `AuthBackendRole`                                                                                            | `k8s/providers/hetzner/apps/openbao/`              |
+| Provider install (prod): `Provider` + `DeploymentRuntimeConfig` + `ManagedResourceActivationPolicy`                                                       | `k8s/bases/infrastructure/crossplane/` |
+| Tenant (ns, SA/RBAC, netpol, namespaced `SecretStore`, `ProviderConfig`, credential + WireGuard `ExternalSecret`s, `OCIRepository`, Flux `Kustomization`) | `k8s/bases/infrastructure/tenants/unifi/` |
+| OpenBao read policy (`infra-unifi-readonly`), as a Crossplane `Policy`                                                                                    | `k8s/bases/infrastructure/openbao/infrastructure-access/` |
+| Dedicated `unifi` auth role, as a Crossplane `AuthBackendRole`                                                                                            | `k8s/bases/infrastructure/openbao/infrastructure-access/` |
 | Placeholder seeding (Job)                                                                                                                                 | `k8s/bases/infrastructure/openbao/config/job.yaml` |
-| Registered in the apps overlay                                                                                                                            | `k8s/providers/hetzner/apps/kustomization.yaml`    |
+| Selected in the production infrastructure tenants | `k8s/providers/hetzner/infrastructure/tenants/kustomization.yaml` |
 
-It is a **regular tenant in the apps layer**, reconciled by the shared `apps`
-Flux Kustomization like wedding-app/github-config; the provider itself installs in
-the **infrastructure** layer (a `pkg.crossplane.io` `Provider` needs the Crossplane
-CRDs first — the same controller-then-CR ordering as `provider-upjet-github`). It
-lives in the **hetzner** overlay because it is prod-only: both the provider and the
-controller API it reaches are Hetzner-only, so the UniFi CRDs are absent on
-local/CI clusters. The provider declares **SafeStart**, so its
+Flux applies UniFi in `infrastructure-tenants`, after `infrastructure` installs
+the Crossplane provider. The tenant registration is shared in the base. The
+Hetzner overlay selects it because that environment configures the provider and
+the controller API it uses. The provider declares **SafeStart**, so its
 ManagedResourceDefinitions install inactive; the
 `managed-resource-activation-policy-unifi.yaml` activates only the namespaced
 (`*.unifi.m.crossplane.io`) `Client`/`TrafficRoute`/`Record` MRDs actually used.

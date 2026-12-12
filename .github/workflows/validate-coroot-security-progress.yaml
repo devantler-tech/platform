@@ -189,6 +189,12 @@ jobs:
     name: Exercise released Coroot dashboards and capture browser evidence
     needs: scope
     if: always() && !cancelled() && needs.scope.outputs.relevant != 'false'
+    # The merge-group and main jobs can get a runner in either order. The
+    # second job checks the first job's retained report after it releases the lock.
+    concurrency:
+      group: coroot-testkube-${{ github.sha }}
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -211,7 +217,7 @@ jobs:
           persist-credentials: false
 
       - name: Find a retained Coroot result for this revision
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'merge_group'
         id: merge-proof
         env:
           GH_TOKEN: ${{ github.token }}

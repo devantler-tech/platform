@@ -103,7 +103,8 @@ for change in \
   fi
 done
 
-kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps/business-site" |
+rendered_apps="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps")"
+printf '%s\n' "${rendered_apps}" |
   yq -o=json -I=0 '.' |
   jq -es --arg account business-site-stalwart-calendar '
     def resource($kind; $name):
@@ -237,7 +238,7 @@ for change in \
   fi
 done
 
-kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps/business-site" |
+printf '%s\n' "${rendered_apps}" |
   yq -o=json -I=0 '.' |
   jq -es '
     def resource($kind; $name):
@@ -301,7 +302,7 @@ kubectl kustomize "${root_dir}/k8s/clusters/prod" |
         .current==$cnpg_ready))
   ' >/dev/null || fail 'the production apps layer must verify CNPG readiness and the retired migration root must be absent'
 
-kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
+printf '%s\n' "${rendered_apps}" |
   yq -o=json -I=0 'select(.metadata.namespace == "business-site-dev")' |
   jq -es '
     def spec($kind; $name):
@@ -326,7 +327,7 @@ kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
       and .metadata.name!="business-site-dev-migration" and .metadata.name!="business-site-dev-migration-network")
   ' >/dev/null || fail 'the preview database and projected inputs must stay isolated'
 
-kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
+printf '%s\n' "${rendered_apps}" |
   yq -o=json -I=0 '.' |
   jq -es '
     def resource($namespace; $kind; $name):

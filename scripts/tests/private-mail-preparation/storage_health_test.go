@@ -10,12 +10,12 @@ import (
 // expressions for one observed claim state.
 type claimHealth struct{ current, failed cel.Program }
 
-func infrastructureClaimHealth(t *testing.T) claimHealth {
+func stalwartClaimHealth(t *testing.T) claimHealth {
 	t.Helper()
-	infrastructure := object(t, render(t, "k8s/clusters/prod"), "Kustomization", "infrastructure")
-	spec := mapping(t, infrastructure["spec"])
+	stalwart := object(t, render(t, "k8s/clusters/prod"), "Kustomization", "infrastructure-stalwart")
+	spec := mapping(t, stalwart["spec"])
 	if spec["wait"] != true {
-		t.Fatal("infrastructure health waiting must remain enabled")
+		t.Fatal("Stalwart health waiting must remain enabled")
 	}
 	var expression, failedExpression string
 	for _, item := range sequence(t, spec["healthCheckExprs"]) {
@@ -77,7 +77,7 @@ func (h claimHealth) assert(t *testing.T, metadata, claimSpec map[string]any, ph
 // Serving mail must instead wait for that same claim to bind. Evaluate the
 // rendered Flux expression against both rendered lifecycle states.
 func TestMailStorageHealthAcrossActivation(t *testing.T) {
-	health := infrastructureClaimHealth(t)
+	health := stalwartClaimHealth(t)
 	tests := []struct {
 		name, phase, path string
 		mutate            func(map[string]any, map[string]any)
@@ -131,7 +131,7 @@ func TestMailStorageHealthAcrossActivation(t *testing.T) {
 // sign that binding has started still waits for Bound. Production serves from
 // it, so there it must bind (#5387).
 func TestEncryptedMailStorageHealthAcrossServing(t *testing.T) {
-	health := infrastructureClaimHealth(t)
+	health := stalwartClaimHealth(t)
 	tests := []struct {
 		name, phase, path, claim string
 		mutate                   func(map[string]any, map[string]any)

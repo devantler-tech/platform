@@ -1,8 +1,6 @@
 ---
-# OpenBao's configuration as Crossplane managed resources, reconciled by
-# upbound-provider-vault (infrastructure/crossplane/provider-vault.yaml), in
-# place of the imperative vault-config Job (platform#7304). It lives in the apps
-# layer because the provider's CRDs are installed one layer earlier.
+# Crossplane-managed OpenBao configuration used by apps. The provider and
+# the shared connection are already available from the infrastructure stages.
 #
 # The Job keeps only what a rebuild needs before this layer applies; the
 # "What stays in the `vault-config` Job" section of docs/dr/openbao.md lists it
@@ -10,10 +8,6 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - service-account.yaml
-  - vault-dynamic-secret.yaml
-  - external-secret.yaml
-  - provider-config.yaml
   # One file per policy. Each name is also granted, by name, in the Job's
   # `openbao-crossplane` policy; a test keeps the two lists equal.
   - policy-app-actual-budget-readonly.yaml
@@ -37,13 +31,9 @@ resources:
   - policy-app-world-at-ruin.yaml
   - policy-business-site-smtp-seed.yaml
   - policy-infra-anthropic-readonly.yaml
-  - policy-infra-aws-readonly.yaml
   - policy-infra-email-aliases-readonly.yaml
-  - policy-infra-email-drift-readonly.yaml
-  - policy-infra-email-storage-readonly.yaml
   - policy-infra-github-broker.yaml
   - policy-infra-healthchecks-readonly.yaml
-  - policy-infra-unifi-readonly.yaml
   - policy-openbao-replacement-observer.yaml
   - policy-umami-db-rotator.yaml
   - policy-vault-admin.yaml
@@ -52,7 +42,6 @@ resources:
   - auth-backend-role-anthropic.yaml
   - auth-backend-role-app-world-at-ruin.yaml
   - auth-backend-role-ascoachingogvaner.yaml
-  - auth-backend-role-aws.yaml
   - auth-backend-role-bookkeeper-dev.yaml
   - auth-backend-role-bookkeeper-prod.yaml
   - auth-backend-role-business-site-icloud-calendar.yaml
@@ -61,14 +50,11 @@ resources:
   - auth-backend-role-business-site-smtp-seed.yaml
   - auth-backend-role-business-site-stalwart-calendar.yaml
   - auth-backend-role-business-site.yaml
-  - auth-backend-role-email-drift-check.yaml
-  - auth-backend-role-email-storage.yaml
   - auth-backend-role-github-broker.yaml
   - auth-backend-role-healthchecks.yaml
   - auth-backend-role-openbao-replacement-observer.yaml
   - auth-backend-role-umami-db-rotated.yaml
   - auth-backend-role-umami-db-rotator.yaml
-  - auth-backend-role-unifi.yaml
   - auth-backend-role-wedding-app.yaml
   # The Database secrets engine that rotates Umami's PostgreSQL logins: its
   # mount, the connection with the administrator password it uses, and the
