@@ -411,7 +411,7 @@ func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 func (scope directCreateScope) permits(path string) bool {
 	switch scope {
 	case directRustFSCopy:
-		return path == "/api/v1/namespaces/ate-system/pods"
+		return path == "/api/v1/namespaces/ate-system/pods" || path == "/api/v1/persistentvolumes"
 	case directReclaimCreate:
 		return path == "/api/v1/persistentvolumes" || path == "/api/v1/namespaces/longhorn-benchmark/persistentvolumeclaims"
 	case directUmamiCreate, directWeddingCreate, directIdentityCreate, directPortalCreate:

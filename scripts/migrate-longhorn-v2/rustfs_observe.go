@@ -192,6 +192,10 @@ type rustFSProcess struct {
 	Restarts  uint64
 }
 
+func rustFSUsesPinnedImage(imageID string) bool {
+	return imageID == rustFSImageID || imageID == "docker.io/"+rustFSImage
+}
+
 func rustFSRunningProcess(pod object) (rustFSProcess, error) {
 	statuses, _ := value(pod, "status", "containerStatuses").([]any)
 	if len(statuses) != 1 {
@@ -203,7 +207,7 @@ func rustFSRunningProcess(pod object) (rustFSProcess, error) {
 	started, err := time.Parse(time.RFC3339Nano, startedAt)
 	restarts, observed := nativeObservationUint(value(status, "restartCount"))
 	if text(status, "name") != rustFSWorkload || value(status, "ready") != true ||
-		text(status, "imageID") != rustFSImageID || !postgresContainerID.MatchString(container) || err != nil || !observed {
+		!rustFSUsesPinnedImage(text(status, "imageID")) || !postgresContainerID.MatchString(container) || err != nil || !observed {
 		return rustFSProcess{}, errRustFSSource
 	}
 	return rustFSProcess{Container: container, StartedAt: startedAt, Started: started, Restarts: restarts}, nil

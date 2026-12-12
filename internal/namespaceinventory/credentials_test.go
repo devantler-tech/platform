@@ -549,6 +549,7 @@ func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *te
 func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 	const rustFSPods = "/api/v1/namespaces/ate-system/pods"
 	const rustFSWriter = rustFSPods + "/rustfs-6d55dbc5dc-8sntt"
+	const volumes = "/api/v1/persistentvolumes"
 	const dry = "?dryRun=All"
 	const pods = "/api/v1/namespaces/umami/pods"
 	const claims = "/api/v1/namespaces/umami/persistentvolumeclaims"
@@ -574,6 +575,10 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		{http.MethodPatch, fleetPods + "/database", dry, "application/json-patch+json", directFleetDMCreate, false},
 		{http.MethodPost, rustFSPods, dry, "application/json", directRustFSCopy, true},
 		{http.MethodPost, rustFSPods, "", "application/json", directRustFSCopy, false},
+		{http.MethodPost, volumes, dry, "application/json", directRustFSCopy, true},
+		{http.MethodPost, volumes, "", "application/json", directRustFSCopy, false},
+		{http.MethodPost, volumes, dry, "text/plain", directRustFSCopy, false},
+		{http.MethodPatch, volumes + "/probe", dry, "application/json-patch+json", directRustFSCopy, false},
 		{http.MethodDelete, rustFSWriter, dry, "application/json", directRustFSCopy, true},
 		{http.MethodDelete, rustFSWriter, "", "application/json", directRustFSCopy, false},
 		{http.MethodDelete, rustFSWriter, dry, "text/plain", directRustFSCopy, false},

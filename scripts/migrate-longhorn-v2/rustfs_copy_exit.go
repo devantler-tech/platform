@@ -24,7 +24,7 @@ func rustFSOriginalContainer(pod object, original rustFSSource) object {
 	status, _ := statuses[0].(object)
 	restarts, known := nativeObservationUint(value(status, "restartCount"))
 	if !known || restarts != original.Restarts || text(status, "name") != rustFSWorkload ||
-		text(status, "imageID") != rustFSImageID || text(status, "containerID") != original.Container {
+		!rustFSUsesPinnedImage(text(status, "imageID")) || text(status, "containerID") != original.Container {
 		return nil
 	}
 	return status
