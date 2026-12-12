@@ -1,6 +1,28 @@
 #!/bin/sh
 # Shared startup checks for the portfolio's coding harnesses.
 
+lane_require_process_identity() (
+  export LC_ALL=C TZ=UTC
+  # The worktree guards identify a process by PID and start time, including in
+  # an all-process scan. Confirm both queries agree before a run can take a claim.
+  if start_time="$(ps -o lstart= -p "$$" 2>/dev/null)" &&
+    [ -n "${start_time}" ] &&
+    processes="$(ps -A -o pid= -o lstart= 2>/dev/null)" &&
+    printf '%s\n' "${processes}" | awk -v pid="$$" -v start="${start_time}" '
+      BEGIN { gsub(/[[:space:]]/, "", start) }
+      $1 == pid {
+        $1 = ""
+        gsub(/[[:space:]]/, "")
+        if ($0 != "" && $0 == start) found = 1
+      }
+      END { exit !found }
+    '; then
+    return 0
+  fi
+  echo 'agent bootstrap: cannot verify process start time for worktree claims' >&2
+  return 1
+)
+
 lane_prepare_checkout() (
   checkout=$1
   repo_url=$2

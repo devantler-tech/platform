@@ -909,6 +909,20 @@ codex_call() {
   fail 'a plan binding did not run app-server with its sign-in store'
 [[ "$(LANE_MEMORY_STORE_BINDINGS='[]' codex_call --version)" == "codex|--version|" ]] ||
   fail 'a call other than app-server did not reach Codex unchanged'
+mkdir "${work}/unsupported-ps"
+cat >"${work}/unsupported-ps/ps" <<'SH'
+#!/bin/sh
+exit 1
+SH
+chmod +x "${work}/unsupported-ps/ps"
+if refusal="$(PATH="${work}/unsupported-ps:${PATH}" LANE_MEMORY_STORE_BINDINGS='[]' \
+  STUB_BINDING="agentic-engineer ${role_store}" STUB_ARGS="${work}/unsupported-ps-args" \
+  STUB_WORKSPACE="${work}/unsupported-ps-cwd" LANE_PLUGIN_OCI="${native_image}" \
+  sh "${work}/codex" app-server --stdio 2>&1)"; then
+  fail 'a runner without process start times reached app-server'
+fi
+[[ ! -e "${work}/unsupported-ps-args" && "${refusal}" == 'agent bootstrap: cannot verify process start time for worktree claims' ]] ||
+  fail 'a missing process start time was not reported before inference'
 mkdir -p "${codex_checkout}/.codex"
 touch "${codex_checkout}/.codex/config.toml"
 rm "${work}/codex-args"

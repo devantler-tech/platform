@@ -7,6 +7,7 @@ if [ "${1:-}" = app-server ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
   lane_role="${lane_binding%% *}"
   # shellcheck source=scripts/kagent-harness/lane-bootstrap
   . /opt/kagent-lane/bootstrap
+  lane_require_process_identity
   plugin="$(lane_plugin_directory "${LANE_PLUGIN_OCI:-}")"
   case "${lane_role}" in
     agentic-engineer | agent-improver) ;;
