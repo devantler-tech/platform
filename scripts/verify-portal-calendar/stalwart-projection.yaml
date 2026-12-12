@@ -1,0 +1,19 @@
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: RUN_RESOURCE_NAME
+  namespace: business-site
+spec:
+  refreshPolicy: CreatedOnce
+  secretStoreRef:
+    name: business-site-stalwart-calendar
+    kind: SecretStore
+  target:
+    name: RUN_RESOURCE_NAME
+    creationPolicy: Owner
+    immutable: true
+  data:
+    - secretKey: stalwart-calendar.json
+      remoteRef:
+        key: apps/business-site/portal-calendar-stalwart
+        property: verification-json

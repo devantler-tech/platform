@@ -12,9 +12,10 @@ spec:
   # pods (see canary.yaml). The disruption controller sums the scales of every
   # controller this selector matches (umami-umami-primary + the scaled-to-0
   # canary Deployment), so maxUnavailable: 1 permits exactly one eviction at
-  # the steady state and stays 1-at-a-time during a rollout. The
-  # provision-tenants CronJob pods carry only app=umami-provision-tenants, so
-  # they are not caught by this selector.
+  # the steady state and stays 1-at-a-time during a rollout. The admin password
+  # rotation pods (the umami-provision-tenants CronJob and its bootstrap Job)
+  # carry only app=umami-provision-tenants, so they are not caught by this
+  # selector.
   maxUnavailable: 1
   selector:
     matchLabels:

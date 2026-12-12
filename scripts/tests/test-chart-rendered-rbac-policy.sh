@@ -72,6 +72,8 @@ allowed_tokens='[
   "r2_bucket",
   "r2_endpoint",
   "r2_prefix_velero",
+  "r2_recovery_bucket",
+  "r2_recovery_prefix_velero",
   "r2_region",
   "velero_replicas"
 ]'

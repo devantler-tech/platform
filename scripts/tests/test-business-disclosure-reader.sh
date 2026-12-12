@@ -103,7 +103,8 @@ for change in \
   fi
 done
 
-kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps/business-site" |
+rendered_apps="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps")"
+printf '%s\n' "${rendered_apps}" |
   yq -o=json -I=0 '.' |
   jq -es --arg account business-site-stalwart-calendar '
     def resource($kind; $name):
@@ -138,7 +139,7 @@ valid_policy() {
 }
 
 valid_role "${role}" || fail 'role must bind one exact identity and one read-only policy with a bounded lifetime'
-valid_policy "${policy}" || fail 'policy must read only the selected disclosure, mail, billing and Google calendar entries'
+valid_policy "${policy}" || fail 'policy must read only the selected disclosure, mail, billing, company checkout and Google calendar entries'
 
 for kind in role policy; do
   if [ "${kind}" = role ]; then value="${role}"; else value="${policy}"; fi
@@ -177,6 +178,9 @@ for change in \
   '.path["secret/data/apps/business-site/numina"].capabilities += ["update"]' \
   '.path["secret/data/apps/business-site/stripe"].capabilities += ["create"]' \
   '.path["secret/metadata/apps/business-site/stripe"] = {"capabilities": ["read", "list"]}' \
+  '.path["secret/data/apps/business-site/stripe-test"].capabilities += ["update"]' \
+  '.path["secret/metadata/apps/business-site/stripe-test"] = {"capabilities": ["list"]}' \
+  'del(.path["secret/data/apps/business-site/stripe-test"])' \
   '.path["secret/data/apps/business-site/portal-calendar-google"].capabilities += ["update"]' \
   '.path["secret/metadata/apps/business-site/portal-calendar-google"] = {"capabilities": ["list"]}' \
   'del(.path["secret/data/apps/business-site/portal-calendar-google"])' \
@@ -203,9 +207,7 @@ check_preview_policy() {
 }
 
 check_preview_payload preview-role business-site-preview
-check_preview_payload preview-dex-role business-site-preview-dex
 check_preview_policy preview-policy app-business-site-preview-readonly
-check_preview_policy preview-dex-policy app-business-site-preview-dex-readonly
 
 icloud_role="$(role_payload business-site-icloud-calendar)" ||
   fail 'missing or duplicate iCloud reader role'
@@ -234,7 +236,7 @@ for change in \
   fi
 done
 
-kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps/business-site" |
+printf '%s\n' "${rendered_apps}" |
   yq -o=json -I=0 '.' |
   jq -es '
     def resource($kind; $name):
@@ -255,9 +257,9 @@ kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps/business-site" |
 
 preview_seeds="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure/openbao/seed")"
 check_preview_seed() {
-  local name="$1" key="$2" property="$3"
+  local name="$1" key="$2"
   yq -o=json -I=0 '.' <<<"$preview_seeds" |
-    jq -es --arg name "$name" --arg key "$key" --arg property "$property" '
+    jq -es --arg name "$name" --arg key "$key" '
       def resource($kind; $name):
         [.[]|select(.kind==$kind and .metadata.name==$name and .metadata.namespace=="openbao")] |
         if length==1 then .[0].spec else error("expected exactly one preview seed resource") end;
@@ -269,13 +271,15 @@ check_preview_seed() {
       (resource("PushSecret"; "push-"+$name)|
         .updatePolicy=="IfNotExists" and .selector.secret.name==("generated-"+$name) and
         .secretStoreRefs==[{kind:"ClusterSecretStore",name:"openbao"}] and
-        .data==[{match:{secretKey:"password",remoteRef:{remoteKey:("apps/business-site-dev/"+$key),property:$property}}}])
+        .data==[{match:{secretKey:"password",remoteRef:{remoteKey:("apps/business-site-dev/"+$key),property:"password"}}}])
     ' >/dev/null || fail "incorrect generated credential wiring for $name"
 }
 
-check_preview_seed business-site-preview-oidc oidc client-secret
-check_preview_seed business-site-preview-db-migrator portal-migrator password
-check_preview_seed business-site-preview-db-web portal-web password
+check_preview_seed business-site-preview-db-migrator portal-migrator
+check_preview_seed business-site-preview-db-web portal-web
+yq -o=json -I=0 '.' <<<"$preview_seeds" |
+  jq -es 'all(.[]; .metadata.name | endswith("business-site-preview-oidc") | not)' >/dev/null ||
+  fail 'the retired preview sign-in still has a credential generator'
 
 kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps/customer-identity" |
   yq -o=json -I=0 '.' |
@@ -298,7 +302,7 @@ kubectl kustomize "${root_dir}/k8s/clusters/prod" |
         .current==$cnpg_ready))
   ' >/dev/null || fail 'the production apps layer must verify CNPG readiness and the retired migration root must be absent'
 
-kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
+printf '%s\n' "${rendered_apps}" |
   yq -o=json -I=0 'select(.metadata.namespace == "business-site-dev")' |
   jq -es '
     def spec($kind; $name):
@@ -323,7 +327,7 @@ kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
       and .metadata.name!="business-site-dev-migration" and .metadata.name!="business-site-dev-migration-network")
   ' >/dev/null || fail 'the preview database and projected inputs must stay isolated'
 
-kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
+printf '%s\n' "${rendered_apps}" |
   yq -o=json -I=0 '.' |
   jq -es '
     def resource($namespace; $kind; $name):

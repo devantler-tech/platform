@@ -473,7 +473,7 @@ run_case() {
   if [[ "$mode" == dropped-at-deadline ]]; then shell_init="${scratch}/deadline-clock.sh"; fi
   if [[ -f "$fixture/expected-probe-runtime" ]]; then probe_runtime=$(cat "$fixture/expected-probe-runtime"); fi
   PATH="${scratch}/bin:$PATH" REAL_JQ="$real_jq" REAL_YQ="$real_yq" FIXTURE="$fixture" MODE="$mode" KUBECONFIG="${scratch}/kubeconfig" \
-    PUBLIC_PROBE_CONFIG="${root_dir}/k8s/bases/tests/data-product/config-map.yaml" \
+    PUBLIC_PROBE_CONFIG="${root_dir}/k8s/bases/apps/tests/data-product/config-map.yaml" \
     BASH_ENV="$shell_init" ROLLOUT_FIXTURE_SCRIPT="$script" \
     EXPECTED_HELM_FILE="${root_dir}/k8s/bases/infrastructure/controllers/khoist/helm-release.yaml" \
     EXPECTED_CHART_FILE="${root_dir}/k8s/bases/infrastructure/controllers/khoist/oci-repository.yaml" \

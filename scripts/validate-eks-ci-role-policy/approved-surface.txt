@@ -72,13 +72,15 @@ kro.run/v1alpha1|Tenant|flux-system|business-site-dev f39697232f017e5a4b976978ec
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|apps 6ab22c8a1703a8bfa1755b55c4ceccdf26b94af4ed510ba48251e673b95fefb9
 
-kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|github-broker 26741fcf9237efdc46c073ae66141af20d6e1f417ba18ba48d0cf0be17f3c8a1
-
-kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|github-tokens a7e49c559b348997309b9144ad03b3b201fc100c2bdbba568825aec4345d73ff
+kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|apps-github-credentials 698877ff9d190e5faa9441cea59c891093111ecc010145fcd4f3005be5ca2ada
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure 9f1a9d875f4c26786c23c805bfce054f5fe7b12614c07afc9efaeb9019dd6232
 
-kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-controllers 0bca289c996db852fce22f61296381ff9c120a0f7630e2427314de27fc773294
+kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-controllers d2b7e76954a7df66518effb07e2bff49fe0ddcda30a3247fde927b6a3652e434
+
+kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-stalwart 35a1a07a42f5bd0e918c79fcfd198426d30d64f99c7c0a82727e75cbaca6afbc
+
+kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-tenants 2d3c7eddbd6cee598675358b846ec06b09ba562e9054c3c9ada493a215667f7b
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 3a8fd7f2958d7f002cf566c616d54b21750f030a6c87f722733e5fd10f829331
 
@@ -138,7 +140,7 @@ rbac.authorization.k8s.io/v1|ClusterRole||certificates:kubelet-serving-cert-appr
 
 rbac.authorization.k8s.io/v1|ClusterRole||cilium-tenant-edit f2dd30a9fd208a46a7aaf7b25aa5237af582e3e40e112a943f9ad90e371d6200
 
-rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader 6cd4f1a1d512c2fa5ad1cbedf915d19be8b4d06a0a5280fa4ad94f6c27936b47
+rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader ab5ee03219d15d12594050cdc871d492b72d70961a92467c342ec26165d05f5a
 
 rbac.authorization.k8s.io/v1|ClusterRole||cnpg-degraded-alert 4beeb78556593c6f9f065d5b45d62ac16a25162223010013435a88b5dff485cf
 
@@ -186,7 +188,9 @@ rbac.authorization.k8s.io/v1|ClusterRole||vpa-updater-event-writer 7106233f38657
 
 rbac.authorization.k8s.io/v1|RoleBinding|agentic-engineer|github-token-writer 414fa8866a43ce3af56a9c132e9880bde24d59d103a217bccf0fc7c71c9b42ba
 
-rbac.authorization.k8s.io/v1|RoleBinding|agentic-engineer|lane-store-reader b12e4a6442cee6ac2e745785430ed909963d2d1c3a0407c04b0ee4e5d426d426
+rbac.authorization.k8s.io/v1|RoleBinding|agentic-engineer|run-reader 69e954a2d283154739b3cacd97c52d76061b79cc476b6ccabbd4fa241bceeb9b
+
+rbac.authorization.k8s.io/v1|RoleBinding|anthropic|anthropic-managed-resources 5e2a5d6be44384f239f6ed1bd1a6acee02c139e73f744b0b7c0cb418f14f2c8c
 
 rbac.authorization.k8s.io/v1|RoleBinding|ascoachingogvaner|ascoachingogvaner 8274a39255824643103df536878b268c4912fc73751ea5cd44b2a05f561e63e4
 
@@ -215,6 +219,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|flux-system|agentic-engineer-cluster-re
 rbac.authorization.k8s.io/v1|RoleBinding|github-config|github-config-managed-resources b2fac3cb5373194d5297c4f2f30fd1747f46f0854555c4cb44dc0682fc8937e3
 
 rbac.authorization.k8s.io/v1|RoleBinding|github-config|github-token-writer ded541a31dce4e4b62b4e0032c80dc20c485c90a8a8fead9578994f5fe9dac20
+
+rbac.authorization.k8s.io/v1|RoleBinding|healthchecks|healthchecks-managed-resources 8f79121dac6ccf564ccce4f7368ba6333248989bd3d39e6cb643bc42f5849992
 
 rbac.authorization.k8s.io/v1|RoleBinding|kube-system|ascoachingogvaner-external-dns 52c4972d4b6d0853666151dfb1d2d893392af5a0366b9b7ce3f132c6312eaaa9
 
@@ -246,9 +252,9 @@ rbac.authorization.k8s.io/v1|RoleBinding|umami|cronjob-failure-alert 5690e39bf27
 
 rbac.authorization.k8s.io/v1|RoleBinding|umami|kyverno:background-controller:mutate-umami-primary 3f31d907bde666aff69c0dc7af3f80379b781374b6c0f9e5cfd826aefaa9d0d2
 
-rbac.authorization.k8s.io/v1|RoleBinding|umami|umami-provision-tenants 20000bac03ab95a3bd4d14f0d72ef4eb4b100ce68566f80245548f272593bf59
-
 rbac.authorization.k8s.io/v1|RoleBinding|unifi|unifi-managed-resources 49259ae42075ecd762e85d3e9be0f08836259349d654a418e9cadde4483189e0
+
+rbac.authorization.k8s.io/v1|RoleBinding|velero|velero-backup-result-alert 7e28c47fcb8e15682c870fffa3cd2f1499b866742184366c81b72ff9b14c9923
 
 rbac.authorization.k8s.io/v1|RoleBinding|velero|velero-maintenance-oom-alert 9be353b6be9f4e3c372ac662c91bc6d45d2e38cd30bc8bd245b5c30d77d16a66
 
@@ -262,7 +268,9 @@ rbac.authorization.k8s.io/v1|RoleBinding|world-at-ruin|world-at-ruin-zone-trial-
 
 rbac.authorization.k8s.io/v1|Role|agentic-engineer|github-token-writer f0cd532df6903b26e2725bd40100eb6b1666a6339c2a1039767d20fedc6d8964
 
-rbac.authorization.k8s.io/v1|Role|agentic-engineer|lane-store-reader a8dd0204b0c1daa8d7614aa74df81630c2604a7943b1d4c03350f21bdf008da6
+rbac.authorization.k8s.io/v1|Role|agentic-engineer|run-reader d5a7ec434ae27b4738b9c7f11400488cb670d0126c5aecf4ff9317934c138dc2
+
+rbac.authorization.k8s.io/v1|Role|anthropic|anthropic-managed-resources 62a9b9eb5b1b46da4374926c995c296c8da6d12a67bb8a3ee4351a02aa166f51
 
 rbac.authorization.k8s.io/v1|Role|ascoachingogvaner|ascoachingogvaner-dns-records 913e6cc529185c49dc1ef24cd54b66b5741ef80715898391999cf8ba97ea9ac8
 
@@ -286,6 +294,8 @@ rbac.authorization.k8s.io/v1|Role|github-config|github-config-managed-resources 
 
 rbac.authorization.k8s.io/v1|Role|github-config|github-token-writer 9d4665b745e6e06769a660a1e0252cc0e9cd7f8b7e43e3f827adf3b35a2b5134
 
+rbac.authorization.k8s.io/v1|Role|healthchecks|healthchecks-managed-resources e907b2f70e6f7c94281d21a35cdb52c71e48cf798da76eddcc80eb73178bd83f
+
 rbac.authorization.k8s.io/v1|Role|kubelet-serving-cert-approver|leader-election:kubelet-serving-cert-approver 4f500e3ea4dde8c161b1d79af15e74314080ebfa9044c7487ccc6657763f7c28
 
 rbac.authorization.k8s.io/v1|Role|kubescape|cronjob-failure-alert 73dbb1d48af784d2c6bc121b42d0f1f1cd40f6cf89010e0ec403419e61c1528c
@@ -300,7 +310,7 @@ rbac.authorization.k8s.io/v1|Role|longhorn-system|kyverno:background-controller:
 
 rbac.authorization.k8s.io/v1|Role|longhorn-system|longhorn-stale-node-cleanup 2ae219faa19d19f529df6ca93c2d3e1d84c4e2ac0f96f432d3184fa3a077aa7f
 
-rbac.authorization.k8s.io/v1|Role|observability|cronjob-failure-alert 91708549be030b87b96699657f57e8fecf360a2e2e2ec12c9b522d1e4c3a3d5b
+rbac.authorization.k8s.io/v1|Role|observability|cronjob-failure-alert 4d5c14f2264c5e78dd0dd2617777bef25f12a624cbb2e89cb725c46168c185ad
 
 rbac.authorization.k8s.io/v1|Role|observability|prune-protected-orphan-alert eb058ca5848d40ebfceb2d4394c412cbfd40565b02497701045ddd830cc8f169
 
@@ -312,9 +322,9 @@ rbac.authorization.k8s.io/v1|Role|umami|cronjob-failure-alert 8215bddf80a8763809
 
 rbac.authorization.k8s.io/v1|Role|umami|kyverno:background-controller:mutate-umami-primary 08600aa53b2a698a338e08f94b937d4ce04e76ad2991d897410f6cbc4bd7179d
 
-rbac.authorization.k8s.io/v1|Role|umami|umami-provision-tenants 7cada6888488915d040c993e30ad60d7418d836ece10e4cebb73cd8f15b1c40b
-
 rbac.authorization.k8s.io/v1|Role|unifi|unifi-managed-resources 2ba58fba4f807aa714bb172bc1cc239760155a8d54c11f6abf44311ac257c5df
+
+rbac.authorization.k8s.io/v1|Role|velero|velero-backup-result-alert c3319d9156d2aadb0a06fe79bb122062380c585d7833c07e58463f70ef5bb28b
 
 rbac.authorization.k8s.io/v1|Role|velero|velero-maintenance-oom-alert 7ac69066fb86ce5363f9935e623c4807fa7f061428dfdc18484b0ac9b08b60f0
 
@@ -322,12 +332,10 @@ rbac.authorization.k8s.io/v1|Role|vertical-pod-autoscaler|vpa-leader-election 45
 
 rbac.authorization.k8s.io/v1|Role|world-at-ruin|world-at-ruin-zone-trial-operator a84d5e4c58a7f112154c55ce2f68360193bd00b596556c183905dfcd5d99cb52
 
-v1|ConfigMap|flux-system|variables-base 0585578c175404b4c3b69a42f64dd5fef8045d4c165678f89b9bd42bb2ebd608
+v1|ConfigMap|flux-system|variables-base a9f4c9e73f374bf0179d7ad880d7bec3f72f6ff6011cdea7b69f39f0080fe3f2
 
-v1|ConfigMap|flux-system|variables-cluster 9da80569522498a8ff83bf6603c468beb70554aa0583f862b53d5400f2e5d511
+v1|ConfigMap|flux-system|variables-cluster da6ff867bb240ddb3ae7936ad3e0b0e10ace592dbd3e233ebcea101b431ff349
 
-v1|Secret|flux-system|variables-cluster 8dd7ccd4f402743ccc1a3163cf46b0e8fc94ed8b692585329fd7f2139d7bb8b9
+v1|Secret|flux-system|variables-cluster 53181e7a9689698c4a8835b5219ad7fdb4550fa345a2e5683b11900846679b95
 
-v1|Secret|flux-system|variables-gateway-receiver b020f1466f1849694c2d15a9577e1923192a780f15eaac45c206d8495faa0deb
-
-v1|Secret|flux-system|variables-heartbeat 1ae01ab68307178f8a0d330b313612ceb0a10ca06b5f953415749ca2aea9c81c
+v1|Secret|flux-system|variables-gateway-receiver 3e2d50ab3ff7914ab3e6cc5291b05fcc7e4ebbac733db355c9cd5f4a58409494

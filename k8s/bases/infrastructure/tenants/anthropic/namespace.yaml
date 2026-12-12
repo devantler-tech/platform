@@ -1,0 +1,12 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: anthropic
+  labels:
+    # The anthropic tenant holds the Crossplane resources of the Anthropic
+    # organization and the federation settings Secret of their
+    # ClusterProviderConfig (the provider runs in crossplane-system). No pods
+    # run here. Restricted PSS is enforced.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

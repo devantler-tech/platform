@@ -6,19 +6,31 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
 kubectl kustomize k8s/clusters/prod >"$scratch/prod.yaml"
-kubectl kustomize k8s/providers/hetzner/tests/runner >"$scratch/runner.yaml"
-kubectl kustomize k8s/providers/hetzner/tests/runner/dependencies >"$scratch/dependencies.yaml"
-yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "testkube-dependencies")' "$scratch/prod.yaml" |
+for legacy in k8s/bases/tests k8s/providers/hetzner/tests k8s/clusters/prod/tests; do
+  if [[ -d "$legacy" ]]; then
+    printf 'Test resources must live under their owning layer, found %s\n' "$legacy" >&2
+    exit 1
+  fi
+done
+kubectl kustomize k8s/providers/hetzner/apps >"$scratch/runner.yaml"
+kubectl kustomize k8s/providers/hetzner/infrastructure >"$scratch/dependencies.yaml"
+yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "infrastructure")' "$scratch/prod.yaml" |
   jq -es '
     length == 1 and
     (.[0].spec | .dependsOn == [{"name":"infrastructure-controllers"}]
-      and .path == "providers/hetzner/tests/runner/dependencies"
-      and .wait == true
-      and any(.healthCheckExprs[]; .apiVersion == "postgresql.cnpg.io/v1" and .kind == "Cluster"
-        and (.current | contains("status.readyInstances >= spec.instances"))))
+      and .path == "providers/hetzner/infrastructure" and .wait == true)
   ' >/dev/null
-yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "testkube")' "$scratch/prod.yaml" |
-  jq -es 'length == 1 and (.[0].spec | .dependsOn == [{"name":"testkube-dependencies"}] and .wait == true)' >/dev/null
+yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "infrastructure-tenants")' "$scratch/prod.yaml" |
+  jq -es '
+    length == 1 and
+    (.[0].spec | .dependsOn == [{"name":"infrastructure"}] and .path == "providers/hetzner/infrastructure/tenants"
+      and .wait == true)
+  ' >/dev/null
+yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "apps")' "$scratch/prod.yaml" |
+  jq -es '
+    length == 1 and
+    (.[0].spec | .dependsOn == [{"name":"infrastructure-stalwart"}] and .path == "providers/hetzner/apps" and .wait == true)
+  ' >/dev/null
 yq -N -o=json 'select(.kind == "Cluster" and .metadata.name == "testkube-db")' "$scratch/dependencies.yaml" |
   jq -es 'length == 1 and .[0].spec.storage.storageClass == "longhorn-v2"' >/dev/null
 yq -N -o=json 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "testkube-image-metadata")' "$scratch/dependencies.yaml" |
@@ -39,12 +51,28 @@ yq -N -o=json 'select(.kind == "Job" and .metadata.name == "testkube-postgres-re
   jq -es '
     length == 1 and
     (.[0].spec.template.spec | .automountServiceAccountToken == false
+      and .securityContext.fsGroup == 10001
+      and (.volumes | map(select(.name == "database-auth")) == [{
+        "name":"database-auth","secret":{
+          "secretName":"testkube-db-app","items":[{"key":"pgpass","path":"pgpass"}],"defaultMode":288
+        }
+      }])
+      and any(.volumes[]; .name == "database-runtime" and .emptyDir.medium == "Memory")
       and (.containers[0] | (.args[0] | contains("SELECT 1"))
-        and ([.env[] | select(.name == "PGPASSWORD") | .valueFrom.secretKeyRef]
-          == [{"name":"testkube-db-app","key":"password"}])))
-  ' >/dev/null
-test -z "$(yq -N 'select(.kind == "Cluster") | .metadata.name' "$scratch/runner.yaml")"
-test -z "$(yq -N 'select(.kind == "HelmRelease") | .metadata.name' "$scratch/dependencies.yaml")"
+        and (.args[0] | contains("umask 077"))
+        and (.args[0] | contains("cat /credentials/pgpass"))
+        and all(.env[]; .name != "PGPASSWORD" and .valueFrom.secretKeyRef == null)
+        and any(.env[]; .name == "PGPASSFILE" and .value == "/runtime/pgpass")
+        and .volumeMounts == [
+          {"name":"database-auth","mountPath":"/credentials","readOnly":true},
+          {"name":"database-runtime","mountPath":"/runtime"}
+        ]))
+  ' >/dev/null || {
+  printf '%s\n' 'The PostgreSQL readiness Job must use a private pgpass file from the generated Secret' >&2
+  exit 1
+}
+test -z "$(yq -N 'select(.kind == "Cluster" and .metadata.namespace == "testkube") | .metadata.name' "$scratch/runner.yaml")"
+test -z "$(yq -N 'select(.kind == "HelmRelease" and .metadata.namespace == "testkube") | .metadata.name' "$scratch/dependencies.yaml")"
 yq -N -o=json 'select(.kind == "HelmRelease" and .metadata.name == "testkube")' "$scratch/runner.yaml" |
   jq -es '
     length == 1 and
@@ -54,17 +82,17 @@ yq -N -o=json 'select(.kind == "HelmRelease" and .metadata.name == "testkube")' 
       and (.values["testkube-api"] | .skipDBCreation == true and .postgresql.secretName == "testkube-db-app"))
   ' >/dev/null
 
-for layer in bootstrap infrastructure-controllers infrastructure apps; do
-  LAYER="$layer" yq -N -o=json '
-    select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and .metadata.name == (strenv(LAYER) + "-tests"))
-  ' "$scratch/prod.yaml" | jq -es --arg layer "$layer" '
-    length == 1 and
-    (.[0].spec | .sourceRef == {"kind":"OCIRepository","name":"flux-system"}
+test_path=providers/hetzner/apps/tests
+yq -N -o=json '
+  select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and (.metadata.name | test("-tests$")))
+' "$scratch/prod.yaml" | jq -es --arg path "$test_path" '
+  length == 1 and
+  (.[0] | .metadata.name == "apps-tests"
+    and (.spec | .sourceRef == {"kind":"OCIRepository","name":"flux-system"}
       and .wait == true
-      and .path == ("clusters/prod/tests/" + $layer)
-      and ([.dependsOn[].name] | sort) == ([$layer, "testkube"] | sort))' >/dev/null
-  kubectl kustomize "k8s/clusters/prod/tests/$layer" >"$scratch/$layer.yaml"
-done
+      and .path == $path
+      and .dependsOn == [{"name":"apps"}]))' >/dev/null
+kubectl kustomize "k8s/$test_path" >"$scratch/apps.yaml"
 
 yq -N -o=json 'select(.kind == "CronJob")' "$scratch/apps.yaml" |
   jq -es '
@@ -92,7 +120,7 @@ jq -e --arg domain "$domain" --arg releases "$releases" --arg publisher "$publis
   from_entries | .PLATFORM_DOMAIN == $domain and .KSAIL_RELEASES == $releases and .PUBLISHER_REVIEW == $publisher
 ' <<<"$trigger_flags" >/dev/null
 
-kubectl kustomize k8s/bases/tests/data-product >"$scratch/manual.yaml"
+kubectl kustomize k8s/bases/apps/tests/data-product >"$scratch/manual.yaml"
 test "$(yq -N 'select(.kind == "TestWorkflow") | .metadata.name' "$scratch/manual.yaml")" = platform-data-product-e2e
 test -z "$(yq -N 'select(.kind == "CronJob") | .metadata.name' "$scratch/manual.yaml")"
 for pipeline in ci cd; do
@@ -100,11 +128,11 @@ for pipeline in ci cd; do
 done
 
 yq -N -er '.data["data-product-http.sh"] | select(tag == "!!str" and length > 0)' \
-  k8s/bases/tests/data-product/config-map.yaml >"$scratch/data-product-http.sh"
+  k8s/bases/apps/tests/data-product/config-map.yaml >"$scratch/data-product-http.sh"
 # This also validates the executable form of the ConfigMap mounted by Testkube.
 bash -n "$scratch/data-product-http.sh"
 shellcheck "$scratch/data-product-http.sh"
 cron_args='.spec.jobTemplate.spec.template.spec.containers[0].args[0]'
 yq -N -er "select(.kind == \"CronJob\") | $cron_args" "$scratch/apps.yaml" >"$scratch/submit.sh"
 shellcheck --shell sh "$scratch/submit.sh"
-printf 'PASS: four Flux test layers, one automatic production trigger, and an isolated Actions entry point\n'
+printf 'PASS: one Flux test stage, one automatic production trigger, and an isolated Actions entry point\n'

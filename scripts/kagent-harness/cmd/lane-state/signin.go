@@ -213,3 +213,16 @@ func removeFile(path string) error {
 	}
 	return nil
 }
+
+// secrets are the tokens of the sign-in the run restored and of the one Codex
+// left, so a run's record never carries them. Without a sign-in there are none.
+func (s *signInSession) secrets() []string {
+	if s == nil {
+		return nil
+	}
+	secrets := signInSecrets(s.original)
+	if current, err := readPrivate(s.path); err == nil && current != nil {
+		secrets = append(secrets, signInSecrets(current)...)
+	}
+	return secrets
+}

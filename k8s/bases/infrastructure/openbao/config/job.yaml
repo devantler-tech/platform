@@ -866,34 +866,19 @@ spec:
               }
               POLICY
 
-              bao policy write infra-monitoring-readonly - <<'POLICY'
-              path "secret/data/infrastructure/monitoring/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              bao policy write infra-hcloud-readonly - <<'POLICY'
-              path "secret/data/infrastructure/hcloud/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              bao policy write infra-tls-readonly - <<'POLICY'
-              path "secret/data/infrastructure/tls/*" {
-                capabilities = ["read"]
-              }
-              POLICY
-
-              # Read the retired GHCR image-pull credential. First-party packages are
-              # public and nothing renders a `ghcr-auth` ExternalSecret any more
-              # (platform#6272); this read stays only until the orphaned
-              # ascoachingogvaner one, which its prune-disabled skeleton keeps, is
-              # deleted. Remove the policy and its role entry with that cleanup.
-              bao policy write infra-ghcr-readonly - <<'POLICY'
-              path "secret/data/infrastructure/ghcr/*" {
-                capabilities = ["read"]
-              }
-              POLICY
+              # Four readers that nothing reads any more (monorepo#5328): no
+              # ExternalSecret reads monitoring, TLS, Hetzner Cloud or GHCR
+              # values. The last one, ascoachingogvaner's orphaned `ghcr-auth`
+              # (platform#6272), is deleted. Drop the policies; the shared
+              # External Secrets role below no longer names them. Deleting an
+              # absent policy succeeds, so re-runs are no-ops, and a restored
+              # snapshot cannot bring the grants back. Values stay in OpenBao
+              # until the maintainer deletes them, and the Hetzner Cloud token
+              # is still seeded.
+              bao policy delete infra-monitoring-readonly
+              bao policy delete infra-hcloud-readonly
+              bao policy delete infra-tls-readonly
+              bao policy delete infra-ghcr-readonly
 
               # Crossplane's GitHub App key left the cluster (#6606): its provider gets
               # a token from the GitHub token broker. Drop the role and the read
@@ -964,9 +949,9 @@ spec:
               }
               POLICY
 
-              # Velero's reader for its next backup location, prepared before
-              # Velero uses it: read on the recovery bucket credential and on the
-              # repository password that location will use, and nothing else.
+              # Velero's reader for its `default` backup location: read on the
+              # recovery bucket credential and on that location's repository
+              # password, and nothing else.
               # Its role adds no default policy, so the two token paths External
               # Secrets uses to validate the store and end the session are here.
               bao policy write velero-recovery-readonly - <<'POLICY'
@@ -998,13 +983,7 @@ spec:
               path "secret/data/infrastructure/dns/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/data/infrastructure/monitoring/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/data/infrastructure/hcloud/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/infrastructure/tls/*" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/data/infrastructure/oidc/*" {
@@ -1013,7 +992,10 @@ spec:
               path "secret/data/infrastructure/git/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/data/infrastructure/velero/*" {
+              # Velero's repository password, seeded once by a create-only
+              # PushSecret. Exact key only: no seed reaches another Velero key,
+              # such as the earlier password at infrastructure/velero/repo.
+              path "secret/data/infrastructure/velero/repository" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/data/apps/fleetdm/*" {
@@ -1048,10 +1030,7 @@ spec:
               path "secret/data/apps/business-site/portal-db-ca" {
                 capabilities = ["create", "update", "read"]
               }
-              # Exact entries for the preview's generators and CA publisher.
-              path "secret/data/apps/business-site-dev/oidc" {
-                capabilities = ["create", "update", "read"]
-              }
+              # Exact entries for the practice database generators and CA publisher.
               path "secret/data/apps/business-site-dev/portal-migrator" {
                 capabilities = ["create", "update", "read"]
               }
@@ -1086,25 +1065,13 @@ spec:
               path "secret/data/infrastructure/email/ses-smtp" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/data/apps/actual-budget/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/flux/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/metadata/infrastructure/backup/*" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/infrastructure/dns/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/metadata/infrastructure/monitoring/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/metadata/infrastructure/hcloud/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/infrastructure/tls/*" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/infrastructure/oidc/*" {
@@ -1113,7 +1080,7 @@ spec:
               path "secret/metadata/infrastructure/git/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/metadata/infrastructure/velero/*" {
+              path "secret/metadata/infrastructure/velero/repository" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/fleetdm/*" {
@@ -1138,9 +1105,6 @@ spec:
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/business-site/portal-db-ca" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/business-site-dev/oidc" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/business-site-dev/portal-migrator" {
@@ -1168,12 +1132,6 @@ spec:
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/infrastructure/email/ses-smtp" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/actual-budget/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/flux/*" {
                 capabilities = ["create", "update", "read"]
               }
               POLICY
@@ -1253,12 +1211,6 @@ spec:
               path "sys/policies/acl/app-business-site-icloud-calendar-readonly" {
                 capabilities = ["create", "read", "update"]
               }
-              path "sys/policy/app-business-site-preview-dex-readonly" {
-                capabilities = ["create", "read", "update"]
-              }
-              path "sys/policies/acl/app-business-site-preview-dex-readonly" {
-                capabilities = ["create", "read", "update"]
-              }
               path "sys/policy/app-business-site-preview-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1331,6 +1283,12 @@ spec:
               path "sys/policies/acl/business-site-smtp-seed" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/infra-anthropic-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-anthropic-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/infra-aws-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1361,6 +1319,12 @@ spec:
               path "sys/policies/acl/infra-github-broker" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/infra-healthchecks-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-healthchecks-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/infra-unifi-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1383,6 +1347,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/vault-admin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/anthropic" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/app-world-at-ruin" {
@@ -1409,9 +1376,6 @@ spec:
               path "auth/kubernetes/role/business-site-preview" {
                 capabilities = ["create", "read", "update"]
               }
-              path "auth/kubernetes/role/business-site-preview-dex" {
-                capabilities = ["create", "read", "update"]
-              }
               path "auth/kubernetes/role/business-site-smtp-seed" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1425,6 +1389,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/github-broker" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/healthchecks" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/openbao-replacement-observer" {
@@ -1498,7 +1465,7 @@ spec:
               bao write auth/kubernetes/role/external-secrets \
                 bound_service_account_names=external-secrets \
                 bound_service_account_namespaces=external-secrets \
-                policies=infra-backup-readonly,infra-dns-readonly,infra-monitoring-readonly,infra-hcloud-readonly,infra-tls-readonly,infra-ghcr-readonly,app-fleetdm-readonly,app-wedding-readonly,app-umami-readonly,app-kagent-readonly,app-customer-identity-readonly,app-actual-budget-readonly,app-ascoachingogvaner-readonly,infra-oidc-readonly,infra-email-aliases-readonly,app-business-site-smtp-readonly,vault-seed-write \
+                policies=infra-backup-readonly,infra-dns-readonly,app-fleetdm-readonly,app-wedding-readonly,app-umami-readonly,app-kagent-readonly,app-customer-identity-readonly,app-actual-budget-readonly,app-ascoachingogvaner-readonly,infra-oidc-readonly,infra-email-aliases-readonly,app-business-site-smtp-readonly,vault-seed-write \
                 ttl=1h
 
               # Inert until the opt-in ARC component creates this service

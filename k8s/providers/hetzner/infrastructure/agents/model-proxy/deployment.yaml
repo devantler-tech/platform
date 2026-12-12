@@ -10,7 +10,12 @@ metadata:
     app.kubernetes.io/name: model-proxy
     platform.devantler.tech/replica-floor: exempt
   annotations:
-    # Restart on a change to the refresher or the Envoy configuration.
+    # The env-sourced Secret holds only Anthropic organization, workspace, service-account and
+    # federation-rule IDs: identifiers that select the federation, not credentials. The token itself
+    # is a projected service-account token read from a file and never enters the environment.
+    checkov.io/skip1: "CKV_K8S_35=anthropic-federation holds public identifiers, not credentials; the token is a projected file"
+    # Restart on a change to the refreshers, the Envoy configuration or the
+    # Anthropic federation's identifiers.
     reloader.stakater.com/auto: "true"
 spec:
   replicas: 1
@@ -32,14 +37,15 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
-        # A native sidecar: Envoy starts once the refresher has written its
-        # first secret, the placeholder until an exchange succeeds, so model
-        # calls fail until then and nothing else waits on OpenAI.
-        - name: token-refresher
+        # Native sidecars, one for each provider: Envoy starts once both have
+        # written their first secret, a placeholder until an exchange succeeds,
+        # so a provider's model calls fail until then and nothing else waits on
+        # it.
+        - name: openai-token-refresher
           image: docker.io/badouralix/curl-jq:latest@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
           imagePullPolicy: IfNotPresent
           restartPolicy: Always
-          command: ["/bin/sh", "/etc/model-proxy/refresh.sh"]
+          command: ["/bin/sh", "/etc/model-proxy/refresh.sh", "openai"]
           env:
             # The OpenAI workload identity provider and the project service
             # account its mapping selects: identifiers, not credentials. An
@@ -75,6 +81,46 @@ spec:
               readOnly: true
             - name: sds
               mountPath: /sds
+        - name: anthropic-token-refresher
+          image: docker.io/badouralix/curl-jq:latest@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+          imagePullPolicy: IfNotPresent
+          restartPolicy: Always
+          command: ["/bin/sh", "/etc/model-proxy/refresh.sh", "anthropic"]
+          # Optional, so OpenAI's port never waits on Anthropic's identifiers:
+          # without them every Anthropic exchange is refused and Envoy keeps
+          # the placeholder. A Secret created after the pod started is read
+          # only once the proxy restarts.
+          envFrom:
+            - secretRef:
+                name: anthropic-federation
+                optional: true
+          startupProbe:
+            exec:
+              command: ["test", "-s", "/sds/anthropic.yaml"]
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/model-proxy
+              readOnly: true
+            - name: anthropic-identity
+              mountPath: /var/run/secrets/anthropic.com
+              readOnly: true
+            - name: sds
+              mountPath: /sds
       containers:
         - name: envoy
           image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
@@ -83,6 +129,10 @@ spec:
             - name: openai
               containerPort: 8080
               protocol: TCP
+            - name: anthropic
+              containerPort: 8081
+              protocol: TCP
+          # Both listeners belong to the same Envoy, so one port tells whether it serves.
           readinessProbe:
             tcpSocket:
               port: openai
@@ -128,3 +178,13 @@ spec:
                   # An OpenAI access token never outlives the identity token
                   # it was exchanged for, and lives at most an hour.
                   expirationSeconds: 3600
+        - name: anthropic-identity
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: https://api.anthropic.com
+                  # Anthropic accepts identity tokens of at most an hour, and
+                  # a minted token lives at most twice the identity token's
+                  # remaining life, capped by the rule's one hour.
+                  expirationSeconds: 1800

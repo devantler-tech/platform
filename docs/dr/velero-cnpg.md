@@ -9,19 +9,21 @@ contents, and Postgres data.
 ## Architecture
 
 ```
-                ┌─────────────────────────────────────┐
-                │  Cloudflare R2                      │
-                │  bucket: <your-bucket>              │
-                │    velero/<env>/   (this layer)     │
-                │    cnpg/<env>/     (this layer)     │
-                └─────────────────────────────────────┘
-                              ▲           ▲
-                              │           │
-                       ┌──────┴───┐  ┌────┴───────────────┐
-                       │ Velero   │  │ CloudNativePG      │
-                       │ Kopia    │  │ Cluster + Barman   │
-                       │ uploader │  │ (per-Cluster)      │
-                       └──────────┘  └────────────────────┘
+ ┌─────────────────────────────┐   ┌─────────────────────────────┐
+ │ R2 recovery bucket          │   │ R2 shared bucket            │
+ │ (r2_recovery_bucket)        │   │ (r2_bucket)                 │
+ │   velero-recovery/          │   │   velero/<env>/             │
+ │     Velero `default`        │   │     Velero `previous`,      │
+ │                             │   │     read-only               │
+ │                             │   │   cnpg/<env>/               │
+ └─────────────────────────────┘   └─────────────────────────────┘
+              ▲                          ▲              ▲
+              │ writes                   │ reads        │ writes
+         ┌────┴─────┐                    │     ┌────────┴───────────┐
+         │ Velero   ├────────────────────┘     │ CloudNativePG      │
+         │ Kopia    │                          │ Cluster + Barman   │
+         │ uploader │                          │ (per-Cluster)      │
+         └──────────┘                          └────────────────────┘
 ```
 
 The shared `platform-backups` credential is SOPS-encrypted per environment in
@@ -30,13 +32,69 @@ The shared `platform-backups` credential is SOPS-encrypted per environment in
 materialised into the Velero and participating CNPG namespaces by
 ExternalSecrets.
 
-Velero has a reader prepared for its next backup location, the recovery
-bucket, and nothing uses it yet. The `recovery` SecretStore in the `velero`
+Velero's `default` backup location is the recovery bucket
+(`r2_recovery_bucket`, under the `r2_recovery_prefix_velero` prefix), reached
+with that bucket's own credential. The `recovery` SecretStore in the `velero`
 namespace (`k8s/bases/infrastructure/velero/`) logs in as the
 `velero-recovery-reader` ServiceAccount, whose OpenBao role reads only the
-recovery bucket credential (`recovery/r2-credential`) and that location's
-generated repository password (`infrastructure/velero/repository`). Velero's
-current repository password stays at `infrastructure/velero/repo`, where its
+recovery bucket credential (`recovery/r2-credential`) and the location's
+generated repository password (`infrastructure/velero/repository`). The
+`velero-repo-credentials` ExternalSecret writes both into Velero's repository
+Secret in one update: the password as `repository-password` and the credential
+as `cloud`, which the location reads. Until it has, the location fails
+validation and Velero opens or creates no repository there. Velero reads the
+password and the credential separately, so a repository prepared in the same
+instant as that update could still be created with the earlier password. The
+window is a fraction of a millisecond. Such a repository cannot be opened with
+the generated password, so every volume backup in its namespace fails. After the
+switch, check that each BackupRepository of `default` (its `volumeNamespace`)
+has a Completed PodVolumeBackup or DataUpload from a later backup. One that no
+backup has used yet stays unproven until one does; if it fails then, the
+`velero-daily-full` backup is not Completed and the daily backup result alert
+reports it ([alerting.md](./alerting.md)). That alert reports any failure, so
+it does not show that a repository is affected. Repair one only when all of
+these hold: its PodVolumeBackups or DataUploads failed because the repository
+could not be opened with its password; no PodVolumeBackup or DataUpload in that
+namespace has ever Completed at `default`, so it holds no backup data; and the
+maintainer has approved the deletion, which cannot be undone. Then delete that
+namespace's objects under `<r2_recovery_prefix_velero>/kopia/<namespace>/` in
+the recovery bucket, then its BackupRepository. The next backup creates it
+again with the generated password. Other backups at the location stay listed.
+The rebuild workflow writes the
+current recovery bucket credential into the restored OpenBao before Velero
+reads it (`scripts/seed-openbao-recovery-credential.sh`).
+
+The location every backup went to before, the shared bucket under
+`r2_prefix_velero`, stays as the read-only `previous` location with the shared
+credential (`velero-r2-credentials`). Its backups stay listed and their
+Kubernetes objects can still be restored, but Velero no longer holds the password
+their volume data was written with, so a volume from there restores by hand, with
+the Kopia CLI, using the shared credential and the password at
+`infrastructure/velero/repo` against `<r2_prefix_velero>/kopia/<namespace>/`.
+Velero deletes nothing in a read-only location: once their retention has passed,
+those backups and the location are removed explicitly. A rebuild restores only
+from `default`, so until the first full backup there has completed, a rebuild
+finds no backup to restore: its Velero step fails, after OpenBao is restored,
+the deploy credentials are refreshed and the keys are locked. A rebuild that
+does not restore OpenBao starts with a
+new generated password, which cannot open the repositories already in the
+recovery bucket: point `r2_recovery_prefix_velero` at a new prefix for that
+cluster (the rebuild's summary says so). A rebuild that restores writes the
+credential into the fresh vault first, to fetch the snapshot, so until its
+Velero step resyncs from the restored vault, `default` is reachable with the
+fresh vault's password. A backup in that window fails in a namespace that
+already has a repository, and in one that has none creates a repository the
+restored password cannot open. The only schedule runs at 02:17 UTC, so after a
+restoring rebuild that spanned it, run the repository check above.
+
+Reverting the location change is not a quick switch back. Removing the
+ExternalSecret deletes Velero's repository Secret with it, and Velero recreates
+that Secret only when its server starts, so restart the Velero server after the
+revert. Backup records that moved to `previous` stay there once that location is
+gone: delete those records (only the records, with `kubectl delete`, not
+`velero backup delete`), and the `default` sync lists them again from the bucket.
+
+That password stays at `infrastructure/velero/repo`, where Velero's
 former PushSecret left it. No manifest writes or deletes that path any more:
 the running OpenBao keeps the value, a restore brings it back from any
 snapshot taken while it was there, and a re-initialised OpenBao has none.
@@ -64,10 +122,8 @@ every shared consumer's backups, so it must not return to a tenant namespace.
 `Verify Wedding Backup Denial` runs in the platform's observability namespace,
 using its existing shared credential and a run-owned copy of only the dedicated
 keys. It can be rerun after a rotation without restoring shared tenant access.
-The completed catalogue-copy and incident-specific recovery workflows are
-removed. Their catalogue evaluator remains because the read-only coverage
-proof uses it. The predecessor Wedding catalogue was removed from the shared
-bucket on 26 October 2026 (#4481); recovery uses only the dedicated bucket.
+Wedding recovery uses the dedicated bucket. The predecessor catalogue was
+removed from the shared bucket on 26 October 2026 (#4481).
 Dispatch `Verify Wedding Shared Backup Coverage` on `main` with
 `confirm=verify-wedding-shared-backup-coverage`. The workflow lists the retired
 prefix using the shared credential in `umami` and reports `EMPTY` after a
@@ -100,7 +156,10 @@ Use **Verify Wedding Shared Backup Coverage** to confirm the prefix is still emp
 - Chart: `vmware-tanzu/velero` (HelmRepository at
   `https://vmware-tanzu.github.io/helm-charts`), Velero 1.18.
 - Namespace: `velero`.
-- BackupStorageLocation: `default` → R2, prefix `velero/<env>`.
+- BackupStorageLocations: `default` → the recovery bucket
+  (`r2_recovery_bucket`), prefix `r2_recovery_prefix_velero`
+  (`velero-recovery`); `previous` → the shared bucket, prefix
+  `r2_prefix_velero` (`velero/<env>`), read-only.
 - Daily schedule `daily-full` at 02:17, 14-day TTL, all namespaces except
   `kube-system`, `velero`, `flux-system` and the disposable `longhorn-benchmark`.
   A rebuild creates `flux-system` from Git and the cluster bootstrap, so no
@@ -208,24 +267,16 @@ CSI snapshots need cluster-wide plumbing that the hetzner overlay adds:
 
 > **Transient disk during the backup window.** For each Longhorn PVC the data
 > mover provisions a short-lived PVC from the snapshot, then a node-agent pod
-> copies it to R2 and deletes the staging resources. Production keeps the
-> source's class (`longhorn` or `longhorn-wffc`) by default. Single-replica
-> staging is opt-in: an explicitly reviewed validation rollout sets both
-> `velero_backup_pvc_storage_class: longhorn-backup` and
-> `velero_backup_wffc_pvc_storage_class: longhorn-backup` in the production
-> bootstrap ConfigMap. Each unset setting retains its corresponding source class.
-> Velero's [backupPVC mapping](https://velero.io/docs/v1.18/data-movement-backup-pvc-configuration/)
-> then selects this single-replica, immediate-binding class only for intermediate
-> copies of those two source classes. Source volumes keep their existing
-> redundancy, and restore destinations keep their own storage classes. Staging
-> reserves one source-volume-sized replica instead of three, but still needs
-> schedulable disk space; it does not resolve exhausted source-volume capacity.
-> A staging-replica failure fails that upload. Keep the default off until a
-> complete backup upload and a representative restore have been verified.
-> Record that evidence on #6320 before a separate reviewed activation changes
-> the default; return the settings to `longhorn` and `longhorn-wffc`, respectively,
-> to disable staging. Check uploads from both source classes during validation;
-> switching only one leaves the other's intermediate copies unchanged.
+> copies it to R2 and deletes the staging resources. The production
+> [backupPVC mapping](https://velero.io/docs/v1.18/data-movement-backup-pvc-configuration/)
+> sends `longhorn` copies to `longhorn-backup` and both Longhorn V2 source
+> classes to `longhorn-backup-v2`. The `longhorn-wffc` source class retains its
+> own staging class. The disposable classes use one replica, immediate binding,
+> and a `Delete` reclaim policy. Source volumes and restore destinations keep
+> their own durable classes. Each intermediate copy still needs one
+> source-volume-sized replica of schedulable space. Verify upload completion,
+> intermediate volume removal, and a representative restore before counting
+> the backup toward recovery.
 
 ## CloudNativePG
 

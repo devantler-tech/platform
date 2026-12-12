@@ -7,9 +7,9 @@ on their kagent schedules ([agent-schedules](../../../apps/agent-schedules/)). T
 the public repositories too (6 December 2026), although OpenAI's guide for unattended Codex sign-ins is written
 for private automation.
 
-The schedules are paused until the plan's limits have reset. Then they run at the low
-pace of the other providers: the Engineer every three hours at `:35` from 01:35, and the Improver at 03:05 and
-15:05 (Europe/Copenhagen).
+They run at the low pace of the other providers: the Engineer every three hours at `:35` from 01:35, and
+the Improver at 03:05 and 15:05 (Europe/Copenhagen). While the plan's limits are spent, the plan refuses
+the runs and each ends at once.
 
 ## Stop it
 

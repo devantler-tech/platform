@@ -31,6 +31,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, "lane-state: expected a state origin and a harness command")
 		os.Exit(2)
 	}
+	// The image's runs leave their records in their role's store (record.go).
+	recordRuns = true
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1], os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
@@ -39,7 +41,32 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, address string, args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
+func run(ctx context.Context, address string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	store, err := newStore(address)
+	if err != nil {
+		return err
+	}
+	defer store.client.CloseIdleConnections()
+	record := &runRecord{}
+	terminal, err := runWithState(ctx, store, args, stdin, stdout, stderr, record)
+	// The record is saved once the run has saved its memory, released its lease
+	// and saved its sign-in (record.go).
+	recordErr := saveRunRecord(ctx, store, record, err, stderr)
+	if err == nil && recordErr != nil {
+		// A run reports success only once its record is saved.
+		return recordErr
+	}
+	if len(terminal) != 0 {
+		_, writeErr := stdout.Write(terminal)
+		err = errors.Join(err, writeErr)
+	}
+	return errors.Join(err, recordErr)
+}
+
+// runWithState runs one turn between restoring and saving its role's memory.
+// It returns the turn's last frame for run to pass on: on success, or with
+// the error of a turn that failed.
+func runWithState(ctx context.Context, store *stateStore, args []string, stdin io.Reader, stdout, stderr io.Writer, record *runRecord) (_ []byte, err error) {
 	runTurn := runClaude
 	codex, session, signInOrigin := false, false, ""
 	if len(args) > 0 {
@@ -50,7 +77,7 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 			runTurn, args, codex = runCodex, args[1:], true
 			if len(args) > 0 && args[0] == "--sign-in" {
 				if len(args) < 2 || args[1] == "" {
-					return errors.New("--sign-in requires the sign-in store's origin")
+					return nil, errors.New("--sign-in requires the sign-in store's origin")
 				}
 				signInOrigin, args = args[1], args[2:]
 			}
@@ -58,15 +85,10 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	}
 	switch {
 	case session && len(args) != 0:
-		return errors.New("a session runs no harness command")
+		return nil, errors.New("a session runs no harness command")
 	case !session && len(args) == 0:
-		return errors.New("missing harness command")
+		return nil, errors.New("missing harness command")
 	}
-	store, err := newStore(address)
-	if err != nil {
-		return err
-	}
-	defer store.client.CloseIdleConnections()
 
 	processCtx, cancelProcess := context.WithCancel(ctx)
 	defer cancelProcess()
@@ -77,19 +99,19 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	var signIn *signInSession
 	if signInOrigin != "" {
 		if signIn, err = openSignIn(ctx, signInOrigin, stderr); err != nil {
-			return err
+			return nil, err
 		}
 		signIn.keep(ctx, cancelProcess)
 		defer func() { err = errors.Join(err, signIn.close(ctx)) }()
 	} else if codex {
 		if err := removeFile(codexRequirements); err != nil {
-			return fmt.Errorf("remove the sign-in requirements: %w", err)
+			return nil, fmt.Errorf("remove the sign-in requirements: %w", err)
 		}
 	}
 
 	lease, err := store.acquire(processCtx, stderr)
 	if err != nil {
-		return fmt.Errorf("take state lease: %w", err)
+		return nil, fmt.Errorf("take state lease: %w", err)
 	}
 	unlock := func() error {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -110,7 +132,7 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 
 	scratch, err := os.MkdirTemp("", "lane-memory.")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() {
 		if cleanupErr := os.RemoveAll(scratch); cleanupErr != nil {
@@ -119,16 +141,18 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	}()
 	workspace := filepath.Join(scratch, "memory")
 	if err := os.Mkdir(workspace, 0700); err != nil {
-		return err
+		return nil, err
 	}
 	if err := store.restore(ctx, workspace); err != nil {
-		return fmt.Errorf("restore state: %w", err)
+		return nil, fmt.Errorf("restore state: %w", err)
 	}
 	archive := filepath.Join(scratch, "state.tar")
 	original, err := writeArchive(workspace, archive)
 	if err != nil {
-		return fmt.Errorf("read restored state: %w", err)
+		return nil, fmt.Errorf("read restored state: %w", err)
 	}
+	// The record leaves out the private findings the run began and ended with.
+	restoredPrivate := privateLines(workspace)
 
 	keepCtx, stopKeeping := context.WithCancel(ctx)
 	leaseResult := make(chan error, 1)
@@ -139,55 +163,57 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 			cancelProcess()
 		}
 	}()
-	terminal, success, processErr := runTurn(processCtx, args, stdin, stdout, stderr, workspace)
+	record.started = time.Now().UTC()
+	terminal, success, processErr := runTurn(processCtx, args, stdin, stdout, stderr, workspace, record)
+	record.ended = time.Now().UTC()
+	record.turnFailed = !success
 	stopKeeping()
-	if err := <-leaseResult; err != nil {
+	leaseErr := <-leaseResult
+	record.private = append(restoredPrivate, privateLines(workspace)...)
+	record.secrets = append(signIn.secrets(), os.Getenv("CLAUDE_CODE_OAUTH_TOKEN"))
+	if leaseErr != nil {
+		record.leaseLost = true
 		release = false
-		return fmt.Errorf("keep state lease: %w", err)
+		return nil, fmt.Errorf("keep state lease: %w", leaseErr)
 	}
 	if !success {
 		// The driver stops the process within seconds of a turn's last frame,
 		// so the sign-in Codex may have refreshed is saved before it is passed on.
 		closed := signIn.close(ctx)
-		if len(terminal) != 0 {
-			_, writeErr := stdout.Write(terminal)
-			return errors.Join(processErr, closed, writeErr)
-		}
-		return errors.Join(processErr, closed)
+		return terminal, errors.Join(processErr, closed)
 	}
 	if processErr != nil {
-		return processErr
+		return nil, processErr
 	}
 
 	updated, err := writeArchive(workspace, archive)
 	if err != nil {
-		return fmt.Errorf("archive state: %w", err)
+		return nil, fmt.Errorf("archive state: %w", err)
 	}
 	if original != updated {
 		// Once this refresh may have taken effect, an interrupted save leaves
 		// an endless lease. Release it only after the whole archive is saved.
 		release = false
 		if _, err := lease.refresh(ctx, "Infinite"); err != nil {
-			return fmt.Errorf("fence state save: %w", err)
+			return nil, fmt.Errorf("fence state save: %w", err)
 		}
 		if err := lease.save(ctx, archive); err != nil {
-			return fmt.Errorf("save state: %w", err)
+			return nil, fmt.Errorf("save state: %w", err)
 		}
 	}
 
 	release = false
 	if err := unlock(); err != nil {
-		return err
+		return nil, err
 	}
 	// A run reports success only once the sign-in it refreshed is saved.
 	if err := signIn.close(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
-	_, err = stdout.Write(terminal)
-	return err
+	return terminal, nil
 }
 
 func keepLease(ctx context.Context, lease *stateLease) error {
@@ -209,7 +235,8 @@ func keepLease(ctx context.Context, lease *stateLease) error {
 	}
 }
 
-func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workspace string) ([]byte, bool, error) {
+func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workspace string, record *runRecord) ([]byte, bool, error) {
+	record.Harness = harnessClaude
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
 	command.WaitDelay = time.Second
 	// Give Claude Code's tools access to this turn's workspace. The restored files
@@ -242,7 +269,8 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		_ = writer.Close()
 		waited <- err
 	}()
-	terminal, success, readErr := readTurn(stream, stdout)
+	terminal, success, readErr := readTurn(stream, stdout, record)
+	claudeFacts(record, terminal)
 	if readErr != nil {
 		// Unblock the copier when the parser stopped before the child.
 		_ = stream.Close()
@@ -255,7 +283,7 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	return terminal, success, errors.Join(readErr, waitErr)
 }
 
-func readTurn(stream io.Reader, stdout io.Writer) ([]byte, bool, error) {
+func readTurn(stream io.Reader, stdout io.Writer, record *runRecord) ([]byte, bool, error) {
 	var terminal []byte
 	var success bool
 	lines := bufio.NewScanner(stream)
@@ -266,11 +294,17 @@ func readTurn(stream io.Reader, stdout io.Writer) ([]byte, bool, error) {
 			Type    string `json:"type"`
 			Subtype string `json:"subtype"`
 			IsError bool   `json:"is_error"`
+			Session string `json:"session_id"`
 			Origin  struct {
 				Kind string `json:"kind"`
 			} `json:"origin"`
 		}
-		if json.Unmarshal(line, &result) == nil && result.Type == "result" && result.Origin.Kind != "task-notification" {
+		parsed := json.Unmarshal(line, &result) == nil
+		// Every frame names the session; the first that does names it for the record.
+		if parsed && record.Session == "" {
+			record.Session = result.Session
+		}
+		if parsed && result.Type == "result" && result.Origin.Kind != "task-notification" {
 			if terminal != nil {
 				return nil, false, errors.New("more than one terminal Claude result")
 			}

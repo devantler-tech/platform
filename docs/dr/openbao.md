@@ -14,8 +14,8 @@ recoverable:
    reads through the `recovery-credential` SecretStore in the `openbao`
    namespace. That store's role, `recovery-credential-reader`, reads only
    this key. Apart from the operator's `admin` sign-in, the only other role
-   that reaches it is Velero's prepared reader ([velero-cnpg.md](velero-cnpg.md)),
-   which nothing uses yet. While the key is absent,
+   that reaches it is Velero's reader ([velero-cnpg.md](velero-cnpg.md)): Velero's
+   `default` backup location is in the same bucket. While the key is absent,
    the `vault-config` Job copies the credential into it, inside OpenBao, from
    the path `r2_recovery_credential` names; a value already there is never
    replaced, so a rotation writes the key itself ([runbook](runbook.md),
@@ -40,14 +40,18 @@ recoverable:
    GitHub `prod` environment (`OPENBAO_RECOVERY_AGE_KEY`); the operator keeps
    a second copy in the operator vault ([runbook.md](runbook.md)) for a
    recovery without Actions. Copies are never replaced, and
-   a new one is stored whenever the keys change. It runs every night at 00:50
+   a new one is stored whenever the keys change, under a name that sorts after
+   the newest copy (a second lock in the same second waits for the next
+   second). It runs every night at 00:50
    UTC, before the 03:30 snapshot, and the rebuild workflow runs the same lock
    when it finishes. After anything else that changes the keys (a manual
    re-initialisation or rekey), run it by hand before the next snapshot: a
    copy is named by when it was locked, so a snapshot taken before the new
-   keys are locked pairs with the older copy and will not unseal. A snapshot
-   is only usable together with the keys that were current when it was taken:
-   the newest copy stored at or before the snapshot's time.
+   keys are locked pairs with the older copy and will not unseal. It refuses a
+   Secret marked `platform.devantler.tech/openbao-unseal-key: unconfirmed`
+   (see [Change the unseal key and root token](#change-the-unseal-key-and-root-token)).
+   A snapshot is only usable together with the keys that were current when it
+   was taken: the newest copy stored at or before the snapshot's time.
    `scripts/open-openbao-unseal-copy.sh` opens that copy. The locked copies
    are the only backup of the keys: the `vault-config` Job and the rebuild
    label the Secret `velero.io/exclude-from-backup=true`, so new Velero
@@ -71,10 +75,13 @@ a snapshot and none is available, the restore guard refuses re-initialization.
 
 ## What stays in the `vault-config` Job
 
-The rest of OpenBao's configuration is Crossplane managed resources in
-`k8s/providers/hetzner/apps/openbao/`, which the `apps` layer applies. Flux
-applies `apps` only once `infrastructure` is Ready, so the Job keeps exactly
-what a rebuild needs before then (monorepo#5328):
+Crossplane manages OpenBao configuration after the provider and API are ready
+in `infrastructure`. The `infrastructure-tenants` stage applies
+`k8s/bases/infrastructure/openbao/infrastructure-access/`, which contains the
+shared Crossplane connection and access for AWS, UniFi and Stalwart.
+The `apps` stage supplies the remaining configuration from
+`k8s/providers/hetzner/apps/openbao/`. The bootstrap Job configures what the
+cluster needs before Crossplane can take over (monorepo#5328):
 
 | What the Job writes | Why it cannot wait for Crossplane |
 | --- | --- |
@@ -84,7 +91,7 @@ what a rebuild needs before then (monorepo#5328):
 | Role `external-secrets` and policy `vault-seed-write` | The `openbao` ClusterSecretStore and the seed PushSecrets in `infrastructure` use them. |
 | Policies `infra-backup-readonly`, `infra-dns-readonly` and `infra-oidc-readonly` | Readers in `infrastructure-controllers` and `infrastructure` (backups, certificates and DNS, Dex) need them. |
 | Policies `vault-snapshot-readonly` and `recovery-credential-readonly`, roles `vault-snapshot` and `recovery-credential-reader` | `infrastructure` waits for the first snapshot Job, which needs both. |
-| Policy `velero-recovery-readonly` and role `velero-recovery-reader` | Velero's `recovery` SecretStore, prepared for its next backup location, is in `infrastructure`. |
+| Policy `velero-recovery-readonly` and role `velero-recovery-reader` | Velero's `recovery` SecretStore, which its `default` backup location reads, is in `infrastructure`. |
 | Policy `infra-arc-app-readonly` and role `arc-secret-reader` | The Actions runners' SecretStore is in `infrastructure`. |
 
 The Job also writes seed data, which is data rather than configuration: the
@@ -99,10 +106,10 @@ until Flux has applied `apps`. Until then it stops at the preflight with
 `OPENBAO_REPLACEMENT_EVIDENCE=UNVERIFIED` and replaces nothing. A restore from
 a snapshot keeps the role.
 
-Four more policies are still in the Job, though nothing in this repository
-reads them: `infra-monitoring-readonly`, `infra-tls-readonly`,
-`infra-hcloud-readonly` and `infra-ghcr-readonly`. They are to be removed, not
-moved (monorepo#5328).
+Four policies that nothing read were removed rather than moved
+(monorepo#5328): `infra-monitoring-readonly`, `infra-tls-readonly`,
+`infra-hcloud-readonly` and `infra-ghcr-readonly`. The Job deletes them, and
+`vault-seed-write` no longer writes monitoring or TLS values.
 
 ## Snapshot storage and verification
 
@@ -227,7 +234,13 @@ the Scenario 2 shape:
    to 3 and reconcile, as in Scenario 2 — the `vault-config` Job now hits the
    automated restore path and brings back the pre-incident vault.
 4. ExternalSecrets resume syncing from the restored data; consumers pick up
-   the old (matching) credentials.
+   the old (matching) credentials. The restored `recovery/r2-credential` is
+   the copy from the snapshot's time, and Velero's backup location reads it,
+   so write the current credential to it again, as in step 2, before Velero
+   restores anything (the rebuild workflow does this too). The bootstrap
+   PushSecrets push their SOPS values again when annotated with `force-sync`;
+   an ExternalSecret that syncs one of those keys before its push keeps the
+   restored copy until its next hourly refresh.
 
 **Key point**: a snapshot and the `openbao-unseal` Secret must come from the
 same generation — keys from one era cannot unseal a snapshot from another.
@@ -322,6 +335,69 @@ comes first so the claims can be deleted and then recreated empty. A
 `kubectl rollout restart` cannot stand in for these steps: the production
 StatefulSet uses the `OnDelete` update strategy, so a restart changes the
 pod template but recreates no pod.
+
+## Change the unseal key and root token
+
+Dispatch **Change OpenBao Keys** from current `main` with the confirmation
+`change-openbao-keys` to replace both, for example when a copy may exist
+outside the Secret and the recovery bucket. It starts only outside 01:00–05:45
+UTC and checks the time again before its first change, so it ends before the
+nightly backups and snapshot begin at 01:30. It shares its lock with **Lock
+OpenBao Unseal Key** and with every deploy, and refuses to start unless every
+server is ready, unsealed and on one revision, exactly one is active, no Job in
+`openbao` is running and no key rotation is open.
+
+It prints one line and never a key, token or nonce. Every call to OpenBao
+carries the current root token, and keys, tokens and nonces reach the server
+pod on standard input, never as arguments. Every write to `openbao-unseal`
+replaces the version it read and changes the Secret, so once a write has
+succeeded, an earlier one still in flight can no longer land:
+
+1. It locks the current pair into the recovery bucket. When an earlier run left
+   its old root token in the Secret to revoke, it revokes that token, requires
+   OpenBao to refuse it and removes it from the Secret.
+2. It starts a rotation of the root key with verification (one new share,
+   threshold one) and submits the current unseal key. OpenBao returns the new
+   key without using it yet.
+3. It stores the new unseal key in `openbao-unseal`, reads it back and locks the
+   new pair as pending, under `openbao-unseal/pending-<time>.age`. A rebuild
+   never pairs a pending copy with a snapshot. Only then does it verify the new
+   key, which makes OpenBao use it, and it locks the new pair at once as the
+   current one. A failure or a stop before the verification cancels the
+   rotation and puts the old pair back in the Secret.
+4. If the verification gives no clear answer, it cancels whatever is open and
+   asks OpenBao which key is current, by starting a rotation with each key and
+   cancelling it. It goes on when the new key is in use and undoes the rotation
+   when the old one still is.
+5. It rotates the keyring so new writes use a new term.
+6. It creates a new orphan root token with an id it chose and checks that it
+   has the root policy and no expiry. It stores the token with the old one
+   beside it, as `previous-root-token`, the token to revoke, and reads the
+   Secret back.
+7. It locks the new pair, revokes the old token without the tokens it created,
+   requires OpenBao to refuse it and removes it from the Secret.
+8. It waits until every server is unsealed and its mounted Secret holds the new
+   key, so a restarted server unseals itself.
+
+`OPENBAO_KEYS=CHANGED term=<n>` is the only success. On failure the line names
+the stage and what had changed by then:
+
+| `changed=` | State |
+| --- | --- |
+| `none` | This run recorded no change to the current unseal key or root token. That alone does not show that OpenBao, the Secret and the newest locked copy agree. At stage `previous-token` the Secret still keeps an earlier run's old token: rerun the workflow, and if it stops there again, revoke that token as for `…stray-token`. |
+| `rotation-open` | A rotation could not be cancelled. OpenBao still uses the old key. Cancel it before a rerun. |
+| `secret-unconfirmed` | The run could not confirm that the Secret holds the old pair again. OpenBao still uses the old key, which the newest locked copy holds; the Secret may hold the new key, which OpenBao does not use. The Secret is marked `platform.devantler.tech/openbao-unseal-key: unconfirmed`, so no lock stores what it holds. Put the pair from the newest locked copy back in the Secret, remove the mark and run **Lock OpenBao Unseal Key**. With `,unmarked` the mark could not be written either: add it before anything else, as for `unseal-key-unconfirmed`. |
+| `unseal-key` | The new key is in use and stored, and the old token still works. The newest locked copy may still hold the old key: run **Lock OpenBao Unseal Key** at once, then rerun the workflow. |
+| `unseal-key,keyring-unconfirmed`, `unseal-key,keyring` | The new key is in use, stored and locked, and the old token still works. The keyring may have started a new term, or has. Rerun the workflow. |
+| `unseal-key-unconfirmed` | OpenBao answered for neither key. The Secret and the newest pending copy hold the new key, and the newest locked copy holds the old one: one of them unseals OpenBao. The Secret is marked `platform.devantler.tech/openbao-unseal-key: unconfirmed`, which **Lock OpenBao Unseal Key** and this workflow refuse, so no snapshot is paired with a key nobody confirmed. Once you know which key OpenBao uses, put that pair in the Secret, remove the mark and run **Lock OpenBao Unseal Key**. With `,unmarked` the mark could not be written: add it before anything else (`kubectl -n openbao annotate secret openbao-unseal platform.devantler.tech/openbao-unseal-key=unconfirmed`). |
+| `…root-token` | Both are new and stored. Before stage `pods` the Secret still keeps the old token to revoke: rerun the workflow, which revokes it first. At stage `pods` the old token is revoked, and a server was sealed or did not see the new key in time. |
+| `…root-token-unconfirmed` | The run could not settle whether the Secret holds the new token, so it kept that token. Compare the Secret with the newest locked copies before anything else, and revoke a root token the Secret does not hold by its accessor (`bao list auth/token/accessors`). |
+| `…stray-token` | A root token this run created could not be revoked. Revoke it by its accessor (`bao list auth/token/accessors`). |
+
+Earlier locked copies stay in the bucket: a snapshot taken before the change
+still needs the key that was current then. Pending copies stay as well; only
+the `unseal-key-unconfirmed` case above needs one. Values already stored in
+OpenBao are unchanged.
 
 ## Prove recovery before moving Email credentials
 

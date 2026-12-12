@@ -76,16 +76,19 @@ func readInputs(dir string, placeholders map[string]string) (inputs, error) {
 			return fail()
 		}
 		seen[name] = true
-		if name == "useForwardedClientIP" || name == "useProxyClientIP" {
+		if name == "useForwardedClientIP" || name == "useProxyClientIP" || name == "bookkeeperReceiptRouting" {
 			value, decodeErr := d.Token()
-			forwarded, valid := value.(bool)
+			enabled, valid := value.(bool)
 			if decodeErr != nil || !valid {
 				return fail()
 			}
-			if name == "useForwardedClientIP" {
-				v.UseForwardedClientIP = forwarded
-			} else {
-				v.UseProxyClientIP = forwarded
+			switch name {
+			case "useForwardedClientIP":
+				v.UseForwardedClientIP = enabled
+			case "useProxyClientIP":
+				v.UseProxyClientIP = enabled
+			case "bookkeeperReceiptRouting":
+				v.BookkeeperReceiptRouting = enabled
 			}
 			continue
 		}

@@ -49,8 +49,12 @@ func readAttachedProviderCNPGOriginal(ctx context.Context, c client, pod, claim,
 }
 
 func providerCNPGAttachedToNode(original providerCNPGOriginal, provider, node object) bool {
+	return providerVolumeAttachedToNode(original.Node, provider, node)
+}
+
+func providerVolumeAttachedToNode(name string, provider, node object) bool {
 	if !recoveredNativeObject(node, "v1", "Node", "") || !ready(valueObject(node, "status")) ||
-		text(node, "metadata", "name") != original.Node {
+		name == "" || text(node, "metadata", "name") != name {
 		return false
 	}
 	raw, ok := strings.CutPrefix(text(node, "spec", "providerID"), "hcloud://")

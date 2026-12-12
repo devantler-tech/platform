@@ -203,7 +203,7 @@ Flux reconciliation.
 > ./scripts/wait-for-platform-flux-revision.sh "${PLATFORM_MANIFEST_DIGEST}"
 >
 > # 5. Wait for Flux to settle
-> for k in bootstrap infrastructure-controllers infrastructure apps; do
+> for k in bootstrap infrastructure-controllers infrastructure infrastructure-tenants infrastructure-stalwart apps; do
 >   kubectl --context admin@prod -n flux-system wait "kustomization/${k}" \
 >     --for=condition=Ready --timeout=20m
 > done
@@ -235,9 +235,18 @@ Flux reconciliation.
 > #    on once the last command shows a different hash and True. Then wait
 > #    for the store and ask every ExternalSecret to resync, so the other
 > #    readers of that credential (the CNPG backups) drop the older copy too.
-> #    The backup location reads its credentials through ExternalSecrets, so
-> #    then resync the ones that refresh from the restored vault and wait
-> #    until each has synced again and is Ready, then wait for the location.
+> #    Only that credential is waited for: the other bootstrap PushSecrets
+> #    push again when annotated, and an ExternalSecret that syncs one of
+> #    their keys first keeps the restored copy until its next hourly refresh.
+> #    Velero's backup location reads the recovery bucket credential, and the
+> #    restored vault holds the copy from the snapshot's time, so write the
+> #    current one again with the RECOVERY_R2_* values set, as before the
+> #    snapshot fetch (openbao.md scenario 3), into a private directory you
+> #    remove afterwards. The location reads its credentials through
+> #    ExternalSecrets, so then resync the ones that refresh from the restored
+> #    vault and wait until each has synced again and is Ready, then wait for
+> #    the location. It holds only backups taken since Velero moved to the
+> #    recovery bucket; if none has completed yet there is nothing to restore.
 > #    The annotations use their own field manager, which Flux leaves alone.
 > kubectl -n flux-system get pushsecrets.external-secrets.io seed-r2-credentials \
 >   -o jsonpath='{.status.syncedResourceVersion}{"\n"}'
@@ -248,6 +257,7 @@ Flux reconciliation.
 > kubectl wait clustersecretstores.external-secrets.io/openbao --for=condition=Ready --timeout=10m
 > kubectl annotate externalsecrets --all -A "force-sync=manual-resync-all-$(date -u +%s)" \
 >   --overwrite --field-manager=dr-resync
+> ./scripts/seed-openbao-recovery-credential.sh <private dir>
 > ./scripts/resync-velero-external-secrets.sh "manual-restore-$(date -u +%s)"
 > kubectl -n velero wait backupstoragelocations.velero.io/default \
 >   --for=jsonpath='{.status.phase}'=Available --timeout=15m
@@ -293,9 +303,15 @@ step 3 with the rotation flow in Scenario 6 first.
 Quick path for "I deleted the wrong PVC" or "this Postgres database needs
 to roll back to last night".
 
+Pick a backup whose storage location is `default`. A backup listed under
+the read-only `previous` location restores its Kubernetes objects, but not
+its volume data: that restores by hand ([velero-cnpg.md](velero-cnpg.md)).
+
 ```bash
-# Find the relevant backup
-kubectl -n velero get backups
+# Find the relevant backup and its storage location (a plain `backups` can
+# resolve to CloudNativePG's Backup kind)
+kubectl -n velero get backups.velero.io \
+  -o custom-columns=NAME:.metadata.name,LOCATION:.spec.storageLocation,PHASE:.status.phase
 velero backup get   # if velero CLI installed locally
 
 # Namespace restore
@@ -354,28 +370,51 @@ kubectl cnpg restore <new-cluster-name> \
 
 ## Scenario 6 — SOPS Age key rotation
 
-```bash
-# 1. Generate a new key
-age-keygen -o new-key.txt
-NEW_PUB=$(grep '^# public key' new-key.txt | cut -d: -f2 | tr -d ' ')
+Flux decrypts with the Secret `flux-system/sops-age`. KSail writes it from
+`SOPS_AGE_KEY` when it creates the cluster or sets Flux up again; an ordinary deploy
+does not change it. The **Sync Flux SOPS Key** workflow copies the `prod`
+environment's `SOPS_AGE_KEY` into it. It writes nothing unless those keys open every
+encrypted file under `k8s/` on `main`, excluding `k8s/clusters/local`, and no Flux layer that
+decrypts is suspended, and it passes only when every such layer has reconciled and
+is Ready. A rebuild reads
+`SOPS_AGE_KEY` itself, so it works at every step below.
 
-# 2. Add the new pub key as a recipient *before* removing the old one
-#    (gives you a window where both keys can decrypt).
-yq -i ".creation_rules[].age += \",\n$NEW_PUB\"" .sops.yaml
+1. Use age 1.3 or later to generate the hybrid production identity on your own
+   machine. Keep it in your password manager and put the public recipient in
+   the repository. Store the private identity in the `prod` environment's secret.
 
-# 3. Re-encrypt every SOPS file with the new recipient list
-find . -name '*.enc.yaml' -print0 | xargs -0 -n1 sops updatekeys --yes
+   ```bash
+   umask 077
+   age-keygen -pq -o ~/prod-new.agekey
+   ```
 
-# 4. Commit + merge. Verify Flux still decrypts (no errors in
-#    flux-system pods).
+2. Set the `prod` environment's `SOPS_AGE_KEY` to the old and the new key, one per line.
+3. Dispatch **Sync Flux SOPS Key** on `main` with `sync-flux-sops-key`. The cluster
+   now holds both keys.
+4. In one PR, replace the old public key with the new one in `.sops.yaml` and in every
+   other file that is not encrypted (`git grep -l` the old public key). Leave the
+   `sops:` block of each `*.enc.yaml` file alone: `sops updatekeys` rewrites a file's
+   recipients and their key envelopes together, and skips a file whose recipients
+   already match. Then re-encrypt every encrypted file under `k8s/`, excluding
+   `k8s/clusters/local`. Run `sops updatekeys` once per file because older versions
+   such as SOPS v3.8.1 process only the first file argument. This uses the old key
+   on your machine and leaves the values encrypted on disk.
+   [SOPS v3.8.1 source](https://github.com/getsops/sops/blob/v3.8.1/cmd/sops/main.go#L509-L519)
 
-# 5. Rotate the new key into your secret store, distribute to operators.
+   ```bash
+   git ls-files 'k8s/*.enc.yaml' 'k8s/*.enc.yml' ':!k8s/clusters/local/' |
+     xargs -n1 sops updatekeys --yes
+   ```
 
-# 6. Once everyone is on the new key, drop the old one from .sops.yaml
-#    and re-run sops updatekeys --yes one more time.
+   Its deploy proves Flux decrypts the re-encrypted files.
+5. Once that deploy has passed, set `SOPS_AGE_KEY` to the new key only and dispatch
+   the workflow again. Its pass proves the cluster decrypts with the new key alone.
+6. Delete the old key everywhere it was kept, including `~/.config/sops/age/keys.txt`.
+   Add the new key there, so local `sops` commands keep working, then delete the
+   `~/prod-new.agekey` file from step 1.
 
-# 7. Securely destroy old-key.txt copies.
-```
+Values encrypted under the old key stay readable to whoever holds it, in this
+repository's history too. Replacing a value is its own change.
 
 ---
 
@@ -392,7 +431,10 @@ Choose the credential by bucket before editing it:
   steps below.
 
 They are independent identities. Wedding archives through its dedicated token;
-Umami, Coroot, and Velero use the shared platform token. Wedding's access to
+the Umami, Coroot, business site portal and customer identity databases use the
+shared platform token. Velero reads with it only from
+its read-only `previous` location; its backups go to `platform-recovery`, with
+that bucket's own credential (the note after the steps). Wedding's access to
 the shared token is retired (#3253): a dedicated-only isolated restore and the
 `Verify Wedding Backup Denial` access-denial proof both passed first, and the
 `wedding-app` namespace now holds only the dedicated credential.
@@ -484,27 +526,71 @@ gh run view "$run_id" --repo devantler-tech/platform --log |
 #    token's refusal by platform-backups is unproven. Never project the shared
 #    credential back into the tenant namespace to run the proof.
 
-# For a platform-backups credential rotation, observe a new successful Velero
-# backup plus new backups and WAL archives from Umami and Coroot before
-# revocation. Wedding no longer uses that credential.
-kubectl -n velero get backups.velero.io -w
+# For a platform-backups credential rotation, the old token keeps working
+# until it is revoked, so a check passes on it until every consumer holds the
+# new one. Once the merge has deployed, push the new value to OpenBao, then
+# refresh each consumer's ExternalSecret instead of waiting up to two hours.
+# Each one is annotated and waited for until its hash has changed and Ready
+# is True, the PushSecret first, so no consumer reads OpenBao before the new
+# value is there. The annotations use their own field manager, which Flux
+# leaves alone. Wedding no longer uses this credential.
+consumers=(velero/velero-r2-credentials umami/umami-db-backup-r2
+  observability/coroot-db-backup-r2 business-site/business-site-portal-db-backup-r2
+  customer-identity/customer-identity-db-backup-r2)
+sync_state() { # <namespace> <resource> <name>: "<hash> <Ready>"
+  kubectl -n "$1" get "$2" "$3" \
+    -o jsonpath='{.status.syncedResourceVersion} {.status.conditions[?(@.type=="Ready")].status}'
+}
+resync() { # <namespace> <resource> <name>: annotate, then wait up to 5 minutes
+  local before after
+  before=$(sync_state "$1" "$2" "$3") && [[ -n ${before%% *} ]] ||
+    { echo "could not read $1/$3" >&2; return 1; }
+  kubectl -n "$1" annotate "$2" "$3" "force-sync=rotate-r2-$(date -u +%s)" \
+    --overwrite --field-manager=dr-resync || return 1
+  for _ in $(seq 60); do
+    after=$(sync_state "$1" "$2" "$3") || after=''
+    [[ -n ${after%% *} && ${after%% *} != "${before%% *}" && ${after##* } == True ]] && return 0
+    sleep 5
+  done
+  echo "$1/$3 did not sync again" >&2
+  return 1
+}
+refresh_all() { # the PushSecret first; stop at the first one that fails
+  resync flux-system pushsecrets.external-secrets.io seed-r2-credentials || return 1
+  for es in "${consumers[@]}"; do
+    resync "${es%/*}" externalsecrets.external-secrets.io "${es#*/}" || return 1
+  done
+  for es in "${consumers[@]}"; do # each refresh time, for the checks below
+    kubectl -n "${es%/*}" get externalsecrets.external-secrets.io "${es#*/}" \
+      -o jsonpath='{.metadata.name} {.status.refreshTime}{"\n"}' || return 1
+  done
+}
+refresh_all ||
+  echo "Rotation incomplete: keep the old token, fix the failure above, and run refresh_all again." >&2
+# Then require Velero's read-only `previous` location to have validated after
+# velero-r2-credentials' refresh time and to be Available (Velero's backups
+# go to the recovery bucket), and a new backup and WAL archive from each
+# database after its ExternalSecret's refresh time, before revocation.
+kubectl -n velero get backupstoragelocations.velero.io previous \
+  -o jsonpath='{.status.phase} {.status.lastValidationTime}{"\n"}'
 
 # 8. Revoke the old token only after the checks for its active bucket succeed.
 #    A queued workflow, an old backup, or a healthy
 #    unrelated consumer is not sufficient evidence.
 ```
 
-The **`platform-recovery` bucket credential** (OpenBao's snapshot mirror) is
-not in SOPS, and the `vault-config` Job copies it into `recovery/r2-credential`
+The **`platform-recovery` bucket credential** (OpenBao's snapshot mirror and
+Velero's `default` backup location) is not in SOPS, and the `vault-config` Job copies it into `recovery/r2-credential`
 only while that key is absent, so a value written to the
 `r2_recovery_credential` path alone never reaches the key. To rotate it, write
 the new value with the root token to `secret/recovery/r2-credential`, and to
 `secret/infrastructure/backup/recovery-r2` while that copy still exists; set
 the GitHub `prod` environment secrets `RECOVERY_R2_ACCESS_KEY_ID` and
 `RECOVERY_R2_SECRET_ACCESS_KEY` (`gh secret set <name> --env prod` reads the
-value from stdin); then annotate the `vault-snapshot-r2` ExternalSecret with
-`force-sync` and revoke the old token only after the next `vault-snapshot` run
-mirrors a new snapshot. A cluster whose `r2_recovery_credential` names the
+value from stdin); then annotate the `vault-snapshot-r2` and
+`velero/velero-repo-credentials` ExternalSecrets with `force-sync`, and revoke
+the old token only after the next `vault-snapshot` run mirrors a new snapshot
+and the next Velero backup to `default` has completed. A cluster whose `r2_recovery_credential` names the
 shared credential needs the same write to `recovery/r2-credential` after a
 `platform-backups` rotation.
 

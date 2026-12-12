@@ -15,6 +15,7 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
 readonly bootstrap_dir="${root_dir}/k8s/providers/hetzner/bootstrap"
 readonly controllers_dir="${root_dir}/k8s/providers/hetzner/infrastructure/controllers"
+readonly crossplane_base="${root_dir}/k8s/bases/infrastructure/controllers/crossplane"
 readonly infrastructure_dir="${root_dir}/k8s/providers/hetzner/infrastructure"
 readonly apps_dir="${root_dir}/k8s/providers/hetzner/apps"
 readonly helm_policy_rules="${root_dir}/scripts/tests/crossplane-egress-policy-rules.yaml"
@@ -30,10 +31,12 @@ rendered="$(kubectl kustomize "${controllers_dir}")" ||
   fail 'the deployed Hetzner controller overlay must render'
 infrastructure_rendered="$(kubectl kustomize "${infrastructure_dir}")" ||
   fail 'the deployed Hetzner infrastructure overlay must render'
+infrastructure_tenants_rendered="$(kubectl kustomize "${infrastructure_dir}/tenants")" ||
+  fail 'the deployed Hetzner infrastructure tenant overlay must render'
 apps_rendered="$(kubectl kustomize "${apps_dir}")" ||
   fail 'the deployed Hetzner apps overlay must render'
 
-effective_policy_render="${bootstrap_rendered}"$'\n---\n'"${rendered}"$'\n---\n'"${infrastructure_rendered}"$'\n---\n'"${apps_rendered}"
+effective_policy_render="${bootstrap_rendered}"$'\n---\n'"${rendered}"$'\n---\n'"${infrastructure_rendered}"$'\n---\n'"${infrastructure_tenants_rendered}"$'\n---\n'"${apps_rendered}"
 
 command -v yq >/dev/null 2>&1 ||
   fail 'mikefarah yq v4.9+ is required to inspect generated policy templates'
@@ -398,7 +401,7 @@ assert_generated_policy_contract() {
 
   if ! kyverno_result="$(
     kyverno apply "${generator_dir}" \
-      --resource "${controllers_dir}/crossplane/namespace.yaml" \
+      --resource "${crossplane_base}/namespace.yaml" \
       --output "${generator_output_dir}" \
       --remove-color 2>&1
   )"; then
@@ -513,7 +516,7 @@ assert_generated_policy_contract() {
 
   if ! kyverno_result="$(
     kyverno apply "${mutation_dir}" \
-      --resource "${controllers_dir}/crossplane/namespace.yaml" \
+      --resource "${crossplane_base}/namespace.yaml" \
       --resource "${controllers_dir}/crossplane/cilium-network-policy.yaml" \
       --output "${mutation_output_dir}" \
       --remove-color 2>&1
@@ -1580,7 +1583,7 @@ https_egress_contract() {
   ' <<<"$1"
 }
 
-expected_https_egress=$'  - toFQDNs:\n    - matchName: ghcr.io\n    - matchName: pkg-containers.githubusercontent.com\n    - matchName: api.github.com\n    - matchName: xpkg.upbound.io\n    - matchName: d3qrbvrml4iuq4.cloudfront.net\n    - matchName: sts.eu-central-1.amazonaws.com\n    - matchName: iam.amazonaws.com\n    - matchName: email.eu-central-1.amazonaws.com\n    - matchName: api.ui.com\n    toPorts:\n    - ports:\n      - port: "443"\n        protocol: TCP'
+expected_https_egress=$'  - toFQDNs:\n    - matchName: ghcr.io\n    - matchName: pkg-containers.githubusercontent.com\n    - matchName: api.github.com\n    - matchName: xpkg.upbound.io\n    - matchName: d3qrbvrml4iuq4.cloudfront.net\n    - matchName: sts.eu-central-1.amazonaws.com\n    - matchName: iam.amazonaws.com\n    - matchName: email.eu-central-1.amazonaws.com\n    - matchName: api.ui.com\n    - matchName: healthchecks.io\n    - matchName: api.anthropic.com\n    toPorts:\n    - ports:\n      - port: "443"\n        protocol: TCP'
 readonly expected_https_egress
 
 assert_direct_https_contract() {
@@ -1638,7 +1641,7 @@ assert_dns_contract() {
   local expected_contract
 
   actual_contract="$(dns_egress_contract "${candidate_policy}")"
-  expected_contract=$'  - toEndpoints:\n    - matchLabels:\n        k8s-app: kube-dns\n        k8s:io.kubernetes.pod.namespace: kube-system\n    toPorts:\n    - ports:\n      - port: "53"\n        protocol: UDP\n      - port: "53"\n        protocol: TCP\n      rules:\n        dns:\n        - matchName: ghcr.io\n        - matchName: pkg-containers.githubusercontent.com\n        - matchName: api.github.com\n        - matchName: xpkg.upbound.io\n        - matchName: d3qrbvrml4iuq4.cloudfront.net\n        - matchName: sts.eu-central-1.amazonaws.com\n        - matchName: iam.amazonaws.com\n        - matchName: email.eu-central-1.amazonaws.com\n        - matchName: api.ui.com\n        - matchPattern: \x27*.cluster.local\x27'
+  expected_contract=$'  - toEndpoints:\n    - matchLabels:\n        k8s-app: kube-dns\n        k8s:io.kubernetes.pod.namespace: kube-system\n    toPorts:\n    - ports:\n      - port: "53"\n        protocol: UDP\n      - port: "53"\n        protocol: TCP\n      rules:\n        dns:\n        - matchName: ghcr.io\n        - matchName: pkg-containers.githubusercontent.com\n        - matchName: api.github.com\n        - matchName: xpkg.upbound.io\n        - matchName: d3qrbvrml4iuq4.cloudfront.net\n        - matchName: sts.eu-central-1.amazonaws.com\n        - matchName: iam.amazonaws.com\n        - matchName: email.eu-central-1.amazonaws.com\n        - matchName: api.ui.com\n        - matchName: healthchecks.io\n        - matchName: api.anthropic.com\n        - matchPattern: \x27*.cluster.local\x27'
   [ "${actual_contract}" = "${expected_contract}" ] ||
     fail 'Crossplane DNS egress must remain the exact reviewed resolver, port, and name contract'
 }

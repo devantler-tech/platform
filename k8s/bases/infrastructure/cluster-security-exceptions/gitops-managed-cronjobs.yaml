@@ -10,6 +10,7 @@
 # Helm chart it deploys) and reaches the cluster only through Flux after pull-request
 # review — so the PR review IS the C-0026 "approve" step. The current CronJobs and
 # why each is legitimate:
+#   * healthchecks/cluster-heartbeat              — external-uptime heartbeat ping (platform)
 #   * kube-system/hubble-generate-certs           — Cilium Hubble mTLS cert rotation (Cilium chart)
 #   * kubescape/kubescape-scheduler               — Kubescape posture-scan scheduler (Kubescape chart)
 #   * kubescape/kubevuln-scheduler                — Kubescape image-vuln-scan scheduler (Kubescape chart)
@@ -17,7 +18,6 @@
 #                                                   Kubernetes Nodes (platform)
 #   * longhorn-system/longhorn-stale-node-cleanup — prunes stale Longhorn node objects for gone
 #                                                   autoscaled nodes (platform)
-#   * observability/cluster-heartbeat             — external-uptime heartbeat ping (platform)
 #   * observability/cnpg-degraded-alert           — alerts on a CNPG cluster degraded past its
 #                                                   grace period (platform)
 #   * observability/coroot-alert-autosuppressor   — re-asserts by-design Coroot alert suppressions (platform)
@@ -40,13 +40,16 @@
 #                                                   no longer declared, prod only (platform)
 #   * observability/stranded-volume-attach-alert  — alerts on a pod whose volume has been stuck
 #                                                   attaching for longer than an attach takes (platform)
+#   * observability/velero-backup-result-alert    — alerts when the nightly Velero backup is not Completed,
+#                                                   or the schedule stops creating backups (platform)
 #   * observability/velero-maintenance-oom-alert  — alerts on an out-of-memory-killed Velero repository
 #                                                   maintenance run, even after a retry succeeds (platform)
 #   * openbao/vault-snapshot                      — OpenBao raft-snapshot backup (platform)
 #   * openbao/umami-db-rotation                   — weekly blue/green rotation of Umami's DB login (platform)
 #   * private-mail/private-mail-drift-check       — compares the mail server's serving configuration with
 #                                                   the declared one (platform)
-#   * umami/umami-provision-tenants               — provisions Umami tenant websites (platform)
+#   * umami/umami-provision-tenants               — rotates Umami's default admin password to the managed
+#                                                   value (platform)
 #
 # SCOPE — deliberately namespace-scoped, NOT cluster-wide. C-0026 is a "watch for
 # unexpected CronJobs" control, so it is exempted ONLY in the platform-infrastructure
@@ -65,14 +68,15 @@ spec:
     All CronJobs on this cluster are GitOps-managed platform components delivered
     by Flux after PR review (the review is the approval): Cilium Hubble cert
     rotation, the Kubescape scan schedulers / stale host-data cleanup, Longhorn
-    stale-node cleanup, the observability heartbeat / alerting jobs (CNPG degraded
+    stale-node cleanup, the cluster heartbeat ping, the observability alerting
+    jobs (CNPG degraded
     cluster, stranded volume attach, stranded autoscaler node, reconcile-CronJob
     failure, Crossplane sync, unhealthy Crossplane provider, posture-scan
     staleness, prune-protected orphans,
-    Velero maintenance OOM) / Coroot reconcilers (alert autosuppression, cloud
+    Velero maintenance OOM, nightly Velero backup result) / Coroot reconcilers (alert autosuppression, cloud
     pricing, application health, risk acceptance), the OpenBao
     raft-snapshot backup, the Umami database-login rotation, the mail server
-    drift check, and Umami tenant provisioning.
+    drift check, and the Umami admin password rotation.
     Namespace-scoped to the infrastructure namespaces that run these, so a CronJob
     in any unexpected namespace still surfaces for review.
   posture:
@@ -84,6 +88,7 @@ spec:
         - key: kubernetes.io/metadata.name
           operator: In
           values:
+            - healthchecks
             - kube-system
             - kubescape
             - longhorn-system

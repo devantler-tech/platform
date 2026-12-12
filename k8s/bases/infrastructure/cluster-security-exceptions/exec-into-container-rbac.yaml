@@ -31,7 +31,7 @@
 #     arbitrary-manifest reconciliation is the GitOps trust model.
 #   - KubeVirt — the kubevirt-operator ClusterRole explicitly grants
 #     `pods/exec` (vendored upstream bundle); virt-operator needs it to manage
-#     VM lifecycles. AGENTS.md documents this finding as except-only.
+#     VM lifecycles. docs/validation.md documents this finding as except-only.
 #
 # NOT covered (intentionally): the two tenant Flux-impersonation SAs
 # (wedding-app, ascoachingogvaner) inherit pods/exec only via the built-in `edit`
@@ -81,7 +81,7 @@ spec:
       # KubeVirt — virt-operator manages VM lifecycles via an explicit
       # pods/exec grant in the kubevirt-operator ClusterRole (vendored
       # upstream operator bundle), bound by this CRB. Documented as
-      # except-only in AGENTS.md's scan-threshold rationale.
+      # except-only in docs/validation.md's scan-threshold rationale.
       - apiGroup: rbac.authorization.k8s.io
         kind: ClusterRoleBinding
         name: ^kubevirt-operator$

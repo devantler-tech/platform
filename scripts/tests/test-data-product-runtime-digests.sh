@@ -8,12 +8,16 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "${scratch}"' EXIT
 mkdir -p "${scratch}/bin" "${scratch}/scripts" "${scratch}/k8s/clusters/prod/bootstrap" \
   "${scratch}/k8s/bases/infrastructure/controllers/khoist" \
-  "${scratch}/k8s/providers/hetzner/infrastructure/controllers/flux-instance"
+  "${scratch}/k8s/bases/bootstrap/flux-instance" \
+  "${scratch}/k8s/clusters/prod/bootstrap/flux-instance/patches"
 for file in k8s/clusters/prod/bootstrap/config-map.yaml \
   k8s/bases/infrastructure/controllers/khoist/helm-release.yaml \
   k8s/bases/infrastructure/controllers/khoist/deployment-contract-probe.yaml \
   k8s/bases/infrastructure/controllers/khoist/oci-repository.yaml \
-  k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml; do
+  k8s/bases/bootstrap/flux-instance/kustomization.yaml \
+  k8s/bases/bootstrap/flux-instance/flux-instance.yaml \
+  k8s/clusters/prod/bootstrap/flux-instance/kustomization.yaml \
+  k8s/clusters/prod/bootstrap/flux-instance/patches/configure-production-profile.yaml; do
   cp "${root_dir}/${file}" "${scratch}/${file}"
 done
 index="sha256:$(printf 'a%.0s' {1..64})"

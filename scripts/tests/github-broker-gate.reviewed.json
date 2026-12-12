@@ -391,13 +391,13 @@
         "annotations": {
           "ksail.devantler.tech/reconcile-exclude": "true"
         },
-        "name": "github-broker",
+        "name": "apps-github-credentials",
         "namespace": "flux-system"
       },
       "spec": {
         "deletionPolicy": "Orphan",
         "force": false,
-        "path": "providers/hetzner/apps/github-broker/server",
+        "path": "providers/hetzner/apps/github-credentials",
         "postBuild": {
           "substituteFrom": [
             {

@@ -3,8 +3,9 @@
 # model grant) at layer 7, so this rule does not repeat that allow-list: it
 # lets the gateway reach the internet over HTTP(S), the kagent controller
 # (agents' task store calls), the in-cluster credential services, and the
-# Agentic Engineer lane's store and read-only cluster view, and the Claude
-# lane's sign-in store.
+# Agentic Engineer lane's read-only cluster view, and the Claude lane's
+# sign-in store. Each role's memory store admits the gateway with its own
+# rule (../agents/role-store/cilium-network-policy-gateway.yaml).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -28,14 +29,6 @@ spec:
             k8s:io.kubernetes.pod.namespace: kagent
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: kagent-credentials
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: agentic-engineer
-            app.kubernetes.io/name: lane-store
-      toPorts:
-        - ports:
-            - port: "8080"
-              protocol: TCP
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: agentic-engineer

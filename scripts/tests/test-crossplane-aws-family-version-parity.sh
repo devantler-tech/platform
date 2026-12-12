@@ -83,6 +83,6 @@ kubectl kustomize "${overlay}" >"${workdir}/render.yaml" 2>"${workdir}/render.er
   fail "k8s/providers/hetzner/infrastructure failed to build: $(tail -5 "${workdir}/render.err")"
 
 if ! verdict="$(check "${workdir}/render.yaml")"; then
-  fail "${verdict}. Pin every provider-aws-* Provider to the same tag as provider-family-aws in k8s/providers/hetzner/infrastructure/crossplane/"
+  fail "${verdict}. Pin every provider-aws-* Provider to the same tag as provider-family-aws in k8s/bases/infrastructure/crossplane/"
 fi
 printf 'PASS: %s\n' "${verdict}"
