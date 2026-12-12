@@ -329,6 +329,14 @@
       "automerge": false
     },
     {
+      "description": "Renovate checks the release-age wait twice, and for a digest update the two checks disagree (#6586, upstream renovatebot/renovate#45236). When it looks up updates it ages a Docker Hub digest against its tag's last push, so the 7-day wait is applied there and an under-age digest gets no branch, because internalChecksFilter defaults to strict. When it then sets the branch status it reads a release timestamp that a digest update never carries, and the default timestamp-required behaviour reports renovate/stability-days as pending forever, so digest PRs opened after the wait never become mergeable. timestamp-optional ends only that second, timestamp-less check. It is limited to tagged Docker Hub images, where the lookup check has a date to apply: a digest pinned with no tag (matchCurrentValue excludes it) and every other registry keep the default, so no update gains a shorter wait. The repository-wide minimumReleaseAge is unchanged. Remove this rule once Renovate dates digest updates at the branch stage.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["docker.io/**"],
+      "matchUpdateTypes": ["digest"],
+      "matchCurrentValue": "/.+/",
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
       "description": "KRO moves as one pull request: the controller chart (dedicated regex manager above) and the github.com/kubernetes-sigs/kro Go module the web-app compiler check builds against, which must match it (#5204). The chart registry gives Renovate no release date, so the repository-wide wait would hold the chart back forever while the module arrived alone and failed; minimumReleaseAge is 0 days for both so they arrive together, and minimumGroupSize 2 holds the PR until both have an update, so one never arrives alone. Automerge is off: a controller bump is reviewed against KRO's release notes. Placed after the broad automerge rules so none of them can turn automerge back on.",
       "matchPackageNames": [
         "registry.k8s.io/kro/charts/kro",
