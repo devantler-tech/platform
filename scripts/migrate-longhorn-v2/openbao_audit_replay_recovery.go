@@ -71,6 +71,9 @@ func recoverOpenBaoAuditReplayOriginal(ctx context.Context, c client) error {
 		return err
 	}
 	source := os.Getenv("GITHUB_SHA")
+	if err := journal.recoverPendingAsset(ctx, c, source); err != nil {
+		return err
+	}
 	if err := returnOpenBaoAuditOriginal(ctx, c, journal.record, source); err != nil {
 		return err
 	}

@@ -125,6 +125,10 @@ func (j openBaoAuditReplayJournal) readback(ctx context.Context, c client) (obje
 }
 
 func (j *openBaoAuditReplayJournal) recordAsset(ctx context.Context, c client, role string, id benchmarkResource) error {
+	return j.recordAssetFrom(ctx, c, role, id, j.record.Source)
+}
+
+func (j *openBaoAuditReplayJournal) recordAssetFrom(ctx context.Context, c client, role string, id benchmarkResource, source string) error {
 	if id.UID == j.identity.UID || openBaoAuditReplayCreator(role) && j.record.Pending != role ||
 		!openBaoAuditReplayCreator(role) && j.record.Pending != "" {
 		return errOpenBaoAuditArchive
@@ -135,7 +139,7 @@ func (j *openBaoAuditReplayJournal) recordAsset(ctx context.Context, c client, r
 		return err
 	}
 	next.Pending = ""
-	return j.save(ctx, c, next)
+	return j.saveFrom(ctx, c, source, next)
 }
 
 func openBaoAuditReplayCreator(role string) bool {
