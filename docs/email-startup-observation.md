@@ -171,8 +171,9 @@ still reported by the access and Cilium fields, the server keeps enforcing it,
 and nothing adds an allow rule for it. Stored reasons and creation times are
 administrator editable, so this is evidence from the server's stored decisions,
 not an attestation of each connection. Forged forwarding metadata and direct
-untrusted peers are refused before the server by the Gateway and adapter; their
-proofs are the native controls and the Gateway denied-peer probe.
+untrusted peers are refused before the server by the Gateway and adapter. The
+native controls and [Gateway rollout evidence](operations/gateway-receiver-boundary.md)
+record the transport checks.
 
 The host address is a candidate from bound Pod status; the Cilium local address
 is a separate routing candidate. Both are classified against the same complete
