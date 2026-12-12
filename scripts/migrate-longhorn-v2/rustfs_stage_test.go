@@ -110,6 +110,8 @@ func TestRustFSStageRefusesExistingTargetWithoutTheJournal(t *testing.T) {
 		switch strings.Join(args[3:], " ") {
 		case "configmap longhorn-v2-rustfs-stage --output=json --namespace=longhorn-system --ignore-not-found":
 			return nil, nil
+		case "configmap longhorn-v2-rustfs-copy --output=json --namespace=longhorn-system --ignore-not-found":
+			return nil, nil
 		case "persistentvolumeclaim rustfs-data-v2 --output=json --namespace=ate-system --ignore-not-found":
 			return json.Marshal(claim)
 		default:
@@ -117,8 +119,8 @@ func TestRustFSStageRefusesExistingTargetWithoutTheJournal(t *testing.T) {
 			return nil, nil
 		}
 	}}
-	if err := c.openRustFSStage(t.Context(), record, "prod-worker-1"); err == nil || reads != 2 {
-		t.Fatalf("expected a refusal after the two initial reads, got %d: %v", reads, err)
+	if err := c.openRustFSStage(t.Context(), record, "prod-worker-1"); err == nil || reads != 3 {
+		t.Fatalf("expected a refusal after the three initial reads, got %d: %v", reads, err)
 	}
 }
 

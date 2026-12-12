@@ -114,8 +114,9 @@ resuming the stage.
 Use `migrate-rustfs-v2:<successful-stage-run>` on protected main with the
 node and database fields empty. The workflow binds the exact source,
 detached destination and completed Velero transfer. It records the
-running process's shutdown marker, pauses Helm and closes the RustFS
-Service before taking an authenticated object witness. A successful
+running process's shutdown marker, fences new Helm reconciliations, pauses
+Helm and closes the RustFS Service before taking an authenticated object
+witness. A successful
 container exit qualifies the original for the rootless copy. Admission
 prevents either Longhorn volume from acquiring an alternate PV binding.
 The copier mounts the original read-only and verifies both filesystem
@@ -135,17 +136,23 @@ interrupted attempt with known custody. Once a failed copier is retired
 and both volumes have detached, the resume can clear only the exact
 incomplete staged copy and restart the copy once. A verified copy is
 preserved. Use
-`restore-rustfs-original:<stage-run>:<interrupted-run>` after a proven
-original stop while the journal still precedes `v2-start-requested`. That
-recovery restores one writer on the original claim and leaves the V2
-destination detached. It can restore the original after a verified
-unclean exit. At and after `v2-start-requested`, recover the V2 writer
-and keep the original retained for independent recovery.
+`restore-rustfs-original:<stage-run>:<interrupted-run>` when the source
+stop is recorded and the journal still precedes `v2-start-requested`.
+When the original writer is still running at its original replica count,
+the workflow records cleanup and resumes that retained storage. After a
+verified exit, including an unclean exit, it restores one writer on the
+original claim and leaves the V2 destination detached. At and after
+`v2-start-requested`, recover the V2 writer and keep the original
+retained for independent recovery.
 
 A fresh migration archives a proved rollback before starting another
 cutover. The workflow can reuse an incomplete detached stage. A stage
-containing a verified prior copy stays retained and requires a newly
-qualified destination.
+containing a verified prior copy stays retained. After a completed
+rollback, run `observe-rustfs-v2` and use the fresh digest for
+`stage-rustfs-v2:<digest>`. The protected stage archives the copy receipt,
+proves that the previous backend is detached, and releases only its
+claim binding. The previous PV stays Retain with its original backend.
+The stage then qualifies a new volume for the serving claim name.
 
 ## FleetDM MySQL staging
 

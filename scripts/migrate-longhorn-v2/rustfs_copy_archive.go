@@ -59,6 +59,30 @@ func (c client) archiveRustFSRolledBackCopy(ctx context.Context, cm object, prep
 	if err := c.verifyRustFSStageDetached(ctx, prep.Stage); err != nil {
 		return err
 	}
+	if err := c.retainRustFSArchivedCopy(ctx, cm, prior, source); err != nil {
+		return err
+	}
+	live, err := readRustFSSource(ctx, c)
+	if err != nil || live != prep.Original {
+		return errors.Join(err, errRustFSCopy)
+	}
+	path := "/api/v1/namespaces/longhorn-system/configmaps/" + rustFSCopyJournalName
+	if err := c.deleteObserved(ctx, source, path, cm); err != nil {
+		return err
+	}
+	return waitReadyWithin(ctx, time.Minute, func(ctx context.Context) error {
+		remaining, err := c.get(ctx, "configmap", "longhorn-system", rustFSCopyJournalName, true)
+		if err != nil || remaining == nil {
+			return err
+		}
+		if benchmarkIdentity(remaining) != benchmarkIdentity(cm) {
+			return errors.Join(errReadinessTerminal, errRustFSCopy)
+		}
+		return errRustFSCopy
+	})
+}
+
+func (c client) retainRustFSArchivedCopy(ctx context.Context, cm object, prior rustFSCopyRecord, source string) error {
 	archive := rustFSArchiveName(prior)
 	saved, err := c.get(ctx, "configmap", "longhorn-system", archive, true)
 	if err != nil {
@@ -80,28 +104,15 @@ func (c client) archiveRustFSRolledBackCopy(ctx context.Context, cm object, prep
 			return err
 		}
 	}
+	return matchRustFSArchivedCopy(saved, cm, prior)
+}
+
+func matchRustFSArchivedCopy(saved, current object, prior rustFSCopyRecord) error {
 	actual, err := readRustFSArchivedCopy(saved)
-	if err != nil || actual != prior || text(saved, "data", "record") != text(cm, "data", "record") {
+	if err != nil || actual != prior || text(saved, "data", "record") != text(current, "data", "record") {
 		return errors.Join(err, errRustFSCopy)
 	}
-	live, err := readRustFSSource(ctx, c)
-	if err != nil || live != prep.Original {
-		return errors.Join(err, errRustFSCopy)
-	}
-	path := "/api/v1/namespaces/longhorn-system/configmaps/" + rustFSCopyJournalName
-	if err := c.deleteObserved(ctx, source, path, cm); err != nil {
-		return err
-	}
-	return waitReadyWithin(ctx, time.Minute, func(ctx context.Context) error {
-		remaining, err := c.get(ctx, "configmap", "longhorn-system", rustFSCopyJournalName, true)
-		if err != nil || remaining == nil {
-			return err
-		}
-		if benchmarkIdentity(remaining) != benchmarkIdentity(cm) {
-			return errors.Join(errReadinessTerminal, errRustFSCopy)
-		}
-		return errRustFSCopy
-	})
+	return nil
 }
 
 func (c client) verifyRustFSArchivedFencesAbsent(ctx context.Context, r rustFSCopyRecord) error {

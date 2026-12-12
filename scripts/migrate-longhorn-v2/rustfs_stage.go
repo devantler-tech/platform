@@ -73,6 +73,13 @@ func (c client) openRustFSStage(ctx context.Context, initial rustFSStageRecord, 
 	if err != nil {
 		return err
 	}
+	replaced, err := c.prepareRustFSStageReplacement(ctx, cm, initial)
+	if err != nil {
+		return err
+	}
+	if replaced {
+		cm = nil
+	}
 	if cm == nil {
 		claim, err := c.get(ctx, "persistentvolumeclaim", rustFSNamespace, rustFSTarget, true)
 		if err != nil || claim != nil {
