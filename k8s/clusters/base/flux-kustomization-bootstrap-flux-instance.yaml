@@ -31,5 +31,7 @@ spec:
     - name: bootstrap
   wait: true
   prune: true
+  # Keep the Flux installation and its CRDs when bootstrap takes ownership.
+  deletionPolicy: Orphan
   # Immutable conflicts require an operator plan; individual Jobs opt into recreation.
   force: false

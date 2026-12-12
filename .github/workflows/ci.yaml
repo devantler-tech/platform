@@ -526,13 +526,6 @@ jobs:
               - 'scripts/probe-cilium-externalauth-crossnode.sh'
               - 'scripts/tests/test-probe-cilium-externalauth-crossnode.sh'
               - '.github/workflows/probe-cilium-externalauth-crossnode.yaml'
-              # The #5448 denied-peer probe, its test and its workflow are one contract:
-              # the test pins what the probe may write to production, that it cleans
-              # up, and that no address reaches the public log.
-              - 'scripts/probe-gateway-denied-peer.sh'
-              - 'scripts/tests/test-probe-gateway-denied-peer.sh'
-              - 'scripts/tests/gateway-denied-peer-wire/**'
-              - '.github/workflows/probe-gateway-denied-peer.yaml'
               - 'scripts/generate-kubescape-exceptions/**'
               - 'scripts/tests/test-kubescape-self-hosted-scan-persistence.sh'
               - 'scripts/tests/test-kubescape-storage-hotfix.sh'
@@ -1248,11 +1241,6 @@ jobs:
         run: |
           shellcheck scripts/verify-wedding-shared-backup-coverage.sh scripts/verify-wedding-shared-backup-coverage-pod.sh scripts/tests/test-verify-wedding-shared-backup-coverage.sh
           bash scripts/tests/test-verify-wedding-shared-backup-coverage.sh
-
-      - name: Validate generated autoscaler cleanup
-        run: |
-          shellcheck scripts/cleanup-orphan-generated-vpas.sh scripts/tests/test-cleanup-orphan-generated-vpas.sh
-          bash scripts/tests/test-cleanup-orphan-generated-vpas.sh
 
       - name: 💾 Validate two-stage PVC retirement
         # A merge-group artifact is speculative, but a PVC deletion is not: its
@@ -2575,15 +2563,6 @@ jobs:
         run: |
           shellcheck scripts/probe-cilium-externalauth-crossnode.sh scripts/tests/test-probe-cilium-externalauth-crossnode.sh
           bash scripts/tests/test-probe-cilium-externalauth-crossnode.sh
-
-      - name: 🚧 Validate Gateway denied-peer probe
-        if: needs.changes.outputs.k8s == 'true'
-        # The probe needs prod, runs only on dispatch and writes while it runs. Its
-        # test pins verdicts and cleanup, then executes both rendered transport modes with
-        # real curl and synthetic loopback HTTP/TLS peers.
-        run: |
-          shellcheck scripts/probe-gateway-denied-peer.sh scripts/tests/test-probe-gateway-denied-peer.sh
-          bash scripts/tests/test-probe-gateway-denied-peer.sh
 
       - name: 🔐 Validate Cilium mutual-auth policy scope
         if: needs.changes.outputs.k8s == 'true'

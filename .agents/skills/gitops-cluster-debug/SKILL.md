@@ -5,9 +5,10 @@ description: |
 license: Apache-2.0
 metadata:
     github-path: skills/gitops-cluster-debug
-    github-ref: refs/tags/v0.4.0
+    github-ref: refs/tags/v0.5.0
     github-repo: https://github.com/fluxcd/agent-skills
-    github-tree-sha: c5259140b2e0aa18e788c22b17b84fd0554bd9c8
+    github-repo-id: "1163373343"
+    github-tree-sha: c5e408ea58b98c0f635579c00a84d5872997c63b
     internal: true
 name: gitops-cluster-debug
 ---

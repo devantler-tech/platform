@@ -179,7 +179,10 @@ graph LR
 
 The [shared Flux definitions](../k8s/clusters/base) set the reconciliation
 order. The [production overlay](../k8s/clusters/prod/kustomization.yaml) adds
-three Kustomizations that depend on `apps`.
+Testkube, four test Kustomizations, and three supporting app Kustomizations.
+Cluster-level manifest filenames use the
+[`flux-kustomization-<layer>-<purpose>.yaml` convention](manifest-naming.md).
+The graph shows the resource names used by Flux dependencies.
 
 ```mermaid
 graph TB
@@ -188,15 +191,33 @@ graph TB
   controllers["infrastructure-controllers"]
   infra["infrastructure"]
   apps["apps"]
-  broker["github-broker (prod)"]
-  tokens["github-tokens (prod)"]
-  health["platform-health (prod)"]
+  subgraph production["Production only"]
+    testkubeDeps["testkube-dependencies"]
+    testkube["testkube"]
+    bootstrapTests["bootstrap-tests"]
+    controllerTests["infrastructure-controllers-tests"]
+    infraTests["infrastructure-tests"]
+    appTests["apps-tests"]
+    broker["github-broker"]
+    tokens["github-tokens"]
+    health["platform-health"]
+  end
 
   fluxInstance -- "depends on" --> bootstrap
   controllers -- "depends on" --> bootstrap
   controllers -- "depends on" --> fluxInstance
   infra -- "depends on" --> controllers
   apps -- "depends on" --> infra
+  testkubeDeps -- "depends on" --> controllers
+  testkube -- "depends on" --> testkubeDeps
+  bootstrapTests -- "depends on" --> bootstrap
+  bootstrapTests -- "depends on" --> testkube
+  controllerTests -- "depends on" --> controllers
+  controllerTests -- "depends on" --> testkube
+  infraTests -- "depends on" --> infra
+  infraTests -- "depends on" --> testkube
+  appTests -- "depends on" --> apps
+  appTests -- "depends on" --> testkube
   broker -- "depends on" --> apps
   tokens -- "depends on" --> apps
   health -- "depends on" --> apps
@@ -212,8 +233,11 @@ maps to `k8s/providers/<provider-name>/infrastructure/controllers/flux-instance/
 and installs the Flux CRDs ahead of the controller stage.
 
 The cluster overlays fill in the shared definitions' cluster and provider path
-placeholders. Production defines its three additional Kustomizations alongside
-the production overlay.
+placeholders. Testkube prerequisites reconcile before the runner. Each test
+Kustomization waits for that runner and its corresponding deployment layer.
+The GitHub Broker, GitHub token refresh, and platform health check each have
+their own reconciliation after `apps`, so their readiness stays outside the
+app rollout gate.
 
 - [`docs/TEMPLATING.md`](TEMPLATING.md) — the exact files a fork must edit,
   including how those placeholders get filled in.

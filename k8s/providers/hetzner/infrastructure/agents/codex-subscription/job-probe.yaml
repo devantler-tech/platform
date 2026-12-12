@@ -1,17 +1,17 @@
 # Checks the pod's network limits without a sign-in, and binds the lane's
 # claim. It binds only when a pod first uses it, the lane is suspended, and
-# the apps layer waits for every claim to be bound, so without this Job a
+# the infrastructure layer waits for every claim to be bound, so without this Job a
 # suspended lane would hold up every production deploy. For the same reason it
 # always succeeds: the result of each check is in its log.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: codex-engineer-probe
+  name: codex-engineer-probe-v2
   namespace: codex-engineer
   annotations:
     kustomize.toolkit.fluxcd.io/force: enabled
 spec:
-  # A Failed Job never turns healthy for the apps layer's wait, so it keeps
+  # A Failed Job never turns healthy for the infrastructure layer's wait, so it keeps
   # retrying instead (the same as agent-schedules/job-schedule-agents.yaml).
   backoffLimit: 2147483647
   template:
