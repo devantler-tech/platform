@@ -277,8 +277,8 @@ exit "$OP_TEST_HELPER_EXIT"
 	}
 	if cancelSignal != 0 {
 		fixtures["tools/prod-operation"] = `#!/bin/bash
-trap 'printf "%s\n" "description=RESTORED"; exit 1' TERM
-touch "$OP_TEST_TMPDIR/description-changed"
+trap 'printf "%s\n" "registration=REMOVED"; exit 1' TERM
+touch "$OP_TEST_TMPDIR/registration-created"
 while :; do sleep 0.02; done
 `
 	}
@@ -348,7 +348,7 @@ func interruptCredentialStep(t *testing.T, cmd *exec.Cmd, root string, sig sysca
 	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if _, err := os.Stat(filepath.Join(root, "description-changed")); err == nil {
+		if _, err := os.Stat(filepath.Join(root, "registration-created")); err == nil {
 			break
 		}
 		select {
@@ -384,7 +384,7 @@ func TestCredentialStepForwardsCancellationAndWaitsForRestoration(t *testing.T) 
 			}
 			encoded := strings.TrimSpace(strings.TrimPrefix(ciphertext(t, output), "FAKE-AGE:"))
 			restoration, err := base64.StdEncoding.DecodeString(encoded)
-			if err != nil || string(restoration) != "description=RESTORED\n" {
+			if err != nil || string(restoration) != "registration=REMOVED\n" {
 				t.Fatalf("restoration was not verified inside encrypted output: %v", err)
 			}
 		})

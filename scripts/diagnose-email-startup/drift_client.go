@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"time"
+
+	"github.com/devantler-tech/platform/internal/maildrift"
 )
 
 type driftPodBinding struct{ uid, containerID, imageID, startedAt string }
@@ -57,6 +60,8 @@ type driftJMAP struct {
 	image         string
 	binding       driftPodBinding
 	authorization []byte
+	clientID      string
+	expiresAt     time.Time
 }
 
 func (client driftJMAP) request(ctx context.Context, calls [][]any) ([][]json.RawMessage, error) {
@@ -94,8 +99,10 @@ func (client driftJMAP) request(ctx context.Context, calls [][]any) ([][]json.Ra
 	return response.MethodResponses, nil
 }
 
-func (client driftJMAP) load(ctx context.Context) (driftClient, error) {
-	properties := []string{"id", "clientId", "description", "redirectUris", "postLogoutRedirectUris", "scopes", "grantTypes", "expiresAt"}
+const driftRegistrationDescription = "Disposable scheduled mail drift exercise"
+
+func (client driftJMAP) load(ctx context.Context) (string, error) {
+	properties := []string{"id", "clientId", "description", "redirectUris", "postLogoutRedirectUris", "scopes", "grantTypes", "expiresAt", "secret"}
 	response, err := client.request(ctx, [][]any{
 		{"x:OAuthClient/query", map[string]any{"calculateTotal": true, "limit": 33}, "ids"},
 		{"x:OAuthClient/get", map[string]any{
@@ -104,66 +111,86 @@ func (client driftJMAP) load(ctx context.Context) (driftClient, error) {
 		}, "clients"},
 	})
 	if err != nil {
-		return driftClient{}, err
+		return "", err
 	}
-	return decodeDriftClient(response[0][1], response[1][1])
+	return client.decodeRegistration(response[0][1], response[1][1])
 }
 
-func decodeDriftClient(query, get json.RawMessage) (driftClient, error) {
-	bad := errors.New("webmail client was not uniquely identified")
+func (client driftJMAP) decodeRegistration(query, get json.RawMessage) (string, error) {
+	bad := errors.New("disposable registration could not be verified")
 	var ids struct {
-		Total int
+		Total *int
 		IDs   []string
 	}
-	var clients struct{ List []map[string]any }
+	var clients struct {
+		List []struct {
+			ID, ClientID, Description, Secret                        string
+			RedirectUris, PostLogoutRedirectUris, Scopes, GrantTypes map[string]bool
+			ExpiresAt                                                time.Time
+		}
+		NotFound []string
+	}
 	if json.Unmarshal(query, &ids) != nil || json.Unmarshal(get, &clients) != nil ||
-		ids.Total < 1 || ids.Total > 32 || ids.Total != len(ids.IDs) || ids.Total != len(clients.List) {
-		return driftClient{}, bad
+		ids.Total == nil || *ids.Total > 32 || ids.IDs == nil || clients.List == nil ||
+		*ids.Total != len(ids.IDs) || *ids.Total != len(clients.List) || len(clients.NotFound) != 0 {
+		return "", bad
 	}
 	requested := make(map[string]bool, len(ids.IDs))
 	for _, id := range ids.IDs {
 		if id == "" || len(id) > 256 || requested[id] {
-			return driftClient{}, bad
+			return "", bad
 		}
 		requested[id] = true
 	}
-	var target driftClient
+	var found string
 	for _, setting := range clients.List {
-		id, _ := setting["id"].(string)
-		if !requested[id] {
-			return driftClient{}, bad
+		if !requested[setting.ID] {
+			return "", bad
 		}
-		delete(requested, id)
-		if setting["clientId"] != "bulwark" {
+		delete(requested, setting.ID)
+		if setting.ClientID != client.clientID {
 			continue
 		}
-		description, ok := setting["description"].(string)
-		if !ok || target.id != "" {
-			return driftClient{}, bad
+		if found != "" || setting.Description != driftRegistrationDescription || setting.Secret != "" ||
+			len(setting.RedirectUris) != 0 || len(setting.PostLogoutRedirectUris) != 0 ||
+			len(setting.Scopes) != 0 || len(setting.GrantTypes) != 0 || !setting.ExpiresAt.Equal(client.expiresAt) {
+			return "", bad
 		}
-		delete(setting, "description")
-		otherFields, err := json.Marshal(setting)
-		if err != nil {
-			return driftClient{}, bad
-		}
-		target = driftClient{id, description, hashBytes(otherFields)}
+		found = setting.ID
 	}
-	if target.id == "" || len(requested) != 0 {
-		return driftClient{}, bad
-	}
-	return target, nil
+	return found, nil
 }
 
-func (client driftJMAP) setDescription(ctx context.Context, id, description string) error {
-	response, err := client.request(ctx, [][]any{
-		{"x:OAuthClient/set", map[string]any{"update": map[string]any{id: map[string]string{"description": description}}}, "description"},
-	})
-	var result struct{ Updated map[string]json.RawMessage }
-	if err != nil || json.Unmarshal(response[0][1], &result) != nil {
-		return errors.New("webmail description response could not be verified")
+func (client driftJMAP) create(ctx context.Context) (string, error) {
+	if !maildrift.IsExerciseClient(client.clientID) || client.expiresAt.IsZero() {
+		return "", errors.New("invalid disposable registration")
 	}
-	if _, updated := result.Updated[id]; !updated || len(result.Updated) != 1 {
-		return errors.New("webmail description update was not acknowledged")
+	registration := map[string]any{
+		"clientId": client.clientID, "description": driftRegistrationDescription, "expiresAt": client.expiresAt,
+		"redirectUris": map[string]bool{}, "postLogoutRedirectUris": map[string]bool{},
+		"scopes": map[string]bool{}, "grantTypes": map[string]bool{}, "secret": nil,
+	}
+	response, err := client.request(ctx, [][]any{
+		{"x:OAuthClient/set", map[string]any{"create": map[string]any{"exercise": registration}}, "create"},
+	})
+	var result struct {
+		Created map[string]struct{ ID string }
+	}
+	if err != nil || json.Unmarshal(response[0][1], &result) != nil ||
+		len(result.Created) != 1 || result.Created["exercise"].ID == "" {
+		return "", errors.New("disposable registration creation response could not be verified")
+	}
+	return result.Created["exercise"].ID, nil
+}
+
+func (client driftJMAP) remove(ctx context.Context, id string) error {
+	response, err := client.request(ctx, [][]any{
+		{"x:OAuthClient/set", map[string]any{"destroy": []string{id}}, "remove"},
+	})
+	var result struct{ Destroyed []string }
+	if err != nil || json.Unmarshal(response[0][1], &result) != nil ||
+		len(result.Destroyed) != 1 || result.Destroyed[0] != id {
+		return errors.New("disposable registration removal response could not be verified")
 	}
 	return nil
 }

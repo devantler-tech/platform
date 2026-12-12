@@ -12,10 +12,7 @@ import (
 
 const driftCronName = "private-mail-drift-check"
 
-const (
-	driftClearLog = "Email configuration matches the declared configuration."
-	driftFoundLog = "Email configuration drift in OAuthClient: it differs from the declared configuration or could not be read; the next start restores it."
-)
+const driftClearLog = "Email configuration matches the declared configuration."
 
 type driftOwner struct {
 	APIVersion, Kind, Name, UID string

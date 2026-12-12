@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"reflect"
 	"regexp"
 	"time"
+
+	"github.com/devantler-tech/platform/internal/maildrift"
 )
 
 const (
@@ -32,12 +35,17 @@ func runDriftEntry(ctx context.Context, env func(string) string, writer []byte, 
 		_, _ = io.WriteString(out, "MAIL_DRIFT_EXERCISE=UNVERIFIED stage=dispatch-or-writer-key\n")
 		return 3
 	}
-	marker := "Webmail scheduled drift drill " + env("GITHUB_RUN_ID")
-	if err := collectScheduledMailDrift(ctx, marker, writer, run, send, pause, now); err != nil {
+	var nonce [8]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		_, _ = io.WriteString(out, "MAIL_DRIFT_EXERCISE=UNVERIFIED stage=registration-id\n")
+		return 3
+	}
+	clientID := fmt.Sprintf("%s%s-%x", maildrift.ClientPrefix, env("GITHUB_RUN_ID"), nonce)
+	if err := collectScheduledMailDrift(ctx, clientID, writer, run, send, pause, now); err != nil {
 		_, _ = fmt.Fprintf(out, "MAIL_DRIFT_EXERCISE=UNVERIFIED: %v\n", err)
 		return 1
 	}
-	if _, err := io.WriteString(out, "MAIL_DRIFT_EXERCISE=PASS scheduled=DETECTED description=RESTORED\n"); err != nil {
+	if _, err := io.WriteString(out, "MAIL_DRIFT_EXERCISE=PASS scheduled=DETECTED registration=REMOVED\n"); err != nil {
 		return 3
 	}
 	return 0
@@ -52,7 +60,7 @@ func nextDriftWindow(now time.Time) time.Time {
 	return tick
 }
 
-func collectScheduledMailDrift(ctx context.Context, marker string, writer []byte, run executor, send inputExecutor,
+func collectScheduledMailDrift(ctx context.Context, clientID string, writer []byte, run executor, send inputExecutor,
 	pause func(context.Context) error, now func() time.Time,
 ) error {
 	target := nextDriftWindow(now())
@@ -61,23 +69,28 @@ func collectScheduledMailDrift(ctx context.Context, marker string, writer []byte
 	}
 	cron, image, err := readDriftCron(ctx, run)
 	last := target.Add(-time.Hour)
+	baselineLog := maildrift.CapabilityLog + "\n" + driftClearLog
 	if err != nil || len(cron.Status.Active) != 0 || !cron.Status.LastScheduleTime.Equal(last) ||
-		expectDriftJobLog(ctx, run, &cron, last, "complete", driftClearLog) != nil {
-		return errors.New("previous scheduled clean check was not verified")
+		expectDriftJobLog(ctx, run, &cron, last, "complete", baselineLog) != nil {
+		return errors.New("previous scheduled clean check did not verify exercise registration support")
 	}
 	binding, err := readDriftPod(ctx, run, image)
 	if err != nil {
 		return err
 	}
-	client := driftJMAP{run: run, send: send, image: image, binding: binding, authorization: writer}
-	return exerciseMailDrift(ctx, marker, driftControl{
+	client := driftJMAP{
+		run: run, send: send, image: image, binding: binding, authorization: writer,
+		clientID: clientID, expiresAt: target.Add(5 * time.Minute),
+	}
+	return exerciseMailDrift(ctx, driftControl{
 		load: client.load,
-		setDescription: func(ctx context.Context, id, description string) error {
-			if description == marker && !nextDriftWindow(now()).Equal(target) {
-				return errors.New("scheduled check lead time elapsed")
+		create: func(ctx context.Context) (string, error) {
+			if !nextDriftWindow(now()).Equal(target) {
+				return "", errors.New("scheduled check lead time elapsed")
 			}
-			return client.setDescription(ctx, id, description)
+			return client.create(ctx)
 		},
+		remove: client.remove,
 		observe: func(ctx context.Context) error {
 			ctx, cancel := context.WithDeadline(ctx, target.Add(2*time.Minute))
 			defer cancel()
@@ -92,7 +105,7 @@ func collectScheduledMailDrift(ctx context.Context, marker string, writer []byte
 						!reflect.DeepEqual(current.Spec, cron.Spec) || !current.Status.LastScheduleTime.Equal(target) {
 						return errors.New("scheduled template changed during the exercise")
 					}
-					return expectDriftJobLog(ctx, run, &cron, target, "failed", driftFoundLog)
+					return expectDriftJobLog(ctx, run, &cron, target, "failed", maildrift.DetectedLog)
 				case state != "pending":
 					return errors.New("scheduled check did not report the expected drift")
 				}
