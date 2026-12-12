@@ -436,6 +436,43 @@ func TestCodexSignInAdmissionRequiresExactCopyConfirmation(t *testing.T) {
 	}
 }
 
+func TestClickHouseAdmissionRequiresTheConfirmedCutoverOrResume(t *testing.T) {
+	const cutover = "migrate-coroot-clickhouse-v2"
+	const resume = "resume-coroot-clickhouse-v2"
+	digest := strings.Repeat("a", 64)
+	for _, trial := range []struct {
+		name, operation, confirmation, originalRun, node, database string
+		admitted                                                   bool
+	}{
+		{name: "cutover", operation: cutover, confirmation: cutover + ":1:" + digest, admitted: true},
+		{name: "resume", operation: resume, confirmation: resume + ":1:" + digest + ":99", admitted: true},
+		{name: "wrong member", operation: cutover, confirmation: cutover + ":2:" + digest},
+		{name: "noncanonical member", operation: cutover, confirmation: cutover + ":01:" + digest},
+		{name: "invalid digest", operation: cutover, confirmation: cutover + ":1:" + digest[:63]},
+		{name: "wrong operation", operation: cutover, confirmation: resume + ":1:" + digest + ":99"},
+		{name: "same run", operation: resume, confirmation: resume + ":1:" + digest + ":100"},
+		{name: "missing earlier run", operation: resume, confirmation: resume + ":1:" + digest},
+		{name: "noncanonical run", operation: resume, confirmation: resume + ":1:" + digest + ":099"},
+		{name: "unrelated benchmark scope", operation: resume, confirmation: resume + ":1:" + digest + ":99", originalRun: "99"},
+		{name: "explicit node", operation: cutover, confirmation: cutover + ":1:" + digest, node: "prod-worker-1"},
+		{name: "explicit database", operation: cutover, confirmation: cutover + ":1:" + digest, database: "coroot-db"},
+		{name: "rollback", operation: "rollback-coroot-clickhouse-v2", confirmation: "rollback-coroot-clickhouse-v2:1:" + digest + ":99"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			env := nativeSeedAdmissionDispatch()
+			env["LONGHORN_V2_OPERATION"], env["LONGHORN_V2_CONFIRM"] = trial.operation, trial.confirmation
+			env["LONGHORN_V2_NODE"], env["LONGHORN_V2_DATABASE"] = trial.node, trial.database
+			env["GITHUB_RUN_ID"] = "100"
+			client, endpoint, err := LoadBenchmarkAdmissionClient(func(key string) string { return env[key] },
+				netip.MustParseAddr("203.0.113.10"), trial.originalRun)
+			if client != nil || endpoint != nil || err == nil ||
+				(err.Error() == "fixed benchmark admission credentials and direct IPv4 peer are required") != trial.admitted {
+				t.Fatalf("admitted=%t: %v", trial.admitted, err)
+			}
+		})
+	}
+}
+
 func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the protected credential directory is Linux memory-backed storage")
@@ -474,7 +511,9 @@ func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *te
 		{operation: "recover-wedding-standby-name", confirmation: "recover-wedding-standby-name:wedding-db-1:99:" +
 			strings.Repeat("1", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000001:99:" +
 			strings.Repeat("1", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000002:98", originalRun: "99", database: "wedding-db", createScope: directWeddingCreate},
-		{operation: "migrate-coroot-keeper-v2", confirmation: "migrate-coroot-keeper-v2:1:" + strings.Repeat("1", 64), createScope: directKeeperCreate},
+		{operation: "migrate-coroot-keeper-v2", confirmation: "migrate-coroot-keeper-v2:1:" + strings.Repeat("1", 64), createScope: directObservabilityCreate},
+		{operation: "migrate-coroot-clickhouse-v2", confirmation: "migrate-coroot-clickhouse-v2:1:" + strings.Repeat("1", 64), createScope: directObservabilityCreate},
+		{operation: "resume-coroot-clickhouse-v2", confirmation: "resume-coroot-clickhouse-v2:1:" + strings.Repeat("1", 64) + ":99", createScope: directObservabilityCreate},
 		{operation: "recover-provider-cnpg-standby-name", confirmation: "recover-provider-cnpg-standby-name:customer-identity-db-1:99:" +
 			strings.Repeat("1", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000001:98:" +
 			strings.Repeat("2", 40) + ":b286e4f7-51db-4bc1-aa4d-000000000002", originalRun: "99", database: "customer-identity-db", createScope: directIdentityCreate},
@@ -560,12 +599,12 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		{http.MethodPatch, "/api/v1/persistentvolumes/pvc-9816993b-de0e-4e29-9853-efdd1aef7971", "", "application/json-patch+json", directOpenBaoStageRetirement, false},
 		{http.MethodPatch, "/api/v1/persistentvolumes/other-volume", dry, "application/json-patch+json", directOpenBaoStageRetirement, false},
 		{http.MethodPatch, "/api/v1/namespaces/openbao/pods/openbao-1", dry, "application/json-patch+json", directOpenBaoStageRetirement, false},
-		{http.MethodPost, "/api/v1/namespaces/observability/pods", dry, "application/json", directKeeperCreate, true},
-		{http.MethodPost, "/api/v1/namespaces/observability/persistentvolumeclaims", dry, "application/json", directKeeperCreate, true},
-		{http.MethodPost, "/api/v1/namespaces/observability/pods", "", "application/json", directKeeperCreate, false},
-		{http.MethodPost, pods, dry, "application/json", directKeeperCreate, false},
-		{http.MethodPost, "/apis/batch/v1/namespaces/observability/jobs", dry, "application/json", directKeeperCreate, false},
-		{http.MethodPatch, "/api/v1/namespaces/observability/pods/keeper", dry, "application/json-patch+json", directKeeperCreate, false},
+		{http.MethodPost, "/api/v1/namespaces/observability/pods", dry, "application/json", directObservabilityCreate, true},
+		{http.MethodPost, "/api/v1/namespaces/observability/persistentvolumeclaims", dry, "application/json", directObservabilityCreate, true},
+		{http.MethodPost, "/api/v1/namespaces/observability/pods", "", "application/json", directObservabilityCreate, false},
+		{http.MethodPost, pods, dry, "application/json", directObservabilityCreate, false},
+		{http.MethodPost, "/apis/batch/v1/namespaces/observability/jobs", dry, "application/json", directObservabilityCreate, false},
+		{http.MethodPatch, "/api/v1/namespaces/observability/pods/keeper", dry, "application/json-patch+json", directObservabilityCreate, false},
 		{http.MethodPost, claims, dry, "application/json", directUmamiCreate, true},
 		{http.MethodPost, jobs, dry, "application/json", directUmamiCreate, true},
 		{http.MethodPost, pods, "", "application/json", directUmamiCreate, false},
@@ -583,7 +622,7 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		{http.MethodPost, "/apis/batch/v1/namespaces/wedding-app/jobs", dry, "application/json", directWeddingCreate, true},
 		{http.MethodPost, "/api/v1/namespaces/wedding-app/pods", "", "application/json", directWeddingCreate, false},
 		{http.MethodPost, "/api/v1/namespaces/wedding-app/pods", dry, "application/json", directUmamiCreate, false},
-		{http.MethodPost, "/api/v1/namespaces/wedding-app/pods", dry, "application/json", directKeeperCreate, false},
+		{http.MethodPost, "/api/v1/namespaces/wedding-app/pods", dry, "application/json", directObservabilityCreate, false},
 		{http.MethodPost, "/api/v1/namespaces/observability/pods", dry, "application/json", directWeddingCreate, false},
 		{http.MethodPost, pods, dry, "application/json", directWeddingCreate, false},
 		{http.MethodPatch, "/api/v1/namespaces/wedding-app/pods/named", dry, "application/json-patch+json", directWeddingCreate, false},

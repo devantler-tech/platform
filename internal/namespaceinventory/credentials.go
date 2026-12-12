@@ -147,6 +147,17 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		if originalRun != "" || fields == nil || fields[1] == getenv("GITHUB_RUN_ID") {
 			return nil, nil, errors.New("protected FleetDM admission dispatch is unverified")
 		}
+	case getenv("LONGHORN_V2_OPERATION") == "migrate-coroot-clickhouse-v2":
+		operation, confirmation = "migrate-coroot-clickhouse-v2", getenv("LONGHORN_V2_CONFIRM")
+		if originalRun != "" || !clickHouseCutoverConfirm.MatchString(confirmation) {
+			return nil, nil, errors.New("protected ClickHouse admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "resume-coroot-clickhouse-v2":
+		operation, confirmation = "resume-coroot-clickhouse-v2", getenv("LONGHORN_V2_CONFIRM")
+		fields := clickHouseResumeConfirm.FindStringSubmatch(confirmation)
+		if originalRun != "" || fields == nil || fields[1] == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected ClickHouse admission dispatch is unverified")
+		}
 	case originalRun != "":
 		if !runPattern.MatchString(originalRun) || originalRun == getenv("GITHUB_RUN_ID") {
 			return nil, nil, errors.New("protected benchmark admission dispatch is unverified")
@@ -216,8 +227,8 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		if database == "business-site-portal-db" {
 			scope = directPortalCreate
 		}
-	case "migrate-coroot-keeper-v2":
-		scope = directKeeperCreate
+	case "migrate-coroot-keeper-v2", "migrate-coroot-clickhouse-v2", "resume-coroot-clickhouse-v2":
+		scope = directObservabilityCreate
 	case "migrate-openbao-v2-pair", "resume-openbao-v2-pair":
 		scope = directOpenBaoCreate
 	case "retire-openbao-stage":
@@ -295,7 +306,7 @@ const (
 	directReclaimCreate          directCreateScope = "reclaim"
 	directUmamiCreate            directCreateScope = "umami"
 	directWeddingCreate          directCreateScope = "wedding-app"
-	directKeeperCreate           directCreateScope = "keeper"
+	directObservabilityCreate    directCreateScope = "observability"
 	directIdentityCreate         directCreateScope = "customer-identity"
 	directPortalCreate           directCreateScope = "business-site"
 	directOpenBaoCreate          directCreateScope = "openbao"
@@ -305,6 +316,8 @@ const (
 )
 
 var corootKeeperCutoverConfirm = regexp.MustCompile(`^migrate-coroot-keeper-v2:[0-2]:[a-f0-9]{64}$`)
+var clickHouseCutoverConfirm = regexp.MustCompile(`^migrate-coroot-clickhouse-v2:[01]:[a-f0-9]{64}$`)
+var clickHouseResumeConfirm = regexp.MustCompile(`^resume-coroot-clickhouse-v2:[01]:[a-f0-9]{64}:([1-9][0-9]{0,18})$`)
 var openBaoPairCutoverConfirm = regexp.MustCompile(`^migrate-openbao-v2-pair:openbao-[0-2]:[a-f0-9]{64}(?::([1-9][0-9]{0,18}))?$`)
 var openBaoPairResumeConfirm = regexp.MustCompile(`^resume-openbao-v2-pair:openbao-[0-2]:[a-f0-9]{64}:([1-9][0-9]{0,18})$`)
 var openBaoStageRetirementConfirm = regexp.MustCompile(`^retire-openbao-stage:openbao-[0-2]:([1-9][0-9]{0,18}):(data|audit)$`)
@@ -397,7 +410,7 @@ func (scope directCreateScope) permits(path string) bool {
 	case directUmamiCreate, directWeddingCreate, directIdentityCreate, directPortalCreate:
 		base := "/api/v1/namespaces/" + string(scope)
 		return path == base+"/pods" || path == base+"/persistentvolumeclaims" || path == "/apis/batch/v1/namespaces/"+string(scope)+"/jobs"
-	case directKeeperCreate:
+	case directObservabilityCreate:
 		return path == "/api/v1/namespaces/observability/pods" || path == "/api/v1/namespaces/observability/persistentvolumeclaims"
 	case directOpenBaoCreate:
 		return path == "/api/v1/namespaces/openbao/pods" || path == "/api/v1/namespaces/openbao/persistentvolumeclaims"
