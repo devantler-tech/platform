@@ -391,13 +391,13 @@
         "annotations": {
           "ksail.devantler.tech/reconcile-exclude": "true"
         },
-        "name": "apps-github-credentials",
+        "name": "apps-operations",
         "namespace": "flux-system"
       },
       "spec": {
         "deletionPolicy": "Orphan",
         "force": false,
-        "path": "providers/hetzner/apps/github-credentials",
+        "path": "providers/hetzner/apps/operations",
         "postBuild": {
           "substituteFrom": [
             {
@@ -415,7 +415,7 @@
           "kind": "OCIRepository",
           "name": "flux-system"
         },
-        "wait": true
+        "wait": false
       }
     }
   ],

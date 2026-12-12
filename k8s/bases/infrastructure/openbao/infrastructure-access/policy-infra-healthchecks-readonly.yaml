@@ -27,4 +27,4 @@ spec:
       }
   providerConfigRef:
     kind: ProviderConfig
-    name: default
+    name: infrastructure-tenants

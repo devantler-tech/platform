@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -19,7 +22,7 @@ func TestFleetDMResumeBindsEveryRequiredProductionRoot(t *testing.T) {
 	conditions := func(kind string) object {
 		return object{"type": kind, "status": "True", "observedGeneration": generation}
 	}
-	for _, mode := range []string{"converged", "unverified source", "source drift", "stale infrastructure", "suspended bootstrap", "unknown artifact"} {
+	for _, mode := range []string{"converged", "unverified source", "source drift", "stale infrastructure", "suspended bootstrap", "unknown artifact", "unhealthy provider", "degraded database", "failed archiving"} {
 		t.Run(mode, func(t *testing.T) {
 			source := object{"apiVersion": "source.toolkit.fluxcd.io/v1", "kind": "OCIRepository", "metadata": metadata(ns),
 				"spec": object{"url": "oci://ghcr.io/devantler-tech/platform/manifests", "verify": object{"provider": "cosign"}},
@@ -28,7 +31,7 @@ func TestFleetDMResumeBindsEveryRequiredProductionRoot(t *testing.T) {
 			roots := map[string]string{
 				"flux-system": "./clusters/prod", "bootstrap": "clusters/prod/bootstrap",
 				"infrastructure-controllers": "providers/hetzner/infrastructure/controllers", "infrastructure": "providers/hetzner/infrastructure",
-				"apps-platform-health": "providers/hetzner/health",
+				"apps": "providers/hetzner/apps",
 			}
 			readSource := 0
 			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, executable string, args ...string) ([]byte, error) {
@@ -62,6 +65,30 @@ func TestFleetDMResumeBindsEveryRequiredProductionRoot(t *testing.T) {
 						valueObject(root, "spec")["suspend"] = true
 					}
 					return json.Marshal(root)
+				case "providers.pkg.crossplane.io":
+					provider := object{"apiVersion": "pkg.crossplane.io/v1", "kind": "Provider",
+						"metadata": object{"name": name, "uid": uid, "resourceVersion": "132"},
+						"status":   object{"conditions": []any{conditions("Healthy")}}}
+					if mode == "unhealthy provider" {
+						valueObject(provider, "status")["conditions"] = []any{}
+					}
+					return json.Marshal(provider)
+				case "clusters.postgresql.cnpg.io":
+					if len(args) < 7 || !strings.HasPrefix(args[6], "--namespace=") {
+						return nil, errors.New("missing database namespace")
+					}
+					clusterMeta := metadata(name)
+					clusterMeta["namespace"] = strings.TrimPrefix(args[6], "--namespace=")
+					cluster := object{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "metadata": clusterMeta,
+						"spec":   object{"instances": 2, "plugins": []any{object{"isWALArchiver": true}}},
+						"status": object{"readyInstances": 2, "conditions": []any{conditions("Ready"), conditions("ContinuousArchiving")}}}
+					if mode == "degraded database" {
+						valueObject(cluster, "status")["readyInstances"] = 1
+					}
+					if mode == "failed archiving" {
+						valueObject(cluster, "status")["conditions"] = []any{conditions("Ready")}
+					}
+					return json.Marshal(cluster)
 				default:
 					return nil, errors.New("unreviewed read")
 				}
@@ -71,5 +98,40 @@ func TestFleetDMResumeBindsEveryRequiredProductionRoot(t *testing.T) {
 				t.Fatalf("unexpected production qualification: %v", err)
 			}
 		})
+	}
+}
+
+func TestStorageHealthTargetsMatchApplicationOperations(t *testing.T) {
+	raw, err := os.ReadFile("../../k8s/clusters/prod/flux-kustomization-apps-operations.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := runtimeSingleYAML(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stage object
+	if err := json.Unmarshal(rendered, &stage); err != nil {
+		t.Fatal(err)
+	}
+	var fromFlux, fromStorage []string
+	checks, _ := value(stage, "spec", "healthChecks").([]any)
+	for _, entry := range checks {
+		check, _ := entry.(object)
+		switch text(check, "kind") {
+		case "Provider":
+			fromFlux = append(fromFlux, text(check, "name"))
+		case "Cluster":
+			fromFlux = append(fromFlux, text(check, "namespace")+"/"+text(check, "name"))
+		}
+	}
+	fromStorage = append(fromStorage, platformStorageProviders...)
+	for _, database := range platformStorageDatabases {
+		fromStorage = append(fromStorage, database.Namespace+"/"+database.Name)
+	}
+	sort.Strings(fromFlux)
+	sort.Strings(fromStorage)
+	if !reflect.DeepEqual(fromFlux, fromStorage) {
+		t.Errorf("Flux operations and the guarded storage preflight check different resources: %v vs %v", fromFlux, fromStorage)
 	}
 }
