@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
@@ -21,6 +22,7 @@ import (
 
 const (
 	fixtureJobUID  = "4a453fd0-7445-4c63-ab48-584db2797e28"
+	fixtureESOUID  = "91343276-e4c3-4f3a-ad3b-d38b6797843b"
 	jobsURL        = "/apis/batch/v1/namespaces/business-site/jobs"
 	projectionsURL = "/apis/external-secrets.io/v1/namespaces/business-site/externalsecrets"
 )
@@ -99,26 +101,41 @@ func testProbeResources(t *testing.T, provider string) {
 		policyMissing  bool
 		wrongSelector  bool
 		projected      bool
+		lateProjection bool
+		syncError      bool
+		foreignESO     bool
 		foreignPod     bool
 		log            string
 		wantError      string
 	}{
-		{name: "verified", jobState: "Complete", jobUID: fixtureJobUID},
-		{name: "missing credential projection", jobState: "Failed", jobUID: fixtureJobUID, wantError: "calendar check credential projection missing at failure"},
+		{name: "verified", jobState: "Complete", jobUID: fixtureJobUID, projected: true},
+		{name: "retries a pending projection", jobState: "Complete", jobUID: fixtureJobUID, projected: true, lateProjection: true},
+		{name: "missing credential projection", jobState: "Failed", jobUID: fixtureJobUID, wantError: "calendar check credential projection timed out"},
+		{name: "controller sync error stays private", jobUID: fixtureJobUID, syncError: true, wantError: "calendar check credential projection timed out: secret controller reported a sync error"},
+		{name: "unrelated projection", jobUID: fixtureJobUID, syncError: true, foreignESO: true, wantError: "calendar check credential projection timed out"},
 		{name: "allowed verifier diagnostic", jobState: "Failed", jobUID: fixtureJobUID, projected: true, log: diagnostic, wantError: "calendar check failed: availability query failed"},
 		{name: "mixed output stays private", jobState: "Failed", jobUID: fixtureJobUID, projected: true, log: diagnostic + "private fixture output\n", wantError: "calendar check failed"},
 		{name: "unrelated pod", jobState: "Failed", jobUID: fixtureJobUID, projected: true, foreignPod: true, log: diagnostic, wantError: "calendar check failed"},
-		{name: "replaced job", jobState: "Complete", jobUID: "replacement", wantError: "calendar check Job identity changed"},
+		{name: "replaced job", jobState: "Complete", jobUID: "replacement", projected: true, wantError: "calendar check Job identity changed\ncould not remove the owned calendar check Job"},
 		{name: "preexisting credential", preexisting: true, wantError: "calendar check credential already exists"},
 		{name: "metadata not available", metadataDenied: true, wantError: "calendar check credential metadata unavailable"},
 		{name: "missing platform network policy", policyMissing: true, wantError: "calendar check network policy unavailable"},
 		{name: "wrong policy selector", wrongSelector: true, wantError: "calendar check network policy unavailable"},
 	} {
+		readOnly := provider != "stalwart"
+		if !readOnly && (trial.syncError || trial.lateProjection) {
+			continue
+		}
+		if !readOnly && trial.jobState == "Failed" && !trial.projected {
+			trial.wantError = "calendar check credential projection missing at failure"
+		}
 		t.Run(trial.name, func(t *testing.T) {
 			var mutex sync.Mutex
 			var calls []string
 			deleted := false
 			observedJob := false
+			createdProjection := false
+			projectionReads := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				path := req.URL.Path
 				mutex.Lock()
@@ -149,7 +166,19 @@ func testProbeResources(t *testing.T, provider string) {
 						owners[0].Kind != "Job" || owners[0].BlockOwnerDeletion == nil || !*owners[0].BlockOwnerDeletion {
 						t.Error("dependent is missing the exact Job's foreground ownership")
 					}
+					obj.SetUID(fixtureESOUID)
+					createdProjection = true
 					_ = json.NewEncoder(w).Encode(obj)
+				case req.Method == http.MethodGet && path == projectionsURL+"/"+fixtureName && !deleted:
+					uid := fixtureESOUID
+					if trial.foreignESO {
+						uid = "unrelated"
+					}
+					status, reason := "Unknown", "Pending"
+					if trial.syncError {
+						status, reason = "False", "SecretSyncedError"
+					}
+					_, _ = fmt.Fprintf(w, `{"apiVersion":"external-secrets.io/v1","kind":"ExternalSecret","metadata":{"name":%q,"namespace":"business-site","uid":%q},"status":{"conditions":[{"type":"Ready","status":%q,"reason":%q,"message":"private fixture text"}]}}`, fixtureName, uid, status, reason)
 				case req.Method == http.MethodGet && path == jobsURL+"/"+fixtureName && !deleted:
 					observedJob = true
 					_, _ = fmt.Fprintf(w, `{"apiVersion":"batch/v1","kind":"Job","metadata":{"name":%q,"uid":%q},"status":{"succeeded":1,"conditions":[{"type":%q,"status":"True"}]}}`,
@@ -187,7 +216,10 @@ func testProbeResources(t *testing.T, provider string) {
 					if req.Header.Get("Accept") != "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1" {
 						t.Error("cleanup requested more than Secret metadata")
 					}
-					if trial.preexisting || (trial.projected && observedJob && !deleted) {
+					if trial.projected && createdProjection && !deleted {
+						projectionReads++
+					}
+					if trial.preexisting || (trial.projected && !deleted && projectionReads > 0 && (!trial.lateProjection || projectionReads > 1)) {
 						_, _ = fmt.Fprint(w, `{"apiVersion":"meta.k8s.io/v1","kind":"PartialObjectMetadata"}`)
 						return
 					}
@@ -213,27 +245,39 @@ func testProbeResources(t *testing.T, provider string) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = verifyCalendar(t.Context(), client, strictSecretMetadata(metadataClient), boundedProbeLogs(metadataClient), "108", check)
-			if trial.wantError == "" && err != nil || trial.wantError != "" && (err == nil || !strings.Contains(err.Error(), trial.wantError)) {
-				t.Fatalf("check returned %v, want %q", err, trial.wantError)
+			projectionTimeout := 250 * time.Millisecond
+			if trial.projected {
+				projectionTimeout = 5 * time.Second
 			}
-			if trial.projected && (err == nil || err.Error() != trial.wantError) {
-				t.Fatalf("unexpected verifier diagnostic: %v", err)
+			err = verifyCalendar(t.Context(), client, strictSecretMetadata(metadataClient), boundedProbeLogs(metadataClient), "108", check, projectionTimeout)
+			if trial.wantError == "" && err != nil || trial.wantError != "" && (err == nil || err.Error() != trial.wantError) {
+				t.Fatalf("check returned %v, want %q", err, trial.wantError)
 			}
 			want := []string{"GET " + policyURL}
 			if !trial.policyMissing && !trial.wrongSelector {
 				want = append(want, "GET "+secretURL)
 			}
 			if !trial.policyMissing && !trial.wrongSelector && !trial.preexisting && !trial.metadataDenied {
-				want = append(want, "POST "+jobsURL, "POST "+projectionsURL, "GET "+jobsURL+"/"+fixtureName)
-				if trial.jobState == "Failed" {
+				want = append(want, "POST "+jobsURL, "POST "+projectionsURL)
+				if readOnly {
 					want = append(want, "GET "+secretURL)
-				}
-				if trial.projected {
-					want = append(want, "GET "+podsURL)
-					if !trial.foreignPod {
-						want = append(want, "GET "+logURL)
+					if trial.lateProjection {
+						want = append(want, "GET "+secretURL)
 					}
+				}
+				if !readOnly || trial.projected {
+					want = append(want, "GET "+jobsURL+"/"+fixtureName)
+					if trial.jobState == "Failed" {
+						want = append(want, "GET "+secretURL)
+						if trial.projected {
+							want = append(want, "GET "+podsURL)
+							if !trial.foreignPod {
+								want = append(want, "GET "+logURL)
+							}
+						}
+					}
+				} else {
+					want = append(want, "GET "+projectionsURL+"/"+fixtureName)
 				}
 				want = append(want, "DELETE "+jobsURL+"/"+fixtureName)
 				if trial.jobUID == fixtureJobUID {
@@ -250,7 +294,7 @@ func testProbeResources(t *testing.T, provider string) {
 }
 
 func TestProbeRejectsMalformedRunIDBeforeAccess(t *testing.T) {
-	err := verifyCalendar(t.Context(), nil, nil, nil, "../a-shared-resource", calendarCheck{})
+	err := verifyCalendar(t.Context(), nil, nil, nil, "../a-shared-resource", calendarCheck{}, credentialTimeout)
 	if err == nil || !strings.Contains(err.Error(), "invalid calendar check run ID") {
 		t.Fatal("invalid run ID admitted")
 	}
@@ -334,7 +378,7 @@ func TestProbeRejectsAnUnapprovedProviderOrImageBeforeAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	check.image = "ghcr.io/devantler-tech/business-site:latest"
-	if err := verifyCalendar(t.Context(), nil, nil, nil, "108", check); err == nil ||
+	if err := verifyCalendar(t.Context(), nil, nil, nil, "108", check, credentialTimeout); err == nil ||
 		err.Error() != "calendar check requires an approved immutable image" {
 		t.Fatal("an unpinned runtime passed the check")
 	}
