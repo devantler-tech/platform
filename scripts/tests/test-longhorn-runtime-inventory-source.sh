@@ -104,6 +104,24 @@ git -C "$upstream" rm -q -- k8s/bases/infrastructure/substrate/storage.yaml
 git -C "$upstream" commit -qm restore-rustfs-placement
 current="$(git -C "$upstream" rev-parse HEAD)"
 
+clickhouse_confirmation=resume-coroot-clickhouse-v2:1:$rustfs_digest:12345678901
+export LONGHORN_V2_OPERATION=resume-coroot-clickhouse-v2 LONGHORN_V2_CONFIRM="$clickhouse_confirmation"
+[[ "$(select_source)" == "$current" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+printf 'PASS: ClickHouse recovery follows an unrelated signed change\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+export LONGHORN_V2_CONFIRM=resume-coroot-clickhouse-v2:2:$rustfs_digest:12345678901
+must_refuse "ClickHouse recovery for an unknown ordinal"
+export LONGHORN_V2_CONFIRM="$clickhouse_confirmation"
+mkdir -p "$upstream/k8s/providers/hetzner/infrastructure/coroot"
+printf 'changed ClickHouse placement\n' >"$upstream/k8s/providers/hetzner/infrastructure/coroot/storage.yaml"
+git -C "$upstream" add -- k8s/providers/hetzner/infrastructure/coroot/storage.yaml
+git -C "$upstream" commit -qm change-clickhouse-placement
+must_refuse "changed ClickHouse production inputs"
+git -C "$upstream" rm -q -- k8s/providers/hetzner/infrastructure/coroot/storage.yaml
+git -C "$upstream" commit -qm restore-clickhouse-placement
+current="$(git -C "$upstream" rev-parse HEAD)"
+
 export LONGHORN_V2_OPERATION=observe-cnpg-proof-retirement LONGHORN_V2_DATABASE=customer-identity-db
 export LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:customer-identity-db
 [[ "$(select_source)" == "$current" ]]
