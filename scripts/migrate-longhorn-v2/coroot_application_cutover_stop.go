@@ -36,7 +36,17 @@ func (j *corootApplicationCutoverJournal) stopOriginal(ctx context.Context, veri
 		}
 		if value(pod, "metadata", "deletionTimestamp") == nil {
 			if time.Since(requested) > 2*time.Minute {
-				return errCorootApplicationShutdown
+				if r.AttemptRun == r.Run {
+					return errCorootApplicationShutdown
+				}
+				if err := verifyEvictable(ctx); err != nil {
+					return err
+				}
+				requested = time.Now().UTC()
+				r.StopRequestedAt = requested.Format(time.RFC3339Nano)
+				if err := j.write(ctx, r); err != nil {
+					return err
+				}
 			}
 			if err := verifyEvictable(ctx); err != nil {
 				return err

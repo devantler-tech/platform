@@ -9,6 +9,64 @@ import (
 	"time"
 )
 
+func prepareCorootApplicationCutover(ctx context.Context, c client, mounts providerTalosMountAPI,
+	run, source string, ordinal int) (corootApplicationCutoverRecord, []cnpgRecoveryDiskBinding, error) {
+	var zero corootApplicationCutoverRecord
+	if c.context != "admin@prod" || mounts == nil || !validBenchmarkOwner(run, source) || (ordinal != 0 && ordinal != 1) {
+		return zero, nil, errCorootApplicationCutover
+	}
+	if err := sourceCurrent(ctx, c.run, source); err != nil {
+		return zero, nil, err
+	}
+	if err := verifyLonghornV2RetainClass(ctx, c); err != nil {
+		return zero, nil, err
+	}
+	native := temporaryV2Activation{c: c, source: source, owner: run, pools: c.inventoryPools}
+	storage, err := native.observeRecoveryStorage(ctx, nil)
+	if err != nil {
+		return zero, nil, err
+	}
+	plan, err := readCorootApplicationPreflight(ctx, c, run, source, ordinal, storage.Disks)
+	if err != nil {
+		return zero, nil, err
+	}
+	if prior, err := c.get(ctx, "configmap", "longhorn-system", plan.name(), true); err != nil || prior != nil {
+		return zero, nil, errors.Join(err, errCorootApplicationCutover)
+	}
+	observer := corootApplicationCutoverJournal{client: c, record: plan}
+	if err := observer.verifyEvictable(ctx, mounts, storage.Disks); err != nil {
+		return zero, nil, err
+	}
+	if err := sourceCurrent(ctx, c.run, source); err != nil {
+		return zero, nil, err
+	}
+	return plan, storage.Disks, nil
+}
+
+func runCorootApplicationCutover(ctx context.Context, c client, mounts providerTalosMountAPI,
+	run, source string, ordinal int, confirmation string) (corootApplicationCutoverRecord, error) {
+	var zero corootApplicationCutoverRecord
+	if !retentionDigest.MatchString(confirmation) {
+		return zero, errCorootApplicationCutover
+	}
+	plan, disks, err := prepareCorootApplicationCutover(ctx, c, mounts, run, source, ordinal)
+	if err != nil {
+		return zero, err
+	}
+	scope, err := corootApplicationCutoverConfirmation(plan)
+	if err != nil || scope != confirmation {
+		return zero, errors.Join(err, errCorootApplicationCutover)
+	}
+	journal, err := beginCorootApplicationCutoverJournal(ctx, c, plan)
+	if err != nil {
+		return zero, err
+	}
+	if err := journal.continueCutover(ctx, mounts, disks); err != nil {
+		return zero, err
+	}
+	return journal.record, nil
+}
+
 func corootApplicationCutoverConfirmation(plan corootApplicationCutoverRecord) (string, error) {
 	if !plan.valid() || plan.Phase != "planned" || plan.Creating != "" {
 		return "", errCorootApplicationCutover

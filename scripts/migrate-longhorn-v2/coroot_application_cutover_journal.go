@@ -53,7 +53,14 @@ func (j corootApplicationCutoverJournal) read(ctx context.Context, expected coro
 }
 
 func (j *corootApplicationCutoverJournal) advance(ctx context.Context, next corootApplicationCutoverRecord) error {
-	if j.client.context != "admin@prod" || !j.record.canAdvance(next) {
+	if !j.record.canAdvance(next) {
+		return errCorootApplicationCutover
+	}
+	return j.write(ctx, next)
+}
+
+func (j *corootApplicationCutoverJournal) write(ctx context.Context, next corootApplicationCutoverRecord) error {
+	if j.client.context != "admin@prod" || !next.valid() || next.name() != j.identity.Name {
 		return errCorootApplicationCutover
 	}
 	current, err := j.read(ctx, j.record)
