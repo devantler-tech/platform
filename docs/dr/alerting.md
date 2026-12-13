@@ -120,11 +120,11 @@ stays quiet by design, exactly as the old Alertmanager did.
   cluster without Crossplane, and is independent of any Flux health gate.
 - **Flux evaluates the same two predicates natively (platform#6269).** The
   production-only leaf Kustomization
-  `apps-operations` deploys the GitHub credential services and health-checks
+  `infrastructure-operations` deploys the GitHub credential services and health-checks
   the broker, refreshers, selected Providers, and CNPG Clusters by name. The provider
   and database `healthCheckExprs` match the two CronJobs above. The 15-minute `timeout`
   plays the role of their grace, and a failure reaches Slack through the
-  `platform-reconciliation` Alert. It depends on `apps`, nothing depends on it, and the deploy's
+  `platform-reconciliation` Alert. It depends on `infrastructure-services`, and the deploy's
   `ksail workload reconcile` skips it (`ksail.devantler.tech/reconcile-exclude`),
   so it can report degradation during credential recovery. The scheduled
   checks above discover newly added Providers and databases automatically.

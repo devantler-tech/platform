@@ -102,7 +102,7 @@ func TestFleetDMResumeBindsEveryRequiredProductionRoot(t *testing.T) {
 }
 
 func TestStorageHealthTargetsMatchApplicationOperations(t *testing.T) {
-	raw, err := os.ReadFile("../../k8s/clusters/prod/flux-kustomization-apps-operations.yaml")
+	raw, err := os.ReadFile("../../k8s/clusters/prod/flux-kustomization-infrastructure-operations.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

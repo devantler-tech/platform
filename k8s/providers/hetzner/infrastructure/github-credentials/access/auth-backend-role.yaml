@@ -1,4 +1,4 @@
-# Lets the GitHub token broker's own ServiceAccount (apps/github-broker/) read
+# Lets the GitHub token broker's own ServiceAccount read
 # its two App credentials, and nothing else.
 #
 # Moved out of the vault-config Job (monorepo#5328). The external name adopts
