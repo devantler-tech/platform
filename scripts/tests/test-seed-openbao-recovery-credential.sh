@@ -340,9 +340,12 @@ script_mutation 'the shared credential is stored unchecked' \
 wiring() {
   local file=$1
   local recovery_keys
-  IFS= read -r recovery_keys <<'EXPRESSION'
-${{ format('{0}{1}{2}', secrets.OPENBAO_RECOVERY_AGE_KEY_PQ, fromJSON('"\n"'), secrets.OPENBAO_RECOVERY_AGE_KEY) }}
+  recovery_keys=$(
+    cat <<'EXPRESSION'
+${{ secrets.OPENBAO_RECOVERY_AGE_KEY_PQ }}
+${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
 EXPRESSION
+  )
   yq -o=json '.jobs.rebuild.steps' "$file" | jq -e --arg recovery_keys "$recovery_keys" '
     def where(f): [to_entries[] | select(.value | f) | .key];
     where((.run // "") | contains("bash scripts/seed-openbao-recovery-credential.sh")) as $calls |
