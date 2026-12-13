@@ -85,7 +85,7 @@
           "name": "x:Account/query",
           "path": "/ids"
         },
-        "properties": ["id", "@type", "name", "domainId", "aliases"]
+        "properties": ["id", "@type", "name", "domainId", "aliases", "description"]
       },
       "accounts-get"
     ],

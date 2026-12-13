@@ -55,8 +55,9 @@ type inputs struct {
 	// implicitSubmission serves submission with implicit TLS on 465. Only the
 	// deployment's --hostname flag sets it; without it a stored listener is
 	// removed (implicitSubmissionRemoval).
-	implicitSubmission bool
-	enforceMTASTS      bool
+	implicitSubmission   bool
+	enforceMTASTS        bool
+	portalBookingAccount bool
 }
 
 // senderAuth declares the inbound sender checks. SPF and reverse-IP judge the
@@ -89,6 +90,9 @@ var localPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,31}$`)
 var passwordPattern = regexp.MustCompile(`^[a-zA-Z0-9]{40,128}$`)
 var relayUsernamePattern = regexp.MustCompile(`^AKIA[A-Z0-9]{16}$`)
 
+const portalBookingName = "portal-booking"
+const portalBookingDescription = "Managed portal appointment calendar service"
+
 // validRelayPassword accepts only an SES SMTP password: version byte 4 and a
 // 32-byte signature, Base64 encoded. A raw IAM secret key, or a truncated or
 // wrapped value, would fail authentication only when mail is sent. The decoder
@@ -110,6 +114,9 @@ func render(v inputs) ([]byte, error) {
 		return nil, errConfiguration
 	}
 	if v.BookkeeperReceiptRouting && !profile.v1 {
+		return nil, errConfiguration
+	}
+	if v.portalBookingAccount && !profile.v1 {
 		return nil, errConfiguration
 	}
 	if v.UseForwardedClientIP && v.UseProxyClientIP {
@@ -134,6 +141,9 @@ func render(v inputs) ([]byte, error) {
 		return nil, errConfiguration
 	}
 	accountNames := []string{v.Maintainer, v.Agent, v.Administrator}
+	if v.portalBookingAccount {
+		accountNames = append(accountNames, portalBookingName)
+	}
 	agentAliases := v.AgentAliases
 	if v.AgentPreviousName != "" {
 		if len(agentAliases) > 1 || (len(agentAliases) == 1 && agentAliases[0] != v.AgentPreviousName) {
@@ -221,6 +231,26 @@ func render(v inputs) ([]byte, error) {
 			accountUpdates = append(accountUpdates, map[string]any{"@type": "update", "object": "Account", "id": id, "value": item.value})
 		} else {
 			newAccounts[item.ref] = item.value
+		}
+	}
+	if v.portalBookingAccount {
+		// Native app passwords are enrolled separately. Neither creation nor
+		// reconciliation provisions a normal password or replaces credentials.
+		booking := map[string]any{
+			"@type": "User", "name": portalBookingName, "domainId": "#domain",
+			"description": portalBookingDescription, "roles": map[string]any{"@type": "User"},
+			"permissions": map[string]any{
+				"@type": "Replace",
+				"enabledPermissions": map[string]bool{
+					"authenticate": true, "jmapPrincipalGetAvailability": true,
+					"davCalPropFind": true, "davCalGet": true, "davCalPut": true, "davCalDelete": true,
+				},
+			},
+		}
+		if id := v.accountIDs[portalBookingName]; id != "" {
+			accountUpdates = append(accountUpdates, map[string]any{"@type": "update", "object": "Account", "id": id, "value": booking})
+		} else {
+			newAccounts["portalBooking"] = booking
 		}
 	}
 	agentID := v.accountIDs[v.Agent]
