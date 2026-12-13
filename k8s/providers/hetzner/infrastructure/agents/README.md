@@ -62,14 +62,12 @@ portfolio schedules.
 
 ## Plugin delivery
 
-The signed Claude harness image ships the reviewed plugin under
-`opt/agent-plugins/agentic-engineering`. It can also serve as the pinned OCI
-source for the native plugin loader.
-Set `AgentTemplate.spec.plugins[].source.oci` to the digest-pinned image reference
-and `source.path` to that relative directory. Set `LANE_PLUGIN_OCI` on the
-Harness to the same image reference. The wrapper verifies the mount and uses
-the whole Claude-format plugin once. Existing bindings load the complete
-plugin from their workload image.
+The four templates mount the same signed, digest-pinned OCI plugin. The Claude
+subscription template uses `opt/agent-plugins/agentic-engineering`. Its harness
+receives the template's OCI reference as `LANE_PLUGIN_OCI` and verifies that
+kagent mounts the whole Claude-format plugin once. The other templates select
+their skills from `opt/agent-plugins/agentic-engineering-native` in the same
+package.
 [Kagent plugin guide](https://kagent.dev/docs/kagent/latest/skills-and-mcp/plugins/)
 
 The deployed plugin revision has separate Claude and Codex manifests. Kagent
