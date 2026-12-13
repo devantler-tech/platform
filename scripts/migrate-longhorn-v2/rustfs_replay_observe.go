@@ -87,9 +87,7 @@ func (c client) readRustFSV2Replay(ctx context.Context, copyRun string, expected
 		return zero, errRustFSReplayScope
 	}
 	claim, err := c.get(ctx, "persistentvolumeclaim", rustFSNamespace, rustFSTarget, false)
-	if err != nil || benchmarkIdentity(claim) != record.Stage.Claim || value(claim, "metadata", "labels", "velero.io/exclude-from-backup") != nil ||
-		text(claim, "metadata", "labels", "kustomize.toolkit.fluxcd.io/name") != "infrastructure" ||
-		text(claim, "metadata", "labels", "kustomize.toolkit.fluxcd.io/namespace") != "flux-system" {
+	if err != nil || !rustFSAdoptedClaim(claim, record.Stage) || value(claim, "metadata", "labels", rustFSBackupExclude) != nil {
 		return zero, errRustFSReplayScope
 	}
 	pv, vol, err := readQualifiedV2Attachment(ctx, c, claim, text(pod, "spec", "nodeName"), rustFSNamespace,
