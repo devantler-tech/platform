@@ -140,7 +140,7 @@ rbac.authorization.k8s.io/v1|ClusterRole||certificates:kubelet-serving-cert-appr
 
 rbac.authorization.k8s.io/v1|ClusterRole||cilium-tenant-edit f2dd30a9fd208a46a7aaf7b25aa5237af582e3e40e112a943f9ad90e371d6200
 
-rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader ab5ee03219d15d12594050cdc871d492b72d70961a92467c342ec26165d05f5a
+rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader 0040289b3b8cf0487b11244db74b1940b8c644fc939b86c5dd09da7ebb0cd340
 
 rbac.authorization.k8s.io/v1|ClusterRole||cnpg-degraded-alert 4beeb78556593c6f9f065d5b45d62ac16a25162223010013435a88b5dff485cf
 
@@ -203,6 +203,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|ascoachingogvaner|ascoachingogvaner-ext
 rbac.authorization.k8s.io/v1|RoleBinding|ate-system|substrate-ca-reader d697d63678ca53488f86e1369052561aef80368555fe34d8eda46485b9adfb97
 
 rbac.authorization.k8s.io/v1|RoleBinding|aws|aws-managed-resources 796a59a9435a2c8f307a62d6902f64415e8a8c525de597e8db2d575fe0fe2785
+
+rbac.authorization.k8s.io/v1|RoleBinding|cloudflare|cloudflare-managed-resources f95fb0dad4286e939fb9db8557f0f164ff5ca7ac5b779c8a07dc135400ddd944
 
 rbac.authorization.k8s.io/v1|RoleBinding|customer-identity|customer-identity-setup cdb74be765b0e860090ec7944c455cccc020ba24ff40be66bf60d9a4d770e7fe
 
@@ -279,6 +281,8 @@ rbac.authorization.k8s.io/v1|Role|ascoachingogvaner|ascoachingogvaner-external-d
 rbac.authorization.k8s.io/v1|Role|ate-system|substrate-ca-reader 0657a89b6fd41deb65ff544553cc7fbd71e82adbea828acd7256e4f187ea7883
 
 rbac.authorization.k8s.io/v1|Role|aws|aws-managed-resources b74f7e1cb0c59aeb25fcf7a322973a62cec4805aa612a42afbd4b6a31b5d59f6
+
+rbac.authorization.k8s.io/v1|Role|cloudflare|cloudflare-managed-resources 3a78bc773083568f630a14b1565fda7d8643c5cf4ac8ac9b647bcca1d449133e
 
 rbac.authorization.k8s.io/v1|Role|customer-identity|customer-identity-setup 01be2b59329444dcaf4a2752f95569b06d3d1a9681f4d2de8f092359f5cfa3a4
 
