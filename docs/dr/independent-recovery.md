@@ -1079,6 +1079,14 @@ copy and refused a changed archive, an invalid write destination and a
 wrong verification key. The pinned Flux verifier accepted the key-signed
 bundle from the rebuilt registry with external verification traffic
 blocked. The rehearsal covered registry transfer and signature verification.
+The first-boot profile served synthetic tagged and digest-qualified boot
+manifests through the read-only TLS listener of a disposable registry.
+The Linux probe checked the signed CA and both expected digests. It refused
+a changed tag, and mirror staging held the conflicting binding without
+replacing it. Talos 1.13.12 rendered the same mirror, resolver and time
+documents for both node roles and accepted them in strict cloud-mode
+validation. An isolated containerd client fetched the tagged manifest
+through the mirror and refused an unlisted source registry.
 Keep the existing paths available while the owners review and approve these
 remaining checks.
 

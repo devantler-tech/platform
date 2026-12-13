@@ -32,16 +32,21 @@ was checked against the Stalwart v0.16.27 source. Production runs 1.2.1 since
 | Submission | Sign-in required and offered over TLS, sender checked, submission throttle | on both `submission` (587, STARTTLS) and `submissions` (465, implicit TLS, served only with `--hostname`) | Each rule is built from one list of the submission listeners, whether or not 465 is served. A rule that named only one would let the other accept mail without sign-in. Without `--hostname` the setup removes a stored `submissions` listener, so the previous setup image can start on the store. |
 | Server names | Default hostname; web host | `--hostname` (production: `mail.devantler.tech`), else the settings' `hostname`; `--web-hostname` (production: `stalwart.platform.devantler.tech`) | The default hostname is the SMTP greeting and EHLO name and the host mail apps are given for IMAP and SMTP. The serving process's `STALWART_PUBLIC_URL` names the same web host for OAuth and JMAP. |
 | Advertised services | What autoconfig, autodiscover and the PACC document offer | IMAP and SMTP at the default hostname with implicit TLS only (993, 465); JMAP, CalDAV, CardDAV and WebDAV at the web host; no POP3 or ManageSieve | Upstream also advertises POP3 and ManageSieve, which this server does not serve. Upstream always offers 465 for SMTP, so without `--hostname` it is offered but not served, as before. Read back exactly, so a stored POP3 entry is drift. |
-| Advertised services | MTA-STS policy for other mail servers | mode `testing`, lifetime seven days, the mail host only | Testing refuses nothing: a sender that cannot meet the policy still delivers. Upstream takes the hosts from its own MX list and lets the web interface change all three, so a drift would go unseen and no longer match the published record id. Read back exactly. A changed policy needs a new `_mta-sts` record id. |
+| Advertised services | MTA-STS policy for other mail servers | mode `enforce`, lifetime seven days, the mail host only | Senders that implement MTA-STS must use TLS and validate the mail host's certificate. The hourly check compares the mode, lifetime and host. |
 | HTTP | Upload endpoint | refused except at the maintainer's own upload URL | The endpoint ignores the JMAP permission list, and the access rule runs before sign-in, so it can only name the maintainer's account in the path. Another signed-in account can still store an unusable temporary upload there, counted against the maintainer's upload quota. On the first start of an empty store, before the account exists, uploads stay refused for everyone. |
 
 ## MTA-STS enforcement
 
-After an external TLS report reaches the domain's report address, use
-`--mta-sts-enforce` for both setup and the drift check. Pair the new policy
-with a new `_mta-sts` record ID in the DNS endpoint, its admission rule and
-the rendered policy test. Use a fresh ID when rolling back to testing mode
-so senders refresh their cached policy.
+Enable enforcement after inspecting a clean, authenticated external TLS report
+delivered to the domain's reporting address. Configure `--mta-sts-enforce`
+for mail setup. The hourly drift check inherits the same flag.
+
+Deploy the HTTPS policy first and verify the served mode, MX, and lifetime
+over IPv4 and IPv6. Verify public SMTP STARTTLS against that MX. Then publish
+a fresh `_mta-sts` record ID in the DNS endpoint, its admission rule, and the
+rendered policy test. Verify the new ID at the authoritative DNS servers.
+Follow the same order when returning to testing mode, using a fresh ID to
+refresh sender caches.
 
 ## Web pages behind the GitHub sign-on
 
