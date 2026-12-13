@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# Only recovery-request supplies the generation. The dedicated service owns all other inputs.
+set +x
+set -Eeuo pipefail
+umask 077
+export LC_ALL=C
+exec 3>&1 2>/dev/null
+
+refuse() { printf '{"status":"refused","reason":"%s"}\n' "$1" >&3; exit 1; }
+report() { printf '{"status":"%s","generation_sha256":"%s"}\n' "$1" "$generation" >&3; }
+trap 'refuse executor_error' ERR
+[[ $# == 6 ]] || refuse runner_configuration
+trust=$1 candidate=$2 cutoff=$3 media=$4 runner=$5 generation=$6
+[[ "$generation" =~ ^[0-9a-f]{64}$ ]] || refuse runner_configuration
+script_dir=${BASH_SOURCE[0]%/*}
+for tool in jq openssl sha256sum stat date cmp flock sync timeout awk; do
+  command -v "$tool" >/dev/null || refuse runner_configuration
+done
+
+private_dir() {
+  [[ "$1" == /* && -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' -- "$1") == 700 ]]
+}
+regular() { [[ -f "$1" && ! -L "$1" && -s "$1" && $(stat -c '%s' -- "$1") -le "$2" ]]; }
+digest() {
+  local result
+  result=$(sha256sum <"$1") || return
+  printf '%s\n' "${result%% *}"
+}
+canonical_json() {
+  regular "$1" "$2" &&
+    cmp -s -- "$1" <(jq -cjS -s 'if length == 1 then .[0] else error("expected one object") end' "$1" 2>/dev/null)
+}
+public_key_digest() {
+  openssl pkey -pubin -in "$1" -outform DER | sha256sum
+}
+epoch() {
+  local parsed
+  [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
+  parsed=$(date -u -d "$1" +'%s %Y-%m-%dT%H:%M:%SZ') || return
+  [[ "${parsed#* }" == "$1" ]] || return 1
+  printf '%s\n' "${parsed%% *}"
+}
+
+private_dir "$trust" && private_dir "$runner" && [[ ! "$runner" -ef "$trust" ]] || refuse runner_configuration
+settings="$runner/settings.json"
+canonical_json "$settings" 2048 || refuse runner_configuration
+jq -e 'keys == ["aws_profile","schema","target_id","volatile_parent"] and .schema == 1 and
+    (.aws_profile | type == "string" and test("\\A[A-Za-z0-9][A-Za-z0-9_.-]*\\z")) and
+    (.target_id | type == "string" and test("\\Adr-[a-z0-9][a-z0-9-]{0,62}\\z")) and
+    (.volatile_parent | type == "string" and startswith("/"))' "$settings" >/dev/null || refuse runner_configuration
+target=$(jq -er '.target_id' "$settings")
+volatile_parent=$(jq -er '.volatile_parent' "$settings")
+profile=$(jq -er '.aws_profile' "$settings")
+state="$runner/state"
+private_dir "$state" || refuse runner_configuration
+private_dir "$volatile_parent" || refuse runner_configuration
+[[ ! "$state" -ef "$volatile_parent" && $(stat -f -c '%T' -- "$volatile_parent") == tmpfs ]] || refuse runner_configuration
+case $(stat -f -c '%T' -- "$state") in tmpfs | ramfs) refuse runner_state ;; esac
+# Anonymous process memory and tmpfs can both reach disk through swap.
+awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps || refuse volatile_storage
+IFS= read -r core_pattern </proc/sys/kernel/core_pattern || refuse volatile_storage
+[[ "$core_pattern" != '|'* ]] || refuse volatile_storage
+ulimit -c 0 || refuse volatile_storage
+
+workspace=
+remove_workspace() {
+  if [[ -n "$workspace" ]]; then
+    rm -rf -- "$workspace" && [[ ! -e "$workspace" ]] || return 1
+    workspace=
+  fi
+}
+trap 'remove_workspace || :' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+workspace=$(mktemp -d "$volatile_parent/recovery-run.XXXXXXXX") || refuse volatile_storage
+
+for entry in permit.json:2048 permit.sig:1024 approver.pem:8192; do
+  regular "$runner/${entry%:*}" "${entry#*:}" || refuse authorization
+done
+regular "$trust/signer.pem" 8192 || refuse authorization
+cp -- "$runner/permit.json" "$runner/permit.sig" "$runner/approver.pem" "$trust/signer.pem" "$workspace/"
+permit="$workspace/permit.json"
+signature="$workspace/permit.sig"
+approver="$workspace/approver.pem"
+canonical_json "$permit" 2048 || refuse authorization
+approver_key=$(public_key_digest "$approver") || refuse authorization
+generation_key=$(public_key_digest "$workspace/signer.pem") || refuse authorization
+[[ "$approver_key" != "$generation_key" ]] || refuse authorization
+openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
+  -verify "$approver" -signature "$signature" "$permit" >/dev/null || refuse authorization
+jq -e --arg generation "$generation" --arg target "$target" '
+  keys == ["aws_config_sha256","expires_at","generation_sha256","not_before","operation","schema","target_id","worker_sha256"] and
+  .schema == 1 and .operation == "restore_isolated" and .generation_sha256 == $generation and .target_id == $target and
+  ([.aws_config_sha256,.worker_sha256] | all(.[]; type == "string" and test("\\A[0-9a-f]{64}\\z")))
+' "$permit" >/dev/null || refuse authorization
+not_before=$(epoch "$(jq -er '.not_before' "$permit")") || refuse authorization
+expires=$(epoch "$(jq -er '.expires_at' "$permit")") || refuse authorization
+now=$(date -u +%s)
+((not_before <= now && now < expires && expires - not_before <= 14400)) || refuse authorization
+permit_digest=$(digest "$permit")
+expected_worker=$(jq -er '.worker_sha256' "$permit")
+expected_config=$(jq -er '.aws_config_sha256' "$permit")
+
+lock="$state/target.lock"
+[[ ! -L "$lock" && ( ! -e "$lock" || ( -f "$lock" && -O "$lock" ) ) ]] || refuse runner_configuration
+exec 9>>"$lock"
+flock -n 9 || { report in_progress; exit 1; }
+receipt="$state/receipt.json"
+if [[ -e "$receipt" || -L "$receipt" ]]; then
+  if canonical_json "$receipt" 1024 &&
+    jq -e --arg generation "$generation" --arg target "$target" --arg permit "$permit_digest" '
+      keys == ["generation_sha256","permit_sha256","schema","status","target_id"] and
+      .schema == 1 and .status == "restored_isolated" and .generation_sha256 == $generation and
+      .permit_sha256 == $permit and .target_id == $target' "$receipt" >/dev/null; then
+    report restored_isolated
+    exit 0
+  fi
+  report operator_review_required
+  exit 1
+fi
+
+record() {
+  local next
+  next=$(mktemp "$state/.receipt.XXXXXXXX") || return
+  jq -ncjS --arg generation "$generation" --arg permit "$permit_digest" --arg target "$target" --arg status "$1" '
+    {schema:1,generation_sha256:$generation,permit_sha256:$permit,target_id:$target,status:$status}
+  ' >"$next" && mv -fT -- "$next" "$receipt" && sync -f -- "$state"
+}
+regular "$runner/restore-worker" 1048576 && regular "$runner/aws.config" 16384 &&
+  [[ ${RECOVERY_AWS_CALLS_APPROVED:-} == yes ]] || refuse runner_configuration
+mkdir -- "$workspace/home" "$workspace/tmp"
+cp -- "$runner/restore-worker" "$runner/aws.config" "$workspace/"
+[[ $(digest "$workspace/restore-worker") == "$expected_worker" &&
+   $(digest "$workspace/aws.config") == "$expected_config" ]] || refuse authorization
+bash "$script_dir/recovery-capsule.sh" preflight "$trust" "$candidate" "$cutoff" "$generation" "$media" \
+  </dev/null >/dev/null 3>&- 9>&- || refuse generation_unavailable_or_unverified
+
+private_environment=(env -i "PATH=$PATH" LC_ALL=C "HOME=$workspace/home" "TMPDIR=$workspace/tmp")
+aws_environment=("${private_environment[@]}" AWS_SHARED_CREDENTIALS_FILE=/dev/null "AWS_CONFIG_FILE=$workspace/aws.config")
+credential_source=$("${aws_environment[@]}" aws --profile "$profile" configure get credential_source 3>&- 9>&-) || refuse machine_identity
+role=$("${aws_environment[@]}" aws --profile "$profile" configure get role_arn 3>&- 9>&-) || refuse machine_identity
+[[ "$credential_source" == Ec2InstanceMetadata &&
+   "$role" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$ ]] || refuse machine_identity
+"${aws_environment[@]}" \
+  RECOVERY_AWS_CALLS_APPROVED=yes "RECOVERY_AWS_PROFILE=$profile" \
+  bash "$script_dir/recovery-capsule.sh" open "$trust" "$candidate" "$cutoff" "$workspace" handoff "$generation" \
+  </dev/null >/dev/null 3>&- 9>&- || refuse capsule_unavailable
+now=$(date -u +%s)
+((now < expires)) || refuse authorization
+
+# After this durable marker an interrupted or ambiguous operation needs a human
+# to confirm the target is safe to use again. Nothing here authorizes cutover.
+record running || refuse runner_state
+result="$workspace/result.json"
+if ! "${private_environment[@]}" timeout --kill-after=15s "$((expires - now))s" \
+  bash "$workspace/restore-worker" "$target" "$generation" "$candidate" "$media" "$workspace/handoff" "$result" \
+  </dev/null >/dev/null 3>&- 9>&- ||
+  ! canonical_json "$result" 1024 ||
+  ! jq -e --arg target "$target" --arg generation "$generation" '
+    . == {schema:1,target_id:$target,generation_sha256:$generation,cluster:"verified",openbao:"verified",mail:"verified",cutover:"held"}
+  ' "$result" >/dev/null; then
+  remove_workspace || :
+  report operator_review_required
+  exit 1
+fi
+remove_workspace || { report operator_review_required; exit 1; }
+record restored_isolated || { report operator_review_required; exit 1; }
+report restored_isolated

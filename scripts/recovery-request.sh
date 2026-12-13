@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Agent-facing admission. The runner supplies all paths and accepts only a digest on stdin.
+# The runner supplies all paths. The caller supplies only a digest on stdin.
 set +x
 set -euo pipefail
 export LC_ALL=C
 
-if (($# != 4)); then
+if (($# != 4 && $# != 5)); then
   printf '%s\n' '{"status":"refused","reason":"runner_configuration"}'
   exit 2
 fi
@@ -22,6 +22,9 @@ fi
 generation=${request%$'\n'}
 
 runner_script_dir=${BASH_SOURCE[0]%/*}
+if (($# == 5)); then
+  exec bash "$runner_script_dir/recovery-execute.sh" "$1" "$2" "$3" "$4" "$5" "$generation"
+fi
 if ! bash "$runner_script_dir/recovery-capsule.sh" preflight "$1" "$2" "$3" "$generation" "$4" \
   </dev/null >/dev/null 2>&1; then
   printf '%s\n' '{"status":"refused","reason":"generation_unavailable_or_unverified"}'

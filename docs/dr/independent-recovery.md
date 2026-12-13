@@ -32,8 +32,64 @@ verifies that the inventory covers the complete artifact graph. The isolated
 rebuild tests whether the mirror can actually serve that graph.
 
 `bootstrap_verified` is an admission receipt for that exact generation.
-The incident owner authorizes a restore request through the runner's
-separate execution boundary. The current agent command implements admission.
+For execution, the runner administrator fixes a fifth argument, an owner-only
+execution directory. The agent still supplies only the digest on stdin. The
+execution command requires a separate incident approval before it contacts AWS.
+
+## Authorize one isolated restore
+
+The execution directory belongs to a dedicated service identity on the
+independent Linux runner. Give the agent access to the fixed request command
+through its authenticated transport. Keep the executable, configuration,
+filesystems, process environment, shell and instance metadata private to the
+service identity. The runtime must provide a trusted clock, a trusted tool
+path, private tmpfs for secrets and a durable journal for the target. Disable
+swap, hibernation and piped core-dump collectors on the dedicated host. The
+command checks swap and the kernel core pattern before opening the capsule.
+Have the service supervisor stop the entire recovery process group on abort.
+[Linux tmpfs behavior](https://docs.kernel.org/filesystems/tmpfs.html) · [Linux core dump behavior](https://man7.org/linux/man-pages/man5/core.5.html)
+
+The operator fixes the following files and directory.
+
+| File | Purpose |
+| --- | --- |
+| `settings.json` | Canonical schema 1 with `schema`, `target_id`, `volatile_parent` and `aws_profile`. Use a separate `dr-…` target ID and a private tmpfs parent. |
+| `state/` | Durable, owner-only directory used by this target alone. Preserve the journal across runner restarts and replacements. |
+| `approver.pem` | Independently distributed incident approval public key. Use a distinct key from the backup-generation signer. |
+| `permit.json` and `permit.sig` | Owner-approved canonical JSON and detached RSA-PSS SHA-256 signature with MGF1 SHA-256 and a 32-byte salt. |
+| `aws.config` | Approved, nonsecret named AWS profile with a recovery role ARN and `credential_source = Ec2InstanceMetadata`. The current executor requires this machine identity. |
+| `restore-worker` | Reviewed Bash program for the approved isolated target, pinned by SHA-256 in the permit. Install it through the runner's trusted release mechanism. |
+
+`permit.json` has exactly `schema: 1`, `operation: "restore_isolated"`,
+`generation_sha256`, `target_id`, `aws_config_sha256`, `worker_sha256`,
+`not_before` and `expires_at`. Use UTC timestamps and a window no longer
+than four hours. Hash and sign the exact canonical bytes. The incident
+approver checks target ownership, private network controls and the worker
+before signing. Enable `RECOVERY_AWS_CALLS_APPROVED=yes` in the fixed
+service environment only after authorizing provider access and charges.
+
+The executor verifies the signed permit, bootstrap media, and exact
+worker and AWS configuration. It opens the capsule with the named role and
+hands the worker private tmpfs paths for the four recovered values. The worker
+receives the target ID, generation SHA-256, candidate directory, bootstrap
+media, handoff directory and result path in that order. It gets a
+fresh private tool home, empty standard input, and no caller credentials.
+It writes canonical schema 1 JSON to the result path containing the same
+target and generation, `cluster: "verified"`, `openbao: "verified"`,
+`mail: "verified"`, and `cutover: "held"` only after real readback. The
+executor discards subprocess output.
+The worker waits for all credential-bearing child processes before returning
+its result.
+
+The executor records `running` before invoking the worker and publishes
+the completion receipt after validating its outcome and removing the
+volatile workspace. Repeating the same successful request returns its
+stored receipt without decrypting again. Concurrent execution, a stale
+`running` receipt, an uncertain result or a different permit for a used
+target stops automatic mutation. A pre-worker capsule failure leaves the
+target available for retry. Following a worker interruption, inspect the
+target and its admitted resources before authorizing a clean replacement
+or a recovery under the existing break-glass runbook.
 
 ## Recovery runner design
 
@@ -174,6 +230,31 @@ read-only under `/snapshots` in the isolated Job. Both fetch and restore
 verify its digest. The staged path can restore from a complete archive
 already held by the runner, without giving the Job a credential for the
 live Cloudflare snapshot source.
+
+## Restore the selected mail bytes
+
+Build and pin the `restore-recovery-kopia` helper and the Kopia release used by
+the Velero data mover. The worker passes the already-admitted candidate and
+generation digest to the helper. It supplies the recovered Kopia password
+through a private tmpfs file and selects a separate, owner-only encrypted
+staging mount on the isolated target.
+
+```sh
+restore-recovery-kopia "$PINNED_KOPIA" "$CANDIDATE" "$GENERATION_SHA256" \
+  "$PRIVATE_KOPIA_PASSWORD_FILE" "$VOLATILE_WORKSPACE" "$ENCRYPTED_STAGE"
+```
+
+The helper rechecks the signed generation digest and archive checksum,
+extracts only regular files and directories into its private repository
+directory, and opens it read-only. Velero's receipt identifies a Kopia
+manifest. The helper resolves the exact complete manifest to its root
+object and restores that object into a fresh `mail/` directory. Put the
+repository configuration and logs on the runner's tmpfs. The helper
+refuses an existing destination and preserves the archive. Its
+`RESTORED_BYTES` receipt is followed by Stalwart readback and
+mailbox verification on the isolated instance.
+
+[Velero snapshot restore implementation](https://github.com/velero-io/velero/blob/v1.18.4/pkg/uploader/kopia/snapshot.go) · [Kopia read-only filesystem connections](https://kopia.io/docs/reference/command-line/common/repository-connect-filesystem/)
 
 ## External service outages
 

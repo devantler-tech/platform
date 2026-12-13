@@ -10,13 +10,13 @@ usage() {
     '  recovery-capsule.sh assemble TRUST SOURCE NEW_CANDIDATE CUTOFF SNAPSHOT_OBJECT PACKAGE_ID OPENBAO_VERSION STALWART_VERSION' \
     '  recovery-capsule.sh verify TRUST CANDIDATE INCIDENT_CUTOFF_UTC' \
     '  recovery-capsule.sh preflight TRUST CANDIDATE INCIDENT_CUTOFF_UTC EXPECTED_MANIFEST_SHA256 BOOTSTRAP_MEDIA' \
-    '  recovery-capsule.sh open TRUST CANDIDATE INCIDENT_CUTOFF_UTC VOLATILE_PARENT NEW_OUTPUT_BASENAME'
+    '  recovery-capsule.sh open TRUST CANDIDATE INCIDENT_CUTOFF_UTC VOLATILE_PARENT NEW_OUTPUT_BASENAME [EXPECTED_MANIFEST_SHA256]'
 }
 
 if [[ $# == 0 || "$1" == --help ]]; then usage; exit 0; fi
 operation=$1
 case "$operation:$#" in
-  wrap:7|assemble:9|verify:4|preflight:6|open:6) ;;
+  wrap:7|assemble:9|verify:4|preflight:6|open:6|open:7) ;;
   *) usage >&2; exit 2 ;;
 esac
 trust=$2
@@ -221,6 +221,7 @@ else
   ' "$checkpoint" >/dev/null 2>&1 || fail
   approved_manifest=$(jq -er '.manifest_sha256' "$checkpoint")
   if [[ "$operation" == preflight && "$5" != "$approved_manifest" ]]; then fail; fi
+  if [[ "$operation" == open && $# == 7 && "$7" != "$approved_manifest" ]]; then fail; fi
   bind_digest "$trust/signer.pem" "$(jq -er '.signer_sha256' "$checkpoint")" || fail
   bind_digest "$manifest" "$approved_manifest" || fail
   regular_file "$candidate/generation.sig" && [[ $(stat -c '%s' -- "$candidate/generation.sig") -le 1024 ]] || fail

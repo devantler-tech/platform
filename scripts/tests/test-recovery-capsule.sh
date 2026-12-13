@@ -186,6 +186,7 @@ BASH
     [[ $(cat "$temp/kms-receipt") == KMS_ENVIRONMENT_CHECKED && ! -e "$volatile/fixture-output" ]]
   done
   printf 'Isolated recovery credential handoff checks passed.\n'
+  bash "$root/scripts/tests/test-recovery-execute.sh" "$trust" "$temp/first" "$cutoff" "$media" "$generation" "$volatile"
 fi
 
 printf 'changed archive\n' >>"$temp/first/kopia-repository.tar"
