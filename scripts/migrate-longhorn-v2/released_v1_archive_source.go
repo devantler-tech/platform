@@ -55,7 +55,7 @@ func (c client) bindReleasedV1ArchiveSource(ctx context.Context, r releasedV1Arc
 	if source.matchesBoundArchiveClaim(pv, claim, a.scope(), a.owner(), r.TemporaryClaim.UID) {
 		return c.verifyReleasedArchiveBackendIdle(ctx, source)
 	}
-	qualified, pv, err := c.readWeddingV1Archive(ctx, source.PVName, r.Confirmation)
+	qualified, pv, err := c.readReleasedV1ArchiveSource(ctx, source.PVName, r.Confirmation)
 	if err != nil || !reflect.DeepEqual(qualified, source) {
 		return errors.Join(err, errReleasedV1Archive)
 	}
@@ -130,7 +130,7 @@ func (c client) restoreReleasedV1ArchiveSource(ctx context.Context, r releasedV1
 		return errors.Join(err, errReleasedV1Archive)
 	}
 	source := r.SourceVolume
-	original, _, err := c.readWeddingV1Archive(ctx, source.PVName, r.Confirmation)
+	original, _, err := c.readReleasedV1ArchiveSource(ctx, source.PVName, r.Confirmation)
 	if err == nil && reflect.DeepEqual(original, source) {
 		return nil
 	}
@@ -152,7 +152,7 @@ func (c client) restoreReleasedV1ArchiveSource(ctx context.Context, r releasedV1
 	}
 	writeErr := c.patch(ctx, "persistentvolume", "", pv, changes...)
 	proofErr := waitReadyWithin(ctx, 90*time.Second, func(ctx context.Context) error {
-		qualified, _, err := c.readWeddingV1Archive(ctx, source.PVName, r.Confirmation)
+		qualified, _, err := c.readReleasedV1ArchiveSource(ctx, source.PVName, r.Confirmation)
 		if err != nil || !reflect.DeepEqual(qualified, source) {
 			return errors.Join(err, errReleasedV1Archive)
 		}

@@ -5,30 +5,47 @@ import (
 	"errors"
 	"reflect"
 	"regexp"
+	"strings"
 	"time"
 )
 
-const releasedV1ArchiveOperation = "archive-released-wedding-v1"
+const (
+	releasedV1ArchiveOperation         = "archive-released-wedding-v1"
+	releasedV1DatabaseArchiveOperation = "archive-released-database-v1"
+)
 
-var releasedV1ArchiveConfirm = regexp.MustCompile("^" + releasedV1ArchiveOperation +
-	":(pvc-[a-f0-9-]{36}):([a-f0-9]{64}):(prod-worker-[123])$")
+var releasedV1ArchiveConfirm = regexp.MustCompile(`^(pvc-[a-f0-9-]{36}):([a-f0-9]{64}):(prod-worker-[123])$`)
 
-type releasedV1ArchiveInput struct{ PV, Digest, Node string }
+type releasedV1ArchiveInput struct {
+	PV, Digest, Node string
+	Database         bool
+}
+
+func (input releasedV1ArchiveInput) journalName() string {
+	prefix := "wedding-v1-archive-"
+	if input.Database {
+		prefix = "database-v1-archive-"
+	}
+	return prefix + strings.TrimPrefix(input.PV, "pvc-")
+}
 
 func authorizeReleasedV1Archive(getenv func(string) string) (releasedV1ArchiveInput, error) {
 	raw := getenv("LONGHORN_V2_CONFIRM")
-	fields := releasedV1ArchiveConfirm.FindStringSubmatch(raw)
-	if len(fields) != 4 || !isolationUID.MatchString(fields[1][len("pvc-"):]) ||
-		getenv("LONGHORN_V2_OPERATION") != releasedV1ArchiveOperation ||
+	operation := getenv("LONGHORN_V2_OPERATION")
+	confirmation, matches := strings.CutPrefix(raw, operation+":")
+	fields := releasedV1ArchiveConfirm.FindStringSubmatch(confirmation)
+	if !matches || len(fields) != 4 || !isolationUID.MatchString(fields[1][len("pvc-"):]) ||
+		(operation != releasedV1ArchiveOperation && operation != releasedV1DatabaseArchiveOperation) ||
 		getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" {
 		return releasedV1ArchiveInput{}, errReleasedV1Archive
 	}
-	return releasedV1ArchiveInput{PV: fields[1], Digest: fields[2], Node: fields[3]}, authorizeWorkflow(getenv, raw)
+	return releasedV1ArchiveInput{PV: fields[1], Digest: fields[2], Node: fields[3],
+		Database: operation == releasedV1DatabaseArchiveOperation}, authorizeWorkflow(getenv, raw)
 }
 
 func runReleasedV1Archive(ctx context.Context, c client, run, source string, input releasedV1ArchiveInput) error {
 	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) ||
-		!releasedV1ArchiveConfirm.MatchString(releasedV1ArchiveOperation+":"+input.PV+":"+input.Digest+":"+input.Node) ||
+		!releasedV1ArchiveConfirm.MatchString(input.PV+":"+input.Digest+":"+input.Node) ||
 		!isolationUID.MatchString(input.PV[len("pvc-"):]) {
 		return errReleasedV1Archive
 	}
@@ -37,7 +54,7 @@ func runReleasedV1Archive(ctx context.Context, c client, run, source string, inp
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
 		return err
 	}
-	name := "wedding-v1-archive-" + input.PV[len("pvc-"):]
+	name := input.journalName()
 	cm, err := c.get(ctx, "configmap", "longhorn-system", name, true)
 	if err != nil {
 		return err
@@ -69,13 +86,14 @@ func runReleasedV1Archive(ctx context.Context, c client, run, source string, inp
 }
 
 func (r releasedV1ArchiveRecord) matchesInput(input releasedV1ArchiveInput) bool {
-	return r.SourceVolume.PVName == input.PV && r.Confirmation == input.Digest && r.Node == input.Node
+	return r.SourceVolume.PVName == input.PV && r.Confirmation == input.Digest && r.Node == input.Node &&
+		((input.Database && r.SourceVolume.databaseSource()) || (!input.Database && r.SourceVolume.weddingSource()))
 }
 
 func (c client) createReleasedV1ArchiveRecord(ctx context.Context, run, source string, input releasedV1ArchiveInput) error {
-	original, _, err := c.readWeddingV1Archive(ctx, input.PV, input.Digest)
-	if err != nil {
-		return err
+	original, _, err := c.readReleasedV1ArchiveSource(ctx, input.PV, input.Digest)
+	if err != nil || (input.Database && !original.databaseSource()) || (!input.Database && !original.weddingSource()) {
+		return errors.Join(err, errReleasedV1Archive)
 	}
 	if err := verifyLonghornV2RetainClass(ctx, c); err != nil {
 		return err
@@ -193,7 +211,7 @@ func (c client) proveCompletedReleasedV1Archive(ctx context.Context, r releasedV
 	if err := c.verifyReleasedV1ArchiveDetached(ctx, r); err != nil {
 		return err
 	}
-	original, _, err := c.readWeddingV1Archive(ctx, r.SourceVolume.PVName, r.Confirmation)
+	original, _, err := c.readReleasedV1ArchiveSource(ctx, r.SourceVolume.PVName, r.Confirmation)
 	if err != nil || !reflect.DeepEqual(original, r.SourceVolume) {
 		return errors.Join(err, errReleasedV1Archive)
 	}
