@@ -73,3 +73,32 @@ func TestCorootPrometheusOffsiteRecoveryBindsStoppedTransferAndDisjointStorage(t
 		t.Fatal("the source PV identity was accepted as scratch")
 	}
 }
+
+func TestCorootPrometheusOffsiteRecoveryCanRetireAnUnscheduledReader(t *testing.T) {
+	r := prometheusReplayRecordFixture()
+	d := r.Recovered
+	assets, err := corootPrometheusOffsiteAssets(r.Run, r.Archive, "docker.io/velero/velero@sha256:"+strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := maps.Clone(assets.claim)
+	metadata := maps.Clone(valueObject(assets.claim, "metadata"))
+	metadata["uid"], metadata["resourceVersion"] = d.Claim.UID, "13"
+	claim["metadata"], claim["status"] = metadata, object{"phase": "Pending"}
+	reader := object{"spec": object{}, "status": object{"phase": "Pending"}}
+	if !prometheusUnprovisionedReplayScratch(claim, assets.claim, d.Claim, reader) {
+		t.Fatal("the already verified unscheduled reader blocked pending-claim recovery")
+	}
+	valueObject(reader, "spec")["nodeName"] = "prod-worker-1"
+	if prometheusUnprovisionedReplayScratch(claim, assets.claim, d.Claim, reader) {
+		t.Fatal("a scheduled reader was accepted as unprovisioned")
+	}
+	delete(valueObject(reader, "spec"), "nodeName")
+	metadata["annotations"] = object{"volume.kubernetes.io/selected-node": "prod-worker-1"}
+	if prometheusUnprovisionedReplayScratch(claim, assets.claim, d.Claim, reader) {
+		t.Fatal("storage selected for provisioning was accepted as unprovisioned")
+	}
+	if prometheusUnprovisionedReplayScratch(nil, assets.claim, d.Claim, reader) {
+		t.Fatal("a reader without its journaled claim was accepted")
+	}
+}

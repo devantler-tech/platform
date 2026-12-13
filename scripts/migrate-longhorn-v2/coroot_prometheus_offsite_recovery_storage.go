@@ -22,7 +22,7 @@ func (j corootPrometheusReplayJournalState) readCorootPrometheusReplayRetirement
 	}
 	retirement := corootPrometheusReplayRetirement{Pod: benchmarkIdentity(pod)}
 	if claim == nil || text(claim, "status", "phase") == "Pending" {
-		if claim == nil && pod != nil || claim != nil && (!prometheusPendingScratch(claim, assets.claim, claimID) || pod != nil) {
+		if !prometheusUnprovisionedReplayScratch(claim, assets.claim, claimID, pod) {
 			return zero, errCorootPrometheusOffsiteArchive
 		}
 		if err := j.verifyCorootPrometheusReplayBackendAbsent(ctx, c); err != nil {
@@ -77,6 +77,17 @@ func (j corootPrometheusReplayJournalState) readCorootPrometheusRecoveryPod(ctx 
 		return nil, errors.Join(err, errCorootPrometheusOffsiteArchive)
 	}
 	return pod, nil
+}
+
+func prometheusUnprovisionedReplayScratch(claim, desired object, id benchmarkResource, reader object) bool {
+	if claim == nil {
+		return reader == nil
+	}
+	// The caller has already checked the exact replay Pod shape and a terminal
+	// Velero restore. An unscheduled reader can be retired before its pending
+	// claim, as long as no provisioner has selected a node for the claim.
+	return prometheusPendingScratch(claim, desired, id) &&
+		(reader == nil || text(reader, "status", "phase") == "Pending" && text(reader, "spec", "nodeName") == "")
 }
 
 func prometheusPendingScratch(claim, desired object, id benchmarkResource) bool {
