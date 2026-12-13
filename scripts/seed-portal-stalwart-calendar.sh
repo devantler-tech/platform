@@ -37,16 +37,16 @@ request() {
 }
 
 jq -cesS '
-  def matches($pattern): type == "string" and test($pattern);
+  def matches($pattern): type == "string" and test("\\A" + $pattern + "\\z");
   select(length == 1) | first |
   select(keys == ["accessProofEnd","accessProofStart","accountId","origin","ownedCalendar","password","principalId","username"]) |
   select(.origin == "https://stalwart.platform.devantler.tech"
-    and (.username | matches("^portal-booking@[A-Za-z0-9.-]{1,200}$"))
-    and (.password | matches("^app_[[:graph:]]{1,512}$"))
-    and (.accountId | matches("^[A-Za-z0-9_-]{1,128}$"))
-    and (.principalId | matches("^[A-Za-z0-9_-]{1,128}$"))
+    and (.username | matches("portal-booking@[A-Za-z0-9.-]{1,200}"))
+    and (.password | matches("app_[[:graph:]]{1,512}"))
+    and (.accountId | matches("[A-Za-z0-9_-]{1,128}"))
+    and (.principalId | matches("[A-Za-z0-9_-]{1,128}"))
     and .accountId != .principalId) |
-  select(.ownedCalendar | matches("^/dav/cal/[A-Za-z0-9.@%_-]{1,640}/[A-Za-z0-9_-]{1,128}/$")) |
+  select(.ownedCalendar | matches("/dav/cal/[A-Za-z0-9.@%_-]{1,640}/[A-Za-z0-9_-]{1,128}/")) |
   (.ownedCalendar | split("/")) as $collection |
   (.username) as $principal |
   select(($collection[3] | gsub("%2[dD]"; "-") | gsub("%2[eE]"; ".") | sub("%40"; "@")) == $principal) |
@@ -62,7 +62,7 @@ jq -cn --rawfile jwt "$jwt_file" \
   '{role:"portal-stalwart-calendar-seed",jwt:($jwt | sub("\n$"; ""))}' >"$work/login.json" 2>/dev/null || fail
 request POST auth/kubernetes/login --data-binary "@$work/login.json" || fail
 [[ "$status" == 200 ]] || fail
-token=$(jq -er '.auth.client_token | select(test("^[A-Za-z0-9._-]{1,512}$"))' "$work/response.json" 2>/dev/null) || fail
+token=$(jq -er '.auth.client_token | select(test("\\A[A-Za-z0-9._-]{1,512}\\z"))' "$work/response.json" 2>/dev/null) || fail
 printf 'X-Vault-Token: %s\n' "$token" >"$work/headers"
 unset token
 

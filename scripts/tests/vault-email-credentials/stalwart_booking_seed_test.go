@@ -61,6 +61,9 @@ func TestBookingCredentialSeed(t *testing.T) {
 		{name: "refuse unrelated calendar URL", input: strings.ReplaceAll(bookingProjection, "stalwart.platform.devantler.tech", "elsewhere.example.test")},
 		{name: "refuse encoded slash in principal", input: bookingProjectionWithPrincipal("portal-booking%40example.test%2F..")},
 		{name: "refuse different principal", input: bookingProjectionWithPrincipal("other%40example.test")},
+		{name: "refuse newline on app password", input: strings.Replace(bookingProjection, `"app_fictional_secret"`, `"app_fictional_secret\n"`, 1)},
+		{name: "refuse newline on account ID", input: strings.Replace(bookingProjection, `"accountId":"booking"`, `"accountId":"booking\n"`, 1)},
+		{name: "refuse newline on collection", input: strings.Replace(bookingProjection, `/booking/"`, `/booking/\n"`, 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
