@@ -15,6 +15,8 @@ trap fail ERR
 [[ $# == 7 && ${RECOVERY_ARCHIVE_PUBLISH_APPROVED:-} == yes ]] || fail
 trust=$1 candidate=$2 cutoff=$3 media=$4 plan=$5 volatile=$6 output=$7
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
+# shellcheck source=scripts/recovery-archive-aws.sh
+source "$root/recovery-archive-aws.sh"
 private() { [[ "$1" == /* && -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' -- "$1") == 700 ]]; }
 regular() { [[ -f "$1" && ! -L "$1" && -O "$1" && -s "$1" ]]; }
 hash() {
@@ -112,20 +114,16 @@ bucket=$(jq -er '.bucket' "$plan")
 owner=$(jq -er '.bucket_owner' "$plan")
 region=$(jq -er '.region' "$plan")
 role=$(jq -er '.publisher_role_arn' "$plan")
-mkdir -- "$work/home"
-printf '[profile recovery-archive-publisher]\nrole_arn = %s\ncredential_source = Ec2InstanceMetadata\nrole_session_name = dr-publish-%s\nregion = %s\n' \
-  "$role" "${generation:0:32}" "$region" >"$work/aws.config"
-aws_env=(env -i "PATH=$PATH" LC_ALL=C "HOME=$work/home" "TMPDIR=$work" "AWS_CONFIG_FILE=$work/aws.config"
-  AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_V1_DISABLED=true AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true
-  AWS_MAX_ATTEMPTS=1 AWS_CLI_AUTO_PROMPT=off)
-[[ $("${aws_env[@]}" aws --version) == aws-cli/2.* ]] || fail
+recovery_archive_aws_init "$work" publisher "$region" "$role" "$generation" || fail
 s3() {
   local action=$1
   shift
-  if [[ "$action" != abort-multipart-upload ]]; then approved_now || return 1; fi
-  "${aws_env[@]}" aws --profile recovery-archive-publisher --region "$region" --no-cli-pager --no-cli-auto-prompt \
-    --output json --cli-connect-timeout 8 --cli-read-timeout 30 s3api "$action" \
-    --bucket "$bucket" --expected-bucket-owner "$owner" "$@" </dev/null 3>&-
+  if [[ "$action" == abort-multipart-upload ]]; then
+    recovery_archive_aws_abort --bucket "$bucket" --expected-bucket-owner "$owner" "$@"
+  else
+    approved_now || return 1
+    recovery_archive_aws "$action" --bucket "$bucket" --expected-bucket-owner "$owner" "$@"
+  fi
 }
 days=$(s3 get-object-lock-configuration | jq -er '
   .ObjectLockConfiguration | select(.ObjectLockEnabled=="Enabled") |

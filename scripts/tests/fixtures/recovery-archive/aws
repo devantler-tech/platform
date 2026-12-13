@@ -2,16 +2,9 @@
 # Simulates the versioned S3 publishing boundary and refuses all other calls.
 set -euo pipefail
 fixture="${BASH_SOURCE[0]%/*}/../provider"
-[[ ! -v AWS_ACCESS_KEY_ID && ! -v AWS_SECRET_ACCESS_KEY && ! -v AWS_ENDPOINT_URL &&
-  ! -v RECOVERY_ARCHIVE_PUBLISH_APPROVED && ! -v HCLOUD_TOKEN && "$AWS_SHARED_CREDENTIALS_FILE" == /dev/null &&
-  "$AWS_EC2_METADATA_V1_DISABLED" == true && "$AWS_IGNORE_CONFIGURED_ENDPOINT_URLS" == true &&
-  $(stat -f -c '%T' "$HOME") == tmpfs && $(stat -f -c '%T' "$AWS_CONFIG_FILE") == tmpfs ]]
-grep -Fxq 'role_arn = arn:aws:iam::123456789012:role/fixture-archive-publisher' "$AWS_CONFIG_FILE"
-grep -Fxq 'credential_source = Ec2InstanceMetadata' "$AWS_CONFIG_FILE"
-if [[ "$*" == --version ]]; then
-  printf '%s\n' aws-cli/2.fixture
-  exit
-fi
+# shellcheck source=scripts/tests/fixtures/recovery-archive/session.sh
+source "${BASH_SOURCE[0]%/*}/session.sh"
+fixture_archive_session publisher arn:aws:iam::123456789012:role/fixture-archive-publisher "$fixture" recovery-archive-publisher "$@"
 [[ "${*:1:8}" == '--profile recovery-archive-publisher --region eu-west-1 --no-cli-pager --no-cli-auto-prompt --output json' &&
   "${*:9:5}" == '--cli-connect-timeout 8 --cli-read-timeout 30 s3api' ]]
 action=${14}
@@ -22,6 +15,10 @@ if [[ "$action" == get-object-lock-configuration ]]; then
   [[ $# == 0 ]]
   mode=COMPLIANCE
   if [[ -f "$fixture/wrong-lock" ]]; then mode=GOVERNANCE; fi
+  if [[ -f "$fixture/renew-session" ]]; then
+    date -u +%s >"$TMPDIR/session.expiration"
+    rm -- "$fixture/renew-session"
+  fi
   jq -nc --arg mode "$mode" '{ObjectLockConfiguration:{ObjectLockEnabled:"Enabled",Rule:{DefaultRetention:{Mode:$mode,Days:90}}}}'
   exit
 fi
@@ -35,7 +32,8 @@ else
   key=$2
   shift 2
 fi
-[[ "$key" =~ ^generations/[a-f0-9]{64}/(candidate/[a-z.-]+|media/platform-source.tar|media/blobs/sha256/[a-f0-9]{64})$ ]]
+[[ "$key" == "generations/$(<"$TMPDIR/fixture-identity")/"* &&
+"$key" =~ ^generations/[a-f0-9]{64}/(candidate/[a-z.-]+|media/platform-source.tar|media/blobs/sha256/[a-f0-9]{64})$ ]]
 object="$fixture/$key"
 
 store_write() {

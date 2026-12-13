@@ -10,11 +10,13 @@ trap 'rm -rf -- "$temp"' EXIT
 trap 'printf "Archive publisher fixture failed at line %s\n" "$LINENO" >&2' ERR
 mkdir -- "$temp/provider" "$temp/bin" "$temp/output" "$temp/large-output"
 cp -- "$root/scripts/tests/fixtures/recovery-archive/aws" "$temp/bin/aws"
+cp -- "$root/scripts/tests/fixtures/recovery-archive/session.sh" "$temp/bin/"
 chmod 700 "$temp/bin/aws"
 date -u -d '+ 90 days' +%FT%TZ >"$temp/provider/retain"
 expected='RECOVERY_ARCHIVE_PUBLISH=AWAITING_SIGNATURE'
 plan="$temp/plan.json"
 write_plan() {
+  printf '%s\n' "$1" >"$temp/provider/generation"
   jq -nc --arg gen "$1" --arg expires "$(date -u -d '+ 1 hour' +%FT%TZ)" \
     --arg retain "$(date -u -d '+ 14 days' +%FT%TZ)" --argjson bytes "$2" '
       {schema:1,generation_sha256:$gen,region:"eu-west-1",bucket:"fixture-recovery-archive",bucket_owner:"123456789012",
@@ -49,6 +51,12 @@ refuses admission no "$trust" "$candidate" "$media" "$temp/output"
 refuses generation yes "$trust" "$candidate" "$media" "$temp/output"
 [[ ! -e "$temp/provider/calls" && ! -e "$temp/output/archive.json" ]]
 write_plan "$generation" 1073741824
+for fault in wrong-session-identity expired-session; do
+  touch -- "$temp/provider/$fault"
+  refuses archive-configuration yes "$trust" "$candidate" "$media" "$temp/output"
+  [[ ! -e "$temp/provider/calls" ]]
+  rm -- "$temp/provider/$fault"
+done
 touch "$temp/provider/wrong-lock"
 refuses archive-configuration yes "$trust" "$candidate" "$media" "$temp/output"
 [[ ! -e "$temp/provider/writes" ]]
@@ -68,7 +76,10 @@ for refusal in short-retention wrong-bytes; do
   [[ ! -e "$temp/output/archive.json" ]]
   rm -- "$temp/provider/$refusal"
 done
-[[ $(publish yes "$trust" "$candidate" "$media" "$temp/output") == "$expected" ]]
+sessions=$(wc -l <"$temp/provider/sessions")
+touch -- "$temp/provider/renew-session"
+[[ $(publish yes "$trust" "$candidate" "$media" "$temp/output") == "$expected" &&
+$(wc -l <"$temp/provider/sessions") -eq $((sessions + 2)) ]]
 cp -- "$temp/output/archive.json" "$resulting_index"
 [[ $(publish yes "$trust" "$candidate" "$media" "$temp/output") == "$expected" ]]
 cmp -s -- "$temp/output/archive.json" "$resulting_index"

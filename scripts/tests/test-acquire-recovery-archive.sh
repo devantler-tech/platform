@@ -37,40 +37,8 @@ sign_index() {
     -sign "$signer" -out "$trust/archive.sig" "$trust/archive.json"
 }
 sign_index
-cat >"$temp/bin/aws" <<'BASH'
-#!/usr/bin/env bash
-set -euo pipefail
-fixture="${BASH_SOURCE[0]%/*}/../provider"
-[[ ! -v AWS_ACCESS_KEY_ID && ! -v AWS_SECRET_ACCESS_KEY && ! -v AWS_ENDPOINT_URL &&
-  ! -v RECOVERY_AWS_CALLS_APPROVED && ! -v HCLOUD_TOKEN && "$AWS_SHARED_CREDENTIALS_FILE" == /dev/null &&
-  "$AWS_EC2_METADATA_V1_DISABLED" == true && "$AWS_IGNORE_CONFIGURED_ENDPOINT_URLS" == true &&
-  $(stat -f -c '%T' "$HOME") == tmpfs && $(stat -f -c '%T' "$AWS_CONFIG_FILE") == tmpfs ]]
-if (: <&4) 2>/dev/null; then exit 2; fi
-grep -Fxq 'role_arn = arn:aws:iam::123456789012:role/fixture-archive-reader' "$AWS_CONFIG_FILE"
-grep -Fxq 'credential_source = Ec2InstanceMetadata' "$AWS_CONFIG_FILE"
-if [[ "$*" == --version ]]; then printf '%s\n' aws-cli/2.fixture; exit; fi
-[[ "$*" == '--profile recovery-archive --region eu-west-1 --no-cli-pager --no-cli-auto-prompt --output json '\
-'--cli-connect-timeout 8 --cli-read-timeout 30 s3api get-object --bucket fixture-recovery-archive '\
-'--expected-bucket-owner 123456789012 --key '* ]]
-key=${20}
-prefix="generations/$(<"$fixture/generation")/"
-[[ "$key" == "$prefix"* && "${21}" == '--version-id=--fixture-é+%' && "${22}" == --range ]]
-relative="${key#"$prefix"}"
-published_object="$fixture/published/$relative"
-[[ -f "$published_object" ]]
-size=$(stat -c '%s' "$published_object")
-[[ "${23}" == "bytes=0-$((size-1))" && "${24}" == */.incoming ]]
-printf '%s\n' "$relative" >>"$fixture/reads"
-cp -- "$published_object" "${24}"
-version=--fixture-é+%
-if [[ "$relative" == candidate/kopia-repository.tar ]]; then
-  if [[ -f "$fixture/interrupt" ]]; then exit 9; fi
-  if [[ -f "$fixture/wrong-version" ]]; then version=unexpected-version; fi
-  if [[ -f "$fixture/wrong-bytes" ]]; then printf x | dd of="${24}" bs=1 conv=notrunc status=none; fi
-fi
-jq -nc --arg version "$version" --argjson size "$size" --arg range "bytes 0-$((size-1))/$size" \
-  '{VersionId:$version,ContentLength:$size,ContentRange:$range}'
-BASH
+cp -- "$root/scripts/tests/fixtures/recovery-archive/reader-aws" "$temp/bin/aws"
+cp -- "$root/scripts/tests/fixtures/recovery-archive/session.sh" "$temp/bin/"
 chmod 700 "$temp/bin/aws"
 request() {
   printf '%s\n' "${2:-$generation}" | env "PATH=$temp/bin:$PATH" RECOVERY_ARCHIVE_READ_APPROVED="$1" \
@@ -88,11 +56,11 @@ refuses() {
 
 refuses archive_read_approval_required no
 refuses archive_unavailable_or_unverified yes "$(printf '%064d' 0)"
-[[ ! -e "$temp/provider/reads" ]]
+[[ ! -e "$temp/provider/reads" && ! -e "$temp/provider/sessions" ]]
 if ! awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps ||
   ! IFS= read -r core_pattern </proc/sys/kernel/core_pattern || [[ "$core_pattern" == '|'* ]]; then
   refuses archive_unavailable_or_unverified yes
-  [[ ! -e "$temp/provider/reads" ]]
+  [[ ! -e "$temp/provider/reads" && ! -e "$temp/provider/sessions" ]]
   printf '%s\n' 'Archive acquisition refused an unsafe credential workspace.'
   exit
 fi
@@ -104,7 +72,13 @@ mv -- "$temp/published-index" "$temp/accepted-index"
 
 jq -cjS '.bucket="unapproved-recovery-archive"' "$temp/accepted-index" >"$trust/archive.json"
 refuses archive_unavailable_or_unverified yes
-[[ ! -e "$temp/provider/reads" ]]
+[[ ! -e "$temp/provider/reads" && ! -e "$temp/provider/sessions" ]]
+cp -- "$temp/accepted-index" "$trust/archive.json"
+sign_index
+touch -- "$temp/provider/wrong-session-role"
+refuses archive_unavailable_or_unverified yes
+[[ ! -e "$temp/provider/reads" && $(wc -l <"$temp/provider/sessions") -eq 1 ]]
+rm -- "$temp/provider/wrong-session-role"
 jq -cjS 'del(.objects["candidate/kopia-repository.tar"])' "$temp/accepted-index" >"$trust/archive.json"
 sign_index
 refuses archive_unavailable_or_unverified yes
@@ -126,6 +100,8 @@ status='{"status":"bootstrap_verified","generation_sha256":"'"$generation"'"}'
 [[ $(grep -Fxc candidate/openbao.snap "$temp/provider/reads") -eq 2 &&
 $(grep -Fxc candidate/kopia-repository.tar "$temp/provider/reads") -eq 4 ]]
 reads=$(wc -l <"$temp/provider/reads")
+sessions=$(wc -l <"$temp/provider/sessions")
 rm -- "$trust/archive.json" "$trust/archive.sig"
-[[ $(request no) == "$status" && $(wc -l <"$temp/provider/reads") -eq "$reads" ]]
+[[ $(request no) == "$status" && $(wc -l <"$temp/provider/reads") -eq "$reads" &&
+$(wc -l <"$temp/provider/sessions") -eq "$sessions" ]]
 printf '%s\n' 'Version-bound archive acquisition resumed verified objects and published only the complete generation.'

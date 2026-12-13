@@ -15,6 +15,8 @@ trap fail ERR
 trust=$1 cutoff=$2 runner=$3 volatile=$4 generation=$5
 [[ "$generation" =~ ^[a-f0-9]{64}$ ]] || fail
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
+# shellcheck source=scripts/recovery-archive-aws.sh
+source "$root/recovery-archive-aws.sh"
 private() { [[ "$1" == /* && -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' -- "$1") == 700 ]]; }
 regular() { [[ -f "$1" && ! -L "$1" && -O "$1" && -s "$1" && $(stat -c '%s' -- "$1") -le "$2" ]]; }
 digest() {
@@ -85,13 +87,7 @@ bucket=$(jq -er '.bucket' "$index")
 owner=$(jq -er '.bucket_owner' "$index")
 region=$(jq -er '.region' "$index")
 role=$(jq -er '.reader_role_arn' "$index")
-mkdir -- "$work/home"
-printf '[profile recovery-archive]\nrole_arn = %s\ncredential_source = Ec2InstanceMetadata\nrole_session_name = dr-archive-%s\nregion = %s\n' \
-  "$role" "${generation:0:32}" "$region" >"$work/aws.config"
-aws_env=(env -i "PATH=$PATH" LC_ALL=C "HOME=$work/home" "TMPDIR=$work" "AWS_CONFIG_FILE=$work/aws.config"
-  AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_V1_DISABLED=true AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true
-  AWS_MAX_ATTEMPTS=1 AWS_CLI_AUTO_PROMPT=off)
-[[ $("${aws_env[@]}" aws --version) == aws-cli/2.* ]] || fail
+recovery_archive_aws_init "$work" reader "$region" "$role" "$generation" || fail
 body_matches() {
   regular "$1" "$2" && [[ $(stat -c '%s' "$1") == "$2" && $(digest "$1") == "$3" ]]
 }
@@ -107,10 +103,9 @@ fetch() {
     [[ -f "$destination" && ! -L "$destination" && -O "$destination" ]] || return 1
   fi
   incoming="$partial/.incoming"
-  response=$("${aws_env[@]}" aws --profile recovery-archive --region "$region" --no-cli-pager --no-cli-auto-prompt \
-    --output json --cli-connect-timeout 8 --cli-read-timeout 30 s3api get-object \
+  response=$(recovery_archive_aws get-object \
     --bucket "$bucket" --expected-bucket-owner "$owner" --key "generations/$generation/$path" --version-id="$version" \
-    --range "bytes=0-$((bytes - 1))" "$incoming" 3>&-) || return 1
+    --range "bytes=0-$((bytes - 1))" "$incoming") || return 1
   jq -e --arg version "$version" --argjson bytes "$bytes" --arg range "bytes 0-$((bytes - 1))/$bytes" '
     .VersionId==$version and .ContentLength==$bytes and .ContentRange==$range
   ' <<<"$response" >/dev/null && body_matches "$incoming" "$bytes" "$sha" || return 1

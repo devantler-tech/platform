@@ -789,10 +789,18 @@ nonsecret plan uses `schema: 1` and the following fields.
 
 After provider and cost approval, run the publisher with the already
 signed candidate, independently trusted checkpoint and complete media.
-Keep the AWS session workspace on private tmpfs. The owner-only receipt
+The publisher assumes its dedicated role from the approved EC2 instance
+profile through IMDSv2 and sets the exact digest as its STS source
+identity. The archive policy binds the session to that generation's
+prefix, so one reviewed policy works for later signed generations. The
+trusted host verifies the independently signed digest before requesting
+its session. AWS enforces the prefix for the digest the host presents.
+The short-lived credentials stay on private tmpfs and renew for the
+same scope during a long transfer. The owner-only receipt
 directory needs enough disk space for the largest artifact and one
 multipart chunk. The publisher checks the inventory and the archive
 bucket's default COMPLIANCE retention before writing.
+[AWS STS source identity](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_monitor.html)
 
 ```sh
 RECOVERY_ARCHIVE_PUBLISH_APPROVED=yes bash scripts/publish-recovery-archive.sh \
@@ -825,7 +833,7 @@ The signed index uses `schema: 1` and these fields.
 | --- | --- |
 | `generation_sha256` | Exact digest in the independently distributed checkpoint |
 | `bucket`, `bucket_owner`, `region` | Approved S3 bucket, its expected owner account and region |
-| `reader_role_arn` | Role allowed to read specific versions in this generation's prefix |
+| `reader_role_arn` | Role that reads specific versions in the prefix tied to its STS source identity |
 | `objects` | Map from each runner-relative file path to its `bytes`, `sha256` and opaque S3 `version_id` |
 
 Include every candidate file, `media/platform-source.tar` and exactly
@@ -840,9 +848,10 @@ absent on the runner. Allocate persistent disk space for the approved
 archive bytes. After approving the reads and their cost, install
 `/etc/platform-recovery/approve-archive` as a root-owned empty file with
 mode `0644`. The usual digest request fetches only exact versions from
-the expected bucket owner using a temporary archive role session. It
-matches the independent checkpoint and verifies the archive signature
-before S3. It verifies the signed
+the expected bucket owner using a temporary archive role session.
+The runner matches the independent checkpoint and verifies the archive
+signature before assuming the role with the requested digest as its
+source identity. It verifies the signed
 generation and catalog before fetching the payloads, and atomically
 publishes the fully verified cache under `runner/archive/<digest>`.
 The runner reuses verified files after a transport failure and replaces
@@ -1319,9 +1328,11 @@ provider access. The fixture used a synthetic S3 command boundary.
 
 The publication fixture uses the same signed generation as the
 acquisition fixture. It refuses missing approval, an insufficient byte
-budget, unexpected retention and changed readback bytes. It repeats
-publication after a lost write response and checks that every key was
-written once. A separate larger fixture aborts an interrupted multipart
+budget, unexpected retention and changed readback bytes. The simulated
+STS boundary checks the exact digest and role on both paths. It refuses
+an expired or mismatched session and checks that renewal preserves
+scope. The fixture repeats publication after a lost write response and
+checks that every key was written once. A larger fixture aborts an interrupted multipart
 upload, publishes on retry and checks the emitted version index.
 
 The source collection fixture rejects an expired delegation, an
@@ -1420,8 +1431,10 @@ remaining checks.
   complete copy outside Cloudflare.
   From a clean runner, prove it reads the signed S3 versions using only the
   archive role and that reading the current object version or decrypting a
-  capsule with that role is denied. Record the request and retained versions
-  without credential values.
+  capsule with that role is denied. Verify that the session cannot read an
+  approved test object in a different generation's prefix and that the
+  role refuses an assumption without a source identity. Record the digest
+  in the STS evidence and the retained versions without credential values.
 - Use the prepared offline media to start the real isolated Talos target
   with public registries unavailable. Verify image and chart closure,
   private name resolution and TLS, read-only client access, cache

@@ -701,6 +701,7 @@ jobs:
               - 'scripts/tests/fixtures/recovery-source/**'
               - 'scripts/acquire-recovery-archive.sh'
               - 'scripts/publish-recovery-archive.sh'
+              - 'scripts/recovery-archive-aws.sh'
               - 'scripts/recovery-archive.jq'
               - 'scripts/tests/test-acquire-recovery-archive.sh'
               - 'scripts/tests/test-publish-recovery-archive.sh'
@@ -2277,9 +2278,9 @@ jobs:
         run: |
           shellcheck scripts/recovery-capsule.sh scripts/recovery-request.sh scripts/dispatch-recovery.sh \
             scripts/collect-recovery-source.sh scripts/tests/test-collect-recovery-source.sh scripts/tests/fixtures/recovery-source/{aws,kopia} \
-            scripts/acquire-recovery-archive.sh scripts/publish-recovery-archive.sh \
+            scripts/acquire-recovery-archive.sh scripts/publish-recovery-archive.sh scripts/recovery-archive-aws.sh \
             scripts/tests/test-acquire-recovery-archive.sh scripts/tests/test-publish-recovery-archive.sh \
-            scripts/tests/fixtures/recovery-archive/aws \
+            scripts/tests/fixtures/recovery-archive/{aws,reader-aws,session.sh} \
             docs/dr/examples/independent-recovery/{agent-session,runner-session}.sh \
             scripts/tests/test-recovery-runner-transport.sh scripts/tests/test-recovery-gateway.sh \
             scripts/recovery-execute.sh scripts/render-recovery-flux.sh \
