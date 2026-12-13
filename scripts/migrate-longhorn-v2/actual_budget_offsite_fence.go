@@ -5,6 +5,8 @@ import (
 	"strconv"
 )
 
+const actualBudgetOffsiteReplayDenied = "only the isolated Actual Budget archive verifier may start"
+
 func actualBudgetOffsiteReplayFence(run string, archived actualBudgetArchivedPod, backup rustFSBackupReceipt, helper, executor string) (object, error) {
 	if !validCorootKeeperFenceUser(executor) || executor == openBaoAuditVeleroActor {
 		return nil, errActualBudgetOffsiteSource
@@ -58,7 +60,7 @@ func actualBudgetOffsiteReplayFence(run string, archived actualBudgetArchivedPod
 	validations := make([]any, 0, 4)
 	for _, expression := range []string{identity, pod, reader, init} {
 		validations = append(validations, object{
-			"expression": expression, "message": "only the isolated Actual Budget archive verifier may start", "reason": "Forbidden",
+			"expression": expression, "message": actualBudgetOffsiteReplayDenied, "reason": "Forbidden",
 		})
 	}
 	return object{"apiVersion": benchmarkAdmissionAPI, "kind": "ValidatingAdmissionPolicy",

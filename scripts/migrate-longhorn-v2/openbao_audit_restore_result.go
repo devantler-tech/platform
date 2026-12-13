@@ -38,6 +38,32 @@ type filesystemRestorePayload struct {
 	Bytes, MaxBytes                       uint64
 }
 
+func uniqueFilesystemRestoreTransfer(restore object, pod, claim benchmarkResource, payload filesystemRestorePayload,
+	transfers []object, refused error,
+) (benchmarkResource, error) {
+	var zero, selected benchmarkResource
+	if !recoveredStorageInventory(transfers, "velero.io/v1", "PodVolumeRestore", "velero") {
+		return zero, refused
+	}
+	parent := benchmarkIdentity(restore)
+	for _, transfer := range transfers {
+		labels, spec := valueObject(transfer, "metadata", "labels"), valueObject(transfer, "spec")
+		if !controlledBy(transfer, restore) && text(labels, "velero.io/restore-name") != parent.Name &&
+			text(labels, "velero.io/restore-uid") != parent.UID && text(spec, "pod", "uid") != pod.UID &&
+			text(labels, "velero.io/pvc-uid") != claim.UID {
+			continue
+		}
+		if selected != zero || !filesystemRestoredPayload(transfer, restore, pod, claim, payload) {
+			return zero, refused
+		}
+		selected = benchmarkIdentity(transfer)
+	}
+	if selected == zero {
+		return zero, refused
+	}
+	return selected, nil
+}
+
 func filesystemRestoredPayload(transfer, restore object, pod, claim benchmarkResource, source filesystemRestorePayload) bool {
 	parent := benchmarkIdentity(restore)
 	owners, _ := value(transfer, "metadata", "ownerReferences").([]any)

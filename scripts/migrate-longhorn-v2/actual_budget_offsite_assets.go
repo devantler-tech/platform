@@ -1,9 +1,13 @@
 package main
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/devantler-tech/platform/internal/namespaceinventory"
+)
 
 const (
-	actualBudgetReplayNamespacePrefix = "actual-budget-offsite-recovery-"
+	actualBudgetReplayNamespacePrefix = namespaceinventory.ActualBudgetOffsiteReplayNamespacePrefix
 	actualBudgetReplayClaim           = "restored-data"
 	actualBudgetReplayOwner           = "storage.platform.devantler.tech/actual-budget-replay"
 )

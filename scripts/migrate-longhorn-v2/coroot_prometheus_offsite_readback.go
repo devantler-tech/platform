@@ -105,8 +105,12 @@ func (c client) readCorootPrometheusReplay(ctx context.Context, run, helper stri
 }
 
 func corootPrometheusOffsiteRestoreMatches(restore, desired object, id benchmarkResource, run string) bool {
+	return filesystemReplayRestoreMatches(restore, desired, id, corootPrometheusReplayOwner, run)
+}
+
+func filesystemReplayRestoreMatches(restore, desired object, id benchmarkResource, owner, run string) bool {
 	if !recoveredNativeObject(restore, "velero.io/v1", "Restore", "velero") || benchmarkIdentity(restore) != id ||
-		text(restore, "metadata", "labels", corootPrometheusReplayOwner) != run ||
+		text(restore, "metadata", "labels", owner) != run ||
 		text(restore, "metadata", "labels", "velero.io/exclude-from-backup") != "true" ||
 		value(restore, "metadata", "ownerReferences") != nil {
 		return false
@@ -145,6 +149,10 @@ func corootPrometheusOffsitePod(run, helper string, source corootPrometheusOffsi
 }
 
 func corootPrometheusOffsiteProcess(pod object, helper string) string {
+	return filesystemReplayProcess(pod, helper, "prometheus", corootPrometheusImage)
+}
+
+func filesystemReplayProcess(pod object, helper, name, imageID string) string {
 	if text(pod, "status", "phase") != "Running" || !ready(valueObject(pod, "status")) ||
 		text(pod, "spec", "serviceAccountName") != "default" {
 		return ""
@@ -164,7 +172,7 @@ func corootPrometheusOffsiteProcess(pod object, helper string) string {
 	process, _ := containers[0].(object)
 	id := text(process, "containerID")
 	_, startupErr := time.Parse(time.RFC3339Nano, text(process, "state", "running", "startedAt"))
-	if startupErr != nil || text(process, "name") != "prometheus" || text(process, "imageID") != corootPrometheusImage ||
+	if startupErr != nil || text(process, "name") != name || text(process, "imageID") != imageID ||
 		value(process, "ready") != true || value(process, "restartCount") != float64(0) || !postgresContainerID.MatchString(id) {
 		return ""
 	}

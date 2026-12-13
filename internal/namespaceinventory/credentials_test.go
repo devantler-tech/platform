@@ -635,6 +635,7 @@ func TestDirectReplayRecoveryOnlyInventoriesOriginalNamespace(t *testing.T) {
 	for _, scope := range []struct{ name, prefix, namespace string }{
 		{"RustFS", rustFSReplayRecoveryScopePrefix, RustFSReplayNamespacePrefix},
 		{"Prometheus", corootPrometheusRecoveryScopePrefix, CorootPrometheusReplayNamespacePrefix},
+		{"Actual Budget", actualBudgetOffsiteRecoveryScopePrefix, ActualBudgetOffsiteReplayNamespacePrefix},
 	} {
 		t.Run(scope.name, func(t *testing.T) {
 			checkReplayRecoveryNamespace(t, directCreateScope(scope.prefix+"99"), scope.namespace+"99", scope.namespace+"98")
@@ -704,6 +705,8 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 	const auditNamespace = "/api/v1/namespaces/openbao-audit-restore-71234567890"
 	const prometheusScope = directCreateScope(corootPrometheusReplayScopePrefix + "71234567890")
 	const prometheusNamespace = "/api/v1/namespaces/" + CorootPrometheusReplayNamespacePrefix + "71234567890"
+	const budgetScope = directCreateScope(actualBudgetOffsiteReplayScopePrefix + "71234567890")
+	const budgetNamespace = "/api/v1/namespaces/" + ActualBudgetOffsiteReplayNamespacePrefix + "71234567890"
 	const rustFSReplayInvocation = "71234567890"
 	const rustFSReplayScope = directCreateScope(rustFSReplayScopePrefix + rustFSReplayInvocation)
 	const rustFSReplayPods = "/api/v1/namespaces/" + RustFSReplayNamespacePrefix + rustFSReplayInvocation + "/pods"
@@ -720,6 +723,13 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		{http.MethodPost, "/api/v1/namespaces/" + CorootPrometheusReplayNamespacePrefix + "71234567891/pods", dry, "application/json", prometheusScope, false},
 		{http.MethodPatch, volumes + "/probe", dry, "application/json-patch+json", prometheusScope, false},
 		{http.MethodDelete, prometheusNamespace, dry, "application/json", prometheusScope, false},
+		{http.MethodPost, budgetNamespace + "/pods", dry, "application/json", budgetScope, true},
+		{http.MethodPost, budgetNamespace + "/pods", "", "application/json", budgetScope, false},
+		{http.MethodPost, budgetNamespace + "/persistentvolumeclaims", dry, "application/json", budgetScope, false},
+		{http.MethodPost, "/api/v1/namespaces/actual-budget/pods", dry, "application/json", budgetScope, false},
+		{http.MethodPost, "/api/v1/namespaces/" + ActualBudgetOffsiteReplayNamespacePrefix + "71234567891/pods", dry, "application/json", budgetScope, false},
+		{http.MethodPatch, volumes + "/probe", dry, "application/json-patch+json", budgetScope, false},
+		{http.MethodDelete, budgetNamespace, dry, "application/json", budgetScope, false},
 		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", auditScope, true},
 		{http.MethodPost, auditNamespace + "/pods", "", "application/json", auditScope, false},
 		{http.MethodPost, auditNamespace + "/persistentvolumeclaims", dry, "application/json", auditScope, false},

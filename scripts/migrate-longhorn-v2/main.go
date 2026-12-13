@@ -84,6 +84,12 @@ func main() {
 		_, _, authorization = authorizeCorootPrometheusStage(os.Getenv)
 	case observeCorootPrometheusReplayOperation:
 		authorization = authorizeCorootPrometheusReplayObservation(os.Getenv)
+	case observeActualBudgetOffsiteOperation:
+		authorization = authorizeActualBudgetOffsiteObservation(os.Getenv)
+	case actualBudgetOffsiteReplayOperation:
+		_, authorization = authorizeActualBudgetOffsiteReplay(os.Getenv)
+	case recoverActualBudgetOffsiteOperation:
+		_, authorization = authorizeActualBudgetOffsiteRecovery(os.Getenv)
 	case recoverCorootPrometheusReplayOperation:
 		_, authorization = authorizeCorootPrometheusReplayRecovery(os.Getenv)
 	case corootPrometheusReplayOperation:
@@ -624,6 +630,38 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("PROMETHEUS_OFFSITE_SOURCE=VERIFIED confirmation=%s:%s writes=0\n", corootPrometheusReplayOperation, digest)
+		return
+	}
+	if operation == observeActualBudgetOffsiteOperation {
+		c := client{run: actualBudgetOffsiteReadCommand, context: "admin@prod"}
+		_, digest, err := c.observeActualBudgetOffsiteReplay(ctx, os.Getenv("GITHUB_SHA"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("ACTUAL_BUDGET_OFFSITE_SOURCE=VERIFIED confirmation=%s:%s writes=0\n", actualBudgetOffsiteReplayOperation, digest)
+		return
+	}
+	if operation == actualBudgetOffsiteReplayOperation {
+		confirmation, _ := authorizeActualBudgetOffsiteReplay(os.Getenv)
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		digest, err := runActualBudgetOffsiteReplay(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"),
+			os.Getenv("LONGHORN_ACTUAL_BUDGET_REPLAY_ARTIFACT"), confirmation)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("ACTUAL_BUDGET_V2_OFFSITE_REPLAY=VERIFIED content=VERIFIED replicaDomains=3 scratch=RETIRED original=SERVING journalDigest=%s\n", digest)
+		return
+	}
+	if operation == recoverActualBudgetOffsiteOperation {
+		c := client{run: execute, context: "admin@prod"}
+		digest, err := recoverActualBudgetOffsite(ctx, c, os.Getenv("LONGHORN_ACTUAL_BUDGET_REPLAY_ARTIFACT"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("ACTUAL_BUDGET_OFFSITE_INTERRUPTION=RETIRED scratch=ABSENT original=SERVING journalDigest=%s\n", digest)
 		return
 	}
 	if operation == recoverCorootPrometheusReplayOperation {
