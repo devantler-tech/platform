@@ -11,7 +11,9 @@ as it counts dropped or timed-out public requests in `publicRetries`. A second
 failure of the same read refuses with `read_incomplete`.
 
 The protected deployment submits one Testkube execution after both the rollout
-and its Flux test stage are ready. The Testkube HTTP step budgets 90 seconds
+and its Flux test stage are ready. The deployment job and the recovery job each
+have their own execution identity within the same GitHub Actions run attempt.
+The Testkube HTTP step budgets 90 seconds
 for its checks and up to nine seconds per transfer. It retries a dropped
 connection, timeout, or 520 to 524 edge response once inside that budget.
 

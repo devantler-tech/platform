@@ -218,23 +218,28 @@ if [[ "$namespace" == testkube ]]; then
   result="$execution/result.json"
   receipt="$execution/public-result.json"
   case "$verb $path" in
-    "get $executions?tagSelector=deployment-id%3D100-1&pageSize=10")
-      if [[ "${MODE:-}" == existing-execution ]]; then
+    "get $executions?tagSelector=deployment-id%3D100-1-deploy-prod&pageSize=10")
+      if [[ "${MODE:-}" == existing-execution || "${MODE:-}" == recovery-job ]]; then
         jq -c '{results:[{name:"platform-data-product-e2e-1",
-          tags:{"deployment-id":"100-1","flux-revision":.status.lastAppliedRevision}}]}' "$FIXTURE/apps-tests.json"
+          tags:{"deployment-id":"100-1-deploy-prod","flux-revision":.status.lastAppliedRevision}}]}' "$FIXTURE/apps-tests.json"
       elif [[ "${MODE:-}" == existing-other-revision ]]; then
-        printf '{"results":[{"tags":{"deployment-id":"100-1","flux-revision":"latest@sha256:%064d"}}]}\n' 0
+        printf '{"results":[{"tags":{"deployment-id":"100-1-deploy-prod","flux-revision":"latest@sha256:%064d"}}]}\n' 0
       else
         printf '{"results":[]}\n'
       fi ;;
+    "get $executions?tagSelector=deployment-id%3D100-1-heal-prod-on-failure&pageSize=10")
+      [[ "${MODE:-}" == recovery-job ]] || exit 92
+      printf '{"results":[]}\n' ;;
     "create $executions")
       [[ "$3" == -f ]] || exit 92
       printf 'submitted\n' >>"$FIXTURE/testkube-submissions"
       [[ ! -e "$request" ]] || exit 92
       mkdir "$execution"
       cp "$4" "$request"
-      jq -e '.config.domain=="example.com" and .config.revision==.tags["flux-revision"]
-        and .tags.origin=="protected-deploy" and .tags["deployment-id"]=="100-1"' "$request" >/dev/null || exit 92
+      deployment=100-1-deploy-prod
+      if [[ "${MODE:-}" == recovery-job ]]; then deployment=100-1-heal-prod-on-failure; fi
+      jq -e --arg deploy "$deployment" '.config.domain=="example.com" and .config.revision==.tags["flux-revision"]
+        and .tags.origin=="protected-deploy" and .tags["deployment-id"]==$deploy' "$request" >/dev/null || exit 92
       if [[ "${MODE:-}" == lost-response ]]; then exit 1; fi
       revision=$(jq -er '.config.revision' "$request")
       verdict=passed
@@ -246,7 +251,7 @@ if [[ "$namespace" == testkube ]]; then
       }' "$request" >"$result"
       jq -c '.result.status="queued"' "$result" ;;
     "get $executions/$id")
-      if [[ "${MODE:-}" == wrong-execution ]]; then jq -c '.tags["deployment-id"]="99-1"' "$result"; else cat "$result"; fi ;;
+      if [[ "${MODE:-}" == wrong-execution ]]; then jq -c '.tags["deployment-id"]="100-1-heal-prod-on-failure"' "$result"; else cat "$result"; fi ;;
     "get $runner/test-workflow-executions/$id/artifacts/public-result.json")
       if [[ "${MODE:-}" == stale-receipt ]]; then jq -c '.revision="latest@sha256:stale"' "$receipt"; else cat "$receipt"; fi ;;
     *) exit 92 ;;
@@ -536,8 +541,9 @@ run_case() {
     cp "${scratch}/healthy/"*.json "$fixture/"
   }
   if [[ $# -lt 4 && "$expected" != pass && "$mode" != http-failure && "$mode" != redirect && "$mode" != *csp && "$mode" != wrong-body && "$mode" != wrong-asset && "$mode" != unsafe-storage ]]; then timeout_seconds=3; fi
-  local probe_runtime="$child" shell_init=''
+  local probe_runtime="$child" shell_init='' deployment_id=100-1-deploy-prod
   if [[ "$mode" == dropped-at-deadline ]]; then shell_init="${scratch}/deadline-clock.sh"; fi
+  if [[ "$mode" == recovery-job ]]; then deployment_id=100-1-heal-prod-on-failure; fi
   if [[ -f "$fixture/expected-probe-runtime" ]]; then probe_runtime=$(cat "$fixture/expected-probe-runtime"); fi
   PATH="${scratch}/bin:$PATH" REAL_JQ="$real_jq" REAL_YQ="$real_yq" FIXTURE="$fixture" MODE="$mode" KUBECONFIG="${scratch}/kubeconfig" \
     PUBLIC_PROBE_SCRIPT="$public_probe" BASH_ENV="$shell_init" \
@@ -546,7 +552,7 @@ run_case() {
     EXPECTED_PUBLISHER_FILE="${root_dir}/k8s/bases/infrastructure/controllers/khoist/deployment-publisher-review.yaml" \
     EXPECTED_PROBE_FILE="${root_dir}/k8s/bases/infrastructure/controllers/khoist/deployment-contract-probe.yaml" \
     bash "$script" --context synthetic-ci --domain example.com --image-digest "$index" \
-    --runtime-digest "$child" --probe-runtime-digest "$probe_runtime" --chart-digest "$chart" --root-digest "$root_digest" --root-verify-file "${scratch}/root-verify.json" --deployment-id 100-1 --timeout "$timeout_seconds" \
+    --runtime-digest "$child" --probe-runtime-digest "$probe_runtime" --chart-digest "$chart" --root-digest "$root_digest" --root-verify-file "${scratch}/root-verify.json" --deployment-id "$deployment_id" --timeout "$timeout_seconds" \
     >"$fixture/stdout" 2>"$fixture/stderr" || result=$?
   if [[ "$expected" == pass ]]; then
     local expected_state expected_pods public_count ksail publisher
@@ -696,6 +702,9 @@ done
   fail 'a deployment with an existing execution submitted another after a revision change'
 [[ -s "${scratch}/lost-response/testkube-submissions" ]] ||
   fail 'the ambiguous response fixture never submitted'
+run_case recovery-job pass recovery-job
+[[ -s "${scratch}/recovery-job/testkube-submissions" ]] ||
+  fail 'a candidate in the same workflow attempt prevented the recovery job from submitting'
 mkdir "${scratch}/stale-stage"
 cp "${scratch}/healthy/"*.json "${scratch}/stale-stage/"
 jq '.status.lastAppliedRevision="latest@sha256:stale"' "${scratch}/healthy/apps-tests.json" >"${scratch}/stale-stage/apps-tests.json"

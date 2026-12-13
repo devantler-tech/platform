@@ -125,7 +125,7 @@ test -z "$(yq -N 'select(.kind == "CronJob" or .kind == "TestTrigger" or .metada
 deploy_probe=$(yq -er '.runs.steps[] | select(.name == "Verify the deployed data product UI release") | .run' \
   .github/actions/deploy-prod/action.yml)
 [[ "$deploy_probe" == *'./scripts/verify-data-product-rollout.sh'* &&
-  "$deploy_probe" == *"--deployment-id \"\${GITHUB_RUN_ID}-\${GITHUB_RUN_ATTEMPT}\""* ]]
+  "$deploy_probe" == *"--deployment-id \"\${GITHUB_RUN_ID}-\${GITHUB_RUN_ATTEMPT}-\${GITHUB_JOB}\""* ]]
 
 kubectl kustomize k8s/bases/apps/tests/data-product >"$scratch/manual.yaml"
 test "$(yq -N 'select(.kind == "TestWorkflow") | .metadata.name' "$scratch/manual.yaml")" = platform-data-product-e2e

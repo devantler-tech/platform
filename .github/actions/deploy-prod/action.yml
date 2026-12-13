@@ -638,6 +638,7 @@ runs:
       # The protected deployment must prove current Apps/chart/Helm identities,
       # all current Pods and public endpoints before its candidate can merge.
       # Recovery reads this action from main's checkout with main's release pins.
+      # Candidate and recovery are separate deployment jobs in the same run attempt.
       if: >-
         !cancelled() &&
         steps.wait_flux_revision.outcome == 'success' &&
@@ -707,4 +708,4 @@ runs:
           --context admin@prod --domain "${domain}" \
           --image-digest "${image_digest}" "${runtime_args[@]}" \
           --chart-digest "${chart_digest}" --root-digest "${PLATFORM_MANIFEST_DIGEST}" \
-          --root-verify-file "${root_verify_file}" --deployment-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          --root-verify-file "${root_verify_file}" --deployment-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}"

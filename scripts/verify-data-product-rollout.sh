@@ -8,7 +8,7 @@ umask 077
 # --runtime-digest sha256:... (repeat) --chart-digest sha256:...
 # --probe-runtime-digest sha256:... (repeat, resolved from the declared probe image)
 # --root-digest sha256:... --root-verify-file /absolute/public-policy.json
-# --deployment-id RUN-ATTEMPT [--timeout SECONDS]
+# --deployment-id RUN-ATTEMPT-JOB [--timeout SECONDS]
 # Expected readiness activation comes from this checkout's Helm declaration.
 # Browser authentication remains a separate acceptance check. This helper reads no Secrets or authenticated URLs.
 context='' domain='' image_digest='' chart_digest='' root_digest='' root_verify_file='' deployment_id='' timeout_seconds=300
@@ -129,7 +129,7 @@ done
 [[ -n "$context" && ${#context} -le 253 && "$context" != *$'\n'* && "$context" != *$'\r'* ]] || fail invalid_arguments 2
 [[ ${KUBECONFIG:-} == /* && "$KUBECONFIG" != *:* && -f "$KUBECONFIG" && -r "$KUBECONFIG" ]] || fail invalid_arguments 2
 [[ "$root_verify_file" == /* && -f "$root_verify_file" && -r "$root_verify_file" ]] || fail invalid_arguments 2
-[[ "$deployment_id" =~ ^[1-9][0-9]{0,19}-[1-9][0-9]{0,4}$ ]] || fail invalid_arguments 2
+[[ "$deployment_id" =~ ^[1-9][0-9]{0,19}-[1-9][0-9]{0,4}-[A-Za-z_][A-Za-z0-9_-]{0,35}$ ]] || fail invalid_arguments 2
 [[ ${#domain} -le 253 && "$domain" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ && ! "$domain" =~ ^[0-9.]+$ ]] || fail invalid_arguments 2
 case "$domain" in *.local | *.localhost | *.lan | *.invalid | *.test) fail invalid_arguments 2 ;; esac
 [[ ${#runtime_digests[@]} -gt 0 && ${#runtime_digests[@]} -le 8 ]] || fail invalid_arguments 2
