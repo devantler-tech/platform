@@ -156,6 +156,65 @@ cutover after those stages pass.
 
 [AWS guidance on automated recovery](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp05.html) · [Temporary AWS credentials](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_use-resources.html) · [AWS identity for external workloads](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_common-scenarios_non-aws.html)
 
+## Prepare the isolated Talos target
+
+The runner's provisioning service uses the same generation digest and
+native KSail lifecycle as Platform. Install the release-pinned `ksail`,
+`hcloud` and `kubectl` as fixed binaries and include their digests in the
+generation's artifact inventory. Create `platform-source.tar` using
+`git archive --format=tar` at the selected commit. The recovered
+configuration uses the committed Kubernetes and Talos versions, node
+counts, server sizes, OS hardening and Longhorn disk layout. It uses
+a new recovery name and disables public addresses, the floating IP,
+load balancers, GitOps, autoscaling and the production workload source.
+[KSail Hetzner provider](https://ksail.devantler.tech/providers/hetzner/)
+
+The incident approver provides `bootstrap.json` and `bootstrap.sig` using
+the same canonical JSON and RSA-PSS signature format as the restore
+permit. Set `schema: 1`, `operation: "bootstrap_isolated"`, `target_id`,
+`generation_sha256`, `not_before`, `expires_at`, `network_id`,
+`network_cidr`, `gateway`, `image_id` and `max_nodes`. Use a window of
+up to four hours. Use a preapproved network in a dedicated recovery
+project, named after the target with the suffix `-network`, and a private
+`10.x.y.0/24` outside the production range. The runner needs a private
+route to that network and the target needs controlled egress through
+the approved gateway. Pre-stage one protected, available x86 Talos
+snapshot labeled for the exact target, release and schematic.
+[Hetzner Cloud networks and project credentials](https://docs.hetzner.cloud/reference/cloud)
+
+Enable `RECOVERY_HETZNER_CALLS_APPROVED=yes` in the fixed operator service
+after approving the target, scope and spend. Its credential broker pipes
+the project token directly to `scripts/bootstrap-recovery-target.sh`
+with the same six arguments as `recovery-execute.sh`. The service checks
+the exact network, route and snapshot before invoking native
+`ksail cluster create`. It keeps the token in the service and its
+provider subprocesses. KSail's Hetzner integration can also store the
+project token in the target cluster for CCM. The dedicated project and
+credential must be scoped and approved before running this stage.
+
+`RECOVERY_BOOTSTRAP=STAGED` means the provider reported the expected
+running private nodes and the runner read back the Kubernetes identity.
+The runner publishes only the status. The approved bootstrap process
+uses the owner-only tmpfs directory `bootstrap-<target_id>/` to issue the
+short-lived credentials for the next stage. Its `target.json` supplies
+the endpoint, fresh CA and UID for the restore permit. The provisioning
+supervisor owns cleanup of the staged native admin kubeconfig and
+Talos client configuration after issuing the scoped credentials or
+aborting. Keep the durable bootstrap journal for the target. An
+interrupted creation or failed readback requires inspection before any
+retry. A successful repeat with the same signed plan and intact
+binding returns the recorded status without another provider call.
+The runner performs no automatic teardown. A protected snapshot
+and controlled egress remain prerequisites. The provider route readback
+does not validate the gateway's actual reachability or filtering.
+
+The local bootstrap fixture exercises the signed plan and native invocation
+boundary with synthetic provider commands. The first approved rehearsal
+must prove the native KSail release uses the pre-staged snapshot, reaches
+the private APIs, keeps the nodes private and retrieves bootstrap images
+through the approved egress path. A GitHub-independent image and chart
+readback remains required before enabling restore.
+
 ## Generation preparation
 
 Use a Linux recovery host with Bash, GNU coreutils, jq and OpenSSL. The cloud

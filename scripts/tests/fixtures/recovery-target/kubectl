@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == --kubeconfig && $(stat -f -c '%T' "$2") == tmpfs &&
+   "$3" == --context && "$4" == admin@dr-fixture && ! -v HCLOUD_TOKEN ]]
+case "${*:5}" in
+  'config view --raw --minify -o json')
+    printf '%s\n' '{"current-context":"admin@dr-fixture","clusters":[{"cluster":{"server":"https://10.77.0.9:6443","certificate-authority-data":"Y2Etc3ludGhldGlj"}}],"users":[{"user":{"client-certificate-data":"Y2VydA==","client-key-data":"a2V5"}}]}'
+    ;;
+  '--request-timeout=10s get namespace kube-system -o json')
+    printf '%s\n' '{"kind":"Namespace","metadata":{"name":"kube-system","uid":"12345678-4321-4321-4321-1234567890ab"},"status":{"phase":"Active"}}'
+    ;;
+  *) exit 2 ;;
+esac

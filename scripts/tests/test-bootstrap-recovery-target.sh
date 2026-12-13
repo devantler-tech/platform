@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Invoked with the synthetic backup inputs from test-recovery-capsule.sh.
+set -euo pipefail
+umask 077
+[[ $# == 7 ]] || exit 2
+origin=$1 signer=$2 cutoff=$3 snapshot=$4 id=$5 volatile=$6 public_signer=$7
+root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
+fixture="$root/scripts/tests/fixtures/recovery-target"
+temp=$(mktemp -d)
+trap 'rm -rf -- "$temp"' EXIT
+runner="$temp/runner"
+media="$temp/media"
+trust="$temp/trust"
+target=dr-fixture
+mkdir -p "$runner/state" "$media/blobs/sha256" "$trust" "$temp/bin" "$temp/provider" \
+  "$temp/render-a" "$temp/render-b" "$temp/render-refused"
+cp -R "$origin" "$temp/source"
+cp -- "$fixture/"{ksail,hcloud,kubectl} "$temp/bin/"
+chmod 700 "$temp/bin/"*
+cp -- "$public_signer" "$trust/signer.pem"
+cp -- "${public_signer%/*}/settings.json" "$trust/settings.json"
+git -C "$root" archive --format=tar HEAD ksail.prod.yaml talos >"$media/platform-source.tar"
+digest() { local result; result=$(sha256sum <"$1"); printf '%s\n' "${result%% *}"; }
+render="$root/scripts/render-recovery-ksail.sh"
+for path in "$temp/render-a" "$temp/render-b"; do
+  [[ $(bash "$render" "$media/platform-source.tar" "$target" 10.77.0.0/24 6 "$path") == RECOVERY_KSAIL=RENDERED_PRIVATE ]]
+done
+diff -qr "$temp/render-a" "$temp/render-b"
+if bash "$render" "$media/platform-source.tar" prod 10.77.0.0/24 6 "$temp/render-refused" >/dev/null 2>&1 ||
+  bash "$render" "$media/platform-source.tar" "$target" 10.0.17.0/24 6 "$temp/render-refused" >/dev/null 2>&1; then
+  exit 1
+fi
+jq -e '
+  .metadata.name=="dr-fixture"
+  and .spec.cluster.gitOpsEngine=="None" and .spec.cluster.loadBalancer=="Disabled"
+  and .spec.cluster.autoscaler.node.enabled=="Disabled"
+  and (.spec.cluster|has("localRegistry")|not) and (.spec|has("workload")|not)
+  and (.spec.provider.hetzner |
+    [.floatingIPEnabled,.controlPlanePublicIPv4,.controlPlanePublicIPv6,.workerPublicIPv4,.workerPublicIPv6] | all(.[]; .==false))
+' "$temp/render-a/ksail.yaml" >/dev/null
+[[ ! -e "$temp/render-a/talos/control-planes" && ! -e "$temp/render-a/talos/cluster/enable-dex-oidc.yaml" ]]
+
+printf '%s\n' 'synthetic OCI manifest' >"$temp/manifest.blob"
+oci=$(digest "$temp/manifest.blob")
+cp -- "$temp/manifest.blob" "$media/blobs/sha256/$oci"
+for tool in ksail hcloud kubectl; do
+  sha=$(digest "$temp/bin/$tool")
+  cp -- "$temp/bin/$tool" "$media/blobs/sha256/$sha"
+  jq -nc --arg name "$tool" --arg sha "$sha" '{kind:"tool",name:$name,sha256:$sha}'
+done >"$temp/tools.jsonl"
+jq -nc --arg root "$oci" --arg source "$(digest "$media/platform-source.tar")" --slurpfile tools "$temp/tools.jsonl" '
+  {schema:1,git_commit:("a"*40),root_manifest_digest:("sha256:"+$root),source_bundle_sha256:$source,
+   artifacts:([{kind:"oci",name:"fixture",sha256:$root}]+$tools)}
+' >"$temp/source/platform-artifacts.json"
+capsule="$root/scripts/recovery-capsule.sh"
+bash "$capsule" assemble "$trust" "$temp/source" "$temp/first" "$cutoff" "$snapshot" "$id" 2.7.3 1.2.1 >/dev/null
+sign() {
+  openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
+    -sign "$1" -out "$2" "$3"
+}
+sign "$signer" "$temp/first/generation.sig" "$temp/first/generation.json"
+generation=$(digest "$temp/first/generation.json")
+jq -ncjS --arg gen "$generation" --arg signer "$(digest "$trust/signer.pem")" '
+  {manifest_sha256:$gen,signer_sha256:$signer}
+' >"$trust/checkpoint.json"
+
+jq -ncjS --arg vol "$volatile" --arg target "$target" '
+  {aws_profile:"fixture",schema:1,target_id:$target,volatile_parent:$vol}
+' >"$runner/settings.json"
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$temp/approver" 2>/dev/null
+openssl pkey -in "$temp/approver" -pubout >"$runner/approver.pem"
+jq -ncjS --arg gen "$generation" --arg target "$target" \
+  --arg start "$(date -u -d '1 minute ago' +'%Y-%m-%dT%H:%M:%SZ')" \
+  --arg end "$(date -u -d '10 minutes' +'%Y-%m-%dT%H:%M:%SZ')" '
+  {schema:1,operation:"bootstrap_isolated",target_id:$target,generation_sha256:$gen,
+   not_before:$start,expires_at:$end,network_id:12344,network_cidr:"10.77.0.0/24",gateway:"10.77.0.5",
+   image_id:15780,max_nodes:6}
+' >"$runner/bootstrap.json"
+sign "$temp/approver" "$runner/bootstrap.sig" "$runner/bootstrap.json"
+bootstrap() {
+  printf '%064d\n' 0 | env "PATH=$temp/bin:$PATH" KUBECONFIG=synthetic-untrusted TALOSCONFIG=synthetic-untrusted \
+    RECOVERY_HETZNER_CALLS_APPROVED="$1" bash "$root/scripts/bootstrap-recovery-target.sh" \
+      "$trust" "$temp/first" "$cutoff" "$media" "$runner" "$generation"
+}
+expect_fail() {
+  local expected=$1
+  shift
+  if bootstrap "$@" >"$temp/result" 2>&1; then exit 1; fi
+  [[ $(cat "$temp/result") == "RECOVERY_BOOTSTRAP=$expected" ]]
+}
+expect_fail REFUSED no
+[[ ! -e "$temp/provider/reads" ]]
+if ! awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps ||
+  ! IFS= read -r core_pattern </proc/sys/kernel/core_pattern || [[ "$core_pattern" == '|'* ]]; then
+  expect_fail REFUSED yes
+  [[ ! -e "$temp/provider/reads" ]]
+  printf 'Private KSail render passed and bootstrap refused unsafe host credential storage.\n'
+  exit
+fi
+cp -- "$runner/bootstrap.json" "$temp/accepted-plan"
+jq -cjS '.image_id+=1' "$temp/accepted-plan" >"$runner/bootstrap.json"
+expect_fail REFUSED yes
+[[ ! -e "$temp/provider/reads" ]]
+cp -- "$temp/accepted-plan" "$runner/bootstrap.json"
+touch "$temp/provider/wrong-network"
+expect_fail REFUSED yes
+rm "$temp/provider/wrong-network"
+touch "$temp/provider/unprotected-image"
+expect_fail REFUSED yes
+rm "$temp/provider/unprotected-image"
+[[ ! -e "$temp/provider/created" && ! -e "$runner/state/bootstrap" ]]
+touch "$temp/provider/public-attachment"
+expect_fail REVIEW_REQUIRED yes
+[[ -s "$runner/state/bootstrap/generation.sha256" && ! -e "$runner/state/bootstrap/target.sha256" ]]
+expect_fail REVIEW_REQUIRED yes
+[[ $(wc -l <"$temp/provider/created") -eq 1 && ! -e "$volatile/bootstrap-$target" ]]
+rm "$temp/provider/public-attachment"
+mv -- "$temp/provider/created" "$temp/created-held"
+mv -- "$runner/state/bootstrap" "$temp/held-journal"
+[[ $(bootstrap yes 2>&1) == RECOVERY_BOOTSTRAP=STAGED ]]
+created="$volatile/bootstrap-$target"
+[[ $(digest "$created/target.json") == "$(cat "$runner/state/bootstrap/target.sha256")" ]]
+jq -e --arg target "$target" '
+  .schema==1 and .target_id==$target and .endpoint=="https://10.77.0.9:6443" and
+    .kube_system_uid=="12345678-4321-4321-4321-1234567890ab" and .ca_pem=="Y2Etc3ludGhldGlj"
+' "$created/target.json" >/dev/null
+[[ $(wc -l <"$temp/provider/created") -eq 1 ]]
+calls=$(wc -l <"$temp/provider/reads")
+[[ $(bootstrap yes 2>&1) == RECOVERY_BOOTSTRAP=STAGED ]]
+[[ $(wc -l <"$temp/provider/reads") -eq "$calls" ]]
+printf '\n' >>"$created/target.json"
+expect_fail REVIEW_REQUIRED yes
+[[ $(wc -l <"$temp/provider/created") -eq 1 ]]
+rm -rf -- "$created"
+printf 'Native recovery bootstrap rendered private config, refused provider drift and staged the exact target binding.\n'

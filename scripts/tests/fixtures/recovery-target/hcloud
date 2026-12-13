@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/../provider"
+[[ "$HCLOUD_TOKEN" == "$(printf '%064d' 0)" && ! -v KUBECONFIG && ! -v TALOSCONFIG ]]
+printf '%s\n' call >>"$fixture/reads"
+case "$*" in
+  *' network describe 12344 --output json')
+    id=12344
+    [[ ! -e "$fixture/wrong-network" ]] || id=100
+    jq -nc --argjson id "$id" '{
+      id:$id,name:"dr-fixture-network",ip_range:"10.77.0.0/24",load_balancers:[],expose_routes_to_vswitch:false,
+      subnets:[{ip_range:"10.77.0.0/24",type:"cloud",network_zone:"eu-central"}],
+      routes:[{destination:"0.0.0.0/0",gateway:"10.77.0.5"}]}'
+    ;;
+  *' image list --type snapshot --selector ksail.io/talos-version='*' --output json')
+    protected=true
+    [[ ! -e "$fixture/unprotected-image" ]] || protected=false
+    jq -nc --argjson protected "$protected" '[{id:15780,status:"available",architecture:"x86",protection:{delete:$protected}}]'
+    ;;
+  *' server list --selector ksail.owned=true,ksail.cluster.name=dr-fixture --output json')
+    if [[ -e "$fixture/created" ]]; then
+      public=false
+      [[ ! -e "$fixture/public-attachment" ]] || public=true
+      jq -nc --argjson public "$public" '[range(6) | {status:"running",image:{id:15780},private_net:[{network:12344}],
+        public_net:{ipv4:(if .==0 and $public then {ip:"203.0.113.12"} else null end),ipv6:null,floating_ips:[]},
+        labels:{"ksail.node.type":(if . < 3 then "controlplane" else "worker" end)}}]'
+    else
+      printf '%s\n' '[]'
+    fi
+    ;;
+  *) exit 2 ;;
+esac

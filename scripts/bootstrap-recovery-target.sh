@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# Authorized native creation in a dedicated recovery project. Stdin is supplied by the
+# runner's credential broker, and stdout is a typed receipt.
+set +x
+set -Eeuo pipefail
+umask 077
+export LC_ALL=C
+exec 3>&1 2>/dev/null
+report() { printf 'RECOVERY_BOOTSTRAP=%s\n' "$1" >&3; }
+refuse() { report "$1"; exit 1; }
+trap 'refuse REFUSED' ERR
+[[ $# == 6 && ${RECOVERY_HETZNER_CALLS_APPROVED:-} == yes ]] || refuse REFUSED
+trust=$1 candidate=$2 cutoff=$3 media=$4 runner=$5 generation=$6
+[[ "$generation" =~ ^[0-9a-f]{64}$ ]] || refuse REFUSED
+script_dir=${BASH_SOURCE[0]%/*}
+
+regular() { [[ -f "$1" && ! -L "$1" && -s "$1" && $(stat -c '%s' -- "$1") -le "$2" ]]; }
+private() { [[ "$1" == /* && -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' -- "$1") == 700 ]]; }
+hash() { local result; result=$(sha256sum <"$1") || return; printf '%s\n' "${result%% *}"; }
+canonical() { cmp -s -- "$1" <(jq -cjS -s 'select(length==1) | .[0]' "$1"); }
+epoch() {
+  local parsed
+  parsed=$(date -u -d "$1" +'%s %Y-%m-%dT%H:%M:%SZ') || return
+  [[ "${parsed#* }" == "$1" ]] || return 1
+  printf '%s\n' "${parsed%% *}"
+}
+
+private "$runner" || refuse REFUSED
+private "$runner/state" || refuse REFUSED
+private "$trust" || refuse REFUSED
+case $(stat -f -c '%T' "$runner/state") in tmpfs | ramfs) refuse REFUSED ;; esac
+regular "$runner/settings.json" 2048 || refuse REFUSED
+canonical "$runner/settings.json" || refuse REFUSED
+parent=$(jq -er '.volatile_parent' "$runner/settings.json")
+target=$(jq -er '.target_id' "$runner/settings.json")
+[[ "$target" =~ ^dr-[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$ ]] || refuse REFUSED
+private "$parent" && [[ $(stat -f -c '%T' "$parent") == tmpfs ]] || refuse REFUSED
+awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps || refuse REFUSED
+IFS= read -r core_pattern </proc/sys/kernel/core_pattern || refuse REFUSED
+[[ "$core_pattern" != '|'* ]] || refuse REFUSED
+ulimit -c 0 || refuse REFUSED
+workspace=$(mktemp -d "$parent/.bootstrap.XXXXXXXX")
+trap 'rm -rf -- "$workspace"' EXIT
+
+for entry in bootstrap.json:4096 bootstrap.sig:1024 approver.pem:8192; do
+  regular "$runner/${entry%:*}" "${entry#*:}" || refuse REFUSED
+  cp -- "$runner/${entry%:*}" "$workspace/"
+done
+plan="$workspace/bootstrap.json"
+canonical "$plan" || refuse REFUSED
+approver=$(openssl pkey -pubin -in "$workspace/approver.pem" -outform DER | sha256sum)
+signer=$(openssl pkey -pubin -in "$trust/signer.pem" -outform DER | sha256sum)
+[[ "$approver" != "$signer" ]] || refuse REFUSED
+openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
+  -verify "$workspace/approver.pem" -signature "$workspace/bootstrap.sig" "$plan" >/dev/null || refuse REFUSED
+jq -e --arg gen "$generation" --arg target "$target" '
+  def id: type=="number" and . == floor and . > 0 and . < 9007199254740991;
+  keys==["expires_at","gateway","generation_sha256","image_id","max_nodes","network_cidr","network_id","not_before","operation","schema","target_id"]
+    and .schema==1 and .operation=="bootstrap_isolated" and .generation_sha256==$gen and .target_id==$target
+    and (.image_id|id) and (.network_id|id) and (.max_nodes|id and .>=2 and .<=10)
+    and (.network_cidr|type=="string") and (.gateway|type=="string")
+' "$plan" >/dev/null || refuse REFUSED
+start=$(epoch "$(jq -er '.not_before' "$plan")")
+end=$(epoch "$(jq -er '.expires_at' "$plan")")
+within_permit() { local now; now=$(date -u +%s) && ((start <= now && now < end && end - start <= 14400)); }
+within_permit || refuse REFUSED
+
+state="$runner/state/bootstrap"
+staged="$parent/bootstrap-$target"
+plan_sha=$(hash "$plan")
+if [[ -e "$state" || -L "$state" ]]; then
+  if private "$state" && private "$staged" &&
+    regular "$state/generation.sha256" 65 && [[ $(<"$state/generation.sha256") == "$generation" ]] &&
+    regular "$state/plan.sha256" 65 && [[ $(<"$state/plan.sha256") == "$plan_sha" ]] &&
+    regular "$state/target.sha256" 65 && regular "$staged/target.json" 8192 &&
+    [[ $(hash "$staged/target.json") == "$(<"$state/target.sha256")" ]]; then
+    report STAGED
+    exit 0
+  fi
+  refuse REVIEW_REQUIRED
+fi
+[[ ! -e "$staged" && ! -L "$staged" ]] || refuse REVIEW_REQUIRED
+bash "$script_dir/recovery-capsule.sh" preflight "$trust" "$candidate" "$cutoff" "$generation" "$media" \
+  </dev/null >/dev/null 3>&- || refuse REFUSED
+inventory="$candidate/platform-artifacts.json"
+[[ $(hash "$candidate/generation.json") == "$generation" &&
+   $(hash "$inventory") == "$(jq -er '.platform.artifact_closure_sha256' "$candidate/generation.json")" &&
+   $(hash "$media/platform-source.tar") == "$(jq -er '.source_bundle_sha256' "$inventory")" ]] || refuse REFUSED
+tool() {
+  local binary expected
+  binary=$(type -P "$1") || return
+  [[ "$binary" == /* && -f "$binary" && ! -L "$binary" && -x "$binary" ]] || return 1
+  expected=$(jq -er --arg name "$1" '
+    [.artifacts[] | select(.kind=="tool" and .name==$name)] |
+    if length==1 then .[0].sha256 else error("missing tool") end
+  ' "$inventory") || return
+  [[ $(hash "$binary") == "$expected" ]] || return 1
+  printf '%s\n' "$binary"
+}
+ksail=$(tool ksail)
+hcloud=$(tool hcloud)
+kubectl=$(tool kubectl)
+cidr=$(jq -er '.network_cidr' "$plan")
+gateway=$(jq -er '.gateway' "$plan")
+network=$(jq -er '.network_id' "$plan")
+image=$(jq -er '.image_id' "$plan")
+limit=$(jq -er '.max_nodes' "$plan")
+mkdir -- "$workspace/cluster" "$workspace/home" "$workspace/tmp"
+bash "$script_dir/render-recovery-ksail.sh" "$media/platform-source.tar" "$target" "$cidr" "$limit" "$workspace/cluster" \
+  </dev/null >/dev/null 3>&- || refuse REFUSED
+prefix=${cidr%.0/24}
+[[ "$gateway" == "$prefix".* && "${gateway##*.}" =~ ^[1-9][0-9]{0,2}$ ]] || refuse REFUSED
+((${gateway##*.} < 255)) || refuse REFUSED
+config="$workspace/cluster/ksail.yaml"
+version=$(jq -er '.spec.cluster.talos.version' "$config")
+schematic=$(jq -er '.spec.cluster.talos.schematicId' "$config")
+control_planes=$(jq -er '.spec.cluster.controlPlanes' "$config")
+workers=$(jq -er '.spec.cluster.workers' "$config")
+cd -- "$workspace/cluster"
+private_env=(env -i "PATH=$PATH" LC_ALL=C "HOME=$workspace/home" "TMPDIR=$workspace/tmp")
+
+token='' read_status=0
+IFS= read -r -d '' -n 66 -t 5 token || read_status=$?
+pattern=$'^[A-Za-z0-9]{64}\n$'
+[[ "$read_status" == 1 && "$token" =~ $pattern ]] || refuse REFUSED
+with_token() {
+  printf '%s' "$token" | "${private_env[@]}" bash -c '
+    IFS= read -r HCLOUD_TOKEN || exit 1
+    export HCLOUD_TOKEN
+    exec "$@" </dev/null
+  ' _ "$@" 3>&-
+}
+provider_read() { with_token "$hcloud" --config "$workspace/home/hcloud.toml" --http-timeout 10s "$@"; }
+selector="ksail.owned=true,ksail.cluster.name=$target"
+within_permit || refuse REFUSED
+provider_read network describe "$network" --output json |
+  jq -e --argjson id "$network" --arg name "$target-network" --arg cidr "$cidr" --arg gateway "$gateway" '
+    .id==$id and .name==$name and .ip_range==$cidr and .load_balancers==[]
+    and .expose_routes_to_vswitch==false
+    and ([.subnets[] | select(.ip_range==$cidr and .type=="cloud" and .network_zone=="eu-central")]|length==1)
+    and (.routes==[{destination:"0.0.0.0/0",gateway:$gateway}])
+  ' >/dev/null || refuse REFUSED
+provider_read image list --type snapshot --selector "ksail.io/talos-version=$version,ksail.io/talos-schematic=${schematic:0:63},ksail.io/cluster=$target" --output json |
+  jq -e --argjson id "$image" 'type=="array" and length==1 and .[0].id==$id and .[0].status=="available"
+    and .[0].architecture=="x86" and .[0].protection.delete==true' >/dev/null || refuse REFUSED
+provider_read server list --selector "$selector" --output json | jq -e '.==[]' >/dev/null || refuse REVIEW_REQUIRED
+
+# Take the durable one-shot claim immediately before the first provider write.
+within_permit || refuse REFUSED
+mkdir -- "$state" || refuse REVIEW_REQUIRED
+trap 'refuse REVIEW_REQUIRED' ERR
+printf '%s\n' "$generation" >"$state/generation.sha256"
+printf '%s\n' "$plan_sha" >"$state/plan.sha256"
+sync -f -- "$runner/state"
+capture="${workspace}/cluster/kubeconfig"
+remaining=$((end - $(date -u +%s)))
+((remaining > 0)) || refuse REVIEW_REQUIRED
+if ! with_token timeout --kill-after=20s "${remaining}s" "$ksail" \
+  --config "$config" cluster create --kubeconfig "$capture" >/dev/null; then
+  refuse REVIEW_REQUIRED
+fi
+
+provider_read server list --selector "$selector" --output json |
+  jq -e --argjson net "$network" --argjson cp "$control_planes" --argjson worker "$workers" --argjson image "$image" '
+    type=="array" and length==($cp+$worker)
+    and ([.[] | select(.labels["ksail.node.type"]=="controlplane")]|length==$cp)
+    and ([.[] | select(.labels["ksail.node.type"]=="worker")]|length==$worker)
+    and all(.[]; .status=="running" and .image.id==$image and ([.private_net[].network]==[$net]) and
+      (.public_net |
+        (.ipv4.ip | IN(null,"","0.0.0.0")) and (.ipv6.ip | IN(null,"","::/0","::")) and .floating_ips==[]))
+  ' >/dev/null || refuse REVIEW_REQUIRED
+unset token
+for asset in "$capture" "$workspace/cluster/talosconfig"; do
+  regular "$asset" 65536 && [[ -O "$asset" && $(stat -c '%a:%h' -- "$asset") == 600:1 ]] || refuse REVIEW_REQUIRED
+done
+
+cluster=$("${private_env[@]}" "$kubectl" --kubeconfig "$capture" --context "admin@$target" config view --raw --minify -o json 3>&- |
+  jq -ce --arg context "admin@$target" --arg prefix "https://$prefix." '
+    select(.["current-context"]==$context and (.clusters|length)==1 and (.users|length)==1 and
+      (.users[0].user|keys)==["client-certificate-data","client-key-data"])
+    | .clusters[0].cluster
+    | select(keys==["certificate-authority-data","server"] and (.["certificate-authority-data"]|length>0) and
+      (.server|startswith($prefix) and endswith(":6443") and
+        (ltrimstr($prefix)|rtrimstr(":6443")|test("\\A([1-9][0-9]{0,2})\\z") and (tonumber < 255))))
+  ') || refuse REVIEW_REQUIRED
+kube_uid=$("${private_env[@]}" "$kubectl" --kubeconfig "$capture" --context "admin@$target" --request-timeout=10s \
+  get namespace kube-system -o json 3>&- | jq -er '
+    select(.kind=="Namespace" and .metadata.name=="kube-system" and .status.phase=="Active") |
+    .metadata.uid | select(test("\\A[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\\z"))
+  ') || refuse REVIEW_REQUIRED
+jq -cjS --arg target "$target" --arg uid "$kube_uid" '
+  {schema:1,target_id:$target,endpoint:.server,kube_system_uid:$uid,ca_pem:.["certificate-authority-data"]}
+' <<<"$cluster" >"$workspace/cluster/target.json" || refuse REVIEW_REQUIRED
+binding=$(hash "$workspace/cluster/target.json")
+mv -nT -- "$workspace/cluster" "$staged"
+[[ ! -d "$workspace/cluster" ]] || refuse REVIEW_REQUIRED
+printf '%s\n' "$binding" >"$state/target.sha256"
+sync -f -- "$runner/state"
+report STAGED

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/../provider"
+[[ $# == 6 && "$1" == --config && "$3" == cluster && "$4" == create && "$5" == --kubeconfig &&
+   "$HCLOUD_TOKEN" == "$(printf '%064d' 0)" && ! -v KUBECONFIG && ! -v TALOSCONFIG &&
+   $(stat -f -c '%T' "$HOME") == tmpfs && $(stat -f -c '%T' "$PWD") == tmpfs &&
+   ! -e "$fixture/created" ]]
+jq -e '.metadata.name=="dr-fixture" and .spec.cluster.gitOpsEngine=="None"' "$2" >/dev/null
+printf '%s\n' call >>"$fixture/created"
+printf 'synthetic kube credential' >"$6"
+printf 'synthetic Talos credential' >talosconfig
+printf '%s\n' "$HCLOUD_TOKEN"
+printf '%s\n' "$HCLOUD_TOKEN" >&2

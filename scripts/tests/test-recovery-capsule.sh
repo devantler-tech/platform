@@ -200,6 +200,10 @@ BASH
   done
   printf 'Isolated recovery credential handoff checks passed.\n'
   bash "$root/scripts/tests/test-recovery-execute.sh" "$trust" "$temp/first" "$cutoff" "$media" "$generation" "$volatile" "$temp/bin/verify-recovery-target"
+  if [[ ${RECOVERY_BOOTSTRAP_TEST:-0} == 1 ]]; then
+    bash "$root/scripts/tests/test-bootstrap-recovery-target.sh" \
+      "$source" "$temp/signer" "$cutoff" "$snapshot" "$id" "$volatile" "$trust/signer.pem"
+  fi
 fi
 
 printf 'changed archive\n' >>"$temp/first/kopia-repository.tar"
