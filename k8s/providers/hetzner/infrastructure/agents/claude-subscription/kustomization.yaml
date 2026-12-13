@@ -1,8 +1,7 @@
 # The Claude subscription: Agentic Engineer and Agent Improver on one template
 # and one harness. The sign-in and its store are the subscription's own; each
-# role's memory store (../role-stores/), GitHub, the read-only cluster view and
-# the shared context are the roles' (../claude-api/,
-# ../../../../../bases/infrastructure/agents/context/).
+# role's memory store (../role-stores/), GitHub egress and the read-only
+# cluster view (../shared/) are shared across providers.
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

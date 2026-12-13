@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -112,4 +113,107 @@ func TestRuntimePublicationCandidateRejectsIncompleteStreams(t *testing.T) {
 			t.Fatal("missing, duplicated or indirect runtime declaration accepted")
 		}
 	}
+}
+
+func TestRuntimePublicationAcceptsOnlyThePinnedCoexistenceChart(t *testing.T) {
+	source, err := os.ReadFile("../../k8s/bases/components/longhorn-platform-runtime/oci-repository.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name        string
+		change      func(release object) []byte
+		wantSuccess bool
+	}{
+		{name: "signed chart and stock instance manager", wantSuccess: true},
+		{name: "both chart sources configured", change: func(release object) []byte {
+			valueObject(release, "spec")["chart"] = value(runtimePublicationManifestFixture(), "spec", "chart")
+			return source
+		}},
+		{name: "unbound reference", change: func(release object) []byte {
+			valueObject(release, "spec", "chartRef")["name"] = "foreign-chart"
+			return source
+		}},
+		{name: "missing OCI source", change: func(object) []byte { return nil }},
+		{name: "duplicate OCI source", change: func(object) []byte {
+			return append(append([]byte{}, source...), source...)
+		}},
+		{name: "mutable chart", change: func(object) []byte {
+			return []byte(strings.ReplaceAll(string(source), "digest: "+runtimePlatformChartDigest, "tag: latest"))
+		}},
+		{name: "foreign digest", change: func(object) []byte {
+			return []byte(strings.ReplaceAll(string(source), runtimePlatformChartDigest, "sha256:"+strings.Repeat("a", 64)))
+		}},
+		{name: "foreign signing workflow", change: func(object) []byte {
+			return []byte(strings.ReplaceAll(string(source), "publish-longhorn-v2-only", "ci"))
+		}},
+		{name: "unreviewed manager digest", change: func(release object) []byte {
+			valueObject(release, "spec", "values", "image", "longhorn", "manager")["tag"] = "latest"
+			return source
+		}},
+		{name: "indirect instance manager", change: func(release object) []byte {
+			valueObject(release, "spec", "values", "defaultSettings")["defaultInstanceManagerImage"] = "unreviewed/image:latest"
+			return source
+		}},
+		{name: "v1 disabled", change: func(release object) []byte {
+			valueObject(release, "spec", "values", "defaultSettings")["v1DataEngine"] = false
+			return source
+		}},
+		{name: "hook excluded", change: func(release object) []byte {
+			valueObject(release, "spec")["postRenderStrategy"] = "nohooks"
+			return source
+		}},
+		{name: "missing hook identity patch", change: func(release object) []byte {
+			patches := value(value(release, "spec", "postRenderers").([]any)[0].(object), "kustomize", "patches").([]any)
+			valueObject(value(release, "spec", "postRenderers").([]any)[0].(object), "kustomize")["patches"] = patches[:1]
+			return source
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			release := runtimePublicationPlatformManifestFixture()
+			candidateSource := source
+			if tc.change != nil {
+				candidateSource = tc.change(release)
+			}
+			render := append(runtimePublicationStreamFixture(t, release), candidateSource...)
+			got, err := runtimePublicationCandidate(render)
+			if tc.wantSuccess {
+				if err != nil || got != runtimeStockImage {
+					t.Fatalf("the pinned coexistence profile returned image=%q, error=%v", got, err)
+				}
+			} else if err == nil || got != "" {
+				t.Fatal("an unreviewed OCI chart configuration was accepted")
+			}
+		})
+	}
+}
+
+func runtimePublicationPlatformManifestFixture() object {
+	release := runtimePublicationManifestFixture()
+	spec := valueObject(release, "spec")
+	delete(spec, "chart")
+	spec["chartRef"] = object{"kind": "OCIRepository", "name": runtimePlatformChart}
+	spec["postRenderStrategy"] = "combined"
+	spec["values"] = object{
+		"dataEngineMode":  "v1-capable",
+		"defaultSettings": object{"v1DataEngine": true, "v2DataEngine": true},
+		"longhornManager": object{"updateStrategy": object{
+			"type": "RollingUpdate", "rollingUpdate": object{"maxUnavailable": float64(1)},
+		}},
+		"image": object{"longhorn": object{"manager": object{
+			"registry": "ghcr.io", "repository": "devantler-tech/platform-longhorn-manager", "tag": runtimePlatformManagerTag,
+		}}},
+	}
+	rootPatch := func(group, kind, name string) object {
+		return object{
+			"target": object{"group": group, "version": "v1", "kind": kind, "name": name},
+			"patch": "apiVersion: " + group + "/v1\nkind: " + kind + "\nmetadata: {name: " + name + "}\n" +
+				"spec: {template: {spec: {containers: [{name: " + name + ", securityContext: {runAsUser: 0, runAsGroup: 0}}]}}}\n",
+		}
+	}
+	spec["postRenderers"] = []any{object{"kustomize": object{"patches": []any{
+		rootPatch("apps", "DaemonSet", "longhorn-manager"),
+		rootPatch("batch", "Job", "longhorn-pre-upgrade"),
+	}}}}
+	return release
 }

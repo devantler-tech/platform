@@ -28,6 +28,19 @@ const cnpgStreamingStandbyLimitsSQL = `SELECT pg_catalog.json_build_object(
   'senders', pg_catalog.current_setting('max_wal_senders')::int - (SELECT count(*) FROM pg_catalog.pg_stat_replication),
   'slots', pg_catalog.current_setting('max_replication_slots')::int - (SELECT count(*) FROM pg_catalog.pg_replication_slots));`
 
+func verifiedCNPGStreamingExecutionSource(ctx context.Context, c client, getenv func(string) string) (string, error) {
+	run, source := getenv("GITHUB_RUN_ID"), getenv("LONGHORN_CNPG_STREAM_SOURCE")
+	digest := getenv("LONGHORN_CNPG_STREAM_DIGEST")
+	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || !validFleetDMAppliedDigest(digest) ||
+		sourceCurrent(ctx, c.run, source) != nil {
+		return "", errCNPGStreamingRecoverySource
+	}
+	if err := c.verifyStorageMigrationRelease(ctx, digest); err != nil {
+		return "", err
+	}
+	return source, nil
+}
+
 const cnpgStreamingPrimaryBackupSQL = `SELECT pg_catalog.json_build_object(
   'fullPageWrites', pg_catalog.current_setting('full_page_writes')::bool,
   'alternateTablespaces', (SELECT count(*) FROM pg_catalog.pg_tablespace WHERE spcname NOT IN ('pg_default', 'pg_global')));`

@@ -46,6 +46,7 @@ name: Prepare Longhorn V2 Migration
             reboot-host-for-hugepages,
             observe-database,
             observe-v2-database-stream,
+            retire-unstarted-v2-database-stream,
             observe-v2-database-stream-recovery,
             backup-v2-database-stream,
             observe-cnpg-v1-standby,
@@ -120,6 +121,7 @@ name: Prepare Longhorn V2 Migration
             retry-rejected-actual-budget-v2,
             observe-detached-v1-source,
             archive-released-wedding-v1,
+            archive-released-database-v1,
             retain-v1-source,
             retain-provider-source,
             observe-fleetdm-mysql-v2,
@@ -273,6 +275,12 @@ jobs:
             observe-v2-database-stream)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db|portal-preview-db)$ &&
                  "${LONGHORN_V2_CONFIRM}" == "observe-v2-database-stream:${LONGHORN_V2_DATABASE}" ]]
+              ;;
+            retire-unstarted-v2-database-stream)
+              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+              run_re='[1-9][0-9]{0,18}'
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-unstarted-v2-database-stream:${LONGHORN_V2_DATABASE}:${run_re}:[0-9a-f]{40}:${uid_re}$ ]]
               ;;
             observe-v2-database-stream-recovery)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
@@ -535,10 +543,10 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^observe-detached-v1-source:pvc-${uid_re}$ ]]
               ;;
-            archive-released-wedding-v1)
+            archive-released-wedding-v1|archive-released-database-v1)
               uid_re='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
-                 "${LONGHORN_V2_CONFIRM}" =~ ^archive-released-wedding-v1:pvc-${uid_re}:[0-9a-f]{64}:prod-worker-[123]$ ]]
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:pvc-${uid_re}:[0-9a-f]{64}:prod-worker-[123]$ ]]
               ;;
             observe-elastic-v2-evacuation|observe-elastic-v2-enrollment|record-elastic-v2-service-baseline)
               uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
@@ -659,6 +667,9 @@ jobs:
             inputs.operation == 'observe-rustfs-v2-replay' ||
             inputs.operation == 'replay-rustfs-v2' ||
             inputs.operation == 'recover-rustfs-v2-replay' ||
+            inputs.operation == 'retire-unstarted-v2-database-stream' ||
+            inputs.operation == 'observe-v2-database-stream-recovery' ||
+            inputs.operation == 'backup-v2-database-stream' ||
             inputs.operation == 'replay-coroot-prometheus-offsite' ||
             inputs.operation == 'recover-coroot-prometheus-offsite') && 64 ||
             1 }}
@@ -672,6 +683,7 @@ jobs:
           if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ||
                 "${LONGHORN_V2_OPERATION}" == observe-fleetdm-mysql-v2 ||
                 "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ||
+                "${LONGHORN_V2_OPERATION}" =~ ^(retire-unstarted-v2-database-stream|observe-v2-database-stream-recovery|backup-v2-database-stream)$ ||
                 "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ||
                 "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2 ||
                 "${LONGHORN_V2_OPERATION}" == resume-coroot-clickhouse-v2 ||
@@ -683,6 +695,8 @@ jobs:
               printf 'LONGHORN_RUNTIME_INVENTORY_SOURCE=BOUND sha=%s\n' "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ]]; then
               printf 'LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+            elif [[ "${LONGHORN_V2_OPERATION}" =~ ^(retire-unstarted-v2-database-stream|observe-v2-database-stream-recovery|backup-v2-database-stream)$ ]]; then
+              printf 'LONGHORN_CNPG_STREAM_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ]]; then
               printf 'LONGHORN_RUSTFS_STAGE_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2 ]]; then
@@ -749,7 +763,8 @@ jobs:
               inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' ||
               inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' ||
               inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' ||
-              inputs.operation == 'recover-rustfs-v2-replay' ||
+              inputs.operation == 'recover-rustfs-v2-replay' || inputs.operation == 'retire-unstarted-v2-database-stream' ||
+              inputs.operation == 'observe-v2-database-stream-recovery' || inputs.operation == 'backup-v2-database-stream' ||
               inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' }}
         shell: bash
         env:
@@ -772,12 +787,21 @@ jobs:
             exit 1
           fi
           printf 'digest=%s\n' "${digest}" >>"${GITHUB_OUTPUT}"
+      - name: Back up and replay the confirmed V2 database stream
+        if: ${{ inputs.operation == 'backup-v2-database-stream' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_CNPG_STREAM_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          LONGHORN_CNPG_STREAM_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
       - name: Run the confirmed migration preparation
         if: >-
           ${{ inputs.operation != 'benchmark-v1' && inputs.operation != 'recover-bound-v1-benchmark' &&
               inputs.operation != 'migrate-rustfs-v2' && inputs.operation != 'resume-rustfs-v2' && inputs.operation != 'restore-rustfs-original' &&
               inputs.operation != 'adopt-rustfs-v2' &&
               inputs.operation != 'prepare-native-v1-seed' && inputs.operation != 'reclaim-native-v2-seed' &&
+              inputs.operation != 'backup-v2-database-stream' &&
               inputs.operation != 'observe-elastic-v2-evacuation' && inputs.operation != 'observe-elastic-v2-enrollment' &&
               inputs.operation != 'record-elastic-v2-service-baseline' &&
               inputs.operation != 'resume-native-v2-reclaim' && inputs.operation != 'recover-umami-standby-name' &&
@@ -813,6 +837,8 @@ jobs:
           LONGHORN_RUSTFS_STAGE_SOURCE: ${{ steps.recovery-source.outputs.sha }}
           LONGHORN_RUSTFS_STAGE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
           LONGHORN_RUSTFS_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          LONGHORN_CNPG_STREAM_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+          LONGHORN_CNPG_STREAM_DIGEST: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Observe the exact Coroot Prometheus archive
         if: ${{ inputs.operation == 'observe-coroot-prometheus-offsite-replay' }}

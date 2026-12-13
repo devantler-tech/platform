@@ -28,14 +28,15 @@ func (r releasedV1ArchiveRecord) assets() (releasedV1ArchiveAssets, error) {
 }
 
 func (r releasedV1ArchiveRecord) journalName() string {
-	return "wedding-v1-archive-" + text(r.SourceVolume.OriginalRef, "uid")
+	input := releasedV1ArchiveInput{PV: r.SourceVolume.PVName, Database: r.SourceVolume.databaseSource()}
+	return input.journalName()
 }
 
 func (r releasedV1ArchiveRecord) valid() bool {
 	a, err := r.assets()
 	phase := slices.Index(releasedV1ArchivePhases[:], r.Phase)
 	if err != nil || phase < 0 || !validBenchmarkOwner(r.AttemptRun, r.AttemptSource) ||
-		!retentionDigest.MatchString(r.Confirmation) || !r.SourceVolume.weddingSource() {
+		!retentionDigest.MatchString(r.Confirmation) || (!r.SourceVolume.weddingSource() && !r.SourceVolume.databaseSource()) {
 		return false
 	}
 	pvName := "pvc-" + r.Destination.UID
