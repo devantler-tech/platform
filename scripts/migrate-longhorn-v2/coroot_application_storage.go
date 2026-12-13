@@ -137,11 +137,16 @@ func corootApplicationBudgetMatches(budget, controller object, readyCount float6
 }
 
 func corootApplicationMountedPod(pod object, sources corootApplicationSources, name, claim string) bool {
+	return providerStatsWorker.MatchString(text(pod, "spec", "nodeName")) &&
+		corootApplicationClaimMountedPod(pod, sources, name, claim)
+}
+
+func corootApplicationClaimMountedPod(pod object, sources corootApplicationSources, name, claim string) bool {
 	refs, _ := value(pod, "metadata", "ownerReferences").([]any)
 	if !recoveredNativeObject(pod, "v1", "Pod", corootApplicationNamespace) || text(pod, "metadata", "name") != name ||
 		text(pod, "status", "phase") != "Running" || !ready(valueObject(pod, "status")) ||
 		text(pod, "metadata", "labels", "controller-revision-hash") != sources.Revision || len(refs) != 1 ||
-		!providerStatsWorker.MatchString(text(pod, "spec", "nodeName")) {
+		!kubeNamespace.MatchString(text(pod, "spec", "nodeName")) {
 		return false
 	}
 	ref, _ := refs[0].(object)
@@ -232,7 +237,18 @@ func corootApplicationProviderDisk(source providerVolumeClaim) providerCNPGOrigi
 }
 
 func verifyCorootApplicationEndpoints(ctx context.Context, c client, service benchmarkResource, pods ...benchmarkResource) bool {
-	if len(pods) < 1 || len(pods) > 2 {
+	return readCorootApplicationEndpoints(ctx, c, service, benchmarkResource{}, pods...)
+}
+
+func verifyCorootApplicationPeerEndpoint(ctx context.Context, c client, service, peer, draining benchmarkResource) bool {
+	if !stageResourceMatches(draining, draining.Name, corootApplicationNamespace) || draining.Name == peer.Name || draining.UID == peer.UID {
+		return false
+	}
+	return readCorootApplicationEndpoints(ctx, c, service, draining, peer)
+}
+
+func readCorootApplicationEndpoints(ctx context.Context, c client, service, draining benchmarkResource, pods ...benchmarkResource) bool {
+	if !stageResourceMatches(service, corootApplication, corootApplicationNamespace) || len(pods) < 1 || len(pods) > 2 {
 		return false
 	}
 	slices, err := c.list(ctx, "endpointslices.discovery.k8s.io", corootApplicationNamespace)
@@ -264,9 +280,16 @@ func verifyCorootApplicationEndpoints(ctx context.Context, c client, service ben
 		for _, raw := range endpoints {
 			endpoint, _ := raw.(object)
 			name := text(endpoint, "targetRef", "name")
-			if expected[name] == "" || text(endpoint, "targetRef", "uid") != expected[name] ||
-				text(endpoint, "targetRef", "kind") != "Pod" || text(endpoint, "targetRef", "namespace") != corootApplicationNamespace ||
-				value(endpoint, "conditions", "ready") != true || value(endpoint, "conditions", "serving") != true ||
+			uid := text(endpoint, "targetRef", "uid")
+			if text(endpoint, "targetRef", "kind") != "Pod" || text(endpoint, "targetRef", "namespace") != corootApplicationNamespace {
+				return false
+			}
+			if draining.Name != "" && name == draining.Name && uid == draining.UID &&
+				value(endpoint, "conditions", "ready") == false && value(endpoint, "conditions", "terminating") == true {
+				continue
+			}
+			if expected[name] == "" || uid != expected[name] || value(endpoint, "conditions", "ready") != true ||
+				value(endpoint, "conditions", "serving") != true ||
 				value(endpoint, "conditions", "terminating") != false {
 				return false
 			}
