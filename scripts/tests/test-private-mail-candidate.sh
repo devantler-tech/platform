@@ -139,6 +139,10 @@ owner_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "maintainer")
 booking_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "portal-booking").id' <<<"$accounts")
 change Calendar '{"update":{"singleton":{"defaultHrefName":"stored-booking"}}}' ||
   fail 'fixture could not set the original calendar creation name'
+# Stalwart loads this setting at startup. Create the calendar with the old name
+# before testing enrollment under the new setting.
+stop
+serve
 list_booking=$(jq -nc --arg id "$booking_id" '[["Calendar/get",{accountId:$id,properties:["id","isDefault"]},"booking"]]')
 calendar_as operator "$scratch/inputs/administrator-password" "$list_booking" |
   jq -e '.methodResponses[0] | .[0]=="Calendar/get" and (.[1].list|length==1 and .[0].isDefault==true)' >/dev/null ||
