@@ -158,6 +158,16 @@ export LONGHORN_V2_OPERATION=backup-v2-database-stream
 export LONGHORN_V2_CONFIRM="backup-v2-database-stream:substrate-db:$rustfs_digest:prod-worker-1"
 [[ "$(select_source)" == "$current" ]]
 git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+
+cilium_patch=k8s/providers/hetzner/infrastructure/controllers/cilium/patches/enforce-wireguard-strict-mode.yaml
+mkdir -p "$upstream/${cilium_patch%/*}"
+printf 'changed Cilium overlay\n' >"$upstream/$cilium_patch"
+git -C "$upstream" add -- "$cilium_patch"
+git -C "$upstream" commit -qm change-cilium-overlay
+must_refuse "database backup after a production Cilium overlay change"
+git -C "$upstream" rm -q -- "$cilium_patch"
+git -C "$upstream" commit -qm restore-cilium-overlay
+
 mkdir -p "$upstream/k8s/bases/components/longhorn-platform-runtime"
 printf "changed component chart pin\\n" >"$upstream/k8s/bases/components/longhorn-platform-runtime/oci-repository.yaml"
 git -C "$upstream" add -- k8s/bases/components/longhorn-platform-runtime/oci-repository.yaml
