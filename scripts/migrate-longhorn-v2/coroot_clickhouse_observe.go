@@ -424,6 +424,10 @@ func readCorootClickHouseSource(ctx context.Context, c client, controller benchm
 // Both SQL samples must describe the same running server, including across
 // an in-place container restart that leaves the Pod and its PVC unchanged.
 func corootClickHouseContainerProcess(pod object) (corootClickHouseProcess, bool) {
+	return readCorootContainerProcess(pod, corootClickHouseContainer, corootClickHouseImage)
+}
+
+func readCorootContainerProcess(pod object, name, imageID string) (corootClickHouseProcess, bool) {
 	statuses, _ := value(pod, "status", "containerStatuses").([]any)
 	if len(statuses) != 1 {
 		return corootClickHouseProcess{}, false
@@ -433,8 +437,8 @@ func corootClickHouseContainerProcess(pod object) (corootClickHouseProcess, bool
 	startedAt := text(status, "state", "running", "startedAt")
 	started, timeErr := time.Parse(time.RFC3339Nano, startedAt)
 	restarts, countKnown := nativeObservationUint(value(status, "restartCount"))
-	if text(status, "name") != corootClickHouseContainer || value(status, "ready") != true ||
-		text(status, "imageID") != corootClickHouseImage || !postgresContainerID.MatchString(container) ||
+	if text(status, "name") != name || value(status, "ready") != true ||
+		text(status, "imageID") != imageID || !postgresContainerID.MatchString(container) ||
 		timeErr != nil || started.IsZero() || !countKnown {
 		return corootClickHouseProcess{}, false
 	}

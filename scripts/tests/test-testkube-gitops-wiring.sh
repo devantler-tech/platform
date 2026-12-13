@@ -100,12 +100,24 @@ test_path=providers/hetzner/apps/tests
 yq -N -o=json '
   select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and (.metadata.name | test("-tests$")))
 ' "$scratch/prod.yaml" | jq -es --arg path "$test_path" '
-  length == 1 and
-  (.[0] | .metadata.name == "apps-tests"
-    and (.spec | .sourceRef == {"kind":"OCIRepository","name":"flux-system"}
-      and .wait == true
-      and .path == $path
-      and .dependsOn == [{"name":"apps"}]))' >/dev/null
+  length == 4 and
+  (map({key:.metadata.name, value:.spec.path}) | from_entries) == {
+    "bootstrap-tests":"clusters/prod/bootstrap/tests",
+    "infrastructure-controllers-tests":"providers/hetzner/infrastructure/controllers/tests",
+    "infrastructure-tests":"providers/hetzner/infrastructure/tests",
+    "apps-tests":$path
+  } and
+  all(.[];
+    (.metadata.name | sub("-tests$"; "")) as $layer |
+    .metadata.namespace == "flux-system" and
+    (.spec | .sourceRef == {"kind":"OCIRepository","name":"flux-system"}
+      and .wait == true and .prune == true
+      and .dependsOn == [{"name":$layer}]))' >/dev/null
+yq -N -o=json '
+  select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and (.metadata.name | test("-tests$") | not))
+' "$scratch/prod.yaml" | jq -es '
+  length > 0 and all(.[]; all(.spec.dependsOn[]?; (.name | test("-tests$") | not)))
+' >/dev/null
 kubectl kustomize "k8s/$test_path" >"$scratch/apps.yaml"
 
 yq -N -o=json 'select(.kind == "CronJob")' "$scratch/apps.yaml" |
@@ -149,4 +161,4 @@ shellcheck "$scratch/data-product-http.sh"
 cron_args='.spec.jobTemplate.spec.template.spec.containers[0].args[0]'
 yq -N -er "select(.kind == \"CronJob\") | $cron_args" "$scratch/apps.yaml" >"$scratch/submit.sh"
 shellcheck --shell sh "$scratch/submit.sh"
-printf 'PASS: one Flux test stage, one automatic production trigger, and an isolated Actions entry point\n'
+printf 'PASS: four Flux test stages, one automatic production trigger, and an isolated Actions entry point\n'
