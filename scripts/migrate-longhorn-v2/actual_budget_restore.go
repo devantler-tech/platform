@@ -43,25 +43,29 @@ func parseActualBudgetRestoreConfirmation(operation, confirm, run string) (actua
 		return actualBudgetRestoreConfirmation{}, errActualBudgetBackup
 	}
 	opts := actualBudgetRestoreConfirmation{backupRun: fields[1], backupSource: fields[2], sourceClaimDigest: fields[3]}
+	details := fields[4:]
 	switch operation {
 	case actualBudgetRestoreOperation:
-		if len(fields) != 4 {
+		if len(details) != 0 {
 			return actualBudgetRestoreConfirmation{}, errActualBudgetBackup
 		}
 	case actualBudgetRestoreResume:
-		if (len(fields) != 7 && len(fields) != 11) || !validBenchmarkOwner(fields[4], fields[5]) || !nativeRestoreUID(fields[6]) ||
-			fields[4] == fields[1] || fields[4] == run {
+		if len(details) < 3 {
 			return actualBudgetRestoreConfirmation{}, errActualBudgetBackup
 		}
-		opts.prior = &actualBudgetPriorRestore{run: fields[4], source: fields[5], namespaceUID: fields[6]}
-		if len(fields) == 11 {
-			opts.rejected = parseActualBudgetRejectedRestore(fields[7:], opts.backupRun, run)
+		priorRun, priorSource, namespaceUID := details[0], details[1], details[2]
+		if !validBenchmarkOwner(priorRun, priorSource) || !nativeRestoreUID(namespaceUID) || priorRun == opts.backupRun || priorRun == run {
+			return actualBudgetRestoreConfirmation{}, errActualBudgetBackup
+		}
+		opts.prior = &actualBudgetPriorRestore{run: priorRun, source: priorSource, namespaceUID: namespaceUID}
+		if rejected := details[3:]; len(rejected) != 0 {
+			opts.rejected = parseActualBudgetRejectedRestore(rejected, opts.backupRun, run)
 			if opts.rejected == nil || !opts.rejected.distinctFrom(opts.prior) {
 				return actualBudgetRestoreConfirmation{}, errActualBudgetBackup
 			}
 		}
 	case actualBudgetRestoreRetry:
-		opts.rejected = parseActualBudgetRejectedRestore(fields[4:], opts.backupRun, run)
+		opts.rejected = parseActualBudgetRejectedRestore(details, opts.backupRun, run)
 		if opts.rejected == nil {
 			return actualBudgetRestoreConfirmation{}, errActualBudgetBackup
 		}
