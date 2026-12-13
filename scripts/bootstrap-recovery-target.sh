@@ -7,7 +7,10 @@ umask 077
 export LC_ALL=C
 exec 3>&1 2>/dev/null
 report() { printf 'RECOVERY_BOOTSTRAP=%s\n' "$1" >&3; }
-refuse() { report "$1"; exit 1; }
+refuse() {
+  report "$1"
+  exit 1
+}
 trap 'refuse REFUSED' ERR
 [[ $# == 6 && ${RECOVERY_HETZNER_CALLS_APPROVED:-} == yes ]] || refuse REFUSED
 trust=$1 candidate=$2 cutoff=$3 media=$4 runner=$5 generation=$6
@@ -16,7 +19,11 @@ script_dir=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
 
 regular() { [[ -f "$1" && ! -L "$1" && -s "$1" && $(stat -c '%s' -- "$1") -le "$2" ]]; }
 private() { [[ "$1" == /* && -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' -- "$1") == 700 ]]; }
-hash() { local result; result=$(sha256sum <"$1") || return; printf '%s\n' "${result%% *}"; }
+hash() {
+  local result
+  result=$(sha256sum <"$1") || return
+  printf '%s\n' "${result%% *}"
+}
 canonical() { cmp -s -- "$1" <(jq -cjS -s 'select(length==1) | .[0]' "$1"); }
 epoch() {
   local parsed
@@ -66,12 +73,15 @@ jq -e --arg gen "$generation" --arg target "$target" '
 ' "$plan" >/dev/null || refuse REFUSED
 start=$(epoch "$(jq -er '.not_before' "$plan")")
 end=$(epoch "$(jq -er '.expires_at' "$plan")")
-within_permit() { local now; now=$(date -u +%s) && ((start <= now && now < end && end - start <= 14400)); }
+within_permit() {
+  local now
+  now=$(date -u +%s) && ((start <= now && now < end && end - start <= 14400))
+}
 within_permit || refuse REFUSED
 
 state_root="$runner/state"
 lock="$state_root/target.lock"
-[[ ! -L "$lock" && ( ! -e "$lock" || ( -f "$lock" && -O "$lock" ) ) ]] || refuse REFUSED
+[[ ! -L "$lock" && (! -e "$lock" || (-f "$lock" && -O "$lock")) ]] || refuse REFUSED
 exec 9>>"$lock"
 flock -n 9 || refuse IN_PROGRESS
 state="$state_root/bootstrap"
@@ -93,8 +103,8 @@ bash "$script_dir/recovery-capsule.sh" preflight "$trust" "$candidate" "$cutoff"
   </dev/null >/dev/null 3>&- 9>&- || refuse REFUSED
 inventory="$candidate/platform-artifacts.json"
 [[ $(hash "$candidate/generation.json") == "$generation" &&
-   $(hash "$inventory") == "$(jq -er '.platform.artifact_closure_sha256' "$candidate/generation.json")" &&
-   $(hash "$media/platform-source.tar") == "$(jq -er '.source_bundle_sha256' "$inventory")" ]] || refuse REFUSED
+$(hash "$inventory") == "$(jq -er '.platform.artifact_closure_sha256' "$candidate/generation.json")" &&
+$(hash "$media/platform-source.tar") == "$(jq -er '.source_bundle_sha256' "$inventory")" ]] || refuse REFUSED
 tool() {
   local binary expected
   binary=$(type -P "$1") || return

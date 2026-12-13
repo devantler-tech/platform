@@ -6,23 +6,30 @@ umask 077
 export LC_ALL=C
 exec 3>&1 2>/dev/null
 stage=target
-refuse() { printf 'RECOVERY_OPENBAO=REFUSED stage=%s\n' "$stage" >&3; exit 1; }
+refuse() {
+  printf 'RECOVERY_OPENBAO=REFUSED stage=%s\n' "$stage" >&3
+  exit 1
+}
 trap refuse ERR
-[[ $# == 8 || ( $# == 9 && "$9" == --check ) ]] || refuse
+[[ $# == 8 || ($# == 9 && "$9" == --check) ]] || refuse
 target=$1 generation=$2 candidate=$3 descriptor=$4 kubeconfig=$5 storage=$6 handoff=$7 output=$8
 check_only=${9:-}
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
 ns=openbao-recovery
 [[ "$target" =~ ^dr-[a-z0-9][a-z0-9-]{0,62}$ && "$generation" =~ ^[a-f0-9]{64}$ &&
-   "$kubeconfig" == /* && -f "$kubeconfig" && ! -L "$kubeconfig" && -O "$kubeconfig" &&
-   $(stat -c '%a:%h' "$kubeconfig") == 600:1 && $(stat -f -c '%T' "$kubeconfig") == tmpfs ]] || refuse
+  "$kubeconfig" == /* && -f "$kubeconfig" && ! -L "$kubeconfig" && -O "$kubeconfig" &&
+  $(stat -c '%a:%h' "$kubeconfig") == 600:1 && $(stat -f -c '%T' "$kubeconfig") == tmpfs ]] || refuse
 expected_config=$(bash "$root/recovery-kubeconfig.sh" "$descriptor" worker)
 [[ "$expected_config" == "$(<"$kubeconfig")" && $(jq -er '.target_id' "$descriptor") == "$target" ]] || refuse
-digest() { local result; result=$(sha256sum <"$1") || return; printf '%s\n' "${result%% *}"; }
+digest() {
+  local result
+  result=$(sha256sum <"$1") || return
+  printf '%s\n' "${result%% *}"
+}
 regular() { [[ -f "$1" && ! -L "$1" && -s "$1" && $(stat -c '%s' "$1") -le "$2" ]]; }
 private() {
   [[ "$1" == /* && -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' "$1") == 700 &&
-     $(stat -f -c '%T' "$1") == tmpfs ]]
+  $(stat -f -c '%T' "$1") == tmpfs ]]
 }
 
 stage=media
@@ -67,7 +74,7 @@ jq -e -L "$root" --arg target "$target" '
 ' "$storage" >/dev/null || refuse
 image=$(jq -er '.image' "$storage")
 [[ "$image" =~ ^[a-z0-9]+([.-][a-z0-9]+)*(:[0-9]{1,5})?(/[a-z0-9]+([._-][a-z0-9]+)*)+@sha256:[a-f0-9]{64}$ &&
-   "${image#*@}" == "$image_digest" ]] || refuse
+  "${image#*@}" == "$image_digest" ]] || refuse
 [[ "sha256:$(artifact image "${image%@*}")" == "$image_digest" ]] || refuse
 pull_policy=IfNotPresent
 if [[ $(jq -er '.storage_class' "$storage") == platform-recovery-local ]] &&

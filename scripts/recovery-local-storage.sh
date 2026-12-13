@@ -6,16 +6,23 @@ umask 077
 export LC_ALL=C
 exec 3>&1 2>/dev/null
 stage=inputs
-refuse() { printf 'RECOVERY_STORAGE=REFUSED stage=%s\n' "$stage" >&3; exit 1; }
+refuse() {
+  printf 'RECOVERY_STORAGE=REFUSED stage=%s\n' "$stage" >&3
+  exit 1
+}
 trap refuse ERR
-[[ ( $# == 2 && "$1" == render ) || ( $# == 8 && "$1" == inspect ) ||
-   ( $# == 10 && "$1" == prepare && ${RECOVERY_IMAGE_IMPORT_APPROVED:-} == yes ) ]] || refuse
+[[ ($# == 2 && "$1" == render) || ($# == 8 && "$1" == inspect) ||
+  ($# == 10 && "$1" == prepare && ${RECOVERY_IMAGE_IMPORT_APPROVED:-} == yes) ]] || refuse
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
 operation=$1 plan=$2
 regular() { [[ -f "$1" && ! -L "$1" && -O "$1" && -s "$1" && $(stat -c '%s' "$1") -le "$2" ]]; }
 private() { [[ "$1" == /* && -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' "$1") == 700 ]]; }
 canonical() { cmp -s -- "$1" <(jq -cjS -s 'if length==1 then .[0] else error("invalid plan") end' "$1"); }
-digest() { local result; result=$(sha256sum <"$1") || return; printf '%s\n' "${result%% *}"; }
+digest() {
+  local result
+  result=$(sha256sum <"$1") || return
+  printf '%s\n' "${result%% *}"
+}
 regular "$plan" 4096 || refuse
 canonical "$plan" || refuse
 validated_plan=$(jq -cjeS -L "$root" 'include "recovery-local-storage"; select(valid_plan)' "$plan") ||
@@ -101,7 +108,10 @@ if [[ "$operation" == prepare ]]; then
   ' "$workspace/lease.json") || refuse
   ((expires - start <= 14400)) || refuse
   if ((lease_expires < expires)); then expires=$lease_expires; fi
-  permitted() { local now; now=$(date -u +%s) && ((start <= now && now < expires)); }
+  permitted() {
+    local now
+    now=$(date -u +%s) && ((start <= now && now < expires))
+  }
   permitted || refuse
 fi
 
@@ -111,7 +121,7 @@ if ! regular "$candidate/generation.json" 16384 || ! regular "$candidate/platfor
 cp -- "$candidate/generation.json" "$candidate/platform-artifacts.json" "$workspace/"
 catalog="$workspace/platform-artifacts.json"
 [[ $(digest "$workspace/generation.json") == "$generation" &&
-   $(digest "$catalog") == "$(jq -er '.platform.artifact_closure_sha256' "$workspace/generation.json")" ]] || refuse
+$(digest "$catalog") == "$(jq -er '.platform.artifact_closure_sha256' "$workspace/generation.json")" ]] || refuse
 tool() {
   local binary pin
   binary=$(type -P "$1") || return
@@ -120,7 +130,7 @@ tool() {
     if length==1 then .[0] else error("required tool") end
   ' "$catalog") || return
   [[ "$binary" == /* && -f "$binary" && ! -L "$binary" && -x "$binary" &&
-     $(stat -c '%s' "$binary") -le 134217728 && $(digest "$binary") == "$pin" ]] || return 1
+    $(stat -c '%s' "$binary") -le 134217728 && $(digest "$binary") == "$pin" ]] || return 1
   printf '%s\n' "$binary"
 }
 kubectl=$(tool kubectl) || refuse
@@ -206,7 +216,7 @@ if [[ "$operation" == prepare ]]; then
   else
     stage=claims
     for pair in 'storageclass platform-recovery-local' 'namespace flux-system' 'namespace openbao-recovery' 'namespace mail-recovery' \
-        'persistentvolume dr-openbao-recovery' 'persistentvolume dr-mail-recovery'; do
+      'persistentvolume dr-openbao-recovery' 'persistentvolume dr-mail-recovery'; do
       read -r kind name <<<"$pair"
       absent=$(kube get "$kind" "$name" --ignore-not-found) || refuse
       [[ -z "$absent" ]] || refuse
@@ -238,7 +248,10 @@ if [[ "$operation" == prepare ]]; then
     ready=no
     for _ in {1..15}; do
       permitted || refuse
-      if read_mounts; then ready=yes; break; fi
+      if read_mounts; then
+        ready=yes
+        break
+      fi
       sleep 2
     done
     [[ "$ready" == yes ]] || refuse

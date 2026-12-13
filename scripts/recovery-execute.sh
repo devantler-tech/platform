@@ -6,7 +6,10 @@ umask 077
 export LC_ALL=C
 exec 3>&1 2>/dev/null
 
-refuse() { printf '{"status":"refused","reason":"%s"}\n' "$1" >&3; exit 1; }
+refuse() {
+  printf '{"status":"refused","reason":"%s"}\n' "$1" >&3
+  exit 1
+}
 report() { printf '{"status":"%s","generation_sha256":"%s"}\n' "$1" "$generation" >&3; }
 trap 'refuse executor_error' ERR
 [[ $# == 6 ]] || refuse runner_configuration
@@ -111,9 +114,12 @@ expected_storage=$(jq -er '.openbao_storage_sha256' "$permit")
 expected_mail=$(jq -er '.mail_storage_sha256' "$permit")
 
 lock="$state/target.lock"
-[[ ! -L "$lock" && ( ! -e "$lock" || ( -f "$lock" && -O "$lock" ) ) ]] || refuse runner_configuration
+[[ ! -L "$lock" && (! -e "$lock" || (-f "$lock" && -O "$lock")) ]] || refuse runner_configuration
 exec 9>>"$lock"
-flock -n 9 || { report in_progress; exit 1; }
+flock -n 9 || {
+  report in_progress
+  exit 1
+}
 receipt="$state/receipt.json"
 if [[ -e "$receipt" || -L "$receipt" ]]; then
   if canonical_json "$receipt" 1024 &&
@@ -163,9 +169,9 @@ else
   cp -- "$runner/target.json" "$runner/openbao-storage.json" "$runner/mail-storage.json" "$workspace/"
 fi
 [[ $(digest "$workspace/aws.config") == "$expected_config" &&
-   $(digest "$workspace/openbao-storage.json") == "$expected_storage" &&
-   $(digest "$workspace/mail-storage.json") == "$expected_mail" &&
-   $(digest "$workspace/target.json") == "$expected_target" ]] || refuse authorization
+$(digest "$workspace/openbao-storage.json") == "$expected_storage" &&
+$(digest "$workspace/mail-storage.json") == "$expected_mail" &&
+$(digest "$workspace/target.json") == "$expected_target" ]] || refuse authorization
 bash "$script_dir/recovery-capsule.sh" preflight "$trust" "$candidate" "$cutoff" "$generation" "$media" \
   </dev/null >/dev/null 3>&- 9>&- || refuse generation_unavailable_or_unverified
 
@@ -188,7 +194,7 @@ regular "$candidate/generation.json" 16384 || refuse generation_unavailable_or_u
 regular "$candidate/platform-artifacts.json" 2097152 || refuse generation_unavailable_or_unverified
 cp -- "$candidate/generation.json" "$candidate/platform-artifacts.json" "$workspace/"
 [[ $(digest "$workspace/generation.json") == "$generation" &&
-   $(digest "$workspace/platform-artifacts.json") == "$(jq -er '.platform.artifact_closure_sha256' "$workspace/generation.json")" ]] ||
+$(digest "$workspace/platform-artifacts.json") == "$(jq -er '.platform.artifact_closure_sha256' "$workspace/generation.json")" ]] ||
   refuse generation_unavailable_or_unverified
 pinned_tool() {
   local binary expected
@@ -295,7 +301,7 @@ activation_workloads=''
 if [[ "$activation_assets" != disabled ]]; then
   IFS=$'\t' read -r boundary_sha workloads_sha <<<"$activation_assets"
   [[ "$boundary_sha" =~ ^[a-f0-9]{64}$ && "$workloads_sha" =~ ^[a-f0-9]{64}$ &&
-     ! -e "$staged/private-api" && ! -L "$staged/private-api" ]] || refuse activation_media_unverified
+    ! -e "$staged/private-api" && ! -L "$staged/private-api" ]] || refuse activation_media_unverified
   activation_boundary="$workspace/private-recovery-boundary.json"
   boundary_blob="$media/blobs/sha256/$boundary_sha"
   workload_blob="$media/blobs/sha256/$workloads_sha"
@@ -306,8 +312,8 @@ if [[ "$activation_assets" != disabled ]]; then
   cp -- "$boundary_blob" "$activation_boundary"
   cp -- "$workload_blob" "$activation_workloads"
   [[ $(digest "$activation_boundary") == "$boundary_sha" &&
-     $(digest "$script_dir/private-recovery-boundary.json") == "$boundary_sha" &&
-     $(digest "$activation_workloads") == "$workloads_sha" ]] || refuse activation_media_unverified
+  $(digest "$script_dir/private-recovery-boundary.json") == "$boundary_sha" &&
+  $(digest "$activation_workloads") == "$workloads_sha" ]] || refuse activation_media_unverified
   jq -es --arg namespace platform-recovery-workloads --slurpfile closure "$workspace/platform-artifacts.json" \
     -f "$script_dir/validate-private-recovery-workloads.jq" "$activation_workloads" >/dev/null || refuse activation_media_unverified
   activation_kubectl=$(pinned_tool kubectl) || refuse activation_media_unverified
@@ -317,7 +323,7 @@ aws_environment=("${private_environment[@]}" AWS_SHARED_CREDENTIALS_FILE=/dev/nu
 credential_source=$("${aws_environment[@]}" aws --profile "$profile" configure get credential_source 3>&- 9>&-) || refuse machine_identity
 role=$("${aws_environment[@]}" aws --profile "$profile" configure get role_arn 3>&- 9>&-) || refuse machine_identity
 [[ "$credential_source" == Ec2InstanceMetadata &&
-   "$role" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$ ]] || refuse machine_identity
+  "$role" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$ ]] || refuse machine_identity
 now=$(date -u +%s)
 ((not_before <= now && now < deadline)) || refuse authorization
 "${aws_environment[@]}" \
@@ -329,7 +335,7 @@ now=$(date -u +%s)
 
 identity="$workspace/handoff/sops-age"
 regular "$identity" 4096 && [[ -O "$identity" && $(stat -c '%a:%h' "$identity") == 600:1 &&
-  $(stat -f -c '%T' "$identity") == tmpfs ]] || refuse sops_source_unverified
+$(stat -f -c '%T' "$identity") == tmpfs ]] || refuse sops_source_unverified
 sops_result=$("${private_environment[@]}" timeout --kill-after=15s "$((deadline - now))s" \
   "$sops_verifier" "$media/platform-source.tar" "$source_sha" "$sops" "$identity" </dev/null 3>&- 9>&-) ||
   refuse sops_source_unverified
@@ -355,7 +361,8 @@ if ((now >= deadline)); then
   exit 1
 fi
 if ! worker_notice=$("${private_environment[@]}" timeout --kill-after=15s "$((deadline - now))s" \
-  bash -c "$(cat <<'RESTORE_WORKER'
+  bash -c "$(
+    cat <<'RESTORE_WORKER'
     flux=$1 bao=$2 mail=$3 storage=$4 mail_storage=$5 credentials=$6 expiry=$7
     shift 7
     target=$1 generation=$2 candidate=$3 media=$4 handoff=$5 config=$6 kubeconfig=$7
@@ -385,7 +392,7 @@ if ! worker_notice=$("${private_environment[@]}" timeout --kill-after=15s "$((de
         { printf "activation_handoff\n"; exit 1; }
     fi
 RESTORE_WORKER
-)" _ "$script_dir/stage-recovery-flux.sh" "$script_dir/stage-recovery-openbao.sh" "$script_dir/stage-recovery-mail.sh" \
+  )" _ "$script_dir/stage-recovery-flux.sh" "$script_dir/stage-recovery-openbao.sh" "$script_dir/stage-recovery-mail.sh" \
   "$workspace/openbao-storage.json" "$workspace/mail-storage.json" "$workspace/openbao-handoff" "$deadline" \
   "$target" "$generation" "$candidate" "$media" "$workspace/handoff" "$workspace/target.json" "$worker_config" \
   "$activation_boundary" "$script_dir/issue-recovery-target-credentials.sh" "$activation_kubectl" "$verifier" "$activation_workloads" \
@@ -407,7 +414,13 @@ if [[ -n "$activation_boundary" ]]; then
   fi
   staged_private_api="$staged/private-api"
 fi
-remove_workspace || { report operator_review_required; exit 1; }
-record restored_held || { report operator_review_required; exit 1; }
+remove_workspace || {
+  report operator_review_required
+  exit 1
+}
+record restored_held || {
+  report operator_review_required
+  exit 1
+}
 staged_private_api=
 report restored_held

@@ -6,9 +6,12 @@ umask 077
 export LC_ALL=C
 exec 3>&1 2>/dev/null
 stage=inputs
-refuse() { printf 'RECOVERY_IMAGES=REFUSED stage=%s\n' "$stage" >&3; exit 1; }
+refuse() {
+  printf 'RECOVERY_IMAGES=REFUSED stage=%s\n' "$stage" >&3
+  exit 1
+}
 trap refuse ERR
-[[ ( $# == 6 || $# == 7 ) && ${RECOVERY_IMAGE_IMPORT_APPROVED:-} == yes ]] || refuse
+[[ ($# == 6 || $# == 7) && ${RECOVERY_IMAGE_IMPORT_APPROVED:-} == yes ]] || refuse
 trust=$1 candidate=$2 generation=$3 media=$4 runner=$5
 [[ "$generation" =~ ^[a-f0-9]{64}$ ]] || refuse
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
@@ -16,7 +19,11 @@ state="$runner/state"
 private() { [[ "$1" == /* && -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' "$1") == 700 ]]; }
 regular() { [[ -f "$1" && ! -L "$1" && -O "$1" && -s "$1" && $(stat -c '%s' "$1") -le "$2" ]]; }
 canonical() { cmp -s -- "$1" <(jq -cjS -s 'if length==1 then .[0] else error("invalid plan") end' "$1"); }
-digest() { local result; result=$(sha256sum <"$1") || return; printf '%s\n' "${result%% *}"; }
+digest() {
+  local result
+  result=$(sha256sum <"$1") || return
+  printf '%s\n' "${result%% *}"
+}
 if ! private "$runner" || ! private "$state" || ! private "$trust"; then refuse; fi
 case $(stat -f -c '%T' "$state") in tmpfs | ramfs) refuse ;; esac
 credential_file() {
@@ -53,7 +60,7 @@ ulimit -c 0 || refuse
 
 stage=lock
 lock="$state/target.lock"
-[[ ! -L "$lock" && ( ! -e "$lock" || ( -f "$lock" && -O "$lock" ) ) ]] || refuse
+[[ ! -L "$lock" && (! -e "$lock" || (-f "$lock" && -O "$lock")) ]] || refuse
 exec 9>>"$lock"
 flock -n 9 || refuse
 
@@ -74,7 +81,7 @@ for name in generation.json:16384 platform-artifacts.json:2097152; do
 done
 catalog="$workspace/platform-artifacts.json"
 [[ $(digest "$workspace/generation.json") == "$generation" &&
-   $(digest "$catalog") == "$(jq -er '.platform.artifact_closure_sha256' "$workspace/generation.json")" ]] || refuse
+$(digest "$catalog") == "$(jq -er '.platform.artifact_closure_sha256' "$workspace/generation.json")" ]] || refuse
 tool() {
   local binary pin
   binary=$(type -P "$1") || return
@@ -204,9 +211,9 @@ if [[ "$schema" == 2 ]]; then
   result=$(RECOVERY_IMAGE_IMPORT_APPROVED=yes bash "$root/recovery-local-storage.sh" prepare "$workspace/storage-plan.json" \
     "$descriptor" "$trust" "$candidate" "$generation" "$workspace/storage-kubeconfig" "$workspace/talosconfig" "$workspace" "$state" \
     </dev/null 3>&- 9>&-) || {
-      if [[ "$result" == 'RECOVERY_STORAGE=REFUSED stage=review' ]]; then stage=storage_review; fi
-      refuse
-    }
+    if [[ "$result" == 'RECOVERY_STORAGE=REFUSED stage=review' ]]; then stage=storage_review; fi
+    refuse
+  }
   regular "$state/storage/bindings.json" 16384 && [[ "$result" == "$(<"$state/storage/bindings.json")" ]] || refuse
   storage_pin=$(digest "$state/storage/bindings.json")
   render_receipt

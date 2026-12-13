@@ -2,7 +2,7 @@
 # Render the grants for one short-lived private recovery identity.
 set -euo pipefail
 export LC_ALL=C
-[[ ( $# == 1 || ( $# == 3 && "$2" == rollback ) ) && "$1" =~ ^dr-[a-z0-9][a-z0-9-]{0,62}$ ]] || exit 2
+[[ ($# == 1 || ($# == 3 && "$2" == rollback)) && "$1" =~ ^dr-[a-z0-9][a-z0-9-]{0,62}$ ]] || exit 2
 subject="$1-activator"
 deployments='[]'
 if [[ $# == 3 ]]; then

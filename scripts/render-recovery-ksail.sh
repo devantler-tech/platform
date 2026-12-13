@@ -4,19 +4,22 @@ set +x
 set -Eeuo pipefail
 umask 077
 export LC_ALL=C
-refuse() { printf '%s\n' 'RECOVERY_KSAIL=REFUSED' >&3; exit 1; }
+refuse() {
+  printf '%s\n' 'RECOVERY_KSAIL=REFUSED' >&3
+  exit 1
+}
 trap refuse ERR
 exec 3>&2 2>/dev/null
 [[ $# == 5 ]] || refuse
 source_bundle=$1 target=$2 cidr=$3 max_nodes=$4 output=$5
 [[ "$target" =~ ^dr-[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$ &&
-   "$cidr" =~ ^10\.([1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.0/24$ &&
-   "$max_nodes" =~ ^([2-9]|10)$ ]] || refuse
+  "$cidr" =~ ^10\.([1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.0/24$ &&
+  "$max_nodes" =~ ^([2-9]|10)$ ]] || refuse
 # Keep the recovery network outside the current production range.
 IFS='.' read -r _ second third _ <<<"$cidr"
 ((second <= 255 && third <= 255)) || refuse
 [[ "$output" == /* && -d "$output" && ! -L "$output" && -O "$output" &&
-   -f "$source_bundle" && ! -L "$source_bundle" ]] || refuse
+  -f "$source_bundle" && ! -L "$source_bundle" ]] || refuse
 shopt -s dotglob nullglob
 contents=("$output"/*)
 ((${#contents[@]} == 0)) || refuse

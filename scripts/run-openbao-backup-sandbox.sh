@@ -25,7 +25,7 @@ fixture_mode=false
 case "$mode" in fixture | fixture-email | fixture-email-storage | fixture-email-retained-inputs | fixture-kopia) fixture_mode=true ;; esac
 private_directory() {
   [[ $1 == /* && -d $1 && ! -L $1 && $(cd "$1" && pwd -P) == "$1" &&
-    $(stat -c %a "$1") == 700 && $(stat -c %u "$1") == "$(id -u)" ]]
+  $(stat -c %a "$1") == 700 && $(stat -c %u "$1") == "$(id -u)" ]]
 }
 private_directory "$proof_dir" || fail
 [[ $binary == /* && -f $binary && ! -L $binary && -x $binary ]] || fail

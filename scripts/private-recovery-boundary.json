@@ -16,23 +16,40 @@
     {
       "apiVersion": "networking.k8s.io/v1",
       "kind": "NetworkPolicy",
-      "metadata": {"name": "deny-all", "namespace": "platform-recovery-workloads"},
-      "spec": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"], "ingress": [], "egress": []}
+      "metadata": {
+        "name": "deny-all",
+        "namespace": "platform-recovery-workloads"
+      },
+      "spec": {
+        "podSelector": {},
+        "policyTypes": ["Ingress", "Egress"],
+        "ingress": [],
+        "egress": []
+      }
     },
     {
       "apiVersion": "admissionregistration.k8s.io/v1",
       "kind": "ValidatingAdmissionPolicy",
-      "metadata": {"name": "platform-recovery-private-pod"},
+      "metadata": { "name": "platform-recovery-private-pod" },
       "spec": {
         "failurePolicy": "Fail",
         "matchConstraints": {
           "matchPolicy": "Equivalent",
           "resourceRules": [
-            {"apiGroups": [""], "apiVersions": ["v1"], "operations": ["CREATE", "UPDATE"], "resources": ["pods", "pods/ephemeralcontainers"], "scope": "Namespaced"}
+            {
+              "apiGroups": [""],
+              "apiVersions": ["v1"],
+              "operations": ["CREATE", "UPDATE"],
+              "resources": ["pods", "pods/ephemeralcontainers"],
+              "scope": "Namespaced"
+            }
           ]
         },
         "matchConditions": [
-          {"name": "private-recovery-namespace", "expression": "request.namespace == 'platform-recovery-workloads'"}
+          {
+            "name": "private-recovery-namespace",
+            "expression": "request.namespace == 'platform-recovery-workloads'"
+          }
         ],
         "validations": [
           {
@@ -49,8 +66,11 @@
     {
       "apiVersion": "admissionregistration.k8s.io/v1",
       "kind": "ValidatingAdmissionPolicyBinding",
-      "metadata": {"name": "platform-recovery-private-pod"},
-      "spec": {"policyName": "platform-recovery-private-pod", "validationActions": ["Deny"]}
+      "metadata": { "name": "platform-recovery-private-pod" },
+      "spec": {
+        "policyName": "platform-recovery-private-pod",
+        "validationActions": ["Deny"]
+      }
     }
   ]
 }

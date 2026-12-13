@@ -23,7 +23,7 @@ docker run -d --name "$name" --platform "$platform" --pull never --network none 
     export STALWART_RECOVERY_ADMIN="restore:$(cat /recovery-password)"
     exec /usr/local/bin/stalwart --config /etc/stalwart/config.json
   ' >/dev/null
-for ((i=0;i<30;i++)); do
+for ((i = 0; i < 30; i++)); do
   if docker exec "$name" curl --fail --silent --max-time 2 http://127.0.0.1:8080/healthz/ready >/dev/null 2>&1; then break; fi
   sleep 1
 done
@@ -32,7 +32,7 @@ step=domain
 trap 'printf "Synthetic seed failure: %s\n" "$step" >&2' ERR
 jmap() {
   jq -nc --argjson methods "$2" '{using:["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:stalwart:jmap"],methodCalls:$methods}' |
-  docker exec -i "$name" /bin/sh -euc '
+    docker exec -i "$name" /bin/sh -euc '
     printf "user = \"%s:%s\"\n" "$1" "$(cat /recovery-password)" >/tmp/curl.conf
     curl -fsS --noproxy "*" --max-time 10 --config /tmp/curl.conf -H "content-type: application/json" --data-binary @- http://127.0.0.1:8080/jmap
   ' _ "$1"

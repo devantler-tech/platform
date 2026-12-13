@@ -14,15 +14,24 @@ usage() {
     '  recovery-capsule.sh open TRUST CANDIDATE INCIDENT_CUTOFF_UTC VOLATILE_PARENT NEW_OUTPUT_BASENAME [EXPECTED_MANIFEST_SHA256]'
 }
 
-if [[ $# == 0 || "$1" == --help ]]; then usage; exit 0; fi
+if [[ $# == 0 || "$1" == --help ]]; then
+  usage
+  exit 0
+fi
 operation=$1
 case "$operation:$#" in
-  wrap:7|assemble:9|verify:4|preflight:6|verify-control:4|open:6|open:7) ;;
-  *) usage >&2; exit 2 ;;
+  wrap:7 | assemble:9 | verify:4 | preflight:6 | verify-control:4 | open:6 | open:7) ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
 esac
 trust=$2
 stage=preflight
-fail() { printf 'RECOVERY_CAPSULE=REFUSED stage=%s\n' "$stage" >&2; exit 1; }
+fail() {
+  printf 'RECOVERY_CAPSULE=REFUSED stage=%s\n' "$stage" >&2
+  exit 1
+}
 trap fail ERR
 temp=
 sealed_dir=
@@ -76,10 +85,10 @@ key_args=(--key-id "$kms_key" --encryption-algorithm SYMMETRIC_DEFAULT)
 prepare_kms() {
   stage=approved-aws-session
   [[ ${RECOVERY_AWS_CALLS_APPROVED:-} == yes &&
-     ${RECOVERY_AWS_PROFILE:-} =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ &&
-     ! "$RECOVERY_AWS_PROFILE" =~ ^[Tt][Vv]2([.-]|$) ]] || fail
+    ${RECOVERY_AWS_PROFILE:-} =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ &&
+    ! "$RECOVERY_AWS_PROFILE" =~ ^[Tt][Vv]2([.-]|$) ]] || fail
   for tool in aws age-keygen; do command -v "$tool" >/dev/null || fail; done
-  case $(aws --version 2>/dev/null) in aws-cli/2.*) ;; *) fail;; esac
+  case $(aws --version 2>/dev/null) in aws-cli/2.*) ;; *) fail ;; esac
   unset AWS_PROFILE AWS_DEFAULT_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN \
     AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_CREDENTIALS_RELATIVE_URI \
     AWS_CONTAINER_AUTHORIZATION_TOKEN AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE \
@@ -136,8 +145,8 @@ assemble_candidate() {
   stage=assembly-inputs
   private_dir "$source" || fail
   [[ ! "$source" -ef "$trust" &&
-     ! -L "$source/openbao-snapshots" && ! -L "$source/openbao-unseal" &&
-     "$snapshot" =~ ^openbao-snapshots/openbao-([0-9]{8}-[0-9]{6})\.snap$ ]] || fail
+    ! -L "$source/openbao-snapshots" && ! -L "$source/openbao-unseal" &&
+    "$snapshot" =~ ^openbao-snapshots/openbao-([0-9]{8}-[0-9]{6})\.snap$ ]] || fail
   snapshot_stamp=${BASH_REMATCH[1]}
   [[ "$package" =~ ^[a-f0-9]{32}$ && "$output" == /* && ! -e "$output" && ! -L "$output" ]] || fail
   parent=$(dirname -- "$output")
@@ -154,7 +163,7 @@ assemble_candidate() {
   cp -- "$source/$snapshot" "$candidate/openbao.snap"
   cp -- "$source/$lock" "$candidate/openbao-lock.age"
   [[ $(stat -c '%s' -- "$candidate/mail-volume.json") -le 2097152 &&
-     $(stat -c '%s' -- "$candidate/platform-artifacts.json") -le 2097152 ]] || fail
+  $(stat -c '%s' -- "$candidate/platform-artifacts.json") -le 2097152 ]] || fail
   stage=assembly-manifest
   jq -ncjS --arg env "$environment" --arg package "$package" --arg snapshot "$snapshot" --arg lock "$lock" \
     --arg bao "$openbao_version" --arg mail "$stalwart_version" \
@@ -181,13 +190,13 @@ if [[ "$operation" == wrap ]]; then
   private_dir "$output_parent" || fail
   for identity in "$5" "$6"; do
     regular_file "$identity" && [[ -O "$identity" && $(stat -c '%a' -- "$identity") == 600 &&
-        $(stat -f -c '%T' -- "$identity") == tmpfs && $(stat -c '%s' -- "$identity") -le 16384 ]] || fail
+    $(stat -f -c '%T' -- "$identity") == tmpfs && $(stat -c '%s' -- "$identity") -le 16384 ]] || fail
   done
   prepare_volatile "$4"
   prepare_kms
   stage=wrap-recipients
   [[ $(age-keygen -y "$5" 2>/dev/null) == "$sops_recipient" &&
-     $(age-keygen -y "$6" 2>/dev/null) == "$bao_recipient" ]] || fail
+  $(age-keygen -y "$6" 2>/dev/null) == "$bao_recipient" ]] || fail
   jq -ncjS --rawfile sops "$5" --rawfile bao "$6" '
     def line($prefix): split("\n") | map(select(startswith($prefix))) | if length == 1 then .[0] else error("identity shape") end;
     {sops:($sops|line("AGE-SECRET-KEY-PQ-1")),bao:($bao|line("AGE-SECRET-KEY-1"))}
@@ -344,8 +353,8 @@ snapshot_epoch=$(epoch "$(stamp_to_utc "$snapshot_time")") || fail
 lock_epoch=$(epoch "$(stamp_to_utc "$lock_time")") || fail
 mail_epoch=$(epoch "$(jq -er '.status.completionTimestamp' "$volume")") || fail
 backup_epoch=$(epoch "$(jq -er '.status.completionTimestamp' "$backup")") || fail
-(( lock_epoch <= snapshot_epoch && mail_epoch <= backup_epoch && backup_epoch <= cutoff_epoch &&
-   cutoff_epoch - mail_epoch <= max_age && snapshot_epoch <= cutoff_epoch && cutoff_epoch - snapshot_epoch <= max_age )) || fail
+((lock_epoch <= snapshot_epoch && mail_epoch <= backup_epoch && backup_epoch <= cutoff_epoch && \
+cutoff_epoch - mail_epoch <= max_age && snapshot_epoch <= cutoff_epoch && cutoff_epoch - snapshot_epoch <= max_age)) || fail
 
 if [[ "$operation" == assemble ]]; then
   stage=atomic-candidate
@@ -397,7 +406,7 @@ jq -er 'select(keys == ["bao","sops"]) | .sops | select(type == "string" and sta
 jq -er 'select(keys == ["bao","sops"]) | .bao | select(type == "string" and startswith("AGE-SECRET-KEY-1"))' \
   "$temp/identities.json" >"$temp/openbao-age" 2>/dev/null || fail
 [[ $(age-keygen -y "$temp/output/sops-age" 2>/dev/null) == "$sops_recipient" &&
-   $(age-keygen -y "$temp/openbao-age" 2>/dev/null) == "$bao_recipient" ]] || fail
+$(age-keygen -y "$temp/openbao-age" 2>/dev/null) == "$bao_recipient" ]] || fail
 stage=openbao-lock
 cp -- "$candidate/openbao-lock.age" "$temp/lock.age"
 bind_digest "$temp/lock.age" "$(jq -er '.lock.sha256' "$manifest")" || fail

@@ -32,7 +32,11 @@ dispatch_failure() {
     exit 1
   fi
 }
-digest() { local result; result=$(sha256sum <"$1"); printf '%s\n' "${result%% *}"; }
+digest() {
+  local result
+  result=$(sha256sum <"$1")
+  printf '%s\n' "${result%% *}"
+}
 setup() {
   target=$1 runner="$temp/$1"
   mkdir -p "$runner/state"
@@ -193,7 +197,10 @@ target_unverified='{"status":"refused","reason":"target_unverified"}'
 bash "$root/scripts/recovery-kubeconfig.sh" "$staged/target.json" worker >"$staged/restore-api/kubeconfig"
 flux_status=$(env "PATH=$temp/bin:$PATH" "TMPDIR=$volatile" bash "$root/scripts/stage-recovery-flux.sh" "$target" \
   "$generation" "$candidate" "$media" "$staged/target.json" "$staged/restore-api/kubeconfig" --check) ||
-  { printf '%s\n' "$flux_status" >&2; exit 1; }
+  {
+    printf '%s\n' "$flux_status" >&2
+    exit 1
+  }
 [[ "$flux_status" == RECOVERY_FLUX=MEDIA_VERIFIED && ! -d "$temp/flux-$target" ]]
 rm "$staged/restore-api/kubeconfig"
 touch "$temp/refuse-sops-media"
@@ -281,13 +288,13 @@ jq -e '.status=="restored_held" and .platform=="workloads_held" and .sops=="sour
 [[ $(wc -l <"$temp/target-reads") -eq 2 ]]
 [[ -f "$temp/flux-dr-confirmed/post-held" && -f "$temp/flux-dr-confirmed/openbao" ]]
 [[ -f "$temp/sops-proof" && -f "$temp/flux-dr-confirmed/final-readback" &&
-   -f "$temp/flux-dr-confirmed/mail-finished" && ! -e "$temp/flux-dr-confirmed/mail-pod" ]]
+  -f "$temp/flux-dr-confirmed/mail-finished" && ! -e "$temp/flux-dr-confirmed/mail-pod" ]]
 act="$staged/private-api/activator"
 back="$staged/private-api/rollback"
 [[ -s "$act/client.crt" && -s "$act/client.key" && ! -e "$act/kubeconfig" &&
-   -s "$back/client.crt" && -s "$back/client.key" && ! -e "$back/kubeconfig" ]]
+  -s "$back/client.crt" && -s "$back/client.key" && ! -e "$back/kubeconfig" ]]
 [[ $(stat -f -c '%T' "$act") == tmpfs && $(stat -c '%a:%h' "$act/client.key") == 600:1 &&
-   $(stat -c '%a:%h' "$back/client.key") == 600:1 ]]
+$(stat -c '%a:%h' "$back/client.key") == 600:1 ]]
 if cmp -s -- "$act/client.key" "$back/client.key"; then exit 1; fi
 jq -e '.schema==1 and .namespace_uid=="a2345678-4321-4321-4321-1234567890ab" and (.expires_at_epoch|type=="number")' \
   "$act/handoff.json" >/dev/null
@@ -358,7 +365,7 @@ rm "$temp/flux-$target/activation-wide-rbac"
 touch "$temp/flux-$target/activation-policy-drift"
 if activation >"$temp/activation-response"; then exit 1; fi
 if [[ $(<"$temp/activation-response") != '{"status":"refused","reason":"private_boundary"}' ||
-  -e "$runner/state/activation-receipt.json" || ! -f "$act/client.key" ]]; then
+-e "$runner/state/activation-receipt.json" || ! -f "$act/client.key" ]]; then
   jq -c '{status,reason}' "$temp/activation-response" >&2
   exit 1
 fi
@@ -366,7 +373,7 @@ rm "$temp/flux-$target/activation-policy-drift"
 touch "$temp/flux-$target/activation-denied"
 if activation >"$temp/activation-response"; then exit 1; fi
 [[ $(<"$temp/activation-response") == '{"status":"refused","reason":"workload_admission"}' &&
-  ! -e "$runner/state/activation-receipt.json" && -f "$act/client.key" ]]
+! -e "$runner/state/activation-receipt.json" && -f "$act/client.key" ]]
 rm "$temp/flux-$target/activation-denied"
 activation_ready="{\"status\":\"private_workloads_ready\",\"generation_sha256\":\"$generation\"}"
 if ! response=$(dispatch no) || [[ "$response" != "$activation_ready" ]]; then
@@ -439,7 +446,7 @@ expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\
 expect_failure "$held"
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ -f "$temp/flux-dr-mirror-drift/source" && ! -e "$temp/flux-dr-mirror-drift/post-held" && ! -e "$temp/flux-dr-mirror-drift/openbao" &&
-   ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
+  ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 4 ]]
 
 setup dr-mail-tamper
@@ -448,7 +455,7 @@ sign "$start" "$end" "$target"
 expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"mail_restore\"}"
 expect_failure "$held"
 [[ -f "$temp/flux-$target/mail-pod" && ! -e "$temp/flux-$target/mail-credential-seen" &&
-   ! -e "$temp/flux-$target/mail-finished" ]]
+  ! -e "$temp/flux-$target/mail-finished" ]]
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ $(wc -l <"$temp/kms-calls") -eq 5 ]]
 
@@ -458,7 +465,7 @@ sign "$start" "$end" "$target"
 expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"mail_restore\"}"
 expect_failure "$held"
 [[ -f "$temp/flux-$target/mail-stream-ready" && ! -e "$temp/flux-$target/mail-credential-seen" &&
-   ! -e "$temp/flux-$target/mail-finished" ]]
+  ! -e "$temp/flux-$target/mail-finished" ]]
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ $(wc -l <"$temp/kms-calls") -eq 6 ]]
 
@@ -468,7 +475,7 @@ sign "$start" "$end" "$target"
 expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"mail_workload\"}"
 expect_failure "$held"
 [[ -f "$temp/flux-$target/mail-pod" && ! -e "$temp/flux-$target/mail-stream-ready" &&
-   ! -e "$temp/flux-$target/mail-credential-seen" ]]
+  ! -e "$temp/flux-$target/mail-credential-seen" ]]
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ $(wc -l <"$temp/kms-calls") -eq 7 ]]
 
@@ -479,7 +486,7 @@ touch "$temp/refuse-sops"
 expect_failure '{"status":"refused","reason":"sops_source_unverified"}'
 rm "$temp/refuse-sops"
 [[ ! -e "$runner/state/receipt.json" && -e "$staged/target-api/client.key" && -e "$staged/restore-api/client.key" &&
-   ! -e "$temp/flux-$target" ]]
+  ! -e "$temp/flux-$target" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 8 ]]
 
 setup dr-activation-csr-replaced

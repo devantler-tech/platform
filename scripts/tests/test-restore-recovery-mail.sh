@@ -24,7 +24,11 @@ package=0123456789abcdef0123456789abcdef
 mkdir -p "$ram/vault" "$ram/handoff" "$source/openbao-snapshots" "$source/openbao-unseal" \
   "$trust" "$media/blobs/sha256" "$disk/repo" "$disk/mail" "$disk/stage" "$disk/refused-stage"
 export LC_ALL=C HOME="$ram" TMPDIR="$ram"
-digest() { local result; result=$(sha256sum <"$1"); printf '%s\n' "${result%% *}"; }
+digest() {
+  local result
+  result=$(sha256sum <"$1")
+  printf '%s\n' "${result%% *}"
+}
 
 stage='existing-vault-proof'
 mkdir "$ram/legacy"
@@ -162,7 +166,10 @@ stage=readback
 if [[ -n "$stalwart_image" ]]; then
   stage=stalwart-readback
   result=$(bash "$root/scripts/verify-staged-recovery-mail.sh" "$candidate" "$generation" "$disk/stage" \
-    "$ram" "$tools/verify-email-data-recovery") || { printf '%s\n' "$result" >&2; exit 1; }
+    "$ram" "$tools/verify-email-data-recovery") || {
+    printf '%s\n' "$result" >&2
+    exit 1
+  }
   [[ "$result" == RECOVERY_MAIL=MAILBOX_READ ]]
   [[ -z $(find "$ram" -maxdepth 1 -name 'mail-reader.*' -print) ]]
   ln -s /untrusted "$disk/stage/mail/adversarial-link"
@@ -194,7 +201,10 @@ if [[ -n "$stalwart_image" ]]; then
   }
   if printf '%s' 'wrong synthetic Kopia password' | run_receiver >"$ram/refused"; then exit 1; fi
   [[ $(<"$ram/refused") == 'RECOVERY_MAIL=REFUSED stage=volume_kopia' && -z $(ls -A "$disk/final") ]]
-  result=$(run_receiver --handshake <"$ram/target-credential/kopia-password") || { printf '%s\n' "$result" >&2; exit 1; }
+  result=$(run_receiver --handshake <"$ram/target-credential/kopia-password") || {
+    printf '%s\n' "$result" >&2
+    exit 1
+  }
   [[ "$result" == $'RECOVERY_MAIL=READY_FOR_STDIN\nRECOVERY_MAIL=TARGET_MAILBOX_READ' && ! -e "$disk/final/.mail-incoming" ]]
   jq -e --arg gen "$generation" --arg snapshot "$first" '
     . == {schema:1,generation_sha256:$gen,kopia_snapshot_id:$snapshot,stalwart_version:"1.2.1"}
