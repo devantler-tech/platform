@@ -89,8 +89,30 @@ network-isolation procedures.
   GitHub-backed mail sign-in wait for that service.
 - **AWS KMS** · Use the existing approved independent Age custody. A secondary
   decryption route needs its own review and recovery evidence.
-- **Cloudflare R2** · Use a complete encrypted copy in a separate administrative
-  boundary. Public DNS and mail cutover require their own incident authority.
+- **Cloudflare R2** · Use a complete encrypted copy held outside Cloudflare
+  under separate administration. Public DNS and mail cutover require their
+  own incident authority.
 
-Keep the current recovery paths until the exact generation and provider
-boundaries pass owner acceptance. [AWS backup protection](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel09-bp02.html) · [CISA StopRansomware Guide](https://www.cisa.gov/stopransomware/ransomware-guide)
+## Evidence required before rollout
+
+The offline fixture checks reproducible assembly, independent signature and
+checkpoint verification, and refusal of altered or incomplete inputs. It uses
+synthetic backup bytes. Keep the existing paths available while the owners
+review and approve these remaining checks.
+
+- From the independent runner, show that the operator can obtain temporary
+  provider access and retrieve the pinned tooling without relying on Platform,
+  OpenBao, GitHub Actions, or company mail. Prove the writer,
+  emergency operator, signer and key administrator have distinct authority.
+- Verify the approved archive rejects overwrite and premature removal. Read
+  back every artifact from the archive and independently verify the second
+  complete copy outside Cloudflare.
+- In an isolated restore, open the exact approved capsule and its bound
+  OpenBao lock. Restore the Raft snapshot, open Kopia read-only, and verify
+  the catalog-bound mail backup before any cutover.
+- Obtain separate approval for provisioning, custody changes, and production
+  activation. During an incident an agent can start admission and, with
+  authorized provider access, produce a volatile handoff. The incident owner
+  authorizes restoring the cluster and enabling mail traffic.
+
+[AWS backup protection](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel09-bp02.html) · [CISA StopRansomware Guide](https://www.cisa.gov/stopransomware/ransomware-guide)
