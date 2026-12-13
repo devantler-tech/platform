@@ -139,7 +139,8 @@ cat >"${work}/guards.jq" <<'JQ'
     $workflow.jobs[$name] as $job |
     ($job | type == "object") and
     ($job["runs-on"] == "ubuntu-latest") and
-    ($job.permissions == {contents: "read"}) and
+    ($job.permissions ==
+      (if $name == "validate-repository-guards" then {contents: "read", actions: "read"} else {contents: "read"} end)) and
     ($job | has("if") | not) and
     (($job["continue-on-error"] // false) == false) and
     (($job.steps | length) > 3) and
@@ -167,6 +168,8 @@ for mutation in \
   '.jobs["validate-independent-guards"].steps[3].if = "false"' \
   '.jobs["validate-independent-guards"].needs = ["changes"]' \
   '.jobs["validate-independent-guards"].permissions.contents = "write"' \
+  '.jobs["validate-repository-guards"].permissions.actions = "write"' \
+  'del(.jobs["validate-repository-guards"].permissions.actions)' \
   '.jobs["deploy-prod"].needs -= ["validate-independent-guards"]' \
   '.jobs["ci-required-checks"].needs -= ["validate-independent-guards"]' \
   '.jobs["validate-independent-guards"].steps |= map(select(.env.GATEWAY_RECEIVER_NATIVE_TEST == null))' \
@@ -292,41 +295,18 @@ for event in pull_request merge_group; do
 done
 echo 'PASS: all eleven manifest regressions run once and selected non-success outcomes are refused'
 
-jq -e --arg selection "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository" '
-  .jobs["validate-go-project"] as $job |
-  ($job.if == $selection) and
-  ($job.uses | test("^devantler-tech/\\.github/\\.github/workflows/validate-go-project\\.yaml@[0-9a-f]{40}( |$)")) and
-  ($job.with == {"apply-signed-fixes": false, "enable-test-parallelism": true, "test-parallelism": 8}) and
-  ($job.permissions.contents == "read") and
-  (($job["continue-on-error"] // false) == false) and
-  (.jobs["ci-required-checks"].needs | index("validate-go-project") != null)
+jq -e --arg head "\${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || '' }}" '
+  .jobs["validate-repository-guards"] as $guards |
+  .jobs["ci-required-checks"] as $gate |
+  [$guards.steps[] | select(.run == "bash scripts/check-native-go-workflow.sh \"$PR_HEAD_SHA\"")] as $native |
+  all(.jobs[]; ((.uses // "") | contains("/validate-go-project.yaml@") | not)) and
+  ($guards.permissions.actions == "read") and
+  (($guards["continue-on-error"] // false) == false) and
+  ($native | length == 1) and ($native[0].if == null) and
+  (($native[0]["continue-on-error"] // false) == false) and
+  ($native[0].env == {GH_TOKEN: "${{ github.token }}", PR_HEAD_SHA: $head}) and
+  ($gate.needs | index("validate-repository-guards") != null) and
+  any($gate.steps[];
+    (.with["job-results"] // "") | contains("${{ needs.validate-repository-guards.result }}"))
 ' "${work}/workflow.json" >/dev/null
-go_step="$(jq -c '[.steps[] | select(.name == "🧪 Require the organization Go workflow on same-repository pull requests")]' <<<"${gate}")"
-jq -e 'length == 1 and .[0].env == {
-  EVENT_NAME: "${{ github.event_name }}",
-  HEAD_REPOSITORY: "${{ github.event.pull_request.head.repo.full_name }}",
-  REPOSITORY: "${{ github.repository }}",
-  GO_PROJECT_RESULT: "${{ needs.validate-go-project.result }}"
-} and (.[0] | has("if") | not)
-  and ((.[0]["continue-on-error"] // false) == false)
-  and (.[0].run | type == "string" and length > 0)' <<<"${go_step}" >/dev/null
-jq -r '.[0].run' <<<"${go_step}" >"${work}/go-project-gate.sh"
-for event in pull_request merge_group push ''; do
-  for head in devantler-tech/platform someone/platform ''; do
-    for result in success failure cancelled skipped pending unknown ''; do
-      expected=1 actual=0
-      case "$event:$head:$result" in
-        pull_request:devantler-tech/platform:success | pull_request:someone/platform:skipped | \
-          pull_request::skipped | merge_group:*:skipped) expected=0 ;;
-      esac
-      EVENT_NAME="$event" HEAD_REPOSITORY="$head" REPOSITORY=devantler-tech/platform \
-        GO_PROJECT_RESULT="$result" bash -e "${work}/go-project-gate.sh" >"${work}/go-project-output" 2>&1 || actual=$?
-      if [ "$actual" -ne "$expected" ]; then
-        printf 'FAIL: Go workflow event=%s head=%s result=%s expected=%s actual=%s\n' \
-          "$event" "$head" "$result" "$expected" "$actual" >&2
-        exit 1
-      fi
-    done
-  done
-done
-echo 'PASS: same-repository pull requests require the organization Go workflow; forks and merge groups require it skipped'
+echo 'PASS: required CI consumes the native Go workflow check'
