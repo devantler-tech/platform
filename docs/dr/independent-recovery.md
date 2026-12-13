@@ -61,18 +61,17 @@ The operator fixes the following files and directory.
 | `target.json` | Canonical schema 1 with `schema`, `target_id`, `endpoint`, `kube_system_uid`, and `ca_pem`. Encode the target's single Kubernetes CA PEM as base64. Use the private API IP and explicit HTTPS port. |
 | `openbao-storage.json` | Canonical schema 1 with `schema`, `target_id`, `claim_uid`, `volume`, `volume_uid`, `storage_class` and the mirrored OpenBao `image` digest reference. It binds the approved private Raft volume to the restore permit. |
 | `mail-storage.json` | Canonical schema 2 with the storage fields above plus `architecture` (`amd64` or `arm64`). It binds the encrypted `mail-recovery/mail-data` claim, its retained volume and the mirrored Stalwart image to this restore permit. |
-| `restore-worker` | Reviewed Bash program for the approved isolated target, pinned by SHA-256 in the permit. Install it through the runner's trusted release mechanism. |
 
-`permit.json` has exactly `schema: 2`, `operation: "restore_isolated"`,
+`permit.json` has exactly `schema: 3`, `operation: "restore_isolated"`,
 `generation_sha256`, `target_id`, `target_config_sha256`,
-`aws_config_sha256`, `openbao_storage_sha256`, `mail_storage_sha256`, `worker_sha256`,
+`aws_config_sha256`, `openbao_storage_sha256`, `mail_storage_sha256`,
 `not_before` and `expires_at`. Use
 UTC timestamps and a window no longer than four hours. Canonicalize JSON
 with `jq -cjS .`. The incident approver reads the private endpoint, fresh
 cluster CA and `kube-system` UID through the trusted provisioning boundary
 before signing the exact permit bytes. The approval also checks provider
-ownership, ingress and egress isolation, the approved mirror and the
-worker. Keep GitOps disabled during native cluster preparation. Enable
+ownership, ingress and egress isolation, and the approved mirror.
+Keep GitOps disabled during native cluster preparation. Enable
 `RECOVERY_AWS_CALLS_APPROVED=yes` in the fixed service environment after
 authorizing provider access and charges.
 
@@ -90,7 +89,7 @@ of the permit deadline and the worker certificate's expiry.
 [Kubernetes client certificates](https://kubernetes.io/docs/tasks/tls/certificate-issue-client-csr/) · [Namespace API](https://kubernetes.io/docs/reference/kubernetes-api/core/namespace-v1/)
 
 The executor verifies the signed permit, bootstrap media and exact
-worker, target and AWS configuration. Before contacting AWS, it runs
+target, storage and AWS configuration. Before contacting AWS, it runs
 the installed `verify-recovery-target` pinned by the signed artifact
 inventory. The verifier connects to the private API using the approved
 CA and each short-lived client certificate with its exact distinct subject.
@@ -102,36 +101,42 @@ target identity and the absence of the normal Flux bootstrap namespace.
 Provider network isolation and a restricted GitOps install are separate
 readbacks.
 
-The executor opens the capsule with the named role. Its OpenBao stage uses
-the recovered token and unseal material from tmpfs. The executor removes
-them and the OpenBao Age identity after the vault readback. The target
-mail stage receives the Kopia password from the restored vault through
-stdin. The executor removes its copy before starting the remaining
-worker. The worker
-receives the target ID, generation SHA-256, candidate directory, bootstrap
-media, SOPS handoff directory, result path, admitted target JSON, short-lived
-worker kubeconfig and nonsecret mailbox verdict file in that order.
-The kubeconfig references private PEM
-files and pins the same CA and endpoint. The worker rechecks the admitted
-target identity before its first write and uses the supplied kubeconfig
-throughout restore. It gets a fresh private tool home and empty standard input.
-It writes canonical schema 1 JSON to the result path containing the same
-target and generation, `cluster: "verified"`, `openbao: "verified"`,
-`mail: "verified"`, and `cutover: "held"` only after real readback. The
-executor discards subprocess output.
-The worker waits for all credential-bearing child processes before returning
-its result.
+Include the
+`verify-recovery-sops` and native `sops` binaries as tools in the signed
+generation. The verifier checks the SHA-256 of `platform-source.tar` and
+requires age-only SOPS metadata in the production encrypted manifests
+before the executor opens the capsule with the named role.
+Native SOPS verifies full decryption and the message authentication code
+for each manifest with the recovered Age identity. Output goes to
+`/dev/null` and the executor removes its copy of the identity before any
+cluster write. The rehearsal therefore proves the source is decryptable
+while leaving the reusable SOPS identity outside the cluster.
+[Native SOPS decryption](https://github.com/getsops/sops#encrypting-using-age)
 
-The executor records `running` before invoking the worker and publishes
-the completion receipt after validating its outcome and removing the
-volatile workspace. The executor discards its temporary reader copy
-before decryption. It preserves the staged credentials for a pre-worker
-retry, then removes both staged credential pairs after recording
-`running`. The worker then has only its private workspace copy.
+The built-in OpenBao stage uses the recovered token and unseal material
+from tmpfs. The executor removes them and the OpenBao Age identity after
+the vault readback. The target mail stage receives the Kopia password
+from the restored vault through stdin and the executor removes its copy
+after readback. A final check requires a ready Kubernetes API, the exact
+signed Flux source revision, only the suspended root Kustomization, the
+workload reconcilers held at zero, and an API denial of a dry-run resume.
+The same short-lived kubeconfig pins the CA and endpoint throughout.
+[Kubernetes API readiness](https://kubernetes.io/docs/reference/using-api/health-checks/)
+
+The executor records `running` before its first cluster write. After the
+final readback and volatile cleanup, it records a schema 2 receipt with
+`status: "restored_held"`, `platform: "workloads_held"`,
+`sops: "source_verified"`, `openbao: "restored"`, `mail: "restored"`
+and `cutover: "held"`. The agent receives the status and generation
+digest. Platform workload activation and its readiness evidence require
+their own isolated recovery step.
+The executor discards its temporary reader copy before decryption. It
+preserves the original short-lived certificates for a safe retry until
+it records `running`, then removes both staged credential pairs.
 Repeating the same successful request returns its
 stored receipt without decrypting again. Concurrent execution, a stale
 `running` receipt, an uncertain result or a different permit for a used
-target stops automatic mutation. A pre-worker capsule failure leaves the
+target stops automatic mutation. A capsule failure before mutation leaves the
 target available for retry. Following a worker interruption, inspect the
 target and its admitted resources before authorizing a clean replacement
 or a recovery under the existing break-glass runbook.
@@ -143,8 +148,10 @@ changed verifier, an unsafe key file or a refused API readback holds
 execution before KMS. The same fixture verifies that a completed request
 can return its prior receipt without another target read or decrypt.
 It also exercises the worker's certificate deadline and confirms that a
-failed pre-worker decrypt preserves the delegated keys for retry while
-a worker attempt removes them from the staging directory.
+failed decrypt before mutation preserves the delegated keys for retry while
+a staged restore attempt removes them from the staging directory. The
+fixture also refuses a source SOPS proof before mutation and a broken
+Flux hold after both data restores.
 
 ## Recovery runner design
 

@@ -14,6 +14,9 @@ case "$*" in
   'get namespace kube-system -o json')
     printf '%s\n' '{"kind":"Namespace","metadata":{"name":"kube-system","uid":"12345678-4321-4321-4321-1234567890ab"},"status":{"phase":"Active"}}'
     ;;
+  'get --raw=/readyz')
+    printf '%s\n' ok
+    ;;
   'get namespace flux-system --ignore-not-found -o name')
     if [[ -d "$fixture" ]]; then printf '%s\n' namespace/flux-system; fi
     ;;
@@ -82,8 +85,12 @@ case "$*" in
         conditions:[{type:"Ready",status:"True",observedGeneration:1},{type:"SourceVerified",status:"True",observedGeneration:1}]}}
     ' "$fixture/source"
     ;;
-  '-n flux-system get kustomizations.kustomize.toolkit.fluxcd.io/flux-system -o json')
-    printf '%s\n' '{"kind":"Kustomization","metadata":{"name":"flux-system","namespace":"flux-system"},"spec":{"suspend":true,"path":"./clusters/prod","sourceRef":{"kind":"OCIRepository","name":"flux-system"}}}'
+  'get kustomizations.kustomize.toolkit.fluxcd.io -A -o json')
+    if [[ -f "$fixture/mail-finished" ]]; then
+      [[ "$target" != dr-interrupted ]] || exit 1
+      touch "$fixture/final-readback"
+    fi
+    printf '%s\n' '{"items":[{"kind":"Kustomization","metadata":{"name":"flux-system","namespace":"flux-system"},"spec":{"suspend":true,"path":"./clusters/prod","sourceRef":{"kind":"OCIRepository","name":"flux-system"}}}]}'
     ;;
   '-n flux-system patch kustomizations.kustomize.toolkit.fluxcd.io/flux-system --dry-run=server --type=merge -p {"spec":{"suspend":false}}')
     touch "$fixture/post-held"

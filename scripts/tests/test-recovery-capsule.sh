@@ -61,6 +61,30 @@ BASH
 chmod 700 "$temp/bin/verify-recovery-target"
 verifier_digest=$(digest "$temp/bin/verify-recovery-target")
 cp "$temp/bin/verify-recovery-target" "$media/blobs/sha256/$verifier_digest"
+cat >"$temp/bin/verify-recovery-sops" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/.."
+if [[ $# == 3 && "$1" == --check ]]; then
+  [[ ! -e "$fixture/refuse-sops-media" &&
+    $(sha256sum <"$2") == "$3  -" && $(cat "$2") == 'synthetic platform source bundle' ]]
+  printf '%s\n' RECOVERY_SOPS=MEDIA_VERIFIED
+  exit
+fi
+[[ $# == 4 && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && ! -e "$fixture/refuse-sops" &&
+   $(sha256sum <"$1") == "$2  -" && $(cat "$1") == 'synthetic platform source bundle' &&
+   "$3" == "${BASH_SOURCE[0]%/*}/sops" && -x "$3" &&
+   $(stat -f -c '%T' "$4") == tmpfs && $(stat -c '%a:%h' "$4") == 600:1 &&
+   $(cat "$4") == AGE-SECRET-KEY-PQ-1SYNTHETIC ]]
+touch "$fixture/sops-proof"
+printf '%s\n' RECOVERY_SOPS=SOURCE_VERIFIED
+BASH
+printf '%s\n' '#!/bin/sh' 'exit 1' >"$temp/bin/sops"
+chmod 700 "$temp/bin/verify-recovery-sops" "$temp/bin/sops"
+sops_verifier_digest=$(digest "$temp/bin/verify-recovery-sops")
+sops_digest=$(digest "$temp/bin/sops")
+cp "$temp/bin/verify-recovery-sops" "$media/blobs/sha256/$sops_verifier_digest"
+cp "$temp/bin/sops" "$media/blobs/sha256/$sops_digest"
 flux_kubectl="$root/scripts/tests/fixtures/recovery-flux/kubectl"
 kubectl_digest=$(digest "$flux_kubectl")
 cp "$flux_kubectl" "$media/blobs/sha256/$kubectl_digest"
@@ -113,12 +137,14 @@ jq -ncS --slurpfile images "$temp/images.jsonl" '
 flux_digest=$(digest "$temp/flux-bootstrap.json")
 cp "$temp/flux-bootstrap.json" "$media/blobs/sha256/$flux_digest"
 jq -nc --arg root "$root_digest" --arg source "$(digest "$media/platform-source.tar")" --arg verifier "$verifier_digest" \
+  --arg sops_verifier "$sops_verifier_digest" --arg sops "$sops_digest" \
   --arg flux "$flux_digest" --arg kubectl "$kubectl_digest" --arg bao "$bao_digest" --arg bao_image "$bao_image_digest" \
   --arg mail_image "$mail_image_digest" --arg mail_config "$mail_config_digest" --arg mail_platform "$mail_platform_digest" \
   --slurpfile images "$temp/images.jsonl" \
   --slurpfile mail_tools "$temp/mail-tools.jsonl" '
   {schema:1,git_commit:("a"*40),root_manifest_digest:("sha256:"+$root),source_bundle_sha256:$source,
    artifacts:([{kind:"oci",name:"fixture",sha256:$root},{kind:"tool",name:"verify-recovery-target",sha256:$verifier},
+               {kind:"tool",name:"verify-recovery-sops",sha256:$sops_verifier},{kind:"tool",name:"sops",sha256:$sops},
                {kind:"tool",name:"kubectl",sha256:$kubectl},{kind:"trust",name:"flux-bootstrap.json",sha256:$flux},
                {kind:"tool",name:"openbao-backup-recovery",sha256:$bao},{kind:"image",name:"mirror.example.invalid/dr/openbao",sha256:$bao_image},
                {kind:"image",name:"mirror.example.invalid/dr/stalwart",sha256:$mail_image},

@@ -50,7 +50,7 @@ mkdir "$temp/bin"
 cp -- "$verifier" "$temp/bin/verify-recovery-target"
 cp -- "$flux_kubectl" "$temp/bin/kubectl"
 cp -- "$bao" "$temp/bin/openbao-backup-recovery"
-for name in kopia restore-recovery-kopia verify-email-data-recovery; do
+for name in kopia restore-recovery-kopia verify-email-data-recovery verify-recovery-sops sops; do
   pin=$(jq -er --arg name "$name" '.artifacts[] | select(.kind=="tool" and .name==$name) | .sha256' "$candidate/platform-artifacts.json")
   install -m 700 -- "$media/blobs/sha256/$pin" "$temp/bin/$name"
 done
@@ -115,12 +115,12 @@ openssl pkey -in "$temp/approver" -pubout >"$temp/approver.pem"
 sign() {
   local start=$1 end=$2 permit_target=$3
   jq -ncjS --arg gen "$generation" --arg target "$permit_target" --arg start "$start" --arg end "$end" \
-    --arg worker "$(digest "$runner/restore-worker")" --arg config "$(digest "$runner/aws.config")" \
+    --arg config "$(digest "$runner/aws.config")" \
     --arg target_config "$(digest "$runner/target.json")" --arg storage "$(digest "$runner/openbao-storage.json")" \
     --arg mail "$(digest "$runner/mail-storage.json")" '
     {aws_config_sha256:$config,expires_at:$end,generation_sha256:$gen,not_before:$start,
-     mail_storage_sha256:$mail,openbao_storage_sha256:$storage,operation:"restore_isolated",schema:2,
-     target_config_sha256:$target_config,target_id:$target,worker_sha256:$worker}
+     mail_storage_sha256:$mail,openbao_storage_sha256:$storage,operation:"restore_isolated",schema:3,
+     target_config_sha256:$target_config,target_id:$target}
   ' >"$runner/permit.json"
   openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
     -sign "$temp/approver" -out "$runner/permit.sig" "$runner/permit.json"
@@ -146,28 +146,6 @@ prepare() {
   printf '%s\n' 'synthetic reader client key' >"$staged/target-api/client.key"
   printf '%s\n' 'synthetic worker client certificate' >"$staged/restore-api/client.crt"
   printf '%s\n' 'synthetic worker client key' >"$staged/restore-api/client.key"
-  cat >"$runner/restore-worker" <<'BASH'
-#!/usr/bin/env bash
-set -euo pipefail
-[[ $# == 9 && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(stat -f -c '%T' "$5") == tmpfs &&
-   ! -e "${7%/*}/target-api" && $(jq -er '.target_id' "$7") == "$1" &&
-   $(cat "${8%/*}/client.key") == 'synthetic worker client key' &&
-   ! -e "$5/root-token" && ! -e "$5/unseal-key" && ! -e "$5/openbao-age" && ! -e "${9%/*}/openbao-handoff" &&
-   $(cat "$5/sops-age") == AGE-SECRET-KEY-PQ-1SYNTHETIC && $(cat "$3/openbao.snap") == 'synthetic opaque Raft bytes' &&
-   $(cat "$4/platform-source.tar") == 'synthetic platform source bundle' &&
-   $(<"$9") == RECOVERY_MAIL=TARGET_MAILBOX_READ &&
-   $(stat -f -c '%T' "$9") == tmpfs && $(stat -c '%a:%h' "$9") == 600:1 ]]
-jq -e --arg identity "$1-worker" '
-  .["current-context"]==$identity and .users[0].name==$identity and
-    .users[0].user=={"client-certificate":"client.crt","client-key":"client.key"} and
-    .clusters[0].cluster=={server:"https://10.42.0.5:6443","certificate-authority-data":"Zml4dHVyZQ=="}
-' "$8" >/dev/null
-cat "$5/sops-age"
-cat "$5/sops-age" >&2
-[[ "$1" != dr-interrupted ]]
-jq -ncjS --arg target "$1" --arg generation "$2" '
-  {schema:1,target_id:$target,generation_sha256:$generation,cluster:"verified",openbao:"verified",mail:"verified",cutover:"held"}' >"$6"
-BASH
 }
 
 start=$(date -u -d '1 minute ago' +'%Y-%m-%dT%H:%M:%SZ')
@@ -181,9 +159,6 @@ expect_failure "$authorization"
 sign "$start" "$end" dr-different
 expect_failure "$authorization"
 sign "$start" "$end" "$target"
-printf '\n' >>"$runner/restore-worker"
-expect_failure "$authorization"
-prepare
 printf '\n' >>"$runner/aws.config"
 expect_failure "$authorization"
 prepare
@@ -203,6 +178,10 @@ flux_status=$(env "PATH=$temp/bin:$PATH" "TMPDIR=$volatile" bash "$root/scripts/
   { printf '%s\n' "$flux_status" >&2; exit 1; }
 [[ "$flux_status" == RECOVERY_FLUX=MEDIA_VERIFIED && ! -d "$temp/flux-$target" ]]
 rm "$staged/restore-api/kubeconfig"
+touch "$temp/refuse-sops-media"
+expect_failure '{"status":"refused","reason":"sops_media_unverified"}'
+rm "$temp/refuse-sops-media"
+[[ ! -e "$temp/target-reads" && ! -e "$temp/kms-calls" ]]
 printf '\n' >>"$temp/bin/verify-recovery-target"
 expect_failure "$target_unverified"
 cp -- "$verifier" "$temp/bin/verify-recovery-target"
@@ -251,7 +230,7 @@ touch "$temp/deny-kms"
 expect_failure '{"status":"refused","reason":"capsule_unavailable"}'
 [[ ! -e "$runner/state/receipt.json" && -e "$staged/target-api/client.key" && -e "$staged/restore-api/client.key" ]]
 rm "$temp/deny-kms"
-if ! response=$(request 2>&1) || [[ "$response" != "{\"status\":\"restored_isolated\",\"generation_sha256\":\"$generation\"}" ]]; then
+if ! response=$(request 2>&1) || [[ "$response" != "{\"status\":\"restored_held\",\"generation_sha256\":\"$generation\"}" ]]; then
   printf '%s\n' 'The complete synthetic recovery did not produce its receipt.' >&2
   jq -c '{status,reason}' <<<"$response" >&2
   for checkpoint in post-held openbao mail-policy mail-pod mail-files mail-bound mail-credential-seen mail-receipt mail-finished; do
@@ -259,19 +238,21 @@ if ! response=$(request 2>&1) || [[ "$response" != "{\"status\":\"restored_isola
   done
   exit 1
 fi
-[[ $(request 2>&1) == "{\"status\":\"restored_isolated\",\"generation_sha256\":\"$generation\"}" ]]
-jq -e '.status == "restored_isolated"' "$runner/state/receipt.json" >/dev/null
+[[ $(request 2>&1) == "{\"status\":\"restored_held\",\"generation_sha256\":\"$generation\"}" ]]
+jq -e '.status=="restored_held" and .platform=="workloads_held" and .sops=="source_verified" and
+  .openbao=="restored" and .mail=="restored" and .cutover=="held"' "$runner/state/receipt.json" >/dev/null
 [[ ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 2 ]]
 [[ $(wc -l <"$temp/target-reads") -eq 2 ]]
 [[ -f "$temp/flux-dr-confirmed/post-held" && -f "$temp/flux-dr-confirmed/openbao" ]]
-[[ -f "$temp/flux-dr-confirmed/mail-finished" && ! -e "$temp/flux-dr-confirmed/mail-pod" ]]
+[[ -f "$temp/sops-proof" && -f "$temp/flux-dr-confirmed/final-readback" &&
+   -f "$temp/flux-dr-confirmed/mail-finished" && ! -e "$temp/flux-dr-confirmed/mail-pod" ]]
 
 setup dr-interrupted
 prepare
 sign "$start" "$end" "$target"
 held="{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\"}"
-expect_failure "$held"
+expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"platform_hold\"}"
 expect_failure "$held"
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
@@ -319,5 +300,15 @@ expect_failure "$held"
    ! -e "$temp/flux-$target/mail-credential-seen" ]]
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ $(wc -l <"$temp/kms-calls") -eq 7 ]]
+
+setup dr-sops-refused
+prepare
+sign "$start" "$end" "$target"
+touch "$temp/refuse-sops"
+expect_failure '{"status":"refused","reason":"sops_source_unverified"}'
+rm "$temp/refuse-sops"
+[[ ! -e "$runner/state/receipt.json" && -e "$staged/target-api/client.key" && -e "$staged/restore-api/client.key" &&
+   ! -e "$temp/flux-$target" ]]
+[[ $(wc -l <"$temp/kms-calls") -eq 8 ]]
 [[ -z $(find "$volatile" -maxdepth 1 -name 'recovery-run.*' -print) ]]
 printf 'Recovery executor approval, suspended Flux, bound OpenBao and mail restore, and safe retry checks passed.\n'

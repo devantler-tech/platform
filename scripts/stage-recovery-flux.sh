@@ -8,8 +8,8 @@ exec 3>&1 2>/dev/null
 stage=target
 refuse() { printf 'RECOVERY_FLUX=REFUSED stage=%s\n' "$stage" >&3; exit 1; }
 trap refuse ERR
-[[ $# == 6 || ( $# == 7 && "$7" == --check ) ]] || refuse
-check_only=${7:-}
+[[ $# == 6 || ( $# == 7 && ( "$7" == --check || "$7" == --verify-held ) ) ]] || refuse
+operation=${7:-}
 target=$1 generation=$2 candidate=$3 media=$4 target_config=$5 kubeconfig=$6
 [[ "$target" =~ ^dr-[a-z0-9][a-z0-9-]{0,62}$ && "$generation" =~ ^[a-f0-9]{64}$ &&
    "$kubeconfig" == /* && -f "$kubeconfig" && ! -L "$kubeconfig" && -O "$kubeconfig" &&
@@ -126,8 +126,61 @@ jq -c --arg mirror "$mirror" --arg ref "$ref" '
      patch:([{op:"add",path:"/spec/suspend",value:true}] | tojson)}
   ]
 ' "$plan" >"$work/sync.json"
-if [[ "$check_only" == --check ]]; then
+if [[ "$operation" == --check ]]; then
   printf '%s\n' RECOVERY_FLUX=MEDIA_VERIFIED >&3
+  exit
+fi
+
+source_resource=ocirepositories.source.toolkit.fluxcd.io/flux-system
+root_resource=kustomizations.kustomize.toolkit.fluxcd.io/flux-system
+verify_deployments() {
+  api -n flux-system get deployments -o json | jq -e --slurpfile plan "$plan" '
+  .items | (map(.metadata.name)|sort)==["flux-operator","helm-controller","kustomize-controller","notification-controller","source-controller"] and
+    all(.[]; . as $deployment |
+      .spec.template.spec.containers[0].image==
+        (if .metadata.name=="flux-operator" then
+          ($plan[0].operator.items[]|select(.kind=="Deployment")|.spec.template.spec.containers[0].image)
+         else $plan[0].controller_images[$deployment.metadata.name] end) and
+      (.spec.template.spec.containers|length)==1 and (.spec.template.spec.initContainers // [])==[] and
+      (if (.metadata.name|IN("flux-operator","source-controller")) then true
+       else .spec.replicas==0 and (.status.replicas // 0)==0 end))
+  ' >/dev/null
+}
+expect_denial() {
+  local result
+  if result=$("$@" 2>&1); then return 1; fi
+  [[ "$result" == *'platform-recovery-flux-hold'* &&
+     "$result" == *'Platform recovery permits only the suspended root Kustomization'* ]]
+}
+verify_held() {
+  api get --raw=/readyz >/dev/null || return 1
+  api get namespace kube-system -o json |
+    jq -e --arg uid "$uid" '.metadata.uid==$uid and .metadata.name=="kube-system" and .status.phase=="Active"' >/dev/null ||
+    return 1
+  api -n flux-system get "$source_resource" -o json | jq -e --arg mirror "$mirror" --arg ref "$ref" --argjson verify "$verify" '
+    .metadata.generation as $gen | .status.conditions as $conditions |
+    .kind=="OCIRepository" and .metadata.name=="flux-system" and .metadata.namespace=="flux-system" and
+    .metadata.deletionTimestamp==null and ($gen|type=="number" and .>0) and
+    .spec.url==$mirror and .spec.ref=={digest:$ref} and .spec.verify==$verify and
+    .status.observedGeneration==$gen and
+    (.status.artifact.revision | type=="string" and (split("@")|last)==$ref) and
+    all(["Ready","SourceVerified"][]; . as $condition |
+        any($conditions[]; .type==$condition and .status=="True" and .observedGeneration==$gen))
+  ' >/dev/null || return 1
+  api get kustomizations.kustomize.toolkit.fluxcd.io -A -o json | jq -e '
+    (.items|length)==1 and (.items[0] |
+      .kind=="Kustomization" and .metadata.name=="flux-system" and .metadata.namespace=="flux-system" and
+      .metadata.deletionTimestamp==null and .spec.suspend==true and
+      .spec.path=="./clusters/prod" and .spec.sourceRef.kind=="OCIRepository" and
+      .spec.sourceRef.name=="flux-system" and (.status.lastAppliedRevision // "")=="")
+  ' >/dev/null || return 1
+  verify_deployments || return 1
+  expect_denial api -n flux-system patch "$root_resource" --dry-run=server --type=merge -p '{"spec":{"suspend":false}}'
+}
+if [[ "$operation" == --verify-held ]]; then
+  stage=held
+  verify_held || refuse
+  printf '%s\n' RECOVERY_FLUX=HELD_VERIFIED >&3
   exit
 fi
 
@@ -165,19 +218,6 @@ wait_api wait --for=condition=Established --timeout=180s \
 wait_api -n flux-system wait --for=create --timeout=180s \
   deployment/source-controller deployment/kustomize-controller deployment/helm-controller deployment/notification-controller >/dev/null || refuse
 
-verify_deployments() {
-  api -n flux-system get deployments -o json | jq -e --slurpfile plan "$plan" '
-  .items | (map(.metadata.name)|sort)==["flux-operator","helm-controller","kustomize-controller","notification-controller","source-controller"] and
-    all(.[]; . as $deployment |
-      .spec.template.spec.containers[0].image==
-        (if .metadata.name=="flux-operator" then
-          ($plan[0].operator.items[]|select(.kind=="Deployment")|.spec.template.spec.containers[0].image)
-         else $plan[0].controller_images[$deployment.metadata.name] end) and
-      (.spec.template.spec.containers|length)==1 and (.spec.template.spec.initContainers // [])==[] and
-      (if (.metadata.name|IN("flux-operator","source-controller")) then true
-       else .spec.replicas==0 and (.status.replicas // 0)==0 end))
-  ' >/dev/null
-}
 verify_deployments || refuse
 stage=probe
 probe() {
@@ -187,12 +227,6 @@ probe() {
      spec:{interval:"5m",path:"./clusters/prod",prune:false,suspend:$suspended,
            sourceRef:{kind:"OCIRepository",name:"flux-system"}}}
   ' | api create --dry-run=server -f -
-}
-expect_denial() {
-  local result
-  if result=$("$@" 2>&1); then return 1; fi
-  [[ "$result" == *'platform-recovery-flux-hold'* &&
-     "$result" == *'Platform recovery permits only the suspended root Kustomization'* ]]
 }
 active=false
 for _ in {1..10}; do
@@ -205,27 +239,9 @@ done
 [[ "$active" == true ]] || refuse
 api apply --server-side --field-manager=platform-recovery -f "$work/sync.json" >/dev/null || refuse
 
-source_resource=ocirepositories.source.toolkit.fluxcd.io/flux-system
-root_resource=kustomizations.kustomize.toolkit.fluxcd.io/flux-system
 stage=source
 wait_api -n flux-system wait --for=create --timeout=180s "$source_resource" "$root_resource" >/dev/null || refuse
 wait_api -n flux-system wait --for=condition=Ready --timeout=240s "$source_resource" >/dev/null || refuse
-api -n flux-system get "$source_resource" -o json | jq -e --arg mirror "$mirror" --arg ref "$ref" --argjson verify "$verify" '
-  .metadata.generation as $gen | .status.conditions as $conditions |
-  .kind=="OCIRepository" and .metadata.name=="flux-system" and .metadata.namespace=="flux-system" and
-  ($gen|type=="number" and .>0) and .spec.url==$mirror and .spec.ref=={digest:$ref} and .spec.verify==$verify and
-    .status.observedGeneration==$gen and
-    (.status.artifact.revision | type=="string" and (split("@")|last)==$ref) and
-    all(["Ready","SourceVerified"][]; . as $condition |
-      any($conditions[]; .type==$condition and .status=="True" and .observedGeneration==$gen))
-' >/dev/null || refuse
-stage=root
-api -n flux-system get "$root_resource" -o json | jq -e '
-  .kind=="Kustomization" and .metadata.name=="flux-system" and .metadata.namespace=="flux-system" and
-  .spec.suspend==true and .spec.path=="./clusters/prod" and .spec.sourceRef.kind=="OCIRepository" and
-  .spec.sourceRef.name=="flux-system" and (.status.lastAppliedRevision // "")==""
-' >/dev/null || refuse
-verify_deployments || refuse
-expect_denial api -n flux-system patch "$root_resource" --dry-run=server --type=merge \
-  -p '{"spec":{"suspend":false}}' || refuse
+stage=held
+verify_held || refuse
 printf '%s\n' RECOVERY_FLUX=STAGED_SUSPENDED >&3

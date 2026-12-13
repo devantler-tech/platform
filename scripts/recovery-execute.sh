@@ -90,9 +90,9 @@ openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -si
   -verify "$approver" -signature "$signature" "$permit" >/dev/null || refuse authorization
 jq -e --arg generation "$generation" --arg target "$target" '
   keys == ["aws_config_sha256","expires_at","generation_sha256","mail_storage_sha256","not_before","openbao_storage_sha256",
-    "operation","schema","target_config_sha256","target_id","worker_sha256"] and
-  .schema == 2 and .operation == "restore_isolated" and .generation_sha256 == $generation and .target_id == $target and
-  ([.aws_config_sha256,.mail_storage_sha256,.openbao_storage_sha256,.target_config_sha256,.worker_sha256] |
+    "operation","schema","target_config_sha256","target_id"] and
+  .schema == 3 and .operation == "restore_isolated" and .generation_sha256 == $generation and .target_id == $target and
+  ([.aws_config_sha256,.mail_storage_sha256,.openbao_storage_sha256,.target_config_sha256] |
     all(.[]; type == "string" and test("\\A[0-9a-f]{64}\\z")))
 ' "$permit" >/dev/null || refuse authorization
 not_before=$(epoch "$(jq -er '.not_before' "$permit")") || refuse authorization
@@ -100,7 +100,6 @@ expires=$(epoch "$(jq -er '.expires_at' "$permit")") || refuse authorization
 now=$(date -u +%s)
 ((not_before <= now && now < expires && expires - not_before <= 14400)) || refuse authorization
 permit_digest=$(digest "$permit")
-expected_worker=$(jq -er '.worker_sha256' "$permit")
 expected_config=$(jq -er '.aws_config_sha256' "$permit")
 expected_target=$(jq -er '.target_config_sha256' "$permit")
 expected_storage=$(jq -er '.openbao_storage_sha256' "$permit")
@@ -114,10 +113,10 @@ receipt="$state/receipt.json"
 if [[ -e "$receipt" || -L "$receipt" ]]; then
   if canonical_json "$receipt" 1024 &&
     jq -e --arg generation "$generation" --arg target "$target" --arg permit "$permit_digest" '
-      keys == ["generation_sha256","permit_sha256","schema","status","target_id"] and
-      .schema == 1 and .status == "restored_isolated" and .generation_sha256 == $generation and
-      .permit_sha256 == $permit and .target_id == $target' "$receipt" >/dev/null; then
-    report restored_isolated
+      .=={schema:2,generation_sha256:$generation,permit_sha256:$permit,target_id:$target,status:"restored_held",
+          platform:"workloads_held",sops:"source_verified",openbao:"restored",mail:"restored",cutover:"held"}
+    ' "$receipt" >/dev/null; then
+    report restored_held
     exit 0
   fi
   report operator_review_required
@@ -128,17 +127,19 @@ record() {
   local next
   next=$(mktemp "$state/.receipt.XXXXXXXX") || return
   jq -ncjS --arg generation "$generation" --arg permit "$permit_digest" --arg target "$target" --arg status "$1" '
-    {schema:1,generation_sha256:$generation,permit_sha256:$permit,target_id:$target,status:$status}
+    {schema:2,generation_sha256:$generation,permit_sha256:$permit,target_id:$target,status:$status} +
+    (if $status=="restored_held" then
+      {platform:"workloads_held",sops:"source_verified",openbao:"restored",mail:"restored",cutover:"held"}
+     else {} end)
   ' >"$next" && mv -fT -- "$next" "$receipt" && sync -f -- "$state"
 }
-regular "$runner/restore-worker" 1048576 && regular "$runner/aws.config" 16384 && regular "$runner/target.json" 8192 &&
+regular "$runner/aws.config" 16384 && regular "$runner/target.json" 8192 &&
   regular "$runner/openbao-storage.json" 4096 && regular "$runner/mail-storage.json" 4096 &&
   [[ ${RECOVERY_AWS_CALLS_APPROVED:-} == yes ]] || refuse runner_configuration
 mkdir -- "$workspace/home" "$workspace/tmp"
-cp -- "$runner/restore-worker" "$runner/aws.config" "$runner/target.json" \
+cp -- "$runner/aws.config" "$runner/target.json" \
   "$runner/openbao-storage.json" "$runner/mail-storage.json" "$workspace/"
-[[ $(digest "$workspace/restore-worker") == "$expected_worker" &&
-   $(digest "$workspace/aws.config") == "$expected_config" &&
+[[ $(digest "$workspace/aws.config") == "$expected_config" &&
    $(digest "$workspace/openbao-storage.json") == "$expected_storage" &&
    $(digest "$workspace/mail-storage.json") == "$expected_mail" &&
    $(digest "$workspace/target.json") == "$expected_target" ]] || refuse authorization
@@ -167,13 +168,27 @@ cp -- "$candidate/generation.json" "$candidate/platform-artifacts.json" "$worksp
 [[ $(digest "$workspace/generation.json") == "$generation" &&
    $(digest "$workspace/platform-artifacts.json") == "$(jq -er '.platform.artifact_closure_sha256' "$workspace/generation.json")" ]] ||
   refuse generation_unavailable_or_unverified
-verifier_expected=$(jq -er '
-  [.artifacts[] | select(.kind == "tool" and .name == "verify-recovery-target")] |
-  if length == 1 then .[0].sha256 else error("missing target verifier") end
-' "$workspace/platform-artifacts.json") || refuse target_unverified
-verifier=$(type -P verify-recovery-target) || refuse target_unverified
-[[ "$verifier" == /* && -x "$verifier" ]] && regular "$verifier" 33554432 &&
-  [[ $(digest "$verifier") == "$verifier_expected" ]] || refuse target_unverified
+pinned_tool() {
+  local binary expected
+  expected=$(jq -er --arg name "$1" '
+    [.artifacts[] | select(.kind=="tool" and .name==$name)] |
+    if length==1 then .[0].sha256 else error("missing exact tool") end
+  ' "$workspace/platform-artifacts.json") || return
+  binary=$(type -P "$1") || return
+  [[ "$binary" == /* && -x "$binary" ]] && regular "$binary" 134217728 &&
+    [[ $(digest "$binary") == "$expected" ]] || return 1
+  printf '%s\n' "$binary"
+}
+verifier=$(pinned_tool verify-recovery-target) || refuse target_unverified
+sops=$(pinned_tool sops) || refuse sops_media_unverified
+sops_verifier=$(pinned_tool verify-recovery-sops) || refuse sops_media_unverified
+source_sha=$(jq -er '.source_bundle_sha256' "$workspace/platform-artifacts.json") || refuse sops_media_unverified
+now=$(date -u +%s)
+((now < expires)) || refuse authorization
+sops_media=$("${private_environment[@]}" timeout --kill-after=15s "$((expires - now))s" \
+  "$sops_verifier" --check "$media/platform-source.tar" "$source_sha" </dev/null 3>&- 9>&-) ||
+  refuse sops_media_unverified
+[[ "$sops_media" == RECOVERY_SOPS=MEDIA_VERIFIED ]] || refuse sops_media_unverified
 target_readback=$("${private_environment[@]}" "$verifier" "$target" "$workspace/target.json" \
   "$workspace/target-api" "$workspace/restore-api" </dev/null 3>&- 9>&-) || refuse target_unverified
 [[ "$target_readback" =~ ^RECOVERY_TARGET=VERIFIED_COLD_API\ worker_expires=([1-9][0-9]{0,10})$ ]] || refuse target_unverified
@@ -212,18 +227,27 @@ now=$(date -u +%s)
 now=$(date -u +%s)
 ((now < deadline)) || refuse authorization
 
-# After this durable marker an interrupted or ambiguous operation needs a human
-# to confirm the target is safe to use again. Nothing here authorizes cutover.
+identity="$workspace/handoff/sops-age"
+regular "$identity" 4096 && [[ -O "$identity" && $(stat -c '%a:%h' "$identity") == 600:1 &&
+  $(stat -f -c '%T' "$identity") == tmpfs ]] || refuse sops_source_unverified
+sops_result=$("${private_environment[@]}" timeout --kill-after=15s "$((deadline - now))s" \
+  "$sops_verifier" "$media/platform-source.tar" "$source_sha" "$sops" "$identity" </dev/null 3>&- 9>&-) ||
+  refuse sops_source_unverified
+[[ "$sops_result" == RECOVERY_SOPS=SOURCE_VERIFIED ]] || refuse sops_source_unverified
+rm -- "$identity" || refuse handoff_cleanup
+now=$(date -u +%s)
+((now < deadline)) || refuse authorization
+
+# After this marker a failed or ambiguous operation holds the target for review.
 record running || refuse runner_state
-# Keep the originals available for pre-worker retries. Once the journal
-# records a worker attempt, only the private workspace holds its credentials.
+# Until the journal records the first mutation the original credentials allow
+# a safe retry. Afterwards only the private workspace holds them.
 if ! rm -- "$staged/"{target-api,restore-api}"/client."{crt,key} ||
   ! rmdir -- "$staged/"{target-api,restore-api}; then
   remove_workspace || :
   report operator_review_required
   exit 1
 fi
-result="$workspace/result.json"
 now=$(date -u +%s)
 if ((now >= deadline)); then
   remove_workspace || :
@@ -232,13 +256,17 @@ if ((now >= deadline)); then
 fi
 if ! worker_notice=$("${private_environment[@]}" timeout --kill-after=15s "$((deadline - now))s" \
   bash -c '
-    flux=$1 bao=$2 mail=$3 worker=$4 storage=$5 mail_storage=$6 credentials=$7 expiry=$8
-    shift 8
-    [[ $(bash "$flux" "$1" "$2" "$3" "$4" "$7" "$8") == RECOVERY_FLUX=STAGED_SUSPENDED ]] || { printf "flux\n"; exit 1; }
-    [[ $(bash "$bao" "$1" "$2" "$3" "$7" "$8" "$storage" "$5" "$credentials") == RECOVERY_OPENBAO=RESTORED ]] ||
+    flux=$1 bao=$2 mail=$3 storage=$4 mail_storage=$5 credentials=$6 expiry=$7
+    shift 7
+    target=$1 generation=$2 candidate=$3 media=$4 handoff=$5 config=$6 kubeconfig=$7
+    [[ $(bash "$flux" "$target" "$generation" "$candidate" "$media" "$config" "$kubeconfig") == RECOVERY_FLUX=STAGED_SUSPENDED ]] ||
+      { printf "flux\n"; exit 1; }
+    [[ $(bash "$bao" "$target" "$generation" "$candidate" "$config" "$kubeconfig" "$storage" "$handoff" "$credentials") == RECOVERY_OPENBAO=RESTORED ]] ||
       { printf "openbao\n"; exit 1; }
-    rm -f -- "$5/root-token" "$5/unseal-key" "$5/openbao-age" || { printf "handoff_cleanup\n"; exit 1; }
-    if ! mail_result=$(bash "$mail" "$1" "$2" "$3" "$4" "$7" "$8" "$mail_storage" "$credentials/kopia-password" "$expiry"); then
+    rm -f -- "$handoff/root-token" "$handoff/unseal-key" "$handoff/openbao-age" && rmdir -- "$handoff" ||
+      { printf "handoff_cleanup\n"; exit 1; }
+    if ! mail_result=$(bash "$mail" "$target" "$generation" "$candidate" "$media" "$config" "$kubeconfig" \
+      "$mail_storage" "$credentials/kopia-password" "$expiry"); then
       if [[ "$mail_result" =~ ^RECOVERY_MAIL=REFUSED\ stage=(inputs|media|image|storage|credential|workload|transfer|restore|finish)$ ]]; then
         printf "mail_%s\n" "${BASH_REMATCH[1]}"
       else
@@ -247,20 +275,15 @@ if ! worker_notice=$("${private_environment[@]}" timeout --kill-after=15s "$((de
       exit 1
     fi
     [[ "$mail_result" == RECOVERY_MAIL=TARGET_MAILBOX_READ ]] || exit 1
-    rm -- "$credentials/kopia-password" && rmdir -- "$credentials" || exit 1
-    proof="${6%/*}/mail-verified"
-    printf "%s\n" "$mail_result" >"$proof" || exit 1
-    exec bash "$worker" "$@" "$proof" >/dev/null
+    rm -- "$credentials/kopia-password" && rmdir -- "$credentials" || { printf "handoff_cleanup\n"; exit 1; }
+    [[ $(bash "$flux" "$target" "$generation" "$candidate" "$media" "$config" "$kubeconfig" --verify-held) == RECOVERY_FLUX=HELD_VERIFIED ]] ||
+      { printf "platform_hold\n"; exit 1; }
   ' _ "$script_dir/stage-recovery-flux.sh" "$script_dir/stage-recovery-openbao.sh" "$script_dir/stage-recovery-mail.sh" \
-  "$workspace/restore-worker" "$workspace/openbao-storage.json" "$workspace/mail-storage.json" "$workspace/openbao-handoff" "$deadline" \
-  "$target" "$generation" "$candidate" "$media" "$workspace/handoff" "$result" "$workspace/target.json" "$worker_config" \
-  </dev/null 3>&- 9>&-) ||
-  ! canonical_json "$result" 1024 ||
-  ! jq -e --arg target "$target" --arg generation "$generation" '
-    . == {schema:1,target_id:$target,generation_sha256:$generation,cluster:"verified",openbao:"verified",mail:"verified",cutover:"held"}
-  ' "$result" >/dev/null; then
+  "$workspace/openbao-storage.json" "$workspace/mail-storage.json" "$workspace/openbao-handoff" "$deadline" \
+  "$target" "$generation" "$candidate" "$media" "$workspace/handoff" "$workspace/target.json" "$worker_config" \
+  </dev/null 3>&- 9>&-); then
   remove_workspace || :
-  if [[ "$worker_notice" =~ ^(flux|openbao|handoff_cleanup|mail_(inputs|media|image|storage|credential|workload|transfer|restore|finish|process))$ ]]; then
+  if [[ "$worker_notice" =~ ^(flux|openbao|platform_hold|handoff_cleanup|mail_(inputs|media|image|storage|credential|workload|transfer|restore|finish|process))$ ]]; then
     printf '{"status":"operator_review_required","generation_sha256":"%s","reason":"%s"}\n' "$generation" "$worker_notice" >&3
   else
     report operator_review_required
@@ -268,5 +291,5 @@ if ! worker_notice=$("${private_environment[@]}" timeout --kill-after=15s "$((de
   exit 1
 fi
 remove_workspace || { report operator_review_required; exit 1; }
-record restored_isolated || { report operator_review_required; exit 1; }
-report restored_isolated
+record restored_held || { report operator_review_required; exit 1; }
+report restored_held
