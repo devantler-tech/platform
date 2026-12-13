@@ -25,7 +25,7 @@ import (
 var benchmarkCredentialPath = regexp.MustCompile(`^/dev/shm/longhorn-v2\.[A-Za-z0-9]+/kubeconfig$`)
 var sourcePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 var runPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
-var cnpgNameRecoveryPattern = regexp.MustCompile(`^(recover-(?:umami|wedding|provider-cnpg)-standby-name):((?:umami|wedding|customer-identity|business-site-portal)-db)-[1-9][0-9]*:([1-9][0-9]{0,18}):[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[1-9][0-9]{0,18}:[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[1-9][0-9]{0,18})?$`)
+var cnpgNameRecoveryPattern = regexp.MustCompile(`^(recover-(?:umami|wedding|provider-cnpg|cnpg-v1)-standby-name):((?:umami|wedding|customer-identity|business-site-portal|substrate|kagent)-db)-[1-9][0-9]*:([1-9][0-9]{0,18}):[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[1-9][0-9]{0,18}:[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[1-9][0-9]{0,18})?$`)
 
 var emailRecoveryCredentialPath = regexp.MustCompile(`^/dev/shm/email-data-recovery\.[A-Za-z0-9]+/kubeconfig$`)
 
@@ -160,13 +160,19 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 				return nil, nil, errors.New("protected benchmark admission dispatch is unverified")
 			}
 			operation, confirmation = "resume-native-v2-reclaim", prefix+prior
-		case "recover-umami-standby-name", "recover-wedding-standby-name", "recover-provider-cnpg-standby-name":
+		case "recover-umami-standby-name", "recover-wedding-standby-name", "recover-provider-cnpg-standby-name", "recover-cnpg-v1-standby-name":
 			operation = getenv("LONGHORN_V2_OPERATION")
 			database = strings.TrimSuffix(strings.TrimPrefix(operation, "recover-"), "-standby-name") + "-db"
 			if operation == "recover-provider-cnpg-standby-name" {
 				database = getenv("LONGHORN_V2_DATABASE")
 				if database != "customer-identity-db" && database != "business-site-portal-db" {
 					return nil, nil, errors.New("protected provider CNPG database is unverified")
+				}
+			}
+			if operation == "recover-cnpg-v1-standby-name" {
+				database = getenv("LONGHORN_V2_DATABASE")
+				if database != "substrate-db" && database != "kagent-db" {
+					return nil, nil, errors.New("protected Longhorn CNPG database is unverified")
 				}
 			}
 			confirmation = getenv("LONGHORN_V2_CONFIRM")
@@ -217,6 +223,11 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		scope = directIdentityCreate
 		if database == "business-site-portal-db" {
 			scope = directPortalCreate
+		}
+	case "recover-cnpg-v1-standby-name":
+		scope = directSubstrateNameRecovery
+		if database == "kagent-db" {
+			scope = directKagentNameRecovery
 		}
 	case "migrate-coroot-keeper-v2":
 		scope = directKeeperCreate
@@ -308,6 +319,8 @@ const (
 	directKeeperCreate             directCreateScope = "keeper"
 	directIdentityCreate           directCreateScope = "customer-identity"
 	directPortalCreate             directCreateScope = "business-site"
+	directSubstrateNameRecovery    directCreateScope = "ate-system"
+	directKagentNameRecovery       directCreateScope = "kagent"
 	directOpenBaoCreate            directCreateScope = "openbao"
 	directOpenBaoStageRetirement   directCreateScope = "openbao-stage-retirement"
 	directCodexSignInCopy          directCreateScope = "codex-sign-in"
@@ -462,7 +475,8 @@ func (scope directCreateScope) permits(path string) bool {
 		return path == "/api/v1/namespaces/ate-system/pods"
 	case directReclaimCreate:
 		return path == "/api/v1/persistentvolumes" || path == "/api/v1/namespaces/longhorn-benchmark/persistentvolumeclaims"
-	case directUmamiCreate, directWeddingCreate, directIdentityCreate, directPortalCreate:
+	case directUmamiCreate, directWeddingCreate, directIdentityCreate, directPortalCreate,
+		directSubstrateNameRecovery, directKagentNameRecovery:
 		base := "/api/v1/namespaces/" + string(scope)
 		return path == base+"/pods" || path == base+"/persistentvolumeclaims" || path == "/apis/batch/v1/namespaces/"+string(scope)+"/jobs"
 	case directKeeperCreate, directClickHouseCreate:
