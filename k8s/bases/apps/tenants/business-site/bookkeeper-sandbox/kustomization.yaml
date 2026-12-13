@@ -11,4 +11,4 @@ resources:
   # Platform-owned projection for the independent, read-only Stripe check.
   - service-account.yaml
   - secret-store.yaml
-  - external-secret-stripe.yaml
+  - external-secret.yaml

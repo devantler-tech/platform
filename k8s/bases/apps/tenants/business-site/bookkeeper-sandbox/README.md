@@ -5,9 +5,9 @@ credential projection for the Stripe fee scan.
 
 ## Stripe fee scan
 
-The development reader projects one Stripe test key into a dedicated Secret.
-Verify synchronization through ExternalSecret status before running the
-reviewed Bookkeeper candidate against synthetic Stripe transactions.
+The development reader projects one restricted Stripe sandbox key with the
+`rk_test_` prefix into a dedicated Secret. Verify synchronization through
+ExternalSecret status before running the reviewed Bookkeeper candidate.
 
 ```sh
 kubectl -n business-site-dev wait --for=condition=Ready \
@@ -15,9 +15,11 @@ kubectl -n business-site-dev wait --for=condition=Ready \
 ```
 
 Dispatch **Verify Bookkeeper Stripe Sandbox** from protected Platform main after
-the projection is ready. It builds the signed, current Bookkeeper candidate
-and sends the sandbox key over standard input to a disposable scanner
-container. The operation succeeds only after seeing the one expected fee
+the projection is ready and the sandbox contains the synthetic fee dated
+December 13, 2026 UTC. The scan covers December 13 from 00:00 UTC up to, but
+excluding, December 14 at 00:00 UTC. The verifier builds the signed, current
+Bookkeeper candidate and sends the sandbox key over standard input to a
+disposable scanner container. The operation succeeds only after seeing the one expected fee
 and zero drafts. It uses no mailbox or Numina credentials and runs on demand.
 Track acceptance on [Bookkeeper #25](https://github.com/devantler-tech/bookkeeper/issues/25).
 
