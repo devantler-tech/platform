@@ -116,7 +116,7 @@ func TestTheEarlierClaimsAreRetainedWithoutAPod(t *testing.T) {
 }
 
 // The overlay changes the server's Pod, the earlier claims' health and backup markers,
-// the check's arguments, and top-level prune protection during the Flux handoff.
+// and the drift check's arguments.
 func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 	today, overlay := render(t, servingOverlay), render(t, overlay1x)
 	if len(today) != len(overlay) {
@@ -125,16 +125,6 @@ func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 	for i, want := range today {
 		got := overlay[i]
 		wantMetadata := mapping(t, want["metadata"])
-		gotMetadata := mapping(t, got["metadata"])
-		const pruneAnnotation = "kustomize.toolkit.fluxcd.io/prune"
-		gotAnnotations, _ := gotMetadata["annotations"].(map[string]any)
-		wantAnnotations, _ := wantMetadata["annotations"].(map[string]any)
-		if gotAnnotations[pruneAnnotation] == "disabled" && wantAnnotations[pruneAnnotation] == nil {
-			delete(gotAnnotations, pruneAnnotation)
-			if len(gotAnnotations) == 0 && wantAnnotations == nil {
-				delete(gotMetadata, "annotations")
-			}
-		}
 		name := fmt.Sprint(want["kind"], "/", wantMetadata["name"])
 		switch name {
 		case "StatefulSet/private-mail":
