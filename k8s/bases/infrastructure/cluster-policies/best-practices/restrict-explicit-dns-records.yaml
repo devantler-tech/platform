@@ -192,9 +192,11 @@ spec:
             "targets": dyn(["10 10 443 maildiscover.simply.com."])
           }
         ]
-    # The devantler.tech zone's own records that no product owns: the apex, the
-    # mail domain's MX, SPF and DMARC, KSail's documentation and the
-    # domain-ownership proofs. devantler-tech/cloudflare declares them in one
+    # The devantler.tech zone's own records that no product owns: the mail
+    # domain's MX, SPF and DMARC, KSail's documentation and the
+    # domain-ownership proofs. The apex CNAME is not one of them: external-dns
+    # would delete it once it owned the apex MX and TXT records, so it is a
+    # Crossplane DNSRecord instead. devantler-tech/cloudflare declares them in one
     # DNSEndpoint, `zone`, in its tenant namespace (deploy/dns-endpoint.yaml),
     # and every value is copied from there exactly, TXT quotes included.
     # external-dns takes each record set over only once that repository has
@@ -202,12 +204,6 @@ spec:
     - name: cloudflareZoneEndpoints
       expression: >-
         [
-          {
-            "dnsName": dyn("devantler.tech"),
-            "recordType": dyn("CNAME"),
-            "targets": dyn(["www.devantler.tech"]),
-            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "true"}])
-          },
           {
             "dnsName": dyn("devantler.tech"),
             "recordType": dyn("MX"),

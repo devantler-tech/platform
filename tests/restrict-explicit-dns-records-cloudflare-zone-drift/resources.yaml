@@ -8,13 +8,6 @@ metadata:
 spec:
   endpoints:
     - dnsName: devantler.tech
-      recordType: CNAME
-      targets:
-        - www.devantler.tech
-      providerSpecific:
-        - name: cloudflare/proxied
-          value: "true"
-    - dnsName: devantler.tech
       recordTTL: 3600
       recordType: MX
       targets:
