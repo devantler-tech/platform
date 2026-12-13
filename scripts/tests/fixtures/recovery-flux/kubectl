@@ -307,6 +307,10 @@ case "$*" in
          nodeAffinity:{required:{nodeSelectorTerms:[{matchExpressions:[{key:"kubernetes.io/hostname",operator:"In",values:[$node]}]}]}},
          claimRef:{name:($app+"-data"),namespace:$ns,uid:$uid.pvc}},status:{phase:"Bound"}}'
     ;;
+  'get node dr-data-only-worker-1 -o json')
+    [[ "$target" == dr-data-only ]]
+    printf '%s\n' '{"kind":"Node","metadata":{"name":"dr-data-only-worker-1","uid":"e2345671-4321-4321-4321-1234567890ab"},"status":{"nodeInfo":{"architecture":"amd64","operatingSystem":"linux"},"conditions":[{"type":"Ready","status":"True"}]}}'
+    ;;
   '-n mail-recovery get pods,services,networkpolicies -o json')
     if [[ -f "$fixture/mail-pod" ]]; then
       jq -s '{items:.}' "$fixture/mail-pod" "$fixture/mail-policy"

@@ -508,9 +508,12 @@ select_profile() {
   trust="$temp/$target-trust"
   cp -R -- "$original_candidate" "$candidate"
   cp -R -- "$original_trust" "$trust"
-  jq -cS --arg remove "$1" '
+  jq -cS --arg remove "$1" --arg importer "$2" '
       .artifacts |= map(select(.kind!="trust" or
-        (.name!="private-recovery-boundary.json" and ($remove!="both" or .name!="private-workloads.json"))))
+        (.name!="private-recovery-boundary.json" and ($remove!="both" or .name!="private-workloads.json")))) |
+      if $importer=="" then . else
+        .artifacts = ((.artifacts + [{kind:"tool",name:"recovery-image-import",sha256:$importer}]) | sort_by(.kind,.name))
+      end
   ' "$original_candidate/platform-artifacts.json" >"$candidate/platform-artifacts.json"
   jq -cjS --arg closure "$(digest "$candidate/platform-artifacts.json")" '.platform.artifact_closure_sha256=$closure' \
     "$original_candidate/generation.json" >"$candidate/generation.json"
@@ -520,14 +523,16 @@ select_profile() {
   jq -cjS --arg gen "$generation" '.manifest_sha256=$gen' "$original_trust/checkpoint.json" >"$trust/checkpoint.json"
 }
 setup dr-incomplete-profile
-select_profile boundary
+select_profile boundary ''
 prepare
 sign "$start" "$end" "$target"
 expect_failure '{"status":"refused","reason":"activation_media_unverified"}'
 [[ $(wc -l <"$temp/kms-calls") -eq 10 && ! -e "$runner/state/receipt.json" && -e "$staged/restore-api/client.key" ]]
 
 setup dr-data-only
-select_profile both
+synthetic_importer=$(digest "$temp/bin/age-keygen")
+cp -- "$temp/bin/age-keygen" "$media/blobs/sha256/$synthetic_importer"
+select_profile both "$synthetic_importer"
 prepare
 for app in openbao mail; do
   jq -cjS --arg app "$app" --arg node "$target-worker-1" '
@@ -542,6 +547,24 @@ rm "$temp/wrong-local-openbao"
 touch "$temp/wrong-local-mail"
 expect_failure '{"status":"refused","reason":"mail_media_unverified"}'
 rm "$temp/wrong-local-mail"
+[[ $(wc -l <"$temp/kms-calls") -eq 10 && ! -e "$runner/state/receipt.json" ]]
+cache_unverified='{"status":"refused","reason":"image_cache_unverified"}'
+expect_failure "$cache_unverified"
+mkdir "$runner/state/image-cache"
+node_uid=e2345671-4321-4321-4321-1234567890ab
+permit_pin=$(digest "$runner/permit.json")
+image_cache="$runner/state/image-cache/$node_uid-$permit_pin.json"
+cache_receipt() {
+  jq -ncjS --arg gen "$generation" --arg config "$(digest "$runner/target.json")" --arg target "$target" \
+    --arg uid "$node_uid" --arg permit "$permit_pin" --slurpfile images "$1" '
+    {schema:1,status:"target_images_cached",generation_sha256:$gen,target_config_sha256:$config,target_id:$target,
+     node_uid:$uid,node_name:($target+"-worker-1"),architecture:"amd64",permit_sha256:$permit,image_refs:($images|map(.image))}
+  ' >"$image_cache"
+}
+cache_receipt "$runner/openbao-storage.json"
+expect_failure "$cache_unverified"
+cat "$runner/"{openbao,mail}-storage.json | jq -c '.' >"$temp/two-storage-bindings.json"
+cache_receipt "$temp/two-storage-bindings.json"
 [[ $(wc -l <"$temp/kms-calls") -eq 10 && ! -e "$runner/state/receipt.json" ]]
 [[ $(request) == "{\"status\":\"restored_held\",\"generation_sha256\":\"$generation\"}" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 11 && ! -e "$staged/private-api" && ! -e "$temp/flux-$target/activation-boundary.json" ]]

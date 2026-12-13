@@ -710,6 +710,8 @@ jobs:
               - 'scripts/render-recovery-ksail.sh'
               - 'scripts/recovery-local-storage.sh'
               - 'scripts/recovery-local-storage.jq'
+              - 'scripts/stage-recovery-images.sh'
+              - 'scripts/recovery-image-import/**'
               - 'scripts/restore-recovery-mail.sh'
               - 'scripts/verify-staged-recovery-mail.sh'
               - 'scripts/render-recovery-flux.sh'
@@ -2263,6 +2265,7 @@ jobs:
             docs/dr/examples/independent-recovery/agent-session.sh \
             scripts/recovery-execute.sh scripts/render-recovery-flux.sh \
             scripts/run-private-recovery-workloads.sh scripts/render-private-recovery-rbac.sh \
+            scripts/stage-recovery-images.sh \
             scripts/stage-recovery-flux.sh scripts/stage-recovery-openbao.sh scripts/stage-recovery-mail.sh scripts/package-recovery-flux.sh \
             scripts/tests/fixtures/recovery-flux/{kubectl,openbao-backup-recovery} \
             scripts/bootstrap-recovery-target.sh scripts/render-recovery-ksail.sh scripts/tests/test-bootstrap-recovery-target.sh \

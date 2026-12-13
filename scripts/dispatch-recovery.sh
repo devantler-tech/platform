@@ -86,7 +86,7 @@ run_worker() {
     if .status=="refused" and (.reason | IN("authorization","runner_configuration","target_unverified",
       "capsule_unavailable","activation_identity","activation_credential_expired",
       "rollback_identity","rollback_credential_expired","rollback_target","private_boundary",
-      "workload_admission","generation_unavailable_or_unverified"))
+      "workload_admission","image_cache_unverified","generation_unavailable_or_unverified"))
     then ["refused",.reason]
     elif .generation_sha256==$gen and (.status | IN("restored_held","private_workloads_ready",
       "private_workloads_stopped","operator_review_required","in_progress"))

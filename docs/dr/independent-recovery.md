@@ -353,6 +353,53 @@ normal controller and application reconciliation on the isolated target
 under its own provider and traffic approvals before using the production
 graph for promotion. [Flux Kustomization dependencies](https://fluxcd.io/flux/components/kustomize/kustomizations/#dependencies)
 
+## Stage the signed restore images
+
+For the local Talos storage profile, put the exact OpenBao and Stalwart
+OCI image indexes and every referenced manifest, config and layer in the
+approved recovery media. The signed artifact catalogue must bind each
+repository name to its root digest and include every referenced blob digest.
+It must also pin the Linux `recovery-image-import` binary built from
+`./scripts/recovery-image-import`. The importer constructs an OCI archive from
+those bytes, verifies the complete graph, and asks Talos to import and unpack
+the images into its Kubernetes containerd runtime. The runtime must report the
+exact `repository@sha256:…` names and digests before setup can continue.
+[OCI image layout](https://github.com/opencontainers/image-spec/blob/main/image-layout.md) · [Talos image service](https://raw.githubusercontent.com/siderolabs/talos/v1.13.12/internal/app/images/images.go)
+
+The incident approver signs canonical `images.json` as `images.sig` using
+the same RSA-PSS parameters as the restore permit. Use `schema` 1,
+`operation` `import_recovery_images`, the selected `target_id`,
+`target_config_sha256`, `generation_sha256`, `node_name`, `node_uid`,
+`node_ip`, and `architecture`. Also bind `talos_ca_sha256` to the SHA-256
+of the decoded Talos CA PEM, provide the sorted distinct digest-qualified
+`image_refs`, and set the UTC `not_before` and `expires_at` window to at
+most four hours. Keep the approved target descriptor in `target.json`
+and the pinned independent approver public key in `approver.pem`, with
+the plan and signature in the runner directory.
+
+From the independent operator session, use the approved Kubernetes
+credential that can read the target namespace and Node and a direct,
+short-lived Talos certificate authorized for native image import. Keep
+both credentials in private runner tmpfs. The agent sends the generation
+digest using the existing forced command.
+
+```sh
+RECOVERY_IMAGE_IMPORT_APPROVED=yes bash scripts/stage-recovery-images.sh \
+  "$TRUST" "$CANDIDATE" "$GENERATION_SHA256" "$BOOTSTRAP_MEDIA" \
+  "$RUNNER" "$KUBECONFIG" "$TALOSCONFIG"
+```
+
+The command can repeat the exact approved import if staging was interrupted.
+It fails on a conflicting reference and records the worker UID, admitted
+target, generation and cached digest references. Before decrypting the
+capsule, the recovery worker checks that receipt against the live Node and
+both restore bindings when the signed local profile includes the importer.
+The two restore Pods use `imagePullPolicy: Never` in this profile. If the
+worker was replaced or the runtime cleaned its image cache, repeat
+authorized image staging before restoring. Talos installation, Kubernetes
+components and Flux still require their separately prepared bootstrap media
+and independently reachable mirror.
+
 ## Generation preparation
 
 Use a Linux recovery host with Bash, GNU coreutils, jq and OpenSSL. The cloud
@@ -812,6 +859,12 @@ served a synthetic message from the direct target-volume restore on
 `linux/amd64`, with no network. The executor fixture also checks the
 platform-specific manifest digest and refuses image or node admission drift
 before handing over the Kopia password.
+A disposable Linux containerd imported and unpacked a synthetic OCI archive
+into its native snapshotter. A CRI image inspection resolved the exact
+digest-qualified index reference without pulling.
+A local gRPC fixture checked the Talos import and readback
+boundary. The real Talos API, cache retention through reboot, and Kubernetes
+Pod startup from that cache still need an isolated runner rehearsal.
 Keep the existing paths available while the owners review and approve these
 remaining checks.
 
@@ -834,8 +887,10 @@ remaining checks.
   isolated cluster endpoint through the agent-triggered worker.
 - For the Talos local storage profile, approve the isolated worker, empty
   disk and native administration route. Verify actual TLS access to that
-  worker, mounted LUKS2 partitions, and write access for the configured
-  OpenBao and Stalwart restore identities before using live backup bytes.
+  worker, verify exact-digest cache readback and repeat import with registry
+  access disabled, and start both restore Pods from that cache. Check the
+  mounted LUKS2 partitions and write access for the configured OpenBao and
+  Stalwart restore identities before using live backup bytes.
 - Obtain separate approval for provisioning, custody changes, and production
   activation. During an incident an agent can start admission and, with
   authorized provider access, produce a volatile handoff. The incident owner

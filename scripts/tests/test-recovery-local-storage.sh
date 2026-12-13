@@ -84,12 +84,24 @@ case "${*:9}" in
 esac
 cat "$fixture/$kind.json"
 BASH
+cat >"$temp/bin/recovery-image-import" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 9 && "$1" == import && "$RECOVERY_IMAGE_IMPORT_APPROVED" == yes &&
+   $(stat -f -c '%T' "$HOME") == tmpfs && $(stat -f -c '%T' "$9") == tmpfs &&
+   ! -v KUBECONFIG && ! -v TALOSCONFIG ]]
+printf '%s\n' imported >>"$4/imports"
+jq -nc --arg gen "$3" --slurpfile permit "$5" \
+  '{generation_sha256:$gen,image_count:($permit[0].image_refs|length),status:"target_images_cached"}'
+BASH
 cp -L -- "$(type -P yq)" "$temp/bin/yq"
 chmod 700 "$temp/bin/"*
 cp -- "$original_trust/"{settings.json,signer.pem} "$temp/trust/"
-jq -cjS --arg kubectl "$(digest "$temp/bin/kubectl")" --arg talosctl "$(digest "$temp/bin/talosctl")" --arg yq "$(digest "$temp/bin/yq")" '
+jq -cjS --arg kubectl "$(digest "$temp/bin/kubectl")" --arg talosctl "$(digest "$temp/bin/talosctl")" \
+  --arg importer "$(digest "$temp/bin/recovery-image-import")" --arg yq "$(digest "$temp/bin/yq")" '
   .artifacts |= (map(select((.name | IN("kubectl","talosctl","yq","mirror.example.invalid/dr/openbao","mirror.example.invalid/dr/stalwart"))|not)) +
     [{kind:"tool",name:"kubectl",sha256:$kubectl},{kind:"tool",name:"talosctl",sha256:$talosctl},{kind:"tool",name:"yq",sha256:$yq},
+     {kind:"tool",name:"recovery-image-import",sha256:$importer},
      {kind:"image",name:"mirror.example.invalid/dr/openbao",sha256:("a"*64)},
      {kind:"image",name:"mirror.example.invalid/dr/stalwart",sha256:("b"*64)}])
 ' "$original_candidate/platform-artifacts.json" >"$temp/candidate/platform-artifacts.json"
@@ -187,3 +199,45 @@ touch "$native/nonempty"
 if inspect >"$temp/refused"; then exit 1; fi
 [[ $(<"$temp/refused") == 'RECOVERY_STORAGE=REFUSED stage=storage' ]]
 printf '%s\n' 'Scoped recovery storage render, native encrypted mount proof and exact binding checks passed.'
+
+runner="$temp/runner"
+mkdir -p "$runner/state"
+cp -- "$temp/target.json" "$runner/target.json"
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$temp/approver" 2>/dev/null
+openssl pkey -in "$temp/approver" -pubout >"$runner/approver.pem"
+jq -cjS --arg gen "$generation" --arg config "$(digest "$runner/target.json")" \
+  --arg ca "$(digest "$temp/target.json")" --arg start "$(date -u -d '1 minute ago' +'%Y-%m-%dT%H:%M:%SZ')" \
+  --arg end "$(date -u -d '10 minutes' +'%Y-%m-%dT%H:%M:%SZ')" '
+  {schema:1,operation:"import_recovery_images",target_id,node_name,node_uid,node_ip,architecture:"amd64",
+   generation_sha256:$gen,target_config_sha256:$config,talos_ca_sha256:$ca,not_before:$start,expires_at:$end,
+   image_refs:([.openbao_image,.mail_image]|sort)}
+' "$plan" >"$runner/images.json"
+openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
+  -sign "$temp/approver" -out "$runner/images.sig" "$runner/images.json"
+
+stage_images() {
+  PATH="$temp/bin:$PATH" env "RECOVERY_IMAGE_IMPORT_APPROVED=$1" KUBECONFIG=synthetic-untrusted TALOSCONFIG=synthetic-untrusted \
+    bash "$root/scripts/stage-recovery-images.sh" "$temp/trust" "$temp/candidate" "$generation" \
+    "$native" "$runner" "$private/kubeconfig" "$private/talosconfig"
+}
+if stage_images no >"$temp/refused"; then exit 1; fi
+[[ $(<"$temp/refused") == 'RECOVERY_IMAGES=REFUSED stage=inputs' && ! -e "$native/imports" ]]
+cp -- "$runner/images.sig" "$temp/images.sig"
+printf 'invalid signature' >"$runner/images.sig"
+if stage_images yes >"$temp/refused"; then exit 1; fi
+[[ $(<"$temp/refused") == 'RECOVERY_IMAGES=REFUSED stage=approval' && ! -e "$native/imports" ]]
+mv -- "$temp/images.sig" "$runner/images.sig"
+permit_digest=$(digest "$runner/images.json")
+node_uid=$(jq -er '.node_uid' "$runner/images.json")
+receipt="$runner/state/image-cache/$node_uid-$permit_digest.json"
+expected="{\"generation_sha256\":\"$generation\",\"image_count\":2,\"status\":\"target_images_cached\"}"
+response=$(stage_images yes) || { printf '%s\n' "$response" >&2; exit 1; }
+[[ "$response" == "$expected" && $(wc -l <"$native/imports") -eq 1 ]]
+[[ $(stat -c '%a' "$receipt") == 600 ]]
+jq -e --arg pin "$permit_digest" --slurpfile permit "$runner/images.json" '
+  .==($permit[0] | del(.operation,.node_ip,.talos_ca_sha256,.expires_at,.not_before) |
+    .+{status:"target_images_cached",permit_sha256:$pin})
+' "$receipt" >/dev/null
+receipt_sha=$(digest "$receipt")
+[[ $(stage_images yes) == "$expected" && $(digest "$receipt") == "$receipt_sha" && $(wc -l <"$native/imports") -eq 2 ]]
+printf '%s\n' 'Authorized image staging, approval refusal and repeatable cache receipt checks passed.'

@@ -218,6 +218,49 @@ mail_media=$("${private_environment[@]}" bash "$script_dir/stage-recovery-mail.s
   </dev/null 3>&- 9>&-) || refuse mail_media_unverified
 [[ "$mail_media" == RECOVERY_MAIL=MEDIA_VERIFIED ]] || refuse mail_media_unverified
 
+# Generations carrying the native importer require its receipt for each local
+# restore claim. Node identity is live; a receipt for a replaced worker is stale.
+if jq -e 'any(.artifacts[]; .kind=="tool" and .name=="recovery-image-import")' \
+  "$workspace/platform-artifacts.json" >/dev/null; then
+  for storage in "$workspace/openbao-storage.json" "$workspace/mail-storage.json"; do
+    [[ $(jq -er '.storage_class' "$storage") == platform-recovery-local ]] || continue
+    cache_dir="$state/image-cache"
+    private_dir "$cache_dir" || refuse image_cache_unverified
+    node=$(jq -er '.node' "$storage")
+    image=$(jq -er '.image' "$storage")
+    kubectl=$(pinned_tool kubectl) || refuse image_cache_unverified
+    node_binding=$("${private_environment[@]}" "$kubectl" --kubeconfig "$worker_config" --request-timeout=12s \
+      get node "$node" -o json </dev/null 3>&- 9>&- |
+      jq -ce -L "$script_dir" --arg name "$node" '
+        include "recovery-local-storage";
+        select(.kind=="Node" and .metadata.name==$name and active and
+          (.metadata.uid|uid) and .status.nodeInfo.operatingSystem=="linux" and
+          (.status.nodeInfo.architecture|IN("amd64","arm64")) and
+          ([.status.conditions[] | select(.type=="Ready") | .status]==["True"])) |
+        {uid:.metadata.uid,architecture:.status.nodeInfo.architecture}
+      ') || refuse image_cache_unverified
+    node_uid=$(jq -er '.uid' <<<"$node_binding")
+    verified=no
+    for cached in "$cache_dir/$node_uid-"*.json; do
+      regular "$cached" 65536 && [[ -O "$cached" ]] || continue
+      permit_pin=${cached##*/"$node_uid"-}
+      permit_pin=${permit_pin%.json}
+      [[ "$permit_pin" =~ ^[a-f0-9]{64}$ ]] || continue
+      if jq -e --arg generation "$generation" --arg target "$target" --arg config "$expected_target" --arg permit "$permit_pin" \
+        --argjson binding "$node_binding" --arg node "$node" --arg image "$image" '
+        .schema==1 and .status=="target_images_cached" and .generation_sha256==$generation and
+        .target_id==$target and .target_config_sha256==$config and .permit_sha256==$permit and
+        .node_uid==$binding.uid and .node_name==$node and .architecture==$binding.architecture and
+        (.image_refs | type=="array" and index($image)!=null)
+      ' "$cached" >/dev/null; then
+        verified=yes
+        break
+      fi
+    done
+    [[ "$verified" == yes ]] || refuse image_cache_unverified
+  done
+fi
+
 # An authenticated private workload profile delegates only a scoped handoff.
 # Both artifacts must be admitted before decryption or cluster mutation.
 activation_assets=$(jq -er '

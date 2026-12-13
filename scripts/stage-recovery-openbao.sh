@@ -69,6 +69,11 @@ image=$(jq -er '.image' "$storage")
 [[ "$image" =~ ^[a-z0-9]+([.-][a-z0-9]+)*(:[0-9]{1,5})?(/[a-z0-9]+([._-][a-z0-9]+)*)+@sha256:[a-f0-9]{64}$ &&
    "${image#*@}" == "$image_digest" ]] || refuse
 [[ "sha256:$(artifact image "${image%@*}")" == "$image_digest" ]] || refuse
+pull_policy=IfNotPresent
+if [[ $(jq -er '.storage_class' "$storage") == platform-recovery-local ]] &&
+  jq -e 'any(.artifacts[]; .kind=="tool" and .name=="recovery-image-import")' "$catalog" >/dev/null; then
+  pull_policy=Never
+fi
 volume=$(jq -er '.volume' "$storage")
 uid=$(jq -er '.kube_system_uid' "$descriptor")
 api() { "$kubectl" --kubeconfig "$kubeconfig" --request-timeout=12s "$@" 3>&-; }
@@ -145,12 +150,12 @@ jq -nc --rawfile config "$work/server.hcl" '
   {apiVersion:"v1",kind:"ConfigMap",immutable:true,metadata:{name:"openbao-raft",namespace:"openbao-recovery"},
    data:{"server.hcl":$config}}
 ' | api create -f - >/dev/null || refuse
-jq -nc --arg image "$image" --arg gen "$generation" '
+jq -nc --arg image "$image" --arg gen "$generation" --arg pull_policy "$pull_policy" '
   {apiVersion:"v1",kind:"Pod",metadata:{name:"openbao",namespace:"openbao-recovery",
     annotations:{"recovery.platform.devantler.tech/generation":$gen}},spec:{
     restartPolicy:"Never",enableServiceLinks:false,automountServiceAccountToken:false,
     securityContext:{runAsNonRoot:true,runAsUser:100,runAsGroup:1000,fsGroup:1000,seccompProfile:{type:"RuntimeDefault"}},
-    containers:[{name:"openbao",image:$image,command:["/usr/bin/bao"],
+    containers:[{name:"openbao",image:$image,imagePullPolicy:$pull_policy,command:["/usr/bin/bao"],
       args:["server","-config=/recovery/server.hcl","-log-level=error"],
       securityContext:{allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}},
       resources:{requests:{cpu:"100m",memory:"384Mi"},limits:{memory:"1Gi"}},
@@ -169,7 +174,7 @@ api -n "$ns" get pod openbao -o json | jq -e --arg uid "$pod_uid" --slurpfile wa
   .metadata.deletionTimestamp==null and .status.phase=="Running" and
   .spec.enableServiceLinks==false and .spec.automountServiceAccountToken==false and (.spec.hostNetwork // false)==false and
   (.spec.initContainers // [])==[] and (.spec.ephemeralContainers // [])==[] and (.spec.containers|length)==1 and
-  (.spec.containers[0] | .image==$p.spec.containers[0].image and
+  (.spec.containers[0] | .image==$p.spec.containers[0].image and .imagePullPolicy==$p.spec.containers[0].imagePullPolicy and
     .command==$p.spec.containers[0].command and .args==$p.spec.containers[0].args and (.env // [])==[] and
     (.envFrom // [])==[] and .volumeMounts==$p.spec.containers[0].volumeMounts) and
   ([.spec.volumes[]|select(.name=="data")|.persistentVolumeClaim.claimName]==["openbao-data"]) and
