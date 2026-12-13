@@ -99,8 +99,11 @@ func (m management) enrollPortalBooking(ctx context.Context, dir, host, domain, 
 			return err
 		}
 		credentials, err = m.bookingAppPasswords(ctx, booking)
+		if err != nil {
+			return errConfiguration
+		}
 	}
-	if err != nil || len(credentials) != 1 {
+	if len(credentials) != 1 {
 		return errConfiguration
 	}
 	record, _ := credentials[0].(map[string]any)
