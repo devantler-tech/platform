@@ -55,7 +55,7 @@ func bindCNPGStreamingCutoverProof(cm object, database cnpgSource, cluster bench
 		!stageResourceMatches(benchmarkIdentity(cm), name, cnpgStreamingRecoveryJournalNamespace) ||
 		len(valueObject(cm, "data")) != 1 || len(encoded) > 24<<10 || json.Unmarshal([]byte(encoded), &record) != nil ||
 		record.Version != 1 || record.Database != database.Name || record.Phase != "verified-retained" || record.PendingResource != "" ||
-		!validBenchmarkOwner(record.Run, record.Source) || !inventoryTarget.MatchString(record.Node) ||
+		!record.validSourceBinding() || !inventoryTarget.MatchString(record.Node) ||
 		text(cm, "metadata", "annotations", cnpgStreamingRecoveryOwner) != record.Run+":"+record.Source ||
 		record.Cluster != cluster || !stageResourceMatches(cluster, database.Name, database.Namespace) ||
 		!stageResourceMatches(record.Standby, record.Standby.Name, database.Namespace) ||
@@ -118,7 +118,7 @@ func readCNPGStreamingCutoverJournal(ctx context.Context, c client, database cnp
 	if expected != nil && !sameCNPGStreamingRecovery(expected, &bound) {
 		return zero, noProof, errCNPGStreamingCutoverProof
 	}
-	first, err := readFinishedMigrationRunAttempt(ctx, c, record.Run, record.Source, true)
+	first, err := readFinishedMigrationRunAttempt(ctx, c, record.Run, record.workflowSource(), true)
 	if err != nil || first.Conclusion != "success" || first.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" {
 		return zero, noProof, errors.Join(err, errCNPGStreamingCutoverProof)
 	}

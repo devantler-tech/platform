@@ -141,8 +141,12 @@ func TestCNPGStreamingCutoverRequiresTheExactCompletedRecovery(t *testing.T) {
 	for _, trial := range []struct {
 		name   string
 		change func(*cnpgStreamingRecoveryRecord)
+		want   bool
 	}{
-		{name: "completed recovery"},
+		{name: "completed recovery", want: true},
+		{name: "completed rebound recovery", change: func(r *cnpgStreamingRecoveryRecord) { r.DispatchSource = strings.Repeat("b", 40) }, want: true},
+		{name: "invalid rebound dispatch", change: func(r *cnpgStreamingRecoveryRecord) { r.DispatchSource = "main" }},
+		{name: "redundant rebound dispatch", change: func(r *cnpgStreamingRecoveryRecord) { r.DispatchSource = r.Source }},
 		{name: "unfinished replay", change: func(r *cnpgStreamingRecoveryRecord) { r.Phase = "replay-released" }},
 		{name: "pending mutation", change: func(r *cnpgStreamingRecoveryRecord) { r.PendingResource = "replay" }},
 		{name: "different database instance", change: func(r *cnpgStreamingRecoveryRecord) { r.Cluster.UID = r.Standby.UID }},
@@ -180,10 +184,10 @@ func TestCNPGStreamingCutoverRequiresTheExactCompletedRecovery(t *testing.T) {
 				"annotations": object{cnpgStreamingRecoveryOwner: run + ":" + source},
 			}, "data": object{"record": string(encoded)}}
 			got, err := bindCNPGStreamingCutoverProof(cm, database, cluster, primary)
-			if (err == nil) != (trial.change == nil) || err == nil && (got.Run != run || got.Resources["backup"] != backup) {
+			if (err == nil) != trial.want || err == nil && (got.Run != run || got.Resources["backup"] != backup) {
 				t.Fatalf("unexpected proof admission: %v", err)
 			}
-			if trial.change != nil {
+			if !trial.want {
 				return
 			}
 			bound := captureCNPGStreamingRecovery(cm)
@@ -197,7 +201,7 @@ func TestCNPGStreamingCutoverRequiresTheExactCompletedRecovery(t *testing.T) {
 				run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
 					if data == nil && program == "gh" && slices.Equal(args, []string{"api", "repos/devantler-tech/platform/actions/runs/" + run + "/attempts/1"}) {
 						return json.Marshal(object{"id": 49044444444, "status": "completed", "conclusion": "success",
-							"head_sha": source, "head_branch": "main", "event": "workflow_dispatch", "run_attempt": 1,
+							"head_sha": r.workflowSource(), "head_branch": "main", "event": "workflow_dispatch", "run_attempt": 1,
 							"path": ".github/workflows/prepare-longhorn-v2-node.yaml"})
 					}
 					if data == nil && program == "kubectl" && len(args) >= 5 && args[2] == "get" {
