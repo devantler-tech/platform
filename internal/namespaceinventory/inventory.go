@@ -104,6 +104,8 @@ func ObserveEmailRecovery(ctx context.Context, client *http.Client, endpoint *ur
 }
 
 const openBaoAuditRestoreNamespacePrefix = "openbao-audit-restore-"
+
+// CorootPrometheusReplayNamespacePrefix identifies a run-owned Prometheus recovery namespace.
 const CorootPrometheusReplayNamespacePrefix = "coroot-prometheus-replay-"
 
 // ObserveOpenBaoAuditReplay reads every served namespaced kind and the exact
