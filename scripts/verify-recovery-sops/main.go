@@ -26,10 +26,10 @@ import (
 const maxDocument = 2 << 20
 
 var (
-	digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	classicAge    = regexp.MustCompile(`^age1[023456789ac-hj-np-z]{58}$`)
-	hybridAge     = regexp.MustCompile(`^age1pq1[023456789ac-hj-np-z]+$`)
-	invalidSource = errors.New("invalid or unverifiable source")
+	digestPattern    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	classicAge       = regexp.MustCompile(`^age1[023456789ac-hj-np-z]{58}$`)
+	hybridAge        = regexp.MustCompile(`^age1pq1[023456789ac-hj-np-z]+$`)
+	errInvalidSource = errors.New("invalid or unverifiable source")
 )
 
 func main() {
@@ -53,15 +53,15 @@ func main() {
 
 func proveSource(ctx context.Context, archive, expected, sops, identity string) error {
 	if !filepath.IsAbs(sops) || !filepath.IsAbs(identity) {
-		return invalidSource
+		return errInvalidSource
 	}
 	info, err := os.Lstat(identity)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() < 1 || info.Size() > 4096 {
-		return invalidSource
+		return errInvalidSource
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || stat.Uid != uint32(os.Geteuid()) || stat.Nlink != 1 {
-		return invalidSource
+		return errInvalidSource
 	}
 	docs, err := sourceDocuments(archive, expected)
 	if err != nil {
@@ -75,7 +75,7 @@ func proveSource(ctx context.Context, archive, expected, sops, identity string) 
 		// Native SOPS checks the encrypted document's MAC. Its output and
 		// diagnostics may contain recovered data and remain discarded.
 		if err := run.Run(); err != nil {
-			return invalidSource
+			return errInvalidSource
 		}
 	}
 	return nil
@@ -83,17 +83,17 @@ func proveSource(ctx context.Context, archive, expected, sops, identity string) 
 
 func sourceDocuments(archive, expected string) ([][]byte, error) {
 	if !filepath.IsAbs(archive) || !digestPattern.MatchString(expected) {
-		return nil, invalidSource
+		return nil, errInvalidSource
 	}
 	info, err := os.Lstat(archive)
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, invalidSource
+		return nil, errInvalidSource
 	}
 	file, err := os.Open(archive)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	return readSource(file, expected)
 }
 
@@ -120,13 +120,13 @@ func readSource(input io.Reader, expected string) ([][]byte, error) {
 		}
 		if header.Typeflag != tar.TypeReg || header.Name != name || seen[name] ||
 			header.Size < 1 || header.Size > maxDocument || total+header.Size > 32*maxDocument {
-			return nil, invalidSource
+			return nil, errInvalidSource
 		}
 		seen[name] = true
 		total += header.Size
 		data, err := io.ReadAll(archive)
 		if err != nil || !ageOnlyDocuments(data) {
-			return nil, invalidSource
+			return nil, errInvalidSource
 		}
 		hasProdBootstrap = hasProdBootstrap || strings.HasPrefix(name, "k8s/clusters/prod/bootstrap/")
 		docs = append(docs, data)
@@ -135,7 +135,7 @@ func readSource(input io.Reader, expected string) ([][]byte, error) {
 		return nil, err
 	}
 	if !hasProdBootstrap || hex.EncodeToString(hash.Sum(nil)) != expected {
-		return nil, invalidSource
+		return nil, errInvalidSource
 	}
 	return docs, nil
 }
@@ -197,7 +197,9 @@ func ageOnlyMetadata(meta *yaml.Node) bool {
 			ageFields[key.Value] = value.Value
 		}
 		recipient := ageFields["recipient"]
-		if !(classicAge.MatchString(recipient) || (len(recipient) == 1959 && hybridAge.MatchString(recipient))) ||
+		isClassic := classicAge.MatchString(recipient)
+		isHybrid := len(recipient) == 1959 && hybridAge.MatchString(recipient)
+		if (!isClassic && !isHybrid) ||
 			!strings.HasPrefix(ageFields["enc"], "-----BEGIN AGE ENCRYPTED FILE-----") {
 			return false
 		}

@@ -15,7 +15,7 @@ import (
 
 const restoredMailboxEndpoint = "http://127.0.0.1:8080"
 
-func verifyNativeMailVolume(ctx context.Context, store string) error {
+func verifyNativeMailVolume(ctx context.Context, store string) (resultErr error) {
 	marker := filepath.Join(store, ".private-mail-store-generation")
 	info, err := os.Lstat(marker)
 	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > 2 {
@@ -35,7 +35,11 @@ func verifyNativeMailVolume(ctx context.Context, store string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(work)
+	defer func() {
+		if err := os.RemoveAll(work); err != nil && resultErr == nil {
+			resultErr = errMailVolume
+		}
+	}()
 	config := filepath.Join(work, "config.json")
 	settings, err := json.Marshal(object{"@type": "RocksDb", "path": data, "bufferSize": 33554432, "cacheSize": 33554432})
 	if err != nil {

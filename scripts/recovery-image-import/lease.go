@@ -45,7 +45,7 @@ func lease(target, control, source, destination string, output io.Writer) error 
 	if err != nil {
 		return errTarget
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	config, info, err := requestImageLease(talos.WithNode(ctx, control), client.MachineClient, target, control, admin)
 	if err != nil {
 		return err

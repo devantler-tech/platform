@@ -192,7 +192,7 @@ func commitMailVolume(ctx context.Context, mount string, receipt mailVolumeRecei
 	if err != nil {
 		return "volume_inputs", err
 	}
-	defer volume.Close()
+	defer func() { _ = volume.Close() }()
 	if _, err := volume.Lstat(restoredMailVolume); !errors.Is(err, os.ErrNotExist) {
 		return "volume_occupied", errMailVolume
 	}

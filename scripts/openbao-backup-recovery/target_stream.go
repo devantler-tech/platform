@@ -178,7 +178,7 @@ func matchAPIObject(ctx context.Context, client *http.Client, endpoint, kind, na
 	if err != nil {
 		return false
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	var obj struct {
 		Kind     string `json:"kind"`
 		Metadata struct {

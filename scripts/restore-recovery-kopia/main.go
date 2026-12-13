@@ -47,7 +47,7 @@ func main() {
 	fmt.Println("RECOVERY_KOPIA=RESTORED_BYTES")
 }
 
-func restore(kopia, candidate, generation, passwordFile, volatile, encryptedStage string) (string, error) {
+func restore(kopia, candidate, generation, passwordFile, volatile, encryptedStage string) (stage string, resultErr error) {
 	if !hashPattern.MatchString(generation) || !filepath.IsAbs(kopia) ||
 		!privateDir(candidate) || !privateDir(volatile) || !privateDir(encryptedStage) || !onTmpfs(volatile) ||
 		containsPath(candidate, encryptedStage) || containsPath(encryptedStage, candidate) {
@@ -69,7 +69,7 @@ func restore(kopia, candidate, generation, passwordFile, volatile, encryptedStag
 	if err != nil {
 		return "inputs", err
 	}
-	defer secretRoot.Close()
+	defer func() { _ = secretRoot.Close() }()
 	password, err := privatePassword(secretRoot, relative)
 	if err != nil {
 		return "password", err
@@ -79,12 +79,20 @@ func restore(kopia, candidate, generation, passwordFile, volatile, encryptedStag
 	if err != nil {
 		return "workspace", err
 	}
-	defer os.RemoveAll(work)
+	defer func() {
+		if err := os.RemoveAll(work); err != nil && resultErr == nil {
+			stage, resultErr = "cleanup", err
+		}
+	}()
 	repository, err := os.MkdirTemp(encryptedStage, ".kopia-repository.")
 	if err != nil {
 		return "workspace", err
 	}
-	defer os.RemoveAll(repository)
+	defer func() {
+		if err := os.RemoveAll(repository); err != nil && resultErr == nil {
+			stage, resultErr = "cleanup", err
+		}
+	}()
 	if err := extractRepository(filepath.Join(candidate, "kopia-repository.tar"), repository, mail.ArchiveSHA); err != nil {
 		return "archive", err
 	}
@@ -120,9 +128,6 @@ func restore(kopia, candidate, generation, passwordFile, volatile, encryptedStag
 		}
 		return "restore", err
 	}
-	if err := errors.Join(os.RemoveAll(work), os.RemoveAll(repository)); err != nil {
-		return "cleanup", err
-	}
 	return "", nil
 }
 
@@ -155,7 +160,7 @@ func admittedMail(dir, expected string) (generationMail, error) {
 	if err != nil {
 		return m.Mail, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	b, err := io.ReadAll(io.LimitReader(f, 16385))
 	if err != nil || len(b) > 16384 {
 		return m.Mail, errRecovery
@@ -177,7 +182,7 @@ func privatePassword(root *os.Root, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, 4097))
 	if err != nil || len(data) == 0 || len(data) > 4096 || bytes.ContainsAny(data, "\x00\r\n") {
 		clear(data)
@@ -237,12 +242,12 @@ func extractRepository(archive, destination, expected string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	root, err := os.OpenRoot(destination)
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	hasher := sha256.New()
 	stream := io.TeeReader(f, hasher)
 	reader := tar.NewReader(stream)

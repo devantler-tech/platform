@@ -536,11 +536,12 @@ func main() {
 		fmt.Printf("OPENBAO_BACKUP_RESTORE=FAIL stage=%s\n", stage)
 		os.Exit(2)
 	}
-	if mode == "fixture" {
+	switch mode {
+	case "fixture":
 		fmt.Println("OPENBAO_BACKUP_FIXTURE=PASS")
-	} else if mode == "recover-kopia-password" {
+	case "recover-kopia-password":
 		fmt.Println("OPENBAO_KOPIA_CREDENTIAL=READY")
-	} else {
+	default:
 		fmt.Printf("OPENBAO_BACKUP_RESTORE=PASS records=%d version=%s\n", len(credentialPaths), serverVersion)
 	}
 }

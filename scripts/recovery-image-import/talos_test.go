@@ -114,7 +114,7 @@ func TestNativeImportAndReadback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			err = importArchives(ctx, machine.NewImageServiceClient(conn), []*archive{image})

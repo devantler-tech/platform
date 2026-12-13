@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"k8s.io/apimachinery/pkg/util/httpstream"
-	"k8s.io/apimachinery/pkg/util/httpstream/spdy"
 	"k8s.io/client-go/rest"
+	"k8s.io/streaming/pkg/httpstream"
+	"k8s.io/streaming/pkg/httpstream/spdy"
 )
 
 func TestTargetRestoreUsesAuthenticatedPortStream(t *testing.T) {
@@ -37,13 +37,17 @@ func TestTargetRestoreUsesAuthenticatedPortStream(t *testing.T) {
 					if mode == "wrong-cluster" {
 						uid = pod
 					}
-					fmt.Fprintf(w, `{"kind":"Namespace","metadata":{"name":"kube-system","uid":"%s"}}`, uid)
+					if _, err := fmt.Fprintf(w, `{"kind":"Namespace","metadata":{"name":"kube-system","uid":"%s"}}`, uid); err != nil {
+						t.Error("could not write the synthetic namespace")
+					}
 				case podPath:
 					uid := pod
 					if podReads.Add(1) > 1 && mode == "changed-pod" {
 						uid = cluster
 					}
-					fmt.Fprintf(w, `{"kind":"Pod","metadata":{"name":"openbao","uid":"%s"}}`, uid)
+					if _, err := fmt.Fprintf(w, `{"kind":"Pod","metadata":{"name":"openbao","uid":"%s"}}`, uid); err != nil {
+						t.Error("could not write the synthetic pod")
+					}
 				case podPath + "/portforward":
 					upgrades.Add(1)
 					if r.Method != http.MethodPost {
@@ -65,12 +69,12 @@ func TestTargetRestoreUsesAuthenticatedPortStream(t *testing.T) {
 						case "data":
 							go func() {
 								<-reply
-								defer stream.Close()
+								defer func() { _ = stream.Close() }()
 								request, err := http.ReadRequest(bufio.NewReader(stream))
 								if err != nil {
 									return
 								}
-								defer request.Body.Close()
+								defer func() { _ = request.Body.Close() }()
 								body, readErr := io.ReadAll(io.LimitReader(request.Body, int64(len(snapshot)+1)))
 								if request.Method != http.MethodPost || request.URL.Path != "/v1/sys/storage/raft/snapshot-force" ||
 									request.Header.Get("X-Vault-Token") != marker || readErr != nil || !bytes.Equal(body, snapshot) {

@@ -65,7 +65,7 @@ func boundedFile(path string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, errBundle
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	opened, err := file.Stat()
 	if err != nil || !os.SameFile(info, opened) {
 		return nil, errBundle
@@ -229,7 +229,7 @@ func run(args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	defer blobs.Close()
+	defer func() { _ = blobs.Close() }()
 	if args[0] == "bundle" {
 		bundle, err := newArchive(blobs, data, args[4], args[5])
 		if err != nil {
@@ -269,7 +269,7 @@ func run(args []string, output io.Writer) error {
 	if err != nil {
 		return errTarget
 	}
-	defer target.Close()
+	defer func() { _ = target.Close() }()
 	if err := importArchives(talos.WithNode(ctx, request.NodeIP), target.ImageClient, archives); err != nil {
 		return err
 	}

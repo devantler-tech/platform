@@ -64,7 +64,7 @@ func verifyPrivateCredential(role, targetID, configFile, credentialDir, namespac
 	if err != nil {
 		return time.Time{}, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	config, err := readTarget(targetID, file)
 	if err != nil {
 		return time.Time{}, err
@@ -86,7 +86,7 @@ func verifyTarget(targetID, configFile, readerDir, workerDir string) (time.Time,
 	if err != nil {
 		return time.Time{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	config, err := readTarget(targetID, f)
 	if err != nil {
 		return time.Time{}, err
@@ -254,7 +254,7 @@ func fetchNamespace(client *http.Client, config targetConfig, name string, statu
 	if err != nil {
 		return err
 	}
-	defer reply.Body.Close()
+	defer func() { _ = reply.Body.Close() }()
 	if reply.StatusCode != status {
 		return errors.New("unexpected response status")
 	}

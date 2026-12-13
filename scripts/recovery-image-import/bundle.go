@@ -115,7 +115,7 @@ func newArchive(blobs *os.Root, data catalog, ref, architecture string) (*archiv
 	}
 	var document imageDocument
 	err = readJSON(f, maxMetadata, &document)
-	f.Close()
+	_ = f.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +150,7 @@ func (a *archive) openBlob(digest string) (*os.File, int64, error) {
 	}
 	opened, err := f.Stat()
 	if err != nil || !os.SameFile(info, opened) || info.Size() != opened.Size() {
-		f.Close()
+		_ = f.Close()
 		return nil, 0, errBundle
 	}
 	return f, info.Size(), nil
@@ -161,7 +161,7 @@ func (a *archive) verifyBlob(entry descriptor, metadata any) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if size != entry.Size {
 		return errBundle
 	}
@@ -302,7 +302,7 @@ func (a *archive) writeTo(output io.Writer) error {
 			return err
 		}
 		if size != a.entries[digest].Size {
-			f.Close()
+			_ = f.Close()
 			return errBundle
 		}
 		path := "blobs/sha256/" + strings.TrimPrefix(digest, "sha256:")
@@ -314,7 +314,7 @@ func (a *archive) writeTo(output io.Writer) error {
 				err = fmt.Errorf("%w: blob changed during transfer", errBundle)
 			}
 		}
-		f.Close()
+		_ = f.Close()
 		if err != nil {
 			return err
 		}
