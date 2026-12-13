@@ -133,6 +133,7 @@ results:
       - pod-seccomp-unconfined
       - insecure
       - lookalike-namespace
+      - former-chaos-namespace
   - policy: validate-pod-security
     kind: Pod
     result: skip
@@ -148,7 +149,6 @@ results:
       - exempt-cdi
       - exempt-observability
       - exempt-velero
-      - exempt-chaos-mesh
       - exempt-ate-system
       - exempt-agentic-engineer
   - policy: validate-pod-security

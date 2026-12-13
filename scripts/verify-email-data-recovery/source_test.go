@@ -305,8 +305,8 @@ func TestTheCopyGetsTheRoomOfItsClaim(t *testing.T) {
 
 // The Pod that each overlay renders, not a fixture of one, is the serving source.
 func TestTheRenderedPodsAreTheServingSource(t *testing.T) {
-	for overlay, image := range map[string]string{"mail/server": fixtureImage, "mail": fixtureV1Image} {
-		output, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", "../../k8s/providers/hetzner/apps/"+overlay).Output()
+	for overlay, image := range map[string]string{"stalwart/server": fixtureImage, "stalwart": fixtureV1Image} {
+		output, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", "../../k8s/providers/hetzner/infrastructure/"+overlay).Output()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -324,7 +324,7 @@ func TestTheRenderedPodsAreTheServingSource(t *testing.T) {
 			}
 		}
 		pod, pvc, pv := proxyServingFixture()
-		if overlay == "mail" {
+		if image == fixtureV1Image {
 			_, pvc, pv = v1ServingFixture()
 		}
 		for _, container := range items(spec, "containers") {

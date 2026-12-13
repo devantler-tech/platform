@@ -244,6 +244,12 @@ disabled and policies scoped to a dedicated sign-in probe in the restore
 namespace. Those policies cover only the fixture gateway, broker, and identity
 listener. The existing denial probe retains its separate identity and access.
 
+When the rehearsal journal record is uncertain, run **Verify Portal Removal
+Rehearsal Journal Presence** on protected main with the confirmation
+`verify-portal-removal-journal-presence`. Read the encrypted operation result to
+distinguish a missing record from an unverified response. This preflight reads
+only metadata. The replay still verifies the credentials and bucket scope.
+
 The protected paired restore workflow can include removal replay when supplied
 with a signed portal release containing the fixture seeder and both approved
 bucket digests. Each digest is the SHA-256 of the account ID, a slash, and the

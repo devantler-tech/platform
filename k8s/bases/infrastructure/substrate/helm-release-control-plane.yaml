@@ -115,6 +115,29 @@ spec:
                 name: any
                 annotations:
                   helm.sh/resource-policy: keep
+          # Adopt the V2 claim after the guarded data copy has verified it.
+          # Restart RustFS without a second writer sharing its data directory.
+          - target:
+              group: apps
+              version: v1
+              kind: Deployment
+              name: rustfs
+              namespace: ate-system
+            patch: |
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: rustfs
+              spec:
+                strategy:
+                  $patch: replace
+                  type: Recreate
+                template:
+                  spec:
+                    volumes:
+                      - name: data
+                        persistentVolumeClaim:
+                          claimName: rustfs-data-v2
           # The chart renders its bucket-init Job as an ordinary release
           # object, and the Job's pod template carries the RustFS keys and
           # the aws-cli image. A Job's template is immutable, so an upgrade

@@ -23,7 +23,22 @@ FROM docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825f
 
 # Go's own release, pinned by digest; Renovate moves it. It must be at least
 # the highest `go` line of devantler-tech/monorepo's Go guards (1.26.11 today).
-FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS go-toolchain
+FROM docker.io/library/golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS go-toolchain
+
+FROM go-toolchain AS portfolio-memory-build
+WORKDIR /src
+COPY runtime-services/go.mod runtime-services/go.sum ./
+RUN go mod download
+COPY runtime-services/cmd/ ./cmd/
+COPY runtime-services/internal/ ./internal/
+RUN CGO_ENABLED=0 go test -mod=readonly ./... && \
+    CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-portfolio-memory ./cmd/portfolio-memory
+
+FROM scratch AS portfolio-memory
+COPY --from=portfolio-memory-build /kagent-portfolio-memory /usr/local/bin/kagent-portfolio-memory
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/kagent-portfolio-memory"]
+HEALTHCHECK NONE
 
 FROM go-toolchain AS go
 
@@ -64,14 +79,14 @@ RUN git -C /upstream apply --whitespace=error-all /tmp/native-lane.patch && \
 
 # ksail and the Flux CLI from their own release images, pinned by digest;
 # Renovate moves them. Both binaries are static, so they run on Alpine.
-FROM ghcr.io/devantler-tech/ksail:v7.217.33@sha256:c8f7988090decfde99eec9a1526f67e6222ccaae515f6aa2af96ce1bdbd874f5 AS ksail
-FROM ghcr.io/fluxcd/flux-cli:v2.10.1@sha256:0253c5c82a8d98858f33dfe722afdfde83aa17dce05571f5846c26ea40d71b50 AS flux
+FROM ghcr.io/devantler-tech/ksail:v7.217.51@sha256:e1d1d7d369d2ec704a3631298aab16c4bd37278b4ad11d238b032f099e07281a AS ksail
+FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74ae28c2866f8a1c8dfb39d0466122f AS flux
 
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS plugin
-ARG AGENT_PLUGINS_COMMIT=aa16d25028cf1427b498d700218707b25fd9788a
+ARG AGENT_PLUGINS_COMMIT=2b3c15cf3e676bc34d8da25eed54f2817e55391a
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 USER 0
 # hadolint ignore=DL3018
@@ -146,6 +161,9 @@ COPY --chmod=0644 codex-system.toml /etc/codex/config.toml
 RUN ln -s /tmp/codex-requirements.toml /etc/codex/requirements.toml
 COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 codex /usr/local/sbin/codex
+COPY --chmod=0644 lane-bootstrap /opt/kagent-lane/bootstrap
+RUN install -d -m 0755 /opt/agent-plugins && \
+    ln -s /data/kagent/agentic-engineering /opt/agent-plugins/agentic-engineering
 COPY --chmod=0644 kubeconfig /opt/kagent-lane/kubeconfig
 ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
 USER 65532:65532
@@ -171,6 +189,7 @@ COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/
 RUN mkdir -p /usr/local/libexec/claude-code && \
     mv /usr/local/bin/claude /usr/local/libexec/claude-code/claude
 COPY --chmod=0755 claude /usr/local/bin/claude
+COPY --chmod=0644 lane-bootstrap /opt/kagent-lane/bootstrap
 COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact
 # The wrapper clones the monorepo with git and edits the plugin registry with jq.

@@ -8,6 +8,8 @@ resources:
   - fleetdm/
   # Production analytics, including its database and one-shot provisioning.
   - umami/
+  # Testkube needs CloudNativePG and External Secrets before it can start.
+  - testkube/
   # Apply the OIDC-dependent release with the Gateway. Its namespace, signed
   # source, policy and route remain in controllers, which must finish first.
   - ../../../bases/infrastructure/ksail-operator/
@@ -55,6 +57,9 @@ resources:
   # keep serving while it waits for the token.
   - ../../../bases/infrastructure/external-dns/
   - openbao/seed/
+  # Mint the shared Crossplane credentials after the OpenBao bootstrap Job.
+  # ProviderConfig objects wait for the provider CRDs in the next stages.
+  - ../../../bases/infrastructure/openbao/provider-credentials/
   # Retain replacement snapshot storage before any Job starts consuming it.
   # The original claim remains intact throughout recovery (#5376).
   - openbao/backup-recovery/

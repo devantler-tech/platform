@@ -98,7 +98,7 @@ func assertActivatedCustomerAgentTokens(t *testing.T, fixture nativeFixture) {
 
 func nativeDexConfiguration(t *testing.T) (string, map[string]any) {
 	t.Helper()
-	manifest, err := os.ReadFile("../../../k8s/providers/hetzner/apps/customer-identity/helm-release-dex.yaml")
+	manifest, err := os.ReadFile("../../../k8s/bases/apps/customer-identity/helm-release-dex.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

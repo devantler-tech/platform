@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClickHouseServingPeerVerifiesAllReplicatedTablesDuringOneMemberStop(t *testing.T) {
@@ -18,25 +19,36 @@ func TestClickHouseServingPeerVerifiesAllReplicatedTablesDuringOneMemberStop(t *
 		ReadOnly: "0", SessionExpired: "0", PartsToCheck: "0", DelaySeconds: "0", LostParts: "0",
 		ActiveReplicas: 1, TotalReplicas: 2, QueueErrorAbsent: 1, KeeperErrorAbsent: 1,
 	}
-	if !corootClickHousePeerReplicasWritable(member, tables, []corootClickHouseReplica{healthy}) {
-		t.Fatal("the independently verified member must be allowed to serve while its peer is stopped")
+	if err := verifyCorootClickHousePeerReplicasWritable(member, tables, []corootClickHouseReplica{healthy}); err != nil {
+		t.Fatalf("the independently verified member must be allowed to serve while its peer is stopped: %v", err)
 	}
 	readOnly := healthy
 	readOnly.ReadOnly = "1"
 	foreign := healthy
 	foreign.Replica = "coroot-clickhouse-shard-0-0"
-	for _, replicas := range [][]corootClickHouseReplica{{readOnly}, {foreign}, {healthy, healthy}} {
-		if corootClickHousePeerReplicasWritable(member, tables, replicas) {
-			t.Fatal("a read-only, foreign or duplicated replica cannot prove the surviving member's service")
+	for _, trial := range []struct {
+		replicas []corootClickHouseReplica
+		reason   string
+	}{
+		{[]corootClickHouseReplica{readOnly}, "read-only or lacks a healthy Keeper session"},
+		{[]corootClickHouseReplica{foreign}, "unexpected table or Keeper identity"},
+		{[]corootClickHouseReplica{healthy, healthy}, "unexpected table or Keeper identity"},
+	} {
+		if err := verifyCorootClickHousePeerReplicasWritable(member, tables, trial.replicas); err == nil || !strings.Contains(err.Error(), trial.reason) {
+			t.Fatalf("the serving peer check did not report %q: %v", trial.reason, err)
 		}
 	}
 	tables = append(tables, corootClickHouseTable{Database: "fixture", Name: "metrics", Engine: "ReplicatedMergeTree"})
-	if corootClickHousePeerReplicasWritable(member, tables, []corootClickHouseReplica{healthy}) {
-		t.Fatal("every replicated table must have current serving proof")
+	if err := verifyCorootClickHousePeerReplicasWritable(member, tables, []corootClickHouseReplica{healthy}); err == nil ||
+		!strings.Contains(err.Error(), "replicated tables lack current proof") {
+		t.Fatalf("every replicated table must have current serving proof: %v", err)
 	}
 }
 
 func TestClickHouseRecoveryRequiresStablePeerReadbackAcrossSQL(t *testing.T) {
+	oldPoll := readinessPoll
+	readinessPoll = time.Millisecond
+	t.Cleanup(func() { readinessPoll = oldPoll })
 	record := clickHouseCutoverFixture(t)
 	record.AttemptRun = "12345678903"
 	cohort := record.Stage.Before
@@ -50,6 +62,8 @@ func TestClickHouseRecoveryRequiresStablePeerReadbackAcrossSQL(t *testing.T) {
 		quietKeeperError   bool
 		activeIdentity     string
 		expectVerifiedPeer bool
+		queueCase          string
+		wantQueueReads     int
 	}{
 		{name: "same storage recovered", expectVerifiedPeer: true},
 		{name: "restart during SQL", restartAcrossSQL: true},
@@ -57,6 +71,11 @@ func TestClickHouseRecoveryRequiresStablePeerReadbackAcrossSQL(t *testing.T) {
 		{name: "quiet Keeper reads while selected member is stopped", selectedStopped: true, quietKeeperError: true, expectVerifiedPeer: true},
 		{name: "single active identity before stopping is refused", quietKeeperError: true},
 		{name: "single active identity must be the serving peer", selectedStopped: true, quietKeeperError: true, activeIdentity: cohort.Members[0].Pod.Name},
+		{name: "young queued fetch drains before admitting the peer", queueCase: "young fetch", wantQueueReads: 2, expectVerifiedPeer: true},
+		{name: "fetch failure never admits the peer", queueCase: "failed fetch", wantQueueReads: 1},
+		{name: "postponed storage merge never admits the peer", queueCase: "postponed merge", wantQueueReads: 1},
+		{name: "empty task view cannot override still-queued replica state", queueCase: "no tasks", wantQueueReads: 1},
+		{name: "peer restart during fetch wait is refused", queueCase: "young fetch", wantQueueReads: 2, restartAcrossSQL: true},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			record := record
@@ -73,7 +92,7 @@ func TestClickHouseRecoveryRequiresStablePeerReadbackAcrossSQL(t *testing.T) {
 			if trial.changeProvider {
 				valueObject(objects["persistentvolume"], "spec", "csi")["volumeHandle"] = "987"
 			}
-			podReads, sqlReads := 0, 0
+			podReads, sqlReads, queueReads := 0, 0, 0
 			c := client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
 				if input != nil || program != "kubectl" || len(args) < 4 {
 					t.Fatalf("unexpected recovery operation: %s %v", program, args)
@@ -99,12 +118,41 @@ func TestClickHouseRecoveryRequiresStablePeerReadbackAcrossSQL(t *testing.T) {
 							row.LogMaximum, row.LogPointer = 51, 52
 							row.LastQueueUpdateUnix, row.KeeperReadAtUnix = 96, 100+uint64(sqlReads)
 						}
+						if trial.queueCase != "" {
+							row.QueueErrorAbsent, row.QueueErrorCode = 0, 999
+							row.ActiveReplicas, row.ActiveReplicaNames = 2, []string{cohort.Members[0].Pod.Name, cohort.Members[1].Pod.Name}
+							row.LogMaximum, row.LogPointer = 51, 52
+							row.LastQueueUpdateUnix, row.KeeperReadAtUnix = 101, 110+uint64(sqlReads)
+							row.QueueDepth, row.FutureParts = "0", "0"
+							if queueReads < 2 {
+								row.QueueDepth = "1"
+							}
+						}
 						return append(mustClickHouseJSON(t, row), '\n'), nil
 					case corootClickHouseKeeperErrorQuery:
-						if !trial.quietKeeperError {
+						if !trial.quietKeeperError && trial.queueCase == "" {
 							t.Fatal("an error-free queue needs no error ledger")
 						}
+						if trial.queueCase != "" {
+							return mustClickHouseJSON(t, corootClickHouseKeeperError{LastErrorUnix: 100, ReadAtUnix: 110 + uint64(sqlReads)}), nil
+						}
 						return mustClickHouseJSON(t, corootClickHouseKeeperError{LastErrorUnix: 100, ReadAtUnix: 100 + uint64(sqlReads)}), nil
+					case corootClickHouseQueueQuery:
+						queueReads++
+						switch trial.queueCase {
+						case "young fetch":
+							if queueReads == 1 {
+								return []byte(`{"Kind":"GET_PART","Pending":"1","Executing":"1","Failed":"0","Tries":1,"Postponed":0,"OldestUnix":112,"ObservedUnix":113,"ErrorCodes":[0],"PostponeReasons":["NONE"]}`), nil
+							}
+						case "failed fetch":
+							return []byte(`{"Kind":"GET_PART","Pending":"1","Executing":"0","Failed":"1","Tries":2,"Postponed":0,"OldestUnix":112,"ObservedUnix":113,"ErrorCodes":[210],"PostponeReasons":["NONE"]}`), nil
+						case "postponed merge":
+							return []byte(`{"Kind":"MERGE_PARTS","Pending":"1","Executing":"0","Failed":"0","Tries":0,"Postponed":9,"OldestUnix":90,"ObservedUnix":113,"ErrorCodes":[0],"PostponeReasons":["PART_SIZE_LIMIT"]}`), nil
+						case "no tasks":
+						default:
+							t.Fatal("the certified peer needed no extra queue reads")
+						}
+						return nil, nil
 					}
 					t.Fatalf("unexpected query during recovery: %s", args[len(args)-1])
 				}
@@ -126,10 +174,16 @@ func TestClickHouseRecoveryRequiresStablePeerReadbackAcrossSQL(t *testing.T) {
 			}}
 			journal := corootClickHouseCutoverJournal{client: c, record: record}
 			peer, err := journal.readVerifiedServingPeer(t.Context(), true)
+			if queueReads != trial.wantQueueReads {
+				t.Fatalf("read the task queue %d times, want %d: %v", queueReads, trial.wantQueueReads, err)
+			}
 			if trial.expectVerifiedPeer {
 				wantSQL := 2
 				if trial.quietKeeperError {
 					wantSQL = 5
+				}
+				if trial.queueCase != "" {
+					wantSQL = 13
 				}
 				if err != nil || peer.Process.StartedAt != restarted || podReads != 2 || sqlReads != wantSQL {
 					t.Fatalf("expected a restarted peer verified around both SQL reads: %v", err)

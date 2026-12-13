@@ -10,7 +10,7 @@ respect, and what to retire later.
 
 A 1.x server cannot use a 0.16 store, and damages one by opening it. So production
 moves to a new claim in one start (#5387), and the old claim is kept. The overlay
-`k8s/providers/hetzner/apps/mail` is that start.
+`k8s/providers/hetzner/infrastructure/stalwart` is that start.
 
 ## What the one start did
 

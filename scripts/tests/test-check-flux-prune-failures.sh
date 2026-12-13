@@ -100,6 +100,11 @@ multi="$(events_file multi \
   "$(event infrastructure PruneFailed "${digest}" $'Namespace/retired delete failed: forbidden\nConfigMap/observability/old-dashboard delete failed: forbidden')")"
 expect_fail 'several objects' "${multi}" 'could not delete Namespace/retired, ConfigMap/observability/old-dashboard' >/dev/null
 
+stalwart_failure="$(events_file stalwart \
+  "$(event infrastructure-services PruneFailed "${digest}" 'Service/mail/old-smtp delete failed: denied')" \
+  "${success_apps}")"
+expect_fail 'Stalwart failed prune' "${stalwart_failure}" 'Flux layer infrastructure-services could not delete Service/mail/old-smtp' >/dev/null
+
 # 4. A failed prune from an earlier deploy's revision does not fail this one.
 older_failure="$(events_file older \
   "$(event apps PruneFailed "${older}" 'HTTPRoute/apps/whoami delete failed: denied')" "${success_apps}")"

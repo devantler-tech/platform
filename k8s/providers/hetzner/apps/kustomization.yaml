@@ -4,7 +4,6 @@ kind: Kustomization
 resources:
   - ../../../bases/apps/
   - tenants/
-  - mail/
   # Bulwark, the company mailbox's webmail (#6662): a third-party app, so
   # production only (ADR 0016), at mail.${domain} behind GitHub SSO.
   - bulwark/
@@ -14,25 +13,11 @@ resources:
   - actual-budget/persistent-volume-claim-data-v2.yaml
   # The GitHub token broker (octo-sts, devantler-tech/monorepo ADR 0020): a
   # third-party app, so production only (ADR 0016).
-  - github-broker/
-  - ../../../bases/apps/github-credentials/crossplane/
-  # Prod-only tenant: the Anthropic organization (workspaces, service accounts
-  # and federation), declared in devantler-tech/anthropic and reconciled by
-  # provider-anthropic, whose CRDs the infrastructure layer installs
-  # (providers/hetzner/apps/anthropic/).
-  - anthropic/
-  # Prod-only tenant: the Healthchecks.io checks, declared in
-  # devantler-tech/healthchecks and reconciled by provider-healthchecks, whose
-  # CRDs the infrastructure layer installs (providers/hetzner/apps/healthchecks/).
-  - healthchecks/
+  - ../../../bases/apps/github-credentials/
   # OpenBao configuration as Crossplane managed resources (platform#7304),
   # reconciled by upbound-provider-vault, whose CRDs the infrastructure layer
   # installs. Prod-only, like the provider.
   - openbao/
-  # Umami's teams, websites and logins as managed resources of
-  # devantler-tech-provider-umami, whose CRDs the infrastructure layer installs
-  # (monorepo#5328). Prod-only, like the provider.
-  - umami/
   - agent-schedules/
 components:
   - ../../../bases/components/annotations-transformers

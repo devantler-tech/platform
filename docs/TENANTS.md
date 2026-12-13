@@ -19,19 +19,24 @@ identity.
 
 | Type | Shared registration | Production selection |
 | --- | --- | --- |
-| Infrastructure | [AWS, UniFi, and GitHub](../k8s/bases/infrastructure/tenants/) | [Hetzner infrastructure tenants](../k8s/providers/hetzner/infrastructure/tenants/) |
+| Infrastructure | [Infrastructure tenant registrations](../k8s/bases/infrastructure/tenants/) | [Hetzner infrastructure tenants](../k8s/providers/hetzner/infrastructure/tenants/) |
 | Applications | [App tenants](../k8s/bases/apps/tenants/) | [Hetzner app tenants](../k8s/providers/hetzner/apps/tenants/) |
 
 Flux applies `infrastructure` first so the Crossplane provider APIs are ready.
-Production waits for `infrastructure-tenants` before applying `apps`. The
-local target applies `apps` directly after `infrastructure`. When a tenant
-artifact itself needs a specific infrastructure resource, declare the
-dependency on that tenant's Flux Kustomization.
+Production reconciles the Anthropic, AWS, GitHub, Healthchecks.io, and UniFi
+registrations and credentials in `infrastructure-tenants` before
+`infrastructure-services` and `apps`. The tenant stage owns tenant configuration
+and access. Platform services own their workloads and mail-specific access
+policies in their own stage. The local target applies `apps` directly after
+`infrastructure`.
+The same stage applies the Umami analytics configuration after the service is
+ready. When a tenant artifact needs a specific infrastructure resource,
+declare the dependency on that tenant's Flux Kustomization.
 
 Keep identities and manifests shared in bases. Provider overlays select the
 tenants they can run and carry environment-specific patches. Docker leaves
-infrastructure tenants opt-in. Cloudflare’s [OpenTofu bootstrap](https://github.com/devantler-tech/cloudflare)
-supplies account and DNS resources before Flux starts.
+infrastructure tenants opt-in. Cloudflare's OpenTofu bootstrap supplies account
+and DNS resources before Flux starts. [Cloudflare bootstrap](https://github.com/devantler-tech/cloudflare)
 
 There are two halves to onboarding, in two repos:
 

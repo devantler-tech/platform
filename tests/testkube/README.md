@@ -30,21 +30,14 @@ for that token, tests exchange and authorization against the live broker, and
 revokes the scoped installation token. The result retains only the checked
 commit and verdicts.
 
-## Flux test layers
+## Production tests
 
-| Test Kustomization | Deployment dependency | Test overlay |
-| --- | --- | --- |
-| `bootstrap-tests` | `bootstrap` | [Production bootstrap tests](../../k8s/clusters/prod/bootstrap/tests) |
-| `infrastructure-controllers-tests` | `infrastructure-controllers` | [Hetzner controller tests](../../k8s/providers/hetzner/infrastructure/controllers/tests) |
-| `infrastructure-tests` | `infrastructure` | [Hetzner infrastructure tests](../../k8s/providers/hetzner/infrastructure/tests) |
-| `apps-tests` | `apps` | [Hetzner apps tests](../../k8s/providers/hetzner/apps/tests) |
-
-The [production cluster](../../k8s/clusters/prod) declares the Flux
-Kustomizations alongside the other production layers. All four depend on the
-[Testkube controller](../../k8s/providers/hetzner/infrastructure/controllers/testkube).
-Flux waits for an authenticated PostgreSQL query and the artifact storage
-credentials before starting the runner. The deployment layers keep their
-existing readiness gates.
+The [production test Kustomization](../../k8s/clusters/prod/flux-kustomization-apps-tests.yaml)
+applies the [TestWorkflow and scheduler](../../k8s/providers/hetzner/apps/tests)
+once `apps` is Ready. The `infrastructure-services` stage starts the
+[Testkube runner](../../k8s/providers/hetzner/infrastructure/testkube/runtime)
+after `infrastructure` completes an authenticated PostgreSQL query and
+readies the artifact storage credentials.
 
 The production scheduler reads the ready `apps-tests` OCI revision on each
 pass. It submits a run only when Testkube has no execution tagged with that

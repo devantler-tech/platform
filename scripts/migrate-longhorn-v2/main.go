@@ -78,6 +78,8 @@ func main() {
 		authorization = authorizeCorootClickHouseObservation(os.Getenv)
 	case observeCorootPrometheusOperation:
 		authorization = authorizeCorootPrometheusObservation(os.Getenv)
+	case corootPrometheusStageOperation:
+		_, _, authorization = authorizeCorootPrometheusStage(os.Getenv)
 	case observeCorootApplicationOperation:
 		authorization = authorizeCorootApplicationObservation(os.Getenv)
 	case observeSPIREOrphan, retireSPIREOrphan:
@@ -90,6 +92,14 @@ func main() {
 		authorization = authorizeRustFSObservation(os.Getenv)
 	case rustFSStageOperation:
 		_, authorization = authorizeRustFSStage(os.Getenv)
+	case rustFSCopyOperation, rustFSResumeOperation, rustFSRestoreOperation:
+		_, authorization = authorizeRustFSCopy(os.Getenv)
+	case rustFSAdoptionOperation:
+		_, authorization = authorizeRustFSAdoption(os.Getenv)
+	case rustFSReplayObserveOperation, rustFSReplayOperation:
+		_, authorization = authorizeRustFSReplay(os.Getenv, operation)
+	case rustFSReplayRecoveryOperation:
+		_, authorization = authorizeRustFSReplayRecovery(os.Getenv)
 	case observeLaneStoreOperation, backupLaneStoreOperation:
 		_, authorization = authorizeLaneStoreBackup(os.Getenv, operation)
 	case observeOpenBaoAuditArchiveOperation:
@@ -575,6 +585,19 @@ func main() {
 			history.Time, history.Digest, confirmation)
 		return
 	}
+	if operation == corootPrometheusStageOperation {
+		at, confirmation, err := authorizeCorootPrometheusStage(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = runCorootPrometheusStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), at, confirmation)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("PROMETHEUS_V2_STAGE=VERIFIED size=20Gi replicaDomains=3 original=UNCHANGED")
+		return
+	}
 	if operation == fleetDMMySQLObservationOperation {
 		c := client{run: execute, context: "admin@prod"}
 		digest, err := observeFleetDMMySQL(ctx, c, os.Getenv("LONGHORN_FLEETDM_OBSERVATION_SOURCE"))
@@ -606,6 +629,57 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("RUSTFS_V2_STAGE=VERIFIED size=10Gi target=DETACHED original=UNCHANGED")
+		return
+	}
+	if operation == rustFSCopyOperation || operation == rustFSResumeOperation || operation == rustFSRestoreOperation {
+		input, err := authorizeRustFSCopy(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			if operation == rustFSRestoreOperation {
+				err = runRustFSOriginalRestore(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), input)
+			} else {
+				err = runRustFSCopy(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), input)
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if operation == rustFSRestoreOperation {
+			fmt.Println("RUSTFS_ORIGINAL_SERVING=VERIFIED authenticatedObjectRead=VERIFIED destination=DETACHED")
+		} else {
+			fmt.Println("RUSTFS_V2_SERVING=VERIFIED replicaDomains=3 authenticatedObjectRead=VERIFIED original=RETAINED")
+		}
+		return
+	}
+	if operation == rustFSAdoptionOperation {
+		copyRun, err := authorizeRustFSAdoption(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = c.adoptRustFSRelease(ctx, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), copyRun,
+				os.Getenv("LONGHORN_RUSTFS_ADOPTION_DIGEST"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("RUSTFS_V2_TEMPLATE=DECLARATIVE application=HEALTHY backup=ENROLLED original=RETAINED")
+		return
+	}
+	if operation == rustFSReplayObserveOperation || operation == rustFSReplayOperation {
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		if err := dispatchRustFSReplay(ctx, c, operation); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == rustFSReplayRecoveryOperation {
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		if err := recoverRustFSReplayRetirement(ctx, c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 	if operation == observeLaneStoreOperation || operation == backupLaneStoreOperation {

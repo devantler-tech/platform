@@ -57,16 +57,8 @@ func emptyV2FilesystemProbe(metadata object, node, claim, image string, identity
 		"apiVersion": "v1", "kind": "Pod",
 		"metadata": metadata,
 		"spec": object{
-			"nodeSelector": object{"kubernetes.io/hostname": node},
-			// This is the exact preference installed by prefer-baseline-nodes
-			// on older probes. Declaring it also keeps new probes identical.
-			"affinity": object{"nodeAffinity": object{
-				"preferredDuringSchedulingIgnoredDuringExecution": []any{
-					object{"weight": float64(100), "preference": object{
-						"matchExpressions": []any{object{"key": "ksail.io/autoscaled", "operator": "DoesNotExist"}},
-					}},
-				},
-			}},
+			"nodeSelector":  object{"kubernetes.io/hostname": node},
+			"affinity":      storageBaselineNodePreference(),
 			"restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
 			"activeDeadlineSeconds": float64(720), "hostUsers": false,
 			"securityContext": object{
@@ -91,4 +83,15 @@ func emptyV2FilesystemProbe(metadata object, node, claim, image string, identity
 			}},
 		},
 	}
+}
+
+// Match prefer-baseline-nodes so admission does not change the reviewed shape.
+func storageBaselineNodePreference() object {
+	return object{"nodeAffinity": object{
+		"preferredDuringSchedulingIgnoredDuringExecution": []any{
+			object{"weight": float64(100), "preference": object{
+				"matchExpressions": []any{object{"key": "ksail.io/autoscaled", "operator": "DoesNotExist"}},
+			}},
+		},
+	}}
 }

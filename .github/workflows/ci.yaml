@@ -263,6 +263,7 @@ jobs:
               - '.github/workflows/ci.yaml'
               - 'k8s/bases/infrastructure/openbao/config/**'
               - 'k8s/bases/infrastructure/openbao/seed/**'
+              - 'k8s/bases/apps/customer-identity/**'
               - 'k8s/providers/hetzner/apps/customer-identity/**'
               - 'k8s/providers/hetzner/apps/openbao/**'
               - 'scripts/tests/customer-agent/**'
@@ -386,6 +387,7 @@ jobs:
               - 'scripts/tests/test-data-product-runtime-digests.sh'
               - 'scripts/verify-data-product-rollout.sh'
               - 'scripts/tests/test-oauth2-proxy-sso-redirects.sh'
+              - 'scripts/flux-render.lib.sh'
               - 'scripts/tests/test-customer-login-navigation.sh'
               - 'scripts/tests/longhorn-ui-readonly/**'
               - 'scripts/tests/test-dex-theme-mount.sh'
@@ -1349,16 +1351,16 @@ jobs:
       # would otherwise drop silently (#2996).
       - name: 🔐 Validate Flux verification is in effect
         run: |
+          set -euo pipefail
           go test ./scripts/validate-flux-verify
-          go run ./scripts/validate-flux-verify \
-            ksail.prod.yaml \
-            k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml
+          flux_instance="$(kubectl kustomize k8s/clusters/prod/bootstrap/flux-instance)"
+          go run ./scripts/validate-flux-verify ksail.prod.yaml /dev/stdin <<<"${flux_instance}"
 
       - name: 🧩 Verify the exact reversible controller profile natively
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          shellcheck scripts/guard-controller-helm-profile.sh scripts/tests/test-controller-helm-profile.sh
+          shellcheck -x scripts/guard-controller-helm-profile.sh scripts/tests/test-controller-helm-profile.sh
           tool_dir="$(mktemp -d "$RUNNER_TEMP/flux-profile.XXXXXX")"
           archive="$tool_dir/flux-operator.tar.gz"
           curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 \
@@ -1676,9 +1678,9 @@ jobs:
 
           go test ./scripts/validate-matcher-efficacy
 
+          flux_instance="$(kubectl kustomize k8s/clusters/prod/bootstrap/flux-instance)"
           MATCHER_JSON="$(go run ./scripts/validate-matcher-efficacy --print-matcher \
-            ksail.prod.yaml \
-            k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml)"
+            ksail.prod.yaml /dev/stdin <<<"${flux_instance}")"
           # 🔴 DECODE AS JSON, never line-per-value. A matcher value may legitimately
           # contain a newline — a YAML literal block is valid for these fields — and a
           # line-based read would take only its first line, verifying against a
@@ -1996,7 +1998,7 @@ jobs:
           bash scripts/tests/test-data-product-rollout.sh
           shellcheck scripts/tests/test-data-product-runtime-digests.sh
           bash scripts/tests/test-data-product-runtime-digests.sh
-          shellcheck scripts/tests/test-oauth2-proxy-sso-redirects.sh
+          shellcheck -x scripts/tests/test-oauth2-proxy-sso-redirects.sh
           bash scripts/tests/test-oauth2-proxy-sso-redirects.sh
           shellcheck scripts/tests/test-customer-login-navigation.sh
           bash scripts/tests/test-customer-login-navigation.sh
@@ -3069,21 +3071,8 @@ jobs:
 
       - name: 🔗 Validate the pod-security exception still matches its mutation's scope
         if: needs.changes.outputs.k8s == 'true'
-        # The exception suppresses C-0016/C-0055 everywhere EXCEPT the fourteen
-        # namespaces its compensating mutation does not reach. #2824 happened because
-        # those two scopes drifted apart in silence, and the narrowing that fixed it
-        # left the agreement resting on a code comment. Both directions of drift read
-        # as compliance: a namespace added to the mutation's exclusions and not the
-        # exception re-creates the original defect, and one removed from the
-        # exclusions but left in the exception enforces controls where the mutation
-        # now runs, producing findings that are not real gaps.
-        #
-        # The comparison is NOT against the exclusion list: add-pod-security-context
-        # excludes sixteen namespaces, and two of them (cert-manager and keda)
-        # are reached by the by-name add-imageuid rule. Reading exclusions
-        # alone reports two false differences on a correct tree, and the natural way
-        # to silence that is to add them to the exception — the very drift this
-        # catches (#3224).
+        # Keep the Kubescape exception aligned with both Kyverno mutation rules.
+        # The separate image-UID rule provides pod security in cert-manager and keda.
         run: |
           bash scripts/guard-pod-security-exception-scope.sh
           bash scripts/tests/test-guard-pod-security-exception-scope.sh
@@ -3676,7 +3665,7 @@ jobs:
         run: |
           set -euo pipefail
           image=$(yq -er '.spec.values.image | .repository + ":" + .tag' \
-            k8s/providers/hetzner/apps/customer-identity/helm-release-dex.yaml)
+            k8s/bases/apps/customer-identity/helm-release-dex.yaml)
           [[ "$image" =~ ^ghcr\.io/devantler-tech/platform-dex:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]]
           docker_config=$(mktemp -d "$RUNNER_TEMP/portal-agent-registry.XXXXXXXX")
           trap 'rm -rf -- "$docker_config"' EXIT

@@ -3,7 +3,7 @@ apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
   # The bootstrap layer owns cluster-foundational resources that must exist
-  # BEFORE the infrastructure controllers reconcile: substitution variables
+  # BEFORE the infrastructure controllers reconcile: Flux and its CRDs, substitution variables
   # (variables-base / variables-cluster) and cluster-scoped PriorityClasses
   # (e.g. platform-critical, which Coroot's node-agent references). Everything
   # else dependsOn this (directly or transitively), so its contents are applied
@@ -13,7 +13,8 @@ metadata:
   namespace: flux-system
 spec:
   interval: 60m
-  timeout: 3m
+  # An upgrade rolls the Flux controllers, including kustomize-controller.
+  timeout: 10m
   retryInterval: 2m
   path: clusters/__CLUSTER__/bootstrap
   sourceRef:
@@ -24,6 +25,18 @@ spec:
     secretRef:
       name: sops-age
   wait: true
+  healthCheckExprs:
+    # FluxInstance records the observed generation on its Ready condition.
+    # Wait for the new Flux components and CRDs before applying later stages.
+    - apiVersion: fluxcd.controlplane.io/v1
+      kind: FluxInstance
+      failed: >-
+        has(status.conditions) && status.conditions.exists(c, c.type == 'Stalled' && c.status == 'True' &&
+        has(c.observedGeneration) && c.observedGeneration == metadata.generation)
+      current: >-
+        !has(metadata.deletionTimestamp) && has(status.conditions) &&
+        status.conditions.exists(c, c.type == 'Ready' && c.status == 'True' &&
+        has(c.observedGeneration) && c.observedGeneration == metadata.generation)
   prune: true
   # Immutable conflicts require an operator plan; individual Jobs opt into recreation.
   force: false

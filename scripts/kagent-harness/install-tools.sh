@@ -3,7 +3,7 @@ set -eu
 
 # Install from the pinned base image's Alpine release. Each final image
 # runs by its signed digest.
-apk add --no-cache bubblewrap coreutils curl github-cli jq nodejs npm perl socat yq-go
+apk add --no-cache bubblewrap coreutils curl github-cli jq nodejs npm perl procps-ng socat yq-go
 gh --version
 jq --version
 yq --version

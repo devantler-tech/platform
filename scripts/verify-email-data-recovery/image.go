@@ -128,7 +128,7 @@ func publishedV1Server(publisher io.Reader) error {
 }
 
 func loadRecoveryImage() (string, error) {
-	declaration, err := os.Open("k8s/bases/apps/mail/administration/kustomization.yaml")
+	declaration, err := os.Open("k8s/bases/infrastructure/stalwart/administration/kustomization.yaml")
 	if err != nil {
 		return "", errors.New("image-declaration")
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 )
 
@@ -26,7 +27,7 @@ func resumeCorootClickHouseCutover(ctx context.Context, c client, run string, in
 		return journal.record, err
 	}
 	if err := journal.refreshServingPeer(ctx); err != nil {
-		return journal.record, err
+		return journal.record, fmt.Errorf("requalify the serving ClickHouse peer: %w", err)
 	}
 	return journal.execute(ctx, disks)
 }
@@ -114,7 +115,7 @@ func (j *corootClickHouseCutoverJournal) nextCutoverStep(ctx context.Context, di
 		asset = "claim-binding-created"
 	case "claim-binding-created":
 		if err := j.proveFences(ctx); err != nil {
-			return err
+			return fmt.Errorf("prove the ClickHouse Pod and claim admission fences: %w", err)
 		}
 		next := j.record
 		next.Phase = "fences-verified"

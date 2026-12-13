@@ -1,6 +1,8 @@
 package namespaceinventory
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -16,63 +18,20 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+
+	"github.com/devantler-tech/platform/internal/strictjson"
 )
 
-var credentialPath = regexp.MustCompile(`^/dev/shm/longhorn-namespace-inventory\.[A-Za-z0-9]+/kubeconfig$`)
 var benchmarkCredentialPath = regexp.MustCompile(`^/dev/shm/longhorn-v2\.[A-Za-z0-9]+/kubeconfig$`)
 var sourcePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 var runPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 var cnpgNameRecoveryPattern = regexp.MustCompile(`^(recover-(?:umami|wedding|provider-cnpg)-standby-name):((?:umami|wedding|customer-identity|business-site-portal)-db)-[1-9][0-9]*:([1-9][0-9]{0,18}):[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[1-9][0-9]{0,18}:[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[1-9][0-9]{0,18})?$`)
 
-// Dispatch is the verified source commit and run of a protected observation.
-type Dispatch struct{ Source, Run string }
-
-// AuthorizeProtectedDispatch accepts only the confirmed first attempt of the
-// observation workflow on main, on a GitHub-hosted runner.
-func AuthorizeProtectedDispatch(getenv func(string) string) (Dispatch, error) {
-	for key, want := range map[string]string{
-		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
-		"GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted",
-		"GITHUB_WORKFLOW_REF":        "devantler-tech/platform/.github/workflows/observe-longhorn-namespace-inventory.yaml@refs/heads/main",
-		"LONGHORN_NAMESPACE_CONFIRM": "observe-longhorn-namespace-inventory",
-	} {
-		if getenv(key) != want {
-			return Dispatch{}, errors.New("protected namespace observation dispatch is unverified")
-		}
-	}
-	if !sourcePattern.MatchString(getenv("GITHUB_SHA")) || !runPattern.MatchString(getenv("GITHUB_RUN_ID")) {
-		return Dispatch{}, errors.New("namespace observation source and run are required")
-	}
-	return Dispatch{getenv("GITHUB_SHA"), getenv("GITHUB_RUN_ID")}, nil
-}
-
-// LoadProtectedClient reads only the private memory-backed credential created
-// by the confirmed first-attempt workflow. It never loads an ambient context,
-// credential file named by kubeconfig content, or authentication plugin.
-func LoadProtectedClient(getenv func(string) string) (*http.Client, *url.URL, error) {
-	if _, err := AuthorizeProtectedDispatch(getenv); err != nil {
-		return nil, nil, err
-	}
-	path := getenv("KUBECONFIG")
-	if !credentialPath.MatchString(path) || filepath.Clean(path) != path {
-		return nil, nil, errors.New("fixed memory-backed kubeconfig is required")
-	}
-	raw, err := readPrivateKubeconfig(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	config, err := clientcmd.Load(raw)
-	if err != nil {
-		return nil, nil, errors.New("protected kubeconfig could not be decoded")
-	}
-	return newProductionClient(config)
-}
-
 var emailRecoveryCredentialPath = regexp.MustCompile(`^/dev/shm/email-data-recovery\.[A-Za-z0-9]+/kubeconfig$`)
 
 // LoadEmailRecoveryClient reads only the private memory-backed credential of
-// the confirmed first-attempt Email recovery dispatch. It shares credential
-// validation, never authorization, with the benchmark observer.
+// the confirmed first-attempt Email recovery dispatch. It validates the
+// dispatch before loading its explicitly scoped client configuration.
 func LoadEmailRecoveryClient(getenv func(string) string) (*http.Client, *url.URL, error) {
 	for key, want := range map[string]string{
 		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
@@ -143,6 +102,18 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		if fields == nil || fields[1] != originalRun || originalRun == getenv("GITHUB_RUN_ID") {
 			return nil, nil, errors.New("protected OpenBao audit replay recovery inventory is unverified")
 		}
+	case getenv("LONGHORN_V2_OPERATION") == "replay-rustfs-v2":
+		operation, confirmation = "replay-rustfs-v2", getenv("LONGHORN_V2_CONFIRM")
+		fields := rustFSReplayConfirm.FindStringSubmatch(confirmation)
+		if originalRun != "" || fields == nil || fields[1] == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected RustFS replay admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "recover-rustfs-v2-replay":
+		operation, confirmation = "recover-rustfs-v2-replay", getenv("LONGHORN_V2_CONFIRM")
+		fields := rustFSReplayRecoveryConfirm.FindStringSubmatch(confirmation)
+		if fields == nil || fields[1] != originalRun || originalRun == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected RustFS replay recovery inventory is unverified")
+		}
 	case getenv("LONGHORN_V2_OPERATION") == "copy-codex-sign-in-v2":
 		operation, confirmation = "copy-codex-sign-in-v2", getenv("LONGHORN_V2_CONFIRM")
 		if originalRun != "" || !codexSignInCopyConfirm.MatchString(confirmation) {
@@ -178,6 +149,22 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		switch getenv("LONGHORN_V2_OPERATION") {
 		case "reclaim-native-v2-seed":
 			operation, confirmation = "reclaim-native-v2-seed", "reclaim-longhorn-native-v2-seed:"+originalRun
+		case "migrate-rustfs-v2":
+			operation, confirmation = "migrate-rustfs-v2", "migrate-rustfs-v2:"+originalRun
+		case "adopt-rustfs-v2":
+			operation, confirmation = "adopt-rustfs-v2", getenv("LONGHORN_V2_CONFIRM")
+			cutover, ok := strings.CutPrefix(confirmation, operation+":")
+			if !ok || !runPattern.MatchString(cutover) || cutover == originalRun || cutover == getenv("GITHUB_RUN_ID") {
+				return nil, nil, errors.New("protected RustFS handback admission dispatch is unverified")
+			}
+		case "resume-rustfs-v2", "restore-rustfs-original":
+			operation = getenv("LONGHORN_V2_OPERATION")
+			prefix := operation + ":" + originalRun + ":"
+			prior, ok := strings.CutPrefix(getenv("LONGHORN_V2_CONFIRM"), prefix)
+			if !ok || !runPattern.MatchString(prior) || prior == originalRun || prior == getenv("GITHUB_RUN_ID") {
+				return nil, nil, errors.New("protected RustFS admission dispatch is unverified")
+			}
+			confirmation = prefix + prior
 		case "resume-native-v2-reclaim":
 			prefix := "resume-longhorn-native-v2-reclaim:" + originalRun + ":"
 			prior, ok := strings.CutPrefix(getenv("LONGHORN_V2_CONFIRM"), prefix)
@@ -228,6 +215,10 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 	}
 	var scope directCreateScope
 	switch operation {
+	case "migrate-rustfs-v2", "resume-rustfs-v2", "restore-rustfs-original":
+		scope = directRustFSCopy
+	case "adopt-rustfs-v2":
+		scope = directRustFSAdoption
 	case "reclaim-native-v2-seed", "resume-native-v2-reclaim":
 		scope = directReclaimCreate
 	case "recover-umami-standby-name":
@@ -251,6 +242,10 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		scope = directCreateScope(openBaoAuditReplayScopePrefix + getenv("GITHUB_RUN_ID"))
 	case "recover-openbao-audit-replay":
 		scope = directOpenBaoAuditRecoveryRead
+	case "replay-rustfs-v2":
+		scope = directCreateScope(rustFSReplayScopePrefix + getenv("GITHUB_RUN_ID"))
+	case "recover-rustfs-v2-replay":
+		scope = directCreateScope(rustFSReplayRecoveryScopePrefix + originalRun)
 	case "copy-codex-sign-in-v2":
 		scope = directCodexSignInCopy
 	case "migrate-fleetdm-mysql-v2", "resume-fleetdm-mysql-v2":
@@ -344,8 +339,12 @@ var openBaoPairResumeConfirm = regexp.MustCompile(`^resume-openbao-v2-pair:openb
 var openBaoStageRetirementConfirm = regexp.MustCompile(`^retire-openbao-stage:openbao-[0-2]:([1-9][0-9]{0,18}):(data|audit)$`)
 var openBaoAuditReplayConfirm = regexp.MustCompile(`^replay-openbao-audit:openbao-[0-2]:([1-9][0-9]{0,18}):[a-f0-9]{64}$`)
 var openBaoAuditRecoveryConfirm = regexp.MustCompile(`^recover-openbao-audit-replay:([1-9][0-9]{0,18}):[a-f0-9]{40}:[a-f0-9]{64}$`)
+var rustFSReplayConfirm = regexp.MustCompile(`^replay-rustfs-v2:([1-9][0-9]{0,18}):[a-f0-9]{64}$`)
+var rustFSReplayRecoveryConfirm = regexp.MustCompile(`^recover-rustfs-v2-replay:([1-9][0-9]{0,18}):[a-f0-9]{40}:[a-f0-9]{64}$`)
 
 const openBaoAuditReplayScopePrefix = "openbao-audit-replay:"
+const rustFSReplayScopePrefix = "rustfs-replay:"
+const rustFSReplayRecoveryScopePrefix = "rustfs-replay-recovery:"
 
 var openBaoStageReclaimPV = regexp.MustCompile(`^/api/v1/persistentvolumes/pvc-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
 var codexSignInCopyConfirm = regexp.MustCompile(`^copy-codex-sign-in-v2:[a-f0-9]{64}:prod-worker-[123]$`)
@@ -409,28 +408,116 @@ type directAPIPeer struct {
 	proofRetirement proofRetirementDryRuns
 }
 
+const (
+	directRustFSCopy     directCreateScope = "rustfs-copy"
+	directRustFSAdoption directCreateScope = "rustfs-adoption"
+)
+
+const rustFSHelmStatusPath = "/apis/helm.toolkit.fluxcd.io/v2/namespaces/ate-system/helmreleases/substrate/status"
+
+var rustFSShutdownPodPath = regexp.MustCompile(`^/api/v1/namespaces/ate-system/pods/rustfs-[a-z0-9][a-z0-9-]{0,62}$`)
+
 func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != "https" || req.URL.Host != peer.host || req.URL.User != nil || req.URL.Opaque != "" ||
 		(req.Host != "" && req.Host != peer.host) {
 		return nil, errors.New("direct API request addressed another peer")
 	}
+	if run, recovery := strings.CutPrefix(string(peer.createScope), rustFSReplayRecoveryScopePrefix); recovery {
+		if !runPattern.MatchString(run) || !permitsRustFSReplayInventory(req, RustFSReplayNamespacePrefix+run) {
+			return nil, errors.New("direct RustFS replay recovery API permits only the original namespace inventory")
+		}
+		return peer.transport.RoundTrip(req)
+	}
 	create := req.Method == http.MethodPost && req.URL.RawPath == "" &&
 		req.Header.Get("Content-Type") == "application/json" && peer.createScope.permits(req.URL.Path)
 	patch := req.Method == http.MethodPatch && (peer.createScope == "" || peer.createScope == directReclaimCreate ||
 		(peer.createScope == directOpenBaoStageRetirement && req.URL.RawPath == "" &&
-			req.Header.Get("Content-Type") == "application/json-patch+json" && openBaoStageReclaimPV.MatchString(req.URL.Path)))
-	allowed := patch || create
+			req.Header.Get("Content-Type") == "application/json-patch+json" && openBaoStageReclaimPV.MatchString(req.URL.Path)) ||
+		(peer.createScope == directRustFSCopy && req.URL.RawPath == "" &&
+			req.Header.Get("Content-Type") == "application/json-patch+json" && req.URL.Path == rustFSHelmStatusPath))
+	remove := req.Method == http.MethodDelete && peer.createScope == directRustFSCopy && req.URL.RawPath == "" &&
+		req.Header.Get("Content-Type") == "application/json" && rustFSShutdownPodPath.MatchString(req.URL.Path)
+	allowed := patch || create || remove
 	if peer.proofRetirement.claims != "" {
 		allowed = peer.proofRetirement.permits(req)
 	}
 	if req.Method != http.MethodGet && (req.URL.RawQuery != "dryRun=All" || !allowed) {
 		return nil, errors.New("direct API client permits only observations and server dry-runs")
 	}
+	if remove {
+		bound, err := bindDirectDeleteDryRun(req)
+		if err != nil {
+			return nil, err
+		}
+		req = bound
+	}
 	return peer.transport.RoundTrip(req)
+}
+
+func permitsRustFSReplayInventory(req *http.Request, namespace string) bool {
+	if req.Method != http.MethodGet || req.URL.RawPath != "" || req.URL.ForceQuery || req.URL.Fragment != "" {
+		return false
+	}
+	accept := req.Header.Values("Accept")
+	if len(accept) != 1 {
+		return false
+	}
+	path := req.URL.Path
+	if path == "/api/v1/namespaces/"+namespace {
+		return req.URL.RawQuery == "" && accept[0] == metadataObjectAccept
+	}
+	if path == "/api" || path == "/apis" || path == "/apis/apiregistration.k8s.io/v1/apiservices" {
+		return req.URL.RawQuery == "" && accept[0] == "application/json"
+	}
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	var tail []string
+	switch {
+	case len(parts) >= 2 && parts[0] == "api" && versionPattern.MatchString(parts[1]):
+		tail = parts[2:]
+	case len(parts) >= 3 && parts[0] == "apis" && groupPattern.MatchString(parts[1]) && versionPattern.MatchString(parts[2]):
+		tail = parts[3:]
+	default:
+		return false
+	}
+	if len(tail) == 0 {
+		return req.URL.RawQuery == "" && accept[0] == "application/json"
+	}
+	return len(tail) == 3 && tail[0] == "namespaces" && tail[1] == namespace && namePattern.MatchString(tail[2]) &&
+		req.URL.RawQuery == "limit=256" && accept[0] == metadataListAccept
+}
+
+func bindDirectDeleteDryRun(req *http.Request) (*http.Request, error) {
+	const limit = 2048
+	refused := errors.New("direct DeleteOptions must include an exact dry-run directive")
+	if req.Body == nil {
+		return nil, refused
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(req.Body, limit+1))
+	closeErr := req.Body.Close()
+	var options struct {
+		Kind, APIVersion string
+		DryRun           []string
+	}
+	if readErr != nil || closeErr != nil || len(raw) > limit ||
+		strictjson.Validate(raw, map[string][]string{"": {"kind", "apiVersion", "dryRun"}}) != nil ||
+		json.Unmarshal(raw, &options) != nil || options.Kind != "DeleteOptions" || options.APIVersion != "v1" ||
+		len(options.DryRun) != 1 || options.DryRun[0] != "All" {
+		return nil, refused
+	}
+	// Send the validated bytes, including if the HTTP transport retries.
+	bound := req.Clone(req.Context())
+	bound.Body = io.NopCloser(bytes.NewReader(raw))
+	bound.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(raw)), nil }
+	bound.ContentLength = int64(len(raw))
+	return bound, nil
 }
 
 func (scope directCreateScope) permits(path string) bool {
 	switch scope {
+	case directRustFSCopy:
+		return path == "/api/v1/namespaces/ate-system/pods" || path == "/api/v1/persistentvolumes"
+	case directRustFSAdoption:
+		return path == "/api/v1/namespaces/ate-system/pods"
 	case directReclaimCreate:
 		return path == "/api/v1/persistentvolumes" || path == "/api/v1/namespaces/longhorn-benchmark/persistentvolumeclaims"
 	case directUmamiCreate, directWeddingCreate, directIdentityCreate, directPortalCreate:
@@ -447,8 +534,11 @@ func (scope directCreateScope) permits(path string) bool {
 	case directFleetDMCreate:
 		return path == "/api/v1/namespaces/fleetdm/pods" || path == "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
 	default:
-		run, audit := strings.CutPrefix(string(scope), openBaoAuditReplayScopePrefix)
-		return audit && runPattern.MatchString(run) && path == "/api/v1/namespaces/openbao-audit-restore-"+run+"/pods"
+		if run, audit := strings.CutPrefix(string(scope), openBaoAuditReplayScopePrefix); audit {
+			return runPattern.MatchString(run) && path == "/api/v1/namespaces/"+openBaoAuditRestoreNamespacePrefix+run+"/pods"
+		}
+		run, rustFSReplay := strings.CutPrefix(string(scope), rustFSReplayScopePrefix)
+		return rustFSReplay && runPattern.MatchString(run) && path == "/api/v1/namespaces/"+RustFSReplayNamespacePrefix+run+"/pods"
 	}
 }
 

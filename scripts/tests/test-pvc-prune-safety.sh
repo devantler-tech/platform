@@ -30,9 +30,15 @@ render_protected_resources() {
   local tree="$1"
   local output="$2"
   local overlay overlay_slug rendered
+  local -a overlays=(bootstrap infrastructure/controllers infrastructure infrastructure/tenants apps)
+  if [[ -d "${tree}/k8s/providers/hetzner/infrastructure/services" ]]; then
+    overlays+=(infrastructure/services)
+  elif [[ -d "${tree}/k8s/providers/hetzner/infrastructure/stalwart" ]]; then
+    overlays+=(infrastructure/stalwart)
+  fi
 
   : >"${output}"
-  for overlay in bootstrap infrastructure/controllers infrastructure infrastructure/tenants apps; do
+  for overlay in "${overlays[@]}"; do
     # Older base revisions reconciled infrastructure tenants under apps.
     if [[ "${tree}" == "${temp_dir}/base" && "${overlay}" == infrastructure/tenants &&
       ! -d "${tree}/k8s/providers/hetzner/${overlay}" ]]; then
@@ -170,6 +176,8 @@ if [[ -n "${PVC_PRUNE_LIVE_CONTEXT:-}" ]]; then
       select(
         .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "apps" or
         .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure-tenants" or
+        .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure-stalwart" or
+        .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure-services" or
         .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure" or
         .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure-controllers"
       ) |

@@ -16,7 +16,7 @@
 # blocks, not only its exclusions.
 #
 # Narrowing these three controls surfaces nothing, re-measured 2026-09-09 rather
-# than reasoned. The fourteen excluded namespaces split four ways:
+# than reasoned. The thirteen excluded namespaces split four ways:
 #   - Six carry scanned workloads. longhorn-system, observability, velero, kubevirt
 #     and cdi are separately excepted for C-0013, C-0016 and C-0055 in
 #     infrastructure-privileged.yaml. flux-system is the only one no other exception
@@ -28,8 +28,7 @@
 #     kubescape are excluded by the kubescape-operator's own `excludeNamespaces`
 #     config. Being unscanned is not the same as passing — it means narrowing
 #     cannot change their result.
-#   - Two have no namespace in prod: local-path-storage and chaos-mesh, the storage
-#     and chaos stacks being opt-in.
+#   - local-path-storage has no namespace in production because it is opt-in.
 #   - Two, added 2026-11-07, run Substrate (kagent 1.0's sandbox runtime):
 #     ate-system and agentic-engineer. Their atelet and gVisor worker pods need
 #     root and added capabilities, and agent-sandboxes.yaml excepts them.
@@ -90,7 +89,6 @@ spec:
             - cdi
             - observability
             - velero
-            - chaos-mesh
             - ate-system
             - agentic-engineer
   reason: >-

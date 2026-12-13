@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/url"
 	"os"
 	"reflect"
 	"slices"
@@ -62,6 +64,11 @@ func (j *openBaoAuditReplayJournal) finalizeAuditReplay(ctx context.Context, c c
 }
 
 func readEmptyOpenBaoAuditNamespace(ctx context.Context, c client, run, earlierRun string, id, expectedNetwork benchmarkResource, desired object) (object, error) {
+	return readEmptyReplayNamespace(ctx, c, run, earlierRun, id, expectedNetwork, desired, namespaceinventory.ObserveOpenBaoAuditReplay)
+}
+
+func readEmptyReplayNamespace(ctx context.Context, c client, run, earlierRun string, id, expectedNetwork benchmarkResource, desired object,
+	observe func(context.Context, *http.Client, *url.URL, string, string) (namespaceinventory.Inventory, error)) (object, error) {
 	open, err := c.get(ctx, "namespace", "", id.Name, false)
 	if err != nil || !openBaoAuditReplayAssetMatches(open, desired, id) {
 		return nil, errOpenBaoAuditArchive
@@ -76,7 +83,7 @@ func readEmptyOpenBaoAuditNamespace(ctx context.Context, c client, run, earlierR
 		if err != nil {
 			return nil, err
 		}
-		inventory, err := namespaceinventory.ObserveOpenBaoAuditReplay(ctx, direct, endpoint, run, id.UID)
+		inventory, err := observe(ctx, direct, endpoint, run, id.UID)
 		direct.CloseIdleConnections()
 		bindings := inventory.Bindings()
 		if err != nil || !knownOpenBaoAuditNamespaceContents(bindings, expectedNetwork) || index != 0 && !slices.Equal(first, bindings) {
@@ -178,8 +185,11 @@ func (d openBaoAuditNamespaceDefault) matches(current object, item namespaceinve
 }
 
 func removeAuditReplayAdmission(ctx context.Context, c client, record openBaoAuditReplayRecord, desired object, currentSource string, recovery bool) error {
+	return removeReplayAdmission(ctx, c, desired, currentSource, record.Assets["policy"], record.Assets["binding"], recovery)
+}
+
+func removeReplayAdmission(ctx context.Context, c client, desired object, currentSource string, policyID, bindingID benchmarkResource, recovery bool) error {
 	name := text(desired, "metadata", "name")
-	policyID, bindingID := record.Assets["policy"], record.Assets["binding"]
 	policy, err := c.get(ctx, keeperPolicyKind, "", name, recovery)
 	if err != nil || policy != nil && (benchmarkIdentity(policy) != policyID || !matchesOwnedBenchmarkPolicy(policy, desired, policyID.UID)) {
 		return errOpenBaoAuditArchive
