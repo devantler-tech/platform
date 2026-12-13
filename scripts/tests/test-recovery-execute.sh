@@ -529,7 +529,20 @@ expect_failure '{"status":"refused","reason":"activation_media_unverified"}'
 setup dr-data-only
 select_profile both
 prepare
+for app in openbao mail; do
+  jq -cjS --arg app "$app" --arg node "$target-worker-1" '
+    .storage_class="platform-recovery-local" | .volume=("dr-"+$app+"-recovery") | .node=$node
+  ' "$runner/$app-storage.json" >"$temp/local-binding.json"
+  mv -- "$temp/local-binding.json" "$runner/$app-storage.json"
+done
 sign "$start" "$end" "$target"
+touch "$temp/wrong-local-openbao"
+expect_failure '{"status":"refused","reason":"openbao_media_unverified"}'
+rm "$temp/wrong-local-openbao"
+touch "$temp/wrong-local-mail"
+expect_failure '{"status":"refused","reason":"mail_media_unverified"}'
+rm "$temp/wrong-local-mail"
+[[ $(wc -l <"$temp/kms-calls") -eq 10 && ! -e "$runner/state/receipt.json" ]]
 [[ $(request) == "{\"status\":\"restored_held\",\"generation_sha256\":\"$generation\"}" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 11 && ! -e "$staged/private-api" && ! -e "$temp/flux-$target/activation-boundary.json" ]]
 [[ -z $(find "$volatile" -maxdepth 1 -name 'recovery-run.*' -print) ]]

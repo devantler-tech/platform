@@ -53,10 +53,11 @@ kubectl=${binaries[kubectl]}
 stage=storage
 regular "$storage" 4096 || refuse
 cmp -s "$storage" <(jq -cjS -s 'select(length==1)|.[0]' "$storage") || refuse
-jq -e --arg target "$target" '
+jq -e -L "$root" --arg target "$target" '
+  include "recovery-local-storage";
   def uid: type=="string" and test("\\A[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\\z");
   def name: type=="string" and test("\\A[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?\\z");
-  keys==["architecture","claim_uid","image","schema","storage_class","target_id","volume","volume_uid"] and .schema==2 and
+  binding_keys(["architecture","claim_uid","image","schema","storage_class","target_id","volume","volume_uid"]) and .schema==2 and
   .target_id==$target and (.claim_uid|uid) and (.volume_uid|uid) and (.volume|name) and (.storage_class|name) and
   (.image|type=="string") and (.architecture|IN("amd64","arm64"))
 ' "$storage" >/dev/null || refuse
@@ -116,11 +117,13 @@ bind_volume() {
     .metadata.uid==$a.claim_uid and .metadata.deletionTimestamp==null and .status.phase=="Bound" and
     .spec.volumeName==$a.volume and .spec.storageClassName==$a.storage_class and .spec.volumeMode=="Filesystem" and
     (.spec.accessModes==["ReadWriteOnce"] or .spec.accessModes==["ReadWriteOncePod"])
-  ' >/dev/null && api get persistentvolume "$volume" -o json | jq -e --arg ns "$namespace" --slurpfile approved "$storage" '
+  ' >/dev/null && api get persistentvolume "$volume" -o json | jq -e -L "$root" --arg ns "$namespace" --slurpfile approved "$storage" '
+    include "recovery-local-storage";
     $approved[0] as $a |
     .kind=="PersistentVolume" and .metadata.name==$a.volume and .metadata.uid==$a.volume_uid and
     .metadata.deletionTimestamp==null and .status.phase=="Bound" and .spec.storageClassName==$a.storage_class and
     .spec.persistentVolumeReclaimPolicy=="Retain" and .spec.volumeMode=="Filesystem" and
+    live_source($a;"mail") and
     .spec.claimRef.name=="mail-data" and .spec.claimRef.namespace==$ns and .spec.claimRef.uid==$a.claim_uid
   ' >/dev/null
 }

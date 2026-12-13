@@ -57,10 +57,11 @@ version=${BASH_REMATCH[1]} image_digest=${BASH_REMATCH[2]}
 stage=storage
 regular "$storage" 4096 || refuse
 cmp -s "$storage" <(jq -cjS -s 'select(length==1)|.[0]' "$storage") || refuse
-jq -e --arg target "$target" '
+jq -e -L "$root" --arg target "$target" '
+  include "recovery-local-storage";
   def uid: type=="string" and test("\\A[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\\z");
   def name: type=="string" and test("\\A[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?\\z");
-  keys==["claim_uid","image","schema","storage_class","target_id","volume","volume_uid"]
+  binding_keys(["claim_uid","image","schema","storage_class","target_id","volume","volume_uid"])
   and .schema==1 and .target_id==$target and (.claim_uid|uid) and (.volume_uid|uid) and
     (.volume|name) and (.storage_class|name) and (.image|type=="string")
 ' "$storage" >/dev/null || refuse
@@ -81,11 +82,13 @@ api -n "$ns" get persistentvolumeclaim openbao-data -o json | jq -e --slurpfile 
   .spec.volumeName==$a.volume and .spec.storageClassName==$a.storage_class and .spec.volumeMode=="Filesystem" and
   (.spec.accessModes==["ReadWriteOnce"] or .spec.accessModes==["ReadWriteOncePod"])
 ' >/dev/null || refuse
-api get persistentvolume "$volume" -o json | jq -e --slurpfile approved "$storage" '
+api get persistentvolume "$volume" -o json | jq -e -L "$root" --slurpfile approved "$storage" '
+  include "recovery-local-storage";
   $approved[0] as $a |
   .kind=="PersistentVolume" and .metadata.name==$a.volume and .metadata.uid==$a.volume_uid and
   .metadata.deletionTimestamp==null and .status.phase=="Bound" and .spec.storageClassName==$a.storage_class and
   .spec.persistentVolumeReclaimPolicy=="Retain" and .spec.volumeMode=="Filesystem" and
+  live_source($a;"openbao") and
   .spec.claimRef.name=="openbao-data" and .spec.claimRef.namespace=="openbao-recovery" and .spec.claimRef.uid==$a.claim_uid
 ' >/dev/null || refuse
 api -n "$ns" get pods,services -o json | jq -e '.items==[]' >/dev/null || refuse

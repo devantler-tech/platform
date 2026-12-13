@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# Offline native API fixtures. No client reaches a cluster or a provider.
+set -euo pipefail
+umask 077
+[[ $# == 4 ]] || exit 2
+original_trust=$1 original_candidate=$2 signer=$3 volatile=$4
+root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
+temp=$(mktemp -d)
+private=$(mktemp -d "$volatile/storage-test.XXXXXXXX")
+trap 'rm -rf -- "$temp" "$private"' EXIT
+trap 'printf "Recovery storage fixture failed at line %s\n" "$LINENO" >&2' ERR
+mkdir -- "$temp/bin" "$temp/candidate" "$temp/trust" "$temp/native"
+tool="$root/scripts/recovery-local-storage.sh"
+digest() { local result; result=$(sha256sum <"$1"); printf '%s\n' "${result%% *}"; }
+{
+  jq -ncjS '
+    {schema:1,target_id:"dr-storage",node_name:"dr-storage-worker-1",node_uid:"12345678-4321-4321-4321-1234567890ab",
+     node_ip:"10.77.0.10",disk_by_id:"/dev/disk/by-id/fixture-dedicated-disk",
+     openbao_gib:4,mail_gib:32,
+     openbao_image:("mirror.example.invalid/dr/openbao@sha256:"+("a"*64)),
+     mail_image:("mirror.example.invalid/dr/stalwart@sha256:"+("b"*64))}
+  '
+} >"$temp/plan.json"
+plan="$temp/plan.json"
+bash "$tool" render "$plan" >"$temp/rendered.json"
+bash "$tool" render "$plan" | cmp -s -- "$temp/rendered.json" -
+jq -e --arg selector "!system_disk && '/dev/disk/by-id/fixture-dedicated-disk' in disk.symlinks" '
+  [.talos[].name]==["openbao-recovery","mail-recovery"] and
+  all(.talos[]; .encryption=={provider:"luks2",keys:[{slot:0,nodeID:{},lockToState:true}]} and .filesystem=={type:"xfs"} and
+    .provisioning.diskSelector.match==$selector and
+    .provisioning.grow==false and .provisioning.minSize==.provisioning.maxSize) and
+  ([.kubernetes.items[]|select(.kind=="PersistentVolume")] |
+    length==2 and all(.[]; .spec.persistentVolumeReclaimPolicy=="Retain" and
+      .spec.local.path==("/var/mnt/"+.spec.claimRef.namespace) and
+      .spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values==["dr-storage-worker-1"]))
+' "$temp/rendered.json" >/dev/null
+jq -cjS '.node_name="production-worker-1"' "$plan" >"$temp/other-plan.json"
+if bash "$tool" render "$temp/other-plan.json" >"$temp/refused"; then exit 1; fi
+[[ $(<"$temp/refused") == 'RECOVERY_STORAGE=REFUSED stage=inputs' ]]
+
+jq -ncjS '
+  {schema:1,target_id:"dr-storage",endpoint:"https://10.77.0.9:6443",kube_system_uid:"a2345678-4321-4321-4321-1234567890ab",ca_pem:"Zml4dHVyZQ=="}
+' >"$temp/target.json"
+printf 'synthetic read-only credential\n' >"$private/kubeconfig"
+printf '%s\n' '{"context":"dr-storage","contexts":{"dr-storage":{"endpoints":["10.77.0.10"],"ca":"synthetic","crt":"synthetic","key":"synthetic"}}}' \
+  >"$private/talosconfig"
+cat >"$temp/bin/kubectl" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == --kubeconfig && $(stat -f -c '%T' "$2") == tmpfs && "$3" == --request-timeout=12s && ! -v KUBECONFIG ]]
+fixture="${BASH_SOURCE[0]%/*}/../native"
+shift 3
+case "$*" in
+  'config view --minify --raw -o json') kind=client ;;
+  'get namespace kube-system -o json') kind=system-namespace ;;
+  'get node dr-storage-worker-1 -o json') kind=node ;;
+  'get storageclass platform-recovery-local -o json') kind=storage-class ;;
+  'get persistentvolume dr-openbao-recovery -o json') kind=openbao-pv ;;
+  'get persistentvolume dr-mail-recovery -o json') kind=mail-pv ;;
+  '-n openbao-recovery get persistentvolumeclaim openbao-data -o json') kind=openbao-pvc ;;
+  '-n mail-recovery get persistentvolumeclaim mail-data -o json') kind=mail-pvc ;;
+  '-n openbao-recovery get pods,services -o json'|'-n mail-recovery get pods,services -o json') kind=empty ;;
+  *) exit 2 ;;
+esac
+cat "$fixture/$kind.json"
+BASH
+cat >"$temp/bin/talosctl" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == --talosconfig && $(stat -f -c '%T' "$2") == tmpfs &&
+   "${*:3:6}" == '--context dr-storage --endpoints 10.77.0.10 --nodes 10.77.0.10' && ! -v TALOSCONFIG ]]
+fixture="${BASH_SOURCE[0]%/*}/../native"
+case "${*:9}" in
+  'get systemdisk system-disk -o json') kind=system-disk ;;
+  'get disks -o json') kind=disk ;;
+  'get mountstatus -o json') kind=mounts ;;
+  'get volumestatus u-openbao-recovery -o json') kind=openbao-status ;;
+  'get volumestatus u-mail-recovery -o json') kind=mail-status ;;
+  'list /var/mnt/openbao-recovery --depth 1'|'list /var/mnt/mail-recovery --depth 1')
+    printf '.\nNODE   NAME\n'
+    if [[ -e "$fixture/nonempty" ]]; then printf '%s\n' 'existing-data'; fi
+    exit ;;
+  *) exit 2 ;;
+esac
+cat "$fixture/$kind.json"
+BASH
+cp -L -- "$(type -P yq)" "$temp/bin/yq"
+chmod 700 "$temp/bin/"*
+cp -- "$original_trust/"{settings.json,signer.pem} "$temp/trust/"
+jq -cjS --arg kubectl "$(digest "$temp/bin/kubectl")" --arg talosctl "$(digest "$temp/bin/talosctl")" --arg yq "$(digest "$temp/bin/yq")" '
+  .artifacts |= (map(select((.name | IN("kubectl","talosctl","yq","mirror.example.invalid/dr/openbao","mirror.example.invalid/dr/stalwart"))|not)) +
+    [{kind:"tool",name:"kubectl",sha256:$kubectl},{kind:"tool",name:"talosctl",sha256:$talosctl},{kind:"tool",name:"yq",sha256:$yq},
+     {kind:"image",name:"mirror.example.invalid/dr/openbao",sha256:("a"*64)},
+     {kind:"image",name:"mirror.example.invalid/dr/stalwart",sha256:("b"*64)}])
+' "$original_candidate/platform-artifacts.json" >"$temp/candidate/platform-artifacts.json"
+jq -cjS --arg closure "$(digest "$temp/candidate/platform-artifacts.json")" '
+  .platform.artifact_closure_sha256=$closure
+' "$original_candidate/generation.json" >"$temp/candidate/generation.json"
+generation=$(digest "$temp/candidate/generation.json")
+openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
+  -sign "$signer" -out "$temp/candidate/generation.sig" "$temp/candidate/generation.json"
+jq -ncjS --arg manifest "$generation" --arg signer "$(digest "$temp/trust/signer.pem")" '
+  {manifest_sha256:$manifest,signer_sha256:$signer}
+' >"$temp/trust/checkpoint.json"
+
+native="$temp/native"
+jq -c '{clusters:[{cluster:{"certificate-authority-data":.ca_pem,server:.endpoint}}],
+  users:[{user:{"client-certificate-data":"synthetic","client-key-data":"synthetic"}}]}' "$temp/target.json" >"$native/client.json"
+jq -c '{kind:"Namespace",metadata:{uid:.kube_system_uid,name:"kube-system"},status:{phase:"Active"}}' \
+  "$temp/target.json" >"$native/system-namespace.json"
+jq -c '{kind:"Node",metadata:{name:.node_name,uid:.node_uid,labels:{"kubernetes.io/hostname":.node_name}},
+  status:{addresses:[{type:"InternalIP",address:.node_ip}],conditions:[{type:"Ready",status:"True"}],
+          nodeInfo:{operatingSystem:"linux",architecture:"amd64"}}}' "$plan" >"$native/node.json"
+jq -c '.kubernetes.items[] | select(.kind=="StorageClass")' "$temp/rendered.json" >"$native/storage-class.json"
+printf '%s\n' '{"items":[]}' >"$native/empty.json"
+printf '%s\n' '{"metadata":{"id":"system-disk","namespace":"runtime","phase":"running","type":"SystemDisks.block.talos.dev"},"spec":{"diskID":"vda","devPath":"/dev/vda"}}' >"$native/system-disk.json"
+jq -c '{
+  metadata:{id:"vdb",namespace:"runtime",phase:"running",type:"Disks.block.talos.dev"},
+  spec:{dev_path:"/dev/vdb",readonly:false,symlinks:[.disk_by_id]}
+}' "$plan" >"$native/disk.json"
+for app in openbao mail; do
+  if [[ "$app" == openbao ]]; then id=1; else id=2; fi
+  jq -c --arg app "$app" --arg id "$id" '
+    .kubernetes.items[] | select(.kind=="PersistentVolumeClaim" and .metadata.name==($app+"-data")) |
+    .metadata.uid=("b234567"+$id+"-4321-4321-4321-1234567890ab") | .status.phase="Bound"
+  ' "$temp/rendered.json" >"$native/$app-pvc.json"
+  jq -c --arg app "$app" --arg id "$id" --slurpfile c "$native/$app-pvc.json" '
+    .kubernetes.items[] | select(.kind=="PersistentVolume" and .metadata.name==("dr-"+$app+"-recovery")) |
+    .metadata.uid=("c234567"+$id+"-4321-4321-4321-1234567890ab") |
+    .spec.claimRef.uid=$c[0].metadata.uid | .status.phase="Bound"
+  ' "$temp/rendered.json" >"$native/$app-pv.json"
+  jq -c --arg app "$app" --arg id "$id" '
+    {metadata:{id:("u-"+$app+"-recovery"),namespace:"runtime",phase:"running",type:"VolumeStatuses.block.talos.dev"},
+     spec:{phase:"ready",type:"partition",filesystem:"xfs",encryptionProvider:"luks2",
+       encryptionLockedToState:true,configuredEncryptionKeys:["nodeID"],mountLocation:("/dev/dm-"+$id),
+       location:("/dev/vdb"+$id),parentLocation:"/dev/vdb",partitionUUID:("d234567"+$id+"-4321-4321-4321-1234567890ab"),
+       size:(.[$app+"_gib"]*1073741824)}}
+  ' "$plan" >"$native/$app-status.json"
+done
+jq -cs '.[] | {
+  metadata:{id:.metadata.id,namespace:"runtime",phase:"running",type:"MountStatuses.block.talos.dev"},
+  spec:{spec:{volumeID:.metadata.id},target:("/var/mnt/"+(.metadata.id|ltrimstr("u-"))),
+    source:.spec.mountLocation,filesystem:"xfs",encryptionProvider:"luks2",readOnly:false,detached:false}
+}' "$native/openbao-status.json" "$native/mail-status.json" >"$native/mounts.json"
+
+inspect() {
+  PATH="$temp/bin:$PATH" env KUBECONFIG=synthetic-untrusted TALOSCONFIG=synthetic-untrusted bash "$tool" inspect "$plan" "$temp/target.json" \
+    "$temp/trust" "$temp/candidate" "$generation" "$private/kubeconfig" "$private/talosconfig"
+}
+response=$(inspect) || { printf '%s\n' "$response" >&2; exit 1; }
+jq -e --slurpfile plan "$plan" '
+  keys==["mail","openbao"] and
+  .openbao=={schema:1,target_id:"dr-storage",storage_class:"platform-recovery-local",volume:"dr-openbao-recovery",
+    node:"dr-storage-worker-1",
+    claim_uid:"b2345671-4321-4321-4321-1234567890ab",volume_uid:"c2345671-4321-4321-4321-1234567890ab",image:$plan[0].openbao_image} and
+  .mail=={schema:2,target_id:"dr-storage",storage_class:"platform-recovery-local",volume:"dr-mail-recovery",
+    node:"dr-storage-worker-1",
+    claim_uid:"b2345672-4321-4321-4321-1234567890ab",volume_uid:"c2345672-4321-4321-4321-1234567890ab",image:$plan[0].mail_image,
+    architecture:"amd64"}
+' <<<"$response" >/dev/null
+[[ $(inspect) == "$response" ]]
+jq -c . <<<"$response" >"$temp/bindings.json"
+jq -ne -L "$root/scripts" --slurpfile bindings "$temp/bindings.json" --slurpfile volume "$native/mail-pv.json" '
+  include "recovery-local-storage";
+  ($volume[0]|live_source($bindings[0].mail;"mail")) and
+  ($volume[0]|.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values=["dr-storage-worker-2"]|
+    live_source($bindings[0].mail;"mail")|not)
+' >/dev/null
+reject_change() {
+  local file=$1 change=$2 stage=$3
+  cp -- "$file" "$temp/retained.json"
+  jq -c "$change" "$temp/retained.json" >"$file"
+  if inspect >"$temp/refused"; then exit 1; fi
+  [[ $(<"$temp/refused") == "RECOVERY_STORAGE=REFUSED stage=$stage" ]]
+  mv -- "$temp/retained.json" "$file"
+}
+reject_change "$native/client.json" '.clusters[0].cluster.server="https://10.77.0.8:6443"' identity
+reject_change "$private/talosconfig" '.contexts["dr-storage"]["proxy-url"]="https://example.invalid"' identity
+reject_change "$native/node.json" '.metadata.uid="e2345671-4321-4321-4321-1234567890ab"' identity
+reject_change "$native/system-disk.json" '.spec.devPath="/dev/vdb"' storage
+reject_change "$native/openbao-status.json" '.spec.encryptionLockedToState=false' storage
+reject_change "$native/mail-status.json" '.spec.mountLocation="/dev/dm-1"' storage
+reject_change "$native/mounts.json" 'if .spec.target=="/var/mnt/mail-recovery" then .spec.source="/dev/vdb2" else . end' storage
+reject_change "$native/mail-pv.json" '.spec.local.path="/var/mnt/unrelated"' storage
+reject_change "$native/openbao-pvc.json" '.status.phase="Pending"' storage
+touch "$native/nonempty"
+if inspect >"$temp/refused"; then exit 1; fi
+[[ $(<"$temp/refused") == 'RECOVERY_STORAGE=REFUSED stage=storage' ]]
+printf '%s\n' 'Scoped recovery storage render, native encrypted mount proof and exact binding checks passed.'

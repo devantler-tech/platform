@@ -101,6 +101,10 @@ The operator fixes the following files and directory.
 | `openbao-storage.json` | Canonical schema 1 with `schema`, `target_id`, `claim_uid`, `volume`, `volume_uid`, `storage_class` and the mirrored OpenBao `image` digest reference. It binds the approved private Raft volume to the restore permit. |
 | `mail-storage.json` | Canonical schema 2 with the storage fields above plus `architecture` (`amd64` or `arm64`). It binds the encrypted `mail-recovery/mail-data` claim, its retained volume and the mirrored Stalwart image to this restore permit. |
 
+Bindings produced by the [Talos local storage procedure](#prepare-encrypted-restore-storage)
+also include `node`. The two restore stages verify the exact local mount
+path and node affinity before handing over the recovery material.
+
 `permit.json` has exactly `schema: 3`, `operation: "restore_isolated"`,
 `generation_sha256`, `target_id`, `target_config_sha256`,
 `aws_config_sha256`, `openbao_storage_sha256`, `mail_storage_sha256`,
@@ -281,6 +285,73 @@ through the approved egress path. It must also read both identities back
 from the real Kubernetes API server on Talos after it issues the certificates.
 A GitHub-independent image and chart readback remains required before
 enabling restore.
+
+## Prepare encrypted restore storage
+
+The cold target starts without the production storage controllers. For the
+isolated restore, one approved worker can use a dedicated empty non-system
+disk with two Talos LUKS2 user volumes. Talos derives the keys from the node
+and binds them to its STATE partition. The two Kubernetes local volumes
+retain their data and schedule the restore Pods on that exact worker. The
+data follows that worker. Promotion to redundant serving storage requires
+its own rehearsal and approval. [Talos encrypted user volumes](https://docs.siderolabs.com/talos/v1.13/configure-your-talos-cluster/storage-and-disk-management/disk-management/user) · [Kubernetes local volumes](https://kubernetes.io/docs/concepts/storage/volumes/#local)
+
+Provide a canonical JSON storage plan with `schema: 1`, `target_id`,
+`node_name`, `node_uid`, its private `node_ip`, the worker's stable
+`disk_by_id`, whole-GiB `openbao_gib` and `mail_gib`, and the approved
+digest references `openbao_image` and `mail_image`. The worker and disk
+need separate provisioning or use approval. Measure the capacity for the
+Raft restore and for the encrypted Kopia archive, working repository and
+recovered store to coexist. Allow filesystem overhead. Use the private
+bootstrap's target descriptor and an approved worker on its private subnet.
+
+```sh
+bash scripts/recovery-local-storage.sh render "$STORAGE_PLAN" > "$WORKSPACE/storage.json"
+jq -c '.talos[]' "$WORKSPACE/storage.json" |
+  awk '{ print "---"; print }' > "$WORKSPACE/restore-volumes.yaml"
+jq -c '.kubernetes' "$WORKSPACE/storage.json" > "$WORKSPACE/restore-claims.json"
+```
+
+The authorized Talos operator reviews the two bounded partition requests
+and applies them only to the selected empty disk on the isolated worker.
+After Talos mounts both filesystems, the authorized Kubernetes operator
+creates the two namespaces, dedicated storage class, and prebound PV and
+PVC pairs from the rendered List. Keep the existing route for admitting
+approved encrypted claims from another source.
+
+Include the exact `kubectl`, `talosctl` and `yq` tool digests and both image
+digests in the authenticated generation inventory. Use approved direct
+read-only Talos and Kubernetes certificate credentials on private,
+owner-only Linux tmpfs. The kubeconfig must contain the admitted API
+endpoint and embedded certificate, key and CA. Use the target ID as the
+Talos context name. The readback requests Talos directly on the selected
+worker. Run it from the independent operator session.
+
+```sh
+bash scripts/recovery-local-storage.sh inspect "$STORAGE_PLAN" "$TARGET_JSON" \
+  "$TRUST" "$CANDIDATE" "$GENERATION_SHA256" "$KUBECONFIG" "$TALOSCONFIG" > "$WORKSPACE/claim-bindings.json"
+jq -cjS '.openbao' "$WORKSPACE/claim-bindings.json" > "$WORKSPACE/openbao-storage.json"
+jq -cjS '.mail' "$WORKSPACE/claim-bindings.json" > "$WORKSPACE/mail-storage.json"
+```
+
+The inspector compares the Kubernetes CA and cluster UID, worker identity
+and OS architecture. It requires two distinct mounted LUKS2 partitions
+on the selected disk, excludes the system disk, and checks that both
+restore directories are empty and both namespaces have no Pods or
+Services. It verifies both PV and
+PVC UIDs, storage capacity, affinity and retention policy before emitting
+the bindings. The incident approver signs the existing restore permit
+over the two exact descriptor digests. The production Flux root stays
+suspended throughout this preparation.
+
+The production Flux graph runs from `bootstrap` through controllers,
+infrastructure, infrastructure tenants and services to apps. The controller
+and infrastructure layers include production storage and credentialed
+provider reconcilers. The services layer includes the serving mail release.
+Application tests and operations also follow those layers. Rehearse the
+normal controller and application reconciliation on the isolated target
+under its own provider and traffic approvals before using the production
+graph for promotion. [Flux Kustomization dependencies](https://fluxcd.io/flux/components/kustomize/kustomizations/#dependencies)
 
 ## Generation preparation
 
@@ -761,6 +832,10 @@ remaining checks.
   the catalog-bound mail backup before any cutover. Prove the same readback
   for the serving store version and verify the imported volume from the final
   isolated cluster endpoint through the agent-triggered worker.
+- For the Talos local storage profile, approve the isolated worker, empty
+  disk and native administration route. Verify actual TLS access to that
+  worker, mounted LUKS2 partitions, and write access for the configured
+  OpenBao and Stalwart restore identities before using live backup bytes.
 - Obtain separate approval for provisioning, custody changes, and production
   activation. During an incident an agent can start admission and, with
   authorized provider access, produce a volatile handoff. The incident owner

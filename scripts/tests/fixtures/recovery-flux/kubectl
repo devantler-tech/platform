@@ -239,10 +239,13 @@ case "$*" in
   '-n openbao-recovery get persistentvolumeclaim openbao-data -o json')
     claim_uid=22345678-4321-4321-4321-1234567890ab
     [[ ! -e "${fixture%/*}/wrong-openbao-claim" ]] || claim_uid=42345678-4321-4321-4321-1234567890ab
-    jq -nc --arg uid "$claim_uid" '{
+    jq -nc --arg uid "$claim_uid" --arg target "$target" '{
       kind:"PersistentVolumeClaim",metadata:{uid:$uid,namespace:"openbao-recovery",name:"openbao-data"},
       spec:{volumeName:"encrypted-raft",storageClassName:"fixture-encrypted",volumeMode:"Filesystem",accessModes:["ReadWriteOnce"]},
-      status:{phase:"Bound"}}'
+      status:{phase:"Bound"}} |
+      if $target=="dr-data-only" then
+        .spec.volumeName="dr-openbao-recovery" | .spec.storageClassName="platform-recovery-local"
+      else . end'
     ;;
   'get persistentvolume encrypted-raft -o json')
     printf '%s\n' '{"kind":"PersistentVolume","metadata":{"uid":"52345678-4321-4321-4321-1234567890ab","name":"encrypted-raft"},"spec":{"storageClassName":"fixture-encrypted","persistentVolumeReclaimPolicy":"Retain","volumeMode":"Filesystem","claimRef":{"name":"openbao-data","namespace":"openbao-recovery","uid":"22345678-4321-4321-4321-1234567890ab"}},"status":{"phase":"Bound"}}'
@@ -278,13 +281,31 @@ case "$*" in
   '-n mail-recovery get persistentvolumeclaim mail-data -o json')
     claim_uid=62345678-4321-4321-4321-1234567890ab
     [[ ! -e "${fixture%/*}/wrong-mail-claim" ]] || claim_uid=82345678-4321-4321-4321-1234567890ab
-    jq -nc --arg uid "$claim_uid" '{
+    jq -nc --arg uid "$claim_uid" --arg target "$target" '{
       kind:"PersistentVolumeClaim",metadata:{uid:$uid,namespace:"mail-recovery",name:"mail-data"},
       spec:{volumeName:"encrypted-mail",storageClassName:"fixture-encrypted",volumeMode:"Filesystem",accessModes:["ReadWriteOnce"]},
-      status:{phase:"Bound"}}'
+      status:{phase:"Bound"}} |
+      if $target=="dr-data-only" then
+        .spec.volumeName="dr-mail-recovery" | .spec.storageClassName="platform-recovery-local"
+      else . end'
     ;;
   'get persistentvolume encrypted-mail -o json')
     printf '%s\n' '{"kind":"PersistentVolume","metadata":{"uid":"72345678-4321-4321-4321-1234567890ab","name":"encrypted-mail"},"spec":{"storageClassName":"fixture-encrypted","persistentVolumeReclaimPolicy":"Retain","volumeMode":"Filesystem","claimRef":{"name":"mail-data","namespace":"mail-recovery","uid":"62345678-4321-4321-4321-1234567890ab"}},"status":{"phase":"Bound"}}'
+    ;;
+  'get persistentvolume dr-openbao-recovery -o json'|'get persistentvolume dr-mail-recovery -o json')
+    [[ "$target" == dr-data-only ]]
+    namespace=${3#dr-}
+    app=${namespace%-recovery}
+    node="$target-worker-1"
+    if [[ -f "${fixture%/*}/wrong-local-$app" ]]; then node="$target-worker-2"; fi
+    jq -nc --arg node "$node" --arg app "$app" --arg ns "$namespace" --arg name "$3" '
+      (if $app=="openbao" then {pv:"52345678-4321-4321-4321-1234567890ab",pvc:"22345678-4321-4321-4321-1234567890ab"}
+       else {pv:"72345678-4321-4321-4321-1234567890ab",pvc:"62345678-4321-4321-4321-1234567890ab"} end) as $uid |
+      {kind:"PersistentVolume",metadata:{uid:$uid.pv,name:$name},
+       spec:{storageClassName:"platform-recovery-local",persistentVolumeReclaimPolicy:"Retain",volumeMode:"Filesystem",
+         local:{path:("/var/mnt/"+$ns)},
+         nodeAffinity:{required:{nodeSelectorTerms:[{matchExpressions:[{key:"kubernetes.io/hostname",operator:"In",values:[$node]}]}]}},
+         claimRef:{name:($app+"-data"),namespace:$ns,uid:$uid.pvc}},status:{phase:"Bound"}}'
     ;;
   '-n mail-recovery get pods,services,networkpolicies -o json')
     if [[ -f "$fixture/mail-pod" ]]; then

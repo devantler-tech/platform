@@ -336,6 +336,7 @@ BASH
   if [[ ${RECOVERY_BOOTSTRAP_TEST:-0} == 1 ]]; then
     bash "$root/scripts/tests/test-bootstrap-recovery-target.sh" \
       "$source" "$temp/signer" "$cutoff" "$snapshot" "$id" "$volatile" "$trust/signer.pem"
+    bash "$root/scripts/tests/test-recovery-local-storage.sh" "$trust" "$temp/first" "$temp/signer" "$volatile"
   fi
 fi
 
