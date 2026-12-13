@@ -101,6 +101,29 @@ The runner's operator can invoke these generation preparation commands
 without GitHub Actions. Recovery authorization applies before `open` uses
 AWS KMS. The incident owner authorizes cluster restore and mail activation.
 
+## Render the pinned Flux bootstrap
+
+The recovery runner can render a FluxInstance from the existing production
+overlay with the approved mirror and the signed generation's OCI digest.
+Use pinned `kubectl`, `yq` and `jq` from the recovery bundle. The renderer
+performs offline admission and writes only the declarative FluxInstance.
+It preserves the production Cosign policy and suspends the root
+Kustomization from its first reconciliation.
+
+```sh
+bash scripts/render-recovery-flux.sh "$TRUST" "$CANDIDATE" "$CUTOFF_UTC" \
+  "$GENERATION_SHA256" "$BOOTSTRAP_MEDIA" "$APPROVED_OCI_MIRROR" > recovery-flux.json
+```
+
+The runner uses this with the reviewed isolated target, booted with GitOps
+disabled until this FluxInstance is installed. It keeps Flux's root suspended
+until the target and its external traffic controls pass readback. The first
+reconcile must read the signed digest from the approved mirror. Mirror
+availability, Flux's offline signature trust inputs, and the isolated target
+with its rendered controls are acceptance checks for the rebuild executor.
+
+[Flux digest references](https://fluxcd.io/flux/components/source/ocirepositories/#digest-example) · [FluxInstance customization](https://fluxoperator.dev/docs/instance/customization/)
+
 ## Candidate inputs
 
 | Source input | Required content |

@@ -96,6 +96,49 @@ mv "$media/platform-source.tar" "$temp/source-bundle"
 if printf '%s\n' "$generation" | request >"$temp/request-result" 2>&1; then exit 1; fi
 [[ $(cat "$temp/request-result") == '{"status":"refused","reason":"generation_unavailable_or_unverified"}' ]]
 mv "$temp/source-bundle" "$media/platform-source.tar"
+if [[ ${RECOVERY_RENDER_TEST:-0} == 1 ]]; then
+  render="$root/scripts/render-recovery-flux.sh"
+  mirror=oci://recovery.example.invalid/platform/manifests
+  bash "$render" "$trust" "$temp/first" "$cutoff" "$generation" "$media" "$mirror" >"$temp/flux.json"
+  bash "$render" "$trust" "$temp/first" "$cutoff" "$generation" "$media" "$mirror" >"$temp/flux-again.json"
+  cmp -s "$temp/flux.json" "$temp/flux-again.json"
+  jq -e --arg mirror "$mirror" --arg digest "sha256:$root_digest" '
+    .spec.sync == {kind:"OCIRepository",url:$mirror,ref:"recovery",path:"./clusters/prod"} and
+    (.spec.kustomize.patches as $p |
+      any($p[]; .target.kind == "OCIRepository" and (.patch | contains("/spec/verify"))) and
+      $p[-2].target == {kind:"OCIRepository",name:"flux-system"} and
+      ($p[-2].patch | fromjson) == [{op:"replace",path:"/spec/ref",value:{digest:$digest}}] and
+      $p[-1].target == {kind:"Kustomization",name:"flux-system"} and
+      ($p[-1].patch | fromjson) == [{op:"add",path:"/spec/suspend",value:true}])
+  ' "$temp/flux.json" >/dev/null
+  # Replay the operator's root patches on the objects its sync settings
+  # generate. A syntactically valid patch can miss its intended resource.
+  mkdir "$temp/flux-replay"
+  jq -c '{
+    apiVersion:"kustomize.config.k8s.io/v1beta1", kind:"Kustomization",
+    resources:["oci.json","sync.json"],
+    patches:[.spec.kustomize.patches[] | select(.target.kind=="OCIRepository" or .target.kind=="Kustomization")]
+  }' "$temp/flux.json" >"$temp/flux-replay/kustomization.yaml"
+  jq -nc --arg mirror "$mirror" '{
+    apiVersion:"source.toolkit.fluxcd.io/v1", kind:"OCIRepository",
+    metadata:{name:"flux-system",namespace:"flux-system"}, spec:{url:$mirror,ref:{tag:"recovery"}}
+  }' >"$temp/flux-replay/oci.json"
+  jq -nc '{
+    apiVersion:"kustomize.toolkit.fluxcd.io/v1", kind:"Kustomization",
+    metadata:{name:"flux-system",namespace:"flux-system"}, spec:{path:"./clusters/prod"}
+  }' >"$temp/flux-replay/sync.json"
+  kubectl kustomize "$temp/flux-replay" | yq -o=json '.' - |
+    jq -e -s --arg mirror "$mirror" --arg digest "sha256:$root_digest" '
+      length == 2 and
+      any(.[]; .kind == "OCIRepository" and .spec.url == $mirror and .spec.ref == {digest:$digest} and
+        .spec.verify.provider == "cosign" and (.spec.verify.matchOIDCIdentity | length == 1)) and
+      any(.[]; .kind == "Kustomization" and .spec.suspend == true)
+    ' >/dev/null
+  if bash "$render" "$trust" "$temp/first" "$cutoff" "$generation" "$media" \
+    "oci://synthetic-user:synthetic-password@recovery.example.invalid/platform" >"$temp/render-refused" 2>&1; then exit 1; fi
+  [[ $(cat "$temp/render-refused") == RECOVERY_FLUX=REFUSED ]]
+  printf 'Isolated recovery Flux render checks passed.\n'
+fi
 if printf '%064d\n' 0 | request >"$temp/request-result" 2>&1; then exit 1; fi
 grep -Fxq '{"status":"refused","reason":"generation_unavailable_or_unverified"}' "$temp/request-result"
 if printf 'synthetic-sensitive-input\n' | request >"$temp/request-result" 2>&1; then exit 1; fi
