@@ -85,8 +85,7 @@ spec:
               # JSON parsing + awk float compare with a robust, structure-tolerant
               # parse (the heartbeat CronJob still uses curlimages/curl — it has no
               # JSON to parse). No official curl+jq image exists, so this is the
-              # de-facto community one, digest-pinned; observability is exempt from
-              # disallow-latest-tag. Swappable for any curl+jq image.
+              # de-facto community one, digest-pinned. Swappable for any curl+jq image.
               image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
               imagePullPolicy: IfNotPresent
               securityContext:
