@@ -31,14 +31,17 @@ import (
 )
 
 const (
-	namespace            = "business-site"
-	productionContext    = "admin@prod"
-	secretMetadataAccept = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
-	credentialTimeout    = 90 * time.Second
-	probeLogLimit        = 1024
-	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7"
-	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:267f4e9065654ce7011fd099cca8f15f6a84dc2420c0169ceae48ba02691e278"
-	stalwartRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:4a2345d7e516ef12f609891c91a58058e8bdd2f8c6d5cb02c6693b3bdc7eb8ab"
+	namespace             = "business-site"
+	productionContext     = "admin@prod"
+	secretMetadataAccept  = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
+	credentialTimeout     = 90 * time.Second
+	probeLogLimit         = 1024
+	googleRuntimeImage    = "ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7"
+	iCloudRuntimeImage    = "ghcr.io/devantler-tech/business-site@sha256:267f4e9065654ce7011fd099cca8f15f6a84dc2420c0169ceae48ba02691e278"
+	stalwartRuntimeImage  = "ghcr.io/devantler-tech/business-site@sha256:4a2345d7e516ef12f609891c91a58058e8bdd2f8c6d5cb02c6693b3bdc7eb8ab"
+	companyStripeProvider = "company-stripe-test"
+	// Set after the signed runtime containing the verifier is published.
+	companyStripeRuntimeImage = ""
 )
 
 //go:embed resources.yaml
@@ -53,8 +56,11 @@ var iCloudProjectionYAML string
 //go:embed stalwart-projection.yaml
 var stalwartProjectionYAML string
 
+//go:embed stripe-projection.yaml
+var companyStripeProjectionYAML string
+
 var (
-	errCalendarCheckFailed = errors.New("calendar check failed")
+	errProviderCheckFailed = errors.New("portal provider check failed")
 	jobResource            = schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"}
 	podResource            = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
 	policyResource         = schema.GroupVersionResource{Group: "cilium.io", Version: "v2", Resource: "ciliumnetworkpolicies"}
@@ -63,33 +69,46 @@ var (
 	runtimeImage           = regexp.MustCompile(`^ghcr\.io/devantler-tech/business-site@sha256:[0-9a-f]{64}$`)
 )
 
-type calendarCheck struct {
+type providerCheck struct {
 	provider   string
 	image      string
 	projection string
 }
 
-func selectCalendarCheck(provider string) (calendarCheck, error) {
+func selectProviderCheck(provider string) (providerCheck, error) {
 	switch provider {
 	case "google":
-		return calendarCheck{provider, googleRuntimeImage, googleProjectionYAML}, nil
+		return providerCheck{provider, googleRuntimeImage, googleProjectionYAML}, nil
 	case "icloud":
-		return calendarCheck{provider, iCloudRuntimeImage, iCloudProjectionYAML}, nil
+		return providerCheck{provider, iCloudRuntimeImage, iCloudProjectionYAML}, nil
 	case "stalwart":
-		return calendarCheck{provider, stalwartRuntimeImage, stalwartProjectionYAML}, nil
+		return providerCheck{provider, stalwartRuntimeImage, stalwartProjectionYAML}, nil
+	case companyStripeProvider:
+		return providerCheck{provider, companyStripeRuntimeImage, companyStripeProjectionYAML}, nil
 	default:
-		return calendarCheck{}, errors.New("unknown calendar check")
+		return providerCheck{}, errors.New("unknown portal provider check")
 	}
 }
 
-func (c calendarCheck) policyName() string {
-	return "business-site-" + c.provider + "-calendar-verifier"
+func (c providerCheck) operation() string {
+	if c.provider == companyStripeProvider {
+		return companyStripeProvider
+	}
+	return c.provider + "-calendar"
+}
+
+func (c providerCheck) policyName() string {
+	return "business-site-" + c.operation() + "-verifier"
 }
 
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	if os.Args[1] == companyStripeProvider {
+		fmt.Println("Company Stripe Test mode tax rate verified and temporary resources removed")
+		return
 	}
 	if os.Args[1] == "stalwart" {
 		fmt.Println("Stalwart availability, appointment creation and cleanup verified")
@@ -102,9 +121,9 @@ func run() error {
 	if len(os.Args) != 2 || os.Getenv("GITHUB_REPOSITORY") != "devantler-tech/platform" ||
 		os.Getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" || os.Getenv("GITHUB_REF") != "refs/heads/main" ||
 		os.Getenv("GITHUB_RUN_ATTEMPT") != "1" || os.Getenv("KUBECONFIG") == "" {
-		return errors.New("calendar check requires a protected first-attempt dispatch")
+		return errors.New("portal provider check requires a protected first-attempt dispatch")
 	}
-	check, err := selectCalendarCheck(os.Args[1])
+	check, err := selectProviderCheck(os.Args[1])
 	if err != nil {
 		return err
 	}
@@ -115,22 +134,22 @@ func run() error {
 	config.Timeout = 15 * time.Second
 	client, err := rest.HTTPClientFor(config)
 	if err != nil {
-		return errors.New("calendar check Kubernetes transport unavailable")
+		return errors.New("portal provider check Kubernetes transport unavailable")
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	kube, err := dynamic.NewForConfigAndClient(config, client)
 	if err != nil {
-		return errors.New("calendar check Kubernetes client unavailable")
+		return errors.New("portal provider check Kubernetes client unavailable")
 	}
 	metadataClient, err := rest.UnversionedRESTClientForConfigAndClient(metadata.ConfigFor(config), client)
 	if err != nil {
-		return errors.New("calendar check Kubernetes metadata client unavailable")
+		return errors.New("portal provider check Kubernetes metadata client unavailable")
 	}
 	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithTimeout(signalCtx, 5*time.Minute)
 	defer cancel()
-	return verifyCalendar(ctx, kube, strictSecretMetadata(metadataClient), boundedProbeLogs(metadataClient), os.Getenv("GITHUB_RUN_ID"), check, credentialTimeout)
+	return verifyProvider(ctx, kube, strictSecretMetadata(metadataClient), boundedProbeLogs(metadataClient), os.Getenv("GITHUB_RUN_ID"), check, credentialTimeout)
 }
 
 func productionConfig(path string) (*rest.Config, error) {
@@ -138,7 +157,7 @@ func productionConfig(path string) (*rest.Config, error) {
 		&clientcmd.ClientConfigLoadingRules{ExplicitPath: path}, &clientcmd.ConfigOverrides{CurrentContext: productionContext},
 	).ClientConfig()
 	if err != nil || config.Insecure || !strings.HasPrefix(config.Host, "https://") {
-		return nil, errors.New("calendar check Kubernetes configuration unavailable")
+		return nil, errors.New("portal provider check Kubernetes configuration unavailable")
 	}
 	return config, nil
 }
@@ -155,7 +174,7 @@ func strictSecretMetadata(client *rest.RESTClient) secretPresence {
 			return false, nil
 		}
 		if err != nil {
-			return false, errors.New("calendar check credential metadata unavailable")
+			return false, errors.New("portal provider check credential metadata unavailable")
 		}
 		_ = body.Close()
 		return true, nil
@@ -176,11 +195,11 @@ func boundedProbeLogs(client *rest.RESTClient) probeLogReader {
 	}
 }
 
-func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists secretPresence, readLogs probeLogReader, runID string, check calendarCheck, projectionTimeout time.Duration) (result error) {
+func verifyProvider(ctx context.Context, kube dynamic.Interface, secretExists secretPresence, readLogs probeLogReader, runID string, check providerCheck, projectionTimeout time.Duration) (result error) {
 	if !runIDPattern.MatchString(runID) {
-		return errors.New("invalid calendar check run ID")
+		return errors.New("invalid portal provider check run ID")
 	}
-	name := check.provider + "-calendar-check-" + runID
+	name := check.operation() + "-check-" + runID
 	bundle, err := decodeResources(name, check)
 	if err != nil {
 		return err
@@ -189,24 +208,24 @@ func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists se
 	// path. This runner only observes it before making any credential changes.
 	policy, err := kube.Resource(policyResource).Namespace(namespace).Get(ctx, check.policyName(), metav1.GetOptions{})
 	if err != nil {
-		return errors.New("calendar check network policy unavailable")
+		return errors.New("portal provider check network policy unavailable")
 	}
 	label, found, err := unstructured.NestedString(policy.Object, "spec", "endpointSelector", "matchLabels", "app.kubernetes.io/name")
 	if err != nil || !found || label != check.policyName() {
-		return errors.New("calendar check network policy unavailable")
+		return errors.New("portal provider check network policy unavailable")
 	}
 	present, err := secretExists(ctx, name)
 	if err != nil {
 		return err
 	}
 	if present {
-		return errors.New("calendar check credential already exists")
+		return errors.New("portal provider check credential already exists")
 	}
 
 	jobs := kube.Resource(jobResource).Namespace(namespace)
 	job, err := jobs.Create(ctx, bundle[0], metav1.CreateOptions{})
 	if err != nil || job.GetName() != name || job.GetUID() == "" {
-		return errors.New("could not create the calendar check Job")
+		return errors.New("could not create the portal provider check Job")
 	}
 	uid := job.GetUID()
 	defer func() { result = errors.Join(result, removeProbe(ctx, kube, secretExists, name, uid)) }()
@@ -219,7 +238,7 @@ func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists se
 	projections := kube.Resource(projectionResource).Namespace(namespace)
 	created, err := projections.Create(ctx, projection, metav1.CreateOptions{})
 	if err != nil || created.GetName() != name || created.GetUID() == "" {
-		return errors.New("could not create the calendar check ExternalSecret")
+		return errors.New("could not create the portal provider check ExternalSecret")
 	}
 	// Stalwart can write a synthetic event. Keep its full Job lifetime so
 	// cleanup cannot interrupt a booking that starts just as a credential arrives.
@@ -241,13 +260,13 @@ func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists se
 	return wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
 		current, err := jobs.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			return false, errors.New("calendar check Job status unavailable")
+			return false, errors.New("portal provider check Job status unavailable")
 		}
 		if current.GetUID() != uid {
-			return false, errors.New("calendar check Job identity changed")
+			return false, errors.New("portal provider check Job identity changed")
 		}
 		complete, err := jobComplete(current)
-		if !errors.Is(err, errCalendarCheckFailed) {
+		if !errors.Is(err, errProviderCheckFailed) {
 			return complete, err
 		}
 		projected, projectionErr := secretExists(ctx, name)
@@ -255,14 +274,14 @@ func verifyCalendar(ctx context.Context, kube dynamic.Interface, secretExists se
 			return false, err
 		}
 		if !projected {
-			return false, errors.New("calendar check credential projection missing at failure")
+			return false, errors.New("portal provider check credential projection missing at failure")
 		}
 		return false, probeFailure(ctx, kube, current, check, readLogs)
 	})
 }
 
 func credentialProjectionFailure(ctx context.Context, projections dynamic.ResourceInterface, name string, uid types.UID) error {
-	timeout := errors.New("calendar check credential projection timed out")
+	timeout := errors.New("portal provider check credential projection timed out")
 	current, err := projections.Get(ctx, name, metav1.GetOptions{})
 	if err != nil || current.GetUID() != uid {
 		return timeout
@@ -282,35 +301,47 @@ func credentialProjectionFailure(ctx context.Context, projections dynamic.Resour
 }
 
 // Only diagnose the pod controlled by this exact check, before removing it.
-func probeFailure(ctx context.Context, kube dynamic.Interface, job *unstructured.Unstructured, check calendarCheck, readLogs probeLogReader) error {
+func probeFailure(ctx context.Context, kube dynamic.Interface, job *unstructured.Unstructured, check providerCheck, readLogs probeLogReader) error {
 	selector, err := labels.ValidatedSelectorFromSet(labels.Set{"batch.kubernetes.io/controller-uid": string(job.GetUID())})
 	if err != nil {
-		return errCalendarCheckFailed
+		return errProviderCheckFailed
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	pods, err := kube.Resource(podResource).Namespace(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String(), Limit: 2})
 	if err != nil || len(pods.Items) != 1 || pods.GetContinue() != "" {
-		return fmt.Errorf("%w: verifier pod could not be found", errCalendarCheckFailed)
+		return fmt.Errorf("%w: verifier pod could not be found", errProviderCheckFailed)
 	}
 	pod := &pods.Items[0]
 	owner := metav1.GetControllerOf(pod)
 	if owner == nil || owner.UID != job.GetUID() || owner.APIVersion != "batch/v1" || owner.Kind != "Job" ||
 		owner.Name != job.GetName() || pod.GetNamespace() != namespace || !strings.HasPrefix(pod.GetName(), job.GetName()+"-") {
-		return fmt.Errorf("%w: verifier pod ownership could not be established", errCalendarCheckFailed)
+		return fmt.Errorf("%w: verifier pod ownership could not be established", errProviderCheckFailed)
 	}
 	output, err := readLogs(ctx, pod.GetName())
 	if err != nil || len(output) > probeLogLimit {
-		return fmt.Errorf("%w: verifier output could not be read", errCalendarCheckFailed)
+		return fmt.Errorf("%w: verifier output could not be read", errProviderCheckFailed)
 	}
-	verdict := calendarFailureMessage(check.provider, string(output))
-	if verdict == errCalendarCheckFailed {
+	verdict := providerFailureMessage(check.provider, string(output))
+	if verdict == errProviderCheckFailed {
 		return fmt.Errorf("%w: no recognized verifier verdict", verdict)
 	}
 	return verdict
 }
 
-func calendarFailureMessage(provider, output string) error {
+func providerFailureMessage(provider, output string) error {
+	if provider == companyStripeProvider {
+		const prefix = "could not verify company Stripe Test mode: "
+		switch strings.TrimSuffix(output, "\n") {
+		case prefix + "credential projection unavailable":
+			return fmt.Errorf("%w: credential projection unavailable", errProviderCheckFailed)
+		case prefix + "restricted test key rejected":
+			return fmt.Errorf("%w: restricted test key rejected", errProviderCheckFailed)
+		case prefix + "test tax rate unavailable or unsuitable":
+			return fmt.Errorf("%w: test tax rate unavailable or unsuitable", errProviderCheckFailed)
+		}
+		return errProviderCheckFailed
+	}
 	const google = "could not verify Google Calendar free/busy: "
 	banner := google
 	if provider == "icloud" {
@@ -319,38 +350,38 @@ func calendarFailureMessage(provider, output string) error {
 	// Match the complete verifier verdict. Never forward log content verbatim.
 	switch strings.TrimSuffix(output, "\n") {
 	case banner + "credential projection unavailable":
-		return fmt.Errorf("%w: credential projection unavailable", errCalendarCheckFailed)
+		return fmt.Errorf("%w: credential projection unavailable", errProviderCheckFailed)
 	case banner + "calendar configuration rejected":
-		return fmt.Errorf("%w: calendar configuration rejected", errCalendarCheckFailed)
+		return fmt.Errorf("%w: calendar configuration rejected", errProviderCheckFailed)
 	case banner + "availability query failed":
-		return fmt.Errorf("%w: availability query failed", errCalendarCheckFailed)
+		return fmt.Errorf("%w: availability query failed", errProviderCheckFailed)
 	case google + "calendar ID rejected":
 		if provider == "google" {
-			return fmt.Errorf("%w: calendar ID rejected", errCalendarCheckFailed)
+			return fmt.Errorf("%w: calendar ID rejected", errProviderCheckFailed)
 		}
 	case google + "service-account key rejected":
 		if provider == "google" {
-			return fmt.Errorf("%w: service-account key rejected", errCalendarCheckFailed)
+			return fmt.Errorf("%w: service-account key rejected", errProviderCheckFailed)
 		}
 	case "could not verify iCloud Calendar free/busy: expected busy interval absent":
 		if provider == "icloud" {
-			return fmt.Errorf("%w: expected busy interval absent", errCalendarCheckFailed)
+			return fmt.Errorf("%w: expected busy interval absent", errProviderCheckFailed)
 		}
 	}
-	return errCalendarCheckFailed
+	return errProviderCheckFailed
 }
 
-func decodeResources(name string, check calendarCheck) ([]*unstructured.Unstructured, error) {
+func decodeResources(name string, check providerCheck) ([]*unstructured.Unstructured, error) {
 	if !runtimeImage.MatchString(check.image) {
-		return nil, errors.New("calendar check requires an approved immutable image")
+		return nil, errors.New("portal provider check requires an approved immutable image")
 	}
 	if strings.Count(jobYAML, googleRuntimeImage) != 1 {
-		return nil, errors.New("calendar check manifest has an unexpected image pin")
+		return nil, errors.New("portal provider check manifest has an unexpected image pin")
 	}
 	render := strings.NewReplacer(
 		"RUN_RESOURCE_NAME", name,
-		"CALENDAR_VERIFIER", check.policyName(),
-		"CALENDAR_PROVIDER", check.provider,
+		"CHECK_VERIFIER", check.policyName(),
+		"CHECK_OPERATION", check.operation(),
 	)
 	job := strings.Replace(jobYAML, googleRuntimeImage, check.image, 1)
 	source := strings.NewReader(render.Replace(job + "---\n" + check.projection))
@@ -360,12 +391,12 @@ func decodeResources(name string, check calendarCheck) ([]*unstructured.Unstruct
 		var resource unstructured.Unstructured
 		if err := decoder.Decode(&resource); err != nil || resource.GetKind() != kind ||
 			resource.GetNamespace() != namespace || resource.GetName() != name {
-			return nil, errors.New("invalid calendar check manifest")
+			return nil, errors.New("invalid portal provider check manifest")
 		}
 		resources = append(resources, &resource)
 	}
 	if err := decoder.Decode(&unstructured.Unstructured{}); !errors.Is(err, io.EOF) {
-		return nil, errors.New("unexpected calendar check manifest")
+		return nil, errors.New("unexpected portal provider check manifest")
 	}
 	return resources, nil
 }
@@ -373,20 +404,20 @@ func decodeResources(name string, check calendarCheck) ([]*unstructured.Unstruct
 func jobComplete(job *unstructured.Unstructured) (bool, error) {
 	conditions, _, err := unstructured.NestedSlice(job.Object, "status", "conditions")
 	if err != nil {
-		return false, errors.New("calendar check Job status invalid")
+		return false, errors.New("portal provider check Job status invalid")
 	}
 	complete := false
 	for _, value := range conditions {
 		condition, ok := value.(map[string]any)
 		if !ok {
-			return false, errors.New("calendar check Job status invalid")
+			return false, errors.New("portal provider check Job status invalid")
 		}
 		if condition["status"] != "True" {
 			continue
 		}
 		switch condition["type"] {
 		case "Failed":
-			return false, errCalendarCheckFailed
+			return false, errProviderCheckFailed
 		case "Complete":
 			complete = true
 		}
@@ -396,7 +427,7 @@ func jobComplete(job *unstructured.Unstructured) (bool, error) {
 	}
 	succeeded, _, err := unstructured.NestedInt64(job.Object, "status", "succeeded")
 	if err != nil || succeeded != 1 {
-		return false, errors.New("calendar check Job success count invalid")
+		return false, errors.New("portal provider check Job success count invalid")
 	}
 	return true, nil
 }
@@ -410,7 +441,7 @@ func removeProbe(parent context.Context, kube dynamic.Interface, secretExists se
 	if err := kube.Resource(jobResource).Namespace(namespace).Delete(ctx, name, metav1.DeleteOptions{
 		Preconditions: &metav1.Preconditions{UID: &uid}, PropagationPolicy: &policy,
 	}); err != nil && !apierrors.IsNotFound(err) {
-		return errors.New("could not remove the owned calendar check Job")
+		return errors.New("could not remove the owned portal provider check Job")
 	}
 	err := wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
 		for _, resource := range []schema.GroupVersionResource{jobResource, projectionResource} {
@@ -426,7 +457,7 @@ func removeProbe(parent context.Context, kube dynamic.Interface, secretExists se
 		return !present, err
 	})
 	if err != nil {
-		return errors.New("calendar check cleanup could not be verified")
+		return errors.New("portal provider check cleanup could not be verified")
 	}
 	return nil
 }

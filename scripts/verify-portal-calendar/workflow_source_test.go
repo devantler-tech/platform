@@ -9,7 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestCalendarWorkflowUsesSignedMainAfterQueueing(t *testing.T) {
+func TestProviderWorkflowUsesSignedMainAfterQueueing(t *testing.T) {
 	const workflow = ".github/workflows/verify-portal-google-calendar.yaml"
 	const original = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const current = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -37,12 +37,13 @@ func TestCalendarWorkflowUsesSignedMainAfterQueueing(t *testing.T) {
 	}
 	job := document.Jobs["verify"]
 	if job.Environment != "prod" || job.Concurrency.Group != "prod-deploy" || job.Concurrency.Queue != "max" {
-		t.Fatal("the calendar verifier must keep its protected production queue")
+		t.Fatal("the portal verifier must keep its protected production queue")
 	}
-	var source, recheck, checkout, credential int
-	source, recheck, checkout, credential = -1, -1, -1, -1
+	dispatch, source, recheck, checkout, credential := -1, -1, -1, -1, -1
 	for index, step := range job.Steps {
 		switch {
+		case step.ID == "dispatch":
+			dispatch = index
 		case step.ID == "source":
 			source = index
 		case step.ID == "freshness":
@@ -54,11 +55,12 @@ func TestCalendarWorkflowUsesSignedMainAfterQueueing(t *testing.T) {
 		}
 	}
 	const selected = "${{ steps.source.outputs.sha }}"
-	if source < 0 || checkout <= source || recheck <= checkout || credential != recheck+1 ||
+	if dispatch < 0 || source <= dispatch || checkout <= source || recheck <= checkout || credential != recheck+1 ||
 		job.Steps[checkout].With["ref"] != selected || job.Steps[recheck].Env["SELECTED_SHA"] != selected {
 		t.Fatal("the job must select signed main under the lock and recheck it immediately before using credentials")
 	}
 
+	assertCompanyStripeDispatch(t, job.Steps[dispatch].Run)
 	if out, err := runCalendarWorkflowSource(t, job.Steps[source].Run, workflow, original, original, ""); err != nil || out != "sha="+original+"\n" {
 		t.Fatalf("the workflow can no longer select main when it has not moved: %q, %v", out, err)
 	}
@@ -92,6 +94,33 @@ func TestCalendarWorkflowUsesSignedMainAfterQueueing(t *testing.T) {
 	}
 	if _, err := runCalendarWorkflowSource(t, job.Steps[recheck].Run, workflow, original, current, "advanced-again"); err == nil {
 		t.Fatal("the verifier could use credentials after main moved again")
+	}
+}
+
+func assertCompanyStripeDispatch(t *testing.T, run string) {
+	t.Helper()
+	for _, trial := range []struct {
+		name, actor, confirmation, want string
+	}{
+		{"authorized company check", "devantler", "verify-company-stripe-test", "provider=company-stripe-test\n"},
+		{"wrong actor", "other", "verify-company-stripe-test", ""},
+		{"unknown selection", "devantler", "verify-live-stripe", ""},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "output")
+			if err := os.WriteFile(output, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", run)
+			cmd.Env = append(os.Environ(),
+				"GITHUB_EVENT_NAME=workflow_dispatch", "RUNNER_ENVIRONMENT=github-hosted",
+				"GITHUB_ACTOR="+trial.actor, "CONFIRM="+trial.confirmation, "GITHUB_OUTPUT="+output)
+			err := cmd.Run()
+			actual, readErr := os.ReadFile(output)
+			if readErr != nil || string(actual) != trial.want || (err == nil) != (trial.want != "") {
+				t.Fatal("protected dispatch selected an unexpected provider")
+			}
+		})
 	}
 }
 
