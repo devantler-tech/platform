@@ -41,9 +41,23 @@ printf 'synthetic OCI manifest\n' >"$temp/oci"
 root_digest=$(digest "$temp/oci")
 root_blob="$media/blobs/sha256/$root_digest"
 cp "$temp/oci" "$root_blob"
-jq -nc --arg root "$root_digest" --arg source "$(digest "$media/platform-source.tar")" '
+mkdir "$temp/bin"
+cat >"$temp/bin/verify-recovery-target" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/.."
+[[ $# == 3 && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(stat -f -c '%T' "$3") == tmpfs &&
+   $(stat -c '%a:%h' "$3/client.key") == 600:1 && $(jq -er '.target_id' "$2") == "$1" &&
+   $(cat "$3/client.key") == 'synthetic API client key' && ! -e "$fixture/deny-target" ]]
+printf '%s\n' "$1" >>"$fixture/target-reads"
+printf '%s\n' RECOVERY_TARGET=VERIFIED_COLD_API
+BASH
+chmod 700 "$temp/bin/verify-recovery-target"
+verifier_digest=$(digest "$temp/bin/verify-recovery-target")
+cp "$temp/bin/verify-recovery-target" "$media/blobs/sha256/$verifier_digest"
+jq -nc --arg root "$root_digest" --arg source "$(digest "$media/platform-source.tar")" --arg verifier "$verifier_digest" '
   {schema:1,git_commit:("a"*40),root_manifest_digest:("sha256:"+$root),source_bundle_sha256:$source,
-   artifacts:[{kind:"oci",name:"fixture",sha256:$root}]}
+   artifacts:[{kind:"oci",name:"fixture",sha256:$root},{kind:"tool",name:"verify-recovery-target",sha256:$verifier}]}
 ' >"$source/platform-artifacts.json"
 cat >"$source/mail-backup.json" <<'JSON'
 {"apiVersion":"velero.io/v1","kind":"Backup","metadata":{"name":"fixture","namespace":"velero","uid":"fixture-backup"},"spec":{"storageLocation":"default"},"status":{"phase":"Completed","completionTimestamp":"2026-12-13T09:30:01Z"}}
@@ -150,7 +164,6 @@ if [[ -d /dev/shm && $(stat -f -c '%T' -- /dev/shm) == tmpfs ]]; then
   # Synthetic provider: inspect the execution environment at the KMS command
   # boundary, then refuse without a provider call or plaintext response.
   volatile=$(mktemp -d /dev/shm/recovery-capsule-test.XXXXXXXX)
-  mkdir "$temp/bin"
   printf '[profile fixture]\n' >"$temp/aws-config"
   cat >"$temp/bin/aws" <<'BASH'
 #!/usr/bin/env bash
@@ -186,7 +199,7 @@ BASH
     [[ $(cat "$temp/kms-receipt") == KMS_ENVIRONMENT_CHECKED && ! -e "$volatile/fixture-output" ]]
   done
   printf 'Isolated recovery credential handoff checks passed.\n'
-  bash "$root/scripts/tests/test-recovery-execute.sh" "$trust" "$temp/first" "$cutoff" "$media" "$generation" "$volatile"
+  bash "$root/scripts/tests/test-recovery-execute.sh" "$trust" "$temp/first" "$cutoff" "$media" "$generation" "$volatile" "$temp/bin/verify-recovery-target"
 fi
 
 printf 'changed archive\n' >>"$temp/first/kopia-repository.tar"

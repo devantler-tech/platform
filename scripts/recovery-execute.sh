@@ -89,9 +89,9 @@ generation_key=$(public_key_digest "$workspace/signer.pem") || refuse authorizat
 openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
   -verify "$approver" -signature "$signature" "$permit" >/dev/null || refuse authorization
 jq -e --arg generation "$generation" --arg target "$target" '
-  keys == ["aws_config_sha256","expires_at","generation_sha256","not_before","operation","schema","target_id","worker_sha256"] and
+  keys == ["aws_config_sha256","expires_at","generation_sha256","not_before","operation","schema","target_config_sha256","target_id","worker_sha256"] and
   .schema == 1 and .operation == "restore_isolated" and .generation_sha256 == $generation and .target_id == $target and
-  ([.aws_config_sha256,.worker_sha256] | all(.[]; type == "string" and test("\\A[0-9a-f]{64}\\z")))
+  ([.aws_config_sha256,.target_config_sha256,.worker_sha256] | all(.[]; type == "string" and test("\\A[0-9a-f]{64}\\z")))
 ' "$permit" >/dev/null || refuse authorization
 not_before=$(epoch "$(jq -er '.not_before' "$permit")") || refuse authorization
 expires=$(epoch "$(jq -er '.expires_at' "$permit")") || refuse authorization
@@ -100,6 +100,7 @@ now=$(date -u +%s)
 permit_digest=$(digest "$permit")
 expected_worker=$(jq -er '.worker_sha256' "$permit")
 expected_config=$(jq -er '.aws_config_sha256' "$permit")
+expected_target=$(jq -er '.target_config_sha256' "$permit")
 
 lock="$state/target.lock"
 [[ ! -L "$lock" && ( ! -e "$lock" || ( -f "$lock" && -O "$lock" ) ) ]] || refuse runner_configuration
@@ -126,16 +127,45 @@ record() {
     {schema:1,generation_sha256:$generation,permit_sha256:$permit,target_id:$target,status:$status}
   ' >"$next" && mv -fT -- "$next" "$receipt" && sync -f -- "$state"
 }
-regular "$runner/restore-worker" 1048576 && regular "$runner/aws.config" 16384 &&
+regular "$runner/restore-worker" 1048576 && regular "$runner/aws.config" 16384 && regular "$runner/target.json" 8192 &&
   [[ ${RECOVERY_AWS_CALLS_APPROVED:-} == yes ]] || refuse runner_configuration
 mkdir -- "$workspace/home" "$workspace/tmp"
-cp -- "$runner/restore-worker" "$runner/aws.config" "$workspace/"
+cp -- "$runner/restore-worker" "$runner/aws.config" "$runner/target.json" "$workspace/"
 [[ $(digest "$workspace/restore-worker") == "$expected_worker" &&
-   $(digest "$workspace/aws.config") == "$expected_config" ]] || refuse authorization
+   $(digest "$workspace/aws.config") == "$expected_config" &&
+   $(digest "$workspace/target.json") == "$expected_target" ]] || refuse authorization
 bash "$script_dir/recovery-capsule.sh" preflight "$trust" "$candidate" "$cutoff" "$generation" "$media" \
   </dev/null >/dev/null 3>&- 9>&- || refuse generation_unavailable_or_unverified
 
 private_environment=(env -i "PATH=$PATH" LC_ALL=C "HOME=$workspace/home" "TMPDIR=$workspace/tmp")
+# Copy and rebind the signed catalog before selecting the executable verifier.
+mkdir -- "$workspace/target-api"
+target_api="$volatile_parent/target-api"
+private_dir "$target_api" && [[ $(stat -f -c '%T' -- "$target_api") == tmpfs ]] || refuse target_unverified
+for asset in client.crt client.key; do
+  input="$target_api/$asset"
+  regular "$input" 16384 && [[ -O "$input" && $(stat -c '%a:%h' -- "$input") == 600:1 ]] || refuse target_unverified
+  cp -- "$input" "$workspace/target-api/$asset"
+done
+regular "$candidate/generation.json" 16384 || refuse generation_unavailable_or_unverified
+regular "$candidate/platform-artifacts.json" 2097152 || refuse generation_unavailable_or_unverified
+cp -- "$candidate/generation.json" "$candidate/platform-artifacts.json" "$workspace/"
+[[ $(digest "$workspace/generation.json") == "$generation" &&
+   $(digest "$workspace/platform-artifacts.json") == "$(jq -er '.platform.artifact_closure_sha256' "$workspace/generation.json")" ]] ||
+  refuse generation_unavailable_or_unverified
+verifier_expected=$(jq -er '
+  [.artifacts[] | select(.kind == "tool" and .name == "verify-recovery-target")] |
+  if length == 1 then .[0].sha256 else error("missing target verifier") end
+' "$workspace/platform-artifacts.json") || refuse target_unverified
+verifier=$(type -P verify-recovery-target) || refuse target_unverified
+[[ "$verifier" == /* && -x "$verifier" ]] && regular "$verifier" 33554432 &&
+  [[ $(digest "$verifier") == "$verifier_expected" ]] || refuse target_unverified
+target_readback=$("${private_environment[@]}" "$verifier" "$target" "$workspace/target.json" "$workspace/target-api" \
+  </dev/null 3>&- 9>&-) || refuse target_unverified
+[[ "$target_readback" == RECOVERY_TARGET=VERIFIED_COLD_API ]] || refuse target_unverified
+rm -- "$workspace/target-api/client."{crt,key}
+rmdir -- "$workspace/target-api"
+
 aws_environment=("${private_environment[@]}" AWS_SHARED_CREDENTIALS_FILE=/dev/null "AWS_CONFIG_FILE=$workspace/aws.config")
 credential_source=$("${aws_environment[@]}" aws --profile "$profile" configure get credential_source 3>&- 9>&-) || refuse machine_identity
 role=$("${aws_environment[@]}" aws --profile "$profile" configure get role_arn 3>&- 9>&-) || refuse machine_identity
@@ -153,7 +183,7 @@ now=$(date -u +%s)
 record running || refuse runner_state
 result="$workspace/result.json"
 if ! "${private_environment[@]}" timeout --kill-after=15s "$((expires - now))s" \
-  bash "$workspace/restore-worker" "$target" "$generation" "$candidate" "$media" "$workspace/handoff" "$result" \
+  bash "$workspace/restore-worker" "$target" "$generation" "$candidate" "$media" "$workspace/handoff" "$result" "$workspace/target.json" \
   </dev/null >/dev/null 3>&- 9>&- ||
   ! canonical_json "$result" 1024 ||
   ! jq -e --arg target "$target" --arg generation "$generation" '

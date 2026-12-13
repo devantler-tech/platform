@@ -3,8 +3,9 @@
 set -euo pipefail
 umask 077
 
-[[ $# == 6 ]] || exit 2
+[[ $# == 7 ]] || exit 2
 trust=$1 candidate=$2 cutoff=$3 media=$4 generation=$5 volatile=$6
+verifier=$7
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
 temp=$(mktemp -d "${TMPDIR:-/var/tmp}/executor-test.XXXXXXXX")
 trap 'rm -rf -- "$temp"' EXIT
@@ -38,6 +39,10 @@ if ! awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps ||
 fi
 
 mkdir "$temp/bin"
+cp -- "$verifier" "$temp/bin/verify-recovery-target"
+mkdir "$volatile/target-api"
+printf '%s\n' 'synthetic API client certificate' >"$volatile/target-api/client.crt"
+printf '%s\n' 'synthetic API client key' >"$volatile/target-api/client.key"
 cat >"$temp/bin/aws" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -50,7 +55,7 @@ case "$*" in
   *' kms decrypt '*)
     [[ "$AWS_EC2_METADATA_DISABLED" == false && "$AWS_EC2_METADATA_V1_DISABLED" == true &&
        "$AWS_SHARED_CREDENTIALS_FILE" == /dev/null && ! -v KUBECONFIG &&
-       $(stat -f -c '%T' "$HOME") == tmpfs ]]
+       $(stat -f -c '%T' "$HOME") == tmpfs && -s "$fixture/target-reads" ]]
     printf '%s\n' attempt >>"$fixture/kms-calls"
     [[ ! -e "$fixture/deny-kms" ]]
     [[ " $* " == *' --encryption-context environment=fixture,purpose=platform-dr,package=0123456789abcdef0123456789abcdef '* ]]
@@ -85,9 +90,10 @@ openssl pkey -in "$temp/approver" -pubout >"$temp/approver.pem"
 sign() {
   local start=$1 end=$2 permit_target=$3
   jq -ncjS --arg gen "$generation" --arg target "$permit_target" --arg start "$start" --arg end "$end" \
-    --arg worker "$(digest "$runner/restore-worker")" --arg config "$(digest "$runner/aws.config")" '
+    --arg worker "$(digest "$runner/restore-worker")" --arg config "$(digest "$runner/aws.config")" \
+    --arg target_config "$(digest "$runner/target.json")" '
     {aws_config_sha256:$config,expires_at:$end,generation_sha256:$gen,not_before:$start,
-     operation:"restore_isolated",schema:1,target_id:$target,worker_sha256:$worker}
+     operation:"restore_isolated",schema:1,target_config_sha256:$target_config,target_id:$target,worker_sha256:$worker}
   ' >"$runner/permit.json"
   openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
     -sign "$temp/approver" -out "$runner/permit.sig" "$runner/permit.json"
@@ -95,10 +101,14 @@ sign() {
 prepare() {
   cp -- "$temp/approver.pem" "$runner/approver.pem"
   printf '[profile fixture]\ncredential_source = Ec2InstanceMetadata\nrole_arn = arn:aws:iam::111122223333:role/fixture\n' >"$runner/aws.config"
+  jq -ncjS --arg target "$target" '
+    {target_id:$target,schema:1,endpoint:"https://10.42.0.5:6443",kube_system_uid:"12345678-4321-4321-4321-1234567890ab",ca_pem:"Zml4dHVyZQ=="}
+  ' >"$runner/target.json"
   cat >"$runner/restore-worker" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $# == 6 && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(stat -f -c '%T' "$5") == tmpfs &&
+[[ $# == 7 && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(stat -f -c '%T' "$5") == tmpfs &&
+   ! -e "${7%/*}/target-api" && $(jq -er '.target_id' "$7") == "$1" &&
    $(cat "$5/root-token") == synthetic-private-token-marker && $(cat "$5/unseal-key") == ABCDEFGHIJKLMNOP &&
    $(cat "$5/sops-age") == AGE-SECRET-KEY-PQ-1SYNTHETIC && $(cat "$3/openbao.snap") == 'synthetic opaque Raft bytes' &&
    $(cat "$4/platform-source.tar") == 'synthetic platform source bundle' ]]
@@ -127,7 +137,21 @@ prepare
 printf '\n' >>"$runner/aws.config"
 expect_failure "$authorization"
 prepare
+printf '\n' >>"$runner/target.json"
+expect_failure "$authorization"
+prepare
+target_unverified='{"status":"refused","reason":"target_unverified"}'
+printf '\n' >>"$temp/bin/verify-recovery-target"
+expect_failure "$target_unverified"
+cp -- "$verifier" "$temp/bin/verify-recovery-target"
+chmod 644 "$volatile/target-api/client.key"
+expect_failure "$target_unverified"
+chmod 600 "$volatile/target-api/client.key"
+touch "$temp/deny-target"
+expect_failure "$target_unverified"
+rm "$temp/deny-target"
 [[ ! -e "$temp/kms-calls" ]]
+[[ ! -e "$runner/state/receipt.json" && ! -e "$temp/target-reads" ]]
 
 exec 8>>"$runner/state/target.lock"
 flock -n 8
@@ -141,6 +165,7 @@ rm "$temp/deny-kms"
 [[ $(request 2>&1) == "{\"status\":\"restored_isolated\",\"generation_sha256\":\"$generation\"}" ]]
 jq -e '.status == "restored_isolated"' "$runner/state/receipt.json" >/dev/null
 [[ $(wc -l <"$temp/kms-calls") -eq 2 ]]
+[[ $(wc -l <"$temp/target-reads") -eq 2 ]]
 
 setup dr-interrupted
 prepare
@@ -150,5 +175,6 @@ expect_failure "$held"
 expect_failure "$held"
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ $(wc -l <"$temp/kms-calls") -eq 3 ]]
+[[ $(wc -l <"$temp/target-reads") -eq 3 ]]
 [[ -z $(find "$volatile" -maxdepth 1 -name 'recovery-run.*' -print) ]]
 printf 'Recovery executor approval, secret handoff and safe retry checks passed.\n'

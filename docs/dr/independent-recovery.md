@@ -58,22 +58,52 @@ The operator fixes the following files and directory.
 | `approver.pem` | Independently distributed incident approval public key. Use a distinct key from the backup-generation signer. |
 | `permit.json` and `permit.sig` | Owner-approved canonical JSON and detached RSA-PSS SHA-256 signature with MGF1 SHA-256 and a 32-byte salt. |
 | `aws.config` | Approved, nonsecret named AWS profile with a recovery role ARN and `credential_source = Ec2InstanceMetadata`. The current executor requires this machine identity. |
+| `target.json` | Canonical schema 1 with `schema`, `target_id`, `endpoint`, `kube_system_uid`, and `ca_pem`. Encode the target's single Kubernetes CA PEM as base64. Use the private API IP and explicit HTTPS port. |
 | `restore-worker` | Reviewed Bash program for the approved isolated target, pinned by SHA-256 in the permit. Install it through the runner's trusted release mechanism. |
 
 `permit.json` has exactly `schema: 1`, `operation: "restore_isolated"`,
-`generation_sha256`, `target_id`, `aws_config_sha256`, `worker_sha256`,
-`not_before` and `expires_at`. Use UTC timestamps and a window no longer
-than four hours. Hash and sign the exact canonical bytes. The incident
-approver checks target ownership, private network controls and the worker
-before signing. Enable `RECOVERY_AWS_CALLS_APPROVED=yes` in the fixed
-service environment only after authorizing provider access and charges.
+`generation_sha256`, `target_id`, `target_config_sha256`,
+`aws_config_sha256`, `worker_sha256`, `not_before` and `expires_at`. Use
+UTC timestamps and a window no longer than four hours. Canonicalize JSON
+with `jq -cjS .`. The incident approver reads the private endpoint, fresh
+cluster CA and `kube-system` UID through the trusted provisioning boundary
+before signing the exact permit bytes. The approval also checks provider
+ownership, ingress and egress isolation, the approved mirror and the
+worker. Keep GitOps disabled during native cluster preparation. Enable
+`RECOVERY_AWS_CALLS_APPROVED=yes` in the fixed service environment after
+authorizing provider access and charges.
 
-The executor verifies the signed permit, bootstrap media, and exact
-worker and AWS configuration. It opens the capsule with the named role and
-hands the worker private tmpfs paths for the four recovered values. The worker
+The approved bootstrap process supplies a short-lived target-only read
+identity as `client.crt` and `client.key` in the owner-only
+`target-api/` directory on the configured private tmpfs. Set modes 0700
+on the directory and 0600 on both files. Issue a certificate valid at
+most four hours and authorize only `get` on the namespaces named
+`kube-system` and `flux-system`. The executor uses a private copy and
+removes it before decrypting. The bootstrap process owns and removes the
+original files on the same tmpfs. The worker needs its own approved
+target-only mutation identity from that boundary before staging resources.
+[Kubernetes client certificates](https://kubernetes.io/docs/tasks/tls/certificate-issue-client-csr/) · [Namespace API](https://kubernetes.io/docs/reference/kubernetes-api/core/namespace-v1/)
+
+The executor verifies the signed permit, bootstrap media and exact
+worker, target and AWS configuration. Before contacting AWS, it runs
+the installed `verify-recovery-target` pinned by the signed artifact
+inventory. The verifier connects to the private API using the approved
+CA and short-lived client certificate. It requires the exact active
+`kube-system` UID and a Kubernetes `NotFound` for `flux-system`. A
+different cluster, a preexisting Flux namespace, a redirect or an
+ambiguous API reply stops execution before decryption. This proves
+target identity and the absence of the normal Flux bootstrap namespace.
+Provider network isolation and a restricted GitOps install are separate
+readbacks.
+
+The executor opens the capsule with the named role and hands the worker
+private tmpfs paths for the four recovered values. The worker
 receives the target ID, generation SHA-256, candidate directory, bootstrap
-media, handoff directory and result path in that order. It gets a
-fresh private tool home, empty standard input, and no caller credentials.
+media, handoff directory, result path and admitted target JSON in that
+order. It must recheck the admitted target identity before its first
+write and retain the same pinned client configuration throughout restore.
+It gets a fresh private tool home, empty standard input and no caller
+credentials.
 It writes canonical schema 1 JSON to the result path containing the same
 target and generation, `cluster: "verified"`, `openbao: "verified"`,
 `mail: "verified"`, and `cutover: "held"` only after real readback. The
@@ -90,6 +120,13 @@ target stops automatic mutation. A pre-worker capsule failure leaves the
 target available for retry. Following a worker interruption, inspect the
 target and its admitted resources before authorizing a clean replacement
 or a recovery under the existing break-glass runbook.
+
+Run `go test -race ./scripts/verify-recovery-target` for the local
+mutual-TLS API fixture. `bash scripts/tests/test-recovery-capsule.sh`
+on the Linux test runner verifies that a changed signed target file, a
+changed verifier, an unsafe key file or a refused API readback holds
+execution before KMS. The same fixture verifies that a completed request
+can return its prior receipt without another target read or decrypt.
 
 ## Recovery runner design
 
