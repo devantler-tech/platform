@@ -208,3 +208,35 @@ func TestUnstartedStreamingCleanupAcceptsOnlyTheOriginalAdmissionBindingOwner(t 
 		})
 	}
 }
+
+func TestUnstartedStreamingCleanupAuthenticatesOriginalDispatch(t *testing.T) {
+	const runtime = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const dispatch = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	for _, test := range []struct {
+		name, recorded, actual string
+		want                   bool
+	}{
+		{name: "legacy journal", actual: runtime, want: true},
+		{name: "rebound journal", recorded: dispatch, actual: dispatch, want: true},
+		{name: "wrong dispatch provenance", recorded: dispatch, actual: runtime},
+		{name: "malformed alternate source", recorded: "main", actual: runtime},
+		{name: "redundant alternate source", recorded: runtime, actual: runtime},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			record := cnpgStreamingRecoveryRecord{Run: "1234", Source: runtime, DispatchSource: test.recorded}
+			reader := client{run: func(_ context.Context, payload []byte, program string, args ...string) ([]byte, error) {
+				if payload != nil || program != "gh" || len(args) != 2 || args[0] != "api" ||
+					args[1] != "repos/devantler-tech/platform/actions/runs/1234" {
+					t.Fatalf("unexpected run observation: %s %v", program, args)
+				}
+				return json.Marshal(finishedMigrationRun{ID: 1234, Status: "completed", Conclusion: "failure",
+					Source: test.actual, Branch: "main", Event: "workflow_dispatch", Attempt: 1,
+					Path: ".github/workflows/prepare-longhorn-v2-node.yaml"})
+			}}
+			err := verifyUnstartedCNPGRecoveryRun(context.Background(), reader, record)
+			if (err == nil) != test.want {
+				t.Fatalf("unexpected dispatch outcome: %v", err)
+			}
+		})
+	}
+}

@@ -126,6 +126,7 @@ else
       ;;
     observe-v2-database-stream-recovery | backup-v2-database-stream | retire-unstarted-v2-database-stream)
       storage_inputs=(scripts/resolve-prod-convergence ksail.prod.yaml talos
+        k8s/bases/components/longhorn-platform-runtime k8s/bases/components/longhorn-v2-only
         k8s/clusters/base k8s/clusters/prod k8s/bases/infrastructure/cluster-policies
         k8s/bases/infrastructure/substrate k8s/bases/infrastructure/kagent
         k8s/bases/infrastructure/controllers/cloudnative-pg k8s/bases/infrastructure/controllers/cilium

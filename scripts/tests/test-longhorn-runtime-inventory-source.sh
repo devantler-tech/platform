@@ -158,6 +158,14 @@ export LONGHORN_V2_OPERATION=backup-v2-database-stream
 export LONGHORN_V2_CONFIRM="backup-v2-database-stream:substrate-db:$rustfs_digest:prod-worker-1"
 [[ "$(select_source)" == "$current" ]]
 git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+mkdir -p "$upstream/k8s/bases/components/longhorn-platform-runtime"
+printf "changed component chart pin\\n" >"$upstream/k8s/bases/components/longhorn-platform-runtime/oci-repository.yaml"
+git -C "$upstream" add -- k8s/bases/components/longhorn-platform-runtime/oci-repository.yaml
+git -C "$upstream" commit -qm change-longhorn-runtime-component
+must_refuse "database backup after a Longhorn runtime component change"
+git -C "$upstream" rm -q -- k8s/bases/components/longhorn-platform-runtime/oci-repository.yaml
+git -C "$upstream" commit -qm restore-longhorn-runtime-component
+current="$(git -C "$upstream" rev-parse HEAD)"
 export LONGHORN_V2_CONFIRM="backup-v2-database-stream:substrate-db:$rustfs_digest:prod-worker-4"
 must_refuse "database backup on an unreviewed host"
 unset LONGHORN_V2_DATABASE

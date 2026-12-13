@@ -527,7 +527,8 @@ func main() {
 		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
 		source, err := verifiedCNPGStreamingExecutionSource(ctx, c, os.Getenv)
 		if err == nil {
-			err = copyCNPGStreamingRecovery(ctx, c, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_RUN_ID"), source, confirmation, node)
+			err = copyCNPGStreamingRecovery(ctx, c, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_RUN_ID"), source,
+				os.Getenv("GITHUB_SHA"), confirmation, node)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
