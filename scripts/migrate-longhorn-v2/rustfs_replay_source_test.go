@@ -34,15 +34,34 @@ func TestRustFSReplayScopeRequiresOneExactTransferForTheArchivedPod(t *testing.T
 
 	t.Run("qualified source", func(t *testing.T) {
 		pod, claim, receipt, parent, transfers := build()
-		scope, err := rustFSReplayScopeForTransfer(pod, claim, receipt, parent, transfers)
+		scope, err := rustFSReplayScopeForTransfer(rustFSReplayScope{Pod: pod, Backup: receipt}, claim, parent, transfers)
 		if err != nil || scope.Pod != pod || scope.TemplateHash != hash || scope.Backup != receipt {
 			t.Fatalf("the stored backup did not bind the archive selector: %v", err)
+		}
+	})
+	t.Run("qualified expanded source", func(t *testing.T) {
+		pod, claim, receipt, parent, transfers := build()
+		receipt.Bytes = 11 << 30
+		valueObject(transfers[0], "status")["progress"] = object{"bytesDone": float64(receipt.Bytes), "totalBytes": float64(receipt.Bytes)}
+		scope := rustFSReplayScope{Pod: pod, Backup: receipt}
+		if _, err := rustFSReplayScopeForTransfer(scope, claim, parent, transfers); err == nil {
+			t.Fatal("an archive larger than the original claim was accepted")
+		}
+		scope.ExpandedClaimCapacity = "20Gi"
+		if _, err := rustFSReplayScopeForTransfer(scope, claim, parent, transfers); err == nil {
+			t.Fatal("an expanded capacity was attributed to the retained original claim")
+		}
+		claim.Name = rustFSTarget
+		valueObject(transfers[0], "metadata", "annotations")["velero.io/pvc-name"] = claim.Name
+		observed, err := rustFSReplayScopeForTransfer(scope, claim, parent, transfers)
+		if err != nil || observed.ExpandedClaimCapacity != scope.ExpandedClaimCapacity || observed.Backup != receipt {
+			t.Fatalf("the expanded claim capacity was not retained with its archive: %v", err)
 		}
 	})
 	t.Run("different archived pod UID", func(t *testing.T) {
 		pod, claim, receipt, parent, transfers := build()
 		valueObject(transfers[0], "spec", "pod")["uid"] = rustFSFixtureUID(99)
-		if _, err := rustFSReplayScopeForTransfer(pod, claim, receipt, parent, transfers); err == nil {
+		if _, err := rustFSReplayScopeForTransfer(rustFSReplayScope{Pod: pod, Backup: receipt}, claim, parent, transfers); err == nil {
 			t.Fatal("the replay accepted a recreated pod with the same name")
 		}
 	})
@@ -53,7 +72,7 @@ func TestRustFSReplayScopeRequiresOneExactTransferForTheArchivedPod(t *testing.T
 		meta["name"], meta["uid"] = "offsite-fixture-foreign", rustFSFixtureUID(99)
 		p := valueObject(second[0], "spec", "pod")
 		p["name"], p["uid"] = "rustfs-"+hash+"-8ds2h", rustFSFixtureUID(98)
-		if _, err := rustFSReplayScopeForTransfer(pod, claim, receipt, parent, append(transfers, second[0])); err == nil {
+		if _, err := rustFSReplayScopeForTransfer(rustFSReplayScope{Pod: pod, Backup: receipt}, claim, parent, append(transfers, second[0])); err == nil {
 			t.Fatal("the replay accepted a transfer from a second pod in the archived cohort")
 		}
 	})
@@ -66,7 +85,7 @@ func TestRustFSReplayScopeRequiresOneExactTransferForTheArchivedPod(t *testing.T
 		meta["ownerReferences"] = []any{
 			object{"apiVersion": "velero.io/v1", "kind": "Backup", "name": "older", "uid": rustFSFixtureUID(96), "controller": true},
 		}
-		if _, err := rustFSReplayScopeForTransfer(pod, claim, receipt, parent, append(transfers, second[0])); err != nil {
+		if _, err := rustFSReplayScopeForTransfer(rustFSReplayScope{Pod: pod, Backup: receipt}, claim, parent, append(transfers, second[0])); err != nil {
 			t.Fatalf("an independent backup should not broaden the selected restore: %v", err)
 		}
 	})

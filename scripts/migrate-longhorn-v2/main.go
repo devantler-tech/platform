@@ -72,6 +72,8 @@ func main() {
 		authorization = authorizeCNPGStreamingRecoveryObservation(os.Getenv)
 	case copyCNPGStreamingRecoveryOperation:
 		_, _, authorization = authorizeCNPGStreamingRecoveryCopy(os.Getenv)
+	case retireUnstartedCNPGStreamOperation:
+		_, authorization = authorizeCNPGUnstartedRecovery(os.Getenv)
 	case observeCorootKeeperOperation:
 		authorization = authorizeCorootKeeperObservation(os.Getenv)
 	case observeCorootClickHouseOperation:
@@ -80,6 +82,12 @@ func main() {
 		authorization = authorizeCorootPrometheusObservation(os.Getenv)
 	case corootPrometheusStageOperation:
 		_, _, authorization = authorizeCorootPrometheusStage(os.Getenv)
+	case observeCorootPrometheusReplayOperation:
+		authorization = authorizeCorootPrometheusReplayObservation(os.Getenv)
+	case recoverCorootPrometheusReplayOperation:
+		_, authorization = authorizeCorootPrometheusReplayRecovery(os.Getenv)
+	case corootPrometheusReplayOperation:
+		_, authorization = authorizeCorootPrometheusReplay(os.Getenv)
 	case observeCorootApplicationOperation:
 		authorization = authorizeCorootApplicationObservation(os.Getenv)
 	case observeSPIREOrphan, retireSPIREOrphan:
@@ -184,7 +192,7 @@ func main() {
 		_, authorization = authorizeActualBudgetRestore(os.Getenv)
 	case detachedV1SourceOperation:
 		detachedVolume, authorization = authorizeDetachedV1Source(os.Getenv)
-	case releasedV1ArchiveOperation:
+	case releasedV1ArchiveOperation, releasedV1DatabaseArchiveOperation:
 		_, authorization = authorizeReleasedV1Archive(os.Getenv)
 	case retainV1SourceOperation:
 		authorization = authorizeV1SourceRetention(os.Getenv)
@@ -520,6 +528,16 @@ func main() {
 		fmt.Println("CNPG_STREAM_RECOVERY=VERIFIED engine=v2 backup=RETAINED manifest=VERIFIED wal=REPLAYED addresses=ISOLATED originalClaims=UNCHANGED")
 		return
 	}
+	if operation == retireUnstartedCNPGStreamOperation {
+		prior, _ := authorizeCNPGUnstartedRecovery(os.Getenv)
+		c := client{run: execute, context: "admin@prod"}
+		if err := retireUnstartedCNPGStreamingRecovery(ctx, c, os.Getenv("GITHUB_SHA"), os.Getenv("GITHUB_RUN_ID"), prior); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("CNPG_STREAM_UNSTARTED=RETIRED originalRun=%s copy=NEVER_STARTED originalClaims=UNCHANGED\n", prior.run)
+		return
+	}
 	if operation == observeCorootKeeperOperation {
 		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
 		receipt, err := observeCorootKeeperQuorum(ctx, c, os.Getenv("GITHUB_SHA"), os.Getenv("GITHUB_RUN_ID"))
@@ -596,6 +614,37 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("PROMETHEUS_V2_STAGE=VERIFIED size=20Gi replicaDomains=3 original=UNCHANGED")
+		return
+	}
+	if operation == observeCorootPrometheusReplayOperation {
+		c := client{run: corootPrometheusReplayReadCommand, context: "admin@prod"}
+		_, digest, err := c.observeCorootPrometheusReplay(ctx, os.Getenv("GITHUB_SHA"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("PROMETHEUS_OFFSITE_SOURCE=VERIFIED confirmation=%s:%s writes=0\n", corootPrometheusReplayOperation, digest)
+		return
+	}
+	if operation == recoverCorootPrometheusReplayOperation {
+		c := client{run: execute, context: "admin@prod"}
+		if err := recoverCorootPrometheusReplay(ctx, c, os.Getenv("LONGHORN_PROMETHEUS_REPLAY_ARTIFACT")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("PROMETHEUS_OFFSITE_INTERRUPTION=RETIRED scratch=ABSENT original=SERVING")
+		return
+	}
+	if operation == corootPrometheusReplayOperation {
+		confirmation, _ := authorizeCorootPrometheusReplay(os.Getenv)
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		digest, err := runCorootPrometheusReplay(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"),
+			os.Getenv("LONGHORN_PROMETHEUS_REPLAY_ARTIFACT"), confirmation)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("PROMETHEUS_V2_OFFSITE_REPLAY=VERIFIED historicalSamples=MATCHED replicaDomains=3 scratch=RETIRED original=SERVING journalDigest=%s\n", digest)
 		return
 	}
 	if operation == fleetDMMySQLObservationOperation {
@@ -896,7 +945,28 @@ func main() {
 		fmt.Printf("COROOT_APPLICATION_V2_STAGE=VERIFIED ordinal=%d replicas=3 source=UNCHANGED\n", ordinal)
 		return
 	}
-	if operation == releasedV1ArchiveOperation {
+	switch operation {
+	case corootApplicationPreflightOperation, corootApplicationMigrateOperation, corootApplicationObserveInterrupted,
+		corootApplicationResumeOperation, corootApplicationRollbackOperation:
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		result, err := dispatchCorootApplicationCutover(ctx, c, os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(result)
+		return
+	case observeCorootApplicationTemplate, adoptCorootApplicationTemplate:
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		result, err := dispatchCorootApplicationTemplate(ctx, c, os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(result)
+		return
+	}
+	if operation == releasedV1ArchiveOperation || operation == releasedV1DatabaseArchiveOperation {
 		input, err := authorizeReleasedV1Archive(os.Getenv)
 		if err == nil {
 			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
@@ -906,7 +976,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		fmt.Println("WEDDING_HISTORICAL_ARCHIVE=VERIFIED engine=v2 originalStorage=RETAINED originalReference=RESTORED")
+		if input.Database {
+			fmt.Println("RELEASED_DATABASE_V1_ARCHIVE=VERIFIED engine=v2 originalStorage=RETAINED originalReference=RESTORED")
+		} else {
+			fmt.Println("WEDDING_HISTORICAL_ARCHIVE=VERIFIED engine=v2 originalStorage=RETAINED originalReference=RESTORED")
+		}
 		return
 	}
 	if operation == signInCopyOperation {

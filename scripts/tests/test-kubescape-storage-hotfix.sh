@@ -44,6 +44,9 @@ command -v yq >/dev/null 2>&1 || fail 'yq v4 is required'
   fail 'the workflow must pin the reviewed v0.0.297 source commit'
 [[ "$(yq -er '.env.IMAGE' "${workflow}")" == "${image_repository}" ]] ||
   fail 'the workflow image destination drifted'
+builder_go_version="$(sed -nE 's#^\+FROM --platform=[$]BUILDPLATFORM golang:([0-9]+\.[0-9]+\.[0-9]+)(-[^@[:space:]]+)?@sha256:[a-f0-9]{64} AS builder$#\1#p' "${dependency_security_patch_file}")"
+[[ -n "${builder_go_version}" && "${builder_go_version}" == "$(yq -er '.env.STORAGE_GO_VERSION' "${workflow}")" ]] ||
+  fail 'the audited Go version must match the pinned container builder'
 # The literal GitHub expression is the contract.
 # shellcheck disable=SC2016
 [[ "$(yq -er '.env.IMAGE_TAG' "${workflow}")" == 'v0.0.297-sqlite-contention.11-${{ github.sha }}' ]] ||
@@ -277,7 +280,7 @@ grep -qF '"workloadconfigurationscans":          {deleteScanRecordByWlid},' "${c
 grep -qF '"workloadconfigurationscansummaries":  {deleteScanRecordByWlid},' "${cleanup_patch_file}" ||
   fail 'the object lookup must be registered for configuration scan summaries'
 if grep -E '^\+' "${cleanup_patch_file}" | grep -E '\{[^}]*deleteScanRecordByWlid[^}]*\},' |
-  grep -vqE '"workloadconfigurationscan(s|summaries)": +\{deleteScanRecordByWlid\},'; then
+  grep -vE '"workloadconfigurationscan(s|summaries)": +\{deleteScanRecordByWlid\},' >/dev/null; then
   fail 'the object lookup must not be registered for any other record type'
 fi
 grep -qF 'TestObjectPresenceAsksADeniedResourceOnlyOnce' "${cleanup_patch_file}" ||

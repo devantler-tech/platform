@@ -46,12 +46,16 @@ name: Prepare Longhorn V2 Migration
             reboot-host-for-hugepages,
             observe-database,
             observe-v2-database-stream,
+            retire-unstarted-v2-database-stream,
             observe-v2-database-stream-recovery,
             backup-v2-database-stream,
             observe-coroot-v2-keeper,
             observe-coroot-v2-clickhouse,
             observe-coroot-v2-prometheus,
             stage-coroot-prometheus-v2,
+            observe-coroot-prometheus-offsite-replay,
+            replay-coroot-prometheus-offsite,
+            recover-coroot-prometheus-offsite,
             observe-orphaned-spire-storage,
             retire-orphaned-spire-storage,
             observe-absent-provider-metadata,
@@ -72,6 +76,13 @@ name: Prepare Longhorn V2 Migration
             observe-coroot-v2-application,
             stage-coroot-v2-application,
             recover-coroot-v2-application-stage,
+            observe-coroot-v2-application-cutover,
+            migrate-coroot-application-v2,
+            observe-coroot-v2-application-interruption,
+            resume-coroot-application-v2,
+            rollback-coroot-application-v2,
+            observe-coroot-application-v2-template,
+            adopt-coroot-application-v2-template,
             migrate-coroot-keeper-v2,
             transfer-coroot-keeper-leadership-to-v2,
             observe-coroot-keeper-v2-template,
@@ -112,6 +123,7 @@ name: Prepare Longhorn V2 Migration
             retry-rejected-actual-budget-v2,
             observe-detached-v1-source,
             archive-released-wedding-v1,
+            archive-released-database-v1,
             retain-v1-source,
             retain-provider-source,
             observe-fleetdm-mysql-v2,
@@ -266,6 +278,12 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db|portal-preview-db)$ &&
                  "${LONGHORN_V2_CONFIRM}" == "observe-v2-database-stream:${LONGHORN_V2_DATABASE}" ]]
               ;;
+            retire-unstarted-v2-database-stream)
+              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+              run_re='[1-9][0-9]{0,18}'
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-unstarted-v2-database-stream:${LONGHORN_V2_DATABASE}:${run_re}:[0-9a-f]{40}:${uid_re}$ ]]
+              ;;
             observe-v2-database-stream-recovery)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
                  "${LONGHORN_V2_CONFIRM}" == "observe-v2-database-stream-recovery:${LONGHORN_V2_DATABASE}" ]]
@@ -280,6 +298,18 @@ jobs:
             stage-coroot-prometheus-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^stage-coroot-prometheus-v2:[1-9][0-9]{2,12}:[0-9a-f]{64}$ ]]
+              ;;
+            observe-coroot-prometheus-offsite-replay)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" == observe-coroot-prometheus-offsite-replay ]]
+              ;;
+            replay-coroot-prometheus-offsite)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^replay-coroot-prometheus-offsite:[0-9a-f]{64}$ ]]
+              ;;
+            recover-coroot-prometheus-offsite)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^recover-coroot-prometheus-offsite:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
               ;;
             observe-orphaned-spire-storage)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == observe-orphaned-spire-storage ]]
@@ -328,9 +358,24 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^copy-codex-sign-in-v2:[a-f0-9]{64}:prod-worker-[123]$ ]]
               ;;
-            stage-coroot-v2-application|recover-coroot-v2-application-stage)
+            stage-coroot-v2-application|recover-coroot-v2-application-stage|migrate-coroot-application-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[01]:[a-f0-9]{64}$ ]]
+              ;;
+            observe-coroot-v2-application-cutover|observe-coroot-v2-application-interruption)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[01]$ ]]
+              ;;
+            resume-coroot-application-v2|rollback-coroot-application-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[01]:[a-f0-9]{64}:[1-9][0-9]{0,18}$ ]]
+              ;;
+            observe-coroot-application-v2-template)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              ;;
+            adopt-coroot-application-v2-template)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^adopt-coroot-application-v2-template:[a-f0-9]{64}$ ]]
               ;;
             migrate-coroot-keeper-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
@@ -500,10 +545,10 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^observe-detached-v1-source:pvc-${uid_re}$ ]]
               ;;
-            archive-released-wedding-v1)
+            archive-released-wedding-v1|archive-released-database-v1)
               uid_re='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
-                 "${LONGHORN_V2_CONFIRM}" =~ ^archive-released-wedding-v1:pvc-${uid_re}:[0-9a-f]{64}:prod-worker-[123]$ ]]
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:pvc-${uid_re}:[0-9a-f]{64}:prod-worker-[123]$ ]]
               ;;
             observe-elastic-v2-evacuation|observe-elastic-v2-enrollment|record-elastic-v2-service-baseline)
               uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
@@ -623,7 +668,11 @@ jobs:
             inputs.operation == 'adopt-rustfs-v2' ||
             inputs.operation == 'observe-rustfs-v2-replay' ||
             inputs.operation == 'replay-rustfs-v2' ||
-            inputs.operation == 'recover-rustfs-v2-replay') && 64 ||
+            inputs.operation == 'recover-rustfs-v2-replay' ||
+            inputs.operation == 'replay-coroot-prometheus-offsite' ||
+            inputs.operation == 'recover-coroot-prometheus-offsite' ||
+            inputs.operation == 'resume-coroot-application-v2' ||
+            inputs.operation == 'rollback-coroot-application-v2') && 64 ||
             1 }}
       - name: Require current main
         id: recovery-source
@@ -661,6 +710,8 @@ jobs:
             ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
             if [[ "${LONGHORN_V2_OPERATION}" == release-fleetdm-mysql-v2-template ||
                   "${LONGHORN_V2_OPERATION}" == adopt-rustfs-v2 ||
+                  "${LONGHORN_V2_OPERATION}" == replay-coroot-prometheus-offsite ||
+                  "${LONGHORN_V2_OPERATION}" == recover-coroot-prometheus-offsite ||
                   "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2-replay ||
                   "${LONGHORN_V2_OPERATION}" == replay-rustfs-v2 ||
                   "${LONGHORN_V2_OPERATION}" == recover-rustfs-v2-replay ]]; then
@@ -710,7 +761,8 @@ jobs:
               inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' ||
               inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' ||
               inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' ||
-              inputs.operation == 'recover-rustfs-v2-replay' }}
+              inputs.operation == 'recover-rustfs-v2-replay' ||
+              inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -732,12 +784,19 @@ jobs:
             exit 1
           fi
           printf 'digest=%s\n' "${digest}" >>"${GITHUB_OUTPUT}"
+      - name: Back up and replay the confirmed V2 database stream
+        if: ${{ inputs.operation == 'backup-v2-database-stream' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
       - name: Run the confirmed migration preparation
         if: >-
           ${{ inputs.operation != 'benchmark-v1' && inputs.operation != 'recover-bound-v1-benchmark' &&
               inputs.operation != 'migrate-rustfs-v2' && inputs.operation != 'resume-rustfs-v2' && inputs.operation != 'restore-rustfs-original' &&
               inputs.operation != 'adopt-rustfs-v2' &&
               inputs.operation != 'prepare-native-v1-seed' && inputs.operation != 'reclaim-native-v2-seed' &&
+              inputs.operation != 'backup-v2-database-stream' &&
               inputs.operation != 'observe-elastic-v2-evacuation' && inputs.operation != 'observe-elastic-v2-enrollment' &&
               inputs.operation != 'record-elastic-v2-service-baseline' &&
               inputs.operation != 'resume-native-v2-reclaim' && inputs.operation != 'recover-umami-standby-name' &&
@@ -747,7 +806,10 @@ jobs:
               inputs.operation != 'expand-coroot-v2-clickhouse-source' &&
               inputs.operation != 'observe-coroot-v2-clickhouse-expansion' &&
               inputs.operation != 'observe-coroot-v2-application' && inputs.operation != 'stage-coroot-v2-application' &&
-              inputs.operation != 'recover-coroot-v2-application-stage' &&
+              inputs.operation != 'recover-coroot-v2-application-stage' && inputs.operation != 'observe-coroot-v2-application-cutover' &&
+              inputs.operation != 'migrate-coroot-application-v2' && inputs.operation != 'observe-coroot-v2-application-interruption' &&
+              inputs.operation != 'resume-coroot-application-v2' && inputs.operation != 'rollback-coroot-application-v2' &&
+              inputs.operation != 'observe-coroot-application-v2-template' && inputs.operation != 'adopt-coroot-application-v2-template' &&
               inputs.operation != 'replace-provider-cnpg-v2-standby' && inputs.operation != 'resume-retained-provider-cnpg-v2-standby' &&
               inputs.operation != 'recover-provider-cnpg-standby-name' && inputs.operation != 'switch-provider-cnpg-primary-to-v2' &&
               inputs.operation != 'migrate-openbao-v2-pair' && inputs.operation != 'resume-openbao-v2-pair' &&
@@ -759,6 +821,8 @@ jobs:
               inputs.operation != 'observe-orphaned-spire-storage' && inputs.operation != 'retire-orphaned-spire-storage' &&
               inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' &&
               inputs.operation != 'observe-openbao-audit-replay' &&
+              inputs.operation != 'observe-coroot-prometheus-offsite-replay' && inputs.operation != 'replay-coroot-prometheus-offsite' &&
+              inputs.operation != 'recover-coroot-prometheus-offsite' &&
               inputs.operation != 'observe-rustfs-v2-replay' && inputs.operation != 'replay-rustfs-v2' &&
               inputs.operation != 'recover-rustfs-v2-replay' &&
               inputs.operation != 'replay-openbao-audit' && inputs.operation != 'recover-openbao-audit-replay' }}
@@ -770,6 +834,25 @@ jobs:
           LONGHORN_RUSTFS_STAGE_SOURCE: ${{ steps.recovery-source.outputs.sha }}
           LONGHORN_RUSTFS_STAGE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
           LONGHORN_RUSTFS_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Observe the exact Coroot Prometheus archive
+        if: ${{ inputs.operation == 'observe-coroot-prometheus-offsite-replay' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Restore and verify the exact Coroot Prometheus archive on V2
+        if: ${{ inputs.operation == 'replay-coroot-prometheus-offsite' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_PROMETHEUS_REPLAY_ARTIFACT: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Retire the exact interrupted Coroot Prometheus replay
+        if: ${{ inputs.operation == 'recover-coroot-prometheus-offsite' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_PROMETHEUS_REPLAY_ARTIFACT: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Observe the confirmed RustFS V2 offsite backup
         if: ${{ inputs.operation == 'observe-rustfs-v2-replay' }}
@@ -875,6 +958,16 @@ jobs:
         run: go run ./scripts/migrate-longhorn-v2
       - name: Stage or recover storage for the confirmed Coroot application member
         if: ${{ inputs.operation == 'stage-coroot-v2-application' || inputs.operation == 'recover-coroot-v2-application-stage' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify or migrate the confirmed Coroot application member
+        if: >-
+          ${{ inputs.operation == 'observe-coroot-v2-application-cutover' || inputs.operation == 'migrate-coroot-application-v2' ||
+              inputs.operation == 'observe-coroot-v2-application-interruption' || inputs.operation == 'resume-coroot-application-v2' ||
+              inputs.operation == 'rollback-coroot-application-v2' || inputs.operation == 'observe-coroot-application-v2-template' ||
+              inputs.operation == 'adopt-coroot-application-v2-template' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}

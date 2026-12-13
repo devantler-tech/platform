@@ -26,3 +26,14 @@
                     - name: data
                       persistentVolumeClaim:
                         claimName: kubescape-storage-v2
+        - target:
+            version: v1
+            kind: PersistentVolumeClaim
+            name: ^kubescape-storage$
+          patch: |-
+            apiVersion: v1
+            kind: PersistentVolumeClaim
+            metadata:
+              name: kubescape-storage
+              annotations:
+                helm.sh/resource-policy: keep

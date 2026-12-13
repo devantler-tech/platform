@@ -16,18 +16,20 @@ func TestFluxStagesWaitForEarlierPhases(t *testing.T) {
 				}
 			}
 
+			for stage, direct := range dependencies {
+				for _, dependency := range direct {
+					if _, exists := dependencies[dependency]; !exists {
+						t.Errorf("Flux stage %s depends on missing stage %s", stage, dependency)
+					}
+				}
+				if fluxPrerequisites(dependencies, stage)[stage] {
+					t.Errorf("Flux stage %s participates in a dependency cycle", stage)
+				}
+			}
 			var earlier []string
 			for _, phase := range phases {
 				for _, stage := range phase {
-					for _, dependency := range dependencies[stage] {
-						if _, exists := dependencies[dependency]; !exists {
-							t.Errorf("Flux stage %s depends on missing stage %s", stage, dependency)
-						}
-					}
 					prerequisites := fluxPrerequisites(dependencies, stage)
-					if prerequisites[stage] {
-						t.Errorf("Flux stage %s participates in a dependency cycle", stage)
-					}
 					for _, required := range earlier {
 						if !prerequisites[required] {
 							t.Errorf("Flux stage %s must wait for %s", stage, required)
@@ -82,6 +84,9 @@ func renderedFluxStages(t *testing.T, cluster string) (map[string][]string, [4][
 		stage := namespace + "/" + name
 
 		switch {
+		case name == "bootstrap-tests", name == "infrastructure-controllers-tests",
+			name == "infrastructure-tests", name == "apps-tests":
+			// Test stages have their own serving dependencies and gate no later phase.
 		case name == "bootstrap" || strings.HasPrefix(name, "bootstrap-"):
 			phases[0] = append(phases[0], stage)
 		case name == "infrastructure-controllers":

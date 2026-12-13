@@ -25,8 +25,6 @@ resources:
   - ../../../../../bases/infrastructure/stalwart/drift-check
   # The private relay is selected by clusters that need it for Dex.
   - ../../../../../bases/infrastructure/stalwart/dex-relay
-transformers:
-  - annotations-transformer-flux-handoff.yaml
 patches:
   # Production has retained credential custody. Never infer a fresh installation
   # from missing records while an older backup is being restored.

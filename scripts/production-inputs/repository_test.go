@@ -597,11 +597,17 @@ func TestHistoryReadsSeeEveryWayToCallGit(t *testing.T) {
 // The entry must match exactly: a new subcommand needs a new review.
 func TestReadsFromGitHistoryAreReviewed(t *testing.T) {
 	reviewed := map[string]string{
+		// diff --quiet compares the embedded Coroot recovery pathspec between
+		// related, authenticated commits and returns only a status.
+		"scripts/migrate-longhorn-v2/coroot_application_cutover_resume.go": "diff",
 		// diff compares commit path names and the listed working-tree producer
 		// inputs. show reads only the controllers root Kustomization and the
 		// explicitly listed authorization ledger at the validated current-main
 		// base, never an unlisted file.
 		"scripts/migrate-longhorn-v2/runtime_publication_check.go": "diff show",
+		// diff checks scope and tracked inputs. show reads only the named
+		// Longhorn Helm release at the authenticated base for a one-setting comparison.
+		"scripts/migrate-longhorn-v2/runtime_publication_v1_shutdown.go": "diff show",
 		// cat-file -e checks that a commit and its list exist, show reads the
 		// list at two commits, diff --name-only lists the files that differ.
 		"scripts/production-inputs/main.go": "cat-file diff show",

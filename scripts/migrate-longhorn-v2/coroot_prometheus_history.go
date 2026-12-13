@@ -50,25 +50,42 @@ func corootPrometheusPortForward(ctx context.Context, pod benchmarkResource) (*e
 	if pod.Namespace != corootPrometheusNamespace || !kubeName.MatchString(pod.Name) || !isolationUID.MatchString(pod.UID) {
 		return nil, errCorootPrometheusHistory
 	}
+	return prometheusPortForward(ctx, pod), nil
+}
+
+func prometheusPortForward(ctx context.Context, pod benchmarkResource) *exec.Cmd {
 	return exec.CommandContext(ctx, "kubectl", "--context=admin@prod", "--request-timeout=12s",
-		"--namespace="+pod.Namespace, "port-forward", "--address=127.0.0.1", "pod/"+pod.Name, ":9090"), nil
+		"--namespace="+pod.Namespace, "port-forward", "--address=127.0.0.1", "pod/"+pod.Name, ":9090")
 }
 
 func readCorootPrometheusHistory(ctx context.Context, pod benchmarkResource, at int64) (corootPrometheusHistory, error) {
 	ctx, cancel := context.WithTimeout(ctx, 22*time.Second)
+	defer cancel()
 	cmd, err := corootPrometheusPortForward(ctx, pod)
 	if err != nil {
-		cancel()
 		return corootPrometheusHistory{}, err
 	}
+	return readPrometheusForwardedHistory(ctx, cancel, cmd, at)
+}
+
+func readCorootPrometheusReplayHistory(ctx context.Context, run string, pod benchmarkResource, at int64) (corootPrometheusHistory, error) {
+	namespace := corootPrometheusReplayPrefix + run
+	if !validCanonicalRunID(run) || !corootPrometheusArchivedPod.MatchString(pod.Name) ||
+		!stageResourceMatches(pod, pod.Name, namespace) {
+		return corootPrometheusHistory{}, errCorootPrometheusHistory
+	}
+	ctx, cancel := context.WithTimeout(ctx, 22*time.Second)
+	defer cancel()
+	return readPrometheusForwardedHistory(ctx, cancel, prometheusPortForward(ctx, pod), at)
+}
+
+func readPrometheusForwardedHistory(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, at int64) (corootPrometheusHistory, error) {
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		cancel()
 		return corootPrometheusHistory{}, errCorootPrometheusHistory
 	}
 	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {
-		cancel()
 		return corootPrometheusHistory{}, errCorootPrometheusHistory
 	}
 	defer func() {
