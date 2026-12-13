@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/../fixture"
+[[ "$AWS_ACCESS_KEY_ID" == synthetic-source-access && "$AWS_SECRET_ACCESS_KEY" == synthetic-source-secret &&
+  "$AWS_SESSION_TOKEN" == synthetic-source-session && "$AWS_EC2_METADATA_DISABLED" == true &&
+  "$AWS_CONFIG_FILE" == /dev/null && ! -v KOPIA_PASSWORD && ! -v AWS_ENDPOINT_URL &&
+  $(stat -f -c '%T' "$HOME") == tmpfs ]]
+[[ "${*:1:7}" == '--endpoint-url https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com --no-cli-pager --no-cli-auto-prompt --output json --cli-connect-timeout' &&
+  "${*:8:4}" == '8 --cli-read-timeout 30 s3api' ]]
+action=${12}
+[[ "${*:13:2}" == '--bucket fixture-source-recovery' ]]
+shift 14
+printf '%s\n' "$action" >>"$fixture/r2-calls"
+if [[ "$action" == list-objects-v2 ]]; then
+  [[ "$*" == '--prefix openbao-unseal/' ]]
+  if [[ -f "$fixture/incomplete-list" ]]; then
+    jq -c '.IsTruncated=true | .NextContinuationToken="synthetic-next"' "$fixture/locks.json"
+  elif [[ -f "$fixture/changed-lock" && -e "$fixture/first-list" ]]; then
+    jq -c --arg selected "$(<"$fixture/selected-lock")" '.Contents |= map(select(.Key!=$selected))' "$fixture/locks.json"
+  else
+    cat -- "$fixture/locks.json"
+  fi
+  touch -- "$fixture/first-list"
+  exit
+fi
+
+[[ $# -ge 2 && "$1" == --key ]]
+key=$2
+[[ "$key" =~ ^(openbao-snapshots/openbao-[0-9]{8}-[0-9]{6}\.snap|openbao-unseal/[0-9]{8}-[0-9]{6}\.age|velero-fixture/backups/synthetic-mail/(velero-backup\.json|synthetic-mail-podvolumebackups\.json\.gz))$ ]]
+shift 2
+object="$fixture/objects/$key"
+[[ -f "$object" ]]
+bytes=$(stat -c '%s' -- "$object")
+object_hash=$(sha256sum <"$object")
+etag="\"${object_hash:0:32}\""
+case "$action" in
+  head-object)
+    [[ $# == 0 ]]
+    jq -nc --arg etag "$etag" --argjson bytes "$bytes" '{ETag:$etag,ContentLength:$bytes}'
+    ;;
+  get-object)
+    [[ $# == 5 && "$1" == --if-match && "$2" == "$etag" && "$3" == --range && "$4" == "bytes=0-$((bytes - 1))" ]]
+    printf '%s\n' "$key" >>"$fixture/reads"
+    if [[ -f "$fixture/changed-object" ]]; then exit 42; fi
+    cp -- "$object" "$5"
+    jq -nc --arg etag "$etag" --argjson bytes "$bytes" --arg range "bytes 0-$((bytes - 1))/$bytes" \
+      '{ETag:$etag,ContentLength:$bytes,ContentRange:$range}'
+    ;;
+  *) exit 2 ;;
+esac

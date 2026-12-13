@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/../../fixture"
+[[ "$KOPIA_PASSWORD" == synthetic-source-kopia-password && $(stat -f -c '%T' "$HOME") == tmpfs &&
+"$1" == --config-file=*/.collect-source.*/*.config && "$2" == --log-dir=*/.collect-source.*/*.logs &&
+"$3" == --no-persist-credentials ]]
+base=("$1" "$2" "$3")
+if [[ "$1" == */remote.config ]]; then
+  mode=remote
+  [[ "$AWS_ACCESS_KEY_ID" == synthetic-source-access && "$AWS_SECRET_ACCESS_KEY" == synthetic-source-secret &&
+    "$AWS_SESSION_TOKEN" == synthetic-source-session ]]
+else
+  mode=local
+  [[ "$1" == */local.config && ! -v AWS_ACCESS_KEY_ID && ! -v AWS_SECRET_ACCESS_KEY && ! -v AWS_SESSION_TOKEN ]]
+fi
+shift 3
+printf '%s %s %s\n' "$mode" "$1" "$2" >>"$fixture/kopia-calls"
+snapshot=$(<"$fixture/snapshot")
+native=''
+if [[ -f "$fixture/native-kopia" ]]; then native=$(<"$fixture/native-kopia"); fi
+case "$mode $1 $2" in
+  'remote repository connect')
+    [[ "${*:3:3}" == 's3 --endpoint=0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com --region=auto' &&
+      "${*:6:5}" == '--bucket=fixture-source-recovery --prefix=velero-fixture/kopia/private-mail/ --readonly --no-check-for-updates --no-enable-actions' &&
+      "${11}" == --cache-directory=*/remote-cache ]]
+    if [[ -n "$native" ]]; then
+      exec "$native" "${base[@]}" repository connect filesystem --path="$fixture/repo" \
+        --readonly --no-check-for-updates --no-enable-actions "${11}"
+    fi
+    ;;
+  'remote repository sync-to')
+    [[ $# == 5 && "$3" == filesystem && "$4" == --path=*/repository && "$5" == --no-delete ]]
+    if [[ -n "$native" ]]; then exec "$native" "${base[@]}" "$@"; fi
+    cp -R -- "$fixture/repo/." "${4#--path=}"
+    ;;
+  'local repository connect')
+    [[ $# == 8 && "$3" == filesystem && "$4" == --path=*/repository && "$5" == --readonly &&
+      "$6" == --no-check-for-updates && "$7" == --no-enable-actions && "$8" == --cache-directory=*/local-cache ]]
+    if [[ -n "$native" ]]; then exec "$native" "${base[@]}" "$@"; fi
+    [[ -s "${4#--path=}/kopia.repository" ]]
+    ;;
+  'local snapshot list')
+    [[ "$*" == 'snapshot list --all --json --manifest-id --no-retention --show-identical' ]]
+    if [[ -n "$native" ]]; then exec "$native" "${base[@]}" "$@"; fi
+    if [[ -f "$fixture/missing-snapshot" ]]; then snapshot=00000000000000000000000000000000; fi
+    jq -nc --arg id "$snapshot" '[{id:$id,rootEntry:{obj:"0123456789abcd0123456789abcdef12",type:"d"}}]'
+    ;;
+  'local snapshot verify')
+    [[ $# == 4 && "$3" == "$snapshot" && "$4" == --verify-files-percent=100 ]]
+    [[ ! -e "$fixture/verification-fails" ]]
+    if [[ -n "$native" ]]; then exec "$native" "${base[@]}" "$@"; fi
+    ;;
+  *) exit 2 ;;
+esac

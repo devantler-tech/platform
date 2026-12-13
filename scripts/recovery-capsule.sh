@@ -3,6 +3,7 @@
 set +x
 set -Eeuo pipefail
 umask 077
+script_root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
 
 usage() {
   printf '%s\n' 'Usage on a Linux recovery host:' \
@@ -131,11 +132,8 @@ context_for() { printf 'environment=%s,purpose=platform-dr,package=%s' "$environ
 select_lock() {
   local inventory=$1 cutoff=$2
   regular_file "$inventory" && [[ $(stat -c '%s' -- "$inventory") -le 10485760 ]] || return 1
-  jq -er -s --arg cutoff "openbao-unseal/$cutoff.age" '
-    if length == 1 and (.[0] | (.IsTruncated // false) == false and .NextToken == null and .NextContinuationToken == null and
-        (.Contents | type == "array") and all(.Contents[]; .Key | type == "string")) then
-      [.[0].Contents[].Key | select(test("\\Aopenbao-unseal/[0-9]{8}-[0-9]{6}\\.age\\z") and . <= $cutoff)] | max // empty
-    else error("incomplete listing") end
+  jq -ers -L "$script_root" --arg stamp "$cutoff" '
+    include "recovery-source"; recovery_select_lock($stamp)
   ' "$inventory" 2>/dev/null
 }
 
@@ -312,19 +310,12 @@ stage=native-mail-receipts
 backup="$candidate/mail-backup.json"
 volume="$candidate/mail-volume.json"
 [[ $(stat -c '%s' -- "$backup") -le 2097152 && $(stat -c '%s' -- "$volume") -le 2097152 ]] || fail
-jq -e -s --slurpfile b "$backup" --slurpfile m "$manifest" '
+jq -e -s -L "$script_root" --slurpfile b "$backup" --slurpfile m "$manifest" '
+  include "recovery-source";
   length == 1 and ($b | length == 1) and ($m | length == 1) and
-  ($b[0] | .apiVersion == "velero.io/v1" and .kind == "Backup" and .metadata.namespace == "velero" and
-    (.metadata.uid | type == "string" and length > 0) and (.metadata.name | type == "string" and length > 0) and
-    .status.phase == "Completed" and .spec.storageLocation == "default") and
-  (.[0] | .apiVersion == "velero.io/v1" and .kind == "PodVolumeBackup" and .metadata.namespace == "velero" and
-    .metadata.labels["velero.io/pvc-uid"] == $m[0].mail.claim_uid and
-    (.metadata.ownerReferences | any(.[]; .apiVersion == "velero.io/v1" and .kind == "Backup" and
-      .uid == $b[0].metadata.uid and .name == $b[0].metadata.name and .controller == true)) and
-    .spec.pod.namespace == "private-mail" and .spec.pod.name == "private-mail-0" and
-    .spec.backupStorageLocation == "default" and .spec.uploaderType == "kopia" and .spec.volume == "data" and
-    .status.phase == "Completed" and .status.snapshotID == $m[0].mail.snapshot_id and
-    (.status.progress | (.totalBytes | type == "number" and . > 0) and .bytesDone == .totalBytes))
+  recovery_backup($b[0]) and
+  (.[0] | recovery_volume_identity($b[0];$m[0].mail.claim_uid) and recovery_volume_complete and
+    .status.snapshotID == $m[0].mail.snapshot_id)
 ' "$volume" >/dev/null 2>&1 || fail
 
 epoch() {

@@ -681,6 +681,57 @@ steps also need AWS CLI v2 and age. Keep trust and candidate files in separate
 owner-only directories. The independent approver distributes the settings,
 signer public key and accepted manifest digest outside the backup store.
 
+### Collect the native backups
+
+Run collection before an outage while the approved backup inputs are
+available. Use a dedicated publisher account on the recovery host.
+Prepare the ciphertext capsule and the reviewed artifact inventory in the
+private inputs directory. Preserve the matching boot media and the
+exact Velero-compatible Kopia binary recorded as the `kopia` tool in
+that inventory.
+
+The approved source plan uses `schema: 1` and the following fields.
+
+| Field | Value |
+| --- | --- |
+| `endpoint`, `bucket`, `velero_prefix` | Approved R2 endpoint, recovery bucket and Velero storage prefix ending in `/` |
+| `openbao_snapshot`, `mail_backup`, `mail_claim_uid` | Exact original snapshot object, completed native Velero backup name and expected serving claim UID |
+| `cutoff_utc`, `approval_expires_utc` | Nonsecret backup selection cutoff and collection approval expiration, in UTC YYYY-MM-DDTHH:MM:SSZ form |
+| `package_id`, `openbao_version`, `stalwart_version` | Existing capsule context identifier and compatible restore versions |
+| `max_snapshot_bytes`, `max_repository_bytes` | Approved maximum Raft snapshot size and local Kopia copy/archive size |
+
+After provider and cost approval, let the approved credential broker deliver
+a temporary R2 read delegation and the existing Kopia password over descriptor
+4. The private JSON handoff has `access_key_id`, `secret_access_key`,
+`session_token`, `expires_utc` and `kopia_password`. Keep it on owner-only
+tmpfs and remove it after the collector exits. Scope the delegation to the
+selected snapshot, the lock inventory and copies, the two Velero receipt
+objects for the selected backup, and the one mail Kopia repository prefix.
+The collection needs a complete encrypted repository read and enough
+local scratch space for the repository copy and archive.
+[Cloudflare R2 temporary read delegations](https://developers.cloudflare.com/r2/api/s3/temporary-credentials/)
+
+```sh
+RECOVERY_SOURCE_READ_APPROVED=yes bash scripts/collect-recovery-source.sh \
+  "$TRUST" "$PRIVATE_INPUTS" "$SOURCE_PLAN" "$BOOTSTRAP_MEDIA" "$VOLATILE_PARENT" \
+  "$NEW_CANDIDATE" 4<"$PRIVATE_SOURCE_LEASE"
+```
+
+The collector conditions each individual backup-object read on the
+metadata it observed. It checks the complete lock inventory again
+before accepting the selected pair. It projects the native Velero
+backup and volume receipts to the fields needed by recovery, and
+requires one completed volume backup for the approved serving claim.
+Kopia copies the encrypted repository from a read-only connection.
+The collector opens the local copy read-only and verifies all files of
+the exact manifest ID named in the receipt. It then uses the existing
+assembler to publish a complete unsigned candidate at the new path.
+`RECOVERY_SOURCE=AWAITING_GENERATION_SIGNATURE` is the handoff to the
+independent signer and checkpoint approver.
+[Velero backup object layout](https://github.com/velero-io/velero/blob/v1.18.4/pkg/persistence/object_store_layout.go) · [Kopia snapshot verification](https://kopia.io/docs/reference/command-line/common/snapshot-verify/)
+
+### Assemble previously collected inputs
+
 An agent can run `assemble` with a read-only staged source directory, an exact
 source snapshot name, a trusted UTC incident cutoff, an approved package ID and
 the compatible server versions. It selects the confirmed lock at the snapshot
@@ -1273,6 +1324,17 @@ publication after a lost write response and checks that every key was
 written once. A separate larger fixture aborts an interrupted multipart
 upload, publishes on retry and checks the emitted version index.
 
+The source collection fixture rejects an expired delegation, an
+incomplete lock inventory, an object that changes between HEAD and GET,
+an ambiguous volume receipt, and an unavailable or failed Kopia
+snapshot verification. It checks the same-second unseal selection and
+reproducible candidate assembly from the same synthetic source. With the
+Velero-pinned Kopia binary, the local fixture copies a two-snapshot
+encrypted repository, verifies the receipt-selected snapshot and
+restores its original synthetic message. It uses a local filesystem
+for Kopia's source and simulates R2 object reads.
+[Kopia revision pinned by Velero v1.18.4](https://github.com/velero-io/velero/blob/v1.18.4/go.mod)
+
 The offline fixtures check reproducible assembly, independent signature and
 checkpoint verification, and refusal of altered or incomplete inputs. On a
 local Linux runner, synthetic OpenBao and Kopia restored the admitted older
@@ -1338,6 +1400,11 @@ remaining checks.
   provider access and retrieve the pinned tooling without relying on Platform,
   OpenBao, GitHub Actions, or company mail. Prove the writer,
   emergency operator, signer and key administrator have distinct authority.
+- From the authorized publisher host, exercise a temporary read delegation
+  against the approved R2 source. Capture the selected native backup and
+  completed Kopia verification. On isolated objects, verify that an expired
+  lease, a read outside the approved paths and an attempted write are denied.
+  Bind the resulting archive to the separately approved generation digest.
 - From the authorized agent host, verify the pinned runner host key and
   machine certificate, execute the digest-only request, and confirm rejection
   of an expired certificate, an unapproved principal and a forwarding
