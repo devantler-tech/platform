@@ -55,7 +55,7 @@ func authorizeCNPGStreamingRecoveryObservation(getenv func(string) string) error
 }
 
 func knownCNPGStreamingRecoveryDatabase(database string) bool {
-	return database == "substrate-db" || database == "kagent-db"
+	return cnpgStreamingRecoveryDatabaseSource(database) != (cnpgSource{})
 }
 
 func readCNPGStreamingRecoverySource(ctx context.Context, c client, database, source string) (cnpgStreamSource, error) {

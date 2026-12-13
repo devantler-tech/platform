@@ -48,6 +48,11 @@ name: Prepare Longhorn V2 Migration
             observe-v2-database-stream,
             observe-v2-database-stream-recovery,
             backup-v2-database-stream,
+            observe-cnpg-v1-standby,
+            replace-cnpg-v1-standby,
+            resume-cnpg-v1-standby,
+            recover-cnpg-v1-standby-name,
+            switch-cnpg-primary-to-v2,
             observe-coroot-v2-keeper,
             observe-coroot-v2-clickhouse,
             observe-coroot-v2-prometheus,
@@ -270,6 +275,21 @@ jobs:
             backup-v2-database-stream)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^backup-v2-database-stream:${LONGHORN_V2_DATABASE}:[a-f0-9]{64}:prod-worker-[123]$ ]]
+              ;;
+            observe-cnpg-v1-standby|replace-cnpg-v1-standby|switch-cnpg-primary-to-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:${LONGHORN_V2_DATABASE}-[1-9][0-9]*:${LONGHORN_V2_DATABASE}-[1-9][0-9]*$ ]]
+              ;;
+            resume-cnpg-v1-standby|recover-cnpg-v1-standby-name)
+              run_re='[1-9][0-9]{0,18}'
+              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+              standby_ref="${LONGHORN_V2_DATABASE}-[1-9][0-9]*:${run_re}:[0-9a-f]{40}:${uid_re}"
+              [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ ]]
+              if [[ "${LONGHORN_V2_OPERATION}" == resume-cnpg-v1-standby ]]; then
+                [[ "${LONGHORN_V2_CONFIRM}" =~ ^resume-cnpg-v1-standby:${standby_ref}$ ]]
+              else
+                [[ "${LONGHORN_V2_CONFIRM}" =~ ^recover-cnpg-v1-standby-name:${standby_ref}:${run_re}:[0-9a-f]{40}:${uid_re}(:${run_re})?$ ]]
+              fi
               ;;
             observe-coroot-v2-keeper|observe-coroot-v2-clickhouse|observe-coroot-v2-prometheus|observe-coroot-v2-clickhouse-expansion|observe-coroot-v2-application)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]

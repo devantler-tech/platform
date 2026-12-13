@@ -152,6 +152,8 @@ func main() {
 		_, authorization = authorizeUmamiArchiveDataResume(os.Getenv)
 	case umamiStandbyObservationOperation:
 		_, _, authorization = authorizeUmamiStandbyObservation(os.Getenv)
+	case observeCNPGV1StandbyOperation, replaceCNPGV1StandbyOperation, resumeCNPGV1StandbyOperation, recoverCNPGV1StandbyOperation, switchCNPGPrimaryOperation:
+		_, authorization = authorizeCNPGStreamingCutover(os.Getenv, operation)
 	case providerCNPGStandbyObservation:
 		_, authorization = authorizeProviderCNPGStandby(os.Getenv)
 	case replaceProviderCNPGStandbyOperation, resumeProviderCNPGStandbyOperation, recoverProviderCNPGStandbyOperation, providerV2SwitchoverOperation:
@@ -1054,6 +1056,25 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("UMAMI_V2_STANDBY_REPLACEMENT=VERIFIED originalStorage=RETAINED replicas=3 physicalReplay=VERIFIED")
+		return
+	}
+	if operation == observeCNPGV1StandbyOperation || operation == replaceCNPGV1StandbyOperation || operation == resumeCNPGV1StandbyOperation ||
+		operation == recoverCNPGV1StandbyOperation || operation == switchCNPGPrimaryOperation {
+		cutoverContext, stop := context.WithTimeout(ctx, 40*time.Minute)
+		defer stop()
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		if err := runCNPGStreamingCutover(cutoverContext, c, os.Getenv, operation); err != nil {
+			fmt.Fprintln(os.Stderr, "Database V1 storage operation held:", err)
+			os.Exit(1)
+		}
+		switch operation {
+		case observeCNPGV1StandbyOperation:
+			fmt.Println("CNPG_V1_STANDBY=VERIFIED recovery=VERIFIED originalStorage=RETAINED evictionAdmission=VERIFIED writes=0")
+		case switchCNPGPrimaryOperation:
+			fmt.Println("CNPG_V2_PRIMARY=VERIFIED originalStorage=RETAINED physicalHistory=VERIFIED writerRoute=VERIFIED")
+		default:
+			fmt.Println("CNPG_V2_STANDBY_REPLACEMENT=VERIFIED originalStorage=RETAINED replicas=3 physicalReplay=VERIFIED")
+		}
 		return
 	}
 	if operation == replaceWeddingStandbyOperation || operation == resumeWeddingStandbyOperation || operation == recoverWeddingStandbyOperation {

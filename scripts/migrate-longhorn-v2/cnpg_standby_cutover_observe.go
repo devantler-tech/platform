@@ -121,6 +121,9 @@ func observeCNPGStandbyCutover(ctx context.Context, c client, source string, dat
 }
 
 func (a temporaryV2Activation) rebindCNPGStandbyArchiveStorage(ctx context.Context, database cnpgSource, observation cnpgObservation, needsCapacity bool) (cnpgStorageEnvironment, error) {
+	if database.Name != "" && cnpgStreamingRecoveryDatabaseSource(database.Name) == database {
+		return a.rebindCNPGStreamingCutoverStorage(ctx, database, observation, needsCapacity)
+	}
 	c := a.c
 	refused := errors.New("the completed V2 backup recovery for this database is unverified")
 	if !knownCNPGArchiveSource(database.Namespace, database.Name) ||

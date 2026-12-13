@@ -129,6 +129,7 @@ type client struct {
 	inventoryPools       map[string]migrationPool
 	inventoryPreparation *journal
 	nativeSeed           bool
+	cnpgStreamingCutover cnpgSource
 	readProviderVolume   func(context.Context, string) (object, error)
 	// reader replaces the native Talos connection in tests.
 	reader inventoryReaderFactory

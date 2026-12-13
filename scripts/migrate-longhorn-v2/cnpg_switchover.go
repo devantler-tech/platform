@@ -45,7 +45,8 @@ func cnpgSwitchoverJournalName(database cnpgSource) string {
 		return umamiV2SwitchoverJournal
 	case weddingStandbySource:
 		return "longhorn-v2-wedding-primary-switchover"
-	case providerCNPGStandbySource("customer-identity-db"), providerCNPGStandbySource("business-site-portal-db"):
+	case providerCNPGStandbySource("customer-identity-db"), providerCNPGStandbySource("business-site-portal-db"),
+		cnpgStreamingRecoveryDatabaseSource("substrate-db"), cnpgStreamingRecoveryDatabaseSource("kagent-db"):
 		return "longhorn-v2-" + database.Name + "-primary-switchover"
 	default:
 		return ""
