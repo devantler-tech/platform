@@ -27,6 +27,9 @@ case "${1}" in
         printf '%s\n' '---' 'apiVersion: vault.m.upbound.io/v1beta1' 'kind: ProviderConfig' \
           "metadata: {namespace: openbao, name: infrastructure-tenants, annotations: ${pruning}}"
       fi
+      if [[ "${ADOPTION_CASE}" == handoff-tenant-added* ]]; then
+        printf '%s\n' '---' 'apiVersion: v1' 'kind: Namespace' "metadata: {name: new-tenant, annotations: ${pruning}}"
+      fi
     elif [[ "${2}" == */provider-credentials ]]; then
       printf 'apiVersion: v1\nkind: ServiceAccount\nmetadata: {namespace: openbao, name: crossplane-token-minter, annotations: %s}\n' "${pruning}"
     elif [[ "${2}" == */agents ]]; then
@@ -77,6 +80,13 @@ case "${1}" in
               [[ "${*}" == *' --ignore-not-found '* ]]
             else
               printf 'tenant-provider-uid|flux-system|infrastructure-tenants|disabled\n'
+            fi
+            ;;
+          *' get namespace new-tenant '*)
+            if [[ "${ADOPTION_PHASE}" == before-publish ]]; then
+              [[ "${*}" == *' --ignore-not-found '* ]]
+            else
+              printf 'new-tenant-uid|flux-system|infrastructure-tenants|disabled\n'
             fi
             ;;
           *' sign-in-v2 '*)
@@ -182,7 +192,10 @@ case "${1}" in
                    then {id:"testkube_testkube_helm.toolkit.fluxcd.io_HelmRelease"} else empty end),
                   (if $name=="infrastructure-tenants" and ($test|startswith("handoff-tenant-binding-"))
                     and ($test=="handoff-tenant-binding-inventoried" or env.ADOPTION_PHASE=="after-reconcile")
-                   then {id:"openbao_infrastructure-tenants_vault.m.upbound.io_ProviderConfig"} else empty end)]}}}))}'
+                   then {id:"openbao_infrastructure-tenants_vault.m.upbound.io_ProviderConfig"} else empty end),
+                  (if $name=="infrastructure-tenants" and ($test|startswith("handoff-tenant-added"))
+                    and ($test=="handoff-tenant-added-inventoried" or env.ADOPTION_PHASE=="after-reconcile")
+                   then {id:"_new-tenant__Namespace"} else empty end)]}}}))}'
           exit 0
         fi
         jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
@@ -505,6 +518,12 @@ verify before-publish handoff-tenant-binding-new '' infrastructure-tenants
 verify after-reconcile handoff-tenant-binding-new '' infrastructure-tenants
 if verify before-publish handoff-tenant-binding-inventoried '' infrastructure-tenants; then
   printf 'Accepted a missing tenant ProviderConfig already recorded in Flux inventory\n' >&2
+  exit 1
+fi
+verify before-publish handoff-tenant-added '' infrastructure-tenants
+verify after-reconcile handoff-tenant-added '' infrastructure-tenants
+if verify before-publish handoff-tenant-added-inventoried '' infrastructure-tenants; then
+  printf 'Accepted a missing tenant object already recorded in Flux inventory\n' >&2
   exit 1
 fi
 if verify before-publish handoff-unprotected '' stalwart; then
