@@ -45,6 +45,7 @@ internal/longhornmigration/
 internal/longhorninventory/
 internal/namespaceinventory/
 internal/productioninputs/
+internal/strictflag/
 internal/strictjson/
 
 # Programs the deploy runs.

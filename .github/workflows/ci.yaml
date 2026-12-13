@@ -344,6 +344,7 @@ jobs:
               - 'scripts/tests/openbao-transport-runtime/**'
               - 'scripts/tests/openbao-health-native/**'
               - 'scripts/judge-openbao-health/**'
+              - 'internal/strictflag/**'
               - 'internal/strictjson/**'
               - 'internal/hubblepolicy/**'
               - 'scripts/tests/test-kyverno-auth-reviews.sh'
