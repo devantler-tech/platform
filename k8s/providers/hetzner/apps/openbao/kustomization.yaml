@@ -29,7 +29,6 @@ resources:
   - policy-app-wedding-readonly.yaml
   - policy-app-world-at-ruin.yaml
   - policy-business-site-smtp-seed.yaml
-  - policy-openbao-replacement-observer.yaml
   - policy-umami-db-rotator.yaml
   - policy-vault-admin.yaml
   # One file per Kubernetes sign-in role. Each is also granted, by path, in
@@ -43,7 +42,6 @@ resources:
   - auth-backend-role-business-site-smtp-seed.yaml
   - auth-backend-role-business-site-stalwart-calendar.yaml
   - auth-backend-role-business-site.yaml
-  - auth-backend-role-openbao-replacement-observer.yaml
   - auth-backend-role-umami-db-rotated.yaml
   - auth-backend-role-umami-db-rotator.yaml
   - auth-backend-role-wedding-app.yaml
