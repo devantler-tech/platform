@@ -4,7 +4,8 @@ set -euo pipefail
 umask 077
 trap 'printf "Recovery transport fixture failed at line %s\n" "$LINENO" >&2' ERR
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
-examples="$root/docs/dr/examples/independent-recovery"
+runtime=${RECOVERY_TEST_RUNTIME_ROOT:-$root}
+examples="$runtime/docs/dr/examples/independent-recovery"
 netcat=${RECOVERY_TEST_NETCAT:-/usr/bin/nc}
 fixture=$(mktemp -d /tmp/recovery-transport.XXXXXXXX)
 listener='' peer=''
@@ -31,7 +32,7 @@ sed -e "s|/run/platform-recovery-agent/request.sock|$fixture/request.sock|" \
 sed -e "s|^config=.*|config=$fixture/config|" \
   -e "s|^install=.*|install=$fixture/install|" \
   -e "s|^incident=.*|incident=$fixture/incident|" "$examples/runner-session.sh" >"$fixture/runner-session.sh"
-cp -- "$root/scripts/recovery-request.sh" "$fixture/install/scripts/"
+cp -- "$runtime/scripts/recovery-request.sh" "$fixture/install/scripts/"
 cat >"$fixture/install/scripts/dispatch-recovery.sh" <<'WORKER'
 #!/usr/bin/env bash
 set -euo pipefail

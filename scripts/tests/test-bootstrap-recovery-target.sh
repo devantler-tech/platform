@@ -5,6 +5,7 @@ umask 077
 [[ $# == 7 ]] || exit 2
 origin=$1 signer=$2 cutoff=$3 snapshot=$4 id=$5 volatile=$6 public_signer=$7
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
+runtime=${RECOVERY_TEST_RUNTIME_ROOT:-$root}
 fixture="$root/scripts/tests/fixtures/recovery-target"
 temp=$(mktemp -d)
 trap 'rm -rf -- "$temp"' EXIT
@@ -97,7 +98,7 @@ digest() {
   result=$(sha256sum <"$1")
   printf '%s\n' "${result%% *}"
 }
-render="$root/scripts/render-recovery-ksail.sh"
+render="$runtime/scripts/render-recovery-ksail.sh"
 for path in "$temp/render-a" "$temp/render-b"; do
   [[ $(bash "$render" "$media/platform-source.tar" "$target" 10.77.0.0/24 6 "$path") == RECOVERY_KSAIL=RENDERED_PRIVATE ]]
 done
@@ -135,7 +136,7 @@ jq -nc --arg root "$oci" --arg source "$(digest "$media/platform-source.tar")" -
   {schema:1,git_commit:("a"*40),root_manifest_digest:("sha256:"+$root),source_bundle_sha256:$source,
    artifacts:([{kind:"oci",name:"fixture",sha256:$root}]+$tools)}
 ' >"$temp/source/platform-artifacts.json"
-capsule="$root/scripts/recovery-capsule.sh"
+capsule="$runtime/scripts/recovery-capsule.sh"
 bash "$capsule" assemble "$trust" "$temp/source" "$temp/first" "$cutoff" "$snapshot" "$id" 2.7.3 1.2.1 >/dev/null
 sign() {
   openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
@@ -162,12 +163,12 @@ jq -ncjS --arg gen "$generation" --arg target "$target" \
 sign "$temp/approver" "$runner/bootstrap.sig" "$runner/bootstrap.json"
 bootstrap() {
   printf '%064d\n' 0 | env "PATH=$temp/bin:$PATH" KUBECONFIG=synthetic-untrusted TALOSCONFIG=synthetic-untrusted \
-    RECOVERY_HETZNER_CALLS_APPROVED="$1" bash "$root/scripts/bootstrap-recovery-target.sh" \
+    RECOVERY_HETZNER_CALLS_APPROVED="$1" bash "$runtime/scripts/bootstrap-recovery-target.sh" \
     "$trust" "$temp/first" "$cutoff" "$media" "$runner" "$generation"
 }
 dispatch() {
   printf '%s\n' "$generation" | env "PATH=$temp/bin:$PATH" KUBECONFIG=synthetic-untrusted TALOSCONFIG=synthetic-untrusted \
-    RECOVERY_HETZNER_CALLS_APPROVED="$1" RECOVERY_IMAGE_IMPORT_APPROVED="${2:-no}" bash "$root/scripts/recovery-request.sh" \
+    RECOVERY_HETZNER_CALLS_APPROVED="$1" RECOVERY_IMAGE_IMPORT_APPROVED="${2:-no}" bash "$runtime/scripts/recovery-request.sh" \
     "$trust" "$temp/first" "$cutoff" "$media" "$runner" --run
 }
 dispatch_refuses() {

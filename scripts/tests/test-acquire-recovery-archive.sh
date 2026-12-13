@@ -6,6 +6,7 @@ trap 'printf "Archive acquisition fixture failed at line %s\n" "$LINENO" >&2' ER
 [[ $# == 7 ]] || exit 2
 trust_source=$1 candidate=$2 media=$3 cutoff=$4 volatile=$5 generation=$6 signer=$7
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
+runtime=${RECOVERY_TEST_RUNTIME_ROOT:-$root}
 temp=$(mktemp -d)
 trap 'rm -rf -- "$temp"' EXIT
 trust="$temp/trust"
@@ -43,7 +44,7 @@ chmod 700 "$temp/bin/aws"
 request() {
   printf '%s\n' "${2:-$generation}" | env "PATH=$temp/bin:$PATH" RECOVERY_ARCHIVE_READ_APPROVED="$1" \
     AWS_SECRET_ACCESS_KEY=synthetic AWS_ENDPOINT_URL=synthetic RECOVERY_AWS_CALLS_APPROVED=no \
-    bash "$root/scripts/recovery-request.sh" "$trust" "$temp/absent-candidate" "$cutoff" \
+    bash "$runtime/scripts/recovery-request.sh" "$trust" "$temp/absent-candidate" "$cutoff" \
     "$temp/absent-media" "$runner" --run 4< <(printf '%064d\n' 0)
 }
 refuses() {

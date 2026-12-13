@@ -65,6 +65,40 @@ principal in `/etc/platform-recovery/agent.principals`. The caller host
 keeps its machine key outside the agent. SSH disables forwarding and
 terminal access and clears the command environment. [OpenSSH server options](https://man.openbsd.org/sshd_config)
 
+### Prepare the offline runner kit
+
+Before an outage, build the runner kit from the exact reviewed Platform
+commit. It packages the recovery runtime files, host templates and
+operator runbooks. The independent generation signer signs the exact
+tar bytes with the same detached RSA-PSS settings used for the manifest.
+Store the signed kit separately from the service that publishes the
+recovery generation. Keep the approved Linux image and bootstrap
+packages available there as well.
+[CISA guidance on retaining recovery software offline](https://www.cisa.gov/sites/default/files/2025-03/StopRansomware-Guide%20508.pdf#page=5)
+
+```sh
+bash scripts/recovery-runner-kit.sh build "$REVIEWED_COMMIT" "$NEW_KIT_TAR"
+```
+
+On the clean host, obtain the staging command through the approved host
+image or separately authenticated recovery media. Use the independently
+pinned SHA-256 of the signer PEM to stage into an owner-only directory.
+The host can verify and stage the kit without Git, GitHub or provider
+access. It checks the signature and the expected file inventory before
+extracting. Repeating the command verifies an existing identical stage.
+
+```sh
+bash recovery-runner-kit.sh stage "$KIT_TAR" "$KIT_SIG" "$SIGNER_PEM" \
+  "$PINNED_SIGNER_SHA256" "$NEW_STAGE_DIR"
+```
+
+Use the staged files for the separately authorized host installation.
+Provision the host with Bash, GNU core utilities, jq, OpenSSL, util-linux,
+AWS CLI v2, age, OpenSSH, OpenBSD netcat and systemd before the rehearsal.
+Keep the signed generation, bootstrap media and provider access under
+their own approvals. The kit contains only reviewed code, templates and
+runbooks.
+
 Use separate, locked local accounts for the trigger and the worker.
 `platform-recovery-agent` connects to the private Unix socket through its
 group and needs no access to the runner state, provider configuration, or
@@ -97,6 +131,12 @@ after it verifies the permit. Keep the token out of SSH, the caller's
 environment and the shell arguments. Restore uses its separately approved
 AWS machine identity. The same digest returns the recorded state even
 when the bootstrap credential is absent after staging.
+
+The Hetzner provider token is scoped to its project. Keep the
+rehearsal token in the approved broker for the isolated project. The
+permit limits when the runner can use its handoff. Provider token
+revocation has its own readback after the rehearsal.
+[Hetzner project scope for API tokens](https://docs.hetzner.com/cloud/api/getting-started/using-api/)
 
 The existing offline admission and explicit stage commands remain
 available to the incident operator for inspection and break-glass.
@@ -1296,6 +1336,23 @@ and proves that a repeat leaves the committed volume in place.
   Talos target waits for the Hetzner API and prepared network and snapshot.
   Recovery on another compute provider requires separate approval and proof.
 
+## Authorize and record the live rehearsal
+
+Use synthetic backup data in a separately approved isolated target.
+The incident owner approves the rehearsal scope and provider costs
+before enabling the provider markers. Record the approved project and
+account references in the private operator record, the run window and
+cost limit, and who can stop the run and clean up its resources. Record
+only the generation digest, approved target identifier, stage results
+and timestamps in the sanitized receipt.
+
+| Phase | Approval and evidence |
+| --- | --- |
+| Clean runner and source | The operator verifies the offline kit, independent issuer, fresh machine principal and private provider access. Record the kit and generation digests, the authenticated digest-only request, and the scoped source and archive readbacks. |
+| Cold rebuild and restore | The incident owner approves the exact isolated target and restore permit. Record the native cluster and Flux readbacks, OpenBao snapshot and seal-cycle proof, and retrieval of the selected synthetic mail data under private routing. |
+| Repeat and rollback | Exercise a caller disconnect or interrupted transfer, resume with the same digest, and check that recorded completed work is reused. Repeat the cold admission and restore on a fresh isolated target under its matching approvals. Record the private rollback and exercise the direct break-glass procedure with synthetic custody and data. Confirm the existing break-glass copy and custody by readback. |
+| Cleanup | The cleanup owner enumerates the run-owned objects, revokes the rehearsal token, and verifies removal of the authorized compute and network resources. Record retained test versions and their expiration so cleanup can resume after the lock expires. The public mail cutover decision stays separate. |
+
 ## Evidence required before rollout
 
 The local digest-request fixture exercised native bootstrap and the later
@@ -1314,6 +1371,14 @@ A second local exercise used the actual OpenSSH and systemd services with
 separate Linux UIDs. It checked the socket ownership and mode, denied the
 trigger UID access to the synthetic handoff, and confirmed one write and
 the same receipt after an authenticated SSH caller disconnected.
+
+The offline kit fixture builds the same archive twice from the reviewed
+commit. It refuses a mismatched signer, altered bytes, unexpected members
+and a conflicting existing stage. The Linux transport and recovery tests
+use a newly staged kit for the real entry point, archive acquisition and
+the synthetic restore, rollback and bootstrap boundaries. Staging and
+socket replay also passed in a Linux namespace with only loopback and no
+routes.
 An isolated Linux network namespace applied the metadata firewall rule.
 The trigger UID lost access to both addresses while the worker UID
 could still reach the synthetic endpoints.

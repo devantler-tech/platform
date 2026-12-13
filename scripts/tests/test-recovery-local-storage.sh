@@ -5,12 +5,13 @@ umask 077
 [[ $# == 4 ]] || exit 2
 original_trust=$1 original_candidate=$2 signer=$3 volatile=$4
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
+runtime=${RECOVERY_TEST_RUNTIME_ROOT:-$root}
 temp=$(mktemp -d)
 private=$(mktemp -d "$volatile/storage-test.XXXXXXXX")
 trap 'rm -rf -- "$temp" "$private"' EXIT
 trap 'printf "Recovery storage fixture failed at line %s\n" "$LINENO" >&2' ERR
 mkdir -- "$temp/bin" "$temp/candidate" "$temp/trust" "$temp/native"
-tool="$root/scripts/recovery-local-storage.sh"
+tool="$runtime/scripts/recovery-local-storage.sh"
 digest() {
   local result
   result=$(sha256sum <"$1")
@@ -267,7 +268,7 @@ openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -si
 
 stage_images() {
   PATH="$temp/bin:$PATH" env "RECOVERY_IMAGE_IMPORT_APPROVED=$1" KUBECONFIG=synthetic-untrusted TALOSCONFIG=synthetic-untrusted \
-    bash "$root/scripts/stage-recovery-images.sh" "$temp/trust" "$temp/candidate" "$generation" \
+    bash "$runtime/scripts/stage-recovery-images.sh" "$temp/trust" "$temp/candidate" "$generation" \
     "$native" "$runner" "$private/kubeconfig" "$private/talosconfig"
 }
 if stage_images no >"$temp/refused"; then exit 1; fi
@@ -318,7 +319,7 @@ openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -si
   -sign "$temp/approver" -out "$runner/images.sig" "$runner/images.json"
 managed_stage() {
   PATH="$temp/bin:$PATH" env RECOVERY_IMAGE_IMPORT_APPROVED=yes KUBECONFIG=synthetic-untrusted TALOSCONFIG=synthetic-untrusted \
-    bash "$root/scripts/stage-recovery-images.sh" "$temp/trust" "$temp/candidate" "$generation" \
+    bash "$runtime/scripts/stage-recovery-images.sh" "$temp/trust" "$temp/candidate" "$generation" \
     "$native" "$runner" --from-bootstrap
 }
 printf '\n' >>"$runner/storage-plan.json"

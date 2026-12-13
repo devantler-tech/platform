@@ -12,16 +12,17 @@ bao=$9
 bao_image=${10}
 generation_signer=${11}
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
+runtime=${RECOVERY_TEST_RUNTIME_ROOT:-$root}
 temp=$(mktemp -d "${TMPDIR:-/var/tmp}/executor-test.XXXXXXXX")
 trap 'rm -rf -- "$temp"' EXIT
 
 request() {
   printf '%s\n' "$generation" | env RECOVERY_AWS_CALLS_APPROVED=yes KUBECONFIG=synthetic-untrusted \
-    "PATH=$temp/bin:$PATH" bash "$root/scripts/recovery-request.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner"
+    "PATH=$temp/bin:$PATH" bash "$runtime/scripts/recovery-request.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner"
 }
 dispatch() {
   printf '%s\n' "$generation" | env RECOVERY_AWS_CALLS_APPROVED="${1:-yes}" KUBECONFIG=synthetic-untrusted \
-    "PATH=$temp/bin:$PATH" bash "$root/scripts/recovery-request.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner" --run
+    "PATH=$temp/bin:$PATH" bash "$runtime/scripts/recovery-request.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner" --run
 }
 dispatch_failure() {
   local expected=$1
@@ -194,8 +195,8 @@ printf '\n' >>"$runner/mail-storage.json"
 expect_failure "$authorization"
 prepare
 target_unverified='{"status":"refused","reason":"target_unverified"}'
-bash "$root/scripts/recovery-kubeconfig.sh" "$staged/target.json" worker >"$staged/restore-api/kubeconfig"
-flux_status=$(env "PATH=$temp/bin:$PATH" "TMPDIR=$volatile" bash "$root/scripts/stage-recovery-flux.sh" "$target" \
+bash "$runtime/scripts/recovery-kubeconfig.sh" "$staged/target.json" worker >"$staged/restore-api/kubeconfig"
+flux_status=$(env "PATH=$temp/bin:$PATH" "TMPDIR=$volatile" bash "$runtime/scripts/stage-recovery-flux.sh" "$target" \
   "$generation" "$candidate" "$media" "$staged/target.json" "$staged/restore-api/kubeconfig" --check) ||
   {
     printf '%s\n' "$flux_status" >&2
@@ -301,16 +302,16 @@ jq -e '.schema==1 and .namespace_uid=="a2345678-4321-4321-4321-1234567890ab" and
 
 activation() {
   printf '%s\n' "$generation" | env "PATH=$temp/bin:$PATH" \
-    bash "$root/scripts/recovery-request.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner" --activate-private
+    bash "$runtime/scripts/recovery-request.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner" --activate-private
 }
 rollback() {
   printf '%s\n' "$generation" | env "PATH=$temp/bin:$PATH" \
-    bash "$root/scripts/recovery-request.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner" --rollback-private
+    bash "$runtime/scripts/recovery-request.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner" --rollback-private
 }
 asset=$(jq -er '.artifacts[] | select(.kind=="trust" and .name=="private-workloads.json") | .sha256' \
   "$candidate/platform-artifacts.json")
 cp -- "$media/blobs/sha256/$asset" "$temp/flux-$target/approved-workloads.json"
-bash "$root/scripts/render-private-recovery-rbac.sh" "$target" | jq -e --arg user "$target-activator" '
+bash "$runtime/scripts/render-private-recovery-rbac.sh" "$target" | jq -e --arg user "$target-activator" '
   ([.items[] | select(.kind=="RoleBinding" or .kind=="ClusterRoleBinding")] |
     length==3 and all(.[]; .subjects==[{apiGroup:"rbac.authorization.k8s.io",kind:"User",name:$user}])) and
   ([.items[] | .metadata.namespace as $namespace | .rules[]? |
@@ -318,7 +319,7 @@ bash "$root/scripts/render-private-recovery-rbac.sh" "$target" | jq -e --arg use
     {namespace:$namespace,apiGroups,resources,verbs}] ==
     [{namespace:"platform-recovery-workloads",apiGroups:["apps"],resources:["deployments"],verbs:["create","get","list","watch"]}])
 ' >/dev/null
-bash "$root/scripts/render-private-recovery-rbac.sh" "$target" rollback "$temp/flux-$target/approved-workloads.json" |
+bash "$runtime/scripts/render-private-recovery-rbac.sh" "$target" rollback "$temp/flux-$target/approved-workloads.json" |
   jq -e --arg user "$target-rollback" '
     ([.items[] | select(.subjects!=null)] | length==3 and all(.[]; .subjects[0].name==$user)) and
     ([.items[] | .metadata.namespace as $namespace | .rules[]? |
@@ -328,14 +329,14 @@ bash "$root/scripts/render-private-recovery-rbac.sh" "$target" rollback "$temp/f
   ' >/dev/null
 validate_batch() {
   jq -es --arg namespace platform-recovery-workloads --slurpfile closure "$candidate/platform-artifacts.json" \
-    -f "$root/scripts/validate-private-recovery-workloads.jq" >/dev/null
+    -f "$runtime/scripts/validate-private-recovery-workloads.jq" >/dev/null
 }
 validate_batch <"$media/blobs/sha256/$asset"
 if jq '.items[0].spec.template.spec.automountServiceAccountToken=true' "$media/blobs/sha256/$asset" | validate_batch; then exit 1; fi
 if jq '.items += [{apiVersion:"v1",kind:"Service"}]' "$media/blobs/sha256/$asset" | validate_batch; then exit 1; fi
 sign_activation() {
   jq -ncjS --arg target "$target" --arg digest "$generation" --arg start "$start" --arg end "$end" \
-    --arg boundary "$(digest "$root/scripts/private-recovery-boundary.json")" --arg workloads "$asset" \
+    --arg boundary "$(digest "$runtime/scripts/private-recovery-boundary.json")" --arg workloads "$asset" \
     --arg restored "$1" --arg config "$(digest "$runner/target.json")" '
       {schema:1,operation:"activate_private",target_id:$target,generation_sha256:$digest,not_before:$start,expires_at:$end,
        boundary_sha256:$boundary,workloads_sha256:$workloads,restored_receipt_sha256:$restored,target_config_sha256:$config,

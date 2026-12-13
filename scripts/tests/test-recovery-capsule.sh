@@ -4,8 +4,9 @@ set -euo pipefail
 umask 077
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
-script="$root/scripts/recovery-capsule.sh"
-request_script="$root/scripts/recovery-request.sh"
+runtime=${RECOVERY_TEST_RUNTIME_ROOT:-$root}
+script="$runtime/scripts/recovery-capsule.sh"
+request_script="$runtime/scripts/recovery-request.sh"
 temp=$(mktemp -d)
 volatile=
 cleanup() {
@@ -148,8 +149,8 @@ jq -nc --arg image "mirror.example.invalid/dr/whoami@sha256:$private_image" '
 ' >"$temp/private-workloads.json"
 private_workloads=$(digest "$temp/private-workloads.json")
 cp "$temp/private-workloads.json" "$media/blobs/sha256/$private_workloads"
-private_boundary=$(digest "$root/scripts/private-recovery-boundary.json")
-cp "$root/scripts/private-recovery-boundary.json" "$media/blobs/sha256/$private_boundary"
+private_boundary=$(digest "$runtime/scripts/private-recovery-boundary.json")
+cp "$runtime/scripts/private-recovery-boundary.json" "$media/blobs/sha256/$private_boundary"
 for component in flux-operator helm-controller kustomize-controller notification-controller source-controller; do
   printf '%s\n' "$component" >"$temp/image"
   sha=$(digest "$temp/image")
