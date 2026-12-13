@@ -14,10 +14,12 @@ kubectl -n business-site-dev wait --for=condition=Ready \
   secretstore/bookkeeper externalsecret/bookkeeper-stripe-sandbox --timeout=90s
 ```
 
-Mount the projected key as a read-only file in the verification runtime. Run
-`sync-stripe-fees` in its default dry-run mode and retain only the result and
-counts. The Stripe check has no scheduler entry, mailbox inputs or Numina
-credentials. Track acceptance on [Bookkeeper #25](https://github.com/devantler-tech/bookkeeper/issues/25).
+Dispatch **Verify Bookkeeper Stripe Sandbox** from protected Platform main after
+the projection is ready. It builds the signed, current Bookkeeper candidate
+and sends the sandbox key over standard input to a disposable scanner
+container. The operation succeeds only after seeing the one expected fee
+and zero drafts. It uses no mailbox or Numina credentials and runs on demand.
+Track acceptance on [Bookkeeper #25](https://github.com/devantler-tech/bookkeeper/issues/25).
 
 ## Receipt collector
 
