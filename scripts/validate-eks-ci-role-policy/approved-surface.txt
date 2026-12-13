@@ -72,11 +72,11 @@ kro.run/v1alpha1|Tenant|flux-system|business-site-dev f39697232f017e5a4b976978ec
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|apps 6ab22c8a1703a8bfa1755b55c4ceccdf26b94af4ed510ba48251e673b95fefb9
 
-kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|apps-operations 3efe9d5ca6e71196a5b2b6ec8092bce245c7b9bfe544bd4013dc51c3ba53de30
-
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure 9f1a9d875f4c26786c23c805bfce054f5fe7b12614c07afc9efaeb9019dd6232
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-controllers d2b7e76954a7df66518effb07e2bff49fe0ddcda30a3247fde927b6a3652e434
+
+kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-operations 456f18762fc2c261e2480fb7dda861a81325868d673304819cad0cb5469b1377
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-services 34f552b6bd582fe82f6b03d0e0f06a9b5a6e1a5cae241b1e9692be0b58ef9244
 
