@@ -15,8 +15,30 @@ target=dr-fixture
 mkdir -p "$runner/state" "$media/blobs/sha256" "$trust" "$temp/bin" "$temp/provider" \
   "$temp/render-a" "$temp/render-b" "$temp/render-refused"
 cp -R "$origin" "$temp/source"
-cp -- "$fixture/"{ksail,hcloud,kubectl} "$temp/bin/"
+cp -- "$fixture/"{ksail,hcloud,kubectl,verify-recovery-target} "$temp/bin/"
 chmod 700 "$temp/bin/"*
+openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+  -subj /CN=synthetic-broker-issuer -keyout "$temp/provider/ca.key" -out "$temp/provider/ca.pem" 2>/dev/null
+touch "$temp/provider/certificates.index"
+printf '01\n' >"$temp/provider/certificates.serial"
+cat >"$temp/provider/ca.conf" <<CONF
+[ca]
+default_ca=issuer
+[issuer]
+database=$temp/provider/certificates.index
+serial=$temp/provider/certificates.serial
+new_certs_dir=$temp/provider
+certificate=$temp/provider/ca.pem
+private_key=$temp/provider/ca.key
+default_md=sha256
+unique_subject=no
+policy=recovery
+[recovery]
+commonName=supplied
+[client]
+basicConstraints=CA:FALSE
+extendedKeyUsage=clientAuth
+CONF
 cp -- "$public_signer" "$trust/signer.pem"
 cp -- "${public_signer%/*}/settings.json" "$trust/settings.json"
 git -C "$root" archive --format=tar HEAD ksail.prod.yaml talos >"$media/platform-source.tar"
@@ -43,7 +65,7 @@ jq -e '
 printf '%s\n' 'synthetic OCI manifest' >"$temp/manifest.blob"
 oci=$(digest "$temp/manifest.blob")
 cp -- "$temp/manifest.blob" "$media/blobs/sha256/$oci"
-for tool in ksail hcloud kubectl; do
+for tool in ksail hcloud kubectl verify-recovery-target; do
   sha=$(digest "$temp/bin/$tool")
   cp -- "$temp/bin/$tool" "$media/blobs/sha256/$sha"
   jq -nc --arg name "$tool" --arg sha "$sha" '{kind:"tool",name:$name,sha256:$sha}'
@@ -117,13 +139,24 @@ expect_fail REVIEW_REQUIRED yes
 rm "$temp/provider/public-attachment"
 mv -- "$temp/provider/created" "$temp/created-held"
 mv -- "$runner/state/bootstrap" "$temp/held-journal"
+touch "$temp/provider/replace-csr"
+expect_fail REVIEW_REQUIRED yes
+[[ -s "$runner/state/bootstrap/generation.sha256" && ! -e "$runner/state/bootstrap/target.sha256" &&
+   ! -e "$volatile/bootstrap-$target" && -z $(find "$volatile" -maxdepth 1 -name '.bootstrap.*' -print) ]]
+rm "$temp/provider/replace-csr"
+mv -- "$temp/provider/created" "$temp/created-csr"
+mv -- "$temp/provider/rbac" "$temp/rbac-csr"
+mv -- "$runner/state/bootstrap" "$temp/csr-journal"
 [[ $(bootstrap yes 2>&1) == RECOVERY_BOOTSTRAP=STAGED ]]
 created="$volatile/bootstrap-$target"
 [[ $(digest "$created/target.json") == "$(cat "$runner/state/bootstrap/target.sha256")" ]]
-jq -e --arg target "$target" '
+jq -e --arg target "$target" --arg ca "$(base64 -w0 "$temp/provider/ca.pem")" '
   .schema==1 and .target_id==$target and .endpoint=="https://10.77.0.9:6443" and
-    .kube_system_uid=="12345678-4321-4321-4321-1234567890ab" and .ca_pem=="Y2Etc3ludGhldGlj"
+    .kube_system_uid=="12345678-4321-4321-4321-1234567890ab" and .ca_pem==$ca
 ' "$created/target.json" >/dev/null
+[[ -s "$created/target-api/client.key" && -s "$created/restore-api/client.key" &&
+   ! -e "$created/kubeconfig" && ! -e "$created/talosconfig" && ! -e "$created/restore-api/kubeconfig" ]]
+[[ $(wc -l <"$temp/provider/rbac") -eq 3 ]]
 [[ $(wc -l <"$temp/provider/created") -eq 1 ]]
 calls=$(wc -l <"$temp/provider/reads")
 [[ $(bootstrap yes 2>&1) == RECOVERY_BOOTSTRAP=STAGED ]]

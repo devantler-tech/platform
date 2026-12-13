@@ -46,11 +46,17 @@ cat >"$temp/bin/verify-recovery-target" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
 fixture="${BASH_SOURCE[0]%/*}/.."
-[[ $# == 3 && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(stat -f -c '%T' "$3") == tmpfs &&
+[[ $# == 4 && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(stat -f -c '%T' "$3") == tmpfs && $(stat -f -c '%T' "$4") == tmpfs &&
    $(stat -c '%a:%h' "$3/client.key") == 600:1 && $(jq -er '.target_id' "$2") == "$1" &&
-   $(cat "$3/client.key") == 'synthetic API client key' && ! -e "$fixture/deny-target" ]]
+   $(cat "$3/client.key") == 'synthetic reader client key' && $(cat "$4/client.key") == 'synthetic worker client key' &&
+   ! -e "$fixture/deny-target" ]]
 printf '%s\n' "$1" >>"$fixture/target-reads"
-printf '%s\n' RECOVERY_TARGET=VERIFIED_COLD_API
+if [[ -f "$fixture/worker-expiry" ]]; then
+  expires=$(<"$fixture/worker-expiry")
+else
+  expires=$(/bin/date -u -d '2 hours' +%s)
+fi
+printf 'RECOVERY_TARGET=VERIFIED_COLD_API worker_expires=%s\n' "$expires"
 BASH
 chmod 700 "$temp/bin/verify-recovery-target"
 verifier_digest=$(digest "$temp/bin/verify-recovery-target")

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -70,6 +71,7 @@ func TestColdTargetReadbackOverMutualTLS(t *testing.T) {
 		}
 		cert := &x509.Certificate{
 			SerialNumber: big.NewInt(serial), NotBefore: now.Add(-time.Minute), NotAfter: now.Add(lifetime),
+			Subject:     pkix.Name{CommonName: "dr-fixture-reader"},
 			ExtKeyUsage: []x509.ExtKeyUsage{usage},
 		}
 		if parent == nil {
@@ -94,6 +96,18 @@ func TestColdTargetReadbackOverMutualTLS(t *testing.T) {
 	serverCert, _ := makeCert(3, x509.ExtKeyUsageServerAuth, time.Hour, issuer.Leaf, issuerKey)
 	clientCert, _ := makeCert(4, x509.ExtKeyUsageClientAuth, time.Hour, issuer.Leaf, issuerKey)
 	longLivedCert, _ := makeCert(5, x509.ExtKeyUsageClientAuth, 6*time.Hour, issuer.Leaf, issuerKey)
+	if err := verifySubject(clientCert.Leaf, "dr-fixture-reader"); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifySubject(clientCert.Leaf, "dr-fixture-worker"); err == nil {
+		t.Fatal("accepted the reader certificate as the restore identity")
+	}
+	withGroup := *clientCert.Leaf
+	withGroup.Subject.Names = append([]pkix.AttributeTypeAndValue{}, clientCert.Leaf.Subject.Names...)
+	withGroup.Subject.Names = append(withGroup.Subject.Names, pkix.AttributeTypeAndValue{Type: []int{2, 5, 4, 10}, Value: "system:masters"})
+	if err := verifySubject(&withGroup, "dr-fixture-reader"); err == nil {
+		t.Fatal("accepted an unexpected group in the certificate")
+	}
 	serverPool := x509.NewCertPool()
 	serverPool.AddCert(issuer.Leaf)
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuer.Leaf.Raw})

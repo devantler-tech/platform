@@ -39,33 +39,58 @@ type targetConfig struct {
 }
 
 func main() {
-	if len(os.Args) != 4 || verifyTarget(os.Args[1], os.Args[2], os.Args[3]) != nil {
-		fmt.Fprintln(os.Stderr, "RECOVERY_TARGET=REFUSED")
-		os.Exit(1)
+	if len(os.Args) == 5 {
+		if expiry, err := verifyTarget(os.Args[1], os.Args[2], os.Args[3], os.Args[4]); err == nil {
+			fmt.Printf("RECOVERY_TARGET=VERIFIED_COLD_API worker_expires=%d\n", expiry.Unix())
+			return
+		}
 	}
-	fmt.Println("RECOVERY_TARGET=VERIFIED_COLD_API")
+	fmt.Fprintln(os.Stderr, "RECOVERY_TARGET=REFUSED")
+	os.Exit(1)
 }
 
-func verifyTarget(targetID, configFile, credentialDir string) error {
+func verifyTarget(targetID, configFile, readerDir, workerDir string) (time.Time, error) {
 	f, err := os.Open(configFile)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	defer f.Close()
 	config, err := readTarget(targetID, f)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
+	if _, err := verifyCredential(config, readerDir, targetID+"-reader"); err != nil {
+		return time.Time{}, err
+	}
+	return verifyCredential(config, workerDir, targetID+"-worker")
+}
+
+func verifyCredential(config targetConfig, credentialDir, subject string) (time.Time, error) {
 	cert, err := tls.LoadX509KeyPair(filepath.Join(credentialDir, "client.crt"), filepath.Join(credentialDir, "client.key"))
 	if err != nil {
-		return err
+		return time.Time{}, err
+	}
+	if err := verifySubject(cert.Leaf, subject); err != nil {
+		return time.Time{}, err
 	}
 	client, err := newClient(config.CAPEM, cert, time.Now())
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	defer client.CloseIdleConnections()
-	return checkTarget(client, config)
+	if err := checkTarget(client, config); err != nil {
+		return time.Time{}, err
+	}
+	return cert.Leaf.NotAfter, nil
+}
+
+func verifySubject(leaf *x509.Certificate, name string) error {
+	if leaf == nil || leaf.Subject.CommonName != name || len(leaf.Subject.Names) != 1 ||
+		len(leaf.DNSNames)+len(leaf.IPAddresses)+len(leaf.EmailAddresses)+len(leaf.URIs) != 0 ||
+		len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth || leaf.IsCA {
+		return errors.New("unexpected recovery certificate subject")
+	}
+	return nil
 }
 
 func readTarget(targetID string, src io.Reader) (targetConfig, error) {

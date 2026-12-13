@@ -73,22 +73,25 @@ worker. Keep GitOps disabled during native cluster preparation. Enable
 `RECOVERY_AWS_CALLS_APPROVED=yes` in the fixed service environment after
 authorizing provider access and charges.
 
-The approved bootstrap process supplies a short-lived target-only read
-identity as `client.crt` and `client.key` in the owner-only
-`target-api/` directory on the configured private tmpfs. Set modes 0700
-on the directory and 0600 on both files. Issue a certificate valid at
-most four hours and authorize only `get` on the namespaces named
-`kube-system` and `flux-system`. The executor uses a private copy and
-removes it before decrypting. The bootstrap process owns and removes the
-original files on the same tmpfs. The worker needs its own approved
-target-only mutation identity from that boundary before staging resources.
+The approved bootstrap requests two three-hour certificates through
+Kubernetes's client signer. It verifies the returned identities and each
+role's effective access. The reader can `get` the namespaces named
+`kube-system` and `flux-system`. The separate worker has cluster-admin on the
+isolated target for installing controllers, CRDs and restored resources.
+Neither identity supplies cloud or cutover credentials. Their PEM files
+live under `bootstrap-<target_id>/target-api/` and
+`bootstrap-<target_id>/restore-api/` on the configured private tmpfs.
+The executor can use only the credential set whose target descriptor
+matches the restore permit. It starts aborting the worker at the earlier
+of the permit deadline and the worker certificate's expiry.
 [Kubernetes client certificates](https://kubernetes.io/docs/tasks/tls/certificate-issue-client-csr/) · [Namespace API](https://kubernetes.io/docs/reference/kubernetes-api/core/namespace-v1/)
 
 The executor verifies the signed permit, bootstrap media and exact
 worker, target and AWS configuration. Before contacting AWS, it runs
 the installed `verify-recovery-target` pinned by the signed artifact
 inventory. The verifier connects to the private API using the approved
-CA and short-lived client certificate. It requires the exact active
+CA and each short-lived client certificate with its exact distinct subject.
+It requires the exact active
 `kube-system` UID and a Kubernetes `NotFound` for `flux-system`. A
 different cluster, a preexisting Flux namespace, a redirect or an
 ambiguous API reply stops execution before decryption. This proves
@@ -99,11 +102,11 @@ readbacks.
 The executor opens the capsule with the named role and hands the worker
 private tmpfs paths for the four recovered values. The worker
 receives the target ID, generation SHA-256, candidate directory, bootstrap
-media, handoff directory, result path and admitted target JSON in that
-order. It must recheck the admitted target identity before its first
-write and retain the same pinned client configuration throughout restore.
-It gets a fresh private tool home, empty standard input and no caller
-credentials.
+media, handoff directory, result path, admitted target JSON and short-lived
+worker kubeconfig in that order. The kubeconfig references private PEM
+files and pins the same CA and endpoint. The worker rechecks the admitted
+target identity before its first write and uses the supplied kubeconfig
+throughout restore. It gets a fresh private tool home and empty standard input.
 It writes canonical schema 1 JSON to the result path containing the same
 target and generation, `cluster: "verified"`, `openbao: "verified"`,
 `mail: "verified"`, and `cutover: "held"` only after real readback. The
@@ -113,7 +116,11 @@ its result.
 
 The executor records `running` before invoking the worker and publishes
 the completion receipt after validating its outcome and removing the
-volatile workspace. Repeating the same successful request returns its
+volatile workspace. The executor discards its temporary reader copy
+before decryption. It preserves the staged credentials for a pre-worker
+retry, then removes both staged credential pairs after recording
+`running`. The worker then has only its private workspace copy.
+Repeating the same successful request returns its
 stored receipt without decrypting again. Concurrent execution, a stale
 `running` receipt, an uncertain result or a different permit for a used
 target stops automatic mutation. A pre-worker capsule failure leaves the
@@ -127,6 +134,9 @@ on the Linux test runner verifies that a changed signed target file, a
 changed verifier, an unsafe key file or a refused API readback holds
 execution before KMS. The same fixture verifies that a completed request
 can return its prior receipt without another target read or decrypt.
+It also exercises the worker's certificate deadline and confirms that a
+failed pre-worker decrypt preserves the delegated keys for retry while
+a worker attempt removes them from the staging directory.
 
 ## Recovery runner design
 
@@ -160,7 +170,7 @@ cutover after those stages pass.
 
 The runner's provisioning service uses the same generation digest and
 native KSail lifecycle as Platform. Install the release-pinned `ksail`,
-`hcloud` and `kubectl` as fixed binaries and include their digests in the
+`hcloud`, `kubectl` and `verify-recovery-target` as fixed binaries and include their digests in the
 generation's artifact inventory. Create `platform-source.tar` using
 `git archive --format=tar` at the selected commit. The recovered
 configuration uses the committed Kubernetes and Talos versions, node
@@ -194,13 +204,12 @@ credential must be scoped and approved before running this stage.
 
 `RECOVERY_BOOTSTRAP=STAGED` means the provider reported the expected
 running private nodes and the runner read back the Kubernetes identity.
-The runner publishes only the status. The approved bootstrap process
-uses the owner-only tmpfs directory `bootstrap-<target_id>/` to issue the
-short-lived credentials for the next stage. Its `target.json` supplies
-the endpoint, fresh CA and UID for the restore permit. The provisioning
-supervisor owns cleanup of the staged native admin kubeconfig and
-Talos client configuration after issuing the scoped credentials or
-aborting. Keep the durable bootstrap journal for the target. An
+The runner publishes only the status. Bootstrap issues the two short-lived
+identities and deletes the native admin kubeconfig and Talos client
+configuration before publishing the owner-only tmpfs handoff. Its
+`target.json` supplies the endpoint, fresh CA and UID for the restore
+permit. The supervising service removes the staged credentials on
+abort or expiry and keeps the durable bootstrap journal. An
 interrupted creation or failed readback requires inspection before any
 retry. A successful repeat with the same signed plan and intact
 binding returns the recorded status without another provider call.
@@ -209,11 +218,15 @@ and controlled egress remain prerequisites. The provider route readback
 does not validate the gateway's actual reachability or filtering.
 
 The local bootstrap fixture exercises the signed plan and native invocation
-boundary with synthetic provider commands. The first approved rehearsal
+boundary with synthetic provider commands. It uses real synthetic key pairs
+and signed short-lived certificates, checks the two role bindings, and
+holds an attempt when the returned CSR UID changes. The first approved rehearsal
 must prove the native KSail release uses the pre-staged snapshot, reaches
-the private APIs, keeps the nodes private and retrieves bootstrap images
-through the approved egress path. A GitHub-independent image and chart
-readback remains required before enabling restore.
+the private APIs, keeps the nodes private, and retrieves bootstrap images
+through the approved egress path. It must also read both identities back
+from the real Kubernetes API server on Talos after it issues the certificates.
+A GitHub-independent image and chart readback remains required before
+enabling restore.
 
 ## Generation preparation
 

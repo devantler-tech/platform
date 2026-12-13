@@ -12,7 +12,7 @@ trap 'refuse REFUSED' ERR
 [[ $# == 6 && ${RECOVERY_HETZNER_CALLS_APPROVED:-} == yes ]] || refuse REFUSED
 trust=$1 candidate=$2 cutoff=$3 media=$4 runner=$5 generation=$6
 [[ "$generation" =~ ^[0-9a-f]{64}$ ]] || refuse REFUSED
-script_dir=${BASH_SOURCE[0]%/*}
+script_dir=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
 
 regular() { [[ -f "$1" && ! -L "$1" && -s "$1" && $(stat -c '%s' -- "$1") -le "$2" ]]; }
 private() { [[ "$1" == /* && -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' -- "$1") == 700 ]]; }
@@ -41,6 +41,8 @@ IFS= read -r core_pattern </proc/sys/kernel/core_pattern || refuse REFUSED
 ulimit -c 0 || refuse REFUSED
 workspace=$(mktemp -d "$parent/.bootstrap.XXXXXXXX")
 trap 'rm -rf -- "$workspace"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 for entry in bootstrap.json:4096 bootstrap.sig:1024 approver.pem:8192; do
   regular "$runner/${entry%:*}" "${entry#*:}" || refuse REFUSED
@@ -100,12 +102,13 @@ tool() {
 ksail=$(tool ksail)
 hcloud=$(tool hcloud)
 kubectl=$(tool kubectl)
+verifier=$(tool verify-recovery-target)
 cidr=$(jq -er '.network_cidr' "$plan")
 gateway=$(jq -er '.gateway' "$plan")
 network=$(jq -er '.network_id' "$plan")
 image=$(jq -er '.image_id' "$plan")
 limit=$(jq -er '.max_nodes' "$plan")
-mkdir -- "$workspace/cluster" "$workspace/home" "$workspace/tmp"
+mkdir -- "$workspace/cluster" "$workspace/home" "$workspace/tmp" "$workspace/staged"
 bash "$script_dir/render-recovery-ksail.sh" "$media/platform-source.tar" "$target" "$cidr" "$limit" "$workspace/cluster" \
   </dev/null >/dev/null 3>&- || refuse REFUSED
 prefix=${cidr%.0/24}
@@ -190,10 +193,17 @@ kube_uid=$("${private_env[@]}" "$kubectl" --kubeconfig "$capture" --context "adm
   ') || refuse REVIEW_REQUIRED
 jq -cjS --arg target "$target" --arg uid "$kube_uid" '
   {schema:1,target_id:$target,endpoint:.server,kube_system_uid:$uid,ca_pem:.["certificate-authority-data"]}
-' <<<"$cluster" >"$workspace/cluster/target.json" || refuse REVIEW_REQUIRED
-binding=$(hash "$workspace/cluster/target.json")
-mv -nT -- "$workspace/cluster" "$staged"
-[[ ! -d "$workspace/cluster" ]] || refuse REVIEW_REQUIRED
+' <<<"$cluster" >"$workspace/staged/target.json" || refuse REVIEW_REQUIRED
+remaining=$((end - $(date -u +%s)))
+((remaining > 0)) || refuse REVIEW_REQUIRED
+credentials=$("${private_env[@]}" timeout --kill-after=10s "${remaining}s" \
+  bash "$script_dir/issue-recovery-target-credentials.sh" "$kubectl" "$verifier" "$capture" "$target" "$workspace/staged" \
+  </dev/null 3>&-) || refuse REVIEW_REQUIRED
+[[ "$credentials" == RECOVERY_CREDENTIALS=VERIFIED ]] || refuse REVIEW_REQUIRED
+rm -- "$capture" "$workspace/cluster/talosconfig"
+binding=$(hash "$workspace/staged/target.json")
+mv -nT -- "$workspace/staged" "$staged"
+[[ ! -d "$workspace/staged" ]] || refuse REVIEW_REQUIRED
 printf '%s\n' "$binding" >"$state/target.sha256"
 sync -f -- "$runner/state"
 report STAGED

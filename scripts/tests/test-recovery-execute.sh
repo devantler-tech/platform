@@ -49,9 +49,6 @@ if [[ "$*" == '-u +%s' && -e "$fixture/expire-on-target" && -s "$fixture/target-
 fi
 exec /bin/date "$@"
 BASH
-mkdir "$volatile/target-api"
-printf '%s\n' 'synthetic API client certificate' >"$volatile/target-api/client.crt"
-printf '%s\n' 'synthetic API client key' >"$volatile/target-api/client.key"
 cat >"$temp/bin/aws" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -113,14 +110,27 @@ prepare() {
   jq -ncjS --arg target "$target" '
     {target_id:$target,schema:1,endpoint:"https://10.42.0.5:6443",kube_system_uid:"12345678-4321-4321-4321-1234567890ab",ca_pem:"Zml4dHVyZQ=="}
   ' >"$runner/target.json"
+  staged="$volatile/bootstrap-$target"
+  mkdir -p "$staged/target-api" "$staged/restore-api"
+  cp -- "$runner/target.json" "$staged/target.json"
+  printf '%s\n' 'synthetic reader client certificate' >"$staged/target-api/client.crt"
+  printf '%s\n' 'synthetic reader client key' >"$staged/target-api/client.key"
+  printf '%s\n' 'synthetic worker client certificate' >"$staged/restore-api/client.crt"
+  printf '%s\n' 'synthetic worker client key' >"$staged/restore-api/client.key"
   cat >"$runner/restore-worker" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $# == 7 && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(stat -f -c '%T' "$5") == tmpfs &&
+[[ $# == 8 && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(stat -f -c '%T' "$5") == tmpfs &&
    ! -e "${7%/*}/target-api" && $(jq -er '.target_id' "$7") == "$1" &&
+   $(cat "${8%/*}/client.key") == 'synthetic worker client key' &&
    $(cat "$5/root-token") == synthetic-private-token-marker && $(cat "$5/unseal-key") == ABCDEFGHIJKLMNOP &&
    $(cat "$5/sops-age") == AGE-SECRET-KEY-PQ-1SYNTHETIC && $(cat "$3/openbao.snap") == 'synthetic opaque Raft bytes' &&
    $(cat "$4/platform-source.tar") == 'synthetic platform source bundle' ]]
+jq -e --arg identity "$1-worker" '
+  .["current-context"]==$identity and .users[0].name==$identity and
+    .users[0].user=={"client-certificate":"client.crt","client-key":"client.key"} and
+    .clusters[0].cluster=={server:"https://10.42.0.5:6443","certificate-authority-data":"Zml4dHVyZQ=="}
+' "$8" >/dev/null
 cat "$5/root-token"
 cat "$5/unseal-key" >&2
 [[ "$1" != dr-interrupted ]]
@@ -153,14 +163,18 @@ target_unverified='{"status":"refused","reason":"target_unverified"}'
 printf '\n' >>"$temp/bin/verify-recovery-target"
 expect_failure "$target_unverified"
 cp -- "$verifier" "$temp/bin/verify-recovery-target"
-chmod 644 "$volatile/target-api/client.key"
+chmod 644 "$staged/restore-api/client.key"
 expect_failure "$target_unverified"
-chmod 600 "$volatile/target-api/client.key"
+chmod 600 "$staged/restore-api/client.key"
 touch "$temp/deny-target"
 expect_failure "$target_unverified"
 rm "$temp/deny-target"
 [[ ! -e "$temp/kms-calls" ]]
 [[ ! -e "$runner/state/receipt.json" && ! -e "$temp/target-reads" ]]
+date -u -d '1 second ago' +%s >"$temp/worker-expiry"
+expect_failure "$authorization"
+[[ -s "$temp/target-reads" && ! -e "$temp/kms-calls" && ! -e "$runner/state/receipt.json" ]]
+rm "$temp/worker-expiry" "$temp/target-reads"
 touch "$temp/expire-on-target"
 expect_failure "$authorization"
 [[ -s "$temp/target-reads" && ! -e "$temp/kms-calls" && ! -e "$runner/state/receipt.json" ]]
@@ -172,11 +186,12 @@ expect_failure "{\"status\":\"in_progress\",\"generation_sha256\":\"$generation\
 exec 8>&-
 touch "$temp/deny-kms"
 expect_failure '{"status":"refused","reason":"capsule_unavailable"}'
-[[ ! -e "$runner/state/receipt.json" ]]
+[[ ! -e "$runner/state/receipt.json" && -e "$staged/target-api/client.key" && -e "$staged/restore-api/client.key" ]]
 rm "$temp/deny-kms"
 [[ $(request 2>&1) == "{\"status\":\"restored_isolated\",\"generation_sha256\":\"$generation\"}" ]]
 [[ $(request 2>&1) == "{\"status\":\"restored_isolated\",\"generation_sha256\":\"$generation\"}" ]]
 jq -e '.status == "restored_isolated"' "$runner/state/receipt.json" >/dev/null
+[[ ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 2 ]]
 [[ $(wc -l <"$temp/target-reads") -eq 2 ]]
 
@@ -187,6 +202,7 @@ held="{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generati
 expect_failure "$held"
 expect_failure "$held"
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
+[[ ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 3 ]]
 [[ $(wc -l <"$temp/target-reads") -eq 3 ]]
 [[ -z $(find "$volatile" -maxdepth 1 -name 'recovery-run.*' -print) ]]

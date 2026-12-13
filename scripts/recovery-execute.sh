@@ -138,15 +138,21 @@ bash "$script_dir/recovery-capsule.sh" preflight "$trust" "$candidate" "$cutoff"
   </dev/null >/dev/null 3>&- 9>&- || refuse generation_unavailable_or_unverified
 
 private_environment=(env -i "PATH=$PATH" LC_ALL=C "HOME=$workspace/home" "TMPDIR=$workspace/tmp")
-# Copy and rebind the signed catalog before selecting the executable verifier.
-mkdir -- "$workspace/target-api"
-target_api="$volatile_parent/target-api"
-private_dir "$target_api" && [[ $(stat -f -c '%T' -- "$target_api") == tmpfs ]] || refuse target_unverified
-for asset in client.crt client.key; do
-  input="$target_api/$asset"
-  regular "$input" 16384 && [[ -O "$input" && $(stat -c '%a:%h' -- "$input") == 600:1 ]] || refuse target_unverified
-  cp -- "$input" "$workspace/target-api/$asset"
+staged="$volatile_parent/bootstrap-$target"
+private_dir "$staged" && [[ $(stat -f -c '%T' -- "$staged") == tmpfs ]] || refuse target_unverified
+regular "$staged/target.json" 8192 || refuse target_unverified
+[[ $(digest "$staged/target.json") == "$expected_target" ]] || refuse target_unverified
+for role in target-api restore-api; do
+  private_dir "$staged/$role" && [[ $(stat -f -c '%T' -- "$staged/$role") == tmpfs ]] || refuse target_unverified
+  mkdir -- "$workspace/$role"
+  for asset in client.crt client.key; do
+    input="$staged/$role/$asset"
+    regular "$input" 16384 && [[ -O "$input" && $(stat -c '%a:%h' -- "$input") == 600:1 ]] || refuse target_unverified
+    cp -- "$input" "$workspace/$role/$asset"
+  done
 done
+
+# Copy and rebind the signed catalog before selecting the executable verifier.
 regular "$candidate/generation.json" 16384 || refuse generation_unavailable_or_unverified
 regular "$candidate/platform-artifacts.json" 2097152 || refuse generation_unavailable_or_unverified
 cp -- "$candidate/generation.json" "$candidate/platform-artifacts.json" "$workspace/"
@@ -160,11 +166,17 @@ verifier_expected=$(jq -er '
 verifier=$(type -P verify-recovery-target) || refuse target_unverified
 [[ "$verifier" == /* && -x "$verifier" ]] && regular "$verifier" 33554432 &&
   [[ $(digest "$verifier") == "$verifier_expected" ]] || refuse target_unverified
-target_readback=$("${private_environment[@]}" "$verifier" "$target" "$workspace/target.json" "$workspace/target-api" \
-  </dev/null 3>&- 9>&-) || refuse target_unverified
-[[ "$target_readback" == RECOVERY_TARGET=VERIFIED_COLD_API ]] || refuse target_unverified
+target_readback=$("${private_environment[@]}" "$verifier" "$target" "$workspace/target.json" \
+  "$workspace/target-api" "$workspace/restore-api" </dev/null 3>&- 9>&-) || refuse target_unverified
+[[ "$target_readback" =~ ^RECOVERY_TARGET=VERIFIED_COLD_API\ worker_expires=([1-9][0-9]{0,10})$ ]] || refuse target_unverified
+worker_expiry=${BASH_REMATCH[1]}
+deadline=$expires
+if ((worker_expiry < deadline)); then deadline=$worker_expiry; fi
 rm -- "$workspace/target-api/client."{crt,key}
 rmdir -- "$workspace/target-api"
+worker_config="$workspace/restore-api/kubeconfig"
+bash "$script_dir/recovery-kubeconfig.sh" "$workspace/target.json" worker >"$worker_config" \
+  </dev/null 3>&- 9>&- || refuse target_unverified
 
 aws_environment=("${private_environment[@]}" AWS_SHARED_CREDENTIALS_FILE=/dev/null "AWS_CONFIG_FILE=$workspace/aws.config")
 credential_source=$("${aws_environment[@]}" aws --profile "$profile" configure get credential_source 3>&- 9>&-) || refuse machine_identity
@@ -172,20 +184,34 @@ role=$("${aws_environment[@]}" aws --profile "$profile" configure get role_arn 3
 [[ "$credential_source" == Ec2InstanceMetadata &&
    "$role" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$ ]] || refuse machine_identity
 now=$(date -u +%s)
-((not_before <= now && now < expires)) || refuse authorization
+((not_before <= now && now < deadline)) || refuse authorization
 "${aws_environment[@]}" \
   RECOVERY_AWS_CALLS_APPROVED=yes "RECOVERY_AWS_PROFILE=$profile" \
   bash "$script_dir/recovery-capsule.sh" open "$trust" "$candidate" "$cutoff" "$workspace" handoff "$generation" \
   </dev/null >/dev/null 3>&- 9>&- || refuse capsule_unavailable
 now=$(date -u +%s)
-((now < expires)) || refuse authorization
+((now < deadline)) || refuse authorization
 
 # After this durable marker an interrupted or ambiguous operation needs a human
 # to confirm the target is safe to use again. Nothing here authorizes cutover.
 record running || refuse runner_state
+# Keep the originals available for pre-worker retries. Once the journal
+# records a worker attempt, only the private workspace holds its credentials.
+if ! rm -- "$staged/"{target-api,restore-api}"/client."{crt,key} ||
+  ! rmdir -- "$staged/"{target-api,restore-api}; then
+  remove_workspace || :
+  report operator_review_required
+  exit 1
+fi
 result="$workspace/result.json"
-if ! "${private_environment[@]}" timeout --kill-after=15s "$((expires - now))s" \
-  bash "$workspace/restore-worker" "$target" "$generation" "$candidate" "$media" "$workspace/handoff" "$result" "$workspace/target.json" \
+now=$(date -u +%s)
+if ((now >= deadline)); then
+  remove_workspace || :
+  report operator_review_required
+  exit 1
+fi
+if ! "${private_environment[@]}" timeout --kill-after=15s "$((deadline - now))s" \
+  bash "$workspace/restore-worker" "$target" "$generation" "$candidate" "$media" "$workspace/handoff" "$result" "$workspace/target.json" "$worker_config" \
   </dev/null >/dev/null 3>&- 9>&- ||
   ! canonical_json "$result" 1024 ||
   ! jq -e --arg target "$target" --arg generation "$generation" '
