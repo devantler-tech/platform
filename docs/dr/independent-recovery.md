@@ -120,11 +120,30 @@ operator-approved work. Use `/run/platform-recovery/work` for the
 acquisition, keep the fixed candidate and media paths absent.
 The host layout leaves services inactive. Install Bash, GNU core utilities,
 jq, OpenSSL, util-linux, AWS CLI v2, age, OpenSSH, OpenBSD netcat and systemd
-in the approved image. Stage the reviewed binaries in
-`/opt/platform-recovery/bin`. Configure the runner's trusted caller, pinned
-provider inputs, independent approval files and incident cutoff through
-their authorized paths.
+in the approved image. Use Linux AMD64 for the current Hetzner recovery
+profile. The runner and the mail restore Pod use binaries from the same
+generation. Configure the runner's trusted caller, pinned provider inputs,
+independent approval files and incident cutoff through their authorized paths.
 [systemd system accounts](https://www.freedesktop.org/software/systemd/man/latest/sysusers.d.html) · [systemd managed directories](https://www.freedesktop.org/software/systemd/man/latest/tmpfiles.d.html)
+
+On admission, the managed runner copies the recognized native recovery tools
+from the generation's signed media into its private `runner/tools/<digest>`
+directory. The runner administrator installs a root-owned mode-`0644`
+`/etc/platform-recovery/tool-pins.json` containing a JSON map from approved
+tool names to their reviewed SHA-256 digests. Approve the map from reviewed
+builds and release artifacts when the toolchain changes. Reuse it for
+generations built with the same tools.
+
+The runner checks each archived executable against both the authenticated
+catalogue and the administrator's pins before adding the directory to the
+worker's search path. The shell, AWS CLI and other host dependencies come
+from the approved Linux image. A retry reuses the verified directory. A
+changed or unexpected cached file returns
+`runner_tools_unavailable_or_unverified`. An operator can quarantine that
+directory under the request lock and replay from the same approved media.
+Keep the generation's tool blobs with each complete copy of the media.
+For a direct operator command, install the exact approved tools on its
+private search path.
 
 After rollout approval, install
 [`platform-recovery.socket`](examples/independent-recovery/platform-recovery.socket)
@@ -406,9 +425,9 @@ cutover after those stages pass.
 ## Prepare the isolated Talos target
 
 The runner's provisioning service uses the same generation digest and
-native KSail lifecycle as Platform. Install the release-pinned `ksail`,
-`hcloud`, `kubectl` and `verify-recovery-target` as fixed binaries and include their digests in the
-generation's artifact inventory. Create `platform-source.tar` using
+native KSail lifecycle as Platform. Catalogue the exact `ksail`, `hcloud`,
+`kubectl`, `yq` and `verify-recovery-target` binaries as tools, and include
+their bytes in the media. Create `platform-source.tar` using
 `git archive --format=tar` at the selected commit. The recovered
 configuration uses the committed Kubernetes and Talos versions, node
 counts, server sizes, OS hardening and Longhorn disk layout. It uses
@@ -1429,6 +1448,11 @@ The trigger UID lost access to both addresses while the worker UID
 could still reach the synthetic endpoints.
 
 The archive acquisition fixture started with no local candidate or media.
+It staged the approved native tools from the acquired generation on a runner
+with only its synthetic AWS client on the fixture tool path. It reused the
+same tool files on repeat and refused a missing administrative pin, a changed
+executable and an unexpected command in the tool cache without another
+provider read.
 It refused an unapproved read and a changed archive signature before
 provider contact. It checked the requested S3 version and owner, rejected
 wrong versions and changed bytes, and replayed the same digest after

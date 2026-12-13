@@ -38,7 +38,8 @@ cat >"$fixture/install/scripts/dispatch-recovery.sh" <<'WORKER'
 set -euo pipefail
 fixture="${BASH_SOURCE[0]%/*}/../.."
 [[ $# == 6 && "$3" == 2026-01-02T03:04:05Z && "$RECOVERY_HETZNER_CALLS_APPROVED" == no &&
-  "$RECOVERY_AWS_CALLS_APPROVED" == no && "$RECOVERY_ARCHIVE_READ_APPROVED" == no && ! -v RECOVERY_MIRROR_LOOPBACK ]]
+  "$RECOVERY_AWS_CALLS_APPROVED" == no && "$RECOVERY_ARCHIVE_READ_APPROVED" == no &&
+  "$RECOVERY_MANAGED_TOOLS" == yes && ! -v RECOVERY_MIRROR_LOOPBACK ]]
 if (: <&4) 2>/dev/null; then exit 2; fi
 exec 9>"$fixture/worker.lock"
 if ! flock -n 9; then

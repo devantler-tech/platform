@@ -41,9 +41,14 @@ sign_index
 cp -- "$root/scripts/tests/fixtures/recovery-archive/reader-aws" "$temp/bin/aws"
 cp -- "$root/scripts/tests/fixtures/recovery-archive/session.sh" "$temp/bin/"
 chmod 700 "$temp/bin/aws"
+pins="$temp/approved-tool-pins.json"
+jq -cjS '[.artifacts[] | select(.kind=="tool" and .name!="bash")|{key:.name,value:.sha256}]|from_entries' \
+  "$candidate/platform-artifacts.json" >"$pins"
+cp -- "$pins" "$temp/accepted-tool-pins.json"
 request() {
   printf '%s\n' "${2:-$generation}" | env "PATH=$temp/bin:$PATH" RECOVERY_ARCHIVE_READ_APPROVED="$1" \
-    AWS_SECRET_ACCESS_KEY=synthetic AWS_ENDPOINT_URL=synthetic RECOVERY_AWS_CALLS_APPROVED=no \
+    AWS_SECRET_ACCESS_KEY=synthetic AWS_ENDPOINT_URL=synthetic RECOVERY_AWS_CALLS_APPROVED=no RECOVERY_MANAGED_TOOLS=yes \
+    "RECOVERY_MANAGED_TOOL_PINS=$pins" \
     bash "$runtime/scripts/recovery-request.sh" "$trust" "$temp/absent-candidate" "$cutoff" \
     "$temp/absent-media" "$runner" --run 4< <(printf '%064d\n' 0)
 }
@@ -96,13 +101,35 @@ for failure in interrupt wrong-version wrong-bytes; do
 done
 [[ $(grep -Fxc candidate/openbao.snap "$temp/provider/reads") -eq 1 ]]
 printf 'damaged local partial bytes\n' >"$partial/candidate/openbao.snap"
+tools="$runner/tools/$generation"
+interrupted_tools="$runner/tools/.partial-$generation"
+mkdir -p "$interrupted_tools"
+printf 'interrupted tool copy\n' >"$interrupted_tools/kubectl"
 status='{"status":"bootstrap_verified","generation_sha256":"'"$generation"'"}'
 [[ $(request yes) == "$status" && -d "$published/media" && ! -e "$partial" ]]
+[[ -x "$tools/kubectl" && ! -e "$tools/bash" && ! -e "$interrupted_tools" ]]
+kubectl_sha=$(jq -er '.artifacts[]|select(.kind=="tool" and .name=="kubectl")|.sha256' "$published/candidate/platform-artifacts.json")
+cmp -s "$published/media/blobs/sha256/$kubectl_sha" "$tools/kubectl"
+identity=$(stat -c '%i:%a:%h' "$tools/kubectl")
+[[ "$identity" == *:500:1 ]]
 [[ $(grep -Fxc candidate/openbao.snap "$temp/provider/reads") -eq 2 &&
 $(grep -Fxc candidate/kopia-repository.tar "$temp/provider/reads") -eq 4 ]]
 reads=$(wc -l <"$temp/provider/reads")
 sessions=$(wc -l <"$temp/provider/sessions")
 rm -- "$trust/archive.json" "$trust/archive.sig"
 [[ $(request no) == "$status" && $(wc -l <"$temp/provider/reads") -eq "$reads" &&
-$(wc -l <"$temp/provider/sessions") -eq "$sessions" ]]
+$(wc -l <"$temp/provider/sessions") -eq "$sessions" &&
+$(stat -c '%i:%a:%h' "$tools/kubectl") == "$identity" ]]
+jq -cjS 'del(.kubectl)' "$temp/accepted-tool-pins.json" >"$pins"
+refuses runner_tools_unavailable_or_unverified no
+cp -- "$temp/accepted-tool-pins.json" "$pins"
+touch -- "$tools/bash"
+refuses runner_tools_unavailable_or_unverified no
+rm -- "$tools/bash"
+chmod 700 "$tools/kubectl"
+printf 'changed tool\n' >>"$tools/kubectl"
+chmod 500 "$tools/kubectl"
+refuses runner_tools_unavailable_or_unverified no
+[[ $(wc -l <"$temp/provider/reads") -eq "$reads" && $(wc -l <"$temp/provider/sessions") -eq "$sessions" ]]
 printf '%s\n' 'Version-bound archive acquisition resumed verified objects and published only the complete generation.'
+printf '%s\n' 'Managed recovery staged generation tools, preserved the host command boundary and refused a changed tool cache.'

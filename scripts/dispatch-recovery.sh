@@ -69,6 +69,65 @@ if ! bash "$root/recovery-capsule.sh" verify-control "$trust" "$candidate" "$gen
   refuse generation_unavailable_or_unverified
 fi
 
+# The managed launcher supplies independently approved tool digests. Limit names
+# so signed media cannot replace the shell, AWS CLI or other host dependencies.
+tools_active=no
+prepare_tools() {
+  [[ ${RECOVERY_MANAGED_TOOLS:-no} == yes && "$tools_active" == no ]] || return 0
+  local cache="$runner/tools" bin="$runner/tools/$generation"
+  (
+    [[ "$cache" != *:* && "$cache" != *$'\n'* ]] || exit 1
+    local catalog="$candidate/platform-artifacts.json" manifest="$candidate/generation.json"
+    local pins=${RECOVERY_MANAGED_TOOL_PINS:-}
+    local plan name sha tool work='' install_tools=no
+    [[ "$pins" == /* && -f "$pins" && ! -L "$pins" && -s "$pins" &&
+      $(stat -c '%s' "$pins") -le 16384 ]] || exit 1
+    [[ $(digest "$manifest") == "$generation" &&
+      $(digest "$catalog") == "$(jq -er '.platform.artifact_closure_sha256' "$manifest")" ]] || exit 1
+    plan=$(jq -er --slurpfile pins "$pins" '
+      def hash: type=="string" and test("\\A[a-f0-9]{64}\\z");
+      ($pins | select(length==1) | .[0] | select(type=="object" and all(.[]; hash))) as $trusted |
+      [.artifacts[] | select(.kind=="tool" and (.name|IN(
+        "cosign","hcloud","kopia","ksail","kubectl","openbao-backup-recovery","oras",
+        "recovery-image-import","restore-recovery-kopia","sops","talosctl",
+        "verify-email-data-recovery","verify-recovery-sops","verify-recovery-target","yq")))] |
+      select(all(.[]; .sha256==$trusted[.name])) | sort_by(.name)[] | [.name,.sha256] | @tsv
+    ' "$catalog") || exit 1
+    if ! exists "$cache"; then mkdir -- "$cache" || exit 1; fi
+    private "$cache" || exit 1
+    if exists "$bin"; then
+      private "$bin" || exit 1
+      work=$bin
+    else
+      private "$media" && private "$media/blobs" && private "$media/blobs/sha256" || exit 1
+      work="$cache/.partial-$generation"
+      if exists "$work"; then private "$work" && rm -rf -- "$work" || exit 1; fi
+      mkdir -- "$work" || exit 1
+      trap 'rm -rf -- "$work"' EXIT
+      install_tools=yes
+    fi
+    local count=0
+    while IFS=$'\t' read -r name sha; do
+      [[ "$sha" =~ ^[a-f0-9]{64}$ ]] || exit 1
+      tool="$work/$name"
+      if [[ "$install_tools" == yes ]]; then
+        regular "$media/blobs/sha256/$sha" 536870912 &&
+          install -m 500 -- "$media/blobs/sha256/$sha" "$tool" || exit 1
+      fi
+      regular "$tool" 536870912 && [[ $(stat -c '%a:%h' "$tool") == 500:1 &&
+        $(digest "$tool") == "$sha" ]] || exit 1
+      count=$((count + 1))
+    done <<<"$plan"
+    [[ $(find "$work" -mindepth 1 -maxdepth 1 -printf '1\n' | wc -l) -eq "$count" ]] || exit 1
+    if [[ "$install_tools" == yes ]]; then
+      sync -f -- "$work" && mv -nT -- "$work" "$bin" && [[ ! -e "$work" ]] &&
+        sync -f -- "$cache" || exit 1
+    fi
+  ) </dev/null >/dev/null 3>&- 4<&- || refuse runner_tools_unavailable_or_unverified
+  export PATH="$bin:$PATH"
+  tools_active=yes
+}
+
 # An installed signature completes operator publication of a permit. The
 # worker, rather than file presence, determines whether that permit is valid.
 approval() {
@@ -106,6 +165,7 @@ journal_status() {
 run_worker() {
   local expected=$1 status reason result rc=0
   shift
+  prepare_tools
   result=$(bash "$@" </dev/null 3>&- 4<&- 8>&-) || rc=$?
   [[ ${#result} -le 1024 ]] || refuse worker_receipt
   read -r status reason < <(jq -ers --arg gen "$generation" '
@@ -186,6 +246,7 @@ if [[ "$bootstrap" == target_staged ]]; then
     private "$staged/image-api" || hold operator_review_required
     if approval images 8192; then
       [[ ${RECOVERY_IMAGE_IMPORT_APPROVED:-} == yes ]] || refuse image_import_approval_required
+      prepare_tools
       result=$(bash "$root/stage-recovery-images.sh" "$trust" "$candidate" "$generation" "$media" "$runner" --from-bootstrap \
         </dev/null 3>&- 4<&- 8>&-) || {
         case "$result" in
@@ -219,6 +280,11 @@ if [[ "$bootstrap" == target_staged ]]; then
   exit 0
 fi
 if exists "$staged"; then hold operator_review_required; fi
+if ! bash "$root/recovery-capsule.sh" preflight "$trust" "$candidate" "$cutoff" "$generation" "$media" \
+  </dev/null >/dev/null 3>&- 4<&- 8>&-; then
+  refuse generation_unavailable_or_unverified
+fi
+prepare_tools
 mirror_mode=$(jq -ers '
   select(length==1) | .[0] | .artifacts |
   if any(.[]; .kind=="oci" and .name=="mirror-oci-layout.tar") then "offline" else "prepared" end
@@ -242,9 +308,5 @@ if approval bootstrap; then
   [[ "$result" == RECOVERY_BOOTSTRAP=STAGED ]] || refuse worker_receipt
   report target_staged
   exit 0
-fi
-if ! bash "$root/recovery-capsule.sh" preflight "$trust" "$candidate" "$cutoff" "$generation" "$media" \
-  </dev/null >/dev/null 3>&- 4<&- 8>&-; then
-  refuse generation_unavailable_or_unverified
 fi
 report bootstrap_verified

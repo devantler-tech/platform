@@ -180,7 +180,8 @@ jq -nc --arg root "$root_digest" --arg source "$(digest "$media/platform-source.
   --slurpfile images "$temp/images.jsonl" \
   --slurpfile mail_tools "$temp/mail-tools.jsonl" '
   {schema:1,git_commit:("a"*40),root_manifest_digest:("sha256:"+$root),source_bundle_sha256:$source,
-   artifacts:([{kind:"oci",name:"fixture",sha256:$root},{kind:"tool",name:"verify-recovery-target",sha256:$verifier},
+   artifacts:([{kind:"oci",name:"fixture",sha256:$root},{kind:"tool",name:"bash",sha256:$verifier},
+               {kind:"tool",name:"verify-recovery-target",sha256:$verifier},
                {kind:"tool",name:"verify-recovery-sops",sha256:$sops_verifier},{kind:"tool",name:"sops",sha256:$sops},
                {kind:"tool",name:"kubectl",sha256:$kubectl},{kind:"trust",name:"flux-bootstrap.json",sha256:$flux},
                {kind:"tool",name:"openbao-backup-recovery",sha256:$bao},{kind:"image",name:"mirror.example.invalid/dr/openbao",sha256:$bao_image},

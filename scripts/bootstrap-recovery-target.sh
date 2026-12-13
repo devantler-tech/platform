@@ -126,6 +126,7 @@ ksail=$(tool ksail)
 hcloud=$(tool hcloud)
 kubectl=$(tool kubectl)
 verifier=$(tool verify-recovery-target)
+if [[ ${RECOVERY_MANAGED_TOOLS:-no} == yes ]]; then tool yq >/dev/null || refuse REFUSED; fi
 bootstrap_schema=$(jq -er '.schema' "$plan")
 if [[ "$bootstrap_schema" != 1 ]]; then importer=$(tool recovery-image-import) || refuse REFUSED; fi
 cidr=$(jq -er '.network_cidr' "$plan")

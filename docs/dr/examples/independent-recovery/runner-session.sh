@@ -24,6 +24,12 @@ enabled() {
 }
 export RECOVERY_HETZNER_CALLS_APPROVED=no RECOVERY_AWS_CALLS_APPROVED=no RECOVERY_IMAGE_IMPORT_APPROVED=no
 export RECOVERY_ARCHIVE_READ_APPROVED=no
+export RECOVERY_MANAGED_TOOLS=yes
+unset RECOVERY_MANAGED_TOOL_PINS
+pins="$config/tool-pins.json"
+if [[ -f "$pins" && ! -L "$pins" && $(stat -c '%u:%a:%h' "$pins") == 0:644:1 ]]; then
+  export RECOVERY_MANAGED_TOOL_PINS="$pins"
+fi
 if enabled hetzner; then RECOVERY_HETZNER_CALLS_APPROVED=yes; fi
 if enabled aws; then RECOVERY_AWS_CALLS_APPROVED=yes; fi
 if enabled images; then RECOVERY_IMAGE_IMPORT_APPROVED=yes; fi
