@@ -222,7 +222,7 @@ cmp -s "$source/$lock" "$temp/first/openbao-lock.age"
 [[ ! -e "$temp/first/generation.sig" ]]
 refuses assembly-inputs assemble "$temp/first"
 mkdir "$temp/pq-trust"
-pq_recipient="age1pq1$(printf '%01952d' 1)"
+pq_recipient="age1pq1$(printf '%01952d' 2)"
 jq -cjS --arg recipient "$pq_recipient" '.openbao_recipient=$recipient' \
   "$trust/settings.json" >"$temp/pq-trust/settings.json"
 assemble_pq() {

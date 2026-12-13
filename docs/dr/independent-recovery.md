@@ -1500,9 +1500,9 @@ restore, private rollout and rollback stages with synthetic provider and
 Kubernetes responses. It verified that a pending approval or held lock stops
 the next stage and that completed requests cause no duplicate provider writes.
 The bootstrap fixture checks the private provider inventory receipt after a
-completed or partial creation. It checks that an interrupted attempt repeats
-neither creation nor inventory calls, and refuses duplicate server IDs and
-unexpected ownership labels.
+completed, partial or timed-out creation. It checks that an interrupted
+attempt repeats neither creation nor inventory calls, and refuses duplicate
+server IDs and unexpected ownership labels.
 An isolated Linux OpenSSH listener accepted a valid synthetic machine
 certificate, rejected raw keys, expired certificates and unapproved
 principals or issuers, forced the digest command and denied forwarding.
@@ -1571,8 +1571,10 @@ for Kopia's source and simulates R2 object reads.
 [Kopia revision pinned by Velero v1.18.4](https://github.com/velero-io/velero/blob/v1.18.4/go.mod)
 
 The offline fixtures check reproducible assembly, independent signature and
-checkpoint verification, and refusal of altered or incomplete inputs. On a
-local Linux runner, synthetic OpenBao and Kopia restored the admitted older
+checkpoint verification, and refusal of altered or incomplete inputs. A
+synthetic round trip used native Age 1.4 and a stub KMS to open both an older
+OpenBao lock and a new post-quantum lock. It refused a different pinned
+recipient. On a local Linux runner, synthetic OpenBao and Kopia restored the admitted older
 snapshot. The exact Stalwart 1.2.1 image pinned in the production
 administration declaration
 (`sha256:3cfae226421cbd54d150c2aa4a04ebfddd590d9b8592dbe1798049bdda00654c`)

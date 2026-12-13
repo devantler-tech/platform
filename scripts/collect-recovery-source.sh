@@ -114,22 +114,23 @@ client() {
   seconds=$(until_expiry) || return 1
   env -i "PATH=$PATH" LC_ALL=C "HOME=$work/home" "TMPDIR=$work" AWS_CONFIG_FILE=/dev/null \
     AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true \
-    AWS_CLI_AUTO_PROMPT=off AWS_MAX_ATTEMPTS=1 AWS_DEFAULT_REGION=auto timeout --kill-after=5s "${seconds}s" bash -c '
-      set -euo pipefail
-      mode=$1 input=$2
-      shift 2
-      if [[ "$mode" != kopia-local ]]; then
-        AWS_ACCESS_KEY_ID=$(jq -er ".access_key_id" "$input")
-        AWS_SECRET_ACCESS_KEY=$(jq -er ".secret_access_key" "$input")
-        AWS_SESSION_TOKEN=$(jq -er ".session_token" "$input")
-        export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
-      fi
-      if [[ "$mode" != r2 ]]; then
-        KOPIA_PASSWORD=$(jq -er ".kopia_password" "$input")
-        export KOPIA_PASSWORD
-      fi
-      exec "$@"
-    ' _ "$kind" "$work/credentials.json" "$@" </dev/null 3>&-
+    AWS_CLI_AUTO_PROMPT=off AWS_MAX_ATTEMPTS=1 AWS_DEFAULT_REGION=auto \
+    timeout --kill-after=5s "${seconds}s" bash -s -- "$kind" "$work/credentials.json" "$@" 3>&- <<'CLIENT'
+set -euo pipefail
+mode=$1 input=$2
+shift 2
+if [[ "$mode" != kopia-local ]]; then
+  AWS_ACCESS_KEY_ID=$(jq -er '.access_key_id' "$input")
+  AWS_SECRET_ACCESS_KEY=$(jq -er '.secret_access_key' "$input")
+  AWS_SESSION_TOKEN=$(jq -er '.session_token' "$input")
+  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+fi
+if [[ "$mode" != r2 ]]; then
+  KOPIA_PASSWORD=$(jq -er '.kopia_password' "$input")
+  export KOPIA_PASSWORD
+fi
+exec "$@" </dev/null
+CLIENT
 }
 bucket=$(jq -er '.bucket' "$plan")
 endpoint=$(jq -er '.endpoint' "$plan")
