@@ -72,7 +72,7 @@ func (c client) selectCorootPrometheusOffsiteArchive(ctx context.Context, native
 		if err != nil {
 			return zero, err
 		}
-		backup, err := qualifyFilesystemBackup(claim, corootPrometheusDeployment, transfer, parent, repo, location, locationSpec, now)
+		backup, err := qualifyFilesystemBackup(claim, corootPrometheusDeployment, transfer, parent, repo, location, locationSpec, defaultFilesystemBackupBytes, now)
 		if err != nil {
 			continue
 		}
@@ -109,7 +109,7 @@ func (c client) selectCorootPrometheusOffsiteArchive(ctx context.Context, native
 		return zero, errCorootPrometheusOffsiteArchive
 	}
 	transfer := uniqueOpenBaoObject(children, chosen.Backup.Transfer.Name)
-	rebound, err := qualifyFilesystemBackup(claim, corootPrometheusDeployment, transfer, parent, repository, location, locationSpec, time.Now())
+	rebound, err := qualifyFilesystemBackup(claim, corootPrometheusDeployment, transfer, parent, repository, location, locationSpec, defaultFilesystemBackupBytes, time.Now())
 	started, startErr := time.Parse(time.RFC3339, text(transfer, "status", "startTimestamp"))
 	completed, completeErr := time.Parse(time.RFC3339, text(transfer, "status", "completionTimestamp"))
 	if err != nil || startErr != nil || completeErr != nil || rebound != chosen.Backup ||
