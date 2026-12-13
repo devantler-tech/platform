@@ -1,11 +1,21 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"testing"
 )
+
+func TestReadRepositoryPreservesCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := readRepository(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("readRepository returned %v, want context cancellation", err)
+	}
+}
 
 func TestPlanRepair(t *testing.T) {
 	tests := []struct {

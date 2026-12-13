@@ -115,7 +115,10 @@ func repair(ctx context.Context) error {
 	defer ticker.Stop()
 	for {
 		observed, err := readRepository(ctx)
-		if err != nil || observed.Metadata.UID != current.Metadata.UID || !sameSet(observed.Spec.ForProvider.Topics, desired) {
+		if err != nil {
+			return fmt.Errorf("verify the managed UniFi repository: %w", err)
+		}
+		if observed.Metadata.UID != current.Metadata.UID || !sameSet(observed.Spec.ForProvider.Topics, desired) {
 			return errors.New("the declaration did not remain applied to the managed resource")
 		}
 		var public struct{ Names []string }
@@ -143,6 +146,9 @@ func readRepository(ctx context.Context) (repository, error) {
 	var current repository
 	value, err := kubectl(ctx, "get", repoKind, repoName, "--show-managed-fields", "--output=json")
 	if err != nil || json.Unmarshal(value, &current) != nil {
+		if contextErr := ctx.Err(); contextErr != nil {
+			return repository{}, contextErr
+		}
 		return repository{}, errors.New("the managed UniFi repository could not be read")
 	}
 	return current, nil
