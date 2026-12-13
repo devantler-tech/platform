@@ -32,6 +32,20 @@ commit and verdicts.
 
 ## Production tests
 
+Each production test Kustomization depends on its owning deployment layer.
+The deployment layers reconcile independently of the test stages.
+
+| Test stage | Production manifests |
+| --- | --- |
+| `bootstrap-tests` | [Cluster bootstrap tests](../../k8s/clusters/prod/bootstrap/tests/) |
+| `infrastructure-controllers-tests` | [Hetzner controller tests](../../k8s/providers/hetzner/infrastructure/controllers/tests/) |
+| `infrastructure-tests` | [Hetzner infrastructure tests](../../k8s/providers/hetzner/infrastructure/tests/) |
+| `apps-tests` | [Hetzner app tests](../../k8s/providers/hetzner/apps/tests/) |
+
+The first three entry points are ready for future suites. Before adding a
+TestWorkflow to an earlier layer, make its test stage wait for the Testkube
+CRDs and runner.
+
 The [production test Kustomization](../../k8s/clusters/prod/flux-kustomization-apps-tests.yaml)
 applies the [TestWorkflow and scheduler](../../k8s/providers/hetzner/apps/tests)
 once `apps` is Ready. The `infrastructure-services` stage starts the
