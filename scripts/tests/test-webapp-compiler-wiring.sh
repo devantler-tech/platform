@@ -91,7 +91,11 @@ check_api_base() {
     .jobs["validate-webapp-compiler"].steps as $steps
     | [$steps | to_entries[] | select((.value.run // "") | contains("KRO_API_BASE="))] as $base
     | [$steps | to_entries[] | select(.value.run == "bash scripts/tests/test-webapp-compiler.sh")] as $compile
+    | [$steps | to_entries[] | select((.value.uses // "") | startswith("actions/checkout@"))] as $checkout
     | ($base | length) == 1 and ($compile | length) == 1
+      and ($checkout | length) == 1 and $checkout[0].key < $base[0].key
+      and ($checkout[0].value.with["fetch-depth"] | type == "number" and (. == 0 or . >= 2))
+      and $checkout[0].value.with["persist-credentials"] == false
       and $base[0].key < $compile[0].key
       and ($base[0].value | has("if") | not)
       and ($base[0].value["continue-on-error"] // false) == false
@@ -105,6 +109,40 @@ check_api_base() {
   ' <<<"$1" >/dev/null || fail 'the compiler must judge the Tenant API against the fetched base revision'
 }
 check_api_base "${ci}"
+
+# A speculative queue base is in the candidate's ancestry even when a separate
+# fetch by SHA cannot reach it. Exercise the real workflow step with no remote.
+jq -er '.jobs["validate-webapp-compiler"].steps[] | select((.run // "") | contains("KRO_API_BASE=")) | .run' \
+  <<<"${ci}" >"$work/resolve-api-base.sh"
+checkout_depth="$(jq -er '.jobs["validate-webapp-compiler"].steps[] | select((.uses // "") | startswith("actions/checkout@")) | .with["fetch-depth"]' <<<"${ci}")"
+git init -q --initial-branch=main "$work/base-origin"
+git -C "$work/base-origin" config user.name 'Fixture'
+git -C "$work/base-origin" config user.email 'fixture@example.invalid'
+git -C "$work/base-origin" -c commit.gpgsign=false commit -q --allow-empty -m 'Queue base'
+queue_base="$(git -C "$work/base-origin" rev-parse HEAD)"
+git -C "$work/base-origin" -c commit.gpgsign=false commit -q --allow-empty -m 'Queue candidate'
+git init -q "$work/candidate"
+if [[ "$checkout_depth" == 0 ]]; then
+  git -C "$work/candidate" fetch -q "file://$work/base-origin" HEAD
+else
+  git -C "$work/candidate" fetch -q --depth="$checkout_depth" "file://$work/base-origin" HEAD
+fi
+git -C "$work/candidate" checkout -q --detach FETCH_HEAD
+git -C "$work/candidate" remote add origin "file://$work/unavailable-origin"
+(
+  cd "$work/candidate"
+  EVENT_NAME=merge_group MERGE_GROUP_BASE_SHA="$queue_base" GITHUB_ENV="$work/queue.env" \
+    bash -e "$work/resolve-api-base.sh"
+) || fail 'the compiler must resolve a speculative base from the candidate checkout'
+grep -Fxq "KRO_API_BASE=$queue_base" "$work/queue.env" || fail 'the compiler selected a different queue base'
+if (
+  cd "$work/candidate"
+  EVENT_NAME=merge_group MERGE_GROUP_BASE_SHA=0000000000000000000000000000000000000000 \
+    GITHUB_ENV="$work/unavailable.env" bash -e "$work/resolve-api-base.sh"
+) >"$work/unavailable.log" 2>&1; then
+  fail 'a missing merge-group base must still fail'
+fi
+
 jq -e '[.jobs["validate-webapp-compiler"].steps[] | select(.run == "bash scripts/tests/test-webapp-compiler.sh")]
   | length == 1 and .[0].env == {KRO_API_BASE: "HEAD"}' <<<"${main}" >/dev/null ||
   fail 'main must judge the Tenant API against itself'
