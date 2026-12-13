@@ -1,10 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 fixture="${BASH_SOURCE[0]%/*}/../provider"
-[[ $# == 6 && "$1" == --config && "$3" == cluster && "$4" == create && "$5" == --kubeconfig &&
+if [[ "$*" == 'cluster create --help' ]]; then
+  [[ ! -v HCLOUD_TOKEN ]]
+  printf '%s\n' '--bootstrap-assets directory'
+  exit
+fi
+[[ $# == 8 && "$1" == --config && "$3" == cluster && "$4" == create && "$5" == --kubeconfig &&
+   "$7" == --bootstrap-assets && $(stat -f -c '%T' "$8") == tmpfs &&
    "$HCLOUD_TOKEN" == "$(printf '%064d' 0)" && ! -v KUBECONFIG && ! -v TALOSCONFIG &&
    $(stat -f -c '%T' "$HOME") == tmpfs && $(stat -f -c '%T' "$PWD") == tmpfs &&
    ! -e "$fixture/created" ]]
+for name in cilium.tgz hcloud-ccm.tgz gateway-api.yaml; do
+  [[ $(<"$8/$name") == "synthetic release asset $name" ]]
+done
 jq -e '.metadata.name=="dr-fixture" and .spec.cluster.gitOpsEngine=="None"' "$2" >/dev/null
 printf '%s\n' call >>"$fixture/created"
 printf 'synthetic kube credential' >"$6"

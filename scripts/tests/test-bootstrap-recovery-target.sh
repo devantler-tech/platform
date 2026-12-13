@@ -98,6 +98,13 @@ for tool in ksail hcloud kubectl verify-recovery-target recovery-image-import; d
   cp -- "$temp/bin/$tool" "$media/blobs/sha256/$sha"
   jq -nc --arg name "$tool" --arg sha "$sha" '{kind:"tool",name:$name,sha256:$sha}'
 done >"$temp/tools.jsonl"
+for entry in chart:cilium.tgz chart:hcloud-ccm.tgz trust:gateway-api.yaml; do
+  kind=${entry%:*} name=${entry#*:}
+  printf 'synthetic release asset %s\n' "$name" >"$temp/$name"
+  sha=$(digest "$temp/$name")
+  cp -- "$temp/$name" "$media/blobs/sha256/$sha"
+  jq -nc --arg kind "$kind" --arg name "ksail-bootstrap-$name" --arg sha "$sha" '{kind:$kind,name:$name,sha256:$sha}'
+done >>"$temp/tools.jsonl"
 jq -nc --arg root "$oci" --arg source "$(digest "$media/platform-source.tar")" --slurpfile tools "$temp/tools.jsonl" '
   {schema:1,git_commit:("a"*40),root_manifest_digest:("sha256:"+$root),source_bundle_sha256:$source,
    artifacts:([{kind:"oci",name:"fixture",sha256:$root}]+$tools)}
@@ -181,6 +188,11 @@ expect_fail REFUSED yes
 dispatch_refuses '{"status":"refused","reason":"bootstrap_refused"}' yes 4< <(printf '%064d\n' 0)
 [[ ! -e "$temp/provider/reads" ]]
 cp -- "$temp/accepted-plan" "$runner/bootstrap.json"
+archive="$media/blobs/sha256/$(digest "$temp/cilium.tgz")"
+printf 'changed archive\n' >>"$archive"
+expect_fail REFUSED yes
+[[ ! -e "$temp/provider/reads" ]]
+cp -- "$temp/cilium.tgz" "$archive"
 touch "$temp/provider/wrong-network"
 expect_fail REFUSED yes
 rm "$temp/provider/wrong-network"

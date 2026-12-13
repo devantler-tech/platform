@@ -288,6 +288,25 @@ a new recovery name and disables public addresses, the floating IP,
 load balancers, GitOps, autoscaling and the production workload source.
 [KSail Hetzner provider](https://ksail.devantler.tech/providers/hetzner/)
 
+For an offline bootstrap generation, archive the Cilium and Hetzner cloud
+controller Helm charts and the experimental Gateway API bundle at the versions
+expected by its pinned KSail binary. Store the files by digest in recovery
+media and add these entries to the signed catalogue.
+
+| Kind | Catalogue name |
+| --- | --- |
+| `chart` | `ksail-bootstrap-cilium.tgz` |
+| `chart` | `ksail-bootstrap-hcloud-ccm.tgz` |
+| `trust` | `ksail-bootstrap-gateway-api.yaml` |
+
+The runner requires all three files if any entry is present. It copies and hashes
+them in its private workspace before reading the provider token, then supplies
+the directory to `ksail cluster create --bootstrap-assets`. Use a reviewed KSail
+release with this option. The older online generation path is still available.
+This option covers the chart and CRD fetches. The nodes must still reach a mirror
+that serves the Talos, Kubernetes, Cilium and cloud controller container images
+and use the approved boot snapshot. Verify that path on a fresh isolated target.
+
 The incident approver provides `bootstrap.json` and `bootstrap.sig` using
 the same canonical JSON and RSA-PSS signature format as the restore
 permit. Set `schema: 1`, `operation: "bootstrap_isolated"`, `target_id`,

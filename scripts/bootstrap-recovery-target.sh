@@ -141,6 +141,33 @@ workers=$(jq -er '.spec.cluster.workers' "$config")
 cd -- "$workspace/cluster"
 private_env=(env -i "PATH=$PATH" LC_ALL=C "HOME=$workspace/home" "TMPDIR=$workspace/tmp")
 
+bootstrap_args=()
+asset_count=$(jq -er '
+  [.artifacts[] | select(
+    (.kind=="chart" and (.name | IN("ksail-bootstrap-cilium.tgz","ksail-bootstrap-hcloud-ccm.tgz"))) or
+    (.kind=="trust" and .name=="ksail-bootstrap-gateway-api.yaml"))] | length
+' "$inventory") || refuse REFUSED
+if [[ "$asset_count" != 0 ]]; then
+  [[ "$asset_count" == 3 ]] || refuse REFUSED
+  assets="$workspace/ksail-assets"
+  mkdir -- "$assets"
+  for entry in chart:cilium.tgz:33554432 chart:hcloud-ccm.tgz:33554432 trust:gateway-api.yaml:10485760; do
+    kind=${entry%%:*} suffix=${entry#*:}
+    filename=${suffix%:*} limit_bytes=${suffix##*:}
+    sha=$(jq -er --arg kind "$kind" --arg name "ksail-bootstrap-$filename" '
+      [.artifacts[] | select(.kind==$kind and .name==$name) | .sha256] |
+      if length==1 then .[0] | select(test("\\A[a-f0-9]{64}\\z")) else error("missing asset") end
+    ' "$inventory") || refuse REFUSED
+    blob="$media/blobs/sha256/$sha"
+    regular "$blob" "$limit_bytes" || refuse REFUSED
+    cp -- "$blob" "$assets/$filename"
+    [[ $(hash "$assets/$filename") == "$sha" ]] || refuse REFUSED
+  done
+  help=$("${private_env[@]}" "$ksail" cluster create --help </dev/null 3>&- 9>&-) || refuse REFUSED
+  [[ "$help" == *--bootstrap-assets* ]] || refuse REFUSED
+  bootstrap_args=(--bootstrap-assets "$assets")
+fi
+
 token='' read_status=0
 IFS= read -r -d '' -n 66 -t 5 token || read_status=$?
 pattern=$'^[A-Za-z0-9]{64}\n$'
@@ -178,7 +205,7 @@ capture="${workspace}/cluster/kubeconfig"
 remaining=$((end - $(date -u +%s)))
 ((remaining > 0)) || refuse REVIEW_REQUIRED
 if ! with_token timeout --kill-after=20s "${remaining}s" "$ksail" \
-  --config "$config" cluster create --kubeconfig "$capture" >/dev/null; then
+  --config "$config" cluster create --kubeconfig "$capture" "${bootstrap_args[@]}" >/dev/null; then
   refuse REVIEW_REQUIRED
 fi
 
