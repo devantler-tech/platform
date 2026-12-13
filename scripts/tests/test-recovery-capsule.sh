@@ -152,11 +152,12 @@ for component in flux-operator helm-controller kustomize-controller notification
   cp "$temp/image" "$media/blobs/sha256/$sha"
   jq -nc --arg name "mirror.example.invalid/dr/$component" --arg sha "$sha" '{kind:"image",name:$name,sha256:$sha}'
 done >"$temp/images.jsonl"
-jq -ncS --slurpfile images "$temp/images.jsonl" '
+openssl ecparam -name prime256v1 -genkey -noout | openssl pkey -pubout >"$temp/source-recovery.pub"
+jq -ncS --slurpfile images "$temp/images.jsonl" --rawfile key "$temp/source-recovery.pub" '
   ($images | map({key:(.name|split("/")|last),value:(.name+"@sha256:"+.sha256)}) | from_entries) as $map
-  | {schema:1,mirror:"oci://mirror.example.invalid/dr/manifests",
+  | {schema:2,mirror:"oci://mirror.example.invalid/dr/manifests",
      controller_images:($map|del(.["flux-operator"])),
-     verify:{provider:"cosign",matchOIDCIdentity:[{issuer:"fixture-issuer",subject:"fixture-subject"}]},
+     verify:{provider:"cosign",publicKeyPem:$key},
      operator:{apiVersion:"v1",kind:"List",items:[
        {apiVersion:"apps/v1",kind:"Deployment",metadata:{name:"flux-operator",namespace:"flux-system"},
         spec:{template:{spec:{containers:[{image:$map["flux-operator"]}]}}}}]},
@@ -283,6 +284,22 @@ if [[ ${RECOVERY_RENDER_TEST:-0} == 1 ]]; then
   if bash "$render" "$trust" "$temp/first" "$cutoff" "$generation" "$media" \
     "oci://synthetic-user:synthetic-password@recovery.example.invalid/platform" >"$temp/render-refused" 2>&1; then exit 1; fi
   [[ $(cat "$temp/render-refused") == RECOVERY_FLUX=REFUSED ]]
+  pack="$root/scripts/package-recovery-flux.sh"
+  jq -c '.operator.items[]' "$temp/flux-bootstrap.json" >"$temp/operator-manifest.json"
+  jq -c '.controller_images + {"flux-operator":.operator.items[0].spec.template.spec.containers[0].image}' \
+    "$temp/flux-bootstrap.json" >"$temp/image-map.json"
+  mirror=oci://mirror.example.invalid/dr/manifests
+  bash "$pack" "$temp/operator-manifest.json" "$mirror" "$temp/image-map.json" "$temp/source-recovery.pub" |
+    jq -e --rawfile key "$temp/source-recovery.pub" '
+      .schema==2 and .verify=={provider:"cosign",publicKeyPem:$key} and
+      .instance.spec.sync==null and (.operator.items|length)==1' >/dev/null
+  bash "$pack" "$temp/operator-manifest.json" "$mirror" "$temp/image-map.json" |
+    jq -e '.schema==1 and .verify.provider=="cosign" and (.verify.matchOIDCIdentity|length)==1' >/dev/null
+  cp -- "$temp/source-recovery.pub" "$temp/extra-recovery.pub"
+  printf 'fixture text after the public key\n' >>"$temp/extra-recovery.pub"
+  if bash "$pack" "$temp/operator-manifest.json" "$mirror" "$temp/image-map.json" "$temp/extra-recovery.pub" \
+    >"$temp/render-refused" 2>&1; then exit 1; fi
+  [[ ! -s "$temp/render-refused" ]]
   printf 'Isolated recovery Flux render checks passed.\n'
 fi
 if printf '%064d\n' 0 | request >"$temp/request-result" 2>&1; then exit 1; fi
@@ -322,15 +339,25 @@ BASH
   printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$temp/bin/age"
   cp "$temp/bin/age" "$temp/bin/age-keygen"
   chmod 700 "$temp/bin/"*
+  expected_stage='kms-decrypt'
+  if ! awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps ||
+    ! IFS= read -r core_pattern </proc/sys/kernel/core_pattern || [[ "$core_pattern" == '|'* ]]; then
+    expected_stage='volatile-workspace'
+  fi
   for credential_source in Ec2InstanceMetadata ''; do
     rm -f -- "$temp/kms-receipt"
-    refuses kms-decrypt env PATH="$temp/bin:$PATH" RECOVERY_AWS_CALLS_APPROVED=yes RECOVERY_AWS_PROFILE=fixture \
+    refuses "$expected_stage" env PATH="$temp/bin:$PATH" RECOVERY_AWS_CALLS_APPROVED=yes RECOVERY_AWS_PROFILE=fixture \
       AWS_CONFIG_FILE="$temp/aws-config" AWS_EC2_METADATA_SERVICE_ENDPOINT=http://example.invalid/ \
       FIXTURE_TMPFS="$volatile" FIXTURE_RECEIPT="$temp/kms-receipt" FIXTURE_CREDENTIAL_SOURCE="$credential_source" \
       bash "$script" open "$trust" "$temp/first" "$cutoff" "$volatile" fixture-output
-    [[ $(cat "$temp/kms-receipt") == KMS_ENVIRONMENT_CHECKED && ! -e "$volatile/fixture-output" ]]
+    [[ ! -e "$volatile/fixture-output" ]]
+    if [[ "$expected_stage" == kms-decrypt ]]; then
+      [[ $(<"$temp/kms-receipt") == KMS_ENVIRONMENT_CHECKED ]]
+    else
+      [[ ! -e "$temp/kms-receipt" ]]
+    fi
   done
-  printf 'Isolated recovery credential handoff checks passed.\n'
+  printf 'Isolated recovery credential handoff checks passed for %s.\n' "$expected_stage"
   bash "$root/scripts/tests/test-recovery-execute.sh" "$trust" "$temp/first" "$cutoff" "$media" "$generation" "$volatile" \
     "$temp/bin/verify-recovery-target" "$flux_kubectl" "$bao" "$bao_image_digest" "$temp/signer"
   if [[ ${RECOVERY_BOOTSTRAP_TEST:-0} == 1 ]]; then

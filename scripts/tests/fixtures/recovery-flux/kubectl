@@ -185,6 +185,20 @@ case "$*" in
     [[ -s "$fixture/hold" && -s "$fixture/binding" ]]
     jq -ce '.items[]|select(.kind=="Deployment")' "$3" >"$fixture/operator"
     ;;
+  'create -f '*'/source-key.json')
+    [[ -s "$fixture/hold" && -s "$fixture/binding" && ! -e "$fixture/operator" && ! -e "$fixture/source-key" ]]
+    jq -ce --rawfile expected "${fixture%/*}/flux-recovery.pub" '
+      select(.=={kind:"Secret",apiVersion:"v1",metadata:{name:"platform-recovery-source-keys",namespace:"flux-system"},
+        immutable:true,type:"Opaque",data:{"recovery.pub":($expected|@base64)}})
+    ' "$3" >"$fixture/source-key"
+    ;;
+  '-n flux-system get secret platform-recovery-source-keys -o json')
+    if [[ "$target" == dr-flux-key-replaced ]]; then
+      jq -c '.data["recovery.pub"]="c3ludGhldGljIHJlcGxhY2VtZW50"' "$fixture/source-key"
+    else
+      cat "$fixture/source-key"
+    fi
+    ;;
   'wait --for='*' --timeout=90s crd/fluxinstances.fluxcd.controlplane.io'|'-n flux-system rollout status deployment/flux-operator --timeout=180s')
     [[ -s "$fixture/operator" ]] ;;
   'create --field-manager=platform-recovery -f '*'/controllers.json')
@@ -216,6 +230,11 @@ case "$*" in
       select((.spec.kustomize.patches[-1].patch|fromjson)==[{op:"add",path:"/spec/suspend",value:true}]) |
       {url:$url,ref:$patch[0].value,verify:$patch[1].value}
     ' "$5" >"$fixture/source"
+    jq -e '
+      .verify=={provider:"cosign",secretRef:{name:"platform-recovery-source-keys"}} and
+      (.ref.digest|strings|startswith("sha256:"))
+    ' "$fixture/source" >/dev/null
+    [[ -s "$fixture/source-key" ]]
     ;;
   '-n flux-system wait --for=create --timeout=180s ocirepositories.source.toolkit.fluxcd.io/flux-system kustomizations.kustomize.toolkit.fluxcd.io/flux-system'|'-n flux-system wait --for=condition=Ready --timeout=240s ocirepositories.source.toolkit.fluxcd.io/flux-system')
     [[ -s "$fixture/source" ]] ;;

@@ -195,6 +195,13 @@ inspect() {
   PATH="$temp/bin:$PATH" env KUBECONFIG=synthetic-untrusted TALOSCONFIG=synthetic-untrusted bash "$tool" inspect "$plan" "$temp/target.json" \
     "$temp/trust" "$temp/candidate" "$generation" "$private/kubeconfig" "$private/talosconfig"
 }
+if ! awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps ||
+  ! IFS= read -r core_pattern </proc/sys/kernel/core_pattern || [[ "$core_pattern" == '|'* ]]; then
+  if inspect >"$temp/refused"; then exit 1; fi
+  [[ $(<"$temp/refused") == 'RECOVERY_STORAGE=REFUSED stage=inputs' ]]
+  printf '%s\n' 'Recovery storage refused credential handling with swap or a piped core collector.'
+  exit
+fi
 response=$(inspect) || { printf '%s\n' "$response" >&2; exit 1; }
 jq -e --slurpfile plan "$plan" '
   keys==["mail","openbao"] and

@@ -107,8 +107,13 @@ aws_kms() {
 }
 
 prepare_volatile() {
+  local core_pattern
   stage=volatile-workspace
   private_dir "$1" && [[ $(stat -f -c '%T' -- "$1") == tmpfs ]] || fail
+  awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps || fail
+  IFS= read -r core_pattern </proc/sys/kernel/core_pattern || fail
+  [[ "$core_pattern" != '|'* ]] || fail
+  ulimit -c 0 || fail
   temp=$(mktemp -d "$1/.recovery-capsule.XXXXXXXX")
 }
 

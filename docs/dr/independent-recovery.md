@@ -504,25 +504,46 @@ Render the Platform-pinned Flux Operator chart for `flux-system` with
 CRDs included, test hooks skipped, and `web.enabled=false`. Use the
 reviewed chart already preserved with the generation. The private
 read-only mirror must serve the approved root OCI artifact, its Cosign
-signature, and the five controller and operator images by digest. Create
+signature, and the five controller and operator images by digest. Keep
+the mirror address, private name resolution and TLS trust usable from a
+cold target during the provider outages in scope. Create
 `images.json` with keys `flux-operator`, `source-controller`,
 `kustomize-controller`, `helm-controller` and `notification-controller`.
 Each value is the exact mirrored `repository@sha256:…` reference.
+
+For the independent path, publish the signature on the exact mirror digest
+while the approved signing service is available. Use a Cosign-compatible
+signer in approved custody and export only its public key. An empty Cosign
+signing configuration uses the selected key without contacting the public
+Sigstore services. Set `PLATFORM_MANIFEST_DIGEST` to the exact
+`sha256:…` deployed and admitted into the generation. Read back the
+signature on the mirror reference before signing the new generation.
+[Cosign signing configuration](https://docs.sigstore.dev/cosign/system_config/custom_components/)
+
+```sh
+REF="${APPROVED_OCI_MIRROR#oci://}@$PLATFORM_MANIFEST_DIGEST"
+cosign signing-config create --out recovery-signing.json
+cosign public-key --key "$APPROVED_RECOVERY_SIGNER" > recovery-source.pub
+cosign sign --key "$APPROVED_RECOVERY_SIGNER" --signing-config recovery-signing.json "$REF"
+cosign verify --key recovery-source.pub --insecure-ignore-tlog "$REF" >/dev/null
+```
 
 ```sh
 helm template flux-operator "$REVIEWED_OPERATOR_CHART" --namespace flux-system \
   --include-crds --skip-tests --set web.enabled=false > recovery-operator.yaml
 bash scripts/package-recovery-flux.sh recovery-operator.yaml "$APPROVED_OCI_MIRROR" \
-  images.json > flux-bootstrap.json
+  images.json recovery-source.pub > flux-bootstrap.json
 ```
 
 Add `flux-bootstrap.json` to the immutable artifact inventory with kind
 `trust` and that exact name. Record each approved image under kind
 `image`, with the full mirrored repository, without its `@digest`, as
 the name. Record the pinned `kubectl` binary as a `tool`. The backup
-generation's independent signature binds these inputs and the root
-digest. Runtime reads the operator resources from the archived package
-and uses the Flux distribution embedded in the pinned operator image.
+generation's independent signature binds these inputs, the public key
+and the root digest. The runner reads the operator resources from the
+archived package and uses the Flux distribution embedded in the pinned
+operator image. The schema 1 package with the production OIDC policy
+remains available for generations prepared under that policy.
 
 The executor checks this media before calling KMS. Once it records the
 restore attempt, it rechecks the cluster UID and installs an admission
@@ -530,8 +551,10 @@ policy that permits only the explicitly suspended root Kustomization.
 It installs the native Flux Operator with a FluxInstance lacking a
 source, waits for the CRDs, and verifies that the workload controllers
 have zero replicas. It checks the admission rule with server dry runs
-before adding the root source. The root keeps the production Cosign
-publisher policy and references the approved digest. The stage requires
+before adding the root source. The root references the approved digest.
+For key-based verification, the runner installs the archived public key
+as an immutable object in the recovery namespace. It checks the live key
+and the exact source reference on readback. The stage requires
 `Ready` and `SourceVerified` for the current source generation, checks
 that the root is suspended and has no applied revision, and proves that
 the live root still rejects an unsuspend dry run. The executor begins
@@ -540,9 +563,9 @@ digest result holds the attempt for inspection.
 
 This stage grants no workload activation. A separate approval and
 validated isolation controls are required before lifting the hold.
-The first live rehearsal must exercise the mirror, including Cosign
-trust availability and the provider network policy. A signed digest alone
-cannot make those dependencies available during an outage.
+The first live rehearsal must exercise the independent mirror, private
+resolver, TLS trust and provider network policy with public signing and
+registry endpoints unavailable.
 
 [Flux digest references](https://fluxcd.io/flux/components/source/ocirepositories/#digest-example) · [FluxInstance customization](https://fluxoperator.dev/docs/instance/customization/) · [Kubernetes admission policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)
 
@@ -890,9 +913,10 @@ and proves that a repeat leaves the committed volume in place.
 
 - **GitHub Actions** · Use the direct operator route and the last evidenced
   deployment artifact.
-- **GitHub or GHCR** · Rebuild requires the independently held source bundle
-  and complete verified artifact mirror. New GitHub publication and
-  GitHub-backed mail sign-in wait for that service.
+- **GitHub or GHCR** · Use the independently held source bundle and
+  complete verified artifact mirror. The schema 2 Flux package uses the
+  archived public key and signature already on that mirror. New GitHub
+  publication and GitHub-backed mail sign-in wait for that service.
 - **AWS KMS** · Use the existing approved independent Age custody. A secondary
   decryption route needs its own review and recovery evidence.
 - **Cloudflare R2** · Use a complete encrypted copy held outside Cloudflare
@@ -934,6 +958,11 @@ claim creation, refused a disk with an existing partition and an occupied
 claim set, and recovered readback after an interrupted create without
 repeating either write. The restore fixture refused an image receipt
 whose storage digest differed from the signed restore bindings before KMS.
+Pinned Flux source-controller 1.9.6 verified both a Cosign 3 bundle and a
+legacy Cosign signature on synthetic OCI artifacts in a disposable local
+registry with external verification traffic blocked. It refused an
+unsigned digest and a wrong key. The Linux executor fixture also refused
+a replaced verification key before starting OpenBao.
 Keep the existing paths available while the owners review and approve these
 remaining checks.
 

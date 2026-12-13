@@ -2275,7 +2275,24 @@ jobs:
             scripts/restore-recovery-mail.sh scripts/verify-staged-recovery-mail.sh scripts/tests/test-restore-recovery-mail.sh \
             scripts/tests/seed-synthetic-recovery-mail.sh \
             scripts/tests/test-recovery-capsule.sh scripts/tests/test-recovery-execute.sh scripts/tests/test-openbao-staged-snapshot.sh
-          RECOVERY_RENDER_TEST=1 RECOVERY_BOOTSTRAP_TEST=1 bash scripts/tests/test-recovery-capsule.sh
+          # This suite uses synthetic credentials and mocked provider commands.
+          # Exercise both kernel guard outcomes in a private mount namespace.
+          fixture=$(mktemp -d)
+          trap 'rm -rf -- "$fixture"' EXIT
+          printf 'Filename Type Size Used Priority\n' >"$fixture/swaps"
+          printf '|/synthetic-recovery-collector\n' >"$fixture/core-pattern"
+          sudo -n unshare --mount --propagation private /bin/bash -s -- "$fixture" "$(id -un)" "$PATH" <<'LINUX_FIXTURE'
+          set -euo pipefail
+          mount --bind "$1/swaps" /proc/swaps
+          mount --bind "$1/core-pattern" /proc/sys/kernel/core_pattern
+          rehearsal() {
+            runuser --user "$2" -- env "PATH=$3" RECOVERY_RENDER_TEST=1 RECOVERY_BOOTSTRAP_TEST=1 \
+              bash scripts/tests/test-recovery-capsule.sh
+          }
+          rehearsal "$@"
+          printf 'core.%%p\n' >"$1/core-pattern"
+          rehearsal "$@"
+          LINUX_FIXTURE
           bash scripts/tests/test-openbao-staged-snapshot.sh
 
       - name: 🔐 Validate the rebuild's snapshot bucket credential seed

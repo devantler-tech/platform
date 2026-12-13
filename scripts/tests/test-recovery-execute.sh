@@ -73,6 +73,9 @@ mail_image=$(jq -er '.artifacts[] | select(.kind=="image" and .name=="mirror.exa
 mail_runtime=$(jq -er '.artifacts[] | select(.kind=="image" and .name=="stalwart-linux-amd64") | .sha256' \
   "$candidate/platform-artifacts.json")
 printf '%s\n' "$mail_runtime" >"$temp/mail-runtime"
+flux_pin=$(jq -er '.artifacts[] | select(.kind=="trust" and .name=="flux-bootstrap.json") | .sha256' \
+  "$candidate/platform-artifacts.json")
+jq -erj '.verify.publicKeyPem' "$media/blobs/sha256/$flux_pin" >"$temp/flux-recovery.pub"
 cat >"$temp/bin/date" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -581,5 +584,14 @@ cache_receipt "$temp/two-storage-bindings.json" "$storage_pin"
 [[ $(wc -l <"$temp/kms-calls") -eq 10 && ! -e "$runner/state/receipt.json" ]]
 [[ $(request) == "{\"status\":\"restored_held\",\"generation_sha256\":\"$generation\"}" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 11 && ! -e "$staged/private-api" && ! -e "$temp/flux-$target/activation-boundary.json" ]]
+
+setup dr-flux-key-replaced
+candidate=$original_candidate
+trust=$original_trust
+generation=$(digest "$candidate/generation.json")
+prepare
+sign "$start" "$end" "$target"
+expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"flux\"}"
+[[ -s "$temp/flux-$target/source-key" && ! -e "$temp/flux-$target/openbao" && $(wc -l <"$temp/kms-calls") -eq 12 ]]
 [[ -z $(find "$volatile" -maxdepth 1 -name 'recovery-run.*' -print) ]]
 printf 'Recovery executor approvals, bound restores, scoped identities, private rollout and rollback checks passed.\n'

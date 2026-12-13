@@ -75,13 +75,19 @@ jq -ecS -s --arg registry "$registry" --slurpfile inventory "$catalog" '
        else .kind|IN("Role","RoleBinding","ServiceAccount","NetworkPolicy","ConfigMap") end)
     end;
   select(length==1) | .[0]
-  | select(.schema==1 and keys==["controller_images","instance","mirror","operator","schema","verify"])
+  | select((.schema|IN(1,2)) and keys==["controller_images","instance","mirror","operator","schema","verify"])
   | select(.operator.apiVersion=="v1" and .operator.kind=="List" and
       ([.operator.items[] | select(.kind=="Deployment")]|length)==1 and all(.operator.items[]; resource))
   | select((.controller_images|keys)==["helm-controller","kustomize-controller","notification-controller","source-controller"] and
       all(.controller_images[]; pinned))
-  | select(.verify.provider=="cosign" and (.verify.matchOIDCIdentity|length)==1 and
-      all(.verify.matchOIDCIdentity[]; (.issuer|type=="string" and length>0) and (.subject|type=="string" and length>0)))
+  | select(.verify.provider=="cosign" and
+      (if .schema==2 then
+         (.verify|keys)==["provider","publicKeyPem"] and (.verify.publicKeyPem|type=="string" and length>0 and length<=8192)
+       else
+         (.verify|keys)==["matchOIDCIdentity","provider"] and (.verify.matchOIDCIdentity|type=="array" and length==1) and
+         all(.verify.matchOIDCIdentity[]; keys==["issuer","subject"] and
+           (.issuer|type=="string" and length>0) and (.subject|type=="string" and length>0))
+       end))
   | select(.instance.apiVersion=="fluxcd.controlplane.io/v1" and .instance.kind=="FluxInstance" and
       .instance.metadata.name=="flux" and .instance.metadata.namespace=="flux-system" and .instance.spec.sync==null and
       (.instance.spec.cluster.networkPolicy==true) and
@@ -112,11 +118,24 @@ jq -ecS -s --arg registry "$registry" --slurpfile inventory "$catalog" '
 ' "$asset" >"$work/plan.json" || refuse
 plan="$work/plan.json"
 stage=render
-verify=$(jq -ce '.verify' "$plan")
+key_secret=
+if [[ $(jq -er '.schema' "$plan") == 2 ]]; then
+  jq -erj '.verify.publicKeyPem' "$plan" >"$work/source.pub"
+  openssl pkey -pubin -in "$work/source.pub" -outform PEM -out "$work/canonical.pub" || refuse
+  cmp -s -- "$work/source.pub" "$work/canonical.pub" || refuse
+  key_secret=platform-recovery-source-keys
+  jq -nc --arg name "$key_secret" --rawfile pem "$work/source.pub" '
+    {apiVersion:"v1",kind:"Secret",metadata:{name:$name,namespace:"flux-system"},type:"Opaque",
+     immutable:true,data:{"recovery.pub":($pem|@base64)}}
+  ' >"$work/source-key.json"
+  verify=$(jq -nc --arg name "$key_secret" '{provider:"cosign",secretRef:{name:$name}}')
+else
+  verify=$(jq -ce '.verify' "$plan")
+fi
 jq -c '.operator' "$plan" >"$work/operator.json"
 jq -c '.instance' "$plan" >"$work/controllers.json"
-jq -c --arg mirror "$mirror" --arg ref "$ref" '
-  .verify as $verify | .instance
+jq -c --arg mirror "$mirror" --arg ref "$ref" --argjson verify "$verify" '
+  .instance
   | .spec.sync={kind:"OCIRepository",url:$mirror,ref:"recovery",path:"./clusters/prod"}
   | .spec.kustomize.patches += [
     {target:{kind:"OCIRepository",name:"flux-system"},
@@ -157,6 +176,13 @@ verify_held() {
   api get namespace kube-system -o json |
     jq -e --arg uid "$uid" '.metadata.uid==$uid and .metadata.name=="kube-system" and .status.phase=="Active"' >/dev/null ||
     return 1
+  if [[ -n "$key_secret" ]]; then
+    api -n flux-system get secret "$key_secret" -o json | jq -e --slurpfile expected "$work/source-key.json" '
+      .kind=="Secret" and .apiVersion=="v1" and .metadata.name==$expected[0].metadata.name and
+      .metadata.namespace==$expected[0].metadata.namespace and .metadata.deletionTimestamp==null and
+      .immutable==true and .type=="Opaque" and .data==$expected[0].data
+    ' >/dev/null || return 1
+  fi
   api -n flux-system get "$source_resource" -o json | jq -e --arg mirror "$mirror" --arg ref "$ref" --argjson verify "$verify" '
     .metadata.generation as $gen | .status.conditions as $conditions |
     .kind=="OCIRepository" and .metadata.name=="flux-system" and .metadata.namespace=="flux-system" and
@@ -205,6 +231,10 @@ cat <<'JSON' | api create -f - >/dev/null || refuse
  "metadata":{"name":"platform-recovery-flux-hold"},
  "spec":{"policyName":"platform-recovery-flux-hold","validationActions":["Deny"]}}
 JSON
+if [[ -n "$key_secret" ]]; then
+  stage=source_key
+  api create -f "$work/source-key.json" >/dev/null || refuse
+fi
 stage=controllers
 api create -f "$work/operator.json" >/dev/null || refuse
 wait_api wait --for=create --timeout=90s crd/fluxinstances.fluxcd.controlplane.io >/dev/null || refuse
