@@ -3965,7 +3965,7 @@ jobs:
       (needs.changes.outputs.k8s == 'true' || needs.changes.outputs.bridge_validation == 'true'))
     permissions:
       contents: read
-    uses: ./.github/workflows/validate-rendered-workloads.yaml
+    uses: $/.github/workflows/validate-rendered-workloads.yaml
 
   validate-helm-post-renderers:
     name: 🧩 Validate Helm Post-Renderers
