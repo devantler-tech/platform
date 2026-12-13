@@ -1,0 +1,27 @@
+---
+name: Repair UniFi Repository Topics
+
+"on":
+  # checkov:skip=CKV_GHA_7: The existing production interlock checks the typed confirmation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: repair-unifi-topics"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  repair:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: repair-unifi-topics
+      confirm: ${{ inputs.confirm }}
+      program: scripts/repair-unifi-topics
+      timeout-minutes: 8
