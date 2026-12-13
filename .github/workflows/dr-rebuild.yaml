@@ -407,7 +407,7 @@ jobs:
         env:
           RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
           RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
-          OPENBAO_RECOVERY_AGE_KEY: ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
+          OPENBAO_RECOVERY_AGE_KEY: ${{ format('{0}{1}{2}', secrets.OPENBAO_RECOVERY_AGE_KEY_PQ, fromJSON('"\n"'), secrets.OPENBAO_RECOVERY_AGE_KEY) }}
         run: |
           set +x
           set -euo pipefail
@@ -783,7 +783,7 @@ jobs:
         env:
           RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
           RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
-          OPENBAO_RECOVERY_AGE_KEY: ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
+          OPENBAO_RECOVERY_AGE_KEY: ${{ format('{0}{1}{2}', secrets.OPENBAO_RECOVERY_AGE_KEY_PQ, fromJSON('"\n"'), secrets.OPENBAO_RECOVERY_AGE_KEY) }}
         run: |
           set +x
           set -euo pipefail

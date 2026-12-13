@@ -339,7 +339,11 @@ script_mutation 'the shared credential is stored unchecked' \
 # restore, and the fetch reads the recovery bucket.
 wiring() {
   local file=$1
-  yq -o=json '.jobs.rebuild.steps' "$file" | jq -e '
+  local recovery_keys
+  IFS= read -r recovery_keys <<'EXPRESSION'
+${{ format('{0}{1}{2}', secrets.OPENBAO_RECOVERY_AGE_KEY_PQ, fromJSON('"\n"'), secrets.OPENBAO_RECOVERY_AGE_KEY) }}
+EXPRESSION
+  yq -o=json '.jobs.rebuild.steps' "$file" | jq -e --arg recovery_keys "$recovery_keys" '
     def where(f): [to_entries[] | select(.value | f) | .key];
     where((.run // "") | contains("bash scripts/seed-openbao-recovery-credential.sh")) as $calls |
     where(.id == "seed_recovery_credential") as $seed |
@@ -369,7 +373,7 @@ wiring() {
     (.[$wait[0]] | .if == "${{ inputs.restore }}" and
       .env == {RECOVERY_R2_ACCESS_KEY_ID: "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}",
         RECOVERY_R2_SECRET_ACCESS_KEY: "${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}",
-        OPENBAO_RECOVERY_AGE_KEY: "${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}"} and
+        OPENBAO_RECOVERY_AGE_KEY: $recovery_keys} and
       (.run | startswith("set +x\n")) and (.run | contains("${{") | not) and
       ([.run | scan("\\{\\.data\\.r2_recovery_bucket\\}")] | length) == 2 and
       (.run | contains("r2_bucket") | not)) and
@@ -382,7 +386,7 @@ wiring() {
     (.[$lock[0]] | .id == "lock_rebuilt_vault_keys" and (has("if") | not) and
       .env == {RECOVERY_R2_ACCESS_KEY_ID: "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}",
         RECOVERY_R2_SECRET_ACCESS_KEY: "${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}",
-        OPENBAO_RECOVERY_AGE_KEY: "${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}"} and
+        OPENBAO_RECOVERY_AGE_KEY: $recovery_keys} and
       (.run | startswith("set +x\n")) and (.run | contains("${{") | not))
   ' >/dev/null 2>&1 || return 1
   [[ $(grep -o 'secrets\.RECOVERY_R2_' "$file" | wc -l | tr -d ' ') == 10 ]]
