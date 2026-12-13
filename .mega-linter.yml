@@ -70,12 +70,6 @@ BASH_SHFMT_ARGUMENTS:
   # written. Without it shfmt de-indents them and CI commits the reflow.
   - -ci
 
-# This file is a sourced library, not an executable entry point. MegaLinter 10
-# selects all .sh files even without a shebang. Only its execute-bit check is
-# scoped off this exact path; ShellCheck and formatting still inspect it.
-# guard-test-script-exec-bit.sh checks both this boundary and its tracked mode.
-BASH_EXEC_FILTER_REGEX_EXCLUDE: '(^|/)scripts/cosign-failure-lib\.sh$'
-
 DISABLE_LINTERS:
   # gitleaks is deprecated in MegaLinter's own descriptor, which recommends exactly this entry and
   # prints the notice on every run. Its 2 findings were triaged before removing it: both are
