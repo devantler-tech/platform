@@ -404,10 +404,8 @@ OpenBao are unchanged.
 
 The recovery key must be post-quantum. The lock and open scripts refuse an
 `openbao_recovery_recipient` that is not a 1959-character `age1pq1…`
-recipient, because age is retiring encryption to classic X25519 keys. The
-`devantler-tech/cloudflare` repository encrypts its recovery packages to the
-same key (`.github/dns-recovery-recipient.txt`), so a replacement changes that
-file too.
+recipient, because age is retiring encryption to classic X25519 keys.
+Cloudflare recovery uses the recipient declared in its own repository.
 
 1. Generate the key on your own machine with age 1.3 or later and keep the
    whole file in your password manager.
@@ -427,9 +425,8 @@ file too.
 
 3. In one PR, set `openbao_recovery_recipient` in
    `k8s/clusters/prod/bootstrap/config-map.yaml` to the new public key
-   (`age-keygen -y ~/openbao-recovery.agekey`). Protected workflows load both
-   identities. The active public key selects which identity encrypts the next
-   copy.
+   (`age-keygen -y ~/openbao-recovery.agekey`). The scheduled lock and
+   protected backup verification use the post-quantum identity alone.
 
 4. Dispatch **Lock OpenBao Unseal Key** outside 01:30–05:45 UTC. Only the key
    the recipient names judges the newest copy. That copy is locked to the
@@ -437,11 +434,10 @@ file too.
    `state=stored`.
 5. A snapshot pairs with the newest copy named at or before it, so every
    snapshot taken before step 4 pairs with a copy locked to the previous key.
-   Opening a copy tries both identities. Keep the previous identity until the
-   last snapshot paired with a classic copy has expired and the post-quantum
-   recovery path has passed a restore. Check retained Cloudflare recovery
-   packages before retiring that identity because they have their own
-   retention.
+   Rebuild can open those older copies during the rotation. Run the protected
+   verification after a completed snapshot pairs with the new locked copy.
+   Retire the previous identity after proving a post-quantum restore and
+   deciding whether to retain access to older OpenBao snapshots.
 
 ## Prove recovery before moving Email credentials
 

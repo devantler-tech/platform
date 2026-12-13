@@ -12,6 +12,13 @@ fail() {
   exit 1
 }
 
+workflow="$root_dir/.github/workflows/lock-openbao-unseal-key.yaml"
+grep -Fxq "          OPENBAO_RECOVERY_AGE_KEY: \${{ secrets.OPENBAO_RECOVERY_AGE_KEY_PQ }}" "$workflow" ||
+  fail 'The lock workflow must use the post-quantum secret'
+if grep -Eq 'secrets\.OPENBAO_RECOVERY_AGE_KEY([^_[:alnum:]]|$)' "$workflow"; then
+  fail 'The lock workflow must not reference the older secret'
+fi
+
 # The fixture keys are assembled from two parts, so the source holds no
 # key-shaped literal for the repository's secret scanner to flag. The values the
 # script sees are unchanged.
