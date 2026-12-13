@@ -389,6 +389,8 @@ BASH
   bash "$root/scripts/tests/test-recovery-execute.sh" "$trust" "$temp/first" "$cutoff" "$media" "$generation" "$volatile" \
     "$temp/bin/verify-recovery-target" "$flux_kubectl" "$bao" "$bao_image_digest" "$temp/signer"
   if [[ ${RECOVERY_BOOTSTRAP_TEST:-0} == 1 ]]; then
+    bash "$root/scripts/tests/test-acquire-recovery-archive.sh" \
+      "$trust" "$temp/first" "$media" "$cutoff" "$volatile" "$generation" "$temp/signer"
     bash "$root/scripts/tests/test-bootstrap-recovery-target.sh" \
       "$source" "$temp/signer" "$cutoff" "$snapshot" "$id" "$volatile" "$trust/signer.pem"
     bash "$root/scripts/tests/test-recovery-local-storage.sh" "$trust" "$temp/first" "$temp/signer" "$volatile"

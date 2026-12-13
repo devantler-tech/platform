@@ -712,6 +712,59 @@ The runner's operator can invoke these generation preparation commands
 without GitHub Actions. Recovery authorization applies before `open` uses
 AWS KMS. The incident owner authorizes cluster restore and mail activation.
 
+### Acquire the independently held archive
+
+Publish the closed generation and its media outside Cloudflare under
+`generations/<generation-sha256>/candidate/` and
+`generations/<generation-sha256>/media/` in the approved versioned S3
+archive. Keep the existing R2 copy and recovery bucket available. Use a
+separately administered archive with COMPLIANCE retention on every
+approved version. Use bucket-managed SSE-S3 for this copy so the read role
+can fetch the already encrypted backup objects independently of the
+recovery KMS key. [S3 Object Lock and versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html)
+
+The archive custodian verifies the stored version, retention, size and
+SHA-256 of every object before approving the archive. The independent
+signer signs the canonical `archive.json` as `archive.sig` using the
+same signature format and key as the generation. Deliver both files with
+the independently distributed trust directory. Use `schema: 1` and
+these fields.
+
+| Field | Value |
+| --- | --- |
+| `generation_sha256` | Exact digest in the independently distributed checkpoint |
+| `bucket`, `bucket_owner`, `region` | Approved S3 bucket, its expected owner account and region |
+| `reader_role_arn` | Role allowed to read specific versions in this generation's prefix |
+| `objects` | Map from each runner-relative file path to its `bytes`, `sha256` and opaque S3 `version_id` |
+
+Include every candidate file, `media/platform-source.tar` and exactly
+the catalogued `media/blobs/sha256/<sha256>` objects. Publish no local
+credential cache or unwrapped secret in either copy. The archive role
+needs `s3:GetObjectVersion` for the one generation prefix. Keep
+publication, retention administration, archive read and KMS decryption
+authority distinct. [AWS archive and KMS policy draft](https://github.com/devantler-tech/aws/pull/136)
+
+For managed retrieval, leave the fixed local candidate and media paths
+absent on the runner. Allocate persistent disk space for the approved
+archive bytes. After approving the reads and their cost, install
+`/etc/platform-recovery/approve-archive` as a root-owned empty file with
+mode `0644`. The usual digest request fetches only exact versions from
+the expected bucket owner using a temporary archive role session. It
+matches the independent checkpoint and verifies the archive signature
+before S3. It verifies the signed
+generation and catalog before fetching the payloads, and atomically
+publishes the fully verified cache under `runner/archive/<digest>`.
+The runner reuses verified files after a transport failure and replaces
+a damaged partial copy from its pinned source. A complete
+cache can serve subsequent requests while S3 is unavailable. The archive
+read marker confers no restore or decryption approval.
+
+An operator can still place the verified candidate and media at the fixed
+local paths from the approved R2 copy or independent media. The
+dispatcher uses that staged candidate when present. During an AWS outage
+without a cached copy, use that direct route and the existing independent
+Age custody procedure.
+
 ## Stage Flux with workload reconciliation suspended
 
 Render the Platform-pinned Flux Operator chart for `flux-system` with
@@ -1165,6 +1218,14 @@ An isolated Linux network namespace applied the metadata firewall rule.
 The trigger UID lost access to both addresses while the worker UID
 could still reach the synthetic endpoints.
 
+The archive acquisition fixture started with no local candidate or media.
+It refused an unapproved read and a changed archive signature before
+provider contact. It checked the requested S3 version and owner, rejected
+wrong versions and changed bytes, and replayed the same digest after
+interruption. Verified files were reused, a damaged partial file was
+retrieved again, and the complete cache admitted the generation without
+provider access. The fixture used a synthetic S3 command boundary.
+
 The offline fixtures check reproducible assembly, independent signature and
 checkpoint verification, and refusal of altered or incomplete inputs. On a
 local Linux runner, synthetic OpenBao and Kopia restored the admitted older
@@ -1241,6 +1302,10 @@ remaining checks.
 - Verify the approved archive rejects overwrite and premature removal. Read
   back every artifact from the archive and independently verify the second
   complete copy outside Cloudflare.
+  From a clean runner, prove it reads the signed S3 versions using only the
+  archive role and that reading the current object version or decrypting a
+  capsule with that role is denied. Record the request and retained versions
+  without credential values.
 - Use the prepared offline media to start the real isolated Talos target
   with public registries unavailable. Verify image and chart closure,
   private name resolution and TLS, read-only client access, cache

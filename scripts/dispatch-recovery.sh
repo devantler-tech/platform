@@ -42,10 +42,6 @@ settings=$(jq -ce '
 target=$(jq -er '.target_id' <<<"$settings")
 volatile=$(jq -er '.volatile_parent' <<<"$settings")
 private "$volatile" && [[ $(stat -f -c '%T' "$volatile") == tmpfs ]] || refuse runner_configuration
-if ! bash "$root/recovery-capsule.sh" verify-control "$trust" "$candidate" "$generation" \
-  </dev/null >/dev/null 3>&- 4<&-; then
-  refuse generation_unavailable_or_unverified
-fi
 
 # Serialize agent requests. Each mutating worker also holds the target lock.
 dispatch_lock="$state/dispatch.lock"
@@ -54,6 +50,24 @@ if exists "$dispatch_lock"; then
 fi
 exec 8>>"$dispatch_lock"
 flock -n 8 || hold in_progress
+
+archive="$runner/archive/$generation"
+if ! exists "$candidate" && { exists "$archive" || exists "$trust/archive.json" || exists "$trust/archive.sig"; }; then
+  ! exists "$media" || refuse runner_configuration
+  if ! exists "$archive"; then
+    [[ ${RECOVERY_ARCHIVE_READ_APPROVED:-} == yes ]] || refuse archive_read_approval_required
+    result=$(bash "$root/acquire-recovery-archive.sh" "$trust" "$cutoff" "$runner" "$volatile" "$generation" \
+      </dev/null 3>&- 4<&- 8>&-) || refuse archive_unavailable_or_unverified
+    [[ "$result" == RECOVERY_ARCHIVE=VERIFIED ]] || refuse worker_receipt
+  fi
+  if ! private "$runner/archive" || ! private "$archive"; then refuse archive_unavailable_or_unverified; fi
+  candidate="$archive/candidate"
+  media="$archive/media"
+fi
+if ! bash "$root/recovery-capsule.sh" verify-control "$trust" "$candidate" "$generation" \
+  </dev/null >/dev/null 3>&- 4<&- 8>&-; then
+  refuse generation_unavailable_or_unverified
+fi
 
 # An installed signature completes operator publication of a permit. The
 # worker, rather than file presence, determines whether that permit is valid.

@@ -23,9 +23,11 @@ enabled() {
   [[ -f "$marker" && ! -L "$marker" && $(stat -c '%u:%a:%s' "$marker") == 0:644:0 ]]
 }
 export RECOVERY_HETZNER_CALLS_APPROVED=no RECOVERY_AWS_CALLS_APPROVED=no RECOVERY_IMAGE_IMPORT_APPROVED=no
+export RECOVERY_ARCHIVE_READ_APPROVED=no
 if enabled hetzner; then RECOVERY_HETZNER_CALLS_APPROVED=yes; fi
 if enabled aws; then RECOVERY_AWS_CALLS_APPROVED=yes; fi
 if enabled images; then RECOVERY_IMAGE_IMPORT_APPROVED=yes; fi
+if enabled archive; then RECOVERY_ARCHIVE_READ_APPROVED=yes; fi
 unset RECOVERY_MIRROR_LOOPBACK
 mirror="$config/approve-mirror-loopback"
 if [[ -e "$mirror" || -L "$mirror" ]]; then
