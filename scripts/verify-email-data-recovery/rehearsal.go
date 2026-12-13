@@ -559,7 +559,7 @@ func rehearsalMigrate(i invocation, image string) object {
 var (
 	migrateArguments = []any{"--source=/var/lib/stalwart-v2", "--target=/var/lib/stalwart", "--rerun", "--attempt=email-data-encrypted-1x"}
 	setupArguments   = []any{"--proxy-client-ip=true", "--mail-proxy-source=10.0.1.250", "--hostname=mail.devantler.tech", "--web-hostname=stalwart.platform.devantler.tech",
-		"--runtime-version=1.2.1", "--migrated-store", "--webmail-hostname=mail.platform.devantler.tech"}
+		"--mta-sts-enforce", "--runtime-version=1.2.1", "--migrated-store", "--webmail-hostname=mail.platform.devantler.tech"}
 	retireArguments = []any{"--source=/var/lib/stalwart-v2", "--target=/var/lib/stalwart", "--attempt=email-data-encrypted-1x"}
 )
 

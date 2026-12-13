@@ -205,11 +205,10 @@ was checked against the Stalwart v0.16.27 source. Production runs 1.2.1 since
 
 - **MTA-STS policy for other mail servers**
 
-  **Value**  mode `testing`, lifetime seven days, the mail host only
+  **Value**  mode `enforce`, lifetime seven days, the mail host only
 
-  **Why**  Testing refuses nothing: a sender that cannot meet the policy still delivers. Upstream takes the
-  hosts from its own MX list and lets the web interface change all three, so a drift would go unseen and no
-  longer match the published record id. Read back exactly. A changed policy needs a new `_mta-sts` record id.
+  **Why**  Senders that implement MTA-STS must use TLS and validate the mail host's certificate.
+  The hourly check compares the mode, lifetime and host.
 
 ### HTTP
 
@@ -224,11 +223,16 @@ was checked against the Stalwart v0.16.27 source. Production runs 1.2.1 since
 
 ## MTA-STS enforcement
 
-After an external TLS report reaches the domain's report address, use
-`--mta-sts-enforce` for both setup and the drift check. Pair the new policy
-with a new `_mta-sts` record ID in the DNS endpoint, its admission rule and
-the rendered policy test. Use a fresh ID when rolling back to testing mode
-so senders refresh their cached policy.
+Enable enforcement after inspecting a clean, authenticated external TLS report
+delivered to the domain's reporting address. Configure `--mta-sts-enforce`
+for mail setup. The hourly drift check inherits the same flag.
+
+Deploy the HTTPS policy first and verify the served mode, MX, and lifetime
+over IPv4 and IPv6. Verify public SMTP STARTTLS against that MX. Then publish
+a fresh `_mta-sts` record ID in the DNS endpoint, its admission rule, and the
+rendered policy test. Verify the new ID at the authoritative DNS servers.
+Follow the same order when returning to testing mode, using a fresh ID to
+refresh sender caches.
 
 ## Web pages behind the GitHub sign-on
 

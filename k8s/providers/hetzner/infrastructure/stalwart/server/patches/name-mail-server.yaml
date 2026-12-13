@@ -16,3 +16,7 @@
 - op: add
   path: /spec/template/spec/initContainers/1/args/-
   value: --web-hostname=stalwart.${domain}
+# Publish the HTTPS policy before changing the discovery record's id.
+- op: add
+  path: /spec/template/spec/initContainers/1/args/-
+  value: --mta-sts-enforce
