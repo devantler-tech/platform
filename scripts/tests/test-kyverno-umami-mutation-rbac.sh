@@ -2,6 +2,9 @@
 
 set -euo pipefail
 
+# shellcheck source=scripts/tests/lib/rendered-resource.lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/rendered-resource.lib.sh"
+
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
 readonly kyverno_dir="${root_dir}/k8s/bases/infrastructure/controllers/kyverno"
@@ -44,53 +47,6 @@ assert_no_cluster_wide_deployment_write() {
   fi
 }
 
-extract_resource() {
-  local kind="$1"
-  local name="$2"
-
-  awk -v wanted_kind="${kind}" -v wanted_name="${name}" '
-    function reset_document() {
-      document = ""
-      resource_kind = ""
-      resource_name = ""
-      in_metadata = 0
-    }
-    function emit_if_match() {
-      if (!found && resource_kind == wanted_kind && resource_name == wanted_name) {
-        printf "%s", document
-        found = 1
-      }
-      reset_document()
-    }
-    BEGIN { reset_document() }
-    /^---[[:space:]]*$/ { emit_if_match(); next }
-    {
-      if (!found) {
-        document = document $0 ORS
-        if ($0 ~ /^kind:[[:space:]]*/) {
-          resource_kind = $0
-          sub(/^kind:[[:space:]]*/, "", resource_kind)
-        } else if ($0 ~ /^metadata:[[:space:]]*$/) {
-          in_metadata = 1
-        } else if ($0 ~ /^[^[:space:]]/ && $0 !~ /^metadata:/) {
-          in_metadata = 0
-        } else if (in_metadata && $0 ~ /^  name:[[:space:]]*/) {
-          resource_name = $0
-          sub(/^  name:[[:space:]]*/, "", resource_name)
-        }
-      }
-    }
-    END {
-      if (!found) {
-        emit_if_match()
-      }
-      if (!found) {
-        exit 1
-      }
-    }
-  '
-}
-
 rendered_file="$(mktemp)"
 trap 'rm -f "${rendered_file}"' EXIT
 
@@ -127,9 +83,10 @@ umami_namespace="$(extract_resource Namespace umami <"${rendered_file}")" ||
 [[ "$(yq -r '.subjects[0].kind + ":" + .subjects[0].namespace + ":" + .subjects[0].name' <<<"${role_binding}")" == 'ServiceAccount:kyverno:kyverno-background-controller' ]] ||
   fail 'the mutation RoleBinding must bind only Kyverno background controller'
 
-if yq -r \
+cluster_wide_grants="$(yq -r \
   'select(.kind == "ClusterRole") | .rules[]? | .resourceNames[]? | select(. == "umami-umami-primary")' \
-  "${rendered_file}" | grep -q .; then
+  "${rendered_file}")" || fail 'could not inspect the rendered ClusterRoles for an Umami mutation grant'
+if [[ -n "${cluster_wide_grants}" ]]; then
   fail 'the Umami primary mutation grant must not remain cluster-wide'
 fi
 
