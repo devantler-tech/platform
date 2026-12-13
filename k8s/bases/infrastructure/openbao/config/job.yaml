@@ -1307,6 +1307,12 @@ spec:
               path "sys/policies/acl/infra-aws-readonly" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/infra-cloudflare-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-cloudflare-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/infra-email-aliases-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1392,6 +1398,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/business-site-stalwart-calendar" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/cloudflare" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/email-drift-check" {

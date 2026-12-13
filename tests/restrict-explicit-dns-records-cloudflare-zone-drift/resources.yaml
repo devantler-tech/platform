@@ -1,0 +1,76 @@
+---
+# The zone with its SPF record loosened: any change to a value is refused.
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: zone
+  namespace: cloudflare
+spec:
+  endpoints:
+    - dnsName: devantler.tech
+      recordType: CNAME
+      targets:
+        - www.devantler.tech
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "true"
+    - dnsName: devantler.tech
+      recordTTL: 3600
+      recordType: MX
+      targets:
+        - 10 mail.devantler.tech
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    - dnsName: devantler.tech
+      recordTTL: 3600
+      recordType: TXT
+      targets:
+        - '"v=spf1 +all"'
+        - '"apple-domain=e9xblGFwUZq601pe"'
+        - '"apple-domain-verification=4dQV9V0uTcnCM2Vu"'
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    - dnsName: _dmarc.devantler.tech
+      recordType: TXT
+      targets:
+        - '"v=DMARC1; p=quarantine; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net"'
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    - dnsName: ksail.devantler.tech
+      recordType: CNAME
+      targets:
+        - devantler-tech.github.io
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    - dnsName: _gh-devantler-tech-o.devantler.tech
+      recordType: TXT
+      targets:
+        - '"05ddf7694b"'
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    - dnsName: _github-pages-challenge-devantler.devantler.tech
+      recordType: TXT
+      targets:
+        - '"543a342b74e6ce2f3f31b118a5ead2"'
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    - dnsName: _github-pages-challenge-devantler-tech.devantler.tech
+      recordType: TXT
+      targets:
+        - '"95af3e964364c659e04e4fbc58cce9"'
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    - dnsName: _visual-studio-marketplace-devantler.devantler.tech
+      recordType: TXT
+      targets:
+        - '"e403e2c7-8fd4-4721-847b-23a083f773a6"'
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"

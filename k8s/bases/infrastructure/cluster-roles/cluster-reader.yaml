@@ -69,6 +69,9 @@ rules:
       - certificates.k8s.io
       - cilium.io
       - clone.kubevirt.io
+      # Names, settings and IDs only: a token's value goes to a connection
+      # Secret and its definition stays in a Secret, never in the object.
+      - cloudflare.m.crossplane.io
       - com.github.runnerm.cert-manager-simply-webhook
       - coordination.k8s.io
       - dex.coreos.com
