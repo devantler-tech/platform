@@ -88,7 +88,7 @@ tested restores, and incident response. Include that work in your budget;
 the [architecture guide](architecture.md) describes the design and environment
 differences.
 
-[servers]: https://docs.hetzner.com/general/infrastructure-and-availability/price-adjustment/#cloud-servers
+[servers]: https://www.hetzner.com/cloud/
 [load-balancers]: https://www.hetzner.com/cloud/load-balancer/
 [ipv4]: https://docs.hetzner.com/general/infrastructure-and-availability/ipv4-pricing/
 [volumes]: https://www.hetzner.com/cloud/block-storage/
