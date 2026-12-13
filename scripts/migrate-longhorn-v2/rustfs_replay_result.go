@@ -8,7 +8,7 @@ func rustFSReplayTransfer(restore object, pod, claim benchmarkResource, scope ru
 	parent := benchmarkIdentity(restore)
 	if !recoveredNativeObject(restore, "velero.io/v1", "Restore", "velero") || cleanVeleroResult(restore) != nil ||
 		!stageResourceMatches(pod, scope.Pod.Name, parent.Name) || !stageResourceMatches(claim, rustFSReplayClaim, parent.Name) ||
-		scope.Pod.Namespace != rustFSNamespace || !scope.Backup.valid() ||
+		scope.Pod.Namespace != rustFSNamespace || !scope.validBackup() ||
 		!recoveredStorageInventory(transfers, "velero.io/v1", "PodVolumeRestore", "velero") {
 		return zero, errRustFSReplayScope
 	}
@@ -31,7 +31,7 @@ func rustFSReplayTransfer(restore object, pod, claim benchmarkResource, scope ru
 			text(spec, "volume") != "data" || text(spec, "backupStorageLocation") != scope.Backup.Location.Name ||
 			text(spec, "uploaderType") != "kopia" || !absentOrEmptyString(value(spec, "repoIdentifier")) ||
 			text(spec, "snapshotID") != scope.Backup.Snapshot || !sizeOK || snapshotSize != scope.Backup.Bytes ||
-			!doneOK || !totalOK || done == 0 || done != total || done > 12*recoveryGiB {
+			!doneOK || !totalOK || done == 0 || done != total || done > scope.scratchGiB()*recoveryGiB {
 			return zero, errRustFSReplayScope
 		}
 		selected = benchmarkIdentity(transfer)
