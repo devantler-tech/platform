@@ -167,6 +167,14 @@ OpenBao to open the archived Kopia repository read-only and restore the
 catalog-bound snapshot. Keep these steps inside the current restore and
 network-isolation procedures.
 
+The isolated OpenBao restore can run the existing `vault-config` Job with
+an immutable snapshot selection containing the admitted filename, SHA-256,
+and `source: staged`. The executor mounts that exact archived snapshot
+read-only under `/snapshots` in the isolated Job. Both fetch and restore
+verify its digest. The staged path can restore from a complete archive
+already held by the runner, without giving the Job a credential for the
+live Cloudflare snapshot source.
+
 ## External service outages
 
 - **GitHub Actions** · Use the direct operator route and the last evidenced

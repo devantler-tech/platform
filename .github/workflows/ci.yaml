@@ -697,6 +697,7 @@ jobs:
               - 'scripts/recovery-capsule.sh'
               - 'scripts/recovery-request.sh'
               - 'scripts/render-recovery-flux.sh'
+              - 'scripts/tests/test-openbao-staged-snapshot.sh'
               - 'scripts/tests/test-recovery-capsule.sh'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               # That test also asserts the alerting runbook points at the alert's
@@ -2231,8 +2232,9 @@ jobs:
       - name: 🔐 Validate independent recovery generation
         if: needs.changes.outputs.k8s == 'true'
         run: |
-          shellcheck scripts/recovery-capsule.sh scripts/recovery-request.sh scripts/render-recovery-flux.sh scripts/tests/test-recovery-capsule.sh
+          shellcheck scripts/recovery-capsule.sh scripts/recovery-request.sh scripts/render-recovery-flux.sh scripts/tests/test-recovery-capsule.sh scripts/tests/test-openbao-staged-snapshot.sh
           RECOVERY_RENDER_TEST=1 bash scripts/tests/test-recovery-capsule.sh
+          bash scripts/tests/test-openbao-staged-snapshot.sh
 
       - name: 🔐 Validate the rebuild's snapshot bucket credential seed
         if: needs.changes.outputs.k8s == 'true'
