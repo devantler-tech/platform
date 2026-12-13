@@ -123,7 +123,7 @@ spec:
             "dnsName": dyn("_mta-sts.devantler.tech"),
             "recordType": dyn("TXT"),
             "recordTTL": dyn(300),
-            "targets": dyn(["v=STSv1; id=2026112901"]),
+            "targets": dyn(["v=STSv1; id=2026121201"]),
             "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
           }
         ]
