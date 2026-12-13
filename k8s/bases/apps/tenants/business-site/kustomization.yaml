@@ -40,3 +40,6 @@ resources:
   - external-secret-runtime.yaml
   - service-account-icloud-calendar.yaml
   - secret-store-icloud-calendar.yaml
+  - service-account-portal-removal-rehearsal.yaml
+  - secret-store-portal-removal-rehearsal.yaml
+  - external-secret-portal-removal-rehearsal.yaml

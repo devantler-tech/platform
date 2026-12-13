@@ -1,0 +1,29 @@
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: portal-removal-rehearsal
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/portal-removal-rehearsal
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: kubernetes
+    roleName: portal-removal-rehearsal
+    audience: vault
+    boundServiceAccountNames:
+      - portal-removal-rehearsal
+    boundServiceAccountNamespaces:
+      - business-site
+    tokenPolicies:
+      - portal-removal-rehearsal-readonly
+    tokenTtl: 600
+    tokenMaxTtl: 600
+    tokenNoDefaultPolicy: true
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

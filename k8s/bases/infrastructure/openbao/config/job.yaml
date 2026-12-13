@@ -1349,6 +1349,12 @@ spec:
               path "sys/policies/acl/openbao-replacement-observer" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/portal-removal-rehearsal-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/portal-removal-rehearsal-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/umami-db-rotator" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1407,6 +1413,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/openbao-replacement-observer" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/portal-removal-rehearsal" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/umami-db-rotated" {
