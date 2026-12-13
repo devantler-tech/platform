@@ -126,6 +126,8 @@ else
   if [[ "${LONGHORN_V2_OPERATION}" == release-fleetdm-mysql-v2-template ||
         "${LONGHORN_V2_OPERATION}" == adopt-rustfs-v2 ||
         "${LONGHORN_V2_OPERATION}" == replay-coroot-prometheus-offsite ||
+        "${LONGHORN_V2_OPERATION}" == replay-actual-budget-offsite ||
+        "${LONGHORN_V2_OPERATION}" == recover-actual-budget-offsite ||
         "${LONGHORN_V2_OPERATION}" == recover-coroot-prometheus-offsite ||
         "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2-replay ||
         "${LONGHORN_V2_OPERATION}" == replay-rustfs-v2 ||
@@ -138,6 +140,11 @@ var rustFSReplayGuardedSteps = [...]struct{ name, operation string }{
 	{"Observe the confirmed RustFS V2 offsite backup", rustFSReplayObserveOperation},
 	{"Replay the confirmed RustFS V2 offsite backup", rustFSReplayOperation},
 	{"Finish retiring the verified RustFS replay scratch", rustFSReplayRecoveryOperation},
+}
+
+var actualBudgetOffsiteWriterSteps = [...]struct{ name, operation string }{
+	{"Verify the exact Actual Budget archive on disposable V2 storage", actualBudgetOffsiteReplayOperation},
+	{"Retire the exact interrupted Actual Budget replay", recoverActualBudgetOffsiteOperation},
 }
 
 func validateMigrationDispatchSourceSteps(workflow object) error {
@@ -163,7 +170,8 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 				"inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || " +
 				"inputs.operation == 'adopt-rustfs-v2' || inputs.operation == 'observe-rustfs-v2-replay' || " +
 				"inputs.operation == 'replay-rustfs-v2' || inputs.operation == 'recover-rustfs-v2-replay' || " +
-				"inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' || " +
+				"inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'replay-actual-budget-offsite' || " +
+				"inputs.operation == 'recover-actual-budget-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' || " +
 				"inputs.operation == 'resume-coroot-application-v2' || inputs.operation == 'rollback-coroot-application-v2') && 64 || 1 }}"
 			if text(step, "with", "ref") != "${{ github.sha }}" || value(step, "with", "persist-credentials") != false ||
 				strings.Join(strings.Fields(text(step, "with", "fetch-depth")), " ") != history {
@@ -174,7 +182,8 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 				!strings.Contains(text(step, "if"), "inputs.operation != 'adopt-rustfs-v2'") ||
 				!strings.Contains(text(step, "if"), "inputs.operation != 'replay-coroot-prometheus-offsite'") ||
 				!strings.Contains(text(step, "if"), "inputs.operation != 'observe-coroot-prometheus-offsite-replay'") ||
-				!strings.Contains(text(step, "if"), "inputs.operation != 'recover-coroot-prometheus-offsite'") {
+				!strings.Contains(text(step, "if"), "inputs.operation != 'recover-coroot-prometheus-offsite'") ||
+				!strings.Contains(text(step, "if"), "inputs.operation != 'observe-actual-budget-offsite-replay'") {
 				return errors.New("a dedicated migration operation also reaches the generic step")
 			}
 			for _, binding := range []string{"LONGHORN_RUNTIME_INVENTORY_SOURCE", "LONGHORN_FLEETDM_OBSERVATION_SOURCE", "LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE", "LONGHORN_RUSTFS_STAGE_SOURCE", "LONGHORN_RUSTFS_OBSERVATION_SOURCE"} {
@@ -190,9 +199,14 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 					return errors.New("RustFS replay bypasses the dedicated artifact-bound step: " + replay.operation)
 				}
 			}
+			for _, replay := range actualBudgetOffsiteWriterSteps {
+				if !strings.Contains(text(step, "if"), "inputs.operation != '"+replay.operation+"'") {
+					return errors.New("Actual Budget replay bypasses the dedicated artifact-bound step: " + replay.operation)
+				}
+			}
 		case "Authenticate the active production artifact for the selected source":
 			if !migrationDispatchMustSucceed(step) || text(step, "id") != "recovery-release" ||
-				strings.Join(strings.Fields(text(step, "if")), " ") != "${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' || inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' || inputs.operation == 'recover-rustfs-v2-replay' || inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' }}" ||
+				strings.Join(strings.Fields(text(step, "if")), " ") != "${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' || inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' || inputs.operation == 'recover-rustfs-v2-replay' || inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' || inputs.operation == 'replay-actual-budget-offsite' || inputs.operation == 'recover-actual-budget-offsite' }}" ||
 				text(step, "env", "ARTIFACT_SOURCE") != "${{ steps.recovery-source.outputs.sha }}" ||
 				!strings.Contains(text(step, "run"), `go run ./scripts/resolve-prod-convergence --digest "${digest}" --main-ref "${ARTIFACT_SOURCE}"`) {
 				return errors.New("the queued operation must authenticate the selected production release")
@@ -234,6 +248,13 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 				len(valueObject(step, "env")) != 1 || text(step, "run") != "go run ./scripts/migrate-longhorn-v2" {
 				return errors.New("Prometheus archive observation must use its dedicated read scope")
 			}
+		case "Observe the exact Actual Budget V2 archive":
+			if !migrationDispatchMustSucceed(step) ||
+				text(step, "if") != "${{ inputs.operation == '"+observeActualBudgetOffsiteOperation+"' }}" ||
+				text(step, "env", "GH_TOKEN") != "${{ github.token }}" ||
+				len(valueObject(step, "env")) != 1 || text(step, "run") != "go run ./scripts/migrate-longhorn-v2" {
+				return errors.New("Actual Budget archive observation must use its dedicated read scope")
+			}
 		case "Retire the exact interrupted Coroot Prometheus replay":
 			if !migrationDispatchMustSucceed(step) ||
 				text(step, "if") != "${{ inputs.operation == 'recover-coroot-prometheus-offsite' }}" ||
@@ -265,6 +286,19 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 				return errors.New("RustFS recovery must use the authenticated production artifact: " + replay.operation)
 			}
 		}
+		for _, replay := range actualBudgetOffsiteWriterSteps {
+			if text(step, "name") != replay.name {
+				continue
+			}
+			if !migrationDispatchMustSucceed(step) ||
+				text(step, "if") != "${{ inputs.operation == '"+replay.operation+"' }}" ||
+				text(step, "env", "GH_TOKEN") != "${{ github.token }}" ||
+				text(step, "env", "HCLOUD_TOKEN") != "${{ secrets.HCLOUD_TOKEN }}" ||
+				text(step, "env", "LONGHORN_ACTUAL_BUDGET_REPLAY_ARTIFACT") != "${{ steps.recovery-release.outputs.digest }}" ||
+				text(step, "run") != "go run ./scripts/migrate-longhorn-v2" {
+				return errors.New("Actual Budget recovery must use the authenticated production artifact: " + replay.operation)
+			}
+		}
 	}
 	credentials := positions["Restore production credentials in memory"]
 	for _, gate := range []string{"Require confirmed first attempt on main", "Checkout reviewed source", "Require current main"} {
@@ -273,7 +307,8 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 		}
 	}
 	if positions["Run the confirmed migration preparation"] <= credentials ||
-		positions["Observe the exact Coroot Prometheus archive"] <= credentials {
+		positions["Observe the exact Coroot Prometheus archive"] <= credentials ||
+		positions["Observe the exact Actual Budget V2 archive"] <= credentials {
 		return errors.New("the confirmed operation must follow credential setup")
 	}
 	artifact := positions["Authenticate the active production artifact for the selected source"]
@@ -289,6 +324,11 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 	for _, replay := range rustFSReplayGuardedSteps {
 		if positions[replay.name] <= artifact {
 			return errors.New("RustFS recovery must follow live production artifact authentication: " + replay.operation)
+		}
+	}
+	for _, replay := range actualBudgetOffsiteWriterSteps {
+		if positions[replay.name] <= artifact {
+			return errors.New("Actual Budget recovery must follow live production artifact authentication: " + replay.operation)
 		}
 	}
 	return nil
@@ -401,6 +441,12 @@ func TestMigrationDispatchRejectsUnboundReadersAndReboundWriters(t *testing.T) {
 			t.Fatal("RustFS recovery was allowed to skip checking the active artifact: " + replay.operation)
 		}
 	}
+	for _, replay := range actualBudgetOffsiteWriterSteps {
+		artifact["if"] = strings.Replace(condition.(string), "inputs.operation == '"+replay.operation+"'", "false", 1)
+		if validateMigrationDispatchSourceSteps(workflow) == nil {
+			t.Fatal("Actual Budget recovery was allowed to skip checking the active artifact: " + replay.operation)
+		}
+	}
 	artifact["if"] = condition
 	for _, replay := range rustFSReplayGuardedSteps {
 		execution := migrationDispatchStep(t, prepare, replay.name)
@@ -411,6 +457,16 @@ func TestMigrationDispatchRejectsUnboundReadersAndReboundWriters(t *testing.T) {
 			t.Fatal("RustFS recovery was allowed to ignore the authenticated digest: " + replay.operation)
 		}
 		env["LONGHORN_RUSTFS_REPLAY_DIGEST"] = digest
+	}
+	for _, replay := range actualBudgetOffsiteWriterSteps {
+		execution := migrationDispatchStep(t, prepare, replay.name)
+		env := valueObject(execution, "env")
+		digest := env["LONGHORN_ACTUAL_BUDGET_REPLAY_ARTIFACT"]
+		env["LONGHORN_ACTUAL_BUDGET_REPLAY_ARTIFACT"] = "${{ github.sha }}"
+		if validateMigrationDispatchSourceSteps(workflow) == nil {
+			t.Fatal("Actual Budget recovery was allowed to ignore the authenticated digest: " + replay.operation)
+		}
+		env["LONGHORN_ACTUAL_BUDGET_REPLAY_ARTIFACT"] = digest
 	}
 	clickhouse := migrationDispatchStep(t, prepare, "Migrate or recover the confirmed Coroot ClickHouse member")
 	clickhouseEnv := valueObject(clickhouse, "env")
