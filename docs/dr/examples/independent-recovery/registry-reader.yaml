@@ -1,0 +1,18 @@
+# Distribution configuration for the private recovery endpoint.
+# Replace the example address with the address signed into the Flux package.
+version: 0.1
+storage:
+  filesystem:
+    rootdirectory: /var/lib/recovery-registry
+  delete:
+    enabled: false
+  maintenance:
+    readonly:
+      enabled: true
+    uploadpurging:
+      enabled: false
+http:
+  addr: "10.250.0.4:5443"
+  tls:
+    certificate: /run/recovery-registry/tls/server.crt
+    key: /run/recovery-registry/tls/server.key

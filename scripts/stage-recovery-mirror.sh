@@ -86,6 +86,7 @@ references=$(jq -ers --arg authority "$authority" --arg root "$root_reference" -
   else ([$root]+$images | unique[]) end
 ' "$catalog") || refuse
 ln -s -- "$archive" "$work/layout.tar"
+boot_plan=$(bash "$root/recovery-boot-mirror.sh" "$candidate" "$media" "$generation" </dev/null 3>&-) || refuse
 
 # This registry uses a dedicated loopback filesystem listener. Empty
 # credentials and a closed external proxy keep remote services out of staging.
@@ -100,6 +101,30 @@ while IFS= read -r reference; do
   actual=$("${isolated[@]}" "$oras" manifest fetch --plain-http "$local_ref" </dev/null 3>&- | sha256sum) || refuse
   [[ "${actual%% *}" == "${pin#sha256:}" ]] || refuse
 done <<<"$references"
+if [[ "$boot_plan" != null ]]; then
+  stage=boot_images
+  boot_references=$(jq -er '.images[] | [.ref,.sha256] | @tsv' <<<"$boot_plan") || refuse
+  media_types='application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json'
+  while IFS=$'\t' read -r reference sha; do
+    local_ref="$destination/$reference"
+    if [[ "$reference" != *@* ]]; then
+      # Refuse to replace a different tag binding. This generation's boot
+      # namespace has one writer and is derived from the signed boot plan.
+      status=$("${isolated[@]}" curl --disable --silent --show-error --max-time 10 --noproxy '*' \
+        --header "Accept: $media_types" --output "$work/existing" --write-out '%{http_code}' \
+        "http://$destination/v2/${reference%:*}/manifests/${reference##*:}" 3>&-) || refuse
+      case "$status" in
+        200) [[ $(digest "$work/existing") == "$sha" ]] || refuse ;;
+        404) ;;
+        *) refuse ;;
+      esac
+    fi
+    "${isolated[@]}" "$oras" cp --force --from-oci-layout --to-plain-http \
+      "$work/layout.tar@sha256:$sha" "$local_ref" </dev/null >/dev/null 3>&- || refuse
+    actual=$("${isolated[@]}" "$oras" manifest fetch --plain-http "$local_ref" </dev/null 3>&- | sha256sum) || refuse
+    [[ "${actual%% *}" == "$sha" ]] || refuse
+  done <<<"$boot_references"
+fi
 stage=signature
 "${isolated[@]}" "$cosign" verify --insecure-ignore-tlog --allow-http-registry --key "$work/source.pub" \
   "$destination/${root_reference#*/}" </dev/null >/dev/null 3>&- || refuse

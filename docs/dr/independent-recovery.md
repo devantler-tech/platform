@@ -114,6 +114,11 @@ the name and trust its certificate through infrastructure available
 during the outage. Keep the registry and its files independent of the
 failed cluster. [Distribution registry configuration](https://distribution.github.io/distribution/about/configuration/)
 
+Use the [loopback writer](examples/independent-recovery/registry-writer.yaml)
+and [private TLS reader](examples/independent-recovery/registry-reader.yaml)
+as the service configurations. Use the same dedicated filesystem for both
+listeners and give the reader a read-only mount of it.
+
 To authorize writes to this local registry, the runner admin installs
 `/etc/platform-recovery/approve-mirror-loopback` as a root-owned
 `0644` file with one newline-terminated address such as
@@ -125,6 +130,41 @@ before a retry. The agent supplies no registry address, registry
 password, or signing key. A missing approval or failed verification
 stops that generation before provider operations. Generations without
 the archive keep the prepared-mirror path.
+
+### Serve the first-boot images
+
+For private Talos bootstrap, include a canonical JSON trust artifact named
+`talos-boot-mirror.json` in the same generation. It has `schema: 1`,
+the mirror's public root certificate in `ca_pem`, independent private IPv4
+addresses in `dns` and `ntp`, and `images` entries of `{ref,sha256}` sorted
+by their fully qualified source reference. Each reference includes the
+original tag or digest. Set the schema 2 Flux mirror to the approved private
+`10.x.x.x` address, with its TLS port if needed. The mirror certificate
+must identify that IP address. Keep its private signing and serving keys
+in the independently managed registry service.
+
+Run the pinned `talosctl image k8s-bundle --k8s-version` for the
+generation's Kubernetes version to list the baseline. Add the source images
+from the pinned Cilium and Hetzner cloud controller charts as rendered for
+the recovery settings. Record each manifest digest and add its image to
+the same OCI layout tar using the digest-qualified source. Include any
+additional first-boot images used by the exact Talos and KSail build.
+Catalogue the exact `talosctl` binary as a tool and include the three
+KSail bootstrap assets.
+
+The runner seeds these images under a namespace derived from the signed
+boot plan and refuses to replace a different tag binding. It probes the
+private HTTPS endpoint with the signed CA and reads back the manifest
+digests before reading the bootstrap credential. It uses native Talos
+registry mirror documents for both node roles and disables public registry
+fallback. It also supplies independent DNS and time synchronization and
+disables external Talos discovery. Flux receives the same CA through
+its OCI repository certificate reference. [Talos registry mirrors](https://docs.siderolabs.com/talos/v1.13/reference/configuration/cri/registrymirrorconfig) · [Flux OCI repository TLS](https://fluxcd.io/flux/components/source/ocirepositories/#tls)
+
+The pre-staged Talos disk snapshot, the private route to the registry,
+and scoped access to the Hetzner API remain prerequisites. Exercise
+the network and first-boot image pulls on the approved isolated target
+with public registries blocked before enabling the generation.
 
 ## Authorize one isolated restore
 
@@ -303,9 +343,9 @@ The runner requires all three files if any entry is present. It copies and hashe
 them in its private workspace before reading the provider token, then supplies
 the directory to `ksail cluster create --bootstrap-assets`. Use a reviewed KSail
 release with this option. The older online generation path is still available.
-This option covers the chart and CRD fetches. The nodes must still reach a mirror
-that serves the Talos, Kubernetes, Cilium and cloud controller container images
-and use the approved boot snapshot. Verify that path on a fresh isolated target.
+These files cover the chart and CRD fetches. The
+[first-boot mirror](#serve-the-first-boot-images) supplies the container
+images. Verify both together on a fresh isolated target.
 
 The incident approver provides `bootstrap.json` and `bootstrap.sig` using
 the same canonical JSON and RSA-PSS signature format as the restore

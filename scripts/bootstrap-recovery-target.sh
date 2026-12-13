@@ -167,6 +167,22 @@ if [[ "$asset_count" != 0 ]]; then
   [[ "$help" == *--bootstrap-assets* ]] || refuse REFUSED
   bootstrap_args=(--bootstrap-assets "$assets")
 fi
+boot_plan=$(bash "$script_dir/recovery-boot-mirror.sh" "$candidate" "$media" "$generation" </dev/null 3>&- 9>&-) || refuse REFUSED
+if [[ "$boot_plan" != null ]]; then
+  [[ "$asset_count" == 3 ]] || refuse REFUSED
+  talosctl=$(tool talosctl) || refuse REFUSED
+  client_version=$("${private_env[@]}" "$talosctl" version --client --short </dev/null 3>&- 9>&-) || refuse REFUSED
+  [[ "$client_version" == $'Client:\nTalos '"$version" ]] || refuse REFUSED
+  kubernetes=$(jq -er '.spec.cluster.kubernetesVersion' "$config") || refuse REFUSED
+  required=$("${private_env[@]}" "$talosctl" image k8s-bundle --k8s-version "$kubernetes" </dev/null 3>&- 9>&- |
+    jq -Rsc 'split("\n")|map(select(length>0))|unique') || refuse REFUSED
+  jq -e --argjson required "$required" '($required|length)>0 and ($required-.sources)==[]' <<<"$boot_plan" >/dev/null || refuse REFUSED
+  # Apply the bounded set of generated Talos documents in the native render.
+  jq -er '.patches[] | "---\n"+tojson' <<<"$boot_plan" >talos/cluster/zz-recovery-boot.yaml || refuse REFUSED
+  observed=$(bash "$script_dir/recovery-boot-mirror.sh" "$candidate" "$media" "$generation" --probe \
+    </dev/null 3>&- 9>&-) || refuse REFUSED
+  [[ "$observed" == RECOVERY_BOOT_MIRROR=VERIFIED ]] || refuse REFUSED
+fi
 
 token='' read_status=0
 IFS= read -r -d '' -n 66 -t 5 token || read_status=$?

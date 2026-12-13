@@ -126,6 +126,18 @@ jq -ecS -s --arg registry "$registry" --slurpfile inventory "$catalog" '
 plan="$work/plan.json"
 stage=render
 key_secret=
+ca_secret=
+cert_ref=null
+boot_plan=$(bash "$root/recovery-boot-mirror.sh" "$candidate" "$media" "$generation" </dev/null 3>&-) || refuse
+if [[ "$boot_plan" != null ]]; then
+  [[ $(jq -er '.registry' <<<"$boot_plan") == "$registry" ]] || refuse
+  ca_secret=platform-recovery-registry-ca
+  jq -c --arg name "$ca_secret" '
+    {apiVersion:"v1",kind:"Secret",metadata:{name:$name,namespace:"flux-system"},type:"Opaque",
+     immutable:true,data:{"ca.crt":(.ca_pem|@base64)}}
+  ' <<<"$boot_plan" >"$work/registry-ca.json" || refuse
+  cert_ref=$(jq -nc --arg name "$ca_secret" '{name:$name}')
+fi
 if [[ $(jq -er '.schema' "$plan") == 2 ]]; then
   jq -erj '.verify.publicKeyPem' "$plan" >"$work/source.pub"
   openssl pkey -pubin -in "$work/source.pub" -outform PEM -out "$work/canonical.pub" || refuse
@@ -141,13 +153,14 @@ else
 fi
 jq -c '.operator' "$plan" >"$work/operator.json"
 jq -c '.instance' "$plan" >"$work/controllers.json"
-jq -c --arg mirror "$mirror" --arg ref "$ref" --argjson verify "$verify" '
+jq -c --arg mirror "$mirror" --arg ref "$ref" --argjson verify "$verify" --argjson cert "$cert_ref" '
   .instance
   | .spec.sync={kind:"OCIRepository",url:$mirror,ref:"recovery",path:"./clusters/prod"}
   | .spec.kustomize.patches += [
     {target:{kind:"OCIRepository",name:"flux-system"},
      patch:([{op:"replace",path:"/spec/ref",value:{digest:$ref}},
-             {op:"add",path:"/spec/verify",value:$verify}] | tojson)},
+             {op:"add",path:"/spec/verify",value:$verify}] +
+             (if $cert==null then [] else [{op:"add",path:"/spec/certSecretRef",value:$cert}] end) | tojson)},
     {target:{kind:"Kustomization",name:"flux-system"},
      patch:([{op:"add",path:"/spec/suspend",value:true}] | tojson)}
   ]
@@ -190,11 +203,18 @@ verify_held() {
       .immutable==true and .type=="Opaque" and .data==$expected[0].data
     ' >/dev/null || return 1
   fi
-  api -n flux-system get "$source_resource" -o json | jq -e --arg mirror "$mirror" --arg ref "$ref" --argjson verify "$verify" '
+  if [[ -n "$ca_secret" ]]; then
+    api -n flux-system get secret "$ca_secret" -o json | jq -e --slurpfile expected "$work/registry-ca.json" '
+      .kind=="Secret" and .apiVersion=="v1" and .metadata.name==$expected[0].metadata.name and
+      .metadata.namespace=="flux-system" and .metadata.deletionTimestamp==null and
+      .immutable==true and .type=="Opaque" and .data==$expected[0].data
+    ' >/dev/null || return 1
+  fi
+  api -n flux-system get "$source_resource" -o json | jq -e --arg mirror "$mirror" --arg ref "$ref" --argjson verify "$verify" --argjson cert "$cert_ref" '
     .metadata.generation as $gen | .status.conditions as $conditions |
     .kind=="OCIRepository" and .metadata.name=="flux-system" and .metadata.namespace=="flux-system" and
     .metadata.deletionTimestamp==null and ($gen|type=="number" and .>0) and
-    .spec.url==$mirror and .spec.ref=={digest:$ref} and .spec.verify==$verify and
+    .spec.url==$mirror and .spec.ref=={digest:$ref} and .spec.verify==$verify and .spec.certSecretRef==$cert and
     .status.observedGeneration==$gen and
     (.status.artifact.revision | type=="string" and (split("@")|last)==$ref) and
     all(["Ready","SourceVerified"][]; . as $condition |
@@ -241,6 +261,10 @@ JSON
 if [[ -n "$key_secret" ]]; then
   stage=source_key
   api create -f "$work/source-key.json" >/dev/null || refuse
+fi
+if [[ -n "$ca_secret" ]]; then
+  stage=registry_ca
+  api create -f "$work/registry-ca.json" >/dev/null || refuse
 fi
 stage=controllers
 api create -f "$work/operator.json" >/dev/null || refuse

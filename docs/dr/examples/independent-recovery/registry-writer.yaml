@@ -1,0 +1,12 @@
+# Distribution configuration for the runner-local write listener.
+version: 0.1
+storage:
+  filesystem:
+    rootdirectory: /var/lib/recovery-registry
+  delete:
+    enabled: false
+  maintenance:
+    uploadpurging:
+      enabled: false
+http:
+  addr: "127.0.0.1:5000"
