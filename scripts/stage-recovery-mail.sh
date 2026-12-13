@@ -265,8 +265,8 @@ remote /bin/sh -euc "$(
     "$3" /volume/.mail-candidate/kopia-repository.tar "$4" /tools/verify-email-data-recovery \
     "$5" /tools/restore-recovery-kopia "$6" /tools/kopia | sha256sum --status -c
 VERIFY_STAGED_FILES
-)" recovery-hash "$generation" "$catalog_sha" "$archive_sha" "${hashes[verify - email - data - recovery]}" \
-  "${hashes[restore - recovery - kopia]}" "${hashes[kopia]}" </dev/null >/dev/null || refuse
+)" recovery-hash "$generation" "$catalog_sha" "$archive_sha" "${hashes["verify-email-data-recovery"]}" \
+  "${hashes["restore-recovery-kopia"]}" "${hashes[kopia]}" </dev/null >/dev/null || refuse
 bind_volume || refuse
 bind_workload || refuse
 (($(date -u +%s) < expiry)) || refuse
