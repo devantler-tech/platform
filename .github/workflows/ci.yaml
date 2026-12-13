@@ -697,10 +697,12 @@ jobs:
               - 'scripts/recovery-capsule.sh'
               - 'scripts/recovery-request.sh'
               - 'scripts/recovery-execute.sh'
+              - 'scripts/restore-recovery-mail.sh'
               - 'scripts/render-recovery-flux.sh'
               - 'scripts/tests/test-openbao-staged-snapshot.sh'
               - 'scripts/tests/test-recovery-capsule.sh'
               - 'scripts/tests/test-recovery-execute.sh'
+              - 'scripts/tests/test-restore-recovery-mail.sh'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               # That test also asserts the alerting runbook points at the alert's
               # manifest, so a runbook-only edit must still run it.
@@ -2235,6 +2237,7 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         run: |
           shellcheck scripts/recovery-capsule.sh scripts/recovery-request.sh scripts/recovery-execute.sh scripts/render-recovery-flux.sh \
+            scripts/restore-recovery-mail.sh scripts/tests/test-restore-recovery-mail.sh \
             scripts/tests/test-recovery-capsule.sh scripts/tests/test-recovery-execute.sh scripts/tests/test-openbao-staged-snapshot.sh
           RECOVERY_RENDER_TEST=1 bash scripts/tests/test-recovery-capsule.sh
           bash scripts/tests/test-openbao-staged-snapshot.sh

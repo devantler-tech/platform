@@ -228,21 +228,6 @@ func (a *baoAPI) isolatedMembership(ctx context.Context, token string) bool {
 
 // restore verifies the old recovery keys and every record after one isolated restore.
 func (a *baoAPI) restore(ctx context.Context, temporaryRoot, dir string) error {
-	root, err := privateInput(filepath.Join(dir, "root-token"), 512)
-	if err != nil {
-		return stageError("inputs")
-	}
-	key, err := privateInput(filepath.Join(dir, "unseal-key"), 512)
-	if err != nil {
-		return stageError("inputs")
-	}
-	validToken := regexp.MustCompile(`^[A-Za-z0-9._-]{20,256}$`)
-	validKey := regexp.MustCompile(`^[A-Za-z0-9+/=]{32,256}$`)
-	recoveryRoot := strings.TrimSpace(string(root))
-	recoveryKey := strings.TrimSpace(string(key))
-	if !validToken.MatchString(recoveryRoot) || !validKey.MatchString(recoveryKey) || recoveryRoot == temporaryRoot {
-		return stageError("inputs")
-	}
 	b, err := privateInput(filepath.Join(dir, "expected.json"), 1<<20)
 	if err != nil {
 		return stageError("inputs")
@@ -254,6 +239,41 @@ func (a *baoAPI) restore(ctx context.Context, temporaryRoot, dir string) error {
 	snapshot, err := privateInput(filepath.Join(dir, "snapshot.snap"), maxSnapshotBytes)
 	if err != nil {
 		return stageError("snapshot")
+	}
+	defer clear(snapshot)
+	return a.restoreWithReadback(ctx, temporaryRoot, dir, snapshot, func(ctx context.Context, root string) error {
+		actual, err := a.credentialRecords(ctx, root)
+		if err != nil {
+			return errEvidence
+		}
+		if !recordsEqual(expected, actual) {
+			return stageError("records")
+		}
+		return nil
+	})
+}
+
+type restoreReadback func(context.Context, string) error
+
+// restoreWithReadback shares the native Raft restore, membership and seal checks
+// between the existing record proof and the isolated Kopia password handoff.
+func (a *baoAPI) restoreWithReadback(ctx context.Context, temporaryRoot, dir string, snapshot []byte, readback restoreReadback) error {
+	root, err := privateInput(filepath.Join(dir, "root-token"), 512)
+	if err != nil {
+		return stageError("inputs")
+	}
+	defer clear(root)
+	key, err := privateInput(filepath.Join(dir, "unseal-key"), 512)
+	if err != nil {
+		return stageError("inputs")
+	}
+	defer clear(key)
+	validToken := regexp.MustCompile(`^[A-Za-z0-9._-]{20,256}$`)
+	validKey := regexp.MustCompile(`^[A-Za-z0-9+/=]{32,256}$`)
+	recoveryRoot := strings.TrimSpace(string(root))
+	recoveryKey := strings.TrimSpace(string(key))
+	if !validToken.MatchString(recoveryRoot) || !validKey.MatchString(recoveryKey) || recoveryRoot == temporaryRoot {
+		return stageError("inputs")
 	}
 	status, _, err := a.request(ctx, http.MethodPost, "/v1/sys/storage/raft/snapshot-force", temporaryRoot, bytes.NewReader(snapshot), 16384)
 	if err != nil || status != 204 {
@@ -270,15 +290,15 @@ func (a *baoAPI) restore(ctx context.Context, temporaryRoot, dir string) error {
 					return stageError("unseal")
 				}
 			} else {
-				actual, err := a.credentialRecords(ctx, recoveryRoot)
+				err := readback(ctx, recoveryRoot)
 				if err == nil {
-					if !recordsEqual(expected, actual) {
-						return stageError("records")
-					}
 					if !a.isolatedMembership(ctx, recoveryRoot) {
 						return stageError("membership")
 					}
-					return a.confirmRecoveryKey(ctx, recoveryRoot, recoveryKey, expected)
+					return a.confirmRecoveryKey(ctx, recoveryRoot, recoveryKey, readback)
+				}
+				if !errors.Is(err, errEvidence) {
+					return err
 				}
 			}
 		}
@@ -290,7 +310,7 @@ func (a *baoAPI) restore(ctx context.Context, temporaryRoot, dir string) error {
 }
 
 // confirmRecoveryKey forces a fresh isolated unseal even if restore auto-unsealed.
-func (a *baoAPI) confirmRecoveryKey(ctx context.Context, root, key string, expected map[string]json.RawMessage) error {
+func (a *baoAPI) confirmRecoveryKey(ctx context.Context, root, key string, readback restoreReadback) error {
 	status, _, err := a.request(ctx, http.MethodPut, "/v1/sys/seal", root, nil, 16384)
 	if err != nil || status != 204 {
 		return stageError("seal")
@@ -313,8 +333,7 @@ func (a *baoAPI) confirmRecoveryKey(ctx context.Context, root, key string, expec
 	for {
 		h, err := a.health(ctx)
 		if err == nil && *h.Initialized && !*h.Sealed {
-			actual, err := a.credentialRecords(ctx, root)
-			if err == nil && recordsEqual(expected, actual) && a.isolatedMembership(ctx, root) {
+			if readback(ctx, root) == nil && a.isolatedMembership(ctx, root) {
 				return nil
 			}
 		}
@@ -398,7 +417,7 @@ func (a *baoAPI) createFixture(ctx context.Context, root, key, dir string) error
 
 // sandbox owns one child process; no caller can select a server or API target.
 func sandbox(mode string) error {
-	if mode != "verify" && (mode != "fixture" || os.Getenv("OPENBAO_RECOVERY_SYNTHETIC") != "1") {
+	if mode != "verify" && mode != "recover-kopia-password" && (mode != "fixture" || os.Getenv("OPENBAO_RECOVERY_SYNTHETIC") != "1") {
 		return stageError("mode")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
@@ -455,6 +474,9 @@ audit "file" {
 	if mode == "fixture" {
 		return a.createFixture(ctx, root, key, "/export")
 	}
+	if mode == "recover-kopia-password" {
+		return a.recoverKopiaPassword(ctx, root, "/proof", "/archive/snapshot.snap", "/handoff/kopia-password")
+	}
 	return a.restore(ctx, root, "/proof")
 }
 
@@ -508,6 +530,8 @@ func main() {
 	}
 	if mode == "fixture" {
 		fmt.Println("OPENBAO_BACKUP_FIXTURE=PASS")
+	} else if mode == "recover-kopia-password" {
+		fmt.Println("OPENBAO_KOPIA_CREDENTIAL=READY")
 	} else {
 		fmt.Printf("OPENBAO_BACKUP_RESTORE=PASS records=%d version=%s\n", len(credentialPaths), serverVersion)
 	}

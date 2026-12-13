@@ -233,6 +233,30 @@ live Cloudflare snapshot source.
 
 ## Restore the selected mail bytes
 
+From the approved restore worker, run the native OpenBao-to-Kopia handoff
+with the opened capsule directory and the independently staged tools.
+`TOOLS` contains the executable files `openbao-backup-recovery`, `kopia`
+and `restore-recovery-kopia`. Include their hashes in the generation
+inventory as `kind: tool` entries with those names. The OpenBao image must
+already be available by its pinned digest on the runner's local Docker daemon.
+
+```sh
+bash scripts/restore-recovery-mail.sh "$TRUST" "$CANDIDATE" "$CUTOFF_UTC" \
+  "$GENERATION_SHA256" "$BOOTSTRAP_MEDIA" "$OPENED_HANDOFF" "$VOLATILE_WORKSPACE" \
+  "$ENCRYPTED_STAGE" "$TOOLS"
+```
+
+The worker checks the generation and every executable, then restores the
+admitted Raft snapshot in a fresh network-disabled sandbox. The sandbox
+checks the exact snapshot checksum and reads the repository credential
+across a real seal and unseal cycle to verify the retained key. It reads
+`password` from the fixed OpenBao KV v2 record at
+`infrastructure/velero/repository`. Velero projects this value into its
+Kubernetes Secret as `repository-password`. The sandbox places the value
+in a private tmpfs handoff for Kopia. The worker deletes that handoff
+before reporting `RECOVERY_MAIL=STAGED_BYTES`.
+[OpenBao Raft snapshot API](https://openbao.org/docs/2.6.x/api/system/storage/raft/#force-restore-raft-using-a-snapshot) · [OpenBao KV v2](https://openbao.org/docs/secrets/kv/kv-v2/)
+
 Build and pin the `restore-recovery-kopia` helper and the Kopia release used by
 the Velero data mover. The worker passes the already-admitted candidate and
 generation digest to the helper. It supplies the recovered Kopia password
@@ -255,6 +279,12 @@ refuses an existing destination and preserves the archive. Its
 mailbox verification on the isolated instance.
 
 [Velero snapshot restore implementation](https://github.com/velero-io/velero/blob/v1.18.4/pkg/uploader/kopia/snapshot.go) · [Kopia read-only filesystem connections](https://kopia.io/docs/reference/command-line/common/repository-connect-filesystem/)
+
+On an isolated Linux test host with the pinned image and tools in place,
+`bash scripts/tests/test-restore-recovery-mail.sh "$TOOLS" "$TEST_STORAGE"`
+rehearses the handoff with synthetic data. It verifies the older admitted
+snapshot despite a newer Kopia snapshot in the archive and checks for
+removal of the handoff workspace.
 
 ## External service outages
 

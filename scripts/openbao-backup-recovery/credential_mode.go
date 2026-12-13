@@ -9,6 +9,12 @@ import (
 // credentialMode selects only a declared credential set. Legacy modes remain
 // available to the one-time copy workflow and retained-history recovery.
 func credentialMode(requested string) (string, []string, bool) {
+	switch requested {
+	case "recover-kopia-password":
+		return requested, nil, true
+	case "fixture-kopia":
+		return "fixture", []string{kopiaRepositoryPath}, true
+	}
 	mode := map[string]string{
 		"image": "image", "collect": "collect", "verify": "verify", "fixture": "fixture",
 		"collect-email": "collect", "verify-email": "verify", "fixture-email": "fixture",
