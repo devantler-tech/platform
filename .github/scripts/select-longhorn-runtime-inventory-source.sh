@@ -26,6 +26,22 @@ case "${LONGHORN_V2_OPERATION:-}" in
       refuse 'the exact database proof observation is required'
     observation_input=scripts/resolve-prod-convergence
     ;;
+  observe-v2-database-stream-recovery)
+    [[ "${LONGHORN_V2_DATABASE:-}" =~ ^(substrate-db|kagent-db)$ &&
+      "${LONGHORN_V2_CONFIRM:-}" == "$LONGHORN_V2_OPERATION:$LONGHORN_V2_DATABASE" ]] ||
+      refuse 'the exact streaming recovery source observation is required'
+    ;;
+  backup-v2-database-stream)
+    [[ "${LONGHORN_V2_DATABASE:-}" =~ ^(substrate-db|kagent-db)$ &&
+      "${LONGHORN_V2_CONFIRM:-}" =~ ^backup-v2-database-stream:${LONGHORN_V2_DATABASE}:[0-9a-f]{64}:prod-worker-[123]$ ]] ||
+      refuse 'the exact streaming recovery binding and worker are required'
+    ;;
+  retire-unstarted-v2-database-stream)
+    uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+    [[ "${LONGHORN_V2_DATABASE:-}" =~ ^(substrate-db|kagent-db)$ &&
+      "${LONGHORN_V2_CONFIRM:-}" =~ ^retire-unstarted-v2-database-stream:${LONGHORN_V2_DATABASE}:[1-9][0-9]{0,18}:[a-f0-9]{40}:${uid_re}$ ]] ||
+      refuse 'the exact unstarted streaming recovery journal is required'
+    ;;
   observe-rustfs-v2)
     [[ -z "${LONGHORN_V2_NODE:-}" && -z "${LONGHORN_V2_DATABASE:-}" &&
       "${LONGHORN_V2_CONFIRM:-}" == observe-rustfs-v2 ]] ||
@@ -107,6 +123,20 @@ else
         k8s/bases/infrastructure/coroot k8s/bases/infrastructure/controllers/coroot
         k8s/bases/infrastructure/controllers/cilium k8s/bases/infrastructure/controllers/velero
         k8s/bases/infrastructure/velero k8s/providers/hetzner/infrastructure)
+      ;;
+    observe-v2-database-stream-recovery | backup-v2-database-stream | retire-unstarted-v2-database-stream)
+      storage_inputs=(scripts/resolve-prod-convergence ksail.prod.yaml talos
+        k8s/bases/components/longhorn-platform-runtime k8s/bases/components/longhorn-v2-only
+        k8s/clusters/base k8s/clusters/prod k8s/bases/infrastructure/cluster-policies
+        k8s/bases/infrastructure/substrate k8s/bases/infrastructure/kagent
+        k8s/bases/infrastructure/controllers/cloudnative-pg k8s/bases/infrastructure/controllers/cilium
+        k8s/bases/infrastructure/controllers/substrate k8s/bases/infrastructure/controllers/kagent
+        k8s/providers/hetzner/infrastructure/kustomization.yaml
+        k8s/providers/hetzner/infrastructure/controllers/kustomization.yaml
+        k8s/providers/hetzner/infrastructure/controllers/cilium
+        k8s/providers/hetzner/infrastructure/controllers/longhorn
+        k8s/providers/hetzner/infrastructure/substrate k8s/providers/hetzner/infrastructure/kagent
+        k8s/providers/hetzner/infrastructure/cluster-policies)
       ;;
   esac
   checkout_git diff --quiet --no-ext-diff "$original" "$current" -- \

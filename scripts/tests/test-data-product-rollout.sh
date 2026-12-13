@@ -33,6 +33,8 @@ readonly index child chart root_digest
 real_jq="$(command -v jq)"
 real_yq="$(command -v yq)"
 readonly real_jq real_yq
+public_probe="$scratch/data-product-http.sh"
+yq -er '.data["data-product-http.sh"]' "$root_dir/k8s/bases/apps/tests/data-product/config-map.yaml" >"$public_probe"
 
 # Exercise setup consuming the total deadline separately from cleanup of a
 # plugin that really started. A one-second whole-script budget can expire in
@@ -74,7 +76,7 @@ chmod +x "${scratch}/bin/jq"
 # fetch/remaining functions must refuse its retry; no production seam is added.
 # Other fixtures retain the real clock, including preflight and child cleanup.
 cat >"${scratch}/deadline-clock.sh" <<'SH'
-if [[ "$0" == "$ROLLOUT_FIXTURE_SCRIPT" ]]; then
+if [[ "$0" == "$PUBLIC_PROBE_SCRIPT" ]]; then
   set -T
   trap 'if [[ -f "$FIXTURE/public-deadline" && -n "${deadline:-}" ]]; then SECONDS=$((deadline - 1)); else SECONDS=0; fi' DEBUG
 fi
@@ -85,9 +87,6 @@ SH
 cat >"${scratch}/bin/yq" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ $# == 3 && "$1" == -er && "$3" == "$PUBLIC_PROBE_CONFIG" ]]; then
-  exec "$REAL_YQ" "$@"
-fi
 [[ $# == 3 && "$1" == -o=json ]] || exit 91
 if [[ "$3" == "$EXPECTED_PROBE_FILE" ]]; then
   [[ "$2" == '.spec.template.spec.containers' ]] || exit 91
@@ -142,6 +141,10 @@ def route($suffix;$host;$backend): {apiVersion:"gateway.networking.k8s.io/v1",ki
   spec:{parentRefs:[{name:"platform",namespace:"kube-system",sectionName:"https"}],hostnames:[$host+".example.com"],rules:[{matches:[{path:{type:"PathPrefix",value:"/"}}],backendRefs:[$backend],filters:(if $suffix == "registry" then [] else [{type:"RequestHeaderModifier",requestHeaderModifier:{remove:["Cookie","Authorization"]}}] end)}]},
   status:{parents:[{parentRef:{group:"gateway.networking.k8s.io",kind:"Gateway",name:"platform",namespace:"kube-system",sectionName:"https"},controllerName:"io.cilium/gateway-controller",conditions:[condition("Accepted"),condition("ResolvedRefs")]}]}};
 {infrastructure:{apiVersion:"kustomize.toolkit.fluxcd.io/v1",kind:"Kustomization",metadata:meta("infrastructure";"flux-system"),spec:{suspend:false,sourceRef:{kind:"OCIRepository",name:"flux-system"}},status:{observedGeneration:3,conditions:[condition("Ready")],lastAppliedRevision:("latest@"+$root_digest)}},
+ "apps-tests":{apiVersion:"kustomize.toolkit.fluxcd.io/v1",kind:"Kustomization",metadata:meta("apps-tests";"flux-system"),
+   spec:{sourceRef:{kind:"OCIRepository",name:"flux-system"}},status:{observedGeneration:3,conditions:[condition("Ready")],
+     lastAppliedRevision:("latest@"+$root_digest),lastAttemptedRevision:("latest@"+$root_digest),
+     inventory:{entries:[{id:"testkube_platform-data-product-e2e_testworkflows.testkube.io_TestWorkflow",v:"v1"}]}}},
  root:{apiVersion:"source.toolkit.fluxcd.io/v1",kind:"OCIRepository",metadata:meta("flux-system";"flux-system"),spec:{suspend:false,verify:root_verify},status:{observedGeneration:3,conditions:[condition("Ready"),condition("SourceVerified")],artifact:{revision:("latest@"+$root_digest),digest:("sha256:"+([range(64)|"e"]|join("")))}}},
  chart:{apiVersion:"source.toolkit.fluxcd.io/v1",kind:"OCIRepository",metadata:meta("data-product-controller";"data-product-controller"),spec:{suspend:false,url:"oci://ghcr.io/devantler-tech/charts/khoist",ref:{digest:$chart},verify:chart_verify},status:{observedGeneration:3,conditions:[condition("Ready"),condition("SourceVerified")],artifact:{revision:$chart,digest:("sha256:"+([range(64)|"e"]|join("")))}}},
  product:{apiVersion:"data.devantler.tech/v1alpha1",kind:"DataProduct",metadata:meta("harbour-observations";"data-product-controller"),spec:{outputs:[{name:"observations",url:"https://harbour-data.example.com/api/observations",contractUrl:"https://harbour-data.example.com/openapi.json"}]},status:{observedGeneration:3,conditions:[condition("Ready")]}},
@@ -196,12 +199,71 @@ set -euo pipefail
 trap 'result=$?; if ((result != 0)); then printf "%s\n" "$result" >>"$FIXTURE/read-failures"; fi' EXIT
 [[ "$1" == --kubeconfig && "$2" == "$KUBECONFIG" && "$3 $4 $5" == '--context synthetic-ci --namespace' ]] || exit 91
 namespace=$6
-[[ "$7" == --request-timeout && "$8" =~ ^[1-5]s$ && "$9" == get ]] || exit 92
+[[ "$7" == --request-timeout && "$8" =~ ^([1-5]|15)s$ ]] || exit 92
+verb=$9
 shift 9
+if [[ "$namespace" == testkube ]]; then
+  runner=/api/v1/namespaces/testkube/services/testkube-api-server:8088/proxy/v1
+  executions="$runner/test-workflows/platform-data-product-e2e/executions"
+  if [[ "$verb" == proxy ]]; then
+    [[ "$1 $2 $3" == "--address=127.0.0.1 --port=0 --accept-paths=^${executions}\$" ]] || exit 92
+    printf 'Starting to serve on 127.0.0.1:30887\n'
+    exec sleep 30
+  fi
+  path=$2
+  [[ "$1" == --raw ]] || exit 92
+  id=1234567890abcdefabcdefab
+  execution="$FIXTURE/testkube"
+  request="$execution/request.json"
+  result="$execution/result.json"
+  receipt="$execution/public-result.json"
+  case "$verb $path" in
+    "get $executions?tagSelector=deployment-id%3D100-1-deploy-prod&pageSize=10")
+      if [[ "${MODE:-}" == existing-execution || "${MODE:-}" == recovery-job ]]; then
+        jq -c '{results:[{name:"platform-data-product-e2e-1",
+          tags:{"deployment-id":"100-1-deploy-prod","flux-revision":.status.lastAppliedRevision}}]}' "$FIXTURE/apps-tests.json"
+      elif [[ "${MODE:-}" == existing-other-revision ]]; then
+        printf '{"results":[{"tags":{"deployment-id":"100-1-deploy-prod","flux-revision":"latest@sha256:%064d"}}]}\n' 0
+      else
+        printf '{"results":[]}\n'
+      fi ;;
+    "get $executions?tagSelector=deployment-id%3D100-1-heal-prod-on-failure&pageSize=10")
+      [[ "${MODE:-}" == recovery-job ]] || exit 92
+      printf '{"results":[]}\n' ;;
+    "create $executions")
+      [[ "$3" == -f ]] || exit 92
+      printf 'submitted\n' >>"$FIXTURE/testkube-submissions"
+      [[ ! -e "$request" ]] || exit 92
+      mkdir "$execution"
+      cp "$4" "$request"
+      deployment=100-1-deploy-prod
+      if [[ "${MODE:-}" == recovery-job ]]; then deployment=100-1-heal-prod-on-failure; fi
+      jq -e --arg deploy "$deployment" '.config.domain=="example.com" and .config.revision==.tags["flux-revision"]
+        and .tags.origin=="protected-deploy" and .tags["deployment-id"]==$deploy' "$request" >/dev/null || exit 92
+      if [[ "${MODE:-}" == lost-response ]]; then exit 1; fi
+      revision=$(jq -er '.config.revision' "$request")
+      verdict=passed
+      TESTED_REVISION="$revision" bash "$PUBLIC_PROBE_SCRIPT" platform.devantler.tech \
+        "$(jq -er '.config.ksailReleases' "$request")" "$(jq -er '.config.publisherReview' "$request")" \
+        "$receipt" >"$execution/runner.log" 2>&1 || verdict=failed
+      jq -c --arg id "$id" --arg status "$verdict" '{
+        id:$id,name:"platform-data-product-e2e-1",tags,workflow:{name:"platform-data-product-e2e",namespace:"testkube"},result:{status:$status}
+      }' "$request" >"$result"
+      jq -c '.result.status="queued"' "$result" ;;
+    "get $executions/$id")
+      if [[ "${MODE:-}" == wrong-execution ]]; then jq -c '.tags["deployment-id"]="100-1-heal-prod-on-failure"' "$result"; else cat "$result"; fi ;;
+    "get $runner/test-workflow-executions/$id/artifacts/public-result.json")
+      if [[ "${MODE:-}" == stale-receipt ]]; then jq -c '.revision="latest@sha256:stale"' "$receipt"; else cat "$receipt"; fi ;;
+    *) exit 92 ;;
+  esac
+  exit
+fi
+[[ "$verb" == get ]] || exit 92
 resource=$1 name=${2:-}
 key=''
 case "$namespace:$resource:$name" in
   flux-system:kustomizations.kustomize.toolkit.fluxcd.io:infrastructure) key=infrastructure ;;
+  flux-system:kustomizations.kustomize.toolkit.fluxcd.io:apps-tests) key=apps-tests ;;
   flux-system:ocirepositories.source.toolkit.fluxcd.io:flux-system) key=root ;;
   data-product-controller:ocirepositories.source.toolkit.fluxcd.io:data-product-controller) key=chart ;;
   data-product-controller:helmreleases.helm.toolkit.fluxcd.io:data-product-controller) key=helm ;;
@@ -296,15 +358,10 @@ fi
 count=0
 [[ ! -f "$FIXTURE/$key.count" ]] || count=$(cat "$FIXTURE/$key.count")
 count=$((count + 1)); printf '%s\n' "$count" >"$FIXTURE/$key.count"
-# The second and later reads return the changed object; in flap mode only every
-# other read does, so no two snapshots in a row ever agree. An object with a
-# second change returns it from the fourth read on, so the second pair differs
-# from the first for another reason and only the third pair agrees.
+# The second read can return an object changed during the Testkube execution.
 snapshot_mode=${MODE:-}
 [[ "$snapshot_mode" != flap-public-failure ]] || snapshot_mode=flap
-if [[ "$snapshot_mode" != flap && -f "$FIXTURE/after2/$key.json" ]] && ((count >= 4)); then
-  response="$FIXTURE/after2/$key.json"
-elif [[ -f "$FIXTURE/after/$key.json" ]] && { { [[ "$snapshot_mode" == flap ]] && ((count % 2 == 0)); } || { [[ "$snapshot_mode" != flap ]] && ((count >= 2)); }; }; then
+if [[ -f "$FIXTURE/after/$key.json" ]] && { { [[ "$snapshot_mode" == flap ]] && ((count % 2 == 0)); } || { [[ "$snapshot_mode" != flap ]] && ((count >= 2)); }; }; then
   response="$FIXTURE/after/$key.json"
 else
   response="$FIXTURE/$key.json"
@@ -319,6 +376,21 @@ cat >"${scratch}/bin/curl" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "$1" == --disable ]] || exit 91
+if [[ "${*: -1}" == http://127.0.0.1:30887/* ]]; then
+  endpoint=${*: -1}
+  endpoint=${endpoint#http://127.0.0.1:30887}
+  request=
+  while (($#)); do
+    if [[ "$1" == --header && "$2" == 'Content-Type: application/json' && "$3" == --data-binary ]]; then
+      request=$4
+      break
+    fi
+    shift
+  done
+  [[ "$request" == @/* ]] || exit 91
+  exec kubectl --kubeconfig "$KUBECONFIG" --context synthetic-ci --namespace testkube --request-timeout 5s \
+    create --raw "$endpoint" -f "${request#@}"
+fi
 shift
 headers='' body='' url='' cookie=0 authorization=0 proto=0 proxy=0 transfer_seconds=0
 while (($#)); do
@@ -338,6 +410,7 @@ while (($#)); do
   esac
 done
 [[ "$cookie:$authorization:$proto:$proxy" == 1:1:1:1 && -n "$headers" && -n "$body" ]] || exit 100
+url=${url/.platform.devantler.tech/.example.com}
 printf '%s\n' "$url" >>"$FIXTURE/urls"
 storage_dir=$(dirname "$body")
 if [[ "${MODE:-}" == unsafe-storage ]]; then chmod 755 "$storage_dir"; fi
@@ -419,7 +492,6 @@ case "${MODE:-}" in
     fi
     ;;
   dropped-at-deadline) : >"$FIXTURE/public-deadline"; printf '000'; exit 56 ;;
-  slow-public) sleep 0.55 ;;
   connection-reset) printf '000'; printf 'PRIVATE-ERROR-CANARY: private upstream\n' >&2; exit 56 ;;
   invalid-http-status) printf '503PRIVATE-ERROR-CANARY'; exit 0 ;;
   dns-failure) printf 'PRIVATE-ERROR-CANARY: private resolver\n' >&2; exit 6 ;;
@@ -469,18 +541,18 @@ run_case() {
     cp "${scratch}/healthy/"*.json "$fixture/"
   }
   if [[ $# -lt 4 && "$expected" != pass && "$mode" != http-failure && "$mode" != redirect && "$mode" != *csp && "$mode" != wrong-body && "$mode" != wrong-asset && "$mode" != unsafe-storage ]]; then timeout_seconds=3; fi
-  local probe_runtime="$child" shell_init=''
+  local probe_runtime="$child" shell_init='' deployment_id=100-1-deploy-prod
   if [[ "$mode" == dropped-at-deadline ]]; then shell_init="${scratch}/deadline-clock.sh"; fi
+  if [[ "$mode" == recovery-job ]]; then deployment_id=100-1-heal-prod-on-failure; fi
   if [[ -f "$fixture/expected-probe-runtime" ]]; then probe_runtime=$(cat "$fixture/expected-probe-runtime"); fi
   PATH="${scratch}/bin:$PATH" REAL_JQ="$real_jq" REAL_YQ="$real_yq" FIXTURE="$fixture" MODE="$mode" KUBECONFIG="${scratch}/kubeconfig" \
-    PUBLIC_PROBE_CONFIG="${root_dir}/k8s/bases/apps/tests/data-product/config-map.yaml" \
-    BASH_ENV="$shell_init" ROLLOUT_FIXTURE_SCRIPT="$script" \
+    PUBLIC_PROBE_SCRIPT="$public_probe" BASH_ENV="$shell_init" \
     EXPECTED_HELM_FILE="${root_dir}/k8s/bases/infrastructure/controllers/khoist/helm-release.yaml" \
     EXPECTED_CHART_FILE="${root_dir}/k8s/bases/infrastructure/controllers/khoist/oci-repository.yaml" \
     EXPECTED_PUBLISHER_FILE="${root_dir}/k8s/bases/infrastructure/controllers/khoist/deployment-publisher-review.yaml" \
     EXPECTED_PROBE_FILE="${root_dir}/k8s/bases/infrastructure/controllers/khoist/deployment-contract-probe.yaml" \
     bash "$script" --context synthetic-ci --domain example.com --image-digest "$index" \
-    --runtime-digest "$child" --probe-runtime-digest "$probe_runtime" --chart-digest "$chart" --root-digest "$root_digest" --root-verify-file "${scratch}/root-verify.json" --timeout "$timeout_seconds" \
+    --runtime-digest "$child" --probe-runtime-digest "$probe_runtime" --chart-digest "$chart" --root-digest "$root_digest" --root-verify-file "${scratch}/root-verify.json" --deployment-id "$deployment_id" --timeout "$timeout_seconds" \
     >"$fixture/stdout" 2>"$fixture/stderr" || result=$?
   if [[ "$expected" == pass ]]; then
     local expected_state expected_pods public_count ksail publisher
@@ -581,16 +653,19 @@ run_case() {
         (.failure == "public_contract_incomplete" or
           ($reason == "request_timeout" and .failure == "deadline_exceeded")) and .phase == "public_contract" and
         .role == $role and .reason == $reason' "$fixture/stdout" >/dev/null ||
-        fail "$name: refusal omitted the safe public phase, role or reason"
+        fail "$name: refusal omitted the safe public phase, role or reason ($(jq -c '{failure,phase,role,reason}' "$fixture/stdout"))"
     fi
     if [[ "$mode" == unsafe-storage ]]; then
       jq -e '.failure == "public_contract_incomplete"' "$fixture/stdout" >/dev/null || fail "$name: unsafe permissions were not refused during public checks"
     fi
     if [[ "$name" == changed-* ]]; then
-      [[ -f "$fixture/urls" && $(wc -l <"$fixture/urls") -eq "$expected_urls" ]] || fail "$name: the public checks were not repeated for every snapshot pair"
+      [[ -f "$fixture/urls" && $(wc -l <"$fixture/urls") -eq "$expected_urls" ]] || fail "$name: a changed rollout did not make exactly one test pass"
       jq -e --arg key "${name#changed-}" '.failure == "rollout_changed" and (.changed | type == "array" and length > 0 and any(.[]; . == $key or startswith($key + ".")))' "$fixture/stdout" >/dev/null ||
         fail "$name: the refusal did not name the object that kept changing"
     fi
+  fi
+  if [[ -f "$fixture/testkube-submissions" ]]; then
+    [[ $(wc -l <"$fixture/testkube-submissions") -eq 1 ]] || fail "$name: submitted more than one Testkube execution"
   fi
   if [[ "$mode" == preflight-timeout || "$mode" == hang ]]; then
     jq -e '.failure == "deadline_exceeded"' "$fixture/stdout" >/dev/null || fail "$name: wrong timeout failure"
@@ -611,9 +686,31 @@ run_case() {
 # A failed public request must identify its numeric cause without exposing
 # response data. Missing diagnostics make unrelated production evictions opaque.
 run_case receipt-http-failure fail http-failure 15
+jq -e '.testkubeExecution == "1234567890abcdefabcdefab"' "${scratch}/receipt-http-failure/stdout" >/dev/null ||
+  fail 'HTTP refusal lost the Testkube execution identity'
 jq -e '.httpStatus == 503 and .curlExit == 0' "${scratch}/receipt-http-failure/stdout" >/dev/null ||
   fail 'HTTP refusal lost its numeric status or curl exit'
 [[ $(wc -l <"${scratch}/receipt-http-failure/urls") -eq 1 ]] || fail 'HTTP refusal was retried'
+for mode in existing-execution existing-other-revision lost-response wrong-execution stale-receipt; do
+  run_case "$mode" fail "$mode" 15
+  jq -e '.failure == "public_contract_incomplete"' "${scratch}/$mode/stdout" >/dev/null ||
+    fail "$mode: the gate accepted an execution it could not bind"
+done
+[[ ! -e "${scratch}/existing-execution/testkube-submissions" ]] ||
+  fail 'an existing execution was submitted again'
+[[ ! -e "${scratch}/existing-other-revision/testkube-submissions" ]] ||
+  fail 'a deployment with an existing execution submitted another after a revision change'
+[[ -s "${scratch}/lost-response/testkube-submissions" ]] ||
+  fail 'the ambiguous response fixture never submitted'
+run_case recovery-job pass recovery-job
+[[ -s "${scratch}/recovery-job/testkube-submissions" ]] ||
+  fail 'a candidate in the same workflow attempt prevented the recovery job from submitting'
+mkdir "${scratch}/stale-stage"
+cp "${scratch}/healthy/"*.json "${scratch}/stale-stage/"
+jq '.status.lastAppliedRevision="latest@sha256:stale"' "${scratch}/healthy/apps-tests.json" >"${scratch}/stale-stage/apps-tests.json"
+run_case stale-stage fail '' 12
+[[ ! -e "${scratch}/stale-stage/testkube-submissions" ]] ||
+  fail 'a stale Flux test stage could submit a workflow'
 run_case receipt-connection-reset fail connection-reset 15
 jq -e '.httpStatus == 0 and .curlExit == 56' "${scratch}/receipt-connection-reset/stdout" >/dev/null ||
   fail 'transport refusal lost its numeric curl exit'
@@ -699,14 +796,13 @@ run_case initial-malformed fail '' 10
 jq -e '.failure=="deadline_exceeded" and .phase=="initial_readiness" and .role=="snapshot" and .reason=="observation_invalid"' \
   "${scratch}/initial-malformed/stdout" >/dev/null || fail 'initial-malformed: invalid observation was not classified safely'
 
-# A failed endpoint check is not attributable when every snapshot pair moves,
-# including the final pair. Reach all three pairs before judging the refusal.
+# A failed endpoint check is not attributable if its rollout changed.
 mkdir -p "${scratch}/final-moving-public/after"
 cp "${scratch}/healthy/"*.json "${scratch}/final-moving-public/"
 jq '.metadata.labels.settled="yes"' "${scratch}/healthy/infrastructure.json" >"${scratch}/final-moving-public/after/infrastructure.json"
 run_case final-moving-public fail flap-public-failure 20
-[[ $(cat "${scratch}/final-moving-public/infrastructure.count") == 6 && $(wc -l <"${scratch}/final-moving-public/urls") -eq 3 ]] ||
-  fail 'final-moving-public: did not reach three moving pairs with failed public checks'
+[[ $(cat "${scratch}/final-moving-public/infrastructure.count") == 2 && $(wc -l <"${scratch}/final-moving-public/urls") -eq 1 ]] ||
+  fail 'final-moving-public: did not finish one test between two snapshots'
 jq -e '.failure == "rollout_changed" and .changed == ["infrastructure.metadata.labels"] and (has("phase") or has("role") or has("reason")) == false' "${scratch}/final-moving-public/stdout" >/dev/null ||
   fail 'final-moving-public: final moving snapshot retained an unvalidated public failure'
 for mode in dns-failure tls-failure tls-handshake-failure; do
@@ -724,8 +820,8 @@ jq -e '.reason == "http_status" and .httpStatus == 522 and .curlExit == 0' "${sc
 run_case request-timeout fail request-timeout 15
 [[ $(wc -l <"${scratch}/request-timeout/urls") -eq 2 ]] || fail 'request-timeout: a timed-out request was not retried exactly once'
 jq -e '.curlExit == 28' "${scratch}/request-timeout/stdout" >/dev/null || fail 'request-timeout: the refusal lost its curl exit'
-run_case transfer-timeout fail transfer-timeout 15
-jq -e '(.publicStartedAfterSeconds | type == "number" and . >= 0) and .attempt == 1' "${scratch}/transfer-timeout/stdout" >/dev/null ||
+run_case transfer-timeout fail transfer-timeout 30
+jq -e '(.publicStartedAfterSeconds | type == "number" and . >= 0) and (.testkubeExecution | type == "string")' "${scratch}/transfer-timeout/stdout" >/dev/null ||
   fail 'transfer-timeout: the refusal did not say when the public pass began'
 
 # A starved control spent its whole budget before any snapshot was judged: it has
@@ -911,15 +1007,12 @@ require_rejection withdrawn-release-still-registered 3
 for mode in release-forbidden release-partial-forbidden release-null release-malformed; do
   run_case "$mode" fail "$mode" 3
 done
-mkdir -p "${scratch}/withdrawal-settles/after" "${scratch}/withdrawal-settles/after2"
+mkdir -p "${scratch}/withdrawal-settles/after"
 cp "${scratch}/healthy/"*.json "${scratch}/withdrawal-settles/"
 jq '.metadata.name="ksail-releases"' "${scratch}/healthy/product.json" >"${scratch}/withdrawal-settles/after/release-product.json"
-printf 'null\n' >"${scratch}/withdrawal-settles/after2/release-product.json"
-expected_urls=22
-run_case withdrawal-settles pass slow-public 45
-expected_urls=11
-jq -e '.retaken==1 and (.settled|index("release-product")!=null)' "${scratch}/withdrawal-settles/stdout" >/dev/null ||
-  fail 'withdrawal changed during public checks without a retaken snapshot'
+run_case withdrawal-settles fail '' 15
+jq -e '.failure == "rollout_changed" and any(.changed[]; startswith("release-product"))' "${scratch}/withdrawal-settles/stdout" >/dev/null ||
+  fail 'withdrawal during the Testkube run did not refuse the changed rollout'
 
 mkdir "${scratch}/declared-activation-but-live-dormant"
 cp "${scratch}/healthy/"*.json "${scratch}/declared-activation-but-live-dormant/"
@@ -1044,11 +1137,9 @@ expected_urls=11
 mkdir -p "${scratch}/active-settled-label/after"
 cp "${scratch}/active/"*.json "${scratch}/active-settled-label/"
 jq '.metadata.labels.settled="yes"' "${scratch}/active/infrastructure.json" >"${scratch}/active-settled-label/after/infrastructure.json"
-expected_urls=22
-run_case active-settled-label pass
-expected_urls=11
-jq -e '.retaken == 1 and .settled == ["infrastructure.metadata.labels"]' "${scratch}/active-settled-label/stdout" >/dev/null ||
-  fail 'active-settled-label: the active report did not name the change that settled'
+run_case active-settled-label fail '' 15
+jq -e '.failure == "rollout_changed" and .changed == ["infrastructure.metadata.labels"]' "${scratch}/active-settled-label/stdout" >/dev/null ||
+  fail 'active-settled-label: the active rollout refusal did not name the change'
 # active_mutation verifies that an active-profile mutation reaches snapshot rejection.
 # active_mutation_impl checks one private copy of the active declaration and workload fixtures.
 active_mutation_impl() {
@@ -1196,37 +1287,19 @@ for key in infrastructure chart helm deployment-publisher-review route-publisher
   cp "${scratch}/healthy/"*.json "${scratch}/$name/"
   jq 'if .kind == "PodList" then .items[5].metadata.uid="recreated-uid" else .metadata.uid="recreated-uid" end' \
     "${scratch}/healthy/$key.json" >"${scratch}/$name/after/$key.json"
-  expected_urls=33
   run_case "$name" fail flap 60
-  expected_urls=11
 done
-# A change that happens once and then holds is an ordinary reconcile, not a
-# moving rollout: the pair is retaken, public checks included, and accepted.
+# A change during the run cannot prove which revision served the HTTP checks.
 mkdir -p "${scratch}/settled-label/after"
 cp "${scratch}/healthy/"*.json "${scratch}/settled-label/"
 jq '.metadata.labels.settled="yes"' "${scratch}/healthy/infrastructure.json" >"${scratch}/settled-label/after/infrastructure.json"
-expected_urls=22
-run_case settled-label pass
-expected_urls=11
-# The accepted report says a pair was retaken and names what had moved, so the
-# cause of a settled difference can be read from a deploy that passed (#4545).
-jq -e '.retaken == 1 and .settled == ["infrastructure.metadata.labels"]' "${scratch}/settled-label/stdout" >/dev/null ||
-  fail 'settled-label: the accepted report did not name the change that settled'
-# Two different objects moving in turn are both named, in a report that still
-# passes because the third pair agreed.
-mkdir -p "${scratch}/settled-twice/after" "${scratch}/settled-twice/after2"
-cp "${scratch}/healthy/"*.json "${scratch}/settled-twice/"
-jq '.metadata.labels.settled="yes"' "${scratch}/healthy/infrastructure.json" >"${scratch}/settled-twice/after/infrastructure.json"
-jq '.metadata.labels.settled="yes"' "${scratch}/healthy/product.json" >"${scratch}/settled-twice/after2/product.json"
-expected_urls=33
-run_case settled-twice pass '' 60
-expected_urls=11
-jq -e '.retaken == 2 and .settled == ["infrastructure.metadata.labels","product.metadata.labels"]' "${scratch}/settled-twice/stdout" >/dev/null ||
-  fail 'settled-twice: the accepted report did not name every change that settled'
-# A rollout that never moved reports neither field: their presence is the signal.
+run_case settled-label fail '' 15
+jq -e '.failure == "rollout_changed" and .changed == ["infrastructure.metadata.labels"]' "${scratch}/settled-label/stdout" >/dev/null ||
+  fail 'settled-label: the rollout refusal did not name the change'
+# The accepted gate identifies the execution between its snapshots.
 run_case first-pair-agreed pass
-jq -e '(has("retaken") or has("settled")) == false' "${scratch}/first-pair-agreed/stdout" >/dev/null ||
-  fail 'first-pair-agreed: a rollout that never moved was reported as retaken'
+jq -e '.testkubeExecution == "1234567890abcdefabcdefab"' "${scratch}/first-pair-agreed/stdout" >/dev/null ||
+  fail 'first-pair-agreed: the receipt did not identify its Testkube execution'
 # The same change is still refused when the state it settles into is wrong.
 mkdir -p "${scratch}/settled-wrong/after"
 cp "${scratch}/healthy/"*.json "${scratch}/settled-wrong/"
@@ -1234,31 +1307,27 @@ jq '.status.conditions[0].status="False"' "${scratch}/healthy/infrastructure.jso
 # Reach both snapshots before testing the retained change name. A three-second
 # budget can expire during the first collection on a loaded runner.
 run_case settled-wrong fail '' 15
-jq -e '.failure == "deadline_exceeded" and .changed == ["infrastructure.status.conditions"]' "${scratch}/settled-wrong/stdout" >/dev/null ||
+jq -e '.failure == "rollout_changed" and .changed == ["infrastructure.status.conditions"]' "${scratch}/settled-wrong/stdout" >/dev/null ||
   fail 'settled-wrong: a rollout that settled into a wrong state was not refused with the change named'
-# Public checks that fail once while the rollout moves are retaken with it.
+# Public checks that fail while the rollout moves cannot judge that rollout.
 mkdir -p "${scratch}/moving-public/after"
 cp "${scratch}/healthy/"*.json "${scratch}/moving-public/"
 jq '.metadata.labels.settled="yes"' "${scratch}/healthy/infrastructure.json" >"${scratch}/moving-public/after/infrastructure.json"
-expected_urls=12
-run_case moving-public pass flaky-public
-expected_urls=11
-jq -e '.retaken == 1 and .settled == ["infrastructure.metadata.labels"]' "${scratch}/moving-public/stdout" >/dev/null ||
-  fail 'moving-public: the accepted report did not name the change that settled'
+run_case moving-public fail flaky-public 15
+jq -e '.failure == "rollout_changed" and .changed == ["infrastructure.metadata.labels"]' "${scratch}/moving-public/stdout" >/dev/null ||
+  fail 'moving-public: the rollout refusal did not name the change'
 # Against a rollout that holds still, one failed public check refuses the deploy.
 # This reason requires a failed public request and two complete snapshots.
 run_case still-public fail flaky-public 15
 jq -e '.failure == "public_contract_incomplete" and has("changed") == false' "${scratch}/still-public/stdout" >/dev/null ||
   fail 'still-public: a failed public check against an unchanged rollout was not refused as such'
-# A public failure seen against a pair that then moved belongs to that abandoned
-# attempt. When the retaken rollout never becomes acceptable, the deadline refusal
-# names the change and must not carry the discarded attempt's public role.
+# A public failure seen against a moving rollout must not determine its verdict.
 mkdir -p "${scratch}/moved-then-wrong-public/after"
 cp "${scratch}/healthy/"*.json "${scratch}/moved-then-wrong-public/"
 jq '.status.conditions[0].status="False"' "${scratch}/healthy/infrastructure.json" >"${scratch}/moved-then-wrong-public/after/infrastructure.json"
 run_case moved-then-wrong-public fail flaky-public 15
-jq -e '.failure == "deadline_exceeded" and .changed == ["infrastructure.status.conditions"] and .phase=="rollout_stability" and .role=="infrastructure" and .reason=="predicate_not_ready"' "${scratch}/moved-then-wrong-public/stdout" >/dev/null ||
-  fail 'moved-then-wrong-public: a deadline after a moved rollout carried the abandoned public failure'
+jq -e '.failure == "rollout_changed" and .changed == ["infrastructure.status.conditions"] and (has("phase") or has("role") or has("reason")) == false' "${scratch}/moved-then-wrong-public/stdout" >/dev/null ||
+  fail 'moved-then-wrong-public: a changed rollout carried the discarded public failure'
 mutate_case foreign-source-ref infrastructure '.spec.sourceRef.name="foreign"' 3
 mutate_case foreign-source-namespace infrastructure '.spec.sourceRef.namespace="foreign"' 3
 mutate_case helm-still-owned-by-apps helm '.metadata.labels["kustomize.toolkit.fluxcd.io/name"]="apps"' 3

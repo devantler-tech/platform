@@ -6,7 +6,7 @@ metadata:
 data:
   data-product-http.sh: |
     #!/usr/bin/env bash
-    # Shared public HTTP contract used by the rollout gate and Testkube.
+    # Public HTTP contract executed by the Testkube workflow.
 
     # refuse_public records fixed identifiers and optional numeric diagnostics.
     # Normalize curl's output before writing the single-line private record: an
@@ -186,6 +186,7 @@ data:
       domain=$1
       expected_releases=$2
       expected_publisher=$3
+      receipt=$4
       [[ "$domain" == platform.devantler.tech ]]
       [[ "$expected_releases" =~ ^(true|false)$ && "$expected_publisher" =~ ^(true|false)$ ]]
 
@@ -193,12 +194,22 @@ data:
       trap 'rm -rf -- "$scratch"' EXIT
       readonly deadline=$((SECONDS + 90)) fetch_seconds=9
 
+      write_receipt() {
+        local diagnostic='' retries=0
+        if [[ -s "$scratch/public-failure" ]]; then diagnostic=$(<"$scratch/public-failure"); fi
+        if [[ -s "$scratch/public-retries" ]]; then retries=$(wc -l <"$scratch/public-retries"); fi
+        jq -cn --arg revision "$TESTED_REVISION" --arg verdict "$1" --arg diagnostic "$diagnostic" \
+          --argjson retries "$((retries))" \
+          '{revision:$revision,verdict:$verdict,diagnostic:$diagnostic,publicRetries:$retries}' >"$receipt"
+      }
+
       fail() {
         printf 'FAIL: public data product checks ended with %s\n' "$1" >&2
         if [[ -s "$scratch/public-failure" ]]; then
           # The shared probe writes a fixed check name, cause, and numeric statuses.
           cat "$scratch/public-failure" >&2
         fi
+        write_receipt failed
         exit 1
       }
 
@@ -208,6 +219,7 @@ data:
       }
 
       public_checks || fail public_contract_incomplete
+      write_receipt passed
       printf 'PASS: public Harbour observations, KSail releases (enabled=%s), and Publisher Review (enabled=%s)\n' \
         "$expected_releases" "$expected_publisher"
     fi
