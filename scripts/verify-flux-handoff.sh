@@ -4,7 +4,7 @@
 set -euo pipefail
 
 if [[ ($# != 2 && $# != 3) || ("$1" != before-publish && "$1" != after-reconcile) ]]; then
-  printf 'Usage: %s <before-publish|after-reconcile> <snapshot-file> [agents|infrastructure-tenants]\n' "$0" >&2
+  printf 'Usage: %s <before-publish|after-reconcile> <snapshot-file> [agents|infrastructure-tenants|testkube]\n' "$0" >&2
   exit 2
 fi
 
@@ -299,6 +299,7 @@ fi
 case "${3:-agents}" in
   agents) cohorts=(kagent-crds substrate-crds agents) ;;
   infrastructure-tenants) cohorts=(infrastructure-tenants openbao-provider-credentials) ;;
+  testkube) cohorts=(testkube) ;;
   *)
     printf "Unknown Flux handoff group\n" >&2
     exit 2
@@ -332,6 +333,11 @@ for cohort in "${cohorts[@]}"; do
       stage=infrastructure
       previous_owner=infrastructure-tenants
       ;;
+    testkube)
+      source=k8s/providers/hetzner/infrastructure/testkube/runtime
+      stage=infrastructure-services
+      previous_owner=apps
+      ;;
   esac
   if [[ "${phase}" == after-reconcile && "${cohort}" != substrate-crds ]]; then
     kubectl --context admin@prod -n flux-system wait "kustomization/${stage}" \
@@ -340,7 +346,7 @@ for cohort in "${cohorts[@]}"; do
   fi
   : >"${work}/handoff-inventories"
   if [[ "${phase}" == after-reconcile && ("${cohort}" == infrastructure-tenants ||
-    "${cohort}" == openbao-provider-credentials) ]]; then
+    "${cohort}" == openbao-provider-credentials || "${cohort}" == testkube) ]]; then
     # A new owner label can appear before the old Kustomization drops its entry.
     # Read both settled inventories for this revision alongside other possible owners.
     revision="latest@${PLATFORM_MANIFEST_DIGEST}"
@@ -376,7 +382,7 @@ for cohort in "${cohorts[@]}"; do
         # The controllers aggregate supplies this annotation to both CRD bundles.
         desired_protection=disabled
         ;;
-      infrastructure-tenants | openbao-provider-credentials)
+      infrastructure-tenants | openbao-provider-credentials | testkube)
         if [[ "${desired_protection}" != disabled ]]; then
           printf 'Missing rendered pruning protection for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
           exit 1

@@ -34,10 +34,10 @@ commit and verdicts.
 
 The [production test Kustomization](../../k8s/clusters/prod/flux-kustomization-apps-tests.yaml)
 applies the [TestWorkflow and scheduler](../../k8s/providers/hetzner/apps/tests)
-once `apps` is Ready. The `apps` stage includes the
-[Testkube release](../../k8s/providers/hetzner/apps/testkube). Flux waits for an
-authenticated PostgreSQL query and the artifact storage credentials before
-starting the runner.
+once `apps` is Ready. The `infrastructure-services` stage starts the
+[Testkube runner](../../k8s/providers/hetzner/infrastructure/testkube/runtime)
+after `infrastructure` completes an authenticated PostgreSQL query and
+readies the artifact storage credentials.
 
 The production scheduler reads the ready `apps-tests` OCI revision on each
 pass. It submits a run only when Testkube has no execution tagged with that
