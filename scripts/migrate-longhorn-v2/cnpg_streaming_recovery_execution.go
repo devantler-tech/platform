@@ -31,8 +31,8 @@ func authorizeCNPGStreamingRecoveryCopy(getenv func(string) string) (string, str
 	return fields[2], fields[3], authorizeWorkflow(getenv, confirmation)
 }
 
-func copyCNPGStreamingRecovery(ctx context.Context, c client, database, run, source, confirmation, node string) error {
-	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || !retentionDigest.MatchString(confirmation) {
+func copyCNPGStreamingRecovery(ctx context.Context, c client, database, run, source, dispatch, confirmation, node string) error {
+	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || !benchmarkSourcePattern.MatchString(dispatch) || !retentionDigest.MatchString(confirmation) {
 		return errCNPGStreamingRecoveryStage
 	}
 	binding, err := readCNPGStreamingRecoverySource(ctx, c, database, source)
@@ -43,10 +43,10 @@ func copyCNPGStreamingRecovery(ctx context.Context, c client, database, run, sou
 	if err != nil || current != confirmation {
 		return errCNPGStreamingRecoverySource
 	}
-	return runCNPGStreamingRecovery(ctx, c, binding, run, source, node)
+	return runCNPGStreamingRecovery(ctx, c, binding, run, source, dispatch, node)
 }
 
-func runCNPGStreamingRecovery(ctx context.Context, c client, binding cnpgStreamSource, run, source, node string) error {
+func runCNPGStreamingRecovery(ctx context.Context, c client, binding cnpgStreamSource, run, source, dispatch, node string) error {
 	ctx, cancel := context.WithTimeout(ctx, 32*time.Minute)
 	defer cancel()
 	assets, err := renderCNPGStreamingRecoveryAssets(binding, run, source, node)
@@ -82,6 +82,9 @@ func runCNPGStreamingRecovery(ctx context.Context, c client, binding cnpgStreamS
 	direct.CloseIdleConnections()
 	record := cnpgStreamingRecoveryRecord{Version: 1, Run: run, Source: source, Node: node, Database: binding.Cluster.Name,
 		Phase: "qualified", Cluster: binding.Cluster, Standby: binding.Member, SourcePV: binding.PV, SourceLH: binding.Volume, Barrier: binding.State}
+	if dispatch != source {
+		record.DispatchSource = dispatch
+	}
 	policy, err := cnpgStreamingRecoveryFence(record, assets, executor)
 	if err != nil {
 		return err
