@@ -232,12 +232,12 @@ func projectedKey(ctx context.Context, kubeconfig string) ([]byte, error) {
 		}
 	}
 	if !ready {
-		return nil, errors.New("Stripe sandbox credential is waiting for synchronization")
+		return nil, errors.New("sandbox credential is waiting for synchronization")
 	}
 	result, err = read("secret", projection)
 	defer clear(result)
 	if err != nil {
-		return nil, errors.New("Stripe sandbox projection cannot be read")
+		return nil, errors.New("sandbox projection cannot be read")
 	}
 	return decodeKey(result, external.Metadata.UID)
 }
@@ -253,7 +253,7 @@ func decodeKey(data []byte, owner string) ([]byte, error) {
 		Data map[string][]byte
 	}
 	if json.Unmarshal(data, &secret) != nil {
-		return nil, errors.New("Stripe sandbox projection could not be decoded")
+		return nil, errors.New("sandbox projection could not be decoded")
 	}
 	key := secret.Data[keyName]
 	references := secret.Metadata.OwnerReferences
