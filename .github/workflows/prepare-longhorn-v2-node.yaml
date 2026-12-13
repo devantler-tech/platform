@@ -52,6 +52,9 @@ name: Prepare Longhorn V2 Migration
             observe-coroot-v2-clickhouse,
             observe-coroot-v2-prometheus,
             stage-coroot-prometheus-v2,
+            observe-coroot-prometheus-offsite-replay,
+            replay-coroot-prometheus-offsite,
+            recover-coroot-prometheus-offsite,
             observe-orphaned-spire-storage,
             retire-orphaned-spire-storage,
             observe-absent-provider-metadata,
@@ -280,6 +283,18 @@ jobs:
             stage-coroot-prometheus-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^stage-coroot-prometheus-v2:[1-9][0-9]{2,12}:[0-9a-f]{64}$ ]]
+              ;;
+            observe-coroot-prometheus-offsite-replay)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" == observe-coroot-prometheus-offsite-replay ]]
+              ;;
+            replay-coroot-prometheus-offsite)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^replay-coroot-prometheus-offsite:[0-9a-f]{64}$ ]]
+              ;;
+            recover-coroot-prometheus-offsite)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^recover-coroot-prometheus-offsite:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
               ;;
             observe-orphaned-spire-storage)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == observe-orphaned-spire-storage ]]
@@ -623,7 +638,9 @@ jobs:
             inputs.operation == 'adopt-rustfs-v2' ||
             inputs.operation == 'observe-rustfs-v2-replay' ||
             inputs.operation == 'replay-rustfs-v2' ||
-            inputs.operation == 'recover-rustfs-v2-replay') && 64 ||
+            inputs.operation == 'recover-rustfs-v2-replay' ||
+            inputs.operation == 'replay-coroot-prometheus-offsite' ||
+            inputs.operation == 'recover-coroot-prometheus-offsite') && 64 ||
             1 }}
       - name: Require current main
         id: recovery-source
@@ -661,6 +678,8 @@ jobs:
             ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
             if [[ "${LONGHORN_V2_OPERATION}" == release-fleetdm-mysql-v2-template ||
                   "${LONGHORN_V2_OPERATION}" == adopt-rustfs-v2 ||
+                  "${LONGHORN_V2_OPERATION}" == replay-coroot-prometheus-offsite ||
+                  "${LONGHORN_V2_OPERATION}" == recover-coroot-prometheus-offsite ||
                   "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2-replay ||
                   "${LONGHORN_V2_OPERATION}" == replay-rustfs-v2 ||
                   "${LONGHORN_V2_OPERATION}" == recover-rustfs-v2-replay ]]; then
@@ -710,7 +729,8 @@ jobs:
               inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' ||
               inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' ||
               inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' ||
-              inputs.operation == 'recover-rustfs-v2-replay' }}
+              inputs.operation == 'recover-rustfs-v2-replay' ||
+              inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -759,6 +779,8 @@ jobs:
               inputs.operation != 'observe-orphaned-spire-storage' && inputs.operation != 'retire-orphaned-spire-storage' &&
               inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' &&
               inputs.operation != 'observe-openbao-audit-replay' &&
+              inputs.operation != 'observe-coroot-prometheus-offsite-replay' && inputs.operation != 'replay-coroot-prometheus-offsite' &&
+              inputs.operation != 'recover-coroot-prometheus-offsite' &&
               inputs.operation != 'observe-rustfs-v2-replay' && inputs.operation != 'replay-rustfs-v2' &&
               inputs.operation != 'recover-rustfs-v2-replay' &&
               inputs.operation != 'replay-openbao-audit' && inputs.operation != 'recover-openbao-audit-replay' }}
@@ -770,6 +792,25 @@ jobs:
           LONGHORN_RUSTFS_STAGE_SOURCE: ${{ steps.recovery-source.outputs.sha }}
           LONGHORN_RUSTFS_STAGE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
           LONGHORN_RUSTFS_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Observe the exact Coroot Prometheus archive
+        if: ${{ inputs.operation == 'observe-coroot-prometheus-offsite-replay' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Restore and verify the exact Coroot Prometheus archive on V2
+        if: ${{ inputs.operation == 'replay-coroot-prometheus-offsite' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_PROMETHEUS_REPLAY_ARTIFACT: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Retire the exact interrupted Coroot Prometheus replay
+        if: ${{ inputs.operation == 'recover-coroot-prometheus-offsite' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_PROMETHEUS_REPLAY_ARTIFACT: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Observe the confirmed RustFS V2 offsite backup
         if: ${{ inputs.operation == 'observe-rustfs-v2-replay' }}

@@ -606,10 +606,21 @@ func TestRustFSReplayRecoveryAdmissionRejectsUnboundDispatch(t *testing.T) {
 	}
 }
 
-func TestDirectRustFSReplayRecoveryOnlyInventoriesOriginalNamespace(t *testing.T) {
+func TestDirectReplayRecoveryOnlyInventoriesOriginalNamespace(t *testing.T) {
+	for _, scope := range []struct{ name, prefix, namespace string }{
+		{"RustFS", rustFSReplayRecoveryScopePrefix, RustFSReplayNamespacePrefix},
+		{"Prometheus", corootPrometheusRecoveryScopePrefix, CorootPrometheusReplayNamespacePrefix},
+	} {
+		t.Run(scope.name, func(t *testing.T) {
+			checkReplayRecoveryNamespace(t, directCreateScope(scope.prefix+"99"), scope.namespace+"99", scope.namespace+"98")
+		})
+	}
+}
+
+func checkReplayRecoveryNamespace(t *testing.T, scope directCreateScope, namespace, otherNamespace string) {
+	t.Helper()
 	const root = "https://203.0.113.10:6443"
-	const namespace = "lh-rustfs-replay-99"
-	const namespaced = "/api/v1/namespaces/" + namespace
+	namespaced := "/api/v1/namespaces/" + namespace
 	for _, trial := range []struct {
 		method, path, accept string
 		want                 bool
@@ -627,7 +638,7 @@ func TestDirectRustFSReplayRecoveryOnlyInventoriesOriginalNamespace(t *testing.T
 		{http.MethodGet, namespaced + "/secrets?limit=256&watch=true", metadataListAccept, false},
 		{http.MethodGet, namespaced + "/secrets/example?limit=256", metadataListAccept, false},
 		{http.MethodGet, namespaced + "/pods/example/log?limit=256", metadataListAccept, false},
-		{http.MethodGet, "/api/v1/namespaces/lh-rustfs-replay-98/pods?limit=256", metadataListAccept, false},
+		{http.MethodGet, "/api/v1/namespaces/" + otherNamespace + "/pods?limit=256", metadataListAccept, false},
 		{http.MethodGet, "/api/v1/secrets?limit=256", metadataListAccept, false},
 		{http.MethodGet, "/apis/../v1", "application/json", false},
 		{http.MethodPost, namespaced + "/pods?dryRun=All", "application/json", false},
@@ -640,7 +651,7 @@ func TestDirectRustFSReplayRecoveryOnlyInventoriesOriginalNamespace(t *testing.T
 		}
 		req.Header.Set("Accept", trial.accept)
 		req.Header.Set("Content-Type", "application/json")
-		peer := directAPIPeer{host: req.URL.Host, createScope: "rustfs-replay-recovery:99", transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		peer := directAPIPeer{host: req.URL.Host, createScope: scope, transport: transportFunc(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 		})}
 		result, err := peer.RoundTrip(req)
@@ -666,6 +677,8 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 	const fleetClaims = "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
 	const auditScope = directCreateScope(openBaoAuditReplayScopePrefix + "71234567890")
 	const auditNamespace = "/api/v1/namespaces/openbao-audit-restore-71234567890"
+	const prometheusScope = directCreateScope(corootPrometheusReplayScopePrefix + "71234567890")
+	const prometheusNamespace = "/api/v1/namespaces/" + CorootPrometheusReplayNamespacePrefix + "71234567890"
 	const rustFSReplayInvocation = "71234567890"
 	const rustFSReplayScope = directCreateScope(rustFSReplayScopePrefix + rustFSReplayInvocation)
 	const rustFSReplayPods = "/api/v1/namespaces/" + RustFSReplayNamespacePrefix + rustFSReplayInvocation + "/pods"
@@ -674,6 +687,14 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		scope                            directCreateScope
 		want                             bool
 	}{
+		{http.MethodPost, prometheusNamespace + "/pods", dry, "application/json", prometheusScope, true},
+		{http.MethodPost, prometheusNamespace + "/pods", "", "application/json", prometheusScope, false},
+		{http.MethodPost, prometheusNamespace + "/persistentvolumeclaims", dry, "application/json", prometheusScope, false},
+		{http.MethodPost, "/api/v1/namespaces/observability/pods", dry, "application/json", prometheusScope, false},
+		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", prometheusScope, false},
+		{http.MethodPost, "/api/v1/namespaces/" + CorootPrometheusReplayNamespacePrefix + "71234567891/pods", dry, "application/json", prometheusScope, false},
+		{http.MethodPatch, volumes + "/probe", dry, "application/json-patch+json", prometheusScope, false},
+		{http.MethodDelete, prometheusNamespace, dry, "application/json", prometheusScope, false},
 		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", auditScope, true},
 		{http.MethodPost, auditNamespace + "/pods", "", "application/json", auditScope, false},
 		{http.MethodPost, auditNamespace + "/persistentvolumeclaims", dry, "application/json", auditScope, false},
