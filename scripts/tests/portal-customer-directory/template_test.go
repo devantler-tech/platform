@@ -3,10 +3,12 @@ package portaldirectory
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -54,6 +56,25 @@ func renderWithInputs(t *testing.T, source string, overrides map[string]string) 
 			matched, _ := regexp.MatchString(pattern, value)
 			return matched
 		},
+		"fromJson": func(value string) any {
+			var data any
+			if json.Unmarshal([]byte(value), &data) != nil {
+				return nil
+			}
+			return data
+		},
+		"toJson": func(data any) (string, error) {
+			value, err := json.Marshal(data)
+			return string(value), err
+		},
+		"kindIs": func(kind string, value any) bool { return reflect.ValueOf(value).Kind().String() == kind },
+		"dict": func(pairs ...any) map[string]any {
+			data := make(map[string]any, len(pairs)/2)
+			for index := 0; index < len(pairs); index += 2 {
+				data[pairs[index].(string)] = pairs[index+1]
+			}
+			return data
+		},
 	}
 	tpl, err := template.New("runtime").Funcs(funcs).Option("missingkey=error").Parse(source)
 	if err != nil {
@@ -98,6 +119,7 @@ func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
 		"PORTAL_ZITADEL_TOKEN_PROJECTION_FILE=/run/webapp-inputs/portal-zitadel-token\n",
 		"PORTAL_SMTP_USERNAME_FILE=/run/webapp-inputs/smtp-username\n",
 		"PORTAL_SMTP_PASSWORD_FILE=/run/webapp-inputs/smtp-password\n",
+		"PORTAL_STALWART_BOOKING_PROJECTION_FILE=/run/webapp-inputs/portal-stalwart-booking\n",
 		"PORTAL_CLIENT_PREVIEW_DATABASE_CA=" + base64.StdEncoding.EncodeToString([]byte(previewFixtureCA)) + "\n",
 	} {
 		if !strings.Contains(settings, expected) {
@@ -119,6 +141,96 @@ func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
 	}
 	if !strings.Contains(settings, "PORTAL_OIDC_CLIENT_ID=business-portal\n") {
 		t.Fatal("production settings omitted existing sign-in configuration")
+	}
+}
+
+func TestRuntimeBookingProjectionCombinesTheSelectedCalendars(t *testing.T) {
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
+	source := field(t, doc, "spec", "target", "template", "data", "portal-stalwart-booking").(string)
+	inputs := map[string]string{
+		"booking_stalwart": `{
+			"origin":"https://stalwart.example.invalid",
+			"ownedCalendar":"/dav/cal/booking@example.invalid/consultations/",
+			"accountId":"booking","principalId":"operator","username":"booking@example.invalid",
+			"password":"fictional-stalwart-password","accessProofStart":"2026-01-03T10:00:00Z",
+			"accessProofEnd":"2026-01-03T10:15:00Z","extra":"not projected"
+		}`,
+		"booking_icloud": `{
+			"personalAvailability":{"username":"calendar@example.invalid","password":"fictional-apple-password",
+			"calendars":[{"origin":"https://p01-caldav.icloud.com","collection":"/accounts/fixture/calendars/personal/"}]},
+			"busyStart":"2026-01-03T11:00:00Z","busyEnd":"2026-01-03T11:15:00Z"
+		}`,
+		"booking_google_calendar_id":     "shared@example.invalid",
+		"booking_google_service_account": `{"type":"service_account","client_email":"booking@example.invalid"}`,
+	}
+	var projection map[string]any
+	if err := json.Unmarshal([]byte(renderWithInputs(t, source, inputs)), &projection); err != nil {
+		t.Fatal(err)
+	}
+	want := `{
+		"version":3,
+		"policy":{"horizonDays":30,"slotStepMinutes":15,"weeklyCapacityMinutes":150,"leadMinutes":1440,
+			"bufferBeforeMinutes":15,"bufferAfterMinutes":15,"cancellationMinutes":1440,
+			"cancellationTermsVersion":"intro-2026-11-16"},
+		"origin":"https://stalwart.example.invalid","ownedCalendar":"/dav/cal/booking@example.invalid/consultations/",
+		"accountId":"booking","principalId":"operator","username":"booking@example.invalid",
+		"password":"fictional-stalwart-password","accessProofStart":"2026-01-03T10:00:00Z",
+		"accessProofEnd":"2026-01-03T10:15:00Z",
+		"personalAvailability":{"username":"calendar@example.invalid","password":"fictional-apple-password",
+			"calendars":[{"origin":"https://p01-caldav.icloud.com","collection":"/accounts/fixture/calendars/personal/"}]},
+		"googleAvailability":{"calendarId":"shared@example.invalid",
+			"serviceAccount":{"type":"service_account","client_email":"booking@example.invalid"}}
+	}`
+	var expected map[string]any
+	if err := json.Unmarshal([]byte(want), &expected); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(projection, expected) {
+		t.Fatal("booking projection changed the approved policy or selected calendar connections")
+	}
+
+	settings := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
+	for _, invalid := range []string{"booking_stalwart", "booking_icloud", "booking_google_service_account"} {
+		t.Run(invalid, func(t *testing.T) {
+			broken := maps.Clone(inputs)
+			broken[invalid] = "invalid JSON"
+			if got := renderWithInputs(t, source, broken); got != "{}" {
+				t.Fatal("invalid provider input did not close the booking projection")
+			}
+			if renderWithInputs(t, settings, broken) != renderWithInputs(t, settings, inputs) {
+				t.Fatal("invalid calendar data changed unrelated runtime settings")
+			}
+		})
+	}
+}
+
+func TestRuntimeBookingReadsTheProtectedProviderRecords(t *testing.T) {
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
+	type input struct{ store, record, property string }
+	want := map[string]input{
+		"booking_stalwart":               {"business-site-stalwart-calendar", "portal-calendar-stalwart", "verification-json"},
+		"booking_icloud":                 {"business-site-icloud-calendar", "portal-calendar-icloud", "verification-json"},
+		"booking_google_calendar_id":     {"openbao", "portal-calendar-google", "calendar-id"},
+		"booking_google_service_account": {"openbao", "portal-calendar-google", "service-account-json"},
+	}
+	for _, item := range field(t, doc, "spec", "data").([]any) {
+		entry := item.(map[string]any)
+		key := field(t, entry, "secretKey").(string)
+		record := field(t, entry, "remoteRef", "key").(string)
+		if !strings.HasPrefix(record, "apps/business-site/portal-calendar-") {
+			continue
+		}
+		expected, ok := want[key]
+		if !ok || record != "apps/business-site/"+expected.record ||
+			field(t, entry, "remoteRef", "property") != expected.property ||
+			field(t, entry, "sourceRef", "storeRef", "kind") != "SecretStore" ||
+			field(t, entry, "sourceRef", "storeRef", "name") != expected.store {
+			t.Errorf("%s reads outside the booking provider contract", key)
+		}
+		delete(want, key)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing booking provider inputs: %v", want)
 	}
 }
 

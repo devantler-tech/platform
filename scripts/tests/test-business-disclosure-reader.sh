@@ -121,8 +121,12 @@ printf '%s\n' "${rendered_apps}" |
         }}
       }}
     }) and
-    (resource("ExternalSecret"; "business-site-runtime").spec.target.template.data["portal-stalwart-booking"] == "{}")
-  ' >/dev/null || fail 'incorrect Stalwart reader wiring or nonempty production booking input'
+    (resource("ExternalSecret"; "business-site-runtime").spec |
+      [.data[]|select(.remoteRef.key=="apps/business-site/portal-calendar-stalwart")] == [
+        {secretKey:"booking_stalwart",sourceRef:{storeRef:{name:$account,kind:"SecretStore"}},
+         remoteRef:{key:"apps/business-site/portal-calendar-stalwart",property:"verification-json"}}
+      ])
+  ' >/dev/null || fail 'incorrect Stalwart booking reader wiring'
 printf 'PASS: scoped Stalwart reader and 11 invalid role or policy controls\n'
 
 role="$(role_payload business-site)" ||
