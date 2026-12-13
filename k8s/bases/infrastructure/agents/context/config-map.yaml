@@ -20,8 +20,10 @@ data:
     plugin the harness loads. The engineering contract is devantler-tech/monorepo's
     AGENTS.md, in the checkout the run starts in. The normal GitHub identity is
     botantler-1[bot] or botantler-2[bot], whichever minted the current App token.
-    Use Botantler for routine work. For maintainer-authorized upstream
-    contributions that require `devantler`, use the separate GitHub API origin
+    Use Botantler for routine work. To request CodeRabbit and Codex reviews of
+    the lane's own pull requests, which neither answers for an App, and for
+    maintainer-authorized upstream contributions that require `devantler`, use
+    the separate GitHub API origin
     `http://github-upstream.kagent-credentials.svc.cluster.local:8082` with curl,
     passing `Authorization: Bearer kagent-credential-injected` and the normal
     GitHub API path. Verify `/user` reports `devantler` before the first write.
