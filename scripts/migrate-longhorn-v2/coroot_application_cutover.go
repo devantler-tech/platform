@@ -181,7 +181,7 @@ func (j *corootApplicationCutoverJournal) continueCutover(ctx context.Context, m
 			return errCorootApplicationCutover
 		}
 		if err != nil {
-			return fmt.Errorf("Coroot application cutover held at %s: %w", j.record.Phase, err)
+			return fmt.Errorf("coroot application cutover held at %s: %w", j.record.Phase, err)
 		}
 		if j.record == r {
 			return errCorootApplicationCutover
