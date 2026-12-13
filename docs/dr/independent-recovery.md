@@ -59,11 +59,13 @@ The operator fixes the following files and directory.
 | `permit.json` and `permit.sig` | Owner-approved canonical JSON and detached RSA-PSS SHA-256 signature with MGF1 SHA-256 and a 32-byte salt. |
 | `aws.config` | Approved, nonsecret named AWS profile with a recovery role ARN and `credential_source = Ec2InstanceMetadata`. The current executor requires this machine identity. |
 | `target.json` | Canonical schema 1 with `schema`, `target_id`, `endpoint`, `kube_system_uid`, and `ca_pem`. Encode the target's single Kubernetes CA PEM as base64. Use the private API IP and explicit HTTPS port. |
+| `openbao-storage.json` | Canonical schema 1 with `schema`, `target_id`, `claim_uid`, `volume`, `volume_uid`, `storage_class` and the mirrored OpenBao `image` digest reference. It binds the approved private Raft volume to the restore permit. |
 | `restore-worker` | Reviewed Bash program for the approved isolated target, pinned by SHA-256 in the permit. Install it through the runner's trusted release mechanism. |
 
 `permit.json` has exactly `schema: 1`, `operation: "restore_isolated"`,
 `generation_sha256`, `target_id`, `target_config_sha256`,
-`aws_config_sha256`, `worker_sha256`, `not_before` and `expires_at`. Use
+`aws_config_sha256`, `openbao_storage_sha256`, `worker_sha256`,
+`not_before` and `expires_at`. Use
 UTC timestamps and a window no longer than four hours. Canonicalize JSON
 with `jq -cjS .`. The incident approver reads the private endpoint, fresh
 cluster CA and `kube-system` UID through the trusted provisioning boundary
@@ -102,8 +104,10 @@ readbacks.
 The executor opens the capsule with the named role and hands the worker
 private tmpfs paths for the four recovered values. The worker
 receives the target ID, generation SHA-256, candidate directory, bootstrap
-media, handoff directory, result path, admitted target JSON and short-lived
-worker kubeconfig in that order. The kubeconfig references private PEM
+media, handoff directory, result path, admitted target JSON, short-lived
+worker kubeconfig and private OpenBao output directory in that order.
+The output contains the Kopia password read from the restored vault.
+The kubeconfig references private PEM
 files and pins the same CA and endpoint. The worker rechecks the admitted
 target identity before its first write and uses the supplied kubeconfig
 throughout restore. It gets a fresh private tool home and empty standard input.
@@ -350,25 +354,39 @@ bash scripts/recovery-capsule.sh open "$TRUST" "$CANDIDATE" "$CUTOFF_UTC" \
   "$VOLATILE_PARENT" recovery-handoff
 ```
 
-An authorized caller can pass the private tmpfs handoff to the existing restore
-procedure after `RECOVERY_CAPSULE=OPENED_VOLATILE`. Use the admitted Raft
-snapshot and the same opened lock. Use the repository password recovered from
-OpenBao to open the archived Kopia repository read-only and restore the
-catalog-bound snapshot. Keep these steps inside the current restore and
-network-isolation procedures.
+The executor checks the approved storage binding before calling KMS. The
+bootstrap operator supplies an empty, already bound encrypted filesystem
+claim named `openbao-data` in the isolated `openbao-recovery` namespace.
+The approver verifies the underlying encryption, retention and target
+ownership before signing the storage descriptor. The worker checks the
+exact claim and volume UIDs, storage class, and `Retain` policy. This
+check does not provision storage or infer encryption from its class name.
 
-The isolated OpenBao restore can run the existing `vault-config` Job with
+After Flux staging passes, the executor starts a single pinned OpenBao Raft
+process on that claim. It creates a deny-all NetworkPolicy and binds the
+listener to loopback inside the pod. It verifies the target and pod UIDs
+before forwarding requests over an authenticated Kubernetes stream. The
+runner uses the existing native snapshot restore and seal/unseal checks
+through that stream. The restored vault must return the exact active
+Kopia password record before and after the seal cycle. The stage writes
+the password directly to the worker's private tmpfs handoff. The
+encrypted claim retains the recovered Raft state when the pod exits.
+Provider proof must still verify cold storage mounting, cluster network
+policy enforcement and the recovery or promotion path for this instance.
+
+The existing `vault-config` fallback still accepts
 an immutable snapshot selection containing the admitted filename, SHA-256,
-and `source: staged`. The executor mounts that exact archived snapshot
-read-only under `/snapshots` in the isolated Job. Both fetch and restore
-verify its digest. The staged path can restore from a complete archive
-already held by the runner, without giving the Job a credential for the
-live Cloudflare snapshot source.
+and `source: staged`. Its existing procedure mounts that exact archived
+snapshot read-only under `/snapshots`. Both fetch and restore verify the
+digest. It can use the complete archive already held by the runner.
+[OpenBao Raft snapshot API](https://openbao.org/docs/2.6.x/api/system/storage/raft/#force-restore-raft-using-a-snapshot)
 
 ## Restore the selected mail bytes
 
-From the approved restore worker, run the native OpenBao-to-Kopia handoff
-with the opened capsule directory and the independently staged tools.
+From the approved restore worker, pass the target stage's
+`kopia-password` file directly to `restore-recovery-kopia`.
+The separately invocable Docker proof can also generate that handoff
+from the opened capsule directory and independently staged tools.
 `TOOLS` contains the executable files `openbao-backup-recovery`, `kopia`
 and `restore-recovery-kopia`. Include their hashes in the generation
 inventory as `kind: tool` entries with those names. The OpenBao image must

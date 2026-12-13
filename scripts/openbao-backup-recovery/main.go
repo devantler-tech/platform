@@ -493,6 +493,14 @@ func inputFailureStage(err error) string {
 }
 
 func main() {
+	if len(os.Args) == 8 && os.Args[1] == "recover-target-kopia-password" {
+		if err := restoreToTarget(os.Args[2], os.Args[3], os.Args[4], os.Args[5], os.Args[6], os.Args[7]); err != nil {
+			fmt.Fprintln(os.Stderr, "OPENBAO_TARGET=REFUSED")
+			os.Exit(2)
+		}
+		fmt.Println("OPENBAO_TARGET=RESTORED_KOPIA_CREDENTIAL")
+		return
+	}
 	if len(os.Args) != 2 {
 		fmt.Fprintln(os.Stderr, "OPENBAO_BACKUP_RESTORE=FAIL stage=mode")
 		os.Exit(2)

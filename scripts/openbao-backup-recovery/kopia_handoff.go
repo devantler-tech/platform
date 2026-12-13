@@ -58,6 +58,12 @@ func (a *baoAPI) recoverKopiaPassword(ctx context.Context, temporaryRoot, proofD
 	if hex.EncodeToString(actual[:]) != string(digest) {
 		return stageError("snapshot")
 	}
+	if temporaryRoot == "" {
+		temporaryRoot, _, err = a.initialize(ctx)
+		if err != nil {
+			return stageError("initialization")
+		}
+	}
 	var password []byte
 	defer func() { clear(password) }()
 	err = a.restoreWithReadback(ctx, temporaryRoot, proofDir, snapshot, func(ctx context.Context, root string) error {

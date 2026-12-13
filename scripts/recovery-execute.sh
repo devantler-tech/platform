@@ -89,9 +89,11 @@ generation_key=$(public_key_digest "$workspace/signer.pem") || refuse authorizat
 openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
   -verify "$approver" -signature "$signature" "$permit" >/dev/null || refuse authorization
 jq -e --arg generation "$generation" --arg target "$target" '
-  keys == ["aws_config_sha256","expires_at","generation_sha256","not_before","operation","schema","target_config_sha256","target_id","worker_sha256"] and
+  keys == ["aws_config_sha256","expires_at","generation_sha256","not_before","openbao_storage_sha256",
+    "operation","schema","target_config_sha256","target_id","worker_sha256"] and
   .schema == 1 and .operation == "restore_isolated" and .generation_sha256 == $generation and .target_id == $target and
-  ([.aws_config_sha256,.target_config_sha256,.worker_sha256] | all(.[]; type == "string" and test("\\A[0-9a-f]{64}\\z")))
+  ([.aws_config_sha256,.openbao_storage_sha256,.target_config_sha256,.worker_sha256] |
+    all(.[]; type == "string" and test("\\A[0-9a-f]{64}\\z")))
 ' "$permit" >/dev/null || refuse authorization
 not_before=$(epoch "$(jq -er '.not_before' "$permit")") || refuse authorization
 expires=$(epoch "$(jq -er '.expires_at' "$permit")") || refuse authorization
@@ -101,6 +103,7 @@ permit_digest=$(digest "$permit")
 expected_worker=$(jq -er '.worker_sha256' "$permit")
 expected_config=$(jq -er '.aws_config_sha256' "$permit")
 expected_target=$(jq -er '.target_config_sha256' "$permit")
+expected_storage=$(jq -er '.openbao_storage_sha256' "$permit")
 
 lock="$state/target.lock"
 [[ ! -L "$lock" && ( ! -e "$lock" || ( -f "$lock" && -O "$lock" ) ) ]] || refuse runner_configuration
@@ -128,11 +131,13 @@ record() {
   ' >"$next" && mv -fT -- "$next" "$receipt" && sync -f -- "$state"
 }
 regular "$runner/restore-worker" 1048576 && regular "$runner/aws.config" 16384 && regular "$runner/target.json" 8192 &&
+  regular "$runner/openbao-storage.json" 4096 &&
   [[ ${RECOVERY_AWS_CALLS_APPROVED:-} == yes ]] || refuse runner_configuration
 mkdir -- "$workspace/home" "$workspace/tmp"
-cp -- "$runner/restore-worker" "$runner/aws.config" "$runner/target.json" "$workspace/"
+cp -- "$runner/restore-worker" "$runner/aws.config" "$runner/target.json" "$runner/openbao-storage.json" "$workspace/"
 [[ $(digest "$workspace/restore-worker") == "$expected_worker" &&
    $(digest "$workspace/aws.config") == "$expected_config" &&
+   $(digest "$workspace/openbao-storage.json") == "$expected_storage" &&
    $(digest "$workspace/target.json") == "$expected_target" ]] || refuse authorization
 bash "$script_dir/recovery-capsule.sh" preflight "$trust" "$candidate" "$cutoff" "$generation" "$media" \
   </dev/null >/dev/null 3>&- 9>&- || refuse generation_unavailable_or_unverified
@@ -180,6 +185,11 @@ bash "$script_dir/recovery-kubeconfig.sh" "$workspace/target.json" worker >"$wor
 flux_media=$("${private_environment[@]}" bash "$script_dir/stage-recovery-flux.sh" "$target" "$generation" \
   "$candidate" "$media" "$workspace/target.json" "$worker_config" --check </dev/null 3>&- 9>&-) || refuse flux_media_unverified
 [[ "$flux_media" == RECOVERY_FLUX=MEDIA_VERIFIED ]] || refuse flux_media_unverified
+mkdir -- "$workspace/openbao-handoff"
+openbao_media=$("${private_environment[@]}" bash "$script_dir/stage-recovery-openbao.sh" "$target" "$generation" \
+  "$candidate" "$workspace/target.json" "$worker_config" "$workspace/openbao-storage.json" "$workspace/handoff" \
+  "$workspace/openbao-handoff" --check </dev/null 3>&- 9>&-) || refuse openbao_media_unverified
+[[ "$openbao_media" == RECOVERY_OPENBAO=MEDIA_VERIFIED ]] || refuse openbao_media_unverified
 
 aws_environment=("${private_environment[@]}" AWS_SHARED_CREDENTIALS_FILE=/dev/null "AWS_CONFIG_FILE=$workspace/aws.config")
 credential_source=$("${aws_environment[@]}" aws --profile "$profile" configure get credential_source 3>&- 9>&-) || refuse machine_identity
@@ -215,11 +225,13 @@ if ((now >= deadline)); then
 fi
 if ! "${private_environment[@]}" timeout --kill-after=15s "$((deadline - now))s" \
   bash -c '
-    stage=$1 worker=$2
-    shift 2
-    [[ $(bash "$stage" "$1" "$2" "$3" "$4" "$7" "$8") == RECOVERY_FLUX=STAGED_SUSPENDED ]] || exit 1
-    exec bash "$worker" "$@"
-  ' _ "$script_dir/stage-recovery-flux.sh" "$workspace/restore-worker" \
+    flux=$1 bao=$2 worker=$3 storage=$4 credentials=$5
+    shift 5
+    [[ $(bash "$flux" "$1" "$2" "$3" "$4" "$7" "$8") == RECOVERY_FLUX=STAGED_SUSPENDED ]] || exit 1
+    [[ $(bash "$bao" "$1" "$2" "$3" "$7" "$8" "$storage" "$5" "$credentials") == RECOVERY_OPENBAO=RESTORED ]] || exit 1
+    exec bash "$worker" "$@" "$credentials"
+  ' _ "$script_dir/stage-recovery-flux.sh" "$script_dir/stage-recovery-openbao.sh" "$workspace/restore-worker" \
+  "$workspace/openbao-storage.json" "$workspace/openbao-handoff" \
   "$target" "$generation" "$candidate" "$media" "$workspace/handoff" "$result" "$workspace/target.json" "$worker_config" \
   </dev/null >/dev/null 3>&- 9>&- ||
   ! canonical_json "$result" 1024 ||

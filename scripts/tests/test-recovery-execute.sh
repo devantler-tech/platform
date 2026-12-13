@@ -3,10 +3,12 @@
 set -euo pipefail
 umask 077
 
-[[ $# == 8 ]] || exit 2
+[[ $# == 10 ]] || exit 2
 trust=$1 candidate=$2 cutoff=$3 media=$4 generation=$5 volatile=$6
 verifier=$7
 flux_kubectl=$8
+bao=$9
+bao_image=${10}
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
 temp=$(mktemp -d "${TMPDIR:-/var/tmp}/executor-test.XXXXXXXX")
 trap 'rm -rf -- "$temp"' EXIT
@@ -46,6 +48,7 @@ fi
 mkdir "$temp/bin"
 cp -- "$verifier" "$temp/bin/verify-recovery-target"
 cp -- "$flux_kubectl" "$temp/bin/kubectl"
+cp -- "$bao" "$temp/bin/openbao-backup-recovery"
 cat >"$temp/bin/date" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -103,9 +106,10 @@ sign() {
   local start=$1 end=$2 permit_target=$3
   jq -ncjS --arg gen "$generation" --arg target "$permit_target" --arg start "$start" --arg end "$end" \
     --arg worker "$(digest "$runner/restore-worker")" --arg config "$(digest "$runner/aws.config")" \
-    --arg target_config "$(digest "$runner/target.json")" '
+    --arg target_config "$(digest "$runner/target.json")" --arg storage "$(digest "$runner/openbao-storage.json")" '
     {aws_config_sha256:$config,expires_at:$end,generation_sha256:$gen,not_before:$start,
-     operation:"restore_isolated",schema:1,target_config_sha256:$target_config,target_id:$target,worker_sha256:$worker}
+     openbao_storage_sha256:$storage,operation:"restore_isolated",schema:1,
+     target_config_sha256:$target_config,target_id:$target,worker_sha256:$worker}
   ' >"$runner/permit.json"
   openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
     -sign "$temp/approver" -out "$runner/permit.sig" "$runner/permit.json"
@@ -116,6 +120,10 @@ prepare() {
   jq -ncjS --arg target "$target" '
     {target_id:$target,schema:1,endpoint:"https://10.42.0.5:6443",kube_system_uid:"12345678-4321-4321-4321-1234567890ab",ca_pem:"Zml4dHVyZQ=="}
   ' >"$runner/target.json"
+  jq -ncjS --arg target "$target" --arg image "mirror.example.invalid/dr/openbao@sha256:$bao_image" '
+    {target_id:$target,schema:1,image:$image,volume:"encrypted-raft",storage_class:"fixture-encrypted",
+     claim_uid:"22345678-4321-4321-4321-1234567890ab",volume_uid:"52345678-4321-4321-4321-1234567890ab"}
+  ' >"$runner/openbao-storage.json"
   staged="$volatile/bootstrap-$target"
   mkdir -p "$staged/target-api" "$staged/restore-api"
   cp -- "$runner/target.json" "$staged/target.json"
@@ -126,12 +134,14 @@ prepare() {
   cat >"$runner/restore-worker" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $# == 8 && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(stat -f -c '%T' "$5") == tmpfs &&
+[[ $# == 9 && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(stat -f -c '%T' "$5") == tmpfs &&
    ! -e "${7%/*}/target-api" && $(jq -er '.target_id' "$7") == "$1" &&
    $(cat "${8%/*}/client.key") == 'synthetic worker client key' &&
    $(cat "$5/root-token") == synthetic-private-token-marker && $(cat "$5/unseal-key") == ABCDEFGHIJKLMNOP &&
    $(cat "$5/sops-age") == AGE-SECRET-KEY-PQ-1SYNTHETIC && $(cat "$3/openbao.snap") == 'synthetic opaque Raft bytes' &&
-   $(cat "$4/platform-source.tar") == 'synthetic platform source bundle' ]]
+   $(cat "$4/platform-source.tar") == 'synthetic platform source bundle' &&
+   $(<"$9/kopia-password") == 'synthetic password from restored OpenBao' &&
+   $(stat -f -c '%T' "$9") == tmpfs && $(stat -c '%a:%h' "$9/kopia-password") == 600:1 ]]
 jq -e --arg identity "$1-worker" '
   .["current-context"]==$identity and .users[0].name==$identity and
     .users[0].user=={"client-certificate":"client.crt","client-key":"client.key"} and
@@ -165,6 +175,9 @@ prepare
 printf '\n' >>"$runner/target.json"
 expect_failure "$authorization"
 prepare
+printf '\n' >>"$runner/openbao-storage.json"
+expect_failure "$authorization"
+prepare
 target_unverified='{"status":"refused","reason":"target_unverified"}'
 bash "$root/scripts/recovery-kubeconfig.sh" "$staged/target.json" worker >"$staged/restore-api/kubeconfig"
 flux_status=$(env "PATH=$temp/bin:$PATH" "TMPDIR=$volatile" bash "$root/scripts/stage-recovery-flux.sh" "$target" \
@@ -186,6 +199,10 @@ expect_failure '{"status":"refused","reason":"flux_media_unverified"}'
 cp -- "$flux_kubectl" "$temp/bin/kubectl"
 [[ ! -d "$temp/flux-$target" ]]
 rm "$temp/target-reads"
+touch "$temp/wrong-openbao-claim"
+expect_failure '{"status":"refused","reason":"openbao_media_unverified"}'
+rm "$temp/wrong-openbao-claim" "$temp/target-reads"
+[[ ! -d "$temp/flux-$target" ]]
 [[ ! -e "$temp/kms-calls" ]]
 [[ ! -e "$runner/state/receipt.json" && ! -e "$temp/target-reads" ]]
 date -u -d '1 second ago' +%s >"$temp/worker-expiry"
@@ -211,7 +228,7 @@ jq -e '.status == "restored_isolated"' "$runner/state/receipt.json" >/dev/null
 [[ ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 2 ]]
 [[ $(wc -l <"$temp/target-reads") -eq 2 ]]
-[[ -f "$temp/flux-dr-confirmed/post-held" ]]
+[[ -f "$temp/flux-dr-confirmed/post-held" && -f "$temp/flux-dr-confirmed/openbao" ]]
 
 setup dr-interrupted
 prepare
@@ -223,7 +240,7 @@ jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 3 ]]
 [[ $(wc -l <"$temp/target-reads") -eq 3 ]]
-[[ -f "$temp/flux-dr-interrupted/post-held" ]]
+[[ -f "$temp/flux-dr-interrupted/post-held" && -f "$temp/flux-dr-interrupted/openbao" ]]
 
 setup dr-mirror-drift
 prepare
@@ -231,8 +248,8 @@ sign "$start" "$end" "$target"
 expect_failure "$held"
 expect_failure "$held"
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
-[[ -f "$temp/flux-dr-mirror-drift/source" && ! -e "$temp/flux-dr-mirror-drift/post-held" &&
+[[ -f "$temp/flux-dr-mirror-drift/source" && ! -e "$temp/flux-dr-mirror-drift/post-held" && ! -e "$temp/flux-dr-mirror-drift/openbao" &&
    ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 4 ]]
 [[ -z $(find "$volatile" -maxdepth 1 -name 'recovery-run.*' -print) ]]
-printf 'Recovery executor approval, suspended Flux staging, digest readback and safe retry checks passed.\n'
+printf 'Recovery executor approval, suspended Flux, bound OpenBao restore and safe retry checks passed.\n'

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "$1" == --kubeconfig && "$3" =~ ^--request-timeout=(12|300)s$ && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE ]]
+[[ "$1" == --kubeconfig && "$3" =~ ^--request-timeout=(12|150|300)s$ && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE ]]
 identity=$(jq -er '.["current-context"]' "$2")
 target=${identity%-worker}
 [[ "$identity" == "$target-worker" && $(<"${2%/*}/client.key") == 'synthetic worker client key' ]]
@@ -12,7 +12,7 @@ denied() {
 }
 case "$*" in
   'get namespace kube-system -o json')
-    printf '%s\n' '{"metadata":{"name":"kube-system","uid":"12345678-4321-4321-4321-1234567890ab"},"status":{"phase":"Active"}}'
+    printf '%s\n' '{"kind":"Namespace","metadata":{"name":"kube-system","uid":"12345678-4321-4321-4321-1234567890ab"},"status":{"phase":"Active"}}'
     ;;
   'get namespace flux-system --ignore-not-found -o name')
     if [[ -d "$fixture" ]]; then printf '%s\n' namespace/flux-system; fi
@@ -29,6 +29,10 @@ case "$*" in
         ;;
       ValidatingAdmissionPolicyBinding)
         jq -e '.spec.policyName=="platform-recovery-flux-hold" and .spec.validationActions==["Deny"]' <<<"$obj" >"$fixture/binding"
+        ;;
+      ConfigMap)
+        [[ -s "$fixture/openbao-denied" ]]
+        jq -ce 'select(.immutable==true and (.data["server.hcl"]|contains("127.0.0.1:8200")))' <<<"$obj" >"$fixture/openbao-config"
         ;;
       *) exit 2 ;;
     esac
@@ -84,5 +88,44 @@ case "$*" in
   '-n flux-system patch kustomizations.kustomize.toolkit.fluxcd.io/flux-system --dry-run=server --type=merge -p {"spec":{"suspend":false}}')
     touch "$fixture/post-held"
     denied ;;
+  '-n openbao-recovery get persistentvolumeclaim openbao-data -o json')
+    claim_uid=22345678-4321-4321-4321-1234567890ab
+    [[ ! -e "${fixture%/*}/wrong-openbao-claim" ]] || claim_uid=42345678-4321-4321-4321-1234567890ab
+    jq -nc --arg uid "$claim_uid" '{
+      kind:"PersistentVolumeClaim",metadata:{uid:$uid,namespace:"openbao-recovery",name:"openbao-data"},
+      spec:{volumeName:"encrypted-raft",storageClassName:"fixture-encrypted",volumeMode:"Filesystem",accessModes:["ReadWriteOnce"]},
+      status:{phase:"Bound"}}'
+    ;;
+  'get persistentvolume encrypted-raft -o json')
+    printf '%s\n' '{"kind":"PersistentVolume","metadata":{"uid":"52345678-4321-4321-4321-1234567890ab","name":"encrypted-raft"},"spec":{"storageClassName":"fixture-encrypted","persistentVolumeReclaimPolicy":"Retain","volumeMode":"Filesystem","claimRef":{"name":"openbao-data","namespace":"openbao-recovery","uid":"22345678-4321-4321-4321-1234567890ab"}},"status":{"phase":"Bound"}}'
+    ;;
+  '-n openbao-recovery get pods,services -o json')
+    [[ ! -e "$fixture/openbao" ]]
+    printf '%s\n' '{"items":[]}'
+    ;;
+  'create -f '*'/network-policy.json')
+    [[ -e "$fixture/post-held" ]]
+    jq -ce 'select(.metadata.namespace=="openbao-recovery" and .spec=={
+      podSelector:{},policyTypes:["Ingress","Egress"],ingress:[],egress:[]})' "$3" >"$fixture/openbao-denied"
+    ;;
+  'create -f '*'/pod.json -o json')
+    [[ -s "$fixture/openbao-config" && ! -e "$fixture/openbao" ]]
+    jq -ce 'select(.kind=="Pod" and .metadata.namespace=="openbao-recovery" and
+      .spec.automountServiceAccountToken==false and .spec.securityContext.runAsUser==100) |
+      .metadata.uid="32345678-4321-4321-4321-1234567890ab" | .status.phase="Running"
+    ' "$3" | tee "$fixture/openbao"
+    ;;
+  '-n openbao-recovery wait --for=condition=Ready pod/openbao --timeout=120s')
+    [[ -s "$fixture/openbao" ]]
+    ;;
+  '-n openbao-recovery get pod openbao -o json')
+    cat "$fixture/openbao"
+    ;;
+  '-n openbao-recovery get networkpolicy openbao-recovery-deny-all -o json')
+    cat "$fixture/openbao-denied"
+    ;;
+  '-n openbao-recovery get configmap openbao-raft -o json')
+    cat "$fixture/openbao-config"
+    ;;
   *) exit 2 ;;
 esac

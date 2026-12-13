@@ -64,6 +64,12 @@ cp "$temp/bin/verify-recovery-target" "$media/blobs/sha256/$verifier_digest"
 flux_kubectl="$root/scripts/tests/fixtures/recovery-flux/kubectl"
 kubectl_digest=$(digest "$flux_kubectl")
 cp "$flux_kubectl" "$media/blobs/sha256/$kubectl_digest"
+bao="$root/scripts/tests/fixtures/recovery-flux/openbao-backup-recovery"
+bao_digest=$(digest "$bao")
+cp "$bao" "$media/blobs/sha256/$bao_digest"
+printf '%s' 'synthetic openbao image' >"$temp/bao-image"
+bao_image_digest=$(digest "$temp/bao-image")
+cp "$temp/bao-image" "$media/blobs/sha256/$bao_image_digest"
 for component in flux-operator helm-controller kustomize-controller notification-controller source-controller; do
   printf '%s\n' "$component" >"$temp/image"
   sha=$(digest "$temp/image")
@@ -85,10 +91,12 @@ jq -ncS --slurpfile images "$temp/images.jsonl" '
 flux_digest=$(digest "$temp/flux-bootstrap.json")
 cp "$temp/flux-bootstrap.json" "$media/blobs/sha256/$flux_digest"
 jq -nc --arg root "$root_digest" --arg source "$(digest "$media/platform-source.tar")" --arg verifier "$verifier_digest" \
-  --arg flux "$flux_digest" --arg kubectl "$kubectl_digest" --slurpfile images "$temp/images.jsonl" '
+  --arg flux "$flux_digest" --arg kubectl "$kubectl_digest" --arg bao "$bao_digest" --arg bao_image "$bao_image_digest" \
+  --slurpfile images "$temp/images.jsonl" '
   {schema:1,git_commit:("a"*40),root_manifest_digest:("sha256:"+$root),source_bundle_sha256:$source,
    artifacts:([{kind:"oci",name:"fixture",sha256:$root},{kind:"tool",name:"verify-recovery-target",sha256:$verifier},
-               {kind:"tool",name:"kubectl",sha256:$kubectl},{kind:"trust",name:"flux-bootstrap.json",sha256:$flux}]+$images)}
+               {kind:"tool",name:"kubectl",sha256:$kubectl},{kind:"trust",name:"flux-bootstrap.json",sha256:$flux},
+               {kind:"tool",name:"openbao-backup-recovery",sha256:$bao},{kind:"image",name:"mirror.example.invalid/dr/openbao",sha256:$bao_image}]+$images)}
 ' >"$source/platform-artifacts.json"
 cat >"$source/mail-backup.json" <<'JSON'
 {"apiVersion":"velero.io/v1","kind":"Backup","metadata":{"name":"fixture","namespace":"velero","uid":"fixture-backup"},"spec":{"storageLocation":"default"},"status":{"phase":"Completed","completionTimestamp":"2026-12-13T09:30:01Z"}}
@@ -231,7 +239,7 @@ BASH
   done
   printf 'Isolated recovery credential handoff checks passed.\n'
   bash "$root/scripts/tests/test-recovery-execute.sh" "$trust" "$temp/first" "$cutoff" "$media" "$generation" "$volatile" \
-    "$temp/bin/verify-recovery-target" "$flux_kubectl"
+    "$temp/bin/verify-recovery-target" "$flux_kubectl" "$bao" "$bao_image_digest"
   if [[ ${RECOVERY_BOOTSTRAP_TEST:-0} == 1 ]]; then
     bash "$root/scripts/tests/test-bootstrap-recovery-target.sh" \
       "$source" "$temp/signer" "$cutoff" "$snapshot" "$id" "$volatile" "$trust/signer.pem"
