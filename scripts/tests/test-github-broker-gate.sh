@@ -183,8 +183,8 @@ named_elsewhere() {
       -e k8s/clusters/prod/flux-kustomization-infrastructure-operations.yaml -e k8s/bases/infrastructure/openbao/config/job.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/github-broker-gate.yaml \
       -e k8s/bases/infrastructure/cluster-security-exceptions/kustomization.yaml \
-      -e k8s/providers/hetzner/infrastructure/github-credentials/auth-backend-role-github-broker.yaml \
-      -e k8s/providers/hetzner/infrastructure/github-credentials/policy-infra-github-broker.yaml \
+      -e k8s/providers/hetzner/infrastructure/github-credentials/access/auth-backend-role.yaml \
+      -e k8s/providers/hetzner/infrastructure/github-credentials/access/policy.yaml \
       -e k8s/bases/infrastructure/tests/github-broker/kustomization.yaml \
       -e k8s/bases/infrastructure/tests/github-broker/service-account.yaml \
       -e k8s/bases/infrastructure/tests/github-broker/test-workflow.yaml || true
