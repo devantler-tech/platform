@@ -11,6 +11,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const rotationRecoveryKeys = `${{ secrets.OPENBAO_RECOVERY_AGE_KEY_PQ }}
+${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}`
+
 func custodyCopySteps(t *testing.T) []verificationStep {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(repositoryRoot(), ".github/workflows/copy-email-credential-custody.yaml"))
@@ -77,7 +80,7 @@ func TestCustodyCopyRequiresRecoveryBeforeAnyCopy(t *testing.T) {
 	}
 	if step.Run == "" || len(step.Env) != 5 || step.Env["KUBE_CONFIG"] != "${{ secrets.KUBE_CONFIG }}" || step.Env["HCLOUD_TOKEN"] != "${{ secrets.HCLOUD_TOKEN }}" ||
 		step.Env["RECOVERY_R2_ACCESS_KEY_ID"] != "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}" || step.Env["RECOVERY_R2_SECRET_ACCESS_KEY"] != "${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}" ||
-		step.Env["OPENBAO_RECOVERY_AGE_KEY"] != `${{ format('{0}{1}{2}', secrets.OPENBAO_RECOVERY_AGE_KEY_PQ, fromJSON('"\n"'), secrets.OPENBAO_RECOVERY_AGE_KEY) }}` {
+		step.Env["OPENBAO_RECOVERY_AGE_KEY"] != rotationRecoveryKeys {
 		t.Fatal("copy must use only its fixed existing deployment credentials")
 	}
 	if runtime.GOOS != "linux" {
