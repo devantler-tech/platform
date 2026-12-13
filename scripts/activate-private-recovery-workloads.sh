@@ -133,10 +133,12 @@ pinned_tool() {
   printf '%s\n' "$binary"
 }
 workload_sha=$(asset trust private-workloads.json) || refuse workload_media
+boundary_sha=$(asset trust private-recovery-boundary.json) || refuse workload_media
 workloads="$media/blobs/sha256/$workload_sha"
 boundary="$root/private-recovery-boundary.json"
 regular "$workloads" 2097152 && [[ "$workload_sha" == "$(jq -er '.workloads_sha256' "$permit")" &&
-  $(digest "$workloads") == "$workload_sha" && $(digest "$boundary") == "$(jq -er '.boundary_sha256' "$permit")" ]] ||
+  $(digest "$workloads") == "$workload_sha" && "$boundary_sha" == "$(jq -er '.boundary_sha256' "$permit")" &&
+  $(digest "$boundary") == "$boundary_sha" ]] ||
   refuse workload_media
 cp -- "$workloads" "$workspace/workloads.json"
 workloads="$workspace/workloads.json"
@@ -146,23 +148,30 @@ jq -es --arg namespace "$namespace" --slurpfile closure "$catalog" -f "$root/val
 kubectl=$(pinned_tool kubectl) || refuse workload_media
 verifier=$(pinned_tool verify-recovery-target) || refuse workload_media
 
-# The separate operator installs the fenced namespace and drops a fresh client
-# pair here. Recovery's consumed worker certificate is never reused.
+# The restore worker stages a distinct identity after it confirms the Flux hold.
 source="$volatile/bootstrap-$target/activate-api"
 own_dir "${source%/*}" && own_dir "$source" && [[ $(stat -f -c '%T' "$source") == tmpfs ]] || refuse activation_identity
 mkdir "$workspace/client"
-for name in client.crt client.key; do
+for name in client.crt client.key handoff.json; do
   asset_path="$source/$name"
   regular "$asset_path" 16384 && [[ -O "$asset_path" && $(stat -c '%a:%h' "$asset_path") == 600:1 ]] ||
     refuse activation_identity
   cp -- "$asset_path" "$workspace/client/$name"
 done
+handoff="$workspace/client/handoff.json"
+canonical "$handoff" || refuse activation_identity
+staged_expiry=$(jq -er --arg uid "$namespace_uid" '
+  select(keys==["expires_at_epoch","namespace_uid","schema"] and .schema==1 and .namespace_uid==$uid) |
+  .expires_at_epoch | select(type=="number" and .>0 and .<=9999999999 and floor==.)
+' "$handoff") || refuse activation_identity
+(( $(date -u +%s) < staged_expiry )) || refuse activation_credential_expired
 isolated_env=(env -i "PATH=$PATH" "HOME=$workspace/home" "TMPDIR=$workspace/tmp" LC_ALL=C)
 readback=$("${isolated_env[@]}" "$verifier" --activator "$target" "$workspace/target.json" "$workspace/client" "$namespace_uid" \
   </dev/null 3>&- 9>&-) || refuse activation_identity
 [[ "$readback" =~ ^RECOVERY_TARGET=VERIFIED_PRIVATE_API\ activator_expires=([1-9][0-9]{0,10})$ ]] || refuse activation_identity
+[[ "${BASH_REMATCH[1]}" == "$staged_expiry" ]] || refuse activation_identity
 deadline=$expires
-if ((BASH_REMATCH[1] < deadline)); then deadline=${BASH_REMATCH[1]}; fi
+if ((staged_expiry < deadline)); then deadline=$staged_expiry; fi
 kubeconfig="$workspace/client/kubeconfig"
 bash "$root/recovery-kubeconfig.sh" "$workspace/target.json" activator >"$kubeconfig" || refuse activation_identity
 api() {
@@ -222,7 +231,7 @@ record() {
   receipt_json "$1" >"$next" && mv -fT -- "$next" "$receipt" && sync -f -- "$state"
 }
 mutate() {
-  rm -- "$source/client.crt" "$source/client.key" && rmdir -- "$source" || return 1
+  rm -- "$source/client.crt" "$source/client.key" "$source/handoff.json" && rmdir -- "$source" || return 1
   api create -f "$workloads" >/dev/null || return 1
   local name remaining
   local -a names

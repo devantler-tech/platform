@@ -349,22 +349,34 @@ repository and digest. Set `imagePullPolicy: Never` and stage the image in the
 target runtime before activation. Use an unprivileged user, `RuntimeDefault`,
 a read-only root filesystem and no service-account token, service links,
 environment entries or mounts. Put only the Deployment in a Kubernetes
-`v1/List` in the `platform-recovery-workloads` namespace. Archive that
-file as `trust:private-workloads.json` in the signed inventory, with an
-`image` entry for each referenced image. Keep Service, route and provider
-resources outside the batch. The validator checks the complete batch before
-the runner uses its Kubernetes client credential.
+`v1/List` in the `platform-recovery-workloads` namespace. Archive the
+batch as `trust:private-workloads.json` and [the reviewed private boundary](../../scripts/private-recovery-boundary.json)
+as `trust:private-recovery-boundary.json` in the signed inventory. Include
+an `image` entry for each referenced image. Keep Service, route and
+provider resources outside the batch. A generation with both trust
+artifacts enables certificate staging during authorized restore. The
+executor refuses an incomplete profile before decryption.
 
-The target operator installs [the private boundary](../../scripts/private-recovery-boundary.json)
-and reviews the result of `bash scripts/render-private-recovery-rbac.sh "$TARGET_ID"`
-before granting the activation identity. Use a fresh three-hour client
-certificate with exact CN `<target_id>-activator`, no organization or group
-claim, issued by the isolated target. Stage only its owner-readable
-`client.crt` and `client.key` under `bootstrap-<target_id>/activate-api/`
-on the runner's private tmpfs. The rendered permissions let this identity
-read the relevant namespaces, policies and suspended root, and create and
-observe Deployments in the private namespace. The normal cluster runner
-and the consumed restore-worker identity play no part in this step.
+After both data restores and the suspended Flux readback, the isolated
+worker creates the private boundary and the permissions rendered by
+`bash scripts/render-private-recovery-rbac.sh "$TARGET_ID"`. It uses
+the target's native CSR signer to issue a fresh three-hour client
+certificate with exact CN `<target_id>-activator` and no organization
+claim. It verifies the returned CSR UID and certificate identity and
+reads back the fresh private namespace using the new certificate.
+The runner stages the verified pair on private tmpfs and removes its
+restore-worker credential before reporting `restored_held`. The
+activator can read the relevant namespaces, policies and suspended root,
+and create and observe Deployments in the private namespace.
+[Kubernetes client certificates](https://kubernetes.io/docs/tasks/tls/certificate-issue-client-csr/)
+
+The independent approver reads the nonsecret `handoff.json` under
+`bootstrap-<target_id>/activate-api/` for the expected namespace UID
+and certificate expiry. The supervisor expires and removes the private
+handoff on schedule or on abort. Activation rechecks the UID and actual
+certificate expiry. If that credential expires or is lost, the runner
+refuses mutation. The incident operator authorizes a fresh isolated
+restore or follows the existing administrative break-glass path.
 
 The incident approver reads back the private namespace UID, the gateway and
 network fence, and the admission and role grants. The runtime checks the
@@ -397,10 +409,11 @@ remove the isolated resources or authorize a fresh target. Preserve the
 failed journal and inspect for residual credentials. Use the existing
 [break-glass runbook](runbook.md) for a new restore or rollback decision.
 
-The local fixture covers permit binding, RBAC and fence rejection, workload
-shape, rollout readback and replay. Live admission and CNI enforcement,
-automatic issuance of the activation credential, the rest of the Platform
-workloads, and a production-representative rollback require separate proof.
+The local fixture covers scoped CSR creation and replacement rejection,
+permit binding, stale handoff and fence rejection, workload shape, rollout
+readback and replay. Real Talos certificate issuance, live admission and
+CNI enforcement, the rest of the Platform workloads, and a
+production-representative rollback require separate proof.
 
 ## Candidate inputs
 

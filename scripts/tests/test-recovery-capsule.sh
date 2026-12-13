@@ -48,9 +48,11 @@ set -euo pipefail
 fixture="${BASH_SOURCE[0]%/*}/.."
 if [[ $# == 5 && "$1" == --activator ]]; then
   [[ ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(jq -er '.target_id' "$3") == "$2" &&
-    $(stat -f -c '%T' "$4") == tmpfs && $(<"$4/client.key") == 'synthetic activator key' &&
+    $(stat -f -c '%T' "$4") == tmpfs && $(stat -c '%a:%h' "$4/client.key") == 600:1 &&
+    $(<"$4/client.crt") == 'synthetic activator certificate' &&
     "$5" == a2345678-4321-4321-4321-1234567890ab ]]
-  printf 'RECOVERY_TARGET=VERIFIED_PRIVATE_API activator_expires=%s\n' "$(/bin/date -u -d '30 minutes' +%s)"
+  cmp -s <(openssl pkey -in "$4/client.key" -pubout) <(openssl req -in "$fixture/flux-$2/activation.csr" -noout -pubkey)
+  printf 'RECOVERY_TARGET=VERIFIED_PRIVATE_API activator_expires=%s\n' "$(<"$fixture/flux-$2/activation-expiry")"
   exit
 fi
 [[ $# == 4 && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(stat -f -c '%T' "$3") == tmpfs && $(stat -f -c '%T' "$4") == tmpfs &&
@@ -141,6 +143,8 @@ jq -nc --arg image "mirror.example.invalid/dr/whoami@sha256:$private_image" '
 ' >"$temp/private-workloads.json"
 private_workloads=$(digest "$temp/private-workloads.json")
 cp "$temp/private-workloads.json" "$media/blobs/sha256/$private_workloads"
+private_boundary=$(digest "$root/scripts/private-recovery-boundary.json")
+cp "$root/scripts/private-recovery-boundary.json" "$media/blobs/sha256/$private_boundary"
 for component in flux-operator helm-controller kustomize-controller notification-controller source-controller; do
   printf '%s\n' "$component" >"$temp/image"
   sha=$(digest "$temp/image")
@@ -165,7 +169,7 @@ jq -nc --arg root "$root_digest" --arg source "$(digest "$media/platform-source.
   --arg sops_verifier "$sops_verifier_digest" --arg sops "$sops_digest" \
   --arg flux "$flux_digest" --arg kubectl "$kubectl_digest" --arg bao "$bao_digest" --arg bao_image "$bao_image_digest" \
   --arg mail_image "$mail_image_digest" --arg mail_config "$mail_config_digest" --arg mail_platform "$mail_platform_digest" \
-  --arg private_workloads "$private_workloads" --arg private_image "$private_image" \
+  --arg private_workloads "$private_workloads" --arg private_image "$private_image" --arg private_boundary "$private_boundary" \
   --slurpfile images "$temp/images.jsonl" \
   --slurpfile mail_tools "$temp/mail-tools.jsonl" '
   {schema:1,git_commit:("a"*40),root_manifest_digest:("sha256:"+$root),source_bundle_sha256:$source,
@@ -176,6 +180,7 @@ jq -nc --arg root "$root_digest" --arg source "$(digest "$media/platform-source.
                {kind:"image",name:"mirror.example.invalid/dr/stalwart",sha256:$mail_image},
                {kind:"image",name:"stalwart-linux-amd64",sha256:$mail_platform},
                {kind:"trust",name:"stalwart-recovery-image-config",sha256:$mail_config},
+               {kind:"trust",name:"private-recovery-boundary.json",sha256:$private_boundary},
                {kind:"trust",name:"private-workloads.json",sha256:$private_workloads},
                {kind:"image",name:"mirror.example.invalid/dr/whoami",sha256:$private_image}]+$images+$mail_tools)}
 ' >"$source/platform-artifacts.json"
@@ -320,7 +325,7 @@ BASH
   done
   printf 'Isolated recovery credential handoff checks passed.\n'
   bash "$root/scripts/tests/test-recovery-execute.sh" "$trust" "$temp/first" "$cutoff" "$media" "$generation" "$volatile" \
-    "$temp/bin/verify-recovery-target" "$flux_kubectl" "$bao" "$bao_image_digest"
+    "$temp/bin/verify-recovery-target" "$flux_kubectl" "$bao" "$bao_image_digest" "$temp/signer"
   if [[ ${RECOVERY_BOOTSTRAP_TEST:-0} == 1 ]]; then
     bash "$root/scripts/tests/test-bootstrap-recovery-target.sh" \
       "$source" "$temp/signer" "$cutoff" "$snapshot" "$id" "$volatile" "$trust/signer.pem"

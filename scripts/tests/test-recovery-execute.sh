@@ -4,12 +4,13 @@ set -euo pipefail
 umask 077
 trap 'printf "Recovery executor fixture failed at line %s\n" "$LINENO" >&2' ERR
 
-[[ $# == 10 ]] || exit 2
+[[ $# == 11 ]] || exit 2
 trust=$1 candidate=$2 cutoff=$3 media=$4 generation=$5 volatile=$6
 verifier=$7
 flux_kubectl=$8
 bao=$9
 bao_image=${10}
+generation_signer=${11}
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
 temp=$(mktemp -d "${TMPDIR:-/var/tmp}/executor-test.XXXXXXXX")
 trap 'rm -rf -- "$temp"' EXIT
@@ -233,7 +234,8 @@ rm "$temp/deny-kms"
 if ! response=$(request 2>&1) || [[ "$response" != "{\"status\":\"restored_held\",\"generation_sha256\":\"$generation\"}" ]]; then
   printf '%s\n' 'The complete synthetic recovery did not produce its receipt.' >&2
   jq -c '{status,reason}' <<<"$response" >&2
-  for checkpoint in post-held openbao mail-policy mail-pod mail-files mail-bound mail-credential-seen mail-receipt mail-finished; do
+  for checkpoint in post-held openbao mail-policy mail-pod mail-files mail-bound mail-credential-seen \
+    mail-receipt mail-finished final-readback activation-boundary.json activation-rbac.json activation-csr.json; do
     if [[ -e "$temp/flux-$target/$checkpoint" ]]; then printf '%s\n' "$checkpoint" >&2; fi
   done
   exit 1
@@ -247,6 +249,10 @@ jq -e '.status=="restored_held" and .platform=="workloads_held" and .sops=="sour
 [[ -f "$temp/flux-dr-confirmed/post-held" && -f "$temp/flux-dr-confirmed/openbao" ]]
 [[ -f "$temp/sops-proof" && -f "$temp/flux-dr-confirmed/final-readback" &&
    -f "$temp/flux-dr-confirmed/mail-finished" && ! -e "$temp/flux-dr-confirmed/mail-pod" ]]
+[[ -s "$staged/activate-api/client.crt" && -s "$staged/activate-api/client.key" && ! -e "$staged/activate-api/kubeconfig" ]]
+[[ $(stat -f -c '%T' "$staged/activate-api") == tmpfs && $(stat -c '%a:%h' "$staged/activate-api/client.key") == 600:1 ]]
+jq -e '.schema==1 and .namespace_uid=="a2345678-4321-4321-4321-1234567890ab" and (.expires_at_epoch|type=="number")' \
+  "$staged/activate-api/handoff.json" >/dev/null
 
 activation() {
   printf '%s\n' "$generation" | env "PATH=$temp/bin:$PATH" \
@@ -254,10 +260,6 @@ activation() {
 }
 asset=$(jq -er '.artifacts[] | select(.kind=="trust" and .name=="private-workloads.json") | .sha256' \
   "$candidate/platform-artifacts.json")
-mkdir "$staged/activate-api"
-printf '%s\n' 'synthetic activator certificate' >"$staged/activate-api/client.crt"
-printf '%s\n' 'synthetic activator key' >"$staged/activate-api/client.key"
-cp -- "$root/scripts/private-recovery-boundary.json" "$temp/flux-$target/activation-boundary.json"
 cp -- "$media/blobs/sha256/$asset" "$temp/flux-$target/approved-workloads.json"
 bash "$root/scripts/render-private-recovery-rbac.sh" "$target" | jq -e --arg user "$target-activator" '
   ([.items[] | select(.kind=="RoleBinding" or .kind=="ClusterRoleBinding")] |
@@ -291,6 +293,14 @@ sign_activation "$(printf '%064d' 0)"
 if activation >"$temp/activation-response"; then exit 1; fi
 [[ $(<"$temp/activation-response") == '{"status":"refused","reason":"authorization"}' ]]
 sign_activation "$(digest "$runner/state/receipt.json")"
+cp -- "$staged/activate-api/handoff.json" "$temp/valid-handoff.json"
+jq -cjS '.namespace_uid="b2345678-4321-4321-4321-1234567890ab"' "$temp/valid-handoff.json" >"$staged/activate-api/handoff.json"
+if activation >"$temp/activation-response"; then exit 1; fi
+[[ $(<"$temp/activation-response") == '{"status":"refused","reason":"activation_identity"}' ]]
+jq -cjS '.expires_at_epoch=1' "$temp/valid-handoff.json" >"$staged/activate-api/handoff.json"
+if activation >"$temp/activation-response"; then exit 1; fi
+[[ $(<"$temp/activation-response") == '{"status":"refused","reason":"activation_credential_expired"}' ]]
+cp -- "$temp/valid-handoff.json" "$staged/activate-api/handoff.json"
 touch "$temp/flux-$target/activation-wide-rbac"
 if activation >"$temp/activation-response"; then exit 1; fi
 [[ $(<"$temp/activation-response") == '{"status":"refused","reason":"activation_identity"}' ]]
@@ -379,5 +389,46 @@ rm "$temp/refuse-sops"
 [[ ! -e "$runner/state/receipt.json" && -e "$staged/target-api/client.key" && -e "$staged/restore-api/client.key" &&
    ! -e "$temp/flux-$target" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 8 ]]
+
+setup dr-activation-csr-replaced
+prepare
+sign "$start" "$end" "$target"
+expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"activation_handoff\"}"
+expect_failure "$held"
+[[ -s "$temp/flux-$target/activation-csr.json" && ! -e "$staged/activate-api" && ! -e "$staged/restore-api" ]]
+jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
+[[ $(wc -l <"$temp/kms-calls") -eq 9 ]]
+
+original_candidate=$candidate
+original_trust=$trust
+select_profile() {
+  candidate="$temp/$target-candidate"
+  trust="$temp/$target-trust"
+  cp -R -- "$original_candidate" "$candidate"
+  cp -R -- "$original_trust" "$trust"
+  jq -cS --arg remove "$1" '
+      .artifacts |= map(select(.kind!="trust" or
+        (.name!="private-recovery-boundary.json" and ($remove!="both" or .name!="private-workloads.json"))))
+  ' "$original_candidate/platform-artifacts.json" >"$candidate/platform-artifacts.json"
+  jq -cjS --arg closure "$(digest "$candidate/platform-artifacts.json")" '.platform.artifact_closure_sha256=$closure' \
+    "$original_candidate/generation.json" >"$candidate/generation.json"
+  openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
+    -sign "$generation_signer" -out "$candidate/generation.sig" "$candidate/generation.json"
+  generation=$(digest "$candidate/generation.json")
+  jq -cjS --arg gen "$generation" '.manifest_sha256=$gen' "$original_trust/checkpoint.json" >"$trust/checkpoint.json"
+}
+setup dr-incomplete-profile
+select_profile boundary
+prepare
+sign "$start" "$end" "$target"
+expect_failure '{"status":"refused","reason":"activation_media_unverified"}'
+[[ $(wc -l <"$temp/kms-calls") -eq 9 && ! -e "$runner/state/receipt.json" && -e "$staged/restore-api/client.key" ]]
+
+setup dr-data-only
+select_profile both
+prepare
+sign "$start" "$end" "$target"
+[[ $(request) == "{\"status\":\"restored_held\",\"generation_sha256\":\"$generation\"}" ]]
+[[ $(wc -l <"$temp/kms-calls") -eq 10 && ! -e "$staged/activate-api" && ! -e "$temp/flux-$target/activation-boundary.json" ]]
 [[ -z $(find "$volatile" -maxdepth 1 -name 'recovery-run.*' -print) ]]
-printf 'Recovery executor approval, suspended Flux, bound OpenBao and mail restore, private activation and safe retry checks passed.\n'
+printf 'Recovery executor approvals, bound restores, scoped activation issuance and private rollout checks passed.\n'

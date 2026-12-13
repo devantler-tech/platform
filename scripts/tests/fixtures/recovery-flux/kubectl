@@ -1,14 +1,69 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "$1" == --kubeconfig && "$3" =~ ^--request-timeout=(0|(12|75|150|300)s)$ && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE ]]
+[[ "$1" == --kubeconfig && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE ]]
 identity=$(jq -er '.["current-context"]' "$2")
+if [[ "$3" == --context ]]; then
+  target=${identity%-worker}
+  [[ "$4" == "$target-worker" && "$identity" == "$4" && "$5" == --request-timeout=8s &&
+    $(<"${2%/*}/client.key") == 'synthetic worker client key' ]]
+  fixture="${BASH_SOURCE[0]%/*}/../flux-$target"
+  [[ -f "$fixture/final-readback" && -f "$fixture/mail-finished" ]]
+  shift 5
+  case "$*" in
+    'create -f '*'/private-recovery-boundary.json')
+      jq -e 'map(.kind)==["Namespace","NetworkPolicy","ValidatingAdmissionPolicy","ValidatingAdmissionPolicyBinding"]' \
+        < <(jq -c '.items' "$3") >/dev/null
+      cp -- "$3" "$fixture/activation-boundary.json" ;;
+    'get namespace platform-recovery-workloads -o json')
+      jq -c '.items[]|select(.kind=="Namespace") |
+        .metadata.uid="a2345678-4321-4321-4321-1234567890ab" | .status.phase="Active"
+      ' "$fixture/activation-boundary.json" ;;
+    'create -f -')
+      jq -ce --arg subject "$target-activator" '
+        select(.kind=="List" and (.items|length)==6 and
+          ([.items[] | select(.subjects!=null)] |
+            length==3 and all(.[]; .subjects==[{apiGroup:"rbac.authorization.k8s.io",kind:"User",name:$subject}])))
+      ' >"$fixture/activation-rbac.json" ;;
+    'create -f - -o json')
+      [[ -s "$fixture/activation-rbac.json" && ! -e "$fixture/activation-csr.json" ]]
+      jq -ce --arg subject "$target-activator" '
+        select(.kind=="CertificateSigningRequest" and .metadata.name==$subject and
+          .spec.signerName=="kubernetes.io/kube-apiserver-client" and .spec.expirationSeconds==10800 and
+          .spec.usages==["client auth"]) | .metadata.uid="synthetic-csr-uid" | .metadata.resourceVersion="1"
+      ' >"$fixture/activation-csr.json"
+      cat "$fixture/activation-csr.json" ;;
+    'replace --raw /apis/certificates.k8s.io/v1/certificatesigningrequests/'"$target-activator"'/approval -f -')
+      approved=$(jq -ce --slurpfile previous "$fixture/activation-csr.json" '
+        select(.metadata==$previous[0].metadata and .spec==$previous[0].spec and
+          .status.conditions==[{type:"Approved",status:"True",reason:"IsolatedRecoveryBootstrap"}])')
+      jq -er '.spec.request' <<<"$approved" | base64 -d >"$fixture/activation.csr"
+      [[ $(openssl req -in "$fixture/activation.csr" -verify -noout -subject -nameopt RFC2253 2>/dev/null) == "subject=CN=$target-activator" ]]
+      date -u -d '30 minutes' +%s >"$fixture/activation-expiry"
+      jq -ce --arg cert "$(printf '%s\n' 'synthetic activator certificate' | base64 -w0)" \
+        '.status.certificate=$cert' <<<"$approved" >"$fixture/activation-csr.json" ;;
+    'wait --for=jsonpath={.status.certificate} csr/'"$target-activator"' --timeout=45s')
+      jq -e '.status.certificate|length>0' "$fixture/activation-csr.json" >/dev/null ;;
+    'get csr/'"$target-activator"' -o json')
+      if [[ "$target" == dr-activation-csr-replaced ]]; then
+        jq -c '.metadata.uid="replaced-csr"' "$fixture/activation-csr.json"
+      else
+        cat "$fixture/activation-csr.json"
+      fi ;;
+    *) exit 2 ;;
+  esac
+  exit
+fi
+[[ "$3" =~ ^--request-timeout=(0|(8|12|75|150|300)s)$ ]]
 if [[ "$identity" == *-activator ]]; then
   target=${identity%-activator}
-  [[ $(<"${2%/*}/client.key") == 'synthetic activator key' ]]
+  [[ $(<"${2%/*}/client.crt") == 'synthetic activator certificate' ]]
   fixture="${BASH_SOURCE[0]%/*}/../flux-$target"
   [[ -f "$fixture/final-readback" ]]
+  cmp -s <(openssl pkey -in "${2%/*}/client.key" -pubout) <(openssl req -in "$fixture/activation.csr" -noout -pubkey)
   shift 3
   case "$*" in
+    'auth whoami -o json')
+      jq -nc --arg name "$identity" '{status:{userInfo:{username:$name,groups:["system:authenticated"]}}}' ;;
     'auth can-i create deployments.apps -n platform-recovery-workloads')
       printf '%s\n' yes ;;
     'auth can-i get secrets -n platform-recovery-workloads')
