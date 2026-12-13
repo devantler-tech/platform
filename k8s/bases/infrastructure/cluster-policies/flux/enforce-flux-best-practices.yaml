@@ -74,8 +74,10 @@ spec:
     - name: isPlatformHealth
       expression: >-
         (object.metadata.name in ['platform-health', 'apps-platform-health'] ||
-          (object.metadata.name == 'apps-operations' &&
-            object.spec.?path.orValue('').matches('^providers/[a-z0-9][a-z0-9-]*/apps/operations$') &&
+          (((object.metadata.name == 'apps-operations' &&
+              object.spec.?path.orValue('').matches('^providers/[a-z0-9][a-z0-9-]*/apps/operations$')) ||
+            (object.metadata.name == 'infrastructure-operations' &&
+              object.spec.?path.orValue('') == 'providers/hetzner/infrastructure/operations')) &&
             object.spec.?sourceRef.?kind.orValue('') == 'OCIRepository' &&
             object.spec.?sourceRef.?name.orValue('') == 'flux-system' &&
             object.spec.?sourceRef.?namespace.orValue('flux-system') == 'flux-system' &&

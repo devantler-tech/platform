@@ -14,21 +14,49 @@ var (
 )
 
 type rustFSReplayScope struct {
-	Pod          benchmarkResource
-	Backup       rustFSBackupReceipt
-	TemplateHash string
+	Pod                   benchmarkResource
+	Backup                rustFSBackupReceipt
+	TemplateHash          string
+	ExpandedClaimCapacity string `json:",omitempty"`
 }
 
-func (c client) rustFSReadReplayScope(ctx context.Context, pod, claim benchmarkResource, expected rustFSBackupReceipt, now time.Time) (rustFSReplayScope, error) {
+func (s rustFSReplayScope) capacityBytes() uint64 {
+	switch s.ExpandedClaimCapacity {
+	case "":
+		return defaultFilesystemBackupBytes
+	case rustFSExpandedSize:
+		return providerVolumeBytes(rustFSExpandedSize)
+	default:
+		return 0
+	}
+}
+
+func (s rustFSReplayScope) validBackup() bool {
+	return s.Backup.validWithin(s.capacityBytes())
+}
+
+func (s rustFSReplayScope) scratchGiB() uint64 {
+	return (s.Backup.Bytes+recoveryGiB-1)/recoveryGiB + 2
+}
+
+func (c client) rustFSReadReplayScope(ctx context.Context, pod, claim benchmarkResource, expected rustFSBackupReceipt, size string, now time.Time) (rustFSReplayScope, error) {
 	var zero rustFSReplayScope
 	if !rustFSArchivePodName.MatchString(pod.Name) || !stageResourceMatches(pod, pod.Name, rustFSNamespace) ||
 		(claim.Name != rustFSClaim && claim.Name != rustFSTarget) || !stageResourceMatches(claim, claim.Name, rustFSNamespace) {
 		return zero, errRustFSReplayScope
 	}
-	backup, err := c.rustFSSelectArchive(ctx, claim, pod, expected, now)
+	scope := rustFSReplayScope{Pod: pod}
+	if size != rustFSSize {
+		if claim.Name != rustFSTarget || size != rustFSExpandedSize {
+			return zero, errRustFSReplayScope
+		}
+		scope.ExpandedClaimCapacity = size
+	}
+	backup, err := c.rustFSSelectArchive(ctx, claim, pod, expected, scope.capacityBytes(), now)
 	if err != nil {
 		return zero, err
 	}
+	scope.Backup = backup
 	parent, err := c.get(ctx, "backups.velero.io", "velero", backup.Parent.Name, false)
 	if err != nil {
 		return zero, err
@@ -37,17 +65,19 @@ func (c client) rustFSReadReplayScope(ctx context.Context, pod, claim benchmarkR
 	if err != nil {
 		return zero, err
 	}
-	return rustFSReplayScopeForTransfer(pod, claim, backup, parent, transfers)
+	return rustFSReplayScopeForTransfer(scope, claim, parent, transfers)
 }
 
 // rustFSReplayScopeForTransfer narrows an already qualified backup to a single
 // archived RustFS pod. Transfers under other backups cannot affect this scope.
-func rustFSReplayScopeForTransfer(pod, claim benchmarkResource, backup rustFSBackupReceipt, parent object, transfers []object) (rustFSReplayScope, error) {
+func rustFSReplayScopeForTransfer(scope rustFSReplayScope, claim benchmarkResource, parent object, transfers []object) (rustFSReplayScope, error) {
 	var zero rustFSReplayScope
+	pod, backup := scope.Pod, scope.Backup
 	name := rustFSArchivePodName.FindStringSubmatch(pod.Name)
 	phase := text(parent, "status", "phase")
 	if len(name) != 2 || !stageResourceMatches(pod, pod.Name, rustFSNamespace) ||
-		!kubeName.MatchString(claim.Name) || !stageResourceMatches(claim, claim.Name, rustFSNamespace) || !backup.valid() ||
+		!kubeName.MatchString(claim.Name) || !stageResourceMatches(claim, claim.Name, rustFSNamespace) || !scope.validBackup() ||
+		(scope.ExpandedClaimCapacity != "" && claim.Name != rustFSTarget) ||
 		!recoveredNativeObject(parent, "velero.io/v1", "Backup", "velero") || benchmarkIdentity(parent) != backup.Parent ||
 		(phase != "Completed" && phase != "PartiallyFailed") ||
 		!recoveredStorageInventory(transfers, "velero.io/v1", "PodVolumeBackup", "velero") {
@@ -78,7 +108,8 @@ func rustFSReplayScopeForTransfer(pod, claim benchmarkResource, backup rustFSBac
 	if matches != 1 {
 		return zero, errRustFSReplayScope
 	}
-	return rustFSReplayScope{Pod: pod, Backup: backup, TemplateHash: name[1]}, nil
+	scope.TemplateHash = name[1]
+	return scope, nil
 }
 
 func rustFSArchivePodMatches(transfer object, pod benchmarkResource) bool {
