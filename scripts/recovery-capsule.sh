@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# assemble and verify are offline. wrap and open call KMS only after opt-in.
+# Inspection and assembly are offline. wrap and open call KMS only after opt-in.
 set +x
 set -Eeuo pipefail
 umask 077
@@ -12,6 +12,7 @@ usage() {
     '  recovery-capsule.sh verify TRUST CANDIDATE INCIDENT_CUTOFF_UTC' \
     '  recovery-capsule.sh preflight TRUST CANDIDATE INCIDENT_CUTOFF_UTC EXPECTED_MANIFEST_SHA256 BOOTSTRAP_MEDIA' \
     '  recovery-capsule.sh verify-control TRUST CANDIDATE EXPECTED_MANIFEST_SHA256' \
+    '  recovery-capsule.sh assess-freshness TRUST CANDIDATE EXPECTED_MANIFEST_SHA256' \
     '  recovery-capsule.sh open TRUST CANDIDATE INCIDENT_CUTOFF_UTC VOLATILE_PARENT NEW_OUTPUT_BASENAME [EXPECTED_MANIFEST_SHA256]'
 }
 
@@ -21,7 +22,7 @@ if [[ $# == 0 || "$1" == --help ]]; then
 fi
 operation=$1
 case "$operation:$#" in
-  wrap:7 | assemble:9 | verify:4 | preflight:6 | verify-control:4 | open:6 | open:7) ;;
+  wrap:7 | assemble:9 | verify:4 | preflight:6 | verify-control:4 | assess-freshness:4 | open:6 | open:7) ;;
   *)
     usage >&2
     exit 2
@@ -234,7 +235,7 @@ else
   ' "$checkpoint" >/dev/null 2>&1 || fail
   approved_manifest=$(jq -er '.manifest_sha256' "$checkpoint")
   if [[ "$operation" == preflight && "$5" != "$approved_manifest" ]]; then fail; fi
-  if [[ "$operation" == verify-control && "$4" != "$approved_manifest" ]]; then fail; fi
+  if [[ ("$operation" == verify-control || "$operation" == assess-freshness) && "$4" != "$approved_manifest" ]]; then fail; fi
   if [[ "$operation" == open && $# == 7 && "$7" != "$approved_manifest" ]]; then fail; fi
   bind_digest "$trust/signer.pem" "$(jq -er '.signer_sha256' "$checkpoint")" || fail
   bind_digest "$manifest" "$approved_manifest" || fail
@@ -267,9 +268,8 @@ jq -e --arg env "$environment" '
     (.snapshot_id | matches("\\A[a-f0-9]{32}\\z")))
 ' "$manifest" >/dev/null 2>&1 || fail
 
-# Rollback needs the authenticated control metadata of a previously restored
-# generation even if the backup payloads or the complete mirror are unavailable.
-if [[ "$operation" != verify-control ]]; then
+# Rollback and freshness checks use only authenticated metadata.
+if [[ "$operation" != verify-control && "$operation" != assess-freshness ]]; then
   stage=artifact-digests
   bound=0
   while IFS=$'\t' read -r name expected; do
@@ -286,7 +286,7 @@ fi
 stage=platform-artifact-binding
 artifacts="$candidate/platform-artifacts.json"
 regular_file "$artifacts" && [[ $(stat -c '%s' -- "$artifacts") -le 2097152 ]] || fail
-if [[ "$operation" == verify-control ]]; then
+if [[ "$operation" == verify-control || "$operation" == assess-freshness ]]; then
   bind_digest "$artifacts" "$(jq -er '.platform.artifact_closure_sha256' "$manifest")" || fail
 fi
 jq -e -s --slurpfile m "$manifest" '
@@ -309,7 +309,18 @@ fi
 stage=native-mail-receipts
 backup="$candidate/mail-backup.json"
 volume="$candidate/mail-volume.json"
-[[ $(stat -c '%s' -- "$backup") -le 2097152 && $(stat -c '%s' -- "$volume") -le 2097152 ]] || fail
+inventory="$candidate/openbao-lock-list.json"
+for metadata in "$backup" "$volume"; do
+  regular_file "$metadata" && [[ $(stat -c '%s' -- "$metadata") -le 2097152 ]] || fail
+done
+if [[ "$operation" == assess-freshness ]]; then
+  stage=artifact-digests
+  regular_file "$inventory" && [[ $(stat -c '%s' -- "$inventory") -le 10485760 ]] || fail
+  bind_digest "$inventory" "$(jq -er '.lock.inventory_sha256' "$manifest")" || fail
+  bind_digest "$backup" "$(jq -er '.mail.backup_sha256' "$manifest")" || fail
+  bind_digest "$volume" "$(jq -er '.mail.receipt_sha256' "$manifest")" || fail
+  stage=native-mail-receipts
+fi
 jq -e -s -L "$script_root" --slurpfile b "$backup" --slurpfile m "$manifest" '
   include "recovery-source";
   length == 1 and ($b | length == 1) and ($m | length == 1) and
@@ -333,19 +344,33 @@ snapshot_time=${snapshot_name#openbao-snapshots/openbao-}
 lock_time=${lock_name#openbao-unseal/}
 snapshot_time=${snapshot_time%.snap}
 lock_time=${lock_time%.age}
-inventory="$candidate/openbao-lock-list.json"
 selected_lock=$(select_lock "$inventory" "$snapshot_time") || fail
 [[ "$selected_lock" == "$lock_name" ]] || fail
 stamp_to_utc() {
   printf '%s-%s-%sT%s:%s:%sZ\n' "${1:0:4}" "${1:4:2}" "${1:6:2}" "${1:9:2}" "${1:11:2}" "${1:13:2}"
 }
+if [[ "$operation" == assess-freshness ]]; then cutoff=$(date -u +'%Y-%m-%dT%H:%M:%SZ') || fail; fi
 cutoff_epoch=$(epoch "$cutoff") || fail
 snapshot_epoch=$(epoch "$(stamp_to_utc "$snapshot_time")") || fail
 lock_epoch=$(epoch "$(stamp_to_utc "$lock_time")") || fail
 mail_epoch=$(epoch "$(jq -er '.status.completionTimestamp' "$volume")") || fail
 backup_epoch=$(epoch "$(jq -er '.status.completionTimestamp' "$backup")") || fail
-((lock_epoch <= snapshot_epoch && mail_epoch <= backup_epoch && backup_epoch <= cutoff_epoch && \
-cutoff_epoch - mail_epoch <= max_age && snapshot_epoch <= cutoff_epoch && cutoff_epoch - snapshot_epoch <= max_age)) || fail
+((lock_epoch <= snapshot_epoch && mail_epoch <= backup_epoch && backup_epoch <= cutoff_epoch && snapshot_epoch <= cutoff_epoch)) || fail
+oldest_epoch=$snapshot_epoch
+if ((mail_epoch < oldest_epoch)); then oldest_epoch=$mail_epoch; fi
+age_seconds=$((cutoff_epoch - oldest_epoch))
+if [[ "$operation" == assess-freshness ]]; then
+  freshness=backup_current
+  if ((age_seconds > max_age)); then freshness=backup_stale; fi
+  jq -nc --arg generation "$approved_manifest" --arg status "$freshness" --arg assessed_at "$cutoff" \
+    --argjson oldest "$oldest_epoch" --argjson age "$age_seconds" --argjson limit "$max_age" '
+      {schema:1,generation_sha256:$generation,status:$status,assessed_at:$assessed_at,
+       oldest_backup_at:($oldest|todateiso8601),backup_age_seconds:$age,max_age_seconds:$limit}
+    '
+  [[ "$freshness" == backup_current ]] || exit 1
+  exit
+fi
+((age_seconds <= max_age)) || fail
 
 if [[ "$operation" == assemble ]]; then
   stage=atomic-candidate

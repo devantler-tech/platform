@@ -796,6 +796,24 @@ steps also need AWS CLI v2 and age. Keep trust and candidate files in separate
 owner-only directories. The independent approver distributes the settings,
 signer public key and accepted manifest digest outside the backup store.
 
+### Check the published generation's age
+
+From the independent runner, use the signed generation and its small source
+records to assess the age of the older of the OpenBao snapshot and the mail
+volume backup. The check uses the runner's UTC clock and the approved
+`max_age_seconds` in the recovery settings.
+
+```sh
+bash scripts/recovery-capsule.sh assess-freshness "$TRUST" "$CANDIDATE" "$GENERATION_SHA256"
+```
+
+The output includes the verified generation digest, oldest backup time,
+observed age and limit. `backup_stale` exits with an error so the publisher or
+operator can detect that the next generation is overdue. A bad signature,
+changed record or future backup time refuses assessment. The check reads no
+backup payloads and makes no provider calls. Use the full preflight and
+provider rehearsal to verify that the stored bytes are recoverable.
+
 ### Collect the native backups
 
 Run collection before an outage while the approved backup inputs are

@@ -237,6 +237,37 @@ cp -- "$temp/first/platform-artifacts.json" "$temp/approved-catalog.json"
 printf '\n' >>"$temp/first/platform-artifacts.json"
 refuses platform-artifact-binding bash "$script" verify-control "$trust" "$temp/first" "$generation"
 mv -- "$temp/approved-catalog.json" "$temp/first/platform-artifacts.json"
+mkdir -- "$temp/assessment-tools"
+cat >"$temp/assessment-tools/date" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$*" == '-u +%Y-%m-%dT%H:%M:%SZ' ]]; then
+  printf '%s\n' "$FIXTURE_ASSESSED_AT"
+else
+  exec /bin/date "$@"
+fi
+BASH
+chmod 700 "$temp/assessment-tools/date"
+assess() {
+  PATH="$temp/assessment-tools:$PATH" FIXTURE_ASSESSED_AT="$1" bash "$script" assess-freshness \
+    "$trust" "$temp/first" "${2:-$generation}"
+}
+mv -- "$temp/first/openbao.snap" "$temp/held-raft"
+mv -- "$temp/first/kopia-repository.tar" "$temp/held-kopia"
+assess 2026-12-14T09:30:00Z | jq -e --arg generation "$generation" '
+  .=={schema:1,generation_sha256:$generation,status:"backup_current",assessed_at:"2026-12-14T09:30:00Z",
+      oldest_backup_at:"2026-12-13T09:30:00Z",backup_age_seconds:86400,max_age_seconds:86400}
+' >/dev/null
+if age_report=$(assess 2026-12-14T09:30:01Z); then exit 1; fi
+jq -e '.status=="backup_stale" and .backup_age_seconds==86401' <<<"$age_report" >/dev/null
+refuses backup-generation-window assess 2026-12-13T09:29:59Z
+refuses trusted-checkpoint assess 2026-12-14T09:30:00Z "$(printf '%064d' 0)"
+cp -- "$temp/first/mail-volume.json" "$temp/held-volume"
+printf '\n' >>"$temp/first/mail-volume.json"
+refuses artifact-digests assess 2026-12-14T09:30:00Z
+mv -- "$temp/held-volume" "$temp/first/mail-volume.json"
+mv -- "$temp/held-raft" "$temp/first/openbao.snap"
+mv -- "$temp/held-kopia" "$temp/first/kopia-repository.tar"
 request() { bash "$request_script" "$trust" "$temp/first" "$cutoff" "$media"; }
 verified_receipt=$(printf '{"status":"bootstrap_verified","generation_sha256":"%s"}' "$generation")
 [[ $(printf '%s\n' "$generation" | request) == "$verified_receipt" ]]
