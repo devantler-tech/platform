@@ -11,8 +11,6 @@ metadata:
   namespace: openbao
   annotations:
     crossplane.io/external-name: auth/kubernetes/role/openbao-replacement-observer
-    # Keep the existing object through the Flux ownership handoff (#7571).
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   managementPolicies:
     - Observe
