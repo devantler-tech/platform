@@ -1,0 +1,136 @@
+package emailcredentials_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+const bookingProjection = `{"origin":"https://stalwart.platform.devantler.tech","ownedCalendar":"/dav/cal/portal-booking%40example.test/booking/","accountId":"booking","principalId":"operator","username":"portal-booking@example.test","password":"app_fictional_secret","accessProofStart":"2026-01-03T10:00:00Z","accessProofEnd":"2026-01-03T10:15:00Z"}`
+
+func TestBookingCredentialSeedRoleIsCreateOnce(t *testing.T) {
+	const identity = "portal-stalwart-calendar-seed"
+	policy, role := readerPolicyAndRole(t, identity, identity)
+	wantPolicy := `
+		path "secret/data/apps/business-site/portal-calendar-stalwart" {
+			capabilities = ["create", "read"]
+		}
+		path "auth/token/revoke-self" {
+			capabilities = ["update"]
+		}
+	`
+	if !reflect.DeepEqual(strings.Fields(policy), strings.Fields(wantPolicy)) {
+		t.Fatal("the enrollment role can access more than its exact record and session")
+	}
+	wantRole := map[string]any{
+		"backend": "kubernetes", "roleName": identity, "audience": "vault",
+		"boundServiceAccountNames": []any{identity}, "boundServiceAccountNamespaces": []any{"business-site"},
+		"tokenPolicies": []any{identity}, "tokenNoDefaultPolicy": true,
+		"tokenTtl": 600, "tokenMaxTtl": 600,
+	}
+	if !reflect.DeepEqual(role, wantRole) {
+		t.Fatal("the enrollment role must use its single workload identity and short-lived policy")
+	}
+}
+
+func TestBookingCredentialSeed(t *testing.T) {
+	for _, tc := range []struct {
+		name, existing, competing, input string
+		writes                           int32
+		pass, loseResponse               bool
+	}{
+		{name: "create and read back", input: bookingProjection, writes: 1, pass: true},
+		{name: "recover after losing the create response", input: bookingProjection, writes: 1, pass: true, loseResponse: true},
+		{name: "replay retained", existing: bookingProjection, input: bookingProjection, pass: true},
+		{name: "existing different credential", existing: strings.ReplaceAll(bookingProjection, "fictional_secret", "retained_secret"), input: bookingProjection},
+		{name: "creation race", competing: strings.ReplaceAll(bookingProjection, "fictional_secret", "other_secret"), input: bookingProjection, writes: 1},
+		{name: "refuse unrelated calendar URL", input: strings.ReplaceAll(bookingProjection, "stalwart.platform.devantler.tech", "elsewhere.example.test")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			jwt, projection := filepath.Join(dir, "jwt"), filepath.Join(dir, "projection.json")
+			for path, content := range map[string]string{jwt: "fictional-jwt", projection: tc.input} {
+				if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var writes atomic.Int32
+			var revoked atomic.Bool
+			var stored atomic.Value
+			stored.Store(tc.existing)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/v1/auth/kubernetes/login" && r.Method == http.MethodPost:
+					var login map[string]string
+					if json.NewDecoder(r.Body).Decode(&login) != nil || login["role"] != "portal-stalwart-calendar-seed" || login["jwt"] != "fictional-jwt" {
+						t.Error("unexpected enrollment identity")
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					_, _ = w.Write([]byte(`{"auth":{"client_token":"fictional-token"}}`))
+				case r.Header.Get("X-Vault-Token") != "fictional-token":
+					t.Error("enrollment request is unauthenticated")
+					w.WriteHeader(http.StatusUnauthorized)
+				case r.URL.Path == "/v1/auth/token/revoke-self" && r.Method == http.MethodPost:
+					revoked.Store(true)
+					w.WriteHeader(http.StatusNoContent)
+				case r.URL.Path == "/v1/secret/data/apps/business-site/portal-calendar-stalwart" && r.Method == http.MethodGet:
+					current := stored.Load().(string)
+					if current == "" {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"data": map[string]string{"verification-json": current}}})
+				case r.URL.Path == "/v1/secret/data/apps/business-site/portal-calendar-stalwart" && r.Method == http.MethodPost:
+					writes.Add(1)
+					var request struct {
+						Options map[string]int
+						Data    map[string]string
+					}
+					decodeErr := json.NewDecoder(r.Body).Decode(&request)
+					cas, explicitCAS := request.Options["cas"]
+					if decodeErr != nil || !explicitCAS || len(request.Options) != 1 || cas != 0 ||
+						len(request.Data) != 1 || !json.Valid([]byte(request.Data["verification-json"])) {
+						t.Error("enrollment must create exactly one versioned projection using CAS zero")
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					if tc.competing != "" {
+						stored.Store(tc.competing)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					stored.Store(request.Data["verification-json"])
+					if tc.loseResponse {
+						conn, _, err := http.NewResponseController(w).Hijack()
+						if err != nil {
+							t.Error("could not simulate lost response")
+							return
+						}
+						_ = conn.Close()
+						return
+					}
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					t.Error("enrollment touched an endpoint outside its scope")
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			output, err := exec.Command("bash", filepath.Join(repositoryRoot(), "scripts/seed-portal-stalwart-calendar.sh"), server.URL, jwt, projection, dir).CombinedOutput()
+			if (err == nil) != tc.pass || writes.Load() != tc.writes || strings.Contains(string(output), "fictional_secret") {
+				t.Fatalf("unexpected result, writes=%d error=%v", writes.Load(), err)
+			}
+			if tc.input == bookingProjection && !revoked.Load() {
+				t.Fatal("the enrollment token was not revoked")
+			}
+		})
+	}
+}
