@@ -16,7 +16,7 @@ index ff75e379..045f5047 100644
  	relevancyEnabled := clusterData.RelevantImageVulnerabilitiesEnabled != nil && *clusterData.RelevantImageVulnerabilitiesEnabled
  
 diff --git a/pkg/registry/file/cleanup.go b/pkg/registry/file/cleanup.go
-index 7c846b2e..14b6518a 100644
+index 7c846b2..5cbc64e 100644
 --- a/pkg/registry/file/cleanup.go
 +++ b/pkg/registry/file/cleanup.go
 @@ -65,8 +65,8 @@ func initResourceToKindHandler(relevancyEnabled bool) map[string][]TypeCleanupHa
@@ -70,7 +70,7 @@ index 7c846b2e..14b6518a 100644
  func (h *ResourcesCleanupHandler) cleanupNamespace(ctx context.Context, ns string, resourceToKindHandler map[string][]TypeCleanupHandlerFunc, conn *sqlite.Conn, resources ResourceMaps) error {
  	for resourceKind, handlers := range resourceToKindHandler {
  		v1beta1ApiVersionPath := filepath.Join(h.root, softwarecomposition.GroupName, resourceKind, ns)
-@@ -283,6 +297,28 @@ func deleteByWlid(_, _ string, metadata *metav1.ObjectMeta, resourceMaps Resourc
+@@ -283,6 +297,36 @@ func deleteByWlid(_, _ string, metadata *metav1.ObjectMeta, resourceMaps Resourc
  	return !ok || !resourceMaps.RunningWlidsToContainerNames.Has(wlidWithoutClusterName(wlid))
  }
  
@@ -92,6 +92,14 @@ index 7c846b2e..14b6518a 100644
 +	ref, ok := scannedObjectRef(metadata)
 +	if !ok {
 +		return false
++	}
++	if ref.Group == "" && ref.Version == "v1" && (ref.Kind == "Secret" || ref.Kind == "ConfigMap") {
++		if ref.Namespace == "" {
++			return false
++		}
++		// Storage uses its existing namespace metadata access. A missing namespace
++		// proves its objects are gone without looking up Secret or ConfigMap contents.
++		ref = ObjectRef{Version: "v1", Kind: "Namespace", Name: ref.Namespace}
 +	}
 +	return resourceMaps.ObjectPresence(ref) == ObjectPresenceAbsent
 +}
@@ -475,10 +483,10 @@ index 00000000..0c81e757
 +}
 diff --git a/pkg/registry/file/object_presence_test.go b/pkg/registry/file/object_presence_test.go
 new file mode 100644
-index 00000000..4cd65a2e
+index 0000000..6085b16
 --- /dev/null
 +++ b/pkg/registry/file/object_presence_test.go
-@@ -0,0 +1,521 @@
+@@ -0,0 +1,555 @@
 +package file
 +
 +import (
@@ -832,6 +840,40 @@ index 00000000..4cd65a2e
 +		resources.RunningWlidsToContainerNames.Set("namespace-unifi/deployment-web", mapset.NewSet[string]("web"))
 +		assert.False(t, deleteScanRecordByWlid("", "", deployment, resources))
 +	})
++}
++
++func TestScanRecordsForProtectedKindsUseNamespacePresence(t *testing.T) {
++	const namespace = "retired-tenant"
++	wantRef := ObjectRef{Version: "v1", Kind: "Namespace", Name: namespace}
++	handlers := initResourceToKindHandler(false)
++
++	for _, kind := range []string{"Secret", "ConfigMap"} {
++		t.Run(kind, func(t *testing.T) {
++			record := scanRecord(
++				"wlid://cluster-prod/namespace-"+namespace+"/"+strings.ToLower(kind)+"-fixture",
++				objectLabels("", "v1", kind, "fixture", namespace),
++			)
++			for _, resourceKind := range []string{"workloadconfigurationscans", "workloadconfigurationscansummaries"} {
++				t.Run(resourceKind, func(t *testing.T) {
++					require.Len(t, handlers[resourceKind], 1)
++					for _, presence := range []ObjectPresence{ObjectPresenceAbsent, ObjectPresencePresent, ObjectPresenceUnknown} {
++						resources := emptyResourceMaps()
++						called := 0
++						resources.ObjectPresence = func(ref ObjectRef) ObjectPresence {
++							called++
++							assert.Equal(t, wantRef, ref, "never request the protected object")
++							if ref != wantRef {
++								return ObjectPresenceUnknown
++							}
++							return presence
++						}
++						assert.Equal(t, presence == ObjectPresenceAbsent, handlers[resourceKind][0](resourceKind, "", record, resources))
++						assert.Equal(t, 1, called)
++					}
++				})
++			}
++		})
++	}
 +}
 +
 +func TestMemoizeObjectPresence(t *testing.T) {
