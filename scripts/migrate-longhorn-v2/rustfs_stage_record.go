@@ -15,6 +15,7 @@ var errRustFSStage = errors.New("the isolated RustFS V2 staging reservation is u
 
 type rustFSStageRecord struct {
 	Run, Source, AttemptRun, AttemptSource string
+	AttemptDispatchSource                  string `json:",omitempty"`
 	Confirmation, Node, ProbeRun           string
 	Original, OriginalPV, OriginalVolume   benchmarkResource
 	Claim, Probe, PV, Volume               benchmarkResource
@@ -29,7 +30,9 @@ func (r rustFSStageRecord) valid() bool {
 	var zero benchmarkResource
 	if !validBenchmarkOwner(r.Run, r.Source) || !validBenchmarkOwner(r.AttemptRun, r.AttemptSource) ||
 		r.Run == r.AttemptRun && r.Source != r.AttemptSource ||
-		!retentionDigest.MatchString(r.Confirmation) || !inventoryTarget.MatchString(r.Node) {
+		r.AttemptDispatchSource != "" && (r.AttemptDispatchSource == r.AttemptSource || !validBenchmarkOwner(r.AttemptRun, r.AttemptDispatchSource)) ||
+		!retentionDigest.MatchString(r.Confirmation) ||
+		(!inventoryTarget.MatchString(r.Node) && !inventoryTemporaryNode.MatchString(r.Node)) {
 		return false
 	}
 	originalPV := "pvc-" + r.Original.UID
@@ -60,6 +63,13 @@ func (r rustFSStageRecord) valid() bool {
 		r.PV.UID != r.Volume.UID
 }
 
+func (r rustFSStageRecord) workflowSource() string {
+	if r.AttemptDispatchSource != "" {
+		return r.AttemptDispatchSource
+	}
+	return r.AttemptSource
+}
+
 func (r rustFSStageRecord) accepts(next rustFSStageRecord) bool {
 	if !r.valid() || !next.valid() || next == r {
 		return false
@@ -69,6 +79,7 @@ func (r rustFSStageRecord) accepts(next rustFSStageRecord) bool {
 	switch {
 	case next.AttemptRun != r.AttemptRun:
 		expected.AttemptRun, expected.AttemptSource = next.AttemptRun, next.AttemptSource
+		expected.AttemptDispatchSource = next.AttemptDispatchSource
 		expected.Confirmation = next.Confirmation
 		if r.Claim != zero && r.Probe == zero && next.Probe != zero {
 			expected.Probe, expected.ProbeRun = next.Probe, r.AttemptRun
@@ -144,12 +155,16 @@ func rustFSStageClaim(r rustFSStageRecord) object {
 }
 
 func matchesRustFSStageClaim(claim object, r rustFSStageRecord) bool {
-	return recoveredNativeObject(claim, "v1", "PersistentVolumeClaim", rustFSNamespace) &&
-		text(claim, "metadata", "name") == rustFSTarget &&
+	return matchesRustFSClaimShape(claim) &&
 		text(claim, "metadata", "labels", rustFSStageLabel) == r.Run &&
 		text(claim, "metadata", "annotations", rustFSStageOwner) == r.Run+":"+r.Source &&
+		text(claim, "metadata", "labels", rustFSBackupExclude) == "true"
+}
+
+func matchesRustFSClaimShape(claim object) bool {
+	return recoveredNativeObject(claim, "v1", "PersistentVolumeClaim", rustFSNamespace) &&
+		text(claim, "metadata", "name") == rustFSTarget &&
 		text(claim, "metadata", "annotations", "kustomize.toolkit.fluxcd.io/prune") == "disabled" &&
-		text(claim, "metadata", "labels", "velero.io/exclude-from-backup") == "true" &&
 		value(claim, "metadata", "ownerReferences") == nil && providerRWOFilesystem(claim) &&
 		text(claim, "spec", "storageClassName") == "longhorn-v2" &&
 		text(claim, "spec", "resources", "requests", "storage") == rustFSSize &&

@@ -309,7 +309,7 @@ verify_rendered_self_checks() {
   local probe arg status rewritten i
   local bundle=${1:-administration} container=${2:-private-mail} target=${3:-$name} loopback=${4:-127.0.0.1:8080}
   local -a check_command=() refused_command=()
-  kubectl kustomize "$root/k8s/bases/apps/mail/$bundle" >"$scratch/health-render.yaml"
+  kubectl kustomize "$root/k8s/bases/infrastructure/stalwart/$bundle" >"$scratch/health-render.yaml"
   CONTAINER_NAME="$container" yq -o=json -I=0 'select(.kind == "StatefulSet" and .metadata.name == "private-mail").spec.template.spec.containers[] | select(.name == strenv(CONTAINER_NAME))' \
     "$scratch/health-render.yaml" >"$scratch/health-container.json"
   for probe in startupProbe readinessProbe livenessProbe; do
@@ -1537,7 +1537,7 @@ for proxy_enabled in true false; do
     exit 1
   }
 
-  yq -r '.configMapGenerator[0].literals[0] | sub("^Caddyfile=", "")' "$root/k8s/bases/apps/mail/client-identity/proxy/kustomization.yaml" >"$scratch/ClientProxy.Caddyfile"
+  yq -r '.configMapGenerator[0].literals[0] | sub("^Caddyfile=", "")' "$root/k8s/bases/infrastructure/stalwart/client-identity/proxy/kustomization.yaml" >"$scratch/ClientProxy.Caddyfile"
   [ -s "$scratch/ClientProxy.Caddyfile" ] || {
     echo 'FAIL: the client proxy configuration could not be read' >&2
     exit 1

@@ -5,11 +5,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"reflect"
 
 	"github.com/devantler-tech/platform/internal/strictjson"
 	kyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/yaml"
 )
+
+const runtimePlatformChart = "longhorn-platform"
+const runtimePlatformChartDigest = "sha256:bd0212931f7af4dfd9d94fb040dad3cc56294da18a9f931a4dccf6d2df574c02"
+const runtimePlatformManagerTag = "v1.13.0-platform.35@sha256:2ef74a9ab57091b6ee1b59099be742f3bd9b1e495c65e662b183fdaf312a47e1"
 
 // Inspect the effective controllers render, rather than a patch that might not
 // be included. Unknown indirection holds publication; it is never a stock-image
@@ -19,8 +24,8 @@ func runtimePublicationCandidate(data []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	image := ""
-	repository := false
+	var release object
+	var repository, platformChart bool
 	for _, o := range documents {
 		if text(o, "kind") == "Setting" && text(o, "metadata", "namespace") == "longhorn-system" && text(o, "metadata", "name") == "default-instance-manager-image" {
 			return "", errRuntimePublication
@@ -32,21 +37,45 @@ func runtimePublicationCandidate(data []byte) (string, error) {
 			}
 			repository = true
 		}
+		if text(o, "kind") == "OCIRepository" && text(o, "metadata", "namespace") == "longhorn-system" &&
+			text(o, "metadata", "name") == runtimePlatformChart {
+			if platformChart || !runtimePublicationPlatformSource(o) {
+				return "", errRuntimePublication
+			}
+			platformChart = true
+		}
 		if text(o, "kind") != "HelmRelease" || text(o, "metadata", "name") != "longhorn" || text(o, "metadata", "namespace") != "longhorn-system" {
 			continue
 		}
-		if image != "" {
+		if release != nil {
 			return "", errRuntimePublication
 		}
-		image, err = runtimePublicationRelease(o)
-		if err != nil {
-			return "", err
-		}
+		release = o
 	}
-	if image == "" || !repository {
+	referencesPlatform := value(release, "spec", "chartRef") != nil
+	if release == nil || referencesPlatform != platformChart || (!referencesPlatform && !repository) {
 		return "", errRuntimePublication
 	}
-	return image, nil
+	return runtimePublicationRelease(release, referencesPlatform)
+}
+
+func runtimePublicationPlatformSource(o object) bool {
+	return text(o, "apiVersion") == "source.toolkit.fluxcd.io/v1" && reflect.DeepEqual(value(o, "spec"), object{
+		"interval": "10m",
+		"url":      "oci://ghcr.io/devantler-tech/platform-charts/longhorn",
+		"ref":      object{"digest": runtimePlatformChartDigest},
+		"layerSelector": object{
+			"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip",
+			"operation": "copy",
+		},
+		"verify": object{
+			"provider": "cosign",
+			"matchOIDCIdentity": []any{object{
+				"issuer":  `^https://token\.actions\.githubusercontent\.com$`,
+				"subject": `^https://github\.com/devantler-tech/platform/\.github/workflows/publish-longhorn-v2-only\.yaml@refs/heads/main$`,
+			}},
+		},
+	})
 }
 
 func runtimePublicationDocuments(data []byte) ([]object, error) {
@@ -96,9 +125,16 @@ func runtimeYAMLDocuments(data []byte) ([][]byte, error) {
 	return result, nil
 }
 
-func runtimePublicationRelease(o object) (string, error) {
+func runtimePublicationRelease(o object, platformChart bool) (string, error) {
 	refused := func() (string, error) { return "", errRuntimePublication }
-	if kind := value(o, "spec", "chart", "kind"); kind != nil && kind != "HelmChart" {
+	if text(o, "apiVersion") != "helm.toolkit.fluxcd.io/v2" {
+		return refused()
+	}
+	if platformChart {
+		if value(o, "spec", "chart") != nil || !runtimePublicationPlatformRelease(o) {
+			return refused()
+		}
+	} else if !runtimePublicationHelmSource(o) {
 		return refused()
 	}
 	if preserve := value(o, "spec", "upgrade", "preserveValues"); preserve != nil && preserve != false {
@@ -111,14 +147,7 @@ func runtimePublicationRelease(o object) (string, error) {
 			}
 		}
 	}
-	if text(o, "apiVersion") != "helm.toolkit.fluxcd.io/v2" ||
-		text(o, "spec", "chart", "spec", "chart") != "longhorn" ||
-		text(o, "spec", "chart", "spec", "version") != "1.13.0" ||
-		text(o, "spec", "chart", "spec", "sourceRef", "kind") != "HelmRepository" ||
-		text(o, "spec", "chart", "spec", "sourceRef", "name") != "longhorn" {
-		return refused()
-	}
-	for _, path := range [][]string{{"spec", "chartRef"}, {"spec", "kubeConfig"}, {"spec", "commonMetadata"},
+	for _, path := range [][]string{{"spec", "kubeConfig"}, {"spec", "commonMetadata"},
 		{"spec", "chart", "spec", "valuesFiles"}, {"spec", "values", "namespaceOverride"},
 		{"spec", "values", "global"}, {"spec", "values", "privateRegistry"}, {"spec", "values", "defaultSettings", "defaultInstanceManagerImage"}} {
 		if value(o, path...) != nil {
@@ -141,7 +170,7 @@ func runtimePublicationRelease(o object) (string, error) {
 			return refused()
 		}
 	}
-	if !runtimeSecurityPostRenderers(value(o, "spec", "postRenderers")) {
+	if !runtimeSecurityPostRenderers(value(o, "spec", "postRenderers"), platformChart) {
 		return refused()
 	}
 	image := runtimeStockImage
@@ -166,10 +195,35 @@ func runtimePublicationRelease(o object) (string, error) {
 			}
 		}
 	}
-	if image != runtimeStockImage && image != runtimeRetirementImage {
+	if image != runtimeStockImage && (platformChart || image != runtimeRetirementImage) {
 		return refused()
 	}
 	return image, nil
+}
+
+func runtimePublicationHelmSource(o object) bool {
+	kind := value(o, "spec", "chart", "kind")
+	return (kind == nil || kind == "HelmChart") &&
+		text(o, "spec", "chart", "spec", "chart") == "longhorn" &&
+		text(o, "spec", "chart", "spec", "version") == "1.13.0" &&
+		text(o, "spec", "chart", "spec", "sourceRef", "kind") == "HelmRepository" &&
+		text(o, "spec", "chart", "spec", "sourceRef", "name") == "longhorn"
+}
+
+func runtimePublicationPlatformRelease(o object) bool {
+	// This signed chart pins the stock instance-manager default. Only the
+	// supported coexistence profile can reuse that image's publication path.
+	return reflect.DeepEqual(value(o, "spec", "chartRef"), object{"kind": "OCIRepository", "name": runtimePlatformChart}) &&
+		text(o, "spec", "values", "dataEngineMode") == "v1-capable" &&
+		value(o, "spec", "values", "defaultSettings", "v1DataEngine") == true &&
+		value(o, "spec", "values", "defaultSettings", "v2DataEngine") == true &&
+		text(o, "spec", "postRenderStrategy") == "combined" &&
+		reflect.DeepEqual(value(o, "spec", "values", "longhornManager", "updateStrategy"), object{
+			"type": "RollingUpdate", "rollingUpdate": object{"maxUnavailable": float64(1)},
+		}) &&
+		reflect.DeepEqual(value(o, "spec", "values", "image", "longhorn", "manager"), object{
+			"registry": "ghcr.io", "repository": "devantler-tech/platform-longhorn-manager", "tag": runtimePlatformManagerTag,
+		})
 }
 
 func runtimeOnlyKeys(o object, keys ...string) bool {
@@ -185,14 +239,15 @@ func runtimeOnlyKeys(o object, keys ...string) bool {
 	return true
 }
 
-func runtimeSecurityPostRenderers(raw any) bool {
+func runtimeSecurityPostRenderers(raw any, platformChart bool) bool {
 	if raw == nil {
-		return true
+		return !platformChart
 	}
 	renderers, ok := raw.([]any)
 	if !ok {
 		return false
 	}
+	rootPatches := map[string]int{}
 	for _, raw := range renderers {
 		renderer, ok := raw.(object)
 		kustomize, kok := value(renderer, "kustomize").(object)
@@ -205,14 +260,17 @@ func runtimeSecurityPostRenderers(raw any) bool {
 			target, tok := value(patch, "target").(object)
 			var document object
 			encoded, err := runtimeSingleYAML([]byte(text(patch, "patch")))
-			if !ok || !tok || !runtimeOnlyKeys(patch, "target", "patch") || !runtimeOnlyKeys(target, "kind", "name") ||
+			if !ok || !tok || !runtimeOnlyKeys(patch, "target", "patch") ||
 				err != nil || strictjson.Validate(encoded, nil) != nil || json.Unmarshal(encoded, &document) != nil ||
-				!runtimeSecurityPatch(document, target) {
+				!runtimeSecurityPatch(document, target, platformChart) {
 				return false
+			}
+			if text(target, "group") != "" {
+				rootPatches[text(target, "name")]++
 			}
 		}
 	}
-	return true
+	return !platformChart || (rootPatches["longhorn-manager"] == 1 && rootPatches["longhorn-pre-upgrade"] == 1)
 }
 
 func runtimeSingleYAML(data []byte) ([]byte, error) {
@@ -223,16 +281,36 @@ func runtimeSingleYAML(data []byte) ([]byte, error) {
 	return documents[0], nil
 }
 
-func runtimeSecurityPatch(o, target object) bool {
+func runtimeSecurityPatch(o, target object, platformChart bool) bool {
+	api := "apps/v1"
+	rootPatch := !runtimeOnlyKeys(target, "kind", "name")
+	if rootPatch {
+		if !platformChart {
+			return false
+		}
+		switch {
+		case reflect.DeepEqual(target, object{"group": "apps", "version": "v1", "kind": "DaemonSet", "name": "longhorn-manager"}):
+		case reflect.DeepEqual(target, object{"group": "batch", "version": "v1", "kind": "Job", "name": "longhorn-pre-upgrade"}):
+			api = "batch/v1"
+		default:
+			return false
+		}
+	}
 	metadata, mok := value(o, "metadata").(object)
 	spec, sok := value(o, "spec").(object)
 	template, tok := value(spec, "template").(object)
 	pod, pok := value(template, "spec").(object)
-	if !mok || !sok || !tok || !pok || text(o, "apiVersion") != "apps/v1" || text(o, "kind") != text(target, "kind") ||
+	if !mok || !sok || !tok || !pok || text(o, "apiVersion") != api || text(o, "kind") != text(target, "kind") ||
 		text(metadata, "name") == "" || text(metadata, "name") != text(target, "name") ||
 		!runtimeOnlyKeys(o, "apiVersion", "kind", "metadata", "spec") || !runtimeOnlyKeys(metadata, "name") ||
 		!runtimeOnlyKeys(spec, "template") || !runtimeOnlyKeys(template, "spec") || !runtimeOnlyKeys(pod, "securityContext", "containers", "initContainers") {
 		return false
+	}
+	if rootPatch {
+		return reflect.DeepEqual(pod, object{"containers": []any{object{
+			"name":            text(target, "name"),
+			"securityContext": object{"runAsUser": float64(0), "runAsGroup": float64(0)},
+		}}})
 	}
 	if raw, exists := pod["securityContext"]; exists {
 		if _, ok := raw.(object); !ok {

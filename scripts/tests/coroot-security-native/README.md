@@ -51,6 +51,9 @@ Sources checked for the exact runtime contract:
 
 Coroot binds port `18080` on the disposable Kind Docker bridge. The
 TestWorkflow reaches it through a Service in the runner namespace.
+The hosted runner installs Playwright from the lockfile. Testkube unpacks
+those tools from the fixture Service, so browser capture can run without
+registry access from its pod.
 Prometheus and the synthetic metrics endpoint bind to the hosted runner's
 loopback. Coroot usage statistics and update checks are disabled. The workflow
 removes the fixture containers, temporary files, and cluster. It retains

@@ -1,13 +1,79 @@
 package preparation_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
 
+const productionInfrastructure = "k8s/providers/hetzner/infrastructure/services"
+
+func TestProductionInfrastructureOwnsStalwart(t *testing.T) {
+	object(t, render(t, productionInfrastructure), "StatefulSet", "private-mail")
+	for _, path := range []string{"k8s/providers/hetzner/infrastructure", "k8s/providers/hetzner/apps"} {
+		for _, item := range render(t, path) {
+			if item["kind"] == "StatefulSet" && mapping(t, item["metadata"])["name"] == "private-mail" {
+				t.Fatalf("%s would compete with the Stalwart Flux Kustomization", path)
+			}
+		}
+	}
+}
+
+func TestProductionStalwartFollowsInfrastructureTenants(t *testing.T) {
+	stages := render(t, "k8s/clusters/prod")
+	stalwart := object(t, stages, "Kustomization", "infrastructure-services")
+	spec := mapping(t, stalwart["spec"])
+	dependencies := sequence(t, spec["dependsOn"])
+	if len(dependencies) != 1 || mapping(t, dependencies[0])["name"] != "infrastructure-tenants" {
+		t.Fatal("Stalwart must reconcile after the AWS infrastructure tenant can publish its SMTP credential")
+	}
+	if spec["path"] != strings.TrimPrefix(productionInfrastructure, "k8s/") || spec["wait"] != true {
+		t.Fatal("production must wait for Stalwart from its own infrastructure path")
+	}
+	apps := object(t, stages, "Kustomization", "apps")
+	appsDependencies := sequence(t, mapping(t, apps["spec"])["dependsOn"])
+	if len(appsDependencies) != 1 || mapping(t, appsDependencies[0])["name"] != "infrastructure-services" {
+		t.Fatal("production apps must wait for Stalwart before reconciling")
+	}
+
+	tenants := object(t, stages, "Kustomization", "infrastructure-tenants")
+	tenantPath, ok := mapping(t, tenants["spec"])["path"].(string)
+	if !ok || tenantPath == "" {
+		t.Fatal("production must configure an infrastructure tenant path")
+	}
+	mailObjects := render(t, productionInfrastructure)
+	tenantObjects := render(t, "k8s/"+tenantPath)
+	for _, grant := range []struct{ kind, name, externalName string }{
+		{"Policy", "infra-email-aliases-readonly", "infra-email-aliases-readonly"},
+		{"Policy", "infra-email-drift-readonly", "infra-email-drift-readonly"},
+		{"Policy", "infra-email-storage-readonly", "infra-email-storage-readonly"},
+		{"AuthBackendRole", "email-drift-check", "auth/kubernetes/role/email-drift-check"},
+		{"AuthBackendRole", "email-storage", "auth/kubernetes/role/email-storage"},
+	} {
+		resource := object(t, mailObjects, grant.kind, grant.name)
+		metadata := mapping(t, resource["metadata"])
+		annotations := mapping(t, metadata["annotations"])
+		if metadata["namespace"] != "openbao" || annotations["crossplane.io/external-name"] != grant.externalName {
+			t.Errorf("%s must keep its OpenBao identity", grant.name)
+		}
+		if _, exists := annotations["kustomize.toolkit.fluxcd.io/prune"]; exists {
+			t.Errorf("%s still has a temporary Flux handoff annotation", grant.name)
+		}
+		policies := sequence(t, mapping(t, resource["spec"])["managementPolicies"])
+		if !reflect.DeepEqual(policies, []any{"Observe", "Create", "Update", "LateInitialize"}) {
+			t.Errorf("%s must keep its existing Crossplane management policies", grant.name)
+		}
+		for _, tenantObject := range tenantObjects {
+			if tenantObject["kind"] == grant.kind && mapping(t, tenantObject["metadata"])["name"] == grant.name {
+				t.Errorf("the tenant stage still owns mail grant %s", grant.name)
+			}
+		}
+	}
+}
+
 // TestProductionAdministrationUsesEncryptedSettings checks the production configuration boundary.
 func TestProductionAdministrationUsesEncryptedSettings(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
+	objects := render(t, productionInfrastructure)
 	sts := object(t, objects, "StatefulSet", "private-mail")
 	pod := mapping(t, mapping(t, mapping(t, sts["spec"])["template"])["spec"])
 	initializers := sequence(t, pod["initContainers"])

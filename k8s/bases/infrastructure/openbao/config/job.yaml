@@ -333,6 +333,12 @@ spec:
 
               addr() { echo "http://openbao-$1.openbao-internal:8200"; }
               pod_status() { BAO_ADDR="$(addr "$1")" bao status -format=json 2>/dev/null || true; }
+              # unseal_pod <pod index> <key>: the key goes to `sys/unseal` on
+              # stdin (`key=-`, fed by the shell's builtin printf), so it never
+              # appears as a process argument. `bao operator unseal` cannot do
+              # that: it reads a key only from an argument or a terminal, and
+              # takes `-` as the key itself.
+              unseal_pod() { printf '%s' "$2" | BAO_ADDR="$(addr "$1")" bao write sys/unseal key=- >/dev/null; }
 
               first_member_reachable() {
                 FIRST_STATUS_EXIT=0
@@ -443,7 +449,7 @@ spec:
                   fi
 
                   # 2. Unseal openbao-0 with the temp key and wait for a leader.
-                  BAO_ADDR="$(addr 0)" bao operator unseal "$TMP_UNSEAL" >/dev/null
+                  unseal_pod 0 "$TMP_UNSEAL"
                   TRIES=24
                   until pod_status 0 | grep -q '"ha_mode": "active"'; do
                     TRIES=$((TRIES - 1))
@@ -527,7 +533,7 @@ spec:
                   ALL_UNSEALED=false
                   if echo "$STATUS" | grep -q '"sealed": true'; then
                     echo "Unsealing openbao-$i..."
-                    BAO_ADDR="$(addr "$i")" bao operator unseal "$UNSEAL_KEY" >/dev/null \
+                    unseal_pod "$i" "$UNSEAL_KEY" \
                       || echo "WARNING: unseal of openbao-$i failed (not joined yet, or key mismatch)"
                   else
                     echo "openbao-$i not reachable yet"
@@ -920,6 +926,12 @@ spec:
               bao delete auth/kubernetes/role/email-history-import
               bao policy delete infra-icloud-readonly
 
+              # Retire the separate portal preview (#7511). Soft deletion
+              # leaves the retired credential version recoverable in KV v2.
+              bao delete auth/kubernetes/role/business-site-preview-dex
+              bao policy delete app-business-site-preview-dex-readonly
+              bao kv delete -mount=secret apps/business-site-dev/oidc
+
               bao policy write vault-snapshot-readonly - <<'POLICY'
               path "sys/health" {
                 capabilities = ["read"]
@@ -1030,10 +1042,7 @@ spec:
               path "secret/data/apps/business-site/portal-db-ca" {
                 capabilities = ["create", "update", "read"]
               }
-              # Exact entries for the preview's generators and CA publisher.
-              path "secret/data/apps/business-site-dev/oidc" {
-                capabilities = ["create", "update", "read"]
-              }
+              # Exact entries for the practice database generators and CA publisher.
               path "secret/data/apps/business-site-dev/portal-migrator" {
                 capabilities = ["create", "update", "read"]
               }
@@ -1066,12 +1075,6 @@ spec:
               # The SES relay's SMTP credential, pushed from the AccessKey's
               # connection Secret (platform#5481). Exact key only.
               path "secret/data/infrastructure/email/ses-smtp" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/apps/actual-budget/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/flux/*" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/infrastructure/backup/*" {
@@ -1116,9 +1119,6 @@ spec:
               path "secret/metadata/apps/business-site/portal-db-ca" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/metadata/apps/business-site-dev/oidc" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/metadata/apps/business-site-dev/portal-migrator" {
                 capabilities = ["create", "update", "read"]
               }
@@ -1144,12 +1144,6 @@ spec:
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/infrastructure/email/ses-smtp" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/actual-budget/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/flux/*" {
                 capabilities = ["create", "update", "read"]
               }
               POLICY
@@ -1227,12 +1221,6 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/app-business-site-icloud-calendar-readonly" {
-                capabilities = ["create", "read", "update"]
-              }
-              path "sys/policy/app-business-site-preview-dex-readonly" {
-                capabilities = ["create", "read", "update"]
-              }
-              path "sys/policies/acl/app-business-site-preview-dex-readonly" {
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policy/app-business-site-preview-readonly" {
@@ -1398,9 +1386,6 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/business-site-preview" {
-                capabilities = ["create", "read", "update"]
-              }
-              path "auth/kubernetes/role/business-site-preview-dex" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/business-site-smtp-seed" {

@@ -16,7 +16,18 @@ revision="latest@${PLATFORM_MANIFEST_DIGEST}"
 pruning='{kustomize.toolkit.fluxcd.io/prune: disabled}'
 case "${1}" in
   kustomize)
-    if [[ "${2}" == */agents ]]; then
+    if [[ "${2}" == */tenants ]]; then
+      if [[ "${ADOPTION_CASE}" == handoff-no-rendered-protection ]]; then pruning='{}'; fi
+      printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {namespace: example, name: handoff-example, annotations: %s}\n' "${pruning}"
+      if [[ "${ADOPTION_CASE}" == handoff-tenant-binding-* ]]; then
+        printf '%s\n' '---' 'apiVersion: vault.m.upbound.io/v1beta1' 'kind: ProviderConfig' \
+          "metadata: {namespace: openbao, name: infrastructure-tenants, annotations: ${pruning}}"
+      fi
+    elif [[ "${2}" == */testkube/runtime ]]; then
+      printf 'apiVersion: helm.toolkit.fluxcd.io/v2\nkind: HelmRelease\nmetadata: {namespace: testkube, name: testkube, annotations: %s}\n' "${pruning}"
+    elif [[ "${2}" == */provider-credentials ]]; then
+      printf 'apiVersion: v1\nkind: ServiceAccount\nmetadata: {namespace: openbao, name: crossplane-token-minter, annotations: %s}\n' "${pruning}"
+    elif [[ "${2}" == */agents ]]; then
       printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {namespace: codex-engineer, name: sign-in-v2, annotations: %s}\n' "${pruning}"
       case "${ADOPTION_CASE}" in
         *store*) printf '%s\n' '---' 'apiVersion: v1' 'kind: Service' "metadata: {namespace: agentic-engineer, name: role-store, annotations: ${pruning}}" ;;
@@ -34,6 +45,37 @@ case "${1}" in
         ;;
       *' go-template='*'metadata.uid'*)
         case "${*}" in
+          *' handoff-example '*)
+            stage=apps
+            if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then stage=infrastructure-tenants; fi
+            printf 'handoff-uid|flux-system|%s|disabled\n' "${stage}"
+            ;;
+          *' crossplane-token-minter '*)
+            stage=infrastructure-tenants
+            if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then stage=infrastructure; fi
+            printf 'token-minter-uid|flux-system|%s|disabled\n' "${stage}"
+            ;;
+          *' get helmrelease.helm.toolkit.fluxcd.io testkube '*)
+            stage=apps
+            testkube_uid=testkube-uid
+            protection=disabled
+            if [[ "${ADOPTION_PHASE}" == after-reconcile || "${ADOPTION_CASE}" == handoff-testkube-settled ]]; then
+              stage=infrastructure-services
+            fi
+            case "${ADOPTION_CASE}" in
+              handoff-testkube-unprotected) protection='<no value>' ;;
+              handoff-testkube-unexpected-owner) stage=infrastructure-tenants ;;
+              handoff-testkube-replaced) testkube_uid=replacement-uid ;;
+            esac
+            printf '%s|flux-system|%s|%s\n' "${testkube_uid}" "${stage}" "${protection}"
+            ;;
+          *' get providerconfig.vault.m.upbound.io infrastructure-tenants '*)
+            if [[ "${ADOPTION_PHASE}" == before-publish ]]; then
+              [[ "${*}" == *' --ignore-not-found '* ]]
+            else
+              printf 'tenant-provider-uid|flux-system|infrastructure-tenants|disabled\n'
+            fi
+            ;;
           *' sign-in-v2 '*)
             if [[ "${ADOPTION_PHASE}" == before-publish || "${ADOPTION_CASE}" == no-final-owner ]]; then
               printf '%s|<no value>|<no value>|disabled\n' "${uid}"
@@ -106,6 +148,33 @@ case "${1}" in
                         {type:"Ready",status:"True",observedGeneration:1}]}}'
         ;;
       *' get kustomizations.kustomize.toolkit.fluxcd.io '*)
+        if [[ "${ADOPTION_CASE}" == handoff-* ]]; then
+          jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
+            "apps" as $previous |
+            ($test|startswith("handoff-testkube-")) as $testkube |
+            (if $testkube then "infrastructure-services" else "infrastructure-tenants" end) as $stage |
+            {items: ([$previous, $stage, "infrastructure", "infrastructure-controllers"] |
+              map(. as $name | {
+              metadata:{name:$name, namespace:"flux-system", generation:2},
+              status:{observedGeneration:2,
+                lastAppliedRevision:(if ($test=="handoff-stale" or $test=="handoff-testkube-stale") and
+                  $name==$previous then "stale" else $revision end),
+                conditions:[{type:"Ready", status:"True", observedGeneration:2}],
+                inventory:{entries:[
+                  {id:"baseline"},
+                  (if $testkube and ($name==$stage or ($name==$previous and $test=="handoff-testkube-duplicate"))
+                   then {id:"testkube_testkube_helm.toolkit.fluxcd.io_HelmRelease"} else empty end),
+                  (if ($testkube|not) and (($name==$stage and $test!="handoff-missing") or
+                      ($name==$previous and $test=="handoff-duplicate") or
+                      ($name=="infrastructure" and $test=="handoff-third-owner"))
+                   then {id:"example_handoff-example__ConfigMap"} else empty end),
+                  (if $name=="infrastructure"
+                   then {id:"openbao_crossplane-token-minter__ServiceAccount"} else empty end),
+                  (if $name=="infrastructure-tenants" and ($test|startswith("handoff-tenant-binding-"))
+                    and ($test=="handoff-tenant-binding-inventoried" or env.ADOPTION_PHASE=="after-reconcile")
+                   then {id:"openbao_infrastructure-tenants_vault.m.upbound.io_ProviderConfig"} else empty end)]}}}))}'
+          exit 0
+        fi
         jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
           {items: (["infrastructure-controllers", "infrastructure", "apps"] | map(
             . as $stage |
@@ -246,7 +315,21 @@ case "${1}" in
                   then "post build failed for CronJob.v1.batch/example: envsubst error: variable not set (strict mode)"
                   elif $stage=="infrastructure-controllers" and $test!="blocked-non-dry-run-protection"
                   then "CronJob/test/example dry-run failed: admission denied" else "dependency is not ready" end)}] |
-              if $stage=="infrastructure-controllers" and ($test|startswith("blocked-controller-health-")) then
+              if $stage=="infrastructure-controllers" and ($test|startswith("blocked-controller-checking-")) then
+                (if $test=="blocked-controller-checking-other-revision-protection" then $prior else $revision end) as $checked |
+                "Running health checks for revision \($checked) with a timeout of 25m0s" as $running |
+                .status.observedGeneration=2 |
+                .status.conditions=[
+                  {type:"Ready",status:"Unknown",reason:"Progressing",observedGeneration:2,
+                    message:"Reconciliation in progress"},
+                  (if $test=="blocked-controller-checking-applying-protection" then
+                    {type:"Healthy",status:"False",reason:"HealthCheckFailed",observedGeneration:2,
+                      message:"timeout waiting for: [HelmRelease/velero/velero status: InProgress]"}
+                  else
+                    {type:"Healthy",status:"Unknown",reason:"Progressing",message:$running,
+                      observedGeneration:(if $test=="blocked-controller-checking-stale-protection" then 1 else 2 end)}
+                  end)]
+              elif $stage=="infrastructure-controllers" and ($test|startswith("blocked-controller-health-")) then
                 .status.observedGeneration=2 |
                 .status.conditions[0].reason="HealthCheckFailed" |
                 .status.conditions[0].message="health check failed after apply" |
@@ -273,7 +356,50 @@ case "${1}" in
                   {type:"Healthy",status:"Unknown",reason:"Progressing",message:$running,
                     observedGeneration:(if $test=="apps-health-checking-stale-existing-protection" then 1 else 2 end)}
                 end)]
-            else . end))}'
+            else . end))} |
+          if ($test | startswith("blocked-infrastructure-health-tenant-")) then
+            (.items[] | select(.metadata.name=="apps")) as $apps |
+            ($apps | .metadata.name="infrastructure-tenants" |
+              .status.inventory.entries=(if $test=="blocked-infrastructure-health-tenant-duplicate-protection"
+                then [{id:"agentic-engineer_claude_api.kagent.dev_Harness"}] else [] end) |
+              if $test=="blocked-infrastructure-health-tenant-new-protection" then
+                .status |= del(.lastAppliedRevision, .lastAttemptedRevision, .observedGeneration)
+              elif $test=="blocked-infrastructure-health-tenant-wrong-source-protection" then
+                .spec.sourceRef.name="unexpected"
+              elif $test=="blocked-infrastructure-health-tenant-other-reason-protection" then
+                .status.conditions[0].reason="HealthCheckFailed"
+              elif $test=="blocked-infrastructure-health-tenant-stale-condition-protection" then
+                .status.conditions[0].observedGeneration=1
+              elif ($test | startswith("blocked-infrastructure-health-tenant-failed-")) then
+                .status.lastAttemptedRevision=$revision |
+                .status.conditions=[
+                  {type:"Ready",status:"False",reason:"HealthCheckFailed",observedGeneration:2},
+                  {type:"Healthy",status:"False",reason:"HealthCheckFailed",observedGeneration:2}] |
+                if $test=="blocked-infrastructure-health-tenant-failed-unrelated-protection" then
+                  .spec.dependsOn=[{name:"infrastructure-controllers"}]
+                else . end
+              else . end) as $tenants |
+            (if ($test | startswith("blocked-infrastructure-health-tenant-stalwart-"))
+              then "infrastructure-stalwart" else "infrastructure-tenants" end) as $appsDep |
+            (.items[] | select(.metadata.name=="apps")) |=
+              (.spec.dependsOn=[{name:$appsDep}] |
+                .status.conditions[0].message="dependency flux-system/\($appsDep) is not ready" |
+                if $test=="blocked-infrastructure-health-tenant-new-protection" then
+                  .status.observedGeneration=1
+                else . end) |
+            if ($test | startswith("blocked-infrastructure-health-tenant-failed-")) then
+              (.items[] | select(.metadata.name=="infrastructure")).status |=
+                (.lastAppliedRevision=$revision |
+                 .conditions=[{type:"Ready", status:"True", observedGeneration:2}])
+            else . end |
+            if $test=="blocked-infrastructure-health-tenant-missing-protection" then . else .items += [$tenants] end |
+            if $appsDep=="infrastructure-stalwart" then
+              .items += [($tenants | .metadata.name=$appsDep | .spec.dependsOn=[{name:"infrastructure-tenants"}] |
+                .status.conditions[0].message=(if $test=="blocked-infrastructure-health-tenant-stalwart-wrong-blocker-protection"
+                  then "dependency flux-system/infrastructure is not ready"
+                  else "dependency flux-system/infrastructure-tenants is not ready" end))]
+            else . end
+          else . end'
         ;;
       *' get configmap longhorn-v2-codex-sign-in '*)
         [[ "${ADOPTION_CASE}" != no-journal ]]
@@ -327,11 +453,45 @@ export PLATFORM_MANIFEST_DIGEST=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 verify() {
   rm -rf "${work}/reads"
   mkdir "${work}/reads"
+  local cohort="${4:-agents}"
   ADOPTION_PHASE="${1}" ADOPTION_CASE="${2}" ADOPTION_RACE="${3:-}" STUB_READS="${work}/reads" \
-    bash "${root}/scripts/verify-agent-flux-handoff.sh" \
-    "${1}" "${work}/snapshot"
+    bash "${root}/scripts/verify-flux-handoff.sh" \
+    "${1}" "${work}/snapshot" "${cohort}"
 }
 
+verify before-publish handoff-valid '' infrastructure-tenants
+verify after-reconcile handoff-valid '' infrastructure-tenants
+if verify before-publish handoff-no-rendered-protection '' infrastructure-tenants; then
+  printf 'Accepted an infrastructure tenant handoff without rendered prune protection\n' >&2
+  exit 1
+fi
+for bad in duplicate third-owner missing stale; do
+  if verify after-reconcile "handoff-${bad}" '' infrastructure-tenants; then
+    printf 'Accepted unsettled infrastructure tenant Flux inventory: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
+verify before-publish handoff-testkube-settled '' testkube
+verify before-publish handoff-testkube-valid '' testkube
+verify after-reconcile handoff-testkube-valid '' testkube
+for bad in unprotected unexpected-owner; do
+  if verify before-publish "handoff-testkube-${bad}" '' testkube; then
+    printf 'Accepted an unsafe Testkube predecessor: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
+for bad in duplicate stale replaced; do
+  if verify after-reconcile "handoff-testkube-${bad}" '' testkube; then
+    printf 'Accepted an unsettled Testkube handoff: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
+verify before-publish handoff-tenant-binding-new '' infrastructure-tenants
+verify after-reconcile handoff-tenant-binding-new '' infrastructure-tenants
+if verify before-publish handoff-tenant-binding-inventoried '' infrastructure-tenants; then
+  printf 'Accepted a missing tenant ProviderConfig already recorded in Flux inventory\n' >&2
+  exit 1
+fi
 verify before-publish valid
 verify after-reconcile valid
 for bad in no-journal unfinished different-copy not-retained wrong-engine; do
@@ -351,11 +511,15 @@ verify before-publish blocked-controller-build-protection
 verify after-reconcile already-released-protection
 verify before-publish blocked-controller-health-settled-protection
 verify after-reconcile already-released-protection
+verify before-publish blocked-controller-checking-current-protection
+verify after-reconcile already-released-protection
 for bad in blocked-mixed-protection blocked-duplicate-protection blocked-stale-protection \
   blocked-unverified-protection blocked-non-dry-run-protection blocked-still-protected-protection \
   blocked-missing-store blocked-controller-health-no-healthy-protection \
   blocked-controller-build-other-revision-protection blocked-controller-build-stale-protection \
   blocked-controller-health-stale-protection blocked-infrastructure-mixed-prior-protection \
+  blocked-controller-checking-applying-protection blocked-controller-checking-other-revision-protection \
+  blocked-controller-checking-stale-protection \
   blocked-infrastructure-stale-controller-protection blocked-infrastructure-wrong-dependency-protection \
   blocked-infrastructure-not-dry-run-protection blocked-infrastructure-duplicate-protection \
   blocked-infrastructure-build-other-revision-protection blocked-infrastructure-build-stale-protection \
@@ -424,6 +588,10 @@ verify before-publish blocked-infrastructure-health-failed-protection
 verify after-reconcile already-released-protection
 verify before-publish blocked-infrastructure-health-checking-protection
 verify after-reconcile already-released-protection
+verify before-publish blocked-infrastructure-health-tenant-settled-protection
+verify before-publish blocked-infrastructure-health-tenant-new-protection
+verify before-publish blocked-infrastructure-health-tenant-failed-protection
+verify before-publish blocked-infrastructure-health-tenant-stalwart-protection
 for bad in blocked-infrastructure-health-applying-protection blocked-infrastructure-health-other-revision-protection \
   blocked-infrastructure-health-stale-protection blocked-infrastructure-health-unattempted-protection \
   blocked-infrastructure-health-other-prior-protection blocked-infrastructure-health-no-dependency-protection \
@@ -432,7 +600,11 @@ for bad in blocked-infrastructure-health-applying-protection blocked-infrastruct
   blocked-infrastructure-health-apps-other-reason-protection blocked-infrastructure-health-apps-new-generation-protection \
   blocked-infrastructure-health-wrong-dependency-protection blocked-infrastructure-health-duplicate-protection \
   blocked-infrastructure-health-unverified-protection blocked-infrastructure-health-still-protected-protection \
-  blocked-infrastructure-health-missing-store; do
+  blocked-infrastructure-health-missing-store blocked-infrastructure-health-tenant-missing-protection \
+  blocked-infrastructure-health-tenant-wrong-source-protection blocked-infrastructure-health-tenant-other-reason-protection \
+  blocked-infrastructure-health-tenant-stale-condition-protection blocked-infrastructure-health-tenant-failed-unrelated-protection \
+  blocked-infrastructure-health-tenant-stalwart-wrong-blocker-protection \
+  blocked-infrastructure-health-tenant-duplicate-protection; do
   if verify before-publish "${bad}"; then
     printf 'Accepted invalid ownership evidence while Infrastructure was unhealthy: %s\n' "${bad}" >&2
     exit 1

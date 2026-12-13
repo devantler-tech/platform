@@ -77,9 +77,9 @@ readonly REVIEWED_ELSEWHERE=(
   'k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml'
   'k8s/bases/infrastructure/openbao/config/job.yaml'
   # Stalwart's image-baked identity, guarded by test-trivyignore-private-mail-identity-boundary.sh.
-  'k8s/bases/apps/mail/server/stateful-set.yaml'
-  'k8s/bases/apps/mail/administration/patches/serve-after-initialization.yaml'
-  'k8s/bases/apps/mail/client-identity/proxy/patches/add-client-proxy.yaml'
+  'k8s/bases/infrastructure/stalwart/server/stateful-set.yaml'
+  'k8s/bases/infrastructure/stalwart/administration/patches/serve-after-initialization.yaml'
+  'k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/add-client-proxy.yaml'
 )
 
 # A Job keeps its pod spec one level down; a CronJob keeps it under jobTemplate. Selecting whichever

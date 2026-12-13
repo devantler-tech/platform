@@ -184,6 +184,7 @@ readonly mail_candidate_pattern='ghcr.io/devantler-tech/platform-private-mail-bo
 readonly customer_identity_pattern='ghcr.io/devantler-tech/business-site-identity'
 readonly dex_pattern='ghcr.io/devantler-tech/platform-dex'
 readonly kagent_pattern='ghcr.io/devantler-tech/platform-kagent-controller'
+readonly kagent_memory_pattern='ghcr.io/devantler-tech/platform-kagent-portfolio-memory'
 readonly longhorn_retirement_pattern='ghcr.io/devantler-tech/platform-longhorn-instance-manager'
 readonly longhorn_v2_pattern='ghcr.io/devantler-tech/platform-longhorn-manager'
 readonly longhorn_fio_pattern='ghcr.io/devantler-tech/platform-longhorn-fio'
@@ -192,6 +193,7 @@ readonly alert_publisher_pattern='ghcr.io/devantler-tech/platform-alert-publishe
 readonly umami_provider_pattern='ghcr.io/devantler-tech/provider-umami'
 readonly healthchecks_provider_pattern='ghcr.io/devantler-tech/provider-healthchecks'
 readonly anthropic_provider_pattern='ghcr.io/devantler-tech/provider-anthropic'
+readonly cloudflare_provider_pattern='ghcr.io/devantler-tech/provider-cloudflare'
 readonly app_pattern='ghcr.io/devantler-tech/*'
 fixture_rules_json="$(yq -o=json '.rules' "${root_dir}/talos/cluster/verify-first-party-images.yaml" | jq '
   map({imagePattern: .image, skip: (.skip // false), deny: (.deny // false),
@@ -259,15 +261,17 @@ write_healthy_rules() {
     resource_obj 0014 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${customer_identity_pattern}"
     resource_obj 0015 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${dex_pattern}"
     resource_obj 0016 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${kagent_pattern}"
-    resource_obj 0017 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_retirement_pattern}"
-    resource_obj 0018 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_v2_pattern}"
-    resource_obj 0019 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_fio_pattern}"
-    resource_obj 0020 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${mail_submission_pattern}"
-    resource_obj 0021 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${alert_publisher_pattern}"
-    resource_obj 0022 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${umami_provider_pattern}"
-    resource_obj 0023 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${healthchecks_provider_pattern}"
-    resource_obj 0024 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${anthropic_provider_pattern}"
-    resource_obj 0025 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${app_pattern}"
+    resource_obj 0017 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${kagent_memory_pattern}"
+    resource_obj 0018 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_retirement_pattern}"
+    resource_obj 0019 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_v2_pattern}"
+    resource_obj 0020 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_fio_pattern}"
+    resource_obj 0021 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${mail_submission_pattern}"
+    resource_obj 0022 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${alert_publisher_pattern}"
+    resource_obj 0023 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${umami_provider_pattern}"
+    resource_obj 0024 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${healthchecks_provider_pattern}"
+    resource_obj 0025 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${anthropic_provider_pattern}"
+    resource_obj 0026 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${cloudflare_provider_pattern}"
+    resource_obj 0027 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${app_pattern}"
   } | write_rules "${node}"
 }
 
@@ -293,7 +297,7 @@ run_script() {
 healthy_node good
 output="$(run_script TALOS_NODES=good 2>&1)" || fail "case 1: expected exit 0 for a node that can enforce"
 require_text "${output}" 'OK   good' 'case 1: reports the healthy node'
-require_text "${output}" '26 rule(s) in phase running' 'case 1: counts every declared running rule'
+require_text "${output}" '28 rule(s) in phase running' 'case 1: counts every declared running rule'
 require_text "${output}" 'with exact declared decisions' 'case 1: confirms complete rule decisions were compared'
 require_text "${output}" 'All 1 node(s) can enforce image verification.' 'case 1: reports the summary'
 
@@ -375,7 +379,7 @@ output="$(run_script TALOS_NODES=analysissignerdrift 2>&1)" || status=$?
 app_verifier=$(jq -c --arg pattern "${app_pattern}" \
   '.[] | select(.imagePattern == $pattern) | .keylessVerifier' <<<"${fixture_rules_json}")
 for pattern in "${mail_pattern}" "${mail_candidate_pattern}" "${alert_publisher_pattern}" "${umami_provider_pattern}" \
-  "${healthchecks_provider_pattern}" "${anthropic_provider_pattern}"; do
+  "${healthchecks_provider_pattern}" "${anthropic_provider_pattern}" "${cloudflare_provider_pattern}" "${kagent_memory_pattern}"; do
   healthy_node oldmailpolicy
   mail_rules="${fixtures}/oldmailpolicy/resources/${rules_type}"
   jq -s --arg pattern "${pattern}" 'map(select(.spec.imagePattern != $pattern))[]' \

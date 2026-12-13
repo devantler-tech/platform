@@ -136,11 +136,9 @@ func TestPolicyGrantsReadsHCLAndJSONAndRefusesWhatItCannotRead(t *testing.T) {
 	}
 }
 
-// The one-time mailbox history copy was removed (#5481). The two sign-ins it
-// read stay in OpenBao until the maintainer deletes them, so no workload's
-// policy may reach either one again, by name or through a wildcard, and the
-// copy's own role and policy must be dropped from the store.
-func TestNoWorkloadPolicyReachesTheRetiredHistoryCopySignIns(t *testing.T) {
+// Workload policies must leave the retired mailbox history and standalone
+// portal preview sign-ins inaccessible, including through wildcard paths.
+func TestNoWorkloadPolicyReachesRetiredSignIns(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/openbao/config/job.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +167,7 @@ func TestNoWorkloadPolicyReachesTheRetiredHistoryCopySignIns(t *testing.T) {
 		{"infra-oidc-readonly", "secret/data/infrastructure/oidc/*"},
 		// Crossplane, in HCL and in JSON.
 		{"app-wedding-app", "secret/metadata/apps/wedding-app/*"},
-		{"app-business-site-preview-dex-readonly", "secret/data/apps/business-site-dev/oidc"},
+		{"app-business-site-preview-readonly", "secret/data/apps/business-site-dev/portal-web"},
 		{"app-bookkeeper-prod-readonly", "secret/data/apps/bookkeeper/prod"},
 	} {
 		if !grants[known] {
@@ -178,7 +176,11 @@ func TestNoWorkloadPolicyReachesTheRetiredHistoryCopySignIns(t *testing.T) {
 	}
 	delete(grants, admin)
 	for found := range grants {
-		for _, key := range []string{"infrastructure/apple/icloud", "infrastructure/email/history-import"} {
+		for _, key := range []string{
+			"infrastructure/apple/icloud",
+			"infrastructure/email/history-import",
+			"apps/business-site-dev/oidc",
+		} {
 			if covers(found.path, "secret/data/"+key) || covers(found.path, "secret/metadata/"+key) {
 				t.Errorf("policy %s reaches the retired sign-in %s through %s", found.policy, key, found.path)
 			}
@@ -193,7 +195,19 @@ func TestNoWorkloadPolicyReachesTheRetiredHistoryCopySignIns(t *testing.T) {
 	if _, ok := roles["email-history-import"]; ok {
 		t.Error("Crossplane must not recreate the role email-history-import")
 	}
-	for _, retired := range []string{"bao delete auth/kubernetes/role/email-history-import", "bao policy delete infra-icloud-readonly"} {
+	if _, ok := roles["business-site-preview-dex"]; ok {
+		t.Error("Crossplane must not recreate the standalone preview sign-in role")
+	}
+	if _, ok := managed["app-business-site-preview-dex-readonly"]; ok {
+		t.Error("Crossplane must not recreate the standalone preview sign-in policy")
+	}
+	for _, retired := range []string{
+		"bao delete auth/kubernetes/role/email-history-import",
+		"bao policy delete infra-icloud-readonly",
+		"bao delete auth/kubernetes/role/business-site-preview-dex",
+		"bao policy delete app-business-site-preview-dex-readonly",
+		"bao kv delete -mount=secret apps/business-site-dev/oidc",
+	} {
 		if got := len(regexp.MustCompile(`(?m)^ +`+regexp.QuoteMeta(retired)+`$`).FindAll(data, -1)); got != 1 {
 			t.Errorf("the configuration must run %q exactly once, found %d", retired, got)
 		}

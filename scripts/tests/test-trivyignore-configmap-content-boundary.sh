@@ -118,11 +118,11 @@ fail() {
 command -v yq >/dev/null 2>&1 || fail "yq is required to check the KSV-01010 disposition boundary"
 
 readonly EXPECTED_PATHS="k8s/bases/apps/actual-budget/config-map.yaml
+k8s/bases/apps/github-credentials/runtime/broker/config-map-gate.yaml
 k8s/bases/apps/homepage/config-map.yaml
 k8s/bases/infrastructure/coroot/components/security-progress/config-map.yaml
 k8s/clusters/local/bootstrap/config-map.yaml
-k8s/clusters/prod/bootstrap/config-map.yaml
-k8s/providers/hetzner/apps/github-broker/server/config-map-gate.yaml"
+k8s/clusters/prod/bootstrap/config-map.yaml"
 
 entry_count="$(yq "[.misconfigurations[] | select(.id == \"$CHECK_ID\")] | length" "$IGNOREFILE" 2>/dev/null || printf '0')"
 [ "$entry_count" -gt 0 ] || fail \
@@ -474,7 +474,7 @@ assert_reviewed_key_sets "$CHECK_ID" \
   "k8s/bases/apps/actual-budget/config-map.yaml:$REVIEWED_KEYS_actual" \
   "k8s/bases/apps/homepage/config-map.yaml:$REVIEWED_KEYS_homepage" \
   "k8s/bases/infrastructure/coroot/components/security-progress/config-map.yaml:$REVIEWED_KEYS_progress" \
-  "k8s/providers/hetzner/apps/github-broker/server/config-map-gate.yaml:$REVIEWED_KEYS_gate"
+  "k8s/bases/apps/github-credentials/runtime/broker/config-map-gate.yaml:$REVIEWED_KEYS_gate"
 
 # --- The KSV-0109 dispositions' content premises. ---
 # KSV-0109 "ConfigMap stores secrets" is the other ConfigMap check, and it is the one that matches

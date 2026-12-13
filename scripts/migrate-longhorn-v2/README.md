@@ -7,7 +7,30 @@ All boundary tests still run before production credentials
 are restored. The original dispatch source must remain current: the production
 lock does not lock Git refs, and a stale source still refuses the operation.
 
-## Historical Wedding volume archive
+## Elastic worker storage checks
+
+Select `observe-elastic-v2-enrollment` with
+`observe-elastic-v2-enrollment:<node>:<node UID>:<boot ID>:<numeric provider ID>:<Longhorn node UID>:<owner run>:<owner source>`.
+The protected workflow verifies the worker's encrypted raw partition, provider
+deletion protection, and empty Longhorn disk before any replica can be placed
+there. The volume inventory must contain only V2 and have healthy redundancy.
+The observation leaves storage scheduling disabled for the worker.
+
+After blocking new Pod placements and before evicting any workloads, select
+`record-elastic-v2-service-baseline` with
+`record-elastic-v2-service-baseline:<node>:<node UID>:<boot ID>:<numeric provider ID>:<Longhorn node UID>:<owner run>:<owner source>`.
+The protected workflow confirms that each affected Service has a ready backend
+on a surviving worker and records those routes on the fenced Node. A retry
+checks the original record and the surviving backends.
+
+Select `observe-elastic-v2-evacuation` with
+`observe-elastic-v2-evacuation:<node>:<node UID>:<boot ID>:<numeric provider ID>:<Longhorn node UID>:<owner run>:<owner source>`.
+The protected workflow verifies an already-fenced worker's native provider
+identity, empty storage, healthy replicas on surviving workers, and backends
+for every route recorded before drain. It verifies the placement fences and provider protections while
+they are still active. The observation leaves both protections in place.
+
+## Archive released database volumes
 
 Select `archive-released-wedding-v1` from reviewed main with
 `archive-released-wedding-v1:pvc-<original claim UID>:<source digest>:<worker>`.
@@ -16,10 +39,18 @@ volume. The operation initializes a retained V2 destination and temporarily
 binds the V1 volume inside an isolated namespace. The copy mounts the original
 read-only and verifies both content and filesystem metadata.
 
+Select `archive-released-database-v1` with
+`archive-released-database-v1:pvc-<original claim UID>:<source digest>:<worker>`
+for the other reviewed released claims. The workflow binds the exact claim
+name, namespace, storage class and size to the observed historical source.
+The scope covers the remaining Wedding, business-site development, Umami and
+Coroot database originals.
+
 After detachment, the operation restores the original PV's full claim reference
 and preserves the V2 archive. A new confirmed dispatch can recover a terminal
 attempt using the same volume, digest and worker. The protected journal records
 the current binding and the copy pod's network isolation before release.
+Verify an independent archive restore before changing the original volume retention.
 
 ## Codex sign-in copy
 
@@ -51,13 +82,35 @@ A verified run has one complete transfer for the exact claim and source Pod
 and observes the original writer still serving. Independent V2 restore and
 the writer handoff are separate migration steps.
 
+## Back up one OpenBao audit member
+
+Run the protected **Prepare Longhorn V2 Migration** workflow from `main`
+with operation `observe-openbao-audit-backup` and confirmation
+`observe-openbao-audit-backup:openbao-0`, selecting the member you intend
+to back up. The read checks the serving audit claim and its current member
+and returns a `confirmation` value on the `OPENBAO_AUDIT_BACKUP_SOURCE=OBSERVED`
+line.
+
+Run the workflow again with operation `backup-openbao-audit` and use that
+entire confirmation value. If the member or its storage changed, obtain a
+fresh observation. A successful backup verifies one audit transfer. An
+isolated restore and data readback are required before retiring any source.
+
+After the backup succeeds, run `observe-openbao-audit-replay` on protected
+main with `observe-openbao-audit-replay:<member>:<backup-run-id>`. It checks
+the exact backup and the detached original disk, then prints the full
+`replay-openbao-audit` confirmation. Use that value for the isolated restore.
+
 ## Retire a completed database recovery copy
 
 Select `customer-identity-db`, `umami-db` or `wedding-db` on protected
 main and leave the node input empty. Run `observe-cnpg-proof-retirement`
 with `observe-cnpg-proof-retirement:<database>`. It checks the completed
 replay, the retained backup, the serving V2 database and the exact recovery
-copy.
+copy. If main advances while the observation waits for its production
+turn, it can read the new signed revision when its workflow and observation
+inputs are unchanged. The observation records both revisions and verifies
+that the active production artifact corresponds to the selected revision.
 
 Use the observation digest with `retire-cnpg-proof:<database>:<digest>`.
 The workflow hibernates the isolated restore and checks that its Pod and
@@ -92,6 +145,56 @@ through interrupted attempts. After a RustFS restart, obtain a fresh
 observation of the same original claim, PV and Longhorn volume before
 resuming the stage.
 
+## RustFS cutover and recovery
+
+Use `migrate-rustfs-v2:<successful-stage-run>` on protected main with the
+node and database fields empty. The workflow binds the exact source,
+detached destination and completed Velero transfer. It records the
+running process's shutdown marker, fences new Helm reconciliations, pauses
+Helm and closes the RustFS Service before taking an authenticated
+application sample. A successful container exit qualifies the original
+for the rootless copy. Admission
+prevents either Longhorn volume from acquiring an alternate PV binding.
+The copier mounts the original read-only and verifies the final stopped
+filesystem against the destination. It records that checksum in the copy
+Pod's termination status so the workflow can recover it after log loss.
+
+The workflow repoints the stopped Deployment only after the checksum is
+recorded and both volumes have detached. Admission permits only the
+expected ReplicaSet controller to start the destination writer. The
+workflow verifies the new process, fresh disk registrations across three
+V2 replica domains, and two matching authenticated object reads on the
+copied backing before opening the Service. If the witnessed process
+changes during opening, the workflow restores the hold and repeats the
+proof. It verifies the ready API endpoint after reopening and retains the
+original claim under its own admission guard. Helm stays paused until the
+reviewed desired configuration names the V2 claim.
+
+Use `resume-rustfs-v2:<stage-run>:<interrupted-run>` for a terminal,
+interrupted attempt with known custody. Once a failed copier is retired
+and both volumes have detached, the resume can clear only the exact
+incomplete staged copy and restart the copy once. A verified copy is
+preserved. Use `restore-rustfs-original:<stage-run>:<interrupted-run>`
+before the journal reaches `v2-start-requested`. The workflow can resume
+a healthy original writer on the retained claim. If scale-down was
+recorded and the exact held Pod is still running, it can restore the
+previous replica count before releasing the shutdown guard. After a
+verified exit, including an unclean exit, it restores one writer on the
+original claim and leaves the V2 destination detached. At and after
+`v2-start-requested`, recover the V2 writer and keep the original
+retained for independent recovery. A lost V2 ReplicaSet at zero replicas
+can be replaced with a verified copy of its template while both volumes
+stay detached and the Service stays held.
+
+A fresh migration archives a proved rollback before starting another
+cutover. The workflow can reuse an incomplete detached stage. A stage
+containing a verified prior copy stays retained. After a completed
+rollback, run `observe-rustfs-v2` and use the fresh digest for
+`stage-rustfs-v2:<digest>`. The protected stage archives the copy receipt,
+proves that the previous backend is detached, and releases only its
+claim binding. The previous PV stays Retain with its original backend.
+The stage then qualifies a new volume for the serving claim name.
+
 ## FleetDM MySQL staging
 
 Run `observe-fleetdm-mysql-v2` on protected main after the original provider
@@ -124,6 +227,24 @@ starting a new attempt. When MySQL recovered on a different node, the
 copy still runs on the original staging node. The workflow rechecks that
 its V2 runtime, CSI registrations, and original volume topology before
 pausing MySQL.
+
+After the protected cutover has verified Fleet on its V2 volume, use
+`adopt-fleetdm-mysql-v2-template:<cutover-run>` to change the immutable
+StatefulSet claim template. The operation retains the same serving MySQL Pod,
+controller revision and V2 claim binding while replacing the StatefulSet.
+It restores the normal rollout strategy after the replacement has adopted
+the running Pod.
+
+Use `resume-fleetdm-mysql-v2-template:<failed-adoption-run>` after a terminal
+adoption failure. The resume reads the journal and rechecks the exact running
+objects before continuing from the recorded phase.
+
+Adoption resumes Helm with the V2 class and keeps the Flux reconciliation hold
+in place. Once the V2 class is published, use
+`release-fleetdm-mysql-v2-template:<successful-adoption-run>` to remove the
+owned hold. The operation matches the signed GitOps source and the serving
+Helm release, verifies the same MySQL Pod, claim, data identity and three
+healthy V2 replicas, and checks Fleet after releasing the hold.
 
 ## Actual Budget backup restore
 
@@ -550,11 +671,12 @@ the GitOps-managed `longhorn-benchmark` namespace. The workflow records its UID 
 leaves the namespace in place. An incomplete run, including one that reaches the
 Pod's 25-minute deadline, holds with its journal and resources preserved for explicit recovery.
 
-Run `benchmark-v2` only after every volume uses V2 and every replica is back on
-the same three permanent workers. It requires the baseline's hardware, OS,
-huge-page allocation and fio workload. Compare the three-trial medians and
-latency alongside CPU throttling and concurrent platform load. These controlled
-measurements do not establish a universal fourfold performance claim.
+Run `benchmark-v2` after every volume uses V2. The scratch volume needs one
+replica on each of the three baseline workers for the entire run. Production
+volumes can use any of their qualified storage workers. The run requires the
+baseline's hardware, OS, huge-page allocation and fio workload. Compare the
+three-trial medians and latency alongside CPU throttling, backing disk types
+and concurrent platform load. Report the measured change for that configuration.
 
 Each Kubernetes patch tests the observed UID and resource version, and Pod evictions
 carry a UID precondition. Talos reads must report the same hardware UUID as the selected
@@ -601,6 +723,11 @@ waits for native detach and PV release and uses the same per-API admission
 fences and instance-manager seals as normal V1 cleanup. A missing asset
 requires a matching deletion intent. An ambiguous fence creation or a changed
 runtime epoch holds recovery. A cleaned failure is never a usable baseline.
+
+Protected runs verified both recovery paths and established a fresh V1 baseline.
+[Unstarted recovery](https://github.com/devantler-tech/platform/actions/runs/45200043233),
+[bound recovery](https://github.com/devantler-tech/platform/actions/runs/45247772394),
+and [fresh benchmark](https://github.com/devantler-tech/platform/actions/runs/45260798550).
 
 New V1 benchmarks use the first permanent worker and check its free requested
 memory before creating scratch resources. The V2 comparison uses the worker
@@ -877,7 +1004,28 @@ metadata records gone and the original checkpoint still present.
 
 For an interrupted attempt, use
 `resume-coroot-clickhouse-v2:<ordinal>:<digest>:<prior-run>` with the exact
-terminal run ID. When the original claim still has its exact bound provider
+terminal run ID. Once the workflow holds the production lock, it authenticates
+the current production artifact and verifies the native roots before binding
+the next attempt. It can follow a newer signed main only when the reviewed
+recovery and storage inputs match. The journal separately records the workflow
+revision when the selected runtime revision differs.
+
+When the original claim still has its exact bound provider
 PV, `rollback-coroot-clickhouse-v2:<ordinal>:<digest>:<prior-run>` can reopen
 that member on the preserved disk. The rollback keeps the staged volume for
 inspection. A later cutover requires a newly verified destination.
+
+## Coroot Prometheus staging
+
+Use the evaluation timestamp and confirmation from a protected
+`observe-coroot-v2-prometheus` run to confirm
+`stage-coroot-prometheus-v2:<timestamp>:<confirmation>`. Leave the node and
+database inputs empty. The stage operation rereads the same sample matrix and
+serving storage identity, then qualifies an empty 20 GiB V2 volume across three
+replica domains. Only its probe mounts the destination. The operation retains
+the original serving claim and verifies the destination is detached before
+reporting success.
+
+The stage record preserves the exact PVC, PV and Longhorn volume. A new
+first-attempt dispatch with the same timestamp and confirmation can continue
+a terminal attempt. A changed source, claim or volume holds the operation.

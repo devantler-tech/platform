@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -20,6 +21,10 @@ type corootPrometheusSource struct {
 	DeploymentGeneration                        uint64
 	Node, Container, StartedAt                  string
 	Volume                                      providerVolumeClaim
+}
+
+func prometheusServingName(name string) bool {
+	return kubeName.MatchString(name) && strings.HasPrefix(name, corootPrometheusDeployment+"-")
 }
 
 type corootPrometheusStorageGraph struct {

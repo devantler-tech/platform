@@ -105,8 +105,8 @@ for notice in CLAUDE-HARNESS-NOTICE:scheduled-invocation.patch NATIVE-HARNESS-NO
   done
 done
 scratch_stages="$(grep '^FROM scratch ' "${dockerfile}" | LC_ALL=C sort)"
-[[ "${scratch_stages}" == $'FROM scratch AS agent-plugin\nFROM scratch AS tools' ]] ||
-  fail 'the plugin and shared tools stages must start from scratch'
+[[ "${scratch_stages}" == $'FROM scratch AS agent-plugin\nFROM scratch AS portfolio-memory\nFROM scratch AS tools' ]] ||
+  fail 'the plugin, shared memory and shared tools stages must start from scratch'
 plugin_stage="$(awk '/^FROM / { active = ($NF == "agent-plugin") } active && NF && $1 !~ /^#/' "${dockerfile}")"
 [[ "${plugin_stage}" == $'FROM scratch AS agent-plugin\nCOPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/' ]] ||
   fail 'the shared OCI plugin image contains more than the plugin files'
@@ -173,9 +173,9 @@ native_artifacts="$(yq '.jobs.publish.strategy.matrix.include[] | select(.target
   fail 'the shared native harness must build in PRs and publish under its own artifact'
 publish_targets="$(yq '.jobs.publish.strategy.matrix.include[] | select(.target != "native") | [.target, .artifact] | join(":")' "${publisher}")"
 [[ "$(yq '.jobs.publish.env.IMAGE' "${publisher}")" == "${image_pattern}" &&
-"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin' &&
+"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin\nportfolio-memory:portfolio-memory' &&
 "$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
-  fail 'the signed publisher does not match the harness and plugin images to their build targets'
+  fail 'the signed publisher does not match the harness, plugin and shared memory images to their build targets'
 
 # The stub Claude Code records its arguments one per line, then its input, the folder it runs in and
 # GH_TELEMETRY, and exits with $STUB_EXIT.
@@ -193,7 +193,8 @@ chmod +x "${work}/real-claude"
 git init --quiet --initial-branch main "${work}/source"
 mkdir -p "${work}/source/.claude"
 printf '{}\n' >"${work}/source/.claude/settings.json"
-git -C "${work}/source" add .claude/settings.json
+printf '# Test portfolio\n' >"${work}/source/AGENTS.md"
+git -C "${work}/source" add .claude/settings.json AGENTS.md
 git -C "${work}/source" -c user.name=test -c user.email=test@example.com commit --quiet -m first
 first="$(git -C "${work}/source" rev-parse HEAD)"
 mkdir -p "${work}/plugin/.claude-plugin" "${work}/plugin/agents"
@@ -211,6 +212,8 @@ printf '31 29 0:30 / %s ro - overlay overlay ro\n' "${native_volume}" >"${work}/
 mkdir -p "${native_plugin}/.claude-plugin" "${native_plugin}/agents"
 printf '{"name":"agentic-engineering","version":"10.0.0"}\n' >"${native_plugin}/.claude-plugin/plugin.json"
 cp "${plugin}/agents/agentic-engineer.agent.md" "${native_plugin}/agents/"
+sed -e "s|/run/kagent/artifacts|${native_mount}|" -e "s|/proc/self/mountinfo|${work}/mountinfo|" \
+  "${context}/lane-bootstrap" >"${work}/lane-bootstrap"
 checkout=/data/workspace/monorepo
 repo_url=https://github.com/devantler-tech/monorepo.git
 grep -Fxq "  checkout=${checkout}" "${wrapper}" || fail "the wrapper does not use the fixed checkout ${checkout}"
@@ -222,8 +225,8 @@ make_wrapper() {
   sed -e "s|${real}|${work}/real-claude|g" -e "s|^  checkout=${checkout}\$|  checkout=$2|" \
     -e "s|^  repo_url=${repo_url}\$|  repo_url=$3|" \
     -e "s|/usr/local/bin/lane-state|${work}/lane-state|g" \
-    -e "s|^plugin=.*$|plugin=${plugin}|" -e "s|/run/kagent/artifacts|${native_mount}|" \
-    -e "s|/proc/self/mountinfo|${work}/mountinfo|" \
+    -e "s|^plugin=.*$|plugin=${plugin}|" \
+    -e "s|/opt/kagent-lane/bootstrap|${work}/lane-bootstrap|g" \
     -e 's#^    sleep 5 ||#    sleep 0.1 ||#' -e 's|ticks % 12|ticks % 2|' -e 's|^    sleep 10 |    sleep 1 |' \
     "${wrapper}" >"$1"
 }
@@ -587,6 +590,42 @@ for role in agentic-engineer agent-improver; do
   cmp "${broker_path}" "${work}/${run_name}/mcp.json" || fail 'the native approval configuration changed'
 done
 
+memory_url=https://portfolio-memory.internal-agents.example.invalid/mcp
+memory_mcp_path="${work}/native-shared-memory.json"
+jq --arg url "${memory_url}" '.mcpServers["portfolio-schedule-memory"] = {
+  type: "http", url: $url, headers: {Authorization: "Bearer kagent-credential-injected"}
+}' "${broker_path}" >"${memory_mcp_path}"
+LANE_AGENT_ROLE=agent-improver LANE_PORTFOLIO_MEMORY_URL="${memory_url}" STUB_CAPTURE_MCP=1 \
+  call approval-and-shared-memory "${sign_in}" -p \
+  --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${memory_mcp_path}"
+[[ "${status}" == 0 && "$(cat "${work}/approval-and-shared-memory/mcp-arg" 2>/dev/null)" == "${memory_mcp_path}" ]] ||
+  fail 'the bound role could not start with the reviewed shared MCP memory endpoint'
+cmp "${memory_mcp_path}" "${work}/approval-and-shared-memory/mcp.json" || fail 'the Actor-authenticated memory binding changed'
+
+LANE_AGENT_ROLE=agent-improver call shared-memory-unconfigured "${sign_in}" -p \
+  --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${memory_mcp_path}"
+[[ "${status}" != 0 && ! -e "${work}/shared-memory-unconfigured/curl" ]] || fail 'a role accepted the memory server without the configured URL'
+
+LANE_AGENT_ROLE=agent-improver LANE_PORTFOLIO_MEMORY_URL="${memory_url}" \
+  call shared-memory-without-approval "${sign_in}" -p --mcp-config "${memory_mcp_path}"
+[[ "${status}" != 0 && ! -e "${work}/shared-memory-without-approval/curl" ]] || fail 'a role accepted shared memory without the approval broker'
+
+for invalid in omitted wrong-url private-token extra-header extra-server; do
+  case "${invalid}" in
+    omitted) filter='del(.mcpServers["portfolio-schedule-memory"])' ;;
+    wrong-url) filter='.mcpServers["portfolio-schedule-memory"].url += "/other"' ;;
+    private-token) filter='.mcpServers["portfolio-schedule-memory"].headers.Authorization = "Bearer unexpected"' ;;
+    extra-header) filter='.mcpServers["portfolio-schedule-memory"].headers.Other = "unexpected"' ;;
+    extra-server) filter='.mcpServers.other = {type:"stdio",command:"unreviewed"}' ;;
+  esac
+  jq "${filter}" "${memory_mcp_path}" >"${work}/shared-memory-${invalid}.json"
+  LANE_AGENT_ROLE=agent-improver LANE_PORTFOLIO_MEMORY_URL="${memory_url}" \
+    call "shared-memory-${invalid}" "${sign_in}" -p \
+    --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${work}/shared-memory-${invalid}.json"
+  [[ "${status}" != 0 && ! -e "${work}/shared-memory-${invalid}/curl" && ! -e "${work}/shared-memory-${invalid}/args" ]] ||
+    fail "a role accepted an invalid native memory binding (${invalid})"
+done
+
 LANE_AGENT_ROLE=agent-improver call approval-missing "${sign_in}" -p --permission-prompt-tool mcp__kagent_hitl__approve
 [[ "${status}" != 0 && ! -e "${work}/approval-missing/curl" && ! -e "${work}/approval-missing/args" ]] ||
   fail 'a role with the approval tool started without its controller MCP configuration'
@@ -864,12 +903,14 @@ if grep -Eq '^(lane_|arg=|prompt=)' "${work}/unset/env"; then fail 'a run withou
 
 # The image's `codex` wrapper runs a bound app-server through lane-state with its role's store, and
 # with the sign-in's store when the binding names one; every other call reaches Codex unchanged.
+cp "${plugin}/agents/agent-improver.agent.md" "${native_plugin}/agents/"
 cat >"${work}/codex-lane-state" <<'SH'
 #!/bin/sh
 if [ "$1" = --resolve-binding ]; then
   printf '%s\n' "${STUB_BINDING}"
   exit 0
 fi
+printf '%s\n' "${LANE_CODEX_CHECKOUT:-}" >"${STUB_WORKSPACE}"
 printf '%s|' lane-state "$@" >"${STUB_ARGS}"
 SH
 cat >"${work}/codex-real" <<'SH'
@@ -877,21 +918,56 @@ cat >"${work}/codex-real" <<'SH'
 printf '%s|' codex "$@" >"${STUB_ARGS}"
 SH
 chmod +x "${work}/codex-lane-state" "${work}/codex-real"
+codex_checkout="${work}/codex-workspace/monorepo"
+codex_plugin="${work}/codex-data/kagent/agentic-engineering"
 sed -e "s|/usr/local/bin/lane-state|${work}/codex-lane-state|g" -e "s|/usr/local/bin/codex|${work}/codex-real|g" \
+  -e "s|/opt/kagent-lane/bootstrap|${work}/lane-bootstrap|g" \
+  -e "s|/data/workspace/monorepo|${codex_checkout}|g" -e "s|/data/kagent/agentic-engineering|${codex_plugin}|g" \
+  -e "s|https://github.com/devantler-tech/monorepo.git|file://${work}/source|g" \
   "${context}/codex" >"${work}/codex"
 grep -q "${work}/codex-real" "${work}/codex" || fail 'the stub could not stand in for Codex'
 role_store=http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080
 sign_in_store=http://openai-sign-in.kagent-credentials.svc.cluster.local:8080
 codex_call() {
-  STUB_ARGS="${work}/codex-args" sh "${work}/codex" "$@" || fail "the Codex wrapper failed: $*"
+  STUB_ARGS="${work}/codex-args" STUB_WORKSPACE="${work}/codex-cwd" LANE_PLUGIN_OCI="${native_image}" \
+    sh "${work}/codex" "$@" || fail "the Codex wrapper failed: $*"
   cat "${work}/codex-args"
 }
 [[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agentic-engineer ${role_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|${work}/codex-real|app-server|--stdio|" ]] ||
   fail 'an API binding did not run app-server through its role store alone'
+[[ "$(cat "${work}/codex-cwd")" == "${codex_checkout}" &&
+"$(git -C "${codex_checkout}" rev-parse --show-toplevel)" == "$(cd "${codex_checkout}" && pwd -P)" &&
+-f "${codex_checkout}/AGENTS.md" ]] ||
+  fail 'a bound Codex run did not prepare a complete portfolio checkout before app-server'
+[[ "$(readlink "${codex_plugin}")" == "${native_plugin}" ]] ||
+  fail 'a bound Codex run did not expose the reviewed plugin from its immutable OCI mount'
 [[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
   fail 'a plan binding did not run app-server with its sign-in store'
 [[ "$(LANE_MEMORY_STORE_BINDINGS='[]' codex_call --version)" == "codex|--version|" ]] ||
   fail 'a call other than app-server did not reach Codex unchanged'
+mkdir "${work}/unsupported-ps"
+cat >"${work}/unsupported-ps/ps" <<'SH'
+#!/bin/sh
+exit 1
+SH
+chmod +x "${work}/unsupported-ps/ps"
+if refusal="$(PATH="${work}/unsupported-ps:${PATH}" LANE_MEMORY_STORE_BINDINGS='[]' \
+  STUB_BINDING="agentic-engineer ${role_store}" STUB_ARGS="${work}/unsupported-ps-args" \
+  STUB_WORKSPACE="${work}/unsupported-ps-cwd" LANE_PLUGIN_OCI="${native_image}" \
+  sh "${work}/codex" app-server --stdio 2>&1)"; then
+  fail 'a runner without process start times reached app-server'
+fi
+[[ ! -e "${work}/unsupported-ps-args" && "${refusal}" == 'agent bootstrap: cannot verify process start time for worktree claims' ]] ||
+  fail 'a missing process start time was not reported before inference'
+mkdir -p "${codex_checkout}/.codex"
+touch "${codex_checkout}/.codex/config.toml"
+rm "${work}/codex-args"
+if refusal="$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agentic-engineer ${role_store}" \
+  STUB_ARGS="${work}/codex-args" LANE_PLUGIN_OCI="${native_image}" sh "${work}/codex" app-server --stdio 2>&1)"; then
+  fail 'a portfolio checkout with a Codex configuration reached app-server'
+fi
+[[ ! -e "${work}/codex-args" && "${refusal}" == 'codex: the portfolio checkout lacks its contract or sets Codex configuration' ]] ||
+  fail 'a portfolio-local Codex configuration did not stop the bound run before inference'
 
 grep -Fq 'bash scripts/tests/test-kagent-claude-harness-wrapper.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI does not run this test'

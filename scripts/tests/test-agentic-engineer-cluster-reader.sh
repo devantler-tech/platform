@@ -36,8 +36,8 @@ for tool in curl docker jq kubectl yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
-kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents/claude-api" >"${work}/lane.yaml" ||
-  fail 'the lane does not render'
+kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents" >"${work}/agents.yaml" ||
+  fail 'the agents do not render'
 kubectl kustomize "${root}/k8s/bases/infrastructure/substrate" >"${work}/substrate.yaml" ||
   fail 'the Substrate base does not render'
 # doc <file> <kind> <name>: one rendered document as JSON, or nothing.
@@ -45,14 +45,14 @@ doc() { yq -o=json -I=0 "select(.kind == \"$2\" and .metadata.name == \"$3\")" "
 # q <json> <expression>: one value from a document.
 q() { yq -p=json -r "$2" <<<"$1"; }
 
-account="$(doc lane.yaml ServiceAccount cluster-reader)"
-cluster_role="$(doc lane.yaml ClusterRole agentic-engineer-cluster-reader)"
-role="$(doc lane.yaml Role agentic-engineer-cluster-reader)"
-deployment="$(doc lane.yaml Deployment cluster-reader)"
-service="$(doc lane.yaml Service cluster-reader)"
-network="$(doc lane.yaml CiliumNetworkPolicy allow-cluster-reader)"
-policy="$(doc lane.yaml EgressPolicy cluster-reader)"
-agent="$(doc lane.yaml Agent agentic-engineer-claude-api)"
+account="$(doc agents.yaml ServiceAccount cluster-reader)"
+cluster_role="$(doc agents.yaml ClusterRole agentic-engineer-cluster-reader)"
+role="$(doc agents.yaml Role agentic-engineer-cluster-reader)"
+deployment="$(doc agents.yaml Deployment cluster-reader)"
+service="$(doc agents.yaml Service cluster-reader)"
+network="$(doc agents.yaml CiliumNetworkPolicy allow-cluster-reader)"
+policy="$(doc agents.yaml EgressPolicy cluster-reader)"
+agent="$(doc agents.yaml Agent agentic-engineer-claude-api)"
 gateway="$(doc substrate.yaml CiliumNetworkPolicy allow-egress-gateway)"
 for name in account cluster_role role deployment service network policy agent gateway; do
   [[ -n "${!name}" ]] || fail "the ${name//_/ } is not rendered"
@@ -78,15 +78,13 @@ rules() { jq -cS '[.rules[] | {apiGroups: (.apiGroups | sort), resources: (.reso
 # The service account holds those two grants and the role stores' run reader, and nothing else in
 # any provider's lane: the whole agents layer is rendered for this, so a grant added beside another
 # provider is seen too.
-kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents" >"${work}/agents.yaml" ||
-  fail 'the agents do not render'
 bound="$(yq -o=json -I=0 'select((.kind == "RoleBinding" or .kind == "ClusterRoleBinding") and
   ([.subjects[] | select(.kind == "ServiceAccount" and .name == "cluster-reader" and .namespace == "agentic-engineer")] | length) > 0)
   | .kind + "/" + .roleRef.kind + "/" + .roleRef.name' "${work}/agents.yaml" | tr -d '"' | sort | tr '\n' ' ')"
 [[ "${bound}" == 'ClusterRoleBinding/ClusterRole/agentic-engineer-cluster-reader RoleBinding/Role/agentic-engineer-cluster-reader RoleBinding/Role/run-reader ' ]] ||
   fail "the cluster-reader account is bound to something else: ${bound}"
 for binding in ClusterRoleBinding RoleBinding; do
-  subjects="$(q "$(doc lane.yaml "${binding}" agentic-engineer-cluster-reader)" '[.subjects[] | .kind + "/" + .namespace + "/" + .name] | join(" ")')"
+  subjects="$(q "$(doc agents.yaml "${binding}" agentic-engineer-cluster-reader)" '[.subjects[] | .kind + "/" + .namespace + "/" + .name] | join(" ")')"
   [[ "${subjects}" == 'ServiceAccount/agentic-engineer/cluster-reader' ]] || fail "the ${binding} binds more than the reader: ${subjects}"
 done
 # The run reader: get on the two role stores' run readers' proxies, which serve runs/ only

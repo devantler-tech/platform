@@ -1,0 +1,23 @@
+---
+# provider-upjet-github — Upjet-generated Crossplane provider wrapping the
+# integrations/github Terraform provider. Lives in the `infrastructure` layer
+# (not `infrastructure/controllers/`) because the Provider/DeploymentRuntimeConfig
+# are pkg.crossplane.io CRs that need the Crossplane CRDs the core HelmRelease in
+# controllers/crossplane/ installs first — the same controller-then-CR ordering
+# as Coroot and Flagger. Installing this provider also establishes the namespaced
+# github CRDs the github-config app (k8s/bases/infrastructure/tenants/github-config/) consumes.
+# ghcr.io is the project's publish registry (xpkg.crossplane.io merely proxies
+# it) and is already the trust root for every first-party image in this cluster.
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-upjet-github
+spec:
+  # Pinned by digest because crossplane-contrib publishes no signature for this
+  # package, so nothing can verify it the way the Upbound and first-party
+  # providers are verified (#4189). The digest makes the reviewed bytes the ones
+  # that run: a moved or re-pushed tag cannot change what the cluster installs.
+  # Renovate updates the tag and the digest together.
+  package: ghcr.io/crossplane-contrib/provider-upjet-github:v0.23.0@sha256:3da1fc7df824246e0d31bc55d47d5b5acfcb65d13b3f495027b84fdfbc9b1836
+  runtimeConfigRef:
+    name: provider-upjet-github

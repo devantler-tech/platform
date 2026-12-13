@@ -872,7 +872,7 @@ func TestRehearsalReportsRefusedRowsInReviewedWordsOnly(t *testing.T) {
 // sees its volume, and the resources.
 func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 	i := rehearsalInvocation(t)
-	output, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", "../../k8s/providers/hetzner/apps/mail").Output()
+	output, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", "../../k8s/providers/hetzner/infrastructure/stalwart").Output()
 	if err != nil {
 		t.Fatal(err)
 	}

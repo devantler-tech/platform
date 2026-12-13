@@ -20,13 +20,14 @@ gateway=$(docker network inspect kind --format '{{json .IPAM.Config}}' | jq -er 
   | select(length == 1) | .[0]
 ')
 component="${root}/k8s/bases/infrastructure/coroot/components/security-progress"
+suite="${root}/k8s/bases/infrastructure/tests/coroot-security"
 artifacts="${NATIVE_ARTIFACT_DIR:?NATIVE_ARTIFACT_DIR is required}"
 mkdir -p "${artifacts}"
 artifacts="$(cd "${artifacts}" && pwd)"
 tmp="$(mktemp -d)"
 chmod 755 "${tmp}"
 prefix="coroot-native-$$"
-containers=("${prefix}-coroot" "${prefix}-prometheus" "${prefix}-metrics")
+containers=("${prefix}-coroot" "${prefix}-prometheus" "${prefix}-metrics" "${prefix}-browser-tools")
 cleanup() {
   result=$?
   trap - EXIT
@@ -54,6 +55,19 @@ docker image inspect "${COROOT_IMAGE}" --format '{{json .Config.Entrypoint}}' |
   jq -e '. == ["/usr/bin/coroot"]' >/dev/null
 docker image inspect "${COROOT_IMAGE}" "${PROMETHEUS_IMAGE}" "${SERVER_IMAGE}" \
   --format '{{json .RepoDigests}}' >"${artifacts}/image-digests.jsonl"
+
+# Install the locked JavaScript tools on the hosted runner. The browser pod
+# downloads the archive from its private fixture Service without npm egress.
+mkdir "${tmp}/playwright" "${tmp}/browser-tools"
+cp "${suite}/package.json" "${suite}/package-lock.json" "${tmp}/playwright/"
+npm ci --prefix "${tmp}/playwright" --ignore-scripts --omit=optional --no-audit --no-fund
+tar -czf "${tmp}/browser-tools/playwright.tar.gz" -C "${tmp}/playwright" \
+  node_modules/playwright node_modules/playwright-core
+chmod 755 "${tmp}/browser-tools"
+chmod 644 "${tmp}/browser-tools/playwright.tar.gz"
+docker run --detach --name "${prefix}-browser-tools" --network host --read-only --user 65532:65532 \
+  --volume "${tmp}/browser-tools:/browser-tools:ro" "${SERVER_IMAGE}" \
+  httpd -f -p "$gateway:18082" -h /browser-tools >/dev/null
 
 mkdir "${tmp}/metrics"
 sed "s/@SNAPSHOT_TIMESTAMP@/$(date +%s)/g" \
@@ -132,6 +146,9 @@ spec:
     - name: http
       port: 18080
       targetPort: 18080
+    - name: browser-tools
+      port: 18082
+      targetPort: 18082
 ---
 apiVersion: discovery.k8s.io/v1
 kind: EndpointSlice
@@ -145,12 +162,15 @@ ports:
   - name: http
     port: 18080
     protocol: TCP
+  - name: browser-tools
+    port: 18082
+    protocol: TCP
 endpoints:
   - addresses: ["$gateway"]
     conditions:
       ready: true
 RELAY
-"${kube[@]}" apply -k "$root/k8s/bases/infrastructure/tests/coroot-security"
+"${kube[@]}" apply -k "$suite"
 testkube run testworkflow platform-coroot-security-e2e --namespace testkube --watch \
   --tag "git-sha=$GITHUB_SHA" --config "revision=$GITHUB_SHA" \
   --download-artifacts --download-dir "$artifacts/suite"

@@ -78,7 +78,7 @@ object Harness claude-subscription | holds 'the harness does not use the pinned 
   }' --arg image "${image}" --arg signIn "${store}/token" --arg switch "${switch}" --argjson bindings "${bindings}"
 object ModelConfig claude-subscription | holds 'the model is not the approved one on its own address, with a key that is none' \
   '.spec == {"provider": "Anthropic", "model": "claude-opus-5-5", "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key"}'
-placeholder="$(yq -o=json -I=0 '.spec' "${root}/k8s/providers/hetzner/infrastructure/agents/claude-api/external-secret-model-placeholder.yaml")"
+placeholder="$(yq -o=json -I=0 '.spec' "${root}/k8s/providers/hetzner/infrastructure/agents/shared/external-secret-model-placeholder.yaml")"
 holds 'the key kagent requires is not a random one' '.dataFrom[0].sourceRef.generatorRef.kind == "Password" and (has("data") | not) and (has("secretStoreRef") | not)' <<<"${placeholder}"
 # shellcheck disable=SC2016 # $-names are jq arguments.
 object AgentTemplate claude-subscription | holds 'the template uses another plugin, model or context, or has tools' '
@@ -202,7 +202,7 @@ yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/catalog.yaml" |
       ($role_stores | map({(.): ["http://" + . + ".agentic-engineer.svc.cluster.local:8080"]}) | add)
   ' >/dev/null || fail 'a role store is missing from the catalog or reached at another origin'
 # The lane has no GitHub token of its own: the read-only one it had before it did real work is retired.
-[[ -z "$(find "${lane}" "${root}/k8s/providers/hetzner/github-tokens" -name '*.yaml' -exec grep -l -e brokered-claude-github-token -e claude-credentials {} +)" ]] ||
+[[ -z "$(find "${lane}" "${root}/k8s/bases/apps/github-credentials/runtime/tokens" -name '*.yaml' -exec grep -l -e brokered-claude-github-token -e claude-credentials {} +)" ]] ||
   fail 'the retired read-only GitHub token or its namespace is back'
 [[ -z "$(yq 'select(.kind == "GithubAccessToken").metadata.name' "${work}/rendered.yaml")" ]] ||
   fail 'the lane mints a GitHub token of its own again'

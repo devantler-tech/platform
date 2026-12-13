@@ -6,7 +6,7 @@
 # `${spec.name}` namespace, attaching the route to the central Cilium
 # `platform` gateway in kube-system.
 #
-# Sibling to the Tenant RGD pilot (tenant-ascoachingogvaner.yaml): a *Tenant*
+# Sibling to the Tenant RGD pilot (tenants/ascoachingogvaner/tenant.yaml): a *Tenant*
 # provisions the namespace/isolation/sync; a *WebApp* defines the application
 # that runs inside it. This instance uses wedding-app (the RGD's documented
 # example) to exercise the V1 skeleton scope (workload + service + route);

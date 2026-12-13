@@ -20,6 +20,15 @@
     },
     {
       "apiVersion": "v1",
+      "data": ["checks"],
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "platform-health",
+        "namespace": "flux-system"
+      }
+    },
+    {
+      "apiVersion": "v1",
       "data": ["alive.sh", "fresh.sh", "refresh.sh"],
       "kind": "ConfigMap",
       "metadata": {
@@ -806,7 +815,7 @@
         "annotations": {
           "ksail.devantler.tech/reconcile-exclude": "true"
         },
-        "name": "github-tokens",
+        "name": "apps-operations",
         "namespace": "flux-system"
       },
       "spec": {
@@ -817,8 +826,120 @@
           }
         ],
         "force": false,
+        "healthCheckExprs": [
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "current": "has(status.conditions) && status.conditions.exists(c, c.type == 'Healthy' && c.status == 'True')",
+            "kind": "Provider"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "current": "has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True') && has(status.readyInstances) && status.readyInstances >= spec.instances && (!((has(spec.plugins) && spec.plugins.exists(p,\n\n      (!has(p.enabled) || p.enabled) && has(p.isWALArchiver) && p.isWALArchiver)) ||\n   (has(spec.backup) && has(spec.backup.barmanObjectStore))) ||\n status.conditions.exists(c, c.type == 'ContinuousArchiving' && c.status == 'True'))",
+            "kind": "Cluster"
+          }
+        ],
+        "healthChecks": [
+          {
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "name": "github-broker",
+            "namespace": "github-broker"
+          },
+          {
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "name": "github-token-refresher",
+            "namespace": "github-config"
+          },
+          {
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "name": "github-token-refresher",
+            "namespace": "kagent-credentials"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "devantler-tech-provider-anthropic"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "devantler-tech-provider-cloudflare"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "devantler-tech-provider-healthchecks"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "devantler-tech-provider-umami"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "provider-aws-iam"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "provider-upjet-github"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "provider-upjet-unifi"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "upbound-provider-aws-sesv2"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "upbound-provider-family-aws"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "upbound-provider-vault"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "coroot-db",
+            "namespace": "observability"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "kagent-db",
+            "namespace": "kagent"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "substrate-db",
+            "namespace": "ate-system"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "umami-db",
+            "namespace": "umami"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "wedding-db",
+            "namespace": "wedding-app"
+          }
+        ],
         "interval": "10m",
-        "path": "providers/hetzner/github-tokens",
+        "path": "providers/hetzner/apps/operations",
         "postBuild": {
           "substituteFrom": [
             {
@@ -832,13 +953,13 @@
           ]
         },
         "prune": true,
-        "retryInterval": "2m",
+        "retryInterval": "5m",
         "sourceRef": {
           "kind": "OCIRepository",
           "name": "flux-system"
         },
-        "timeout": "5m",
-        "wait": true
+        "timeout": "15m",
+        "wait": false
       }
     }
   ]

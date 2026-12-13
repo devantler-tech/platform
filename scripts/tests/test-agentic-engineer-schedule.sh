@@ -96,8 +96,8 @@ jq -es '
     ["agent-improver-claude-api","agent-improver-claude-api","0 12 * * 1","false"],
     ["agentic-engineer-claude-subscription","agentic-engineer-claude-subscription","50 */3 * * *","false"],
     ["agent-improver-claude-subscription","agent-improver-claude-subscription","0 6,18 * * *","false"],
-    ["agentic-engineer-openai-api","agentic-engineer-openai-api","20 2,5,8,11,14,17,20,23 * * *","false"],
-    ["agent-improver-openai-api","agent-improver-openai-api","0 9,21 * * *","false"],
+    ["agentic-engineer-openai-api","agentic-engineer-openai-api","20 * * * *","false"],
+    ["agent-improver-openai-api","agent-improver-openai-api","0 1,7,13,19 * * *","false"],
     ["agentic-engineer-openai-subscription","agentic-engineer-openai-subscription","35 1,4,7,10,13,16,19,22 * * *","false"],
     ["agent-improver-openai-subscription","agent-improver-openai-subscription","5 3,15 * * *","false"]
   ] and all(.[]; .name as $name | .agent as $agent |

@@ -72,13 +72,15 @@ kro.run/v1alpha1|Tenant|flux-system|business-site-dev f39697232f017e5a4b976978ec
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|apps 6ab22c8a1703a8bfa1755b55c4ceccdf26b94af4ed510ba48251e673b95fefb9
 
-kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|github-broker 26741fcf9237efdc46c073ae66141af20d6e1f417ba18ba48d0cf0be17f3c8a1
-
-kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|github-tokens a7e49c559b348997309b9144ad03b3b201fc100c2bdbba568825aec4345d73ff
+kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|apps-operations 3efe9d5ca6e71196a5b2b6ec8092bce245c7b9bfe544bd4013dc51c3ba53de30
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure 9f1a9d875f4c26786c23c805bfce054f5fe7b12614c07afc9efaeb9019dd6232
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-controllers d2b7e76954a7df66518effb07e2bff49fe0ddcda30a3247fde927b6a3652e434
+
+kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-services 34f552b6bd582fe82f6b03d0e0f06a9b5a6e1a5cae241b1e9692be0b58ef9244
+
+kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-tenants 2d3c7eddbd6cee598675358b846ec06b09ba562e9054c3c9ada493a215667f7b
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 3a8fd7f2958d7f002cf566c616d54b21750f030a6c87f722733e5fd10f829331
 
@@ -332,7 +334,7 @@ rbac.authorization.k8s.io/v1|Role|world-at-ruin|world-at-ruin-zone-trial-operato
 
 v1|ConfigMap|flux-system|variables-base a9f4c9e73f374bf0179d7ad880d7bec3f72f6ff6011cdea7b69f39f0080fe3f2
 
-v1|ConfigMap|flux-system|variables-cluster 9da80569522498a8ff83bf6603c468beb70554aa0583f862b53d5400f2e5d511
+v1|ConfigMap|flux-system|variables-cluster da6ff867bb240ddb3ae7936ad3e0b0e10ace592dbd3e233ebcea101b431ff349
 
 v1|Secret|flux-system|variables-cluster 53181e7a9689698c4a8835b5219ad7fdb4550fa345a2e5683b11900846679b95
 

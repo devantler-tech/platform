@@ -11,7 +11,7 @@ import (
 func TestMailDexRelayHasOnePrivateDestination(t *testing.T) {
 	const name = "private-mail-dex-relay"
 	const hostname = "dex.${domain}"
-	objects := render(t, "k8s/providers/hetzner/apps/mail")
+	objects := render(t, productionInfrastructure)
 	service := mapping(t, object(t, objects, "Service", name)["spec"])
 	deployment := mapping(t, object(t, objects, "Deployment", name)["spec"])
 	template := mapping(t, deployment["template"])
@@ -98,7 +98,7 @@ func TestMailDexRelayHasOnePrivateDestination(t *testing.T) {
 
 func TestMailUsesPrivateRelayForThePublicIssuer(t *testing.T) {
 	const hostname = "dex.${domain}"
-	objects := render(t, "k8s/providers/hetzner/apps/mail")
+	objects := render(t, productionInfrastructure)
 	service := mapping(t, object(t, objects, "Service", "private-mail-dex-relay")["spec"])
 	sts := object(t, objects, "StatefulSet", "private-mail")
 	pod := mapping(t, mapping(t, mapping(t, sts["spec"])["template"])["spec"])

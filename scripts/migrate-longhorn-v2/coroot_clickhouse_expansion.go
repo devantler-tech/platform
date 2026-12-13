@@ -93,8 +93,8 @@ func authorizeCorootClickHouseExpansionObservation(getenv func(string) string) e
 
 func readCorootClickHouseExpansionPlan(ctx context.Context, c client, sources corootClickHouseSourceSet) (uint64, uint64, error) {
 	target, peer := sources.Members[0], sources.Members[1]
-	if err := waitForCorootClickHouseExpansionPeer(ctx, c, peer); err != nil {
-		return 0, 0, err
+	if err := waitForCorootClickHouseTransientFetch(ctx, c, peer); err != nil {
+		return 0, 0, fmt.Errorf("%w: %w", errCorootClickHouseExpansion, err)
 	}
 	raw, err := c.readCorootClickHouseCatalog(ctx, target, corootClickHouseQueueQuery)
 	tasks, decodeErr := readClickHouseStorageRows[corootClickHouseQueueTask](raw)
@@ -122,11 +122,11 @@ func readCorootClickHouseExpansionPlan(ctx context.Context, c client, sources co
 }
 
 // A healthy peer can briefly fetch a newly created part. Give that one
-// observed fetch time to drain. The required successful read is still an
-// empty peer queue before the target's headroom is measured.
-func waitForCorootClickHouseExpansionPeer(ctx context.Context, c client, peer corootClickHouseSource) error {
+// observed fetch time to drain before the caller rechecks its operation's
+// prerequisites. The successful result requires an empty peer queue.
+func waitForCorootClickHouseTransientFetch(ctx context.Context, c client, peer corootClickHouseSource) error {
 	const limit = 45 * time.Second
-	unverified := fmt.Errorf("%w: the serving peer queue is unverified or nonempty", errCorootClickHouseExpansion)
+	unverified := errors.New("the serving peer queue is unverified or nonempty")
 	err := waitReadyWithin(ctx, limit, func(ctx context.Context) error {
 		raw, err := c.readCorootClickHouseCatalog(ctx, peer, corootClickHouseQueueQuery)
 		if err != nil {

@@ -367,7 +367,7 @@ spec:
       # url/ref/interval/provider/secretRef) while KSail's only field-manager
       # entry is the reconcile-trigger annotation. The control that reaches a
       # RUNNING cluster is therefore the kustomize patch in
-      #   k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml
+      #   k8s/clusters/prod/bootstrap/flux-instance/
       # which has the operator itself write spec.verify. Keep the two matcher
       # lists identical; scripts/validate-flux-verify asserts both halves on
       # every pull request.

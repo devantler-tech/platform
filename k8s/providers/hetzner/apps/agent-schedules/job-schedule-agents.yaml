@@ -74,15 +74,13 @@ spec:
             # Engineer every three hours and the Improver twice a day
             # (maintainer decision, 2026-12-06). It moves to the Claude row of
             # the cadence table once a run skips itself when ahead of the week.
-            # The OpenAI API runs at the same pace until its runs show what they
-            # cost, halfway between the subscription's runs: both providers'
-            # Agents of a role share its memory, and a run waits while the
-            # other holds it. The Claude API's credit ran out early in December
+            # The OpenAI API runs more often to use the included credit. The
+            # providers' Agents of a role share its memory, and a run waits
+            # while another holds it. The Claude API's credit ran out early in December
             # at two runs a day, so its Engineer runs once a day, a quarter of the
             # cycle before the subscription's, and its Improver once a week,
             # halfway between the subscription's. The OpenAI subscription's
-            # Engineer runs halfway between the Claude subscription's and the
-            # OpenAI API's, and its Improver runs halfway between its Engineer
+            # Improver runs halfway between its Engineer
             # runs, because both its Agents hold the plan's one sign-in for a
             # whole run. No schedule is paused: while the Anthropic workspace's
             # credit is used up, or the ChatGPT plan's limits are spent, the
@@ -97,8 +95,8 @@ spec:
                 agent-improver-claude-api|agent-improver-claude-api|0 12 * * 1|false
                 agentic-engineer-claude-subscription|agentic-engineer-claude-subscription|50 */3 * * *|false
                 agent-improver-claude-subscription|agent-improver-claude-subscription|0 6,18 * * *|false
-                agentic-engineer-openai-api|agentic-engineer-openai-api|20 2,5,8,11,14,17,20,23 * * *|false
-                agent-improver-openai-api|agent-improver-openai-api|0 9,21 * * *|false
+                agentic-engineer-openai-api|agentic-engineer-openai-api|20 * * * *|false
+                agent-improver-openai-api|agent-improver-openai-api|0 1,7,13,19 * * *|false
                 agentic-engineer-openai-subscription|agentic-engineer-openai-subscription|35 1,4,7,10,13,16,19,22 * * *|false
                 agent-improver-openai-subscription|agent-improver-openai-subscription|5 3,15 * * *|false
             - name: JOB_UID

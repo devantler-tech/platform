@@ -29,9 +29,8 @@ in other words are not
 read-only reader in each store serves `runs/` and nothing else, through the
 Kubernetes service proxy, to the maintainer and the lane's read-only cluster
 view ([run-reader](role-stores/role-run-reader.yaml)). The GitHub egress, the
-read-only cluster view, the credentials
-namespace and the workers' identity every provider uses are kept in [claude-api](claude-api/)
-for now.
+read-only cluster view, the credentials namespace and the workers' identity live
+in the [shared agent infrastructure](shared/).
 [kagent base](../../../../bases/infrastructure/agents/kagent/) ·
 [Claude base](../../../../bases/infrastructure/agents/claude/) ·
 [Agent context](../../../../bases/infrastructure/agents/context/)

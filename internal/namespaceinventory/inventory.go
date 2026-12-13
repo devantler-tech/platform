@@ -92,19 +92,6 @@ func Observe(ctx context.Context, client *http.Client, endpoint *url.URL, namesp
 	return observeNamespace(ctx, client, endpoint, namespace, uid)
 }
 
-// CalibrateLonghornSystem is a fixed read-only production diagnostic. Its
-// inventory never authorizes retiring this namespace or any of its resources.
-func CalibrateLonghornSystem(ctx context.Context, client *http.Client, endpoint *url.URL, uid string) (Inventory, error) {
-	result, err := observeNamespace(ctx, client, endpoint, "longhorn-system", uid)
-	if err != nil {
-		return Inventory{}, err
-	}
-	if len(result.bindings) == 0 {
-		return Inventory{}, errors.New("longhorn metadata observation is empty and unverified")
-	}
-	return result, nil
-}
-
 // ObserveEmailRecovery inventories one fresh Email recovery namespace. It also
 // reads the scan records Kubescape's aggregated storage keeps there, accepting
 // only the exact registration and record kinds in scan_records.go. A complete
@@ -116,6 +103,40 @@ func ObserveEmailRecovery(ctx context.Context, client *http.Client, endpoint *ur
 	return observeNamespaceWith(ctx, client, endpoint, namespace, uid, true)
 }
 
+const openBaoAuditRestoreNamespacePrefix = "openbao-audit-restore-"
+
+// CorootPrometheusReplayNamespacePrefix identifies a run-owned Prometheus recovery namespace.
+const CorootPrometheusReplayNamespacePrefix = "coroot-prometheus-replay-"
+
+// RustFSReplayNamespacePrefix identifies a run-owned RustFS recovery namespace.
+const RustFSReplayNamespacePrefix = "lh-rustfs-replay-"
+
+// ObserveOpenBaoAuditReplay reads every served namespaced kind and the exact
+// derived Kubescape records for one isolated audit replay invocation.
+func ObserveOpenBaoAuditReplay(ctx context.Context, client *http.Client, endpoint *url.URL, run, uid string) (Inventory, error) {
+	if !runPattern.MatchString(run) {
+		return Inventory{}, errors.New("an exact OpenBao audit replay invocation is required")
+	}
+	return observeNamespaceWith(ctx, client, endpoint, openBaoAuditRestoreNamespacePrefix+run, uid, true)
+}
+
+// ObserveCorootPrometheusReplay inventories one workflow's isolated archive
+// destination before retirement. The inventory includes Kubescape records.
+func ObserveCorootPrometheusReplay(ctx context.Context, client *http.Client, endpoint *url.URL, run, uid string) (Inventory, error) {
+	if !runPattern.MatchString(run) {
+		return Inventory{}, errors.New("an exact Prometheus replay invocation is required")
+	}
+	return observeNamespaceWith(ctx, client, endpoint, CorootPrometheusReplayNamespacePrefix+run, uid, true)
+}
+
+// ObserveRustFSReplay inventories one run-owned RustFS recovery namespace.
+func ObserveRustFSReplay(ctx context.Context, client *http.Client, endpoint *url.URL, run, uid string) (Inventory, error) {
+	if !runPattern.MatchString(run) {
+		return Inventory{}, errors.New("an exact RustFS replay invocation is required")
+	}
+	return observeNamespaceWith(ctx, client, endpoint, RustFSReplayNamespacePrefix+run, uid, true)
+}
+
 func observeNamespace(ctx context.Context, client *http.Client, endpoint *url.URL, namespace, uid string) (Inventory, error) {
 	return observeNamespaceWith(ctx, client, endpoint, namespace, uid, false)
 }
@@ -125,8 +146,13 @@ func observeNamespaceWith(ctx context.Context, client *http.Client, endpoint *ur
 		return Inventory{}, errors.New("authenticated API root is required")
 	}
 	root := *endpoint
-	fixed := namespace == "longhorn-system" || (scanRecords && emailRecoveryPattern.MatchString(namespace))
-	if client == nil || root.Scheme != "https" || root.Host == "" || root.Opaque != "" || root.ForceQuery || root.User != nil || root.RawQuery != "" || root.Fragment != "" || (root.Path != "" && root.Path != "/") || (!namespacePattern.MatchString(namespace) && !fixed) || len(namespace) > 63 || uid == "" || len(uid) > 128 {
+	auditRun, auditReplay := strings.CutPrefix(namespace, openBaoAuditRestoreNamespacePrefix)
+	rustFSRun, rustFSReplay := strings.CutPrefix(namespace, RustFSReplayNamespacePrefix)
+	prometheusRun, prometheusReplay := strings.CutPrefix(namespace, CorootPrometheusReplayNamespacePrefix)
+	recoveryNamespace := scanRecords && (emailRecoveryPattern.MatchString(namespace) ||
+		auditReplay && runPattern.MatchString(auditRun) || rustFSReplay && runPattern.MatchString(rustFSRun) ||
+		prometheusReplay && runPattern.MatchString(prometheusRun))
+	if client == nil || root.Scheme != "https" || root.Host == "" || root.Opaque != "" || root.ForceQuery || root.User != nil || root.RawQuery != "" || root.Fragment != "" || (root.Path != "" && root.Path != "/") || (!namespacePattern.MatchString(namespace) && !recoveryNamespace) || len(namespace) > 63 || uid == "" || len(uid) > 128 {
 		return Inventory{}, errors.New("fixed benchmark namespace and authenticated API root are required")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)

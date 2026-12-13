@@ -1,0 +1,19 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: customer-identity-db
+  namespace: customer-identity
+spec:
+  # CNPG ignores priority class changes on existing pods. The matching
+  # environment variable triggers a rollout when the priority class changes.
+  priorityClassName: hcloud-volume-workload
+  env:
+    - name: PLATFORM_DATABASE_PRIORITY_CLASS
+      value: hcloud-volume-workload
+  storage:
+    # CNPG can delete the claim of a removed standby. The volumes keep their
+    # Retain policy when their claims are removed.
+    storageClass: longhorn-v2
+  affinity:
+    nodeSelector:
+      platform.devantler.tech/baseline-worker: "true"
