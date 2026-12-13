@@ -4,7 +4,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-kubectl kustomize "$repo_root/k8s/providers/hetzner/apps/khoist-documentation" >"$work/resources.yaml"
+kubectl kustomize "$repo_root/k8s/bases/apps/tenants/khoist-documentation" >"$work/resources.yaml"
 yq -o=json -I=0 '.' "$work/resources.yaml" | jq -s '.' >"$work/resources.json"
 # The source follows KHoist's own stable releases (ADR 0019) and trusts only its
 # own release workflow, cd.yaml, on a release tag (#6306).
@@ -71,7 +71,7 @@ for mutation in \
 done
 # The CRD source shares the existing writer. Keep its Gateway API source,
 # single-writer deployment strategy and TXT ownership fence intact.
-yq -o=json '.spec.values' "$repo_root/k8s/providers/hetzner/infrastructure/external-dns/helm-release.yaml" >"$work/writer.json"
+yq -o=json '.spec.values' "$repo_root/k8s/bases/infrastructure/external-dns/helm-release.yaml" >"$work/writer.json"
 validate_writer() {
   jq -e '
     (.sources|sort)==["crd","gateway-httproute"] and

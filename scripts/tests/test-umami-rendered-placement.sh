@@ -8,9 +8,9 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
 source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
 readonly root_dir
-release="${UMAMI_RELEASE_FILE:-${root_dir}/k8s/bases/apps/umami/helm-release.yaml}"
+release="${UMAMI_RELEASE_FILE:-${root_dir}/k8s/bases/infrastructure/umami/helm-release.yaml}"
 readonly release
-repository="${root_dir}/k8s/bases/apps/umami/helm-repository.yaml"
+repository="${root_dir}/k8s/bases/infrastructure/umami/helm-repository.yaml"
 readonly repository
 scratch="$(mktemp -d)"
 readonly scratch

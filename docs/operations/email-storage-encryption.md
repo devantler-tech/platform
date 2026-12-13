@@ -91,6 +91,18 @@ namespace and all four claims are retained if their configuration is removed.
 References: [Longhorn 1.13 volume encryption](https://longhorn.io/docs/1.13.0/advanced-resources/security/volume-encryption/),
 [Longhorn storage-class parameters](https://longhorn.io/docs/1.13.0/references/storage-class-parameters/).
 
+## Recovery verification
+
+The protected production check on 26 October 2026 returned
+`MAIL_STORAGE_RECOVERY=PASS` for ownership of the retained mail storage after
+the failed deployment. [Recovery run](https://github.com/devantler-tech/platform/actions/runs/40363885703/job/121716241757)
+
+After a failed rollout, the production pipeline runs the
+[shared Flux orphan check](../../scripts/check-flux-orphaned-objects.sh) to
+verify that recovery left no objects from that rollout outside Flux inventory.
+Use the [Email data recovery procedure](../../scripts/verify-email-data-recovery/README.md)
+to verify backup and restore, and the canary below to verify storage encryption.
+
 ## Isolated native storage canary
 
 `Verify Email Storage Canary` is a manual, first-attempt, explicitly confirmed

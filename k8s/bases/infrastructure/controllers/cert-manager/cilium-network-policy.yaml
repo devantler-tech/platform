@@ -20,8 +20,8 @@ spec:
   egress:
     # ACME / CA communication, pinned by FQDN instead of world:443 so a
     # compromised pod cannot exfiltrate to arbitrary external services.
-    # Both ClusterIssuers use DNS-01 (letsencrypt-prod + origin CA via the
-    # Cloudflare API) — there is no HTTP-01 solver, so no port-80 egress.
+    # The Let's Encrypt ClusterIssuer uses DNS-01 via the Cloudflare API.
+    # This solver only needs HTTPS.
     - toFQDNs:
         - matchName: "acme-v02.api.letsencrypt.org"
         - matchName: "api.cloudflare.com"

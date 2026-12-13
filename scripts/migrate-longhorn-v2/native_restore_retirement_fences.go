@@ -12,21 +12,43 @@ func nativeRestoreReclaimFences(record benchmarkRecord, seed canarySeedState, st
 	if state.Phase != "completed" || state.validate(record, seed) != nil {
 		return nil, errNativeRestoreEvidence
 	}
-	pv := state.Resources["PersistentVolume"]
-	claim := state.Resources["PersistentVolumeClaim"]
-	backend := state.Resources["LonghornVolume"]
+	return retainedCSIReclaimFences("lh-native-restore-reclaim", state.Run, retainedCSIReferences{
+		pv: state.Resources["PersistentVolume"], claim: state.Resources["PersistentVolumeClaim"],
+		backend: state.Resources["LonghornVolume"], class: state.Resources["StorageClass"].Name, exclusiveClass: true,
+	}), nil
+}
+
+type retainedCSIReferences struct {
+	pv, claim, backend benchmarkResource
+	class              string
+	exclusiveClass     bool
+}
+
+func retainedCSIReclaimFences(prefix, run string, refs retainedCSIReferences) []object {
+	pv, claim, backend := refs.pv, refs.claim, refs.backend
 	quote := strconv.Quote
-	class := quote(state.Resources["StorageClass"].Name)
-	workspace := quote(benchmarkNamespace)
+	class := quote(refs.class)
+	workspace := quote(claim.Namespace)
+	classMatch := func(root string) string {
+		if !refs.exclusiveClass {
+			return ""
+		}
+		return " || (has(" + root + ".spec.storageClassName) && " + root + ".spec.storageClassName == " + class + ")"
+	}
 	pvRefers := func(root string) string {
-		return "(" + root + ".metadata.name == " + quote(pv.Name) + " || (has(" + root + ".spec.storageClassName) && " +
-			root + ".spec.storageClassName == " + class + ") || (has(" + root + ".spec.csi) && " +
+		claimMatch := ""
+		if !refs.exclusiveClass {
+			ref := root + ".spec.claimRef"
+			claimMatch = " || (has(" + ref + ") && ((has(" + ref + ".uid) && dyn(" + ref + ").uid == " + quote(claim.UID) +
+				") || (has(" + ref + ".namespace) && has(" + ref + ".name) && " + ref + ".namespace == " + workspace +
+				" && " + ref + ".name == " + quote(claim.Name) + ")))"
+		}
+		return "(" + root + ".metadata.name == " + quote(pv.Name) + classMatch(root) + claimMatch + " || (has(" + root + ".spec.csi) && " +
 			root + ".spec.csi.volumeHandle == " + quote(backend.Name) + "))"
 	}
 	claimRefers := func(root string) string {
 		return "((request.namespace == " + workspace + " && " + root + ".metadata.name == " + quote(claim.Name) + ")" +
-			" || (has(" + root + ".spec.storageClassName) && " + root + ".spec.storageClassName == " + class +
-			") || (has(" + root + ".spec.volumeName) && " + root + ".spec.volumeName == " + quote(pv.Name) + "))"
+			classMatch(root) + " || (has(" + root + ".spec.volumeName) && " + root + ".spec.volumeName == " + quote(pv.Name) + "))"
 	}
 	pvInvariant := strings.Join([]string{
 		`request.operation == "UPDATE"`,
@@ -54,9 +76,9 @@ func nativeRestoreReclaimFences(record benchmarkRecord, seed canarySeedState, st
 		"object.spec.volumeName == " + quote(pv.Name),
 	}, " && ")
 	return []object{
-		benchmarkReferencePolicy("lh-native-restore-reclaim-pv-"+state.Run, "", "v1", "Cluster",
+		benchmarkReferencePolicy(prefix+"-pv-"+run, "", "v1", "Cluster",
 			[]any{"persistentvolumes", "persistentvolumes/status"}, pvRefers("object")+" || (oldObject != null && "+pvRefers("oldObject")+")", pvInvariant),
-		benchmarkReferencePolicy("lh-native-restore-reclaim-pvc-"+state.Run, "", "v1", "Namespaced",
+		benchmarkReferencePolicy(prefix+"-pvc-"+run, "", "v1", "Namespaced",
 			[]any{"persistentvolumeclaims", "persistentvolumeclaims/status"}, claimRefers("object")+" || (oldObject != null && "+claimRefers("oldObject")+")", claimInvariant),
-	}, nil
+	}
 }

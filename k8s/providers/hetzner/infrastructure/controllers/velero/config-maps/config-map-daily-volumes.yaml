@@ -10,6 +10,39 @@ data:
   policy.yaml: |
     version: v1
     volumePolicies:
+      # A Pending claim has no volume and holds no data, so there is nothing to
+      # copy. The claim object itself is still backed up. Without this rule the
+      # CSI action fails on the missing volume and the whole backup ends
+      # PartiallyFailed. This rule does not match Lost claims; the rules
+      # below still apply to them.
+      - conditions:
+          pvcPhase:
+            - Pending
+        action:
+          type: skip
+      # Coroot's ClickHouse holds only logs, traces and profiles. Coroot keeps
+      # less than a day of them: it writes about 40 GB a day into each 35 GiB
+      # disk and drops the oldest day when a disk passes 70% used. Its metrics
+      # are in Prometheus and its settings in coroot-db, which are backed up.
+      # Reading these busy disks while ClickHouse merges failed on most nights
+      # (#4869), so the maintainer chose to leave this telemetry out on
+      # 2026-12-07; after a restore ClickHouse starts empty. Keeper is left out
+      # with it: its replication records without the matching data would stop
+      # ClickHouse from creating its replicated tables again.
+      - conditions:
+          pvcLabels:
+            app.kubernetes.io/component: clickhouse
+            app.kubernetes.io/managed-by: coroot-operator
+            app.kubernetes.io/part-of: coroot
+        action:
+          type: skip
+      - conditions:
+          pvcLabels:
+            app.kubernetes.io/component: clickhouse-keeper
+            app.kubernetes.io/managed-by: coroot-operator
+            app.kubernetes.io/part-of: coroot
+        action:
+          type: skip
       # The OpenBao snapshot CronJob mirrors data from this labelled claim to R2.
       - conditions:
           storageClass:

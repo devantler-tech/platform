@@ -1,4 +1,4 @@
-FROM docker.io/library/golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS builder
+FROM docker.io/library/golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS builder
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY third_party/docker-credential-acr-env/ ./third_party/docker-credential-acr-env/

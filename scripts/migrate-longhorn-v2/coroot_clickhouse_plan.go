@@ -24,13 +24,20 @@ func corootClickHouseCopyConfirmation(before corootClickHouseSourceSet, ordinal 
 	for index, member := range before.Members {
 		name := fmt.Sprintf("%s-%d", corootClickHouseController, index)
 		volume := member.Volume
+		capacity := uint64(corootClickHouseSourceGiB)
+		if member.ExpandedGiB != 0 {
+			if index != 0 || member.ExpandedGiB <= capacity || member.ExpandedGiB > corootClickHouseMaximumGiB {
+				return "", errCorootClickHouseStorage
+			}
+			capacity = member.ExpandedGiB
+		}
 		provider, providerErr := strconv.ParseUint(volume.Handle, 10, 64)
 		started, startErr := time.Parse(time.RFC3339Nano, member.Process.StartedAt)
 		if member.Pod.Name != name || member.Pod.Namespace != corootClickHouseNamespace ||
 			!isolationUID.MatchString(member.Pod.UID) || !kubeNamespace.MatchString(member.Node) ||
 			volume.Namespace != corootClickHouseNamespace || volume.Claim != "data-"+name ||
 			!isolationUID.MatchString(volume.ClaimUID) || !isolationUID.MatchString(volume.PVUID) ||
-			volume.PV == "" || volume.RequestedBytes != 35*recoveryGiB || providerErr != nil || provider == 0 ||
+			volume.PV == "" || volume.RequestedBytes != capacity*recoveryGiB || providerErr != nil || provider == 0 ||
 			strconv.FormatUint(provider, 10) != volume.Handle || !postgresContainerID.MatchString(member.Process.Container) ||
 			startErr != nil || started.IsZero() {
 			return "", errCorootClickHouseStorage

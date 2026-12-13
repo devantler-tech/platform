@@ -1,0 +1,67 @@
+# Production mail clients, registered independently from the existing platform clients.
+# Flux supplies the approved GitHub subject and mailbox from encrypted Helm values.
+- op: test
+  path: /spec/values/config/issuer
+  value: https://dex.${domain}
+- op: add
+  path: /spec/values/config/web
+  value:
+    allowedOrigins:
+      - https://stalwart.${domain}
+- op: add
+  path: /spec/values/config/oauth2/mailAdministration
+  value:
+    connectorID: github
+- op: add
+  path: /spec/values/config/staticClients/-
+  value:
+    id: company-mail-admin
+    name: Company mail administration
+    public: true
+    allowedConnectors:
+      - github
+    redirectURIs:
+      - https://stalwart.${domain}/admin/oauth/callback
+      - https://stalwart.${domain}/account/oauth/callback
+- op: add
+  path: /spec/values/config/staticClients/-
+  value:
+    id: company-mail-webmail
+    name: Company webmail
+    public: true
+    allowedConnectors:
+      - github
+    redirectURIs:
+      - https://mail.${domain}/ar/auth/callback
+      - https://mail.${domain}/ca/auth/callback
+      - https://mail.${domain}/cs/auth/callback
+      - https://mail.${domain}/da/auth/callback
+      - https://mail.${domain}/de/auth/callback
+      - https://mail.${domain}/el/auth/callback
+      - https://mail.${domain}/en/auth/callback
+      - https://mail.${domain}/es/auth/callback
+      - https://mail.${domain}/et/auth/callback
+      - https://mail.${domain}/fa/auth/callback
+      - https://mail.${domain}/fr/auth/callback
+      - https://mail.${domain}/he/auth/callback
+      - https://mail.${domain}/hu/auth/callback
+      - https://mail.${domain}/it/auth/callback
+      - https://mail.${domain}/ja/auth/callback
+      - https://mail.${domain}/ko/auth/callback
+      - https://mail.${domain}/lv/auth/callback
+      - https://mail.${domain}/mn/auth/callback
+      - https://mail.${domain}/nb/auth/callback
+      - https://mail.${domain}/nl/auth/callback
+      - https://mail.${domain}/nn/auth/callback
+      - https://mail.${domain}/pl/auth/callback
+      - https://mail.${domain}/pt/auth/callback
+      - https://mail.${domain}/ro/auth/callback
+      - https://mail.${domain}/ru/auth/callback
+      - https://mail.${domain}/sk/auth/callback
+      - https://mail.${domain}/sv/auth/callback
+      - https://mail.${domain}/th/auth/callback
+      - https://mail.${domain}/tr/auth/callback
+      - https://mail.${domain}/uk/auth/callback
+      - https://mail.${domain}/vi/auth/callback
+      - https://mail.${domain}/zh/auth/callback
+      - https://mail.${domain}/zh-TW/auth/callback

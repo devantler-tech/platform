@@ -15,6 +15,17 @@ import (
 
 const driftCheck = "private-mail-drift-check"
 
+func TestMailAlertJournalPreflightAllowsVolumeProvisioning(t *testing.T) {
+	objects := render(t, "k8s/providers/hetzner/infrastructure/controllers")
+	spec := mapping(t, object(t, objects, "Job", "mail-alert-journal-preflight")["spec"])
+	if spec["activeDeadlineSeconds"] != nil {
+		t.Error("the journal preflight must remain eligible to run while its volume is provisioning")
+	}
+	if spec["backoffLimit"] != 3 {
+		t.Errorf("the journal preflight must retry failed probes with backoffLimit 3, got %v", spec["backoffLimit"])
+	}
+}
+
 // mailContainer returns one container of the rendered production mail server.
 func mailContainer(t *testing.T, objects []map[string]any, group, name string) map[string]any {
 	t.Helper()
@@ -43,7 +54,7 @@ func driftCheckPod(t *testing.T, objects []map[string]any) (pod, check map[strin
 // A check that runs twice at once, is retried until it passes, never ends, or is
 // not due can hide a drift or a check that could not run.
 func TestDriftCheckRunsHourlyAndShowsEveryFailure(t *testing.T) {
-	cron := object(t, render(t, "k8s/providers/hetzner/apps"), "CronJob", driftCheck)
+	cron := object(t, render(t, productionInfrastructure), "CronJob", driftCheck)
 	if mapping(t, cron["metadata"])["namespace"] != "private-mail" {
 		t.Fatal("the check must run beside its inputs")
 	}
@@ -79,7 +90,7 @@ func TestDriftCheckRunsHourlyAndShowsEveryFailure(t *testing.T) {
 
 // The check pod has no host or Kubernetes API authority.
 func TestDriftCheckPodIsRestricted(t *testing.T) {
-	pod, check := driftCheckPod(t, render(t, "k8s/providers/hetzner/apps"))
+	pod, check := driftCheckPod(t, render(t, productionInfrastructure))
 	if pod["automountServiceAccountToken"] != false || pod["serviceAccountName"] != nil || pod["hostNetwork"] != nil || pod["hostPID"] != nil || pod["hostIPC"] != nil {
 		t.Fatal("the check must not gain host or Kubernetes API authority")
 	}
@@ -108,7 +119,7 @@ func TestDriftCheckPodIsRestricted(t *testing.T) {
 // The check declares its own plan, so any flag the setup does not have, or has
 // and the check lacks, is reported as drift that nobody made.
 func TestDriftCheckDeclaresWhatTheSetupDeclares(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
+	objects := render(t, productionInfrastructure)
 	pod, check := driftCheckPod(t, objects)
 	setup := mailContainer(t, objects, "initContainers", "configure")
 	if setup["command"] != nil {
@@ -140,7 +151,7 @@ func TestDriftCheckDeclaresWhatTheSetupDeclares(t *testing.T) {
 
 // Another image would compare the server with another version's plan.
 func TestDriftCheckRunsTheServersImage(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
+	objects := render(t, productionInfrastructure)
 	_, check := driftCheckPod(t, objects)
 	image := stringField(t, check, "image")
 	if !regexp.MustCompile(`^ghcr\.io/devantler-tech/platform-private-mail-bootstrap(-candidate)?@sha256:[a-f0-9]{64}$`).MatchString(image) {
@@ -155,7 +166,7 @@ func TestDriftCheckRunsTheServersImage(t *testing.T) {
 
 // The check gets its own credential and shares only the inputs it compares.
 func TestDriftCheckHoldsOnlyItsFourInputs(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
+	objects := render(t, productionInfrastructure)
 	pod, check := driftCheckPod(t, objects)
 	input := func(secret, key, path string) any {
 		return map[string]any{"secret": map[string]any{"name": secret, "items": []any{map[string]any{"key": key, "path": path}}}}
@@ -210,7 +221,7 @@ func TestDriftCheckHoldsOnlyItsFourInputs(t *testing.T) {
 }
 
 func TestDriftCheckKeyUsesOneNamespacedStore(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
+	objects := render(t, productionInfrastructure)
 	secret := object(t, objects, "ExternalSecret", "private-mail-drift-key")
 	identity := object(t, objects, "ServiceAccount", driftCheck)
 	store := object(t, objects, "SecretStore", driftCheck)
@@ -240,7 +251,8 @@ func TestDriftCheckKeyUsesOneNamespacedStore(t *testing.T) {
 // else. The expected rules are whole, so that an added peer, port or rule, or a
 // dropped deny, is a failure.
 func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
+	const oidcEgress = "private-mail-oidc-egress"
+	objects := render(t, productionInfrastructure)
 	policies := map[string]map[string]any{}
 	for _, item := range objects {
 		metadata, _ := item["metadata"].(map[string]any)
@@ -248,8 +260,9 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 			policies[stringField(t, metadata, "name")] = mapping(t, item["spec"])
 		}
 	}
-	if len(policies) != 2 || policies["private-mail"] == nil || policies[driftCheck] == nil {
-		t.Fatalf("only the server's and the check's policies may grant traffic in the mail namespace, got %d", len(policies))
+	if len(policies) != 4 || policies["private-mail"] == nil || policies[driftCheck] == nil ||
+		policies[oidcEgress] == nil || policies["private-mail-dex-relay"] == nil {
+		t.Fatalf("the mail namespace needs the server, drift check, Dex egress and Dex relay policies, got %d", len(policies))
 	}
 
 	tcp := func(ports ...string) any {
@@ -267,6 +280,19 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	}
 	notPods := []any{"world", "host", "remote-node", "kube-apiserver", "ingress", "health", "init", "unmanaged"}
 	otherNamespaces := map[string]any{"matchExpressions": notIn("k8s:io.kubernetes.pod.namespace", "private-mail")}
+	if want := map[string]any{
+		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": "private-mail"}},
+		"egress": []any{
+			map[string]any{
+				"toEndpoints": []any{map[string]any{"matchLabels": map[string]any{
+					"k8s:io.kubernetes.pod.namespace": "private-mail", "app.kubernetes.io/name": "private-mail-dex-relay",
+				}}},
+				"toPorts": tcp("8443"),
+			},
+		},
+	}; !reflect.DeepEqual(policies[oidcEgress], want) {
+		t.Fatalf("the mail server's Dex policy must admit only the relay listener\n got: %v\nwant: %v", policies[oidcEgress], want)
+	}
 
 	if want := map[string]any{
 		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": driftCheck}},
@@ -356,7 +382,7 @@ func TestDriftCheckIsWatched(t *testing.T) {
 	if found != 1 {
 		t.Fatalf("the detector must watch the check once, got %d entries", found)
 	}
-	objects := render(t, "k8s/providers/hetzner/apps")
+	objects := render(t, productionInfrastructure)
 	for _, kind := range []string{"Role", "RoleBinding"} {
 		grants := 0
 		for _, item := range objects {

@@ -42,7 +42,7 @@ readonly digest="${1-}"
 # overridable for tests.
 readonly subject_name="${SUBJECT_NAME:-ghcr.io/devantler-tech/platform/manifests}"
 readonly config_manifest="${CONFIG_MANIFEST:-ksail.prod.yaml}"
-readonly flux_instance_manifest="${FLUX_INSTANCE_MANIFEST:-k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml}"
+readonly flux_instance_manifest="${FLUX_INSTANCE_MANIFEST:-}"
 
 # The negative control's deliberately wrong subject. It must be a well-formed
 # pattern that cannot match a real signer, so a refusal is attributable to the
@@ -69,8 +69,18 @@ readonly artifact="${subject_name}@${digest}"
 # noise instead of the matcher, failing every prod deploy. Letting stderr flow
 # to the job log keeps the operator's diagnostic AND keeps the payload clean,
 # which is exactly how ci.yaml's caller of this same command already reads it.
+if ! flux_instance="$(
+  if [[ -n "${flux_instance_manifest}" ]]; then
+    cat "${flux_instance_manifest}"
+  else
+    kubectl kustomize k8s/clusters/prod/bootstrap/flux-instance
+  fi
+)"; then
+  echo '::error::could not read the FluxInstance for matcher verification' >&2
+  exit 1
+fi
 if ! matcher_json="$(go run ./scripts/validate-matcher-efficacy --print-matcher \
-  "${config_manifest}" "${flux_instance_manifest}")"; then
+  "${config_manifest}" /dev/stdin <<<"${flux_instance}")"; then
   echo "::error::could not read the matcher out of the manifests" >&2
   exit 1
 fi

@@ -63,6 +63,8 @@ func TestMailboxSignInIsAPrivateAppPasswordFile(t *testing.T) {
 	}
 }
 
+const mailboxRecoverySecretScope = "${{ (inputs.confirm == 'verify-email-data-recovery' || inputs.confirm == '" + recoveryPreflightConfirm + "') && secrets.EMAIL_RECOVERY_APP_PASSWORD || '' }}"
+
 // The workflow hands the app password over only as a file in runner memory, and
 // removes it from its own environment before the driver starts.
 func TestTheWorkflowHandsOverTheAppPasswordAsAPrivateFile(t *testing.T) {
@@ -92,7 +94,7 @@ func TestTheWorkflowHandsOverTheAppPasswordAsAPrivateFile(t *testing.T) {
 				continue
 			}
 			holders++
-			if job.Environment != "prod" || step.Env["EMAIL_RECOVERY_APP_PASSWORD"] != "${{ inputs.confirm != '"+rehearsalConfirm+"' && secrets.EMAIL_RECOVERY_APP_PASSWORD || '' }}" {
+			if job.Environment != "prod" || step.Env["EMAIL_RECOVERY_APP_PASSWORD"] != mailboxRecoverySecretScope {
 				t.Fatal("the app password must come from the protected environment")
 			}
 			written := strings.Index(step.Run, `printf '%s' "$EMAIL_RECOVERY_APP_PASSWORD" > "$EMAIL_RECOVERY_APP_PASSWORD_FILE"`)

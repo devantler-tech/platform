@@ -12,9 +12,8 @@
 > of this design assumed a blanket `require-mutual-auth` Cilium policy; that
 > policy was removed because Cilium ingress rules are allow rules and a catch-all
 > authentication rule weakens workload allow-lists. This doc remains the runbook
-> for doing SPIRE HA correctly when the prerequisites are met. Until then no
-> SPIRE workload is installed; the dormant chart values retain the prospective
-> single-node shape documented below.
+> for doing SPIRE HA correctly when the prerequisites are met. The current
+> release keeps the authentication and SPIRE switches off.
 
 ## TL;DR — why this isn't shipped as code today
 
@@ -29,13 +28,11 @@ Three independent blockers, each fatal to a blind change:
    PostgreSQL or to run >1 replica. HA therefore requires *changing how SPIRE is
    installed*, not changing values (see §3).
 2. **Layering inversion.** spire-server is created by the **Cilium HelmRelease in
-   the `infrastructure-controllers` Flux layer**. Every CloudNativePG **Cluster**
-   in this repo (`umami-db`, the wedding-app DB, …) lives in the **`apps`** layer
-   — *two* layers downstream
-   (`infrastructure-controllers` → `infrastructure` → `apps`, by `dependsOn`).
-   A datastore the identity controller depends on must come up **before** it, not
-   two layers after. CNPG-for-SPIRE would have to be a brand-new
-   `infrastructure-controllers`-tier Cluster, not a mirror of the apps-tier DBs.
+   the `infrastructure-controllers` Flux layer**. Existing CloudNativePG
+   **Clusters** live downstream. Umami's database is in `infrastructure` and
+   the wedding-app database is in `apps`.
+   A datastore the identity controller depends on must come up **before** it.
+   CNPG-for-SPIRE would need a dedicated `infrastructure-controllers`-tier Cluster.
 3. **Identity/datastore coupling.** A CNPG datastore's data path is ordinary
    pod-to-pod traffic (`cnpg-system` operator → instance pods :5432). If Cilium
    authentication is reintroduced narrowly in the future, SPIRE must still be
@@ -59,14 +56,17 @@ over, not blind-flipped).
 | Prospective install | Cilium chart sub-component (`authentication.mutual.spire`), `kube-system` |
 | Replicas if re-enabled | **1** (StatefulSet; chart exposes no `replicaCount`) |
 | Datastore if re-enabled | built-in **SQLite** on a single RWO PVC |
-| Dormant PVC values (prod) | **hcloud-csi** `hcloud` 10Gi (NOT longhorn — deadlock break, see overlay patch) |
+| Storage for a future production install | **hcloud-csi** `hcloud`, at least 10 GiB |
 | Data-path role | none; no authentication policy consumes SPIRE |
 | Failure tolerance | workload traffic and cilium-agent logs have no dependency on an absent SPIRE server |
 | Replica-floor policy | dormant spire-server exemption remains (`validate-replica-floor.yaml`) — "HA needs a shared external datastore, not just replicas" |
 
 No SPIRE workload is rendered while the activation flags are false. Re-enable
-the integration only in the same change as a narrow policy consumer. Once such
-consumers are introduced, SVID **issuance**
+the integration only in the same change as a narrow policy consumer. Keep the
+datastore independent of Longhorn and verify attachment and recovery after node
+loss. Check the chart's installation permissions, bootstrap socket ownership,
+and container resource requests against the actual SPIRE workloads before
+deployment. Once those consumers are introduced, SVID **issuance**
 (new identity pairs and rotation) becomes unavailable while spire-server is
 down; established flows can ride the cilium-agent auth cache while the server
 reschedules. That future availability gap is what HA would close.

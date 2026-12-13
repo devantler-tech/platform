@@ -1,0 +1,228 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+)
+
+// The image links /etc/codex/requirements.toml, the one Codex configuration
+// layer above the provider kagent's driver names for each thread, to this file.
+// Only a run that signs in with a ChatGPT plan writes it: there it replaces the
+// driver's provider with OpenAI's own, which uses the sign-in. Every other Codex
+// run removes it, and Codex reads a missing file as no requirements.
+var codexRequirements = "/tmp/codex-requirements.toml"
+
+const signInRequirements = `# Written by lane-state for a run that signs in with a ChatGPT plan.
+[model_providers.kagent-openai]
+name = "OpenAI"
+wire_api = "responses"
+requires_openai_auth = true
+`
+
+// A sign-in file is a few kilobytes of tokens.
+const maxSignIn = 1 << 20
+
+// The save and the release each have their own time, so a slow save never
+// leaves the release too little time and the lease endless.
+var signInSaveTime, signInReleaseTime = time.Minute, 30 * time.Second
+
+// A Codex run of a provider that signs in with a plan holds the provider's one
+// sign-in for the whole run. Codex refreshes the sign-in in place, and the
+// refresh token it replaces can never be used again, so the sign-in it leaves
+// is saved back whatever the run's outcome, under the same lease.
+type signInSession struct {
+	lease    *stateLease
+	path     string
+	original []byte
+	notice   io.Writer
+	closed   bool
+	// The lease is renewed from the moment it is taken, so a run that waits
+	// hours for its role's memory still holds the sign-in when it ends.
+	stopKeeping context.CancelFunc
+	kept        <-chan error
+}
+
+// keep renews the sign-in's lease until close and calls lost if a renewal
+// fails, so the run stops before it could refresh a sign-in it cannot save.
+func (s *signInSession) keep(ctx context.Context, lost func()) {
+	keepCtx, stop := context.WithCancel(ctx)
+	result := make(chan error, 1)
+	go func() {
+		err := keepLease(keepCtx, s.lease)
+		result <- err
+		if err != nil {
+			lost()
+		}
+	}()
+	s.stopKeeping, s.kept = stop, result
+}
+
+func openSignIn(ctx context.Context, address string, notice io.Writer) (session *signInSession, err error) {
+	home := os.Getenv("CODEX_HOME")
+	if home == "" || !filepath.IsAbs(home) {
+		return nil, errors.New("a run that signs in needs an absolute CODEX_HOME")
+	}
+	store, err := newSignInStore(address)
+	if err != nil {
+		return nil, err
+	}
+	lease, err := store.acquire(ctx, notice)
+	if err != nil {
+		store.client.CloseIdleConnections()
+		return nil, fmt.Errorf("take the sign-in lease: %w", err)
+	}
+	session = &signInSession{lease: lease, path: filepath.Join(home, "auth.json"), notice: notice}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, session.close(ctx))
+		}
+	}()
+	stored, err := store.read(ctx, maxSignIn)
+	if err != nil {
+		return session, fmt.Errorf("read the sign-in: %w", err)
+	}
+	if !isSignIn(stored) {
+		return session, errors.New("the store holds no ChatGPT sign-in")
+	}
+	session.original = stored
+	if err := writeNew(session.path, stored); err != nil {
+		return session, fmt.Errorf("restore the sign-in: %w", err)
+	}
+	if err := writeNew(codexRequirements, []byte(signInRequirements)); err != nil {
+		return session, fmt.Errorf("select the sign-in: %w", err)
+	}
+	return session, nil
+}
+
+// close saves a sign-in Codex refreshed, removes it and the requirements from
+// the run's files, and releases the lease. A save that fails after the fence
+// keeps the lease endless, so no later run restores a refresh token that was
+// already spent. If the fence itself fails, the lease lapses with its timeout,
+// and a later run restores the stored sign-in: if Codex had refreshed it, that
+// run fails at its own refresh, and the plan needs a new login either way.
+// Calling it again does nothing.
+func (s *signInSession) close(ctx context.Context) (err error) {
+	if s == nil || s.closed {
+		return nil
+	}
+	s.closed = true
+	defer s.lease.store.client.CloseIdleConnections()
+	// Stop the renewals first: one landing after the fence below would give the
+	// lease a timeout again.
+	var lost error
+	if s.stopKeeping != nil {
+		s.stopKeeping()
+		if err := <-s.kept; err != nil {
+			lost = fmt.Errorf("keep the sign-in lease: %w", err)
+		}
+	}
+	defer func() {
+		if lost != nil {
+			err = errors.Join(lost, err)
+		}
+	}()
+	// The run may have ended with a signal; the sign-in is saved all the same.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), signInSaveTime)
+	defer cancel()
+
+	// A sign-in that cannot be read or is no sign-in is not saved. If Codex had
+	// refreshed it, the stored one is spent either way, and keeping the lease
+	// would not bring the new one back.
+	current, readErr := readPrivate(s.path)
+	errs := errors.Join(removeFile(s.path), removeFile(codexRequirements))
+	if readErr != nil {
+		errs = errors.Join(fmt.Errorf("read the refreshed sign-in: %w", readErr), errs)
+	} else if s.original != nil && current != nil && !bytes.Equal(current, s.original) {
+		if !isSignIn(current) {
+			_, _ = fmt.Fprintln(s.notice, "lane-state: the sign-in changed into something that is not a sign-in; the store keeps the one it had")
+		} else {
+			if _, err := s.lease.refresh(cleanup, "Infinite"); err != nil {
+				return errors.Join(fmt.Errorf("fence the sign-in save: %w", err), errs)
+			}
+			if err := s.lease.put(cleanup, io.NewSectionReader(bytes.NewReader(current), 0, int64(len(current))), "application/json"); err != nil {
+				return errors.Join(fmt.Errorf("save the sign-in: %w", err), errs)
+			}
+		}
+	}
+	release, cancelRelease := context.WithTimeout(context.WithoutCancel(ctx), signInReleaseTime)
+	defer cancelRelease()
+	if err := s.lease.unlock(release); err != nil {
+		errs = errors.Join(errs, fmt.Errorf("release the sign-in lease: %w", err))
+	}
+	return errs
+}
+
+// isSignIn reports whether data is a Codex sign-in that can refresh itself.
+func isSignIn(data []byte) bool {
+	var auth struct {
+		Tokens *struct {
+			RefreshToken string `json:"refresh_token"`
+		} `json:"tokens"`
+	}
+	return json.Unmarshal(data, &auth) == nil && auth.Tokens != nil && auth.Tokens.RefreshToken != ""
+}
+
+// writeNew replaces path with a private file holding data. It removes what is
+// there first, so it never writes through a link a run's command left there.
+func writeNew(path string, data []byte) (err error) {
+	if err := removeFile(path); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	_, err = file.Write(data)
+	return err
+}
+
+// readPrivate reads a regular file, without following a link, or returns nil
+// when there is none. It never waits on a FIFO a run left in its place: the
+// open does not block, and the file is checked before it is read.
+func readPrivate(path string) ([]byte, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, errors.Join(err, errors.New("not a regular file"))
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxSignIn+1))
+	if err == nil && len(data) > maxSignIn {
+		return nil, errors.New("larger than a sign-in")
+	}
+	return data, err
+}
+
+func removeFile(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// secrets are the tokens of the sign-in the run restored and of the one Codex
+// left, so a run's record never carries them. Without a sign-in there are none.
+func (s *signInSession) secrets() []string {
+	if s == nil {
+		return nil
+	}
+	secrets := signInSecrets(s.original)
+	if current, err := readPrivate(s.path); err == nil && current != nil {
+		secrets = append(secrets, signInSecrets(current)...)
+	}
+	return secrets
+}

@@ -1,0 +1,12 @@
+# OpenBao access for infrastructure tenant registrations.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - policy-infra-anthropic-readonly.yaml
+  - policy-infra-aws-readonly.yaml
+  - policy-infra-healthchecks-readonly.yaml
+  - policy-infra-unifi-readonly.yaml
+  - auth-backend-role-anthropic.yaml
+  - auth-backend-role-aws.yaml
+  - auth-backend-role-healthchecks.yaml
+  - auth-backend-role-unifi.yaml

@@ -17,6 +17,10 @@ import (
 
 func TestPublishedProbeImage(t *testing.T) {
 	t.Parallel()
+	declaration := filepath.Join("..", "..", "..", "k8s", "bases", "infrastructure", "controllers", "khoist", "deployment-contract-probe.yaml")
+	if _, err := os.Stat(declaration); err != nil {
+		t.Fatalf("read probe declaration: %v", err)
+	}
 	if os.Getenv("CONTRACT_PROBE_IMAGE_NATIVE_TEST") != "1" {
 		t.Skip("native published-image proof is opt-in")
 	}
@@ -26,7 +30,6 @@ func TestPublishedProbeImage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 
-	declaration := filepath.Join("..", "..", "..", "k8s", "bases", "apps", "data-product-controller", "deployment-contract-probe.yaml")
 	data := runNative(ctx, t, "read declared image", "yq", "-o=json", ".spec.template.spec.containers", declaration)
 	var containers []struct {
 		Name  string `json:"name"`

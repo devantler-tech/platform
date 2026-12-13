@@ -1,0 +1,19 @@
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: RUN_RESOURCE_NAME
+  namespace: business-site
+spec:
+  refreshPolicy: CreatedOnce
+  secretStoreRef:
+    name: business-site-icloud-calendar
+    kind: SecretStore
+  target:
+    name: RUN_RESOURCE_NAME
+    creationPolicy: Owner
+    immutable: true
+  data:
+    - secretKey: icloud-calendar.json
+      remoteRef:
+        key: apps/business-site/portal-calendar-icloud
+        property: verification-json

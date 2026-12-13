@@ -1,0 +1,16 @@
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: agent-improver-openai-subscription
+  namespace: agentic-engineer
+spec:
+  template:
+    ref:
+      name: openai-subscription
+  harnessRef:
+    name: openai
+  egressPolicyRefs:
+    - name: openai-sign-in
+    - name: github
+    - name: cluster-reader
+    - name: agent-improver-lane-store

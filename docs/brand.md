@@ -21,7 +21,7 @@ repository. Each page embeds the files it needs in its own ConfigMap:
 - Dex: [`dex-theme`](../k8s/bases/infrastructure/controllers/dex/config-map.yaml) holds
   `favicon.png` (the icon at 256 px) and `logo.svg` (the dark-background wordmark).
 - The customer Dex (login.devantler.tech):
-  [`customer-dex-theme`](../k8s/providers/hetzner/apps/customer-identity/config-map-dex-theme.yaml)
+  [`customer-dex-theme`](../k8s/bases/apps/customer-identity/config-map-dex-theme.yaml)
   is a copy of `dex-theme` with only its name and namespace changed;
   `scripts/tests/test-dex-theme-mount.sh` fails when the two differ.
 - Homepage: [`homepage-brand`](../k8s/bases/apps/homepage/config-map-brand.yaml) holds the icon at
@@ -38,7 +38,7 @@ repository. Each page embeds the files it needs in its own ConfigMap:
   ![The sign-on proxy's 403 page](images/oauth2-proxy-error-page/error-403.png)
   ![The sign-on proxy's 502 page](images/oauth2-proxy-error-page/error-502.png)
 - ZITADEL (accounts.devantler.tech and its emails):
-  [`zitadel-branding`](../k8s/providers/hetzner/apps/customer-identity/config-map-branding.yaml)
+  [`zitadel-branding`](../k8s/bases/apps/customer-identity/config-map-zitadel-branding.yaml)
   holds both wordmarks and the icon as PNG, because email clients do not show SVG. The setup
   CronJob owns ZITADEL's whole label policy (colours, logos, icon, no font or watermark), so an
   edit in its console is undone on the next run.

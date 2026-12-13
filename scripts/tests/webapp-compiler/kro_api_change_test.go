@@ -12,8 +12,9 @@ import (
 )
 
 // uninstalledAPIChange refuses a change to a generated API that KRO would
-// never install. KRO updates an existing CRD only when its compatibility report
-// lists a change or the names changed (CRDWrapper.Ensure in pkg/client/crd.go).
+// never install. KRO rejects incompatible changes and updates an existing
+// CRD only when its compatibility report lists a change or the names changed
+// (CRDWrapper.Ensure in pkg/client/crd.go).
 // Without the ConservativeCRDComparison feature gate, that report ignores
 // x-kubernetes-validations, format and other unclassified schema fields. Such a
 // change passes every fixture that installs the generated CRD directly, while
@@ -25,6 +26,10 @@ func uninstalledAPIChange(installed, desired *extv1.CustomResourceDefinition) er
 	report, err := crdcompat.CompareVersions(installed.Spec.Versions, desired.Spec.Versions)
 	if err != nil {
 		return fmt.Errorf("compare the generated API with KRO: %w", err)
+	}
+	if !report.IsCompatible() {
+		return fmt.Errorf("KRO refuses the incompatible %s API change: %v",
+			desired.Spec.Names.Kind, report.BreakingChanges)
 	}
 	if report.HasChanges() || !equality.Semantic.DeepEqual(installed.Spec.Names, desired.Spec.Names) {
 		return nil
@@ -81,6 +86,17 @@ func TestUninstalledAPIChange(t *testing.T) {
 		t.Fatal("the check must use the deployed CRD comparison")
 	}
 	const pinned, released = "self.digest != ''", "self.digest == ''"
+	t.Run("removed property", func(t *testing.T) {
+		installed := tenantAPI()
+		desired := installed.DeepCopy()
+		source, set := sourceSchema(desired)
+		delete(source.Properties, "digest")
+		set(*source)
+		err := uninstalledAPIChange(installed, desired)
+		if err == nil || !strings.Contains(err.Error(), "KRO refuses the incompatible") {
+			t.Fatalf("KRO rejects removal of an installed field, but the check accepted it: %v", err)
+		}
+	})
 	for _, test := range []struct {
 		name      string
 		change    func(*extv1.CustomResourceDefinition)

@@ -38,6 +38,8 @@ func hostnameUnder(name, domain string) bool {
 type deploymentNames struct {
 	hostname, webHostname, webmailHostname hostnameOption
 	runtimeVersion                         runtimeVersionOption
+	oidcIssuer                             oidcIssuerOption
+	enforceMTASTS                          bool
 	// migratedStore requires a store that the migration finished.
 	migratedStore bool
 }
@@ -65,6 +67,8 @@ func (n *deploymentNames) register(f *flag.FlagSet) {
 	f.Var(&n.webHostname, "web-hostname", "public web host of the mail server")
 	f.Var(&n.webmailHostname, "webmail-hostname", "public host of the webmail, registered with a 1.x server")
 	f.Var(&n.runtimeVersion, "runtime-version", "server version; overrides the settings runtimeVersion")
+	f.Var(&n.oidcIssuer, "oidc-issuer", "HTTPS issuer for the webmail and administration clients")
+	f.BoolVar(&n.enforceMTASTS, "mta-sts-enforce", false, "serve the MTA-STS policy in enforce mode")
 	f.BoolVar(&n.migratedStore, "migrated-store", false, "require a store that the migration finished")
 }
 
@@ -89,6 +93,8 @@ func (n deploymentNames) apply(v *inputs) {
 	}
 	v.webHostname = n.webHostname.value
 	v.webmailHostname = n.webmailHostname.value
+	v.oidcIssuer = n.oidcIssuer.value
+	v.enforceMTASTS = n.enforceMTASTS
 	if n.runtimeVersion.value != "" {
 		v.RuntimeVersion = n.runtimeVersion.value
 	}

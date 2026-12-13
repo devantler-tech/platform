@@ -113,14 +113,15 @@ process with both filesystems mounted) and it exercises the DR restore path.
    ```sh
    kubectl -n openbao exec -ti openbao-0 -- bao operator init -key-shares=1 -key-threshold=1
    # save the NEW unseal key + root token; update the openbao-unseal Secret (SOPS)
-   kubectl -n openbao exec -ti openbao-0 -- bao operator unseal <new-unseal-key>
+   kubectl -n openbao exec -ti openbao-0 -- bao operator unseal   # paste the NEW unseal key at the hidden prompt
    ```
    With `retry_join`, openbao-1 and openbao-2 auto-join openbao-0; then unseal
    each (the `postStart` hook does this once the Secret carries the new key, or
-   unseal manually):
+   unseal manually). Give the key at the prompt, never as an argument, so it
+   does not appear as a process argument:
    ```sh
-   kubectl -n openbao exec -ti openbao-1 -- bao operator unseal <new-unseal-key>
-   kubectl -n openbao exec -ti openbao-2 -- bao operator unseal <new-unseal-key>
+   kubectl -n openbao exec -ti openbao-1 -- bao operator unseal
+   kubectl -n openbao exec -ti openbao-2 -- bao operator unseal
    kubectl -n openbao exec -ti openbao-0 -- bao operator raft list-peers   # expect 3 voters
    ```
 5. **Restore the data** into the fresh raft cluster:
@@ -130,9 +131,10 @@ process with both filesystems mounted) and it exercises the DR restore path.
    (If migrating from file storage where no raft snapshot exists, use
    `bao operator migrate` instead — see the alternative path below — or
    re-seed via the `vault-config`/`vault-seed` Jobs if the secret material is
-   reproducible. Most KV/dynamic-secret config here is re-seedable from
-   `vault-config`, but **app data and rotated DB passwords are not** — prefer a
-   real snapshot restore.)
+   reproducible. Most KV and secrets-engine config here is re-seedable from
+   `vault-config` and the Crossplane resources in
+   `k8s/providers/hetzner/apps/openbao/`, but **app data and rotated DB
+   passwords are not** — prefer a real snapshot restore.)
 6. **Verify**: `bao status` on all 3 (unsealed, one leader), `bao secrets list`,
    and confirm a sample ExternalSecret re-syncs.
 7. **Land the manifest** (values + `openbao_replicas: "3"` + drop the openbao

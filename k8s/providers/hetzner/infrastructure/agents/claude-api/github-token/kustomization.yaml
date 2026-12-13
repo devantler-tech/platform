@@ -1,5 +1,5 @@
 # The lane's GitHub token from the token broker: an empty Secret, and the right
-# to write it for the refresher that fills it (providers/hetzner/github-tokens).
+# to write it for the refresher that fills it (bases/apps/github-credentials/runtime/tokens).
 # The refresher's identity lives in kagent-credentials, away from the agents, and
 # may only overwrite this one Secret, in the two forms the gateway injects
 # (egress-policy-github.yaml): a bearer token for the REST and GraphQL APIs, and

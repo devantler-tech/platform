@@ -1,0 +1,37 @@
+# Tenant-scoped policy for wedding-app's OWN namespaced SecretStore
+# (k8s/bases/apps/wedding-app/secretstore.yaml) and the ExternalSecret the
+# tenant ships in its deploy/ artifact. Read + seed-write, confined to
+# secret/{data,metadata}/apps/wedding-app/* so the tenant can both seed
+# (generator/PushSecret) and read its own app secrets and can never reach
+# infra or another tenant's path. Bound via the dedicated `wedding-app`
+# Kubernetes auth role in the vault-config Job, NOT the broad shared
+# `external-secrets` role used by the ClusterSecretStore.
+#
+# Moved out of the vault-config Job (platform#7304). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: app-wedding-app
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: app-wedding-app
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: app-wedding-app
+    policy: |
+      path "secret/data/apps/wedding-app/*" {
+        capabilities = ["create", "update", "read"]
+      }
+      path "secret/metadata/apps/wedding-app/*" {
+        capabilities = ["create", "update", "read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

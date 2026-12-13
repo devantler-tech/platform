@@ -24,20 +24,111 @@ if [ -z "${config_script}" ] || [ "${config_script}" = null ]; then
 fi
 sh -n <<<"${config_script}"
 
-extract_payload() {
-  local start="$1" end="$2"
-  awk -v start="${start}" -v end="${end}" '
-    $0 == start { count++; capture=1; next }
-    capture && $0 == end { complete++; capture=0; next }
-    capture { print }
-    END { if (count != 1 || complete != 1 || capture) exit 1 }
-  ' <<<"${config_script}"
+# The readers' policies are Crossplane Policy resources in the production apps
+# layer (platform#7304).
+crossplane_policies="$(
+  kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
+    yq -o=json -I=0 'select(.apiVersion == "vault.vault.m.upbound.io/v1alpha1" and .kind == "Policy")' |
+    jq -cs '.'
+)"
+# Print the text of the one deployed policy named $1. Fail when it is missing or
+# declared twice, when its names disagree, or when the Job still writes it too.
+policy_text() {
+  local name="$1"
+  if grep -Eq "^[[:space:]]*bao policy write ${name}([[:space:]]|$)" <<<"${config_script}"; then
+    return 1
+  fi
+  jq -er --arg name "${name}" '
+    [.[] | select(.metadata.name == $name)] |
+    if length == 1 and .[0].metadata.namespace == "openbao" and
+      .[0].metadata.annotations["crossplane.io/external-name"] == $name and
+      .[0].spec.forProvider.name == $name
+    then .[0].spec.forProvider.policy else error("missing or duplicate policy") end
+  ' <<<"${crossplane_policies}"
 }
 
-role="$(extract_payload "bao write auth/kubernetes/role/business-site - <<'BUSINESS_SITE_ROLE'" BUSINESS_SITE_ROLE)" ||
+# The readers' Kubernetes sign-in roles are Crossplane AuthBackendRole resources
+# in the same layer (monorepo#5328). Print the one named $1 as the JSON the Job
+# used to write: every forProvider field, renamed to OpenBao's snake_case, so a
+# field the contract does not expect still fails the check. Fail when it is
+# missing or declared twice, when its names disagree, or when the Job still
+# writes it too.
+crossplane_roles="$(
+  kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
+    yq -o=json -I=0 'select(.apiVersion == "kubernetes.vault.m.upbound.io/v1alpha1" and .kind == "AuthBackendRole")' |
+    jq -cs '.'
+)"
+role_payload() {
+  local name="$1"
+  if grep -Eq "^[[:space:]]*bao write \"?auth/kubernetes/role/${name}([[:space:]\"]|$)" <<<"${config_script}"; then
+    return 1
+  fi
+  jq -ec --arg name "${name}" '
+    [.[] | select(.metadata.name == $name)] |
+    if length == 1 and .[0].metadata.namespace == "openbao" and
+      .[0].metadata.annotations["crossplane.io/external-name"] == ("auth/kubernetes/role/" + $name) and
+      .[0].spec.forProvider.roleName == $name and .[0].spec.forProvider.backend == "kubernetes"
+    then .[0].spec.forProvider | del(.roleName, .backend) |
+      with_entries(.key |= gsub("(?<upper>[A-Z])"; "_\(.upper | ascii_downcase)"))
+    else error("missing or duplicate role") end
+  ' <<<"${crossplane_roles}"
+}
+
+stalwart_role="$(role_payload business-site-stalwart-calendar)" ||
+  fail 'missing or duplicate Stalwart calendar reader role'
+stalwart_policy="$(policy_text app-business-site-stalwart-calendar-readonly)" ||
+  fail 'missing or duplicate Stalwart calendar reader policy'
+"${binary_dir}/check" stalwart-role <<<"${stalwart_role}" || fail 'incorrect Stalwart calendar role'
+"${binary_dir}/check" stalwart-policy <<<"${stalwart_policy}" || fail 'incorrect Stalwart calendar policy'
+
+for change in \
+  '.bound_service_account_names = ["business-site"]' \
+  '.bound_service_account_namespaces = ["*"]' \
+  '.token_policies += ["app-business-site-disclosure-readonly"]' \
+  '.token_no_default_policy = false' \
+  'del(.audience)' \
+  '.token_max_ttl = 3600'; do
+  if "${binary_dir}/check" stalwart-role >/dev/null 2>&1 <<<"$(jq "${change}" <<<"${stalwart_role}")"; then
+    fail 'widened Stalwart calendar role was accepted'
+  fi
+done
+for change in \
+  '.path["secret/data/apps/business-site/portal-calendar-stalwart"].capabilities += ["update"]' \
+  '.path["secret/metadata/apps/business-site/portal-calendar-stalwart"] = {"capabilities": ["list"]}' \
+  '.path["secret/data/apps/business-site/portal-calendar-icloud"] = {"capabilities": ["read"]}' \
+  '.path["secret/data/apps/business-site/portal-calendar-google"] = {"capabilities": ["read"]}' \
+  'del(.path["secret/data/apps/business-site/portal-calendar-stalwart"])'; do
+  if "${binary_dir}/check" stalwart-policy >/dev/null 2>&1 <<<"$(jq "${change}" <<<"${stalwart_policy}")"; then
+    fail 'invalid Stalwart calendar policy was accepted'
+  fi
+done
+
+rendered_apps="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps")"
+printf '%s\n' "${rendered_apps}" |
+  yq -o=json -I=0 '.' |
+  jq -es --arg account business-site-stalwart-calendar '
+    def resource($kind; $name):
+      [.[]|select(.kind==$kind and .metadata.name==$name and .metadata.namespace=="business-site")] |
+      if length==1 then .[0] else error("expected one Stalwart reader or booking resource") end;
+    (resource("ServiceAccount"; $account).automountServiceAccountToken == false) and
+    (resource("SecretStore"; $account).spec == {
+      "provider": {"vault": {
+        "server": "http://openbao-active.openbao.svc.cluster.local:8200",
+        "path": "secret", "version": "v2",
+        "auth": {"kubernetes": {
+          "mountPath": "kubernetes", "role": $account,
+          "serviceAccountRef": {"name": $account, "audiences": ["vault"]}
+        }}
+      }}
+    }) and
+    (resource("ExternalSecret"; "business-site-runtime").spec.target.template.data["portal-stalwart-booking"] == "{}")
+  ' >/dev/null || fail 'incorrect Stalwart reader wiring or nonempty production booking input'
+printf 'PASS: scoped Stalwart reader and 11 invalid role or policy controls\n'
+
+role="$(role_payload business-site)" ||
   fail 'missing or duplicate dedicated typed role write'
-policy="$(extract_payload "bao policy write app-business-site-disclosure-readonly - <<'BUSINESS_SITE_POLICY'" BUSINESS_SITE_POLICY)" ||
-  fail 'missing or duplicate dedicated policy write'
+policy="$(policy_text app-business-site-disclosure-readonly)" ||
+  fail 'missing or duplicate dedicated policy'
 
 valid_role() {
   "${binary_dir}/check" role >/dev/null 2>&1 <<<"$1"
@@ -48,7 +139,7 @@ valid_policy() {
 }
 
 valid_role "${role}" || fail 'role must bind one exact identity and one read-only policy with a bounded lifetime'
-valid_policy "${policy}" || fail 'policy must read only the selected disclosure, SMTP credential and billing key entries'
+valid_policy "${policy}" || fail 'policy must read only the selected disclosure, mail, billing, company checkout and Google calendar entries'
 
 for kind in role policy; do
   if [ "${kind}" = role ]; then value="${role}"; else value="${policy}"; fi
@@ -87,6 +178,12 @@ for change in \
   '.path["secret/data/apps/business-site/numina"].capabilities += ["update"]' \
   '.path["secret/data/apps/business-site/stripe"].capabilities += ["create"]' \
   '.path["secret/metadata/apps/business-site/stripe"] = {"capabilities": ["read", "list"]}' \
+  '.path["secret/data/apps/business-site/stripe-test"].capabilities += ["update"]' \
+  '.path["secret/metadata/apps/business-site/stripe-test"] = {"capabilities": ["list"]}' \
+  'del(.path["secret/data/apps/business-site/stripe-test"])' \
+  '.path["secret/data/apps/business-site/portal-calendar-google"].capabilities += ["update"]' \
+  '.path["secret/metadata/apps/business-site/portal-calendar-google"] = {"capabilities": ["list"]}' \
+  'del(.path["secret/data/apps/business-site/portal-calendar-google"])' \
   'del(.path["secret/data/apps/business-site/numina"])' \
   'del(.path["secret/data/apps/business-site/stripe"])' \
   '.path["auth/token/*"] = {"capabilities": ["read", "update"]}' \
@@ -97,22 +194,72 @@ for change in \
 done
 
 check_preview_payload() {
-  local kind="$1" command="$2" end="$3" payload
-  payload="$(extract_payload "$command - <<'$end'" "$end")" ||
+  local kind="$1" name="$2" payload
+  payload="$(role_payload "$name")" ||
     fail "missing or duplicate $kind bootstrap payload"
   "${binary_dir}/check" "$kind" <<<"$payload" || fail "$kind exceeds its dedicated scope"
 }
 
-check_preview_payload preview-role 'bao write auth/kubernetes/role/business-site-preview' BUSINESS_SITE_PREVIEW_ROLE
-check_preview_payload preview-dex-role 'bao write auth/kubernetes/role/business-site-preview-dex' BUSINESS_SITE_PREVIEW_DEX_ROLE
-check_preview_payload preview-policy 'bao policy write app-business-site-preview-readonly' BUSINESS_SITE_PREVIEW_POLICY
-check_preview_payload preview-dex-policy 'bao policy write app-business-site-preview-dex-readonly' BUSINESS_SITE_PREVIEW_DEX_POLICY
+check_preview_policy() {
+  local kind="$1" name="$2" payload
+  payload="$(policy_text "$name")" || fail "missing or duplicate $kind policy"
+  "${binary_dir}/check" "$kind" <<<"$payload" || fail "$kind exceeds its dedicated scope"
+}
+
+check_preview_payload preview-role business-site-preview
+check_preview_policy preview-policy app-business-site-preview-readonly
+
+icloud_role="$(role_payload business-site-icloud-calendar)" ||
+  fail 'missing or duplicate iCloud reader role'
+icloud_policy="$(policy_text app-business-site-icloud-calendar-readonly)" ||
+  fail 'missing or duplicate iCloud reader policy'
+"${binary_dir}/check" icloud-role <<<"${icloud_role}" || fail 'iCloud reader must use its dedicated identity and short-lived token'
+"${binary_dir}/check" icloud-policy <<<"${icloud_policy}" || fail 'iCloud reader may read only its selected calendar record'
+
+for change in \
+  '.bound_service_account_names = ["business-site"]' \
+  '.bound_service_account_namespaces = ["*"]' \
+  'del(.audience)' \
+  '.token_max_ttl = 3600' \
+  '.token_policies += ["app-business-site-disclosure-readonly"]'; do
+  if "${binary_dir}/check" icloud-role >/dev/null 2>&1 <<<"$(jq "${change}" <<<"${icloud_role}")"; then
+    fail 'widened iCloud role was accepted'
+  fi
+done
+for change in \
+  '.path["secret/data/apps/business-site/portal-calendar-icloud"].capabilities += ["update"]' \
+  '.path["secret/metadata/apps/business-site/portal-calendar-icloud"] = {"capabilities": ["list"]}' \
+  '.path["secret/data/apps/business-site/portal-calendar-google"] = {"capabilities": ["read"]}' \
+  'del(.path["secret/data/apps/business-site/portal-calendar-icloud"])'; do
+  if "${binary_dir}/check" icloud-policy >/dev/null 2>&1 <<<"$(jq "${change}" <<<"${icloud_policy}")"; then
+    fail 'invalid iCloud policy was accepted'
+  fi
+done
+
+printf '%s\n' "${rendered_apps}" |
+  yq -o=json -I=0 '.' |
+  jq -es '
+    def resource($kind; $name):
+      [.[]|select(.kind==$kind and .metadata.name==$name and .metadata.namespace=="business-site")] |
+      if length==1 then .[0] else error("expected exactly one calendar reader resource") end;
+    (resource("ServiceAccount"; "business-site-icloud-calendar").automountServiceAccountToken == false) and
+    (resource("SecretStore"; "business-site-icloud-calendar").spec == {
+      "provider": {"vault": {
+        "server": "http://openbao-active.openbao.svc.cluster.local:8200",
+        "path": "secret", "version": "v2",
+        "auth": {"kubernetes": {
+          "mountPath": "kubernetes", "role": "business-site-icloud-calendar",
+          "serviceAccountRef": {"name": "business-site-icloud-calendar", "audiences": ["vault"]}
+        }}
+      }}
+    })
+  ' >/dev/null || fail 'iCloud store differs from its single namespaced account and provider contract'
 
 preview_seeds="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure/openbao/seed")"
 check_preview_seed() {
-  local name="$1" key="$2" property="$3"
+  local name="$1" key="$2"
   yq -o=json -I=0 '.' <<<"$preview_seeds" |
-    jq -es --arg name "$name" --arg key "$key" --arg property "$property" '
+    jq -es --arg name "$name" --arg key "$key" '
       def resource($kind; $name):
         [.[]|select(.kind==$kind and .metadata.name==$name and .metadata.namespace=="openbao")] |
         if length==1 then .[0].spec else error("expected exactly one preview seed resource") end;
@@ -124,13 +271,15 @@ check_preview_seed() {
       (resource("PushSecret"; "push-"+$name)|
         .updatePolicy=="IfNotExists" and .selector.secret.name==("generated-"+$name) and
         .secretStoreRefs==[{kind:"ClusterSecretStore",name:"openbao"}] and
-        .data==[{match:{secretKey:"password",remoteRef:{remoteKey:("apps/business-site-dev/"+$key),property:$property}}}])
+        .data==[{match:{secretKey:"password",remoteRef:{remoteKey:("apps/business-site-dev/"+$key),property:"password"}}}])
     ' >/dev/null || fail "incorrect generated credential wiring for $name"
 }
 
-check_preview_seed business-site-preview-oidc oidc client-secret
-check_preview_seed business-site-preview-db-migrator portal-migrator password
-check_preview_seed business-site-preview-db-web portal-web password
+check_preview_seed business-site-preview-db-migrator portal-migrator
+check_preview_seed business-site-preview-db-web portal-web
+yq -o=json -I=0 '.' <<<"$preview_seeds" |
+  jq -es 'all(.[]; .metadata.name | endswith("business-site-preview-oidc") | not)' >/dev/null ||
+  fail 'the retired preview sign-in still has a credential generator'
 
 kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps/customer-identity" |
   yq -o=json -I=0 '.' |
@@ -153,7 +302,7 @@ kubectl kustomize "${root_dir}/k8s/clusters/prod" |
         .current==$cnpg_ready))
   ' >/dev/null || fail 'the production apps layer must verify CNPG readiness and the retired migration root must be absent'
 
-kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
+printf '%s\n' "${rendered_apps}" |
   yq -o=json -I=0 'select(.metadata.namespace == "business-site-dev")' |
   jq -es '
     def spec($kind; $name):
@@ -178,7 +327,7 @@ kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
       and .metadata.name!="business-site-dev-migration" and .metadata.name!="business-site-dev-migration-network")
   ' >/dev/null || fail 'the preview database and projected inputs must stay isolated'
 
-kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
+printf '%s\n' "${rendered_apps}" |
   yq -o=json -I=0 '.' |
   jq -es '
     def resource($namespace; $kind; $name):
@@ -215,6 +364,9 @@ kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps" |
       ]) and
     (resource("business-site";"CiliumNetworkPolicy";"business-site-portal-egress")|.spec|
       .endpointSelector.matchLabels=={"app.kubernetes.io/name":"business-site"} and
+      [.egress[]|select(any(.toFQDNs[]?;((.matchName // .matchPattern // "")|endswith("googleapis.com"))))]==[
+        {toFQDNs:[{matchName:"oauth2.googleapis.com"},{matchName:"www.googleapis.com"}],
+         toPorts:[{ports:[{port:"443",protocol:"TCP"}]}]}] and
       [.egress[]|select(any(.toEndpoints[]?;.matchLabels["k8s:io.kubernetes.pod.namespace"]=="business-site-dev"))]==[
         {toEndpoints:[{matchLabels:{"k8s:io.kubernetes.pod.namespace":"business-site-dev","cnpg.io/cluster":"portal-preview-db"}}],
          toPorts:[{ports:[{port:"5432",protocol:"TCP"}]}]}
@@ -239,3 +391,4 @@ grep -Fq 'bash scripts/tests/test-business-disclosure-reader.sh' "${root_dir}/.g
 
 printf 'PASS: rendered business disclosure identity and 29 invalid-payload controls\n'
 printf 'PASS: isolated preview readers, create-only credential seeds, and verified-TLS database projections\n'
+printf 'PASS: scoped iCloud reader and 9 invalid role or policy controls\n'

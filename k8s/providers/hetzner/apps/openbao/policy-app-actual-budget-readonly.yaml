@@ -1,0 +1,29 @@
+# Actual Budget reads its bank-sync credentials through the shared External
+# Secrets role. The seed creates placeholders for the operator to replace
+# with the issued credentials.
+#
+# Moved out of the vault-config Job (platform#7304). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: app-actual-budget-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: app-actual-budget-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: app-actual-budget-readonly
+    policy: |
+      path "secret/data/apps/actual-budget/*" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

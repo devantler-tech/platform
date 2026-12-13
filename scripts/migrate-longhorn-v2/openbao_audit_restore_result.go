@@ -1,0 +1,49 @@
+package main
+
+func verifyOpenBaoAuditRestoreTransfer(restore object, pod, claim benchmarkResource, source openBaoAuditSnapshot, transfers []object) error {
+	parent := benchmarkIdentity(restore)
+	if !recoveredNativeObject(restore, "velero.io/v1", "Restore", "velero") ||
+		pod.Namespace != parent.Name || !stageResourceMatches(pod, source.Pod.Name, parent.Name) ||
+		!stageResourceMatches(claim, openBaoAuditRestoreClaim, pod.Namespace) || source.Pod.Namespace != openBaoNamespace ||
+		!openBaoAuditSnapshotID.MatchString(source.Snapshot) {
+		return errOpenBaoAuditArchive
+	}
+	selected := false
+	for _, transfer := range transfers {
+		labels, spec := valueObject(transfer, "metadata", "labels"), valueObject(transfer, "spec")
+		if text(labels, "velero.io/restore-name") != parent.Name && text(labels, "velero.io/restore-uid") != parent.UID &&
+			text(spec, "pod", "uid") != pod.UID && !controlledBy(transfer, restore) {
+			continue
+		}
+		if selected || !openBaoAuditRestoredPayload(transfer, restore, pod, claim, source) {
+			return errOpenBaoAuditArchive
+		}
+		selected = true
+	}
+	if !selected {
+		return errOpenBaoAuditArchive
+	}
+	return nil
+}
+
+func openBaoAuditRestoredPayload(transfer, restore object, pod, claim benchmarkResource, source openBaoAuditSnapshot) bool {
+	parent := benchmarkIdentity(restore)
+	owners, _ := value(transfer, "metadata", "ownerReferences").([]any)
+	if !recoveredNativeObject(transfer, "velero.io/v1", "PodVolumeRestore", "velero") ||
+		len(owners) != 1 || !controlledBy(transfer, restore) || cleanVeleroResult(transfer) != nil {
+		return false
+	}
+	labels, spec := valueObject(transfer, "metadata", "labels"), valueObject(transfer, "spec")
+	size, sizeOK := nativeObservationUint(value(spec, "snapshotSize"))
+	done, doneOK := nativeObservationUint(value(transfer, "status", "progress", "bytesDone"))
+	total, totalOK := nativeObservationUint(value(transfer, "status", "progress", "totalBytes"))
+	return text(labels, "velero.io/restore-name") == parent.Name && text(labels, "velero.io/restore-uid") == parent.UID &&
+		text(labels, "velero.io/pod-uid") == pod.UID && text(labels, "velero.io/pvc-uid") == claim.UID &&
+		text(spec, "pod", "kind") == "Pod" && text(spec, "pod", "name") == pod.Name &&
+		text(spec, "pod", "namespace") == pod.Namespace && text(spec, "pod", "uid") == pod.UID &&
+		text(spec, "sourceNamespace") == openBaoNamespace && text(spec, "volume") == "audit" &&
+		text(spec, "backupStorageLocation") == "default" && text(spec, "uploaderType") == "kopia" &&
+		absentOrEmptyString(value(spec, "repoIdentifier")) && text(spec, "snapshotID") == source.Snapshot &&
+		sizeOK && size == source.Bytes && size > 0 && size <= 40*recoveryGiB &&
+		doneOK && totalOK && done == total && done > 0 && done <= 40*recoveryGiB
+}

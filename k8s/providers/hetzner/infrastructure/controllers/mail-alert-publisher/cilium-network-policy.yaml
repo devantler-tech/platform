@@ -1,0 +1,31 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-mail-alert-publisher
+  namespace: observability
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:app.kubernetes.io/name: mail-alert-publisher
+      k8s:app.kubernetes.io/component: publisher
+  egress:
+    - toEntities:
+        - kube-apiserver
+    - toFQDNs:
+        - matchName: api.github.com
+        - matchName: sts.platform.devantler.tech
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"

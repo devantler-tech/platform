@@ -1,0 +1,27 @@
+---
+# Applies every release devantler-tech/healthchecks publishes, as the tenant's
+# own ServiceAccount, into this namespace. Unlike the unifi tenant, no patch
+# strips the Delete management policy: a Check is cheap to recreate and holds
+# no data worth keeping, so Git stays authoritative and a check removed from
+# the source is deleted in Healthchecks.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: healthchecks
+  namespace: healthchecks
+  labels:
+    app.kubernetes.io/managed-by: ksail
+  annotations:
+    ksail.devantler.tech/reconcile-exclude: "true"
+spec:
+  interval: 1m
+  timeout: 5m
+  retryInterval: 2m
+  path: ./
+  prune: true
+  wait: true
+  serviceAccountName: healthchecks
+  sourceRef:
+    kind: OCIRepository
+    name: healthchecks
+  targetNamespace: healthchecks

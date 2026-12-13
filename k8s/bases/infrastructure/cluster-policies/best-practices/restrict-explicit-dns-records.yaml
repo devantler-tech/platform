@@ -17,9 +17,9 @@ metadata:
     policies.kyverno.io/description: >-
       Limits explicit ExternalDNS records to the owning product's namespace and
       the approved DNS-only records: the documentation CNAME, company Email's
-      Amazon SES records, the mail server's host and the mail domain's MTA-STS
-      marker. Tenant labels do not grant DNS ownership. New records require a
-      reviewed allow-list change.
+      Amazon SES records, the mail server's host, the mail domain's MTA-STS
+      marker and ascoachingogvaner.dk's mail records. Tenant labels do not grant
+      DNS ownership. New records require a reviewed allow-list change.
 spec:
   validationActions:
     - Deny
@@ -139,6 +139,58 @@ spec:
             "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
           }
         ]
+    # ascoachingogvaner.dk's mail records (monorepo#5328). Simply.com hosts the
+    # zone and the tenant's mailboxes, so these are its standard mail records:
+    # MX, SPF, DMARC, its two DKIM keys and mail-app discovery. The tenant's
+    # own external-dns publishes them from one DNSEndpoint in its namespace;
+    # the platform's external-dns ignores them, because its domain filter is
+    # the Cloudflare zone.
+    - name: ascoachingogvanerMailEndpoints
+      expression: >-
+        [
+          {
+            "dnsName": dyn("ascoachingogvaner.dk"),
+            "recordType": dyn("MX"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["10 mx.simply.com"])
+          },
+          {
+            "dnsName": dyn("ascoachingogvaner.dk"),
+            "recordType": dyn("TXT"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["v=spf1 include:spf.simply.com -all"])
+          },
+          {
+            "dnsName": dyn("_dmarc.ascoachingogvaner.dk"),
+            "recordType": dyn("CNAME"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["dmarc.simply.com"])
+          },
+          {
+            "dnsName": dyn("simplycom1._domainkey.ascoachingogvaner.dk"),
+            "recordType": dyn("CNAME"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["dkim1.simply.com"])
+          },
+          {
+            "dnsName": dyn("simplycom2._domainkey.ascoachingogvaner.dk"),
+            "recordType": dyn("CNAME"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["dkim2.simply.com"])
+          },
+          {
+            "dnsName": dyn("autoconfig.ascoachingogvaner.dk"),
+            "recordType": dyn("CNAME"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["maildiscover.simply.com"])
+          },
+          {
+            "dnsName": dyn("_autodiscover._tcp.ascoachingogvaner.dk"),
+            "recordType": dyn("SRV"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["10 10 443 maildiscover.simply.com."])
+          }
+        ]
   validations:
     # CEL equality compares the complete endpoint list, field by field and
     # without wildcard matching: extra targets, endpoints, routing fields or
@@ -157,7 +209,10 @@ spec:
          object.?spec.?endpoints.orValue([]) == variables.mailDiscoveryEndpoints) ||
         (object.metadata.namespace == 'private-mail' &&
          object.metadata.name == 'mail-tls-reports' &&
-         object.?spec.?endpoints.orValue([]) == variables.mailTLSReportEndpoints)
+         object.?spec.?endpoints.orValue([]) == variables.mailTLSReportEndpoints) ||
+        (object.metadata.namespace == 'ascoachingogvaner' &&
+         object.metadata.name == 'mail' &&
+         object.?spec.?endpoints.orValue([]) == variables.ascoachingogvanerMailEndpoints)
       message: >-
         Explicit DNS records require platform ownership and an approved
         endpoint, target, record type and DNS-only provider configuration.

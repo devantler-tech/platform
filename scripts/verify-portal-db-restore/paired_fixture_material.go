@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -9,22 +10,35 @@ import (
 	"strings"
 )
 
+type pairedFixtureIdentityMaterial struct {
+	ca, certificate, privateKey, master string
+}
+
+func (m pairedFixtureIdentityMaterial) digest() string {
+	h := sha256.New()
+	for _, file := range []string{m.ca, m.certificate, m.privateKey, m.master} {
+		sum := sha256.Sum256([]byte(file))
+		_, _ = h.Write(sum[:])
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // Bind the archived provider's files to the exact run before provisioning
 // Kubernetes resources. The provider will reuse this master key on restore.
-func verifyPairedFixtureIdentityMaterial(root *os.Root, run string) error {
+func readPairedFixtureIdentityMaterial(root *os.Root, run string) (pairedFixtureIdentityMaterial, error) {
 	master, err := pairedFixtureSeedFile(root, "identity-master")
 	raw, decodeErr := hex.DecodeString(master)
 	if err != nil || decodeErr != nil || len(raw) != 16 || !digits.MatchString(run) {
-		return refusal{"fixture-identity-master"}
+		return pairedFixtureIdentityMaterial{}, refusal{"fixture-identity-master"}
 	}
 	ca, caErr := pairedFixtureSeedFile(root, "identity-tls/ca.crt")
 	cert, certErr := pairedFixtureSeedFile(root, "identity-tls/tls.crt")
 	key, keyErr := pairedFixtureSeedFile(root, "identity-tls/tls.key")
 	if caErr != nil || certErr != nil || keyErr != nil ||
 		!validPairedFixtureIdentityTLS(ca, cert, key, pairedFixtureHost(pairedIdentityServiceName, run)) {
-		return refusal{"fixture-identity-serving-trust"}
+		return pairedFixtureIdentityMaterial{}, refusal{"fixture-identity-serving-trust"}
 	}
-	return nil
+	return pairedFixtureIdentityMaterial{ca: ca, certificate: cert, privateKey: key, master: master}, nil
 }
 
 func validPairedFixtureIdentityTLS(root, cert, key, hostname string) bool {

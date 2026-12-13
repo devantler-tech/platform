@@ -4,7 +4,7 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
-readonly apps_dir="${root_dir}/k8s/providers/hetzner/apps"
+readonly infrastructure_dir="${root_dir}/k8s/providers/hetzner/infrastructure"
 readonly controllers_dir="${root_dir}/k8s/providers/hetzner/infrastructure/controllers"
 readonly expected_host="analytics.\${domain}"
 readonly expected_router="Host(\`analytics.\${domain}\`)|umami"
@@ -14,15 +14,15 @@ fail() {
   exit 1
 }
 
-apps_rendered="$(kubectl kustomize "${apps_dir}")" ||
-  fail 'the Hetzner apps layer must render'
+infrastructure_rendered="$(kubectl kustomize "${infrastructure_dir}")" ||
+  fail 'the Hetzner infrastructure layer must render'
 controllers_rendered="$(kubectl kustomize "${controllers_dir}")" ||
   fail 'the Hetzner infrastructure-controllers layer must render'
 
 collector="$(
   yq eval '
     select(.kind == "Canary" and .metadata.namespace == "umami" and .metadata.name == "umami-umami")
-  ' - <<<"${apps_rendered}"
+  ' - <<<"${infrastructure_rendered}"
 )" || fail 'the rendered Umami collector Canary must be extractable'
 
 [[ -n "${collector}" ]] || fail 'the Umami collector Canary must remain rendered'
@@ -42,7 +42,7 @@ collector_prefixes="$(
 dashboard_route="$(
   yq eval '
     select(.kind == "HTTPRoute" and .metadata.namespace == "umami" and .metadata.name == "umami-dashboard")
-  ' - <<<"${apps_rendered}"
+  ' - <<<"${infrastructure_rendered}"
 )" || fail 'the rendered Umami dashboard HTTPRoute must be extractable'
 
 [[ -n "${dashboard_route}" ]] ||
@@ -115,7 +115,7 @@ yq eval -e '
 umami_policy="$(
   yq eval '
     select(.kind == "CiliumNetworkPolicy" and .metadata.namespace == "umami" and .metadata.name == "allow-umami")
-  ' - <<<"${apps_rendered}"
+  ' - <<<"${infrastructure_rendered}"
 )" || fail 'the Umami network policy must be extractable'
 
 yq eval -e '

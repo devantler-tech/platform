@@ -21,6 +21,8 @@ results:
     resources:
       - tenant/ks-compliant
       - flux-system/platform-health
+      - flux-system/apps-platform-health
+      - flux-system/apps-operations
     kind: Kustomization
     result: pass
   - policy: enforce-flux-best-practices
@@ -37,6 +39,7 @@ results:
       - github-config/github-config
       - flux-system/other-health
       - tenant/platform-health
+      - tenant/apps-operations
     kind: Kustomization
     result: fail
   - policy: enforce-flux-best-practices

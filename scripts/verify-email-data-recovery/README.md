@@ -95,8 +95,7 @@ unknown policies or changed specs retain the namespace and recovery key.
 It also recognizes what the platform adds to every namespace: Kyverno's
 `default-limitrange` and `default-resourcequota`, bound by their generate
 labels to the created namespace UID and to the `add-default-limitrange` and
-`add-ns-quota` rules, and trust-manager's `cloudflare-origin-ca` ConfigMap,
-bound to its controlling Bundle's UID with its single CA key.
+`add-ns-quota` rules.
 
 Before every disposal step that could remove the namespace, the driver also
 reads its complete inventory: every namespaced, deletable resource of every
@@ -162,7 +161,7 @@ credentials.
    select the version, and they refuse a volume without a finished migration.
 5. `retire`: marks both copies as production does. A test compares the arguments, paths
    and limits of setup and the serving container with the
-   [production mail overlay](../../k8s/providers/hetzner/apps/mail).
+   [production mail overlay](../../k8s/providers/hetzner/infrastructure/stalwart).
 6. `server`: the candidate, started as it would serve. The folder, the counts, every
    message's identity and flags and the bytes of the newest 50 of at most 4 MiB each must be unchanged, the
    outgoing queue may hold only reports that this server wrote itself, and the update-rules task must import the pinned rules.

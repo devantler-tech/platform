@@ -163,7 +163,7 @@ run_bootstrap() {
   if [ "$bootstrap_status" != 0 ]; then
     # Emit fixed stage labels only. Native diagnostics and fixture credentials
     # stay in the private scratch directory, never the hosted job output.
-    for bootstrap_stage in 'tool versions' 'store generation' 'initial inventory' 'native apply' 'policy readback'; do
+    for bootstrap_stage in 'tool versions' 'store generation' 'initial inventory' 'native apply' 'policy readback' 'maintainer upload readback'; do
       if grep -Fq "$bootstrap_stage:" "$scratch/bootstrap.log"; then
         printf 'NATIVE_BOOTSTRAP_FAILURE_STAGE=%s\n' "$bootstrap_stage" >&2
       fi
@@ -309,7 +309,7 @@ verify_rendered_self_checks() {
   local probe arg status rewritten i
   local bundle=${1:-administration} container=${2:-private-mail} target=${3:-$name} loopback=${4:-127.0.0.1:8080}
   local -a check_command=() refused_command=()
-  kubectl kustomize "$root/k8s/bases/apps/mail/$bundle" >"$scratch/health-render.yaml"
+  kubectl kustomize "$root/k8s/bases/infrastructure/stalwart/$bundle" >"$scratch/health-render.yaml"
   CONTAINER_NAME="$container" yq -o=json -I=0 'select(.kind == "StatefulSet" and .metadata.name == "private-mail").spec.template.spec.containers[] | select(.name == strenv(CONTAINER_NAME))' \
     "$scratch/health-render.yaml" >"$scratch/health-container.json"
   for probe in startupProbe readinessProbe livenessProbe; do
@@ -342,6 +342,20 @@ verify_rendered_self_checks() {
   echo 'PASS: actual rendered self-checks accept native health and reject an unreachable endpoint'
 }
 run_bootstrap
+# Prove attachments work on the first serving start, before any policy replay.
+start_server serving
+printf 'user = "maintainer@example.test:%s"\n' "$(cat "$scratch/inputs/maintainer-password")" >"$scratch/first-start.curl"
+protocol_curl --fail --silent --show-error --max-time 10 --config /proof/first-start.curl \
+  "http://$name:8080/jmap/session" >"$scratch/first-start-session.json"
+first_start_id=$(jq -er '.primaryAccounts."urn:ietf:params:jmap:mail"' "$scratch/first-start-session.json")
+protocol_curl --fail --silent --show-error --max-time 10 --config /proof/first-start.curl \
+  --header 'Content-Type: text/plain' --data-binary 'First-start attachment fixture' \
+  "http://$name:8080/jmap/upload/$first_start_id/" >"$scratch/first-start-upload.json"
+jq -e --arg account "$first_start_id" '.accountId==$account and (.blobId|type)=="string" and .blobId!="" and .size>0' \
+  "$scratch/first-start-upload.json" >/dev/null
+echo 'PASS: the maintainer can upload an attachment on the first serving start'
+docker stop "$name" >/dev/null
+docker rm "$name" >/dev/null
 # The setup decides by the versions and by the file beside the store. A server that
 # opens the store changes its files, so a refusal before the start keeps every one.
 store_files() (
@@ -1523,7 +1537,7 @@ for proxy_enabled in true false; do
     exit 1
   }
 
-  yq -r '.configMapGenerator[0].literals[0] | sub("^Caddyfile=", "")' "$root/k8s/bases/apps/mail/client-identity/proxy/kustomization.yaml" >"$scratch/ClientProxy.Caddyfile"
+  yq -r '.configMapGenerator[0].literals[0] | sub("^Caddyfile=", "")' "$root/k8s/bases/infrastructure/stalwart/client-identity/proxy/kustomization.yaml" >"$scratch/ClientProxy.Caddyfile"
   [ -s "$scratch/ClientProxy.Caddyfile" ] || {
     echo 'FAIL: the client proxy configuration could not be read' >&2
     exit 1

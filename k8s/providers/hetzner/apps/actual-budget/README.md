@@ -62,9 +62,7 @@ this setting.
 
 ## Data on Longhorn V2
 
-[`patches/serve-data-from-longhorn-v2.yaml`](patches/serve-data-from-longhorn-v2.yaml)
-serves the data from the `actual-budget-data-v2` claim
-([#5809](https://github.com/devantler-tech/platform/issues/5809)). Its content
-was copied from the chart's claim on 2026-11-30, and every file was compared
-before the app started on it. The chart's claim is unused and stays as the
-rollback copy: do not delete it.
+The production Helm release selects the GitOps-managed
+`actual-budget-data-v2` claim with `persistence.existingClaim`. The app and
+its sidecar share that claim. Helm keeps the former V1 claim detached until
+the storage retirement checks are complete.

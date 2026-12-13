@@ -36,8 +36,8 @@ func pairedReplayNetworkPlan(run, journalAccount string) (object, error) {
 	}
 	items := []object{
 		pairedNetworkPolicy("removal-replay-egress", ns, run, replay, "egress", egress),
-		pairedReplayIngress("removal-replay-portal", ns, run, replay, portal, pairedPortalPort),
-		pairedReplayIngress("removal-replay-identity", ns, run, replay, identity, pairedProviderPort),
+		pairedScopedIngress("removal-replay-portal", ns, run, replay, portal, pairedPortalPort),
+		pairedScopedIngress("removal-replay-identity", ns, run, replay, identity, pairedProviderPort),
 	}
 	return object{"apiVersion": "v1", "kind": "List", "items": items}, nil
 }
@@ -54,8 +54,8 @@ func pairedIdentitySelector(run string) object {
 	return object{ownerKey: run, "app.kubernetes.io/component": "customer-identity"}
 }
 
-func pairedReplayIngress(name, ns, run string, replay, service object, port int) object {
-	rules := []any{object{"fromEndpoints": []any{object{"matchLabels": replay}}, "toPorts": pairedTCPPorts(port)}}
+func pairedScopedIngress(name, ns, run string, caller, service object, port int) object {
+	rules := []any{object{"fromEndpoints": []any{object{"matchLabels": caller}}, "toPorts": pairedTCPPorts(port)}}
 	return pairedNetworkPolicy(name, ns, run, service, "ingress", rules)
 }
 

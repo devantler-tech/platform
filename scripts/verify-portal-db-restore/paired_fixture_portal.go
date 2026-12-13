@@ -15,30 +15,42 @@ type pairedFixturePortalPlan struct {
 const pairedFixtureDexServiceName = "dex-restore"
 
 func planPairedFixturePortal(run string, input io.Reader) (pairedFixturePortalPlan, error) {
-	var authority pairedFixtureUsers
-	if !digits.MatchString(run) || !readPairedRestoreInput(input, &authority) ||
-		authority.Run != run || authority.Issuer != "https://"+pairedFixtureHost(pairedIdentityServiceName, run) ||
-		!digits.MatchString(authority.Organization) || len(authority.Users) != 2 {
-		return pairedFixturePortalPlan{}, errRefused
+	authority, err := readPairedFixtureUsers(run, input)
+	if err != nil {
+		return pairedFixturePortalPlan{}, err
 	}
-	for _, user := range authority.Users {
-		if !digits.MatchString(user.ID) || user.Created.IsZero() || user.Subject != pairedFixtureSubject(user.ID) {
-			return pairedFixturePortalPlan{}, errRefused
-		}
-	}
+	return pairedFixturePortalPlanForUsers(authority), nil
+}
+
+func pairedFixturePortalPlanForUsers(authority pairedFixtureUsers) pairedFixturePortalPlan {
 	// IDs and subjects are now restricted to decimal and canonical base64url.
 	deletion, control := authority.Users[0], authority.Users[1]
-	if deletion.ID == control.ID {
-		return pairedFixturePortalPlan{}, errRefused
-	}
-	database := "portal_restore_fixture_" + run
-	issuer := "https://" + pairedFixtureHost(pairedFixtureDexServiceName, run)
+	database := "portal_restore_fixture_" + authority.Run
+	issuer := "https://" + pairedFixtureHost(pairedFixtureDexServiceName, authority.Run)
 	return pairedFixturePortalPlan{
 		Database:  database,
 		Issuer:    issuer,
 		SeedSQL:   fmt.Sprintf(pairedFixturePortalSeedSQL, database, databaseOwner, issuer, deletion.Subject, control.Subject),
 		VerifySQL: fmt.Sprintf(pairedFixturePortalVerifySQL, issuer, deletion.Subject, control.Subject),
-	}, nil
+	}
+}
+
+func readPairedFixtureUsers(run string, input io.Reader) (pairedFixtureUsers, error) {
+	var authority pairedFixtureUsers
+	if !digits.MatchString(run) || !readPairedRestoreInput(input, &authority) ||
+		authority.Run != run || authority.Issuer != "https://"+pairedFixtureHost(pairedIdentityServiceName, run) ||
+		!digits.MatchString(authority.Organization) || len(authority.Users) != 2 {
+		return pairedFixtureUsers{}, errRefused
+	}
+	for _, user := range authority.Users {
+		if !digits.MatchString(user.ID) || user.Created.IsZero() || user.Subject != pairedFixtureSubject(user.ID) {
+			return pairedFixtureUsers{}, errRefused
+		}
+	}
+	if authority.Users[0].ID == authority.Users[1].ID {
+		return pairedFixtureUsers{}, errRefused
+	}
+	return authority, nil
 }
 
 // Fixed database and role checks run before locks or writes. The tested

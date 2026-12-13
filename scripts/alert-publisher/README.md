@@ -1,14 +1,23 @@
-# Prepared alert publisher
+# Alert publisher
 
-This command prepares the publisher required by Platform #5291 and #4683. It is
-disabled by default. Its first reviewed route is one aggregate CNPG health
-observation owned by the public Platform repository. Further detector routes
-require explicit ownership and public-message review.
+The company mail CronJob runs this publisher every 15 minutes. It collects the
+mail check result, obtains a short-lived GitHub token from the token broker and
+stores its incident journal on a persistent volume.
+[CronJob configuration](../../k8s/providers/hetzner/infrastructure/controllers/mail-alert-publisher/cron-job.yaml)
+
+The command accepts aggregate CNPG health and company mail check observations
+owned by the public Platform repository. Further detector routes require explicit
+ownership and public-message review (#4683).
 
 The caller supplies one JSON observation on standard input:
 
 ```json
-{"route":"cnpg-degraded","state":"firing","observedAt":"2026-10-24T20:00:00Z","complete":false}
+{
+  "route": "cnpg-degraded",
+  "state": "firing",
+  "observedAt": "2026-10-24T20:00:00Z",
+  "complete": false
+}
 ```
 
 States are `firing`, `healthy`, and `unknown`. A healthy observation requires
@@ -18,34 +27,42 @@ An expired signal or failed scan uses `unknown`. Unknown fields, routes and
 states are refused without echoing their contents. The input contains no public
 body, repository, resource identity, diagnostic, URL or destination.
 
+An init container can write the same observation to a regular file. Give the
+publisher the absolute path with `--observation-file` and mount it read-only.
+Each invocation reads at most one observation.
+
 ## Publication boundary
 
-The command's reviewed App and immutable repository identities are fixed in the
-source. Its maintained App-token transport requests only the Platform repository
-and Issues write, and validates the returned repository and permission grants.
-Metadata read is GitHub's accompanying required grant. Native repository reads
-check exact identity, visibility, archival state and issue availability before
-writes. Ordinary user tokens are not accepted as credentials.
+The deployment supplies an installation token minted by the existing GitHub token
+broker. The reviewed broker policy must grant Issues write only on Platform.
+GitHub includes Metadata read. The broker supplies an opaque token, so the policy
+is the authority for its permissions. Before writing, the publisher confirms
+that the token can access exactly the Platform repository and checks its
+immutable identity, visibility, archival state and issue availability through
+GitHub. Only the two approved broker bot identities can confirm an incident
+receipt.
 
-The App private key is a projected file supplied by the existing owner-controlled
-credential procedure. It is never a command-line value, observation field or log
-value. The command does not install an App or arrange a credential copy.
-
-Confine the key to the reviewed publisher workload. Detectors, tenant code and
-untrusted branch execution receive no copy of it. Deployment must preserve that
-boundary, private durable state and constrained GitHub egress.
+The publisher reads the short-lived credential from a private file once per
+invocation. The workload that supplies it must confine the token to the
+publisher. The token must not appear in arguments, observations, logs or
+detector environments. The deployment also needs private durable state and
+constrained GitHub egress.
 
 Explicit activation uses these operator-supplied facts:
 
 ```sh
 alert-publisher --enabled --state-dir /state/alert-publisher \
-  --key-file /credentials/app.pem --installation-id INSTALLATION_ID
+  --token-file /credentials/github-token
 ```
 
-`--drain` processes persisted work without reading a new observation. Without
-`--enabled`, the command accesses neither credentials nor the network. No
-deployment, route, scheduler or existing notification consumer invokes this
-prepared command yet.
+`--drain` processes persisted work without reading a new observation. Credential
+and network access require `--enabled`. The company mail CronJob passes it with
+its observation, token and local journal paths.
+
+GoReleaser builds the Linux executable and the local snapshot image. The
+package workflow tests the image, archives it, and publishes those same bytes
+from reviewed main. It signs the resulting digest and records the source
+revision and tested archive in the build attestation.
 
 ## Durable handling
 
@@ -78,15 +95,15 @@ Exit 0 means processing completed, including an initial healthy or duplicate
 observation that required no publication. Exit 2 means invalid input, deployment
 facts or storage; exit 3 retains deferred or unconfirmed work; exit 4 requires
 operator reconciliation. Only journaled object receipts prove GitHub delivery.
-Inbox and mobile delivery require the separate controlled proof in #2755.
 
-All existing alert routes, Alertmanager behavior and external heartbeat coverage
-remain active until their replacement is reviewed and demonstrated route by
-route. App or shared-credential retirement follows verified consumer migration.
+Keep existing alert routes, Alertmanager and external heartbeat coverage until
+their replacements are reviewed and pass the inbox, mobile and same-thread
+delivery checks in #2755. Retire shared credentials after their consumers have
+migrated.
 
-## Cluster-independent journal preparation
+## Cluster-independent journal
 
-The optional `r2` backend prepares the independent journal needed by #5328
+The optional `r2` backend supports the independent journal needed by #5328
 and #4683. It uses the maintained AWS S3 SDK with explicit static credentials,
 the configured account's global Cloudflare R2 S3 endpoint, region `auto`,
 bounded requests, no redirects and no automatic request retries. It does not
@@ -126,14 +143,14 @@ existing object. An uncertain initialization returns failure, never a receipt
 or automatic retry. A missing live journal is an error, even if a prior write
 has an uncertain outcome: a negative read does not cancel an in-flight write.
 
-Normal explicit activation uses the same storage files alongside the existing
-App's projected private key and installation fact:
+Normal explicit activation uses the same storage files alongside the
+projected broker token:
 
 ```sh
 alert-publisher --enabled --journal-backend r2 \
   --r2-config-file /config/r2-journal.json \
   --r2-credential-file /credentials/journal.json \
-  --key-file /credentials/app.pem --installation-id INSTALLATION_ID
+  --token-file /credentials/github-token
 ```
 
 Do not pass `--state-dir` in remote mode. `--drain` remains available. Disabled
@@ -171,7 +188,7 @@ Missing or duplicate markers and incomplete reads remain quarantined. Never
 hand-edit the live object, initialize it again as a retry, or replay an old
 snapshot as if it established fresh state.
 
-This source is not live storage or route acceptance. Before activation, verify
+Before activating a route with this backend, verify
 the actual private bucket, retention and lifecycle rules, available least
 privilege and independent credential/state custody through the declarative
 Cloudflare owner. Keep the bootstrap credential out of the publisher; its
