@@ -288,7 +288,7 @@ No manual steps required, except in one case.
 > token (`bao auth disable oidc`). The provider then creates it again with its
 > config, and the `admin` role after it. #7359 tracks a fix that needs no
 > manual step.
-
+>
 > **Note**: The Docker provider's platform CA key pair is not stored in
 > OpenBao. cert-manager auto-generates it via a self-signed CA Certificate
 > resource, so PushSecrets are not involved for that secret.
@@ -383,17 +383,61 @@ succeeded, an earlier one still in flight can no longer land:
 `OPENBAO_KEYS=CHANGED term=<n>` is the only success. On failure the line names
 the stage and what had changed by then:
 
-| `changed=` | State |
-| --- | --- |
-| `none` | This run recorded no change to the current unseal key or root token. That alone does not show that OpenBao, the Secret and the newest locked copy agree. At stage `previous-token` the Secret still keeps an earlier run's old token: rerun the workflow, and if it stops there again, revoke that token as for `…stray-token`. |
-| `rotation-open` | A rotation could not be cancelled. OpenBao still uses the old key. Cancel it before a rerun. |
-| `secret-unconfirmed` | The run could not confirm that the Secret holds the old pair again. OpenBao still uses the old key, which the newest locked copy holds; the Secret may hold the new key, which OpenBao does not use. The Secret is marked `platform.devantler.tech/openbao-unseal-key: unconfirmed`, so no lock stores what it holds. Put the pair from the newest locked copy back in the Secret, remove the mark and run **Lock OpenBao Unseal Key**. With `,unmarked` the mark could not be written either: add it before anything else, as for `unseal-key-unconfirmed`. |
-| `unseal-key` | The new key is in use and stored, and the old token still works. The newest locked copy may still hold the old key: run **Lock OpenBao Unseal Key** at once, then rerun the workflow. |
-| `unseal-key,keyring-unconfirmed`, `unseal-key,keyring` | The new key is in use, stored and locked, and the old token still works. The keyring may have started a new term, or has. Rerun the workflow. |
-| `unseal-key-unconfirmed` | OpenBao answered for neither key. The Secret and the newest pending copy hold the new key, and the newest locked copy holds the old one: one of them unseals OpenBao. The Secret is marked `platform.devantler.tech/openbao-unseal-key: unconfirmed`, which **Lock OpenBao Unseal Key** and this workflow refuse, so no snapshot is paired with a key nobody confirmed. Once you know which key OpenBao uses, put that pair in the Secret, remove the mark and run **Lock OpenBao Unseal Key**. With `,unmarked` the mark could not be written: add it before anything else (`kubectl -n openbao annotate secret openbao-unseal platform.devantler.tech/openbao-unseal-key=unconfirmed`). |
-| `…root-token` | Both are new and stored. Before stage `pods` the Secret still keeps the old token to revoke: rerun the workflow, which revokes it first. At stage `pods` the old token is revoked, and a server was sealed or did not see the new key in time. |
-| `…root-token-unconfirmed` | The run could not settle whether the Secret holds the new token, so it kept that token. Compare the Secret with the newest locked copies before anything else, and revoke a root token the Secret does not hold by its accessor (`bao list auth/token/accessors`). |
-| `…stray-token` | A root token this run created could not be revoked. Revoke it by its accessor (`bao list auth/token/accessors`). |
+- `none`
+
+  This run recorded no change to the current unseal key or root token. That alone does not show that OpenBao,
+  the Secret and the newest locked copy agree. At stage `previous-token` the Secret still keeps an earlier run's
+  old token: rerun the workflow, and if it stops there again, revoke that token as for `…stray-token`.
+
+- `rotation-open`
+
+  A rotation could not be cancelled. OpenBao still uses the old key. Cancel it before a rerun.
+
+- `secret-unconfirmed`
+
+  The run could not confirm that the Secret holds the old pair again. OpenBao still uses the old key, which the
+  newest locked copy holds; the Secret may hold the new key, which OpenBao does not use. The Secret is marked
+  `platform.devantler.tech/openbao-unseal-key: unconfirmed`, so no lock stores what it holds. Put the pair from
+  the newest locked copy back in the Secret, remove the mark and run **Lock OpenBao Unseal Key**. With
+  `,unmarked` the mark could not be written either: add it before anything else, as for
+  `unseal-key-unconfirmed`.
+
+- `unseal-key`
+
+  The new key is in use and stored, and the old token still works. The newest locked copy may still hold the old
+  key: run **Lock OpenBao Unseal Key** at once, then rerun the workflow.
+
+- `unseal-key,keyring-unconfirmed`, `unseal-key,keyring`
+
+  The new key is in use, stored and locked, and the old token still works. The keyring may have started a new
+  term, or has. Rerun the workflow.
+
+- `unseal-key-unconfirmed`
+
+  OpenBao answered for neither key. The Secret and the newest pending copy hold the new key, and the newest
+  locked copy holds the old one: one of them unseals OpenBao. The Secret is marked
+  `platform.devantler.tech/openbao-unseal-key: unconfirmed`, which **Lock OpenBao Unseal Key** and this workflow
+  refuse, so no snapshot is paired with a key nobody confirmed. Once you know which key OpenBao uses, put that
+  pair in the Secret, remove the mark and run **Lock OpenBao Unseal Key**. With `,unmarked` the mark could not
+  be written: add it before anything else (`kubectl -n openbao annotate secret openbao-unseal
+  platform.devantler.tech/openbao-unseal-key=unconfirmed`).
+
+- `…root-token`
+
+  Both are new and stored. Before stage `pods` the Secret still keeps the old token to revoke: rerun the
+  workflow, which revokes it first. At stage `pods` the old token is revoked, and a server was sealed or did not
+  see the new key in time.
+
+- `…root-token-unconfirmed`
+
+  The run could not settle whether the Secret holds the new token, so it kept that token. Compare the Secret
+  with the newest locked copies before anything else, and revoke a root token the Secret does not hold by its
+  accessor (`bao list auth/token/accessors`).
+
+- `…stray-token`
+
+  A root token this run created could not be revoked. Revoke it by its accessor (`bao list
+  auth/token/accessors`).
 
 Earlier locked copies stay in the bucket: a snapshot taken before the change
 still needs the key that was current then. Pending copies stay as well; only
