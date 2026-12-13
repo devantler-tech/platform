@@ -179,15 +179,19 @@ func TestCurrentWorkflowPinInventoryIsComplete(t *testing.T) {
 		}
 		delete(seen, testkubeRunner)
 	}
-	const storagePreview = ".github/workflows/observe-talos-storage-pool-layout.yaml"
-	data, err = os.ReadFile(filepath.Join(root, storagePreview))
-	if err != nil {
-		t.Fatal(err)
+	for _, path := range []string{
+		".github/workflows/observe-talos-storage-pool-layout.yaml",
+		".github/workflows/validate-rendered-workloads.yaml",
+	} {
+		data, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := verifyPins(data); err != nil || !seen[path] {
+			t.Fatalf("read-only KSail profile %s is unqualified: %v", path, err)
+		}
+		delete(seen, path)
 	}
-	if _, err := verifyPins(data); err != nil || !seen[storagePreview] {
-		t.Fatalf("read-only storage preview profile is unqualified: %v", err)
-	}
-	delete(seen, storagePreview)
 	if len(seen) != len(workflowPinFixtures) {
 		t.Fatalf("actual caller inventory differs from exercised fixtures: %v", seen)
 	}

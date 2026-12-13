@@ -1,0 +1,50 @@
+---
+name: Validate Rendered Workloads
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate Flux and Helm workloads
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up KSail for offline validation
+        env:
+          # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
+          KSAIL_VERSION: "7.218.0"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: .github/scripts/setup-ksail.sh
+
+      - name: Restore kubeconform schema cache
+        id: kubeconform-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ksail/kubeconform
+          key: kubeconform-schema-cache-v1-rendered-workloads-${{ github.run_id }}
+          restore-keys: |
+            kubeconform-schema-cache-v1-rendered-workloads-
+            kubeconform-schema-cache-v1-
+
+      - name: Validate rendered manifests and policies
+        timeout-minutes: 10
+        run: |
+          shellcheck scripts/validate-workload-overlays.sh scripts/tests/test-validate-workload-overlays.sh
+          bash scripts/tests/test-validate-workload-overlays.sh
+          bash scripts/validate-workload-overlays.sh
+
+      - name: Save kubeconform schema cache
+        if: "!cancelled() && steps.kubeconform-cache.outputs.cache-hit != 'true'"
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ksail/kubeconform
+          key: ${{ steps.kubeconform-cache.outputs.cache-primary-key }}

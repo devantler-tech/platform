@@ -746,10 +746,9 @@ jobs:
               # The reviewed disposition list the guard reads: editing a row
               # changes what the guard permits, so it must re-run.
               - 'scripts/render-remote-resource-exceptions.tsv'
-              # Both halves and the reviewed exception list, for the same reasons.
-              - 'scripts/guard-floating-image-tags.sh'
-              - 'scripts/tests/test-guard-floating-image-tags.sh'
-              - 'scripts/floating-image-tag-exceptions.tsv'
+              - '.github/workflows/validate-rendered-workloads.yaml'
+              - 'scripts/validate-workload-overlays.sh'
+              - 'scripts/tests/test-validate-workload-overlays.sh'
               # Both halves, for the same reason as the guards above.
               - 'scripts/guard-helm-post-renderers.sh'
               - 'scripts/guard-controller-helm-profile.sh'
@@ -1869,8 +1868,7 @@ jobs:
           bash scripts/tests/test-isolated-chart-namespace-rules.sh
 
       - name: 🔐 Validate the production authorization rule suite
-        # Split from the render below so the job summary attributes a failure to
-        # the rule suite rather than to an unreachable chart registry.
+        # The rendered-workloads job applies the rules to the complete overlays.
         run: |
           shellcheck scripts/tests/test-production-authorization-rules.sh
           bash scripts/tests/test-production-authorization-rules.sh
@@ -1882,16 +1880,6 @@ jobs:
         run: |
           shellcheck scripts/tests/test-actual-budget-user-namespaces.sh
           bash scripts/tests/test-actual-budget-user-namespaces.sh
-
-      - name: 🔐 Validate Helm-rendered production authorization controls
-        # KSail renders chart children before evaluating the CEL rules, closing
-        # the visibility gap in kubectl kustomize's HelmRelease-only output.
-        #
-        # This reaches every upstream chart registry, and the job gates
-        # deploy-prod, so an unreachable registry would otherwise hang a
-        # required check and hold the merge queue for the job's full budget.
-        timeout-minutes: 10
-        run: ksail --config ksail.prod.yaml workload validate
 
   validate-cluster-policies:
     name: ⚖️ Validate Cluster Policies (${{ matrix.suite }})
@@ -3217,20 +3205,7 @@ jobs:
           bash scripts/validate-alert-coverage.sh
 
       - name: ⚙️ Setup KSail
-        # Renovate-managed (datasource github-releases; grouped 'ksail' with the
-        # deploy-prod / dr-rebuild pins). The validate step below renders
-        # HelmReleases in-process (Kustomize + Helm) so the actually-applied
-        # manifests are validated. This was briefly non-deterministic — a
-        # buffer-aliasing data race in kubeconform's resource.FromStream (it yields
-        # resources aliasing the reused bufio.Scanner buffer, parsed concurrently
-        # with the producer's next Scan()) corrupted the validated stream on the
-        # >4MB HelmRelease-dense overlays (ksail#5362) — and was worked around with
-        # --skip-helm-render (platform PR #2270). KSail v7.163.1 contains the
-        # ksail#5978 containment: split the multi-document stream and clone each
-        # document before concurrent validation. Upstream
-        # yannh/kubeconform#363 is still pending, so require consecutive
-        # stable-green runs here. TRIPWIRE: if validate/scan swing again, re-add
-        # --skip-helm-render and reopen ksail#5362.
+        # Use the deployment release for targeted checks and the Kubescape scan.
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
@@ -3249,16 +3224,7 @@ jobs:
           bash scripts/tests/test-arc-listener-public-content.sh
 
       - name: 📥 Restore kubeconform schema cache
-        # ksail's kubeconform client fetches JSON schemas from
-        # raw.githubusercontent.com/yannh/kubernetes-json-schema on every cold run
-        # and has nowhere to persist them across ephemeral CI runners — heavy,
-        # repeated traffic across every PR is what tripped upstream 429
-        # rate-limiting portfolio-wide (2026-07-09). Restore/save are split (rather
-        # than the single `actions/cache` step) so the save below can run with
-        # `if: always()` — the validate step below is exactly what's exercising
-        # this cache and can itself fail on an uncached/rate-limited schema fetch;
-        # a save gated on job success would then never persist the schemas it did
-        # manage to fetch, and every retry would cold-start again.
+        # Share cached schemas with the full render and targeted validations.
         id: kubeconform-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -3285,22 +3251,6 @@ jobs:
         run: |
           shellcheck scripts/tests/test-vpa-updater-event-rbac.sh
           bash scripts/tests/test-vpa-updater-event-rbac.sh
-
-      - name: ✅ Validate manifests (local + prod overlays)
-        # Schema-aware kubeconform validation with Flux variable substitution,
-        # building both cluster overlays. Fully static: no cluster, no SOPS key
-        # (Secrets are skipped); schema fetches are cached by the step above so
-        # repeat runs make no network calls for already-seen schemas.
-        #
-        # This PR deliberately removes the temporary --skip-helm-render
-        # workaround so the actually-applied Helm-rendered manifests are
-        # validated again. KSail v7.163.1 carries the ksail#5978
-        # stream-splitting containment for ksail#5362 while
-        # yannh/kubeconform#363 remains open; merge only after this gate has
-        # consecutive stable-green evidence.
-        run: |
-          ksail workload validate
-          ksail --config ksail.prod.yaml workload validate
 
       - name: Verify the Flux Testkube layers and trigger ownership
         run: |
@@ -3380,11 +3330,7 @@ jobs:
           bash scripts/tests/test-coroot-final-remediation.sh
 
       - name: 📤 Save kubeconform schema cache
-        # Runs even if the validate step above failed (see the restore step's
-        # note) so any schemas fetched before a rate-limit hit still persist for
-        # the next run's restore-keys prefix match. Skipped only on an exact
-        # primary-key hit (impossible here since the key includes
-        # `github.run_id`, but keeps the step correct if that ever changes).
+        # Keep schemas fetched before a failed validation.
         if: "!cancelled() && steps.kubeconform-cache.outputs.cache-hit != 'true'"
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -4009,34 +3955,17 @@ jobs:
           shellcheck scripts/scan-rgd-templates.sh scripts/tests/test-rgd-template-static-scan.sh
           bash scripts/tests/test-rgd-template-static-scan.sh
 
-  validate-floating-image-tags:
-    name: 🏷️ Validate Floating Image Tags
+  validate-rendered-workloads:
+    name: ✅ Validate Rendered Workloads
     needs: [changes]
-    # A moving tag such as `main` lets an upstream push change what production
-    # runs with no PR, no review and no digest. Upstream kubelet-serving-cert-approver
-    # did exactly that (#3515), and the Kyverno latest-tag policy only matches
-    # `latest`, runs in Audit, and skips most system namespaces. This renders every
-    # cluster overlay the way Flux applies it and fails on any container image that
-    # is neither digest-pinned nor version-tagged (#3755). It runs on the merge-group
-    # revision too, and deploy-prod needs it: two individually clean PRs can combine
-    # into a floating image, and that combined revision is what production receives.
-    # A deliberate exception is a reviewed row naming the workload and an issue, and
-    # a row that no longer matches is itself a violation.
-    if: (github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true') || github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
+    # Check every merge-group revision before deploy-prod can use it.
+    if: >-
+      github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' &&
+      (needs.changes.outputs.k8s == 'true' || needs.changes.outputs.bridge_validation == 'true'))
     permissions:
-      contents: read # checkout repository
-    steps:
-      - name: 📑 Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: 🏷️ Validate no rendered workload runs a floating image tag
-        run: |
-          shellcheck scripts/guard-floating-image-tags.sh scripts/tests/test-guard-floating-image-tags.sh
-          bash scripts/guard-floating-image-tags.sh k8s
-          bash scripts/tests/test-guard-floating-image-tags.sh
+      contents: read
+    uses: ./.github/workflows/validate-rendered-workloads.yaml
 
   validate-helm-post-renderers:
     name: 🧩 Validate Helm Post-Renderers
@@ -4398,7 +4327,7 @@ jobs:
         test-publish-release-recovery,
         validate-go-regressions,
         validate-webapp-compiler,
-        validate-floating-image-tags,
+        validate-rendered-workloads,
         validate-helm-post-renderers,
         validate-eks-authorization,
         validate-publication-contract,
@@ -4800,7 +4729,7 @@ jobs:
         validate-eks-authorization,
         validate,
         validate-cluster-policies,
-        validate-floating-image-tags,
+        validate-rendered-workloads,
         validate-helm-post-renderers,
         validate-pdb-selectors,
         naming,
@@ -4879,12 +4808,13 @@ jobs:
             exit 1
           fi
 
-      - name: 🔐 Require complete selected Flux bridge validation
+      - name: 🔐 Require complete selected Flux bridge and workload validation
         env:
           EVENT_NAME: ${{ github.event_name }}
           K8S_CHANGED: ${{ needs.changes.outputs.k8s }}
           BRIDGE_CHANGED: ${{ needs.changes.outputs.bridge_validation }}
           FLUX_BRIDGE_RESULT: ${{ needs.validate-flux-bridge.result }}
+          WORKLOAD_RESULT: ${{ needs.validate-rendered-workloads.result }}
         run: |
           case "$EVENT_NAME" in
             pull_request)
@@ -4904,6 +4834,13 @@ jobs:
           esac
           if [ "$FLUX_BRIDGE_RESULT" != "$expected" ]; then
             echo "::error::Flux bridge result was $FLUX_BRIDGE_RESULT; expected $expected"
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = merge_group ]; then
+            expected=success
+          fi
+          if [ "$WORKLOAD_RESULT" != "$expected" ]; then
+            echo "::error::Rendered workload result was $WORKLOAD_RESULT; expected $expected"
             exit 1
           fi
 
@@ -4928,7 +4865,7 @@ jobs:
             ${{ needs.validate-eks-authorization.result }}
             ${{ needs.validate.result }}
             ${{ needs.validate-cluster-policies.result }}
-            ${{ needs.validate-floating-image-tags.result }}
+            ${{ needs.validate-rendered-workloads.result }}
             ${{ needs.validate-helm-post-renderers.result }}
             ${{ needs.validate-pdb-selectors.result }}
             ${{ needs.naming.result }}
