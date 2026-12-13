@@ -94,6 +94,8 @@ func main() {
 		_, authorization = authorizeSPIREOrphan(os.Getenv, operation)
 	case observeAbsentProviderOperation, retireAbsentProviderOperation:
 		_, _, authorization = authorizeAbsentProviderMetadata(os.Getenv, operation)
+	case observeRetainedOpenBaoSnapshot:
+		_, authorization = authorizeRetainedOpenBaoSnapshot(os.Getenv)
 	case fleetDMMySQLObservationOperation:
 		authorization = authorizeFleetDMMySQLObservation(os.Getenv)
 	case rustFSObserveOperation:
@@ -573,6 +575,16 @@ func main() {
 		receipt, err := dispatchAbsentProviderMetadata(ctx, c, os.Getenv, operation)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Absent provider metadata verification held")
+			os.Exit(1)
+		}
+		fmt.Println(receipt)
+		return
+	}
+	if operation == observeRetainedOpenBaoSnapshot {
+		c := client{run: execute, context: "admin@prod"}
+		receipt, err := observeRetainedOpenBaoSnapshotMetadata(ctx, c, os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Retained OpenBao snapshot verification held")
 			os.Exit(1)
 		}
 		fmt.Println(receipt)

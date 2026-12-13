@@ -56,6 +56,11 @@ func readAbsentProviderMetadataGraph(ctx context.Context, c client, target strin
 			return graph, err
 		}
 	}
+	return readProviderMetadataGraph(ctx, c, namespace, claimName)
+}
+
+func readProviderMetadataGraph(ctx context.Context, c client, namespace, claimName string) (absentProviderMetadataGraph, error) {
+	var graph absentProviderMetadataGraph
 	var err error
 	graph.claim, err = c.get(ctx, "persistentvolumeclaim", namespace, claimName, true)
 	if err != nil {
