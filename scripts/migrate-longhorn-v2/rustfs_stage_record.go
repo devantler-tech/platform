@@ -155,12 +155,16 @@ func rustFSStageClaim(r rustFSStageRecord) object {
 }
 
 func matchesRustFSStageClaim(claim object, r rustFSStageRecord) bool {
-	return recoveredNativeObject(claim, "v1", "PersistentVolumeClaim", rustFSNamespace) &&
-		text(claim, "metadata", "name") == rustFSTarget &&
+	return matchesRustFSClaimShape(claim) &&
 		text(claim, "metadata", "labels", rustFSStageLabel) == r.Run &&
 		text(claim, "metadata", "annotations", rustFSStageOwner) == r.Run+":"+r.Source &&
+		text(claim, "metadata", "labels", rustFSBackupExclude) == "true"
+}
+
+func matchesRustFSClaimShape(claim object) bool {
+	return recoveredNativeObject(claim, "v1", "PersistentVolumeClaim", rustFSNamespace) &&
+		text(claim, "metadata", "name") == rustFSTarget &&
 		text(claim, "metadata", "annotations", "kustomize.toolkit.fluxcd.io/prune") == "disabled" &&
-		text(claim, "metadata", "labels", "velero.io/exclude-from-backup") == "true" &&
 		value(claim, "metadata", "ownerReferences") == nil && providerRWOFilesystem(claim) &&
 		text(claim, "spec", "storageClassName") == "longhorn-v2" &&
 		text(claim, "spec", "resources", "requests", "storage") == rustFSSize &&

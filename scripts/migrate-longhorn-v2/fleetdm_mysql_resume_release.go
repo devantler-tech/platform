@@ -42,7 +42,7 @@ func (c client) verifyStorageMigrationRelease(ctx context.Context, digest string
 		{"flux-system", "./clusters/prod"}, {"bootstrap", "clusters/prod/bootstrap"},
 		{"infrastructure-controllers", "providers/hetzner/infrastructure/controllers"},
 		{"infrastructure", "providers/hetzner/infrastructure"},
-		{"apps-platform-health", "providers/hetzner/health"},
+		{"apps", "providers/hetzner/apps"},
 	}
 	for _, spec := range roots {
 		root, err := c.get(ctx, fleetDMFluxRootKind, fleetDMFluxNamespace, spec.name, false)
@@ -56,6 +56,9 @@ func (c client) verifyStorageMigrationRelease(ctx context.Context, digest string
 			!fleetDMFluxCurrentCondition(root, "Ready") {
 			return errStorageMigrationRelease
 		}
+	}
+	if !c.platformStorageHealthy(ctx) {
+		return errStorageMigrationRelease
 	}
 	after, err := c.get(ctx, fleetDMFluxSourceKind, fleetDMFluxNamespace, fleetDMFluxNamespace, false)
 	if err != nil || benchmarkIdentity(after) != benchmarkIdentity(source) ||

@@ -29,6 +29,13 @@ func (b rustFSBackupReceipt) valid() bool {
 }
 
 func (c client) rustFSSelectBackup(ctx context.Context, original benchmarkResource, expected rustFSBackupReceipt, now time.Time) (rustFSBackupReceipt, error) {
+	if !stageResourceMatches(original, rustFSClaim, rustFSNamespace) {
+		return rustFSBackupReceipt{}, errRustFSBackup
+	}
+	return c.rustFSSelectArchive(ctx, original, benchmarkResource{}, expected, now)
+}
+
+func (c client) rustFSSelectArchive(ctx context.Context, claim, pod benchmarkResource, expected rustFSBackupReceipt, now time.Time) (rustFSBackupReceipt, error) {
 	var zero rustFSBackupReceipt
 	location, locationSpec, err := c.readRustFSBackupLocation(ctx, now)
 	if err != nil || (expected != zero && (expected.Location != location || expected.LocationSpec != locationSpec)) {
@@ -61,9 +68,10 @@ func (c client) rustFSSelectBackup(ctx context.Context, original benchmarkResour
 	var latest time.Time
 	tiedLatest := false
 	for _, transfer := range transfers {
-		if text(transfer, "metadata", "labels", "velero.io/pvc-uid") != original.UID ||
+		if text(transfer, "metadata", "labels", "velero.io/pvc-uid") != claim.UID ||
 			text(transfer, "status", "phase") != "Completed" ||
 			text(transfer, "spec", "backupStorageLocation") != "default" || text(transfer, "spec", "uploaderType") != "kopia" ||
+			(pod != (benchmarkResource{}) && !rustFSArchivePodMatches(transfer, pod)) ||
 			(expected != zero && benchmarkIdentity(transfer) != expected.Transfer) {
 			continue
 		}
@@ -76,7 +84,7 @@ func (c client) rustFSSelectBackup(ctx context.Context, original benchmarkResour
 		if readErr != nil {
 			return zero, errRustFSBackup
 		}
-		candidate, qualifyErr := rustFSQualifyBackup(original, transfer, parent, repository, location, locationSpec, now)
+		candidate, qualifyErr := rustFSQualifyBackup(claim, transfer, parent, repository, location, locationSpec, now)
 		if qualifyErr != nil {
 			continue
 		}
@@ -107,6 +115,14 @@ func (c client) readRustFSBackupLocation(ctx context.Context, now time.Time) (be
 
 func rustFSQualifyBackup(original benchmarkResource, transfer, parent, repo object, location benchmarkResource,
 	locationSpec string, now time.Time) (rustFSBackupReceipt, error) {
+	if (original.Name != rustFSClaim && original.Name != rustFSTarget) || !stageResourceMatches(original, original.Name, rustFSNamespace) {
+		return rustFSBackupReceipt{}, errRustFSBackup
+	}
+	return qualifyFilesystemBackup(original, rustFSWorkload, transfer, parent, repo, location, locationSpec, now)
+}
+
+func qualifyFilesystemBackup(original benchmarkResource, workload string, transfer, parent, repo object, location benchmarkResource,
+	locationSpec string, now time.Time) (rustFSBackupReceipt, error) {
 	var zero rustFSBackupReceipt
 	for kind, entity := range map[string]object{"PodVolumeBackup": transfer, "Backup": parent, "BackupRepository": repo} {
 		if text(entity, "apiVersion") != "velero.io/v1" || text(entity, "kind") != kind || !seedVeleroIdentity(entity) {
@@ -117,18 +133,19 @@ func rustFSQualifyBackup(original benchmarkResource, transfer, parent, repo obje
 	pod := valueObject(transfer, "spec", "pod")
 	owners, _ := value(transfer, "metadata", "ownerReferences").([]any)
 	phase := text(parent, "status", "phase")
-	if !stageResourceMatches(original, rustFSClaim, rustFSNamespace) || len(owners) != 1 || !controlledBy(transfer, parent) ||
+	if !stageResourceMatches(original, original.Name, original.Namespace) || !kubeName.MatchString(original.Name) ||
+		!kubeName.MatchString(original.Namespace) || !kubeName.MatchString(workload) || len(owners) != 1 || !controlledBy(transfer, parent) ||
 		text(labels, "velero.io/pvc-uid") != original.UID ||
 		text(transfer, "metadata", "annotations", "velero.io/pvc-name") != original.Name ||
 		text(labels, "velero.io/backup-uid") != text(parent, "metadata", "uid") ||
 		text(labels, "velero.io/backup-name") != text(parent, "metadata", "name") ||
 		text(pod, "kind") != "Pod" || text(pod, "namespace") != original.Namespace ||
 		!isolationUID.MatchString(text(pod, "uid")) || !kubeName.MatchString(text(pod, "name")) ||
-		!strings.HasPrefix(text(pod, "name"), rustFSWorkload+"-") ||
+		!strings.HasPrefix(text(pod, "name"), workload+"-") ||
 		text(transfer, "spec", "volume") != "data" || text(transfer, "spec", "backupStorageLocation") != "default" ||
 		text(transfer, "spec", "uploaderType") != "kopia" || text(transfer, "spec", "repoIdentifier") != "" ||
 		text(parent, "spec", "storageLocation") != "default" || (phase != "Completed" && phase != "PartiallyFailed") ||
-		cleanVeleroResult(transfer) != nil || !rustFSReadyBackupRepository(repo) {
+		cleanVeleroResult(transfer) != nil || !readyFilesystemBackupRepository(repo, original.Namespace) {
 		return zero, errRustFSBackup
 	}
 	start, startErr := time.Parse(time.RFC3339, text(transfer, "status", "startTimestamp"))
@@ -155,10 +172,14 @@ func rustFSQualifyBackup(original benchmarkResource, transfer, parent, repo obje
 }
 
 func rustFSReadyBackupRepository(repo object) bool {
+	return readyFilesystemBackupRepository(repo, rustFSNamespace)
+}
+
+func readyFilesystemBackupRepository(repo object, namespace string) bool {
 	labels := valueObject(repo, "metadata", "labels")
-	return text(labels, "velero.io/volume-namespace") == rustFSNamespace &&
+	return text(labels, "velero.io/volume-namespace") == namespace &&
 		text(labels, "velero.io/storage-location") == "default" && text(labels, "velero.io/repository-type") == "kopia" &&
-		text(repo, "spec", "volumeNamespace") == rustFSNamespace && text(repo, "spec", "backupStorageLocation") == "default" &&
+		text(repo, "spec", "volumeNamespace") == namespace && text(repo, "spec", "backupStorageLocation") == "default" &&
 		text(repo, "spec", "repositoryType") == "kopia" && text(repo, "spec", "resticIdentifier") == "" &&
 		text(repo, "status", "phase") == "Ready"
 }

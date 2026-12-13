@@ -24,13 +24,13 @@ type releasedV1Archive struct {
 	OriginalRef                         object
 }
 
-func (c client) readWeddingV1Archive(ctx context.Context, pvName, confirmation string) (releasedV1Archive, object, error) {
+func (c client) readReleasedV1ArchiveSource(ctx context.Context, pvName, confirmation string) (releasedV1Archive, object, error) {
 	current, err := c.readDetachedV1SourceObjects(ctx, pvName)
 	if err != nil {
 		return releasedV1Archive{}, nil, err
 	}
 	archive, err := newReleasedV1Archive(current.pv, current.claim, current.volume, current.tickets, current.attachments, confirmation)
-	if err != nil || !archive.weddingSource() {
+	if err != nil {
 		return releasedV1Archive{}, nil, errReleasedV1Archive
 	}
 	return archive, current.pv, nil
@@ -53,13 +53,33 @@ func newReleasedV1Archive(pv, currentClaim, volume, tickets object, attachments 
 	return archive, nil
 }
 
-func (a releasedV1Archive) weddingSource() bool {
+func (a releasedV1Archive) validSourceIdentity() bool {
 	claimUID := text(a.OriginalRef, "uid")
 	return a.PVName == "pvc-"+claimUID && isolationUID.MatchString(claimUID) &&
 		isolationUID.MatchString(a.PVUID) && isolationUID.MatchString(a.VolumeUID) && isolationUID.MatchString(a.TicketUID) &&
 		text(a.OriginalRef, "apiVersion") == "v1" && text(a.OriginalRef, "kind") == "PersistentVolumeClaim" &&
-		text(a.OriginalRef, "namespace") == "wedding-app" && text(a.OriginalRef, "name") == "wedding-db-1" &&
-		a.Class == "longhorn-wffc" && a.Capacity == "2Gi" && a.Bytes == int64(2*recoveryGiB)
+		a.Class == "longhorn-wffc"
+}
+
+func (a releasedV1Archive) weddingSource() bool {
+	return a.validSourceIdentity() && text(a.OriginalRef, "namespace") == "wedding-app" &&
+		text(a.OriginalRef, "name") == "wedding-db-1" && a.Capacity == "2Gi" && a.Bytes == int64(2*recoveryGiB)
+}
+
+func (a releasedV1Archive) databaseSource() bool {
+	if !a.validSourceIdentity() {
+		return false
+	}
+	switch text(a.OriginalRef, "namespace") + "/" + text(a.OriginalRef, "name") {
+	case "wedding-app/wedding-db-2", "wedding-app/wedding-db-3", "business-site-dev/portal-preview-db-1":
+		return a.Capacity == "2Gi" && a.Bytes == int64(2*recoveryGiB)
+	case "umami/umami-db-1":
+		return a.Capacity == "5Gi" && a.Bytes == int64(5*recoveryGiB)
+	case "observability/coroot-db-1", "observability/coroot-db-2", "observability/coroot-db-8":
+		return a.Capacity == "10Gi" && a.Bytes == int64(10*recoveryGiB)
+	default:
+		return false
+	}
 }
 
 func (a releasedV1Archive) releasedPV(pv object) bool {

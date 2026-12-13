@@ -5,6 +5,8 @@ resources:
   - ../../../../bases/infrastructure/agents/context/
   - claude-api/
   - claude-subscription/
+  # Register the Actor-authenticated endpoint before attaching it to schedules.
+  - portfolio-memory/remote-mcp-server.yaml
   # One memory store per role, shared by every provider of that role.
   - role-stores/agentic-engineer/
   - role-stores/agent-improver/
