@@ -1,6 +1,8 @@
 [Unit]
 Description=Devantler Tech recovery request worker
 CollectMode=inactive-or-failed
+RequiresMountsFor=/var/lib/platform-recovery
+AssertPathIsMountPoint=/var/lib/platform-recovery
 
 [Service]
 Type=exec

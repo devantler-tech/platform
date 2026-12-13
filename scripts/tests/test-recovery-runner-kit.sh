@@ -71,6 +71,9 @@ done
 for unit in platform-recovery.socket platform-recovery@.service; do
   cmp -s -- "$examples/$unit" "$host/etc/systemd/system/$unit"
 done
+worker="$host/etc/systemd/system/platform-recovery@.service"
+grep -Fxq 'RequiresMountsFor=/var/lib/platform-recovery' "$worker"
+grep -Fxq 'AssertPathIsMountPoint=/var/lib/platform-recovery' "$worker"
 cmp -s -- "$examples/runner-sysusers.conf" "$host/etc/sysusers.d/platform-recovery.conf"
 cmp -s -- "$examples/runner-tmpfiles.conf" "$host/etc/tmpfiles.d/platform-recovery.conf"
 file_count=$(find "$destination/scripts" -type f | wc -l)

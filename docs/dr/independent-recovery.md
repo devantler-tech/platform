@@ -149,7 +149,18 @@ After rollout approval, install
 [`platform-recovery.socket`](examples/independent-recovery/platform-recovery.socket)
 and [`platform-recovery@.service`](examples/independent-recovery/platform-recovery%40.service)
 as system units. Verify them with `systemd-analyze verify`. Enable the socket
-before admitting the SSH principal. Confirm the socket is owned by root,
+after mounting the approved persistent filesystem at
+`/var/lib/platform-recovery` and applying the runner's directory definitions
+to that filesystem. The worker requires that mount and refuses to start
+without it. The AWS host plan verifies that EC2 will retain the encrypted
+journal volume when a runner terminates. During replacement, stop the old
+request listener, settle its active workers and verify that the old runner
+has released the volume. Reattach and mount it on the approved
+replacement, then inspect the journal and verify the new host's identity
+before admitting the SSH principal.
+[systemd mount dependencies](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html#RequiresMountsFor=) · [AWS runner host plan](https://github.com/devantler-tech/aws/pull/136)
+
+Confirm the socket is owned by root,
 restricted to the trigger group, and served by the distinct runner UID.
 The worker receives one complete request and runs outside the SSH login
 session. If the caller disconnects during a stage, reconnect and submit the
@@ -1459,6 +1470,10 @@ use a newly staged kit for the real entry point, archive acquisition and
 the synthetic restore, rollback and bootstrap boundaries. Staging and
 socket replay also passed in a Linux namespace with only loopback and no
 routes.
+A private Linux mount namespace verified the worker's mount assertion
+before and after mounting a disposable filesystem. Its synthetic journal
+remained available after unmounting and reattaching it at the replacement
+path. AWS attachment and replacement still require the provider rehearsal.
 An isolated Linux network namespace applied the metadata firewall rule.
 The trigger UID lost access to both addresses while the worker UID
 could still reach the synthetic endpoints.
