@@ -60,11 +60,12 @@ The operator fixes the following files and directory.
 | `aws.config` | Approved, nonsecret named AWS profile with a recovery role ARN and `credential_source = Ec2InstanceMetadata`. The current executor requires this machine identity. |
 | `target.json` | Canonical schema 1 with `schema`, `target_id`, `endpoint`, `kube_system_uid`, and `ca_pem`. Encode the target's single Kubernetes CA PEM as base64. Use the private API IP and explicit HTTPS port. |
 | `openbao-storage.json` | Canonical schema 1 with `schema`, `target_id`, `claim_uid`, `volume`, `volume_uid`, `storage_class` and the mirrored OpenBao `image` digest reference. It binds the approved private Raft volume to the restore permit. |
+| `mail-storage.json` | The same schema binds the preapproved encrypted `mail-recovery/mail-data` claim, its retained volume and the mirrored Stalwart image to this restore permit. |
 | `restore-worker` | Reviewed Bash program for the approved isolated target, pinned by SHA-256 in the permit. Install it through the runner's trusted release mechanism. |
 
-`permit.json` has exactly `schema: 1`, `operation: "restore_isolated"`,
+`permit.json` has exactly `schema: 2`, `operation: "restore_isolated"`,
 `generation_sha256`, `target_id`, `target_config_sha256`,
-`aws_config_sha256`, `openbao_storage_sha256`, `worker_sha256`,
+`aws_config_sha256`, `openbao_storage_sha256`, `mail_storage_sha256`, `worker_sha256`,
 `not_before` and `expires_at`. Use
 UTC timestamps and a window no longer than four hours. Canonicalize JSON
 with `jq -cjS .`. The incident approver reads the private endpoint, fresh
@@ -101,12 +102,15 @@ target identity and the absence of the normal Flux bootstrap namespace.
 Provider network isolation and a restricted GitOps install are separate
 readbacks.
 
-The executor opens the capsule with the named role and hands the worker
-private tmpfs paths for the four recovered values. The worker
+The executor opens the capsule with the named role. Its OpenBao stage uses
+the recovered token and unseal material from tmpfs. The executor removes
+them and the OpenBao Age identity after the vault readback. The target
+mail stage receives the Kopia password from the restored vault through
+stdin. The executor removes its copy before starting the remaining
+worker. The worker
 receives the target ID, generation SHA-256, candidate directory, bootstrap
-media, handoff directory, result path, admitted target JSON, short-lived
-worker kubeconfig and private OpenBao output directory in that order.
-The output contains the Kopia password read from the restored vault.
+media, SOPS handoff directory, result path, admitted target JSON, short-lived
+worker kubeconfig and nonsecret mailbox verdict file in that order.
 The kubeconfig references private PEM
 files and pins the same CA and endpoint. The worker rechecks the admitted
 target identity before its first write and uses the supplied kubeconfig
@@ -451,18 +455,26 @@ and it removes the container and its password. Keep the staging volume
 attached only to the recovery runner. This rehearsal receipt covers
 readback from the admitted snapshot on that staging volume.
 
-For the target-volume path, stage `generation.json`, the artifact closure
-and the unchanged encrypted Kopia repository on the isolated workload as a
-private, read-only candidate. Give the worker write access only to the
-admitted encrypted volume. The worker starts the following command inside
-the pinned Stalwart image with the two signed native tools available at the
-paths shown. It supplies the password directly from the restored vault
-handoff on stdin.
+For the agent-triggered target-volume path, pre-admit the retained,
+encrypted claim and preload the exact signed Stalwart image from the
+verified offline mirror. Keep the namespace empty before execution.
+Use Linux mail tools built for the target node's architecture. Size the
+volume for the transferred encrypted archive, Kopia's working repository
+and the recovered store to coexist during the restore.
+The executor verifies the claim and PV UIDs and both bindings before the
+KMS call. After OpenBao restore, it creates one short-lived Pod under a
+deny-all NetworkPolicy. It verifies the Pod UID, actual image ID, mount
+and security settings and checks that the namespace holds only the Pod
+and the deny policy. The workload has no service or service-account token.
 
-```sh
-verify-email-data-recovery restore-mailbox-volume /volume /candidate \
-  "$GENERATION_SHA256" /tools/kopia /tools/restore-recovery-kopia <"$PRIVATE_KOPIA_PASSWORD_FILE"
-```
+The worker transfers the unchanged encrypted Kopia archive and its two
+generation files into a private directory on the admitted volume. It
+stages the exact signed binaries in memory and checks all six hashes
+inside the Pod before opening stdin to the restored Kopia password.
+The exec session uses the approved short-lived Kubernetes certificate.
+Each remote command checks the Pod's downward-API UID before it runs.
+The password is sent only after that same exec stream acknowledges
+readiness and the API confirms the approved Pod and volume again.
 
 The command rechecks the signed-generation digest, closure and tools, then
 restores the selected Kopia snapshot directly to the target volume. It
@@ -472,10 +484,24 @@ the first authenticated request. After a successful JMAP download and
 clean shutdown, it commits `recovered-mail/mail/` and a nonsecret receipt
 on the same volume. A leftover staging directory or published receipt
 holds the volume against another write. The target transport must use an
-authenticated, short-lived session and prove its namespace, workload,
-storage and image before handing over the password. This command admits
+authenticated, short-lived session. The executor verifies the committed
+receipt, removes only the transferred ciphertext and metadata, deletes
+the Pod with its UID precondition, and repeats the retained volume check
+as part of the target readback. An interrupted or uncertain attempt
+leaves the journal held and cannot publish success. A first failure may
+include a fixed phase label, such as `mail_restore`, in the status.
+This command admits
 Stalwart 1.2.1. The legacy store needs its own verified target isolation
 and readback before production coverage is complete.
+
+After an interrupted mail attempt, keep the claim and archive. Use a newly
+authorized operator session to compare the namespace, Pod and volume UIDs
+with the permit and the isolated cluster record. If the Pod is still
+running, ask the API to stop only that UID and wait for termination.
+Inspect the retained volume for the committed receipt and the incoming
+directory before authorizing a clean replacement target. Keep the
+original journal as evidence and use the existing break-glass path if
+direct access to the isolated recovery runner or storage is unavailable.
 
 [Velero snapshot restore implementation](https://github.com/velero-io/velero/blob/v1.18.4/pkg/uploader/kopia/snapshot.go) · [Kopia read-only filesystem connections](https://kopia.io/docs/reference/command-line/common/repository-connect-filesystem/) · [Stalwart recovery mode](https://stalw.art/docs/configuration/recovery-mode/)
 

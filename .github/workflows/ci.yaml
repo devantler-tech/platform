@@ -706,6 +706,7 @@ jobs:
               - 'scripts/render-recovery-flux.sh'
               - 'scripts/stage-recovery-flux.sh'
               - 'scripts/stage-recovery-openbao.sh'
+              - 'scripts/stage-recovery-mail.sh'
               - 'scripts/package-recovery-flux.sh'
               - 'scripts/tests/test-openbao-staged-snapshot.sh'
               - 'scripts/tests/test-recovery-capsule.sh'
@@ -2249,7 +2250,7 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         run: |
           shellcheck scripts/recovery-capsule.sh scripts/recovery-request.sh scripts/recovery-execute.sh scripts/render-recovery-flux.sh \
-            scripts/stage-recovery-flux.sh scripts/stage-recovery-openbao.sh scripts/package-recovery-flux.sh \
+            scripts/stage-recovery-flux.sh scripts/stage-recovery-openbao.sh scripts/stage-recovery-mail.sh scripts/package-recovery-flux.sh \
             scripts/tests/fixtures/recovery-flux/{kubectl,openbao-backup-recovery} \
             scripts/bootstrap-recovery-target.sh scripts/render-recovery-ksail.sh scripts/tests/test-bootstrap-recovery-target.sh \
             scripts/issue-recovery-target-credentials.sh scripts/recovery-kubeconfig.sh \

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "$1" == --kubeconfig && "$3" =~ ^--request-timeout=(12|150|300)s$ && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE ]]
+[[ "$1" == --kubeconfig && "$3" =~ ^--request-timeout=(0|(12|75|150|300)s)$ && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE ]]
 identity=$(jq -er '.["current-context"]' "$2")
 target=${identity%-worker}
 [[ "$identity" == "$target-worker" && $(<"${2%/*}/client.key") == 'synthetic worker client key' ]]
@@ -126,6 +126,113 @@ case "$*" in
     ;;
   '-n openbao-recovery get configmap openbao-raft -o json')
     cat "$fixture/openbao-config"
+    ;;
+  '-n mail-recovery get persistentvolumeclaim mail-data -o json')
+    claim_uid=62345678-4321-4321-4321-1234567890ab
+    [[ ! -e "${fixture%/*}/wrong-mail-claim" ]] || claim_uid=82345678-4321-4321-4321-1234567890ab
+    jq -nc --arg uid "$claim_uid" '{
+      kind:"PersistentVolumeClaim",metadata:{uid:$uid,namespace:"mail-recovery",name:"mail-data"},
+      spec:{volumeName:"encrypted-mail",storageClassName:"fixture-encrypted",volumeMode:"Filesystem",accessModes:["ReadWriteOnce"]},
+      status:{phase:"Bound"}}'
+    ;;
+  'get persistentvolume encrypted-mail -o json')
+    printf '%s\n' '{"kind":"PersistentVolume","metadata":{"uid":"72345678-4321-4321-4321-1234567890ab","name":"encrypted-mail"},"spec":{"storageClassName":"fixture-encrypted","persistentVolumeReclaimPolicy":"Retain","volumeMode":"Filesystem","claimRef":{"name":"mail-data","namespace":"mail-recovery","uid":"62345678-4321-4321-4321-1234567890ab"}},"status":{"phase":"Bound"}}'
+    ;;
+  '-n mail-recovery get pods,services,networkpolicies -o json')
+    if [[ -f "$fixture/mail-pod" ]]; then
+      jq -s '{items:.}' "$fixture/mail-pod" "$fixture/mail-policy"
+    else
+      printf '%s\n' '{"items":[]}'
+    fi
+    ;;
+  'create -f '*'/mail-network.json')
+    [[ -s "$fixture/openbao" && ! -e "$fixture/mail-policy" ]]
+    jq -ce 'select(.kind=="NetworkPolicy" and .metadata.namespace=="mail-recovery" and
+      .spec=={podSelector:{},policyTypes:["Ingress","Egress"],ingress:[],egress:[]})' "$3" >"$fixture/mail-policy"
+    ;;
+  'create -f '*'/mail-pod.json -o json')
+    [[ -s "$fixture/mail-policy" && ! -e "$fixture/mail-pod" ]]
+    jq -ce 'select(.kind=="Pod" and .metadata.namespace=="mail-recovery" and .spec.activeDeadlineSeconds>0 and
+      .spec.automountServiceAccountToken==false and .spec.securityContext.runAsUser==2000) |
+      .metadata.uid="92345678-4321-4321-4321-1234567890ab" |
+      .spec.containers[0].image as $image | .status={phase:"Running",containerStatuses:[{name:"restore",ready:true,imageID:$image}]}
+    ' "$3" | tee "$fixture/mail-pod"
+    ;;
+  '-n mail-recovery wait --for=condition=Ready pod/recovery-mail --timeout=120s')
+    [[ -s "$fixture/mail-pod" ]]
+    ;;
+  '-n mail-recovery get pod recovery-mail -o json')
+    if [[ "$target" == dr-mail-replaced && -f "$fixture/mail-stream-ready" ]]; then
+      jq -c '.metadata.uid="13345678-4321-4321-4321-1234567890ab"' "$fixture/mail-pod"
+    else
+      cat "$fixture/mail-pod"
+    fi
+    ;;
+  '-n mail-recovery exec -i recovery-mail -c restore -- '*)
+    # Match the literal shell code executed in the admitted pod.
+    # shellcheck disable=SC2016
+    [[ -s "$fixture/mail-pod" && "$9" == /bin/sh && "${10}" == -euc &&
+      "${11}" == 'test "$RECOVERY_POD_UID" = "$1"; shift; exec "$@"' &&
+      "${12}" == recovery && "${13}" == "$(jq -er .metadata.uid "$fixture/mail-pod")" ]]
+    shift 13
+    files="$fixture/mail-files"
+    case "$1" in
+      /bin/sh)
+        if [[ $# == 3 && "$3" == *'mkdir /volume/.mail-candidate'* ]]; then
+          mkdir "$files"
+        elif [[ $# == 6 && "$4" == recovery-copy ]]; then
+          case "$5" in /tools/*|/volume/.mail-candidate/*) ;; *) exit 2 ;; esac
+          [[ ! -e "$files/${5##*/}" ]]
+          cat >"$files/${5##*/}"
+          if [[ "$target" == dr-mail-tamper && "${5##*/}" == kopia-repository.tar ]]; then
+            printf '%s' 'synthetic truncation' >"$files/${5##*/}"
+          fi
+        elif [[ $# == 10 && "$4" == recovery-hash ]]; then
+          i=5
+          for name in generation.json platform-artifacts.json kopia-repository.tar verify-email-data-recovery restore-recovery-kopia kopia; do
+            read -r actual _ < <(sha256sum <"$files/$name")
+            [[ "$actual" == "${!i}" ]]
+            i=$((i + 1))
+          done
+          touch "$fixture/mail-bound"
+        elif [[ $# == 11 && "$4" == recovery-stdin ]]; then
+          shift 4
+          [[ "$1" == /tools/verify-email-data-recovery && "$2" == restore-mailbox-volume &&
+            "$3" == /volume && "$4" == /volume/.mail-candidate && "$5" =~ ^[a-f0-9]{64}$ &&
+            "$6" == /tools/kopia && "$7" == /tools/restore-recovery-kopia && -f "$fixture/mail-bound" ]]
+          touch "$fixture/mail-stream-ready"
+          printf '%s\n' RECOVERY_MAIL=READY_FOR_STDIN
+          [[ $(cat) == 'synthetic password from restored OpenBao' ]]
+          touch "$fixture/mail-credential-seen"
+          jq -nc --arg gen "$5" --slurpfile generation "$files/generation.json" '
+            {schema:1,generation_sha256:$gen,kopia_snapshot_id:$generation[0].mail.snapshot_id,
+             stalwart_version:$generation[0].platform.stalwart_version}
+          ' >"$fixture/mail-receipt"
+          printf '%s\n' RECOVERY_MAIL=TARGET_MAILBOX_READ
+        elif [[ $# == 3 && "$3" == *'rmdir /volume/.mail-candidate'* ]]; then
+          [[ -s "$fixture/mail-receipt" ]]
+          rm -- "$files/"{generation.json,platform-artifacts.json,kopia-repository.tar}
+          touch "$fixture/mail-finished"
+        else
+          exit 2
+        fi
+        ;;
+      /usr/bin/cat)
+        [[ $# == 2 && "$2" == /volume/recovered-mail/receipt.json ]]
+        cat "$fixture/mail-receipt"
+        ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  'delete --raw /api/v1/namespaces/mail-recovery/pods/recovery-mail -f '*'/mail-delete.json')
+    [[ -f "$fixture/mail-finished" ]]
+    jq -e --arg uid "$(jq -er .metadata.uid "$fixture/mail-pod")" '
+      .=={apiVersion:"v1",kind:"DeleteOptions",preconditions:{uid:$uid}}
+    ' "$5" >/dev/null
+    rm -- "$fixture/mail-pod"
+    ;;
+  '-n mail-recovery wait --for=delete pod/recovery-mail --timeout=60s')
+    [[ -f "$fixture/mail-finished" && ! -e "$fixture/mail-pod" ]]
     ;;
   *) exit 2 ;;
 esac

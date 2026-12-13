@@ -70,6 +70,18 @@ cp "$bao" "$media/blobs/sha256/$bao_digest"
 printf '%s' 'synthetic openbao image' >"$temp/bao-image"
 bao_image_digest=$(digest "$temp/bao-image")
 cp "$temp/bao-image" "$media/blobs/sha256/$bao_image_digest"
+for component in kopia restore-recovery-kopia verify-email-data-recovery; do
+  printf '#!/bin/sh\n# synthetic %s binary\nexit 1\n' "$component" >"$temp/mail-tool"
+  sha=$(digest "$temp/mail-tool")
+  cp "$temp/mail-tool" "$media/blobs/sha256/$sha"
+  jq -nc --arg name "$component" --arg sha "$sha" '{kind:"tool",name:$name,sha256:$sha}'
+done >"$temp/mail-tools.jsonl"
+printf '%s\n' 'synthetic Stalwart image' >"$temp/mail-image"
+mail_image_digest=$(digest "$temp/mail-image")
+cp "$temp/mail-image" "$media/blobs/sha256/$mail_image_digest"
+printf '%s\n' 'synthetic Stalwart config' >"$temp/mail-config"
+mail_config_digest=$(digest "$temp/mail-config")
+cp "$temp/mail-config" "$media/blobs/sha256/$mail_config_digest"
 for component in flux-operator helm-controller kustomize-controller notification-controller source-controller; do
   printf '%s\n' "$component" >"$temp/image"
   sha=$(digest "$temp/image")
@@ -92,11 +104,14 @@ flux_digest=$(digest "$temp/flux-bootstrap.json")
 cp "$temp/flux-bootstrap.json" "$media/blobs/sha256/$flux_digest"
 jq -nc --arg root "$root_digest" --arg source "$(digest "$media/platform-source.tar")" --arg verifier "$verifier_digest" \
   --arg flux "$flux_digest" --arg kubectl "$kubectl_digest" --arg bao "$bao_digest" --arg bao_image "$bao_image_digest" \
-  --slurpfile images "$temp/images.jsonl" '
+  --arg mail_image "$mail_image_digest" --arg mail_config "$mail_config_digest" --slurpfile images "$temp/images.jsonl" \
+  --slurpfile mail_tools "$temp/mail-tools.jsonl" '
   {schema:1,git_commit:("a"*40),root_manifest_digest:("sha256:"+$root),source_bundle_sha256:$source,
    artifacts:([{kind:"oci",name:"fixture",sha256:$root},{kind:"tool",name:"verify-recovery-target",sha256:$verifier},
                {kind:"tool",name:"kubectl",sha256:$kubectl},{kind:"trust",name:"flux-bootstrap.json",sha256:$flux},
-               {kind:"tool",name:"openbao-backup-recovery",sha256:$bao},{kind:"image",name:"mirror.example.invalid/dr/openbao",sha256:$bao_image}]+$images)}
+               {kind:"tool",name:"openbao-backup-recovery",sha256:$bao},{kind:"image",name:"mirror.example.invalid/dr/openbao",sha256:$bao_image},
+               {kind:"image",name:"mirror.example.invalid/dr/stalwart",sha256:$mail_image},
+               {kind:"trust",name:"stalwart-recovery-image-config",sha256:$mail_config}]+$images+$mail_tools)}
 ' >"$source/platform-artifacts.json"
 cat >"$source/mail-backup.json" <<'JSON'
 {"apiVersion":"velero.io/v1","kind":"Backup","metadata":{"name":"fixture","namespace":"velero","uid":"fixture-backup"},"spec":{"storageLocation":"default"},"status":{"phase":"Completed","completionTimestamp":"2026-12-13T09:30:01Z"}}

@@ -89,10 +89,10 @@ generation_key=$(public_key_digest "$workspace/signer.pem") || refuse authorizat
 openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
   -verify "$approver" -signature "$signature" "$permit" >/dev/null || refuse authorization
 jq -e --arg generation "$generation" --arg target "$target" '
-  keys == ["aws_config_sha256","expires_at","generation_sha256","not_before","openbao_storage_sha256",
+  keys == ["aws_config_sha256","expires_at","generation_sha256","mail_storage_sha256","not_before","openbao_storage_sha256",
     "operation","schema","target_config_sha256","target_id","worker_sha256"] and
-  .schema == 1 and .operation == "restore_isolated" and .generation_sha256 == $generation and .target_id == $target and
-  ([.aws_config_sha256,.openbao_storage_sha256,.target_config_sha256,.worker_sha256] |
+  .schema == 2 and .operation == "restore_isolated" and .generation_sha256 == $generation and .target_id == $target and
+  ([.aws_config_sha256,.mail_storage_sha256,.openbao_storage_sha256,.target_config_sha256,.worker_sha256] |
     all(.[]; type == "string" and test("\\A[0-9a-f]{64}\\z")))
 ' "$permit" >/dev/null || refuse authorization
 not_before=$(epoch "$(jq -er '.not_before' "$permit")") || refuse authorization
@@ -104,6 +104,7 @@ expected_worker=$(jq -er '.worker_sha256' "$permit")
 expected_config=$(jq -er '.aws_config_sha256' "$permit")
 expected_target=$(jq -er '.target_config_sha256' "$permit")
 expected_storage=$(jq -er '.openbao_storage_sha256' "$permit")
+expected_mail=$(jq -er '.mail_storage_sha256' "$permit")
 
 lock="$state/target.lock"
 [[ ! -L "$lock" && ( ! -e "$lock" || ( -f "$lock" && -O "$lock" ) ) ]] || refuse runner_configuration
@@ -131,13 +132,15 @@ record() {
   ' >"$next" && mv -fT -- "$next" "$receipt" && sync -f -- "$state"
 }
 regular "$runner/restore-worker" 1048576 && regular "$runner/aws.config" 16384 && regular "$runner/target.json" 8192 &&
-  regular "$runner/openbao-storage.json" 4096 &&
+  regular "$runner/openbao-storage.json" 4096 && regular "$runner/mail-storage.json" 4096 &&
   [[ ${RECOVERY_AWS_CALLS_APPROVED:-} == yes ]] || refuse runner_configuration
 mkdir -- "$workspace/home" "$workspace/tmp"
-cp -- "$runner/restore-worker" "$runner/aws.config" "$runner/target.json" "$runner/openbao-storage.json" "$workspace/"
+cp -- "$runner/restore-worker" "$runner/aws.config" "$runner/target.json" \
+  "$runner/openbao-storage.json" "$runner/mail-storage.json" "$workspace/"
 [[ $(digest "$workspace/restore-worker") == "$expected_worker" &&
    $(digest "$workspace/aws.config") == "$expected_config" &&
    $(digest "$workspace/openbao-storage.json") == "$expected_storage" &&
+   $(digest "$workspace/mail-storage.json") == "$expected_mail" &&
    $(digest "$workspace/target.json") == "$expected_target" ]] || refuse authorization
 bash "$script_dir/recovery-capsule.sh" preflight "$trust" "$candidate" "$cutoff" "$generation" "$media" \
   </dev/null >/dev/null 3>&- 9>&- || refuse generation_unavailable_or_unverified
@@ -190,6 +193,10 @@ openbao_media=$("${private_environment[@]}" bash "$script_dir/stage-recovery-ope
   "$candidate" "$workspace/target.json" "$worker_config" "$workspace/openbao-storage.json" "$workspace/handoff" \
   "$workspace/openbao-handoff" --check </dev/null 3>&- 9>&-) || refuse openbao_media_unverified
 [[ "$openbao_media" == RECOVERY_OPENBAO=MEDIA_VERIFIED ]] || refuse openbao_media_unverified
+mail_media=$("${private_environment[@]}" bash "$script_dir/stage-recovery-mail.sh" "$target" "$generation" \
+  "$candidate" "$workspace/target.json" "$worker_config" "$workspace/mail-storage.json" --check "$deadline" \
+  </dev/null 3>&- 9>&-) || refuse mail_media_unverified
+[[ "$mail_media" == RECOVERY_MAIL=MEDIA_VERIFIED ]] || refuse mail_media_unverified
 
 aws_environment=("${private_environment[@]}" AWS_SHARED_CREDENTIALS_FILE=/dev/null "AWS_CONFIG_FILE=$workspace/aws.config")
 credential_source=$("${aws_environment[@]}" aws --profile "$profile" configure get credential_source 3>&- 9>&-) || refuse machine_identity
@@ -223,23 +230,41 @@ if ((now >= deadline)); then
   report operator_review_required
   exit 1
 fi
-if ! "${private_environment[@]}" timeout --kill-after=15s "$((deadline - now))s" \
+if ! worker_notice=$("${private_environment[@]}" timeout --kill-after=15s "$((deadline - now))s" \
   bash -c '
-    flux=$1 bao=$2 worker=$3 storage=$4 credentials=$5
-    shift 5
-    [[ $(bash "$flux" "$1" "$2" "$3" "$4" "$7" "$8") == RECOVERY_FLUX=STAGED_SUSPENDED ]] || exit 1
-    [[ $(bash "$bao" "$1" "$2" "$3" "$7" "$8" "$storage" "$5" "$credentials") == RECOVERY_OPENBAO=RESTORED ]] || exit 1
-    exec bash "$worker" "$@" "$credentials"
-  ' _ "$script_dir/stage-recovery-flux.sh" "$script_dir/stage-recovery-openbao.sh" "$workspace/restore-worker" \
-  "$workspace/openbao-storage.json" "$workspace/openbao-handoff" \
+    flux=$1 bao=$2 mail=$3 worker=$4 storage=$5 mail_storage=$6 credentials=$7 expiry=$8
+    shift 8
+    [[ $(bash "$flux" "$1" "$2" "$3" "$4" "$7" "$8") == RECOVERY_FLUX=STAGED_SUSPENDED ]] || { printf "flux\n"; exit 1; }
+    [[ $(bash "$bao" "$1" "$2" "$3" "$7" "$8" "$storage" "$5" "$credentials") == RECOVERY_OPENBAO=RESTORED ]] ||
+      { printf "openbao\n"; exit 1; }
+    rm -f -- "$5/root-token" "$5/unseal-key" "$5/openbao-age" || { printf "handoff_cleanup\n"; exit 1; }
+    if ! mail_result=$(bash "$mail" "$1" "$2" "$3" "$7" "$8" "$mail_storage" "$credentials/kopia-password" "$expiry"); then
+      if [[ "$mail_result" =~ ^RECOVERY_MAIL=REFUSED\ stage=(inputs|media|storage|credential|workload|transfer|restore|finish)$ ]]; then
+        printf "mail_%s\n" "${BASH_REMATCH[1]}"
+      else
+        printf "mail_process\n"
+      fi
+      exit 1
+    fi
+    [[ "$mail_result" == RECOVERY_MAIL=TARGET_MAILBOX_READ ]] || exit 1
+    rm -- "$credentials/kopia-password" && rmdir -- "$credentials" || exit 1
+    proof="${6%/*}/mail-verified"
+    printf "%s\n" "$mail_result" >"$proof" || exit 1
+    exec bash "$worker" "$@" "$proof" >/dev/null
+  ' _ "$script_dir/stage-recovery-flux.sh" "$script_dir/stage-recovery-openbao.sh" "$script_dir/stage-recovery-mail.sh" \
+  "$workspace/restore-worker" "$workspace/openbao-storage.json" "$workspace/mail-storage.json" "$workspace/openbao-handoff" "$deadline" \
   "$target" "$generation" "$candidate" "$media" "$workspace/handoff" "$result" "$workspace/target.json" "$worker_config" \
-  </dev/null >/dev/null 3>&- 9>&- ||
+  </dev/null 3>&- 9>&-) ||
   ! canonical_json "$result" 1024 ||
   ! jq -e --arg target "$target" --arg generation "$generation" '
     . == {schema:1,target_id:$target,generation_sha256:$generation,cluster:"verified",openbao:"verified",mail:"verified",cutover:"held"}
   ' "$result" >/dev/null; then
   remove_workspace || :
-  report operator_review_required
+  if [[ "$worker_notice" =~ ^(flux|openbao|handoff_cleanup|mail_(inputs|media|storage|credential|workload|transfer|restore|finish|process))$ ]]; then
+    printf '{"status":"operator_review_required","generation_sha256":"%s","reason":"%s"}\n' "$generation" "$worker_notice" >&3
+  else
+    report operator_review_required
+  fi
   exit 1
 fi
 remove_workspace || { report operator_review_required; exit 1; }

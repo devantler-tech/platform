@@ -2,6 +2,7 @@
 # Invoked with the synthetic generation prepared by test-recovery-capsule.sh.
 set -euo pipefail
 umask 077
+trap 'printf "Recovery executor fixture failed at line %s\n" "$LINENO" >&2' ERR
 
 [[ $# == 10 ]] || exit 2
 trust=$1 candidate=$2 cutoff=$3 media=$4 generation=$5 volatile=$6
@@ -49,6 +50,12 @@ mkdir "$temp/bin"
 cp -- "$verifier" "$temp/bin/verify-recovery-target"
 cp -- "$flux_kubectl" "$temp/bin/kubectl"
 cp -- "$bao" "$temp/bin/openbao-backup-recovery"
+for name in kopia restore-recovery-kopia verify-email-data-recovery; do
+  pin=$(jq -er --arg name "$name" '.artifacts[] | select(.kind=="tool" and .name==$name) | .sha256' "$candidate/platform-artifacts.json")
+  install -m 700 -- "$media/blobs/sha256/$pin" "$temp/bin/$name"
+done
+mail_image=$(jq -er '.artifacts[] | select(.kind=="image" and .name=="mirror.example.invalid/dr/stalwart") | .sha256' \
+  "$candidate/platform-artifacts.json")
 cat >"$temp/bin/date" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -106,9 +113,10 @@ sign() {
   local start=$1 end=$2 permit_target=$3
   jq -ncjS --arg gen "$generation" --arg target "$permit_target" --arg start "$start" --arg end "$end" \
     --arg worker "$(digest "$runner/restore-worker")" --arg config "$(digest "$runner/aws.config")" \
-    --arg target_config "$(digest "$runner/target.json")" --arg storage "$(digest "$runner/openbao-storage.json")" '
+    --arg target_config "$(digest "$runner/target.json")" --arg storage "$(digest "$runner/openbao-storage.json")" \
+    --arg mail "$(digest "$runner/mail-storage.json")" '
     {aws_config_sha256:$config,expires_at:$end,generation_sha256:$gen,not_before:$start,
-     openbao_storage_sha256:$storage,operation:"restore_isolated",schema:1,
+     mail_storage_sha256:$mail,openbao_storage_sha256:$storage,operation:"restore_isolated",schema:2,
      target_config_sha256:$target_config,target_id:$target,worker_sha256:$worker}
   ' >"$runner/permit.json"
   openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
@@ -124,6 +132,10 @@ prepare() {
     {target_id:$target,schema:1,image:$image,volume:"encrypted-raft",storage_class:"fixture-encrypted",
      claim_uid:"22345678-4321-4321-4321-1234567890ab",volume_uid:"52345678-4321-4321-4321-1234567890ab"}
   ' >"$runner/openbao-storage.json"
+  jq -ncjS --arg target "$target" --arg image "mirror.example.invalid/dr/stalwart@sha256:$mail_image" '
+    {target_id:$target,schema:1,image:$image,volume:"encrypted-mail",storage_class:"fixture-encrypted",
+     claim_uid:"62345678-4321-4321-4321-1234567890ab",volume_uid:"72345678-4321-4321-4321-1234567890ab"}
+  ' >"$runner/mail-storage.json"
   staged="$volatile/bootstrap-$target"
   mkdir -p "$staged/target-api" "$staged/restore-api"
   cp -- "$runner/target.json" "$staged/target.json"
@@ -137,18 +149,18 @@ set -euo pipefail
 [[ $# == 9 && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(stat -f -c '%T' "$5") == tmpfs &&
    ! -e "${7%/*}/target-api" && $(jq -er '.target_id' "$7") == "$1" &&
    $(cat "${8%/*}/client.key") == 'synthetic worker client key' &&
-   $(cat "$5/root-token") == synthetic-private-token-marker && $(cat "$5/unseal-key") == ABCDEFGHIJKLMNOP &&
+   ! -e "$5/root-token" && ! -e "$5/unseal-key" && ! -e "$5/openbao-age" && ! -e "${9%/*}/openbao-handoff" &&
    $(cat "$5/sops-age") == AGE-SECRET-KEY-PQ-1SYNTHETIC && $(cat "$3/openbao.snap") == 'synthetic opaque Raft bytes' &&
    $(cat "$4/platform-source.tar") == 'synthetic platform source bundle' &&
-   $(<"$9/kopia-password") == 'synthetic password from restored OpenBao' &&
-   $(stat -f -c '%T' "$9") == tmpfs && $(stat -c '%a:%h' "$9/kopia-password") == 600:1 ]]
+   $(<"$9") == RECOVERY_MAIL=TARGET_MAILBOX_READ &&
+   $(stat -f -c '%T' "$9") == tmpfs && $(stat -c '%a:%h' "$9") == 600:1 ]]
 jq -e --arg identity "$1-worker" '
   .["current-context"]==$identity and .users[0].name==$identity and
     .users[0].user=={"client-certificate":"client.crt","client-key":"client.key"} and
     .clusters[0].cluster=={server:"https://10.42.0.5:6443","certificate-authority-data":"Zml4dHVyZQ=="}
 ' "$8" >/dev/null
-cat "$5/root-token"
-cat "$5/unseal-key" >&2
+cat "$5/sops-age"
+cat "$5/sops-age" >&2
 [[ "$1" != dr-interrupted ]]
 jq -ncjS --arg target "$1" --arg generation "$2" '
   {schema:1,target_id:$target,generation_sha256:$generation,cluster:"verified",openbao:"verified",mail:"verified",cutover:"held"}' >"$6"
@@ -178,6 +190,9 @@ prepare
 printf '\n' >>"$runner/openbao-storage.json"
 expect_failure "$authorization"
 prepare
+printf '\n' >>"$runner/mail-storage.json"
+expect_failure "$authorization"
+prepare
 target_unverified='{"status":"refused","reason":"target_unverified"}'
 bash "$root/scripts/recovery-kubeconfig.sh" "$staged/target.json" worker >"$staged/restore-api/kubeconfig"
 flux_status=$(env "PATH=$temp/bin:$PATH" "TMPDIR=$volatile" bash "$root/scripts/stage-recovery-flux.sh" "$target" \
@@ -203,6 +218,10 @@ touch "$temp/wrong-openbao-claim"
 expect_failure '{"status":"refused","reason":"openbao_media_unverified"}'
 rm "$temp/wrong-openbao-claim" "$temp/target-reads"
 [[ ! -d "$temp/flux-$target" ]]
+touch "$temp/wrong-mail-claim"
+expect_failure '{"status":"refused","reason":"mail_media_unverified"}'
+rm "$temp/wrong-mail-claim" "$temp/target-reads"
+[[ ! -d "$temp/flux-$target" ]]
 [[ ! -e "$temp/kms-calls" ]]
 [[ ! -e "$runner/state/receipt.json" && ! -e "$temp/target-reads" ]]
 date -u -d '1 second ago' +%s >"$temp/worker-expiry"
@@ -222,13 +241,21 @@ touch "$temp/deny-kms"
 expect_failure '{"status":"refused","reason":"capsule_unavailable"}'
 [[ ! -e "$runner/state/receipt.json" && -e "$staged/target-api/client.key" && -e "$staged/restore-api/client.key" ]]
 rm "$temp/deny-kms"
-[[ $(request 2>&1) == "{\"status\":\"restored_isolated\",\"generation_sha256\":\"$generation\"}" ]]
+if ! response=$(request 2>&1) || [[ "$response" != "{\"status\":\"restored_isolated\",\"generation_sha256\":\"$generation\"}" ]]; then
+  printf '%s\n' 'The complete synthetic recovery did not produce its receipt.' >&2
+  jq -c '{status,reason}' <<<"$response" >&2
+  for checkpoint in post-held openbao mail-policy mail-pod mail-files mail-bound mail-credential-seen mail-receipt mail-finished; do
+    if [[ -e "$temp/flux-$target/$checkpoint" ]]; then printf '%s\n' "$checkpoint" >&2; fi
+  done
+  exit 1
+fi
 [[ $(request 2>&1) == "{\"status\":\"restored_isolated\",\"generation_sha256\":\"$generation\"}" ]]
 jq -e '.status == "restored_isolated"' "$runner/state/receipt.json" >/dev/null
 [[ ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 2 ]]
 [[ $(wc -l <"$temp/target-reads") -eq 2 ]]
 [[ -f "$temp/flux-dr-confirmed/post-held" && -f "$temp/flux-dr-confirmed/openbao" ]]
+[[ -f "$temp/flux-dr-confirmed/mail-finished" && ! -e "$temp/flux-dr-confirmed/mail-pod" ]]
 
 setup dr-interrupted
 prepare
@@ -241,15 +268,36 @@ jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ $(wc -l <"$temp/kms-calls") -eq 3 ]]
 [[ $(wc -l <"$temp/target-reads") -eq 3 ]]
 [[ -f "$temp/flux-dr-interrupted/post-held" && -f "$temp/flux-dr-interrupted/openbao" ]]
+[[ -f "$temp/flux-dr-interrupted/mail-finished" ]]
 
 setup dr-mirror-drift
 prepare
 sign "$start" "$end" "$target"
-expect_failure "$held"
+expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"flux\"}"
 expect_failure "$held"
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ -f "$temp/flux-dr-mirror-drift/source" && ! -e "$temp/flux-dr-mirror-drift/post-held" && ! -e "$temp/flux-dr-mirror-drift/openbao" &&
    ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 4 ]]
+
+setup dr-mail-tamper
+prepare
+sign "$start" "$end" "$target"
+expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"mail_restore\"}"
+expect_failure "$held"
+[[ -f "$temp/flux-$target/mail-pod" && ! -e "$temp/flux-$target/mail-credential-seen" &&
+   ! -e "$temp/flux-$target/mail-finished" ]]
+jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
+[[ $(wc -l <"$temp/kms-calls") -eq 5 ]]
+
+setup dr-mail-replaced
+prepare
+sign "$start" "$end" "$target"
+expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"mail_restore\"}"
+expect_failure "$held"
+[[ -f "$temp/flux-$target/mail-stream-ready" && ! -e "$temp/flux-$target/mail-credential-seen" &&
+   ! -e "$temp/flux-$target/mail-finished" ]]
+jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
+[[ $(wc -l <"$temp/kms-calls") -eq 6 ]]
 [[ -z $(find "$volatile" -maxdepth 1 -name 'recovery-run.*' -print) ]]
-printf 'Recovery executor approval, suspended Flux, bound OpenBao restore and safe retry checks passed.\n'
+printf 'Recovery executor approval, suspended Flux, bound OpenBao and mail restore, and safe retry checks passed.\n'
