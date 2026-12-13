@@ -699,14 +699,6 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		scope                            directCreateScope
 		want                             bool
 	}{
-		{http.MethodPost, rustFSPods, dry, "application/json", "cnpg-stream:ate-system", true},
-		{http.MethodPost, "/api/v1/namespaces/kagent/pods", dry, "application/json", "cnpg-stream:kagent", true},
-		{http.MethodPost, rustFSPods, dry, "application/json", "cnpg-stream:kagent", false},
-		{http.MethodPost, "/api/v1/namespaces/kagent/pods", dry, "application/json", "cnpg-stream:ate-system", false},
-		{http.MethodPost, "/api/v1/namespaces/kagent/pods", "", "application/json", "cnpg-stream:kagent", false},
-		{http.MethodPost, "/api/v1/namespaces/kagent/persistentvolumeclaims", dry, "application/json", "cnpg-stream:kagent", false},
-		{http.MethodPatch, volumes, dry, "application/json-patch+json", "cnpg-stream:kagent", false},
-		{http.MethodPost, rustFSPods, "?dryRun=All&dryRun=", "application/json", "cnpg-stream:ate-system", false},
 		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", auditScope, true},
 		{http.MethodPost, auditNamespace + "/pods", "", "application/json", auditScope, false},
 		{http.MethodPost, auditNamespace + "/persistentvolumeclaims", dry, "application/json", auditScope, false},
@@ -807,6 +799,14 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		{http.MethodPost, "/api/v1/namespaces/observability/pods", dry, "application/json", directWeddingCreate, false},
 		{http.MethodPost, pods, dry, "application/json", directWeddingCreate, false},
 		{http.MethodPatch, "/api/v1/namespaces/wedding-app/pods/named", dry, "application/json-patch+json", directWeddingCreate, false},
+		{http.MethodPost, rustFSPods, dry, "application/json", directSubstrateStream, true},
+		{http.MethodPost, "/api/v1/namespaces/kagent/pods", dry, "application/json", directKagentStream, true},
+		{http.MethodPost, rustFSPods, dry, "application/json", directKagentStream, false},
+		{http.MethodPost, "/api/v1/namespaces/kagent/pods", dry, "application/json", directSubstrateStream, false},
+		{http.MethodPost, "/api/v1/namespaces/kagent/pods", "", "application/json", directKagentStream, false},
+		{http.MethodPost, "/api/v1/namespaces/kagent/persistentvolumeclaims", dry, "application/json", directKagentStream, false},
+		{http.MethodPatch, volumes, dry, "application/json-patch+json", directKagentStream, false},
+		{http.MethodPost, rustFSPods, "?dryRun=All&dryRun=", "application/json", directSubstrateStream, false},
 	} {
 		const host = "203.0.113.10:6443"
 		calls := 0
