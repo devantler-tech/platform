@@ -1,7 +1,7 @@
 ---
 # Least-privilege RBAC for the cloudflare tenant's ServiceAccount: apply verbs
-# over the provider's zone setting and bot management kinds and over
-# DNSEndpoints, in this namespace only. The ClusterProviderConfig and its token
+# over the provider's zone setting, bot management and DNS record kinds and
+# over DNSEndpoints, in this namespace only. The ClusterProviderConfig and its token
 # ExternalSecret are applied by the platform, not by this SA. The DNSEndpoint
 # can only hold the records restrict-explicit-dns-records admits for this
 # namespace. `delete` is the prune grant: a resource removed from
@@ -21,6 +21,7 @@ rules:
     resources:
       - zonesettings
       - botmanagements
+      - dnsrecords
     verbs: [get, list, watch, create, update, patch, delete]
   - apiGroups:
       - externaldns.k8s.io
