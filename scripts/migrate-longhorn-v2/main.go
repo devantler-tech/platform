@@ -504,7 +504,12 @@ func main() {
 	}
 	if operation == observeCNPGStreamingRecoveryOperation {
 		c := client{run: execute, context: "admin@prod"}
-		binding, err := readCNPGStreamingRecoverySource(ctx, c, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_SHA"))
+		source, err := verifiedCNPGStreamingExecutionSource(ctx, c, os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		binding, err := readCNPGStreamingRecoverySource(ctx, c, os.Getenv("LONGHORN_V2_DATABASE"), source)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -520,8 +525,12 @@ func main() {
 	if operation == copyCNPGStreamingRecoveryOperation {
 		confirmation, node, _ := authorizeCNPGStreamingRecoveryCopy(os.Getenv)
 		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
-		if err := copyCNPGStreamingRecovery(ctx, c, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_RUN_ID"),
-			os.Getenv("GITHUB_SHA"), confirmation, node); err != nil {
+		source, err := verifiedCNPGStreamingExecutionSource(ctx, c, os.Getenv)
+		if err == nil {
+			err = copyCNPGStreamingRecovery(ctx, c, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_RUN_ID"), source,
+				os.Getenv("GITHUB_SHA"), confirmation, node)
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -531,7 +540,11 @@ func main() {
 	if operation == retireUnstartedCNPGStreamOperation {
 		prior, _ := authorizeCNPGUnstartedRecovery(os.Getenv)
 		c := client{run: execute, context: "admin@prod"}
-		if err := retireUnstartedCNPGStreamingRecovery(ctx, c, os.Getenv("GITHUB_SHA"), os.Getenv("GITHUB_RUN_ID"), prior); err != nil {
+		source, err := verifiedCNPGStreamingExecutionSource(ctx, c, os.Getenv)
+		if err == nil {
+			err = retireUnstartedCNPGStreamingRecovery(ctx, c, source, os.Getenv("GITHUB_RUN_ID"), prior)
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
