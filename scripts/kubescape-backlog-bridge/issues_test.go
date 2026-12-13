@@ -1301,6 +1301,22 @@ func TestTruncatedBodyIsStable(t *testing.T) {
 	}
 }
 
+func createRecordedIssue(t *testing.T, commands *[][]string) *ghStore {
+	t.Helper()
+
+	store := &ghStore{repo: "o/r", run: func(a ...string) ([]byte, error) {
+		*commands = append(*commands, a)
+
+		return []byte("https://github.com/o/r/issues/7\n"), nil
+	}}
+
+	if _, err := store.create("t", "b"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	return store
+}
+
 // TestFirstCreateProvisionsEveryLabelItApplies covers a failure that only ever
 // appears on a repository this command has never run against — which is exactly
 // when nobody is watching. `gh issue create --label` associates an existing
@@ -1314,16 +1330,7 @@ func TestTruncatedBodyIsStable(t *testing.T) {
 // adding a label to create silently broke the guarantee and kept the test green.
 func TestFirstCreateProvisionsEveryLabelItApplies(t *testing.T) {
 	var args [][]string
-
-	store := &ghStore{repo: "o/r", run: func(a ...string) ([]byte, error) {
-		args = append(args, a)
-
-		return []byte("https://github.com/o/r/issues/7\n"), nil
-	}}
-
-	if _, err := store.create("t", "b"); err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	store := createRecordedIssue(t, &args)
 
 	if len(args) != len(createLabels)+1 {
 		t.Fatalf("want one label call per createLabels entry then a create, got %v", args)
@@ -1825,27 +1832,32 @@ func TestRacedLegacyCreateUnderPartialInputWithholdsMigration(t *testing.T) {
 	}
 }
 
+func requireRacedCreateRefusal(t *testing.T, th theme, title, body string, wantErr error) {
+	t.Helper()
+
+	store := &racingStore{filedByTheOtherRun: []backlogEntry{{
+		Number: 7,
+		Title:  title,
+		Body:   body,
+		Open:   true,
+	}}}
+
+	err := reconcile([]theme{th}, []surface{surfacePosture}, true, nil, store, &bytes.Buffer{})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("want %v, got %v; calls=%v", wantErr, err, store.calls)
+	}
+	for _, call := range store.calls {
+		if strings.HasPrefix(call, "create:") {
+			t.Errorf("reconcile issued a create after rejecting the raced entry: %v", store.calls)
+		}
+	}
+}
+
 func TestRacedLegacyCreateWithDifferentTitleIsRefused(t *testing.T) {
 	th := postureTheme("C-0016", "apps/Deployment/web")
 	legacyBody := strings.Replace(renderBody(th),
 		"<!-- "+identityMarker+th.Identity()+" -->\n", "", 1)
-	store := &racingStore{filedByTheOtherRun: []backlogEntry{{
-		Number: 7,
-		Title:  "different legacy theme",
-		Body:   legacyBody,
-		Open:   true,
-	}}}
-
-	var out bytes.Buffer
-	err := reconcile([]theme{th}, []surface{surfacePosture}, true, nil, store, &out)
-	if !errors.Is(err, errCollidingEntryIdentity) {
-		t.Fatalf("want errCollidingEntryIdentity, got %v; calls=%v", err, store.calls)
-	}
-	for _, c := range store.calls {
-		if strings.HasPrefix(c, "create:") {
-			t.Errorf("created through a raced legacy title collision: %v", store.calls)
-		}
-	}
+	requireRacedCreateRefusal(t, th, "different legacy theme", legacyBody, errCollidingEntryIdentity)
 }
 
 func TestRacedCreateWithCollidingIdentityIsRefused(t *testing.T) {
@@ -1855,46 +1867,14 @@ func TestRacedCreateWithCollidingIdentityIsRefused(t *testing.T) {
 		collidingIdentity = th.Identity()[:len(th.Identity())-1] + "1"
 	}
 
-	store := &racingStore{filedByTheOtherRun: []backlogEntry{{
-		Number: 7,
-		Title:  renderTitle(th),
-		Body: strings.Replace(renderBody(th),
-			th.Identity(), collidingIdentity, 1),
-		Open: true,
-	}}}
-
-	var out bytes.Buffer
-	err := reconcile([]theme{th}, []surface{surfacePosture}, true, nil, store, &out)
-	if !errors.Is(err, errCollidingEntryIdentity) {
-		t.Fatalf("want errCollidingEntryIdentity, got %v; calls=%v", err, store.calls)
-	}
-	for _, c := range store.calls {
-		if strings.HasPrefix(c, "create:") {
-			t.Errorf("created through a raced full-identity collision: %v", store.calls)
-		}
-	}
+	body := strings.Replace(renderBody(th), th.Identity(), collidingIdentity, 1)
+	requireRacedCreateRefusal(t, th, renderTitle(th), body, errCollidingEntryIdentity)
 }
 
 func TestRacedCreateWithMalformedIdentityIsRefused(t *testing.T) {
 	th := postureTheme("C-0016", "apps/Deployment/web")
-	store := &racingStore{filedByTheOtherRun: []backlogEntry{{
-		Number: 7,
-		Title:  renderTitle(th),
-		Body: strings.Replace(renderBody(th),
-			th.Identity(), "not-a-sha256-digest", 1),
-		Open: true,
-	}}}
-
-	var out bytes.Buffer
-	err := reconcile([]theme{th}, []surface{surfacePosture}, true, nil, store, &out)
-	if !errors.Is(err, errMalformedIdentity) {
-		t.Fatalf("want errMalformedIdentity, got %v; calls=%v", err, store.calls)
-	}
-	for _, c := range store.calls {
-		if strings.HasPrefix(c, "create:") {
-			t.Errorf("created through a malformed raced identity: %v", store.calls)
-		}
-	}
+	body := strings.Replace(renderBody(th), th.Identity(), "not-a-sha256-digest", 1)
+	requireRacedCreateRefusal(t, th, renderTitle(th), body, errMalformedIdentity)
 }
 
 func TestRacedCreateWithUnreadableFingerprintIsRefused(t *testing.T) {
@@ -1916,22 +1896,7 @@ func TestRacedCreateWithUnreadableFingerprintIsRefused(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			store := &racingStore{filedByTheOtherRun: []backlogEntry{{
-				Number: 7,
-				Title:  renderTitle(th),
-				Body:   tc.body,
-				Open:   true,
-			}}}
-
-			err := reconcile([]theme{th}, []surface{surfacePosture}, true, nil, store, &bytes.Buffer{})
-			if !errors.Is(err, tc.want) {
-				t.Fatalf("want %v, got %v; calls=%v", tc.want, err, store.calls)
-			}
-			for _, c := range store.calls {
-				if strings.HasPrefix(c, "create:") {
-					t.Errorf("created through a raced unreadable fingerprint: %v", store.calls)
-				}
-			}
+			requireRacedCreateRefusal(t, th, renderTitle(th), tc.body, tc.want)
 		})
 	}
 }
@@ -1976,16 +1941,7 @@ func TestRacedEntryWithContradictoryIdentityIsRefusedBeforeUnrelatedCreate(t *te
 // added.
 func TestForcedLabelProvisioningPinsItsColour(t *testing.T) {
 	var args [][]string
-
-	store := &ghStore{repo: "o/r", run: func(a ...string) ([]byte, error) {
-		args = append(args, a)
-
-		return []byte("https://github.com/o/r/issues/7\n"), nil
-	}}
-
-	if _, err := store.create("t", "b"); err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	createRecordedIssue(t, &args)
 
 	var forced [][]string
 

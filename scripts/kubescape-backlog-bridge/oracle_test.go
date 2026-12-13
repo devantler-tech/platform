@@ -3,28 +3,15 @@ package main
 import (
 	"bytes"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 )
-
-func writeOracleFixture(t *testing.T, exceptionJSON, postureJSON string) (string, string) {
-	t.Helper()
-
-	dir := t.TempDir()
-	exceptionsPath := filepath.Join(dir, "exceptions.json")
-	posturePath := filepath.Join(dir, "posture.json")
-	writeRaw(t, exceptionsPath, exceptionJSON)
-	writeBare(t, posturePath, postureJSON)
-
-	return exceptionsPath, posturePath
-}
 
 // The production break this catches is reporting a finding as excepted while
 // leaving policies= blank. An unnamed policy cannot provide the audit identity
 // oracle mode exists to expose, so the artifact must be rejected instead.
 func TestOracleRejectsAnUnnamedMatchingPolicy(t *testing.T) {
-	exceptionsPath, posturePath := writeOracleFixture(t,
+	exceptionsPath, posturePath := writeExceptionAndPostureFixture(t,
 		exceptionsDoc(policyDoc("", []string{"C-0016"}, `{"kind":"^Job$"}`)),
 		postureDoc("app", "Job", "nightly", map[string]string{"C-0016": "failed"}),
 	)
@@ -46,7 +33,7 @@ func TestOracleRejectsAnUnnamedMatchingPolicy(t *testing.T) {
 // never identifies which declared policy made that decision. An aggregate
 // suppression count cannot verify one exception or support a local ablation.
 func TestOracleNamesTheMatchingException(t *testing.T) {
-	exceptionsPath, posturePath := writeOracleFixture(t,
+	exceptionsPath, posturePath := writeExceptionAndPostureFixture(t,
 		exceptionsDoc(policyDoc("batch-workloads", []string{"C-0016"}, `{"kind":"^Job$"}`)),
 		postureDoc("app", "Job", "nightly", map[string]string{"C-0016": "failed"}),
 	)
@@ -70,11 +57,11 @@ func TestOracleNamesTheMatchingException(t *testing.T) {
 // the policy locally must change the answer for the exact same raw finding.
 func TestOracleAblationChangesTheAnswer(t *testing.T) {
 	posture := postureDoc("app", "Job", "nightly", map[string]string{"C-0016": "failed"})
-	matchingPath, posturePath := writeOracleFixture(t,
+	matchingPath, posturePath := writeExceptionAndPostureFixture(t,
 		exceptionsDoc(policyDoc("batch-workloads", []string{"C-0016"}, `{"kind":"^Job$"}`)),
 		posture,
 	)
-	ablatedPath, _ := writeOracleFixture(t,
+	ablatedPath, _ := writeExceptionAndPostureFixture(t,
 		exceptionsDoc(policyDoc("unrelated", []string{"C-0999"}, `{"kind":"^Job$"}`)),
 		posture,
 	)
@@ -117,7 +104,7 @@ func TestOracleMatchesWorkloadKindLabelInsteadOfWLID(t *testing.T) {
 		`"spec":{"wlid":"wlid://cluster-app/namespace-app/deployment-nightly",`,
 		1,
 	)
-	exceptionsPath, posturePath := writeOracleFixture(t,
+	exceptionsPath, posturePath := writeExceptionAndPostureFixture(t,
 		exceptionsDoc(policyDoc("batch-workloads", []string{"C-0016"}, `{"kind":"^Job$"}`)),
 		posture,
 	)
@@ -137,7 +124,7 @@ func TestOracleMatchesWorkloadKindLabelInsteadOfWLID(t *testing.T) {
 // Oracle mode is opt-in. The default report remains the backlog view rather
 // than exposing per-finding policy decisions in every ordinary run.
 func TestDefaultReportDoesNotEmitOracleRows(t *testing.T) {
-	exceptionsPath, posturePath := writeOracleFixture(t,
+	exceptionsPath, posturePath := writeExceptionAndPostureFixture(t,
 		exceptionsDoc(policyDoc("batch-workloads", []string{"C-0016"}, `{"kind":"^Job$"}`)),
 		postureDoc("app", "Job", "nightly", map[string]string{"C-0016": "failed"}),
 	)
