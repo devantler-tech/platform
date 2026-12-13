@@ -243,10 +243,7 @@ wait_testkube_result() {
 run_public_testkube() {
   local endpoint="$testkube_api/test-workflows/$testkube_workflow/executions" id prior response
   prior=$(testkube_request get --raw "$endpoint?tagSelector=deployment-id%3D$deployment_id&pageSize=10") || return 1
-  jq -es --arg revision "$testkube_revision" --arg deploy "$deployment_id" '
-    length == 1 and (.[0].results | type == "array" and length < 10 and
-      all(.[]; .tags["deployment-id"] == $deploy and .tags["flux-revision"] != $revision))
-  ' <<<"$prior" >/dev/null 2>&1 || return 1
+  jq -es 'length == 1 and .[0].results == []' <<<"$prior" >/dev/null 2>&1 || return 1
   jq -cn --arg revision "$testkube_revision" --arg deploy "$deployment_id" \
     --arg domain "$domain" --arg releases "$expected_releases" --arg publisher "$expected_publisher" '
     {tags:{origin:"protected-deploy","flux-revision":$revision,"deployment-id":$deploy},

@@ -222,6 +222,8 @@ if [[ "$namespace" == testkube ]]; then
       if [[ "${MODE:-}" == existing-execution ]]; then
         jq -c '{results:[{name:"platform-data-product-e2e-1",
           tags:{"deployment-id":"100-1","flux-revision":.status.lastAppliedRevision}}]}' "$FIXTURE/apps-tests.json"
+      elif [[ "${MODE:-}" == existing-other-revision ]]; then
+        printf '{"results":[{"tags":{"deployment-id":"100-1","flux-revision":"latest@sha256:%064d"}}]}\n' 0
       else
         printf '{"results":[]}\n'
       fi ;;
@@ -683,13 +685,15 @@ jq -e '.testkubeExecution == "1234567890abcdefabcdefab"' "${scratch}/receipt-htt
 jq -e '.httpStatus == 503 and .curlExit == 0' "${scratch}/receipt-http-failure/stdout" >/dev/null ||
   fail 'HTTP refusal lost its numeric status or curl exit'
 [[ $(wc -l <"${scratch}/receipt-http-failure/urls") -eq 1 ]] || fail 'HTTP refusal was retried'
-for mode in existing-execution lost-response wrong-execution stale-receipt; do
+for mode in existing-execution existing-other-revision lost-response wrong-execution stale-receipt; do
   run_case "$mode" fail "$mode" 15
   jq -e '.failure == "public_contract_incomplete"' "${scratch}/$mode/stdout" >/dev/null ||
     fail "$mode: the gate accepted an execution it could not bind"
 done
 [[ ! -e "${scratch}/existing-execution/testkube-submissions" ]] ||
   fail 'an existing execution was submitted again'
+[[ ! -e "${scratch}/existing-other-revision/testkube-submissions" ]] ||
+  fail 'a deployment with an existing execution submitted another after a revision change'
 [[ -s "${scratch}/lost-response/testkube-submissions" ]] ||
   fail 'the ambiguous response fixture never submitted'
 mkdir "${scratch}/stale-stage"
