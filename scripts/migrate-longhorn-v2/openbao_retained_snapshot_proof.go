@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -42,11 +43,22 @@ func observeRetainedOpenBaoSnapshotMetadata(ctx context.Context, c client, geten
 	if err := verifyRetainedOpenBaoRecovery(ctx, c, proof); err != nil {
 		return "", err
 	}
-	_, size, err := readRetainedOpenBaoSnapshotMetadata(ctx, c, nil, getenv("HCLOUD_TOKEN"), getenv("GITHUB_SHA"))
+	source := getenv("GITHUB_SHA")
+	metadata, err := readRetainedOpenBaoSnapshotMetadata(ctx, c, nil, getenv("HCLOUD_TOKEN"), source)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("RETAINED_OPENBAO_SNAPSHOT=VERIFIED provider=DETACHED reclaim=RETAIN v2Writer=VERIFIED offsiteRecovery=VERIFIED sizeGiB=%d writes=0", size>>30), nil
+	return fmt.Sprintf("RETAINED_OPENBAO_SNAPSHOT=VERIFIED provider=DETACHED reclaim=RETAIN gitOpsOwner=ABSENT v2Writer=VERIFIED offsiteRecovery=VERIFIED sizeGiB=%d digest=%s writes=0",
+		metadata.Bytes>>30, retainedOpenBaoSnapshotDigest(source, proof, metadata)), nil
+}
+
+func retainedOpenBaoSnapshotDigest(source string, proof retainedOpenBaoProof, metadata retainedOpenBaoSnapshotMetadata) string {
+	raw, _ := json.Marshal(struct {
+		Source string
+		Proof  retainedOpenBaoProof
+		Disk   retainedOpenBaoSnapshotMetadata
+	}{source, proof, metadata})
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
 func verifyRetainedOpenBaoRecovery(ctx context.Context, c client, proof retainedOpenBaoProof) error {
