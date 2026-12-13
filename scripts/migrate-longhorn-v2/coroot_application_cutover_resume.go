@@ -3,10 +3,18 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
+
+// corootApplicationResumePaths is the pathspec checked for differences across
+// source revisions. The recovery command consumes only Git's exit status.
+//
+//go:embed coroot_application_resume_paths.txt
+var corootApplicationResumePaths string
 
 func corootApplicationResumeScope(r corootApplicationCutoverRecord) (string, error) {
 	if !r.valid() || r.Phase == "serving-v2" || r.Rollback == "original-serving" {
@@ -129,10 +137,8 @@ func verifyCorootApplicationResumeInputs(ctx context.Context, c client, previous
 	if _, err := c.run(ctx, nil, "git", "merge-base", "--is-ancestor", previous, current); err != nil {
 		return errors.Join(err, errCorootApplicationCutover)
 	}
-	_, err := c.run(ctx, nil, "git", "diff", "--quiet", "--no-ext-diff", previous, current, "--",
-		".github/workflows/prepare-longhorn-v2-node.yaml", ".github/scripts", "scripts/migrate-longhorn-v2", "internal", "go.mod", "go.sum",
-		"k8s/clusters", "k8s/bases/infrastructure/cluster-policies", "k8s/bases/infrastructure/coroot", "k8s/bases/infrastructure/controllers",
-		"k8s/providers/hetzner/infrastructure", "ksail.prod.yaml")
+	_, err := c.run(ctx, nil, "git", append([]string{"diff", "--quiet", "--no-ext-diff", previous, current, "--"},
+		strings.Fields(corootApplicationResumePaths)...)...)
 	if err != nil {
 		return errors.Join(err, errCorootApplicationCutover)
 	}
