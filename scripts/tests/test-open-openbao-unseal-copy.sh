@@ -26,8 +26,12 @@ key_c="$(printf '%s%s' 'QwErTyUiOpAsDfGhJkLzXcVbNm' '0123456789+/QwErT=')"
 root_a='s.RootTokenFixture0123'
 root_b='s.RootTokenFixture4567'
 root_c='s.RootTokenFixture8901'
-recipient='age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
-other_recipient='age1zyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
+# Synthetic post-quantum recipients: "age1pq1" and 1952 characters of the
+# recipient alphabet, 1959 in all, the length of an ML-KEM-768 + X25519 key.
+pq_recipient() { printf 'age1pq1%s' "$(printf "%1952s" "" | tr ' ' "$1")"; }
+recipient=$(pq_recipient q)
+other_recipient=$(pq_recipient z)
+classic_recipient='age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
 endpoint='https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com'
 
 fake="$tmp/fake"
@@ -84,11 +88,19 @@ case $verb in
   *) exit 3 ;;
 esac
 EOF
+# One recipient per key in the file, as age-keygen -y prints them; the test
+# key stands for the current recovery key and the -PREVIOUS one for the key it
+# replaced.
 cat >"$bin/age-keygen" <<'EOF'
 #!/usr/bin/env bash
-[[ $1 == -y ]] || exit 3
-[[ $(cat "$2") == AGE-SECRET-KEY-TEST ]] && printf '%s\n' "$FAKE_IDENTITY_RECIPIENT" && exit 0
-exit 1
+[[ $1 == -y && -s $2 ]] || exit 3
+while IFS= read -r key; do
+  case $key in
+    AGE-SECRET-KEY-TEST) printf '%s\n' "$FAKE_IDENTITY_RECIPIENT" ;;
+    AGE-SECRET-KEY-TEST-PREVIOUS) printf '%s\n' "${FAKE_PREVIOUS_RECIPIENT:?}" ;;
+    *) exit 1 ;;
+  esac
+done <"$2"
 EOF
 # The fake lock is the recipient on the first line and the base64 of the plain
 # bytes below it; only an identity for that recipient opens it.
@@ -101,7 +113,8 @@ case $1 in
     ;;
   --decrypt)
     [[ $2 == --identity && $4 == --output && $# == 6 ]] || exit 3
-    [[ $(head -n 1 "$6") == "$(age-keygen -y "$3")" ]] || exit 1
+    recipients=$(age-keygen -y "$3") || exit 1
+    grep -qxF -- "$(head -n 1 "$6")" <<<"$recipients" || exit 1
     tail -n +2 "$6" | base64 -d >"$5" 2>/dev/null || exit 1
     ;;
   *) exit 3 ;;
@@ -131,7 +144,7 @@ run() {
   shift
   set +e
   env PATH="$bin:$PATH" FAKE_DIR="$fake" FAKE_IDENTITY_RECIPIENT="${identity_recipient:-$recipient}" \
-    RECOVERY_R2_ACCESS_KEY_ID=access RECOVERY_R2_SECRET_ACCESS_KEY=secret \
+    FAKE_PREVIOUS_RECIPIENT="$other_recipient" RECOVERY_R2_ACCESS_KEY_ID=access RECOVERY_R2_SECRET_ACCESS_KEY=secret \
     OPENBAO_RECOVERY_AGE_KEY=AGE-SECRET-KEY-TEST "$@" \
     bash "$repo/scripts/open-openbao-unseal-copy.sh" "$work" "$cutoff" >"$tmp/out" 2>&1
   status=$?
@@ -242,6 +255,20 @@ refused recovery-key 'a GitHub key for another recipient must be refused'
 craft 20260401-000000 "$(pair "$root_c" "$key_c")" "$other_recipient"
 run 20260401-000000
 refused open 'a copy locked to another recipient must stop the run'
+# While the recovery key is replaced, the previous key stands beside it, so a
+# snapshot taken before the replacement still opens its copy.
+run 20260401-000000 OPENBAO_RECOVERY_AGE_KEY=$'AGE-SECRET-KEY-TEST\n# previous\n\nAGE-SECRET-KEY-TEST-PREVIOUS\r\n'
+opened 20260401-000000 "$key_c" "$root_c" 'the previous key beside the current one must open a copy locked to it'
+run 20260401-000000 OPENBAO_RECOVERY_AGE_KEY=AGE-SECRET-KEY-TEST-PREVIOUS
+refused recovery-key 'the previous key alone must be refused'
+run 20260401-000000 OPENBAO_RECOVERY_AGE_KEY=$'AGE-SECRET-KEY-TEST\nAGE-SECRET-KEY-TEST'
+refused recovery-key 'the current key given twice must be refused'
+run 20260401-000000 OPENBAO_RECOVERY_AGE_KEY=$'AGE-SECRET-KEY-TEST\nnot a key'
+refused recovery-key 'a line that is not a key must be refused'
+run 20260401-000000 OPENBAO_RECOVERY_AGE_KEY=$'AGE-SECRET-KEY-TEST\nAGE-SECRET-KEY-UNREADABLE'
+refused recovery-key 'a key age cannot read must be refused'
+run 20260401-000000 OPENBAO_RECOVERY_AGE_KEY=$'# only a comment\n'
+refused recovery-key 'a recovery key with no key in it must be refused'
 printf 'garbage' >"$store/20260402-000000.age"
 run 20260402-000000
 refused open 'an undecryptable copy must stop the run'
@@ -298,6 +325,16 @@ refused configuration 'the shared bucket must never be read for the copy'
 write_config "$endpoint" platform-recovery ''
 run 20260101-000000
 refused configuration 'a missing recipient must stop the run'
+# Only a post-quantum recipient is opened with, even when the key matches it.
+write_config "$endpoint" platform-recovery "$classic_recipient"
+identity_recipient="$classic_recipient" run 20260101-000000
+refused configuration 'a classic recipient must stop the run'
+write_config "$endpoint" platform-recovery "${recipient}q"
+identity_recipient="${recipient}q" run 20260101-000000
+refused configuration 'a recipient of the wrong length must stop the run'
+write_config "$endpoint" platform-recovery "${recipient%q}b"
+identity_recipient="${recipient%q}b" run 20260101-000000
+refused configuration 'a recipient outside the alphabet must stop the run'
 write_config
 run 20260101-000000
 opened 20260101-000000 "$key_a" "$root_a" 'the restored configuration must open the copy again'
