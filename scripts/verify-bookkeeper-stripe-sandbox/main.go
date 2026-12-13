@@ -22,7 +22,7 @@ import (
 
 const (
 	bookkeeperRepo = "devantler-tech/bookkeeper"
-	candidate      = "f5c822b2ebbe225aae78b551b44f4b712b1efada"
+	candidate      = "ba435e1d0f5a88d5f132ab53e95ee011571fa0d5"
 	workflowRef    = "devantler-tech/platform/.github/workflows/verify-bookkeeper-stripe-sandbox.yaml@refs/heads/main"
 	projection     = "bookkeeper-stripe-sandbox"
 	keyName        = "stripe-sandbox-api-key"
