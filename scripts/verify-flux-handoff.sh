@@ -4,7 +4,7 @@
 set -euo pipefail
 
 if [[ ($# != 2 && $# != 3) || ("$1" != before-publish && "$1" != after-reconcile) ]]; then
-  printf 'Usage: %s <before-publish|after-reconcile> <snapshot-file> [agents|infrastructure-tenants|stalwart]\n' "$0" >&2
+  printf 'Usage: %s <before-publish|after-reconcile> <snapshot-file> [agents|infrastructure-tenants]\n' "$0" >&2
   exit 2
 fi
 
@@ -299,7 +299,6 @@ fi
 case "${3:-agents}" in
   agents) cohorts=(kagent-crds substrate-crds agents) ;;
   infrastructure-tenants) cohorts=(infrastructure-tenants openbao-provider-credentials) ;;
-  stalwart) cohorts=(stalwart) ;;
   *)
     printf "Unknown Flux handoff group\n" >&2
     exit 2
@@ -307,7 +306,6 @@ case "${3:-agents}" in
 esac
 
 for cohort in "${cohorts[@]}"; do
-  retired_owner=''
   case "${cohort}" in
     kagent-crds)
       source=k8s/bases/infrastructure/controllers/kagent
@@ -334,25 +332,7 @@ for cohort in "${cohorts[@]}"; do
       stage=infrastructure
       previous_owner=infrastructure-tenants
       ;;
-    stalwart)
-      source=k8s/providers/hetzner/infrastructure/services
-      stage=infrastructure-services
-      retired_owner=infrastructure-stalwart
-      # The mail server already belongs to Stalwart. Its access policies and
-      # roles previously belonged to the infrastructure tenant stage.
-      previous_owner=infrastructure-tenants
-      ;;
   esac
-  if [[ "${cohort}" == stalwart && "${phase}" == before-publish ]]; then
-    kubectl --context admin@prod --request-timeout=10s -n flux-system \
-      get kustomizations.kustomize.toolkit.fluxcd.io -o json |
-      jq -e --arg old "${retired_owner}" --arg new "${stage}" '
-        [.items[] | select(.metadata.name == $old or .metadata.name == $new)] |
-        length == 1 and all(.[]; .metadata.deletionTimestamp == null and .spec.deletionPolicy == "Orphan")' >/dev/null || {
-      printf 'The mail inventory is not protected for handoff\n' >&2
-      exit 1
-    }
-  fi
   if [[ "${phase}" == after-reconcile && "${cohort}" != substrate-crds ]]; then
     kubectl --context admin@prod -n flux-system wait "kustomization/${stage}" \
       --for="jsonpath={.status.lastAppliedRevision}=latest@${PLATFORM_MANIFEST_DIGEST}" --timeout=5m
@@ -360,19 +340,15 @@ for cohort in "${cohorts[@]}"; do
   fi
   : >"${work}/handoff-inventories"
   if [[ "${phase}" == after-reconcile && ("${cohort}" == infrastructure-tenants ||
-    "${cohort}" == openbao-provider-credentials || "${cohort}" == stalwart) ]]; then
+    "${cohort}" == openbao-provider-credentials) ]]; then
     # A new owner label can appear before the old Kustomization drops its entry.
     # Read both settled inventories for this revision alongside other possible owners.
     revision="latest@${PLATFORM_MANIFEST_DIGEST}"
-    if [[ -n "${retired_owner}" ]]; then
-      kubectl --context admin@prod -n flux-system wait "kustomization/${retired_owner}" --for=delete --timeout=5m
-    fi
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" \
       --for="jsonpath={.status.lastAppliedRevision}=${revision}" --timeout=5m
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" --for=condition=Ready --timeout=5m
     kubectl --context admin@prod --request-timeout=10s -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io -o json |
-      jq -er --arg revision "${revision}" --arg stage "${stage}" --arg previous "${previous_owner}" \
-        --arg retired "${retired_owner}" '
+      jq -er --arg revision "${revision}" --arg stage "${stage}" --arg previous "${previous_owner}" '
         def settled($name):
           [.items[] | select(.metadata.name == $name)] |
           length == 1 and all(.[];
@@ -381,7 +357,7 @@ for cohort in "${cohorts[@]}"; do
             .status.observedGeneration == $generation and .status.lastAppliedRevision == $revision and
             any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $generation) and
             (.status.inventory.entries | type == "array"));
-        if settled($stage) and settled($previous) and all(.items[]; .metadata.name != $retired) then
+        if settled($stage) and settled($previous) then
           .items[] | .metadata.name as $owner | .status.inventory.entries[]? | [$owner, .id] | @tsv
         else error("the handoff inventories have not reconciled the deployed revision") end
       ' >"${work}/handoff-inventories"
@@ -400,7 +376,7 @@ for cohort in "${cohorts[@]}"; do
         # The controllers aggregate supplies this annotation to both CRD bundles.
         desired_protection=disabled
         ;;
-      infrastructure-tenants | openbao-provider-credentials | stalwart)
+      infrastructure-tenants | openbao-provider-credentials)
         if [[ "${desired_protection}" != disabled ]]; then
           printf 'Missing rendered pruning protection for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
           exit 1
@@ -462,7 +438,7 @@ for cohort in "${cohorts[@]}"; do
       fi
     elif [[ "${owner_namespace}" != flux-system ||
       ("${owner}" != "${stage}" && ("${phase}" != before-publish ||
-      ("${owner}" != "${previous_owner}" && (-z "${retired_owner}" || "${owner}" != "${retired_owner}")))) ]]; then
+      "${owner}" != "${previous_owner}")) ]]; then
       printf 'Unexpected Flux owner for %s %s/%s during %s\n' "${kind}" "${namespace}" "${name}" "${phase}" >&2
       exit 1
     fi

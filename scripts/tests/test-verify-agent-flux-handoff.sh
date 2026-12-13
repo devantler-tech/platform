@@ -16,7 +16,7 @@ revision="latest@${PLATFORM_MANIFEST_DIGEST}"
 pruning='{kustomize.toolkit.fluxcd.io/prune: disabled}'
 case "${1}" in
   kustomize)
-    if [[ "${2}" == */tenants || "${2}" == */services ]]; then
+    if [[ "${2}" == */tenants ]]; then
       if [[ "${ADOPTION_CASE}" == handoff-no-rendered-protection ]]; then pruning='{}'; fi
       printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {namespace: example, name: handoff-example, annotations: %s}\n' "${pruning}"
       if [[ "${ADOPTION_CASE}" == handoff-tenant-binding-* ]]; then
@@ -45,8 +45,7 @@ case "${1}" in
         case "${*}" in
           *' handoff-example '*)
             stage=apps
-            if [[ "${HANDOFF_STAGE}" == infrastructure-services ]]; then stage=infrastructure-tenants; fi
-            if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then stage="${HANDOFF_STAGE}"; fi
+            if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then stage=infrastructure-tenants; fi
             printf 'handoff-uid|flux-system|%s|disabled\n' "${stage}"
             ;;
           *' crossplane-token-minter '*)
@@ -133,17 +132,11 @@ case "${1}" in
                         {type:"Ready",status:"True",observedGeneration:1}]}}'
         ;;
       *' get kustomizations.kustomize.toolkit.fluxcd.io '*)
-        if [[ "${HANDOFF_STAGE}" == infrastructure-services && "${ADOPTION_PHASE}" == before-publish ]]; then
-          jq -n --arg test "${ADOPTION_CASE}" '
-            {items:[{metadata:{name:"infrastructure-stalwart"},
-              spec:{deletionPolicy:(if $test=="handoff-unprotected" then "MirrorPrune" else "Orphan" end)}}]}'
-          exit 0
-        fi
         if [[ "${ADOPTION_CASE}" == handoff-* ]]; then
-          jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" --arg stage "${HANDOFF_STAGE}" '
-            (if $stage=="infrastructure-services" then "infrastructure-tenants" else "apps" end) as $previous |
-            {items: ([$previous, $stage, "infrastructure", "infrastructure-controllers"] +
-              (if $test=="handoff-retired-root" then ["infrastructure-stalwart"] else [] end) |
+          jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
+            "apps" as $previous |
+            "infrastructure-tenants" as $stage |
+            {items: ([$previous, $stage, "infrastructure", "infrastructure-controllers"] |
               map(. as $name | {
               metadata:{name:$name, namespace:"flux-system", generation:2},
               status:{observedGeneration:2,
@@ -441,27 +434,22 @@ verify() {
   rm -rf "${work}/reads"
   mkdir "${work}/reads"
   local cohort="${4:-agents}"
-  local stage="${cohort}"
-  if [[ "${cohort}" == stalwart ]]; then stage=infrastructure-services; fi
   ADOPTION_PHASE="${1}" ADOPTION_CASE="${2}" ADOPTION_RACE="${3:-}" STUB_READS="${work}/reads" \
-    HANDOFF_STAGE="${stage}" \
     bash "${root}/scripts/verify-flux-handoff.sh" \
     "${1}" "${work}/snapshot" "${cohort}"
 }
 
-for handoff in infrastructure-tenants stalwart; do
-  verify before-publish handoff-valid '' "${handoff}"
-  verify after-reconcile handoff-valid '' "${handoff}"
-  if verify before-publish handoff-no-rendered-protection '' "${handoff}"; then
-    printf 'Accepted a %s handoff without rendered prune protection\n' "${handoff}" >&2
+verify before-publish handoff-valid '' infrastructure-tenants
+verify after-reconcile handoff-valid '' infrastructure-tenants
+if verify before-publish handoff-no-rendered-protection '' infrastructure-tenants; then
+  printf 'Accepted an infrastructure tenant handoff without rendered prune protection\n' >&2
+  exit 1
+fi
+for bad in duplicate third-owner missing stale; do
+  if verify after-reconcile "handoff-${bad}" '' infrastructure-tenants; then
+    printf 'Accepted unsettled infrastructure tenant Flux inventory: %s\n' "${bad}" >&2
     exit 1
   fi
-  for bad in duplicate third-owner missing stale; do
-    if verify after-reconcile "handoff-${bad}" '' "${handoff}"; then
-      printf 'Accepted unsettled %s Flux inventory: %s\n' "${handoff}" "${bad}" >&2
-      exit 1
-    fi
-  done
 done
 verify before-publish handoff-tenant-binding-new '' infrastructure-tenants
 verify after-reconcile handoff-tenant-binding-new '' infrastructure-tenants
@@ -469,15 +457,6 @@ if verify before-publish handoff-tenant-binding-inventoried '' infrastructure-te
   printf 'Accepted a missing tenant ProviderConfig already recorded in Flux inventory\n' >&2
   exit 1
 fi
-if verify before-publish handoff-unprotected '' stalwart; then
-  printf 'Accepted a Stalwart handoff without predecessor protection\n' >&2
-  exit 1
-fi
-if verify after-reconcile handoff-retired-root '' stalwart; then
-  printf 'Accepted a Stalwart handoff while its former root still exists\n' >&2
-  exit 1
-fi
-
 verify before-publish valid
 verify after-reconcile valid
 for bad in no-journal unfinished different-copy not-retained wrong-engine; do
