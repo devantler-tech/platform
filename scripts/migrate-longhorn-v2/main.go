@@ -190,6 +190,8 @@ func main() {
 		authorization = authorizeActualBudgetBackup(os.Getenv)
 	case actualBudgetRestoreOperation, actualBudgetRestoreResume, actualBudgetRestoreRetry:
 		_, authorization = authorizeActualBudgetRestore(os.Getenv)
+	case observeActualBudgetResidualOperation:
+		_, _, authorization = authorizeActualBudgetResidualObservation(os.Getenv)
 	case detachedV1SourceOperation:
 		detachedVolume, authorization = authorizeDetachedV1Source(os.Getenv)
 	case releasedV1ArchiveOperation, releasedV1DatabaseArchiveOperation:
@@ -219,6 +221,15 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Minute)
 	defer cancel()
+	if operation == observeActualBudgetResidualOperation {
+		receipt, err := observeActualBudgetResidual(ctx, os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(receipt)
+		return
+	}
 	if operation == recordElasticServiceBaselineOperation {
 		target, err := authorizeElasticStorageObservation(os.Getenv, operation)
 		var recorded bool
@@ -1122,15 +1133,6 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("ACTUAL_BUDGET_V2_RESTORE=VERIFIED transfer=KOPIA replicas=3 source=RETAINED reader=RETIRED")
-		return
-	}
-	if operation == observeActualBudgetResidualOperation {
-		receipt, err := observeActualBudgetResidual(ctx, os.Getenv)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		fmt.Println(receipt)
 		return
 	}
 	if operation == cnpgArchiveProofOperation || operation == umamiArchiveIsolationResumeOperation || operation == umamiArchiveDataResumeOperation {

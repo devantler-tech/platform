@@ -16,6 +16,7 @@ type actualBudgetResidualReplica struct {
 
 type actualBudgetResidualStorage struct {
 	Run, Source, BackupUID                string
+	ScopeRun, ScopeSource                 string
 	FailedJob, FailedLogDigest            string
 	Namespace, Claim, PV, Volume, Serving benchmarkResource
 	ClaimSpec, PVSpec, VolumeSpec         string
@@ -27,26 +28,14 @@ func readActualBudgetResidualStorage(ctx context.Context, c client, priorRun, pr
 	if c.context != "admin@prod" || !validBenchmarkOwner(priorRun, priorSource) {
 		return zero, errActualBudgetResidual
 	}
-	attempt, err := readFinishedMigrationRun(ctx, c, priorRun, priorSource)
-	if err != nil || attempt.Attempt != 1 || attempt.Conclusion != "failure" || attempt.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" {
-		return zero, errors.Join(err, errActualBudgetResidual)
-	}
-	first, err := readFinishedMigrationRunAttempt(ctx, c, priorRun, priorSource, true)
-	if err != nil || first != attempt {
-		return zero, errors.Join(err, errActualBudgetResidual)
-	}
-	failedJob, failedLogDigest, err := readActualBudgetResidualFailure(ctx, c, priorRun)
+	failure, err := readActualBudgetResidualFailure(ctx, c, priorRun, priorSource)
 	if err != nil {
 		return zero, err
 	}
-	namespace := actualBudgetRestorePrefix + priorRun
+	owner := failure.Owner
+	namespace := actualBudgetRestorePrefix + owner.run
 	ns, err := c.get(ctx, "namespace", "", namespace, false)
-	if err != nil || !recoveredNativeObject(ns, "v1", "Namespace", "") || text(ns, "metadata", "name") != namespace ||
-		text(ns, "metadata", "labels", "storage.platform.devantler.tech/recovery-run") != priorRun ||
-		text(ns, "metadata", "labels", "velero.io/exclude-from-backup") != "true" ||
-		text(ns, "metadata", "labels", "pod-security.kubernetes.io/enforce") != "restricted" || text(ns, "status", "phase") != "Active" ||
-		text(ns, "metadata", "annotations", "storage.platform.devantler.tech/recovery-source") != priorSource ||
-		value(ns, "metadata", "ownerReferences") != nil {
+	if err != nil || !actualBudgetResidualNamespaceMatches(ns, owner) {
 		return zero, errors.Join(err, errActualBudgetResidual)
 	}
 	backupUID := text(ns, "metadata", "annotations", "storage.platform.devantler.tech/backup-uid")
@@ -98,9 +87,22 @@ func readActualBudgetResidualStorage(ctx context.Context, c client, priorRun, pr
 	if err := errors.Join(claimErr, pvErr, volumeErr); err != nil {
 		return zero, err
 	}
-	return actualBudgetResidualStorage{Run: priorRun, Source: priorSource, BackupUID: backupUID, FailedJob: failedJob, FailedLogDigest: failedLogDigest,
+	return actualBudgetResidualStorage{Run: priorRun, Source: priorSource, BackupUID: backupUID, FailedJob: failure.Job, FailedLogDigest: failure.LogDigest,
+		ScopeRun: owner.run, ScopeSource: owner.source,
 		Namespace: benchmarkIdentity(ns), Claim: benchmarkIdentity(claim), PV: benchmarkIdentity(pv), Volume: benchmarkIdentity(backend),
 		Serving: benchmarkIdentity(serving), ClaimSpec: claimSpec, PVSpec: pvSpec, VolumeSpec: volumeSpec, Replicas: stopped}, nil
+}
+
+func actualBudgetResidualNamespaceMatches(ns object, owner actualBudgetPriorRestore) bool {
+	return recoveredNativeObject(ns, "v1", "Namespace", "") &&
+		text(ns, "metadata", "name") == actualBudgetRestorePrefix+owner.run &&
+		(owner.namespaceUID == "" || text(ns, "metadata", "uid") == owner.namespaceUID) &&
+		text(ns, "metadata", "labels", "storage.platform.devantler.tech/recovery-run") == owner.run &&
+		text(ns, "metadata", "labels", "velero.io/exclude-from-backup") == "true" &&
+		text(ns, "metadata", "labels", "pod-security.kubernetes.io/enforce") == "restricted" &&
+		text(ns, "status", "phase") == "Active" &&
+		text(ns, "metadata", "annotations", "storage.platform.devantler.tech/recovery-source") == owner.source &&
+		value(ns, "metadata", "ownerReferences") == nil
 }
 
 func readActualBudgetResidualServingClaim(ctx context.Context, c client) (object, error) {

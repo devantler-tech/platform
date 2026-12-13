@@ -25,12 +25,21 @@ type actualBudgetRestoreConfirmation struct {
 }
 
 func authorizeActualBudgetRestore(getenv func(string) string) (actualBudgetRestoreConfirmation, error) {
+	if getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" {
+		return actualBudgetRestoreConfirmation{}, errActualBudgetBackup
+	}
 	confirm := getenv("LONGHORN_V2_CONFIRM")
+	opts, err := parseActualBudgetRestoreConfirmation(getenv("LONGHORN_V2_OPERATION"), confirm, getenv("GITHUB_RUN_ID"))
+	if err != nil {
+		return actualBudgetRestoreConfirmation{}, err
+	}
+	return opts, authorizeWorkflow(getenv, confirm)
+}
+
+func parseActualBudgetRestoreConfirmation(operation, confirm, run string) (actualBudgetRestoreConfirmation, error) {
 	fields := strings.Split(confirm, ":")
-	operation := getenv("LONGHORN_V2_OPERATION")
-	if getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" ||
-		len(fields) < 4 || fields[0] != operation ||
-		!validBenchmarkOwner(fields[1], fields[2]) || fields[1] == getenv("GITHUB_RUN_ID") || !retentionDigest.MatchString(fields[3]) {
+	if len(fields) < 4 || fields[0] != operation ||
+		!validBenchmarkOwner(fields[1], fields[2]) || fields[1] == run || !retentionDigest.MatchString(fields[3]) {
 		return actualBudgetRestoreConfirmation{}, errActualBudgetBackup
 	}
 	opts := actualBudgetRestoreConfirmation{backupRun: fields[1], backupSource: fields[2], sourceClaimDigest: fields[3]}
@@ -41,25 +50,25 @@ func authorizeActualBudgetRestore(getenv func(string) string) (actualBudgetResto
 		}
 	case actualBudgetRestoreResume:
 		if (len(fields) != 7 && len(fields) != 11) || !validBenchmarkOwner(fields[4], fields[5]) || !nativeRestoreUID(fields[6]) ||
-			fields[4] == fields[1] || fields[4] == getenv("GITHUB_RUN_ID") {
+			fields[4] == fields[1] || fields[4] == run {
 			return actualBudgetRestoreConfirmation{}, errActualBudgetBackup
 		}
 		opts.prior = &actualBudgetPriorRestore{run: fields[4], source: fields[5], namespaceUID: fields[6]}
 		if len(fields) == 11 {
-			opts.rejected = parseActualBudgetRejectedRestore(fields[7:], opts.backupRun, getenv("GITHUB_RUN_ID"))
+			opts.rejected = parseActualBudgetRejectedRestore(fields[7:], opts.backupRun, run)
 			if opts.rejected == nil || !opts.rejected.distinctFrom(opts.prior) {
 				return actualBudgetRestoreConfirmation{}, errActualBudgetBackup
 			}
 		}
 	case actualBudgetRestoreRetry:
-		opts.rejected = parseActualBudgetRejectedRestore(fields[4:], opts.backupRun, getenv("GITHUB_RUN_ID"))
+		opts.rejected = parseActualBudgetRejectedRestore(fields[4:], opts.backupRun, run)
 		if opts.rejected == nil {
 			return actualBudgetRestoreConfirmation{}, errActualBudgetBackup
 		}
 	default:
 		return actualBudgetRestoreConfirmation{}, errActualBudgetBackup
 	}
-	return opts, authorizeWorkflow(getenv, confirm)
+	return opts, nil
 }
 
 // Match the source claim and the completed native upload. Only the immutable
