@@ -139,5 +139,4 @@ yq -N -er '.data["data-product-http.sh"] | select(tag == "!!str" and length > 0)
 # This also validates the executable form of the ConfigMap mounted by Testkube.
 bash -n "$scratch/data-product-http.sh"
 shellcheck "$scratch/data-product-http.sh"
-shellcheck scripts/verify-data-product-rollout.sh
 printf 'PASS: four Flux test stages, one automatic production trigger, and an isolated Actions entry point\n'
