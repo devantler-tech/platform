@@ -103,7 +103,7 @@ jobs:
           env -i PATH="$PATH" curl --disable --fail --silent --show-error --location \
             --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 --retry 3 \
             --output "$RUNNER_TEMP/recovery.tar.gz" \
-            "https://codeload.github.com/$CATALOGUE_REPOSITORY/tar.gz/$CATALOGUE_SHA"
+            "https://codeload.github.com/${CATALOGUE_REPOSITORY}/tar.gz/${CATALOGUE_SHA}"
           mkdir .devantler-tech-recovery
           tar --extract --gzip --file="$RUNNER_TEMP/recovery.tar.gz" \
             --strip-components=1 --directory=.devantler-tech-recovery
@@ -187,7 +187,7 @@ jobs:
             --header 'Accept: application/vnd.github+json' --header 'Content-Type: application/json' \
             --header 'X-GitHub-Api-Version: 2022-11-28' --data-binary "@$probe_dir/request.json" \
             --output "$probe_dir/response.json" --write-out '%{http_code}' \
-            "https://api.github.com/repos/$REPOSITORY/releases/generate-notes")"
+            "https://api.github.com/repos/${REPOSITORY}/releases/generate-notes")"
           if ! jq -se --arg status "$status" 'length == 1 and (.[0] |
             ($status == "403" and .message == "Resource not accessible by integration") or
             ($status == "404" and .message == "Not Found"))' "$probe_dir/response.json" > /dev/null 2>&1; then
@@ -251,7 +251,7 @@ jobs:
           env -i PATH="$PATH" curl --disable --fail --silent --show-error --location \
             --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 --retry 3 \
             --output "$RUNNER_TEMP/recovery.tar.gz" \
-            "https://codeload.github.com/$CATALOGUE_REPOSITORY/tar.gz/$CATALOGUE_SHA"
+            "https://codeload.github.com/${CATALOGUE_REPOSITORY}/tar.gz/${CATALOGUE_SHA}"
           mkdir .devantler-tech-recovery
           tar --extract --gzip --file="$RUNNER_TEMP/recovery.tar.gz" \
             --strip-components=1 --directory=.devantler-tech-recovery
@@ -323,7 +323,7 @@ jobs:
           env -i PATH="$PATH" curl --disable --fail --silent --show-error --location \
             --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 --retry 3 \
             --output "$RUNNER_TEMP/recovery.tar.gz" \
-            "https://codeload.github.com/$CATALOGUE_REPOSITORY/tar.gz/$CATALOGUE_SHA"
+            "https://codeload.github.com/${CATALOGUE_REPOSITORY}/tar.gz/${CATALOGUE_SHA}"
           mkdir .devantler-tech-recovery
           tar --extract --gzip --file="$RUNNER_TEMP/recovery.tar.gz" \
             --strip-components=1 --directory=.devantler-tech-recovery
