@@ -602,6 +602,7 @@ jobs:
               - 'go.mod'
               - 'go.sum'
               - 'scripts/tests/test-cilium-bandwidth-manager-component.sh'
+              - 'scripts/tests/lib/cilium-render.lib.sh'
               - 'scripts/tests/test-cilium-metadata-egress-policy.sh'
               # Both halves, so editing the guard alone — or its test alone —
               # still runs the check that covers it.

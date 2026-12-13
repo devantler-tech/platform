@@ -12,68 +12,8 @@ readonly controllers_dir="${root_dir}/k8s/providers/hetzner/infrastructure/contr
 readonly controllers_kustomization="${controllers_dir}/kustomization.yaml"
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
 
-fail() {
-  printf 'FAIL: %s\n' "$1" >&2
-  exit 1
-}
-
-extract_cilium_release() {
-  awk '
-    function reset_document() {
-      document = ""
-      is_helm_release = 0
-      is_cilium = 0
-    }
-
-    function emit_if_cilium() {
-      if (!found && is_helm_release && is_cilium) {
-        printf "%s", document
-        found = 1
-      }
-      reset_document()
-    }
-
-    BEGIN { reset_document() }
-    /^---[[:space:]]*$/ { emit_if_cilium(); next }
-    {
-      if (!found) {
-        document = document $0 ORS
-        if ($0 ~ /^kind:[[:space:]]*HelmRelease[[:space:]]*$/) {
-          is_helm_release = 1
-        }
-        if ($0 ~ /^  name:[[:space:]]*cilium[[:space:]]*$/) {
-          is_cilium = 1
-        }
-      }
-    }
-    END {
-      if (!found) {
-        emit_if_cilium()
-      }
-      if (!found) {
-        exit 1
-      }
-    }
-  '
-}
-
-require_text() {
-  local haystack="$1"
-  local needle="$2"
-  local description="$3"
-
-  grep -Fq -- "$needle" <<<"${haystack}" || fail "${description}"
-}
-
-reject_text() {
-  local haystack="$1"
-  local needle="$2"
-  local description="$3"
-
-  if grep -Fq -- "$needle" <<<"${haystack}"; then
-    fail "${description}"
-  fi
-}
+# shellcheck source=scripts/tests/lib/cilium-render.lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/cilium-render.lib.sh"
 
 grep -Fq 'bash scripts/tests/test-cilium-ebpf-host-routing-activation.sh' "${ci_workflow}" ||
   fail 'CI must run the eBPF host-routing activation test'
