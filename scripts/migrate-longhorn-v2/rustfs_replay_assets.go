@@ -44,7 +44,6 @@ func rustFSReplayAssets(run string, scope rustFSReplayScope, helper string) (rus
 		return zero, err
 	}
 	modifierName := namespace + "-modifiers"
-	minimumGiB := (scope.Backup.Bytes+recoveryGiB-1)/recoveryGiB + 2
 	return rustFSReplayManifests{
 		namespace: object{"apiVersion": "v1", "kind": "Namespace", "metadata": object{"name": namespace, "labels": object{
 			rustFSReplayOwner: run, "velero.io/exclude-from-backup": "true",
@@ -55,7 +54,7 @@ func rustFSReplayAssets(run string, scope rustFSReplayScope, helper string) (rus
 				"egressDeny": []any{object{"toEntities": []any{"all"}}}}},
 		claim: object{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": metadata(rustFSReplayClaim, namespace),
 			"spec": object{"accessModes": []any{"ReadWriteOnce"}, "volumeMode": "Filesystem", "storageClassName": "longhorn-v2",
-				"resources": object{"requests": object{"storage": fmt.Sprintf("%dGi", minimumGiB)}}}},
+				"resources": object{"requests": object{"storage": fmt.Sprintf("%dGi", scope.scratchGiB())}}}},
 		modifiers: object{"apiVersion": "v1", "kind": "ConfigMap", "metadata": metadata(modifierName, "velero"),
 			"immutable": true, "data": object{"rustfs-restore.json": modifier}},
 		restore: object{"apiVersion": "velero.io/v1", "kind": "Restore", "metadata": metadata(namespace, "velero"),

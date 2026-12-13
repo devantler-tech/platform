@@ -35,6 +35,10 @@ func (s rustFSReplayScope) validBackup() bool {
 	return s.Backup.validWithin(s.capacityBytes())
 }
 
+func (s rustFSReplayScope) scratchGiB() uint64 {
+	return (s.Backup.Bytes+recoveryGiB-1)/recoveryGiB + 2
+}
+
 func (c client) rustFSReadReplayScope(ctx context.Context, pod, claim benchmarkResource, expected rustFSBackupReceipt, size string, now time.Time) (rustFSReplayScope, error) {
 	var zero rustFSReplayScope
 	if !rustFSArchivePodName.MatchString(pod.Name) || !stageResourceMatches(pod, pod.Name, rustFSNamespace) ||
