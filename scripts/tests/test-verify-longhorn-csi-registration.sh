@@ -39,11 +39,18 @@ case " $* " in
     ;;
   *" get pods "*)
     jq -n --arg image "$image" --arg fixture "$FIXTURE" '
+      ($image | split("@")) as [$tag, $digest] |
+      ($tag | split(":")[0]) as $repo |
       {items:[range(1;3) as $n|{metadata:{ownerReferences:[{kind:"DaemonSet",uid:"driver",controller:true}]},
-        spec:{nodeName:("worker-"+($n|tostring)),containers:[{name:"longhorn-csi-plugin",image:$image,
+        spec:{nodeName:("worker-"+($n|tostring)),containers:[{name:"longhorn-csi-plugin",image:(if $fixture=="wrong-pod-image" then $tag else $image end),
           securityContext:{runAsUser:(if $fixture=="pod-nonroot" then 65532 else 0 end),runAsGroup:0}}]},
         status:{phase:"Running",containerStatuses:[
-          {name:"longhorn-csi-plugin",image:(if $fixture=="wrong-image" then "wrong" else $image end),
+          {name:"longhorn-csi-plugin",image:$tag, imageID:
+            (if $fixture=="wrong-image" then $repo+"@sha256:"+("f"*64)
+             elif $fixture=="missing-image-id" then null
+             elif $fixture=="runtime-image-id" then "containerd://"+$digest
+             elif $fixture=="pullable-image-id" then "docker-pullable://"+$repo+"@"+$digest
+             else $repo+"@"+$digest end),
            ready:($fixture!="crash"),state:{running:{}}},
           {name:"node-driver-registrar",ready:true,state:{running:{}}}]}}]}'
     ;;
@@ -64,9 +71,11 @@ chmod +x "$work/kubectl" "$work/sleep"
 export PATH="${work}:$PATH"
 
 FIXTURE=stock bash "$root/scripts/verify-longhorn-csi-registration.sh"
-FIXTURE=healthy bash "$root/scripts/verify-longhorn-csi-registration.sh" |
-  grep -Fxq 'Longhorn CSI is Ready and registered on 2 worker nodes.'
-for fixture in missing wrong-image crash nonroot pod-nonroot; do
+for fixture in healthy runtime-image-id pullable-image-id; do
+  output="$(FIXTURE="$fixture" bash "$root/scripts/verify-longhorn-csi-registration.sh")"
+  [[ "$output" == 'Longhorn CSI is Ready and registered on 2 worker nodes.' ]]
+done
+for fixture in missing wrong-image wrong-pod-image missing-image-id crash nonroot pod-nonroot; do
   if FIXTURE="$fixture" bash "$root/scripts/verify-longhorn-csi-registration.sh" >"$work/$fixture.log" 2>&1; then
     printf 'Accepted the invalid Longhorn CSI fixture %s\n' "$fixture" >&2
     exit 1

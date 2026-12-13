@@ -36,6 +36,11 @@ registered() {
     k get csinodes.storage.k8s.io >"$scratch/nodes.json" &&
     jq -ne --arg image "$image" --slurpfile drivers "$scratch/driver.json" \
       --slurpfile pods "$scratch/pods.json" --slurpfile nodes "$scratch/nodes.json" '
+      # The Pod requests the exact pin. Containerd can report a cached tag
+      # in status.image, so use the running imageID for the digest check.
+      def runtime_digest:
+        strings | capture("^(?:(?:docker-pullable://)?[^@[:space:]]+@|(?:containerd|docker)://)?(?<digest>sha256:[a-f0-9]{64})$").digest;
+      ($image | split("@")[-1]) as $digest |
       $drivers[0] as $set | $set.status.desiredNumberScheduled as $desired |
       [$pods[0].items[] | select(.metadata.deletionTimestamp == null)] as $running |
       [$running[].spec.nodeName] as $driverNodes |
@@ -52,7 +57,7 @@ registered() {
           any(.spec.containers[]; .name == "longhorn-csi-plugin" and .image == $image and
             .securityContext.runAsUser == 0 and .securityContext.runAsGroup == 0) and
           all(.status.containerStatuses[]; .ready == true and .state.running != null) and
-          any(.status.containerStatuses[]; .name == "longhorn-csi-plugin" and .image == $image) and
+          any(.status.containerStatuses[]; .name == "longhorn-csi-plugin" and (.imageID | runtime_digest) == $digest) and
           any(.status.containerStatuses[]; .name == "node-driver-registrar") and
           any($nodes[0].items[]; .metadata.name == $pod.spec.nodeName and .metadata.deletionTimestamp == null and
             ([.spec.drivers[] | select(.name == "driver.longhorn.io" and .nodeID == $pod.spec.nodeName)] | length) == 1))) |
