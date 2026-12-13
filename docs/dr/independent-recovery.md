@@ -413,7 +413,7 @@ Build and pin the `restore-recovery-kopia` helper and the Kopia release used by
 the Velero data mover. The worker passes the already-admitted candidate and
 generation digest to the helper. It supplies the recovered Kopia password
 through a private tmpfs file and selects a separate, owner-only encrypted
-staging mount on the isolated target.
+staging mount on the isolated runner.
 
 ```sh
 restore-recovery-kopia "$PINNED_KOPIA" "$CANDIDATE" "$GENERATION_SHA256" \
@@ -426,9 +426,32 @@ directory, and opens it read-only. Velero's receipt identifies a Kopia
 manifest. The helper resolves the exact complete manifest to its root
 object and restores that object into a fresh `mail/` directory. Put the
 repository configuration and logs on the runner's tmpfs. The helper
-refuses an existing destination and preserves the archive. Its
-`RESTORED_BYTES` receipt is followed by Stalwart readback and
-mailbox verification on the isolated instance.
+refuses an existing destination and preserves the archive.
+
+After `RESTORED_BYTES`, use the same staged directory for the mailbox
+readback. Include the Linux `verify-email-data-recovery` binary as a
+`tool` and the selected Stalwart image's Docker config document as a
+`trust` artifact named `stalwart-recovery-image-config` in the generation
+closure. Load that image from the verified offline mirror during runner
+preparation. Keep the image, the tools, and the dedicated local Docker
+socket under runner control.
+
+```sh
+bash scripts/verify-staged-recovery-mail.sh "$CANDIDATE" "$GENERATION_SHA256" \
+  "$ENCRYPTED_STAGE" "$VOLATILE_WORKSPACE" "$PINNED_MAIL_VERIFIER"
+```
+
+The verifier checks the image and binary digests and the store generation
+marker. It starts Stalwart in recovery mode with a disposable password
+from tmpfs and an unconnected network namespace. The native JMAP client
+signs in as the recovered mailbox and downloads one existing message,
+checking its byte length against the message metadata. The verifier
+reports `RECOVERY_MAIL=MAILBOX_READ` after the reader shuts down cleanly
+and it removes the container and its password. Keep the staging volume
+attached only to the recovery runner.
+The receipt covers this readback from the admitted snapshot. Attaching
+the data to the isolated cluster and verifying it from that final endpoint
+remain separate recovery evidence.
 
 [Velero snapshot restore implementation](https://github.com/velero-io/velero/blob/v1.18.4/pkg/uploader/kopia/snapshot.go) · [Kopia read-only filesystem connections](https://kopia.io/docs/reference/command-line/common/repository-connect-filesystem/)
 
@@ -436,7 +459,11 @@ On an isolated Linux test host with the pinned image and tools in place,
 `bash scripts/tests/test-restore-recovery-mail.sh "$TOOLS" "$TEST_STORAGE"`
 rehearses the handoff with synthetic data. It verifies the older admitted
 snapshot despite a newer Kopia snapshot in the archive and checks for
-removal of the handoff workspace.
+removal of the handoff workspace. To include native mailbox readback, set
+`RECOVERY_SYNTHETIC_STALWART_IMAGE` to the verified local Docker config
+digest for Stalwart 1.2.1, with the `sha256:` prefix, and include the Linux
+mail verifier in `$TOOLS`. The test writes a synthetic message before
+closing the older snapshot and omits the usable store from the newer one.
 
 ## External service outages
 
@@ -453,10 +480,12 @@ removal of the handoff workspace.
 
 ## Evidence required before rollout
 
-The offline fixture checks reproducible assembly, independent signature and
-checkpoint verification, and refusal of altered or incomplete inputs. It uses
-synthetic backup bytes. Keep the existing paths available while the owners
-review and approve these remaining checks.
+The offline fixtures check reproducible assembly, independent signature and
+checkpoint verification, and refusal of altered or incomplete inputs. On a
+local Linux runner, synthetic OpenBao and Kopia restored the admitted older
+snapshot and Stalwart 1.2.1 served an existing synthetic message from it.
+Keep the existing paths available while the owners review and approve these
+remaining checks.
 
 - From the independent runner, show that the operator can obtain temporary
   provider access and retrieve the pinned tooling without relying on Platform,
@@ -467,7 +496,9 @@ review and approve these remaining checks.
   complete copy outside Cloudflare.
 - In an isolated restore, open the exact approved capsule and its bound
   OpenBao lock. Restore the Raft snapshot, open Kopia read-only, and verify
-  the catalog-bound mail backup before any cutover.
+  the catalog-bound mail backup before any cutover. Prove the same readback
+  for the serving store version and verify the imported volume from the final
+  isolated cluster endpoint through the agent-triggered worker.
 - Obtain separate approval for provisioning, custody changes, and production
   activation. During an incident an agent can start admission and, with
   authorized provider access, produce a volatile handoff. The incident owner

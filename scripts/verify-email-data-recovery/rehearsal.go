@@ -300,14 +300,23 @@ func (d *recoveryDriver) readCopy(ctx context.Context, reader ownedReference, ad
 // copyClients sign in to a restored copy with its own recovery administrator, also as
 // the mailbox. No credential of the serving account is needed or read.
 func copyClients(endpoint, admin string) (person, manager *mailboxClient, err error) {
-	if person, err = newMailboxClient(endpoint, admin); err != nil {
+	if person, err = newCopyMailboxClient(endpoint, admin); err != nil {
 		return nil, nil, err
 	}
 	if manager, err = newMailboxClient(endpoint, admin); err != nil {
 		return nil, nil, err
 	}
-	person.user, person.disposable, manager.user = companyMailbox+"%restore", true, "restore"
+	manager.user = "restore"
 	return person, manager, nil
+}
+
+func newCopyMailboxClient(endpoint, password string) (*mailboxClient, error) {
+	client, err := newMailboxClient(endpoint, password)
+	if err != nil {
+		return nil, err
+	}
+	client.user, client.disposable = companyMailbox+"%restore", true
+	return client, nil
 }
 
 // verifyFolder binds a store to this rehearsal.

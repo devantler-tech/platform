@@ -5,6 +5,7 @@ umask 077
 
 [[ $# == 2 && "$1" == /* && "$2" == /* && -d "$1" && -d "$2" ]] || exit 2
 tools=$1
+stalwart_image=${RECOVERY_SYNTHETIC_STALWART_IMAGE:-}
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
 stage=workspace
 trap 'printf "Synthetic mail recovery failed at %s (line %s)\n" "$stage" "$LINENO" >&2' ERR
@@ -46,8 +47,18 @@ kop() (
 stage='source-kopia'
 kop repository create filesystem --path="$disk/repo" --no-check-for-updates >"$ram/kopia-create.log" 2>&1
 printf '%s\n' 'first synthetic closed mailbox file' >"$disk/mail/message"
+if [[ -n "$stalwart_image" ]]; then
+  stage='source-stalwart'
+  mkdir "$ram/stalwart"
+  bash "$root/scripts/tests/seed-synthetic-recovery-mail.sh" "$stalwart_image" "$disk/mail" "$ram/stalwart"
+  stage='source-kopia'
+fi
 kop snapshot create "$disk/mail" --json >"$ram/first.json" 2>"$ram/kopia-first.log"
 first=$(jq -er '.id | select(test("^[a-f0-9]{32}$"))' "$ram/first.json")
+if [[ -n "$stalwart_image" ]]; then
+  # A newer snapshot deliberately lacks a usable mailbox.
+  rm -rf -- "$disk/mail/data"
+fi
 printf '%s\n' 'later distinct synthetic closed mailbox file' >"$disk/mail/message"
 kop snapshot create "$disk/mail" --json >"$ram/latest.json" 2>"$ram/kopia-latest.log"
 latest=$(jq -er '.id | select(test("^[a-f0-9]{32}$"))' "$ram/latest.json")
@@ -91,6 +102,19 @@ jq -nc --arg root "$oci" --arg source "$(digest "$media/platform-source.tar")" \
    artifacts:[{kind:"oci",name:"fixture",sha256:$root},{kind:"tool",name:"openbao-backup-recovery",sha256:$vault},
      {kind:"tool",name:"kopia",sha256:$kopia},{kind:"tool",name:"restore-recovery-kopia",sha256:$reader}]}
 ' >"$source/platform-artifacts.json"
+if [[ -n "$stalwart_image" ]]; then
+  stage=stalwart-closure
+  image_config=${stalwart_image#sha256:}
+  verifier_sha=$(digest "$tools/verify-email-data-recovery")
+  docker image save "$stalwart_image" | tar -xOf - "blobs/sha256/$image_config" >"$media/blobs/sha256/$image_config"
+  [[ $(digest "$media/blobs/sha256/$image_config") == "$image_config" ]]
+  cp "$tools/verify-email-data-recovery" "$media/blobs/sha256/$verifier_sha"
+  jq -c --arg image "$image_config" --arg verifier "$verifier_sha" '
+    .artifacts += [{kind:"trust",name:"stalwart-recovery-image-config",sha256:$image},
+                   {kind:"tool",name:"verify-email-data-recovery",sha256:$verifier}]
+  ' "$source/platform-artifacts.json" >"$ram/catalog"
+  mv -- "$ram/catalog" "$source/platform-artifacts.json"
+fi
 result=$(bash "$root/scripts/recovery-capsule.sh" assemble "$trust" "$source" "$candidate" "$cutoff" \
   "$snapshot" "$package" 2.7.3 1.2.1)
 [[ "$result" == RECOVERY_GENERATION=ASSEMBLED_UNSIGNED ]]
@@ -118,6 +142,19 @@ stage=readback
 [[ $(cat "$disk/stage/mail/message") == 'first synthetic closed mailbox file' ]]
 [[ $(digest "$candidate/kopia-repository.tar") == "$archive_sha" ]]
 [[ -z $(find "$ram" -maxdepth 1 -name 'recovery-mail.*' -print) ]]
+if [[ -n "$stalwart_image" ]]; then
+  stage=stalwart-readback
+  result=$(bash "$root/scripts/verify-staged-recovery-mail.sh" "$candidate" "$generation" "$disk/stage" \
+    "$ram" "$tools/verify-email-data-recovery") || { printf '%s\n' "$result" >&2; exit 1; }
+  [[ "$result" == RECOVERY_MAIL=MAILBOX_READ ]]
+  [[ -z $(find "$ram" -maxdepth 1 -name 'mail-reader.*' -print) ]]
+  ln -s /untrusted "$disk/stage/mail/adversarial-link"
+  if bash "$root/scripts/verify-staged-recovery-mail.sh" "$candidate" "$generation" "$disk/stage" \
+    "$ram" "$tools/verify-email-data-recovery" >"$ram/refused"; then exit 1; fi
+  [[ $(<"$ram/refused") == 'RECOVERY_MAIL=REFUSED stage=store' ]]
+  rm -- "$disk/stage/mail/adversarial-link"
+  printf '%s\n' "$result"
+fi
 stage=duplicate-refusal
 if run "$disk/stage" >"$ram/refused" 2>&1; then exit 1; fi
 [[ $(cat "$ram/refused") == 'RECOVERY_MAIL=REFUSED stage=destination' ]]
