@@ -1113,7 +1113,7 @@ func main() {
 		defer stop()
 		activation := temporaryV2Activation{
 			c:      client{run: temporaryReserveReadCommand, context: "admin@prod", inventoryPools: pools},
-			source: os.Getenv("GITHUB_SHA"), owner: os.Getenv("GITHUB_RUN_ID"), pools: pools,
+			source: os.Getenv("LONGHORN_RETAINED_CAPACITY_SOURCE"), owner: os.Getenv("GITHUB_RUN_ID"), pools: pools,
 		}
 		if err := activation.observeUnusedReserve(observing); err != nil {
 			fmt.Fprintln(os.Stderr, "Retained V2 capacity observation held:", err)
