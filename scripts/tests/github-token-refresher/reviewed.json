@@ -741,26 +741,15 @@
       "spec": {
         "forProvider": {
           "backend": "kubernetes",
-          "boundServiceAccountNames": [
-            "openbao-replacement-observer"
-          ],
-          "boundServiceAccountNamespaces": [
-            "openbao"
-          ],
+          "boundServiceAccountNames": ["openbao-replacement-observer"],
+          "boundServiceAccountNamespaces": ["openbao"],
           "roleName": "openbao-replacement-observer",
           "tokenMaxTtl": 300,
           "tokenNoDefaultPolicy": true,
-          "tokenPolicies": [
-            "openbao-replacement-observer"
-          ],
+          "tokenPolicies": ["openbao-replacement-observer"],
           "tokenTtl": 300
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -806,12 +795,7 @@
           "name": "openbao-replacement-observer",
           "policy": "path \"sys/storage/raft/configuration\" {\n  capabilities = [\"read\"]\n}\npath \"auth/token/revoke-self\" {\n  capabilities = [\"update\"]\n}\n"
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
