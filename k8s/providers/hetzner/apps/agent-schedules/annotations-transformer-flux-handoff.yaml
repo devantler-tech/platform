@@ -7,5 +7,15 @@ annotations:
   # Remove once infrastructure-services owns the reconciler (#7554).
   kustomize.toolkit.fluxcd.io/prune: disabled
 fieldSpecs:
-  - path: metadata/annotations
+  - kind: CiliumNetworkPolicy
+    path: metadata/annotations
+    create: true
+  - kind: ConfigMap
+    path: metadata/annotations
+    create: true
+  - kind: Job
+    path: metadata/annotations
+    create: true
+  - kind: ServiceAccount
+    path: metadata/annotations
     create: true
