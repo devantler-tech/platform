@@ -195,6 +195,9 @@ graph TB
   infra["infrastructure"]
   apps["apps"]
   subgraph production["Production only"]
+    bootstrapTests["bootstrap-tests"]
+    controllersTests["infrastructure-controllers-tests"]
+    infraTests["infrastructure-tests"]
     infraTenants["infrastructure-tenants"]
     services["infrastructure-services"]
     appTests["apps-tests"]
@@ -203,6 +206,9 @@ graph TB
 
   controllers -- "depends on" --> bootstrap
   infra -- "depends on" --> controllers
+  bootstrapTests -- "depends on" --> bootstrap
+  controllersTests -- "depends on" --> controllers
+  infraTests -- "depends on" --> infra
   infraTenants -- "depends on" --> infra
   services -- "depends on" --> infraTenants
   apps -- "depends on" --> services
@@ -227,8 +233,9 @@ stores before it registers tenants and their access policies. The infrastructure
 services stage configures platform-owned services once their providers and
 tenant-supplied credentials are ready. That stage starts Testkube after
 `infrastructure` completes its authenticated database check. The `apps`
-stage deploys end-user services. The `apps-tests` stage waits for those services
-before applying their end-to-end workflows.
+stage deploys end-user services. Each production layer has a test stage that
+waits for its deployment. Only `apps-tests` currently applies a production
+TestWorkflow. [Production tests](../tests/testkube/README.md#production-tests)
 `apps-operations` runs the GitHub broker and refreshers and reports platform
 health outside the deployment gate. Guarded storage operations read provider
 and database health directly on the authenticated revision.
