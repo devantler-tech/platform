@@ -92,22 +92,39 @@ bash recovery-runner-kit.sh stage "$KIT_TAR" "$KIT_SIG" "$SIGNER_PEM" \
   "$PINNED_SIGNER_SHA256" "$NEW_STAGE_DIR"
 ```
 
-Use the staged files for the separately authorized host installation.
-Provision the host with Bash, GNU core utilities, jq, OpenSSL, util-linux,
-AWS CLI v2, age, OpenSSH, OpenBSD netcat and systemd before the rehearsal.
-Keep the signed generation, bootstrap media and provider access under
-their own approvals. The kit contains only reviewed code, templates and
-runbooks.
+For a clean runner image, generate the host file layout directly from the
+authenticated kit. Use a new destination under an owner-only directory.
+Repeating the command verifies an identical layout and refuses to replace
+different files.
 
-Use separate, locked local accounts for the trigger and the worker.
-`platform-recovery-agent` connects to the private Unix socket through its
-group and needs no access to the runner state, provider configuration, or
-credential broker. Restrict its SSH access to the forced-command listener.
+```sh
+bash recovery-runner-kit.sh host-files "$KIT_TAR" "$KIT_SIG" "$SIGNER_PEM" \
+  "$PINNED_SIGNER_SHA256" "$NEW_HOST_LAYOUT"
+```
+
+Incorporate the layout into the approved Linux image as root-owned files.
+It places the fixed commands, socket and worker units and the declarative
+account and directory definitions at their installed paths. On the approved
+runner, apply these entries with systemd's standard host tooling.
+
+```sh
+systemd-sysusers /etc/sysusers.d/platform-recovery.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/platform-recovery.conf
+```
+
+`platform-recovery-agent` connects to the private socket through its own
+group and has no access to the worker's state or credential handoff.
 `platform-recovery-runner` owns the private runtime state and executes the
-operator-approved work. Install the two scripts as root-owned files in
-`/etc/platform-recovery`, and the pinned tools and recovery scripts under
-`/opt/platform-recovery`. Use OpenBSD netcat for the local socket connection.
-Keep the incident cutoff and approval markers under administrator control.
+operator-approved work. Use `/run/platform-recovery/work` for the
+`volatile_parent` and confirm that it is backed by tmpfs. For managed archive
+acquisition, keep the fixed candidate and media paths absent.
+The host layout leaves services inactive. Install Bash, GNU core utilities,
+jq, OpenSSL, util-linux, AWS CLI v2, age, OpenSSH, OpenBSD netcat and systemd
+in the approved image. Stage the reviewed binaries in
+`/opt/platform-recovery/bin`. Configure the runner's trusted caller, pinned
+provider inputs, independent approval files and incident cutoff through
+their authorized paths.
+[systemd system accounts](https://www.freedesktop.org/software/systemd/man/latest/sysusers.d.html) · [systemd managed directories](https://www.freedesktop.org/software/systemd/man/latest/tmpfiles.d.html)
 
 After rollout approval, install
 [`platform-recovery.socket`](examples/independent-recovery/platform-recovery.socket)
@@ -1400,7 +1417,9 @@ the same receipt after an authenticated SSH caller disconnected.
 
 The offline kit fixture builds the same archive twice from the reviewed
 commit. It refuses a mismatched signer, altered bytes, unexpected members
-and a conflicting existing stage. The Linux transport and recovery tests
+and a conflicting existing stage. It also reproduces the Linux host file
+layout and checks its contents, modes and refusal to overwrite local
+configuration. The Linux transport and recovery tests
 use a newly staged kit for the real entry point, archive acquisition and
 the synthetic restore, rollback and bootstrap boundaries. Staging and
 socket replay also passed in a Linux namespace with only loopback and no

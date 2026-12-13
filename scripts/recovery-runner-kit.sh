@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the offline runner files from a reviewed commit, or stage a signed kit.
+# Build, verify or prepare a host filesystem from an offline runner kit.
 set -Eeuo pipefail
 umask 077
 export LC_ALL=C
@@ -9,12 +9,16 @@ refuse() {
   exit 1
 }
 trap refuse ERR
-[[ ($# == 3 && "$1" == build) || ($# == 6 && "$1" == stage) ]] || refuse
+case "$#:${1:-}" in
+  3:build | 6:stage | 6:host-files) ;;
+  *) refuse ;;
+esac
 
 kit=platform-recovery-kit
 paths=(
   docs/dr/{crypto-custody,independent-recovery,openbao,runbook,velero-cnpg}.md
   docs/dr/examples/independent-recovery/{agent-session.sh,agent-sshd.conf,platform-recovery.socket,platform-recovery@.service}
+  docs/dr/examples/independent-recovery/{runner-sysusers.conf,runner-tmpfiles.conf}
   docs/dr/examples/independent-recovery/{recovery-gateway.nft,registry-reader.yaml,registry-writer.yaml,runner-imds.nft,runner-session.sh}
   scripts/{acquire-recovery-archive,bootstrap-recovery-target,dispatch-recovery,issue-recovery-target-credentials}.sh
   scripts/{recovery-archive-aws,recovery-boot-mirror,recovery-capsule,recovery-execute}.sh
@@ -101,6 +105,24 @@ for path in "${paths[@]}"; do
   regular "$tree/$path" 8388608 || refuse
 done
 
+result=STAGED
+if [[ "$1" == host-files ]]; then
+  stage=host_layout
+  examples="$tree/docs/dr/examples/independent-recovery"
+  host="$work/host"
+  mkdir -- "$host"
+  install -d -m 755 -- "$host"/etc/{platform-recovery,systemd/system,sysusers.d,tmpfiles.d} \
+    "$host/opt/platform-recovery/scripts"
+  install -m 644 -- "$tree"/scripts/* "$host/opt/platform-recovery/scripts/"
+  install -m 644 -- "$examples"/{agent-session.sh,agent-sshd.conf,runner-imds.nft,runner-session.sh} \
+    "$host/etc/platform-recovery/"
+  install -m 644 -- "$examples"/{platform-recovery.socket,platform-recovery@.service} "$host/etc/systemd/system/"
+  install -m 644 -- "$examples/runner-sysusers.conf" "$host/etc/sysusers.d/platform-recovery.conf"
+  install -m 644 -- "$examples/runner-tmpfiles.conf" "$host/etc/tmpfiles.d/platform-recovery.conf"
+  tree=$host
+  result=HOST_FILES_READY
+fi
+
 stage=destination
 if [[ -e "$destination" || -L "$destination" ]]; then
   private "$destination" || refuse
@@ -115,4 +137,4 @@ else
   [[ ! -e "$tree" ]] || refuse
   sync -f -- "$parent"
 fi
-printf 'RECOVERY_RUNNER_KIT=STAGED sha256=%s\n' "$sha"
+printf 'RECOVERY_RUNNER_KIT=%s sha256=%s\n' "$result" "$sha"

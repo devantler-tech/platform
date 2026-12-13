@@ -25,34 +25,60 @@ sign() {
     -sign "$temp/fixture-signer" -out "$2" "$1"
 }
 sign "$archive" "$temp/kit.sig"
-stage() { bash "$tool" stage "$1" "$2" "$temp/signer.pem" "$3" "$4"; }
+from_kit() { bash "$tool" "$1" "$2" "$3" "$temp/signer.pem" "$4" "$5"; }
 refuses() {
   local reason=$1
   shift
-  if stage "$@" >"$temp/stdout" 2>"$temp/verdict"; then exit 1; fi
+  if from_kit "$@" >"$temp/stdout" 2>"$temp/verdict"; then exit 1; fi
   [[ ! -s "$temp/stdout" ]] && grep -Fxq "RECOVERY_RUNNER_KIT=REFUSED stage=$reason" "$temp/verdict"
 }
-refuses signature "$archive" "$temp/kit.sig" "$(printf '%064d' 0)" "$temp/rejected"
+refuses signature stage "$archive" "$temp/kit.sig" "$(printf '%064d' 0)" "$temp/rejected"
 cp -- "$archive" "$temp/altered.tar"
 printf 'changed bytes' >>"$temp/altered.tar"
-refuses signature "$temp/altered.tar" "$temp/kit.sig" "$fingerprint" "$temp/rejected"
+refuses signature stage "$temp/altered.tar" "$temp/kit.sig" "$fingerprint" "$temp/rejected"
+refuses signature host-files "$temp/altered.tar" "$temp/kit.sig" "$fingerprint" "$temp/rejected"
 cp -- "$archive" "$temp/altered.tar"
 printf 'synthetic extra member\n' >"$temp/extra"
 tar -rf "$temp/altered.tar" -C "$temp" extra
 sign "$temp/altered.tar" "$temp/altered.sig"
-refuses archive_layout "$temp/altered.tar" "$temp/altered.sig" "$fingerprint" "$temp/rejected"
+refuses archive_layout stage "$temp/altered.tar" "$temp/altered.sig" "$fingerprint" "$temp/rejected"
+refuses archive_layout host-files "$temp/altered.tar" "$temp/altered.sig" "$fingerprint" "$temp/rejected"
 [[ ! -e "$temp/rejected" ]]
 
 sha=$(sha256sum <"$archive")
 expected="RECOVERY_RUNNER_KIT=STAGED sha256=${sha%% *}"
-[[ $(stage "$archive" "$temp/kit.sig" "$fingerprint" "$destination") == "$expected" ]]
-[[ $(stage "$archive" "$temp/kit.sig" "$fingerprint" "$destination") == "$expected" ]]
+[[ $(from_kit stage "$archive" "$temp/kit.sig" "$fingerprint" "$destination") == "$expected" ]]
+[[ $(from_kit stage "$archive" "$temp/kit.sig" "$fingerprint" "$destination") == "$expected" ]]
 cmp -s -- "$root/scripts/recovery-request.sh" "$destination/scripts/recovery-request.sh"
 [[ -f "$destination/scripts/recovery-archive-aws.sh" && -f "$destination/scripts/recovery-source.jq" &&
   -f "$destination/docs/dr/examples/independent-recovery/platform-recovery@.service" ]]
-[[ $(stage "$archive" "$temp/kit.sig" "$fingerprint" "$temp/changed") == "$expected" ]]
+[[ $(from_kit stage "$archive" "$temp/kit.sig" "$fingerprint" "$temp/changed") == "$expected" ]]
 printf 'synthetic local edit\n' >>"$temp/changed/scripts/recovery-request.sh"
-refuses destination "$archive" "$temp/kit.sig" "$fingerprint" "$temp/changed"
+refuses destination stage "$archive" "$temp/kit.sig" "$fingerprint" "$temp/changed"
 grep -Fxq 'synthetic local edit' "$temp/changed/scripts/recovery-request.sh"
 
-printf '%s\n' 'The offline runner kit staged reproducibly, replayed safely and refused tampered files.'
+host="$temp/host"
+expected="RECOVERY_RUNNER_KIT=HOST_FILES_READY sha256=${sha%% *}"
+for path in "$host" "$temp/second-host" "$host"; do
+  [[ $(from_kit host-files "$archive" "$temp/kit.sig" "$fingerprint" "$path") == "$expected" ]]
+done
+diff -qr --no-dereference -- "$host" "$temp/second-host"
+diff -qr --no-dereference -- "$destination/scripts" "$host/opt/platform-recovery/scripts"
+examples="$destination/docs/dr/examples/independent-recovery"
+for file in agent-session.sh agent-sshd.conf runner-imds.nft runner-session.sh; do
+  cmp -s -- "$examples/$file" "$host/etc/platform-recovery/$file"
+done
+for unit in platform-recovery.socket platform-recovery@.service; do
+  cmp -s -- "$examples/$unit" "$host/etc/systemd/system/$unit"
+done
+cmp -s -- "$examples/runner-sysusers.conf" "$host/etc/sysusers.d/platform-recovery.conf"
+cmp -s -- "$examples/runner-tmpfiles.conf" "$host/etc/tmpfiles.d/platform-recovery.conf"
+file_count=$(find "$destination/scripts" -type f | wc -l)
+[[ $(find "$host" -type f | wc -l) -eq $((file_count + 8)) ]]
+[[ -z $(find "$host" -type f ! -perm 0644 -print -quit) ]]
+[[ -z $(find "$host" -type l -print -quit) ]]
+printf 'synthetic local edit\n' >>"$host/etc/platform-recovery/agent-sshd.conf"
+refuses destination host-files "$archive" "$temp/kit.sig" "$fingerprint" "$host"
+grep -Fxq 'synthetic local edit' "$host/etc/platform-recovery/agent-sshd.conf"
+
+printf '%s\n' 'The offline kit and runner host layout staged reproducibly, replayed safely and refused tampered files.'
