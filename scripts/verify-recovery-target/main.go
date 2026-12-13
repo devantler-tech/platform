@@ -39,9 +39,10 @@ type targetConfig struct {
 }
 
 func main() {
-	if len(os.Args) == 6 && os.Args[1] == "--activator" {
-		if expiry, err := verifyActivator(os.Args[2], os.Args[3], os.Args[4], os.Args[5]); err == nil {
-			fmt.Printf("RECOVERY_TARGET=VERIFIED_PRIVATE_API activator_expires=%d\n", expiry.Unix())
+	if len(os.Args) == 6 && (os.Args[1] == "--activator" || os.Args[1] == "--rollback") {
+		role := os.Args[1][2:]
+		if expiry, err := verifyPrivateCredential(role, os.Args[2], os.Args[3], os.Args[4], os.Args[5]); err == nil {
+			fmt.Printf("RECOVERY_TARGET=VERIFIED_PRIVATE_API %s_expires=%d\n", role, expiry.Unix())
 			return
 		}
 	}
@@ -55,7 +56,7 @@ func main() {
 	os.Exit(1)
 }
 
-func verifyActivator(targetID, configFile, credentialDir, namespaceUID string) (time.Time, error) {
+func verifyPrivateCredential(role, targetID, configFile, credentialDir, namespaceUID string) (time.Time, error) {
 	if !uidPattern.MatchString(namespaceUID) {
 		return time.Time{}, errors.New("invalid activation namespace identity")
 	}
@@ -68,7 +69,7 @@ func verifyActivator(targetID, configFile, credentialDir, namespaceUID string) (
 	if err != nil {
 		return time.Time{}, err
 	}
-	return verifyScopedCredential(config, credentialDir, targetID+"-activator", func(client *http.Client, config targetConfig) error {
+	return verifyScopedCredential(config, credentialDir, targetID+"-"+role, func(client *http.Client, config targetConfig) error {
 		return checkActivationTarget(client, config, namespaceUID)
 	})
 }

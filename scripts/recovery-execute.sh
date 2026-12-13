@@ -63,7 +63,7 @@ IFS= read -r core_pattern </proc/sys/kernel/core_pattern || refuse volatile_stor
 ulimit -c 0 || refuse volatile_storage
 
 workspace=
-staged_activator=
+staged_private_api=
 remove_workspace() {
   if [[ -n "$workspace" ]]; then
     rm -rf -- "$workspace" && [[ ! -e "$workspace" ]] || return 1
@@ -71,7 +71,7 @@ remove_workspace() {
   fi
 }
 cleanup() {
-  if [[ -n "$staged_activator" ]]; then rm -rf -- "$staged_activator" || :; fi
+  if [[ -n "$staged_private_api" ]]; then rm -rf -- "$staged_private_api" || :; fi
   remove_workspace || :
 }
 trap cleanup EXIT
@@ -229,22 +229,25 @@ activation_assets=$(jq -er '
 ' "$workspace/platform-artifacts.json") || refuse activation_media_unverified
 activation_boundary=''
 activation_kubectl=''
+activation_workloads=''
 if [[ "$activation_assets" != disabled ]]; then
   IFS=$'\t' read -r boundary_sha workloads_sha <<<"$activation_assets"
   [[ "$boundary_sha" =~ ^[a-f0-9]{64}$ && "$workloads_sha" =~ ^[a-f0-9]{64}$ &&
-     ! -e "$staged/activate-api" && ! -L "$staged/activate-api" ]] || refuse activation_media_unverified
+     ! -e "$staged/private-api" && ! -L "$staged/private-api" ]] || refuse activation_media_unverified
   activation_boundary="$workspace/private-recovery-boundary.json"
   boundary_blob="$media/blobs/sha256/$boundary_sha"
   workload_blob="$media/blobs/sha256/$workloads_sha"
+  activation_workloads="$workspace/private-workloads.json"
   if ! regular "$boundary_blob" 65536 || ! regular "$workload_blob" 2097152; then
     refuse activation_media_unverified
   fi
   cp -- "$boundary_blob" "$activation_boundary"
+  cp -- "$workload_blob" "$activation_workloads"
   [[ $(digest "$activation_boundary") == "$boundary_sha" &&
      $(digest "$script_dir/private-recovery-boundary.json") == "$boundary_sha" &&
-     $(digest "$workload_blob") == "$workloads_sha" ]] || refuse activation_media_unverified
+     $(digest "$activation_workloads") == "$workloads_sha" ]] || refuse activation_media_unverified
   jq -es --arg namespace platform-recovery-workloads --slurpfile closure "$workspace/platform-artifacts.json" \
-    -f "$script_dir/validate-private-recovery-workloads.jq" "$workload_blob" >/dev/null || refuse activation_media_unverified
+    -f "$script_dir/validate-private-recovery-workloads.jq" "$activation_workloads" >/dev/null || refuse activation_media_unverified
   activation_kubectl=$(pinned_tool kubectl) || refuse activation_media_unverified
 fi
 
@@ -294,7 +297,7 @@ if ! worker_notice=$("${private_environment[@]}" timeout --kill-after=15s "$((de
     flux=$1 bao=$2 mail=$3 storage=$4 mail_storage=$5 credentials=$6 expiry=$7
     shift 7
     target=$1 generation=$2 candidate=$3 media=$4 handoff=$5 config=$6 kubeconfig=$7
-    activation_boundary=$8 activation_issuer=$9 activation_kubectl=${10} verifier=${11}
+    activation_boundary=$8 activation_issuer=$9 activation_kubectl=${10} verifier=${11} activation_workloads=${12}
     [[ $(bash "$flux" "$target" "$generation" "$candidate" "$media" "$config" "$kubeconfig") == RECOVERY_FLUX=STAGED_SUSPENDED ]] ||
       { printf "flux\n"; exit 1; }
     [[ $(bash "$bao" "$target" "$generation" "$candidate" "$config" "$kubeconfig" "$storage" "$handoff" "$credentials") == RECOVERY_OPENBAO=RESTORED ]] ||
@@ -316,13 +319,13 @@ if ! worker_notice=$("${private_environment[@]}" timeout --kill-after=15s "$((de
       { printf "platform_hold\n"; exit 1; }
     if [[ -n "$activation_boundary" ]]; then
       [[ $(bash "$activation_issuer" --activator "$activation_kubectl" "$verifier" "$kubeconfig" "$target" \
-        "${config%/*}" "$activation_boundary") == RECOVERY_ACTIVATOR=STAGED ]] ||
+        "${config%/*}" "$activation_boundary" "$activation_workloads") == RECOVERY_PRIVATE_API=STAGED ]] ||
         { printf "activation_handoff\n"; exit 1; }
     fi
   ' _ "$script_dir/stage-recovery-flux.sh" "$script_dir/stage-recovery-openbao.sh" "$script_dir/stage-recovery-mail.sh" \
   "$workspace/openbao-storage.json" "$workspace/mail-storage.json" "$workspace/openbao-handoff" "$deadline" \
   "$target" "$generation" "$candidate" "$media" "$workspace/handoff" "$workspace/target.json" "$worker_config" \
-  "$activation_boundary" "$script_dir/issue-recovery-target-credentials.sh" "$activation_kubectl" "$verifier" \
+  "$activation_boundary" "$script_dir/issue-recovery-target-credentials.sh" "$activation_kubectl" "$verifier" "$activation_workloads" \
   </dev/null 3>&- 9>&-); then
   remove_workspace || :
   if [[ "$worker_notice" =~ ^(flux|openbao|platform_hold|activation_handoff|handoff_cleanup|mail_(inputs|media|image|storage|credential|workload|transfer|restore|finish|process))$ ]]; then
@@ -334,14 +337,14 @@ if ! worker_notice=$("${private_environment[@]}" timeout --kill-after=15s "$((de
 fi
 if [[ -n "$activation_boundary" ]]; then
   now=$(date -u +%s)
-  if ((now >= deadline)) || [[ -e "$staged/activate-api" || -L "$staged/activate-api" ]] ||
-    ! mv -T -- "$workspace/activate-api" "$staged/activate-api"; then
+  if ((now >= deadline)) || [[ -e "$staged/private-api" || -L "$staged/private-api" ]] ||
+    ! mv -T -- "$workspace/private-api" "$staged/private-api"; then
     report operator_review_required
     exit 1
   fi
-  staged_activator="$staged/activate-api"
+  staged_private_api="$staged/private-api"
 fi
 remove_workspace || { report operator_review_required; exit 1; }
 record restored_held || { report operator_review_required; exit 1; }
-staged_activator=
+staged_private_api=
 report restored_held

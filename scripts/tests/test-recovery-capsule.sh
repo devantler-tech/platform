@@ -46,13 +46,14 @@ cat >"$temp/bin/verify-recovery-target" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
 fixture="${BASH_SOURCE[0]%/*}/.."
-if [[ $# == 5 && "$1" == --activator ]]; then
+if [[ $# == 5 && ( "$1" == --activator || "$1" == --rollback ) ]]; then
+  role=${1#--}
   [[ ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(jq -er '.target_id' "$3") == "$2" &&
     $(stat -f -c '%T' "$4") == tmpfs && $(stat -c '%a:%h' "$4/client.key") == 600:1 &&
-    $(<"$4/client.crt") == 'synthetic activator certificate' &&
+    $(<"$4/client.crt") == "synthetic $role certificate" &&
     "$5" == a2345678-4321-4321-4321-1234567890ab ]]
-  cmp -s <(openssl pkey -in "$4/client.key" -pubout) <(openssl req -in "$fixture/flux-$2/activation.csr" -noout -pubkey)
-  printf 'RECOVERY_TARGET=VERIFIED_PRIVATE_API activator_expires=%s\n' "$(<"$fixture/flux-$2/activation-expiry")"
+  cmp -s <(openssl pkey -in "$4/client.key" -pubout) <(openssl req -in "$fixture/flux-$2/$role.csr" -noout -pubkey)
+  printf 'RECOVERY_TARGET=VERIFIED_PRIVATE_API %s_expires=%s\n' "$role" "$(<"$fixture/flux-$2/$role-expiry")"
   exit
 fi
 [[ $# == 4 && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(stat -f -c '%T' "$3") == tmpfs && $(stat -f -c '%T' "$4") == tmpfs &&
@@ -223,6 +224,12 @@ jq -ncjS --arg manifest "$(digest "$temp/first/generation.json")" --arg signer "
 ' >"$trust/checkpoint.json"
 [[ $(verify "$temp/first") == RECOVERY_GENERATION=VERIFIED_OFFLINE ]]
 generation=$(digest "$temp/first/generation.json")
+[[ $(bash "$script" verify-control "$trust" "$temp/first" "$generation") == RECOVERY_GENERATION=CONTROL_VERIFIED ]]
+refuses trusted-checkpoint bash "$script" verify-control "$trust" "$temp/first" "$(printf '%064d' 0)"
+cp -- "$temp/first/platform-artifacts.json" "$temp/approved-catalog.json"
+printf '\n' >>"$temp/first/platform-artifacts.json"
+refuses platform-artifact-binding bash "$script" verify-control "$trust" "$temp/first" "$generation"
+mv -- "$temp/approved-catalog.json" "$temp/first/platform-artifacts.json"
 request() { bash "$request_script" "$trust" "$temp/first" "$cutoff" "$media"; }
 verified_receipt=$(printf '{"status":"bootstrap_verified","generation_sha256":"%s"}' "$generation")
 [[ $(printf '%s\n' "$generation" | request) == "$verified_receipt" ]]

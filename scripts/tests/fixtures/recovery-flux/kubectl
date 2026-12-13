@@ -19,52 +19,69 @@ if [[ "$3" == --context ]]; then
         .metadata.uid="a2345678-4321-4321-4321-1234567890ab" | .status.phase="Active"
       ' "$fixture/activation-boundary.json" ;;
     'create -f -')
-      jq -ce --arg subject "$target-activator" '
+      grants=$(jq -ce --arg target "$target" '
+        .items[0].metadata.name as $subject |
         select(.kind=="List" and (.items|length)==6 and
+          ($subject | IN($target+"-activator",$target+"-rollback")) and
           ([.items[] | select(.subjects!=null)] |
             length==3 and all(.[]; .subjects==[{apiGroup:"rbac.authorization.k8s.io",kind:"User",name:$subject}])))
-      ' >"$fixture/activation-rbac.json" ;;
+      ')
+      subject=$(jq -er '.items[0].metadata.name' <<<"$grants")
+      printf '%s\n' "$grants" >"$fixture/${subject#"$target"-}-rbac.json" ;;
     'create -f - -o json')
-      [[ -s "$fixture/activation-rbac.json" && ! -e "$fixture/activation-csr.json" ]]
-      jq -ce --arg subject "$target-activator" '
-        select(.kind=="CertificateSigningRequest" and .metadata.name==$subject and
+      csr=$(jq -ce --arg target "$target" '
+        select(.kind=="CertificateSigningRequest" and (.metadata.name|IN($target+"-activator",$target+"-rollback")) and
           .spec.signerName=="kubernetes.io/kube-apiserver-client" and .spec.expirationSeconds==10800 and
           .spec.usages==["client auth"]) | .metadata.uid="synthetic-csr-uid" | .metadata.resourceVersion="1"
-      ' >"$fixture/activation-csr.json"
-      cat "$fixture/activation-csr.json" ;;
-    'replace --raw /apis/certificates.k8s.io/v1/certificatesigningrequests/'"$target-activator"'/approval -f -')
-      approved=$(jq -ce --slurpfile previous "$fixture/activation-csr.json" '
+      ')
+      subject=$(jq -er '.metadata.name' <<<"$csr")
+      role=${subject#"$target"-}
+      [[ -s "$fixture/$role-rbac.json" && ! -e "$fixture/$role-csr.json" ]]
+      printf '%s\n' "$csr" | tee "$fixture/$role-csr.json" ;;
+    'replace --raw /apis/certificates.k8s.io/v1/certificatesigningrequests/'"$target-"*'/approval -f -')
+      subject=${3%/approval}
+      subject=${subject##*/}
+      role=${subject#"$target"-}
+      [[ "$role" == activator || "$role" == rollback ]]
+      approved=$(jq -ce --slurpfile previous "$fixture/$role-csr.json" '
         select(.metadata==$previous[0].metadata and .spec==$previous[0].spec and
           .status.conditions==[{type:"Approved",status:"True",reason:"IsolatedRecoveryBootstrap"}])')
-      jq -er '.spec.request' <<<"$approved" | base64 -d >"$fixture/activation.csr"
-      [[ $(openssl req -in "$fixture/activation.csr" -verify -noout -subject -nameopt RFC2253 2>/dev/null) == "subject=CN=$target-activator" ]]
-      date -u -d '30 minutes' +%s >"$fixture/activation-expiry"
-      jq -ce --arg cert "$(printf '%s\n' 'synthetic activator certificate' | base64 -w0)" \
-        '.status.certificate=$cert' <<<"$approved" >"$fixture/activation-csr.json" ;;
-    'wait --for=jsonpath={.status.certificate} csr/'"$target-activator"' --timeout=45s')
-      jq -e '.status.certificate|length>0' "$fixture/activation-csr.json" >/dev/null ;;
-    'get csr/'"$target-activator"' -o json')
-      if [[ "$target" == dr-activation-csr-replaced ]]; then
-        jq -c '.metadata.uid="replaced-csr"' "$fixture/activation-csr.json"
+      jq -er '.spec.request' <<<"$approved" | base64 -d >"$fixture/$role.csr"
+      [[ $(openssl req -in "$fixture/$role.csr" -verify -noout -subject -nameopt RFC2253 2>/dev/null) == "subject=CN=$subject" ]]
+      date -u -d '30 minutes' +%s >"$fixture/$role-expiry"
+      jq -ce --arg cert "$(printf 'synthetic %s certificate\n' "$role" | base64 -w0)" \
+        '.status.certificate=$cert' <<<"$approved" >"$fixture/$role-csr.json" ;;
+    'wait --for=jsonpath={.status.certificate} csr/'"$target-"'activator --timeout=45s'|\
+    'wait --for=jsonpath={.status.certificate} csr/'"$target-"'rollback --timeout=45s')
+      role=${3##*-}
+      jq -e '.status.certificate|length>0' "$fixture/$role-csr.json" >/dev/null ;;
+    'get csr/'"$target-"'activator -o json'|'get csr/'"$target-"'rollback -o json')
+      role=${2##*-}
+      if [[ "$target" == dr-activation-csr-replaced && "$role" == rollback ]]; then
+        jq -c '.metadata.uid="replaced-csr"' "$fixture/$role-csr.json"
       else
-        cat "$fixture/activation-csr.json"
+        cat "$fixture/$role-csr.json"
       fi ;;
     *) exit 2 ;;
   esac
   exit
 fi
 [[ "$3" =~ ^--request-timeout=(0|(8|12|75|150|300)s)$ ]]
-if [[ "$identity" == *-activator ]]; then
-  target=${identity%-activator}
-  [[ $(<"${2%/*}/client.crt") == 'synthetic activator certificate' ]]
+if [[ "$identity" == *-activator || "$identity" == *-rollback ]]; then
+  role=${identity##*-}
+  target=${identity%-"$role"}
+  [[ $(<"${2%/*}/client.crt") == "synthetic $role certificate" ]]
   fixture="${BASH_SOURCE[0]%/*}/../flux-$target"
   [[ -f "$fixture/final-readback" ]]
-  cmp -s <(openssl pkey -in "${2%/*}/client.key" -pubout) <(openssl req -in "$fixture/activation.csr" -noout -pubkey)
+  cmp -s <(openssl pkey -in "${2%/*}/client.key" -pubout) <(openssl req -in "$fixture/$role.csr" -noout -pubkey)
   shift 3
   case "$*" in
     'auth whoami -o json')
       jq -nc --arg name "$identity" '{status:{userInfo:{username:$name,groups:["system:authenticated"]}}}' ;;
     'auth can-i create deployments.apps -n platform-recovery-workloads')
+      if [[ "$role" == activator ]]; then printf '%s\n' yes; else printf '%s\n' no; exit 1; fi ;;
+    'auth can-i update deployments.apps/whoami --subresource=scale -n platform-recovery-workloads')
+      [[ "$role" == rollback ]]
       printf '%s\n' yes ;;
     'auth can-i get secrets -n platform-recovery-workloads')
       if [[ -f "$fixture/activation-wide-rbac" ]]; then printf '%s\n' yes; else printf '%s\n' no; exit 1; fi ;;
@@ -91,21 +108,37 @@ if [[ "$identity" == *-activator ]]; then
       printf '%s\n' '{"kind":"Kustomization","metadata":{"name":"flux-system","namespace":"flux-system"},"spec":{"suspend":true}}' ;;
     '-n platform-recovery-workloads get deployments,pods -o json'|'-n platform-recovery-workloads get services -o json')
       printf '%s\n' '{"items":[]}' ;;
-    'create --dry-run=server -f '*'/workloads.json')
-      cmp -s -- "$4" "$fixture/approved-workloads.json"
+    'create --dry-run=server -f '*'/approved-workloads.json')
+      [[ "$role" == activator ]]
+      cmp -s <(jq -c 'del(.items[].metadata.annotations)' "$4") <(jq -c . "$fixture/approved-workloads.json")
       [[ ! -e "$fixture/activation-denied" ]]
       touch "$fixture/activation-admitted" ;;
-    'create -f '*'/workloads.json')
-      [[ -f "$fixture/activation-admitted" && ! -e "$fixture/activation-applied" ]]
-      cmp -s -- "$3" "$fixture/approved-workloads.json"
-      touch "$fixture/activation-applied" ;;
+    'create -f '*'/approved-workloads.json')
+      [[ "$role" == activator && -f "$fixture/activation-admitted" && ! -e "$fixture/activation-applied" ]]
+      cmp -s <(jq -c 'del(.items[].metadata.annotations)' "$3") <(jq -c . "$fixture/approved-workloads.json")
+      jq -c '.items|{items:map(.metadata.generation=1 | .metadata.resourceVersion="12345" |
+        .metadata.uid="d2345678-4321-4321-4321-1234567890ab" | .metadata.annotations["deployment.kubernetes.io/revision"]="1" |
+        .status={observedGeneration:1,replicas:1,updatedReplicas:1,availableReplicas:1})}' "$3" >"$fixture/activation-applied" ;;
     '-n platform-recovery-workloads rollout status deployment/whoami --timeout='*)
-      [[ -f "$fixture/activation-applied" ]] ;;
+      [[ -f "$fixture/activation-applied" && "$target" != dr-partial-activation ]] ;;
     '-n platform-recovery-workloads get deployments -o json')
-      [[ -f "$fixture/activation-applied" ]]
-      jq -c '.items|{items:map(.metadata.generation=1 | .status={observedGeneration:1,updatedReplicas:1,availableReplicas:1})}' \
-        "$fixture/approved-workloads.json"
-      ;;
+      if [[ -f "$fixture/rollback-replaced" ]]; then
+        jq -c '.items[0].metadata.uid="e2345678-4321-4321-4321-1234567890ab"' "$fixture/activation-applied"
+      elif [[ -f "$fixture/rollback-foreign" ]]; then
+        jq -c 'del(.items[0].metadata.annotations["recovery.devantler.tech/activation-sha256"])' "$fixture/activation-applied"
+      else
+        cat "$fixture/activation-applied"
+      fi ;;
+    '-n platform-recovery-workloads get pods -o json')
+      [[ "$role" == rollback ]]
+      jq -c '{items:[.items[]|select(.spec.replicas!=0)|{metadata:{name:"still-running"}}]}' "$fixture/activation-applied" ;;
+    '-n platform-recovery-workloads scale deployment.apps/whoami --resource-version=12345 --current-replicas=1 --replicas=0')
+      [[ "$role" == rollback && ! -e "$fixture/rollback-write" ]]
+      jq -ce 'select(.items[0].metadata.resourceVersion=="12345" and .items[0].spec.replicas==1) |
+        .items[0] |= (.spec.replicas=0 | .metadata.generation=2 | .metadata.resourceVersion="12346" |
+          .status={observedGeneration:2,replicas:0})' "$fixture/activation-applied" >"$fixture/rollback-write"
+      cp -- "$fixture/rollback-write" "$fixture/activation-applied"
+      [[ ! -e "$fixture/rollback-response-lost" ]] ;;
     *) exit 2 ;;
   esac
   exit

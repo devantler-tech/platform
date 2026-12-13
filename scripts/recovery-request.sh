@@ -4,7 +4,7 @@ set +x
 set -euo pipefail
 export LC_ALL=C
 
-if (($# != 4 && $# != 5 && $# != 6)) || [[ $# == 6 && "$6" != --activate-private ]]; then
+if (($# != 4 && $# != 5 && $# != 6)) || [[ $# == 6 && "$6" != --activate-private && "$6" != --rollback-private ]]; then
   printf '%s\n' '{"status":"refused","reason":"runner_configuration"}'
   exit 2
 fi
@@ -23,7 +23,7 @@ generation=${request%$'\n'}
 
 runner_script_dir=${BASH_SOURCE[0]%/*}
 if (($# == 6)); then
-  exec bash "$runner_script_dir/activate-private-recovery-workloads.sh" "$1" "$2" "$3" "$4" "$5" "$generation"
+  exec bash "$runner_script_dir/run-private-recovery-workloads.sh" "$1" "$2" "$3" "$4" "$5" "$generation" "$6"
 fi
 if (($# == 5)); then
   exec bash "$runner_script_dir/recovery-execute.sh" "$1" "$2" "$3" "$4" "$5" "$generation"

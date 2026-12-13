@@ -9,7 +9,7 @@ if [[ ${1:-} == --activator ]]; then
   mode=activation
   shift
 fi
-[[ ( "$mode" == bootstrap && $# == 5 ) || ( "$mode" == activation && $# == 6 ) ]] || exit 1
+[[ ( "$mode" == bootstrap && $# == 5 ) || ( "$mode" == activation && $# == 7 ) ]] || exit 1
 kubectl=$1 verifier=$2 admin_config=$3 target=$4 staged=$5
 [[ "$target" =~ ^dr-[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$ &&
    "$staged" == /* && -d "$staged" && ! -L "$staged" && -O "$staged" &&
@@ -66,9 +66,11 @@ issue() {
 
 if [[ "$mode" == activation ]]; then
   boundary=$6
+  workloads=$7
   [[ -f "$boundary" && ! -L "$boundary" && -O "$boundary" && -s "$boundary" ]] || exit 1
-  activator="$staged/activate-api"
-  mkdir -- "$activator"
+  [[ -f "$workloads" && ! -L "$workloads" && -O "$workloads" && -s "$workloads" ]] || exit 1
+  private_api="$staged/private-api"
+  mkdir -- "$private_api"
   admin create -f "$boundary" >/dev/null
   uid=$(admin get namespace platform-recovery-workloads -o json | jq -er '
     select(.kind=="Namespace" and .metadata.name=="platform-recovery-workloads" and
@@ -77,13 +79,19 @@ if [[ "$mode" == activation ]]; then
       .metadata.labels["pod-security.kubernetes.io/enforce-version"]=="latest")
     | .metadata.uid | select(test("\\A[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\\z"))')
   bash "$parent/render-private-recovery-rbac.sh" "$target" | admin create -f - >/dev/null
-  issue activator "$activator"
-  private=$("$verifier" --activator "$target" "$staged/target.json" "$activator" "$uid" </dev/null 3>&-)
-  [[ "$private" =~ ^RECOVERY_TARGET=VERIFIED_PRIVATE_API\ activator_expires=([1-9][0-9]{0,10})$ ]]
-  jq -ncjS --arg uid "$uid" --argjson expires "${BASH_REMATCH[1]}" '
-    {schema:1,namespace_uid:$uid,expires_at_epoch:$expires}' >"$activator/handoff.json"
-  rm -- "$activator/kubeconfig"
-  printf '%s\n' RECOVERY_ACTIVATOR=STAGED >&3
+  bash "$parent/render-private-recovery-rbac.sh" "$target" rollback "$workloads" | admin create -f - >/dev/null
+  for role in activator rollback; do
+    directory="$private_api/$role"
+    mkdir -- "$directory"
+    issue "$role" "$directory"
+    private=$("$verifier" "--$role" "$target" "$staged/target.json" "$directory" "$uid" </dev/null 3>&-)
+    pattern="^RECOVERY_TARGET=VERIFIED_PRIVATE_API ${role}_expires=([1-9][0-9]{0,10})$"
+    [[ "$private" =~ $pattern ]]
+    jq -ncjS --arg uid "$uid" --argjson expires "${BASH_REMATCH[1]}" '
+      {schema:1,namespace_uid:$uid,expires_at_epoch:$expires}' >"$directory/handoff.json"
+    rm -- "$directory/kubeconfig"
+  done
+  printf '%s\n' RECOVERY_PRIVATE_API=STAGED >&3
   exit
 fi
 

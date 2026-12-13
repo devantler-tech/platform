@@ -358,25 +358,24 @@ artifacts enables certificate staging during authorized restore. The
 executor refuses an incomplete profile before decryption.
 
 After both data restores and the suspended Flux readback, the isolated
-worker creates the private boundary and the permissions rendered by
-`bash scripts/render-private-recovery-rbac.sh "$TARGET_ID"`. It uses
-the target's native CSR signer to issue a fresh three-hour client
-certificate with exact CN `<target_id>-activator` and no organization
-claim. It verifies the returned CSR UID and certificate identity and
-reads back the fresh private namespace using the new certificate.
-The runner stages the verified pair on private tmpfs and removes its
-restore-worker credential before reporting `restored_held`. The
-activator can read the relevant namespaces, policies and suspended root,
-and create and observe Deployments in the private namespace.
+worker creates the private boundary and renders two scoped grants with
+`scripts/render-private-recovery-rbac.sh`. The native CSR signer issues
+separate three-hour client certificates with CNs `<target_id>-activator`
+and `<target_id>-rollback`, each without an organization claim. The worker
+verifies each returned CSR UID and certificate identity and reads back the
+fresh private namespace using both identities. The runner stages the
+verified pairs on private tmpfs and removes its restore-worker credential
+before reporting `restored_held`. The activator can create and observe
+Deployments. The rollback identity can read the Deployment and Pod state
+and update the scale subresource for the exact signed Deployment names.
 [Kubernetes client certificates](https://kubernetes.io/docs/tasks/tls/certificate-issue-client-csr/)
 
 The independent approver reads the nonsecret `handoff.json` under
-`bootstrap-<target_id>/activate-api/` for the expected namespace UID
-and certificate expiry. The supervisor expires and removes the private
-handoff on schedule or on abort. Activation rechecks the UID and actual
-certificate expiry. If that credential expires or is lost, the runner
-refuses mutation. The incident operator authorizes a fresh isolated
-restore or follows the existing administrative break-glass path.
+`bootstrap-<target_id>/private-api/activator/` for the expected namespace
+UID and certificate expiry. The rollback handoff is in `private-api/rollback/`
+on the same private tmpfs. The supervisor expires and removes each private
+handoff on schedule or on abort. The runner rechecks the UID and actual
+certificate expiry before either operation.
 
 The incident approver reads back the private namespace UID, the gateway and
 network fence, and the admission and role grants. The runtime checks the
@@ -399,21 +398,66 @@ The runner checks that the original Flux root is still suspended and has
 never applied a revision. It checks the fence and empty namespace, runs
 server admission dry-run, checks the fence again, and journals the attempt
 before consuming the credential and creating the approved Deployment
-objects. It waits for the rollout and checks the approved image digests,
+objects. It annotates each Deployment with the exact activation permit
+digest for later ownership proof. It waits for the rollout and checks the approved image digests,
 replica counts and private fence again. `private_workloads_ready` records
 only readiness of this batch. The runner preserves the Flux hold and public
 cutover hold. An exact completed retry returns the prior receipt without a
-new activation or KMS call. If interrupted after journaling, the incident
-operator inspects the exact target and batch before deciding whether to
-remove the isolated resources or authorize a fresh target. Preserve the
-failed journal and inspect for residual credentials. Use the existing
-[break-glass runbook](runbook.md) for a new restore or rollback decision.
+new activation or KMS call.
 
 The local fixture covers scoped CSR creation and replacement rejection,
 permit binding, stale handoff and fence rejection, workload shape, rollout
 readback and replay. Real Talos certificate issuance, live admission and
-CNI enforcement, the rest of the Platform workloads, and a
-production-representative rollback require separate proof.
+CNI enforcement and the rest of the Platform workloads require separate
+proof.
+
+## Stop a private workload batch
+
+The incident approver can authorize rollback of a completed or interrupted
+private rollout. Use the same digest-only request from the independent runner.
+
+```sh
+printf '%s\n' "$GENERATION_SHA256" |
+  bash scripts/recovery-request.sh "$TRUST" "$CANDIDATE" "$CUTOFF_UTC" "$BOOTSTRAP_MEDIA" "$RUNNER" --rollback-private
+```
+
+Sign canonical `rollback.json` as `rollback.sig` using the restore permit
+format. Include exactly `schema: 1`, `operation: "rollback_private"`,
+`generation_sha256`, `target_id`, `target_config_sha256`,
+`activation_receipt_sha256`, `namespace_uid`, `not_before` and
+`expires_at`. Hash the exact activation journal, whether its status is
+`running` or `private_workloads_ready`. Use the intended target UID and
+the current rollback handoff. Use UTC and a window up to four hours.
+The certificate's earlier expiration takes precedence.
+
+The runner verifies that the Flux root is still suspended. It verifies
+the signed workload names against the live activation annotation and
+journals the Deployment UIDs before the first scale operation. It scales
+only that set to zero with resource-version and replica-count preconditions.
+The readiness check confirms that every Deployment controller observed
+its zero target and that the private namespace has no Pods. The independent
+rollback works if the workload network policy has drifted and the API
+identity, workload ownership and Flux hold are still provable. The
+runner uses the signed generation metadata and cached workload batch
+directly. The Kopia archive, OpenBao snapshot and full mirror can be
+unavailable during this step. The
+receipt `private_workloads_stopped` keeps the recovery data and root hold
+in place. [Kubernetes scale preconditions](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_scale/)
+
+On an interrupted rollback, repeat the same signed request while it and
+its certificate are valid. The runner compares the journaled UIDs and
+skips already stopped Deployments. A replaced Deployment requires operator
+review. After a successful rollback, requests for that activation remain
+held and matching rollback requests return the prior receipt. If the
+credential expires or the original target cannot be proven, use the
+independently authorized [break-glass runbook](runbook.md). Preserve the
+restore and activation journals for that decision.
+
+Before rollout, rehearse rollback on the authorized isolated target.
+Capture both journals, the zero-Pod readback and fresh OpenBao and
+mailbox readbacks. Exercise early rollout interruption and a lost scale
+response. Show that an expired runner credential still leaves an operable
+independent break-glass path.
 
 ## Candidate inputs
 

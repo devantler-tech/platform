@@ -10,13 +10,14 @@ usage() {
     '  recovery-capsule.sh assemble TRUST SOURCE NEW_CANDIDATE CUTOFF SNAPSHOT_OBJECT PACKAGE_ID OPENBAO_VERSION STALWART_VERSION' \
     '  recovery-capsule.sh verify TRUST CANDIDATE INCIDENT_CUTOFF_UTC' \
     '  recovery-capsule.sh preflight TRUST CANDIDATE INCIDENT_CUTOFF_UTC EXPECTED_MANIFEST_SHA256 BOOTSTRAP_MEDIA' \
+    '  recovery-capsule.sh verify-control TRUST CANDIDATE EXPECTED_MANIFEST_SHA256' \
     '  recovery-capsule.sh open TRUST CANDIDATE INCIDENT_CUTOFF_UTC VOLATILE_PARENT NEW_OUTPUT_BASENAME [EXPECTED_MANIFEST_SHA256]'
 }
 
 if [[ $# == 0 || "$1" == --help ]]; then usage; exit 0; fi
 operation=$1
 case "$operation:$#" in
-  wrap:7|assemble:9|verify:4|preflight:6|open:6|open:7) ;;
+  wrap:7|assemble:9|verify:4|preflight:6|verify-control:4|open:6|open:7) ;;
   *) usage >&2; exit 2 ;;
 esac
 trust=$2
@@ -221,6 +222,7 @@ else
   ' "$checkpoint" >/dev/null 2>&1 || fail
   approved_manifest=$(jq -er '.manifest_sha256' "$checkpoint")
   if [[ "$operation" == preflight && "$5" != "$approved_manifest" ]]; then fail; fi
+  if [[ "$operation" == verify-control && "$4" != "$approved_manifest" ]]; then fail; fi
   if [[ "$operation" == open && $# == 7 && "$7" != "$approved_manifest" ]]; then fail; fi
   bind_digest "$trust/signer.pem" "$(jq -er '.signer_sha256' "$checkpoint")" || fail
   bind_digest "$manifest" "$approved_manifest" || fail
@@ -253,21 +255,28 @@ jq -e --arg env "$environment" '
     (.snapshot_id | matches("\\A[a-f0-9]{32}\\z")))
 ' "$manifest" >/dev/null 2>&1 || fail
 
-stage=artifact-digests
-bound=0
-while IFS=$'\t' read -r name expected; do
-  bind_digest "$candidate/$name" "$expected" || fail
-  bound=$((bound + 1))
-done < <(jq -er '[
-  ["capsule.kms",.package.sha256], ["openbao.snap",.snapshot.sha256], ["openbao-lock.age",.lock.sha256], ["openbao-lock-list.json",.lock.inventory_sha256],
-  ["mail-backup.json",.mail.backup_sha256], ["mail-volume.json",.mail.receipt_sha256],
-  ["kopia-repository.tar",.mail.archive_sha256], ["platform-artifacts.json",.platform.artifact_closure_sha256]
-] | .[] | @tsv' "$manifest")
-[[ "$bound" == 8 && $(stat -c '%s' -- "$candidate/capsule.kms") -le 8192 ]] || fail
+# Rollback needs the authenticated control metadata of a previously restored
+# generation even if the backup payloads or the complete mirror are unavailable.
+if [[ "$operation" != verify-control ]]; then
+  stage=artifact-digests
+  bound=0
+  while IFS=$'\t' read -r name expected; do
+    bind_digest "$candidate/$name" "$expected" || fail
+    bound=$((bound + 1))
+  done < <(jq -er '[
+    ["capsule.kms",.package.sha256], ["openbao.snap",.snapshot.sha256], ["openbao-lock.age",.lock.sha256], ["openbao-lock-list.json",.lock.inventory_sha256],
+    ["mail-backup.json",.mail.backup_sha256], ["mail-volume.json",.mail.receipt_sha256],
+    ["kopia-repository.tar",.mail.archive_sha256], ["platform-artifacts.json",.platform.artifact_closure_sha256]
+  ] | .[] | @tsv' "$manifest")
+  [[ "$bound" == 8 && $(stat -c '%s' -- "$candidate/capsule.kms") -le 8192 ]] || fail
+fi
 
 stage=platform-artifact-binding
 artifacts="$candidate/platform-artifacts.json"
-[[ $(stat -c '%s' -- "$artifacts") -le 2097152 ]] || fail
+regular_file "$artifacts" && [[ $(stat -c '%s' -- "$artifacts") -le 2097152 ]] || fail
+if [[ "$operation" == verify-control ]]; then
+  bind_digest "$artifacts" "$(jq -er '.platform.artifact_closure_sha256' "$manifest")" || fail
+fi
 jq -e -s --slurpfile m "$manifest" '
   length == 1 and
   (.[0] | type == "object" and keys == ["artifacts","git_commit","root_manifest_digest","schema","source_bundle_sha256"] and
@@ -280,6 +289,10 @@ jq -e -s --slurpfile m "$manifest" '
       (map([.kind,.name]) | length == (unique | length)) and
       any(.[]; .kind == "oci" and ("sha256:" + .sha256) == $m[0].platform.manifest_digest)))
 ' "$artifacts" >/dev/null 2>&1 || fail
+if [[ "$operation" == verify-control ]]; then
+  printf 'RECOVERY_GENERATION=CONTROL_VERIFIED\n'
+  exit
+fi
 
 stage=native-mail-receipts
 backup="$candidate/mail-backup.json"

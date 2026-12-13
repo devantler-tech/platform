@@ -235,7 +235,7 @@ if ! response=$(request 2>&1) || [[ "$response" != "{\"status\":\"restored_held\
   printf '%s\n' 'The complete synthetic recovery did not produce its receipt.' >&2
   jq -c '{status,reason}' <<<"$response" >&2
   for checkpoint in post-held openbao mail-policy mail-pod mail-files mail-bound mail-credential-seen \
-    mail-receipt mail-finished final-readback activation-boundary.json activation-rbac.json activation-csr.json; do
+    mail-receipt mail-finished final-readback activation-boundary.json activator-rbac.json activator-csr.json rollback-csr.json; do
     if [[ -e "$temp/flux-$target/$checkpoint" ]]; then printf '%s\n' "$checkpoint" >&2; fi
   done
   exit 1
@@ -249,14 +249,23 @@ jq -e '.status=="restored_held" and .platform=="workloads_held" and .sops=="sour
 [[ -f "$temp/flux-dr-confirmed/post-held" && -f "$temp/flux-dr-confirmed/openbao" ]]
 [[ -f "$temp/sops-proof" && -f "$temp/flux-dr-confirmed/final-readback" &&
    -f "$temp/flux-dr-confirmed/mail-finished" && ! -e "$temp/flux-dr-confirmed/mail-pod" ]]
-[[ -s "$staged/activate-api/client.crt" && -s "$staged/activate-api/client.key" && ! -e "$staged/activate-api/kubeconfig" ]]
-[[ $(stat -f -c '%T' "$staged/activate-api") == tmpfs && $(stat -c '%a:%h' "$staged/activate-api/client.key") == 600:1 ]]
+act="$staged/private-api/activator"
+back="$staged/private-api/rollback"
+[[ -s "$act/client.crt" && -s "$act/client.key" && ! -e "$act/kubeconfig" &&
+   -s "$back/client.crt" && -s "$back/client.key" && ! -e "$back/kubeconfig" ]]
+[[ $(stat -f -c '%T' "$act") == tmpfs && $(stat -c '%a:%h' "$act/client.key") == 600:1 &&
+   $(stat -c '%a:%h' "$back/client.key") == 600:1 ]]
+if cmp -s -- "$act/client.key" "$back/client.key"; then exit 1; fi
 jq -e '.schema==1 and .namespace_uid=="a2345678-4321-4321-4321-1234567890ab" and (.expires_at_epoch|type=="number")' \
-  "$staged/activate-api/handoff.json" >/dev/null
+  "$act/handoff.json" >/dev/null
 
 activation() {
   printf '%s\n' "$generation" | env "PATH=$temp/bin:$PATH" \
     bash "$root/scripts/recovery-request.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner" --activate-private
+}
+rollback() {
+  printf '%s\n' "$generation" | env "PATH=$temp/bin:$PATH" \
+    bash "$root/scripts/recovery-request.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner" --rollback-private
 }
 asset=$(jq -er '.artifacts[] | select(.kind=="trust" and .name=="private-workloads.json") | .sha256' \
   "$candidate/platform-artifacts.json")
@@ -269,6 +278,14 @@ bash "$root/scripts/render-private-recovery-rbac.sh" "$target" | jq -e --arg use
     {namespace:$namespace,apiGroups,resources,verbs}] ==
     [{namespace:"platform-recovery-workloads",apiGroups:["apps"],resources:["deployments"],verbs:["create","get","list","watch"]}])
 ' >/dev/null
+bash "$root/scripts/render-private-recovery-rbac.sh" "$target" rollback "$temp/flux-$target/approved-workloads.json" |
+  jq -e --arg user "$target-rollback" '
+    ([.items[] | select(.subjects!=null)] | length==3 and all(.[]; .subjects[0].name==$user)) and
+    ([.items[] | .metadata.namespace as $namespace | .rules[]? |
+      select(.verbs | any(.[]; IN("create","patch","update","delete","*"))) |
+      {namespace:$namespace,apiGroups,resources,resourceNames,verbs}] ==
+      [{namespace:"platform-recovery-workloads",apiGroups:["apps"],resources:["deployments/scale"],resourceNames:["whoami"],verbs:["get","update"]}])
+  ' >/dev/null
 validate_batch() {
   jq -es --arg namespace platform-recovery-workloads --slurpfile closure "$candidate/platform-artifacts.json" \
     -f "$root/scripts/validate-private-recovery-workloads.jq" >/dev/null
@@ -293,14 +310,14 @@ sign_activation "$(printf '%064d' 0)"
 if activation >"$temp/activation-response"; then exit 1; fi
 [[ $(<"$temp/activation-response") == '{"status":"refused","reason":"authorization"}' ]]
 sign_activation "$(digest "$runner/state/receipt.json")"
-cp -- "$staged/activate-api/handoff.json" "$temp/valid-handoff.json"
-jq -cjS '.namespace_uid="b2345678-4321-4321-4321-1234567890ab"' "$temp/valid-handoff.json" >"$staged/activate-api/handoff.json"
+cp -- "$act/handoff.json" "$temp/valid-handoff.json"
+jq -cjS '.namespace_uid="b2345678-4321-4321-4321-1234567890ab"' "$temp/valid-handoff.json" >"$act/handoff.json"
 if activation >"$temp/activation-response"; then exit 1; fi
 [[ $(<"$temp/activation-response") == '{"status":"refused","reason":"activation_identity"}' ]]
-jq -cjS '.expires_at_epoch=1' "$temp/valid-handoff.json" >"$staged/activate-api/handoff.json"
+jq -cjS '.expires_at_epoch=1' "$temp/valid-handoff.json" >"$act/handoff.json"
 if activation >"$temp/activation-response"; then exit 1; fi
 [[ $(<"$temp/activation-response") == '{"status":"refused","reason":"activation_credential_expired"}' ]]
-cp -- "$temp/valid-handoff.json" "$staged/activate-api/handoff.json"
+cp -- "$temp/valid-handoff.json" "$act/handoff.json"
 touch "$temp/flux-$target/activation-wide-rbac"
 if activation >"$temp/activation-response"; then exit 1; fi
 [[ $(<"$temp/activation-response") == '{"status":"refused","reason":"activation_identity"}' ]]
@@ -308,7 +325,7 @@ rm "$temp/flux-$target/activation-wide-rbac"
 touch "$temp/flux-$target/activation-policy-drift"
 if activation >"$temp/activation-response"; then exit 1; fi
 if [[ $(<"$temp/activation-response") != '{"status":"refused","reason":"private_boundary"}' ||
-  -e "$runner/state/activation-receipt.json" || ! -f "$staged/activate-api/client.key" ]]; then
+  -e "$runner/state/activation-receipt.json" || ! -f "$act/client.key" ]]; then
   jq -c '{status,reason}' "$temp/activation-response" >&2
   exit 1
 fi
@@ -316,16 +333,58 @@ rm "$temp/flux-$target/activation-policy-drift"
 touch "$temp/flux-$target/activation-denied"
 if activation >"$temp/activation-response"; then exit 1; fi
 [[ $(<"$temp/activation-response") == '{"status":"refused","reason":"workload_admission"}' &&
-  ! -e "$runner/state/activation-receipt.json" && -f "$staged/activate-api/client.key" ]]
+  ! -e "$runner/state/activation-receipt.json" && -f "$act/client.key" ]]
 rm "$temp/flux-$target/activation-denied"
 activation_ready="{\"status\":\"private_workloads_ready\",\"generation_sha256\":\"$generation\"}"
 if ! response=$(activation) || [[ "$response" != "$activation_ready" ]]; then
   jq -c '{status,reason}' <<<"$response" >&2
   exit 1
 fi
-[[ $(activation) == "$activation_ready" && ! -d "$staged/activate-api" ]]
+[[ $(activation) == "$activation_ready" && ! -d "$act" && -s "$back/client.key" ]]
 [[ -f "$temp/flux-$target/activation-applied" && $(wc -l <"$temp/kms-calls") -eq 2 ]]
 jq -e '.status=="private_workloads_ready" and .cutover=="held"' "$runner/state/activation-receipt.json" >/dev/null
+
+sign_rollback() {
+  jq -ncjS --arg target "$target" --arg digest "$generation" --arg start "$start" --arg end "$end" \
+    --arg activation "$1" --arg config "$(digest "$runner/target.json")" '
+      {schema:1,operation:"rollback_private",target_id:$target,generation_sha256:$digest,not_before:$start,expires_at:$end,
+       activation_receipt_sha256:$activation,target_config_sha256:$config,namespace_uid:"a2345678-4321-4321-4321-1234567890ab"}
+    ' >"$runner/rollback.json"
+  openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
+    -sign "$temp/approver" -out "$runner/rollback.sig" "$runner/rollback.json"
+}
+rollback_failure() {
+  if rollback >"$temp/rollback-response"; then exit 1; fi
+  if [[ $(<"$temp/rollback-response") != "$1" ]]; then
+    jq -c '{status,reason}' "$temp/rollback-response" >&2
+    exit 1
+  fi
+}
+restored_digest=$(digest "$runner/state/receipt.json")
+rollback_failure '{"status":"refused","reason":"authorization"}'
+sign_rollback "$restored_digest"
+rollback_failure '{"status":"refused","reason":"authorization"}'
+sign_rollback "$(digest "$runner/state/activation-receipt.json")"
+mv -- "$candidate/kopia-repository.tar" "$temp/paused-kopia"
+mv -- "$media/platform-source.tar" "$temp/paused-source"
+touch "$temp/flux-$target/rollback-foreign"
+rollback_failure '{"status":"refused","reason":"rollback_target"}'
+[[ ! -e "$runner/state/rollback-receipt.json" && ! -e "$temp/flux-$target/rollback-write" ]]
+rm "$temp/flux-$target/rollback-foreign"
+touch "$temp/flux-$target/rollback-response-lost" "$temp/flux-$target/activation-policy-drift"
+rollback_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\"}"
+[[ -s "$back/client.key" ]]
+jq -e '.status=="running" and .deployments.whoami=="d2345678-4321-4321-4321-1234567890ab"' "$runner/state/rollback-receipt.json" >/dev/null
+touch "$temp/flux-$target/rollback-replaced"
+rollback_failure '{"status":"refused","reason":"rollback_target"}'
+rm "$temp/flux-$target/rollback-replaced" "$temp/flux-$target/rollback-response-lost"
+stopped="{\"status\":\"private_workloads_stopped\",\"generation_sha256\":\"$generation\"}"
+[[ $(rollback) == "$stopped" && $(rollback) == "$stopped" && ! -e "$back" ]]
+mv -- "$temp/paused-kopia" "$candidate/kopia-repository.tar"
+mv -- "$temp/paused-source" "$media/platform-source.tar"
+[[ $(digest "$runner/state/receipt.json") == "$restored_digest" && $(wc -l <"$temp/kms-calls") -eq 2 ]]
+if activation >"$temp/activation-response"; then exit 1; fi
+[[ $(<"$temp/activation-response") == "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\"}" ]]
 
 setup dr-interrupted
 prepare
@@ -395,9 +454,22 @@ prepare
 sign "$start" "$end" "$target"
 expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"activation_handoff\"}"
 expect_failure "$held"
-[[ -s "$temp/flux-$target/activation-csr.json" && ! -e "$staged/activate-api" && ! -e "$staged/restore-api" ]]
+[[ -s "$temp/flux-$target/rollback-csr.json" && ! -e "$staged/private-api" && ! -e "$staged/restore-api" ]]
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ $(wc -l <"$temp/kms-calls") -eq 9 ]]
+
+setup dr-partial-activation
+prepare
+sign "$start" "$end" "$target"
+[[ $(request) == "{\"status\":\"restored_held\",\"generation_sha256\":\"$generation\"}" ]]
+cp -- "$media/blobs/sha256/$asset" "$temp/flux-$target/approved-workloads.json"
+sign_activation "$(digest "$runner/state/receipt.json")"
+if activation >"$temp/activation-response"; then exit 1; fi
+[[ $(<"$temp/activation-response") == "$held" ]]
+jq -e '.status=="running"' "$runner/state/activation-receipt.json" >/dev/null
+sign_rollback "$(digest "$runner/state/activation-receipt.json")"
+[[ $(rollback) == "$stopped" && ! -e "$staged/private-api/rollback" ]]
+[[ -s "$temp/flux-$target/rollback-write" && $(wc -l <"$temp/kms-calls") -eq 10 ]]
 
 original_candidate=$candidate
 original_trust=$trust
@@ -422,13 +494,13 @@ select_profile boundary
 prepare
 sign "$start" "$end" "$target"
 expect_failure '{"status":"refused","reason":"activation_media_unverified"}'
-[[ $(wc -l <"$temp/kms-calls") -eq 9 && ! -e "$runner/state/receipt.json" && -e "$staged/restore-api/client.key" ]]
+[[ $(wc -l <"$temp/kms-calls") -eq 10 && ! -e "$runner/state/receipt.json" && -e "$staged/restore-api/client.key" ]]
 
 setup dr-data-only
 select_profile both
 prepare
 sign "$start" "$end" "$target"
 [[ $(request) == "{\"status\":\"restored_held\",\"generation_sha256\":\"$generation\"}" ]]
-[[ $(wc -l <"$temp/kms-calls") -eq 10 && ! -e "$staged/activate-api" && ! -e "$temp/flux-$target/activation-boundary.json" ]]
+[[ $(wc -l <"$temp/kms-calls") -eq 11 && ! -e "$staged/private-api" && ! -e "$temp/flux-$target/activation-boundary.json" ]]
 [[ -z $(find "$volatile" -maxdepth 1 -name 'recovery-run.*' -print) ]]
-printf 'Recovery executor approvals, bound restores, scoped activation issuance and private rollout checks passed.\n'
+printf 'Recovery executor approvals, bound restores, scoped identities, private rollout and rollback checks passed.\n'
