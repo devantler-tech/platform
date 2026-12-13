@@ -5,11 +5,19 @@ umask 077
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 script="$root/scripts/recovery-capsule.sh"
+request_script="$root/scripts/recovery-request.sh"
 temp=$(mktemp -d)
-trap 'rm -rf -- "$temp"' EXIT
+volatile=
+cleanup() {
+  rm -rf -- "$temp"
+  if [[ -n "$volatile" ]]; then rm -rf -- "$volatile"; fi
+}
+trap cleanup EXIT
 trust="$temp/trust"
 source="$temp/source"
-mkdir -p "$trust" "$source/openbao-snapshots" "$source/openbao-unseal"
+media="$temp/media"
+mkdir -p "$trust" "$source/openbao-snapshots" "$source/openbao-unseal" "$media/blobs/sha256"
+digest() { local result; result=$(sha256sum <"$1"); printf '%s\n' "${result%% *}"; }
 
 cutoff=2026-12-13T10:00:00Z
 snapshot=openbao-snapshots/openbao-20261213-095500.snap
@@ -28,9 +36,14 @@ jq -nc --arg lock "$lock" '
   {IsTruncated:false,Contents:([$lock,"openbao-unseal/20261213-090000.age","openbao-unseal/20261213-100000.age",
     "openbao-unseal/pending-20261213-095400.age"] | map({Key:.}))}
 ' >"$source/openbao-lock-list.json"
-jq -nc '
-  {schema:1,git_commit:("a"*40),root_manifest_digest:("sha256:"+("b"*64)),source_bundle_sha256:("c"*64),
-   artifacts:[{kind:"oci",name:"fixture",sha256:("b"*64)}]}
+printf 'synthetic platform source bundle\n' >"$media/platform-source.tar"
+printf 'synthetic OCI manifest\n' >"$temp/oci"
+root_digest=$(digest "$temp/oci")
+root_blob="$media/blobs/sha256/$root_digest"
+cp "$temp/oci" "$root_blob"
+jq -nc --arg root "$root_digest" --arg source "$(digest "$media/platform-source.tar")" '
+  {schema:1,git_commit:("a"*40),root_manifest_digest:("sha256:"+$root),source_bundle_sha256:$source,
+   artifacts:[{kind:"oci",name:"fixture",sha256:$root}]}
 ' >"$source/platform-artifacts.json"
 cat >"$source/mail-backup.json" <<'JSON'
 {"apiVersion":"velero.io/v1","kind":"Backup","metadata":{"name":"fixture","namespace":"velero","uid":"fixture-backup"},"spec":{"storageLocation":"default"},"status":{"phase":"Completed","completionTimestamp":"2026-12-13T09:30:01Z"}}
@@ -45,7 +58,6 @@ jq -nc --arg id "$id" '
 
 assemble() { bash "$script" assemble "$trust" "$source" "$1" "$cutoff" "$snapshot" "$id" 2.7.3 1.2.1; }
 verify() { bash "$script" verify "$trust" "$1" "$cutoff"; }
-digest() { local result; result=$(sha256sum <"$1"); printf '%s\n' "${result%% *}"; }
 refuses() {
   local stage=$1
   shift
@@ -71,8 +83,72 @@ jq -ncjS --arg manifest "$(digest "$temp/first/generation.json")" --arg signer "
   {manifest_sha256:$manifest,signer_sha256:$signer}
 ' >"$trust/checkpoint.json"
 [[ $(verify "$temp/first") == RECOVERY_GENERATION=VERIFIED_OFFLINE ]]
+generation=$(digest "$temp/first/generation.json")
+request() { bash "$request_script" "$trust" "$temp/first" "$cutoff" "$media"; }
+verified_receipt=$(printf '{"status":"bootstrap_verified","generation_sha256":"%s"}' "$generation")
+[[ $(printf '%s\n' "$generation" | request) == "$verified_receipt" ]]
+[[ $(printf '%s\n' "$generation" | request) == "$verified_receipt" ]]
+printf 'tampered manifest bytes\n' >"$root_blob"
+if printf '%s\n' "$generation" | request >"$temp/request-result" 2>&1; then exit 1; fi
+[[ $(cat "$temp/request-result") == '{"status":"refused","reason":"generation_unavailable_or_unverified"}' ]]
+cp "$temp/oci" "$root_blob"
+mv "$media/platform-source.tar" "$temp/source-bundle"
+if printf '%s\n' "$generation" | request >"$temp/request-result" 2>&1; then exit 1; fi
+[[ $(cat "$temp/request-result") == '{"status":"refused","reason":"generation_unavailable_or_unverified"}' ]]
+mv "$temp/source-bundle" "$media/platform-source.tar"
+if printf '%064d\n' 0 | request >"$temp/request-result" 2>&1; then exit 1; fi
+grep -Fxq '{"status":"refused","reason":"generation_unavailable_or_unverified"}' "$temp/request-result"
+if printf 'synthetic-sensitive-input\n' | request >"$temp/request-result" 2>&1; then exit 1; fi
+[[ $(cat "$temp/request-result") == '{"status":"refused","reason":"invalid_request"}' ]]
+if printf '%s\n\0' "$generation" | request >"$temp/request-result" 2>&1; then exit 1; fi
+[[ $(cat "$temp/request-result") == '{"status":"refused","reason":"invalid_request"}' ]]
+
+if [[ -d /dev/shm && $(stat -f -c '%T' -- /dev/shm) == tmpfs ]]; then
+  # Synthetic provider: inspect the execution environment at the KMS command
+  # boundary, then refuse without a provider call or plaintext response.
+  volatile=$(mktemp -d /dev/shm/recovery-capsule-test.XXXXXXXX)
+  mkdir "$temp/bin"
+  printf '[profile fixture]\n' >"$temp/aws-config"
+  cat >"$temp/bin/aws" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in
+  --version) printf '%s\n' aws-cli/2.fixture ;;
+  '--profile fixture configure get credential_source') printf '%s\n' "$FIXTURE_CREDENTIAL_SOURCE" ;;
+  '--profile fixture configure get cli_history') exit 1 ;;
+  *' kms decrypt '*)
+    if [[ "$FIXTURE_CREDENTIAL_SOURCE" == Ec2InstanceMetadata ]]; then
+      [[ "$AWS_EC2_METADATA_DISABLED" == false && "$AWS_EC2_METADATA_V1_DISABLED" == true &&
+         "${AWS_EC2_METADATA_SERVICE_ENDPOINT:-}" == "" && "$AWS_SHARED_CREDENTIALS_FILE" == /dev/null &&
+         "$HOME" == "$FIXTURE_TMPFS"/.recovery-capsule.*/aws-home &&
+         $(stat -f -c '%T' -- "$HOME") == tmpfs ]]
+    else
+      [[ "$AWS_EC2_METADATA_DISABLED" == true ]]
+    fi
+    printf '%s\n' KMS_ENVIRONMENT_CHECKED >"$FIXTURE_RECEIPT"
+    exit 1
+    ;;
+  *) exit 2 ;;
+esac
+BASH
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$temp/bin/age"
+  cp "$temp/bin/age" "$temp/bin/age-keygen"
+  chmod 700 "$temp/bin/"*
+  for credential_source in Ec2InstanceMetadata ''; do
+    rm -f -- "$temp/kms-receipt"
+    refuses kms-decrypt env PATH="$temp/bin:$PATH" RECOVERY_AWS_CALLS_APPROVED=yes RECOVERY_AWS_PROFILE=fixture \
+      AWS_CONFIG_FILE="$temp/aws-config" AWS_EC2_METADATA_SERVICE_ENDPOINT=http://example.invalid/ \
+      FIXTURE_TMPFS="$volatile" FIXTURE_RECEIPT="$temp/kms-receipt" FIXTURE_CREDENTIAL_SOURCE="$credential_source" \
+      bash "$script" open "$trust" "$temp/first" "$cutoff" "$volatile" fixture-output
+    [[ $(cat "$temp/kms-receipt") == KMS_ENVIRONMENT_CHECKED && ! -e "$volatile/fixture-output" ]]
+  done
+  printf 'Isolated recovery credential handoff checks passed.\n'
+fi
+
 printf 'changed archive\n' >>"$temp/first/kopia-repository.tar"
 refuses artifact-digests verify "$temp/first"
+if printf '%s\n' "$generation" | request >"$temp/request-result" 2>&1; then exit 1; fi
+[[ $(cat "$temp/request-result") == '{"status":"refused","reason":"generation_unavailable_or_unverified"}' ]]
 refuses trusted-checkpoint verify "$temp/second"
 jq '.IsTruncated=true' "$source/openbao-lock-list.json" >"$temp/list.json"
 mv "$temp/list.json" "$source/openbao-lock-list.json"

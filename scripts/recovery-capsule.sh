@@ -9,13 +9,14 @@ usage() {
     '  recovery-capsule.sh wrap TRUST PACKAGE_ID VOLATILE_PARENT SOPS_ID BAO_ID NEW_CIPHERTEXT' \
     '  recovery-capsule.sh assemble TRUST SOURCE NEW_CANDIDATE CUTOFF SNAPSHOT_OBJECT PACKAGE_ID OPENBAO_VERSION STALWART_VERSION' \
     '  recovery-capsule.sh verify TRUST CANDIDATE INCIDENT_CUTOFF_UTC' \
+    '  recovery-capsule.sh preflight TRUST CANDIDATE INCIDENT_CUTOFF_UTC EXPECTED_MANIFEST_SHA256 BOOTSTRAP_MEDIA' \
     '  recovery-capsule.sh open TRUST CANDIDATE INCIDENT_CUTOFF_UTC VOLATILE_PARENT NEW_OUTPUT_BASENAME'
 }
 
 if [[ $# == 0 || "$1" == --help ]]; then usage; exit 0; fi
 operation=$1
 case "$operation:$#" in
-  wrap:7|assemble:9|verify:4|open:6) ;;
+  wrap:7|assemble:9|verify:4|preflight:6|open:6) ;;
   *) usage >&2; exit 2 ;;
 esac
 trust=$2
@@ -80,9 +81,21 @@ prepare_kms() {
   case $(aws --version 2>/dev/null) in aws-cli/2.*) ;; *) fail;; esac
   unset AWS_PROFILE AWS_DEFAULT_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN \
     AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_CREDENTIALS_RELATIVE_URI \
-    AWS_CONTAINER_AUTHORIZATION_TOKEN AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE
+    AWS_CONTAINER_AUTHORIZATION_TOKEN AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE \
+    AWS_EC2_METADATA_SERVICE_ENDPOINT AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE
   export AWS_EC2_METADATA_DISABLED=true AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true AWS_MAX_ATTEMPTS=1 AWS_CLI_AUTO_PROMPT=off
-  local history
+  local credential_source history aws_config
+  credential_source=$(aws --profile "$RECOVERY_AWS_PROFILE" configure get credential_source 2>/dev/null || :)
+  if [[ "$credential_source" == Ec2InstanceMetadata ]]; then
+    # Keep AssumeRole session caches with the other volatile recovery material.
+    # The runner supplies the named profile from its approved config.
+    aws_config=${AWS_CONFIG_FILE:-${HOME:-}/.aws/config}
+    [[ "$aws_config" == /* && -f "$aws_config" && ! -L "$aws_config" ]] || fail
+    export AWS_CONFIG_FILE="$aws_config" AWS_SHARED_CREDENTIALS_FILE=/dev/null
+    export AWS_EC2_METADATA_DISABLED=false AWS_EC2_METADATA_V1_DISABLED=true
+    export HOME="$temp/aws-home"
+    mkdir -- "$HOME" || fail
+  fi
   history=$(aws --profile "$RECOVERY_AWS_PROFILE" configure get cli_history 2>/dev/null || :)
   [[ "$history" != enabled ]] || fail
 }
@@ -206,8 +219,10 @@ else
     type == "object" and keys == ["manifest_sha256","signer_sha256"] and
     all(.[]; type == "string" and test("\\A[a-f0-9]{64}\\z"))
   ' "$checkpoint" >/dev/null 2>&1 || fail
+  approved_manifest=$(jq -er '.manifest_sha256' "$checkpoint")
+  if [[ "$operation" == preflight && "$5" != "$approved_manifest" ]]; then fail; fi
   bind_digest "$trust/signer.pem" "$(jq -er '.signer_sha256' "$checkpoint")" || fail
-  bind_digest "$manifest" "$(jq -er '.manifest_sha256' "$checkpoint")" || fail
+  bind_digest "$manifest" "$approved_manifest" || fail
   regular_file "$candidate/generation.sig" && [[ $(stat -c '%s' -- "$candidate/generation.sig") -le 1024 ]] || fail
   openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
     -verify "$trust/signer.pem" -signature "$candidate/generation.sig" "$manifest" >/dev/null 2>&1 || fail
@@ -322,6 +337,20 @@ if [[ "$operation" == assemble ]]; then
 fi
 if [[ "$operation" == verify ]]; then
   printf 'RECOVERY_GENERATION=VERIFIED_OFFLINE\n'
+  exit
+fi
+if [[ "$operation" == preflight ]]; then
+  stage=bootstrap-media
+  media=$6
+  private_dir "$media" && [[ ! "$media" -ef "$trust" &&
+    ! -L "$media/blobs" && ! -L "$media/blobs/sha256" ]] || fail
+  bind_digest "$media/platform-source.tar" "$(jq -er '.source_bundle_sha256' "$artifacts")" || fail
+  artifact_digests=$(jq -ers '.[0].artifacts | map(.sha256) | unique[]' "$artifacts") || fail
+  while IFS= read -r digest; do
+    [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || fail
+    bind_digest "$media/blobs/sha256/$digest" "$digest" || fail
+  done <<<"$artifact_digests"
+  printf 'RECOVERY_GENERATION=BOOTSTRAP_VERIFIED\n'
   exit
 fi
 

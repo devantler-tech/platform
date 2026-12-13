@@ -695,6 +695,7 @@ jobs:
               - 'scripts/tests/test-velero-maintenance-oom-alert.sh'
               - 'scripts/tests/test-velero-backup-result-alert.sh'
               - 'scripts/recovery-capsule.sh'
+              - 'scripts/recovery-request.sh'
               - 'scripts/tests/test-recovery-capsule.sh'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               # That test also asserts the alerting runbook points at the alert's
@@ -2229,7 +2230,7 @@ jobs:
       - name: 🔐 Validate independent recovery generation
         if: needs.changes.outputs.k8s == 'true'
         run: |
-          shellcheck scripts/recovery-capsule.sh scripts/tests/test-recovery-capsule.sh
+          shellcheck scripts/recovery-capsule.sh scripts/recovery-request.sh scripts/tests/test-recovery-capsule.sh
           bash scripts/tests/test-recovery-capsule.sh
 
       - name: 🔐 Validate the rebuild's snapshot bucket credential seed

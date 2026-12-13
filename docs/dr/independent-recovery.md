@@ -4,7 +4,66 @@ This opt-in operator path prepares and authenticates a complete recovery
 generation. The existing [DR runbook](runbook.md) owns the restore commands,
 incident approval and public cutover.
 
-## Agent entry points
+## Agent request
+
+The recovery runner accepts one nonsecret value from an agent, the SHA-256
+digest of a recovery generation. The runner owns the trust directory,
+generation directory, bootstrap media and incident cutoff. The request returns a fixed JSON
+receipt after comparing the digest with the independent checkpoint and
+verifying the signed generation, source bundle, and each listed artifact.
+Repeating the request against the same
+staged bytes returns the same receipt. An invalid or refused request exposes
+only a fixed reason code.
+
+Install the scripts from the pinned recovery source. Run the fixed command
+below from the independent runner's existing authenticated execution
+boundary. Its administrator supplies the four arguments and a trusted
+environment. The caller supplies only the standard input shown. Keep the
+installation, trust, and staged generation read-only to the caller.
+
+```sh
+printf '%s\n' "$GENERATION_SHA256" |
+  bash scripts/recovery-request.sh "$TRUST" "$CANDIDATE" "$CUTOFF_UTC" "$BOOTSTRAP_MEDIA"
+```
+
+`BOOTSTRAP_MEDIA` is an owner-only directory with `platform-source.tar` and
+`blobs/sha256/<digest>` entries matching the signed inventory. The producer
+verifies that the inventory covers the complete artifact graph. The isolated
+rebuild tests whether the mirror can actually serve that graph.
+
+`bootstrap_verified` is an admission receipt for that exact generation.
+The incident owner authorizes a restore request through the runner's
+separate execution boundary. The current agent command implements admission.
+
+## Recovery runner design
+
+Use one dedicated execution boundary outside Platform. Reuse an approved
+runner's existing short-lived machine authentication when available. Scope
+the agent's permission to the fixed recovery command. Give the restore
+process a different identity with temporary access to the approved archive
+and KMS. Keep the trigger identity out of that role's trust policy. A
+dedicated EC2 runner can use its instance role. A runner outside AWS needs
+an existing approved federation path, such as IAM Roles Anywhere. Prefer the
+existing runner and identity boundary before asking to provision either.
+
+Stage a pinned source bundle and verified artifact mirror with the closed
+generation. The restore process receives secrets directly from approved
+storage and hands them to native tools through private memory-backed files
+or pipes. Set its tool home, Talos and Kubernetes configuration paths, and
+temporary directories on private memory-backed storage. Emit only typed
+status and sanitized evidence across the runner boundary. Keep an explicit
+abort control and inspect any existing target before resuming.
+
+Clear production ingress, DNS, publishing and mail-write access from the
+isolated restore identity before running the native rebuild stages. First
+verify the target and approved generation, then rebuild from the pinned
+artifact, restore OpenBao, and verify the selected Kopia snapshot with the
+restored repository credential. A separate incident decision can authorize
+cutover after those stages pass.
+
+[AWS guidance on automated recovery](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp05.html) · [Temporary AWS credentials](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_use-resources.html) · [AWS identity for external workloads](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_common-scenarios_non-aws.html)
+
+## Generation preparation
 
 Use a Linux recovery host with Bash, GNU coreutils, jq and OpenSSL. The cloud
 steps also need AWS CLI v2 and age. Keep trust and candidate files in separate
@@ -38,9 +97,9 @@ native mail receipts to the accepted generation.
 bash scripts/recovery-capsule.sh verify "$TRUST" "$CANDIDATE" "$CUTOFF_UTC"
 ```
 
-Agents can invoke these commands on an approved external runner without
-GitHub Actions. Recovery authorization applies before `open` uses AWS KMS.
-The existing incident owner authorizes cluster restore and mail activation.
+The runner's operator can invoke these generation preparation commands
+without GitHub Actions. Recovery authorization applies before `open` uses
+AWS KMS. The incident owner authorizes cluster restore and mail activation.
 
 ## Candidate inputs
 
@@ -67,6 +126,11 @@ and `RECOVERY_AWS_CALLS_APPROVED=yes`. The `wrap` command uses only the
 authorized encrypt profile and requires input identities on owner-only tmpfs.
 The `open` command repeats admission before using the decrypt profile. It
 checks both recipients before opening the existing snapshot lock.
+
+On an approved EC2 runner, a named role profile with
+`credential_source = Ec2InstanceMetadata` uses IMDSv2 and stores its temporary
+session cache in the private tmpfs workspace. The administrator supplies the
+profile through the runner's trusted AWS configuration.
 
 ```sh
 bash scripts/recovery-capsule.sh open "$TRUST" "$CANDIDATE" "$CUTOFF_UTC" \
