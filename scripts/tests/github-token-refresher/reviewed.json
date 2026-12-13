@@ -728,6 +728,46 @@
       }
     },
     {
+      "apiVersion": "kubernetes.vault.m.upbound.io/v1alpha1",
+      "kind": "AuthBackendRole",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "auth/kubernetes/role/openbao-replacement-observer",
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "name": "openbao-replacement-observer",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "forProvider": {
+          "backend": "kubernetes",
+          "boundServiceAccountNames": [
+            "openbao-replacement-observer"
+          ],
+          "boundServiceAccountNamespaces": [
+            "openbao"
+          ],
+          "roleName": "openbao-replacement-observer",
+          "tokenMaxTtl": 300,
+          "tokenNoDefaultPolicy": true,
+          "tokenPolicies": [
+            "openbao-replacement-observer"
+          ],
+          "tokenTtl": 300
+        },
+        "managementPolicies": [
+          "Observe",
+          "Create",
+          "Update",
+          "LateInitialize"
+        ],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
       "apiVersion": "vault.vault.m.upbound.io/v1alpha1",
       "kind": "Policy",
       "metadata": {
@@ -744,6 +784,34 @@
           "policy": "path \"secret/data/infrastructure/github/apps/botantler-1\" {\n  capabilities = [\"read\"]\n}\npath \"secret/data/infrastructure/github/apps/botantler-2\" {\n  capabilities = [\"read\"]\n}\n"
         },
         "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
+      "apiVersion": "vault.vault.m.upbound.io/v1alpha1",
+      "kind": "Policy",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "openbao-replacement-observer",
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "name": "openbao-replacement-observer",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "forProvider": {
+          "name": "openbao-replacement-observer",
+          "policy": "path \"sys/storage/raft/configuration\" {\n  capabilities = [\"read\"]\n}\npath \"auth/token/revoke-self\" {\n  capabilities = [\"update\"]\n}\n"
+        },
+        "managementPolicies": [
+          "Observe",
+          "Create",
+          "Update",
+          "LateInitialize"
+        ],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
