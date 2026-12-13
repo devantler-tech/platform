@@ -73,10 +73,13 @@ func TestActualBudgetResidualResumeVerifiesTheOriginalFailedAttempt(t *testing.T
 	owner := actualBudgetPriorRestore{run: actualBudgetResidualFixtureOwner, source: ownerSource, namespaceUID: actualBudgetResidualFixtureUID}
 	for _, test := range []struct {
 		name, ownerConclusion string
+		escapeFlag, helpError bool
 		ok                    bool
 	}{
-		{"original failure", "failure", true},
-		{"successful owner cannot be a failed preparation", "success", false},
+		{name: "original failure with the current CLI", ownerConclusion: "failure", escapeFlag: true, ok: true},
+		{name: "original failure with an older CLI", ownerConclusion: "failure", ok: true},
+		{name: "successful owner cannot be a failed preparation", ownerConclusion: "success", escapeFlag: true},
+		{name: "unavailable CLI capability check", ownerConclusion: "failure", helpError: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			const root = "repos/devantler-tech/platform/actions/"
@@ -87,6 +90,14 @@ func TestActualBudgetResidualResumeVerifiesTheOriginalFailedAttempt(t *testing.T
 				}
 				path := args[len(args)-1]
 				switch path {
+				case "--help":
+					if test.helpError {
+						return nil, fmt.Errorf("GitHub CLI help failed")
+					}
+					if test.escapeFlag {
+						return []byte("Options:\n  --allow-escape-sequences   Allow printing terminal escape sequences\n"), nil
+					}
+					return []byte("Usage: gh api <endpoint>\n"), nil
 				case root + "runs/" + actualBudgetResidualFixtureRun, root + "runs/" + actualBudgetResidualFixtureRun + "/attempts/1":
 					return actualBudgetResidualAttemptFixture(actualBudgetResidualFixtureRun, failedSource, "failure"), nil
 				case root + "runs/" + owner.run, root + "runs/" + owner.run + "/attempts/1":
@@ -95,6 +106,9 @@ func TestActualBudgetResidualResumeVerifiesTheOriginalFailedAttempt(t *testing.T
 				case root + "runs/" + actualBudgetResidualFixtureRun + "/attempts/1/jobs?per_page=100":
 					return []byte("{\"total_count\":1,\"jobs\":[{\"id\":501,\"name\":\"Run the selected guarded migration step\",\"status\":\"completed\",\"conclusion\":\"failure\",\"steps\":[{\"name\":\"Run the confirmed migration preparation\",\"status\":\"completed\",\"conclusion\":\"failure\"}]}]}"), nil
 				case root + "jobs/501/logs":
+					if test.helpError || (len(args) == 3) != test.escapeFlag {
+						t.Fatalf("unexpected job log command %v", args)
+					}
 					return []byte(actualBudgetResidualTestLog(actualBudgetRestoreResume, owner.run, owner.source, owner.namespaceUID)), nil
 				default:
 					t.Fatalf("unexpected endpoint %q", path)
@@ -102,6 +116,12 @@ func TestActualBudgetResidualResumeVerifiesTheOriginalFailedAttempt(t *testing.T
 				}
 			}}
 			got, err := readActualBudgetResidualFailure(t.Context(), c, actualBudgetResidualFixtureRun, failedSource)
+			if test.helpError {
+				if err == nil || ownerReads != 0 {
+					t.Fatalf("expected rejection before reading an owner attempt: reads = %d, err = %v", ownerReads, err)
+				}
+				return
+			}
 			if !test.ok {
 				if err == nil || ownerReads != 1 {
 					t.Fatalf("expected rejection after owner lookup, owner reads = %d, err = %v", ownerReads, err)

@@ -74,8 +74,10 @@ func actualBudgetResidualReadAllowed(program string, args ...string) bool {
 	case "git":
 		return inventoryReadAllowed(program, args...)
 	case "gh":
-		return len(args) == 2 && args[0] == "api" && actualBudgetResidualRunPath.MatchString(args[1]) ||
-			len(args) == 3 && args[0] == "api" && args[1] == "--allow-escape-sequences" && actualBudgetResidualLogPath.MatchString(args[2])
+		if len(args) == 2 && args[0] == "api" {
+			return args[1] == "--help" || actualBudgetResidualRunPath.MatchString(args[1]) || actualBudgetResidualLogPath.MatchString(args[1])
+		}
+		return len(args) == 3 && args[0] == "api" && args[1] == "--allow-escape-sequences" && actualBudgetResidualLogPath.MatchString(args[2])
 	case "kubectl":
 		if len(args) < 5 || !slices.Equal(args[:3], []string{"--context=admin@prod", "--request-timeout=20s", "get"}) ||
 			!slices.Contains([]string{"namespace", "pod", "pods", "persistentvolumeclaim", "persistentvolumeclaims", "persistentvolume", "persistentvolumes",

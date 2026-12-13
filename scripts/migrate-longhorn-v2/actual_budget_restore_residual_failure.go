@@ -74,7 +74,17 @@ func readActualBudgetResidualFailure(ctx context.Context, c client, run, source 
 		return zero, errActualBudgetResidual
 	}
 	job := strconv.FormatUint(id, 10)
-	log, err := c.run(ctx, nil, "gh", "api", "--allow-escape-sequences", repository+"jobs/"+job+"/logs")
+	help, err := c.run(ctx, nil, "gh", "api", "--help")
+	if err != nil {
+		return zero, errors.Join(err, errActualBudgetResidual)
+	}
+	args := []string{"api"}
+	// Older clients emit raw log bytes without a flag. Newer clients require
+	// explicit permission for escape sequences, which stay in the captured log.
+	if strings.Contains(string(help), "--allow-escape-sequences") {
+		args = append(args, "--allow-escape-sequences")
+	}
+	log, err := c.run(ctx, nil, "gh", append(args, repository+"jobs/"+job+"/logs")...)
 	if err != nil {
 		return zero, errors.Join(err, errActualBudgetResidual)
 	}
