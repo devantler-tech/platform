@@ -712,7 +712,7 @@ The runner's operator can invoke these generation preparation commands
 without GitHub Actions. Recovery authorization applies before `open` uses
 AWS KMS. The incident owner authorizes cluster restore and mail activation.
 
-### Acquire the independently held archive
+### Publish the independently held archive
 
 Publish the closed generation and its media outside Cloudflare under
 `generations/<generation-sha256>/candidate/` and
@@ -723,12 +723,52 @@ approved version. Use bucket-managed SSE-S3 for this copy so the read role
 can fetch the already encrypted backup objects independently of the
 recovery KMS key. [S3 Object Lock and versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html)
 
-The archive custodian verifies the stored version, retention, size and
-SHA-256 of every object before approving the archive. The independent
-signer signs the canonical `archive.json` as `archive.sig` using the
-same signature format and key as the generation. Deliver both files with
-the independently distributed trust directory. Use `schema: 1` and
-these fields.
+Use the approved independent publisher host and temporary AWS role.
+Its administrator supplies an owner-only publication plan. The
+nonsecret plan uses `schema: 1` and the following fields.
+
+| Field | Value |
+| --- | --- |
+| `generation_sha256` | Exact signed checkpoint digest to publish |
+| `bucket`, `bucket_owner`, `region` | Approved dedicated archive location |
+| `publisher_role_arn`, `reader_role_arn` | Separate publication and recovery read roles |
+| `approval_expires_utc` | Publication cutoff in UTC YYYY-MM-DDTHH:MM:SSZ form |
+| `minimum_retention_utc` | Earliest acceptable expiration of every version, in the same form |
+| `max_total_bytes` | Approved bound on the generation's ciphertext and media bytes |
+
+After provider and cost approval, run the publisher with the already
+signed candidate, independently trusted checkpoint and complete media.
+Keep the AWS session workspace on private tmpfs. The owner-only receipt
+directory needs enough disk space for the largest artifact and one
+multipart chunk. The publisher checks the inventory and the archive
+bucket's default COMPLIANCE retention before writing.
+
+```sh
+RECOVERY_ARCHIVE_PUBLISH_APPROVED=yes bash scripts/publish-recovery-archive.sh \
+  "$TRUST" "$CANDIDATE" "$CUTOFF_UTC" "$BOOTSTRAP_MEDIA" "$PUBLISH_PLAN" \
+  "$VOLATILE_PARENT" "$ARCHIVE_RECEIPT_DIR"
+```
+
+The publisher uses a conditional write for each new object, including
+completion of multipart uploads. If the connection drops, repeat the
+same command. It verifies already present versions before using them.
+It refuses a conflicting or unretained version. The next request can
+retry an aborted multipart upload. The approved bucket lifecycle
+handles abandoned parts after a host failure.
+
+The publisher reads each exact version back and checks its length,
+SHA-256, server-side encryption and remaining COMPLIANCE retention.
+`RECOVERY_ARCHIVE_PUBLISH=AWAITING_SIGNATURE` means these checks passed
+and the canonical `archive.json` is ready for independent review.
+The archive custodian verifies the evidence before approval. The
+independent signer signs `archive.json` as `archive.sig` using the
+same signature format and key as the generation. Deliver both files
+with the independently distributed trust directory.
+[Conditional writes including multipart transfers](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)
+
+### Acquire the independently held archive
+
+The signed index uses `schema: 1` and these fields.
 
 | Field | Value |
 | --- | --- |
@@ -1225,6 +1265,13 @@ wrong versions and changed bytes, and replayed the same digest after
 interruption. Verified files were reused, a damaged partial file was
 retrieved again, and the complete cache admitted the generation without
 provider access. The fixture used a synthetic S3 command boundary.
+
+The publication fixture uses the same signed generation as the
+acquisition fixture. It refuses missing approval, an insufficient byte
+budget, unexpected retention and changed readback bytes. It repeats
+publication after a lost write response and checks that every key was
+written once. A separate larger fixture aborts an interrupted multipart
+upload, publishes on retry and checks the emitted version index.
 
 The offline fixtures check reproducible assembly, independent signature and
 checkpoint verification, and refusal of altered or incomplete inputs. On a

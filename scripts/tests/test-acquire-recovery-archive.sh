@@ -96,6 +96,11 @@ if ! awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps ||
   exit
 fi
 
+bash "$root/scripts/tests/test-publish-recovery-archive.sh" "$trust_source" "$candidate" "$media" \
+  "$cutoff" "$volatile" "$generation" "$signer" "$temp/published-index"
+cmp -s -- "$temp/accepted-index" "$temp/published-index"
+mv -- "$temp/published-index" "$temp/accepted-index"
+
 jq -cjS '.bucket="unapproved-recovery-archive"' "$temp/accepted-index" >"$trust/archive.json"
 refuses archive_unavailable_or_unverified yes
 [[ ! -e "$temp/provider/reads" ]]

@@ -26,7 +26,7 @@ private "$trust" && private "$runner" && private "$volatile" &&
   [[ $(stat -f -c '%T' "$volatile") == tmpfs ]] || fail
 case $(stat -f -c '%T' "$runner") in tmpfs | ramfs) fail ;; esac
 if ! regular "$trust/checkpoint.json" 1024 || ! regular "$trust/signer.pem" 8192 ||
-  ! regular "$trust/archive.json" 524288 || ! regular "$trust/archive.sig" 1024; then fail; fi
+  ! regular "$trust/archive.json" 4194304 || ! regular "$trust/archive.sig" 1024; then fail; fi
 signer=$(digest "$trust/signer.pem")
 jq -es --arg digest "$generation" --arg signer "$signer" '
   length==1 and (.[0] | .manifest_sha256==$digest and .signer_sha256==$signer)
@@ -50,26 +50,22 @@ cp -- "$trust/archive.json" "$trust/archive.sig" "$trust/signer.pem" "$work/"
 openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
   -verify "$work/signer.pem" -signature "$work/archive.sig" "$index" >/dev/null || fail
 cmp -s "$index" <(jq -cjS -s 'select(length==1)|.[0]' "$index") || fail
-jq -e --arg digest "$generation" '
-  def matches($pattern): type=="string" and test($pattern);
+jq -e -L "$root" --arg digest "$generation" '
+  include "recovery-archive";
   def allowed_path:
     IN("candidate/generation.json","candidate/generation.sig","candidate/platform-artifacts.json",
        "candidate/capsule.kms","candidate/openbao.snap","candidate/openbao-lock.age","candidate/openbao-lock-list.json",
        "candidate/mail-backup.json","candidate/mail-volume.json","candidate/kopia-repository.tar","media/platform-source.tar")
-    or matches("\\Amedia/blobs/sha256/[a-f0-9]{64}\\z");
+    or archive_matches("\\Amedia/blobs/sha256/[a-f0-9]{64}\\z");
   keys==["bucket","bucket_owner","generation_sha256","objects","reader_role_arn","region","schema"] and
     .schema==1 and .generation_sha256==$digest and
-    (.bucket|matches("\\A[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\\z")) and
-    (.bucket_owner|matches("\\A[0-9]{12}\\z")) and (.region|matches("\\A[a-z]{2}-[a-z0-9-]+-[0-9]+\\z")) and
-    (.reader_role_arn|matches("\\Aarn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+\\z")) and
+    (.bucket|archive_bucket) and (.bucket_owner|archive_owner) and (.region|archive_region) and
+    (.reader_role_arn|archive_role) and
     (.objects | type=="object" and (length>=12 and length<=1024) and
       .["candidate/generation.json"].sha256==$digest and
       all(to_entries[]; (.key|allowed_path) and
         (.value | keys==["bytes","sha256","version_id"] and
-          (.bytes | type=="number" and .==floor and .>0 and .<=5497558138880) and
-          (.sha256|matches("\\A[a-f0-9]{64}\\z")) and
-          (.version_id | type=="string" and (utf8bytelength>=1 and utf8bytelength<=1024) and .!="null" and
-            (explode | all(.>=32 and .!=127))))))
+          (.bytes|archive_bytes) and (.sha256|archive_digest) and (.version_id|archive_version))))
 ' "$index" >/dev/null || fail
 
 cache="$runner/archive"
@@ -128,17 +124,9 @@ bash "$root/recovery-capsule.sh" verify-control "$trust" "$partial/candidate" "$
 
 manifest="$partial/candidate/generation.json"
 catalog="$partial/candidate/platform-artifacts.json"
-transfer=$(jq -er --slurpfile m "$manifest" --slurpfile a "$catalog" '
-  ([
-    ["candidate/capsule.kms",$m[0].package.sha256,8192],
-    ["candidate/openbao.snap",$m[0].snapshot.sha256,5497558138880],
-    ["candidate/openbao-lock.age",$m[0].lock.sha256,1048576],
-    ["candidate/openbao-lock-list.json",$m[0].lock.inventory_sha256,10485760],
-    ["candidate/mail-backup.json",$m[0].mail.backup_sha256,2097152],
-    ["candidate/mail-volume.json",$m[0].mail.receipt_sha256,2097152],
-    ["candidate/kopia-repository.tar",$m[0].mail.archive_sha256,5497558138880],
-    ["media/platform-source.tar",$a[0].source_bundle_sha256,5497558138880]
-  ] + ($a[0].artifacts | map(.sha256) | unique | map(["media/blobs/sha256/"+.,.,5497558138880]))) as $required |
+transfer=$(jq -er -L "$root" --slurpfile m "$manifest" --slurpfile a "$catalog" '
+  include "recovery-archive";
+  archive_payloads($m[0];$a[0]) as $required |
   .objects as $objects |
   select(($objects|keys)==(($required|map(.[0]))+
     ["candidate/generation.json","candidate/generation.sig","candidate/platform-artifacts.json"]|sort)) |

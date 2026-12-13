@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Simulates the versioned S3 publishing boundary and refuses all other calls.
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/../provider"
+[[ ! -v AWS_ACCESS_KEY_ID && ! -v AWS_SECRET_ACCESS_KEY && ! -v AWS_ENDPOINT_URL &&
+  ! -v RECOVERY_ARCHIVE_PUBLISH_APPROVED && ! -v HCLOUD_TOKEN && "$AWS_SHARED_CREDENTIALS_FILE" == /dev/null &&
+  "$AWS_EC2_METADATA_V1_DISABLED" == true && "$AWS_IGNORE_CONFIGURED_ENDPOINT_URLS" == true &&
+  $(stat -f -c '%T' "$HOME") == tmpfs && $(stat -f -c '%T' "$AWS_CONFIG_FILE") == tmpfs ]]
+grep -Fxq 'role_arn = arn:aws:iam::123456789012:role/fixture-archive-publisher' "$AWS_CONFIG_FILE"
+grep -Fxq 'credential_source = Ec2InstanceMetadata' "$AWS_CONFIG_FILE"
+if [[ "$*" == --version ]]; then
+  printf '%s\n' aws-cli/2.fixture
+  exit
+fi
+[[ "${*:1:8}" == '--profile recovery-archive-publisher --region eu-west-1 --no-cli-pager --no-cli-auto-prompt --output json' &&
+  "${*:9:5}" == '--cli-connect-timeout 8 --cli-read-timeout 30 s3api' ]]
+action=${14}
+[[ "${*:15:4}" == '--bucket fixture-recovery-archive --expected-bucket-owner 123456789012' ]]
+shift 18
+printf '%s\n' "$action" >>"$fixture/calls"
+if [[ "$action" == get-object-lock-configuration ]]; then
+  [[ $# == 0 ]]
+  mode=COMPLIANCE
+  if [[ -f "$fixture/wrong-lock" ]]; then mode=GOVERNANCE; fi
+  jq -nc --arg mode "$mode" '{ObjectLockConfiguration:{ObjectLockEnabled:"Enabled",Rule:{DefaultRetention:{Mode:$mode,Days:90}}}}'
+  exit
+fi
+
+version='--fixture-é+%'
+if [[ "$action" == list-object-versions ]]; then
+  [[ $# == 3 && "$1" == --no-paginate && "$2" == --prefix ]]
+  key=$3
+else
+  [[ $# -ge 2 && "$1" == --key ]]
+  key=$2
+  shift 2
+fi
+[[ "$key" =~ ^generations/[a-f0-9]{64}/(candidate/[a-z.-]+|media/platform-source.tar|media/blobs/sha256/[a-f0-9]{64})$ ]]
+object="$fixture/$key"
+
+store_write() {
+  [[ ! -e "$object" ]]
+  mkdir -p -- "${object%/*}"
+  cp -- "$1" "$object"
+  printf '%s\n' "$key" >>"$fixture/writes"
+  if [[ -f "$fixture/interrupt" && "$key" == */candidate/kopia-repository.tar ]]; then exit 41; fi
+  jq -nc --arg version "$version" '{VersionId:$version}'
+}
+
+case "$action" in
+  list-object-versions)
+    if [[ -f "$fixture/delete-marker" ]]; then
+      jq -nc --arg key "$key" '{Prefix:$key,IsTruncated:false,DeleteMarkers:[{Key:$key,IsLatest:true}]}'
+    elif [[ -f "$object" ]]; then
+      jq -nc --arg key "$key" --arg version "$version" \
+        '{Prefix:$key,IsTruncated:false,Versions:[{Key:$key,VersionId:$version,IsLatest:true}]}'
+    else
+      jq -nc --arg key "$key" '{Prefix:$key,IsTruncated:false}'
+    fi
+    ;;
+  put-object)
+    [[ $# == 8 && "$1" == --body && "${*:3}" == '--if-none-match * --server-side-encryption AES256 --checksum-algorithm SHA256' ]]
+    store_write "$2"
+    ;;
+  create-multipart-upload)
+    [[ "$*" == '--server-side-encryption AES256 --checksum-algorithm SHA256' && ! -e "$fixture/upload" && ! -e "$object" ]]
+    mkdir -- "$fixture/upload"
+    printf '%s\n' "$key" >"$fixture/upload/key"
+    printf '%s\n' '{"UploadId":"synthetic-part-upload"}'
+    ;;
+  upload-part)
+    [[ $# == 7 && "$1" == --upload-id=synthetic-part-upload && "$2" == --part-number &&
+      "$3" =~ ^[12]$ && "$4" == --body && "$6 $7" == '--checksum-algorithm SHA256' && $(<"$fixture/upload/key") == "$key" ]]
+    if [[ -f "$fixture/interrupt-part" && "$3" == 2 ]]; then exit 42; fi
+    cp -- "$5" "$fixture/upload/part$3"
+    checksum=$(openssl dgst -sha256 -binary <"$5" | openssl base64 -A)
+    jq -nc --arg etag "\"fixture-part-$3\"" --arg checksum "$checksum" '{ETag:$etag,ChecksumSHA256:$checksum}'
+    ;;
+  abort-multipart-upload)
+    [[ $# == 1 && "$1" == --upload-id=synthetic-part-upload && $(<"$fixture/upload/key") == "$key" ]]
+    rm -rf -- "$fixture/upload"
+    printf '%s\n' "$key" >>"$fixture/aborts"
+    ;;
+  complete-multipart-upload)
+    [[ $# == 5 && "$1" == --upload-id=synthetic-part-upload && "$2" == --if-none-match &&
+      "$3" == '*' && "$4" == --multipart-upload && "$5" == file://* &&
+      $(<"$fixture/upload/key") == "$key" ]]
+    for number in 1 2; do
+      checksum=$(openssl dgst -sha256 -binary <"$fixture/upload/part$number" | openssl base64 -A)
+      jq -e --argjson number "$number" --arg etag "\"fixture-part-$number\"" --arg checksum "$checksum" \
+        '.Parts[$number-1]=={PartNumber:$number,ETag:$etag,ChecksumSHA256:$checksum} and (.Parts|length)==2' "${5#file://}" >/dev/null
+    done
+    cat -- "$fixture/upload/part1" "$fixture/upload/part2" >"$fixture/upload/complete"
+    store_write "$fixture/upload/complete"
+    rm -rf -- "$fixture/upload"
+    ;;
+  get-object-retention)
+    [[ $# == 1 && "$1" == "--version-id=$version" && -f "$object" ]]
+    retain=$(<"$fixture/retain")
+    if [[ -f "$fixture/short-retention" ]]; then retain=2000-01-01T00:00:00Z; fi
+    jq -nc --arg until "$retain" '{Retention:{Mode:"COMPLIANCE",RetainUntilDate:$until}}'
+    ;;
+  get-object)
+    [[ $# == 4 && "$1" == "--version-id=$version" && "$2" == --range && -f "$object" ]]
+    size=$(stat -c '%s' -- "$object")
+    [[ "$3" == "bytes=0-$((size - 1))" && "$4" == */.archive-publish.*/readback ]]
+    cp -- "$object" "$4"
+    if [[ -f "$fixture/wrong-bytes" ]]; then printf x | dd of="$4" bs=1 conv=notrunc status=none; fi
+    jq -nc --arg version "$version" --argjson size "$size" --arg range "bytes 0-$((size - 1))/$size" \
+      '{VersionId:$version,ContentLength:$size,ContentRange:$range,ServerSideEncryption:"AES256"}'
+    ;;
+  *) exit 2 ;;
+esac
