@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # Hermetic coverage for scripts/inventory-first-party-image-signatures.sh.
 #
-# Every network and cluster call is stubbed through the script's declared seams, so nothing here
-# depends on a registry, a credential, or the fleet. What is under test is the DECISION LOGIC —
-# which rule an image is held to, and whether an unverifiable image is reported as a failure, as
-# unknown, or (the bug this guards) as nothing at all.
+# Stub registry and cluster reads to test rule selection, signature decisions and
+# how the inventory handles errors.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -240,13 +238,36 @@ ACCEPT_SUBJECTS='' PROBE_MAP='' run 'registry.k8s.io/pause:3.9
 docker.io/library/nginx:1.27'
 check "zero matches out of a non-empty enumeration -> exit 2" 2 'matcher or the enumeration is broken' "$RC" "$OUT"
 
-# --- 9. a failing enumerator is a producer error, not a clean run ----------
-set +e
-OUT="$(INVENTORY_ENUMERATE_CMD='exit 7' INVENTORY_VERIFY_CMD="${work}/verify" \
-  INVENTORY_PROBE_CMD="${work}/probe" "$script" --rules "${work}/rules.yaml" 2>&1)"
-RC=$?
-set -e
-check "enumerator failure -> exit 2" 2 'enumeration command failed' "$RC" "$OUT"
+# --- 9. enumerate resolved images through kubectl --------------------------
+mkdir "${work}/cluster-bin"
+cat >"${work}/cluster-bin/kubectl" <<'STUB'
+#!/usr/bin/env bash
+[[ "$*" == "--context inventory-fixture get pods --all-namespaces -o json" ]] || exit 8
+cat <<'JSON'
+{
+  "items": [{
+    "spec": {"containers": [{"name": "web", "image": "ghcr.io/example/wedding-app:latest"}]},
+    "status": {"containerStatuses": [{"name": "web", "imageID": "ghcr.io/example/wedding-app@sha256:aa"}]}
+  }]
+}
+JSON
+exit "$KUBECTL_STUB_STATUS"
+STUB
+chmod +x "${work}/cluster-bin/kubectl"
+
+run_cluster() {
+  set +e
+  OUT="$(PATH="${work}/cluster-bin:${PATH}" KUBECTL_STUB_STATUS="$1" ACCEPT_SUBJECTS='^APP$' \
+    INVENTORY_VERIFY_CMD="${work}/verify" INVENTORY_PROBE_CMD="${work}/probe" \
+    "$script" --rules "${work}/rules.yaml" --context inventory-fixture 2>&1)"
+  RC=$?
+  set -e
+}
+
+run_cluster 0
+check "cluster enumeration uses the pulled image digest" 0 'PASS[[:space:]]+ghcr\.io/example/wedding-app@sha256:aa' "$RC" "$OUT"
+run_cluster 7
+check "failed kubectl read with partial data -> exit 2" 2 'could not enumerate pods from context inventory-fixture' "$RC" "$OUT"
 
 # --- 10. malformed and empty rule sets fail closed ------------------------
 printf 'ghcr.io/example/wedding-app@sha256:aa\n' >"${work}/images-app"
