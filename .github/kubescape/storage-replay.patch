@@ -1,0 +1,428 @@
+diff --git a/build/Dockerfile b/build/Dockerfile
+index b38800d..6532566 100644
+--- a/build/Dockerfile
++++ b/build/Dockerfile
+@@ -16,0 +17,5 @@ RUN --mount=target=. \
++RUN --mount=target=. \
++    --mount=type=cache,target=/root/.cache/go-build \
++    --mount=type=cache,target=/go/pkg \
++    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/verify-longhorn-replay ./cmd/verify-longhorn-replay
++
+@@ -20,0 +26 @@ COPY --from=builder /out/migration /usr/bin/migration
++COPY --from=builder /out/verify-longhorn-replay /usr/bin/verify-longhorn-replay
+diff --git a/cmd/verify-longhorn-replay/main.go b/cmd/verify-longhorn-replay/main.go
+new file mode 100644
+index 0000000..8c652b6
+--- /dev/null
++++ b/cmd/verify-longhorn-replay/main.go
+@@ -0,0 +1,239 @@
++// Verify the metadata WAL and native manifest payload from an isolated restore.
++package main
++
++import (
++	"bytes"
++	"context"
++	"crypto/sha256"
++	"encoding/gob"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"path/filepath"
++	"regexp"
++	"strings"
++	"time"
++
++	"github.com/kubescape/storage/pkg/apis/softwarecomposition"
++	"github.com/kubescape/storage/pkg/apis/softwarecomposition/install"
++	"github.com/kubescape/storage/pkg/apis/softwarecomposition/v1beta1"
++	"github.com/kubescape/storage/pkg/registry/file"
++	"k8s.io/apimachinery/pkg/runtime"
++	"k8s.io/apimachinery/pkg/util/validation"
++	"zombiezen.com/go/sqlite"
++	"zombiezen.com/go/sqlite/sqlitex"
++)
++
++const (
++	databaseName = "metadata.sq3"
++	sampleLimit  = 8
++	requestLimit = 12 << 10
++	payloadLimit = 16 << 20
++	diskLimit    = 2 << 30
++)
++
++var errReplay = errors.New("the isolated archive did not match the confirmed manifest records")
++var manifestUID = regexp.MustCompile(`^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
++
++type sample struct {
++	Namespace string `json:"namespace"`
++	Name      string `json:"name"`
++	UID       string `json:"uid"`
++	SpecHash  string `json:"specSha256"`
++}
++
++func main() {
++	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
++	defer cancel()
++	count, err := verifyMountedArchive(ctx, "/restore", "/witness")
++	if err != nil {
++		fmt.Fprintln(os.Stderr, errReplay)
++		os.Exit(1)
++	}
++	fmt.Printf("KUBESCAPE_ARCHIVE=VERIFIED metadata=INTEGRAL manifests=%d writesToArchive=0\n", count)
++}
++
++// ConfigMap projection uses symlinks inside the mounted directory. Opening
++// through the directory permits that projection without trusting other paths.
++func verifyMountedArchive(ctx context.Context, archiveDir, witnessDir string) (int, error) {
++	witness, err := os.OpenRoot(witnessDir)
++	if err != nil {
++		return 0, err
++	}
++	defer func() { _ = witness.Close() }()
++	input, err := witness.Open("samples.json")
++	if err != nil {
++		return 0, err
++	}
++	defer func() { _ = input.Close() }()
++	info, err := input.Stat()
++	if err != nil || !info.Mode().IsRegular() || info.Size() > requestLimit {
++		return 0, errors.Join(err, errReplay)
++	}
++	return verifyArchive(ctx, archiveDir, input)
++}
++
++func verifyArchive(ctx context.Context, rootPath string, input io.Reader) (int, error) {
++	raw, err := io.ReadAll(io.LimitReader(input, requestLimit+1))
++	if err != nil || len(raw) > requestLimit {
++		return 0, errReplay
++	}
++	var samples []sample
++	decoder := json.NewDecoder(bytes.NewReader(raw))
++	decoder.DisallowUnknownFields()
++	if err := decoder.Decode(&samples); err != nil || decoder.Decode(new(any)) != io.EOF ||
++		len(samples) == 0 || len(samples) > sampleLimit {
++		return 0, errReplay
++	}
++	seen := map[string]bool{}
++	for _, sample := range samples {
++		key := sample.Namespace + "/" + sample.Name
++		digest, digestErr := hex.DecodeString(sample.SpecHash)
++		if len(validation.IsDNS1123Label(sample.Namespace)) != 0 ||
++			len(validation.IsDNS1123Subdomain(sample.Name)) != 0 || seen[key] ||
++			!manifestUID.MatchString(sample.UID) ||
++			digestErr != nil || len(digest) != sha256.Size || sample.SpecHash != strings.ToLower(sample.SpecHash) {
++			return 0, errReplay
++		}
++		seen[key] = true
++	}
++	root, err := os.OpenRoot(rootPath)
++	if err != nil {
++		return 0, err
++	}
++	defer func() { _ = root.Close() }()
++	shadow, err := os.MkdirTemp("", "kubescape-replay-")
++	if err != nil {
++		return 0, err
++	}
++	defer func() { _ = os.RemoveAll(shadow) }()
++	if err := copyDatabaseFile(root, shadow, databaseName); err != nil {
++		return 0, err
++	}
++	if err := copyDatabaseFile(root, shadow, databaseName+"-wal"); err != nil && !errors.Is(err, os.ErrNotExist) {
++		return 0, err
++	}
++	conn, err := sqlite.OpenConn(filepath.Join(shadow, databaseName), sqlite.OpenReadOnly)
++	if err != nil {
++		return 0, err
++	}
++	defer func() { _ = conn.Close() }()
++	conn.SetInterrupt(ctx.Done())
++	checked := 0
++	err = sqlitex.Execute(conn, "PRAGMA integrity_check;", &sqlitex.ExecOptions{
++		ResultFunc: func(row *sqlite.Stmt) error {
++			checked++
++			if row.ColumnText(0) != "ok" {
++				return errReplay
++			}
++			return nil
++		},
++	})
++	if err != nil || checked != 1 {
++		return 0, errors.Join(err, errReplay)
++	}
++	scheme := runtime.NewScheme()
++	install.Install(scheme)
++	for _, sample := range samples {
++		if err := verifyManifest(root, conn, scheme, sample); err != nil {
++			return 0, err
++		}
++	}
++	return len(samples), ctx.Err()
++}
++
++func openArchiveFile(root *os.Root, name string, limit int64) (*os.File, int64, error) {
++	inventory, err := root.Lstat(name)
++	if err != nil {
++		return nil, 0, err
++	}
++	if !inventory.Mode().IsRegular() || inventory.Size() > limit {
++		return nil, 0, errReplay
++	}
++	input, err := root.Open(name)
++	if err != nil {
++		return nil, 0, err
++	}
++	info, err := input.Stat()
++	if err != nil || !os.SameFile(inventory, info) || info.Size() != inventory.Size() {
++		return nil, 0, errors.Join(err, errReplay, input.Close())
++	}
++	return input, info.Size(), nil
++}
++
++func copyDatabaseFile(root *os.Root, shadow, name string) error {
++	input, size, err := openArchiveFile(root, name, diskLimit)
++	if err != nil {
++		return err
++	}
++	defer func() { _ = input.Close() }()
++	target, err := os.OpenFile(filepath.Join(shadow, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
++	if err != nil {
++		return err
++	}
++	copied, err := io.Copy(target, io.LimitReader(input, diskLimit+1))
++	if copied != size {
++		err = errors.Join(err, errReplay)
++	}
++	return errors.Join(err, target.Close())
++}
++
++func verifyManifest(root *os.Root, conn *sqlite.Conn, scheme *runtime.Scheme, want sample) error {
++	key := file.K8sKeysToPath("", softwarecomposition.GroupName, "vulnerabilitymanifests", "", want.Namespace, want.Name)
++	raw, err := file.ReadMetadata(conn, key)
++	if err != nil {
++		return err
++	}
++	var meta softwarecomposition.VulnerabilityManifest
++	if err := json.Unmarshal(raw, &meta); err != nil {
++		return err
++	}
++	payload, _, err := openArchiveFile(root, strings.TrimPrefix(key, "/")+file.GobExt, payloadLimit)
++	if err != nil {
++		return err
++	}
++	defer func() { _ = payload.Close() }()
++	var native softwarecomposition.VulnerabilityManifest
++	if err := gob.NewDecoder(io.LimitReader(payload, payloadLimit+1)).Decode(&native); err != nil {
++		return err
++	}
++	if string(meta.UID) != want.UID || meta.Namespace != want.Namespace || meta.Name != want.Name ||
++		native.UID != meta.UID || native.Namespace != meta.Namespace || native.Name != meta.Name {
++		return errReplay
++	}
++	converted, err := scheme.ConvertToVersion(&native, v1beta1.SchemeGroupVersion)
++	if err != nil {
++		return err
++	}
++	versioned, ok := converted.(*v1beta1.VulnerabilityManifest)
++	if !ok {
++		return errReplay
++	}
++	hash, err := manifestSpecHash(versioned.Spec)
++	if err != nil || hash != want.SpecHash {
++		return errors.Join(err, errReplay)
++	}
++	return nil
++}
++
++func manifestSpecHash(spec v1beta1.VulnerabilityManifestSpec) (string, error) {
++	raw, err := json.Marshal(spec)
++	if err != nil {
++		return "", err
++	}
++	decoder := json.NewDecoder(bytes.NewReader(raw))
++	decoder.UseNumber()
++	var normalized map[string]any
++	if err := decoder.Decode(&normalized); err != nil || len(normalized) == 0 {
++		return "", errors.Join(err, errReplay)
++	}
++	sorted, err := json.Marshal(normalized)
++	if err != nil {
++		return "", err
++	}
++	digest := sha256.Sum256(sorted)
++	return hex.EncodeToString(digest[:]), nil
++}
+diff --git a/cmd/verify-longhorn-replay/main_test.go b/cmd/verify-longhorn-replay/main_test.go
+new file mode 100644
+index 0000000..f87e522
+--- /dev/null
++++ b/cmd/verify-longhorn-replay/main_test.go
+@@ -0,0 +1,165 @@
++package main
++
++import (
++	"bytes"
++	"encoding/json"
++	"errors"
++	"io/fs"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/kubescape/storage/pkg/apis/softwarecomposition"
++	"github.com/kubescape/storage/pkg/apis/softwarecomposition/install"
++	"github.com/kubescape/storage/pkg/apis/softwarecomposition/v1beta1"
++	"github.com/kubescape/storage/pkg/registry/file"
++	"github.com/spf13/afero"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/apimachinery/pkg/runtime"
++	"zombiezen.com/go/sqlite/sqlitex"
++)
++
++func TestVerifyArchiveReadsTheNativeManifestAndItsWAL(t *testing.T) {
++	root, payload, expected := fixtureWithWAL(t)
++	for _, trial := range []struct {
++		name        string
++		change      func(string, *sample)
++		wantSuccess bool
++	}{
++		{name: "both native records", wantSuccess: true},
++		{name: "lost WAL", change: func(dir string, _ *sample) {
++			removeTestFile(t, filepath.Join(dir, databaseName+"-wal"))
++		}},
++		{name: "lost payload", change: func(dir string, _ *sample) {
++			removeTestFile(t, filepath.Join(dir, payload))
++		}},
++		{name: "different payload digest", change: func(_ string, s *sample) {
++			s.SpecHash = strings.Repeat("0", 64)
++		}},
++		{name: "different metadata UID", change: func(_ string, s *sample) {
++			s.UID = "22000000-0000-0000-0000-000000000022"
++		}},
++		{name: "path traversal", change: func(_ string, s *sample) {
++			s.Name = "../outside"
++		}},
++		{name: "payload symlink", change: func(dir string, _ *sample) {
++			path := filepath.Join(dir, payload)
++			removeTestFile(t, path)
++			if err := os.Symlink(filepath.Join(root, payload), path); err != nil {
++				t.Fatal(err)
++			}
++		}},
++	} {
++		t.Run(trial.name, func(t *testing.T) {
++			archive := t.TempDir()
++			if err := os.CopyFS(archive, os.DirFS(root)); err != nil {
++				t.Fatal(err)
++			}
++			entry := expected
++			if trial.change != nil {
++				trial.change(archive, &entry)
++			}
++			input, err := json.Marshal([]sample{entry})
++			if err != nil {
++				t.Fatal(err)
++			}
++			count, err := verifyArchive(t.Context(), archive, bytes.NewReader(input))
++			if (err == nil) != trial.wantSuccess || (count == 1) != trial.wantSuccess {
++				t.Fatalf("unexpected recovery verdict: count=%d, error=%v", count, err)
++			}
++		})
++	}
++}
++
++func TestReadMountedWitnessFollowsOnlyTheProjectedVolume(t *testing.T) {
++	archive, _, expected := fixtureWithWAL(t)
++	input, err := json.Marshal([]sample{expected})
++	if err != nil {
++		t.Fatal(err)
++	}
++	witness := t.TempDir()
++	if err := os.Mkdir(filepath.Join(witness, "..projection"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	projected := filepath.Join(witness, "..projection", "samples.json")
++	if err := os.WriteFile(projected, input, 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Symlink("..projection", filepath.Join(witness, "..data")); err != nil {
++		t.Fatal(err)
++	}
++	path := filepath.Join(witness, "samples.json")
++	if err := os.Symlink("..data/samples.json", path); err != nil {
++		t.Fatal(err)
++	}
++	if count, err := verifyMountedArchive(t.Context(), archive, witness); err != nil || count != 1 {
++		t.Fatalf("the projected witness was not verified: count=%d, error=%v", count, err)
++	}
++	removeTestFile(t, path)
++	outside := filepath.Join(t.TempDir(), "samples.json")
++	if err := os.WriteFile(outside, input, 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Symlink(outside, path); err != nil {
++		t.Fatal(err)
++	}
++	if count, err := verifyMountedArchive(t.Context(), archive, witness); err == nil || count != 0 {
++		t.Fatalf("an external witness was accepted: count=%d, error=%v", count, err)
++	}
++}
++
++func fixtureWithWAL(t *testing.T) (string, string, sample) {
++	t.Helper()
++	const namespace, name = "kubescape", "manifest-fixture"
++	const uid = "22000000-0000-0000-0000-000000000011"
++	scheme := runtime.NewScheme()
++	install.Install(scheme)
++	root := t.TempDir()
++	pool := file.NewPool(filepath.Join(root, databaseName), 1)
++	t.Cleanup(func() { _ = pool.Close() })
++	conn, err := pool.Take(t.Context())
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer pool.Put(conn)
++	for _, query := range []string{"PRAGMA wal_autocheckpoint=0;", "PRAGMA wal_checkpoint(TRUNCATE);"} {
++		if err := sqlitex.Execute(conn, query, nil); err != nil {
++			t.Fatal(err)
++		}
++	}
++	manifest := &softwarecomposition.VulnerabilityManifest{
++		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, UID: uid},
++		Spec: softwarecomposition.VulnerabilityManifestSpec{
++			Metadata: softwarecomposition.VulnerabilityManifestMeta{
++				Tool: softwarecomposition.VulnerabilityManifestToolMeta{Name: "grype", Version: "native-fixture"},
++			},
++		},
++	}
++	key := file.K8sKeysToPath("", softwarecomposition.GroupName, "vulnerabilitymanifests", "", namespace, name)
++	store := file.NewStorageImpl(afero.NewOsFs(), root, pool, nil, scheme).(*file.StorageImpl)
++	if err := store.CreateWithConn(t.Context(), conn, key, manifest, nil, 0); err != nil {
++		t.Fatal(err)
++	}
++	if wal, err := os.Stat(filepath.Join(root, databaseName+"-wal")); err != nil || wal.Size() <= 32 {
++		t.Fatalf("expected the manifest metadata to be committed to the WAL: %v", err)
++	}
++	external, err := scheme.ConvertToVersion(manifest, v1beta1.SchemeGroupVersion)
++	if err != nil {
++		t.Fatal(err)
++	}
++	hash, err := manifestSpecHash(external.(*v1beta1.VulnerabilityManifest).Spec)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return root, strings.TrimPrefix(key, "/") + file.GobExt, sample{
++		Namespace: namespace, Name: name, UID: uid, SpecHash: hash,
++	}
++}
++
++func removeTestFile(t *testing.T, path string) {
++	t.Helper()
++	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
++		t.Fatal(err)
++	}
++}
