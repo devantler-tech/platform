@@ -2,6 +2,59 @@
 set -euo pipefail
 [[ "$1" == --kubeconfig && "$3" =~ ^--request-timeout=(0|(12|75|150|300)s)$ && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE ]]
 identity=$(jq -er '.["current-context"]' "$2")
+if [[ "$identity" == *-activator ]]; then
+  target=${identity%-activator}
+  [[ $(<"${2%/*}/client.key") == 'synthetic activator key' ]]
+  fixture="${BASH_SOURCE[0]%/*}/../flux-$target"
+  [[ -f "$fixture/final-readback" ]]
+  shift 3
+  case "$*" in
+    'auth can-i create deployments.apps -n platform-recovery-workloads')
+      printf '%s\n' yes ;;
+    'auth can-i get secrets -n platform-recovery-workloads')
+      if [[ -f "$fixture/activation-wide-rbac" ]]; then printf '%s\n' yes; else printf '%s\n' no; exit 1; fi ;;
+    'auth can-i '*)
+      printf '%s\n' no
+      exit 1 ;;
+    'get namespace platform-recovery-workloads -o json')
+      jq -c '.items[]|select(.kind=="Namespace") |
+        .metadata.uid="a2345678-4321-4321-4321-1234567890ab" | .status.phase="Active"
+      ' "$fixture/activation-boundary.json"
+      ;;
+    '-n platform-recovery-workloads get networkpolicies -o json')
+      if [[ -f "$fixture/activation-policy-drift" ]]; then
+        jq -c '{items:[.items[]|select(.kind=="NetworkPolicy")|.spec.egress=[{}]]}' "$fixture/activation-boundary.json"
+      else
+        jq -c '{items:[.items[]|select(.kind=="NetworkPolicy")]}' "$fixture/activation-boundary.json"
+      fi
+      ;;
+    'get validatingadmissionpolicy platform-recovery-private-pod -o json')
+      jq -c '.items[]|select(.kind=="ValidatingAdmissionPolicy")' "$fixture/activation-boundary.json" ;;
+    'get validatingadmissionpolicybinding platform-recovery-private-pod -o json')
+      jq -c '.items[]|select(.kind=="ValidatingAdmissionPolicyBinding")' "$fixture/activation-boundary.json" ;;
+    '-n flux-system get kustomizations.kustomize.toolkit.fluxcd.io/flux-system -o json')
+      printf '%s\n' '{"kind":"Kustomization","metadata":{"name":"flux-system","namespace":"flux-system"},"spec":{"suspend":true}}' ;;
+    '-n platform-recovery-workloads get deployments,pods -o json'|'-n platform-recovery-workloads get services -o json')
+      printf '%s\n' '{"items":[]}' ;;
+    'create --dry-run=server -f '*'/workloads.json')
+      cmp -s -- "$4" "$fixture/approved-workloads.json"
+      [[ ! -e "$fixture/activation-denied" ]]
+      touch "$fixture/activation-admitted" ;;
+    'create -f '*'/workloads.json')
+      [[ -f "$fixture/activation-admitted" && ! -e "$fixture/activation-applied" ]]
+      cmp -s -- "$3" "$fixture/approved-workloads.json"
+      touch "$fixture/activation-applied" ;;
+    '-n platform-recovery-workloads rollout status deployment/whoami --timeout='*)
+      [[ -f "$fixture/activation-applied" ]] ;;
+    '-n platform-recovery-workloads get deployments -o json')
+      [[ -f "$fixture/activation-applied" ]]
+      jq -c '.items|{items:map(.metadata.generation=1 | .status={observedGeneration:1,updatedReplicas:1,availableReplicas:1})}' \
+        "$fixture/approved-workloads.json"
+      ;;
+    *) exit 2 ;;
+  esac
+  exit
+fi
 target=${identity%-worker}
 [[ "$identity" == "$target-worker" && $(<"${2%/*}/client.key") == 'synthetic worker client key' ]]
 fixture="${BASH_SOURCE[0]%/*}/../flux-$target"

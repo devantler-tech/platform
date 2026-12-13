@@ -248,6 +248,75 @@ jq -e '.status=="restored_held" and .platform=="workloads_held" and .sops=="sour
 [[ -f "$temp/sops-proof" && -f "$temp/flux-dr-confirmed/final-readback" &&
    -f "$temp/flux-dr-confirmed/mail-finished" && ! -e "$temp/flux-dr-confirmed/mail-pod" ]]
 
+activation() {
+  printf '%s\n' "$generation" | env "PATH=$temp/bin:$PATH" \
+    bash "$root/scripts/recovery-request.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner" --activate-private
+}
+asset=$(jq -er '.artifacts[] | select(.kind=="trust" and .name=="private-workloads.json") | .sha256' \
+  "$candidate/platform-artifacts.json")
+mkdir "$staged/activate-api"
+printf '%s\n' 'synthetic activator certificate' >"$staged/activate-api/client.crt"
+printf '%s\n' 'synthetic activator key' >"$staged/activate-api/client.key"
+cp -- "$root/scripts/private-recovery-boundary.json" "$temp/flux-$target/activation-boundary.json"
+cp -- "$media/blobs/sha256/$asset" "$temp/flux-$target/approved-workloads.json"
+bash "$root/scripts/render-private-recovery-rbac.sh" "$target" | jq -e --arg user "$target-activator" '
+  ([.items[] | select(.kind=="RoleBinding" or .kind=="ClusterRoleBinding")] |
+    length==3 and all(.[]; .subjects==[{apiGroup:"rbac.authorization.k8s.io",kind:"User",name:$user}])) and
+  ([.items[] | .metadata.namespace as $namespace | .rules[]? |
+    select(.verbs | any(.[]; IN("create","patch","update","delete","*"))) |
+    {namespace:$namespace,apiGroups,resources,verbs}] ==
+    [{namespace:"platform-recovery-workloads",apiGroups:["apps"],resources:["deployments"],verbs:["create","get","list","watch"]}])
+' >/dev/null
+validate_batch() {
+  jq -es --arg namespace platform-recovery-workloads --slurpfile closure "$candidate/platform-artifacts.json" \
+    -f "$root/scripts/validate-private-recovery-workloads.jq" >/dev/null
+}
+validate_batch <"$media/blobs/sha256/$asset"
+if jq '.items[0].spec.template.spec.automountServiceAccountToken=true' "$media/blobs/sha256/$asset" | validate_batch; then exit 1; fi
+if jq '.items += [{apiVersion:"v1",kind:"Service"}]' "$media/blobs/sha256/$asset" | validate_batch; then exit 1; fi
+sign_activation() {
+  jq -ncjS --arg target "$target" --arg digest "$generation" --arg start "$start" --arg end "$end" \
+    --arg boundary "$(digest "$root/scripts/private-recovery-boundary.json")" --arg workloads "$asset" \
+    --arg restored "$1" --arg config "$(digest "$runner/target.json")" '
+      {schema:1,operation:"activate_private",target_id:$target,generation_sha256:$digest,not_before:$start,expires_at:$end,
+       boundary_sha256:$boundary,workloads_sha256:$workloads,restored_receipt_sha256:$restored,target_config_sha256:$config,
+       namespace_uid:"a2345678-4321-4321-4321-1234567890ab"}
+    ' >"$runner/activation.json"
+  openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
+    -sign "$temp/approver" -out "$runner/activation.sig" "$runner/activation.json"
+}
+if activation >"$temp/activation-response"; then exit 1; fi
+[[ $(<"$temp/activation-response") == '{"status":"refused","reason":"authorization"}' ]]
+sign_activation "$(printf '%064d' 0)"
+if activation >"$temp/activation-response"; then exit 1; fi
+[[ $(<"$temp/activation-response") == '{"status":"refused","reason":"authorization"}' ]]
+sign_activation "$(digest "$runner/state/receipt.json")"
+touch "$temp/flux-$target/activation-wide-rbac"
+if activation >"$temp/activation-response"; then exit 1; fi
+[[ $(<"$temp/activation-response") == '{"status":"refused","reason":"activation_identity"}' ]]
+rm "$temp/flux-$target/activation-wide-rbac"
+touch "$temp/flux-$target/activation-policy-drift"
+if activation >"$temp/activation-response"; then exit 1; fi
+if [[ $(<"$temp/activation-response") != '{"status":"refused","reason":"private_boundary"}' ||
+  -e "$runner/state/activation-receipt.json" || ! -f "$staged/activate-api/client.key" ]]; then
+  jq -c '{status,reason}' "$temp/activation-response" >&2
+  exit 1
+fi
+rm "$temp/flux-$target/activation-policy-drift"
+touch "$temp/flux-$target/activation-denied"
+if activation >"$temp/activation-response"; then exit 1; fi
+[[ $(<"$temp/activation-response") == '{"status":"refused","reason":"workload_admission"}' &&
+  ! -e "$runner/state/activation-receipt.json" && -f "$staged/activate-api/client.key" ]]
+rm "$temp/flux-$target/activation-denied"
+activation_ready="{\"status\":\"private_workloads_ready\",\"generation_sha256\":\"$generation\"}"
+if ! response=$(activation) || [[ "$response" != "$activation_ready" ]]; then
+  jq -c '{status,reason}' <<<"$response" >&2
+  exit 1
+fi
+[[ $(activation) == "$activation_ready" && ! -d "$staged/activate-api" ]]
+[[ -f "$temp/flux-$target/activation-applied" && $(wc -l <"$temp/kms-calls") -eq 2 ]]
+jq -e '.status=="private_workloads_ready" and .cutover=="held"' "$runner/state/activation-receipt.json" >/dev/null
+
 setup dr-interrupted
 prepare
 sign "$start" "$end" "$target"
@@ -311,4 +380,4 @@ rm "$temp/refuse-sops"
    ! -e "$temp/flux-$target" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 8 ]]
 [[ -z $(find "$volatile" -maxdepth 1 -name 'recovery-run.*' -print) ]]
-printf 'Recovery executor approval, suspended Flux, bound OpenBao and mail restore, and safe retry checks passed.\n'
+printf 'Recovery executor approval, suspended Flux, bound OpenBao and mail restore, private activation and safe retry checks passed.\n'

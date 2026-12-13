@@ -317,9 +317,9 @@ before adding the root source. The root keeps the production Cosign
 publisher policy and references the approved digest. The stage requires
 `Ready` and `SourceVerified` for the current source generation, checks
 that the root is suspended and has no applied revision, and proves that
-the live root still rejects an unsuspend dry run. The signed restore
-worker runs only after those checks pass. An unexpected API or digest
-result holds the attempt for inspection.
+the live root still rejects an unsuspend dry run. The executor begins
+OpenBao and mail recovery after those checks pass. An unexpected API or
+digest result holds the attempt for inspection.
 
 This stage grants no workload activation. A separate approval and
 validated isolation controls are required before lifting the hold.
@@ -328,6 +328,79 @@ trust availability and the provider network policy. A signed digest alone
 cannot make those dependencies available during an outage.
 
 [Flux digest references](https://fluxcd.io/flux/components/source/ocirepositories/#digest-example) · [FluxInstance customization](https://fluxoperator.dev/docs/instance/customization/) · [Kubernetes admission policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)
+
+## Bring up an approved private workload batch
+
+After `restored_held`, the same digest-only request can start a separately
+approved batch of native, stateless Deployments. Fix the activation mode in
+the independent runner's authenticated service configuration.
+
+```sh
+printf '%s\n' "$GENERATION_SHA256" |
+  bash scripts/recovery-request.sh "$TRUST" "$CANDIDATE" "$CUTOFF_UTC" "$BOOTSTRAP_MEDIA" "$RUNNER" --activate-private
+```
+
+For the first canary, use the [Platform Whoami HelmRelease](../../k8s/bases/apps/whoami/helm-release.yaml)
+and the exact chart preserved in the generation. Render it with native Helm
+and review the Deployment projection. Give it a matching Kubernetes selector
+and Pod label keyed by `app.kubernetes.io/name`, a fixed replica count, its
+declared app port and an HTTP readiness probe. Pin the approved mirrored OCI
+repository and digest. Set `imagePullPolicy: Never` and stage the image in the
+target runtime before activation. Use an unprivileged user, `RuntimeDefault`,
+a read-only root filesystem and no service-account token, service links,
+environment entries or mounts. Put only the Deployment in a Kubernetes
+`v1/List` in the `platform-recovery-workloads` namespace. Archive that
+file as `trust:private-workloads.json` in the signed inventory, with an
+`image` entry for each referenced image. Keep Service, route and provider
+resources outside the batch. The validator checks the complete batch before
+the runner uses its Kubernetes client credential.
+
+The target operator installs [the private boundary](../../scripts/private-recovery-boundary.json)
+and reviews the result of `bash scripts/render-private-recovery-rbac.sh "$TARGET_ID"`
+before granting the activation identity. Use a fresh three-hour client
+certificate with exact CN `<target_id>-activator`, no organization or group
+claim, issued by the isolated target. Stage only its owner-readable
+`client.crt` and `client.key` under `bootstrap-<target_id>/activate-api/`
+on the runner's private tmpfs. The rendered permissions let this identity
+read the relevant namespaces, policies and suspended root, and create and
+observe Deployments in the private namespace. The normal cluster runner
+and the consumed restore-worker identity play no part in this step.
+
+The incident approver reads back the private namespace UID, the gateway and
+network fence, and the admission and role grants. The runtime checks the
+declared fence. Before authorizing the first real attempt, independently
+probe denied ingress and egress and prohibited Pod admission from the same
+enforcement domain. Capture that evidence with the approval. A Kubernetes
+NetworkPolicy depends on CNI enforcement and permits traffic allowed by
+other applicable policies. [Kubernetes NetworkPolicies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) · [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
+
+Sign canonical `activation.json` as `activation.sig` using the restore
+permit format and incident approver. Include exactly `schema: 1`,
+`operation: "activate_private"`, `target_id`, `target_config_sha256`,
+`generation_sha256`, `restored_receipt_sha256`, `namespace_uid`,
+`boundary_sha256`, `workloads_sha256`, `not_before` and `expires_at`.
+Use UTC and a window up to four hours. Hash the exact checked-in boundary
+file, stored schema 2 restore receipt and signed workload bytes. The
+certificate expiry may shorten this window.
+
+The runner checks that the original Flux root is still suspended and has
+never applied a revision. It checks the fence and empty namespace, runs
+server admission dry-run, checks the fence again, and journals the attempt
+before consuming the credential and creating the approved Deployment
+objects. It waits for the rollout and checks the approved image digests,
+replica counts and private fence again. `private_workloads_ready` records
+only readiness of this batch. The runner preserves the Flux hold and public
+cutover hold. An exact completed retry returns the prior receipt without a
+new activation or KMS call. If interrupted after journaling, the incident
+operator inspects the exact target and batch before deciding whether to
+remove the isolated resources or authorize a fresh target. Preserve the
+failed journal and inspect for residual credentials. Use the existing
+[break-glass runbook](runbook.md) for a new restore or rollback decision.
+
+The local fixture covers permit binding, RBAC and fence rejection, workload
+shape, rollout readback and replay. Live admission and CNI enforcement,
+automatic issuance of the activation credential, the rest of the Platform
+workloads, and a production-representative rollback require separate proof.
 
 ## Candidate inputs
 

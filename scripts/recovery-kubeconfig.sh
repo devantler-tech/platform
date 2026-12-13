@@ -2,7 +2,7 @@
 # Render a single-target native kubeconfig. Private keys remain in their files.
 set +x
 set -euo pipefail
-[[ $# == 2 && ( "$2" == reader || "$2" == worker ) ]] || exit 1
+[[ $# == 2 && ( "$2" == reader || "$2" == worker || "$2" == activator ) ]] || exit 1
 jq -cejS --arg role "$2" '
   . as $target | ($target.target_id+"-"+$role) as $identity
   | {apiVersion:"v1",kind:"Config",

@@ -46,6 +46,13 @@ cat >"$temp/bin/verify-recovery-target" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
 fixture="${BASH_SOURCE[0]%/*}/.."
+if [[ $# == 5 && "$1" == --activator ]]; then
+  [[ ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(jq -er '.target_id' "$3") == "$2" &&
+    $(stat -f -c '%T' "$4") == tmpfs && $(<"$4/client.key") == 'synthetic activator key' &&
+    "$5" == a2345678-4321-4321-4321-1234567890ab ]]
+  printf 'RECOVERY_TARGET=VERIFIED_PRIVATE_API activator_expires=%s\n' "$(/bin/date -u -d '30 minutes' +%s)"
+  exit
+fi
 [[ $# == 4 && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE && $(stat -f -c '%T' "$3") == tmpfs && $(stat -f -c '%T' "$4") == tmpfs &&
    $(stat -c '%a:%h' "$3/client.key") == 600:1 && $(jq -er '.target_id' "$2") == "$1" &&
    $(cat "$3/client.key") == 'synthetic reader client key' && $(cat "$4/client.key") == 'synthetic worker client key' &&
@@ -116,6 +123,24 @@ jq -nc --arg manifest "$mail_platform_digest" '{
 }' >"$temp/mail-image"
 mail_image_digest=$(digest "$temp/mail-image")
 cp "$temp/mail-image" "$media/blobs/sha256/$mail_image_digest"
+printf '%s\n' 'synthetic private whoami image' >"$temp/private-image"
+private_image=$(digest "$temp/private-image")
+cp "$temp/private-image" "$media/blobs/sha256/$private_image"
+jq -nc --arg image "mirror.example.invalid/dr/whoami@sha256:$private_image" '
+  {"apiVersion":"v1","kind":"List","items":[{
+    "apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"whoami","namespace":"platform-recovery-workloads"},
+    "spec":{"replicas":1,"selector":{"matchLabels":{"app.kubernetes.io/name":"whoami"}},
+      "template":{"metadata":{"labels":{"app.kubernetes.io/name":"whoami"}},
+        "spec":{"automountServiceAccountToken":false,"enableServiceLinks":false,
+          "securityContext":{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}},
+          "containers":[{"name":"whoami","image":$image,"imagePullPolicy":"Never",
+            "ports":[{"name":"http","containerPort":8080}],
+            "readinessProbe":{"httpGet":{"path":"/","port":"http"}},
+            "securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,
+              "runAsNonRoot":true,"runAsUser":65534,"capabilities":{"drop":["ALL"]}}}]}}}}]}
+' >"$temp/private-workloads.json"
+private_workloads=$(digest "$temp/private-workloads.json")
+cp "$temp/private-workloads.json" "$media/blobs/sha256/$private_workloads"
 for component in flux-operator helm-controller kustomize-controller notification-controller source-controller; do
   printf '%s\n' "$component" >"$temp/image"
   sha=$(digest "$temp/image")
@@ -140,6 +165,7 @@ jq -nc --arg root "$root_digest" --arg source "$(digest "$media/platform-source.
   --arg sops_verifier "$sops_verifier_digest" --arg sops "$sops_digest" \
   --arg flux "$flux_digest" --arg kubectl "$kubectl_digest" --arg bao "$bao_digest" --arg bao_image "$bao_image_digest" \
   --arg mail_image "$mail_image_digest" --arg mail_config "$mail_config_digest" --arg mail_platform "$mail_platform_digest" \
+  --arg private_workloads "$private_workloads" --arg private_image "$private_image" \
   --slurpfile images "$temp/images.jsonl" \
   --slurpfile mail_tools "$temp/mail-tools.jsonl" '
   {schema:1,git_commit:("a"*40),root_manifest_digest:("sha256:"+$root),source_bundle_sha256:$source,
@@ -149,7 +175,9 @@ jq -nc --arg root "$root_digest" --arg source "$(digest "$media/platform-source.
                {kind:"tool",name:"openbao-backup-recovery",sha256:$bao},{kind:"image",name:"mirror.example.invalid/dr/openbao",sha256:$bao_image},
                {kind:"image",name:"mirror.example.invalid/dr/stalwart",sha256:$mail_image},
                {kind:"image",name:"stalwart-linux-amd64",sha256:$mail_platform},
-               {kind:"trust",name:"stalwart-recovery-image-config",sha256:$mail_config}]+$images+$mail_tools)}
+               {kind:"trust",name:"stalwart-recovery-image-config",sha256:$mail_config},
+               {kind:"trust",name:"private-workloads.json",sha256:$private_workloads},
+               {kind:"image",name:"mirror.example.invalid/dr/whoami",sha256:$private_image}]+$images+$mail_tools)}
 ' >"$source/platform-artifacts.json"
 cat >"$source/mail-backup.json" <<'JSON'
 {"apiVersion":"velero.io/v1","kind":"Backup","metadata":{"name":"fixture","namespace":"velero","uid":"fixture-backup"},"spec":{"storageLocation":"default"},"status":{"phase":"Completed","completionTimestamp":"2026-12-13T09:30:01Z"}}

@@ -39,6 +39,12 @@ type targetConfig struct {
 }
 
 func main() {
+	if len(os.Args) == 6 && os.Args[1] == "--activator" {
+		if expiry, err := verifyActivator(os.Args[2], os.Args[3], os.Args[4], os.Args[5]); err == nil {
+			fmt.Printf("RECOVERY_TARGET=VERIFIED_PRIVATE_API activator_expires=%d\n", expiry.Unix())
+			return
+		}
+	}
 	if len(os.Args) == 5 {
 		if expiry, err := verifyTarget(os.Args[1], os.Args[2], os.Args[3], os.Args[4]); err == nil {
 			fmt.Printf("RECOVERY_TARGET=VERIFIED_COLD_API worker_expires=%d\n", expiry.Unix())
@@ -47,6 +53,31 @@ func main() {
 	}
 	fmt.Fprintln(os.Stderr, "RECOVERY_TARGET=REFUSED")
 	os.Exit(1)
+}
+
+func verifyActivator(targetID, configFile, credentialDir, namespaceUID string) (time.Time, error) {
+	if !uidPattern.MatchString(namespaceUID) {
+		return time.Time{}, errors.New("invalid activation namespace identity")
+	}
+	file, err := os.Open(configFile)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer file.Close()
+	config, err := readTarget(targetID, file)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return verifyScopedCredential(config, credentialDir, targetID+"-activator", func(client *http.Client, config targetConfig) error {
+		return checkActivationTarget(client, config, namespaceUID)
+	})
+}
+
+func checkActivationTarget(client *http.Client, config targetConfig, namespaceUID string) error {
+	if err := checkNamespace(client, config, "kube-system", config.KubeSystemUID); err != nil {
+		return err
+	}
+	return checkNamespace(client, config, "platform-recovery-workloads", namespaceUID)
 }
 
 func verifyTarget(targetID, configFile, readerDir, workerDir string) (time.Time, error) {
@@ -66,6 +97,10 @@ func verifyTarget(targetID, configFile, readerDir, workerDir string) (time.Time,
 }
 
 func verifyCredential(config targetConfig, credentialDir, subject string) (time.Time, error) {
+	return verifyScopedCredential(config, credentialDir, subject, checkTarget)
+}
+
+func verifyScopedCredential(config targetConfig, credentialDir, subject string, check func(*http.Client, targetConfig) error) (time.Time, error) {
 	cert, err := tls.LoadX509KeyPair(filepath.Join(credentialDir, "client.crt"), filepath.Join(credentialDir, "client.key"))
 	if err != nil {
 		return time.Time{}, err
@@ -78,7 +113,7 @@ func verifyCredential(config targetConfig, credentialDir, subject string) (time.
 		return time.Time{}, err
 	}
 	defer client.CloseIdleConnections()
-	if err := checkTarget(client, config); err != nil {
+	if err := check(client, config); err != nil {
 		return time.Time{}, err
 	}
 	return cert.Leaf.NotAfter, nil
@@ -180,13 +215,8 @@ type missingNamespace struct {
 }
 
 func checkTarget(client *http.Client, config targetConfig) error {
-	var system apiReply
-	if err := fetchNamespace(client, config, "kube-system", http.StatusOK, &system); err != nil {
+	if err := checkNamespace(client, config, "kube-system", config.KubeSystemUID); err != nil {
 		return err
-	}
-	if system.APIVersion != "v1" || system.Kind != "Namespace" || system.Metadata.Name != "kube-system" ||
-		system.Metadata.UID != config.KubeSystemUID || system.Status.Phase != "Active" {
-		return errors.New("unexpected Kubernetes identity")
 	}
 
 	var missing missingNamespace
@@ -197,6 +227,18 @@ func checkTarget(client *http.Client, config targetConfig) error {
 		missing.Reason != "NotFound" || missing.Code != http.StatusNotFound ||
 		missing.Details.Name != "flux-system" || missing.Details.Kind != "namespaces" {
 		return errors.New("absence of flux-system is unverified")
+	}
+	return nil
+}
+
+func checkNamespace(client *http.Client, config targetConfig, name, uid string) error {
+	var namespace apiReply
+	if err := fetchNamespace(client, config, name, http.StatusOK, &namespace); err != nil {
+		return err
+	}
+	if namespace.APIVersion != "v1" || namespace.Kind != "Namespace" || namespace.Metadata.Name != name ||
+		namespace.Metadata.UID != uid || namespace.Status.Phase != "Active" {
+		return errors.New("unexpected Kubernetes namespace identity")
 	}
 	return nil
 }

@@ -1,0 +1,56 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+        "name": "platform-recovery-workloads",
+        "labels": {
+          "pod-security.kubernetes.io/enforce": "restricted",
+          "pod-security.kubernetes.io/enforce-version": "latest"
+        }
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {"name": "deny-all", "namespace": "platform-recovery-workloads"},
+      "spec": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"], "ingress": [], "egress": []}
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {"name": "platform-recovery-private-pod"},
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "matchPolicy": "Equivalent",
+          "resourceRules": [
+            {"apiGroups": [""], "apiVersions": ["v1"], "operations": ["CREATE", "UPDATE"], "resources": ["pods", "pods/ephemeralcontainers"], "scope": "Namespaced"}
+          ]
+        },
+        "matchConditions": [
+          {"name": "private-recovery-namespace", "expression": "request.namespace == 'platform-recovery-workloads'"}
+        ],
+        "validations": [
+          {
+            "expression": "has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken && object.spec.serviceAccountName == 'default' && (!has(object.spec.imagePullSecrets) || size(object.spec.imagePullSecrets) == 0) && (!has(object.spec.volumes) || size(object.spec.volumes) == 0) && (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) && (!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0)",
+            "message": "Private recovery Pods cannot mount volumes, obtain service account tokens or image pull credentials, or run extra containers"
+          },
+          {
+            "expression": "object.spec.containers.all(c, c.image.matches('@sha256:[0-9a-f]{64}$') && c.imagePullPolicy == 'Never' && (!has(c.env) || size(c.env) == 0) && (!has(c.envFrom) || size(c.envFrom) == 0) && (!has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0)))",
+            "message": "Private recovery Pods must use cached pinned images and cannot receive environment credentials or expose host ports"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {"name": "platform-recovery-private-pod"},
+      "spec": {"policyName": "platform-recovery-private-pod", "validationActions": ["Deny"]}
+    }
+  ]
+}

@@ -21,9 +21,11 @@ import (
 )
 
 const (
-	fixtureUID = "12345678-4321-4321-4321-1234567890ab"
-	systemJSON = `{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"kube-system","uid":"` + fixtureUID + `"},"status":{"phase":"Active"}}`
-	absentJSON = `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","code":404,"details":{"name":"flux-system","kind":"namespaces"}}`
+	fixtureUID  = "12345678-4321-4321-4321-1234567890ab"
+	systemJSON  = `{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"kube-system","uid":"` + fixtureUID + `"},"status":{"phase":"Active"}}`
+	absentJSON  = `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","code":404,"details":{"name":"flux-system","kind":"namespaces"}}`
+	privateUID  = "12345678-4321-4321-4321-1234567890cd"
+	privateJSON = `{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"platform-recovery-workloads","uid":"` + privateUID + `"},"status":{"phase":"Active"}}`
 )
 
 func TestTargetFileRequiresExactCanonicalIdentity(t *testing.T) {
@@ -148,6 +150,8 @@ func TestColdTargetReadbackOverMutualTLS(t *testing.T) {
 					w.Header().Set("Location", "/unexpected-redirect")
 					w.WriteHeader(tc.status)
 					_, _ = io.WriteString(w, tc.body)
+				case "/api/v1/namespaces/platform-recovery-workloads":
+					_, _ = io.WriteString(w, privateJSON)
 				default:
 					t.Error("unexpected Kubernetes request")
 				}
@@ -180,6 +184,17 @@ func TestColdTargetReadbackOverMutualTLS(t *testing.T) {
 			}
 			if got := len(fluxReads); got > 1 || (got == 1) != tc.afterSystem {
 				t.Fatalf("read flux-system %d times", got)
+			}
+			if tc.name == "cold target" {
+				if err := checkActivationTarget(client, config, privateUID); err != nil {
+					t.Fatal(err)
+				}
+				if err := checkActivationTarget(client, config, fixtureUID); err == nil {
+					t.Fatal("accepted a replacement private namespace UID")
+				}
+				if got := len(fluxReads); got != 1 {
+					t.Fatalf("the activator must never query the flux-system namespace: got %d reads", got)
+				}
 			}
 		})
 	}
