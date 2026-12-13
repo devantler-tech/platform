@@ -1,4 +1,8 @@
----
+# Lets the upstream route's own ServiceAccount (apps/agent-github-upstream/)
+# read the `devantler` PAT, and nothing else.
+#
+# Delete is left out of the management policies, so removing this file leaves
+# the role in OpenBao.
 apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
 kind: AuthBackendRole
 metadata:
@@ -7,6 +11,11 @@ metadata:
   annotations:
     crossplane.io/external-name: auth/kubernetes/role/github-upstream
 spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
   forProvider:
     backend: kubernetes
     roleName: github-upstream
@@ -15,7 +24,7 @@ spec:
     boundServiceAccountNamespaces:
       - agentic-engineer
     tokenPolicies:
-      - github-upstream
+      - infra-github-upstream-readonly
     tokenTtl: 900
   providerConfigRef:
     kind: ProviderConfig

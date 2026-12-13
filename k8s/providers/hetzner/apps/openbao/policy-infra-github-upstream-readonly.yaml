@@ -1,0 +1,30 @@
+# The kagent Agents' opt-in upstream route (apps/agent-github-upstream/) reads
+# the `devantler` PAT and nothing else, through its OpenBao role
+# `github-upstream`. Read on the one data path is all its ExternalSecret needs:
+# External Secrets reads a key's metadata only for `metadataPolicy: Fetch`,
+# which it does not set.
+#
+# Delete is left out of the management policies, so removing this file leaves
+# the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: infra-github-upstream-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: infra-github-upstream-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: infra-github-upstream-readonly
+    policy: |
+      path "secret/data/infrastructure/github/classic-personal-access-tokens/kagent-upstream" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

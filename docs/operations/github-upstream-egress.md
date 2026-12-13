@@ -24,7 +24,12 @@ internal token broker. The route is not an API path, method, or repository
 allowlist. GitHub enforces the PAT's permissions, which extend beyond issues
 and pull requests. The SecretStore can read only the dedicated OpenBao KV record
 at `secret/infrastructure/github/classic-personal-access-tokens/kagent-upstream`.
-External Secrets syncs its `token` field for Substrate. Do not put the token
+External Secrets syncs its `token` field for Substrate. The store, its
+ServiceAccount and the ExternalSecret are in the apps layer
+(`k8s/providers/hetzner/apps/agent-github-upstream/`), with the OpenBao role
+and policy in `k8s/providers/hetzner/apps/openbao/`. The EgressPolicy stays in
+the infrastructure layer: until the Secret exists it grants nothing, and
+kagent keeps every Agent Ready. Do not put the token
 value into a prompt, environment variable, shell argument, or run report.
 
 After reconciliation, check ExternalSecret readiness and each Agent's
@@ -32,8 +37,10 @@ After reconciliation, check ExternalSecret readiness and each Agent's
 session authorized for upstream work, verify the PAT login before making writes:
 
 ```bash
+# The gateway replaces this placeholder with the PAT.
+placeholder=kagent-credential-injected
 curl --fail --silent --show-error \
-  -H 'Authorization: Bearer kagent-credential-injected' \
+  -H "Authorization: Bearer ${placeholder}" \
   http://github-upstream.kagent-credentials.svc.cluster.local:8082/user |
   jq -e '.login == "devantler"'
 ```
