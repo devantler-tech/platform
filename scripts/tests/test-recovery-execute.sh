@@ -40,6 +40,15 @@ fi
 
 mkdir "$temp/bin"
 cp -- "$verifier" "$temp/bin/verify-recovery-target"
+cat >"$temp/bin/date" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/.."
+if [[ "$*" == '-u +%s' && -e "$fixture/expire-on-target" && -s "$fixture/target-reads" ]]; then
+  exec /bin/date -u -d '5 hours' +%s
+fi
+exec /bin/date "$@"
+BASH
 mkdir "$volatile/target-api"
 printf '%s\n' 'synthetic API client certificate' >"$volatile/target-api/client.crt"
 printf '%s\n' 'synthetic API client key' >"$volatile/target-api/client.key"
@@ -152,6 +161,10 @@ expect_failure "$target_unverified"
 rm "$temp/deny-target"
 [[ ! -e "$temp/kms-calls" ]]
 [[ ! -e "$runner/state/receipt.json" && ! -e "$temp/target-reads" ]]
+touch "$temp/expire-on-target"
+expect_failure "$authorization"
+[[ -s "$temp/target-reads" && ! -e "$temp/kms-calls" && ! -e "$runner/state/receipt.json" ]]
+rm "$temp/expire-on-target" "$temp/target-reads"
 
 exec 8>>"$runner/state/target.lock"
 flock -n 8

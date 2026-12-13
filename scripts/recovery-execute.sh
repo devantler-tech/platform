@@ -171,6 +171,8 @@ credential_source=$("${aws_environment[@]}" aws --profile "$profile" configure g
 role=$("${aws_environment[@]}" aws --profile "$profile" configure get role_arn 3>&- 9>&-) || refuse machine_identity
 [[ "$credential_source" == Ec2InstanceMetadata &&
    "$role" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$ ]] || refuse machine_identity
+now=$(date -u +%s)
+((not_before <= now && now < expires)) || refuse authorization
 "${aws_environment[@]}" \
   RECOVERY_AWS_CALLS_APPROVED=yes "RECOVERY_AWS_PROFILE=$profile" \
   bash "$script_dir/recovery-capsule.sh" open "$trust" "$candidate" "$cutoff" "$workspace" handoff "$generation" \
