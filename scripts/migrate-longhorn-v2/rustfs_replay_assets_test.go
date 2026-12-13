@@ -102,7 +102,7 @@ func TestRustFSReplayAssetsRestoreOnlyTheScopedDataPod(t *testing.T) {
 			"volumes":[{"name":"data","persistentVolumeClaim":{"claimName":"rustfs-data"}}]
 		}
 	}`
-	patch := rustFSReplayFixturePatch(t, rule)
+	patch := filesystemReplayFixturePatch(t, rule)
 	result, err := patch.Apply([]byte(archived))
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ func TestRustFSReplayAssetsRestoreOnlyTheScopedDataPod(t *testing.T) {
 	}
 }
 
-func rustFSReplayFixturePatch(t *testing.T, rule object) jsonpatch.Patch {
+func filesystemReplayFixturePatch(t *testing.T, rule object) jsonpatch.Patch {
 	t.Helper()
 	raw, _ := value(rule, "patches").([]any)
 	ops := make([]object, 0, len(raw))
