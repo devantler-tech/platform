@@ -205,6 +205,7 @@ if exists "$cold"; then
 fi
 
 restore=$(journal_status "$state/receipt.json" restore) || hold operator_review_required
+if [[ "$restore" == absent ]] && exists "$state/restore-progress.json"; then hold operator_review_required; fi
 activation=$(journal_status "$state/activation-receipt.json" activation) || hold operator_review_required
 rollback=$(journal_status "$state/rollback-receipt.json" rollback) || hold operator_review_required
 if [[ ("$restore" != absent && "$bootstrap" != target_staged) ||

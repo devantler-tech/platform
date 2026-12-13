@@ -365,6 +365,16 @@ final readback and volatile cleanup, it records a schema 2 receipt with
 and `cutover: "held"`. The agent receives the status and generation
 digest. Platform workload activation and its readiness evidence require
 their own isolated recovery step.
+
+The private `state/restore-progress.json` journal binds ordered timestamps
+to the generation, target and signed restore permit. It records confirmed
+SOPS verification, the initial Flux hold, OpenBao restore, mailbox
+readback, the final Flux hold and volatile cleanup. The worker syncs each
+checkpoint before the next stage. During an interruption, treat the last
+checkpoint as the last completed readback and inspect the target for any
+later partial writes. Keep the existing restore receipt as the authority
+for completion and subsequent activation.
+
 The executor discards its temporary reader copy before decryption. It
 preserves the original short-lived certificates for a safe retry until
 it records `running`, then removes both staged credential pairs.
@@ -382,9 +392,11 @@ on the Linux test runner verifies that a changed signed target file, a
 changed verifier, an unsafe key file or a refused API readback holds
 execution before KMS. The same fixture verifies that a completed request
 can return its prior receipt without another target read or decrypt.
-It also exercises the worker's certificate deadline and confirms that a
-failed decrypt before mutation preserves the delegated keys for retry while
-a staged restore attempt removes them from the staging directory. The
+It also checks the durable progress after a failed mailbox stage, an
+initial Flux failure and a failed final hold. Replays preserve that
+evidence. The fixture exercises the worker's certificate deadline.
+A failed decrypt before mutation preserves the delegated keys for retry.
+A staged restore attempt removes them from the staging directory. The
 fixture also refuses a source SOPS proof before mutation and a broken
 Flux hold after both data restores.
 
@@ -1403,11 +1415,15 @@ render retains all six static nodes and disables autoscaling. Approve two
 serial targets and their run windows, plus the independent runner, isolated
 gateway and provider storage they require. Confirm existing resource access,
 retention charges and scope before scheduling the window.
+Use the AWS runner host plan to verify an approved existing EC2 instance.
+If the rehearsal needs a new one, put its rendered launch request and
+planned cleanup in the approval record.
+[AWS runner host plan](https://github.com/devantler-tech/aws/blob/ba759b0bd44f55b1038b956bf394a30e935b80fd/docs/recovery/runner-host.md)
 
 | Phase | Approval and evidence |
 | --- | --- |
 | Clean runner and source | The operator verifies the offline kit, independent issuer, fresh machine principal and private provider access. Record the kit and generation digests, the authenticated digest-only request, and the scoped source and archive readbacks. |
-| Cold rebuild and restore | The incident owner approves the exact isolated target and restore permit. Record the native cluster and Flux readbacks, OpenBao snapshot and seal-cycle proof, and retrieval of the selected synthetic mail data under private routing. |
+| Cold rebuild and restore | The incident owner approves the exact isolated target and restore permit. Record the native cluster and Flux readbacks, OpenBao snapshot and seal-cycle proof, and retrieval of the selected synthetic mail data under private routing. Capture the ordered restore checkpoints and final held receipt from the worker. |
 | Repeat and rollback | Exercise a caller disconnect or interrupted transfer, resume with the same digest, and check that recorded completed work is reused. Repeat the cold admission and restore on a fresh isolated target under its matching approvals. Record the private rollback and exercise the direct break-glass procedure with synthetic custody and data. Confirm the existing break-glass copy and custody by readback. |
 | Cleanup | The cleanup owner reconciles each run's private journal with fresh provider readback, approves exact resource IDs for removal, verifies absence and revokes that run's provider token. Keep the approved shared prerequisites available. Record retained test versions and their expiration so cleanup can resume after the lock expires. The public mail cutover decision stays separate. |
 

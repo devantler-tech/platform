@@ -121,6 +121,7 @@ flock -n 9 || {
   exit 1
 }
 receipt="$state/receipt.json"
+progress="$state/restore-progress.json"
 if [[ -e "$receipt" || -L "$receipt" ]]; then
   if canonical_json "$receipt" 1024 &&
     jq -e --arg generation "$generation" --arg target "$target" --arg permit "$permit_digest" '
@@ -130,6 +131,10 @@ if [[ -e "$receipt" || -L "$receipt" ]]; then
     report restored_held
     exit 0
   fi
+  report operator_review_required
+  exit 1
+fi
+if [[ -e "$progress" || -L "$progress" ]]; then
   report operator_review_required
   exit 1
 fi
@@ -144,6 +149,36 @@ record() {
      else {} end)
   ' >"$next" && mv -fT -- "$next" "$receipt" && sync -f -- "$state"
 }
+
+# The target lock stays with the parent while the timed worker records native
+# readbacks. Keep this evidence separate from the receipt that admits activation.
+restore_checkpoint() {
+  local stage=$1 previous=null at next
+  if [[ -e "$progress" || -L "$progress" ]]; then
+    [[ -f "$progress" && ! -L "$progress" && -O "$progress" && -s "$progress" &&
+      $(stat -c '%a:%h' "$progress") == 600:1 && $(stat -c '%s' "$progress") -le 4096 ]] || return 1
+    previous=$(<"$progress")
+  fi
+  at=$(date -u +'%Y-%m-%dT%H:%M:%SZ') || return 1
+  next=$(mktemp "$state/.restore-progress.XXXXXXXX") || return 1
+  if ! jq -ncejS --arg generation "$generation" --arg target "$target" --arg permit "$permit_digest" \
+    --arg stage "$stage" --arg at "$at" --argjson previous "$previous" '
+      ["sops_source_verified","flux_staged_held","openbao_restored","mail_verified",
+       "flux_hold_verified","volatile_cleanup_complete"] as $stages |
+      {schema:1,generation_sha256:$generation,permit_sha256:$permit,target_id:$target,events:[]} as $base |
+      ($previous // $base) |
+      select(.events|type=="array" and all(.[];
+        keys==["observed_at","stage"] and (.observed_at|type=="string"))) |
+      select(.==($base + {events:.events})) |
+      select((.events|map(.stage))==$stages[0:(.events|length)] and $stages[.events|length]==$stage) |
+      .events += [{stage:$stage,observed_at:$at}]
+    ' >"$next" || ! mv -fT -- "$next" "$progress"; then
+    rm -f -- "$next"
+    return 1
+  fi
+  sync -f -- "$state"
+}
+
 regular "$runner/aws.config" 16384 && [[ ${RECOVERY_AWS_CALLS_APPROVED:-} == yes ]] || refuse runner_configuration
 mkdir -- "$workspace/home" "$workspace/tmp"
 cp -- "$runner/aws.config" "$workspace/"
@@ -354,6 +389,10 @@ if ! rm -- "$staged/"{target-api,restore-api}"/client."{crt,key} ||
   report operator_review_required
   exit 1
 fi
+if ! restore_checkpoint sops_source_verified; then
+  report operator_review_required
+  exit 1
+fi
 now=$(date -u +%s)
 if ((now >= deadline)); then
   remove_workspace || :
@@ -361,18 +400,24 @@ if ((now >= deadline)); then
   exit 1
 fi
 if ! worker_notice=$("${private_environment[@]}" timeout --kill-after=15s "$((deadline - now))s" \
-  bash -c "$(
+  bash -c "$(declare -f restore_checkpoint)
+$(
     cat <<'RESTORE_WORKER'
     flux=$1 bao=$2 mail=$3 storage=$4 mail_storage=$5 credentials=$6 expiry=$7
     shift 7
     target=$1 generation=$2 candidate=$3 media=$4 handoff=$5 config=$6 kubeconfig=$7
     activation_boundary=$8 activation_issuer=$9 activation_kubectl=${10} verifier=${11} activation_workloads=${12}
+    state=${13} permit_digest=${14}
+    progress="$state/restore-progress.json"
+    checkpoint() { restore_checkpoint "$1" || { printf "checkpoint\n"; exit 1; }; }
     [[ $(bash "$flux" "$target" "$generation" "$candidate" "$media" "$config" "$kubeconfig") == RECOVERY_FLUX=STAGED_SUSPENDED ]] ||
       { printf "flux\n"; exit 1; }
+    checkpoint flux_staged_held
     [[ $(bash "$bao" "$target" "$generation" "$candidate" "$config" "$kubeconfig" "$storage" "$handoff" "$credentials") == RECOVERY_OPENBAO=RESTORED ]] ||
       { printf "openbao\n"; exit 1; }
     rm -f -- "$handoff/root-token" "$handoff/unseal-key" "$handoff/openbao-age" && rmdir -- "$handoff" ||
       { printf "handoff_cleanup\n"; exit 1; }
+    checkpoint openbao_restored
     if ! mail_result=$(bash "$mail" "$target" "$generation" "$candidate" "$media" "$config" "$kubeconfig" \
       "$mail_storage" "$credentials/kopia-password" "$expiry"); then
       if [[ "$mail_result" =~ ^RECOVERY_MAIL=REFUSED\ stage=(inputs|media|image|storage|credential|workload|transfer|restore|finish)$ ]]; then
@@ -384,8 +429,10 @@ if ! worker_notice=$("${private_environment[@]}" timeout --kill-after=15s "$((de
     fi
     [[ "$mail_result" == RECOVERY_MAIL=TARGET_MAILBOX_READ ]] || exit 1
     rm -- "$credentials/kopia-password" && rmdir -- "$credentials" || { printf "handoff_cleanup\n"; exit 1; }
+    checkpoint mail_verified
     [[ $(bash "$flux" "$target" "$generation" "$candidate" "$media" "$config" "$kubeconfig" --verify-held) == RECOVERY_FLUX=HELD_VERIFIED ]] ||
       { printf "platform_hold\n"; exit 1; }
+    checkpoint flux_hold_verified
     if [[ -n "$activation_boundary" ]]; then
       [[ $(bash "$activation_issuer" --activator "$activation_kubectl" "$verifier" "$kubeconfig" "$target" \
         "${config%/*}" "$activation_boundary" "$activation_workloads") == RECOVERY_PRIVATE_API=STAGED ]] ||
@@ -396,9 +443,9 @@ RESTORE_WORKER
   "$workspace/openbao-storage.json" "$workspace/mail-storage.json" "$workspace/openbao-handoff" "$deadline" \
   "$target" "$generation" "$candidate" "$media" "$workspace/handoff" "$workspace/target.json" "$worker_config" \
   "$activation_boundary" "$script_dir/issue-recovery-target-credentials.sh" "$activation_kubectl" "$verifier" "$activation_workloads" \
-  </dev/null 3>&- 9>&-); then
+  "$state" "$permit_digest" </dev/null 3>&- 9>&-); then
   remove_workspace || :
-  if [[ "$worker_notice" =~ ^(flux|openbao|platform_hold|activation_handoff|handoff_cleanup|mail_(inputs|media|image|storage|credential|workload|transfer|restore|finish|process))$ ]]; then
+  if [[ "$worker_notice" =~ ^(flux|openbao|platform_hold|activation_handoff|handoff_cleanup|checkpoint|mail_(inputs|media|image|storage|credential|workload|transfer|restore|finish|process))$ ]]; then
     printf '{"status":"operator_review_required","generation_sha256":"%s","reason":"%s"}\n' "$generation" "$worker_notice" >&3
   else
     report operator_review_required
@@ -415,6 +462,10 @@ if [[ -n "$activation_boundary" ]]; then
   staged_private_api="$staged/private-api"
 fi
 remove_workspace || {
+  report operator_review_required
+  exit 1
+}
+restore_checkpoint volatile_cleanup_complete || {
   report operator_review_required
   exit 1
 }

@@ -254,8 +254,15 @@ expect_failure "{\"status\":\"in_progress\",\"generation_sha256\":\"$generation\
 exec 8>&-
 touch "$temp/deny-kms"
 expect_failure '{"status":"refused","reason":"capsule_unavailable"}'
-[[ ! -e "$runner/state/receipt.json" && -e "$staged/target-api/client.key" && -e "$staged/restore-api/client.key" ]]
+[[ ! -e "$runner/state/receipt.json" && ! -e "$runner/state/restore-progress.json" &&
+  -e "$staged/target-api/client.key" && -e "$staged/restore-api/client.key" ]]
 rm "$temp/deny-kms"
+notes="$runner/state/restore-progress.json"
+printf 'orphaned journal fixture\n' >"$notes"
+expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\"}"
+dispatch_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\"}" no
+[[ $(wc -l <"$temp/kms-calls") -eq 1 && -e "$staged/restore-api/client.key" ]]
+rm "$notes"
 cold="$runner/state/bootstrap"
 mkdir -- "$cold"
 printf '%s\n' "$generation" >"$cold/generation.sha256"
@@ -281,7 +288,22 @@ if ! response=$(dispatch 4< <(printf '%064d\n' 0)) || [[ "$response" != "{\"stat
   done
   exit 1
 fi
+assert_progress() {
+  local count=$1 progress="$runner/state/restore-progress.json"
+  [[ $(stat -c '%a:%h' "$progress") == 600:1 ]]
+  jq -e --arg gen "$generation" --arg target "$target" --arg permit "$(digest "$runner/permit.json")" --argjson count "$count" '
+    ["sops_source_verified","flux_staged_held","openbao_restored","mail_verified","flux_hold_verified",
+     "volatile_cleanup_complete"] as $stages |
+    keys==["events","generation_sha256","permit_sha256","schema","target_id"] and
+    .schema==1 and .target_id==$target and .generation_sha256==$gen and .permit_sha256==$permit and
+    (.events | map(.stage)==$stages[0:$count] and all(.[];
+      keys==["observed_at","stage"] and (.observed_at|fromdateiso8601|type=="number")))
+  ' "$progress" >/dev/null
+}
+assert_progress 6
+recorded_progress=$(digest "$notes")
 [[ $(dispatch no) == "{\"status\":\"restored_held\",\"generation_sha256\":\"$generation\"}" ]]
+[[ $(digest "$notes") == "$recorded_progress" ]]
 jq -e '.status=="restored_held" and .platform=="workloads_held" and .sops=="source_verified" and
   .openbao=="restored" and .mail=="restored" and .cutover=="held"' "$runner/state/receipt.json" >/dev/null
 [[ ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
@@ -433,6 +455,7 @@ sign "$start" "$end" "$target"
 held="{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\"}"
 expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"platform_hold\"}"
 expect_failure "$held"
+assert_progress 4
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 3 ]]
@@ -445,6 +468,7 @@ prepare
 sign "$start" "$end" "$target"
 expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"flux\"}"
 expect_failure "$held"
+assert_progress 1
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ -f "$temp/flux-dr-mirror-drift/source" && ! -e "$temp/flux-dr-mirror-drift/post-held" && ! -e "$temp/flux-dr-mirror-drift/openbao" &&
   ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
@@ -454,7 +478,10 @@ setup dr-mail-tamper
 prepare
 sign "$start" "$end" "$target"
 expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"mail_restore\"}"
+recorded_progress=$(digest "$runner/state/restore-progress.json")
 expect_failure "$held"
+assert_progress 3
+[[ $(digest "$runner/state/restore-progress.json") == "$recorded_progress" ]]
 [[ -f "$temp/flux-$target/mail-pod" && ! -e "$temp/flux-$target/mail-credential-seen" &&
   ! -e "$temp/flux-$target/mail-finished" ]]
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
@@ -495,6 +522,7 @@ prepare
 sign "$start" "$end" "$target"
 expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"activation_handoff\"}"
 expect_failure "$held"
+assert_progress 5
 [[ -s "$temp/flux-$target/rollback-csr.json" && ! -e "$staged/private-api" && ! -e "$staged/restore-api" ]]
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ $(wc -l <"$temp/kms-calls") -eq 9 ]]
