@@ -694,6 +694,8 @@ jobs:
               - 'scripts/tests/test-coroot-reservation-refresh.sh'
               - 'scripts/tests/test-velero-maintenance-oom-alert.sh'
               - 'scripts/tests/test-velero-backup-result-alert.sh'
+              - 'scripts/recovery-capsule.sh'
+              - 'scripts/tests/test-recovery-capsule.sh'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               # That test also asserts the alerting runbook points at the alert's
               # manifest, so a runbook-only edit must still run it.
@@ -2223,6 +2225,12 @@ jobs:
         run: |
           shellcheck -x scripts/open-openbao-unseal-copy.sh scripts/tests/test-open-openbao-unseal-copy.sh
           bash scripts/tests/test-open-openbao-unseal-copy.sh
+
+      - name: 🔐 Validate independent recovery generation
+        if: needs.changes.outputs.k8s == 'true'
+        run: |
+          shellcheck scripts/recovery-capsule.sh scripts/tests/test-recovery-capsule.sh
+          bash scripts/tests/test-recovery-capsule.sh
 
       - name: 🔐 Validate the rebuild's snapshot bucket credential seed
         if: needs.changes.outputs.k8s == 'true'

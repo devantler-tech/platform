@@ -8,6 +8,7 @@ specific layers it references.
 | ---------------------------------------------- | -------------------- |
 | [runbook.md](./runbook.md)                     | Procedure            |
 | [crypto-custody.md](./crypto-custody.md)       | Cryptographic roots  |
+| [independent-recovery.md](./independent-recovery.md) | Recovery generation tooling |
 | [openbao.md](./openbao.md)                     | Secret store         |
 | [velero-cnpg.md](./velero-cnpg.md)             | Apps + PVs           |
 | [alerting.md](./alerting.md)                   | Detection            |
