@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/url"
 	"os"
 	"reflect"
 	"slices"
@@ -62,13 +64,22 @@ func (j *openBaoAuditReplayJournal) finalizeAuditReplay(ctx context.Context, c c
 }
 
 func readEmptyOpenBaoAuditNamespace(ctx context.Context, c client, run, earlierRun string, id, expectedNetwork benchmarkResource, desired object) (object, error) {
+	return readEmptyFilesystemReplayNamespace(ctx, c, run, earlierRun, id, expectedNetwork, desired,
+		namespaceinventory.ObserveOpenBaoAuditReplay, errOpenBaoAuditArchive)
+}
+
+func readEmptyFilesystemReplayNamespace(ctx context.Context, c client, run, earlierRun string,
+	id, expectedNetwork benchmarkResource, desired object,
+	observe func(context.Context, *http.Client, *url.URL, string, string) (namespaceinventory.Inventory, error),
+	refused error,
+) (object, error) {
 	open, err := c.get(ctx, "namespace", "", id.Name, false)
 	if err != nil || !openBaoAuditReplayAssetMatches(open, desired, id) {
-		return nil, errOpenBaoAuditArchive
+		return nil, refused
 	}
 	roster, err := observeBenchmarkAPIServers(ctx, c)
 	if err != nil || verifyBenchmarkProviderEndpoints(ctx, os.Getenv("HCLOUD_TOKEN"), roster) != nil {
-		return nil, errOpenBaoAuditArchive
+		return nil, refused
 	}
 	var first []namespaceinventory.Binding
 	for index, peer := range roster {
@@ -76,11 +87,11 @@ func readEmptyOpenBaoAuditNamespace(ctx context.Context, c client, run, earlierR
 		if err != nil {
 			return nil, err
 		}
-		inventory, err := namespaceinventory.ObserveOpenBaoAuditReplay(ctx, direct, endpoint, run, id.UID)
+		inventory, err := observe(ctx, direct, endpoint, run, id.UID)
 		direct.CloseIdleConnections()
 		bindings := inventory.Bindings()
 		if err != nil || !knownOpenBaoAuditNamespaceContents(bindings, expectedNetwork) || index != 0 && !slices.Equal(first, bindings) {
-			return nil, errOpenBaoAuditArchive
+			return nil, refused
 		}
 		first = bindings
 	}
@@ -88,7 +99,7 @@ func readEmptyOpenBaoAuditNamespace(ctx context.Context, c client, run, earlierR
 		if expected, ok := openBaoAuditNamespaceDefaultFor(item); ok {
 			current, err := c.get(ctx, item.Resource, id.Name, item.Name, false)
 			if err != nil || !expected.matches(current, item, id) {
-				return nil, errOpenBaoAuditArchive
+				return nil, refused
 			}
 		}
 	}
@@ -98,7 +109,7 @@ func readEmptyOpenBaoAuditNamespace(ctx context.Context, c client, run, earlierR
 	last, err := c.get(ctx, "namespace", "", id.Name, false)
 	if err != nil || !openBaoAuditReplayAssetMatches(last, desired, id) ||
 		text(last, "metadata", "resourceVersion") != text(open, "metadata", "resourceVersion") {
-		return nil, errOpenBaoAuditArchive
+		return nil, refused
 	}
 	return last, nil
 }

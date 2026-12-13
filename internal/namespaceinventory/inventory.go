@@ -104,6 +104,7 @@ func ObserveEmailRecovery(ctx context.Context, client *http.Client, endpoint *ur
 }
 
 const openBaoAuditRestoreNamespacePrefix = "openbao-audit-restore-"
+const CorootPrometheusReplayNamespacePrefix = "coroot-prometheus-replay-"
 
 // ObserveOpenBaoAuditReplay reads every served namespaced kind and the exact
 // derived Kubescape records for one isolated audit replay invocation.
@@ -112,6 +113,15 @@ func ObserveOpenBaoAuditReplay(ctx context.Context, client *http.Client, endpoin
 		return Inventory{}, errors.New("an exact OpenBao audit replay invocation is required")
 	}
 	return observeNamespaceWith(ctx, client, endpoint, openBaoAuditRestoreNamespacePrefix+run, uid, true)
+}
+
+// ObserveCorootPrometheusReplay inventories one workflow's isolated archive
+// destination before retirement. The inventory includes Kubescape records.
+func ObserveCorootPrometheusReplay(ctx context.Context, client *http.Client, endpoint *url.URL, run, uid string) (Inventory, error) {
+	if !runPattern.MatchString(run) {
+		return Inventory{}, errors.New("an exact Prometheus replay invocation is required")
+	}
+	return observeNamespaceWith(ctx, client, endpoint, CorootPrometheusReplayNamespacePrefix+run, uid, true)
 }
 
 func observeNamespace(ctx context.Context, client *http.Client, endpoint *url.URL, namespace, uid string) (Inventory, error) {

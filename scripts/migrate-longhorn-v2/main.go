@@ -80,6 +80,10 @@ func main() {
 		authorization = authorizeCorootPrometheusObservation(os.Getenv)
 	case corootPrometheusStageOperation:
 		_, _, authorization = authorizeCorootPrometheusStage(os.Getenv)
+	case observeCorootPrometheusReplayOperation:
+		authorization = authorizeCorootPrometheusReplayObservation(os.Getenv)
+	case corootPrometheusReplayOperation:
+		_, authorization = authorizeCorootPrometheusReplay(os.Getenv)
 	case observeCorootApplicationOperation:
 		authorization = authorizeCorootApplicationObservation(os.Getenv)
 	case observeSPIREOrphan, retireSPIREOrphan:
@@ -592,6 +596,28 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("PROMETHEUS_V2_STAGE=VERIFIED size=20Gi replicaDomains=3 original=UNCHANGED")
+		return
+	}
+	if operation == observeCorootPrometheusReplayOperation {
+		c := client{run: corootPrometheusReplayReadCommand, context: "admin@prod"}
+		_, digest, err := c.observeCorootPrometheusReplay(ctx, os.Getenv("GITHUB_SHA"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("PROMETHEUS_OFFSITE_SOURCE=VERIFIED confirmation=%s:%s writes=0\n", corootPrometheusReplayOperation, digest)
+		return
+	}
+	if operation == corootPrometheusReplayOperation {
+		confirmation, _ := authorizeCorootPrometheusReplay(os.Getenv)
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		digest, err := runCorootPrometheusReplay(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"),
+			os.Getenv("LONGHORN_PROMETHEUS_REPLAY_ARTIFACT"), confirmation)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("PROMETHEUS_V2_OFFSITE_REPLAY=VERIFIED historicalSamples=MATCHED replicaDomains=3 scratch=RETIRED original=SERVING journalDigest=%s\n", digest)
 		return
 	}
 	if operation == fleetDMMySQLObservationOperation {

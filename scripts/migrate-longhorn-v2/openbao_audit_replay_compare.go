@@ -117,28 +117,32 @@ func (j *openBaoAuditReplayJournal) rebindOriginalForComparison(ctx context.Cont
 }
 
 func verifyOpenBaoAuditRestoredDetached(ctx context.Context, c client, restored openBaoAuditRestoration) error {
+	return verifyFilesystemReplayDetached(ctx, c, restored, errOpenBaoAuditArchive)
+}
+
+func verifyFilesystemReplayDetached(ctx context.Context, c client, restored filesystemReplayStorage, refused error) error {
 	pod, err := c.get(ctx, "pod", restored.Pod.Namespace, restored.Pod.Name, true)
 	if err != nil || pod != nil {
-		return errOpenBaoAuditArchive
+		return refused
 	}
 	volume, err := c.get(ctx, "volumes.longhorn.io", "longhorn-system", restored.Volume.Name, false)
 	if err != nil || !recoveredNativeObject(volume, "longhorn.io/v1beta2", "Volume", "longhorn-system") || benchmarkIdentity(volume) != restored.Volume ||
 		text(volume, "spec", "dataEngine") != "v2" || verifyBenchmarkDetachedBackendState(volume) != nil {
-		return errOpenBaoAuditArchive
+		return refused
 	}
 	native, err := c.get(ctx, "volumeattachments.longhorn.io", "longhorn-system", restored.Volume.Name, false)
 	if err != nil || !recoveredNativeObject(native, "longhorn.io/v1beta2", "VolumeAttachment", "longhorn-system") ||
 		!recoveredVolumeOwner(native, volume) || text(native, "spec", "volume") != restored.Volume.Name ||
 		!absentOrEmptyMap(value(native, "spec", "attachmentTickets")) || !absentOrEmptyMap(value(native, "status", "attachmentTicketStatuses")) {
-		return errOpenBaoAuditArchive
+		return refused
 	}
 	attachments, err := c.list(ctx, "volumeattachments.storage.k8s.io", "")
 	if err != nil || !recoveredStorageInventory(attachments, "storage.k8s.io/v1", "VolumeAttachment", "") {
-		return errOpenBaoAuditArchive
+		return refused
 	}
 	for _, attachment := range attachments {
 		if text(attachment, "spec", "source", "persistentVolumeName") == restored.PV.Name {
-			return errOpenBaoAuditArchive
+			return refused
 		}
 	}
 	return nil

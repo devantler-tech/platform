@@ -593,11 +593,21 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 	const fleetClaims = "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
 	const auditScope = directCreateScope(openBaoAuditReplayScopePrefix + "71234567890")
 	const auditNamespace = "/api/v1/namespaces/openbao-audit-restore-71234567890"
+	const prometheusScope = directCreateScope(corootPrometheusReplayScopePrefix + "71234567890")
+	const prometheusNamespace = "/api/v1/namespaces/" + CorootPrometheusReplayNamespacePrefix + "71234567890"
 	for _, test := range []struct {
 		method, path, query, contentType string
 		scope                            directCreateScope
 		want                             bool
 	}{
+		{http.MethodPost, prometheusNamespace + "/pods", dry, "application/json", prometheusScope, true},
+		{http.MethodPost, prometheusNamespace + "/pods", "", "application/json", prometheusScope, false},
+		{http.MethodPost, prometheusNamespace + "/persistentvolumeclaims", dry, "application/json", prometheusScope, false},
+		{http.MethodPost, "/api/v1/namespaces/observability/pods", dry, "application/json", prometheusScope, false},
+		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", prometheusScope, false},
+		{http.MethodPost, "/api/v1/namespaces/" + CorootPrometheusReplayNamespacePrefix + "71234567891/pods", dry, "application/json", prometheusScope, false},
+		{http.MethodPatch, volumes + "/probe", dry, "application/json-patch+json", prometheusScope, false},
+		{http.MethodDelete, prometheusNamespace, dry, "application/json", prometheusScope, false},
 		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", auditScope, true},
 		{http.MethodPost, auditNamespace + "/pods", "", "application/json", auditScope, false},
 		{http.MethodPost, auditNamespace + "/persistentvolumeclaims", dry, "application/json", auditScope, false},
