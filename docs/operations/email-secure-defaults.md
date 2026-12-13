@@ -9,31 +9,218 @@ was checked against the Stalwart v0.16.27 source. Production runs 1.2.1 since
 
 ## Declared
 
-| Area | Setting | Value | Why |
-| --- | --- | --- | --- |
-| Inbound checks | DKIM and ARC verification | relaxed on `smtp-inbound`, off elsewhere | Upstream keys every verification on local port 25, and the inbound listener is 1025. The server ignores a quoted value and falls back to relaxed on every listener, so each verification value is a bare constant. |
-| Inbound checks | SPF verification of the EHLO name and MAIL FROM; reverse-IP verification | relaxed on `smtp-inbound` when the deployment names its mail load balancer (`--mail-proxy-source`, which production sets); off otherwise | The listener then takes the client address from that load balancer's PROXY header, so these judge the sender. Without it the address could be the load balancer's own, so they stay off. Relaxed records each result in the Authentication-Results header and for the spam filter. The MAIL FROM result, or the EHLO result when MAIL FROM is empty, also feeds DMARC; reverse IP never does. Strict would refuse every sender whose domain publishes no SPF record and every host without matching reverse DNS. |
-| Inbound checks | DMARC verification | strict on `smtp-inbound` when the deployment names its mail load balancer, relaxed there otherwise; off elsewhere | Strict applies the sender's published policy. A message that fails DMARC is refused when its domain publishes `p=reject`, and deferred when that result is a temporary error. A domain without a record, `p=none` or `p=quarantine` is accepted, and so is a message whose policy could not be read. Quarantine only adds to the spam score. A mailing list or forwarder that passes on mail from a `p=reject` domain and breaks its DKIM signature makes that mail fail DMARC, so it is refused: the refusal does not consider the ARC result. |
-| Inbound checks | Non-FQDN HELO rejection; Received and Return-Path headers | on `smtp-inbound` only | The same port-25 keying left them off. |
-| Inbound checks | Authentication-Results header | on `smtp-inbound` only | Outbound mail no longer carries this server's verdicts. |
-| SMTP | VRFY and EXPN | off | Address enumeration. |
-| Bans | Period for authentication, abuse, loiter and scan bans | one day | Upstream bans never expire. Mail apps and programs reach the server with their own address (#5448). People on its web pages come through the GitHub sign-on and share one ([below](#bans-and-limits-on-the-web-pages)). |
-| Logging | Bans and blocked addresses | logged | They name only an address. Sign-in and mail activity stay out of the console log (#5416). |
-| Outbound | DKIM signing by the server | off for everything it sends: a sender's mail, delivery notices, Sieve replies, and DKIM, SPF, DMARC and TLS reports | Amazon SES signs every relayed message for the domain, and refuses a message that already carries two `DKIM-Signature` headers (`554 Transaction failed: Duplicate header 'DKIM-Signature'`). Upstream signs each of these with two keys it makes itself (Ed25519 and RSA), so SES refused a sender's mail to an outside address. What SES does with the rest of it is under [Other outgoing mail](#other-outgoing-mail). A sender's mail is set on `SenderAuth` in 0.16.27 and on `MtaStageData` in 1.x. |
-| Outbound | Signing keys | the mail domain makes none (`Manual`), and a key it already has is removed | Upstream makes two at the first normal start, and `Manual` keeps the ones an earlier setup's domain made. Without a key the server signs nothing, even when a setting above was changed by hand. A key of the mail domain is drift, whoever made it. Nothing outside the server changes: its DNS management is `Manual` too, so it publishes no record for a key, and Amazon SES signs with its own. The previous setup still starts on the store. Its domain then makes two new keys, which its settings do not use. |
-| Outbound | Own `Message-ID` as `References` (system Sieve script `reply-threading`, run at the DATA stage) | a signed-in sender's message without `References` | Amazon SES replaces the `Message-ID` of every message it relays, so a reply names one the sent copy does not have and is not grouped with it (#6809). SES leaves `References` alone, and a reply repeats it. The script only writes that header above the message, so the rest of it and the sent copy do not change. A message that has `References` is left alone: a reply repeats those, and the sent copy has them too. The server could add to them only by writing the whole message out again, and loses lines it cannot parse. A script that fails leaves the message unchanged. |
-| Outbound | Redirects by a person's Sieve filter | none (`maxRedirects` 0) | A redirected message keeps its author's From, so Amazon SES refuses it, and the server tells nobody: a message whose filter kept no copy here was gone. The redirect now does nothing, so the message stays in the mailbox and the filter's other actions still run. The server tells mail apps the limit (`maxNumberRedirects`), from which the webmail knows that a forward does nothing. This includes redirects that SES would accept and those to an address here. The previous setup does not declare it, so it leaves the 0 in place. See [Other outgoing mail](#other-outgoing-mail). |
-| Spam | Pyzor lookups | off | Egress allows only DNS and the relay, so they only time out, and they would also send message digests to a third party. |
-| Spam | Classifier training samples | kept 30 days | Samples are private message data. |
-| Spam | Filter rules | spam-filter v3.0.5 from the image (v3.0.2 on 0.16.27), without the shortened-link list | The upstream default downloads the latest release, which egress blocks, so every score was zero. See [Spam filter rules](#spam-filter-rules). |
-| Reports | DMARC, DKIM and SPF failure reports | off | They carry message content to whoever a sender's domain names. Aggregate DMARC and TLS reports stay on. |
-| Retention | Trash and Junk expunge | 30 days | Pins the upstream default. |
-| Throttles | Sender IP, sender-to-recipient, and submission per account | 5 per second, 25 per hour, 100 per hour | The server seeds the first two only into an empty collection, so all three are declared. |
-| Submission | Sign-in required and offered over TLS, sender checked, submission throttle | on both `submission` (587, STARTTLS) and `submissions` (465, implicit TLS, served only with `--hostname`) | Each rule is built from one list of the submission listeners, whether or not 465 is served. A rule that named only one would let the other accept mail without sign-in. Without `--hostname` the setup removes a stored `submissions` listener, so the previous setup image can start on the store. |
-| Server names | Default hostname; web host | `--hostname` (production: `mail.devantler.tech`), else the settings' `hostname`; `--web-hostname` (production: `stalwart.platform.devantler.tech`) | The default hostname is the SMTP greeting and EHLO name and the host mail apps are given for IMAP and SMTP. The serving process's `STALWART_PUBLIC_URL` names the same web host for OAuth and JMAP. |
-| Advertised services | What autoconfig, autodiscover and the PACC document offer | IMAP and SMTP at the default hostname with implicit TLS only (993, 465); JMAP, CalDAV, CardDAV and WebDAV at the web host; no POP3 or ManageSieve | Upstream also advertises POP3 and ManageSieve, which this server does not serve. Upstream always offers 465 for SMTP, so without `--hostname` it is offered but not served, as before. Read back exactly, so a stored POP3 entry is drift. |
-| Advertised services | MTA-STS policy for other mail servers | mode `testing`, lifetime seven days, the mail host only | Testing refuses nothing: a sender that cannot meet the policy still delivers. Upstream takes the hosts from its own MX list and lets the web interface change all three, so a drift would go unseen and no longer match the published record id. Read back exactly. A changed policy needs a new `_mta-sts` record id. |
-| HTTP | Upload endpoint | refused except at the maintainer's own upload URL | The endpoint ignores the JMAP permission list, and the access rule runs before sign-in, so it can only name the maintainer's account in the path. Another signed-in account can still store an unusable temporary upload there, counted against the maintainer's upload quota. On the first start of an empty store, before the account exists, uploads stay refused for everyone. |
+### Inbound checks
+
+- **DKIM and ARC verification**
+
+  **Value**  relaxed on `smtp-inbound`, off elsewhere
+
+  **Why**  Upstream keys every verification on local port 25, and the inbound listener is 1025. The server
+  ignores a quoted value and falls back to relaxed on every listener, so each verification value is a bare
+  constant.
+
+- **SPF verification of the EHLO name and MAIL FROM; reverse-IP verification**
+
+  **Value**  relaxed on `smtp-inbound` when the deployment names its mail load balancer (`--mail-proxy-source`,
+  which production sets); off otherwise
+
+  **Why**  The listener then takes the client address from that load balancer's PROXY header, so these judge the
+  sender. Without it the address could be the load balancer's own, so they stay off. Relaxed records each result
+  in the Authentication-Results header and for the spam filter. The MAIL FROM result, or the EHLO result when
+  MAIL FROM is empty, also feeds DMARC; reverse IP never does. Strict would refuse every sender whose domain
+  publishes no SPF record and every host without matching reverse DNS.
+
+- **DMARC verification**
+
+  **Value**  strict on `smtp-inbound` when the deployment names its mail load balancer, relaxed there otherwise;
+  off elsewhere
+
+  **Why**  Strict applies the sender's published policy. A message that fails DMARC is refused when its domain
+  publishes `p=reject`, and deferred when that result is a temporary error. A domain without a record, `p=none`
+  or `p=quarantine` is accepted, and so is a message whose policy could not be read. Quarantine only adds to the
+  spam score. A mailing list or forwarder that passes on mail from a `p=reject` domain and breaks its DKIM
+  signature makes that mail fail DMARC, so it is refused: the refusal does not consider the ARC result.
+
+- **Non-FQDN HELO rejection; Received and Return-Path headers**
+
+  **Value**  on `smtp-inbound` only
+
+  **Why**  The same port-25 keying left them off.
+
+- **Authentication-Results header**
+
+  **Value**  on `smtp-inbound` only
+
+  **Why**  Outbound mail no longer carries this server's verdicts.
+
+### SMTP
+
+- **VRFY and EXPN**
+
+  **Value**  off
+
+  **Why**  Address enumeration.
+
+### Bans
+
+- **Period for authentication, abuse, loiter and scan bans**
+
+  **Value**  one day
+
+  **Why**  Upstream bans never expire. Mail apps and programs reach the server with their own address (#5448).
+  People on its web pages come through the GitHub sign-on and share one
+  ([below](#bans-and-limits-on-the-web-pages)).
+
+### Logging
+
+- **Bans and blocked addresses**
+
+  **Value**  logged
+
+  **Why**  They name only an address. Sign-in and mail activity stay out of the console log (#5416).
+
+### Outbound
+
+- **DKIM signing by the server**
+
+  **Value**  off for everything it sends: a sender's mail, delivery notices, Sieve replies, and DKIM, SPF, DMARC
+  and TLS reports
+
+  **Why**  Amazon SES signs every relayed message for the domain, and refuses a message that already carries two
+  `DKIM-Signature` headers (`554 Transaction failed: Duplicate header 'DKIM-Signature'`). Upstream signs each of
+  these with two keys it makes itself (Ed25519 and RSA), so SES refused a sender's mail to an outside address.
+  What SES does with the rest of it is under [Other outgoing mail](#other-outgoing-mail). A sender's mail is set
+  on `SenderAuth` in 0.16.27 and on `MtaStageData` in 1.x.
+
+- **Signing keys**
+
+  **Value**  the mail domain makes none (`Manual`), and a key it already has is removed
+
+  **Why**  Upstream makes two at the first normal start, and `Manual` keeps the ones an earlier setup's domain
+  made. Without a key the server signs nothing, even when a setting above was changed by hand. A key of the mail
+  domain is drift, whoever made it. Nothing outside the server changes: its DNS management is `Manual` too, so
+  it publishes no record for a key, and Amazon SES signs with its own. The previous setup still starts on the
+  store. Its domain then makes two new keys, which its settings do not use.
+
+- **Own `Message-ID` as `References` (system Sieve script `reply-threading`, run at the DATA stage)**
+
+  **Value**  a signed-in sender's message without `References`
+
+  **Why**  Amazon SES replaces the `Message-ID` of every message it relays, so a reply names one the sent copy
+  does not have and is not grouped with it (#6809). SES leaves `References` alone, and a reply repeats it. The
+  script only writes that header above the message, so the rest of it and the sent copy do not change. A message
+  that has `References` is left alone: a reply repeats those, and the sent copy has them too. The server could
+  add to them only by writing the whole message out again, and loses lines it cannot parse. A script that fails
+  leaves the message unchanged.
+
+- **Redirects by a person's Sieve filter**
+
+  **Value**  none (`maxRedirects` 0)
+
+  **Why**  A redirected message keeps its author's From, so Amazon SES refuses it, and the server tells nobody:
+  a message whose filter kept no copy here was gone. The redirect now does nothing, so the message stays in the
+  mailbox and the filter's other actions still run. The server tells mail apps the limit (`maxNumberRedirects`),
+  from which the webmail knows that a forward does nothing. This includes redirects that SES would accept and
+  those to an address here. The previous setup does not declare it, so it leaves the 0 in place. See [Other
+  outgoing mail](#other-outgoing-mail).
+
+### Spam
+
+- **Pyzor lookups**
+
+  **Value**  off
+
+  **Why**  Egress allows only DNS and the relay, so they only time out, and they would also send message digests
+  to a third party.
+
+- **Classifier training samples**
+
+  **Value**  kept 30 days
+
+  **Why**  Samples are private message data.
+
+- **Filter rules**
+
+  **Value**  spam-filter v3.0.5 from the image (v3.0.2 on 0.16.27), without the shortened-link list
+
+  **Why**  The upstream default downloads the latest release, which egress blocks, so every score was zero. See
+  [Spam filter rules](#spam-filter-rules).
+
+### Reports
+
+- **DMARC, DKIM and SPF failure reports**
+
+  **Value**  off
+
+  **Why**  They carry message content to whoever a sender's domain names. Aggregate DMARC and TLS reports stay
+  on.
+
+### Retention
+
+- **Trash and Junk expunge**
+
+  **Value**  30 days
+
+  **Why**  Pins the upstream default.
+
+### Throttles
+
+- **Sender IP, sender-to-recipient, and submission per account**
+
+  **Value**  5 per second, 25 per hour, 100 per hour
+
+  **Why**  The server seeds the first two only into an empty collection, so all three are declared.
+
+### Submission
+
+- **Sign-in required and offered over TLS, sender checked, submission throttle**
+
+  **Value**  on both `submission` (587, STARTTLS) and `submissions` (465, implicit TLS, served only with
+  `--hostname`)
+
+  **Why**  Each rule is built from one list of the submission listeners, whether or not 465 is served. A rule
+  that named only one would let the other accept mail without sign-in. Without `--hostname` the setup removes a
+  stored `submissions` listener, so the previous setup image can start on the store.
+
+### Server names
+
+- **Default hostname; web host**
+
+  **Value**  `--hostname` (production: `mail.devantler.tech`), else the settings' `hostname`; `--web-hostname`
+  (production: `stalwart.platform.devantler.tech`)
+
+  **Why**  The default hostname is the SMTP greeting and EHLO name and the host mail apps are given for IMAP and
+  SMTP. The serving process's `STALWART_PUBLIC_URL` names the same web host for OAuth and JMAP.
+
+### Advertised services
+
+- **What autoconfig, autodiscover and the PACC document offer**
+
+  **Value**  IMAP and SMTP at the default hostname with implicit TLS only (993, 465); JMAP, CalDAV, CardDAV and
+  WebDAV at the web host; no POP3 or ManageSieve
+
+  **Why**  Upstream also advertises POP3 and ManageSieve, which this server does not serve. Upstream always
+  offers 465 for SMTP, so without `--hostname` it is offered but not served, as before. Read back exactly, so a
+  stored POP3 entry is drift.
+
+- **MTA-STS policy for other mail servers**
+
+  **Value**  mode `testing`, lifetime seven days, the mail host only
+
+  **Why**  Testing refuses nothing: a sender that cannot meet the policy still delivers. Upstream takes the
+  hosts from its own MX list and lets the web interface change all three, so a drift would go unseen and no
+  longer match the published record id. Read back exactly. A changed policy needs a new `_mta-sts` record id.
+
+### HTTP
+
+- **Upload endpoint**
+
+  **Value**  refused except at the maintainer's own upload URL
+
+  **Why**  The endpoint ignores the JMAP permission list, and the access rule runs before sign-in, so it can
+  only name the maintainer's account in the path. Another signed-in account can still store an unusable
+  temporary upload there, counted against the maintainer's upload quota. On the first start of an empty store,
+  before the account exists, uploads stay refused for everyone.
 
 ## MTA-STS enforcement
 

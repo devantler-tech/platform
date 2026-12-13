@@ -15,18 +15,18 @@ and [openbao.md](openbao.md) (OpenBao-specific DR).
 
 ## The roots of trust at a glance
 
-| Root of trust              | Used to…                                                           | If a copy leaks                                              | If all copies are lost                                            |
+| Root of trust | Used to… | If a copy leaks | If all copies are lost |
 | -------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------ | ----------------------------------------------------------------- |
-| **SOPS Age private keys**  | decrypt every `*.enc.yaml` in this repo (per-env)                  | decrypt all committed secrets — rotate underlying values     | re-encrypt every `*.enc.yaml` with a new recipient                |
-| **Talos cluster PKI**      | issue node certs, sign kubelet/etcd identities, bootstrap workers  | impersonate any cluster component                            | full cluster rebuild — re-runs of `ksail cluster create`          |
-| **OpenBao unseal key**     | decrypt the OpenBao master key (which encrypts every KV entry)     | unseal OpenBao and read every secret                         | open the newest locked copy in the recovery bucket, taken at or before the snapshot being restored (`scripts/open-openbao-unseal-copy.sh`, see [openbao.md](openbao.md)); Velero leaves the `openbao-unseal` Secret out of its backups; if every copy is gone, re-initialize OpenBao and re-seed the KV (existing encrypted data is unrecoverable) |
-| **OpenBao root token**     | bypass every OpenBao policy                                        | full control of OpenBao                                      | re-mint with the unseal key (`bao operator generate-root`); if both are gone, re-initialize OpenBao |
+| **SOPS Age private keys** | decrypt every `*.enc.yaml` in this repo (per-env) | decrypt all committed secrets — rotate underlying values | re-encrypt every `*.enc.yaml` with a new recipient |
+| **Talos cluster PKI** | issue node certs, sign kubelet/etcd identities, bootstrap workers | impersonate any cluster component | full cluster rebuild — re-runs of `ksail cluster create` |
+| **OpenBao unseal key** | decrypt the OpenBao master key (which encrypts every KV entry) | unseal OpenBao and read every secret | open the newest locked copy in the recovery bucket, taken at or before the snapshot being restored (`scripts/open-openbao-unseal-copy.sh`, see [openbao.md](openbao.md)); Velero leaves the `openbao-unseal` Secret out of its backups; if every copy is gone, re-initialize OpenBao and re-seed the KV (existing encrypted data is unrecoverable) |
+| **OpenBao root token** | bypass every OpenBao policy | full control of OpenBao | re-mint with the unseal key (`bao operator generate-root`); if both are gone, re-initialize OpenBao |
 | **Velero repository password** | encrypt the Kopia repositories that hold Velero's volume backups at its `default` location; one password serves every namespace | with read access to the recovery bucket, read those volume backups | OpenBao keeps it at `infrastructure/velero/repository`, so restore OpenBao from a snapshot taken after it was stored (the first is that of 7 December 2026); if every copy is gone, the volume data already at `default` cannot be opened, and new backups need a new `r2_recovery_prefix_velero` ([velero-cnpg.md](velero-cnpg.md)) |
-| **cosign signing identity**| sign the platform OCI artifact published to GHCR                   | publish artifacts the cluster will trust as ours             | re-sign on next CI run (no on-disk key — see below)               |
-| **Hetzner Cloud token**    | provision / destroy nodes; reconfigure Cloud LB and firewall       | destroy infrastructure; pivot via the LB                     | mint a new one in the Hetzner console; rotate `HCLOUD_TOKEN`      |
-| **Cloudflare API token**   | manage DNS for the platform domain                                 | redirect prod traffic; mint Origin CA certs                  | mint a new one in the Cloudflare dashboard                        |
-| **Actual Budget E2EE password** | client-side key to encrypt/decrypt an Actual budget file      | decrypt that budget's financial data                        | the budget is **permanently unrecoverable** — the server never held the key |
-| **ZITADEL master key**     | encrypt the customer identity provider's signing keys and stored secrets (`customer-identity` namespace) | with a database copy, decrypt those keys and secrets — rotate them in ZITADEL | restored `customer-identity-db` backups cannot be used; customer accounts are recreated |
+| **cosign signing identity** | sign the platform OCI artifact published to GHCR | publish artifacts the cluster will trust as ours | re-sign on next CI run (no on-disk key — see below) |
+| **Hetzner Cloud token** | provision / destroy nodes; reconfigure Cloud LB and firewall | destroy infrastructure; pivot via the LB | mint a new one in the Hetzner console; rotate `HCLOUD_TOKEN` |
+| **Cloudflare API token** | manage DNS for the platform domain | redirect prod traffic; mint Origin CA certs | mint a new one in the Cloudflare dashboard |
+| **Actual Budget E2EE password** | client-side key to encrypt/decrypt an Actual budget file | decrypt that budget's financial data | the budget is **permanently unrecoverable** — the server never held the key |
+| **ZITADEL master key** | encrypt the customer identity provider's signing keys and stored secrets (`customer-identity` namespace) | with a database copy, decrypt those keys and secrets — rotate them in ZITADEL | restored `customer-identity-db` backups cannot be used; customer accounts are recreated |
 | **ZITADEL setup user key** | sign the setup CronJob's tokens as ZITADEL's `zitadel-setup` system API user (instance owner) | administer the customer identity provider — delete `customer-identity/zitadel-setup-key` so cert-manager issues a new key | nothing to recover: cert-manager issues a new key and ZITADEL trusts the new certificate |
 
 The rest of this document walks each row in detail.
@@ -119,7 +119,7 @@ can:
 
 So the talosconfig is functionally equivalent to root on every node.
 
-### Custody recommendations
+### Talos PKI custody
 
 The talosconfig is **regenerable** as long as the cluster exists — `ksail`
 re-derives it from the cluster's running PKI on demand. So the custody
@@ -380,20 +380,20 @@ this platform, **nothing in-cluster reads it back** — no ExternalSecret
 materialises it — because only a client can use it. OpenBao is purely the
 durable record so the password is not lost.
 
-### Custody recommendations
+### Budget password custody
 
 Treat it like the SOPS Age keys: a primary copy in OpenBao, plus at least one
 off-cluster copy in a password manager you actually use. It is short (a
 human-typed passphrase), so a printed cold backup is trivial.
 
-### What to do if it leaks
+### If the Budget password leaks
 
 Rotate it: in the Actual UI, disable then re-enable encryption with a new
 password (this re-encrypts the file), and update the OpenBao entry. Anyone who
 captured the old ciphertext *and* the old password could decrypt the data as it
 was, so also consider the exposed transactions compromised.
 
-### What to do if it is *lost* (no copies remaining)
+### If all copies of the Budget password are lost
 
 The budget file's server-side data is **permanently unrecoverable** — there is
 no reset, no recovery, no operator override, because the platform never held the
