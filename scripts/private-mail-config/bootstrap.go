@@ -29,6 +29,8 @@ type bootstrapRuntime struct {
 	proxyClientIP                      *bool
 	mailProxySource                    string
 	portalBookingAvailability          *bool
+	portalBookingEnrollmentDir         string
+	portalBookingEnrollmentWritten     *bool
 	names                              deploymentNames
 }
 
@@ -44,7 +46,9 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	var names deploymentNames
 	names.register(f)
 	bookingAvailability := f.Bool("portal-booking-availability", false, "share free/busy and prove access to the selected booking calendar")
-	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*dir) {
+	bookingEnrollment := f.String("portal-booking-enrollment-dir", "", "private staging directory for a new portal credential")
+	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*dir) ||
+		(*bookingEnrollment != "" && (!*bookingAvailability || !filepath.IsAbs(*bookingEnrollment))) {
 		_, _ = fmt.Fprintln(log, "Email bootstrap refused invalid arguments.")
 		return 2
 	}
@@ -56,11 +60,13 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	if *bookingAvailability {
 		bookingAvailabilityVerified = new(bool)
 	}
+	var bookingEnrollmentWritten bool
 	runtime := bootstrapRuntime{
 		server: "/usr/local/bin/stalwart", cli: "/usr/local/bin/stalwart-cli", url: "http://127.0.0.1:" + bootstrapRecoveryPort,
 		dataDir: "/var/lib/stalwart", serverArgs: []string{"--config", "/etc/stalwart/config.json"},
 		startup: 2 * time.Minute, shutdown: 30 * time.Second,
 		proxyClientIP: proxy.value, mailProxySource: mailProxy.value, names: names, portalBookingAvailability: bookingAvailabilityVerified,
+		portalBookingEnrollmentDir: *bookingEnrollment, portalBookingEnrollmentWritten: &bookingEnrollmentWritten,
 	}
 	if err := bootstrap(ctx, *dir, runtime); err != nil {
 		_, _ = fmt.Fprintln(log, "Email bootstrap failed; serving must remain stopped.", err)
@@ -72,6 +78,15 @@ func bootstrapCommand(args []string, log io.Writer) int {
 			verdict = "VERIFIED"
 		}
 		if _, err := fmt.Fprintf(log, "PORTAL_BOOKING_AVAILABILITY=%s\n", verdict); err != nil {
+			return 2
+		}
+	}
+	if *bookingEnrollment != "" {
+		verdict := "UNVERIFIED"
+		if bookingEnrollmentWritten {
+			verdict = "STAGED"
+		}
+		if _, err := fmt.Fprintf(log, "PORTAL_BOOKING_ENROLLMENT=%s\n", verdict); err != nil {
 			return 2
 		}
 	}
@@ -246,9 +261,13 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		// Calendar drift blocks the portal's booking check. Email can serve as
 		// soon as its own configuration and recovery shutdown are verified.
 		if bookingCalendar != "" {
-			owner := accounts[v.Maintainer]
-			*runtime.portalBookingAvailability = m.reconcileBookingAvailability(ctx, owner, accounts[portalBookingName], bookingCalendar) == nil &&
+			owner, booking := accounts[v.Maintainer], accounts[portalBookingName]
+			*runtime.portalBookingAvailability = m.reconcileBookingAvailability(ctx, owner, booking, bookingCalendar) == nil &&
 				m.reconcileBookingMarker(ctx, owner, bookingCalendar, bookingProofStart, time.Now()) == nil
+			if *runtime.portalBookingAvailability && runtime.portalBookingEnrollmentDir != "" {
+				*runtime.portalBookingEnrollmentWritten = m.enrollPortalBooking(ctx, runtime.portalBookingEnrollmentDir,
+					v.webHostname, v.Domain, owner, booking, bookingProofStart) == nil
+			}
 		}
 	}
 	// A successful configuration cannot mask an early child exit or a forced
