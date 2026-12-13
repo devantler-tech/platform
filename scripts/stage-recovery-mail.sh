@@ -8,8 +8,8 @@ exec 3>&1 2>/dev/null
 stage=inputs
 refuse() { printf 'RECOVERY_MAIL=REFUSED stage=%s\n' "$stage" >&3; exit 1; }
 trap refuse ERR
-[[ $# == 8 ]] || refuse
-target=$1 generation=$2 candidate=$3 descriptor=$4 kubeconfig=$5 storage=$6 authorization=$7 expiry=$8
+[[ $# == 9 ]] || refuse
+target=$1 generation=$2 candidate=$3 media=$4 descriptor=$5 kubeconfig=$6 storage=$7 authorization=$8 expiry=$9
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
 namespace=mail-recovery
 pod=recovery-mail
@@ -56,14 +56,54 @@ cmp -s "$storage" <(jq -cjS -s 'select(length==1)|.[0]' "$storage") || refuse
 jq -e --arg target "$target" '
   def uid: type=="string" and test("\\A[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\\z");
   def name: type=="string" and test("\\A[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?\\z");
-  keys==["claim_uid","image","schema","storage_class","target_id","volume","volume_uid"] and .schema==1 and
+  keys==["architecture","claim_uid","image","schema","storage_class","target_id","volume","volume_uid"] and .schema==2 and
   .target_id==$target and (.claim_uid|uid) and (.volume_uid|uid) and (.volume|name) and (.storage_class|name) and
-  (.image|type=="string")
+  (.image|type=="string") and (.architecture|IN("amd64","arm64"))
 ' "$storage" >/dev/null || refuse
 image=$(jq -er '.image' "$storage")
 [[ "$image" =~ ^[a-z0-9]+([.-][a-z0-9]+)*(:[0-9]{1,5})?(/[a-z0-9]+([._-][a-z0-9]+)*)+@sha256:[a-f0-9]{64}$ &&
    "${image#*@}" == "sha256:$(artifact image "${image%@*}")" ]] || refuse
-image_config=$(artifact trust stalwart-recovery-image-config)
+architecture=$(jq -er '.architecture' "$storage")
+image_root=${image##*:}
+image_blob() {
+  local sha=$1 blob
+  [[ "$sha" =~ ^[a-f0-9]{64}$ ]] || return 1
+  jq -e --arg sha "$sha" 'any(.artifacts[]; .sha256==$sha)' "$catalog" >/dev/null || return 1
+  blob="$media/blobs/sha256/$sha"
+  regular "$blob" 2097152 && [[ $(digest "$blob") == "$sha" ]] || return 1
+  printf '%s\n' "$blob"
+}
+stage=image
+[[ "$media" == /* && -d "$media" && ! -L "$media" && ! -L "$media/blobs" && ! -L "$media/blobs/sha256" ]] || refuse
+image_index_blob=$(image_blob "$image_root") || refuse
+image_manifest=$(jq -ers --arg architecture "$architecture" --arg root "$image_root" '
+  def manifest: IN("application/vnd.oci.image.manifest.v1+json",
+                   "application/vnd.docker.distribution.manifest.v2+json");
+  if length==1 and .[0].schemaVersion==2 then .[0] else error("invalid image") end |
+  if (.mediaType|manifest) then $root
+  elif (.mediaType|IN("application/vnd.oci.image.index.v1+json","application/vnd.docker.distribution.manifest.list.v2+json")) then
+    [.manifests[] | select(.platform.os=="linux" and .platform.architecture==$architecture)] |
+    if length==1 and (.[0].mediaType|manifest) and
+      ((.[0].platform.variant // "") as $variant |
+        $variant=="" or ($architecture=="amd64" and $variant=="v1") or ($architecture=="arm64" and $variant=="v8")) then
+        .[0].digest | select(test("\\Asha256:[a-f0-9]{64}\\z")) | sub("^sha256:";"")
+    else error("ambiguous platform") end
+  else error("invalid media type") end
+' "$image_index_blob") || refuse
+image_manifest_blob=$(image_blob "$image_manifest") || refuse
+image_config=$(jq -ers '
+  select(length==1 and .[0].schemaVersion==2) | .[0] |
+  select(.mediaType|IN("application/vnd.oci.image.manifest.v1+json","application/vnd.docker.distribution.manifest.v2+json")) |
+  select(.config.mediaType|IN("application/vnd.oci.image.config.v1+json","application/vnd.docker.container.image.v1+json")) |
+  .config.digest | select(test("\\Asha256:[a-f0-9]{64}\\z")) | sub("^sha256:";"")
+' "$image_manifest_blob") || refuse
+[[ "$image_config" == "$(artifact trust stalwart-recovery-image-config)" ]] || refuse
+image_config_blob=$(image_blob "$image_config") || refuse
+jq -es --arg architecture "$architecture" '
+  length==1 and .[0].os=="linux" and .[0].architecture==$architecture
+' "$image_config_blob" >/dev/null || refuse
+
+stage=storage
 volume=$(jq -er '.volume' "$storage")
 uid=$(jq -er '.kube_system_uid' "$descriptor")
 api() { "$kubectl" --kubeconfig "$kubeconfig" --request-timeout=12s "$@" 3>&-; }
@@ -108,10 +148,12 @@ cat >"$work/mail-network.json" <<'JSON'
  "spec":{"podSelector":{},"policyTypes":["Ingress","Egress"],"ingress":[],"egress":[]}}
 JSON
 api create -f "$work/mail-network.json" >/dev/null || refuse
-jq -nc --arg ns "$namespace" --arg pod "$pod" --arg image "$image" --arg generation "$generation" --argjson deadline "$remaining" '
+jq -nc --arg ns "$namespace" --arg pod "$pod" --arg image "$image" --arg architecture "$architecture" \
+  --arg generation "$generation" --argjson deadline "$remaining" '
   {apiVersion:"v1",kind:"Pod",metadata:{name:$pod,namespace:$ns,
     annotations:{"recovery.platform.devantler.tech/generation":$generation}},spec:{
     activeDeadlineSeconds:$deadline,restartPolicy:"Never",enableServiceLinks:false,automountServiceAccountToken:false,
+    nodeSelector:{"kubernetes.io/os":"linux","kubernetes.io/arch":$architecture},
     securityContext:{runAsNonRoot:true,runAsUser:2000,runAsGroup:2000,fsGroup:2000,seccompProfile:{type:"RuntimeDefault"}},
     containers:[{name:"restore",image:$image,imagePullPolicy:"Never",command:["/usr/bin/sleep","infinity"],
       env:[{name:"RECOVERY_POD_UID",valueFrom:{fieldRef:{apiVersion:"v1",fieldPath:"metadata.uid"}}}],
@@ -130,24 +172,33 @@ pod_uid=$(jq -er '.metadata.uid' <<<"$created")
 "$kubectl" --kubeconfig "$kubeconfig" --request-timeout=150s -n "$namespace" wait \
   --for=condition=Ready "pod/$pod" --timeout=120s >/dev/null 3>&- || refuse
 bind_workload() {
-  api -n "$namespace" get pod "$pod" -o json | jq -e --arg uid "$pod_uid" --arg config "$image_config" \
-    --arg image "${image##*:}" --slurpfile wanted "$work/mail-pod.json" '
+  local node
+  node=$(api -n "$namespace" get pod "$pod" -o json | jq -er --arg uid "$pod_uid" --arg config "$image_config" \
+    --arg index "$image_root" --arg manifest "$image_manifest" --slurpfile wanted "$work/mail-pod.json" '
     $wanted[0] as $p |
+    select(
     .metadata.uid==$uid and .metadata.name==$p.metadata.name and .metadata.namespace==$p.metadata.namespace and
     .metadata.annotations["recovery.platform.devantler.tech/generation"]==$p.metadata.annotations["recovery.platform.devantler.tech/generation"] and
     .metadata.deletionTimestamp==null and .status.phase=="Running" and
     ((.status.containerStatuses // []) |
       length==1 and .[0].name=="restore" and .[0].ready==true and
-      (.[0].imageID | endswith("sha256:"+$config) or endswith("sha256:"+$image))) and
+      (.[0].imageID | endswith("sha256:"+$config) or endswith("sha256:"+$manifest) or endswith("sha256:"+$index))) and
     .spec.activeDeadlineSeconds==$p.spec.activeDeadlineSeconds and .spec.restartPolicy=="Never" and
     .spec.enableServiceLinks==false and .spec.automountServiceAccountToken==false and .spec.securityContext==$p.spec.securityContext and
+    .spec.nodeSelector==$p.spec.nodeSelector and
     (.spec.hostNetwork // false)==false and (.spec.hostPID // false)==false and (.spec.hostIPC // false)==false and
     (.spec.initContainers // [])==[] and (.spec.ephemeralContainers // [])==[] and (.spec.containers|length)==1 and
     (.spec.containers[0] | .image==$p.spec.containers[0].image and .imagePullPolicy=="Never" and
       .command==$p.spec.containers[0].command and (.args // [])==[] and
       .env==$p.spec.containers[0].env and (.envFrom // [])==[] and (.ports // [])==[] and
       .securityContext==$p.spec.containers[0].securityContext and .volumeMounts==$p.spec.containers[0].volumeMounts) and
-    .spec.volumes==$p.spec.volumes
+    .spec.volumes==$p.spec.volumes) |
+    .spec.nodeName | select(type=="string" and test("\\A[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?\\z"))
+  ') || return 1
+  api get node "$node" -o json | jq -e --arg node "$node" --arg arch "$architecture" '
+    .kind=="Node" and .metadata.name==$node and .metadata.deletionTimestamp==null and
+    .metadata.labels["kubernetes.io/arch"]==$arch and .metadata.labels["kubernetes.io/os"]=="linux" and
+    .status.nodeInfo.architecture==$arch and .status.nodeInfo.operatingSystem=="linux"
   ' >/dev/null && api -n "$namespace" get pods,services,networkpolicies -o json | jq -e \
     --arg uid "$pod_uid" --slurpfile policy "$work/mail-network.json" '
     (.items|length)==2 and any(.items[]; .kind=="Pod" and .metadata.uid==$uid) and any(.items[];
@@ -205,11 +256,8 @@ bind_workload || refuse
 # name-based exec connection and its first write to stdin.
 coproc MAIL_STREAM {
   trap - ERR
-  remote /bin/sh -euc '
-    printf "%s\n" RECOVERY_MAIL=READY_FOR_STDIN
-    exec "$@"
-  ' recovery-stdin /tools/verify-email-data-recovery restore-mailbox-volume /volume /volume/.mail-candidate \
-    "$generation" /tools/kopia /tools/restore-recovery-kopia
+  remote /tools/verify-email-data-recovery restore-mailbox-volume /volume /volume/.mail-candidate \
+    "$generation" /tools/kopia /tools/restore-recovery-kopia --handshake
 }
 stream_pid=$MAIL_STREAM_PID
 original_read=${MAIL_STREAM[0]} original_write=${MAIL_STREAM[1]}

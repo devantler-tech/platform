@@ -11,7 +11,9 @@ mkdir "$ram/conf"
 printf '%s' '{"@type":"RocksDb","path":"/var/lib/stalwart/data","bufferSize":33554432,"cacheSize":33554432}' >"$ram/conf/config.json"
 printf '%s' '1' >"$store/.private-mail-store-generation"
 openssl rand -hex 32 | tr -d '\n' >"$ram/password"
-docker run -d --name "$name" --pull never --network none --log-driver none --read-only --user "$uid:$gid" --cap-drop ALL --cap-add NET_BIND_SERVICE \
+platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")
+[[ "$platform" == linux/amd64 || "$platform" == linux/arm64 ]]
+docker run -d --name "$name" --platform "$platform" --pull never --network none --log-driver none --read-only --user "$uid:$gid" --cap-drop ALL --cap-add NET_BIND_SERVICE \
   --security-opt no-new-privileges --tmpfs "/tmp:rw,size=64m,mode=0700,uid=$uid,gid=$gid" \
   --mount "type=bind,source=$ram/password,target=/recovery-password,readonly" \
   --mount "type=bind,source=$store,target=/var/lib/stalwart" \

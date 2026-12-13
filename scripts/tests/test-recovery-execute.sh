@@ -56,6 +56,9 @@ for name in kopia restore-recovery-kopia verify-email-data-recovery; do
 done
 mail_image=$(jq -er '.artifacts[] | select(.kind=="image" and .name=="mirror.example.invalid/dr/stalwart") | .sha256' \
   "$candidate/platform-artifacts.json")
+mail_runtime=$(jq -er '.artifacts[] | select(.kind=="image" and .name=="stalwart-linux-amd64") | .sha256' \
+  "$candidate/platform-artifacts.json")
+printf '%s\n' "$mail_runtime" >"$temp/mail-runtime"
 cat >"$temp/bin/date" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -133,7 +136,7 @@ prepare() {
      claim_uid:"22345678-4321-4321-4321-1234567890ab",volume_uid:"52345678-4321-4321-4321-1234567890ab"}
   ' >"$runner/openbao-storage.json"
   jq -ncjS --arg target "$target" --arg image "mirror.example.invalid/dr/stalwart@sha256:$mail_image" '
-    {target_id:$target,schema:1,image:$image,volume:"encrypted-mail",storage_class:"fixture-encrypted",
+    {target_id:$target,schema:2,architecture:"amd64",image:$image,volume:"encrypted-mail",storage_class:"fixture-encrypted",
      claim_uid:"62345678-4321-4321-4321-1234567890ab",volume_uid:"72345678-4321-4321-4321-1234567890ab"}
   ' >"$runner/mail-storage.json"
   staged="$volatile/bootstrap-$target"
@@ -222,6 +225,13 @@ touch "$temp/wrong-mail-claim"
 expect_failure '{"status":"refused","reason":"mail_media_unverified"}'
 rm "$temp/wrong-mail-claim" "$temp/target-reads"
 [[ ! -d "$temp/flux-$target" ]]
+jq -cjS '.architecture="arm64"' "$runner/mail-storage.json" >"$temp/other-mail"
+mv "$temp/other-mail" "$runner/mail-storage.json"
+sign "$start" "$end" "$target"
+expect_failure '{"status":"refused","reason":"mail_media_unverified"}'
+rm "$temp/target-reads"
+prepare
+sign "$start" "$end" "$target"
 [[ ! -e "$temp/kms-calls" ]]
 [[ ! -e "$runner/state/receipt.json" && ! -e "$temp/target-reads" ]]
 date -u -d '1 second ago' +%s >"$temp/worker-expiry"
@@ -299,5 +309,15 @@ expect_failure "$held"
    ! -e "$temp/flux-$target/mail-finished" ]]
 jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ $(wc -l <"$temp/kms-calls") -eq 6 ]]
+
+setup dr-mail-node-drift
+prepare
+sign "$start" "$end" "$target"
+expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"mail_workload\"}"
+expect_failure "$held"
+[[ -f "$temp/flux-$target/mail-pod" && ! -e "$temp/flux-$target/mail-stream-ready" &&
+   ! -e "$temp/flux-$target/mail-credential-seen" ]]
+jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
+[[ $(wc -l <"$temp/kms-calls") -eq 7 ]]
 [[ -z $(find "$volatile" -maxdepth 1 -name 'recovery-run.*' -print) ]]
 printf 'Recovery executor approval, suspended Flux, bound OpenBao and mail restore, and safe retry checks passed.\n'

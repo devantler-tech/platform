@@ -43,7 +43,12 @@ lookup() {
 [[ "$verifier" =~ ^/[A-Za-z0-9_./-]+$ && -x "$verifier" ]] && regular "$verifier" 67108864 &&
   [[ $(digest "$verifier") == "$(lookup tool verify-email-data-recovery)" ]] || refuse verifier
 image_config=$(lookup trust stalwart-recovery-image-config) || refuse image
-image="sha256:$image_config"
+if jq -e 'any(.artifacts[]; .kind=="image" and .name=="stalwart-recovery-offline")' "$catalog" >/dev/null; then
+  image_root=$(lookup image stalwart-recovery-offline) || refuse image
+else
+  image_root=$image_config
+fi
+image="sha256:$image_root"
 version=$(jq -er '.platform.stalwart_version' "$manifest") || refuse image
 
 # The pre-admitted stage is private encrypted storage. Keep every other mount
@@ -89,6 +94,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 volumes=$("${docker_cli[@]}" image inspect --format '{{json .Config.Volumes}}' "$image") || refuse image
 jq -e '(. // {} | keys) - ["/etc/stalwart","/var/lib/stalwart","/opt/stalwart","/tmp"] | length==0' <<<"$volumes" >/dev/null || refuse image
+platform=$("${docker_cli[@]}" image inspect --format '{{.Os}}/{{.Architecture}}' "$image") || refuse image
+[[ "$platform" == linux/amd64 || "$platform" == linux/arm64 ]] || refuse image
 openssl rand -hex 32 | tr -d '\n' >"$password" || refuse credential
 nonce=$(openssl rand -hex 16) || refuse credential
 name="mail-recovery-$nonce"
@@ -96,7 +103,7 @@ uid=$(id -u) gid=$(id -g)
 tmp="rw,nosuid,nodev,noexec,size=64m,mode=0700,uid=$uid,gid=$gid"
 # The shell code runs inside the pinned container.
 # shellcheck disable=SC2016
-container=$("${docker_cli[@]}" create --pull never --name "$name" --label "platform.devantler.tech/mail-recovery=$nonce" \
+container=$("${docker_cli[@]}" create --platform "$platform" --pull never --name "$name" --label "platform.devantler.tech/mail-recovery=$nonce" \
   --network none --log-driver none --read-only --cap-drop ALL --cap-add NET_BIND_SERVICE \
   --security-opt no-new-privileges --memory 1g --cpus 1 --pids-limit 128 --ulimit core=0:0 --user "$uid:$gid" \
   --tmpfs "/tmp:$tmp" --tmpfs "/etc/stalwart:$tmp" --tmpfs "/opt/stalwart:$tmp" \

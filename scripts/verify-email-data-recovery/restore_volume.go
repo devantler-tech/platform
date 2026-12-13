@@ -35,16 +35,20 @@ type mailVolumeReceipt struct {
 	StalwartVersion  string `json:"stalwart_version"`
 }
 
-func restoreMailboxVolume(ctx context.Context, mount, candidate, generation, kopia, helper string, input io.Reader, output io.Writer) int {
+func restoreMailboxVolume(ctx context.Context, mount, candidate, generation, kopia, helper string, handshake bool, input io.Reader, output io.Writer) int {
 	stage := "volume_inputs"
 	err := exec.CommandContext(ctx, "/usr/bin/mountpoint", "-q", "--", mount).Run()
 	var receipt mailVolumeReceipt
 	if err == nil {
 		receipt, err = mailVolumeInputs(candidate, generation, kopia, helper)
 	}
+	var ready io.Writer
+	if handshake {
+		ready = output
+	}
 	if err == nil {
 		stage, err = commitMailVolume(ctx, mount, receipt, func(dir string) error {
-			return restoreVolumeFromKopia(ctx, candidate, generation, kopia, helper, dir, input)
+			return restoreVolumeFromKopia(ctx, candidate, generation, kopia, helper, dir, input, ready)
 		}, verifyNativeMailVolume)
 	}
 	if err != nil {
@@ -131,7 +135,7 @@ func readMailVolumeJSON(name, digest string, maximum int64, destination any) err
 	return json.Unmarshal(data, destination)
 }
 
-func restoreVolumeFromKopia(ctx context.Context, candidate, generation, kopia, helper, target string, input io.Reader) error {
+func restoreVolumeFromKopia(ctx context.Context, candidate, generation, kopia, helper, target string, input io.Reader, ready io.Writer) error {
 	tmp := os.TempDir()
 	filesystem, err := exec.CommandContext(ctx, "/usr/bin/stat", "-f", "-c", "%T", "--", tmp).Output()
 	swaps, swapsErr := os.ReadFile("/proc/swaps")
@@ -140,6 +144,11 @@ func restoreVolumeFromKopia(ctx context.Context, candidate, generation, kopia, h
 		!bytes.HasPrefix(swaps, []byte("Filename")) || coreErr != nil || len(core) == 0 || core[0] == '|' ||
 		syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}) != nil {
 		return errMailVolume
+	}
+	if ready != nil {
+		if _, err := fmt.Fprintln(ready, "RECOVERY_MAIL=READY_FOR_STDIN"); err != nil {
+			return err
+		}
 	}
 	password, err := io.ReadAll(io.LimitReader(input, 4097))
 	defer clear(password)

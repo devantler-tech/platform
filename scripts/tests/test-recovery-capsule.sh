@@ -76,12 +76,22 @@ for component in kopia restore-recovery-kopia verify-email-data-recovery; do
   cp "$temp/mail-tool" "$media/blobs/sha256/$sha"
   jq -nc --arg name "$component" --arg sha "$sha" '{kind:"tool",name:$name,sha256:$sha}'
 done >"$temp/mail-tools.jsonl"
-printf '%s\n' 'synthetic Stalwart image' >"$temp/mail-image"
-mail_image_digest=$(digest "$temp/mail-image")
-cp "$temp/mail-image" "$media/blobs/sha256/$mail_image_digest"
-printf '%s\n' 'synthetic Stalwart config' >"$temp/mail-config"
+jq -nc '{architecture:"amd64",os:"linux"}' >"$temp/mail-config"
 mail_config_digest=$(digest "$temp/mail-config")
 cp "$temp/mail-config" "$media/blobs/sha256/$mail_config_digest"
+jq -nc --arg config "$mail_config_digest" '{
+  schemaVersion:2,mediaType:"application/vnd.oci.image.manifest.v1+json",
+  config:{mediaType:"application/vnd.oci.image.config.v1+json",digest:("sha256:"+$config)},layers:[]
+}' >"$temp/mail-platform"
+mail_platform_digest=$(digest "$temp/mail-platform")
+cp "$temp/mail-platform" "$media/blobs/sha256/$mail_platform_digest"
+jq -nc --arg manifest "$mail_platform_digest" '{
+  schemaVersion:2,mediaType:"application/vnd.oci.image.index.v1+json",
+  manifests:[{mediaType:"application/vnd.oci.image.manifest.v1+json",digest:("sha256:"+$manifest),
+              platform:{architecture:"amd64",os:"linux"}}]
+}' >"$temp/mail-image"
+mail_image_digest=$(digest "$temp/mail-image")
+cp "$temp/mail-image" "$media/blobs/sha256/$mail_image_digest"
 for component in flux-operator helm-controller kustomize-controller notification-controller source-controller; do
   printf '%s\n' "$component" >"$temp/image"
   sha=$(digest "$temp/image")
@@ -104,13 +114,15 @@ flux_digest=$(digest "$temp/flux-bootstrap.json")
 cp "$temp/flux-bootstrap.json" "$media/blobs/sha256/$flux_digest"
 jq -nc --arg root "$root_digest" --arg source "$(digest "$media/platform-source.tar")" --arg verifier "$verifier_digest" \
   --arg flux "$flux_digest" --arg kubectl "$kubectl_digest" --arg bao "$bao_digest" --arg bao_image "$bao_image_digest" \
-  --arg mail_image "$mail_image_digest" --arg mail_config "$mail_config_digest" --slurpfile images "$temp/images.jsonl" \
+  --arg mail_image "$mail_image_digest" --arg mail_config "$mail_config_digest" --arg mail_platform "$mail_platform_digest" \
+  --slurpfile images "$temp/images.jsonl" \
   --slurpfile mail_tools "$temp/mail-tools.jsonl" '
   {schema:1,git_commit:("a"*40),root_manifest_digest:("sha256:"+$root),source_bundle_sha256:$source,
    artifacts:([{kind:"oci",name:"fixture",sha256:$root},{kind:"tool",name:"verify-recovery-target",sha256:$verifier},
                {kind:"tool",name:"kubectl",sha256:$kubectl},{kind:"trust",name:"flux-bootstrap.json",sha256:$flux},
                {kind:"tool",name:"openbao-backup-recovery",sha256:$bao},{kind:"image",name:"mirror.example.invalid/dr/openbao",sha256:$bao_image},
                {kind:"image",name:"mirror.example.invalid/dr/stalwart",sha256:$mail_image},
+               {kind:"image",name:"stalwart-linux-amd64",sha256:$mail_platform},
                {kind:"trust",name:"stalwart-recovery-image-config",sha256:$mail_config}]+$images+$mail_tools)}
 ' >"$source/platform-artifacts.json"
 cat >"$source/mail-backup.json" <<'JSON'

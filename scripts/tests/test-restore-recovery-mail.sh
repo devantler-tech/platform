@@ -104,13 +104,30 @@ jq -nc --arg root "$oci" --arg source "$(digest "$media/platform-source.tar")" \
 ' >"$source/platform-artifacts.json"
 if [[ -n "$stalwart_image" ]]; then
   stage=stalwart-closure
-  image_config=${stalwart_image#sha256:}
+  platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$stalwart_image")
+  [[ "$platform" == linux/amd64 || "$platform" == linux/arm64 ]]
+  image_root=${stalwart_image#sha256:}
   verifier_sha=$(digest "$tools/verify-email-data-recovery")
-  docker image save "$stalwart_image" | tar -xOf - "blobs/sha256/$image_config" >"$media/blobs/sha256/$image_config"
+  docker image save --platform "$platform" "$stalwart_image" >"$disk/image.tar"
+  image_config_path=$(tar -xOf "$disk/image.tar" manifest.json | jq -er '
+    if length==1 then .[0].Config | select(test("\\Ablobs/sha256/[a-f0-9]{64}\\z")) else error("image config") end
+  ')
+  image_config=${image_config_path##*/}
+  tar -xOf "$disk/image.tar" "$image_config_path" >"$media/blobs/sha256/$image_config"
   [[ $(digest "$media/blobs/sha256/$image_config") == "$image_config" ]]
+  if [[ "$image_config" != "$image_root" ]]; then
+    if ! tar -xOf "$disk/image.tar" "blobs/sha256/$image_root" >"$media/blobs/sha256/$image_root" 2>/dev/null; then
+      root_blob=${RECOVERY_SYNTHETIC_STALWART_ROOT_BLOB:?missing exact local image root blob}
+      [[ -f "$root_blob" && ! -L "$root_blob" ]]
+      cp -- "$root_blob" "$media/blobs/sha256/$image_root"
+    fi
+    [[ $(digest "$media/blobs/sha256/$image_root") == "$image_root" ]]
+  fi
+  rm -- "$disk/image.tar"
   cp "$tools/verify-email-data-recovery" "$media/blobs/sha256/$verifier_sha"
-  jq -c --arg image "$image_config" --arg verifier "$verifier_sha" '
+  jq -c --arg image "$image_config" --arg root "$image_root" --arg verifier "$verifier_sha" '
     .artifacts += [{kind:"trust",name:"stalwart-recovery-image-config",sha256:$image},
+                   {kind:"image",name:"stalwart-recovery-offline",sha256:$root},
                    {kind:"tool",name:"verify-email-data-recovery",sha256:$verifier}]
   ' "$source/platform-artifacts.json" >"$ram/catalog"
   mv -- "$ram/catalog" "$source/platform-artifacts.json"
@@ -164,7 +181,7 @@ if [[ -n "$stalwart_image" ]]; then
   run_receiver() {
     local mount="$disk/final" uid gid
     uid=$(id -u) gid=$(id -g)
-    docker run --rm -i --pull never --network none --log-driver none --read-only --user "$uid:$gid" \
+    docker run --rm -i --platform "$platform" --pull never --network none --log-driver none --read-only --user "$uid:$gid" \
       --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges --ulimit core=0:0 \
       --tmpfs "/tmp:rw,nosuid,nodev,noexec,size=64m,mode=0700,uid=$uid,gid=$gid" \
       --tmpfs /etc/stalwart:ro --tmpfs /var/lib/stalwart:ro \
@@ -173,19 +190,20 @@ if [[ -n "$stalwart_image" ]]; then
       --mount "type=bind,source=$tools/verify-email-data-recovery,target=/verify,readonly" \
       --mount "type=bind,source=$tools/kopia,target=/kopia,readonly" \
       --mount "type=bind,source=$tools/restore-recovery-kopia,target=/restore,readonly" \
-      --entrypoint /verify "$stalwart_image" restore-mailbox-volume /volume /candidate "$generation" /kopia /restore
+      --entrypoint /verify "$stalwart_image" restore-mailbox-volume /volume /candidate "$generation" /kopia /restore "$@"
   }
   if printf '%s' 'wrong synthetic Kopia password' | run_receiver >"$ram/refused"; then exit 1; fi
   [[ $(<"$ram/refused") == 'RECOVERY_MAIL=REFUSED stage=volume_kopia' && -z $(ls -A "$disk/final") ]]
-  result=$(run_receiver <"$ram/target-credential/kopia-password") || { printf '%s\n' "$result" >&2; exit 1; }
-  [[ "$result" == RECOVERY_MAIL=TARGET_MAILBOX_READ && ! -e "$disk/final/.mail-incoming" ]]
+  result=$(run_receiver --handshake <"$ram/target-credential/kopia-password") || { printf '%s\n' "$result" >&2; exit 1; }
+  [[ "$result" == $'RECOVERY_MAIL=READY_FOR_STDIN\nRECOVERY_MAIL=TARGET_MAILBOX_READ' && ! -e "$disk/final/.mail-incoming" ]]
   jq -e --arg gen "$generation" --arg snapshot "$first" '
     . == {schema:1,generation_sha256:$gen,kopia_snapshot_id:$snapshot,stalwart_version:"1.2.1"}
   ' "$disk/final/recovered-mail/receipt.json" >/dev/null
   if run_receiver </dev/null >"$ram/refused"; then exit 1; fi
   [[ $(<"$ram/refused") == 'RECOVERY_MAIL=REFUSED stage=volume_occupied' ]]
   rm -rf -- "$ram/target-credential" "$ram/target-proof"
-  printf '%s\n' "$result"
+  printf '%s\n' RECOVERY_MAIL=TARGET_MAILBOX_READ
+  printf 'RECOVERY_MAIL_IMAGE=VERIFIED sha256=%s platform=%s\n' "$image_root" "$platform"
 fi
 stage=duplicate-refusal
 if run "$disk/stage" >"$ram/refused" 2>&1; then exit 1; fi

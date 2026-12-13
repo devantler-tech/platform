@@ -152,10 +152,11 @@ case "$*" in
     ;;
   'create -f '*'/mail-pod.json -o json')
     [[ -s "$fixture/mail-policy" && ! -e "$fixture/mail-pod" ]]
-    jq -ce 'select(.kind=="Pod" and .metadata.namespace=="mail-recovery" and .spec.activeDeadlineSeconds>0 and
+    jq -ce --arg leaf "containerd://sha256:$(<"${fixture%/*}/mail-runtime")" '
+      select(.kind=="Pod" and .metadata.namespace=="mail-recovery" and .spec.activeDeadlineSeconds>0 and
       .spec.automountServiceAccountToken==false and .spec.securityContext.runAsUser==2000) |
       .metadata.uid="92345678-4321-4321-4321-1234567890ab" |
-      .spec.containers[0].image as $image | .status={phase:"Running",containerStatuses:[{name:"restore",ready:true,imageID:$image}]}
+      .spec.nodeName="fixture-node" | .status={phase:"Running",containerStatuses:[{name:"restore",ready:true,imageID:$leaf}]}
     ' "$3" | tee "$fixture/mail-pod"
     ;;
   '-n mail-recovery wait --for=condition=Ready pod/recovery-mail --timeout=120s')
@@ -167,6 +168,14 @@ case "$*" in
     else
       cat "$fixture/mail-pod"
     fi
+    ;;
+  'get node fixture-node -o json')
+    runtime=amd64
+    [[ "$target" != dr-mail-node-drift ]] || runtime=arm64
+    jq -nc --arg runtime "$runtime" '{
+      kind:"Node",metadata:{name:"fixture-node",labels:{"kubernetes.io/arch":"amd64","kubernetes.io/os":"linux"}},
+      status:{nodeInfo:{architecture:$runtime,operatingSystem:"linux"}}
+    }'
     ;;
   '-n mail-recovery exec -i recovery-mail -c restore -- '*)
     # Match the literal shell code executed in the admitted pod.
@@ -195,20 +204,6 @@ case "$*" in
             i=$((i + 1))
           done
           touch "$fixture/mail-bound"
-        elif [[ $# == 11 && "$4" == recovery-stdin ]]; then
-          shift 4
-          [[ "$1" == /tools/verify-email-data-recovery && "$2" == restore-mailbox-volume &&
-            "$3" == /volume && "$4" == /volume/.mail-candidate && "$5" =~ ^[a-f0-9]{64}$ &&
-            "$6" == /tools/kopia && "$7" == /tools/restore-recovery-kopia && -f "$fixture/mail-bound" ]]
-          touch "$fixture/mail-stream-ready"
-          printf '%s\n' RECOVERY_MAIL=READY_FOR_STDIN
-          [[ $(cat) == 'synthetic password from restored OpenBao' ]]
-          touch "$fixture/mail-credential-seen"
-          jq -nc --arg gen "$5" --slurpfile generation "$files/generation.json" '
-            {schema:1,generation_sha256:$gen,kopia_snapshot_id:$generation[0].mail.snapshot_id,
-             stalwart_version:$generation[0].platform.stalwart_version}
-          ' >"$fixture/mail-receipt"
-          printf '%s\n' RECOVERY_MAIL=TARGET_MAILBOX_READ
         elif [[ $# == 3 && "$3" == *'rmdir /volume/.mail-candidate'* ]]; then
           [[ -s "$fixture/mail-receipt" ]]
           rm -- "$files/"{generation.json,platform-artifacts.json,kopia-repository.tar}
@@ -216,6 +211,20 @@ case "$*" in
         else
           exit 2
         fi
+        ;;
+      /tools/verify-email-data-recovery)
+        [[ $# == 8 && "$2" == restore-mailbox-volume && "$3" == /volume && "$4" == /volume/.mail-candidate &&
+          "$5" =~ ^[a-f0-9]{64}$ && "$6" == /tools/kopia && "$7" == /tools/restore-recovery-kopia &&
+          "$8" == --handshake && -f "$fixture/mail-bound" ]]
+        touch "$fixture/mail-stream-ready"
+        printf '%s\n' RECOVERY_MAIL=READY_FOR_STDIN
+        [[ $(cat) == 'synthetic password from restored OpenBao' ]]
+        touch "$fixture/mail-credential-seen"
+        jq -nc --arg gen "$5" --slurpfile generation "$files/generation.json" '
+          {schema:1,generation_sha256:$gen,kopia_snapshot_id:$generation[0].mail.snapshot_id,
+           stalwart_version:$generation[0].platform.stalwart_version}
+        ' >"$fixture/mail-receipt"
+        printf '%s\n' RECOVERY_MAIL=TARGET_MAILBOX_READ
         ;;
       /usr/bin/cat)
         [[ $# == 2 && "$2" == /volume/recovered-mail/receipt.json ]]

@@ -60,7 +60,7 @@ The operator fixes the following files and directory.
 | `aws.config` | Approved, nonsecret named AWS profile with a recovery role ARN and `credential_source = Ec2InstanceMetadata`. The current executor requires this machine identity. |
 | `target.json` | Canonical schema 1 with `schema`, `target_id`, `endpoint`, `kube_system_uid`, and `ca_pem`. Encode the target's single Kubernetes CA PEM as base64. Use the private API IP and explicit HTTPS port. |
 | `openbao-storage.json` | Canonical schema 1 with `schema`, `target_id`, `claim_uid`, `volume`, `volume_uid`, `storage_class` and the mirrored OpenBao `image` digest reference. It binds the approved private Raft volume to the restore permit. |
-| `mail-storage.json` | The same schema binds the preapproved encrypted `mail-recovery/mail-data` claim, its retained volume and the mirrored Stalwart image to this restore permit. |
+| `mail-storage.json` | Canonical schema 2 with the storage fields above plus `architecture` (`amd64` or `arm64`). It binds the encrypted `mail-recovery/mail-data` claim, its retained volume and the mirrored Stalwart image to this restore permit. |
 | `restore-worker` | Reviewed Bash program for the approved isolated target, pinned by SHA-256 in the permit. Install it through the runner's trusted release mechanism. |
 
 `permit.json` has exactly `schema: 2`, `operation: "restore_isolated"`,
@@ -458,14 +458,20 @@ readback from the admitted snapshot on that staging volume.
 For the agent-triggered target-volume path, pre-admit the retained,
 encrypted claim and preload the exact signed Stalwart image from the
 verified offline mirror. Keep the namespace empty before execution.
+Include the original image index or manifest, the selected Linux platform
+manifest and its image config in the signed generation closure. The
+declaration may use the mirror name with the original content digest.
+[OCI image index](https://specs.opencontainers.org/image-spec/image-index/) · [OCI image manifest](https://specs.opencontainers.org/image-spec/manifest/)
 Use Linux mail tools built for the target node's architecture. Size the
 volume for the transferred encrypted archive, Kopia's working repository
 and the recovered store to coexist during the restore.
 The executor verifies the claim and PV UIDs and both bindings before the
-KMS call. After OpenBao restore, it creates one short-lived Pod under a
-deny-all NetworkPolicy. It verifies the Pod UID, actual image ID, mount
-and security settings and checks that the namespace holds only the Pod
-and the deny policy. The workload has no service or service-account token.
+KMS call. It resolves and checks the signed image bytes for the approved
+architecture. After OpenBao restore, it creates one short-lived Pod under
+a deny-all NetworkPolicy. It verifies the Pod UID, the runtime image ID
+against the signed image graph, the node architecture, the mount and
+security settings. The namespace holds only the Pod and deny policy.
+The workload has no service or service-account token.
 
 The worker transfers the unchanged encrypted Kopia archive and its two
 generation files into a private directory on the admitted volume. It
@@ -473,8 +479,10 @@ stages the exact signed binaries in memory and checks all six hashes
 inside the Pod before opening stdin to the restored Kopia password.
 The exec session uses the approved short-lived Kubernetes certificate.
 Each remote command checks the Pod's downward-API UID before it runs.
-The password is sent only after that same exec stream acknowledges
-readiness and the API confirms the approved Pod and volume again.
+The password is sent only after the native restore process claims the
+volume, checks its volatile workspace and acknowledges readiness on that
+same exec stream. The API confirms the approved Pod and volume again
+before the runner writes the password.
 
 The command rechecks the signed-generation digest, closure and tools, then
 restores the selected Kopia snapshot directly to the target volume. It
@@ -490,9 +498,11 @@ the Pod with its UID precondition, and repeats the retained volume check
 as part of the target readback. An interrupted or uncertain attempt
 leaves the journal held and cannot publish success. A first failure may
 include a fixed phase label, such as `mail_restore`, in the status.
-This command admits
-Stalwart 1.2.1. The legacy store needs its own verified target isolation
-and readback before production coverage is complete.
+This command admits the declared production Stalwart 1.2.1 format.
+Historical 0.16 archives retain the existing recovery path. Version
+0.16.27 binds its recovery listener to all interfaces, so the legacy
+store needs a verified isolated readback before the agent path admits it.
+[Stalwart 0.16.27 listener source](https://raw.githubusercontent.com/stalwartlabs/stalwart/v0.16.27/crates/common/src/config/server/listener.rs)
 
 After an interrupted mail attempt, keep the claim and archive. Use a newly
 authorized operator session to compare the namespace, Pod and volume UIDs
@@ -510,9 +520,13 @@ On an isolated Linux test host with the pinned image and tools in place,
 rehearses the handoff with synthetic data. It verifies the older admitted
 snapshot despite a newer Kopia snapshot in the archive and checks for
 removal of the handoff workspace. To include native mailbox readback, set
-`RECOVERY_SYNTHETIC_STALWART_IMAGE` to the verified local Docker config
-digest for Stalwart 1.2.1, with the `sha256:` prefix, and include the Linux
-mail verifier in `$TOOLS`. The test writes a synthetic message before
+`RECOVERY_SYNTHETIC_STALWART_IMAGE` to the approved cached image digest
+with the `sha256:` prefix, and include the Linux mail verifier in
+`$TOOLS`. If Docker omits the original image index from its selected
+platform export, supply the exact index bytes from the local cache or
+verified mirror as `RECOVERY_SYNTHETIC_STALWART_ROOT_BLOB`. The test
+checks the descriptor and config hashes and launches the local image with
+network access disabled. The test writes a synthetic message before
 closing the older snapshot and omits the usable store from the newer one.
 It also restores the same archive directly on a second disposable volume,
 refuses an incorrect Kopia password, verifies the message on that volume,
@@ -536,7 +550,13 @@ and proves that a repeat leaves the committed volume in place.
 The offline fixtures check reproducible assembly, independent signature and
 checkpoint verification, and refusal of altered or incomplete inputs. On a
 local Linux runner, synthetic OpenBao and Kopia restored the admitted older
-snapshot and Stalwart 1.2.1 served an existing synthetic message from it.
+snapshot. The exact Stalwart 1.2.1 image pinned in the production
+administration declaration
+(`sha256:3cfae226421cbd54d150c2aa4a04ebfddd590d9b8592dbe1798049bdda00654c`)
+served a synthetic message from the direct target-volume restore on
+`linux/amd64`, with no network. The executor fixture also checks the
+platform-specific manifest digest and refuses image or node admission drift
+before handing over the Kopia password.
 Keep the existing paths available while the owners review and approve these
 remaining checks.
 

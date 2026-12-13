@@ -194,7 +194,7 @@ openbao_media=$("${private_environment[@]}" bash "$script_dir/stage-recovery-ope
   "$workspace/openbao-handoff" --check </dev/null 3>&- 9>&-) || refuse openbao_media_unverified
 [[ "$openbao_media" == RECOVERY_OPENBAO=MEDIA_VERIFIED ]] || refuse openbao_media_unverified
 mail_media=$("${private_environment[@]}" bash "$script_dir/stage-recovery-mail.sh" "$target" "$generation" \
-  "$candidate" "$workspace/target.json" "$worker_config" "$workspace/mail-storage.json" --check "$deadline" \
+  "$candidate" "$media" "$workspace/target.json" "$worker_config" "$workspace/mail-storage.json" --check "$deadline" \
   </dev/null 3>&- 9>&-) || refuse mail_media_unverified
 [[ "$mail_media" == RECOVERY_MAIL=MEDIA_VERIFIED ]] || refuse mail_media_unverified
 
@@ -238,8 +238,8 @@ if ! worker_notice=$("${private_environment[@]}" timeout --kill-after=15s "$((de
     [[ $(bash "$bao" "$1" "$2" "$3" "$7" "$8" "$storage" "$5" "$credentials") == RECOVERY_OPENBAO=RESTORED ]] ||
       { printf "openbao\n"; exit 1; }
     rm -f -- "$5/root-token" "$5/unseal-key" "$5/openbao-age" || { printf "handoff_cleanup\n"; exit 1; }
-    if ! mail_result=$(bash "$mail" "$1" "$2" "$3" "$7" "$8" "$mail_storage" "$credentials/kopia-password" "$expiry"); then
-      if [[ "$mail_result" =~ ^RECOVERY_MAIL=REFUSED\ stage=(inputs|media|storage|credential|workload|transfer|restore|finish)$ ]]; then
+    if ! mail_result=$(bash "$mail" "$1" "$2" "$3" "$4" "$7" "$8" "$mail_storage" "$credentials/kopia-password" "$expiry"); then
+      if [[ "$mail_result" =~ ^RECOVERY_MAIL=REFUSED\ stage=(inputs|media|image|storage|credential|workload|transfer|restore|finish)$ ]]; then
         printf "mail_%s\n" "${BASH_REMATCH[1]}"
       else
         printf "mail_process\n"
@@ -260,7 +260,7 @@ if ! worker_notice=$("${private_environment[@]}" timeout --kill-after=15s "$((de
     . == {schema:1,target_id:$target,generation_sha256:$generation,cluster:"verified",openbao:"verified",mail:"verified",cutover:"held"}
   ' "$result" >/dev/null; then
   remove_workspace || :
-  if [[ "$worker_notice" =~ ^(flux|openbao|handoff_cleanup|mail_(inputs|media|storage|credential|workload|transfer|restore|finish|process))$ ]]; then
+  if [[ "$worker_notice" =~ ^(flux|openbao|handoff_cleanup|mail_(inputs|media|image|storage|credential|workload|transfer|restore|finish|process))$ ]]; then
     printf '{"status":"operator_review_required","generation_sha256":"%s","reason":"%s"}\n' "$generation" "$worker_notice" >&3
   else
     report operator_review_required
