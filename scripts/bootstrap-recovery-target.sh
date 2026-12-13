@@ -233,7 +233,13 @@ with_token() {
     exec "$@" </dev/null
   ' _ "$@" 3>&- 9>&-
 }
-provider_read() { with_token "$hcloud" --config "$workspace/home/hcloud.toml" --http-timeout 10s "$@"; }
+provider_read() {
+  local seconds
+  seconds=$((end - $(date -u +%s)))
+  ((seconds > 0)) || return 1
+  with_token timeout --kill-after=1s "${seconds}s" "$hcloud" \
+    --config "$workspace/home/hcloud.toml" --http-timeout 10s "$@"
+}
 selector="ksail.owned=true,ksail.cluster.name=$target"
 within_permit || refuse REFUSED
 provider_read network describe "$network" --output json |
@@ -267,12 +273,40 @@ sync -f -- "$runner/state"
 capture="${workspace}/cluster/kubeconfig"
 remaining=$((end - $(date -u +%s)))
 ((remaining > 0)) || refuse REVIEW_REQUIRED
+native_result=finished
 if ! with_token timeout --kill-after=20s "${remaining}s" "$ksail" \
   --config "$config" cluster create --kubeconfig "$capture" "${bootstrap_args[@]}" >/dev/null; then
-  refuse REVIEW_REQUIRED
+  native_result=failed
 fi
 
+# Keep only verified server identifiers in the private durable journal, even if
+# native creation reports an error. This observation does not authorize deletion.
 readback=$(provider_read server list --selector "$selector" --output json) || refuse REVIEW_REQUIRED
+unset token
+observed=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+within_permit || refuse REVIEW_REQUIRED
+receipt=$(jq -cejS --arg target "$target" --arg generation "$generation" --arg permit "$plan_sha" \
+  --arg result "$native_result" --arg at "$observed" --argjson net "$network" --argjson image "$image" \
+  --argjson cp "$control_planes" --argjson worker "$workers" '
+    def id: type=="number" and . == floor and . > 0 and . < 9007199254740991;
+    select(type=="array" and length<=($cp+$worker)
+      and ([.[].id]|length==(unique|length))
+      and ([.[] | select(.labels["ksail.node.type"]=="controlplane")]|length<=$cp)
+      and ([.[] | select(.labels["ksail.node.type"]=="worker")]|length<=$worker)
+      and all(.[];
+        (.id|id) and .image.id==$image and .labels["ksail.owned"]=="true"
+        and .labels["ksail.cluster.name"]==$target
+        and (.labels["ksail.node.type"]|IN("controlplane","worker"))
+        and (.private_net|type=="array" and (map(.network)|IN([],[$net])))))
+    | {schema:1,target_id:$target,generation_sha256:$generation,bootstrap_permit_sha256:$permit,
+       network_id:$net,image_id:$image,native_result:$result,observed_at:$at,
+       servers:(map({id,role:.labels["ksail.node.type"]})|sort_by(.id))}
+  ' <<<"$readback") || refuse REVIEW_REQUIRED
+receipt_tmp=$(mktemp "$state/.provider-servers.XXXXXXXX")
+printf '%s\n' "$receipt" >"$receipt_tmp"
+mv -T -- "$receipt_tmp" "$state/provider-servers.json"
+sync -f -- "$state"
+[[ "$native_result" == finished ]] || refuse REVIEW_REQUIRED
 jq -e --argjson net "$network" --argjson cp "$control_planes" --argjson worker "$workers" --argjson image "$image" '
     type=="array" and length==($cp+$worker)
     and ([.[] | select(.labels["ksail.node.type"]=="controlplane")]|length==$cp)
@@ -281,7 +315,6 @@ jq -e --argjson net "$network" --argjson cp "$control_planes" --argjson worker "
       (.public_net |
         (.ipv4.ip | IN(null,"","0.0.0.0")) and (.ipv6.ip | IN(null,"","::/0","::")) and .floating_ips==[]))
   ' <<<"$readback" >/dev/null || refuse REVIEW_REQUIRED
-unset token
 if [[ "$bootstrap_schema" == 3 ]]; then
   node_ips=$(jq -er --arg prefix "$prefix." --arg gateway "$gateway" '
     [.[].private_net[0].ip] |

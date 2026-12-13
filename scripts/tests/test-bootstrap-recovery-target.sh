@@ -227,8 +227,42 @@ touch "$temp/provider/unprotected-image"
 expect_fail REFUSED yes
 rm "$temp/provider/unprotected-image"
 [[ ! -e "$temp/provider/created" && ! -e "$runner/state/bootstrap" ]]
+inventory="$runner/state/bootstrap/provider-servers.json"
+check_inventory() {
+  local result=$1 count=$2
+  [[ $(stat -c '%a:%h' "$inventory") == 600:1 ]]
+  jq -e --arg generation "$generation" --arg permit "$(digest "$runner/bootstrap.json")" \
+    --arg result "$result" --argjson count "$count" '
+    keys==["bootstrap_permit_sha256","generation_sha256","image_id","native_result","network_id",
+           "observed_at","schema","servers","target_id"]
+    and .schema==1 and .target_id=="dr-fixture"
+    and .generation_sha256==$generation and .bootstrap_permit_sha256==$permit
+    and .network_id==12344 and .image_id==15780 and .native_result==$result
+    and (.observed_at|fromdateiso8601|type=="number")
+    and .servers==[range($count)|{id:(16000+.),role:(if .<3 then "controlplane" else "worker" end)}]
+  ' "$inventory" >/dev/null
+}
+for anomaly in wrong-label duplicate-id; do
+  touch "$temp/provider/$anomaly"
+  expect_fail REVIEW_REQUIRED yes
+  [[ -s "$runner/state/bootstrap/plan.sha256" && ! -e "$inventory" ]]
+  rm "$temp/provider/$anomaly"
+  mv -- "$temp/provider/created" "$temp/created-$anomaly"
+  mv -- "$runner/state/bootstrap" "$temp/$anomaly-journal"
+done
+touch "$temp/provider/partial-create"
+expect_fail REVIEW_REQUIRED yes
+check_inventory failed 2
+calls=$(wc -l <"$temp/provider/reads")
+expect_fail REVIEW_REQUIRED yes
+[[ $(wc -l <"$temp/provider/reads") -eq "$calls" &&
+  $(wc -l <"$temp/provider/created") -eq 1 && ! -e "$volatile/bootstrap-$target" ]]
+rm "$temp/provider/partial-create"
+mv -- "$temp/provider/created" "$temp/created-partial"
+mv -- "$runner/state/bootstrap" "$temp/partial-journal"
 touch "$temp/provider/public-attachment"
 expect_fail REVIEW_REQUIRED yes
+check_inventory finished 6
 [[ -s "$runner/state/bootstrap/generation.sha256" && ! -e "$runner/state/bootstrap/target.sha256" ]]
 expect_fail REVIEW_REQUIRED yes
 [[ $(wc -l <"$temp/provider/created") -eq 1 && ! -e "$volatile/bootstrap-$target" ]]
@@ -265,6 +299,7 @@ mv -- "$temp/provider/created" "$temp/created-wrong-endpoint"
 mv -- "$runner/state/bootstrap" "$temp/wrong-endpoint-journal"
 target_staged="{\"status\":\"target_staged\",\"generation_sha256\":\"$generation\"}"
 [[ $(dispatch yes 4< <(printf '%064d\n' 0)) == "$target_staged" ]]
+check_inventory finished 6
 created="$volatile/bootstrap-$target"
 [[ $(digest "$created/target.json") == "$(cat "$runner/state/bootstrap/target.sha256")" ]]
 jq -e --arg target "$target" --arg ca "$(base64 -w0 "$temp/provider/ca.pem")" '

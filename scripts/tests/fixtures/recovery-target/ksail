@@ -24,6 +24,7 @@ if [[ -e "$fixture/expect-wireguard" ]]; then
 fi
 jq -e '.metadata.name=="dr-fixture" and .spec.cluster.gitOpsEngine=="None"' "$2" >/dev/null
 printf '%s\n' call >>"$fixture/created"
+[[ ! -e "$fixture/partial-create" ]] || exit 1
 printf 'synthetic kube credential' >"$6"
 printf 'synthetic Talos credential' >talosconfig
 printf '%s\n' "$HCLOUD_TOKEN"

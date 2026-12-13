@@ -527,18 +527,34 @@ after the worker exits. A successful repeat with the same signed plan and
 intact binding returns the recorded status without another provider call.
 
 If bootstrap itself is interrupted or cannot verify the result, stop
-automatic retries at `operator_review_required`. From the approved provider
-session, compare the durable generation and permit digests with the exact
-signed attempt. Read the bound snapshot and network by ID, then inventory
-the target's labeled servers, firewall and placement group in the isolated
-project. Preserve the journal and keep the network and snapshot available.
+automatic retries at `operator_review_required`. The worker records
+`state/bootstrap/provider-servers.json` in the private durable journal when
+Hetzner returns a bound server inventory during the signed window. It records
+the generation and permit digests, approved network and snapshot IDs, native
+result, observation time and sorted server IDs and roles. A partial create can
+produce this receipt. Loss of the runner or provider access may leave only the
+intent journal. A receipt with zero observed servers is a point-in-time read.
+
+From the approved operator session, compare the journal digests with the
+exact signed attempt. Read the network and protected snapshot by their
+approved IDs. Re-list the target in its approved isolated project and read
+each recorded server ID directly. Match the current ownership labels, source
+image and network attachment before proposing any deletion. Also inspect the
+target's firewall and placement group and identify which resources were
+created for this attempt. Record any mismatch or missing receipt for operator
+review and retain the evidence in the private operator record.
+
+Preserve the journal and keep the approved network and snapshot available.
 If the target cannot be independently verified, the incident approver can
 authorize a fresh isolated target under a fresh permit. An operator must
-separately authorize any cleanup of the interrupted attempt.
-The runner performs no automatic teardown. A protected snapshot
-and controlled egress remain prerequisites. Gateway probing checks the
-runner's private route. Rehearse traffic in both directions and verify
-the gateway filtering with the actual provider network.
+separately authorize cleanup by exact resource ID. Use targeted provider
+operations for the approved resources and verify their absence by ID. Keep
+the pre-staged network and protected snapshot available for another run.
+The native KSail cluster deletion path also selects supporting resources
+and snapshots by cluster labels, so use the reviewed per-ID cleanup plan.
+The runner performs no automatic teardown. Gateway probing checks the runner's
+private route. Rehearse traffic in both directions and verify the gateway
+filtering with the actual provider network.
 
 The local bootstrap fixture exercises the signed plan and native invocation
 boundary with synthetic provider commands. It uses real synthetic key pairs
@@ -1346,12 +1362,18 @@ cost limit, and who can stop the run and clean up its resources. Record
 only the generation digest, approved target identifier, stage results
 and timestamps in the sanitized receipt.
 
+Size both cold runs from the committed Platform topology. The recovery
+render retains all six static nodes and disables autoscaling. Approve two
+serial targets and their run windows, plus the independent runner, isolated
+gateway and provider storage they require. Confirm existing resource access,
+retention charges and scope before scheduling the window.
+
 | Phase | Approval and evidence |
 | --- | --- |
 | Clean runner and source | The operator verifies the offline kit, independent issuer, fresh machine principal and private provider access. Record the kit and generation digests, the authenticated digest-only request, and the scoped source and archive readbacks. |
 | Cold rebuild and restore | The incident owner approves the exact isolated target and restore permit. Record the native cluster and Flux readbacks, OpenBao snapshot and seal-cycle proof, and retrieval of the selected synthetic mail data under private routing. |
 | Repeat and rollback | Exercise a caller disconnect or interrupted transfer, resume with the same digest, and check that recorded completed work is reused. Repeat the cold admission and restore on a fresh isolated target under its matching approvals. Record the private rollback and exercise the direct break-glass procedure with synthetic custody and data. Confirm the existing break-glass copy and custody by readback. |
-| Cleanup | The cleanup owner enumerates the run-owned objects, revokes the rehearsal token, and verifies removal of the authorized compute and network resources. Record retained test versions and their expiration so cleanup can resume after the lock expires. The public mail cutover decision stays separate. |
+| Cleanup | The cleanup owner reconciles each run's private journal with fresh provider readback, approves exact resource IDs for removal, verifies absence and revokes that run's provider token. Keep the approved shared prerequisites available. Record retained test versions and their expiration so cleanup can resume after the lock expires. The public mail cutover decision stays separate. |
 
 ## Evidence required before rollout
 
@@ -1359,6 +1381,10 @@ The local digest-request fixture exercised native bootstrap and the later
 restore, private rollout and rollback stages with synthetic provider and
 Kubernetes responses. It verified that a pending approval or held lock stops
 the next stage and that completed requests cause no duplicate provider writes.
+The bootstrap fixture checks the private provider inventory receipt after a
+completed or partial creation. It checks that an interrupted attempt repeats
+neither creation nor inventory calls, and refuses duplicate server IDs and
+unexpected ownership labels.
 An isolated Linux OpenSSH listener accepted a valid synthetic machine
 certificate, rejected raw keys, expired certificates and unapproved
 principals or issuers, forced the digest command and denied forwarding.
