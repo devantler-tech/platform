@@ -23,6 +23,7 @@ spec:
   # https://github.com/external-secrets/external-secrets/blob/main/deploy/charts/external-secrets/values.yaml
   values:
     installCRDs: true
+    leaderElect: true
     podSecurityContext:
       seccompProfile:
         type: RuntimeDefault
