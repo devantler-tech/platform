@@ -1,0 +1,13 @@
+---
+# The Cloudflare issuer authenticates the proposed handoff against the protected Platform run.
+issuer: https://token.actions.githubusercontent.com
+subject: repo:devantler-tech@178524219/cloudflare@1367177154:ref:refs/heads/main
+claim_pattern:
+  repository_owner_id: "178524219"
+  repository_id: "1367177154"
+  ref_protected: "true"
+  job_workflow_ref: devantler-tech/cloudflare/\.github/workflows/portal-rehearsal-session-issuer\.yaml@refs/heads/main
+repositories:
+  - platform
+permissions:
+  actions: read

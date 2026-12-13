@@ -24,6 +24,10 @@ name: Verify Paired Portal Restore Fixture
         description: "SHA-256 of the approved existing control account/bucket in the same EU account"
         required: false
         type: string
+      temporary_journal_sessions:
+        description: Request short-lived sessions from the Cloudflare rehearsal issuer
+        type: boolean
+        default: false
 
 permissions: {}
 concurrency:
@@ -40,6 +44,7 @@ jobs:
     environment: prod
     permissions:
       contents: read
+      id-token: write
     env:
       PORTAL_RESTORE_CONFIRM: verify-portal-db-restore
       PORTAL_PAIRED_POSTGRES_IMAGE: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
@@ -51,8 +56,12 @@ jobs:
           RELEASE_SOURCE: ${{ inputs.release_source }}
           JOURNAL_BUCKET_SCOPE: ${{ inputs.removal_journal_bucket_scope }}
           JOURNAL_CONTROL_SCOPE: ${{ inputs.removal_journal_control_scope }}
+          TEMPORARY_JOURNAL_SESSIONS: ${{ inputs.temporary_journal_sessions }}
         run: |
           set -euo pipefail
+          if [[ $TEMPORARY_JOURNAL_SESSIONS == true ]]; then
+            [[ -n $JOURNAL_BUCKET_SCOPE && -n $JOURNAL_CONTROL_SCOPE ]]
+          fi
           [[ ${GITHUB_RUN_ATTEMPT} == 1 && ${RELEASE_VERSION} =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ && ${RELEASE_SOURCE} =~ ^[0-9a-f]{40}$ ]]
           if [[ -n ${JOURNAL_BUCKET_SCOPE} || -n ${JOURNAL_CONTROL_SCOPE} ]]; then
             [[ ${JOURNAL_BUCKET_SCOPE} =~ ^[0-9a-f]{64}$ && ${JOURNAL_CONTROL_SCOPE} =~ ^[0-9a-f]{64}$ ]]
@@ -117,7 +126,7 @@ jobs:
         run: ./scripts/use-prod-stable-api-endpoint.sh
 
       - name: Check the approved removal journal before starting the restore
-        if: ${{ inputs.removal_journal_bucket_scope != '' }}
+        if: ${{ inputs.removal_journal_bucket_scope != '' && !inputs.temporary_journal_sessions }}
         shell: bash
         env:
           PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE: ${{ inputs.removal_journal_bucket_scope }}
@@ -263,6 +272,60 @@ jobs:
             "${RUNNER_TEMP}/verify-paired-fixture" --verify-paired-fixture-entry-hold >"${RUNNER_TEMP}/paired-fixture-entry-hold.json"
           jq -e '.fixtureIngressDenied == true' "${RUNNER_TEMP}/paired-fixture-entry-hold.json" >/dev/null
 
+      - name: Install pinned encryption tools for the temporary journal
+        if: ${{ inputs.temporary_journal_sessions }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          age_archive="$RUNNER_TEMP/paired-session-age.tar.gz"
+          curl --disable --fail --silent --show-error --proto '=https' --location --max-redirs 3 \
+            --connect-timeout 10 --max-time 60 --output "$age_archive" \
+            https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz
+          printf '%s  %s\n' cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10 "$age_archive" | sha256sum --check --status
+          tar -xzf "$age_archive" -C "$RUNNER_TEMP" age/age age/age-keygen
+          printf '%s\n' "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+
+      - name: Verify the synthetic session handoff before requesting credentials
+        if: ${{ inputs.temporary_journal_sessions }}
+        run: bash scripts/tests/test-paired-portal-journal-sessions.sh
+
+      - name: Get the paired rehearsal dispatch credential
+        if: ${{ inputs.temporary_journal_sessions }}
+        id: issuer
+        uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
+        with:
+          domain: sts.platform.devantler.tech
+          scope: devantler-tech/cloudflare
+          identity: portal-rehearsal-dispatch
+
+      - name: Request the Cloudflare session issuer
+        if: ${{ inputs.temporary_journal_sessions }}
+        env:
+          GH_TOKEN: ${{ steps.issuer.outputs.token }}
+          PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE: ${{ inputs.removal_journal_bucket_scope }}
+          PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE: ${{ inputs.removal_journal_control_scope }}
+        run: bash scripts/paired-portal-journal-sessions.sh request
+
+      - name: Authorize only the requested issuer run
+        if: ${{ inputs.temporary_journal_sessions }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-rehearsal-authorization
+          path: ${{ runner.temp }}/paired-fixture-session-request.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: false
+          compression-level: 0
+
+      - name: Receive the encrypted sessions for this rehearsal
+        if: ${{ inputs.temporary_journal_sessions }}
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ steps.issuer.outputs.token }}
+          PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE: ${{ inputs.removal_journal_bucket_scope }}
+          PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE: ${{ inputs.removal_journal_control_scope }}
+        run: bash scripts/paired-portal-journal-sessions.sh receive
+
       - name: Seed the fictional removal and verify sign-in after replay
         if: ${{ inputs.removal_journal_bucket_scope != '' }}
         shell: bash
@@ -272,6 +335,7 @@ jobs:
           PORTAL_PAIRED_RELEASE_SOURCE: ${{ inputs.release_source }}
           PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE: ${{ inputs.removal_journal_bucket_scope }}
           PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE: ${{ inputs.removal_journal_control_scope }}
+          PORTAL_PAIRED_JOURNAL_MODE: ${{ inputs.temporary_journal_sessions && 'temporary' || 'registered' }}
           DOCKER_CONFIG: ${{ runner.temp }}/paired-registry
         run: |
           set -euo pipefail
@@ -322,7 +386,8 @@ jobs:
         run: |
           set -euo pipefail
           rm -f -- "${RUNNER_TEMP}/paired-fixture-journal.json" "${RUNNER_TEMP}/paired-fixture-journal-writer.json" \
-            "${RUNNER_TEMP}/paired-fixture-journal-control.json"
+            "${RUNNER_TEMP}/paired-fixture-journal-control.json" "${RUNNER_TEMP}/paired-fixture-issued-journal.json" \
+            "${RUNNER_TEMP}/paired-fixture-session-identity.agekey" "${RUNNER_TEMP}/paired-fixture-session-request.json"
           rm -rf -- "${RUNNER_TEMP}/paired-fixture-archives"
 
       - name: Record the isolated fixture result

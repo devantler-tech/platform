@@ -864,9 +864,23 @@ func main() {
 			}
 			defer func() { _ = archives.Close() }()
 			defer func() { _ = runner.Close() }()
-			custody, err := k.readPairedFixtureJournalCustody(run, os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE"), os.Getenv("PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE"))
+			bucketScope := os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE")
+			controlScope := os.Getenv("PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE")
+			mode := os.Getenv("PORTAL_PAIRED_JOURNAL_MODE")
+			var custody pairedFixtureJournalCustody
+			switch mode {
+			case "", "registered":
+				custody, err = k.readPairedFixtureJournalCustody(run, bucketScope, controlScope)
+			case "temporary":
+				custody, err = readPairedFixtureIssuedJournal(runner, run, bucketScope, controlScope)
+			default:
+				return refusal{"fixture-journal-mode"}
+			}
 			if err != nil {
 				return err
+			}
+			if mode == "temporary" && runner.Remove(fixtureIssuedJournalFile) != nil {
+				return refusal{"fixture-issued-journal-retirement"}
 			}
 			scope := pairedPolicyDigest([]byte(custody.Account + "/" + custody.Bucket + "/" + pairedRestoreNamespace + run))
 			if err := writePairedFixtureJournalInputs(archives, runner, imported.Source, custody, scope); err != nil {

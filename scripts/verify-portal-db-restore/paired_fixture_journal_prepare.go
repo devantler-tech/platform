@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -11,6 +12,7 @@ const (
 	fixtureWriterJournalFile    = "paired-fixture-journal-writer.json"
 	fixtureJournalControlFile   = "paired-fixture-journal-control.json"
 	fixtureJournalCustodySecret = "portal-removal-fixture-journal-custody"
+	fixtureIssuedJournalFile    = "paired-fixture-issued-journal.json"
 )
 
 type pairedFixtureJournalCredential struct {
@@ -70,11 +72,42 @@ func (k client) readPairedFixtureJournalCustody(run, bucketScope, controlScope s
 	}
 	var custody pairedFixtureJournalCustody
 	if !readPairedRestoreInput(strings.NewReader(decodedFixtureSecret(secret, "custody.json")), &custody) ||
-		!custody.valid(run, time.Now()) || pairedPolicyDigest([]byte(custody.Account+"/"+custody.Bucket)) != bucketScope ||
-		pairedPolicyDigest([]byte(custody.Account+"/"+custody.ControlBucket)) != controlScope {
+		!custody.matchesRegistration(run, bucketScope, controlScope) {
 		return pairedFixtureJournalCustody{}, refusal{"fixture-journal-custody"}
 	}
 	return custody, nil
+}
+
+func readPairedFixtureIssuedJournal(runner *os.Root, run, bucketScope, controlScope string) (pairedFixtureJournalCustody, error) {
+	before, err := runner.Lstat(fixtureIssuedJournalFile)
+	if err != nil || !before.Mode().IsRegular() {
+		return pairedFixtureJournalCustody{}, refusal{"fixture-issued-journal-file"}
+	}
+	file, err := runner.OpenFile(fixtureIssuedJournalFile, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return pairedFixtureJournalCustody{}, refusal{"fixture-issued-journal-file"}
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil || !os.SameFile(info, before) || info.Mode().Perm() != 0600 || info.Size() > 16<<10 {
+		return pairedFixtureJournalCustody{}, refusal{"fixture-issued-journal-file"}
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Geteuid()) || stat.Nlink != 1 {
+		return pairedFixtureJournalCustody{}, refusal{"fixture-issued-journal-file"}
+	}
+	var custody pairedFixtureJournalCustody
+	if !readPairedRestoreInput(file, &custody) || !custody.Writer.temporary() ||
+		!custody.matchesRegistration(run, bucketScope, controlScope) {
+		return pairedFixtureJournalCustody{}, refusal{"fixture-issued-journal-custody"}
+	}
+	return custody, nil
+}
+
+func (custody pairedFixtureJournalCustody) matchesRegistration(run, bucketScope, controlScope string) bool {
+	return custody.valid(run, time.Now()) &&
+		pairedPolicyDigest([]byte(custody.Account+"/"+custody.Bucket)) == bucketScope &&
+		pairedPolicyDigest([]byte(custody.Account+"/"+custody.ControlBucket)) == controlScope
 }
 
 func (custody pairedFixtureJournalCustody) valid(run string, now time.Time) bool {
