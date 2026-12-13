@@ -76,7 +76,10 @@
             "automountServiceAccountToken": false,
             "containers": [
               {
-                "command": ["/bin/sh", "/etc/github-token-refresher/refresh.sh"],
+                "command": [
+                  "/bin/sh",
+                  "/etc/github-token-refresher/refresh.sh"
+                ],
                 "env": [
                   {
                     "name": "BROKER",
@@ -115,7 +118,10 @@
                 "imagePullPolicy": "IfNotPresent",
                 "livenessProbe": {
                   "exec": {
-                    "command": ["/bin/sh", "/etc/github-token-refresher/alive.sh"]
+                    "command": [
+                      "/bin/sh",
+                      "/etc/github-token-refresher/alive.sh"
+                    ]
                   },
                   "initialDelaySeconds": 30,
                   "periodSeconds": 60,
@@ -124,7 +130,10 @@
                 "name": "refresher",
                 "readinessProbe": {
                   "exec": {
-                    "command": ["/bin/sh", "/etc/github-token-refresher/fresh.sh"]
+                    "command": [
+                      "/bin/sh",
+                      "/etc/github-token-refresher/fresh.sh"
+                    ]
                   },
                   "periodSeconds": 30,
                   "timeoutSeconds": 5
@@ -271,7 +280,10 @@
             "automountServiceAccountToken": false,
             "containers": [
               {
-                "command": ["/bin/sh", "/etc/github-token-refresher/refresh.sh"],
+                "command": [
+                  "/bin/sh",
+                  "/etc/github-token-refresher/refresh.sh"
+                ],
                 "env": [
                   {
                     "name": "BROKER",
@@ -310,7 +322,10 @@
                 "imagePullPolicy": "IfNotPresent",
                 "livenessProbe": {
                   "exec": {
-                    "command": ["/bin/sh", "/etc/github-token-refresher/alive.sh"]
+                    "command": [
+                      "/bin/sh",
+                      "/etc/github-token-refresher/alive.sh"
+                    ]
                   },
                   "initialDelaySeconds": 30,
                   "periodSeconds": 60,
@@ -319,7 +334,10 @@
                 "name": "refresher",
                 "readinessProbe": {
                   "exec": {
-                    "command": ["/bin/sh", "/etc/github-token-refresher/fresh.sh"]
+                    "command": [
+                      "/bin/sh",
+                      "/etc/github-token-refresher/fresh.sh"
+                    ]
                   },
                   "periodSeconds": 30,
                   "timeoutSeconds": 5

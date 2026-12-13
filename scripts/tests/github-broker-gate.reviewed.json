@@ -713,7 +713,12 @@
             "automountServiceAccountToken": false,
             "containers": [
               {
-                "args": ["--config-path", "/etc/github-broker/gate/envoy.yaml", "--log-level", "warn"],
+                "args": [
+                  "--config-path",
+                  "/etc/github-broker/gate/envoy.yaml",
+                  "--log-level",
+                  "warn"
+                ],
                 "image": "docker.io/envoyproxy/envoy by tag and digest",
                 "imagePullPolicy": "IfNotPresent",
                 "livenessProbe": {
