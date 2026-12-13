@@ -28,6 +28,7 @@ type bootstrapRuntime struct {
 	startup, shutdown                  time.Duration
 	proxyClientIP                      *bool
 	mailProxySource                    string
+	portalBookingAvailability          *bool
 	names                              deploymentNames
 }
 
@@ -42,6 +43,7 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	f.Var(&mailProxy, "mail-proxy-source", "private IPv4 address of the mail load balancer")
 	var names deploymentNames
 	names.register(f)
+	bookingAvailability := f.Bool("portal-booking-availability", false, "share free/busy for the privately selected booking calendar")
 	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*dir) {
 		_, _ = fmt.Fprintln(log, "Email bootstrap refused invalid arguments.")
 		return 2
@@ -50,15 +52,28 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	defer cancel()
 	ctx, timeout := context.WithTimeout(ctx, 5*time.Minute)
 	defer timeout()
+	var bookingAvailabilityVerified *bool
+	if *bookingAvailability {
+		bookingAvailabilityVerified = new(bool)
+	}
 	runtime := bootstrapRuntime{
 		server: "/usr/local/bin/stalwart", cli: "/usr/local/bin/stalwart-cli", url: "http://127.0.0.1:" + bootstrapRecoveryPort,
 		dataDir: "/var/lib/stalwart", serverArgs: []string{"--config", "/etc/stalwart/config.json"},
 		startup: 2 * time.Minute, shutdown: 30 * time.Second,
-		proxyClientIP: proxy.value, mailProxySource: mailProxy.value, names: names,
+		proxyClientIP: proxy.value, mailProxySource: mailProxy.value, names: names, portalBookingAvailability: bookingAvailabilityVerified,
 	}
 	if err := bootstrap(ctx, *dir, runtime); err != nil {
 		_, _ = fmt.Fprintln(log, "Email bootstrap failed; serving must remain stopped.", err)
 		return 2
+	}
+	if bookingAvailabilityVerified != nil {
+		verdict := "UNVERIFIED"
+		if *bookingAvailabilityVerified {
+			verdict = "VERIFIED"
+		}
+		if _, err := fmt.Fprintf(log, "PORTAL_BOOKING_AVAILABILITY=%s\n", verdict); err != nil {
+			return 2
+		}
 	}
 	if _, err := fmt.Fprintln(log, "Email configuration verified; recovery process stopped."); err != nil {
 		return 2
@@ -88,6 +103,13 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 	}
 	v.mailProxySource = runtime.mailProxySource
 	runtime.names.apply(&v)
+	var bookingCalendar string
+	if runtime.portalBookingAvailability != nil && v.portalBookingAccount {
+		raw, err := privateInput(inputDir, "portal-booking-source-calendar", 13)
+		if err == nil && jmapIDPattern.Match(raw) {
+			bookingCalendar = string(raw)
+		}
+	}
 	profile, err := schemaFor(v.RuntimeVersion)
 	if err != nil {
 		return errConfiguration
@@ -208,10 +230,18 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 	}
 	// The initial plan denies every upload when there is no verified account ID.
 	// Bind the newly created maintainer before the first normal server starts.
-	if creatingMaintainer {
+	if creatingMaintainer || bookingCalendar != "" {
 		accounts, _, err := managedAccountIDs(inventory, v)
-		if err != nil || m.bindMaintainerUpload(ctx, accounts[v.Maintainer]) != nil {
+		if err != nil {
+			return errConfiguration
+		}
+		if creatingMaintainer && m.bindMaintainerUpload(ctx, accounts[v.Maintainer]) != nil {
 			return fmt.Errorf("maintainer upload readback: %w", errConfiguration)
+		}
+		// Calendar drift blocks the portal's booking check. Email can serve as
+		// soon as its own configuration and recovery shutdown are verified.
+		if bookingCalendar != "" {
+			*runtime.portalBookingAvailability = m.reconcileBookingAvailability(ctx, accounts[v.Maintainer], accounts[portalBookingName], bookingCalendar) == nil
 		}
 	}
 	// A successful configuration cannot mask an early child exit or a forced

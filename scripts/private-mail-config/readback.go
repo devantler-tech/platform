@@ -166,8 +166,11 @@ func (m management) request(ctx context.Context, path string, body []byte) ([]by
 }
 
 func (m management) call(ctx context.Context, object, method string, args any) (map[string]any, error) {
-	name := "x:" + object + "/" + method
-	b, err := json.Marshal(map[string]any{"using": []string{"urn:ietf:params:jmap:core", "urn:stalwart:jmap"}, "methodCalls": []any{[]any{name, args, "verify"}}})
+	return m.callJMAP(ctx, "x:"+object+"/"+method, "urn:stalwart:jmap", args)
+}
+
+func (m management) callJMAP(ctx context.Context, name, capability string, args any) (map[string]any, error) {
+	b, err := json.Marshal(map[string]any{"using": []string{"urn:ietf:params:jmap:core", capability}, "methodCalls": []any{[]any{name, args, "verify"}}})
 	if err != nil {
 		return nil, errConfiguration
 	}
