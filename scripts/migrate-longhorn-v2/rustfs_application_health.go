@@ -31,13 +31,21 @@ func (c client) verifyRustFSProbePod(ctx context.Context, pod benchmarkResource)
 }
 
 func (c client) withRustFSPodForward(ctx context.Context, pod benchmarkResource, probe func(context.Context, string) error) error {
+	return forwardRustFSVerifiedPod(ctx, pod, c.verifyRustFSProbePod, probe)
+}
+
+func forwardRustFSVerifiedPod(ctx context.Context, pod benchmarkResource,
+	verify func(context.Context, benchmarkResource) error, probe func(context.Context, string) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 22*time.Second)
 	defer cancel()
-	if err := c.verifyRustFSProbePod(ctx, pod); err != nil {
+	if !kubeNamespace.MatchString(pod.Namespace) || !kubeName.MatchString(pod.Name) {
+		return errRustFSReadiness
+	}
+	if err := verify(ctx, pod); err != nil {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, "kubectl", "--context=admin@prod", "--request-timeout=12s",
-		"--namespace="+rustFSNamespace, "port-forward", "--address=127.0.0.1", "pod/"+pod.Name, ":9000")
+		"--namespace="+pod.Namespace, "port-forward", "--address=127.0.0.1", "pod/"+pod.Name, ":9000")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return errRustFSReadiness
@@ -55,13 +63,13 @@ func (c client) withRustFSPodForward(ctx context.Context, pod benchmarkResource,
 	for scanner.Scan() {
 		match := rustFSForwardPort.FindStringSubmatch(scanner.Text())
 		if len(match) == 2 {
-			if err := c.verifyRustFSProbePod(ctx, pod); err != nil {
+			if err := verify(ctx, pod); err != nil {
 				return err
 			}
 			if err := probe(ctx, "http://127.0.0.1:"+match[1]); err != nil {
 				return err
 			}
-			return c.verifyRustFSProbePod(ctx, pod)
+			return verify(ctx, pod)
 		}
 	}
 	return errRustFSReadiness

@@ -4,6 +4,7 @@ import "context"
 
 var platformStorageProviders = []string{
 	"devantler-tech-provider-anthropic",
+	"devantler-tech-provider-cloudflare",
 	"devantler-tech-provider-healthchecks",
 	"devantler-tech-provider-umami",
 	"provider-aws-iam",

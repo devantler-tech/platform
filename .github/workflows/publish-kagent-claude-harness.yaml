@@ -4,7 +4,7 @@ name: Publish kagent harnesses and plugins
 # Agentic Engineer and Agent Improver share tools and a reviewed role plugin.
 # Pull requests build the artifacts. Main publishes and signs the images
 # for the native Claude and Codex harnesses, kagent's native harness with the
-# role lane, and the common OCI plugin.
+# role lane, the common OCI plugin, and the shared memory service.
 "on":
   pull_request:
     branches: [main]
@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        target: [claude, codex, agent-plugin, native]
+        target: [claude, codex, agent-plugin, native, portfolio-memory]
     env:
       BUILD_TARGET: ${{ matrix.target }}
     permissions:
@@ -140,6 +140,8 @@ jobs:
             check "read-only cluster configuration path" test "${KUBECONFIG}" = /opt/kagent-lane/kubeconfig
             check "read-only cluster context" test "$(kubectl config view -o jsonpath="{.contexts[*].context.cluster}")" = prod
             check "shared bootstrap is readable" test -r /opt/kagent-lane/bootstrap
+            . /opt/kagent-lane/bootstrap
+            check "worktree claim process identity" lane_require_process_identity
             check "plugin alias points to runtime state" test "$(readlink /opt/agent-plugins/agentic-engineering)" = /data/kagent/agentic-engineering
             check "plugin alias has no bundled contents" test ! -e /opt/agent-plugins/agentic-engineering
             check "only the plugin alias is present" test "$(find /opt/agent-plugins -mindepth 1 -maxdepth 1 | wc -l)" -eq 1
@@ -167,6 +169,17 @@ jobs:
             test "$(kubectl config view -o jsonpath="{.contexts[*].context.cluster}")" = prod
             test ! -e /opt/agent-plugins'
 
+      - name: Smoke-test the shared memory service
+        if: matrix.target == 'portfolio-memory'
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect --format '{{.Config.User}}' kagent-portfolio-memory:pr)" = 65532:65532
+          if refusal=$(docker run --rm --network none --read-only kagent-portfolio-memory:pr 2>&1); then
+            echo 'Shared memory started without its configuration' >&2
+            exit 1
+          fi
+          test "${refusal}" = "usage: kagent-portfolio-memory /path/to/config.json"
+
   publish:
     name: Publish and sign ${{ matrix.artifact }}
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -185,6 +198,9 @@ jobs:
             version: 1.0.1
           - target: agent-plugin
             artifact: agentic-engineering-plugin
+            version: 1.0.0
+          - target: portfolio-memory
+            artifact: portfolio-memory
             version: 1.0.0
     env:
       IMAGE: ghcr.io/devantler-tech/platform-kagent-${{ matrix.artifact }}

@@ -293,7 +293,7 @@ func (c client) exposeRustFSVerifiedV2(ctx context.Context, cm object, r rustFSC
 		}
 	}
 	if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
-		return c.verifyRustFSExposedV2(ctx, r, storage)
+		return c.verifyRustFSExposedV2(ctx, r, storage, matchesRustFSStageClaim)
 	}); err != nil {
 		if errors.Is(err, errRustFSV2ProcessChanged) {
 			// A container can restart while the Service patch is in flight.

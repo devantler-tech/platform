@@ -93,6 +93,54 @@ func readRustFSAdoptionFixture(t *testing.T) object {
 	return release
 }
 
+func TestRustFSAdoptionReusesTheExactClaimAfterFluxRemovesStagingMetadata(t *testing.T) {
+	stage := rustFSStageFixture()
+	stage.Claim = benchmarkResource{Name: rustFSTarget, Namespace: rustFSNamespace, UID: rustFSFixtureUID(11)}
+	stage.PV = benchmarkResource{Name: "pvc-" + stage.Claim.UID, UID: rustFSFixtureUID(12)}
+	for _, trial := range []struct {
+		name string
+		edit func(object)
+		want bool
+	}{
+		{name: "same Flux-adopted claim", want: true},
+		{name: "new claim UID", edit: func(claim object) { valueObject(claim, "metadata")["uid"] = rustFSFixtureUID(13) }},
+		{name: "foreign PV", edit: func(claim object) { valueObject(claim, "spec")["volumeName"] = "other" }},
+		{name: "pending binding", edit: func(claim object) { valueObject(claim, "status")["phase"] = "Pending" }},
+		{name: "foreign reconciler", edit: func(claim object) {
+			valueObject(claim, "metadata", "labels")["kustomize.toolkit.fluxcd.io/name"] = "apps"
+		}},
+		{name: "prunable claim", edit: func(claim object) {
+			delete(valueObject(claim, "metadata", "annotations"), "kustomize.toolkit.fluxcd.io/prune")
+		}},
+		{name: "partial staging stamp", edit: func(claim object) { valueObject(claim, "metadata", "labels")[rustFSStageLabel] = stage.Run }},
+		{name: "backup excluded without staging stamp", edit: func(claim object) { valueObject(claim, "metadata", "labels")[rustFSBackupExclude] = "true" }},
+		{name: "exact staging stamp survives", edit: func(claim object) {
+			valueObject(claim, "metadata", "labels")[rustFSStageLabel] = stage.Run
+			valueObject(claim, "metadata", "annotations")[rustFSStageOwner] = stage.Run + ":" + stage.Source
+			valueObject(claim, "metadata", "labels")[rustFSBackupExclude] = "true"
+		}, want: true},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			claim := rustFSStageClaim(stage)
+			metadata := valueObject(claim, "metadata")
+			metadata["uid"], metadata["resourceVersion"] = stage.Claim.UID, "35"
+			metadata["labels"] = object{"kustomize.toolkit.fluxcd.io/name": "infrastructure", "kustomize.toolkit.fluxcd.io/namespace": "flux-system"}
+			delete(valueObject(claim, "metadata", "annotations"), rustFSStageOwner)
+			valueObject(claim, "spec")["volumeName"] = stage.PV.Name
+			claim["status"] = object{"phase": "Bound"}
+			if matchesRustFSStageClaim(claim, stage) {
+				t.Fatal("the preparation and copy stages must still require the staging receipt")
+			}
+			if trial.edit != nil {
+				trial.edit(claim)
+			}
+			if got := rustFSAdoptedClaim(claim, stage); got != trial.want {
+				t.Fatalf("adoption accepted=%t want=%t", got, trial.want)
+			}
+		})
+	}
+}
+
 func TestRustFSAdoptionEntryPointRequiresTheProtectedMainDispatch(t *testing.T) {
 	const helper = "PLATFORM_TEST_RUSTFS_ADOPTION_MAIN"
 	if os.Getenv(helper) == "1" {

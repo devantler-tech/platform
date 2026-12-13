@@ -362,29 +362,34 @@ for cohort in "${cohorts[@]}"; do
   if [[ "${phase}" == after-reconcile && ("${cohort}" == infrastructure-tenants ||
     "${cohort}" == openbao-provider-credentials || "${cohort}" == stalwart) ]]; then
     # A new owner label can appear before the old Kustomization drops its entry.
-    # Read both settled inventories for this revision alongside other possible owners.
+    # Read the settled inventories for this revision alongside other possible owners.
     revision="latest@${PLATFORM_MANIFEST_DIGEST}"
     if [[ -n "${retired_owner}" ]]; then
       kubectl --context admin@prod -n flux-system wait "kustomization/${retired_owner}" --for=delete --timeout=5m
     fi
-    kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" \
-      --for="jsonpath={.status.lastAppliedRevision}=${revision}" --timeout=5m
-    kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" --for=condition=Ready --timeout=5m
+    previous_owners=("${previous_owner}")
+    # Services also takes the protected Testkube release from apps.
+    if [[ "${cohort}" == stalwart ]]; then previous_owners+=(apps); fi
+    for predecessor in "${previous_owners[@]}"; do
+      kubectl --context admin@prod -n flux-system wait "kustomization/${predecessor}" \
+        --for="jsonpath={.status.lastAppliedRevision}=${revision}" --timeout=5m
+      kubectl --context admin@prod -n flux-system wait "kustomization/${predecessor}" --for=condition=Ready --timeout=5m
+    done
     kubectl --context admin@prod --request-timeout=10s -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io -o json |
-      jq -er --arg revision "${revision}" --arg stage "${stage}" --arg previous "${previous_owner}" \
-        --arg retired "${retired_owner}" '
+      jq -er --arg revision "${revision}" --arg stage "${stage}" --arg retired "${retired_owner}" --args '
+        . as $inventory |
         def settled($name):
-          [.items[] | select(.metadata.name == $name)] |
+          [$inventory.items[] | select(.metadata.name == $name)] |
           length == 1 and all(.[];
             .metadata.generation as $generation |
             $generation != null and .metadata.deletionTimestamp == null and
             .status.observedGeneration == $generation and .status.lastAppliedRevision == $revision and
             any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $generation) and
             (.status.inventory.entries | type == "array"));
-        if settled($stage) and settled($previous) and all(.items[]; .metadata.name != $retired) then
+        if settled($stage) and all($ARGS.positional[]; settled(.)) and all(.items[]; .metadata.name != $retired) then
           .items[] | .metadata.name as $owner | .status.inventory.entries[]? | [$owner, .id] | @tsv
         else error("the handoff inventories have not reconciled the deployed revision") end
-      ' >"${work}/handoff-inventories"
+      ' "${previous_owners[@]}" >"${work}/handoff-inventories"
   fi
   kubectl kustomize "${root}/${source}" |
     yq -N -r '[.apiVersion, .kind, (.metadata.namespace // "-"), .metadata.name,
@@ -395,6 +400,12 @@ for cohort in "${cohorts[@]}"; do
   }
 
   while IFS=$'\t' read -r version kind namespace name desired_protection; do
+    resource_previous_owner="${previous_owner}"
+    resource_retired_owner="${retired_owner}"
+    if [[ "${cohort}:${version}:${kind}:${namespace}:${name}" == stalwart:helm.toolkit.fluxcd.io/v2:HelmRelease:testkube:testkube ]]; then
+      resource_previous_owner=apps
+      resource_retired_owner=''
+    fi
     case "${cohort}" in
       kagent-crds | substrate-crds)
         # The controllers aggregate supplies this annotation to both CRD bundles.
@@ -462,7 +473,8 @@ for cohort in "${cohorts[@]}"; do
       fi
     elif [[ "${owner_namespace}" != flux-system ||
       ("${owner}" != "${stage}" && ("${phase}" != before-publish ||
-      ("${owner}" != "${previous_owner}" && (-z "${retired_owner}" || "${owner}" != "${retired_owner}")))) ]]; then
+      ("${owner}" != "${resource_previous_owner}" &&
+      (-z "${resource_retired_owner}" || "${owner}" != "${resource_retired_owner}")))) ]]; then
       printf 'Unexpected Flux owner for %s %s/%s during %s\n' "${kind}" "${namespace}" "${name}" "${phase}" >&2
       exit 1
     fi

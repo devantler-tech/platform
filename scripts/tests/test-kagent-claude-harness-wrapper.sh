@@ -105,8 +105,8 @@ for notice in CLAUDE-HARNESS-NOTICE:scheduled-invocation.patch NATIVE-HARNESS-NO
   done
 done
 scratch_stages="$(grep '^FROM scratch ' "${dockerfile}" | LC_ALL=C sort)"
-[[ "${scratch_stages}" == $'FROM scratch AS agent-plugin\nFROM scratch AS tools' ]] ||
-  fail 'the plugin and shared tools stages must start from scratch'
+[[ "${scratch_stages}" == $'FROM scratch AS agent-plugin\nFROM scratch AS portfolio-memory\nFROM scratch AS tools' ]] ||
+  fail 'the plugin, shared memory and shared tools stages must start from scratch'
 plugin_stage="$(awk '/^FROM / { active = ($NF == "agent-plugin") } active && NF && $1 !~ /^#/' "${dockerfile}")"
 [[ "${plugin_stage}" == $'FROM scratch AS agent-plugin\nCOPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/' ]] ||
   fail 'the shared OCI plugin image contains more than the plugin files'
@@ -173,9 +173,9 @@ native_artifacts="$(yq '.jobs.publish.strategy.matrix.include[] | select(.target
   fail 'the shared native harness must build in PRs and publish under its own artifact'
 publish_targets="$(yq '.jobs.publish.strategy.matrix.include[] | select(.target != "native") | [.target, .artifact] | join(":")' "${publisher}")"
 [[ "$(yq '.jobs.publish.env.IMAGE' "${publisher}")" == "${image_pattern}" &&
-"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin' &&
+"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin\nportfolio-memory:portfolio-memory' &&
 "$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
-  fail 'the signed publisher does not match the harness and plugin images to their build targets'
+  fail 'the signed publisher does not match the harness, plugin and shared memory images to their build targets'
 
 # The stub Claude Code records its arguments one per line, then its input, the folder it runs in and
 # GH_TELEMETRY, and exits with $STUB_EXIT.
@@ -590,6 +590,42 @@ for role in agentic-engineer agent-improver; do
   cmp "${broker_path}" "${work}/${run_name}/mcp.json" || fail 'the native approval configuration changed'
 done
 
+memory_url=https://portfolio-memory.internal-agents.example.invalid/mcp
+memory_mcp_path="${work}/native-shared-memory.json"
+jq --arg url "${memory_url}" '.mcpServers["portfolio-schedule-memory"] = {
+  type: "http", url: $url, headers: {Authorization: "Bearer kagent-credential-injected"}
+}' "${broker_path}" >"${memory_mcp_path}"
+LANE_AGENT_ROLE=agent-improver LANE_PORTFOLIO_MEMORY_URL="${memory_url}" STUB_CAPTURE_MCP=1 \
+  call approval-and-shared-memory "${sign_in}" -p \
+  --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${memory_mcp_path}"
+[[ "${status}" == 0 && "$(cat "${work}/approval-and-shared-memory/mcp-arg" 2>/dev/null)" == "${memory_mcp_path}" ]] ||
+  fail 'the bound role could not start with the reviewed shared MCP memory endpoint'
+cmp "${memory_mcp_path}" "${work}/approval-and-shared-memory/mcp.json" || fail 'the Actor-authenticated memory binding changed'
+
+LANE_AGENT_ROLE=agent-improver call shared-memory-unconfigured "${sign_in}" -p \
+  --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${memory_mcp_path}"
+[[ "${status}" != 0 && ! -e "${work}/shared-memory-unconfigured/curl" ]] || fail 'a role accepted the memory server without the configured URL'
+
+LANE_AGENT_ROLE=agent-improver LANE_PORTFOLIO_MEMORY_URL="${memory_url}" \
+  call shared-memory-without-approval "${sign_in}" -p --mcp-config "${memory_mcp_path}"
+[[ "${status}" != 0 && ! -e "${work}/shared-memory-without-approval/curl" ]] || fail 'a role accepted shared memory without the approval broker'
+
+for invalid in omitted wrong-url private-token extra-header extra-server; do
+  case "${invalid}" in
+    omitted) filter='del(.mcpServers["portfolio-schedule-memory"])' ;;
+    wrong-url) filter='.mcpServers["portfolio-schedule-memory"].url += "/other"' ;;
+    private-token) filter='.mcpServers["portfolio-schedule-memory"].headers.Authorization = "Bearer unexpected"' ;;
+    extra-header) filter='.mcpServers["portfolio-schedule-memory"].headers.Other = "unexpected"' ;;
+    extra-server) filter='.mcpServers.other = {type:"stdio",command:"unreviewed"}' ;;
+  esac
+  jq "${filter}" "${memory_mcp_path}" >"${work}/shared-memory-${invalid}.json"
+  LANE_AGENT_ROLE=agent-improver LANE_PORTFOLIO_MEMORY_URL="${memory_url}" \
+    call "shared-memory-${invalid}" "${sign_in}" -p \
+    --permission-prompt-tool mcp__kagent_hitl__approve --mcp-config "${work}/shared-memory-${invalid}.json"
+  [[ "${status}" != 0 && ! -e "${work}/shared-memory-${invalid}/curl" && ! -e "${work}/shared-memory-${invalid}/args" ]] ||
+    fail "a role accepted an invalid native memory binding (${invalid})"
+done
+
 LANE_AGENT_ROLE=agent-improver call approval-missing "${sign_in}" -p --permission-prompt-tool mcp__kagent_hitl__approve
 [[ "${status}" != 0 && ! -e "${work}/approval-missing/curl" && ! -e "${work}/approval-missing/args" ]] ||
   fail 'a role with the approval tool started without its controller MCP configuration'
@@ -909,6 +945,20 @@ codex_call() {
   fail 'a plan binding did not run app-server with its sign-in store'
 [[ "$(LANE_MEMORY_STORE_BINDINGS='[]' codex_call --version)" == "codex|--version|" ]] ||
   fail 'a call other than app-server did not reach Codex unchanged'
+mkdir "${work}/unsupported-ps"
+cat >"${work}/unsupported-ps/ps" <<'SH'
+#!/bin/sh
+exit 1
+SH
+chmod +x "${work}/unsupported-ps/ps"
+if refusal="$(PATH="${work}/unsupported-ps:${PATH}" LANE_MEMORY_STORE_BINDINGS='[]' \
+  STUB_BINDING="agentic-engineer ${role_store}" STUB_ARGS="${work}/unsupported-ps-args" \
+  STUB_WORKSPACE="${work}/unsupported-ps-cwd" LANE_PLUGIN_OCI="${native_image}" \
+  sh "${work}/codex" app-server --stdio 2>&1)"; then
+  fail 'a runner without process start times reached app-server'
+fi
+[[ ! -e "${work}/unsupported-ps-args" && "${refusal}" == 'agent bootstrap: cannot verify process start time for worktree claims' ]] ||
+  fail 'a missing process start time was not reported before inference'
 mkdir -p "${codex_checkout}/.codex"
 touch "${codex_checkout}/.codex/config.toml"
 rm "${work}/codex-args"

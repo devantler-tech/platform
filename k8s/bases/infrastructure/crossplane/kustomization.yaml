@@ -11,6 +11,7 @@ resources:
   - provider-umami.yaml
   - provider-healthchecks.yaml
   - provider-anthropic.yaml
+  - provider-cloudflare.yaml
   - deployment-runtime-config.yaml
   - deployment-runtime-config-family-aws.yaml
   - deployment-runtime-config-aws-iam.yaml
@@ -20,6 +21,7 @@ resources:
   - deployment-runtime-config-umami.yaml
   - deployment-runtime-config-healthchecks.yaml
   - deployment-runtime-config-anthropic.yaml
+  - deployment-runtime-config-cloudflare.yaml
   - managed-resource-activation-policy.yaml
   - managed-resource-activation-policy-arc.yaml
   - managed-resource-activation-policy-aws.yaml
@@ -28,3 +30,4 @@ resources:
   - managed-resource-activation-policy-umami.yaml
   - managed-resource-activation-policy-healthchecks.yaml
   - managed-resource-activation-policy-anthropic.yaml
+  - managed-resource-activation-policy-cloudflare.yaml
