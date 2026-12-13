@@ -27,8 +27,19 @@ func runtimePublicationCandidate(data []byte) (string, error) {
 	var release object
 	var repository, platformChart bool
 	for _, o := range documents {
-		if text(o, "kind") == "Setting" && text(o, "metadata", "namespace") == "longhorn-system" && text(o, "metadata", "name") == "default-instance-manager-image" {
-			return "", errRuntimePublication
+		if text(o, "metadata", "namespace") == "longhorn-system" {
+			name := text(o, "metadata", "name")
+			switch text(o, "kind") {
+			case "Setting":
+				switch name {
+				case "default-instance-manager-image", "v1-data-engine", "v2-data-engine":
+					return "", errRuntimePublication
+				}
+			case "ConfigMap":
+				if name == "longhorn-default-setting" {
+					return "", errRuntimePublication
+				}
+			}
 		}
 		if text(o, "kind") == "HelmRepository" && text(o, "metadata", "namespace") == "longhorn-system" && text(o, "metadata", "name") == "longhorn" {
 			spec, ok := value(o, "spec").(object)
@@ -198,7 +209,16 @@ func runtimePublicationRelease(o object, platformChart bool) (string, error) {
 	if image != runtimeStockImage && (platformChart || image != runtimeRetirementImage) {
 		return refused()
 	}
-	return image, nil
+	v1 := value(o, "spec", "values", "defaultSettings", "v1DataEngine")
+	switch v1 {
+	case nil, true:
+		return image, nil
+	case false:
+		if platformChart {
+			return runtimePlatformV1DisabledPublication, nil
+		}
+	}
+	return refused()
 }
 
 func runtimePublicationHelmSource(o object) bool {
@@ -211,11 +231,12 @@ func runtimePublicationHelmSource(o object) bool {
 }
 
 func runtimePublicationPlatformRelease(o object) bool {
-	// This signed chart pins the stock instance-manager default. Only the
-	// supported coexistence profile can reuse that image's publication path.
+	// This signed chart pins the instance-manager default. Both transitions
+	// preserve its V1-capable manager and chart identity until V1 is retired.
+	_, v1Specified := value(o, "spec", "values", "defaultSettings", "v1DataEngine").(bool)
 	return reflect.DeepEqual(value(o, "spec", "chartRef"), object{"kind": "OCIRepository", "name": runtimePlatformChart}) &&
 		text(o, "spec", "values", "dataEngineMode") == "v1-capable" &&
-		value(o, "spec", "values", "defaultSettings", "v1DataEngine") == true &&
+		v1Specified &&
 		value(o, "spec", "values", "defaultSettings", "v2DataEngine") == true &&
 		text(o, "spec", "postRenderStrategy") == "combined" &&
 		reflect.DeepEqual(value(o, "spec", "values", "longhornManager", "updateStrategy"), object{
