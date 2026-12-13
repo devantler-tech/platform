@@ -2,6 +2,7 @@
 # Linux socket-activation fixture using the real relay and request grammar.
 set -euo pipefail
 umask 077
+trap 'printf "Recovery transport fixture failed at line %s\n" "$LINENO" >&2' ERR
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
 examples="$root/docs/dr/examples/independent-recovery"
 netcat=${RECOVERY_TEST_NETCAT:-/usr/bin/nc}
@@ -63,13 +64,24 @@ systemd-socket-activate --listen="$fixture/request.sock" --accept --inetd \
   >"$fixture/listener.log" 2>&1 &
 listener=$!
 wait_for -S "$fixture/request.sock"
+invalid='{"status":"refused","reason":"invalid_request"}'
+probe=''
+for _ in {1..100}; do
+  # A bound socket can exist before the activation process starts listening.
+  if probe=$(printf 'invalid\n' | timeout 1s "$netcat" -N -U "$fixture/request.sock" 2>/dev/null) &&
+    [[ "$probe" == "$invalid" ]]; then break; fi
+  sleep .05
+done
+[[ "$probe" == "$invalid" ]]
 
 generation=$(printf '%064d' 1)
 printf '%s\n' "$generation" >"$fixture/request"
 request() { timeout 10s bash "$fixture/agent-session.sh" <"$fixture/request"; }
 if result=$(printf 'invalid\n' | bash "$fixture/agent-session.sh"); then exit 1; fi
-[[ "$result" == '{"status":"refused","reason":"invalid_request"}' ]]
-[[ $(printf '%s\nextra\n' "$generation" | "$netcat" -N -U "$fixture/request.sock") == "$result" ]]
+[[ "$result" == "$invalid" ]]
+# One byte beyond the valid frame exercises the size limit without leaving
+# unread input for the socket to discard when the worker closes.
+[[ $(printf '%s\nx' "$generation" | "$netcat" -N -U "$fixture/request.sock") == "$result" ]]
 [[ ! -e "$fixture/provider-writes" ]]
 
 "$netcat" -N -U "$fixture/request.sock" <"$fixture/request" >/dev/null &
