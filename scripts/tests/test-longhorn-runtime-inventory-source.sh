@@ -145,6 +145,15 @@ export LONGHORN_V2_OPERATION=observe-v2-database-stream-recovery
 export LONGHORN_V2_CONFIRM=observe-v2-database-stream-recovery:substrate-db
 [[ "$(select_source)" == "$current" ]]
 git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+mkdir -p "$upstream/k8s/bases/infrastructure/controllers/cloudnative-pg"
+printf 'changed database controller\n' >"$upstream/k8s/bases/infrastructure/controllers/cloudnative-pg/helm-release.yaml"
+git -C "$upstream" add -- k8s/bases/infrastructure/controllers/cloudnative-pg/helm-release.yaml
+git -C "$upstream" commit -qm change-cnpg-controller
+must_refuse "database observation after a CloudNativePG controller change"
+git -C "$upstream" rm -q -- k8s/bases/infrastructure/controllers/cloudnative-pg/helm-release.yaml
+git -C "$upstream" commit -qm restore-cnpg-controller
+current="$(git -C "$upstream" rev-parse HEAD)"
+
 export LONGHORN_V2_OPERATION=backup-v2-database-stream
 export LONGHORN_V2_CONFIRM="backup-v2-database-stream:substrate-db:$rustfs_digest:prod-worker-1"
 [[ "$(select_source)" == "$current" ]]

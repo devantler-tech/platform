@@ -128,7 +128,10 @@ else
       storage_inputs=(scripts/resolve-prod-convergence ksail.prod.yaml talos
         k8s/clusters/base k8s/clusters/prod k8s/bases/infrastructure/cluster-policies
         k8s/bases/infrastructure/substrate k8s/bases/infrastructure/kagent
-        k8s/bases/infrastructure/controllers/cnpg k8s/bases/infrastructure/controllers/cilium
+        k8s/bases/infrastructure/controllers/cloudnative-pg k8s/bases/infrastructure/controllers/cilium
+        k8s/bases/infrastructure/controllers/substrate k8s/bases/infrastructure/controllers/kagent
+        k8s/providers/hetzner/infrastructure/kustomization.yaml
+        k8s/providers/hetzner/infrastructure/controllers/kustomization.yaml
         k8s/providers/hetzner/infrastructure/controllers/longhorn
         k8s/providers/hetzner/infrastructure/substrate k8s/providers/hetzner/infrastructure/kagent
         k8s/providers/hetzner/infrastructure/cluster-policies)
