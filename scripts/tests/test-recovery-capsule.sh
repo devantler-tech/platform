@@ -341,7 +341,7 @@ if [[ -d /dev/shm && $(stat -f -c '%T' -- /dev/shm) == tmpfs ]]; then
   if request_mirror '' >"$temp/mirror-result"; then exit 1; fi
   [[ $(<"$temp/mirror-result") == '{"status":"refused","reason":"mirror_staging_approval_required"}' ]]
   if request_mirror '127.0.0.1:5000' >"$temp/mirror-result"; then exit 1; fi
-  [[ $(<"$temp/mirror-result") == '{"status":"refused","reason":"mirror_staging_refused"}' ]]
+  [[ $(<"$temp/mirror-result") == '{"status":"refused","reason":"generation_unavailable_or_unverified"}' ]]
   [[ ! -e "$temp/mirror-runner/state/bootstrap" ]]
   printf '[profile fixture]\n' >"$temp/aws-config"
   cat >"$temp/bin/aws" <<'BASH'
