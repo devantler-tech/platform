@@ -47,11 +47,13 @@ func TestBookingCredentialSeed(t *testing.T) {
 		pass, loseResponse               bool
 	}{
 		{name: "create and read back", input: bookingProjection, writes: 1, pass: true},
+		{name: "encoded account separators", input: strings.ReplaceAll(bookingProjection, "portal-booking%40example.test", "portal%2Dbooking%40example%2Etest"), writes: 1, pass: true},
 		{name: "recover after losing the create response", input: bookingProjection, writes: 1, pass: true, loseResponse: true},
 		{name: "replay retained", existing: bookingProjection, input: bookingProjection, pass: true},
 		{name: "existing different credential", existing: strings.ReplaceAll(bookingProjection, "fictional_secret", "retained_secret"), input: bookingProjection},
 		{name: "creation race", competing: strings.ReplaceAll(bookingProjection, "fictional_secret", "other_secret"), input: bookingProjection, writes: 1},
 		{name: "refuse unrelated calendar URL", input: strings.ReplaceAll(bookingProjection, "stalwart.platform.devantler.tech", "elsewhere.example.test")},
+		{name: "refuse encoded slash in principal", input: strings.ReplaceAll(bookingProjection, "portal-booking%40example.test", "portal-booking%40example.test%2F..")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -128,7 +130,7 @@ func TestBookingCredentialSeed(t *testing.T) {
 			if (err == nil) != tc.pass || writes.Load() != tc.writes || strings.Contains(string(output), "fictional_secret") {
 				t.Fatalf("unexpected result, writes=%d error=%v", writes.Load(), err)
 			}
-			if tc.input == bookingProjection && !revoked.Load() {
+			if (tc.input == bookingProjection || tc.writes > 0) && !revoked.Load() {
 				t.Fatal("the enrollment token was not revoked")
 			}
 		})
