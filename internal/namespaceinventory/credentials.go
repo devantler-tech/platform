@@ -25,9 +25,11 @@ import (
 var benchmarkCredentialPath = regexp.MustCompile(`^/dev/shm/longhorn-v2\.[A-Za-z0-9]+/kubeconfig$`)
 var sourcePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 var runPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
-var cnpgNameRecoveryPattern = regexp.MustCompile(`^(recover-(?:umami|wedding|provider-cnpg|cnpg-v1)-standby-name):((?:umami|wedding|customer-identity|business-site-portal|substrate|kagent)-db)-[1-9][0-9]*:([1-9][0-9]{0,18}):[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[1-9][0-9]{0,18}:[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[1-9][0-9]{0,18})?$`)
+var cnpgNameRecoveryPattern = regexp.MustCompile(`^(recover-(?:umami|wedding|provider-cnpg)-standby-name):((?:umami|wedding|customer-identity|business-site-portal)-db)-[1-9][0-9]*:([1-9][0-9]{0,18}):[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[1-9][0-9]{0,18}:[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[1-9][0-9]{0,18})?$`)
 
 var emailRecoveryCredentialPath = regexp.MustCompile(`^/dev/shm/email-data-recovery\.[A-Za-z0-9]+/kubeconfig$`)
+
+var cnpgV1NameRecoveryPattern = regexp.MustCompile(`^(recover-cnpg-v1-standby-name):((?:substrate|kagent)-db)-[1-9][0-9]*:([1-9][0-9]{0,18}):[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[1-9][0-9]{0,18}:[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[1-9][0-9]{0,18})?$`)
 
 // LoadEmailRecoveryClient reads only the private memory-backed credential of
 // the confirmed first-attempt Email recovery dispatch. It validates the
@@ -173,6 +175,7 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 			}
 			operation, confirmation = "resume-native-v2-reclaim", prefix+prior
 		case "recover-umami-standby-name", "recover-wedding-standby-name", "recover-provider-cnpg-standby-name", "recover-cnpg-v1-standby-name":
+			pattern := cnpgNameRecoveryPattern
 			operation = getenv("LONGHORN_V2_OPERATION")
 			database = strings.TrimSuffix(strings.TrimPrefix(operation, "recover-"), "-standby-name") + "-db"
 			if operation == "recover-provider-cnpg-standby-name" {
@@ -182,13 +185,14 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 				}
 			}
 			if operation == "recover-cnpg-v1-standby-name" {
+				pattern = cnpgV1NameRecoveryPattern
 				database = getenv("LONGHORN_V2_DATABASE")
 				if database != "substrate-db" && database != "kagent-db" {
 					return nil, nil, errors.New("protected Longhorn CNPG database is unverified")
 				}
 			}
 			confirmation = getenv("LONGHORN_V2_CONFIRM")
-			fields := cnpgNameRecoveryPattern.FindStringSubmatch(confirmation)
+			fields := pattern.FindStringSubmatch(confirmation)
 			if fields == nil || fields[1] != operation || fields[2] != database || fields[3] != originalRun {
 				return nil, nil, errors.New("protected CNPG name recovery dispatch is unverified")
 			}
