@@ -35,7 +35,7 @@ rebuild tests whether the mirror can actually serve that graph.
 | --- | --- |
 | `bootstrap_verified` | Complete offline admission passed. With a signed bootstrap permit, provider approval and the private credential handoff, the next request can create the isolated target. |
 | `target_staged` | Native bootstrap finished and its target descriptor matches the durable journal. Publish the approved image permit for a managed image handoff. Targets with externally prepared images can proceed with the restore permit and AWS approval. |
-| `images_staged` | The exact restore images are recorded on the admitted worker and the short-lived Talos credential has been removed. Publish the restore permit and AWS approval to proceed. |
+| `images_staged` | The exact restore images are recorded on the admitted worker and the short-lived Talos credential has been removed. With managed storage, the same receipt binds both verified encrypted claims. Publish the restore permit and AWS approval to proceed. |
 | `restored_held` | OpenBao and mail readbacks passed. The root is suspended. A separate activation permit is required to start a private batch. |
 | `private_workloads_ready` | The approved private batch is ready. A separate rollback permit can stop the batch. |
 | `private_workloads_stopped` | The approved batch is stopped. Matching requests return the recorded result. |
@@ -316,6 +316,43 @@ Raft restore and for the encrypted Kopia archive, working repository and
 recovered store to coexist. Allow filesystem overhead. Use the private
 bootstrap's target descriptor and an approved worker on its private subnet.
 
+For the managed handoff, install the plan as `storage-plan.json` in the
+runner directory. Use `schema: 2` in the signed image permit and add
+`storage_plan_sha256` with the hash of the exact canonical plan bytes.
+Authorize only the selected isolated disk and its two volumes. The same
+approval permits loading both signed images. Include the exact
+`kubectl`, `talosctl` and `yq` tool digests and both image digests in the
+authenticated generation inventory.
+
+On the next digest request, the runner verifies that the target claims
+and partition configuration are unused and that Talos reports the
+approved disk as distinct from the system disk, free of partitions and
+filesystem signatures, and large enough for both volumes.
+The runner records its intent before it applies the two volume documents
+to the active Talos configuration without rebooting. It checks both
+encrypted mounts before creating the Kubernetes storage class, namespaces
+and prebound claims. The agent receives only the stage result.
+[Talos user volume configuration](https://docs.siderolabs.com/talos/v1.13/configure-your-talos-cluster/storage-and-disk-management/disk-management/user#create-user-volumes)
+
+The runner keeps the two readbacks in `state/storage/bindings.json` and
+binds that file's digest in the image receipt. The incident approver reads
+the exact binding digests from the runner before signing the restore
+permit.
+
+```sh
+jq -cjS '.openbao' "$RUNNER/state/storage/bindings.json" | sha256sum
+jq -cjS '.mail' "$RUNNER/state/storage/bindings.json" | sha256sum
+```
+
+An interrupted preparation with a recorded intent can repeat the
+readback. If either mount or claim is missing or differs, the runner
+reports `operator_review_required` and leaves the target as it found it.
+Use the isolated operator route to inspect and finish the exact approved
+resources, then repeat the digest request to verify and record them.
+Keep the intent receipt with the target for the entire incident.
+
+### Prepare or inspect storage from the operator session
+
 ```sh
 bash scripts/recovery-local-storage.sh render "$STORAGE_PLAN" > "$WORKSPACE/storage.json"
 jq -c '.talos[]' "$WORKSPACE/storage.json" |
@@ -378,8 +415,9 @@ exact `repository@sha256:…` names and digests before setup can continue.
 [OCI image layout](https://github.com/opencontainers/image-spec/blob/main/image-layout.md) · [Talos image service](https://raw.githubusercontent.com/siderolabs/talos/v1.13.12/internal/app/images/images.go)
 
 The incident approver signs canonical `images.json` as `images.sig` using
-the same RSA-PSS parameters as the restore permit. Use `schema` 1,
-`operation` `import_recovery_images`, the selected `target_id`,
+the same RSA-PSS parameters as the restore permit. Use `schema` 1 for
+externally prepared storage or `schema` 2 with `storage_plan_sha256` for
+managed storage. Both use `operation` `import_recovery_images`, the selected `target_id`,
 `target_config_sha256`, `generation_sha256`, `node_name`, `node_uid`,
 `node_ip`, and `architecture`. Also bind `talos_ca_sha256` to the SHA-256
 of the decoded Talos CA PEM, provide the sorted distinct digest-qualified
@@ -889,6 +927,13 @@ Linux dispatcher fixture exercised issuance, CA mismatch refusal, removal
 after a successful import and a duplicate request without a second import.
 The real Talos API, cache retention through reboot, and Kubernetes Pod
 startup from that cache still need an isolated runner rehearsal.
+Pinned Talos 1.13.12 accepted both rendered volume documents on a synthetic
+worker configuration in strict cloud-mode validation. The storage fixture
+exercised the no-reboot Talos invocation and
+claim creation, refused a disk with an existing partition and an occupied
+claim set, and recovered readback after an interrupted create without
+repeating either write. The restore fixture refused an image receipt
+whose storage digest differed from the signed restore bindings before KMS.
 Keep the existing paths available while the owners review and approve these
 remaining checks.
 

@@ -155,6 +155,8 @@ if [[ "$bootstrap" == target_staged ]]; then
           case "$result" in
             'RECOVERY_IMAGES=REFUSED stage=lease') refuse image_credential_unavailable ;;
             'RECOVERY_IMAGES=REFUSED stage=lock') hold in_progress ;;
+            'RECOVERY_IMAGES=REFUSED stage=storage_review') hold operator_review_required ;;
+            'RECOVERY_IMAGES=REFUSED stage=storage') refuse storage_preparation_refused ;;
             *) refuse image_staging_refused ;;
           esac
         }

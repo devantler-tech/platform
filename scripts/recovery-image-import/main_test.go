@@ -144,3 +144,24 @@ func TestDirectTalosConfigRequiresBoundCAAndShortCertificate(t *testing.T) {
 		t.Fatal("admitted a proxied Talos session")
 	}
 }
+
+func TestStoragePermitSchemaRequiresExactlyOnePlanPin(t *testing.T) {
+	pin := strings.Repeat("a", 64)
+	for _, tt := range []struct {
+		schema     int
+		digest     string
+		authorized bool
+	}{
+		{schema: 1, authorized: true},
+		{schema: 1, digest: pin},
+		{schema: 2},
+		{schema: 2, digest: pin, authorized: true},
+		{schema: 2, digest: "none"},
+		{schema: 3, digest: pin},
+	} {
+		request := permit{Schema: tt.schema, StoragePlanDigest: tt.digest}
+		if request.validSchema() != tt.authorized {
+			t.Errorf("unexpected admission for schema %d with digest %q", tt.schema, tt.digest)
+		}
+	}
+}

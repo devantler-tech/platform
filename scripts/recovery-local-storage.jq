@@ -75,6 +75,15 @@ def check_disk($disk;$system):
   ($system|talos("SystemDisks.block.talos.dev") and .metadata.id=="system-disk" and (.spec.devPath|device)) and
   ($disk|talos("Disks.block.talos.dev") and (.spec.dev_path|device) and .spec.readonly==false and
     .spec.dev_path!=$system.spec.devPath and .metadata.id!=$system.spec.diskID);
+def empty_disk($plan;$disk;$system;$discovered):
+  ($disk.spec.dev_path) as $path |
+  check_disk($disk;$system) and
+  ($disk.spec.cdrom==false and $disk.spec.size>=((($plan.openbao_gib+$plan.mail_gib)*1073741824)+16777216)) and
+  ([$discovered[]|select(.spec.dev_path==$path)] |
+    length==1 and (.[0] | talos("DiscoveredVolumes.block.talos.dev") and
+      .metadata.id==$disk.metadata.id and .spec.type=="disk" and .spec.name=="" and
+      (.spec.parent_dev_path // "")=="" and (.spec.label // "")=="")) and
+  ([$discovered[]|select(.spec.parent_dev_path==$path or .spec.parent==$disk.metadata.id)]==[]);
 def bytes:
   if type=="string" then capture("\\A(?<n>[1-9][0-9]*)(?<unit>Ki|Mi|Gi|Ti|Pi)?\\z") |
     (.n|tonumber) * ({Ki:1024,Mi:1048576,Gi:1073741824,Ti:1099511627776,Pi:1125899906842624}[.unit // ""] // 1)

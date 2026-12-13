@@ -111,7 +111,9 @@ jq -e -L "$root" --arg digest "$generation" --arg sha "$descriptor_sha" --slurpf
   include "recovery-local-storage";
   .node_ip as $address |
   ($target[0].endpoint | ltrimstr("https://") | rtrimstr(":6443")) as $control |
-  .schema==1 and .operation=="import_recovery_images" and .generation_sha256==$digest and
+  ((.schema==1 and (has("storage_plan_sha256")|not)) or
+   (.schema==2 and (.storage_plan_sha256|test("\\A[a-f0-9]{64}\\z")))) and
+  .operation=="import_recovery_images" and .generation_sha256==$digest and
   .target_config_sha256==$sha and .target_id==$target[0].target_id and $target[0].schema==1 and
   ($target[0].kube_system_uid|uid) and $target[0].endpoint==("https://"+$control+":6443") and
   ($control|recovery_ip) and ($address|recovery_ip) and
@@ -122,10 +124,25 @@ node=$(jq -er '.node_name' "$plan")
 node_uid=$(jq -er '.node_uid' "$plan")
 permit_sha=$(digest "$plan")
 receipt="$result_dir/$node_uid-$permit_sha.json"
-jq -cjS --arg permit "$permit_sha" '
-  {schema:1,status:"target_images_cached",permit_sha256:$permit,generation_sha256,target_config_sha256,
-   target_id,node_uid,node_name,architecture,image_refs}
-' "$plan" >"$workspace/expected-receipt.json"
+schema=$(jq -er '.schema' "$plan")
+storage_pin=
+if [[ "$schema" == 2 ]]; then
+  [[ "$managed" == yes ]] || refuse
+  regular "$runner/storage-plan.json" 4096 || refuse
+  cp -- "$runner/storage-plan.json" "$workspace/storage-plan.json"
+  [[ $(digest "$workspace/storage-plan.json") == "$(jq -er '.storage_plan_sha256' "$plan")" ]] || refuse
+  if private "$state/storage" && regular "$state/storage/bindings.json" 16384; then
+    storage_pin=$(digest "$state/storage/bindings.json")
+  fi
+fi
+render_receipt() {
+  jq -cjS --arg permit "$permit_sha" --arg bindings "$storage_pin" '
+    {schema:1,status:"target_images_cached",permit_sha256:$permit,generation_sha256,target_config_sha256,
+     target_id,node_uid,node_name,architecture,image_refs} +
+     (if .schema==2 then {storage_plan_sha256,storage_bindings_sha256:$bindings} else {} end)
+  ' "$plan" >"$workspace/expected-receipt.json"
+}
+render_receipt
 
 stage=target
 environment=(env -i "PATH=$PATH" "HOME=$workspace/home" "TMPDIR=$workspace/tmp" LC_ALL=C)
@@ -160,7 +177,8 @@ jq -en -L "$root" --slurpfile ns "$workspace/system.json" --slurpfile node "$wor
 
 if [[ "$managed" == yes ]]; then
   stage=lease
-  if regular "$receipt" 65536 && cmp -s -- "$receipt" "$workspace/expected-receipt.json"; then
+  if [[ "$schema" != 2 || -n "$storage_pin" ]] &&
+    regular "$receipt" 65536 && cmp -s -- "$receipt" "$workspace/expected-receipt.json"; then
     rm -f -- "$talosconfig"
     jq -nc --arg gen "$generation" --slurpfile plan "$plan" '
       {generation_sha256:$gen,image_count:($plan[0].image_refs|length),status:"target_images_cached"}' >&3
@@ -179,6 +197,20 @@ if [[ "$managed" == yes ]]; then
   credential_file "$talosconfig" || refuse
 fi
 cp -- "$talosconfig" "$workspace/talosconfig"
+if [[ "$schema" == 2 ]]; then
+  stage=storage
+  cp -- "$lease_info" "$workspace/lease.json"
+  kube config view --minify --raw --flatten >"$workspace/storage-kubeconfig" || refuse
+  result=$(RECOVERY_IMAGE_IMPORT_APPROVED=yes bash "$root/recovery-local-storage.sh" prepare "$workspace/storage-plan.json" \
+    "$descriptor" "$trust" "$candidate" "$generation" "$workspace/storage-kubeconfig" "$workspace/talosconfig" "$workspace" "$state" \
+    </dev/null 3>&- 9>&-) || {
+      if [[ "$result" == 'RECOVERY_STORAGE=REFUSED stage=review' ]]; then stage=storage_review; fi
+      refuse
+    }
+  regular "$state/storage/bindings.json" 16384 && [[ "$result" == "$(<"$state/storage/bindings.json")" ]] || refuse
+  storage_pin=$(digest "$state/storage/bindings.json")
+  render_receipt
+fi
 stage=import
 response=$("${environment[@]}" RECOVERY_IMAGE_IMPORT_APPROVED=yes "$importer" import "$workspace" "$generation" \
   "$media" "$plan" "$workspace/images.sig" "$workspace/approver.pem" "$workspace/signer.pem" "$workspace/talosconfig" \

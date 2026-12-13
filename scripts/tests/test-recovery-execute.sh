@@ -541,6 +541,16 @@ for app in openbao mail; do
   mv -- "$temp/local-binding.json" "$runner/$app-storage.json"
 done
 sign "$start" "$end" "$target"
+mkdir "$runner/state/storage"
+jq -ncjS --arg gen "$generation" --arg target "$target" --arg config "$(digest "$staged/target.json")" '
+  {schema:1,target_id:$target,generation_sha256:$gen,target_config_sha256:$config,storage_plan_sha256:("a"*64)}
+' >"$runner/state/storage/claim.json"
+jq -ncjS --slurpfile openbao "$runner/openbao-storage.json" --slurpfile mail "$runner/mail-storage.json" '
+  {openbao:$openbao[0],mail:$mail[0]}
+' >"$runner/state/storage/bindings.json"
+mv -- "$runner/target.json" "$temp/legacy-target.json"
+mv -- "$runner/openbao-storage.json" "$temp/legacy-openbao-storage.json"
+mv -- "$runner/mail-storage.json" "$temp/legacy-mail-storage.json"
 touch "$temp/wrong-local-openbao"
 expect_failure '{"status":"refused","reason":"openbao_media_unverified"}'
 rm "$temp/wrong-local-openbao"
@@ -555,16 +565,19 @@ node_uid=e2345671-4321-4321-4321-1234567890ab
 permit_pin=$(digest "$runner/permit.json")
 image_cache="$runner/state/image-cache/$node_uid-$permit_pin.json"
 cache_receipt() {
-  jq -ncjS --arg gen "$generation" --arg config "$(digest "$runner/target.json")" --arg target "$target" \
+  jq -ncjS --arg gen "$generation" --arg config "$(digest "$staged/target.json")" --arg target "$target" \
     --arg uid "$node_uid" --arg permit "$permit_pin" --slurpfile images "$1" '
     {schema:1,status:"target_images_cached",generation_sha256:$gen,target_config_sha256:$config,target_id:$target,
      node_uid:$uid,node_name:($target+"-worker-1"),architecture:"amd64",permit_sha256:$permit,image_refs:($images|map(.image))}
-  ' >"$image_cache"
+  ' | jq -cjS --arg pin "$2" '.storage_bindings_sha256=$pin' >"$image_cache"
 }
-cache_receipt "$runner/openbao-storage.json"
+storage_pin=$(digest "$runner/state/storage/bindings.json")
+cache_receipt "$temp/legacy-openbao-storage.json" "$storage_pin"
 expect_failure "$cache_unverified"
-cat "$runner/"{openbao,mail}-storage.json | jq -c '.' >"$temp/two-storage-bindings.json"
-cache_receipt "$temp/two-storage-bindings.json"
+cat "$temp/legacy-"{openbao,mail}-storage.json | jq -c '.' >"$temp/two-storage-bindings.json"
+cache_receipt "$temp/two-storage-bindings.json" "$permit_pin"
+expect_failure "$cache_unverified"
+cache_receipt "$temp/two-storage-bindings.json" "$storage_pin"
 [[ $(wc -l <"$temp/kms-calls") -eq 10 && ! -e "$runner/state/receipt.json" ]]
 [[ $(request) == "{\"status\":\"restored_held\",\"generation_sha256\":\"$generation\"}" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 11 && ! -e "$staged/private-api" && ! -e "$temp/flux-$target/activation-boundary.json" ]]

@@ -45,6 +45,7 @@ type permit struct {
 	NotBefore          string   `json:"not_before"`
 	Operation          string   `json:"operation"`
 	Schema             int      `json:"schema"`
+	StoragePlanDigest  string   `json:"storage_plan_sha256,omitempty"`
 	TalosCADigest      string   `json:"talos_ca_sha256"`
 	TargetConfigDigest string   `json:"target_config_sha256"`
 	TargetID           string   `json:"target_id"`
@@ -152,7 +153,7 @@ func approvedPermit(path, signaturePath, approverPath, signerPath, generation st
 	if startErr != nil || endErr != nil || start.UTC().Format(time.RFC3339) != request.NotBefore ||
 		end.UTC().Format(time.RFC3339) != request.ExpiresAt || now.Before(start) || !now.Before(end) ||
 		end.Sub(start) > 4*time.Hour || addrErr != nil || address.String() != request.NodeIP ||
-		!netip.MustParsePrefix("10.0.0.0/8").Contains(address) || request.Schema != 1 ||
+		!netip.MustParsePrefix("10.0.0.0/8").Contains(address) || !request.validSchema() ||
 		request.Operation != "import_recovery_images" || request.Generation != generation ||
 		!checksumPattern.MatchString(generation) || !checksumPattern.MatchString(request.TargetConfigDigest) ||
 		!checksumPattern.MatchString(request.TalosCADigest) ||
@@ -162,6 +163,10 @@ func approvedPermit(path, signaturePath, approverPath, signerPath, generation st
 		return request, deadline, errApproval
 	}
 	return request, end, nil
+}
+
+func (p permit) validSchema() bool {
+	return p.Schema == 1 && p.StoragePlanDigest == "" || p.Schema == 2 && checksumPattern.MatchString(p.StoragePlanDigest)
 }
 
 func readTalosConfig(path, target string) (*clientconfig.Context, error) {

@@ -138,12 +138,30 @@ record() {
      else {} end)
   ' >"$next" && mv -fT -- "$next" "$receipt" && sync -f -- "$state"
 }
-regular "$runner/aws.config" 16384 && regular "$runner/target.json" 8192 &&
-  regular "$runner/openbao-storage.json" 4096 && regular "$runner/mail-storage.json" 4096 &&
-  [[ ${RECOVERY_AWS_CALLS_APPROVED:-} == yes ]] || refuse runner_configuration
+regular "$runner/aws.config" 16384 && [[ ${RECOVERY_AWS_CALLS_APPROVED:-} == yes ]] || refuse runner_configuration
 mkdir -- "$workspace/home" "$workspace/tmp"
-cp -- "$runner/aws.config" "$runner/target.json" \
-  "$runner/openbao-storage.json" "$runner/mail-storage.json" "$workspace/"
+cp -- "$runner/aws.config" "$workspace/"
+staged="$volatile_parent/bootstrap-$target"
+storage_bindings_pin=
+if [[ -e "$state/storage" || -L "$state/storage" ]]; then
+  private_dir "$state/storage" || refuse runner_configuration
+  if ! regular "$state/storage/claim.json" 2048 || ! regular "$state/storage/bindings.json" 16384 ||
+    ! regular "$staged/target.json" 8192; then refuse runner_configuration; fi
+  jq -e --arg gen "$generation" --arg target "$target" --arg config "$expected_target" '
+    .schema==1 and .target_id==$target and .generation_sha256==$gen and .target_config_sha256==$config
+  ' "$state/storage/claim.json" >/dev/null || refuse authorization
+  cp -- "$staged/target.json" "$workspace/"
+  cp -- "$state/storage/bindings.json" "$workspace/bindings.json"
+  storage_bindings_pin=$(digest "$workspace/bindings.json")
+  for app in openbao mail; do
+    jq -cejS --arg app "$app" 'select(keys==["mail","openbao"]) | .[$app]' \
+      "$workspace/bindings.json" >"$workspace/$app-storage.json" || refuse authorization
+  done
+else
+  if ! regular "$runner/target.json" 8192 || ! regular "$runner/openbao-storage.json" 4096 ||
+    ! regular "$runner/mail-storage.json" 4096; then refuse runner_configuration; fi
+  cp -- "$runner/target.json" "$runner/openbao-storage.json" "$runner/mail-storage.json" "$workspace/"
+fi
 [[ $(digest "$workspace/aws.config") == "$expected_config" &&
    $(digest "$workspace/openbao-storage.json") == "$expected_storage" &&
    $(digest "$workspace/mail-storage.json") == "$expected_mail" &&
@@ -152,7 +170,6 @@ bash "$script_dir/recovery-capsule.sh" preflight "$trust" "$candidate" "$cutoff"
   </dev/null >/dev/null 3>&- 9>&- || refuse generation_unavailable_or_unverified
 
 private_environment=(env -i "PATH=$PATH" LC_ALL=C "HOME=$workspace/home" "TMPDIR=$workspace/tmp")
-staged="$volatile_parent/bootstrap-$target"
 private_dir "$staged" && [[ $(stat -f -c '%T' -- "$staged") == tmpfs ]] || refuse target_unverified
 regular "$staged/target.json" 8192 || refuse target_unverified
 [[ $(digest "$staged/target.json") == "$expected_target" ]] || refuse target_unverified
@@ -247,11 +264,13 @@ if jq -e 'any(.artifacts[]; .kind=="tool" and .name=="recovery-image-import")' \
       permit_pin=${permit_pin%.json}
       [[ "$permit_pin" =~ ^[a-f0-9]{64}$ ]] || continue
       if jq -e --arg generation "$generation" --arg target "$target" --arg config "$expected_target" --arg permit "$permit_pin" \
+        --arg storage_bindings "$storage_bindings_pin" \
         --argjson binding "$node_binding" --arg node "$node" --arg image "$image" '
         .schema==1 and .status=="target_images_cached" and .generation_sha256==$generation and
         .target_id==$target and .target_config_sha256==$config and .permit_sha256==$permit and
         .node_uid==$binding.uid and .node_name==$node and .architecture==$binding.architecture and
-        (.image_refs | type=="array" and index($image)!=null)
+        (.image_refs | type=="array" and index($image)!=null) and
+        ((.storage_bindings_sha256 // "")==$storage_bindings)
       ' "$cached" >/dev/null; then
         verified=yes
         break
