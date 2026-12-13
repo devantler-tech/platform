@@ -28,6 +28,15 @@ func TestRuntimePublicationCandidateRejectsIndirectOrAmbiguousImageSelection(t *
 		change     func(object)
 	}{
 		{"chart defaults", runtimeStockImage, nil},
+		{"stock V2-only setting", "", func(o object) {
+			valueObject(o, "spec", "values")["defaultSettings"] = object{"v1DataEngine": false, "v2DataEngine": true}
+		}},
+		{"both engines disabled", "", func(o object) {
+			valueObject(o, "spec", "values")["defaultSettings"] = object{"v1DataEngine": false, "v2DataEngine": false}
+		}},
+		{"indirect V1 setting", "", func(o object) {
+			valueObject(o, "spec", "values")["defaultSettings"] = object{"v1DataEngine": "${engine_v1}", "v2DataEngine": true}
+		}},
 		{"reviewed immutable image", runtimeRetirementImage, func(o object) {
 			valueObject(o, "spec", "values")["image"] = object{"longhorn": object{"instanceManager": object{
 				"registry": "ghcr.io", "repository": "devantler-tech/platform-longhorn-instance-manager",
@@ -121,11 +130,11 @@ func TestRuntimePublicationAcceptsOnlyThePinnedCoexistenceChart(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name        string
-		change      func(release object) []byte
-		wantSuccess bool
+		name   string
+		change func(release object) []byte
+		want   string
 	}{
-		{name: "signed chart and stock instance manager", wantSuccess: true},
+		{name: "signed chart and stock instance manager", want: runtimeStockImage},
 		{name: "both chart sources configured", change: func(release object) []byte {
 			valueObject(release, "spec")["chart"] = value(runtimePublicationManifestFixture(), "spec", "chart")
 			return source
@@ -158,6 +167,14 @@ func TestRuntimePublicationAcceptsOnlyThePinnedCoexistenceChart(t *testing.T) {
 		{name: "v1 disabled", change: func(release object) []byte {
 			valueObject(release, "spec", "values", "defaultSettings")["v1DataEngine"] = false
 			return source
+		}, want: "platform-v1-disabled"},
+		{name: "v1 disabled and v2 disabled", change: func(release object) []byte {
+			valueObject(release, "spec", "values")["defaultSettings"] = object{"v1DataEngine": false, "v2DataEngine": false}
+			return source
+		}},
+		{name: "v1 setting unresolved", change: func(release object) []byte {
+			valueObject(release, "spec", "values", "defaultSettings")["v1DataEngine"] = "false"
+			return source
 		}},
 		{name: "hook excluded", change: func(release object) []byte {
 			valueObject(release, "spec")["postRenderStrategy"] = "nohooks"
@@ -177,9 +194,9 @@ func TestRuntimePublicationAcceptsOnlyThePinnedCoexistenceChart(t *testing.T) {
 			}
 			render := append(runtimePublicationStreamFixture(t, release), candidateSource...)
 			got, err := runtimePublicationCandidate(render)
-			if tc.wantSuccess {
-				if err != nil || got != runtimeStockImage {
-					t.Fatalf("the pinned coexistence profile returned image=%q, error=%v", got, err)
+			if tc.want != "" {
+				if err != nil || got != tc.want {
+					t.Fatalf("the pinned profile returned image=%q, error=%v, want %q", got, err, tc.want)
 				}
 			} else if err == nil || got != "" {
 				t.Fatal("an unreviewed OCI chart configuration was accepted")

@@ -605,6 +605,9 @@ func TestReadsFromGitHistoryAreReviewed(t *testing.T) {
 		// explicitly listed authorization ledger at the validated current-main
 		// base, never an unlisted file.
 		"scripts/migrate-longhorn-v2/runtime_publication_check.go": "diff show",
+		// diff checks scope and tracked inputs. show reads only the named
+		// Longhorn Helm release at the authenticated base for a one-setting comparison.
+		"scripts/migrate-longhorn-v2/runtime_publication_v1_shutdown.go": "diff show",
 		// cat-file -e checks that a commit and its list exist, show reads the
 		// list at two commits, diff --name-only lists the files that differ.
 		"scripts/production-inputs/main.go": "cat-file diff show",
