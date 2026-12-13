@@ -124,10 +124,19 @@ if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ||
 else
   ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
   if [[ "${LONGHORN_V2_OPERATION}" == release-fleetdm-mysql-v2-template ||
-        "${LONGHORN_V2_OPERATION}" == adopt-rustfs-v2 ]]; then
+        "${LONGHORN_V2_OPERATION}" == adopt-rustfs-v2 ||
+        "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2-replay ||
+        "${LONGHORN_V2_OPERATION}" == replay-rustfs-v2 ||
+        "${LONGHORN_V2_OPERATION}" == recover-rustfs-v2-replay ]]; then
     printf 'sha=%s\n' "${GITHUB_SHA}" >>"${GITHUB_OUTPUT}"
   fi
 fi`
+
+var rustFSReplayGuardedSteps = [...]struct{ name, operation string }{
+	{"Observe the confirmed RustFS V2 offsite backup", rustFSReplayObserveOperation},
+	{"Replay the confirmed RustFS V2 offsite backup", rustFSReplayOperation},
+	{"Finish retiring the verified RustFS replay scratch", rustFSReplayRecoveryOperation},
+}
 
 func validateMigrationDispatchSourceSteps(workflow object) error {
 	steps, _ := value(workflow, "jobs", "prepare", "steps").([]any)
@@ -148,7 +157,7 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			}
 		case "Checkout reviewed source":
 			if text(step, "with", "ref") != "${{ github.sha }}" || value(step, "with", "persist-credentials") != false ||
-				text(step, "with", "fetch-depth") != "${{ (inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2') && 64 || 1 }}" {
+				text(step, "with", "fetch-depth") != "${{ (inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' || inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' || inputs.operation == 'recover-rustfs-v2-replay') && 64 || 1 }}" {
 				return errors.New("the dispatch must check out its original reviewed source")
 			}
 		case "Run the confirmed migration preparation":
@@ -164,9 +173,14 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			if text(step, "env", "LONGHORN_RUSTFS_STAGE_DIGEST") != "${{ steps.recovery-release.outputs.digest }}" {
 				return errors.New("RustFS staging must receive the verified production digest")
 			}
+			for _, replay := range rustFSReplayGuardedSteps {
+				if !strings.Contains(text(step, "if"), "inputs.operation != '"+replay.operation+"'") {
+					return errors.New("RustFS replay bypasses the dedicated artifact-bound step: " + replay.operation)
+				}
+			}
 		case "Authenticate the active production artifact for the selected source":
 			if !migrationDispatchMustSucceed(step) || text(step, "id") != "recovery-release" ||
-				text(step, "if") != "${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' }}" ||
+				strings.Join(strings.Fields(text(step, "if")), " ") != "${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' || inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' || inputs.operation == 'recover-rustfs-v2-replay' }}" ||
 				text(step, "env", "ARTIFACT_SOURCE") != "${{ steps.recovery-source.outputs.sha }}" ||
 				!strings.Contains(text(step, "run"), `go run ./scripts/resolve-prod-convergence --digest "${digest}" --main-ref "${ARTIFACT_SOURCE}"`) {
 				return errors.New("the queued operation must authenticate the selected production release")
@@ -202,6 +216,18 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 				return errors.New("RustFS handback must authenticate the production artifact and serving API peers")
 			}
 		}
+		for _, replay := range rustFSReplayGuardedSteps {
+			if text(step, "name") != replay.name {
+				continue
+			}
+			if !migrationDispatchMustSucceed(step) ||
+				text(step, "if") != "${{ inputs.operation == '"+replay.operation+"' }}" ||
+				text(step, "env", "GH_TOKEN") != "${{ github.token }}" ||
+				text(step, "env", "LONGHORN_RUSTFS_REPLAY_DIGEST") != "${{ steps.recovery-release.outputs.digest }}" ||
+				text(step, "run") != "go run ./scripts/migrate-longhorn-v2" {
+				return errors.New("RustFS recovery must use the authenticated production artifact: " + replay.operation)
+			}
+		}
 	}
 	credentials := positions["Restore production credentials in memory"]
 	for _, gate := range []string{"Require confirmed first attempt on main", "Checkout reviewed source", "Require current main"} {
@@ -219,6 +245,11 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 		positions["Return the verified RustFS V2 writer to GitOps"] <= artifact ||
 		positions["Migrate or recover the confirmed Coroot ClickHouse member"] <= artifact {
 		return errors.New("the protected writers must follow live production artifact authentication")
+	}
+	for _, replay := range rustFSReplayGuardedSteps {
+		if positions[replay.name] <= artifact {
+			return errors.New("RustFS recovery must follow live production artifact authentication: " + replay.operation)
+		}
 	}
 	return nil
 }
@@ -324,7 +355,23 @@ func TestMigrationDispatchRejectsUnboundReadersAndReboundWriters(t *testing.T) {
 	if validateMigrationDispatchSourceSteps(workflow) == nil {
 		t.Fatal("ClickHouse recovery was allowed to skip checking the active artifact")
 	}
+	for _, replay := range rustFSReplayGuardedSteps {
+		artifact["if"] = strings.Replace(condition.(string), "inputs.operation == '"+replay.operation+"'", "false", 1)
+		if validateMigrationDispatchSourceSteps(workflow) == nil {
+			t.Fatal("RustFS recovery was allowed to skip checking the active artifact: " + replay.operation)
+		}
+	}
 	artifact["if"] = condition
+	for _, replay := range rustFSReplayGuardedSteps {
+		execution := migrationDispatchStep(t, prepare, replay.name)
+		env := valueObject(execution, "env")
+		digest := env["LONGHORN_RUSTFS_REPLAY_DIGEST"]
+		env["LONGHORN_RUSTFS_REPLAY_DIGEST"] = "${{ github.sha }}"
+		if validateMigrationDispatchSourceSteps(workflow) == nil {
+			t.Fatal("RustFS recovery was allowed to ignore the authenticated digest: " + replay.operation)
+		}
+		env["LONGHORN_RUSTFS_REPLAY_DIGEST"] = digest
+	}
 	clickhouse := migrationDispatchStep(t, prepare, "Migrate or recover the confirmed Coroot ClickHouse member")
 	clickhouseEnv := valueObject(clickhouse, "env")
 	for _, binding := range []string{"LONGHORN_CLICKHOUSE_RESUME_SOURCE", "LONGHORN_CLICKHOUSE_RESUME_DIGEST"} {
