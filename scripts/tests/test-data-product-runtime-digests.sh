@@ -61,6 +61,7 @@ while (($#)); do
     --runtime-digest) actual+=("$2"); shift 2 ;;
     --probe-runtime-digest) actual_probe+=("$2"); shift 2 ;;
     --image-digest) [[ "$2" == "$index" ]] || exit 93; shift 2 ;;
+    --deployment-id) [[ "$2" == 100-1 ]] || exit 93; shift 2 ;;
     --context|--domain|--chart-digest|--root-digest|--root-verify-file) shift 2 ;;
     *) exit 94 ;;
   esac
@@ -89,7 +90,7 @@ run_case() {
   (
     cd "$scratch"
     PATH="${scratch}/bin:$PATH" DPC_RUNTIME_DIGEST="$legacy_runtime" \
-      PLATFORM_MANIFEST_DIGEST="$index" REGISTRY_FAILURE="$registry_failure" \
+      PLATFORM_MANIFEST_DIGEST="$index" REGISTRY_FAILURE="$registry_failure" GITHUB_RUN_ID=100 GITHUB_RUN_ATTEMPT=1 \
       PROBE_REGISTRY_FAILURE="$probe_registry_failure" \
       bash -e -o pipefail verify.sh
   ) >"${scratch}/stdout" 2>"${scratch}/stderr" || result=$?

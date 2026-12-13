@@ -707,4 +707,4 @@ runs:
           --context admin@prod --domain "${domain}" \
           --image-digest "${image_digest}" "${runtime_args[@]}" \
           --chart-digest "${chart_digest}" --root-digest "${PLATFORM_MANIFEST_DIGEST}" \
-          --root-verify-file "${root_verify_file}"
+          --root-verify-file "${root_verify_file}" --deployment-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"

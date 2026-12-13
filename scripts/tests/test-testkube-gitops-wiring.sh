@@ -120,31 +120,12 @@ yq -N -o=json '
 ' >/dev/null
 kubectl kustomize "k8s/$test_path" >"$scratch/apps.yaml"
 
-yq -N -o=json 'select(.kind == "CronJob")' "$scratch/apps.yaml" |
-  jq -es '
-    length == 1 and
-    (.[0].spec | .concurrencyPolicy == "Forbid" and .jobTemplate.spec.backoffLimit == 0
-      and (.jobTemplate.spec.template.spec |
-        .serviceAccountName == "platform-data-product-trigger" and .automountServiceAccountToken == false
-        and ([.volumes[].projected.sources[].serviceAccountToken? | select(. != null)] ==
-          [{"path":"token","expirationSeconds":600}])
-        and .containers[0].volumeMounts == [{"name":"kubernetes-api","mountPath":"/var/run/flux-reader","readOnly":true}]))' >/dev/null
-yq -N -o=json 'select(.kind == "Role")' "$scratch/apps.yaml" |
-  jq -es '
-    length == 1 and (.[0] | .metadata.namespace == "flux-system" and
-      .rules == [{"apiGroups":["kustomize.toolkit.fluxcd.io"],"resources":["kustomizations"],
-        "resourceNames":["apps-tests"],"verbs":["get"]}])' >/dev/null
-test -z "$(yq -N 'select(.kind == "TestTrigger") | .metadata.name' "$scratch/apps.yaml")"
-
-trigger_flags=$(yq -N -o=json 'select(.kind == "CronJob") | .spec.jobTemplate.spec.template.spec.containers[0].env' "$scratch/apps.yaml")
-declaration=k8s/bases/infrastructure/controllers/khoist
-domain=$(yq -er '.data.domain' k8s/clusters/prod/bootstrap/config-map.yaml)
-releases=$(yq -r '.spec.values.demoProduct.ksailReleases.enabled // false' "$declaration/helm-release.yaml")
-publisher=$(yq -r '([.spec.template.spec.containers[0].env[] | select(.name == "PUBLISHER_PREFLIGHT_ENABLED") | .value] | .[0]) // "false"' \
-  "$declaration/deployment-publisher-review.yaml")
-jq -e --arg domain "$domain" --arg releases "$releases" --arg publisher "$publisher" '
-  from_entries | .PLATFORM_DOMAIN == $domain and .KSAIL_RELEASES == $releases and .PUBLISHER_REVIEW == $publisher
-' <<<"$trigger_flags" >/dev/null
+test "$(yq -N 'select(.kind == "TestWorkflow") | .metadata.name' "$scratch/apps.yaml")" = platform-data-product-e2e
+test -z "$(yq -N 'select(.kind == "CronJob" or .kind == "TestTrigger" or .metadata.name == "platform-data-product-trigger") | .metadata.name' "$scratch/apps.yaml")"
+deploy_probe=$(yq -er '.runs.steps[] | select(.name == "Verify the deployed data product UI release") | .run' \
+  .github/actions/deploy-prod/action.yml)
+[[ "$deploy_probe" == *'./scripts/verify-data-product-rollout.sh'* &&
+  "$deploy_probe" == *'--deployment-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"'* ]]
 
 kubectl kustomize k8s/bases/apps/tests/data-product >"$scratch/manual.yaml"
 test "$(yq -N 'select(.kind == "TestWorkflow") | .metadata.name' "$scratch/manual.yaml")" = platform-data-product-e2e
@@ -158,7 +139,5 @@ yq -N -er '.data["data-product-http.sh"] | select(tag == "!!str" and length > 0)
 # This also validates the executable form of the ConfigMap mounted by Testkube.
 bash -n "$scratch/data-product-http.sh"
 shellcheck "$scratch/data-product-http.sh"
-cron_args='.spec.jobTemplate.spec.template.spec.containers[0].args[0]'
-yq -N -er "select(.kind == \"CronJob\") | $cron_args" "$scratch/apps.yaml" >"$scratch/submit.sh"
-shellcheck --shell sh "$scratch/submit.sh"
+shellcheck scripts/verify-data-product-rollout.sh
 printf 'PASS: four Flux test stages, one automatic production trigger, and an isolated Actions entry point\n'
