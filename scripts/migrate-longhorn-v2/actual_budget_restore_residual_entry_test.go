@@ -38,6 +38,9 @@ func TestActualBudgetResidualWorkflowEntry(t *testing.T) {
 				"LONGHORN_V2_OPERATION=" + observeActualBudgetResidualOperation,
 				"LONGHORN_V2_CONFIRM=" + observeActualBudgetResidualOperation + ":401:" + strings.Repeat("b", 40),
 			}
+			if coverDir := os.Getenv("GOCOVERDIR"); coverDir != "" {
+				cmd.Env = append(cmd.Env, "GOCOVERDIR="+coverDir)
+			}
 			log, err := cmd.CombinedOutput()
 			if err == nil || strings.TrimSpace(string(log)) != test.want {
 				t.Fatalf("entrypoint output = %q, err = %v, want %q and nonzero exit", log, err, test.want)
