@@ -12,6 +12,19 @@ mkdir -p scripts "$(dirname "$policy")" k8s/clusters/{base,local,prod} k8s/apps/
 cp "$root/scripts/validate-workload-overlays.sh" scripts/
 cp "$root/$policy" "$policy"
 
+real_ksail=$(command -v ksail)
+export PLATFORM_TEST_KSAIL_BINARY="$real_ksail"
+export PLATFORM_TEST_KSAIL_ARGUMENTS="$scratch/ksail-args.log"
+mkdir bin
+cat >bin/ksail <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$@" >>"$PLATFORM_TEST_KSAIL_ARGUMENTS"
+exec "$PLATFORM_TEST_KSAIL_BINARY" "$@"
+BASH
+chmod 700 bin/ksail
+export PATH="$scratch/bin:$PATH"
+
 cat >ksail.yaml <<'YAML'
 apiVersion: ksail.io/v1alpha1
 kind: Cluster
@@ -25,7 +38,9 @@ spec:
     sourceDirectory: k8s
     kustomizationFile: clusters/local
 YAML
-yq '.spec.workload.kustomizationFile = "clusters/prod"' ksail.yaml >ksail.prod.yaml
+# Exercise explicit offline policy selection with admission disabled in the production fixture.
+yq '.spec.workload.kustomizationFile = "clusters/prod" | .spec.cluster.policyEngine = "None"' \
+  ksail.yaml >ksail.prod.yaml
 for overlay in local prod; do
   cat >"k8s/clusters/$overlay/kustomization.yaml" <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -74,6 +89,10 @@ done
 
 if ! bash scripts/validate-workload-overlays.sh >pinned.log 2>&1; then
   cat pinned.log >&2
+  exit 1
+fi
+if [[ $(grep -cFx -- '--kyverno-policies=true' "$PLATFORM_TEST_KSAIL_ARGUMENTS" || true) != 2 ]]; then
+  echo 'CI must explicitly enable Kyverno for both overlays.' >&2
   exit 1
 fi
 cmp -s "$root/$policy" "$policy"

@@ -46,5 +46,6 @@ resources:
 YAML
 
 for config in "${configs[@]}"; do
-  ksail --config "$config" workload validate --require-flux-workloads
+  # CI selects its own policy evaluation independently of cluster admission.
+  ksail --config "$config" workload validate --require-flux-workloads --kyverno-policies=true
 done
