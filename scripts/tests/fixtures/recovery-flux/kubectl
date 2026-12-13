@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == --kubeconfig && "$3" =~ ^--request-timeout=(12|300)s$ && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE ]]
+identity=$(jq -er '.["current-context"]' "$2")
+target=${identity%-worker}
+[[ "$identity" == "$target-worker" && $(<"${2%/*}/client.key") == 'synthetic worker client key' ]]
+fixture="${BASH_SOURCE[0]%/*}/../flux-$target"
+shift 3
+denied() {
+  printf '%s\n' 'denied by platform-recovery-flux-hold: Platform recovery permits only the suspended root Kustomization' >&2
+  exit 1
+}
+case "$*" in
+  'get namespace kube-system -o json')
+    printf '%s\n' '{"metadata":{"name":"kube-system","uid":"12345678-4321-4321-4321-1234567890ab"},"status":{"phase":"Active"}}'
+    ;;
+  'get namespace flux-system --ignore-not-found -o name')
+    if [[ -d "$fixture" ]]; then printf '%s\n' namespace/flux-system; fi
+    ;;
+  'create namespace flux-system') mkdir "$fixture" ;;
+  'create -f -')
+    obj=$(jq -c .)
+    case $(jq -er .kind <<<"$obj") in
+      ValidatingAdmissionPolicy)
+        jq -e '.spec.failurePolicy=="Fail" and
+          .spec.matchConstraints.resourceRules==[{apiGroups:["kustomize.toolkit.fluxcd.io"],apiVersions:["*"],
+            operations:["CREATE","UPDATE"],resources:["kustomizations"],scope:"Namespaced"}] and
+          (.spec.validations[0].expression|contains("object.spec.suspend"))' <<<"$obj" >"$fixture/hold"
+        ;;
+      ValidatingAdmissionPolicyBinding)
+        jq -e '.spec.policyName=="platform-recovery-flux-hold" and .spec.validationActions==["Deny"]' <<<"$obj" >"$fixture/binding"
+        ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  'create -f '*'/operator.json')
+    [[ -s "$fixture/hold" && -s "$fixture/binding" ]]
+    jq -ce '.items[]|select(.kind=="Deployment")' "$3" >"$fixture/operator"
+    ;;
+  'wait --for='*' --timeout=90s crd/fluxinstances.fluxcd.controlplane.io'|'-n flux-system rollout status deployment/flux-operator --timeout=180s')
+    [[ -s "$fixture/operator" ]] ;;
+  'create --field-manager=platform-recovery -f '*'/controllers.json')
+    jq -ce 'select(.spec.sync==null and (.spec.distribution|has("artifact")|not))' "$4" >"$fixture/controllers"
+    ;;
+  'wait --for='*' --timeout=180s crd/kustomizations.kustomize.toolkit.fluxcd.io crd/ocirepositories.source.toolkit.fluxcd.io'|'-n flux-system wait --for=create --timeout=180s deployment/source-controller deployment/kustomize-controller deployment/helm-controller deployment/notification-controller')
+    [[ -s "$fixture/controllers" ]] ;;
+  '-n flux-system get deployments -o json')
+    jq -nc --slurpfile instance "$fixture/controllers" --slurpfile operator "$fixture/operator" '
+      {items:($operator+[$instance[0].spec.kustomize.patches[] | .target.name as $name | (.patch|fromjson) as $patch |
+          {metadata:{name:$name},spec:{replicas:([$patch[]|select(.path=="/spec/replicas")|.value]|last // 1),
+           template:{spec:{containers:[{image:([$patch[]|select(.path=="/spec/template/spec/containers/0/image")|.value]|last)}]}}}}])}
+    '
+    ;;
+  'create --dry-run=server -f -')
+    [[ -s "$fixture/binding" && ! -e "$fixture/source" ]]
+    readarray -t probe < <(jq -r '.metadata.name,.spec.suspend' )
+    case "${probe[*]}" in
+      'flux-system true') touch "$fixture/allowed" ;;
+      'flux-system false') touch "$fixture/held"; denied ;;
+      'another-root true') touch "$fixture/only-root"; denied ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  'apply --server-side --field-manager=platform-recovery -f '*'/sync.json')
+    [[ -e "$fixture/allowed" && -e "$fixture/held" && -e "$fixture/only-root" ]]
+    jq -ce 'select(.spec.sync.kind=="OCIRepository" and .spec.sync.path=="./clusters/prod") |
+      .spec.sync.url as $url | (.spec.kustomize.patches[-2].patch | fromjson) as $patch |
+      select((.spec.kustomize.patches[-1].patch|fromjson)==[{op:"add",path:"/spec/suspend",value:true}]) |
+      {url:$url,ref:$patch[0].value,verify:$patch[1].value}
+    ' "$5" >"$fixture/source"
+    ;;
+  '-n flux-system wait --for=create --timeout=180s ocirepositories.source.toolkit.fluxcd.io/flux-system kustomizations.kustomize.toolkit.fluxcd.io/flux-system'|'-n flux-system wait --for=condition=Ready --timeout=240s ocirepositories.source.toolkit.fluxcd.io/flux-system')
+    [[ -s "$fixture/source" ]] ;;
+  '-n flux-system get ocirepositories.source.toolkit.fluxcd.io/flux-system -o json')
+    jq -ce --arg target "$target" '
+      {kind:"OCIRepository",metadata:{name:"flux-system",namespace:"flux-system",generation:1},spec:.,status:{observedGeneration:1,artifact:{revision:
+        (if $target=="dr-mirror-drift" then "sha256:"+("0"*64) else .ref.digest end)},
+        conditions:[{type:"Ready",status:"True",observedGeneration:1},{type:"SourceVerified",status:"True",observedGeneration:1}]}}
+    ' "$fixture/source"
+    ;;
+  '-n flux-system get kustomizations.kustomize.toolkit.fluxcd.io/flux-system -o json')
+    printf '%s\n' '{"kind":"Kustomization","metadata":{"name":"flux-system","namespace":"flux-system"},"spec":{"suspend":true,"path":"./clusters/prod","sourceRef":{"kind":"OCIRepository","name":"flux-system"}}}'
+    ;;
+  '-n flux-system patch kustomizations.kustomize.toolkit.fluxcd.io/flux-system --dry-run=server --type=merge -p {"spec":{"suspend":false}}')
+    touch "$fixture/post-held"
+    denied ;;
+  *) exit 2 ;;
+esac

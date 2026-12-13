@@ -61,9 +61,34 @@ BASH
 chmod 700 "$temp/bin/verify-recovery-target"
 verifier_digest=$(digest "$temp/bin/verify-recovery-target")
 cp "$temp/bin/verify-recovery-target" "$media/blobs/sha256/$verifier_digest"
-jq -nc --arg root "$root_digest" --arg source "$(digest "$media/platform-source.tar")" --arg verifier "$verifier_digest" '
+flux_kubectl="$root/scripts/tests/fixtures/recovery-flux/kubectl"
+kubectl_digest=$(digest "$flux_kubectl")
+cp "$flux_kubectl" "$media/blobs/sha256/$kubectl_digest"
+for component in flux-operator helm-controller kustomize-controller notification-controller source-controller; do
+  printf '%s\n' "$component" >"$temp/image"
+  sha=$(digest "$temp/image")
+  cp "$temp/image" "$media/blobs/sha256/$sha"
+  jq -nc --arg name "mirror.example.invalid/dr/$component" --arg sha "$sha" '{kind:"image",name:$name,sha256:$sha}'
+done >"$temp/images.jsonl"
+jq -ncS --slurpfile images "$temp/images.jsonl" '
+  ($images | map({key:(.name|split("/")|last),value:(.name+"@sha256:"+.sha256)}) | from_entries) as $map
+  | {schema:1,mirror:"oci://mirror.example.invalid/dr/manifests",
+     controller_images:($map|del(.["flux-operator"])),
+     verify:{provider:"cosign",matchOIDCIdentity:[{issuer:"fixture-issuer",subject:"fixture-subject"}]},
+     operator:{apiVersion:"v1",kind:"List",items:[
+       {apiVersion:"apps/v1",kind:"Deployment",metadata:{name:"flux-operator",namespace:"flux-system"},
+        spec:{template:{spec:{containers:[{image:$map["flux-operator"]}]}}}}]},
+     instance:{apiVersion:"fluxcd.controlplane.io/v1",kind:"FluxInstance",metadata:{name:"flux",namespace:"flux-system"},
+       spec:{distribution:{version:"2.9.6",artifact:"oci://unpinned.example.invalid/latest"},
+             cluster:{networkPolicy:true},components:($map|del(.["flux-operator"])|keys),kustomize:{patches:[]}}}}
+' >"$temp/flux-bootstrap.json"
+flux_digest=$(digest "$temp/flux-bootstrap.json")
+cp "$temp/flux-bootstrap.json" "$media/blobs/sha256/$flux_digest"
+jq -nc --arg root "$root_digest" --arg source "$(digest "$media/platform-source.tar")" --arg verifier "$verifier_digest" \
+  --arg flux "$flux_digest" --arg kubectl "$kubectl_digest" --slurpfile images "$temp/images.jsonl" '
   {schema:1,git_commit:("a"*40),root_manifest_digest:("sha256:"+$root),source_bundle_sha256:$source,
-   artifacts:[{kind:"oci",name:"fixture",sha256:$root},{kind:"tool",name:"verify-recovery-target",sha256:$verifier}]}
+   artifacts:([{kind:"oci",name:"fixture",sha256:$root},{kind:"tool",name:"verify-recovery-target",sha256:$verifier},
+               {kind:"tool",name:"kubectl",sha256:$kubectl},{kind:"trust",name:"flux-bootstrap.json",sha256:$flux}]+$images)}
 ' >"$source/platform-artifacts.json"
 cat >"$source/mail-backup.json" <<'JSON'
 {"apiVersion":"velero.io/v1","kind":"Backup","metadata":{"name":"fixture","namespace":"velero","uid":"fixture-backup"},"spec":{"storageLocation":"default"},"status":{"phase":"Completed","completionTimestamp":"2026-12-13T09:30:01Z"}}
@@ -205,7 +230,8 @@ BASH
     [[ $(cat "$temp/kms-receipt") == KMS_ENVIRONMENT_CHECKED && ! -e "$volatile/fixture-output" ]]
   done
   printf 'Isolated recovery credential handoff checks passed.\n'
-  bash "$root/scripts/tests/test-recovery-execute.sh" "$trust" "$temp/first" "$cutoff" "$media" "$generation" "$volatile" "$temp/bin/verify-recovery-target"
+  bash "$root/scripts/tests/test-recovery-execute.sh" "$trust" "$temp/first" "$cutoff" "$media" "$generation" "$volatile" \
+    "$temp/bin/verify-recovery-target" "$flux_kubectl"
   if [[ ${RECOVERY_BOOTSTRAP_TEST:-0} == 1 ]]; then
     bash "$root/scripts/tests/test-bootstrap-recovery-target.sh" \
       "$source" "$temp/signer" "$cutoff" "$snapshot" "$id" "$volatile" "$trust/signer.pem"

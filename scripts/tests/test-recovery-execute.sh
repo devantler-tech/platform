@@ -3,9 +3,10 @@
 set -euo pipefail
 umask 077
 
-[[ $# == 7 ]] || exit 2
+[[ $# == 8 ]] || exit 2
 trust=$1 candidate=$2 cutoff=$3 media=$4 generation=$5 volatile=$6
 verifier=$7
+flux_kubectl=$8
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
 temp=$(mktemp -d "${TMPDIR:-/var/tmp}/executor-test.XXXXXXXX")
 trap 'rm -rf -- "$temp"' EXIT
@@ -27,7 +28,11 @@ expect_failure() {
     printf 'unexpected execution result\n' >&2
     exit 1
   fi
-  [[ $(cat "$temp/response") == "$expected" ]]
+  if [[ $(cat "$temp/response") != "$expected" ]]; then
+    printf 'unexpected synthetic execution status, expected %s\n' "$expected" >&2
+    jq -ce '{status,reason}' "$temp/response" >&2 || :
+    exit 1
+  fi
 }
 
 setup dr-confirmed
@@ -40,6 +45,7 @@ fi
 
 mkdir "$temp/bin"
 cp -- "$verifier" "$temp/bin/verify-recovery-target"
+cp -- "$flux_kubectl" "$temp/bin/kubectl"
 cat >"$temp/bin/date" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -160,6 +166,12 @@ printf '\n' >>"$runner/target.json"
 expect_failure "$authorization"
 prepare
 target_unverified='{"status":"refused","reason":"target_unverified"}'
+bash "$root/scripts/recovery-kubeconfig.sh" "$staged/target.json" worker >"$staged/restore-api/kubeconfig"
+flux_status=$(env "PATH=$temp/bin:$PATH" "TMPDIR=$volatile" bash "$root/scripts/stage-recovery-flux.sh" "$target" \
+  "$generation" "$candidate" "$media" "$staged/target.json" "$staged/restore-api/kubeconfig" --check) ||
+  { printf '%s\n' "$flux_status" >&2; exit 1; }
+[[ "$flux_status" == RECOVERY_FLUX=MEDIA_VERIFIED && ! -d "$temp/flux-$target" ]]
+rm "$staged/restore-api/kubeconfig"
 printf '\n' >>"$temp/bin/verify-recovery-target"
 expect_failure "$target_unverified"
 cp -- "$verifier" "$temp/bin/verify-recovery-target"
@@ -169,6 +181,11 @@ chmod 600 "$staged/restore-api/client.key"
 touch "$temp/deny-target"
 expect_failure "$target_unverified"
 rm "$temp/deny-target"
+printf '\n' >>"$temp/bin/kubectl"
+expect_failure '{"status":"refused","reason":"flux_media_unverified"}'
+cp -- "$flux_kubectl" "$temp/bin/kubectl"
+[[ ! -d "$temp/flux-$target" ]]
+rm "$temp/target-reads"
 [[ ! -e "$temp/kms-calls" ]]
 [[ ! -e "$runner/state/receipt.json" && ! -e "$temp/target-reads" ]]
 date -u -d '1 second ago' +%s >"$temp/worker-expiry"
@@ -194,6 +211,7 @@ jq -e '.status == "restored_isolated"' "$runner/state/receipt.json" >/dev/null
 [[ ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 2 ]]
 [[ $(wc -l <"$temp/target-reads") -eq 2 ]]
+[[ -f "$temp/flux-dr-confirmed/post-held" ]]
 
 setup dr-interrupted
 prepare
@@ -205,5 +223,16 @@ jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
 [[ ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 3 ]]
 [[ $(wc -l <"$temp/target-reads") -eq 3 ]]
+[[ -f "$temp/flux-dr-interrupted/post-held" ]]
+
+setup dr-mirror-drift
+prepare
+sign "$start" "$end" "$target"
+expect_failure "$held"
+expect_failure "$held"
+jq -e '.status == "running"' "$runner/state/receipt.json" >/dev/null
+[[ -f "$temp/flux-dr-mirror-drift/source" && ! -e "$temp/flux-dr-mirror-drift/post-held" &&
+   ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
+[[ $(wc -l <"$temp/kms-calls") -eq 4 ]]
 [[ -z $(find "$volatile" -maxdepth 1 -name 'recovery-run.*' -print) ]]
-printf 'Recovery executor approval, secret handoff and safe retry checks passed.\n'
+printf 'Recovery executor approval, suspended Flux staging, digest readback and safe retry checks passed.\n'

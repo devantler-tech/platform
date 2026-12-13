@@ -266,28 +266,53 @@ The runner's operator can invoke these generation preparation commands
 without GitHub Actions. Recovery authorization applies before `open` uses
 AWS KMS. The incident owner authorizes cluster restore and mail activation.
 
-## Render the pinned Flux bootstrap
+## Stage Flux with workload reconciliation suspended
 
-The recovery runner can render a FluxInstance from the existing production
-overlay with the approved mirror and the signed generation's OCI digest.
-Use pinned `kubectl`, `yq` and `jq` from the recovery bundle. The renderer
-performs offline admission and writes only the declarative FluxInstance.
-It preserves the production Cosign policy and suspends the root
-Kustomization from its first reconciliation.
+Render the Platform-pinned Flux Operator chart for `flux-system` with
+CRDs included, test hooks skipped, and `web.enabled=false`. Use the
+reviewed chart already preserved with the generation. The private
+read-only mirror must serve the approved root OCI artifact, its Cosign
+signature, and the five controller and operator images by digest. Create
+`images.json` with keys `flux-operator`, `source-controller`,
+`kustomize-controller`, `helm-controller` and `notification-controller`.
+Each value is the exact mirrored `repository@sha256:…` reference.
 
 ```sh
-bash scripts/render-recovery-flux.sh "$TRUST" "$CANDIDATE" "$CUTOFF_UTC" \
-  "$GENERATION_SHA256" "$BOOTSTRAP_MEDIA" "$APPROVED_OCI_MIRROR" > recovery-flux.json
+helm template flux-operator "$REVIEWED_OPERATOR_CHART" --namespace flux-system \
+  --include-crds --skip-tests --set web.enabled=false > recovery-operator.yaml
+bash scripts/package-recovery-flux.sh recovery-operator.yaml "$APPROVED_OCI_MIRROR" \
+  images.json > flux-bootstrap.json
 ```
 
-The runner uses this with the reviewed isolated target, booted with GitOps
-disabled until this FluxInstance is installed. It keeps Flux's root suspended
-until the target and its external traffic controls pass readback. The first
-reconcile must read the signed digest from the approved mirror. Mirror
-availability, Flux's offline signature trust inputs, and the isolated target
-with its rendered controls are acceptance checks for the rebuild executor.
+Add `flux-bootstrap.json` to the immutable artifact inventory with kind
+`trust` and that exact name. Record each approved image under kind
+`image`, with the full mirrored repository, without its `@digest`, as
+the name. Record the pinned `kubectl` binary as a `tool`. The backup
+generation's independent signature binds these inputs and the root
+digest. Runtime reads the operator resources from the archived package
+and uses the Flux distribution embedded in the pinned operator image.
 
-[Flux digest references](https://fluxcd.io/flux/components/source/ocirepositories/#digest-example) · [FluxInstance customization](https://fluxoperator.dev/docs/instance/customization/)
+The executor checks this media before calling KMS. Once it records the
+restore attempt, it rechecks the cluster UID and installs an admission
+policy that permits only the explicitly suspended root Kustomization.
+It installs the native Flux Operator with a FluxInstance lacking a
+source, waits for the CRDs, and verifies that the workload controllers
+have zero replicas. It checks the admission rule with server dry runs
+before adding the root source. The root keeps the production Cosign
+publisher policy and references the approved digest. The stage requires
+`Ready` and `SourceVerified` for the current source generation, checks
+that the root is suspended and has no applied revision, and proves that
+the live root still rejects an unsuspend dry run. The signed restore
+worker runs only after those checks pass. An unexpected API or digest
+result holds the attempt for inspection.
+
+This stage grants no workload activation. A separate approval and
+validated isolation controls are required before lifting the hold.
+The first live rehearsal must exercise the mirror, including Cosign
+trust availability and the provider network policy. A signed digest alone
+cannot make those dependencies available during an outage.
+
+[Flux digest references](https://fluxcd.io/flux/components/source/ocirepositories/#digest-example) · [FluxInstance customization](https://fluxoperator.dev/docs/instance/customization/) · [Kubernetes admission policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)
 
 ## Candidate inputs
 

@@ -12,7 +12,7 @@ trap 'refuse executor_error' ERR
 [[ $# == 6 ]] || refuse runner_configuration
 trust=$1 candidate=$2 cutoff=$3 media=$4 runner=$5 generation=$6
 [[ "$generation" =~ ^[0-9a-f]{64}$ ]] || refuse runner_configuration
-script_dir=${BASH_SOURCE[0]%/*}
+script_dir=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
 for tool in jq openssl sha256sum stat date cmp flock sync timeout awk; do
   command -v "$tool" >/dev/null || refuse runner_configuration
 done
@@ -177,6 +177,9 @@ rmdir -- "$workspace/target-api"
 worker_config="$workspace/restore-api/kubeconfig"
 bash "$script_dir/recovery-kubeconfig.sh" "$workspace/target.json" worker >"$worker_config" \
   </dev/null 3>&- 9>&- || refuse target_unverified
+flux_media=$("${private_environment[@]}" bash "$script_dir/stage-recovery-flux.sh" "$target" "$generation" \
+  "$candidate" "$media" "$workspace/target.json" "$worker_config" --check </dev/null 3>&- 9>&-) || refuse flux_media_unverified
+[[ "$flux_media" == RECOVERY_FLUX=MEDIA_VERIFIED ]] || refuse flux_media_unverified
 
 aws_environment=("${private_environment[@]}" AWS_SHARED_CREDENTIALS_FILE=/dev/null "AWS_CONFIG_FILE=$workspace/aws.config")
 credential_source=$("${aws_environment[@]}" aws --profile "$profile" configure get credential_source 3>&- 9>&-) || refuse machine_identity
@@ -211,7 +214,13 @@ if ((now >= deadline)); then
   exit 1
 fi
 if ! "${private_environment[@]}" timeout --kill-after=15s "$((deadline - now))s" \
-  bash "$workspace/restore-worker" "$target" "$generation" "$candidate" "$media" "$workspace/handoff" "$result" "$workspace/target.json" "$worker_config" \
+  bash -c '
+    stage=$1 worker=$2
+    shift 2
+    [[ $(bash "$stage" "$1" "$2" "$3" "$4" "$7" "$8") == RECOVERY_FLUX=STAGED_SUSPENDED ]] || exit 1
+    exec bash "$worker" "$@"
+  ' _ "$script_dir/stage-recovery-flux.sh" "$workspace/restore-worker" \
+  "$target" "$generation" "$candidate" "$media" "$workspace/handoff" "$result" "$workspace/target.json" "$worker_config" \
   </dev/null >/dev/null 3>&- 9>&- ||
   ! canonical_json "$result" 1024 ||
   ! jq -e --arg target "$target" --arg generation "$generation" '
