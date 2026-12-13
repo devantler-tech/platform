@@ -16,6 +16,30 @@ mkdir -p "$runner/state" "$media/blobs/sha256" "$trust" "$temp/bin" "$temp/provi
   "$temp/render-a" "$temp/render-b" "$temp/render-refused"
 cp -R "$origin" "$temp/source"
 cp -- "$fixture/"{ksail,hcloud,kubectl,verify-recovery-target} "$temp/bin/"
+cat >"$temp/bin/recovery-image-import" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/../provider"
+[[ ! -v HCLOUD_TOKEN && ! -v TALOSCONFIG && ! -v KUBECONFIG && $(stat -f -c '%T' "$HOME") == tmpfs ]]
+if ( : <&4 ) 2>/dev/null; then exit 2; fi
+case "$1" in
+  lease)
+    [[ $# == 5 && "$2" == dr-fixture && "$3" == 10.77.0.9 && $(<"$4") == 'synthetic Talos credential' &&
+       $(stat -f -c '%T' "$(dirname "$5")") == tmpfs ]]
+    printf 'synthetic limited Talos credential' >"$5"
+    jq -nc --arg target "$2" --argjson expires "$(date -u -d '45 minutes' +%s)" '
+      {schema:1,target_id:$target,expires_at_epoch:$expires,talos_ca_sha256:("a"*64)}'
+    ;;
+  import)
+    [[ $# == 9 && "$RECOVERY_IMAGE_IMPORT_APPROVED" == yes &&
+       $(<"$9") == 'synthetic limited Talos credential' && $(stat -f -c '%T' "$9") == tmpfs ]]
+    printf '%s\n' import >>"$fixture/image-imports"
+    jq -nc --arg gen "$3" --slurpfile permit "$5" \
+      '{generation_sha256:$gen,image_count:($permit[0].image_refs|length),status:"target_images_cached"}'
+    ;;
+  *) exit 2 ;;
+esac
+BASH
 chmod 700 "$temp/bin/"*
 openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
   -subj /CN=synthetic-broker-issuer -keyout "$temp/provider/ca.key" -out "$temp/provider/ca.pem" 2>/dev/null
@@ -65,7 +89,7 @@ jq -e '
 printf '%s\n' 'synthetic OCI manifest' >"$temp/manifest.blob"
 oci=$(digest "$temp/manifest.blob")
 cp -- "$temp/manifest.blob" "$media/blobs/sha256/$oci"
-for tool in ksail hcloud kubectl verify-recovery-target; do
+for tool in ksail hcloud kubectl verify-recovery-target recovery-image-import; do
   sha=$(digest "$temp/bin/$tool")
   cp -- "$temp/bin/$tool" "$media/blobs/sha256/$sha"
   jq -nc --arg name "$tool" --arg sha "$sha" '{kind:"tool",name:$name,sha256:$sha}'
@@ -106,7 +130,7 @@ bootstrap() {
 }
 dispatch() {
   printf '%s\n' "$generation" | env "PATH=$temp/bin:$PATH" KUBECONFIG=synthetic-untrusted TALOSCONFIG=synthetic-untrusted \
-    RECOVERY_HETZNER_CALLS_APPROVED="$1" bash "$root/scripts/recovery-request.sh" \
+    RECOVERY_HETZNER_CALLS_APPROVED="$1" RECOVERY_IMAGE_IMPORT_APPROVED="${2:-no}" bash "$root/scripts/recovery-request.sh" \
       "$trust" "$temp/first" "$cutoff" "$media" "$runner" --run
 }
 dispatch_refuses() {
@@ -176,6 +200,8 @@ rm "$temp/provider/replace-csr"
 mv -- "$temp/provider/created" "$temp/created-csr"
 mv -- "$temp/provider/rbac" "$temp/rbac-csr"
 mv -- "$runner/state/bootstrap" "$temp/csr-journal"
+jq -cjS '.schema=2 | .image_handoff=true' "$temp/accepted-plan" >"$runner/bootstrap.json"
+sign "$temp/approver" "$runner/bootstrap.sig" "$runner/bootstrap.json"
 target_staged="{\"status\":\"target_staged\",\"generation_sha256\":\"$generation\"}"
 [[ $(dispatch yes 4< <(printf '%064d\n' 0)) == "$target_staged" ]]
 created="$volatile/bootstrap-$target"
@@ -192,9 +218,36 @@ calls=$(wc -l <"$temp/provider/reads")
 [[ $(bootstrap yes 2>&1) == RECOVERY_BOOTSTRAP=STAGED ]]
 [[ $(dispatch no 4<&-) == "$target_staged" ]]
 [[ $(wc -l <"$temp/provider/reads") -eq "$calls" ]]
+lease="$created/image-api/talosconfig"
+[[ $(<"$lease") == 'synthetic limited Talos credential' && $(stat -f -c '%T' "$lease") == tmpfs &&
+   $(stat -c '%a:%h' "$lease") == 600:1 ]]
+jq -ncjS --arg digest "$generation" --arg config "$(digest "$created/target.json")" --arg target "$target" \
+  --arg start "$(date -u -d '1 minute ago' +'%Y-%m-%dT%H:%M:%SZ')" --arg end "$(date -u -d '10 minutes' +'%Y-%m-%dT%H:%M:%SZ')" '
+  {operation:"import_recovery_images",schema:1,target_id:$target,generation_sha256:$digest,target_config_sha256:$config,
+   not_before:$start,expires_at:$end,node_name:($target+"-worker-1"),node_uid:"92345678-4321-4321-4321-1234567890ab",
+   node_ip:"10.77.0.20",architecture:"amd64",talos_ca_sha256:("a"*64),
+   image_refs:["mirror.example.invalid/dr/openbao@sha256:"+("a"*64),"mirror.example.invalid/dr/stalwart@sha256:"+("b"*64)]}
+' >"$runner/images.json"
+sign "$temp/approver" "$runner/images.sig" "$runner/images.json"
+dispatch_refuses '{"status":"refused","reason":"image_import_approval_required"}' no 4<&-
+[[ -s "$lease" && ! -e "$temp/provider/image-imports" ]]
+cp -- "$runner/images.json" "$temp/accepted-images"
+jq -cjS '.talos_ca_sha256=("b"*64)' "$temp/accepted-images" >"$runner/images.json"
+sign "$temp/approver" "$runner/images.sig" "$runner/images.json"
+dispatch_refuses '{"status":"refused","reason":"image_credential_unavailable"}' no yes 4<&-
+[[ -s "$lease" && ! -e "$temp/provider/image-imports" ]]
+cp -- "$temp/accepted-images" "$runner/images.json"
+sign "$temp/approver" "$runner/images.sig" "$runner/images.json"
+cache="{\"status\":\"images_staged\",\"generation_sha256\":\"$generation\"}"
+[[ $(dispatch no yes 4<&-) == "$cache" && ! -e "$lease" && $(wc -l <"$temp/provider/image-imports") -eq 1 ]]
+[[ $(dispatch no yes 4<&-) == "$cache" && ! -e "$lease" && $(wc -l <"$temp/provider/image-imports") -eq 1 &&
+   $(wc -l <"$temp/provider/reads") -eq "$calls" ]]
+mv -- "$created/image-api" "$created/held-image-api"
+dispatch_refuses "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\"}" no yes 4<&-
+mv -- "$created/held-image-api" "$created/image-api"
 printf '\n' >>"$created/target.json"
 expect_fail REVIEW_REQUIRED yes
 dispatch_refuses "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\"}" yes 4<&-
 [[ $(wc -l <"$temp/provider/created") -eq 1 ]]
 rm -rf -- "$created"
-printf 'Native recovery bootstrap rendered private config, refused provider drift and staged the exact target binding.\n'
+printf 'Native recovery bootstrap validated the private target and consumed the volatile image lease once.\n'

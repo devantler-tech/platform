@@ -48,9 +48,9 @@ flock -n 8 || hold in_progress
 # An installed signature completes operator publication of a permit. The
 # worker, rather than file presence, determines whether that permit is valid.
 approval() {
-  local name=$1
+  local name=$1 limit=${2:-4096}
   if ! exists "$runner/$name.json" && ! exists "$runner/$name.sig"; then return 1; fi
-  if ! regular "$runner/$name.json" 4096 || ! regular "$runner/$name.sig" 1024; then
+  if ! regular "$runner/$name.json" "$limit" || ! regular "$runner/$name.sig" 1024; then
     refuse approval_incomplete
   fi
 }
@@ -144,9 +144,38 @@ if [[ "$bootstrap" == target_staged ]]; then
   private "$cold" && private "$staged" && regular "$staged/target.json" 8192 &&
     [[ $(digest "$staged/target.json") == "$(<"$cold/target.sha256")" ]] ||
     hold operator_review_required
+  images=absent
+  if exists "$cold/image-handoff"; then
+    regular "$cold/image-handoff" 16 && [[ $(<"$cold/image-handoff") == required ]] || hold operator_review_required
+    private "$staged/image-api" || hold operator_review_required
+    if approval images 8192; then
+      [[ ${RECOVERY_IMAGE_IMPORT_APPROVED:-} == yes ]] || refuse image_import_approval_required
+      result=$(bash "$root/stage-recovery-images.sh" "$trust" "$candidate" "$generation" "$media" "$runner" --from-bootstrap \
+        </dev/null 3>&- 4<&- 8>&-) || {
+          case "$result" in
+            'RECOVERY_IMAGES=REFUSED stage=lease') refuse image_credential_unavailable ;;
+            'RECOVERY_IMAGES=REFUSED stage=lock') hold in_progress ;;
+            *) refuse image_staging_refused ;;
+          esac
+        }
+      if [[ ${#result} -gt 1024 ]] || ! jq -e --arg gen "$generation" \
+        '.status=="target_images_cached" and .generation_sha256==$gen' <<<"$result" >/dev/null; then
+        refuse worker_receipt
+      fi
+      images=images_staged
+    elif approval permit; then
+      refuse image_import_approval_required
+    fi
+  elif exists "$staged/image-api"; then
+    hold operator_review_required
+  fi
   if approval permit; then
     [[ ${RECOVERY_AWS_CALLS_APPROVED:-} == yes ]] || refuse restore_provider_approval_required
     run_worker restored_held "$root/recovery-execute.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner" "$generation"
+  fi
+  if [[ "$images" == images_staged ]]; then
+    report "$images"
+    exit 0
   fi
   report target_staged
   exit 0

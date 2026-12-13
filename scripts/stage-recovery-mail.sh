@@ -217,24 +217,29 @@ bind_workload || refuse
 # supplied copy or restore command. Run without a TTY so stdin is byte-for-byte.
 remote() {
   "$kubectl" --kubeconfig "$kubeconfig" --request-timeout=0 -n "$namespace" exec -i "$pod" -c restore -- \
-    /bin/sh -euc 'test "$RECOVERY_POD_UID" = "$1"; shift; exec "$@"' recovery "$pod_uid" "$@" 3>&-
+    /bin/sh -euc "$(cat <<'VERIFY_POD'
+test "$RECOVERY_POD_UID" = "$1"; shift; exec "$@"
+VERIFY_POD
+)" recovery "$pod_uid" "$@" 3>&-
 }
 copy_file() {
-  remote /bin/sh -euc '
+  remote /bin/sh -euc "$(cat <<'COPY_FILE'
     umask 077
     set -C
     cat >"$1"
     if [ "$2" = executable ]; then chmod 500 "$1"; fi
-  ' recovery-copy "$2" "$3" <"$1" >/dev/null
+COPY_FILE
+)" recovery-copy "$2" "$3" <"$1" >/dev/null
 }
 stage=transfer
-remote /bin/sh -euc '
+remote /bin/sh -euc "$(cat <<'PREPARE_VOLUME'
   umask 077
   mountpoint -q /volume
   [ "$(stat -f -c "%T" /tools)" = tmpfs ] && [ "$(stat -f -c "%T" /tmp)" = tmpfs ]
   [ ! -e /volume/recovered-mail ] && [ ! -e /volume/.mail-incoming ]
   mkdir /volume/.mail-candidate
-' </dev/null >/dev/null || refuse
+PREPARE_VOLUME
+)" </dev/null >/dev/null || refuse
 for name in kopia restore-recovery-kopia verify-email-data-recovery; do
   copy_file "${binaries[$name]}" "/tools/$name" executable || refuse
 done
@@ -244,11 +249,12 @@ copy_file "$archive" /volume/.mail-candidate/kopia-repository.tar readonly || re
 
 stage=restore
 # Verify the staged bytes at their destination before streaming the credential.
-remote /bin/sh -euc '
+remote /bin/sh -euc "$(cat <<'VERIFY_STAGED_FILES'
   printf "%s  %s\n" "$1" /volume/.mail-candidate/generation.json "$2" /volume/.mail-candidate/platform-artifacts.json \
     "$3" /volume/.mail-candidate/kopia-repository.tar "$4" /tools/verify-email-data-recovery \
     "$5" /tools/restore-recovery-kopia "$6" /tools/kopia | sha256sum --status -c
-' recovery-hash "$generation" "$catalog_sha" "$archive_sha" "${hashes[verify-email-data-recovery]}" \
+VERIFY_STAGED_FILES
+)" recovery-hash "$generation" "$catalog_sha" "$archive_sha" "${hashes[verify-email-data-recovery]}" \
   "${hashes[restore-recovery-kopia]}" "${hashes[kopia]}" </dev/null >/dev/null || refuse
 bind_volume || refuse
 bind_workload || refuse

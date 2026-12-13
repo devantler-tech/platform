@@ -19,9 +19,10 @@ enabled() {
   local marker="$config/approve-$1"
   [[ -f "$marker" && ! -L "$marker" && $(stat -c '%u:%a:%s' "$marker") == 0:644:0 ]]
 }
-export RECOVERY_HETZNER_CALLS_APPROVED=no RECOVERY_AWS_CALLS_APPROVED=no
+export RECOVERY_HETZNER_CALLS_APPROVED=no RECOVERY_AWS_CALLS_APPROVED=no RECOVERY_IMAGE_IMPORT_APPROVED=no
 if enabled hetzner; then RECOVERY_HETZNER_CALLS_APPROVED=yes; fi
 if enabled aws; then RECOVERY_AWS_CALLS_APPROVED=yes; fi
+if enabled images; then RECOVERY_IMAGE_IMPORT_APPROVED=yes; fi
 
 request=(/bin/bash "$install/scripts/recovery-request.sh" "$incident/trust" "$incident/candidate"
   "$cutoff" "$incident/media" "$incident/runner" --run)

@@ -336,7 +336,7 @@ if ((now >= deadline)); then
   exit 1
 fi
 if ! worker_notice=$("${private_environment[@]}" timeout --kill-after=15s "$((deadline - now))s" \
-  bash -c '
+  bash -c "$(cat <<'RESTORE_WORKER'
     flux=$1 bao=$2 mail=$3 storage=$4 mail_storage=$5 credentials=$6 expiry=$7
     shift 7
     target=$1 generation=$2 candidate=$3 media=$4 handoff=$5 config=$6 kubeconfig=$7
@@ -365,7 +365,8 @@ if ! worker_notice=$("${private_environment[@]}" timeout --kill-after=15s "$((de
         "${config%/*}" "$activation_boundary" "$activation_workloads") == RECOVERY_PRIVATE_API=STAGED ]] ||
         { printf "activation_handoff\n"; exit 1; }
     fi
-  ' _ "$script_dir/stage-recovery-flux.sh" "$script_dir/stage-recovery-openbao.sh" "$script_dir/stage-recovery-mail.sh" \
+RESTORE_WORKER
+)" _ "$script_dir/stage-recovery-flux.sh" "$script_dir/stage-recovery-openbao.sh" "$script_dir/stage-recovery-mail.sh" \
   "$workspace/openbao-storage.json" "$workspace/mail-storage.json" "$workspace/openbao-handoff" "$deadline" \
   "$target" "$generation" "$candidate" "$media" "$workspace/handoff" "$workspace/target.json" "$worker_config" \
   "$activation_boundary" "$script_dir/issue-recovery-target-credentials.sh" "$activation_kubectl" "$verifier" "$activation_workloads" \

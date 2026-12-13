@@ -2,6 +2,25 @@
 set -euo pipefail
 [[ "$1" == --kubeconfig && $(stat -f -c '%T' "$2") == tmpfs && ! -v HCLOUD_TOKEN ]]
 fixture="${BASH_SOURCE[0]%/*}/../provider"
+if [[ "$3" == --request-timeout=12s ]]; then
+  identity=$(jq -er '.["current-context"]' "$2")
+  [[ "$identity" == dr-fixture-worker && ! -v KUBECONFIG && ! -v TALOSCONFIG ]]
+  case "${*:4}" in
+    'config view --minify --raw --flatten -o json')
+      jq -nc --arg ca "$(base64 -w0 "$fixture/ca.pem")" '
+        {clusters:[{cluster:{server:"https://10.77.0.9:6443","certificate-authority-data":$ca}}],
+         users:[{user:{"client-certificate-data":"synthetic","client-key-data":"synthetic"}}]}'
+      ;;
+    'get namespace kube-system -o json')
+      printf '%s\n' '{"kind":"Namespace","metadata":{"name":"kube-system","uid":"12345678-4321-4321-4321-1234567890ab"},"status":{"phase":"Active"}}'
+      ;;
+    'get node dr-fixture-worker-1 -o json')
+      printf '%s\n' '{"kind":"Node","metadata":{"name":"dr-fixture-worker-1","uid":"92345678-4321-4321-4321-1234567890ab","labels":{"kubernetes.io/hostname":"dr-fixture-worker-1"}},"status":{"addresses":[{"type":"InternalIP","address":"10.77.0.20"}],"conditions":[{"type":"Ready","status":"True"}],"nodeInfo":{"architecture":"amd64","operatingSystem":"linux"}}}'
+      ;;
+    *) exit 2 ;;
+  esac
+  exit
+fi
 if [[ "$3" == --request-timeout=8s ]]; then
   identity=$(jq -er '.["current-context"]' "$2")
   jq -e --arg identity "$identity" --arg ca "$(base64 -w0 "$fixture/ca.pem")" '

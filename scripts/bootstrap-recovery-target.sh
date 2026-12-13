@@ -57,8 +57,10 @@ openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -si
   -verify "$workspace/approver.pem" -signature "$workspace/bootstrap.sig" "$plan" >/dev/null || refuse REFUSED
 jq -e --arg gen "$generation" --arg target "$target" '
   def id: type=="number" and . == floor and . > 0 and . < 9007199254740991;
-  keys==["expires_at","gateway","generation_sha256","image_id","max_nodes","network_cidr","network_id","not_before","operation","schema","target_id"]
-    and .schema==1 and .operation=="bootstrap_isolated" and .generation_sha256==$gen and .target_id==$target
+  def base_keys: ["expires_at","gateway","generation_sha256","image_id","max_nodes","network_cidr","network_id","not_before","operation","schema","target_id"];
+  ((.schema==1 and keys==base_keys) or
+   (.schema==2 and keys==(base_keys+["image_handoff"]|sort) and .image_handoff==true))
+    and .operation=="bootstrap_isolated" and .generation_sha256==$gen and .target_id==$target
     and (.image_id|id) and (.network_id|id) and (.max_nodes|id and .>=2 and .<=10)
     and (.network_cidr|type=="string") and (.gateway|type=="string")
 ' "$plan" >/dev/null || refuse REFUSED
@@ -108,6 +110,8 @@ ksail=$(tool ksail)
 hcloud=$(tool hcloud)
 kubectl=$(tool kubectl)
 verifier=$(tool verify-recovery-target)
+bootstrap_schema=$(jq -er '.schema' "$plan")
+if [[ "$bootstrap_schema" == 2 ]]; then importer=$(tool recovery-image-import) || refuse REFUSED; fi
 cidr=$(jq -er '.network_cidr' "$plan")
 gateway=$(jq -er '.gateway' "$plan")
 network=$(jq -er '.network_id' "$plan")
@@ -205,10 +209,27 @@ credentials=$("${private_env[@]}" timeout --kill-after=10s "${remaining}s" \
   bash "$script_dir/issue-recovery-target-credentials.sh" "$kubectl" "$verifier" "$capture" "$target" "$workspace/staged" \
   </dev/null 3>&- 9>&-) || refuse REVIEW_REQUIRED
 [[ "$credentials" == RECOVERY_CREDENTIALS=VERIFIED ]] || refuse REVIEW_REQUIRED
+if [[ "$bootstrap_schema" == 2 ]]; then
+  within_permit || refuse REVIEW_REQUIRED
+  endpoint=$(jq -er '.server | ltrimstr("https://") | rtrimstr(":6443")' <<<"$cluster")
+  image_api="$workspace/staged/image-api"
+  mkdir -- "$image_api"
+  issued=$("${private_env[@]}" "$importer" lease "$target" "$endpoint" "$workspace/cluster/talosconfig" "$image_api/talosconfig" \
+    </dev/null 3>&- 9>&-) || refuse REVIEW_REQUIRED
+  within_permit || refuse REVIEW_REQUIRED
+  jq -cejS --arg name "$target" --argjson now "$(date -u +%s)" '
+    select(keys==["expires_at_epoch","schema","talos_ca_sha256","target_id"] and
+      .schema==1 and .target_id==$name and (.talos_ca_sha256|test("\\A[a-f0-9]{64}\\z")) and
+      (.expires_at_epoch|type=="number" and floor==. and .>$now and .<=$now+2700))
+  ' <<<"$issued" >"$image_api/lease.json" || refuse REVIEW_REQUIRED
+  regular "$image_api/talosconfig" 65536 && [[ -O "$image_api/talosconfig" &&
+    $(stat -c '%a:%h' "$image_api/talosconfig") == 600:1 ]] || refuse REVIEW_REQUIRED
+fi
 rm -- "$capture" "$workspace/cluster/talosconfig"
 binding=$(hash "$workspace/staged/target.json")
 mv -nT -- "$workspace/staged" "$staged"
 [[ ! -d "$workspace/staged" ]] || refuse REVIEW_REQUIRED
+if [[ "$bootstrap_schema" == 2 ]]; then printf '%s\n' required >"$state/image-handoff"; fi
 printf '%s\n' "$binding" >"$state/target.sha256"
 sync -f -- "$runner/state"
 report STAGED

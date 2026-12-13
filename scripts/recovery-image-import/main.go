@@ -164,35 +164,53 @@ func approvedPermit(path, signaturePath, approverPath, signerPath, generation st
 	return request, end, nil
 }
 
-func directTalosConfig(path, target, caDigest string, now time.Time) (*clientconfig.Context, time.Time, error) {
+func readTalosConfig(path, target string) (*clientconfig.Context, error) {
 	raw, err := boundedFile(path, 65536)
 	if err != nil {
-		return nil, time.Time{}, errApproval
+		return nil, errApproval
 	}
 	configuration, err := clientconfig.FromBytes(raw)
 	if err != nil || configuration == nil {
-		return nil, time.Time{}, errApproval
+		return nil, errApproval
 	}
 	selected := configuration.Contexts[target]
 	if selected == nil || selected.ProxyURL != "" || selected.Cluster != "" ||
 		selected.Auth.Basic != nil || selected.Auth.SideroV1 != nil || selected.CA == "" {
-		return nil, time.Time{}, errApproval
+		return nil, errApproval
 	}
+	return &clientconfig.Context{CA: selected.CA, Crt: selected.Crt, Key: selected.Key}, nil
+}
+
+func credentials(selected *clientconfig.Context, now time.Time) ([]byte, *x509.Certificate, error) {
 	cert, certErr := base64.StdEncoding.DecodeString(selected.Crt)
 	key, keyErr := base64.StdEncoding.DecodeString(selected.Key)
 	ca, caErr := base64.StdEncoding.DecodeString(selected.CA)
-	if certErr != nil || keyErr != nil || caErr != nil || digestBytes(ca) != caDigest {
-		return nil, time.Time{}, errApproval
+	if certErr != nil || keyErr != nil || caErr != nil {
+		return nil, nil, errApproval
 	}
 	pair, err := tls.X509KeyPair(cert, key)
-	if err != nil || pair.Leaf == nil || now.Before(pair.Leaf.NotBefore) || !now.Before(pair.Leaf.NotAfter) ||
-		pair.Leaf.NotAfter.Sub(pair.Leaf.NotBefore) > 4*time.Hour {
+	if err != nil || pair.Leaf == nil || now.Before(pair.Leaf.NotBefore) || !now.Before(pair.Leaf.NotAfter) {
+		return nil, nil, errApproval
+	}
+	return ca, pair.Leaf, nil
+}
+
+func directTalosConfig(path, target, caDigest string, now time.Time) (*clientconfig.Context, time.Time, error) {
+	config, err := readTalosConfig(path, target)
+	if err != nil {
 		return nil, time.Time{}, errApproval
 	}
-	return &clientconfig.Context{CA: selected.CA, Crt: selected.Crt, Key: selected.Key}, pair.Leaf.NotAfter, nil
+	ca, leaf, err := credentials(config, now)
+	if err != nil || digestBytes(ca) != caDigest || leaf.NotAfter.Sub(leaf.NotBefore) > 4*time.Hour {
+		return nil, time.Time{}, errApproval
+	}
+	return config, leaf.NotAfter, nil
 }
 
 func run(args []string, output io.Writer) error {
+	if len(args) == 5 && args[0] == "lease" {
+		return lease(args[1], args[2], args[3], args[4], output)
+	}
 	if len(args) < 1 || args[0] == "bundle" && len(args) != 6 || args[0] == "import" && len(args) != 9 ||
 		args[0] != "bundle" && args[0] != "import" {
 		return errApproval

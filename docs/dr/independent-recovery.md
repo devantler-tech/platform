@@ -34,7 +34,8 @@ rebuild tests whether the mirror can actually serve that graph.
 | Status | Runner state |
 | --- | --- |
 | `bootstrap_verified` | Complete offline admission passed. With a signed bootstrap permit, provider approval and the private credential handoff, the next request can create the isolated target. |
-| `target_staged` | Native bootstrap finished and its target descriptor matches the durable journal. With the signed restore permit and AWS approval, the next request can restore data. |
+| `target_staged` | Native bootstrap finished and its target descriptor matches the durable journal. Publish the approved image permit for a managed image handoff. Targets with externally prepared images can proceed with the restore permit and AWS approval. |
+| `images_staged` | The exact restore images are recorded on the admitted worker and the short-lived Talos credential has been removed. Publish the restore permit and AWS approval to proceed. |
 | `restored_held` | OpenBao and mail readbacks passed. The root is suspended. A separate activation permit is required to start a private batch. |
 | `private_workloads_ready` | The approved private batch is ready. A separate rollback permit can stop the batch. |
 | `private_workloads_stopped` | The approved batch is stopped. Matching requests return the recorded result. |
@@ -250,6 +251,16 @@ the approved gateway. Pre-stage one protected, available x86 Talos
 snapshot labeled for the exact target, release and schematic.
 [Hetzner Cloud networks and project credentials](https://docs.hetzner.cloud/reference/cloud)
 
+For the managed image handoff, set bootstrap `schema: 2` and add
+`image_handoff: true`. The signed inventory must pin the image importer.
+After binding the private target, the runner requests a fresh 45-minute
+client certificate from that Talos control plane. Talos 1.13.12 requires
+`os:admin` for image import. The runner verifies the new certificate's CA,
+role, lifetime and key against the bootstrap session. It keeps the
+certificate and key in private tmpfs for image staging and discards the
+original bootstrap credentials before returning.
+[Talos certificate management](https://docs.siderolabs.com/talos/v1.13/security/cert-management#using-control-plane-node) · [Talos 1.13.12 image role policy](https://raw.githubusercontent.com/siderolabs/talos/v1.13.12/internal/app/machined/pkg/system/services/machined.go)
+
 Enable `RECOVERY_HETZNER_CALLS_APPROVED=yes` in the fixed operator service
 after approving the target, scope and spend. The supervised digest
 request gives the native bootstrap worker only the operator's descriptor
@@ -373,15 +384,26 @@ the same RSA-PSS parameters as the restore permit. Use `schema` 1,
 `node_ip`, and `architecture`. Also bind `talos_ca_sha256` to the SHA-256
 of the decoded Talos CA PEM, provide the sorted distinct digest-qualified
 `image_refs`, and set the UTC `not_before` and `expires_at` window to at
-most four hours. Keep the approved target descriptor in `target.json`
-and the pinned independent approver public key in `approver.pem`, with
-the plan and signature in the runner directory.
+most four hours. Keep the plan, signature and pinned independent
+approver public key, `approver.pem`, in the runner directory.
 
-From the independent operator session, use the approved Kubernetes
-credential that can read the target namespace and Node and a direct,
-short-lived Talos certificate authorized for native image import. Keep
-both credentials in private runner tmpfs. The agent sends the generation
-digest using the existing forced command.
+For managed staging, read the private target descriptor and the public
+CA digest and expiry from the runner's bootstrap handoff, in
+`target.json` and `image-api/lease.json`. Approve the exact worker and
+images. Publish the signed image permit before the 45-minute credential
+expires and install the administrator-owned `approve-images` marker.
+On the next digest request, the runner reuses its short-lived
+Kubernetes worker identity to verify the target and invokes native
+Talos import. It durably records the receipt and deletes the Talos
+credential before returning. Repeating the request verifies the receipt
+and live worker without another import. If the restore permit and AWS
+approval are already present, the same request can proceed to restore.
+
+If the lease expires or imagery needs restaging, the independent operator
+can use the explicit stage command with the approved target descriptor at
+`$RUNNER/target.json`, a Kubernetes credential that can read the target
+namespace and Node, and an approved short-lived Talos client configuration.
+Keep both credentials in private runner tmpfs on the independent host.
 
 ```sh
 RECOVERY_IMAGE_IMPORT_APPROVED=yes bash scripts/stage-recovery-images.sh \
@@ -862,9 +884,11 @@ before handing over the Kopia password.
 A disposable Linux containerd imported and unpacked a synthetic OCI archive
 into its native snapshotter. A CRI image inspection resolved the exact
 digest-qualified index reference without pulling.
-A local gRPC fixture checked the Talos import and readback
-boundary. The real Talos API, cache retention through reboot, and Kubernetes
-Pod startup from that cache still need an isolated runner rehearsal.
+A local gRPC fixture checked the Talos import and readback boundary. The
+Linux dispatcher fixture exercised issuance, CA mismatch refusal, removal
+after a successful import and a duplicate request without a second import.
+The real Talos API, cache retention through reboot, and Kubernetes Pod
+startup from that cache still need an isolated runner rehearsal.
 Keep the existing paths available while the owners review and approve these
 remaining checks.
 
