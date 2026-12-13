@@ -53,7 +53,7 @@ spec:
       server:
         # The agents' schedule Job manages their kagent scheduled runs
         # with grpcurl, which reads the API from gRPC reflection
-        # (apps/agent-schedules/job-schedule-agents.yaml). kagent serves reflection
+        # (providers/hetzner/infrastructure/agents/schedules). kagent serves reflection
         # without authentication, and only this namespace, Substrate's egress
         # gateway and that Job reach the port (cilium-network-policy.yaml).
         grpcReflection: true

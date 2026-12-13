@@ -3,7 +3,7 @@
 Claude Code in kagent, signed in with the subscription and never billed per token
 ([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940), ADR 0015). Two
 Agents, `agentic-engineer-claude-subscription` and `agent-improver-claude-subscription`, share one
-template and one harness and run on their kagent schedules ([agent-schedules](../../../apps/agent-schedules/)).
+template and one harness and run on their [kagent schedules](../schedules/).
 Until a run can skip itself when it is ahead of the week, the lane runs at a low pace: the Engineer every
 three hours and the Improver at 06:00 and 18:00.
 
