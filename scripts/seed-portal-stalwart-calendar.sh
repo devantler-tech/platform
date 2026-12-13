@@ -12,7 +12,7 @@ fail() {
 # The caller supplies a trusted local OpenBao tunnel, a projected JWT and the
 # private verifier projection generated during native enrollment.
 [[ $# == 4 && "$1" =~ ^http://127\.0\.0\.1:[0-9]{1,5}$ &&
-   -f "$2" && ! -L "$2" && -f "$3" && ! -L "$3" && -d "$4" ]] || fail
+  -f "$2" && ! -L "$2" && -f "$3" && ! -L "$3" && -d "$4" ]] || fail
 readonly origin=$1 jwt_file=$2 projection=$3
 readonly record=secret/data/apps/business-site/portal-calendar-stalwart
 [[ $(wc -c <"$jwt_file") -le 16384 && $(wc -c <"$projection") -le 16384 ]] || fail
