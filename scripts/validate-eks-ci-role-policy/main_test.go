@@ -2072,7 +2072,7 @@ func TestWorkflowRunsValidatorForAuthorizationChanges(t *testing.T) {
 		"KUBECTL_VERSION: \"v1.36.2\"",
 		"go test ./scripts/validate-eks-ci-role-policy",
 		"go run ./scripts/validate-eks-ci-role-policy .",
-		"uses: $/.github/workflows/validate-rendered-workloads.yaml",
+		"bash scripts/validate-workload-overlays.sh",
 		"needs.validate-rendered-workloads.result",
 		"ksail workload scan --framework nsa",
 	} {

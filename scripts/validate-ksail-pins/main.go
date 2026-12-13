@@ -11,7 +11,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const storagePoolPreviewWorkflow = ".github/workflows/observe-talos-storage-pool-layout.yaml"
+const (
+	ciWorkflow                 = ".github/workflows/ci.yaml"
+	storagePoolPreviewWorkflow = ".github/workflows/observe-talos-storage-pool-layout.yaml"
+	workloadValidationPin      = "KSAIL_WORKLOAD_VALIDATION_VERSION"
+)
 
 var releaseVersion = regexp.MustCompile("^((0|[1-9][0-9]*)[.]){2}(0|[1-9][0-9]*)$")
 
@@ -27,12 +31,17 @@ func main() {
 func deploymentVersion() (string, error) {
 	var pins [][]byte
 	for _, path := range []string{
-		".github/workflows/ci.yaml", ".github/workflows/cd.yaml", ".github/actions/deploy-prod/action.yml",
+		ciWorkflow, ".github/workflows/cd.yaml", ".github/actions/deploy-prod/action.yml",
 		".github/workflows/validate-main.yaml", ".github/workflows/dr-rebuild.yaml",
 	} {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return "", fmt.Errorf("read deployment pin %s: %w", path, err)
+		}
+		if path == ciWorkflow {
+			if _, err := verifyVersionPins(workloadValidationPin, data); err != nil {
+				return "", fmt.Errorf("invalid workload validation pin: %w", err)
+			}
 		}
 		pins = append(pins, data)
 	}
@@ -96,6 +105,10 @@ func unambiguous(n *yaml.Node) error {
 }
 
 func verifyPins(inputs ...[]byte) (string, error) {
+	return verifyVersionPins("KSAIL_VERSION", inputs...)
+}
+
+func verifyVersionPins(key string, inputs ...[]byte) (string, error) {
 	if len(inputs) == 0 {
 		return "", fmt.Errorf("deployment pin evidence absent")
 	}
@@ -110,7 +123,7 @@ func verifyPins(inputs ...[]byte) (string, error) {
 		visit = func(n *yaml.Node) error {
 			if n.Kind == yaml.MappingNode {
 				for i := 0; i < len(n.Content); i += 2 {
-					if n.Content[i].Value != "KSAIL_VERSION" {
+					if n.Content[i].Value != key {
 						continue
 					}
 					v := n.Content[i+1]
@@ -135,7 +148,7 @@ func verifyPins(inputs ...[]byte) (string, error) {
 			return "", err
 		}
 		if count == 0 {
-			return "", fmt.Errorf("missing explicit KSAIL_VERSION deployment pin")
+			return "", fmt.Errorf("missing explicit %s pin", key)
 		}
 	}
 	return selectedVersion, nil
