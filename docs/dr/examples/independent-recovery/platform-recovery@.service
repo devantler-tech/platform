@@ -1,0 +1,17 @@
+[Unit]
+Description=Devantler Tech recovery request worker
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+User=platform-recovery-runner
+Group=platform-recovery-runner
+ExecStart=/usr/bin/env -i PATH=/opt/platform-recovery/bin:/usr/bin:/bin HOME=/var/empty /bin/bash /etc/platform-recovery/runner-session.sh
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+RuntimeMaxSec=5h
+TimeoutStopSec=30s

@@ -42,6 +42,12 @@ rebuild tests whether the mirror can actually serve that graph.
 | `in_progress` | A request holds the target lock. Repeat the digest request to observe the result. |
 | `operator_review_required` | An interrupted or inconsistent journal needs inspection. An admitted rollback can resume against its recorded Deployment UIDs. |
 
+If the transport reports `runner_unavailable` or
+`runner_receipt_unavailable`, check the runner and repeat the same digest
+when the socket is reachable. These statuses convey a missing receipt.
+The durable journal still decides whether work is running, complete, or held
+for review.
+
 The runner accepts only the digest, so an agent cannot choose a stage or
 set the provider approval flags. It uses the target lock for worker
 execution and a separate lock to serialize requests. Workers verify their own
@@ -51,20 +57,39 @@ request. Publish rollback only after an activation journal exists. Public
 cutover stays with the separate incident procedure.
 
 The [OpenSSH example](examples/independent-recovery/agent-sshd.conf) and
-[forced command](examples/independent-recovery/agent-session.sh) show one
-deployment option for the independent Linux runner. Install pinned tools
-and scripts under `/opt/platform-recovery`. Keep the account, SSH
-configuration, incident cutoff and approval markers under administrator
-control. Bind to the approved private interface and pin the runner host
-key at the caller. Use an independently managed SSH certificate issuer
-and a short-lived, dedicated machine principal in
-`/etc/platform-recovery/agent.principals`. The client host holds its
-machine key outside the agent. The listener disables forwarding and
-terminal access and always runs the fixed command with a cleared
-environment. [OpenSSH server options](https://man.openbsd.org/sshd_config)
+[forced command](examples/independent-recovery/agent-session.sh) relay the
+digest to an independent Linux worker supervised by systemd. Bind SSH to
+the approved private interface and pin its host key on the caller. Use
+an independently managed SSH certificate issuer and a short-lived machine
+principal in `/etc/platform-recovery/agent.principals`. The caller host
+keeps its machine key outside the agent. SSH disables forwarding and
+terminal access and clears the command environment. [OpenSSH server options](https://man.openbsd.org/sshd_config)
 
-The launcher's optional bootstrap descriptor 4 comes from the approved
-credential broker. The example expects a framed token on private tmpfs
+Use separate, locked local accounts for the trigger and the worker.
+`platform-recovery-agent` connects to the private Unix socket through its
+group and needs no access to the runner state, provider configuration, or
+credential broker. Restrict its SSH access to the forced-command listener.
+`platform-recovery-runner` owns the private runtime state and executes the
+operator-approved work. Install the two scripts as root-owned files in
+`/etc/platform-recovery`, and the pinned tools and recovery scripts under
+`/opt/platform-recovery`. Use OpenBSD netcat for the local socket connection.
+Keep the incident cutoff and approval markers under administrator control.
+
+After rollout approval, install
+[`platform-recovery.socket`](examples/independent-recovery/platform-recovery.socket)
+and [`platform-recovery@.service`](examples/independent-recovery/platform-recovery%40.service)
+as system units. Verify them with `systemd-analyze verify`. Enable the socket
+before admitting the SSH principal. Confirm the socket is owned by root,
+restricted to the trigger group, and served by the distinct runner UID.
+The worker receives one complete request and runs outside the SSH login
+session. If the caller disconnects during a stage, reconnect and submit the
+same digest to observe the running stage or read its recorded result.
+The worker time limit and the existing signed permit windows still apply.
+[systemd socket activation](https://www.freedesktop.org/software/systemd/man/latest/systemd.socket.html)
+
+The [worker launcher](examples/independent-recovery/runner-session.sh)
+receives optional bootstrap descriptor 4 from the approved credential broker.
+The example expects a framed token on private tmpfs
 owned by the execution account, in a root-owned credential directory with
 mode `0710` and the runner group. Open the descriptor only under the
 administrator's provider approval. The bootstrap worker reads the token
@@ -293,10 +318,16 @@ Use one dedicated execution boundary outside Platform. Reuse an approved
 runner's existing short-lived machine authentication when available. Scope
 the agent's permission to the fixed recovery command. Give the restore
 process a different identity with temporary access to the approved archive
-and KMS. Keep the trigger identity out of that role's trust policy. A
-dedicated EC2 runner can use its instance role. A runner outside AWS needs
-an existing approved federation path, such as IAM Roles Anywhere. Prefer the
-existing runner and identity boundary before asking to provision either.
+and KMS. Keep the trigger identity out of that role's trust policy and use
+the [runner firewall rule](examples/independent-recovery/runner-imds.nft)
+to deny its UID access to either EC2 metadata address. The managed executor
+requires an approved EC2 runner with IMDSv2 and a signed profile that
+assumes the restore role. On the EC2 runner, enable the UID rule in its
+managed host firewall before admitting the SSH principal and verify it
+persists after reboot. Reuse an approved runner with those properties.
+An independent operator can use the existing direct break-glass path
+from outside AWS. Automated federation from a runner outside AWS
+requires separate implementation and proof.
 
 Stage a pinned source bundle and verified artifact mirror with the closed
 generation. The restore process receives secrets directly from approved
@@ -313,7 +344,7 @@ artifact, restore OpenBao, and verify the selected Kopia snapshot with the
 restored repository credential. A separate incident decision can authorize
 cutover after those stages pass.
 
-[AWS guidance on automated recovery](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp05.html) · [Temporary AWS credentials](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_use-resources.html) · [AWS identity for external workloads](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_common-scenarios_non-aws.html)
+[AWS guidance on automated recovery](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp05.html) · [Temporary AWS credentials](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_use-resources.html) · [Limit access to instance metadata](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-metadata-limiting-access.html)
 
 ## Prepare the isolated Talos target
 
@@ -393,11 +424,20 @@ The runner publishes only the status. Bootstrap issues the two short-lived
 identities and deletes the native admin kubeconfig and Talos client
 configuration before publishing the owner-only tmpfs handoff. Its
 `target.json` supplies the endpoint, fresh CA and UID for the restore
-permit. The supervising service removes the staged credentials on
-abort or expiry and keeps the durable bootstrap journal. An
-interrupted creation or failed readback requires inspection before any
-retry. A successful repeat with the same signed plan and intact
-binding returns the recorded status without another provider call.
+permit. Worker stages enforce credential expiry. On an operator abort,
+preserve the durable journal and clear the associated volatile handoff
+after the worker exits. A successful repeat with the same signed plan and
+intact binding returns the recorded status without another provider call.
+
+If bootstrap itself is interrupted or cannot verify the result, stop
+automatic retries at `operator_review_required`. From the approved provider
+session, compare the durable generation and permit digests with the exact
+signed attempt. Read the bound snapshot and network by ID, then inventory
+the target's labeled servers, firewall and placement group in the isolated
+project. Preserve the journal and keep the network and snapshot available.
+If the target cannot be independently verified, the incident approver can
+authorize a fresh isolated target under a fresh permit. An operator must
+separately authorize any cleanup of the interrupted attempt.
 The runner performs no automatic teardown. A protected snapshot
 and controlled egress remain prerequisites. The provider route readback
 does not validate the gateway's actual reachability or filtering.
@@ -1033,8 +1073,10 @@ and proves that a repeat leaves the committed volume in place.
   complete verified artifact mirror. The schema 2 Flux package uses the
   archived public key and signature already on that mirror. New GitHub
   publication and GitHub-backed mail sign-in wait for that service.
-- **AWS KMS** · Use the existing approved independent Age custody. A secondary
-  decryption route needs its own review and recovery evidence.
+- **AWS or KMS** · The managed restore needs EC2 machine credentials and
+  KMS. Use the existing independently authorized Age custody and direct
+  break-glass procedure from an available operator host. Prove access
+  to the complete backup bytes separately from access to custody.
 - **Cloudflare R2** · Use a complete encrypted copy held outside Cloudflare
   under separate administration. Public DNS and mail cutover require their
   own incident authority.
@@ -1052,6 +1094,18 @@ the next stage and that completed requests cause no duplicate provider writes.
 An isolated Linux OpenSSH listener accepted a valid synthetic machine
 certificate, rejected raw keys, expired certificates and unapproved
 principals or issuers, forced the digest command and denied forwarding.
+The Linux socket activation fixture disconnected the caller while a mock
+provider write was in progress. A competing request saw `in_progress`.
+The original worker finished, and a fresh relay returned the staged receipt
+with a single provider write in the fixture. The relay also rejected an
+unsafe response and an invalid digest.
+A second local exercise used the actual OpenSSH and systemd services with
+separate Linux UIDs. It checked the socket ownership and mode, denied the
+trigger UID access to the synthetic handoff, and confirmed one write and
+the same receipt after an authenticated SSH caller disconnected.
+An isolated Linux network namespace applied the metadata firewall rule.
+The trigger UID lost access to both addresses while the worker UID
+could still reach the synthetic endpoints.
 
 The offline fixtures check reproducible assembly, independent signature and
 checkpoint verification, and refusal of altered or incomplete inputs. On a
@@ -1115,6 +1169,9 @@ remaining checks.
   of an expired certificate, an unapproved principal and a forwarding
   request. Exercise competing requests against one target. Inspect the
   runner's durable journal and its behavior after the caller disconnects.
+  Confirm the trigger account cannot read the credential handoff or obtain
+  EC2 credentials from instance metadata, and the worker can assume only
+  the authorized restore role.
 - Verify the approved archive rejects overwrite and premature removal. Read
   back every artifact from the archive and independently verify the second
   complete copy outside Cloudflare.
