@@ -25,6 +25,7 @@ import (
 var benchmarkCredentialPath = regexp.MustCompile(`^/dev/shm/longhorn-v2\.[A-Za-z0-9]+/kubeconfig$`)
 var sourcePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 var runPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
+var cnpgStreamingBackupConfirm = regexp.MustCompile(`^backup-v2-database-stream:(substrate-db|kagent-db):[a-f0-9]{64}:prod-worker-[123]$`)
 var cnpgNameRecoveryPattern = regexp.MustCompile(`^(recover-(?:umami|wedding|provider-cnpg)-standby-name):((?:umami|wedding|customer-identity|business-site-portal)-db)-[1-9][0-9]*:([1-9][0-9]{0,18}):[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[1-9][0-9]{0,18}:[0-9a-f]{40}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[1-9][0-9]{0,18})?$`)
 
 var emailRecoveryCredentialPath = regexp.MustCompile(`^/dev/shm/email-data-recovery\.[A-Za-z0-9]+/kubeconfig$`)
@@ -72,6 +73,13 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 	operation, confirmation := "benchmark-v1", "benchmark-longhorn-storage"
 	database := ""
 	switch {
+	case getenv("LONGHORN_V2_OPERATION") == "backup-v2-database-stream":
+		operation, confirmation = "backup-v2-database-stream", getenv("LONGHORN_V2_CONFIRM")
+		database = getenv("LONGHORN_V2_DATABASE")
+		fields := cnpgStreamingBackupConfirm.FindStringSubmatch(confirmation)
+		if originalRun != "" || fields == nil || fields[1] != database {
+			return nil, nil, errors.New("protected CNPG streaming admission dispatch is unverified")
+		}
 	case getenv("LONGHORN_V2_OPERATION") == "migrate-openbao-v2-pair":
 		operation, confirmation = "migrate-openbao-v2-pair", getenv("LONGHORN_V2_CONFIRM")
 		fields := openBaoPairCutoverConfirm.FindStringSubmatch(confirmation)
@@ -215,6 +223,11 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 	}
 	var scope directCreateScope
 	switch operation {
+	case "backup-v2-database-stream":
+		scope = directSubstrateStream
+		if database == "kagent-db" {
+			scope = directKagentStream
+		}
 	case "migrate-rustfs-v2", "resume-rustfs-v2", "restore-rustfs-original":
 		scope = directRustFSCopy
 	case "adopt-rustfs-v2":
@@ -318,6 +331,8 @@ type directCreateScope string
 const directClickHouseCreate directCreateScope = "clickhouse"
 
 const (
+	directSubstrateStream          directCreateScope = "cnpg-stream:ate-system"
+	directKagentStream             directCreateScope = "cnpg-stream:kagent"
 	directReclaimCreate            directCreateScope = "reclaim"
 	directUmamiCreate              directCreateScope = "umami"
 	directWeddingCreate            directCreateScope = "wedding-app"
@@ -514,6 +529,10 @@ func bindDirectDeleteDryRun(req *http.Request) (*http.Request, error) {
 
 func (scope directCreateScope) permits(path string) bool {
 	switch scope {
+	case directSubstrateStream:
+		return path == "/api/v1/namespaces/ate-system/pods"
+	case directKagentStream:
+		return path == "/api/v1/namespaces/kagent/pods"
 	case directRustFSCopy:
 		return path == "/api/v1/namespaces/ate-system/pods" || path == "/api/v1/persistentvolumes"
 	case directRustFSAdoption:

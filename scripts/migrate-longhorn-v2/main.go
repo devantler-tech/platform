@@ -72,6 +72,8 @@ func main() {
 		authorization = authorizeCNPGStreamingRecoveryObservation(os.Getenv)
 	case copyCNPGStreamingRecoveryOperation:
 		_, _, authorization = authorizeCNPGStreamingRecoveryCopy(os.Getenv)
+	case retireUnstartedCNPGStreamOperation:
+		_, authorization = authorizeCNPGUnstartedRecovery(os.Getenv)
 	case observeCorootKeeperOperation:
 		authorization = authorizeCorootKeeperObservation(os.Getenv)
 	case observeCorootClickHouseOperation:
@@ -518,6 +520,16 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("CNPG_STREAM_RECOVERY=VERIFIED engine=v2 backup=RETAINED manifest=VERIFIED wal=REPLAYED addresses=ISOLATED originalClaims=UNCHANGED")
+		return
+	}
+	if operation == retireUnstartedCNPGStreamOperation {
+		prior, _ := authorizeCNPGUnstartedRecovery(os.Getenv)
+		c := client{run: execute, context: "admin@prod"}
+		if err := retireUnstartedCNPGStreamingRecovery(ctx, c, os.Getenv("GITHUB_SHA"), os.Getenv("GITHUB_RUN_ID"), prior); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("CNPG_STREAM_UNSTARTED=RETIRED originalRun=%s copy=NEVER_STARTED originalClaims=UNCHANGED\n", prior.run)
 		return
 	}
 	if operation == observeCorootKeeperOperation {

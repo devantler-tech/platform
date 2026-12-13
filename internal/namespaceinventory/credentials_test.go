@@ -326,6 +326,31 @@ func nativeSeedAdmissionDispatch() map[string]string {
 	}
 }
 
+func TestCNPGStreamingAdmissionRequiresTheExactBackupScope(t *testing.T) {
+	const op = "backup-v2-database-stream"
+	for _, trial := range []struct {
+		database, confirmationDatabase, node, original string
+		want                                           bool
+	}{
+		{"substrate-db", "substrate-db", "prod-worker-1", "", true},
+		{"kagent-db", "kagent-db", "prod-worker-3", "", true},
+		{"substrate-db", "kagent-db", "prod-worker-1", "", false},
+		{"portal-preview-db", "portal-preview-db", "prod-worker-1", "", false},
+		{"substrate-db", "substrate-db", "prod-worker-4", "", false},
+		{"substrate-db", "substrate-db", "prod-worker-1", "99", false},
+	} {
+		env := nativeSeedAdmissionDispatch()
+		env["LONGHORN_V2_OPERATION"] = op
+		env["LONGHORN_V2_DATABASE"] = trial.database
+		env["LONGHORN_V2_CONFIRM"] = op + ":" + trial.confirmationDatabase + ":" + strings.Repeat("b", 64) + ":" + trial.node
+		_, _, err := LoadBenchmarkAdmissionClient(func(key string) string { return env[key] }, netip.MustParseAddr("203.0.113.10"), trial.original)
+		reached := err != nil && err.Error() == "fixed benchmark admission credentials and direct IPv4 peer are required"
+		if reached != trial.want {
+			t.Errorf("%+v reached credential validation = %t: %v", trial, reached, err)
+		}
+	}
+}
+
 func TestNativeSeedReachesTheExistingAdmissionCredentialBoundary(t *testing.T) {
 	valid := nativeSeedAdmissionDispatch()
 	getenv := func(key string) string { return valid[key] }
@@ -674,6 +699,14 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		scope                            directCreateScope
 		want                             bool
 	}{
+		{http.MethodPost, rustFSPods, dry, "application/json", "cnpg-stream:ate-system", true},
+		{http.MethodPost, "/api/v1/namespaces/kagent/pods", dry, "application/json", "cnpg-stream:kagent", true},
+		{http.MethodPost, rustFSPods, dry, "application/json", "cnpg-stream:kagent", false},
+		{http.MethodPost, "/api/v1/namespaces/kagent/pods", dry, "application/json", "cnpg-stream:ate-system", false},
+		{http.MethodPost, "/api/v1/namespaces/kagent/pods", "", "application/json", "cnpg-stream:kagent", false},
+		{http.MethodPost, "/api/v1/namespaces/kagent/persistentvolumeclaims", dry, "application/json", "cnpg-stream:kagent", false},
+		{http.MethodPatch, volumes, dry, "application/json-patch+json", "cnpg-stream:kagent", false},
+		{http.MethodPost, rustFSPods, "?dryRun=All&dryRun=", "application/json", "cnpg-stream:ate-system", false},
 		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", auditScope, true},
 		{http.MethodPost, auditNamespace + "/pods", "", "application/json", auditScope, false},
 		{http.MethodPost, auditNamespace + "/persistentvolumeclaims", dry, "application/json", auditScope, false},

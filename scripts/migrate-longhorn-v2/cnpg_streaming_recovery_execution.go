@@ -3,9 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
+	"os"
 	"regexp"
 	"time"
+
+	"github.com/devantler-tech/platform/internal/namespaceinventory"
 )
 
 const cnpgStreamCopyWaiting = "CNPG_STREAM_COPY=WAITING_FOR_ISOLATION"
@@ -68,6 +72,14 @@ func runCNPGStreamingRecovery(ctx context.Context, c client, binding cnpgStreamS
 	if err != nil {
 		return err
 	}
+	if err := verifyBenchmarkProviderEndpoints(ctx, os.Getenv("HCLOUD_TOKEN"), roster); err != nil {
+		return fmt.Errorf("qualify the database streaming provider roster before preparing recovery: %w", err)
+	}
+	direct, _, err := namespaceinventory.LoadBenchmarkAdmissionClient(os.Getenv, roster[0].ExternalIP, "")
+	if err != nil {
+		return fmt.Errorf("qualify the database streaming admission client before preparing recovery: %w", err)
+	}
+	direct.CloseIdleConnections()
 	record := cnpgStreamingRecoveryRecord{Version: 1, Run: run, Source: source, Node: node, Database: binding.Cluster.Name,
 		Phase: "qualified", Cluster: binding.Cluster, Standby: binding.Member, SourcePV: binding.PV, SourceLH: binding.Volume, Barrier: binding.State}
 	policy, err := cnpgStreamingRecoveryFence(record, assets, executor)
@@ -134,7 +146,7 @@ func (j *cnpgStreamingRecoveryJournal) copyFromV2Standby(ctx context.Context, bi
 ) error {
 	epoch, err := proveCNPGStreamingRecoveryFence(ctx, j.c, j.record, assets, assets.CopyPod, policy, fence, roster)
 	if err != nil {
-		return err
+		return fmt.Errorf("prove the database streaming copy admission fence: %w", err)
 	}
 	created, err := j.create(ctx, "copy-pod", assets.CopyPod)
 	if err != nil || !matchesCNPGStreamingRecoveryPod(created, assets.CopyPod, j.record.Cluster.Namespace) {
@@ -237,7 +249,7 @@ func (j *cnpgStreamingRecoveryJournal) replayV2Backup(ctx context.Context, asset
 ) error {
 	epoch, err := proveCNPGStreamingRecoveryFence(ctx, j.c, j.record, assets, assets.ReplayPod, policy, fence, roster)
 	if err != nil {
-		return err
+		return fmt.Errorf("prove the database streaming replay admission fence: %w", err)
 	}
 	created, err := j.create(ctx, "replay-pod", assets.ReplayPod)
 	if err != nil || !matchesCNPGStreamingRecoveryPod(created, assets.ReplayPod, j.record.Cluster.Namespace) {
