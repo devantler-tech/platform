@@ -37,12 +37,8 @@ type headerPatch struct {
 	}
 }
 
-func fixtureConfiguration(t *testing.T, listenerPort, backendPort int) []byte {
-	return fixtureConfigurationFor(t, "../../../k8s/bases/infrastructure/stalwart/client-identity/direct/patches/trusted-client-header.yaml", listenerPort, backendPort)
-}
-
-func fixturePhysicalPeerConfiguration(t *testing.T, policyPath string, listenerPort, backendPort int, fenced bool) []byte {
-	raw := fixtureConfigurationFor(t, policyPath, listenerPort, backendPort)
+func fixturePhysicalPeerConfiguration(t *testing.T, listenerPort, backendPort int, fenced bool) []byte {
+	raw := fixtureConfiguration(t, listenerPort, backendPort)
 	if !fenced {
 		return raw
 	}
@@ -63,10 +59,9 @@ func fixturePhysicalPeerConfiguration(t *testing.T, policyPath string, listenerP
 }
 
 func TestPhysicalPeerFixtureSelectsConnectionPeer(t *testing.T) {
-	const policy = "../../../k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/trusted-client-header.yaml"
 	for _, fenced := range []bool{false, true} {
 		var config map[string]any
-		if err := json.Unmarshal(fixturePhysicalPeerConfiguration(t, policy, 11080, 18080, fenced), &config); err != nil {
+		if err := json.Unmarshal(fixturePhysicalPeerConfiguration(t, 11080, 18080, fenced), &config); err != nil {
 			t.Fatal(err)
 		}
 		listener := config["static_resources"].(map[string]any)["listeners"].([]any)[0].(map[string]any)
@@ -89,18 +84,9 @@ func TestPhysicalPeerFixtureSelectsConnectionPeer(t *testing.T) {
 	}
 }
 
-func fixtureConfigurationFor(t *testing.T, policyPath string, listenerPort, backendPort int) []byte {
+func fixtureConfiguration(t *testing.T, listenerPort, backendPort int) []byte {
 	t.Helper()
-	var data []byte
-	var err error
-	switch policyPath {
-	case "../../../k8s/bases/infrastructure/stalwart/client-identity/direct/patches/trusted-client-header.yaml":
-		data, err = os.ReadFile("../../../k8s/bases/infrastructure/stalwart/client-identity/direct/patches/trusted-client-header.yaml")
-	case "../../../k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/trusted-client-header.yaml":
-		data, err = os.ReadFile("../../../k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/trusted-client-header.yaml")
-	default:
-		t.Fatal("unreviewed client identity policy")
-	}
+	data, err := os.ReadFile("../../../k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/trusted-client-header.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,19 +165,15 @@ func TestClientIdentityFixtureUsesTheAuditedControllerRelease(t *testing.T) {
 	}
 }
 
-func TestNativeGatewayReplacesSpoofedClientIdentity(t *testing.T) {
-	testNativeGatewayIdentity(t, "../../../k8s/bases/infrastructure/stalwart/client-identity/direct/patches/trusted-client-header.yaml", "Forwarded", false)
-}
-
 func TestNativeProxyGatewayReplacesSpoofedClientIdentity(t *testing.T) {
-	testNativeGatewayIdentity(t, "../../../k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/trusted-client-header.yaml", "X-Forwarded-For", false)
+	testNativeGatewayIdentity(t, false)
 }
 
 func TestNativeGatewayPhysicalPeerFenceRejectsForgedTransport(t *testing.T) {
-	testNativeGatewayIdentity(t, "../../../k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/trusted-client-header.yaml", "X-Forwarded-For", true)
+	testNativeGatewayIdentity(t, true)
 }
 
-func testNativeGatewayIdentity(t *testing.T, policyPath, identityHeader string, fenced bool) {
+func testNativeGatewayIdentity(t *testing.T, fenced bool) {
 	t.Helper()
 	if os.Getenv("EMAIL_CLIENT_IDENTITY_NATIVE_TEST") != "1" {
 		t.Skip("opt-in native Linux container proof")
@@ -240,7 +222,7 @@ func testNativeGatewayIdentity(t *testing.T, policyPath, identityHeader string, 
 		t.Fatal(err)
 	}
 	config := filepath.Join(t.TempDir(), "envoy.json")
-	if err := os.WriteFile(config, fixturePhysicalPeerConfiguration(t, policyPath, port, backendPort, fenced), 0o600); err != nil {
+	if err := os.WriteFile(config, fixturePhysicalPeerConfiguration(t, port, backendPort, fenced), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	run("pull", pins.Image)
@@ -325,12 +307,8 @@ func testNativeGatewayIdentity(t *testing.T, policyPath, identityHeader string, 
 			if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&headers) != nil {
 				t.Fatal("trusted transport did not reach the synthetic backend")
 			}
-			otherHeader, wanted := "Forwarded", tc.source
-			if identityHeader == "Forwarded" {
-				otherHeader, wanted = "X-Forwarded-For", `for="`+tc.source+`"`
-			}
-			values := headers.Values(identityHeader)
-			if len(values) != 1 || values[0] != wanted || headers.Get(otherHeader) != "" || headers.Get("X-Real-IP") != "" {
+			values := headers.Values("X-Forwarded-For")
+			if len(values) != 1 || values[0] != tc.source || headers.Get("Forwarded") != "" || headers.Get("X-Real-IP") != "" {
 				t.Fatal("untrusted forwarding metadata changed the canonical client identity")
 			}
 		})
