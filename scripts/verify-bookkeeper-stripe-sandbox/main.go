@@ -263,7 +263,7 @@ func decodeKey(data []byte, owner string) ([]byte, error) {
 		for _, value := range secret.Data {
 			clear(value)
 		}
-		return nil, errors.New("Stripe sandbox projection did not match its owner and single restricted test key")
+		return nil, errors.New("sandbox projection did not match its owner and single restricted test key")
 	}
 	return key, nil
 }
