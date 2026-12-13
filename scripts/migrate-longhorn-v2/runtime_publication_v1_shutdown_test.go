@@ -28,7 +28,7 @@ func TestRuntimePublicationV1ShutdownIsOnlyAnExplicitSettingChange(t *testing.T)
 	}
 }
 
-func TestRuntimeStockV2ShutdownRequiresNoLegacyStorageAndIdleV1Managers(t *testing.T) {
+func TestRuntimeV1ShutdownRequiresNoLegacyStorageAndIdleV1Managers(t *testing.T) {
 	native := func(kind, name, uid, engine string) object {
 		return object{
 			"kind": kind, "apiVersion": "longhorn.io/v1beta2",
@@ -47,7 +47,7 @@ func TestRuntimeStockV2ShutdownRequiresNoLegacyStorageAndIdleV1Managers(t *testi
 		{name: "legacy manager still present after disable", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
 			s.v1Setting["value"] = "false"
 		}},
-		{name: "settled stock release", allowV1: true, wantSuccess: true, change: func(s *runtimeV2OnlyStorage) {
+		{name: "settled signed release", allowV1: true, wantSuccess: true, change: func(s *runtimeV2OnlyStorage) {
 			s.v1Setting["value"] = "false"
 			s.managers = s.managers[:1]
 		}},
@@ -96,7 +96,7 @@ func TestRuntimeStockV2ShutdownRequiresNoLegacyStorageAndIdleV1Managers(t *testi
 			}
 			digest, err := estate.epochWithIdleV1(scenario.allowV1)
 			if (err == nil) != scenario.wantSuccess || (len(digest) == 64) != scenario.wantSuccess {
-				t.Fatalf("unexpected stock V1 shutdown qualification: %q, %v", digest, err)
+				t.Fatalf("unexpected V1 shutdown qualification: %q, %v", digest, err)
 			}
 		})
 	}
