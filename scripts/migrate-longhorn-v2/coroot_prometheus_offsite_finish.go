@@ -102,15 +102,7 @@ func (j corootPrometheusReplayJournalState) retireCorootPrometheusReplay(ctx con
 	}
 	storage := filesystemReplayStorage{Restore: proof.Restore, Pod: proof.Pod, Claim: proof.Claim, PV: proof.PV, Volume: proof.Volume}
 	matchClaim := func(claim object) bool {
-		size := text(plan.Assets.claim, "spec", "resources", "requests", "storage")
-		return recoveredNativeObject(claim, "v1", "PersistentVolumeClaim", proof.Claim.Namespace) &&
-			text(claim, "metadata", "labels", corootPrometheusReplayOwner) == run &&
-			text(claim, "metadata", "labels", "velero.io/exclude-from-backup") == "true" &&
-			value(claim, "metadata", "ownerReferences") == nil && value(claim, "spec", "dataSource") == nil &&
-			value(claim, "spec", "dataSourceRef") == nil && providerRWOFilesystem(claim) && size != "" &&
-			text(claim, "spec", "storageClassName") == "longhorn-v2" && text(claim, "spec", "volumeName") == proof.PV.Name &&
-			text(claim, "spec", "resources", "requests", "storage") == size &&
-			text(claim, "status", "phase") == "Bound" && text(claim, "status", "capacity", "storage") == size
+		return prometheusBoundScratch(claim, plan.Assets.claim, proof.Claim, proof.PV.Name)
 	}
 	read := func(ctx context.Context, policy string) (object, object, error) {
 		return readFilesystemReplayDetachedScratch(ctx, c, storage, corootPrometheusReplayClaim, proof.Claim.Namespace,

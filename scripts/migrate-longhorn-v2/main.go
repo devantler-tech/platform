@@ -82,6 +82,8 @@ func main() {
 		_, _, authorization = authorizeCorootPrometheusStage(os.Getenv)
 	case observeCorootPrometheusReplayOperation:
 		authorization = authorizeCorootPrometheusReplayObservation(os.Getenv)
+	case recoverCorootPrometheusReplayOperation:
+		_, authorization = authorizeCorootPrometheusReplayRecovery(os.Getenv)
 	case corootPrometheusReplayOperation:
 		_, authorization = authorizeCorootPrometheusReplay(os.Getenv)
 	case observeCorootApplicationOperation:
@@ -606,6 +608,15 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("PROMETHEUS_OFFSITE_SOURCE=VERIFIED confirmation=%s:%s writes=0\n", corootPrometheusReplayOperation, digest)
+		return
+	}
+	if operation == recoverCorootPrometheusReplayOperation {
+		c := client{run: execute, context: "admin@prod"}
+		if err := recoverCorootPrometheusReplay(ctx, c, os.Getenv("LONGHORN_PROMETHEUS_REPLAY_ARTIFACT")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("PROMETHEUS_OFFSITE_INTERRUPTION=RETIRED scratch=ABSENT original=SERVING")
 		return
 	}
 	if operation == corootPrometheusReplayOperation {

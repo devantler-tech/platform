@@ -20,6 +20,7 @@ type corootPrometheusReplayAttempt struct {
 	Observation                                       corootPrometheusReplayObservation
 	Pending                                           string
 	Assets                                            []benchmarkResource
+	Retirement                                        *corootPrometheusReplayRetirement `json:",omitempty"`
 }
 
 func (a corootPrometheusReplayAttempt) expectedAssets() ([]corootPrometheusReplayAsset, error) {
@@ -64,6 +65,9 @@ func (a corootPrometheusReplayAttempt) payload() (string, error) {
 		a.Assets == nil || len(a.Assets) > len(expect) || a.Pending != "" &&
 		(len(a.Assets) >= len(expect) || a.Pending != expect[len(a.Assets)].role) {
 		return "", errors.Join(err, digestErr, errCorootPrometheusOffsiteArchive)
+	}
+	if a.Retirement != nil && (a.Pending != "" || !a.Retirement.valid(a)) {
+		return "", errCorootPrometheusOffsiteArchive
 	}
 	seen := map[string]bool{}
 	for i, id := range a.Assets {
@@ -134,6 +138,9 @@ func (j corootPrometheusReplayJournalState) readback(ctx context.Context, c clie
 
 func (j *corootPrometheusReplayJournalState) advance(ctx context.Context, c client, role string, id benchmarkResource) error {
 	before := j.Attempt
+	if before.Retirement != nil {
+		return errCorootPrometheusOffsiteArchive
+	}
 	next := before
 	if before.Pending == "" && id == (benchmarkResource{}) {
 		next.Pending = role
@@ -143,12 +150,16 @@ func (j *corootPrometheusReplayJournalState) advance(ctx context.Context, c clie
 	} else {
 		return errCorootPrometheusOffsiteArchive
 	}
+	return j.replace(ctx, c, before.Source, next)
+}
+
+func (j *corootPrometheusReplayJournalState) replace(ctx context.Context, c client, currentSource string, next corootPrometheusReplayAttempt) error {
 	payload, err := next.payload()
 	if err != nil {
 		return err
 	}
 	cm, err := j.readback(ctx, c)
-	if err != nil || sourceCurrent(ctx, c.run, before.Source) != nil {
+	if err != nil || sourceCurrent(ctx, c.run, currentSource) != nil {
 		return errors.Join(err, errCorootPrometheusOffsiteArchive)
 	}
 	writeErr := c.patch(ctx, "configmap", j.ID.Namespace, cm,

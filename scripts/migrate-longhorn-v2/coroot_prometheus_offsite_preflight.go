@@ -58,6 +58,10 @@ func prepareCorootPrometheusReplay(ctx context.Context, c client, run, source, c
 }
 
 func (c client) verifyCorootPrometheusReplayScopeClear(ctx context.Context) error {
+	return c.verifyCorootPrometheusReplayScopeAfterRetirement(ctx, "")
+}
+
+func (c client) verifyCorootPrometheusReplayScopeAfterRetirement(ctx context.Context, currentRun string) error {
 	for _, scope := range [...]struct {
 		resource, api, kind, namespace string
 		matches                        func(object) bool
@@ -105,8 +109,13 @@ func (c client) verifyCorootPrometheusReplayScopeClear(ctx context.Context) erro
 			return errors.Join(err, errCorootPrometheusOffsiteArchive)
 		}
 		for _, item := range items {
-			retainedRestoreReceipt := (scope.kind == "Restore" || scope.kind == "PodVolumeRestore") && cleanVeleroResult(item) == nil
-			if scope.matches(item) || !retainedRestoreReceipt && text(item, "metadata", "labels", corootPrometheusReplayOwner) != "" {
+			restoreReceipt := scope.kind == "Restore" || scope.kind == "PodVolumeRestore"
+			retainedRestoreReceipt := restoreReceipt && (cleanVeleroResult(item) == nil ||
+				c.retiredCorootPrometheusReplayReceipt(ctx, item, scope.kind, currentRun))
+			if retainedRestoreReceipt {
+				continue
+			}
+			if scope.matches(item) || text(item, "metadata", "labels", corootPrometheusReplayOwner) != "" {
 				return errCorootPrometheusOffsiteArchive
 			}
 		}

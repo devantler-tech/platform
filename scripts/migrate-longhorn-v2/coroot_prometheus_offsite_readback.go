@@ -108,8 +108,7 @@ func corootPrometheusOffsiteRestoreMatches(restore, desired object, id benchmark
 	if !recoveredNativeObject(restore, "velero.io/v1", "Restore", "velero") || benchmarkIdentity(restore) != id ||
 		text(restore, "metadata", "labels", corootPrometheusReplayOwner) != run ||
 		text(restore, "metadata", "labels", "velero.io/exclude-from-backup") != "true" ||
-		value(restore, "metadata", "ownerReferences") != nil ||
-		!restoredResourceExclusionsMatch(value(restore, "spec", "excludedResources"), value(desired, "spec", "excludedResources")) {
+		value(restore, "metadata", "ownerReferences") != nil {
 		return false
 	}
 	actual, expected := valueObject(restore, "spec"), valueObject(desired, "spec")
@@ -117,7 +116,18 @@ func corootPrometheusOffsiteRestoreMatches(restore, desired object, id benchmark
 		return false
 	}
 	for field, want := range expected {
-		if field != "excludedResources" && !reflect.DeepEqual(actual[field], want) {
+		if field == "excludedResources" {
+			if restoredResourceExclusionsMatch(actual[field], want) {
+				continue
+			}
+			// A GET immediately after creation can precede Velero's defaults.
+			// A started transfer must already have the exact appended exclusions.
+			phase := text(restore, "status", "phase")
+			if phase != "" && phase != "New" && phase != "FailedValidation" {
+				return false
+			}
+		}
+		if !reflect.DeepEqual(actual[field], want) {
 			return false
 		}
 	}
