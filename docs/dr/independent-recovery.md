@@ -65,6 +65,29 @@ principal in `/etc/platform-recovery/agent.principals`. The caller host
 keeps its machine key outside the agent. SSH disables forwarding and
 terminal access and clears the command environment. [OpenSSH server options](https://man.openbsd.org/sshd_config)
 
+Install the kit's [client profile](examples/independent-recovery/agent-ssh.conf)
+on the authorized caller host as `/etc/platform-recovery-agent/ssh_config`.
+Set the approved private address and install the independently verified
+runner host public key under the `platform-recovery` alias in its dedicated
+`known_hosts` file. The caller host's machine credential service supplies
+the public key and current certificate, and exposes the dedicated signing
+socket to the execution identity. Scope that machine identity to this
+runner and principal. Keep the signer and profile under the caller host
+administrator's control. The agent has one command with the digest as
+its input.
+
+```sh
+printf '%s\n' "$GENERATION_SHA256" |
+  ssh -F /etc/platform-recovery-agent/ssh_config platform-recovery
+```
+
+The client requires the pinned host key and uses the dedicated signing
+socket. The runner requires an authorized certificate. The client disables
+interactive prompts, agent forwarding and connection reuse. An authentication
+or transport failure produces a nonzero exit. If it arrives without a runner
+receipt, replay the same digest when the route and credential service are
+available. [OpenSSH client options](https://man.openbsd.org/ssh_config)
+
 ### Prepare the offline runner kit
 
 Before an outage, build the runner kit from the exact reviewed Platform
@@ -1469,6 +1492,10 @@ unexpected ownership labels.
 An isolated Linux OpenSSH listener accepted a valid synthetic machine
 certificate, rejected raw keys, expired certificates and unapproved
 principals or issuers, forced the digest command and denied forwarding.
+The installed client profile used a dedicated signing socket after removal
+of the synthetic private key file. It returned the forced command's digest
+receipt and refused a host-key mismatch, an expired or missing certificate,
+and a certificate for another principal.
 The Linux socket activation fixture disconnected the caller while a mock
 provider write was in progress. A competing request saw `in_progress`.
 The original worker finished, and a fresh relay returned the staged receipt

@@ -65,6 +65,15 @@ done
 diff -qr --no-dereference -- "$host" "$temp/second-host"
 diff -qr --no-dereference -- "$destination/scripts" "$host/opt/platform-recovery/scripts"
 examples="$destination/docs/dr/examples/independent-recovery"
+ssh -G -F "$examples/agent-ssh.conf" platform-recovery >"$temp/client"
+for option in 'hostname runner.invalid' 'hostkeyalias platform-recovery' \
+  'userknownhostsfile /etc/platform-recovery-agent/known_hosts' 'identityfile /etc/platform-recovery-agent/trigger.pub' \
+  'identityagent /run/platform-recovery-agent/identity.sock' 'certificatefile /run/platform-recovery-agent/trigger-cert.pub' \
+  'batchmode yes' 'identitiesonly yes' 'forwardagent no' 'clearallforwardings yes'; do
+  grep -Fxq "$option" "$temp/client"
+done
+grep -Eq '^stricthostkeychecking (true|yes)$' "$temp/client"
+if grep -q '^controlpath ' "$temp/client"; then exit 1; fi
 for file in agent-session.sh agent-sshd.conf runner-imds.nft runner-session.sh; do
   cmp -s -- "$examples/$file" "$host/etc/platform-recovery/$file"
 done
