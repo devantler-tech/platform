@@ -20,6 +20,9 @@ func main() {
 	if len(os.Args) == 3 && os.Args[1] == "read-restored-mailbox" {
 		os.Exit(readRestoredMailbox(ctx, os.Args[2], os.Stdin, os.Stdout))
 	}
+	if len(os.Args) == 7 && os.Args[1] == "restore-mailbox-volume" {
+		os.Exit(restoreMailboxVolume(ctx, os.Args[2], os.Args[3], os.Args[4], os.Args[5], os.Args[6], os.Stdin, os.Stdout))
+	}
 	if len(os.Args) != 1 {
 		_, _ = fmt.Fprintln(os.Stdout, "EMAIL_DATA_RECOVERY=UNVERIFIED stage=dispatch cleanup=NOT_STARTED")
 		os.Exit(2)

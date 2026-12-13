@@ -154,6 +154,38 @@ if [[ -n "$stalwart_image" ]]; then
   [[ $(<"$ram/refused") == 'RECOVERY_MAIL=REFUSED stage=store' ]]
   rm -- "$disk/stage/mail/adversarial-link"
   printf '%s\n' "$result"
+  stage=target-volume
+  mkdir "$disk/final" "$ram/target-proof" "$ram/target-credential"
+  install -m 600 -- "$ram/handoff/root-token" "$ram/handoff/unseal-key" "$ram/target-proof/"
+  digest "$candidate/openbao.snap" | tr -d '\n' >"$ram/target-proof/snapshot.sha256"
+  result=$(bash "$root/scripts/run-openbao-backup-sandbox.sh" recover-kopia-password "$ram/target-proof" \
+    "$tools/openbao-backup-recovery" "$candidate/openbao.snap" "$ram/target-credential")
+  [[ "$result" == OPENBAO_KOPIA_CREDENTIAL=READY ]]
+  run_receiver() {
+    local mount="$disk/final" uid gid
+    uid=$(id -u) gid=$(id -g)
+    docker run --rm -i --pull never --network none --log-driver none --read-only --user "$uid:$gid" \
+      --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges --ulimit core=0:0 \
+      --tmpfs "/tmp:rw,nosuid,nodev,noexec,size=64m,mode=0700,uid=$uid,gid=$gid" \
+      --tmpfs /etc/stalwart:ro --tmpfs /var/lib/stalwart:ro \
+      --mount "type=bind,source=$mount,target=/volume" \
+      --mount "type=bind,source=$candidate,target=/candidate,readonly" \
+      --mount "type=bind,source=$tools/verify-email-data-recovery,target=/verify,readonly" \
+      --mount "type=bind,source=$tools/kopia,target=/kopia,readonly" \
+      --mount "type=bind,source=$tools/restore-recovery-kopia,target=/restore,readonly" \
+      --entrypoint /verify "$stalwart_image" restore-mailbox-volume /volume /candidate "$generation" /kopia /restore
+  }
+  if printf '%s' 'wrong synthetic Kopia password' | run_receiver >"$ram/refused"; then exit 1; fi
+  [[ $(<"$ram/refused") == 'RECOVERY_MAIL=REFUSED stage=volume_kopia' && -z $(ls -A "$disk/final") ]]
+  result=$(run_receiver <"$ram/target-credential/kopia-password") || { printf '%s\n' "$result" >&2; exit 1; }
+  [[ "$result" == RECOVERY_MAIL=TARGET_MAILBOX_READ && ! -e "$disk/final/.mail-incoming" ]]
+  jq -e --arg gen "$generation" --arg snapshot "$first" '
+    . == {schema:1,generation_sha256:$gen,kopia_snapshot_id:$snapshot,stalwart_version:"1.2.1"}
+  ' "$disk/final/recovered-mail/receipt.json" >/dev/null
+  if run_receiver </dev/null >"$ram/refused"; then exit 1; fi
+  [[ $(<"$ram/refused") == 'RECOVERY_MAIL=REFUSED stage=volume_occupied' ]]
+  rm -rf -- "$ram/target-credential" "$ram/target-proof"
+  printf '%s\n' "$result"
 fi
 stage=duplicate-refusal
 if run "$disk/stage" >"$ram/refused" 2>&1; then exit 1; fi

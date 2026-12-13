@@ -448,12 +448,36 @@ signs in as the recovered mailbox and downloads one existing message,
 checking its byte length against the message metadata. The verifier
 reports `RECOVERY_MAIL=MAILBOX_READ` after the reader shuts down cleanly
 and it removes the container and its password. Keep the staging volume
-attached only to the recovery runner.
-The receipt covers this readback from the admitted snapshot. Attaching
-the data to the isolated cluster and verifying it from that final endpoint
-remain separate recovery evidence.
+attached only to the recovery runner. This rehearsal receipt covers
+readback from the admitted snapshot on that staging volume.
 
-[Velero snapshot restore implementation](https://github.com/velero-io/velero/blob/v1.18.4/pkg/uploader/kopia/snapshot.go) · [Kopia read-only filesystem connections](https://kopia.io/docs/reference/command-line/common/repository-connect-filesystem/)
+For the target-volume path, stage `generation.json`, the artifact closure
+and the unchanged encrypted Kopia repository on the isolated workload as a
+private, read-only candidate. Give the worker write access only to the
+admitted encrypted volume. The worker starts the following command inside
+the pinned Stalwart image with the two signed native tools available at the
+paths shown. It supplies the password directly from the restored vault
+handoff on stdin.
+
+```sh
+verify-email-data-recovery restore-mailbox-volume /volume /candidate \
+  "$GENERATION_SHA256" /tools/kopia /tools/restore-recovery-kopia <"$PRIVATE_KOPIA_PASSWORD_FILE"
+```
+
+The command rechecks the signed-generation digest, closure and tools, then
+restores the selected Kopia snapshot directly to the target volume. It
+starts Stalwart briefly with a throwaway administrator held in process
+memory and confirms the management listener is on loopback before sending
+the first authenticated request. After a successful JMAP download and
+clean shutdown, it commits `recovered-mail/mail/` and a nonsecret receipt
+on the same volume. A leftover staging directory or published receipt
+holds the volume against another write. The target transport must use an
+authenticated, short-lived session and prove its namespace, workload,
+storage and image before handing over the password. This command admits
+Stalwart 1.2.1. The legacy store needs its own verified target isolation
+and readback before production coverage is complete.
+
+[Velero snapshot restore implementation](https://github.com/velero-io/velero/blob/v1.18.4/pkg/uploader/kopia/snapshot.go) · [Kopia read-only filesystem connections](https://kopia.io/docs/reference/command-line/common/repository-connect-filesystem/) · [Stalwart recovery mode](https://stalw.art/docs/configuration/recovery-mode/)
 
 On an isolated Linux test host with the pinned image and tools in place,
 `bash scripts/tests/test-restore-recovery-mail.sh "$TOOLS" "$TEST_STORAGE"`
@@ -464,6 +488,9 @@ removal of the handoff workspace. To include native mailbox readback, set
 digest for Stalwart 1.2.1, with the `sha256:` prefix, and include the Linux
 mail verifier in `$TOOLS`. The test writes a synthetic message before
 closing the older snapshot and omits the usable store from the newer one.
+It also restores the same archive directly on a second disposable volume,
+refuses an incorrect Kopia password, verifies the message on that volume,
+and proves that a repeat leaves the committed volume in place.
 
 ## External service outages
 
