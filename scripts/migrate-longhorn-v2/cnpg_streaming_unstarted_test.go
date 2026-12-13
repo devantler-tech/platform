@@ -1,0 +1,210 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestUnstartedStreamingCleanupBindsOnlyPreCopyJournal(t *testing.T) {
+	const ns = "ate-system"
+	const run = "1234"
+	source := strings.Repeat("a", 40)
+	prior := cnpgUnstartedConfirmation{database: "substrate-db", run: run, source: source,
+		uid: "d827f800-8471-40c6-815a-7e59617ee620"}
+	const prefix = "lh-cnpg-stream-" + run
+	for _, test := range []struct {
+		name string
+		edit func(*cnpgStreamingRecoveryRecord)
+		want bool
+	}{
+		{name: "before copy", want: true},
+		{name: "uncertain create", edit: func(r *cnpgStreamingRecoveryRecord) { r.PendingResource = "copy-pod" }},
+		{name: "copy started", edit: func(r *cnpgStreamingRecoveryRecord) { r.Phase = "copy-released" }},
+		{name: "copy recorded", edit: func(r *cnpgStreamingRecoveryRecord) { r.Resources["copy-pod"] = r.Standby }},
+		{name: "changed scope", edit: func(r *cnpgStreamingRecoveryRecord) { r.Cluster.Namespace = "kagent" }},
+		{name: "unexpected object", edit: func(r *cnpgStreamingRecoveryRecord) { r.Resources["backup"] = r.SourcePV }},
+		{name: "duplicate identity", edit: func(r *cnpgStreamingRecoveryRecord) {
+			id := r.Resources["gate"]
+			id.UID = r.Resources["backup"].UID
+			r.Resources["gate"] = id
+		}},
+		{name: "missing receipt", edit: func(r *cnpgStreamingRecoveryRecord) { delete(r.Resources, "admission-binding") }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			record := cnpgStreamingRecoveryRecord{
+				Version: 1, Run: run, Source: source, Node: "prod-worker-1", Database: prior.database, Phase: "qualified",
+				Cluster:  benchmarkResource{Name: prior.database, Namespace: ns, UID: "ec25c49e-8b10-4787-8fd1-35a396313cb0"},
+				Standby:  benchmarkResource{Name: "substrate-db-3", Namespace: ns, UID: "a4f66240-e801-4624-a98a-af06d7fbfb2e"},
+				SourcePV: benchmarkResource{Name: "pvc-e2d6d851-db5c-4c14-b42f-206b4db7da17", UID: "87de57c1-3a7b-4bdd-8979-0f38e1811baa"},
+				SourceLH: benchmarkResource{Name: "pvc-e2d6d851-db5c-4c14-b42f-206b4db7da17", Namespace: "longhorn-system", UID: "7860ea13-bc1d-4e4c-9a12-ed34c67dbbed"},
+				Barrier:  postgresState{SystemID: "12345", Timeline: "3", InRecovery: true, ReplayLSN: "0/1234"},
+				Resources: map[string]benchmarkResource{
+					"backup":            {Name: prefix + "-backup", Namespace: ns, UID: "fc234cb1-e992-4d08-9eb3-06c0882afc90"},
+					"gate":              {Name: prefix + "-gate", Namespace: ns, UID: "8610ac21-5601-443b-ae64-b9993a889c42"},
+					"source-policy":     {Name: prefix + "-stream-source", Namespace: ns, UID: "0d152f42-78ce-47f3-93ca-19d73a7637a0"},
+					"copy-policy":       {Name: prefix + "-copy", Namespace: ns, UID: "a0b01bae-b05c-49dd-82f7-fb0e021d6087"},
+					"copy-isolation":    {Name: prefix + "-copy-isolation", Namespace: ns, UID: "5eda124b-ea84-46fa-af29-5c0cca577443"},
+					"admission-binding": {Name: "lh-cnpg-stream-pod-" + run, UID: "dafcee64-1efa-4ee7-81dc-f12d4551c95d"},
+					"admission-policy":  {Name: "lh-cnpg-stream-pod-" + run, UID: "1ff427ab-4e79-41ca-9661-fcd1366ed376"},
+				},
+			}
+			if test.edit != nil {
+				test.edit(&record)
+			}
+			data, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cm := object{"apiVersion": "v1", "kind": "ConfigMap",
+				"metadata": object{"name": "lh-cnpg-stream-substrate-db", "namespace": "longhorn-system", "uid": prior.uid, "resourceVersion": "17",
+					"annotations": object{cnpgStreamingRecoveryOwner: run + ":" + source}},
+				"data": object{"record": string(data)}}
+			if _, err := bindCNPGUnstartedRecovery(cm, prior); (err == nil) != test.want {
+				t.Fatalf("journal admission = %v, want accepted %t", err, test.want)
+			}
+		})
+	}
+}
+
+func TestUnstartedStreamingCleanupRefusesAnyStorageConsumer(t *testing.T) {
+	const namespace = "ate-system"
+	const claimName = "lh-cnpg-stream-1234-backup"
+	const claimUID = "fc234cb1-e992-4d08-9eb3-06c0882afc90"
+	handle := "pvc-" + claimUID
+	for _, test := range []struct {
+		name, resource string
+		asset          object
+	}{
+		{name: "unknown pod mounting the claim", resource: "pods",
+			asset: object{"spec": object{"volumes": []any{object{"persistentVolumeClaim": object{"claimName": claimName}}}}}},
+		{name: "different PV referring to the claim name", resource: "persistentvolumes",
+			asset: object{"spec": object{"claimRef": object{"namespace": namespace, "name": claimName}}}},
+		{name: "Longhorn volume after an incomplete claim write", resource: "volumes.longhorn.io",
+			asset: object{"metadata": object{"uid": claimUID, "resourceVersion": "23"}}},
+		{name: "attachment surviving after claim removal", resource: "volumeattachments.storage.k8s.io",
+			asset: object{"spec": object{"source": object{"persistentVolumeName": handle}}}},
+		{name: "no consumer or backing volume"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if data != nil || program != "kubectl" || len(args) < 5 || args[2] != "get" {
+					t.Fatalf("storage verification invoked a mutation: %q %q", program, args)
+				}
+				if args[4] != "--output=json" {
+					if !slices.Contains(args, "--ignore-not-found") {
+						t.Fatal("an optional resource read did not allow an absent resource")
+					}
+					if args[3] == test.resource {
+						return json.Marshal(test.asset)
+					}
+					return nil, nil
+				}
+				items := []object{}
+				if args[3] == test.resource {
+					items = append(items, test.asset)
+				}
+				return json.Marshal(object{"apiVersion": "v1", "kind": "List", "items": items})
+			}}
+			journal := cnpgStreamingRecoveryJournal{c: c, record: cnpgStreamingRecoveryRecord{
+				Run: "1234", Resources: map[string]benchmarkResource{"backup": {Name: claimName, UID: claimUID, Namespace: namespace}},
+			}}
+			if err := journal.verifyUnstartedStorage(t.Context()); (err != nil) != (test.resource != "") {
+				t.Fatalf("storage verification returned %v", err)
+			}
+		})
+	}
+}
+
+func TestUnstartedStreamingCleanupRevalidatesTheObservedClaim(t *testing.T) {
+	const ns = "ate-system"
+	const id = "fc234cb1-e992-4d08-9eb3-06c0882afc90"
+	const name = "lh-cnpg-stream-1234-backup"
+	source := strings.Repeat("a", 40)
+	for _, test := range []struct {
+		name string
+		edit func(object)
+		want bool
+	}{
+		{name: "held unbound claim", want: true},
+		{name: "replaced claim", edit: func(o object) {
+			valueObject(o, "metadata")["uid"] = "ec25c49e-8b10-4787-8fd1-35a396313cb0"
+		}},
+		{name: "scheduler has selected a node", edit: func(o object) {
+			valueObject(o, "metadata", "annotations")["volume.kubernetes.io/selected-node"] = "prod-worker-1"
+		}},
+		{name: "PV is bound", edit: func(o object) { valueObject(o, "spec")["volumeName"] = "pvc-" + id }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			asset := object{
+				"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+				"metadata": object{"name": name, "namespace": ns, "uid": id, "resourceVersion": "18",
+					"annotations": object{cnpgStreamingRecoveryOwner: "1234:" + source}},
+				"spec": object{"storageClassName": "longhorn-v2", "volumeMode": "Filesystem", "accessModes": []any{"ReadWriteOnce"},
+					"resources": object{"requests": object{"storage": "5Gi"}}},
+				"status": object{"phase": "Pending"},
+			}
+			if test.edit != nil {
+				test.edit(asset)
+			}
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if data != nil || program != "kubectl" || len(args) < 5 || args[2] != "get" || args[3] != "persistentvolumeclaims" || args[4] != name {
+					t.Fatalf("claim verification invoked an unexpected call: %q %q", program, args)
+				}
+				return json.Marshal(asset)
+			}}
+			journal := cnpgStreamingRecoveryJournal{c: c, record: cnpgStreamingRecoveryRecord{Run: "1234", Source: source,
+				Cluster: benchmarkResource{Namespace: ns}, Resources: map[string]benchmarkResource{"backup": {Name: name, UID: id, Namespace: ns}}}}
+			actual, err := journal.readUnstartedAsset(t.Context(), cnpgUnstartedAssets(journal.record)[0])
+			if (actual != nil && err == nil) != test.want {
+				t.Fatalf("claim verification returned %v, want accepted %t", err, test.want)
+			}
+		})
+	}
+}
+
+func TestUnstartedStreamingCleanupAcceptsOnlyTheOriginalAdmissionBindingOwner(t *testing.T) {
+	const policyUID = "1ff427ab-4e79-41ca-9661-fcd1366ed376"
+	const bindingUID = "dafcee64-1efa-4ee7-81dc-f12d4551c95d"
+	const name = "lh-cnpg-stream-pod-1234"
+	source := strings.Repeat("a", 40)
+	for _, test := range []struct {
+		name, ownerUID string
+		want           bool
+	}{
+		{name: "exact parent", ownerUID: policyUID, want: true},
+		{name: "different parent", ownerUID: "fc234cb1-e992-4d08-9eb3-06c0882afc90"},
+		{name: "missing parent"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			binding := benchmarkDenyBinding(name, test.ownerUID)
+			metadata := valueObject(binding, "metadata")
+			metadata["uid"], metadata["resourceVersion"] = bindingUID, "19"
+			metadata["annotations"] = object{cnpgStreamingRecoveryOwner: "1234:" + source}
+			if test.ownerUID == "" {
+				delete(metadata, "ownerReferences")
+			}
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if data != nil || program != "kubectl" || len(args) < 5 || args[2] != "get" || args[4] != name {
+					t.Fatalf("binding verification invoked an unexpected call: %q %q", program, args)
+				}
+				return json.Marshal(binding)
+			}}
+			journal := cnpgStreamingRecoveryJournal{c: c, record: cnpgStreamingRecoveryRecord{Run: "1234", Source: source,
+				Cluster: benchmarkResource{Namespace: "ate-system"}, Resources: map[string]benchmarkResource{
+					"admission-binding": {Name: name, UID: bindingUID},
+					"admission-policy":  {Name: name, UID: policyUID},
+				}}}
+			for _, asset := range cnpgUnstartedAssets(journal.record) {
+				if asset.key == "admission-binding" {
+					actual, err := journal.readUnstartedAsset(t.Context(), asset)
+					if (actual != nil && err == nil) != test.want {
+						t.Fatalf("binding verification returned %v, want accepted %t", err, test.want)
+					}
+				}
+			}
+		})
+	}
+}
