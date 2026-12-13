@@ -67,7 +67,12 @@ end=$(epoch "$(jq -er '.expires_at' "$plan")")
 within_permit() { local now; now=$(date -u +%s) && ((start <= now && now < end && end - start <= 14400)); }
 within_permit || refuse REFUSED
 
-state="$runner/state/bootstrap"
+state_root="$runner/state"
+lock="$state_root/target.lock"
+[[ ! -L "$lock" && ( ! -e "$lock" || ( -f "$lock" && -O "$lock" ) ) ]] || refuse REFUSED
+exec 9>>"$lock"
+flock -n 9 || refuse IN_PROGRESS
+state="$state_root/bootstrap"
 staged="$parent/bootstrap-$target"
 plan_sha=$(hash "$plan")
 if [[ -e "$state" || -L "$state" ]]; then
@@ -83,7 +88,7 @@ if [[ -e "$state" || -L "$state" ]]; then
 fi
 [[ ! -e "$staged" && ! -L "$staged" ]] || refuse REVIEW_REQUIRED
 bash "$script_dir/recovery-capsule.sh" preflight "$trust" "$candidate" "$cutoff" "$generation" "$media" \
-  </dev/null >/dev/null 3>&- || refuse REFUSED
+  </dev/null >/dev/null 3>&- 9>&- || refuse REFUSED
 inventory="$candidate/platform-artifacts.json"
 [[ $(hash "$candidate/generation.json") == "$generation" &&
    $(hash "$inventory") == "$(jq -er '.platform.artifact_closure_sha256' "$candidate/generation.json")" &&
@@ -110,7 +115,7 @@ image=$(jq -er '.image_id' "$plan")
 limit=$(jq -er '.max_nodes' "$plan")
 mkdir -- "$workspace/cluster" "$workspace/home" "$workspace/tmp" "$workspace/staged"
 bash "$script_dir/render-recovery-ksail.sh" "$media/platform-source.tar" "$target" "$cidr" "$limit" "$workspace/cluster" \
-  </dev/null >/dev/null 3>&- || refuse REFUSED
+  </dev/null >/dev/null 3>&- 9>&- || refuse REFUSED
 prefix=${cidr%.0/24}
 [[ "$gateway" == "$prefix".* && "${gateway##*.}" =~ ^[1-9][0-9]{0,2}$ ]] || refuse REFUSED
 ((${gateway##*.} < 255)) || refuse REFUSED
@@ -131,7 +136,7 @@ with_token() {
     IFS= read -r HCLOUD_TOKEN || exit 1
     export HCLOUD_TOKEN
     exec "$@" </dev/null
-  ' _ "$@" 3>&-
+  ' _ "$@" 3>&- 9>&-
 }
 provider_read() { with_token "$hcloud" --config "$workspace/home/hcloud.toml" --http-timeout 10s "$@"; }
 selector="ksail.owned=true,ksail.cluster.name=$target"
@@ -177,7 +182,7 @@ for asset in "$capture" "$workspace/cluster/talosconfig"; do
   regular "$asset" 65536 && [[ -O "$asset" && $(stat -c '%a:%h' -- "$asset") == 600:1 ]] || refuse REVIEW_REQUIRED
 done
 
-cluster=$("${private_env[@]}" "$kubectl" --kubeconfig "$capture" --context "admin@$target" config view --raw --minify -o json 3>&- |
+cluster=$("${private_env[@]}" "$kubectl" --kubeconfig "$capture" --context "admin@$target" config view --raw --minify -o json 3>&- 9>&- |
   jq -ce --arg context "admin@$target" --arg prefix "https://$prefix." '
     select(.["current-context"]==$context and (.clusters|length)==1 and (.users|length)==1 and
       (.users[0].user|keys)==["client-certificate-data","client-key-data"])
@@ -187,7 +192,7 @@ cluster=$("${private_env[@]}" "$kubectl" --kubeconfig "$capture" --context "admi
         (ltrimstr($prefix)|rtrimstr(":6443")|test("\\A([1-9][0-9]{0,2})\\z") and (tonumber < 255))))
   ') || refuse REVIEW_REQUIRED
 kube_uid=$("${private_env[@]}" "$kubectl" --kubeconfig "$capture" --context "admin@$target" --request-timeout=10s \
-  get namespace kube-system -o json 3>&- | jq -er '
+  get namespace kube-system -o json 3>&- 9>&- | jq -er '
     select(.kind=="Namespace" and .metadata.name=="kube-system" and .status.phase=="Active") |
     .metadata.uid | select(test("\\A[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\\z"))
   ') || refuse REVIEW_REQUIRED
@@ -198,7 +203,7 @@ remaining=$((end - $(date -u +%s)))
 ((remaining > 0)) || refuse REVIEW_REQUIRED
 credentials=$("${private_env[@]}" timeout --kill-after=10s "${remaining}s" \
   bash "$script_dir/issue-recovery-target-credentials.sh" "$kubectl" "$verifier" "$capture" "$target" "$workspace/staged" \
-  </dev/null 3>&-) || refuse REVIEW_REQUIRED
+  </dev/null 3>&- 9>&-) || refuse REVIEW_REQUIRED
 [[ "$credentials" == RECOVERY_CREDENTIALS=VERIFIED ]] || refuse REVIEW_REQUIRED
 rm -- "$capture" "$workspace/cluster/talosconfig"
 binding=$(hash "$workspace/staged/target.json")

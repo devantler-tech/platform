@@ -8,22 +8,22 @@ incident approval and public cutover.
 
 The recovery runner accepts one nonsecret value from an agent, the SHA-256
 digest of a recovery generation. The runner owns the trust directory,
-generation directory, bootstrap media and incident cutoff. The request returns a fixed JSON
-receipt after comparing the digest with the independent checkpoint and
-verifying the signed generation, source bundle, and each listed artifact.
-Repeating the request against the same
-staged bytes returns the same receipt. An invalid or refused request exposes
-only a fixed reason code.
+generation directory, bootstrap media, incident cutoff and execution
+directory. Each call checks the signed generation against the independent
+checkpoint and reads the durable target state before selecting one stage.
+The response contains a fixed status and generation digest or a fixed
+refusal reason. Repeat the same request after the independent approver
+publishes the next permit.
 
 Install the scripts from the pinned recovery source. Run the fixed command
 below from the independent runner's existing authenticated execution
-boundary. Its administrator supplies the four arguments and a trusted
-environment. The caller supplies only the standard input shown. Keep the
-installation, trust, and staged generation read-only to the caller.
+boundary. Its administrator supplies the arguments and trusted environment.
+The caller supplies only the standard input shown. The installed transport
+must give the caller access to this command only.
 
 ```sh
 printf '%s\n' "$GENERATION_SHA256" |
-  bash scripts/recovery-request.sh "$TRUST" "$CANDIDATE" "$CUTOFF_UTC" "$BOOTSTRAP_MEDIA"
+  bash scripts/recovery-request.sh "$TRUST" "$CANDIDATE" "$CUTOFF_UTC" "$BOOTSTRAP_MEDIA" "$RUNNER" --run
 ```
 
 `BOOTSTRAP_MEDIA` is an owner-only directory with `platform-source.tar` and
@@ -31,10 +31,49 @@ printf '%s\n' "$GENERATION_SHA256" |
 verifies that the inventory covers the complete artifact graph. The isolated
 rebuild tests whether the mirror can actually serve that graph.
 
-`bootstrap_verified` is an admission receipt for that exact generation.
-For execution, the runner administrator fixes a fifth argument, an owner-only
-execution directory. The agent still supplies only the digest on stdin. The
-execution command requires a separate incident approval before it contacts AWS.
+| Status | Runner state |
+| --- | --- |
+| `bootstrap_verified` | Complete offline admission passed. With a signed bootstrap permit, provider approval and the private credential handoff, the next request can create the isolated target. |
+| `target_staged` | Native bootstrap finished and its target descriptor matches the durable journal. With the signed restore permit and AWS approval, the next request can restore data. |
+| `restored_held` | OpenBao and mail readbacks passed. The root is suspended. A separate activation permit is required to start a private batch. |
+| `private_workloads_ready` | The approved private batch is ready. A separate rollback permit can stop the batch. |
+| `private_workloads_stopped` | The approved batch is stopped. Matching requests return the recorded result. |
+| `in_progress` | A request holds the target lock. Repeat the digest request to observe the result. |
+| `operator_review_required` | An interrupted or inconsistent journal needs inspection. An admitted rollback can resume against its recorded Deployment UIDs. |
+
+The runner accepts only the digest, so an agent cannot choose a stage or
+set the provider approval flags. It uses the target lock for worker
+execution and a separate lock to serialize requests. Workers verify their own
+signed permits, expiry and target binding. Publish a permit's canonical
+JSON and then atomically install its detached signature before the next
+request. Publish rollback only after an activation journal exists. Public
+cutover stays with the separate incident procedure.
+
+The [OpenSSH example](examples/independent-recovery/agent-sshd.conf) and
+[forced command](examples/independent-recovery/agent-session.sh) show one
+deployment option for the independent Linux runner. Install pinned tools
+and scripts under `/opt/platform-recovery`. Keep the account, SSH
+configuration, incident cutoff and approval markers under administrator
+control. Bind to the approved private interface and pin the runner host
+key at the caller. Use an independently managed SSH certificate issuer
+and a short-lived, dedicated machine principal in
+`/etc/platform-recovery/agent.principals`. The client host holds its
+machine key outside the agent. The listener disables forwarding and
+terminal access and always runs the fixed command with a cleared
+environment. [OpenSSH server options](https://man.openbsd.org/sshd_config)
+
+The launcher's optional bootstrap descriptor 4 comes from the approved
+credential broker. The example expects a framed token on private tmpfs
+owned by the execution account, in a root-owned credential directory with
+mode `0710` and the runner group. Open the descriptor only under the
+administrator's provider approval. The bootstrap worker reads the token
+after it verifies the permit. Keep the token out of SSH, the caller's
+environment and the shell arguments. Restore uses its separately approved
+AWS machine identity. The same digest returns the recorded state even
+when the bootstrap credential is absent after staging.
+
+The existing offline admission and explicit stage commands remain
+available to the incident operator for inspection and break-glass.
 
 ## Authorize one isolated restore
 
@@ -208,9 +247,9 @@ snapshot labeled for the exact target, release and schematic.
 [Hetzner Cloud networks and project credentials](https://docs.hetzner.cloud/reference/cloud)
 
 Enable `RECOVERY_HETZNER_CALLS_APPROVED=yes` in the fixed operator service
-after approving the target, scope and spend. Its credential broker pipes
-the project token directly to `scripts/bootstrap-recovery-target.sh`
-with the same six arguments as `recovery-execute.sh`. The service checks
+after approving the target, scope and spend. The supervised digest
+request gives the native bootstrap worker only the operator's descriptor
+4 as its token stream. The service checks
 the exact network, route and snapshot before invoking native
 `ksail cluster create`. It keeps the token in the service and its
 provider subprocesses. KSail's Hetzner integration can also store the
@@ -684,6 +723,14 @@ and proves that a repeat leaves the committed volume in place.
 
 ## Evidence required before rollout
 
+The local digest-request fixture exercised native bootstrap and the later
+restore, private rollout and rollback stages with synthetic provider and
+Kubernetes responses. It verified that a pending approval or held lock stops
+the next stage and that completed requests cause no duplicate provider writes.
+An isolated Linux OpenSSH listener accepted a valid synthetic machine
+certificate, rejected raw keys, expired certificates and unapproved
+principals or issuers, forced the digest command and denied forwarding.
+
 The offline fixtures check reproducible assembly, independent signature and
 checkpoint verification, and refusal of altered or incomplete inputs. On a
 local Linux runner, synthetic OpenBao and Kopia restored the admitted older
@@ -701,6 +748,11 @@ remaining checks.
   provider access and retrieve the pinned tooling without relying on Platform,
   OpenBao, GitHub Actions, or company mail. Prove the writer,
   emergency operator, signer and key administrator have distinct authority.
+- From the authorized agent host, verify the pinned runner host key and
+  machine certificate, execute the digest-only request, and confirm rejection
+  of an expired certificate, an unapproved principal and a forwarding
+  request. Exercise competing requests against one target. Inspect the
+  runner's durable journal and its behavior after the caller disconnects.
 - Verify the approved archive rejects overwrite and premature removal. Read
   back every artifact from the archive and independently verify the second
   complete copy outside Cloudflare.

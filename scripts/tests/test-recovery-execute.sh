@@ -19,6 +19,19 @@ request() {
   printf '%s\n' "$generation" | env RECOVERY_AWS_CALLS_APPROVED=yes KUBECONFIG=synthetic-untrusted \
     "PATH=$temp/bin:$PATH" bash "$root/scripts/recovery-request.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner"
 }
+dispatch() {
+  printf '%s\n' "$generation" | env RECOVERY_AWS_CALLS_APPROVED="${1:-yes}" KUBECONFIG=synthetic-untrusted \
+    "PATH=$temp/bin:$PATH" bash "$root/scripts/recovery-request.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner" --run
+}
+dispatch_failure() {
+  local expected=$1
+  shift
+  if dispatch "$@" >"$temp/dispatch-response"; then exit 1; fi
+  if [[ $(<"$temp/dispatch-response") != "$expected" ]]; then
+    jq -ce '{status,reason}' "$temp/dispatch-response" >&2
+    exit 1
+  fi
+}
 digest() { local result; result=$(sha256sum <"$1"); printf '%s\n' "${result%% *}"; }
 setup() {
   target=$1 runner="$temp/$1"
@@ -79,6 +92,7 @@ case "$*" in
   '--profile fixture configure get role_arn') printf '%s\n' arn:aws:iam::111122223333:role/fixture ;;
   '--profile fixture configure get cli_history') exit 1 ;;
   *' kms decrypt '*)
+    if ( : <&4 ) 2>/dev/null; then exit 1; fi
     [[ "$AWS_EC2_METADATA_DISABLED" == false && "$AWS_EC2_METADATA_V1_DISABLED" == true &&
        "$AWS_SHARED_CREDENTIALS_FILE" == /dev/null && ! -v KUBECONFIG &&
        $(stat -f -c '%T' "$HOME") == tmpfs && -s "$fixture/target-reads" ]]
@@ -231,7 +245,23 @@ touch "$temp/deny-kms"
 expect_failure '{"status":"refused","reason":"capsule_unavailable"}'
 [[ ! -e "$runner/state/receipt.json" && -e "$staged/target-api/client.key" && -e "$staged/restore-api/client.key" ]]
 rm "$temp/deny-kms"
-if ! response=$(request 2>&1) || [[ "$response" != "{\"status\":\"restored_held\",\"generation_sha256\":\"$generation\"}" ]]; then
+cold="$runner/state/bootstrap"
+mkdir -- "$cold"
+printf '%s\n' "$generation" >"$cold/generation.sha256"
+printf '%s' 'synthetic native bootstrap plan' | sha256sum | cut -d' ' -f1 >"$cold/plan.sha256"
+digest "$staged/target.json" >"$cold/target.sha256"
+mv -- "$runner/permit.json" "$temp/staged-restore-permit"
+mv -- "$runner/permit.sig" "$temp/staged-restore-signature"
+[[ $(dispatch no) == "{\"status\":\"target_staged\",\"generation_sha256\":\"$generation\"}" ]]
+mv -- "$temp/staged-restore-permit" "$runner/permit.json"
+dispatch_failure '{"status":"refused","reason":"approval_incomplete"}' no
+mv -- "$temp/staged-restore-signature" "$runner/permit.sig"
+dispatch_failure '{"status":"refused","reason":"restore_provider_approval_required"}' no
+printf 'out-of-order fixture\n' >"$runner/rollback.json"
+printf 'out-of-order fixture\n' >"$runner/rollback.sig"
+dispatch_failure '{"status":"refused","reason":"approval_out_of_order"}'
+rm -- "$runner/rollback.json" "$runner/rollback.sig"
+if ! response=$(dispatch 4< <(printf '%064d\n' 0)) || [[ "$response" != "{\"status\":\"restored_held\",\"generation_sha256\":\"$generation\"}" ]]; then
   printf '%s\n' 'The complete synthetic recovery did not produce its receipt.' >&2
   jq -c '{status,reason}' <<<"$response" >&2
   for checkpoint in post-held openbao mail-policy mail-pod mail-files mail-bound mail-credential-seen \
@@ -240,7 +270,7 @@ if ! response=$(request 2>&1) || [[ "$response" != "{\"status\":\"restored_held\
   done
   exit 1
 fi
-[[ $(request 2>&1) == "{\"status\":\"restored_held\",\"generation_sha256\":\"$generation\"}" ]]
+[[ $(dispatch no) == "{\"status\":\"restored_held\",\"generation_sha256\":\"$generation\"}" ]]
 jq -e '.status=="restored_held" and .platform=="workloads_held" and .sops=="source_verified" and
   .openbao=="restored" and .mail=="restored" and .cutover=="held"' "$runner/state/receipt.json" >/dev/null
 [[ ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
@@ -336,11 +366,11 @@ if activation >"$temp/activation-response"; then exit 1; fi
   ! -e "$runner/state/activation-receipt.json" && -f "$act/client.key" ]]
 rm "$temp/flux-$target/activation-denied"
 activation_ready="{\"status\":\"private_workloads_ready\",\"generation_sha256\":\"$generation\"}"
-if ! response=$(activation) || [[ "$response" != "$activation_ready" ]]; then
+if ! response=$(dispatch no) || [[ "$response" != "$activation_ready" ]]; then
   jq -c '{status,reason}' <<<"$response" >&2
   exit 1
 fi
-[[ $(activation) == "$activation_ready" && ! -d "$act" && -s "$back/client.key" ]]
+[[ $(dispatch no) == "$activation_ready" && ! -d "$act" && -s "$back/client.key" ]]
 [[ -f "$temp/flux-$target/activation-applied" && $(wc -l <"$temp/kms-calls") -eq 2 ]]
 jq -e '.status=="private_workloads_ready" and .cutover=="held"' "$runner/state/activation-receipt.json" >/dev/null
 
@@ -372,14 +402,14 @@ rollback_failure '{"status":"refused","reason":"rollback_target"}'
 [[ ! -e "$runner/state/rollback-receipt.json" && ! -e "$temp/flux-$target/rollback-write" ]]
 rm "$temp/flux-$target/rollback-foreign"
 touch "$temp/flux-$target/rollback-response-lost" "$temp/flux-$target/activation-policy-drift"
-rollback_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\"}"
+dispatch_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\"}" no
 [[ -s "$back/client.key" ]]
 jq -e '.status=="running" and .deployments.whoami=="d2345678-4321-4321-4321-1234567890ab"' "$runner/state/rollback-receipt.json" >/dev/null
 touch "$temp/flux-$target/rollback-replaced"
 rollback_failure '{"status":"refused","reason":"rollback_target"}'
 rm "$temp/flux-$target/rollback-replaced" "$temp/flux-$target/rollback-response-lost"
 stopped="{\"status\":\"private_workloads_stopped\",\"generation_sha256\":\"$generation\"}"
-[[ $(rollback) == "$stopped" && $(rollback) == "$stopped" && ! -e "$back" ]]
+[[ $(dispatch no) == "$stopped" && $(dispatch no) == "$stopped" && ! -e "$back" ]]
 mv -- "$temp/paused-kopia" "$candidate/kopia-repository.tar"
 mv -- "$temp/paused-source" "$media/platform-source.tar"
 [[ $(digest "$runner/state/receipt.json") == "$restored_digest" && $(wc -l <"$temp/kms-calls") -eq 2 ]]

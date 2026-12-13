@@ -104,6 +104,17 @@ bootstrap() {
     RECOVERY_HETZNER_CALLS_APPROVED="$1" bash "$root/scripts/bootstrap-recovery-target.sh" \
       "$trust" "$temp/first" "$cutoff" "$media" "$runner" "$generation"
 }
+dispatch() {
+  printf '%s\n' "$generation" | env "PATH=$temp/bin:$PATH" KUBECONFIG=synthetic-untrusted TALOSCONFIG=synthetic-untrusted \
+    RECOVERY_HETZNER_CALLS_APPROVED="$1" bash "$root/scripts/recovery-request.sh" \
+      "$trust" "$temp/first" "$cutoff" "$media" "$runner" --run
+}
+dispatch_refuses() {
+  local expected=$1
+  shift
+  if dispatch "$@" >"$temp/dispatch-result"; then exit 1; fi
+  [[ $(<"$temp/dispatch-result") == "$expected" ]]
+}
 expect_fail() {
   local expected=$1
   shift
@@ -120,8 +131,26 @@ if ! awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps ||
   exit
 fi
 cp -- "$runner/bootstrap.json" "$temp/accepted-plan"
+mv -- "$runner/bootstrap.sig" "$temp/operator-signature"
+dispatch_refuses '{"status":"refused","reason":"approval_incomplete"}' yes 4<&-
+mv -- "$runner/bootstrap.json" "$temp/operator-plan"
+[[ $(dispatch no 4<&-) == "{\"status\":\"bootstrap_verified\",\"generation_sha256\":\"$generation\"}" ]]
+mv -- "$temp/operator-plan" "$runner/bootstrap.json"
+mv -- "$temp/operator-signature" "$runner/bootstrap.sig"
+dispatch_refuses '{"status":"refused","reason":"bootstrap_provider_approval_required"}' no 4< <(printf '%064d\n' 0)
+dispatch_refuses '{"status":"refused","reason":"bootstrap_credential_unavailable"}' yes 4<&-
+exec 7>>"$runner/state/dispatch.lock"
+flock -n 7
+dispatch_refuses "{\"status\":\"in_progress\",\"generation_sha256\":\"$generation\"}" yes 4<&-
+exec 7>&-
+exec 7>>"$runner/state/target.lock"
+flock -n 7
+dispatch_refuses "{\"status\":\"in_progress\",\"generation_sha256\":\"$generation\"}" yes 4< <(printf '%064d\n' 0)
+exec 7>&-
+[[ ! -e "$temp/provider/reads" ]]
 jq -cjS '.image_id+=1' "$temp/accepted-plan" >"$runner/bootstrap.json"
 expect_fail REFUSED yes
+dispatch_refuses '{"status":"refused","reason":"bootstrap_refused"}' yes 4< <(printf '%064d\n' 0)
 [[ ! -e "$temp/provider/reads" ]]
 cp -- "$temp/accepted-plan" "$runner/bootstrap.json"
 touch "$temp/provider/wrong-network"
@@ -147,7 +176,8 @@ rm "$temp/provider/replace-csr"
 mv -- "$temp/provider/created" "$temp/created-csr"
 mv -- "$temp/provider/rbac" "$temp/rbac-csr"
 mv -- "$runner/state/bootstrap" "$temp/csr-journal"
-[[ $(bootstrap yes 2>&1) == RECOVERY_BOOTSTRAP=STAGED ]]
+target_staged="{\"status\":\"target_staged\",\"generation_sha256\":\"$generation\"}"
+[[ $(dispatch yes 4< <(printf '%064d\n' 0)) == "$target_staged" ]]
 created="$volatile/bootstrap-$target"
 [[ $(digest "$created/target.json") == "$(cat "$runner/state/bootstrap/target.sha256")" ]]
 jq -e --arg target "$target" --arg ca "$(base64 -w0 "$temp/provider/ca.pem")" '
@@ -160,9 +190,11 @@ jq -e --arg target "$target" --arg ca "$(base64 -w0 "$temp/provider/ca.pem")" '
 [[ $(wc -l <"$temp/provider/created") -eq 1 ]]
 calls=$(wc -l <"$temp/provider/reads")
 [[ $(bootstrap yes 2>&1) == RECOVERY_BOOTSTRAP=STAGED ]]
+[[ $(dispatch no 4<&-) == "$target_staged" ]]
 [[ $(wc -l <"$temp/provider/reads") -eq "$calls" ]]
 printf '\n' >>"$created/target.json"
 expect_fail REVIEW_REQUIRED yes
+dispatch_refuses "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\"}" yes 4<&-
 [[ $(wc -l <"$temp/provider/created") -eq 1 ]]
 rm -rf -- "$created"
 printf 'Native recovery bootstrap rendered private config, refused provider drift and staged the exact target binding.\n'

@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# Runner-owned stage selection. The authenticated request supplies only a generation digest.
+set +x
+set -Eeuo pipefail
+umask 077
+export LC_ALL=C
+exec 3>&1 2>/dev/null
+
+refuse() { printf '{"status":"refused","reason":"%s"}\n' "$1" >&3; exit 1; }
+report() { printf '{"status":"%s","generation_sha256":"%s"}\n' "$1" "$generation" >&3; }
+hold() { report "$1"; exit 1; }
+trap 'refuse runner_state' ERR
+[[ $# == 6 ]] || refuse runner_configuration
+trust=$1 candidate=$2 cutoff=$3 media=$4 runner=$5 generation=$6
+[[ "$generation" =~ ^[a-f0-9]{64}$ ]] || refuse runner_configuration
+root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
+state="$runner/state"
+exists() { [[ -e "$1" || -L "$1" ]]; }
+private() { [[ "$1" == /* && -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' "$1") == 700 ]]; }
+regular() { [[ -f "$1" && ! -L "$1" && -O "$1" && -s "$1" && $(stat -c '%s' "$1") -le "$2" ]]; }
+canonical() { cmp -s -- "$1" <(jq -cjS -s 'if length==1 then .[0] else error("invalid journal") end' "$1"); }
+digest() { local result; result=$(sha256sum <"$1") || return; printf '%s\n' "${result%% *}"; }
+
+private "$runner" && private "$state" && [[ ! "$runner" -ef "$trust" ]] || refuse runner_configuration
+case $(stat -f -c '%T' "$state") in tmpfs | ramfs) refuse runner_state ;; esac
+if ! regular "$runner/settings.json" 2048 || ! canonical "$runner/settings.json"; then refuse runner_configuration; fi
+settings=$(jq -ce '
+  select(keys==["aws_profile","schema","target_id","volatile_parent"] and .schema==1 and
+    (.target_id | type=="string" and test("\\Adr-[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?\\z")) and
+    (.volatile_parent | type=="string" and startswith("/")))
+' "$runner/settings.json") || refuse runner_configuration
+target=$(jq -er '.target_id' <<<"$settings")
+volatile=$(jq -er '.volatile_parent' <<<"$settings")
+private "$volatile" && [[ $(stat -f -c '%T' "$volatile") == tmpfs ]] || refuse runner_configuration
+if ! bash "$root/recovery-capsule.sh" verify-control "$trust" "$candidate" "$generation" \
+  </dev/null >/dev/null 3>&- 4<&-; then
+  refuse generation_unavailable_or_unverified
+fi
+
+# Serialize agent requests. Each mutating worker also holds the target lock.
+dispatch_lock="$state/dispatch.lock"
+if exists "$dispatch_lock"; then
+  [[ -f "$dispatch_lock" && ! -L "$dispatch_lock" && -O "$dispatch_lock" ]] || refuse runner_state
+fi
+exec 8>>"$dispatch_lock"
+flock -n 8 || hold in_progress
+
+# An installed signature completes operator publication of a permit. The
+# worker, rather than file presence, determines whether that permit is valid.
+approval() {
+  local name=$1
+  if ! exists "$runner/$name.json" && ! exists "$runner/$name.sig"; then return 1; fi
+  if ! regular "$runner/$name.json" 4096 || ! regular "$runner/$name.sig" 1024; then
+    refuse approval_incomplete
+  fi
+}
+
+journal_status() {
+  local file=$1 phase=$2
+  if ! exists "$file"; then printf '%s\n' absent; return; fi
+  regular "$file" 65536 && canonical "$file" || return 1
+  jq -er --arg gen "$generation" --arg target "$target" --arg phase "$phase" '
+    select(.generation_sha256==$gen and .target_id==$target and
+      (.permit_sha256 | type=="string" and test("\\A[a-f0-9]{64}\\z"))) |
+    if $phase=="restore" then
+      select(.schema==2 and (.status=="running" or
+        (.status=="restored_held" and .cutover=="held" and .platform=="workloads_held" and
+         .sops=="source_verified" and .openbao=="restored" and .mail=="restored")))
+    elif $phase=="activation" then
+      select(.schema==1 and .cutover=="held" and (.status | IN("running","private_workloads_ready")))
+    else
+      select(.schema==1 and .cutover=="held" and (.deployments | type=="object") and
+        (.status | IN("running","private_workloads_stopped")))
+    end | .status
+  ' "$file"
+}
+
+# Reduce worker output to fixed status and reason values at the agent boundary.
+run_worker() {
+  local expected=$1 status reason result rc=0
+  shift
+  result=$(bash "$@" </dev/null 3>&- 4<&- 8>&-) || rc=$?
+  [[ ${#result} -le 1024 ]] || refuse worker_receipt
+  read -r status reason < <(jq -ers --arg gen "$generation" '
+    select(length==1) | .[0] |
+    if .status=="refused" and (.reason | IN("authorization","runner_configuration","target_unverified",
+      "capsule_unavailable","activation_identity","activation_credential_expired",
+      "rollback_identity","rollback_credential_expired","rollback_target","private_boundary",
+      "workload_admission","generation_unavailable_or_unverified"))
+    then ["refused",.reason]
+    elif .generation_sha256==$gen and (.status | IN("restored_held","private_workloads_ready",
+      "private_workloads_stopped","operator_review_required","in_progress"))
+    then [.status,"none"]
+    else ["refused","worker_receipt"] end | join(" ")
+  ' <<<"$result") || refuse worker_receipt
+  if ((rc==0)) && [[ "$status" == "$expected" ]]; then report "$status"; exit 0; fi
+  if ((rc!=0)); then
+    case "$status" in
+      refused) refuse "$reason" ;;
+      operator_review_required|in_progress) hold "$status" ;;
+    esac
+  fi
+  refuse worker_receipt
+}
+
+cold="$state/bootstrap"
+staged="$volatile/bootstrap-$target"
+bootstrap=absent
+if exists "$cold"; then
+  private "$cold" && regular "$cold/generation.sha256" 65 && [[ $(<"$cold/generation.sha256") == "$generation" ]] &&
+    regular "$cold/plan.sha256" 65 && [[ $(<"$cold/plan.sha256") =~ ^[a-f0-9]{64}$ ]] &&
+    regular "$cold/target.sha256" 65 && [[ $(<"$cold/target.sha256") =~ ^[a-f0-9]{64}$ ]] ||
+    hold operator_review_required
+  bootstrap=target_staged
+fi
+
+restore=$(journal_status "$state/receipt.json" restore) || hold operator_review_required
+activation=$(journal_status "$state/activation-receipt.json" activation) || hold operator_review_required
+rollback=$(journal_status "$state/rollback-receipt.json" rollback) || hold operator_review_required
+if [[ ( "$restore" != absent && "$bootstrap" != target_staged ) ||
+      ( "$activation" != absent && "$restore" != restored_held ) ||
+      ( "$rollback" != absent && "$activation" == absent ) ]]; then
+  hold operator_review_required
+fi
+
+if [[ "$rollback" == private_workloads_stopped ]]; then report "$rollback"; exit 0; fi
+if approval rollback; then
+  [[ "$activation" != absent ]] || refuse approval_out_of_order
+  run_worker private_workloads_stopped "$root/run-private-recovery-workloads.sh" \
+    "$trust" "$candidate" "$cutoff" "$media" "$runner" "$generation" --rollback-private
+fi
+[[ "$rollback" == absent && "$activation" != running && "$restore" != running ]] || hold operator_review_required
+if [[ "$activation" == private_workloads_ready ]]; then report "$activation"; exit 0; fi
+if [[ "$restore" == restored_held ]]; then
+  if approval activation; then
+    run_worker private_workloads_ready "$root/run-private-recovery-workloads.sh" \
+      "$trust" "$candidate" "$cutoff" "$media" "$runner" "$generation" --activate-private
+  fi
+  report "$restore"
+  exit 0
+fi
+
+if [[ "$bootstrap" == target_staged ]]; then
+  private "$cold" && private "$staged" && regular "$staged/target.json" 8192 &&
+    [[ $(digest "$staged/target.json") == "$(<"$cold/target.sha256")" ]] ||
+    hold operator_review_required
+  if approval permit; then
+    [[ ${RECOVERY_AWS_CALLS_APPROVED:-} == yes ]] || refuse restore_provider_approval_required
+    run_worker restored_held "$root/recovery-execute.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner" "$generation"
+  fi
+  report target_staged
+  exit 0
+fi
+if exists "$staged"; then hold operator_review_required; fi
+if approval bootstrap; then
+  [[ ${RECOVERY_HETZNER_CALLS_APPROVED:-} == yes ]] || refuse bootstrap_provider_approval_required
+  if ! ( : <&4 ) 2>/dev/null; then refuse bootstrap_credential_unavailable; fi
+  result=$(bash "$root/bootstrap-recovery-target.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner" "$generation" \
+    <&4 3>&- 4<&- 8>&-) || {
+    if [[ "$result" == RECOVERY_BOOTSTRAP=REVIEW_REQUIRED ]]; then hold operator_review_required; fi
+    if [[ "$result" == RECOVERY_BOOTSTRAP=IN_PROGRESS ]]; then hold in_progress; fi
+    refuse bootstrap_refused
+  }
+  [[ "$result" == RECOVERY_BOOTSTRAP=STAGED ]] || refuse worker_receipt
+  report target_staged
+  exit 0
+fi
+if ! bash "$root/recovery-capsule.sh" preflight "$trust" "$candidate" "$cutoff" "$generation" "$media" \
+  </dev/null >/dev/null 3>&- 4<&- 8>&-; then
+  refuse generation_unavailable_or_unverified
+fi
+report bootstrap_verified
