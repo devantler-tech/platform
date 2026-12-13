@@ -164,7 +164,10 @@ if [[ "$asset_count" != 0 ]]; then
     [[ $(hash "$assets/$filename") == "$sha" ]] || refuse REFUSED
   done
   help=$("${private_env[@]}" "$ksail" cluster create --help </dev/null 3>&- 9>&-) || refuse REFUSED
-  [[ "$help" == *--bootstrap-assets* ]] || refuse REFUSED
+  [[ "$help" == *--bootstrap-assets*hetzner-bootstrap.json* ]] || refuse REFUSED
+  jq -ncjS --argjson network "$network" --argjson image "$image" --arg gateway "$gateway" '
+    {schema:1,network_id:$network,image_id:$image,gateway:$gateway}
+  ' >"$assets/hetzner-bootstrap.json" || refuse REFUSED
   bootstrap_args=(--bootstrap-assets "$assets")
 fi
 boot_plan=$(bash "$script_dir/recovery-boot-mirror.sh" "$candidate" "$media" "$generation" </dev/null 3>&- 9>&-) || refuse REFUSED
@@ -202,12 +205,21 @@ provider_read network describe "$network" --output json |
   jq -e --argjson id "$network" --arg name "$target-network" --arg cidr "$cidr" --arg gateway "$gateway" '
     .id==$id and .name==$name and .ip_range==$cidr and .load_balancers==[]
     and .expose_routes_to_vswitch==false
-    and ([.subnets[] | select(.ip_range==$cidr and .type=="cloud" and .network_zone=="eu-central")]|length==1)
+    and (.subnets|length==1) and (.subnets[0]|.ip_range==$cidr and .type=="cloud" and .network_zone=="eu-central")
     and (.routes==[{destination:"0.0.0.0/0",gateway:$gateway}])
   ' >/dev/null || refuse REFUSED
-provider_read image list --type snapshot --selector "ksail.io/talos-version=$version,ksail.io/talos-schematic=${schematic:0:63},ksail.io/cluster=$target" --output json |
-  jq -e --argjson id "$image" 'type=="array" and length==1 and .[0].id==$id and .[0].status=="available"
-    and .[0].architecture=="x86" and .[0].protection.delete==true' >/dev/null || refuse REFUSED
+if [[ "$asset_count" == 3 ]]; then
+  provider_read image describe "$image" --output json |
+    jq -e --argjson id "$image" --arg release "$version" --arg schematic "${schematic:0:63}" --arg target "$target" '
+      .id==$id and .type=="snapshot" and .status=="available" and .architecture=="x86" and .protection.delete==true and
+      .labels["ksail.io/talos-version"]==$release and .labels["ksail.io/talos-schematic"]==$schematic and
+      .labels["ksail.io/cluster"]==$target
+    ' >/dev/null || refuse REFUSED
+else
+  provider_read image list --type snapshot --selector "ksail.io/talos-version=$version,ksail.io/talos-schematic=${schematic:0:63},ksail.io/cluster=$target" --output json |
+    jq -e --argjson id "$image" 'type=="array" and length==1 and .[0].id==$id and .[0].status=="available"
+      and .[0].architecture=="x86" and .[0].protection.delete==true' >/dev/null || refuse REFUSED
+fi
 provider_read server list --selector "$selector" --output json | jq -e '.==[]' >/dev/null || refuse REVIEW_REQUIRED
 
 # Take the durable one-shot claim immediately before the first provider write.

@@ -12,10 +12,14 @@ case "$*" in
       subnets:[{ip_range:"10.77.0.0/24",type:"cloud",network_zone:"eu-central"}],
       routes:[{destination:"0.0.0.0/0",gateway:"10.77.0.5"}]}'
     ;;
-  *' image list --type snapshot --selector ksail.io/talos-version='*' --output json')
+  *' image describe 15780 --output json')
     protected=true
     [[ ! -e "$fixture/unprotected-image" ]] || protected=false
-    jq -nc --argjson protected "$protected" '[{id:15780,status:"available",architecture:"x86",protection:{delete:$protected}}]'
+    version=$(jq -er '.spec.cluster.talos.version' ksail.yaml)
+    schematic=$(jq -er '.spec.cluster.talos.schematicId[0:63]' ksail.yaml)
+    jq -nc --argjson protected "$protected" --arg version "$version" --arg schematic "$schematic" '
+      {id:15780,type:"snapshot",status:"available",architecture:"x86",protection:{delete:$protected},
+       labels:{"ksail.io/talos-version":$version,"ksail.io/talos-schematic":$schematic,"ksail.io/cluster":"dr-fixture"}}'
     ;;
   *' server list --selector ksail.owned=true,ksail.cluster.name=dr-fixture --output json')
     if [[ -e "$fixture/created" ]]; then

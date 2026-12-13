@@ -340,10 +340,17 @@ media and add these entries to the signed catalogue.
 | `trust` | `ksail-bootstrap-gateway-api.yaml` |
 
 The runner requires all three files if any entry is present. It copies and hashes
-them in its private workspace before reading the provider token, then supplies
-the directory to `ksail cluster create --bootstrap-assets`. Use a reviewed KSail
-release with this option. The older online generation path is still available.
-These files cover the chart and CRD fetches. The
+them in its private workspace before reading the provider token. It generates
+`hetzner-bootstrap.json` in that directory from the signed bootstrap permit and
+passes the directory to `ksail cluster create --bootstrap-assets`. Use a reviewed
+KSail release whose help names this binding file. KSail reads the network and
+protected snapshot by exact ID and stops on a missing or mismatched resource
+before its first provider write. The server request uses those same IDs and
+the cloud controller uses the network ID for node initialization. Cilium
+handles pod routing and the cloud controller leaves the provider routes in
+operator control. The online generation path remains available as break-glass.
+
+These release files cover the chart and CRD fetches. The
 [first-boot mirror](#serve-the-first-boot-images) supplies the container
 images. Verify both together on a fresh isolated target.
 
@@ -1031,6 +1038,10 @@ and proves that a repeat leaves the committed volume in place.
 - **Cloudflare R2** · Use a complete encrypted copy held outside Cloudflare
   under separate administration. Public DNS and mail cutover require their
   own incident authority.
+- **Hetzner Cloud** · Offline admission, backup verification and mirror
+  preparation can run from the independent runner. Rebuilding the approved
+  Talos target waits for the Hetzner API and prepared network and snapshot.
+  Recovery on another compute provider requires separate approval and proof.
 
 ## Evidence required before rollout
 
@@ -1087,6 +1098,11 @@ replacing it. Talos 1.13.12 rendered the same mirror, resolver and time
 documents for both node roles and accepted them in strict cloud-mode
 validation. An isolated containerd client fetched the tagged manifest
 through the mirror and refused an unlisted source registry.
+The native KSail creation fixture sent the exact permitted boot image and
+network IDs to the fake Hetzner API. It refused an unprotected snapshot or
+changed default route before any provider write. The pinned cloud-controller
+chart rendered route management disabled and read the network from the
+shared Kubernetes secret.
 Keep the existing paths available while the owners review and approve these
 remaining checks.
 
@@ -1106,6 +1122,8 @@ remaining checks.
   with public registries unavailable. Verify image and chart closure,
   private name resolution and TLS, read-only client access, cache
   persistence, registry replacement, and the complete native Flux startup.
+  Confirm cross-node pod connectivity and that the approved Hetzner default
+  route survives cloud-controller startup and retry.
 - In an isolated restore, open the exact approved capsule and its bound
   OpenBao lock. Restore the Raft snapshot, open Kopia read-only, and verify
   the catalog-bound mail backup before any cutover. Prove the same readback
