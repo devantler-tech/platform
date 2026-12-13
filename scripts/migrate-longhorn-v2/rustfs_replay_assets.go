@@ -27,7 +27,7 @@ func rustFSReplayAssets(run string, scope rustFSReplayScope, helper string) (rus
 	podName := rustFSArchivePodName.FindStringSubmatch(scope.Pod.Name)
 	digest, pinnedHelper := strings.CutPrefix(helper, "docker.io/velero/velero@sha256:")
 	if !validCanonicalRunID(run) || len(podName) != 2 || podName[1] != scope.TemplateHash ||
-		!stageResourceMatches(scope.Pod, scope.Pod.Name, rustFSNamespace) || !scope.Backup.valid() ||
+		!stageResourceMatches(scope.Pod, scope.Pod.Name, rustFSNamespace) || !scope.validBackup() ||
 		!kubeName.MatchString(scope.Backup.Parent.Name) || len(scope.Backup.Parent.Name) > 63 ||
 		!pinnedHelper || !retentionDigest.MatchString(digest) {
 		return zero, errRustFSReplayScope

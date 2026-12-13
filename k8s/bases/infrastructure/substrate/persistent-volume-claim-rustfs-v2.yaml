@@ -5,6 +5,9 @@ metadata:
   namespace: ate-system
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
+    # A recovery to this revision keeps the serving claim size.
+    # The expansion revision removes this annotation and declares the new size.
+    kustomize.toolkit.fluxcd.io/ssa: Ignore
 spec:
   accessModes:
     - ReadWriteOnce

@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+const defaultFilesystemBackupBytes = 10 << 30
+
 var (
 	errRustFSBackup = errors.New("RustFS retained source has no qualified recent offsite transfer")
 	rustFSSnapshot  = regexp.MustCompile(`^[a-f0-9]{32,64}$`)
@@ -21,21 +23,25 @@ type rustFSBackupReceipt struct {
 }
 
 func (b rustFSBackupReceipt) valid() bool {
+	return b.validWithin(defaultFilesystemBackupBytes)
+}
+
+func (b rustFSBackupReceipt) validWithin(capacity uint64) bool {
 	return stageResourceMatches(b.Transfer, b.Transfer.Name, "velero") &&
 		stageResourceMatches(b.Parent, b.Parent.Name, "velero") &&
 		stageResourceMatches(b.Repository, b.Repository.Name, "velero") && stageResourceMatches(b.Location, "default", "velero") &&
 		retentionDigest.MatchString(b.RepositorySpec) && retentionDigest.MatchString(b.LocationSpec) && rustFSSnapshot.MatchString(b.Snapshot) &&
-		b.Bytes > 0 && b.Bytes <= 10<<30
+		b.Bytes > 0 && b.Bytes <= capacity
 }
 
 func (c client) rustFSSelectBackup(ctx context.Context, original benchmarkResource, expected rustFSBackupReceipt, now time.Time) (rustFSBackupReceipt, error) {
 	if !stageResourceMatches(original, rustFSClaim, rustFSNamespace) {
 		return rustFSBackupReceipt{}, errRustFSBackup
 	}
-	return c.rustFSSelectArchive(ctx, original, benchmarkResource{}, expected, now)
+	return c.rustFSSelectArchive(ctx, original, benchmarkResource{}, expected, defaultFilesystemBackupBytes, now)
 }
 
-func (c client) rustFSSelectArchive(ctx context.Context, claim, pod benchmarkResource, expected rustFSBackupReceipt, now time.Time) (rustFSBackupReceipt, error) {
+func (c client) rustFSSelectArchive(ctx context.Context, claim, pod benchmarkResource, expected rustFSBackupReceipt, capacity uint64, now time.Time) (rustFSBackupReceipt, error) {
 	var zero rustFSBackupReceipt
 	location, locationSpec, err := c.readRustFSBackupLocation(ctx, now)
 	if err != nil || (expected != zero && (expected.Location != location || expected.LocationSpec != locationSpec)) {
@@ -84,7 +90,7 @@ func (c client) rustFSSelectArchive(ctx context.Context, claim, pod benchmarkRes
 		if readErr != nil {
 			return zero, errRustFSBackup
 		}
-		candidate, qualifyErr := rustFSQualifyBackup(claim, transfer, parent, repository, location, locationSpec, now)
+		candidate, qualifyErr := rustFSQualifyBackup(claim, transfer, parent, repository, location, locationSpec, capacity, now)
 		if qualifyErr != nil {
 			continue
 		}
@@ -114,15 +120,15 @@ func (c client) readRustFSBackupLocation(ctx context.Context, now time.Time) (be
 }
 
 func rustFSQualifyBackup(original benchmarkResource, transfer, parent, repo object, location benchmarkResource,
-	locationSpec string, now time.Time) (rustFSBackupReceipt, error) {
+	locationSpec string, capacity uint64, now time.Time) (rustFSBackupReceipt, error) {
 	if (original.Name != rustFSClaim && original.Name != rustFSTarget) || !stageResourceMatches(original, original.Name, rustFSNamespace) {
 		return rustFSBackupReceipt{}, errRustFSBackup
 	}
-	return qualifyFilesystemBackup(original, rustFSWorkload, transfer, parent, repo, location, locationSpec, now)
+	return qualifyFilesystemBackup(original, rustFSWorkload, transfer, parent, repo, location, locationSpec, capacity, now)
 }
 
 func qualifyFilesystemBackup(original benchmarkResource, workload string, transfer, parent, repo object, location benchmarkResource,
-	locationSpec string, now time.Time) (rustFSBackupReceipt, error) {
+	locationSpec string, capacity uint64, now time.Time) (rustFSBackupReceipt, error) {
 	var zero rustFSBackupReceipt
 	for kind, entity := range map[string]object{"PodVolumeBackup": transfer, "Backup": parent, "BackupRepository": repo} {
 		if text(entity, "apiVersion") != "velero.io/v1" || text(entity, "kind") != kind || !seedVeleroIdentity(entity) {
@@ -165,7 +171,7 @@ func qualifyFilesystemBackup(original benchmarkResource, workload string, transf
 		Location: location, LocationSpec: locationSpec,
 		RepositorySpec: spec, Snapshot: text(transfer, "status", "snapshotID"), Bytes: done,
 	}
-	if err != nil || !doneOK || !totalOK || done != total || !receipt.valid() {
+	if err != nil || !doneOK || !totalOK || done != total || !receipt.validWithin(capacity) {
 		return zero, errRustFSBackup
 	}
 	return receipt, nil

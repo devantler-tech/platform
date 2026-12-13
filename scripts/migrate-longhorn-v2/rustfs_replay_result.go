@@ -8,7 +8,7 @@ func rustFSReplayTransfer(restore object, pod, claim benchmarkResource, scope ru
 	parent := benchmarkIdentity(restore)
 	if !recoveredNativeObject(restore, "velero.io/v1", "Restore", "velero") || cleanVeleroResult(restore) != nil ||
 		!stageResourceMatches(pod, scope.Pod.Name, parent.Name) || !stageResourceMatches(claim, rustFSReplayClaim, parent.Name) ||
-		scope.Pod.Namespace != rustFSNamespace || !scope.Backup.valid() ||
+		scope.Pod.Namespace != rustFSNamespace || !scope.validBackup() ||
 		!recoveredStorageInventory(transfers, "velero.io/v1", "PodVolumeRestore", "velero") {
 		return zero, errRustFSReplayScope
 	}
