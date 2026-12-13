@@ -1,0 +1,12 @@
+.github/workflows/prepare-longhorn-v2-node.yaml
+.github/scripts
+scripts/migrate-longhorn-v2
+internal
+go.mod
+go.sum
+k8s/clusters
+k8s/bases/infrastructure/cluster-policies
+k8s/bases/infrastructure/coroot
+k8s/bases/infrastructure/controllers
+k8s/providers/hetzner/infrastructure
+ksail.prod.yaml

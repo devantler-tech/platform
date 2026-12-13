@@ -40,6 +40,7 @@ type deploymentNames struct {
 	runtimeVersion                         runtimeVersionOption
 	oidcIssuer                             oidcIssuerOption
 	enforceMTASTS                          bool
+	portalBookingAccount                   bool
 	// migratedStore requires a store that the migration finished.
 	migratedStore bool
 }
@@ -70,6 +71,7 @@ func (n *deploymentNames) register(f *flag.FlagSet) {
 	f.Var(&n.oidcIssuer, "oidc-issuer", "HTTPS issuer for the webmail and administration clients")
 	f.BoolVar(&n.enforceMTASTS, "mta-sts-enforce", false, "serve the MTA-STS policy in enforce mode")
 	f.BoolVar(&n.migratedStore, "migrated-store", false, "require a store that the migration finished")
+	f.BoolVar(&n.portalBookingAccount, "portal-booking-account", false, "manage the dedicated portal calendar account")
 }
 
 // apply sets the deployment's names on loaded inputs. --hostname takes
@@ -95,6 +97,7 @@ func (n deploymentNames) apply(v *inputs) {
 	v.webmailHostname = n.webmailHostname.value
 	v.oidcIssuer = n.oidcIssuer.value
 	v.enforceMTASTS = n.enforceMTASTS
+	v.portalBookingAccount = n.portalBookingAccount
 	if n.runtimeVersion.value != "" {
 		v.RuntimeVersion = n.runtimeVersion.value
 	}

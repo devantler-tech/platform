@@ -1,0 +1,27 @@
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: RUN_RESOURCE_NAME
+  namespace: business-site
+spec:
+  refreshPolicy: CreatedOnce
+  secretStoreRef:
+    name: openbao
+    kind: SecretStore
+  target:
+    name: RUN_RESOURCE_NAME
+    creationPolicy: Owner
+    immutable: true
+    template:
+      engineVersion: v2
+      data:
+        company-stripe-test.json: '{{ dict "apiKey" .api_key "taxRate" .tax_rate_id | mustToJson }}'
+  data:
+    - secretKey: api_key
+      remoteRef:
+        key: apps/business-site/stripe-test
+        property: api-key
+    - secretKey: tax_rate_id
+      remoteRef:
+        key: apps/business-site/stripe-test
+        property: tax-rate-id
