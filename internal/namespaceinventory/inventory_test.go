@@ -84,6 +84,7 @@ func TestInventoryRejectsTheLonghornSystemNamespace(t *testing.T) {
 const testEmailNamespace = "email-data-recovery-45123456789"
 const testAuditRun = "71234567890"
 const testAuditNamespace = openBaoAuditRestoreNamespacePrefix + testAuditRun
+const testRustFSReplayNamespace = RustFSReplayNamespacePrefix + testAuditRun
 
 func TestAuditReplayInventoryEnforcesItsOwnNamespaceAndNativeCoverage(t *testing.T) {
 	result, err := observeFixtureInNamespace(t, "scan records", testAuditNamespace)
@@ -104,6 +105,29 @@ func TestAuditReplayInventoryEnforcesItsOwnNamespaceAndNativeCoverage(t *testing
 	for _, run := range []string{"", "01234567890", "../production", testEmailNamespace, testAuditNamespace} {
 		if _, err := ObserveOpenBaoAuditReplay(t.Context(), client, endpoint, run, "uid"); err == nil {
 			t.Fatal("a foreign audit replay invocation was accepted")
+		}
+	}
+}
+
+func TestRustFSReplayInventoryRequiresItsOwnNamespaceAndCompleteReads(t *testing.T) {
+	result, err := observeFixtureInNamespace(t, "scan records", testRustFSReplayNamespace)
+	if err != nil || len(result.Bindings()) != 2 || len(result.scanRecords) != 3 {
+		t.Fatalf("the exact RustFS replay namespace inventory is incomplete: %v", err)
+	}
+	for _, failure := range []string{"namespace replaced", "full Secret response", "remote deletable API", "scan records from another service"} {
+		result, err := observeFixtureInNamespace(t, failure, testRustFSReplayNamespace)
+		if err == nil || len(result.Bindings()) != 0 {
+			t.Fatalf("an incomplete RustFS namespace inventory was admitted: %s", failure)
+		}
+	}
+	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("an out-of-scope RustFS namespace started an API request")
+		return nil, errors.New("outside the RustFS replay invocation")
+	})}
+	endpoint := &url.URL{Scheme: "https", Host: "reviewed.invalid"}
+	for _, run := range []string{"", "01234567890", "../production", testEmailNamespace, testAuditNamespace, testRustFSReplayNamespace} {
+		if _, err := ObserveRustFSReplay(t.Context(), client, endpoint, run, "uid"); err == nil {
+			t.Fatal("a foreign RustFS replay invocation was accepted")
 		}
 	}
 }
@@ -483,6 +507,11 @@ func observeFixtureInNamespace(t *testing.T, failure, namespace string) (Invento
 		result, err = ObserveEmailRecovery(ctx, server.Client(), endpoint, namespace, "namespace-uid")
 	case testAuditNamespace:
 		result, err = ObserveOpenBaoAuditReplay(ctx, server.Client(), endpoint, testAuditRun, "namespace-uid")
+	case testRustFSReplayNamespace:
+		client := *server.Client()
+		client.Transport = directAPIPeer{host: endpoint.Host, transport: client.Transport,
+			createScope: directCreateScope(rustFSReplayRecoveryScopePrefix + testAuditRun)}
+		result, err = ObserveRustFSReplay(ctx, &client, endpoint, testAuditRun, "namespace-uid")
 	default:
 		result, err = Observe(ctx, server.Client(), endpoint, testNamespace, "namespace-uid")
 	}

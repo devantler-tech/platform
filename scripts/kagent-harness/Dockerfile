@@ -25,6 +25,21 @@ FROM docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825f
 # the highest `go` line of devantler-tech/monorepo's Go guards (1.26.11 today).
 FROM docker.io/library/golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS go-toolchain
 
+FROM go-toolchain AS portfolio-memory-build
+WORKDIR /src
+COPY runtime-services/go.mod runtime-services/go.sum ./
+RUN go mod download
+COPY runtime-services/cmd/ ./cmd/
+COPY runtime-services/internal/ ./internal/
+RUN CGO_ENABLED=0 go test -mod=readonly ./... && \
+    CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-portfolio-memory ./cmd/portfolio-memory
+
+FROM scratch AS portfolio-memory
+COPY --from=portfolio-memory-build /kagent-portfolio-memory /usr/local/bin/kagent-portfolio-memory
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/kagent-portfolio-memory"]
+HEALTHCHECK NONE
+
 FROM go-toolchain AS go
 
 WORKDIR /src

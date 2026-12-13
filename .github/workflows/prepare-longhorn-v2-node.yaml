@@ -129,6 +129,9 @@ name: Prepare Longhorn V2 Migration
             backup-openbao-audit,
             observe-openbao-audit-replay,
             replay-openbao-audit,
+            observe-rustfs-v2-replay,
+            replay-rustfs-v2,
+            recover-rustfs-v2-replay,
             recover-openbao-audit-replay,
             copy-codex-sign-in-v2,
             observe-elastic-v2-evacuation,
@@ -551,6 +554,18 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^replay-openbao-audit:openbao-[012]:[1-9][0-9]{0,18}:[a-f0-9]{64}$ ]]
               ;;
+            observe-rustfs-v2-replay)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-rustfs-v2-replay:[1-9][0-9]{0,18}$ ]]
+              ;;
+            replay-rustfs-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^replay-rustfs-v2:[1-9][0-9]{0,18}:[a-f0-9]{64}$ ]]
+              ;;
+            recover-rustfs-v2-replay)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^recover-rustfs-v2-replay:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
+              ;;
             recover-openbao-audit-replay)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^recover-openbao-audit-replay:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
@@ -599,7 +614,18 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           # A code-only main can legitimately keep the previous signed artifact.
-          fetch-depth: ${{ (inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2') && 64 || 1 }}
+          fetch-depth: >-
+            ${{ (inputs.operation == 'resume-coroot-clickhouse-v2' ||
+            inputs.operation == 'resume-fleetdm-mysql-v2' ||
+            inputs.operation == 'observe-cnpg-proof-retirement' ||
+            inputs.operation == 'release-fleetdm-mysql-v2-template' ||
+            inputs.operation == 'stage-rustfs-v2' ||
+            inputs.operation == 'observe-rustfs-v2' ||
+            inputs.operation == 'adopt-rustfs-v2' ||
+            inputs.operation == 'observe-rustfs-v2-replay' ||
+            inputs.operation == 'replay-rustfs-v2' ||
+            inputs.operation == 'recover-rustfs-v2-replay') && 64 ||
+            1 }}
       - name: Require current main
         id: recovery-source
         shell: bash
@@ -635,7 +661,10 @@ jobs:
           else
             ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
             if [[ "${LONGHORN_V2_OPERATION}" == release-fleetdm-mysql-v2-template ||
-                  "${LONGHORN_V2_OPERATION}" == adopt-rustfs-v2 ]]; then
+                  "${LONGHORN_V2_OPERATION}" == adopt-rustfs-v2 ||
+                  "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2-replay ||
+                  "${LONGHORN_V2_OPERATION}" == replay-rustfs-v2 ||
+                  "${LONGHORN_V2_OPERATION}" == recover-rustfs-v2-replay ]]; then
               printf 'sha=%s\n' "${GITHUB_SHA}" >>"${GITHUB_OUTPUT}"
             fi
           fi
@@ -677,7 +706,12 @@ jobs:
         run: ./scripts/use-prod-stable-api-endpoint.sh
       - name: Authenticate the active production artifact for the selected source
         id: recovery-release
-        if: ${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' }}
+        if: >-
+          ${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' ||
+              inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' ||
+              inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' ||
+              inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' ||
+              inputs.operation == 'recover-rustfs-v2-replay' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -726,6 +760,8 @@ jobs:
               inputs.operation != 'observe-orphaned-spire-storage' && inputs.operation != 'retire-orphaned-spire-storage' &&
               inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' &&
               inputs.operation != 'observe-openbao-audit-replay' &&
+              inputs.operation != 'observe-rustfs-v2-replay' && inputs.operation != 'replay-rustfs-v2' &&
+              inputs.operation != 'recover-rustfs-v2-replay' &&
               inputs.operation != 'replay-openbao-audit' && inputs.operation != 'recover-openbao-audit-replay' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -735,6 +771,26 @@ jobs:
           LONGHORN_RUSTFS_STAGE_SOURCE: ${{ steps.recovery-source.outputs.sha }}
           LONGHORN_RUSTFS_STAGE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
           LONGHORN_RUSTFS_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Observe the confirmed RustFS V2 offsite backup
+        if: ${{ inputs.operation == 'observe-rustfs-v2-replay' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LONGHORN_RUSTFS_REPLAY_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Replay the confirmed RustFS V2 offsite backup
+        if: ${{ inputs.operation == 'replay-rustfs-v2' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_RUSTFS_REPLAY_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Finish retiring the verified RustFS replay scratch
+        if: ${{ inputs.operation == 'recover-rustfs-v2-replay' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_RUSTFS_REPLAY_DIGEST: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Observe the confirmed OpenBao audit replay source
         if: ${{ inputs.operation == 'observe-openbao-audit-replay' }}
