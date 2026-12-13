@@ -21,7 +21,7 @@ func (c client) proveRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, st
 	if err := sourceCurrent(ctx, c.run, r.AttemptSource); err != nil {
 		return zero, err
 	}
-	before, err := c.readRustFSV2Serving(ctx, r, storage, false)
+	before, err := c.readRustFSV2Serving(ctx, r, storage, false, matchesRustFSStageClaim)
 	if err != nil {
 		return zero, err
 	}
@@ -31,7 +31,7 @@ func (c client) proveRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, st
 	if err != nil {
 		return zero, errors.Join(err, errRustFSObjectStore)
 	}
-	after, err := c.readRustFSV2Serving(ctx, r, storage, false)
+	after, err := c.readRustFSV2Serving(ctx, r, storage, false, matchesRustFSStageClaim)
 	if err != nil || after != before {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
@@ -39,7 +39,7 @@ func (c client) proveRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, st
 	if err != nil || again != witness {
 		return zero, errors.Join(err, errRustFSObjectStore)
 	}
-	final, err := c.readRustFSV2Serving(ctx, r, storage, false)
+	final, err := c.readRustFSV2Serving(ctx, r, storage, false, matchesRustFSStageClaim)
 	if err != nil || final != before {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
@@ -54,7 +54,9 @@ func (r rustFSCopyRecord) witnessedV2Process(serving rustFSV2Serving) bool {
 	return serving.Pod == r.ServingPod && serving.Process.Container == r.ServingContainer
 }
 
-func (c client) readRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, storage cnpgStorageEnvironment, exposed bool) (rustFSV2Serving, error) {
+func (c client) readRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, storage cnpgStorageEnvironment,
+	exposed bool, matchesClaim func(object, rustFSStageRecord) bool,
+) (rustFSV2Serving, error) {
 	var zero rustFSV2Serving
 	deployment, err := c.get(ctx, "deployment", rustFSNamespace, rustFSWorkload, false)
 	if err != nil || !rustFSActivationTemplate(deployment, r) || !rustFSDeploymentReadyFor(deployment, rustFSTarget) {
@@ -89,7 +91,7 @@ func (c client) readRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, sto
 	}
 	node := text(pod, "spec", "nodeName")
 	claim, err := c.get(ctx, "persistentvolumeclaim", rustFSNamespace, rustFSTarget, false)
-	if err != nil || benchmarkIdentity(claim) != r.Stage.Claim || !matchesRustFSStageClaim(claim, r.Stage) ||
+	if err != nil || benchmarkIdentity(claim) != r.Stage.Claim || !matchesClaim(claim, r.Stage) ||
 		text(claim, "spec", "volumeName") != r.Stage.PV.Name {
 		return zero, errors.Join(err, errRustFSCopy)
 	}
