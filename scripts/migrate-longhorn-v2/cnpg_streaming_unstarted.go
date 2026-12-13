@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -146,6 +147,11 @@ func retireUnstartedCNPGStreamingRecovery(ctx context.Context, c client, source,
 		if observed == nil {
 			continue
 		}
+		if asset.key == "backup" {
+			if err := journal.verifyUnstartedBackupFence(ctx, binding); err != nil {
+				return err
+			}
+		}
 		kind, path := asset.reference()
 		if err := c.deleteObserved(ctx, source, path, observed); err != nil {
 			return err
@@ -186,6 +192,29 @@ func retireUnstartedCNPGStreamingRecovery(ctx context.Context, c client, source,
 	})
 }
 
+// Keep the exact Pod fence installed until the unbound claim has gone. This
+// prevents a new consumer from appearing between inventory and claim retirement.
+func (j cnpgStreamingRecoveryJournal) verifyUnstartedBackupFence(ctx context.Context, binding cnpgStreamSource) error {
+	r := j.record
+	executor, err := corootKeeperFenceUser(ctx, j.c)
+	if err != nil {
+		return err
+	}
+	assets, err := renderCNPGStreamingRecoveryAssets(binding, r.Run, r.Source, r.Node)
+	if err != nil {
+		return err
+	}
+	policy, err := cnpgStreamingRecoveryFence(r, assets, executor)
+	if err != nil {
+		return err
+	}
+	receipt := benchmarkFenceReceipt{PolicyUID: r.Resources["admission-policy"].UID, BindingUID: r.Resources["admission-binding"].UID}
+	if _, err := observeBenchmarkReferenceFence(ctx, j.c, policy, receipt); err != nil {
+		return errors.Join(err, errCNPGUnstartedRecovery)
+	}
+	return j.verifyUnstartedStorage(ctx)
+}
+
 func (j cnpgStreamingRecoveryJournal) readUnstartedAsset(ctx context.Context, asset cnpgUnstartedAsset) (object, error) {
 	kind, _ := asset.reference()
 	actual, err := j.c.get(ctx, kind, asset.namespace, asset.name, true)
@@ -193,8 +222,16 @@ func (j cnpgStreamingRecoveryJournal) readUnstartedAsset(ctx context.Context, as
 		return nil, err
 	}
 	if !recoveredNativeObject(actual, asset.api, asset.kind, asset.namespace) ||
-		benchmarkIdentity(actual) != j.record.Resources[asset.key] || value(actual, "metadata", "ownerReferences") != nil ||
+		benchmarkIdentity(actual) != j.record.Resources[asset.key] ||
 		text(actual, "metadata", "annotations", cnpgStreamingRecoveryOwner) != j.record.Run+":"+j.record.Source {
+		return nil, errCNPGUnstartedRecovery
+	}
+	var owners any
+	if asset.key == "admission-binding" {
+		policy := j.record.Resources["admission-policy"]
+		owners = value(benchmarkDenyBinding(policy.Name, policy.UID), "metadata", "ownerReferences")
+	}
+	if !reflect.DeepEqual(value(actual, "metadata", "ownerReferences"), owners) {
 		return nil, errCNPGUnstartedRecovery
 	}
 	switch asset.key {

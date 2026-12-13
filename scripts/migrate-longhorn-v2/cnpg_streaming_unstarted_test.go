@@ -164,3 +164,47 @@ func TestUnstartedStreamingCleanupRevalidatesTheObservedClaim(t *testing.T) {
 		})
 	}
 }
+
+func TestUnstartedStreamingCleanupAcceptsOnlyTheOriginalAdmissionBindingOwner(t *testing.T) {
+	const policyUID = "1ff427ab-4e79-41ca-9661-fcd1366ed376"
+	const bindingUID = "dafcee64-1efa-4ee7-81dc-f12d4551c95d"
+	const name = "lh-cnpg-stream-pod-1234"
+	source := strings.Repeat("a", 40)
+	for _, test := range []struct {
+		name, ownerUID string
+		want           bool
+	}{
+		{name: "exact parent", ownerUID: policyUID, want: true},
+		{name: "different parent", ownerUID: "fc234cb1-e992-4d08-9eb3-06c0882afc90"},
+		{name: "missing parent"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			binding := benchmarkDenyBinding(name, test.ownerUID)
+			metadata := valueObject(binding, "metadata")
+			metadata["uid"], metadata["resourceVersion"] = bindingUID, "19"
+			metadata["annotations"] = object{cnpgStreamingRecoveryOwner: "1234:" + source}
+			if test.ownerUID == "" {
+				delete(metadata, "ownerReferences")
+			}
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if data != nil || program != "kubectl" || len(args) < 5 || args[2] != "get" || args[4] != name {
+					t.Fatalf("binding verification invoked an unexpected call: %q %q", program, args)
+				}
+				return json.Marshal(binding)
+			}}
+			journal := cnpgStreamingRecoveryJournal{c: c, record: cnpgStreamingRecoveryRecord{Run: "1234", Source: source,
+				Cluster: benchmarkResource{Namespace: "ate-system"}, Resources: map[string]benchmarkResource{
+					"admission-binding": {Name: name, UID: bindingUID},
+					"admission-policy":  {Name: name, UID: policyUID},
+				}}}
+			for _, asset := range cnpgUnstartedAssets(journal.record) {
+				if asset.key == "admission-binding" {
+					actual, err := journal.readUnstartedAsset(t.Context(), asset)
+					if (actual != nil && err == nil) != test.want {
+						t.Fatalf("binding verification returned %v, want accepted %t", err, test.want)
+					}
+				}
+			}
+		})
+	}
+}
