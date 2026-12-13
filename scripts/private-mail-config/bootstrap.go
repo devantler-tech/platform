@@ -43,7 +43,7 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	f.Var(&mailProxy, "mail-proxy-source", "private IPv4 address of the mail load balancer")
 	var names deploymentNames
 	names.register(f)
-	bookingAvailability := f.Bool("portal-booking-availability", false, "share free/busy for the privately selected booking calendar")
+	bookingAvailability := f.Bool("portal-booking-availability", false, "share free/busy and prove access to the selected booking calendar")
 	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*dir) {
 		_, _ = fmt.Fprintln(log, "Email bootstrap refused invalid arguments.")
 		return 2
@@ -104,10 +104,15 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 	v.mailProxySource = runtime.mailProxySource
 	runtime.names.apply(&v)
 	var bookingCalendar string
+	var bookingProofStart time.Time
 	if runtime.portalBookingAvailability != nil && v.portalBookingAccount {
 		raw, err := privateInput(inputDir, "portal-booking-source-calendar", 13)
-		if err == nil && jmapIDPattern.Match(raw) {
+		proof, proofErr := privateInput(inputDir, "portal-booking-proof-start", int64(len("2006-01-02T15:04:05Z")))
+		start, parseErr := time.Parse(time.RFC3339, string(proof))
+		if err == nil && jmapIDPattern.Match(raw) && proofErr == nil && parseErr == nil &&
+			start.UTC().Format(time.RFC3339) == string(proof) && start.Add(bookingMarkerDuration).Before(time.Now()) {
 			bookingCalendar = string(raw)
+			bookingProofStart = start
 		}
 	}
 	profile, err := schemaFor(v.RuntimeVersion)
@@ -241,7 +246,9 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		// Calendar drift blocks the portal's booking check. Email can serve as
 		// soon as its own configuration and recovery shutdown are verified.
 		if bookingCalendar != "" {
-			*runtime.portalBookingAvailability = m.reconcileBookingAvailability(ctx, accounts[v.Maintainer], accounts[portalBookingName], bookingCalendar) == nil
+			owner := accounts[v.Maintainer]
+			*runtime.portalBookingAvailability = m.reconcileBookingAvailability(ctx, owner, accounts[portalBookingName], bookingCalendar) == nil &&
+				m.reconcileBookingMarker(ctx, owner, bookingCalendar, bookingProofStart, time.Now()) == nil
 		}
 	}
 	// A successful configuration cannot mask an early child exit or a forced
