@@ -63,7 +63,7 @@ readonly first_party_pairs=(
   'KSV-0113:k8s/bases/infrastructure/openbao/config/role.yaml'
   'KSV-0113:k8s/bases/infrastructure/substrate/role.yaml'
   'KSV-0113:k8s/bases/apps/customer-identity/role.yaml'
-  'KSV-0113:k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml'
+  'KSV-0113:k8s/providers/hetzner/infrastructure/agents/shared/github-token/role.yaml'
   'KSV-0113:k8s/bases/apps/github-credentials/crossplane/role.yaml'
   'KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-csi-sidecars.yaml'
   'KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-csi-plugin.yaml'

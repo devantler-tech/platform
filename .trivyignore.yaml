@@ -555,7 +555,7 @@ misconfigurations:
       delete one.
   - id: KSV-0113
     paths:
-      - k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml
+      - k8s/providers/hetzner/infrastructure/agents/shared/github-token/role.yaml
     statement: >-
       This is a namespaced Role in the agentic-engineer namespace, bound to the
       kagent-credentials/github-token-refresher ServiceAccount that keeps the agents' GitHub token
@@ -834,7 +834,7 @@ misconfigurations:
       - k8s/bases/infrastructure/openbao/backup/job.yaml
       - k8s/bases/infrastructure/openbao/backup/cron-job.yaml
       - k8s/bases/infrastructure/coroot/components/security-progress/deployment.yaml
-      - k8s/providers/hetzner/infrastructure/agents/claude-api/deployment-cluster-reader.yaml
+      - k8s/providers/hetzner/infrastructure/agents/shared/deployment-cluster-reader.yaml
       - k8s/bases/infrastructure/oidc-issuer/deployment.yaml
     statement: >-
       The pods disable token automounting and project a short-lived token only into the container

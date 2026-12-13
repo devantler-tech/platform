@@ -74,7 +74,7 @@ func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) 
 
 var workloads = []workload{
 	{
-		leaf + "/agentic-engineer", agents + "claude-api/github-token", "agentic-engineer", "agentic-engineer", "kagent-credentials",
+		leaf + "/agentic-engineer", agents + "shared/github-token", "agentic-engineer", "agentic-engineer", "kagent-credentials",
 		"brokered-github-token", `{token: .token, basic: ("x-access-token:" + .token | @base64)}`,
 		// The gateway sends `Bearer <token>` and `Basic <base64 of user:token>`; a Secret adds its own base64.
 		func(t string) map[string]string {
@@ -768,7 +768,7 @@ func TestManifests(t *testing.T) {
 		t.Error("did not read the layers", layers)
 	}
 	for file, entry := range map[string]string{
-		agents + "claude-api/kustomization.yaml":                "\n  - github-token\n",
+		agents + "shared/kustomization.yaml":                    "\n  - github-token\n",
 		infraTenants + "/kustomization.yaml":                    "\n  - ../../../../bases/infrastructure/tenants/\n",
 		k8s + "bases/infrastructure/tenants/kustomization.yaml": "\n  - github-config/\n",
 	} {
