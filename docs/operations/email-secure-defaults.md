@@ -440,6 +440,20 @@ For rollback, reactivate the previous personal script with a fresh state
 check before turning off receipt routing in the private settings. Keep the
 sender list and mailbox details in the approved private configuration.
 
+## Recover portal booking enrollment
+
+Keep the same private enrollment directory for a retry. The pending journal records
+the exact attempt before issuance and holds the receipt after Stalwart returns it.
+A retry with a receipt checks the stored credential and publishes the projection
+for the separate provider verification. Keep the directory out of logs and artifacts.
+
+An intent without a receipt can mean Stalwart issued a credential before the response
+or disk write failed. Use the private journal's exact description and account to
+identify the credential in the protected recovery session. If the matching credential
+was created by that attempt and has never been published or used, revoke that specific
+credential through the protected recovery procedure and retry from the same directory.
+Leave ambiguous cases for inspection.
+
 ## Other outgoing mail
 
 What the server sends outside besides a sender's own message (#6791). The replies,
