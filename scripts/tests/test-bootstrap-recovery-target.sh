@@ -16,6 +16,32 @@ mkdir -p "$runner/state" "$media/blobs/sha256" "$trust" "$temp/bin" "$temp/provi
   "$temp/render-a" "$temp/render-b" "$temp/render-refused"
 cp -R "$origin" "$temp/source"
 cp -- "$fixture/"{ksail,hcloud,kubectl,verify-recovery-target} "$temp/bin/"
+cat >"$temp/bin/ip" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/../provider"
+case "$*" in
+  '-j -details link show dev wg-recovery')
+    printf '%s\n' '[{"ifname":"wg-recovery","flags":["UP"],"linkinfo":{"info_kind":"wireguard"}}]'
+    ;;
+  '-j -4 route show table main exact 10.77.0.0/24')
+    dev=wg-recovery
+    [[ ! -e "$fixture/wrong-route" ]] || dev=eth0
+    jq -nc --arg dev "$dev" '[{dst:"10.77.0.0/24",dev:$dev,flags:[]}]'
+    ;;
+  '-j -4 route get 10.77.0.'*' from 10.76.0.1')
+    jq -nc --arg target "$5" '[{dst:$target,from:"10.76.0.1",dev:"wg-recovery",flags:[]}]'
+    ;;
+  *) exit 2 ;;
+esac
+BASH
+cat >"$temp/bin/ping" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/../provider"
+[[ "$*" == '-n -I 10.76.0.1 -c 1 -W 2 10.77.0.5' && ! -e "$fixture/gateway-unreachable" ]]
+BASH
+chmod 700 "$temp/bin/ip" "$temp/bin/ping"
 cat >"$temp/bin/recovery-image-import" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -216,8 +242,26 @@ rm "$temp/provider/replace-csr"
 mv -- "$temp/provider/created" "$temp/created-csr"
 mv -- "$temp/provider/rbac" "$temp/rbac-csr"
 mv -- "$runner/state/bootstrap" "$temp/csr-journal"
-jq -cjS '.schema=2 | .image_handoff=true' "$temp/accepted-plan" >"$runner/bootstrap.json"
+jq -cjS '.schema=3 | .image_handoff=true |
+  .runner_ip="10.76.0.1" | .runner_link="wg-recovery" | .talos_link="eth0"' \
+  "$temp/accepted-plan" >"$runner/bootstrap.json"
 sign "$temp/approver" "$runner/bootstrap.sig" "$runner/bootstrap.json"
+touch "$temp/provider/expect-wireguard"
+calls=$(wc -l <"$temp/provider/reads")
+touch "$temp/provider/wrong-route"
+expect_fail LINK_UNAVAILABLE yes
+rm "$temp/provider/wrong-route"
+touch "$temp/provider/gateway-unreachable"
+dispatch_refuses '{"status":"refused","reason":"bootstrap_link_unavailable"}' yes 4< <(printf '%064d\n' 0)
+rm "$temp/provider/gateway-unreachable"
+[[ $(wc -l <"$temp/provider/reads") -eq "$calls" && ! -e "$runner/state/bootstrap" ]]
+touch "$temp/provider/wrong-endpoint"
+expect_fail REVIEW_REQUIRED yes
+[[ -s "$runner/state/bootstrap/generation.sha256" && ! -e "$runner/state/bootstrap/target.sha256" &&
+  ! -e "$temp/provider/rbac" && ! -e "$volatile/bootstrap-$target" ]]
+rm "$temp/provider/wrong-endpoint"
+mv -- "$temp/provider/created" "$temp/created-wrong-endpoint"
+mv -- "$runner/state/bootstrap" "$temp/wrong-endpoint-journal"
 target_staged="{\"status\":\"target_staged\",\"generation_sha256\":\"$generation\"}"
 [[ $(dispatch yes 4< <(printf '%064d\n' 0)) == "$target_staged" ]]
 created="$volatile/bootstrap-$target"

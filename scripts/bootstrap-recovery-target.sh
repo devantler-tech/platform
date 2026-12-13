@@ -64,9 +64,15 @@ openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -si
   -verify "$workspace/approver.pem" -signature "$workspace/bootstrap.sig" "$plan" >/dev/null || refuse REFUSED
 jq -e --arg gen "$generation" --arg target "$target" '
   def id: type=="number" and . == floor and . > 0 and . < 9007199254740991;
+  def link: type=="string" and test("\\A[a-z][a-z0-9-]{0,14}\\z");
+  def private_ip: type=="string" and test("\\A10(\\.(0|[1-9][0-9]{0,2})){3}\\z") and
+    (split(".")[1:] | map(tonumber) | all(.<256)) and
+    (split(".")[-1] | tonumber | .>0 and .<255);
   def base_keys: ["expires_at","gateway","generation_sha256","image_id","max_nodes","network_cidr","network_id","not_before","operation","schema","target_id"];
   ((.schema==1 and keys==base_keys) or
-   (.schema==2 and keys==(base_keys+["image_handoff"]|sort) and .image_handoff==true))
+   (.schema==2 and keys==(base_keys+["image_handoff"]|sort) and .image_handoff==true) or
+   (.schema==3 and keys==(base_keys+["image_handoff","runner_ip","runner_link","talos_link"]|sort) and
+     .image_handoff==true and (.runner_ip|private_ip) and (.runner_link|link) and (.talos_link|link)))
     and .operation=="bootstrap_isolated" and .generation_sha256==$gen and .target_id==$target
     and (.image_id|id) and (.network_id|id) and (.max_nodes|id and .>=2 and .<=10)
     and (.network_cidr|type=="string") and (.gateway|type=="string")
@@ -121,7 +127,7 @@ hcloud=$(tool hcloud)
 kubectl=$(tool kubectl)
 verifier=$(tool verify-recovery-target)
 bootstrap_schema=$(jq -er '.schema' "$plan")
-if [[ "$bootstrap_schema" == 2 ]]; then importer=$(tool recovery-image-import) || refuse REFUSED; fi
+if [[ "$bootstrap_schema" != 1 ]]; then importer=$(tool recovery-image-import) || refuse REFUSED; fi
 cidr=$(jq -er '.network_cidr' "$plan")
 gateway=$(jq -er '.gateway' "$plan")
 network=$(jq -er '.network_id' "$plan")
@@ -169,6 +175,35 @@ if [[ "$asset_count" != 0 ]]; then
     {schema:1,network_id:$network,image_id:$image,gateway:$gateway}
   ' >"$assets/hetzner-bootstrap.json" || refuse REFUSED
   bootstrap_args=(--bootstrap-assets "$assets")
+fi
+route_uses_runner_link() {
+  ip -j -4 route get "$1" from "$runner_ip" |
+    jq -e --arg target "$1" --arg source "$runner_ip" --arg link "$runner_link" '
+      length==1 and (.[0] | .dst==$target and .from==$source and .dev==$link and (has("gateway")|not))
+    ' >/dev/null
+}
+if [[ "$bootstrap_schema" == 3 ]]; then
+  runner_ip=$(jq -er '.runner_ip' "$plan")
+  runner_link=$(jq -er '.runner_link' "$plan")
+  talos_link=$(jq -er '.talos_link' "$plan")
+  [[ "$asset_count" == 3 && "$gateway" != "$prefix.1" && "$runner_ip" != "$prefix".* ]] || refuse REFUSED
+  ip -j -details link show dev "$runner_link" |
+    jq -e --arg link "$runner_link" '
+      length==1 and (.[0] | .ifname==$link and .linkinfo.info_kind=="wireguard" and (.flags | index("UP")!=null))
+    ' >/dev/null || refuse LINK_UNAVAILABLE
+  ip -j -4 route show table main exact "$cidr" |
+    jq -e --arg cidr "$cidr" --arg link "$runner_link" '
+      length==1 and (.[0] | .dst==$cidr and .dev==$link and (has("gateway")|not))
+    ' >/dev/null || refuse LINK_UNAVAILABLE
+  route_uses_runner_link "$gateway" || refuse LINK_UNAVAILABLE
+  ping -n -I "$runner_ip" -c 1 -W 2 "$gateway" >/dev/null || refuse LINK_UNAVAILABLE
+  # In the guest, Hetzner's router is the first address of the network. The
+  # provider route forwards from that router to the approved gateway server.
+  jq -nr --arg cidr "$cidr" --arg router "$prefix.1" --arg name "$talos_link" '
+    {machine:{kubelet:{nodeIP:{validSubnets:[$cidr]}}}},
+    {apiVersion:"v1alpha1",kind:"LinkConfig",name:$name,routes:[{gateway:$router}]} |
+    "---\n"+tojson
+  ' >talos/cluster/zz-recovery-network.yaml || refuse REFUSED
 fi
 boot_plan=$(bash "$script_dir/recovery-boot-mirror.sh" "$candidate" "$media" "$generation" </dev/null 3>&- 9>&-) || refuse REFUSED
 if [[ "$boot_plan" != null ]]; then
@@ -237,16 +272,27 @@ if ! with_token timeout --kill-after=20s "${remaining}s" "$ksail" \
   refuse REVIEW_REQUIRED
 fi
 
-provider_read server list --selector "$selector" --output json |
-  jq -e --argjson net "$network" --argjson cp "$control_planes" --argjson worker "$workers" --argjson image "$image" '
+readback=$(provider_read server list --selector "$selector" --output json) || refuse REVIEW_REQUIRED
+jq -e --argjson net "$network" --argjson cp "$control_planes" --argjson worker "$workers" --argjson image "$image" '
     type=="array" and length==($cp+$worker)
     and ([.[] | select(.labels["ksail.node.type"]=="controlplane")]|length==$cp)
     and ([.[] | select(.labels["ksail.node.type"]=="worker")]|length==$worker)
     and all(.[]; .status=="running" and .image.id==$image and ([.private_net[].network]==[$net]) and
       (.public_net |
         (.ipv4.ip | IN(null,"","0.0.0.0")) and (.ipv6.ip | IN(null,"","::/0","::")) and .floating_ips==[]))
-  ' >/dev/null || refuse REVIEW_REQUIRED
+  ' <<<"$readback" >/dev/null || refuse REVIEW_REQUIRED
 unset token
+if [[ "$bootstrap_schema" == 3 ]]; then
+  node_ips=$(jq -er --arg prefix "$prefix." --arg gateway "$gateway" '
+    [.[].private_net[0].ip] |
+    select(length==(unique|length) and all(.[];
+      type=="string" and .!=$gateway and startswith($prefix) and
+      (ltrimstr($prefix)|test("\\A[1-9][0-9]{0,2}\\z") and (tonumber>1 and tonumber<255)))) | .[]
+  ' <<<"$readback") || refuse REVIEW_REQUIRED
+  while IFS= read -r node_ip; do
+    route_uses_runner_link "$node_ip" || refuse REVIEW_REQUIRED
+  done <<<"$node_ips"
+fi
 for asset in "$capture" "$workspace/cluster/talosconfig"; do
   regular "$asset" 65536 && [[ -O "$asset" && $(stat -c '%a:%h' -- "$asset") == 600:1 ]] || refuse REVIEW_REQUIRED
 done
@@ -260,6 +306,12 @@ cluster=$("${private_env[@]}" "$kubectl" --kubeconfig "$capture" --context "admi
       (.server|startswith($prefix) and endswith(":6443") and
         (ltrimstr($prefix)|rtrimstr(":6443")|test("\\A([1-9][0-9]{0,2})\\z") and (tonumber < 255))))
   ') || refuse REVIEW_REQUIRED
+if [[ "$bootstrap_schema" == 3 ]]; then
+  endpoint=$(jq -er '.server' <<<"$cluster")
+  jq -e --arg endpoint "$endpoint" '
+    any(.[]; .labels["ksail.node.type"]=="controlplane" and ("https://"+.private_net[0].ip+":6443")==$endpoint)
+  ' <<<"$readback" >/dev/null || refuse REVIEW_REQUIRED
+fi
 kube_uid=$("${private_env[@]}" "$kubectl" --kubeconfig "$capture" --context "admin@$target" --request-timeout=10s \
   get namespace kube-system -o json 3>&- 9>&- | jq -er '
     select(.kind=="Namespace" and .metadata.name=="kube-system" and .status.phase=="Active") |
@@ -274,7 +326,7 @@ credentials=$("${private_env[@]}" timeout --kill-after=10s "${remaining}s" \
   bash "$script_dir/issue-recovery-target-credentials.sh" "$kubectl" "$verifier" "$capture" "$target" "$workspace/staged" \
   </dev/null 3>&- 9>&-) || refuse REVIEW_REQUIRED
 [[ "$credentials" == RECOVERY_CREDENTIALS=VERIFIED ]] || refuse REVIEW_REQUIRED
-if [[ "$bootstrap_schema" == 2 ]]; then
+if [[ "$bootstrap_schema" != 1 ]]; then
   within_permit || refuse REVIEW_REQUIRED
   endpoint=$(jq -er '.server | ltrimstr("https://") | rtrimstr(":6443")' <<<"$cluster")
   image_api="$workspace/staged/image-api"
@@ -294,7 +346,7 @@ rm -- "$capture" "$workspace/cluster/talosconfig"
 binding=$(hash "$workspace/staged/target.json")
 mv -nT -- "$workspace/staged" "$staged"
 [[ ! -d "$workspace/staged" ]] || refuse REVIEW_REQUIRED
-if [[ "$bootstrap_schema" == 2 ]]; then printf '%s\n' required >"$state/image-handoff"; fi
+if [[ "$bootstrap_schema" != 1 ]]; then printf '%s\n' required >"$state/image-handoff"; fi
 printf '%s\n' "$binding" >"$state/target.sha256"
 sync -f -- "$runner/state"
 report STAGED

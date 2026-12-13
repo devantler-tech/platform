@@ -699,6 +699,7 @@ jobs:
               - 'scripts/dispatch-recovery.sh'
               - 'docs/dr/examples/independent-recovery/**'
               - 'scripts/tests/test-recovery-runner-transport.sh'
+              - 'scripts/tests/test-recovery-gateway.sh'
               - 'scripts/recovery-execute.sh'
               - 'scripts/run-private-recovery-workloads.sh'
               - 'scripts/render-private-recovery-rbac.sh'
@@ -2266,7 +2267,7 @@ jobs:
         run: |
           shellcheck scripts/recovery-capsule.sh scripts/recovery-request.sh scripts/dispatch-recovery.sh \
             docs/dr/examples/independent-recovery/{agent-session,runner-session}.sh \
-            scripts/tests/test-recovery-runner-transport.sh \
+            scripts/tests/test-recovery-runner-transport.sh scripts/tests/test-recovery-gateway.sh \
             scripts/recovery-execute.sh scripts/render-recovery-flux.sh \
             scripts/run-private-recovery-workloads.sh scripts/render-private-recovery-rbac.sh \
             scripts/stage-recovery-images.sh scripts/stage-recovery-mirror.sh scripts/recovery-boot-mirror.sh scripts/tests/test-recovery-boot-mirror.sh \

@@ -23,9 +23,12 @@ case "$*" in
     ;;
   *' server list --selector ksail.owned=true,ksail.cluster.name=dr-fixture --output json')
     if [[ -e "$fixture/created" ]]; then
-      public=false
+      public=false wrong_endpoint=false
       [[ ! -e "$fixture/public-attachment" ]] || public=true
-      jq -nc --argjson public "$public" '[range(6) | {status:"running",image:{id:15780},private_net:[{network:12344}],
+      [[ ! -e "$fixture/wrong-endpoint" ]] || wrong_endpoint=true
+      jq -nc --argjson public "$public" --argjson wrong "$wrong_endpoint" '[range(6) | {
+        status:"running",image:{id:15780},
+        private_net:[{network:12344,ip:("10.77.0."+((if .<3 then (if $wrong then 12 else 9 end)+. else 17+. end)|tostring))}],
         public_net:{ipv4:(if .==0 and $public then {ip:"203.0.113.12"} else null end),ipv6:null,floating_ips:[]},
         labels:{"ksail.node.type":(if . < 3 then "controlplane" else "worker" end)}}]'
     else

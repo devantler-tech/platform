@@ -7,14 +7,21 @@ if [[ "$*" == 'cluster create --help' ]]; then
   exit
 fi
 [[ $# == 8 && "$1" == --config && "$3" == cluster && "$4" == create && "$5" == --kubeconfig &&
-   "$7" == --bootstrap-assets && $(stat -f -c '%T' "$8") == tmpfs &&
-   "$HCLOUD_TOKEN" == "$(printf '%064d' 0)" && ! -v KUBECONFIG && ! -v TALOSCONFIG &&
-   $(stat -f -c '%T' "$HOME") == tmpfs && $(stat -f -c '%T' "$PWD") == tmpfs &&
-   ! -e "$fixture/created" ]]
+  "$7" == --bootstrap-assets && $(stat -f -c '%T' "$8") == tmpfs &&
+  "$HCLOUD_TOKEN" == "$(printf '%064d' 0)" && ! -v KUBECONFIG && ! -v TALOSCONFIG &&
+  $(stat -f -c '%T' "$HOME") == tmpfs && $(stat -f -c '%T' "$PWD") == tmpfs &&
+  ! -e "$fixture/created" ]]
 for name in cilium.tgz hcloud-ccm.tgz gateway-api.yaml; do
   [[ $(<"$8/$name") == "synthetic release asset $name" ]]
 done
 jq -e '.=={schema:1,network_id:12344,image_id:15780,gateway:"10.77.0.5"}' "$8/hetzner-bootstrap.json" >/dev/null
+if [[ -e "$fixture/expect-wireguard" ]]; then
+  yq -o=json '.' talos/cluster/zz-recovery-network.yaml | jq -se '
+    length==2 and .[0].machine.kubelet.nodeIP.validSubnets==["10.77.0.0/24"] and
+    .[1]=={apiVersion:"v1alpha1",kind:"LinkConfig",name:"eth0",
+      routes:[{gateway:"10.77.0.1"}]}
+  ' >/dev/null
+fi
 jq -e '.metadata.name=="dr-fixture" and .spec.cluster.gitOpsEngine=="None"' "$2" >/dev/null
 printf '%s\n' call >>"$fixture/created"
 printf 'synthetic kube credential' >"$6"

@@ -408,6 +408,63 @@ certificate and key in private tmpfs for image staging and discards the
 original bootstrap credentials before returning.
 [Talos certificate management](https://docs.siderolabs.com/talos/v1.13/security/cert-management#using-control-plane-node) · [Talos 1.13.12 image role policy](https://raw.githubusercontent.com/siderolabs/talos/v1.13.12/internal/app/machined/pkg/system/services/machined.go)
 
+### Connect a clean runner to the recovery network
+
+Use the approved standalone WireGuard gateway in the isolated Hetzner
+project. The runner needs its own peer and an address outside the node,
+pod, service and production ranges. Configure the runner peer to route
+only the approved recovery subnet over the tunnel. Configure the gateway
+peer to accept only the runner's tunnel address. Keep the two machine
+keys with their hosts, using approved custody that delivers them through
+root-only volatile credentials. Pin the peer public keys and gateway
+endpoint independently of Platform, OpenBao and production WireGuard.
+[WireGuard routing and peer configuration](https://www.wireguard.com/quickstart/)
+
+Use the [dedicated gateway firewall example](examples/independent-recovery/recovery-gateway.nft)
+with the approved addresses and interface names. Reserve and read back
+the gateway server's private address as the provider default-route next
+hop. Permit the runner's tunnel address to probe that private gateway
+address with ICMP. Allow the worker group to open unprivileged ping
+sockets on the runner. Enable IPv4 forwarding and permit runner-to-node TCP
+50000 and 6443 through the tunnel. Translate those initiating connections
+to the gateway's private address so Talos maintenance mode can reply
+before its machine configuration adds a default route.
+
+Serve DNS, NTP and the signed read-only registry on the runner's private
+tunnel address. The example allows node-initiated access to those ports
+and HTTPS egress only to the independently approved Hetzner API
+addresses for the cloud controller. Resolve and verify that allowlist
+again before the rehearsal. Use the existing gateway host firewall to
+limit inbound WireGuard and administration to their approved sources.
+Keep public registries, inbound workload traffic, SMTP, and access to
+AWS instance metadata unavailable from the target.
+[Hetzner virtual-network routing](https://docs.hetzner.com/networking/networks/technical-concepts/architecture/)
+
+For this deployment, use bootstrap `schema: 3` with `image_handoff: true`
+and sign three additional nonsecret fields. Set `runner_ip` to the tunnel
+address, `runner_link` to its Linux WireGuard interface, and `talos_link`
+to the private link name observed on the pinned image and target shape.
+The runner checks the signed device, subnet route and gateway reachability
+before it reads the provider credential. It adds the private node CIDR
+and a default route via the provider subnet router, the first usable
+address, to both Talos roles. The subnet router uses the approved
+provider route to forward through the gateway server. Before issuing
+Kubernetes credentials, the runner rechecks the route to every created
+node and requires the API endpoint to be one of the returned control-plane
+addresses. An unavailable link before creation returns
+`bootstrap_link_unavailable` and can be retried with the same digest
+after the link recovers. [Talos link routes](https://docs.siderolabs.com/talos/v1.13/reference/configuration/network/linkconfig)
+
+Run the [gateway fixture](../../scripts/tests/test-recovery-gateway.sh)
+on an isolated Linux test host with WireGuard, nftables, iproute2,
+iputils, jq, curl and systemd-socket-activate. It uses root to create
+private namespaces and synthetic peers. The temporary keys and host
+settings are confined to those namespaces.
+
+~~~sh
+sudo bash scripts/tests/test-recovery-gateway.sh
+~~~
+
 Enable `RECOVERY_HETZNER_CALLS_APPROVED=yes` in the fixed operator service
 after approving the target, scope and spend. The supervised digest
 request gives the native bootstrap worker only the operator's descriptor
@@ -439,8 +496,9 @@ If the target cannot be independently verified, the incident approver can
 authorize a fresh isolated target under a fresh permit. An operator must
 separately authorize any cleanup of the interrupted attempt.
 The runner performs no automatic teardown. A protected snapshot
-and controlled egress remain prerequisites. The provider route readback
-does not validate the gateway's actual reachability or filtering.
+and controlled egress remain prerequisites. Gateway probing checks the
+runner's private route. Rehearse traffic in both directions and verify
+the gateway filtering with the actual provider network.
 
 The local bootstrap fixture exercises the signed plan and native invocation
 boundary with synthetic provider commands. It uses real synthetic key pairs
@@ -1157,6 +1215,14 @@ network IDs to the fake Hetzner API. It refused an unprotected snapshot or
 changed default route before any provider write. The pinned cloud-controller
 chart rendered route management disabled and read the network from the
 shared Kubernetes secret.
+The Linux WireGuard fixture reached a synthetic Talos maintenance API
+before the node had a default route. After adding the route it reached
+the registry and the approved provider endpoint. It refused another
+private port, an unapproved HTTPS destination and SMTP. The signed
+bootstrap fixture refused a wrong tunnel route and an unreachable gateway
+before provider contact. It held a mismatched Kubernetes endpoint before
+credential issuance. Talos 1.13.12 accepted the rendered network profile
+for both roles in strict cloud-mode validation.
 Keep the existing paths available while the owners review and approve these
 remaining checks.
 
@@ -1181,6 +1247,9 @@ remaining checks.
   persistence, registry replacement, and the complete native Flux startup.
   Confirm cross-node pod connectivity and that the approved Hetzner default
   route survives cloud-controller startup and retry.
+  Verify the pinned image exposes the admitted private Talos link during
+  maintenance mode, and both directions can stream over WireGuard without
+  access to public registries, instance metadata, or mail endpoints.
 - In an isolated restore, open the exact approved capsule and its bound
   OpenBao lock. Restore the Raft snapshot, open Kopia read-only, and verify
   the catalog-bound mail backup before any cutover. Prove the same readback

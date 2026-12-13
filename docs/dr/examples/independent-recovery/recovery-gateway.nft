@@ -1,0 +1,27 @@
+# Example for a dedicated recovery gateway. Replace the sample interfaces,
+# addresses and provider API allowlist with the approved incident values.
+define tunnel = "wg-recovery"
+define private = "ens10"
+define uplink = "eth0"
+define runner = 10.76.0.1
+define gateway = 10.77.0.5
+define nodes = 10.77.0.0/24
+define provider_api = 203.0.113.70
+
+table inet platform_recovery_gateway {
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+    ct state invalid drop
+    ct state established,related accept
+    iifname $tunnel oifname $private ip saddr $runner ip daddr $nodes tcp dport { 50000, 6443 } accept
+    iifname $private oifname $tunnel ip saddr $nodes ip daddr $runner tcp dport { 53, 443 } accept
+    iifname $private oifname $tunnel ip saddr $nodes ip daddr $runner udp dport { 53, 123 } accept
+    iifname $private oifname $uplink ip saddr $nodes ip daddr $provider_api tcp dport 443 accept
+  }
+
+  chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+    iifname $tunnel oifname $private ip saddr $runner ip daddr $nodes tcp dport { 50000, 6443 } snat ip to $gateway
+    iifname $private oifname $uplink ip saddr $nodes ip daddr $provider_api tcp dport 443 masquerade
+  }
+}

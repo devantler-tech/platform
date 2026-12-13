@@ -222,6 +222,7 @@ if approval bootstrap; then
     <&4 3>&- 4<&- 8>&-) || {
     if [[ "$result" == RECOVERY_BOOTSTRAP=REVIEW_REQUIRED ]]; then hold operator_review_required; fi
     if [[ "$result" == RECOVERY_BOOTSTRAP=IN_PROGRESS ]]; then hold in_progress; fi
+    if [[ "$result" == RECOVERY_BOOTSTRAP=LINK_UNAVAILABLE ]]; then refuse bootstrap_link_unavailable; fi
     refuse bootstrap_refused
   }
   [[ "$result" == RECOVERY_BOOTSTRAP=STAGED ]] || refuse worker_receipt
