@@ -13,7 +13,7 @@ runner="$temp/runner"
 media="$temp/media"
 trust="$temp/trust"
 target=dr-fixture
-mkdir -p "$runner/state" "$media/blobs/sha256" "$trust" "$temp/bin" "$temp/provider" \
+mkdir -p "$runner/state" "$media/blobs/sha256" "$trust" "$temp/bin" "$temp/host-bin" "$temp/provider" \
   "$temp/render-a" "$temp/render-b" "$temp/render-refused"
 cp -R "$origin" "$temp/source"
 cp -- "$fixture/"{ksail,hcloud,kubectl,verify-recovery-target} "$temp/bin/"
@@ -68,6 +68,16 @@ case "$1" in
 esac
 BASH
 chmod 700 "$temp/bin/"*
+for name in ksail hcloud kubectl verify-recovery-target recovery-image-import; do
+  # The staged executable runs from a generation directory, away from fixture state.
+  awk -v provider="$temp/provider" '
+    /^fixture=/ {print "fixture=\"" provider "\""; next}
+    {print}
+  ' "$temp/bin/$name" >"$temp/native"
+  cat "$temp/native" >"$temp/bin/$name"
+done
+cp -- "$temp/bin/"{ip,ping} "$temp/host-bin/"
+cp -- "$(type -P yq)" "$temp/bin/yq"
 openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
   -subj /CN=synthetic-broker-issuer -keyout "$temp/provider/ca.key" -out "$temp/provider/ca.pem" 2>/dev/null
 touch "$temp/provider/certificates.index"
@@ -120,11 +130,12 @@ jq -e '
 printf '%s\n' 'synthetic OCI manifest' >"$temp/manifest.blob"
 oci=$(digest "$temp/manifest.blob")
 cp -- "$temp/manifest.blob" "$media/blobs/sha256/$oci"
-for tool in ksail hcloud kubectl verify-recovery-target recovery-image-import; do
+for tool in ksail hcloud kubectl verify-recovery-target recovery-image-import yq; do
   sha=$(digest "$temp/bin/$tool")
   cp -- "$temp/bin/$tool" "$media/blobs/sha256/$sha"
   jq -nc --arg name "$tool" --arg sha "$sha" '{kind:"tool",name:$name,sha256:$sha}'
 done >"$temp/tools.jsonl"
+jq -scjS 'map({key:.name,value:.sha256})|from_entries' "$temp/tools.jsonl" >"$temp/tool-pins.json"
 for entry in chart:cilium.tgz chart:hcloud-ccm.tgz trust:gateway-api.yaml; do
   kind=${entry%:*} name=${entry#*:}
   printf 'synthetic release asset %s\n' "$name" >"$temp/$name"
@@ -167,7 +178,8 @@ bootstrap() {
     "$trust" "$temp/first" "$cutoff" "$media" "$runner" "$generation"
 }
 dispatch() {
-  printf '%s\n' "$generation" | env "PATH=$temp/bin:$PATH" KUBECONFIG=synthetic-untrusted TALOSCONFIG=synthetic-untrusted \
+  printf '%s\n' "$generation" | env "PATH=$temp/host-bin:$PATH" KUBECONFIG=synthetic-untrusted TALOSCONFIG=synthetic-untrusted \
+    RECOVERY_MANAGED_TOOLS=yes "RECOVERY_MANAGED_TOOL_PINS=$temp/tool-pins.json" \
     RECOVERY_HETZNER_CALLS_APPROVED="$1" RECOVERY_IMAGE_IMPORT_APPROVED="${2:-no}" bash "$runtime/scripts/recovery-request.sh" \
     "$trust" "$temp/first" "$cutoff" "$media" "$runner" --run
 }
@@ -299,6 +311,7 @@ mv -- "$temp/provider/created" "$temp/created-wrong-endpoint"
 mv -- "$runner/state/bootstrap" "$temp/wrong-endpoint-journal"
 target_staged="{\"status\":\"target_staged\",\"generation_sha256\":\"$generation\"}"
 [[ $(dispatch yes 4< <(printf '%064d\n' 0)) == "$target_staged" ]]
+[[ -x "$runner/tools/$generation/ksail" && -x "$runner/tools/$generation/kubectl" ]]
 check_inventory finished 6
 created="$volatile/bootstrap-$target"
 [[ $(digest "$created/target.json") == "$(cat "$runner/state/bootstrap/target.sha256")" ]]
