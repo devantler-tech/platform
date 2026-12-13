@@ -19,7 +19,7 @@ check() { # label expected_exit expected_grep actual_exit output
     failures=$((failures + 1))
     return
   fi
-  if [ -n "$want" ] && ! printf '%s\n' "$out" | grep -qE "$want"; then
+  if [ -n "$want" ] && ! grep -qE "$want" <<<"$out"; then
     echo "FAIL  ${label}: output did not match /${want}/"
     printf '%s\n' "$out" | sed 's/^/        /' | head -12
     failures=$((failures + 1))
@@ -160,7 +160,7 @@ check "readable but unsigned -> FAIL" 1 'FAIL.*would be REFUSED at pull' "$RC" "
 for code in 401 403; do
   ACCEPT_SUBJECTS='' PROBE_MAP="wedding-app=${code}" run 'ghcr.io/example/wedding-app@sha256:aa'
   check "HTTP ${code} on the image manifest -> UNKNOWN (not FAIL)" 1 'UNKNOWN.*unreadable' "$RC" "$OUT"
-  if printf '%s\n' "$OUT" | grep -q 'FAIL='"[1-9]"; then
+  if grep -q 'FAIL=[1-9]' <<<"$OUT"; then
     echo "FAIL  HTTP ${code} was counted as a FAIL"
     failures=$((failures + 1))
   fi
@@ -177,7 +177,7 @@ check "probe unavailable -> UNKNOWN" 1 'UNKNOWN.*probe could not run' "$RC" "$OU
 for code in 404 429 500; do
   ACCEPT_SUBJECTS='' PROBE_MAP="wedding-app=${code}" run 'ghcr.io/example/wedding-app@sha256:aa'
   check "HTTP ${code} on the image manifest -> UNKNOWN (not FAIL)" 1 'UNKNOWN.*read failed' "$RC" "$OUT"
-  if printf '%s\n' "$OUT" | grep -q 'FAIL=[1-9]'; then
+  if grep -q 'FAIL=[1-9]' <<<"$OUT"; then
     echo "FAIL  HTTP ${code} was counted as a FAIL"
     failures=$((failures + 1))
   fi
@@ -348,7 +348,7 @@ OUT="$(INVENTORY_VERIFY_CMD="${work}/verify" INVENTORY_PROBE_CMD="${work}/probe"
   "$script" --rules "$real" --images "${work}/images-app" 2>&1)"
 RC=$?
 set -e
-if printf '%s\n' "$OUT" | grep -qE 'incomplete rule|no rules found|has no .rules sequence'; then
+if grep -qE 'incomplete rule|no rules found|has no .rules sequence' <<<"$OUT"; then
   echo "FAIL  the real rules file does not pass the completeness gate"
   printf '%s\n' "$OUT" | sed 's/^/        /' | head -5
   failures=$((failures + 1))
@@ -688,7 +688,7 @@ for tc in \
   grammar_checked=$((grammar_checked + 1))
   want="${tc%% *}"
   tag="${tc##* }"
-  if printf '%s' "${identity_prefix}${tag}" | grep -Eq "$talos_identity"; then
+  if grep -Eq "$talos_identity" <<<"${identity_prefix}${tag}"; then
     got=accept
   else
     got=reject
@@ -711,7 +711,7 @@ over_length_tag="v1.0.0-$(printf 'a%.0s' $(seq 1 122))"
 if [ "${#over_length_tag}" -ne 129 ]; then
   echo "FAIL  boundary fixture is ${#over_length_tag} chars, expected 129"
   failures=$((failures + 1))
-elif printf '%s' "${identity_prefix}${over_length_tag}" | grep -Eq "$talos_identity"; then
+elif grep -Eq "$talos_identity" <<<"${identity_prefix}${over_length_tag}"; then
   echo "ok    provider identity: the publisher's 128-char cap is deliberately NOT mirrored"
 else
   echo "FAIL  the verifier now rejects a 129-char tag: the documented deliberate difference has"
@@ -776,7 +776,7 @@ for tc in \
   ksail_grammar_checked=$((ksail_grammar_checked + 1))
   want="${tc%% *}"
   tag="${tc##* }"
-  if printf '%s' "${ksail_identity_prefix}${tag}" | grep -Eq "$talos_ksail_identity"; then
+  if grep -Eq "$talos_ksail_identity" <<<"${ksail_identity_prefix}${tag}"; then
     got=accept
   else
     got=reject
@@ -793,7 +793,7 @@ fi
 
 # The same deliberate difference as the provider identity: no length cap, pinned so a change
 # on either side is deliberate rather than silent.
-if printf '%s' "${ksail_identity_prefix}${over_length_tag}" | grep -Eq "$talos_ksail_identity"; then
+if grep -Eq "$talos_ksail_identity" <<<"${ksail_identity_prefix}${over_length_tag}"; then
   echo "ok    ksail identity: the 128-char tag cap is deliberately NOT mirrored"
 else
   echo "FAIL  the ksail identity now rejects a 129-char tag: update the DELIBERATE DIFFERENCE comment in both verifier files"
@@ -867,7 +867,7 @@ run_default_probe 200
 log="$(cat "${work}/curl.log")"
 
 # The probe must actually have run through the real path, or every assertion below is vacuous.
-if printf '%s\n' "$log" | grep -q '^ARGV .*/token?'; then
+if grep -q '^ARGV .*/token?' <<<"$log"; then
   echo "ok    default path: the token exchange was attempted"
 else
   echo "FAIL  default path: no token exchange in the curl log — the probe never ran"
@@ -878,7 +878,7 @@ fi
 for secret_label in "basic credential:${STUB_BASIC_B64}" "bearer token:${STUB_TOKEN_VALUE}"; do
   label="${secret_label%%:*}"
   secret="${secret_label#*:}"
-  if printf '%s\n' "$log" | grep '^ARGV ' | grep -qF -- "$secret"; then
+  if grep '^ARGV ' <<<"$log" | grep -F -- "$secret" >/dev/null; then
     echo "FAIL  the ${label} reached curl's argv (world-readable in the process table)"
     failures=$((failures + 1))
   else
@@ -889,7 +889,7 @@ done
 # ...and the Bearer header must still have been SENT — via the config file. Without this the
 # assertion above is satisfied just as well by dropping authentication altogether, which would
 # silently turn every private package into an UNKNOWN.
-if printf '%s\n' "$log" | grep -qF "CONF header = \"Authorization: Bearer ${STUB_TOKEN_VALUE}\""; then
+if grep -qF "CONF header = \"Authorization: Bearer ${STUB_TOKEN_VALUE}\"" <<<"$log"; then
   echo "ok    the bearer token is delivered through the 0600 config file"
 else
   echo "FAIL  the bearer token was never delivered — the manifest read went out unauthenticated"
@@ -898,7 +898,7 @@ else
 fi
 
 # The same 0600 file carries Basic auth for the exchange itself.
-if printf '%s\n' "$log" | grep -qF "CONF header = \"Authorization: Basic ${STUB_BASIC_B64}\""; then
+if grep -qF "CONF header = \"Authorization: Basic ${STUB_BASIC_B64}\"" <<<"$log"; then
   echo "ok    the pull credential is delivered through the 0600 config file"
 else
   echo "FAIL  the pull credential never reached the token exchange"
@@ -908,7 +908,7 @@ fi
 # End-to-end through the REAL probe: a non-2xx manifest read is UNKNOWN, never FAIL.
 run_default_probe 404
 check "default path: 404 on the manifest -> UNKNOWN (not FAIL)" 1 'UNKNOWN=[1-9]' "$RC" "$OUT"
-if printf '%s\n' "$OUT" | grep -q 'FAIL=[1-9]'; then
+if grep -q 'FAIL=[1-9]' <<<"$OUT"; then
   echo "FAIL  default path: 404 was counted as a FAIL"
   failures=$((failures + 1))
 fi
@@ -923,7 +923,7 @@ else
   grep '^ARGV ' "${work}/curl.log" | sed 's/^/        /' | head -6
   failures=$((failures + 1))
 fi
-if grep '^ARGV ' "${work}/curl.log" | grep -q 'scope=repository:example/wedding-app:pull'; then
+if grep -q '^ARGV .*scope=repository:example/wedding-app:pull' "${work}/curl.log"; then
   echo "ok    default path: the token is scoped to the bare repository"
 else
   echo "FAIL  default path: the token exchange was scoped to a tagged repository name"
