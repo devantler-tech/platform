@@ -12,7 +12,7 @@ for legacy in k8s/bases/tests k8s/providers/hetzner/tests k8s/clusters/prod/test
     exit 1
   fi
 done
-kubectl kustomize k8s/providers/hetzner/apps >"$scratch/runner.yaml"
+kubectl kustomize k8s/providers/hetzner/infrastructure/services >"$scratch/runner.yaml"
 kubectl kustomize k8s/providers/hetzner/infrastructure >"$scratch/dependencies.yaml"
 yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "infrastructure")' "$scratch/prod.yaml" |
   jq -es '
@@ -25,6 +25,12 @@ yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "infrastruc
     length == 1 and
     (.[0].spec | .dependsOn == [{"name":"infrastructure"}] and .path == "providers/hetzner/infrastructure/tenants"
       and .wait == true)
+  ' >/dev/null
+yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "infrastructure-services")' "$scratch/prod.yaml" |
+  jq -es '
+    length == 1 and
+    (.[0].spec | .dependsOn == [{"name":"infrastructure-tenants"}]
+      and .path == "providers/hetzner/infrastructure/services" and .wait == true)
   ' >/dev/null
 yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "apps")' "$scratch/prod.yaml" |
   jq -es '
@@ -72,15 +78,23 @@ yq -N -o=json 'select(.kind == "Job" and .metadata.name == "testkube-postgres-re
   exit 1
 }
 test -z "$(yq -N 'select(.kind == "Cluster" and .metadata.namespace == "testkube") | .metadata.name' "$scratch/runner.yaml")"
+for overlay in apps infrastructure/tenants; do
+  kubectl kustomize "k8s/providers/hetzner/$overlay" >"$scratch/other-owner.yaml"
+  test -z "$(yq -N 'select(.kind == "HelmRelease" and .metadata.namespace == "testkube") | .metadata.name' "$scratch/other-owner.yaml")"
+done
 test -z "$(yq -N 'select(.kind == "HelmRelease" and .metadata.namespace == "testkube") | .metadata.name' "$scratch/dependencies.yaml")"
 yq -N -o=json 'select(.kind == "HelmRelease" and .metadata.name == "testkube")' "$scratch/runner.yaml" |
   jq -es '
     length == 1 and
+    (.[0].metadata | .namespace == "testkube" and .annotations["kustomize.toolkit.fluxcd.io/prune"] == "disabled") and
     (.[0].spec | .install.crds == "Create" and .install.remediation.retries == -1
       and .upgrade.crds == "CreateReplace" and .upgrade.remediation.retries == -1
       and .upgrade.remediation.remediateLastFailure == true and .driftDetection.mode == "enabled"
       and (.values["testkube-api"] | .skipDBCreation == true and .postgresql.secretName == "testkube-db-app"))
-  ' >/dev/null
+  ' >/dev/null || {
+  printf '%s\n' 'The protected Testkube HelmRelease must be managed by infrastructure-services' >&2
+  exit 1
+}
 
 test_path=providers/hetzner/apps/tests
 yq -N -o=json '
