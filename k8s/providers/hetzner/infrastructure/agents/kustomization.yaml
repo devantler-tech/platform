@@ -21,6 +21,22 @@ resources:
   - model-proxy/
   - openai-api/
   - openai-subscription/
+replacements:
+  # Both OpenAI templates use this OCI image. The Codex wrapper verifies the mount.
+  - source:
+      kind: AgentTemplate
+      namespace: agentic-engineer
+      name: openai-api
+      fieldPath: spec.plugins.0.source.oci
+    targets:
+      - select:
+          kind: Harness
+          namespace: agentic-engineer
+          name: openai
+        fieldPaths:
+          - spec.env.[name=LANE_PLUGIN_OCI].value
+        options:
+          create: true
 transformers:
   - annotations-transformer-flux-handoff.yaml
 patches:
