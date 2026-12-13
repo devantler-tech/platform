@@ -221,6 +221,20 @@ cmp -s "$temp/first/generation.json" "$temp/second/generation.json"
 cmp -s "$source/$lock" "$temp/first/openbao-lock.age"
 [[ ! -e "$temp/first/generation.sig" ]]
 refuses assembly-inputs assemble "$temp/first"
+mkdir "$temp/pq-trust"
+pq_recipient="age1pq1$(printf '%01952d' 1)"
+jq -cjS --arg recipient "$pq_recipient" '.openbao_recipient=$recipient' \
+  "$trust/settings.json" >"$temp/pq-trust/settings.json"
+assemble_pq() {
+  bash "$script" assemble "$temp/pq-trust" "$source" "$1" "$cutoff" "$snapshot" "$id" 2.7.3 1.2.1
+}
+[[ $(assemble_pq "$temp/post-quantum") == RECOVERY_GENERATION=ASSEMBLED_UNSIGNED ]]
+jq -cjS --arg recipient "$pq_recipient" '.openbao_recipient=$recipient | .sops_recipient=$recipient' \
+  "$trust/settings.json" >"$temp/pq-trust/settings.json"
+refuses trusted-settings assemble_pq "$temp/reused-recipient"
+jq -cjS --arg recipient "${pq_recipient%?}" '.openbao_recipient=$recipient' \
+  "$trust/settings.json" >"$temp/pq-trust/settings.json"
+refuses trusted-settings assemble_pq "$temp/short-recipient"
 
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$temp/signer" 2>/dev/null
 openssl pkey -in "$temp/signer" -pubout >"$trust/signer.pem"

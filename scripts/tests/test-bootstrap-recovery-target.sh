@@ -42,6 +42,27 @@ set -euo pipefail
 fixture="${BASH_SOURCE[0]%/*}/../provider"
 [[ "$*" == '-n -I 10.76.0.1 -c 1 -W 2 10.77.0.5' && ! -e "$fixture/gateway-unreachable" ]]
 BASH
+cat >"$temp/bin/timeout" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/../provider"
+if [[ -f "$fixture/native-timeout" && "$1" == --kill-after=20s && "$3" == */ksail ]]; then
+  started=$(/bin/date -u +%s)
+  "${@:3}" || true
+  printf '%s\n' "$((started + ${2%s} + 20))" >"$fixture/clock"
+  exit 124
+fi
+exec /usr/bin/timeout "$@"
+BASH
+cat >"$temp/bin/date" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/../provider"
+if [[ -f "$fixture/clock" && $# == 2 && "$1" == -u && "$2" == +* ]]; then
+  exec /bin/date -u -d "@$(<"$fixture/clock")" "$2"
+fi
+exec /bin/date "$@"
+BASH
 chmod 700 "$temp/bin/ip" "$temp/bin/ping"
 cat >"$temp/bin/recovery-image-import" <<'BASH'
 #!/usr/bin/env bash
@@ -239,6 +260,13 @@ touch "$temp/provider/unprotected-image"
 expect_fail REFUSED yes
 rm "$temp/provider/unprotected-image"
 [[ ! -e "$temp/provider/created" && ! -e "$runner/state/bootstrap" ]]
+jq -cjS --arg end "$(/bin/date -u -d '25 seconds' +'%Y-%m-%dT%H:%M:%SZ')" '.expires_at=$end' \
+  "$temp/accepted-plan" >"$runner/bootstrap.json"
+sign "$temp/approver" "$runner/bootstrap.sig" "$runner/bootstrap.json"
+expect_fail REFUSED yes
+[[ ! -e "$temp/provider/created" && ! -e "$runner/state/bootstrap" ]]
+cp -- "$temp/accepted-plan" "$runner/bootstrap.json"
+sign "$temp/approver" "$runner/bootstrap.sig" "$runner/bootstrap.json"
 inventory="$runner/state/bootstrap/provider-servers.json"
 check_inventory() {
   local result=$1 count=$2
@@ -272,6 +300,16 @@ expect_fail REVIEW_REQUIRED yes
 rm "$temp/provider/partial-create"
 mv -- "$temp/provider/created" "$temp/created-partial"
 mv -- "$runner/state/bootstrap" "$temp/partial-journal"
+touch "$temp/provider/partial-create" "$temp/provider/native-timeout"
+expect_fail REVIEW_REQUIRED yes
+check_inventory failed 2
+[[ ! -e "$runner/state/bootstrap/target.sha256" && ! -e "$volatile/bootstrap-$target" ]]
+calls=$(wc -l <"$temp/provider/reads")
+expect_fail REVIEW_REQUIRED yes
+[[ $(wc -l <"$temp/provider/reads") -eq "$calls" && $(wc -l <"$temp/provider/created") -eq 1 ]]
+rm "$temp/provider/partial-create" "$temp/provider/native-timeout" "$temp/provider/clock"
+mv -- "$temp/provider/created" "$temp/created-timeout"
+mv -- "$runner/state/bootstrap" "$temp/timeout-journal"
 touch "$temp/provider/public-attachment"
 expect_fail REVIEW_REQUIRED yes
 check_inventory finished 6

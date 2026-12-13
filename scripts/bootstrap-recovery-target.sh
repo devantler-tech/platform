@@ -264,18 +264,23 @@ else
 fi
 provider_read server list --selector "$selector" --output json | jq -e '.==[]' >/dev/null || refuse REVIEW_REQUIRED
 
+# Reserve the native process's stop grace and time for a provider inventory read.
+shutdown_seconds=20
+create_deadline=$((end - shutdown_seconds - 15))
+
 # Take the durable one-shot claim immediately before the first provider write.
 within_permit || refuse REFUSED
+((create_deadline > $(date -u +%s))) || refuse REFUSED
 mkdir -- "$state" || refuse REVIEW_REQUIRED
 trap 'refuse REVIEW_REQUIRED' ERR
 printf '%s\n' "$generation" >"$state/generation.sha256"
 printf '%s\n' "$plan_sha" >"$state/plan.sha256"
 sync -f -- "$runner/state"
 capture="${workspace}/cluster/kubeconfig"
-remaining=$((end - $(date -u +%s)))
+remaining=$((create_deadline - $(date -u +%s)))
 ((remaining > 0)) || refuse REVIEW_REQUIRED
 native_result=finished
-if ! with_token timeout --kill-after=20s "${remaining}s" "$ksail" \
+if ! with_token timeout --kill-after="${shutdown_seconds}s" "${remaining}s" "$ksail" \
   --config "$config" cluster create --kubeconfig "$capture" "${bootstrap_args[@]}" >/dev/null; then
   native_result=failed
 fi
@@ -285,7 +290,6 @@ fi
 readback=$(provider_read server list --selector "$selector" --output json) || refuse REVIEW_REQUIRED
 unset token
 observed=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
-within_permit || refuse REVIEW_REQUIRED
 receipt=$(jq -cejS --arg target "$target" --arg generation "$generation" --arg permit "$plan_sha" \
   --arg result "$native_result" --arg at "$observed" --argjson net "$network" --argjson image "$image" \
   --argjson cp "$control_planes" --argjson worker "$workers" '
@@ -307,6 +311,7 @@ receipt_tmp=$(mktemp "$state/.provider-servers.XXXXXXXX")
 printf '%s\n' "$receipt" >"$receipt_tmp"
 mv -T -- "$receipt_tmp" "$state/provider-servers.json"
 sync -f -- "$state"
+within_permit || refuse REVIEW_REQUIRED
 [[ "$native_result" == finished ]] || refuse REVIEW_REQUIRED
 jq -e --argjson net "$network" --argjson cp "$control_planes" --argjson worker "$workers" --argjson image "$image" '
     type=="array" and length==($cp+$worker)

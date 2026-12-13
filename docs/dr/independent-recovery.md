@@ -611,8 +611,10 @@ intact binding returns the recorded status without another provider call.
 If bootstrap itself is interrupted or cannot verify the result, stop
 automatic retries at `operator_review_required`. The worker records
 `state/bootstrap/provider-servers.json` in the private durable journal when
-Hetzner returns a bound server inventory during the signed window. It records
-the generation and permit digests, approved network and snapshot IDs, native
+Hetzner returns a bound server inventory during the signed window. Bootstrap
+reserves time to stop the create process and query the server list before
+the permit expires. The receipt includes the generation and permit digests,
+approved network and snapshot IDs, native
 result, observation time and sorted server IDs and roles. A partial create can
 produce this receipt. Loss of the runner or provider access may leave only the
 intent journal. A receipt with zero observed servers is a point-in-time read.
@@ -1240,6 +1242,14 @@ documents the generated schema. The source copy must already be stable and
 complete. Kopia repository consistency and a source-to-mirror artifact
 readback are producer acceptance checks.
 
+Use distinct SOPS and OpenBao recipients. New OpenBao locks use the current
+post-quantum recipient. For a generation made before the key rotation,
+retain its approved settings and the corresponding older OpenBao identity
+for as long as that generation must remain recoverable. The capsule uses the
+exact key pinned for the selected generation. Use a reviewed version of
+`age` and `age-keygen` that supports post-quantum identities.
+[OpenBao recovery key rotation](openbao.md#replace-the-recovery-key)
+
 ## Open an approved generation
 
 With approved direct AWS access and cost authority, set `RECOVERY_AWS_PROFILE`
@@ -1467,6 +1477,10 @@ render retains all six static nodes and disables autoscaling. Approve two
 serial targets and their run windows, plus the independent runner, isolated
 gateway and provider storage they require. Confirm existing resource access,
 retention charges and scope before scheduling the window.
+Read the recovery account's available server capacity in the Hetzner Console
+Limits view. Account limits apply across projects. Confirm room for the six
+nodes together with any additional gateway or staging servers and recheck
+before the second attempt. [Hetzner resource limits](https://docs.hetzner.com/cloud/general/faq/#are-there-limits-to-the-number-of-resources-i-can-get)
 Use the AWS runner host plan to verify an approved existing EC2 instance.
 If the rehearsal needs a new one, put its rendered launch request and
 planned cleanup in the approval record.

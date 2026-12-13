@@ -74,12 +74,16 @@ jq -e '
   (.kms_key_arn | type == "string" and test("\\Aarn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/([a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}|mrk-[a-f0-9]{32})\\z")) and
   (.max_age_seconds | type == "number" and . == floor and . > 0 and . <= 315360000) and
   (.sops_recipient | type == "string" and test("\\Aage1pq1[023456789ac-hj-np-z]{100,4000}\\z")) and
-  (.openbao_recipient | type == "string" and test("\\Aage1[02-9ac-hj-np-z]{58}\\z"))
+  (.openbao_recipient | type == "string" and
+    ((length == 1959 and test("\\Aage1pq1[02-9ac-hj-np-z]+\\z")) or test("\\Aage1[02-9ac-hj-np-z]{58}\\z"))) and
+  .sops_recipient != .openbao_recipient
 ' "$settings" >/dev/null 2>&1 || fail
 environment=$(jq -er '.environment' "$settings")
 kms_key=$(jq -er '.kms_key_arn' "$settings")
 sops_recipient=$(jq -er '.sops_recipient' "$settings")
 bao_recipient=$(jq -er '.openbao_recipient' "$settings")
+bao_identity_prefix=AGE-SECRET-KEY-1
+if [[ "$bao_recipient" == age1pq1* ]]; then bao_identity_prefix=AGE-SECRET-KEY-PQ-1; fi
 max_age=$(jq -er '.max_age_seconds' "$settings")
 IFS=: read -r _ _ _ region _ _ <<<"$kms_key"
 key_args=(--key-id "$kms_key" --encryption-algorithm SYMMETRIC_DEFAULT)
@@ -196,9 +200,9 @@ if [[ "$operation" == wrap ]]; then
   stage=wrap-recipients
   [[ $(age-keygen -y "$5" 2>/dev/null) == "$sops_recipient" &&
   $(age-keygen -y "$6" 2>/dev/null) == "$bao_recipient" ]] || fail
-  jq -ncjS --rawfile sops "$5" --rawfile bao "$6" '
+  jq -ncjS --rawfile sops "$5" --rawfile bao "$6" --arg bao_prefix "$bao_identity_prefix" '
     def line($prefix): split("\n") | map(select(startswith($prefix))) | if length == 1 then .[0] else error("identity shape") end;
-    {sops:($sops|line("AGE-SECRET-KEY-PQ-1")),bao:($bao|line("AGE-SECRET-KEY-1"))}
+    {sops:($sops|line("AGE-SECRET-KEY-PQ-1")),bao:($bao|line($bao_prefix))}
   ' >"$temp/plain.json" 2>/dev/null || fail
   [[ $(stat -c '%s' -- "$temp/plain.json") -le 4096 ]] || fail
   stage=kms-encrypt
@@ -419,7 +423,8 @@ canonical_json "$temp/identities.json" 4096 || fail
 mkdir -- "$temp/output"
 jq -er 'select(keys == ["bao","sops"]) | .sops | select(type == "string" and startswith("AGE-SECRET-KEY-PQ-1"))' \
   "$temp/identities.json" >"$temp/output/sops-age" 2>/dev/null || fail
-jq -er 'select(keys == ["bao","sops"]) | .bao | select(type == "string" and startswith("AGE-SECRET-KEY-1"))' \
+jq -er --arg bao_prefix "$bao_identity_prefix" \
+  'select(keys == ["bao","sops"]) | .bao | select(type == "string" and startswith($bao_prefix))' \
   "$temp/identities.json" >"$temp/openbao-age" 2>/dev/null || fail
 [[ $(age-keygen -y "$temp/output/sops-age" 2>/dev/null) == "$sops_recipient" &&
 $(age-keygen -y "$temp/openbao-age" 2>/dev/null) == "$bao_recipient" ]] || fail
