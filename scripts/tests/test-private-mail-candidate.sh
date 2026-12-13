@@ -198,6 +198,32 @@ calendar_as portal-booking "$scratch/tmp/booking-app-password" "$booking_calenda
                          (.[0]=="CalendarEvent/query" and .[1].ids==[]))' >/dev/null ||
   fail 'the booking account did not see exactly the shared busy interval with no event access'
 echo 'PASS: portal booking sees only busy periods on the selected calendar'
+booking_collection=$(jq -er '
+  .ownedCalendar | select(test("^/dav/cal/portal-booking@example[.]test/[A-Za-z0-9_-]+/$"))
+' "$scratch/tmp/booking-enrollment/verification.json")
+booking_resource="http://127.0.0.1:8080${booking_collection}portal-booking-fixture.ics"
+printf '%s\r\n' BEGIN:VCALENDAR VERSION:2.0 PRODID:-//Fixture//Calendar//EN BEGIN:VEVENT \
+  UID:portal-booking-fixture@example.test DTSTAMP:20260119T130500Z DTSTART:20260119T130500Z \
+  DTEND:20260119T132000Z SUMMARY:Fixture END:VEVENT END:VCALENDAR >"$scratch/tmp/booking-event.ics"
+booking_dav() {
+  client_curl portal-booking "$scratch/tmp/booking-app-password" "$@" "$booking_resource"
+}
+created_status=$(booking_dav --upload-file /tmp/booking-event.ics --header 'Content-Type: text/calendar' \
+  --header 'If-None-Match: *' --output /dev/null --write-out '%{http_code}')
+[ "$created_status" = 201 ] || fail 'the booking account could not create an appointment in its own calendar'
+booking_tag=$(booking_dav --fail --dump-header - --output /tmp/booking-readback.ics |
+  tr -d '\r' | awk 'tolower($1) == "etag:" { print $2 }')
+strong_tag='^"[^"]+"$'
+[[ "$booking_tag" =~ $strong_tag ]] || fail 'the appointment had no strong version tag'
+grep -Fq 'UID:portal-booking-fixture@example.test' "$scratch/tmp/booking-readback.ics" ||
+  fail 'the booking account could not read back its appointment'
+deleted_status=$(booking_dav --request DELETE --header "If-Match: $booking_tag" \
+  --output /dev/null --write-out '%{http_code}')
+[ "$deleted_status" = 204 ] || fail 'the booking account could not cancel its appointment'
+[ "$(booking_dav --output /dev/null --write-out '%{http_code}')" = 404 ] ||
+  fail 'the cancelled appointment is still present'
+echo 'PASS: portal booking can create, read and cancel an appointment in its own calendar'
+
 local_password_status=$(local_mail_session agents "$scratch/inputs/agent-password")
 case "$local_password_status" in
   # In this network-isolated fixture, the external issuer may fail discovery.
