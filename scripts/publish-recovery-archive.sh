@@ -64,6 +64,13 @@ jq -es -L "$root" '
     (.max_total_bytes|type=="number" and .==floor and .>0 and .<=5629499534213120))
 ' "$plan" >/dev/null || fail
 generation=$(jq -er '.generation_sha256' "$plan")
+if [[ -e "$output/archive.json" ]]; then
+  [[ $(stat -c '%s' -- "$output/archive.json") -le 4194304 ]] || fail
+  jq -es --slurpfile plan "$plan" '
+    def destination: {schema,generation_sha256,region,bucket,bucket_owner,reader_role_arn};
+    length==1 and (.[0]|destination)==($plan[0]|destination)
+  ' "$output/archive.json" >/dev/null || fail
+fi
 expires=$(jq -er '.approval_expires_utc|fromdateiso8601' "$plan")
 minimum_retention=$(jq -er '.minimum_retention_utc|fromdateiso8601' "$plan")
 max_bytes=$(jq -er '.max_total_bytes|tostring' "$plan")

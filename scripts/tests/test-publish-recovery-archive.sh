@@ -2,8 +2,8 @@
 # Invoked with the existing signed synthetic candidate and matching media.
 set -Eeuo pipefail
 umask 077
-[[ $# == 8 ]] || exit 2
-trust=$1 candidate=$2 media=$3 cutoff=$4 volatile=$5 generation=$6 signer=$7 resulting_index=$8
+[[ $# == 9 ]] || exit 2
+trust=$1 candidate=$2 media=$3 cutoff=$4 volatile=$5 generation=$6 signer=$7 resulting_index=$8 resulting_objects=$9
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
 temp=$(mktemp -d)
 trap 'rm -rf -- "$temp"' EXIT
@@ -74,6 +74,11 @@ cp -- "$temp/output/archive.json" "$resulting_index"
 cmp -s -- "$temp/output/archive.json" "$resulting_index"
 [[ -z $(sort "$temp/provider/writes" | uniq -d) ]]
 [[ $(wc -l <"$temp/provider/writes") -eq $(jq -er '.objects|length' "$resulting_index") ]]
+calls=$(wc -l <"$temp/provider/calls")
+jq -c '.reader_role_arn += "-different"' "$plan" >"$temp/changed-plan"
+mv -- "$temp/changed-plan" "$plan"
+refuses admission yes "$trust" "$candidate" "$media" "$temp/output"
+[[ $(wc -l <"$temp/provider/calls") -eq "$calls" ]]
 
 # Sign a separate catalogue with a large synthetic media blob. Interrupt the
 # second multipart request, then verify the exact same candidate completes.
@@ -113,4 +118,5 @@ rm -- "$temp/provider/interrupt-part"
 jq -e --arg blob "$blob" '
   .objects["media/blobs/sha256/"+$blob] == {bytes:67108865,sha256:$blob,version_id:"--fixture-é+%"}
 ' "$temp/large-output/archive.json" >/dev/null
+mv -- "$temp/provider/generations/$generation" "$resulting_objects"
 printf '%s\n' 'Archive publication verified retained versions, retried without duplicate writes, and resumed after aborting an incomplete multipart upload.'

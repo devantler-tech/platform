@@ -56,11 +56,12 @@ key=${20}
 prefix="generations/$(<"$fixture/generation")/"
 [[ "$key" == "$prefix"* && "${21}" == '--version-id=--fixture-é+%' && "${22}" == --range ]]
 relative="${key#"$prefix"}"
-[[ -f "$fixture/$relative" ]]
-size=$(stat -c '%s' "$fixture/$relative")
+published_object="$fixture/published/$relative"
+[[ -f "$published_object" ]]
+size=$(stat -c '%s' "$published_object")
 [[ "${23}" == "bytes=0-$((size-1))" && "${24}" == */.incoming ]]
 printf '%s\n' "$relative" >>"$fixture/reads"
-cp -- "$fixture/$relative" "${24}"
+cp -- "$published_object" "${24}"
 version=--fixture-é+%
 if [[ "$relative" == candidate/kopia-repository.tar ]]; then
   if [[ -f "$fixture/interrupt" ]]; then exit 9; fi
@@ -97,7 +98,7 @@ if ! awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps ||
 fi
 
 bash "$root/scripts/tests/test-publish-recovery-archive.sh" "$trust_source" "$candidate" "$media" \
-  "$cutoff" "$volatile" "$generation" "$signer" "$temp/published-index"
+  "$cutoff" "$volatile" "$generation" "$signer" "$temp/published-index" "$temp/provider/published"
 cmp -s -- "$temp/accepted-index" "$temp/published-index"
 mv -- "$temp/published-index" "$temp/accepted-index"
 
