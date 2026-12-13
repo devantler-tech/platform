@@ -68,6 +68,19 @@ jmap_as() {
 }
 jmap() { jmap_as operator administrator "$1"; }
 change() { jmap "[[\"x:$1/set\",$2,\"0\"]]" | jq -e '.methodResponses[0][1] | (.updated // .created // {}) | length == 1' >/dev/null; }
+client_curl() {
+  local account=$1 password_file=$2
+  shift 2
+  printf 'user = "%s@example.test:%s"\n' "$account" "$(cat "$password_file")" |
+    docker exec -i "$name" curl --disable --noproxy '*' --silent --max-time 10 --config - "$@"
+}
+calendar_as() {
+  local account=$1 password_file=$2 calls=$3
+  local body
+  body=$(jq -nc --argjson calls "$calls" '
+    {using:["urn:ietf:params:jmap:core","urn:ietf:params:jmap:calendars","urn:ietf:params:jmap:principals","urn:ietf:params:jmap:principals:availability"],methodCalls:$calls}')
+  client_curl "$account" "$password_file" --fail --header 'Content-Type: application/json' --data "$body" http://127.0.0.1:8080/jmap
+}
 # The recovery proof's own client and reader, built from this revision.
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C "$root" test -c -o "$scratch/proof/native.test" ./scripts/verify-email-data-recovery
 cp "$scratch/inputs/maintainer-password" "$scratch/proof/inputs/"
@@ -120,30 +133,45 @@ mkdir "$scratch/$store"
 native_args=(--web-hostname=stalwart.example.test --webmail-hostname=webmail.example.test)
 setup "${native_args[@]}" --portal-booking-account || fail 'local setup for native clients failed'
 serve
-agent_id=$(jmap '[["x:Account/query",{},"ids"],["x:Account/get",{"#ids":{"resultOf":"ids","name":"x:Account/query","path":"/ids"},"properties":["name"]},"accounts"]]' |
-  jq -er '.methodResponses[1][1].list[] | select(.name == "agents").id')
+accounts=$(jmap '[["x:Account/query",{},"ids"],["x:Account/get",{"#ids":{"resultOf":"ids","name":"x:Account/query","path":"/ids"},"properties":["name"]},"accounts"]]')
+agent_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "agents").id' <<<"$accounts")
+owner_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "maintainer").id' <<<"$accounts")
+booking_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "portal-booking").id' <<<"$accounts")
 agent_credential=$(jq -nc --arg id "$agent_id" \
   '[["x:AppPassword/set",{accountId:$id,create:{app:{description:"Agent mail fixture",permissions:{"@type":"Inherit"}}}},"app"]]')
 jmap "$agent_credential" |
   jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/agent-app-password"
 jmap_as maintainer maintainer '[["x:AppPassword/set",{"create":{"app":{"description":"Native mail fixture"}}},"app"]]' |
   jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/maintainer-app-password"
-booking_id=$(jmap '[["x:Account/query",{},"ids"],["x:Account/get",{"#ids":{"resultOf":"ids","name":"x:Account/query","path":"/ids"},"properties":["name"]},"accounts"]]' |
-  jq -er '.methodResponses[1][1].list[] | select(.name == "portal-booking").id')
-booking_credential=$(jq -nc --arg id "$booking_id" \
-  '[["x:AppPassword/set",{accountId:$id,create:{app:{description:"Portal booking fixture",permissions:{"@type":"Inherit"}}}},"app"]]')
-jmap "$booking_credential" |
-  jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/booking-app-password"
+owner_password="$scratch/tmp/maintainer-app-password"
+list_calendars=$(jq -nc --arg id "$owner_id" '[["Calendar/get",{accountId:$id,properties:["id","isDefault"]},"owner"]]')
+calendar_id=$(calendar_as maintainer "$owner_password" "$list_calendars" |
+  jq -erj '.methodResponses[0] | select(.[0]=="Calendar/get") | .[1].list[] | select(.isDefault==true).id')
+create_other=$(jq -nc --arg id "$owner_id" '
+  [["Calendar/set",{accountId:$id,create:{other:{name:"Unshared fixture",includeInAvailability:"all",isSubscribed:true}}},"other"]]')
+other_calendar=$(calendar_as maintainer "$owner_password" "$create_other" | jq -er '.methodResponses[0][1].created.other.id')
+create_other_event=$(jq -nc --arg id "$owner_id" --arg calendar "$other_calendar" '
+  [["CalendarEvent/set",{accountId:$id,create:{other:{
+    "@type":"Event",uid:"unshared-event@example.test",title:"Unshared synthetic event",
+    calendarIds:{($calendar):true},start:"2026-01-19T14:05:00",duration:"PT15M",timeZone:"Etc/UTC",freeBusyStatus:"busy"
+  }}},"other-event"]]')
+calendar_as maintainer "$owner_password" "$create_other_event" |
+  jq -e '.methodResponses[0][1].created.other.id | type == "string"' >/dev/null
+printf '%s' "$calendar_id" >"$scratch/inputs/portal-booking-source-calendar"
+printf '%s' 2026-01-19T13:05:00Z >"$scratch/inputs/portal-booking-proof-start"
+mkdir "$scratch/tmp/booking-enrollment"
 stop
-setup "${native_args[@]}" --portal-booking-account --oidc-issuer=https://dex.example.test || fail 'OIDC cutover for native clients failed'
+setup "${native_args[@]}" --portal-booking-account --oidc-issuer=https://dex.example.test \
+  --portal-booking-availability --portal-booking-enrollment-dir=/tmp/booking-enrollment ||
+  fail 'OIDC cutover and calendar enrollment for native clients failed'
+grep -Fxq 'PORTAL_BOOKING_ENROLLMENT=STAGED' "$scratch/setup.log" || fail 'native booking enrollment did not stage a credential'
+jq -erj --arg owner "$owner_id" --arg booking "$booking_id" '
+  select(.origin=="https://stalwart.example.test" and .accountId==$booking and .principalId==$owner and
+    .accessProofStart=="2026-01-19T13:05:00Z" and .accessProofEnd=="2026-01-19T13:20:00Z") |
+  .password | select(startswith("app_"))
+' "$scratch/tmp/booking-enrollment/verification.json" >"$scratch/tmp/booking-app-password"
 serve
 
-client_curl() {
-  local account=$1 password_file=$2
-  shift 2
-  printf 'user = "%s@example.test:%s"\n' "$account" "$(cat "$password_file")" |
-    docker exec -i "$name" curl --disable --noproxy '*' --silent --max-time 10 --config - "$@"
-}
 local_mail_session() {
   client_curl "$1" "$2" --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/jmap/session
 }
@@ -159,6 +187,17 @@ client_curl portal-booking "$scratch/tmp/booking-app-password" --header 'Content
   --data "$booking_access" http://127.0.0.1:8080/jmap |
   jq -e '(.methodResponses[0][0] == "Principal/getAvailability") and
     ([.methodResponses[1:][] | .[0] == "error" and .[1].type == "forbidden"] | length == 2 and all)' >/dev/null
+booking_calendar_access=$(jq -nc --arg id "$booking_id" --arg owner "$owner_id" '
+  [["Principal/getAvailability",{accountId:$id,id:$owner,utcStart:"2026-01-19T13:00:00Z",utcEnd:"2026-01-19T15:00:00Z",showDetails:false},"busy"],
+   ["CalendarEvent/query",{accountId:$owner,limit:10},"foreign"]]')
+calendar_as portal-booking "$scratch/tmp/booking-app-password" "$booking_calendar_access" |
+  jq -e '(.methodResponses[0] | .[0]=="Principal/getAvailability" and
+       (.[1].list | length==1 and .[0].utcStart=="2026-01-19T13:05:00Z" and .[0].utcEnd=="2026-01-19T13:20:00Z" and
+        .[0].accountId==null and .[0].event==null)) and
+    (.methodResponses[1] | (.[0]=="error" and (.[1].type=="accountNotFound" or .[1].type=="forbidden")) or
+                         (.[0]=="CalendarEvent/query" and .[1].ids==[]))' >/dev/null ||
+  fail 'the booking account did not see exactly the shared busy interval with no event access'
+echo 'PASS: portal booking sees only busy periods on the selected calendar'
 local_password_status=$(local_mail_session agents "$scratch/inputs/agent-password")
 case "$local_password_status" in
   # In this network-isolated fixture, the external issuer may fail discovery.
