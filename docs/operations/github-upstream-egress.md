@@ -6,11 +6,19 @@ Each kagent Agent in the `agentic-engineer` catalog has both policies:
 - `github-upstream` uses the `devantler` PAT only on an explicit call to
   `http://github-upstream.kagent-credentials.svc.cluster.local:8082`.
 
-Use the PAT route for maintainer-authorized contributions when the App cannot
-write upstream. It supports the GitHub API, including work on forks and branches,
-pull requests, issues, reviews, and follow-up comments. Use normal API paths and
-the egress placeholder; never follow redirects from this route. Do not use it
-for routine portfolio operations or automatically retry failed Botantler calls with it.
+Use the PAT route only for what the App cannot do:
+
+- request CodeRabbit and Codex reviews of the lane's own pull requests, which
+  neither answers for an App (maintainer direction, 13 December 2026);
+- make maintainer-authorized contributions when the App cannot write upstream.
+
+It supports the GitHub API, including work on forks and branches, pull
+requests, issues, reviews, and follow-up comments. Use normal API paths and
+the egress placeholder; never follow redirects from this route. Begin every
+comment it posts in a devantler-tech repository with the run's AI-disclosure
+line, so the comment is not read as the maintainer's own; a third-party
+project's own attribution policy applies there. Do not use it for any other portfolio operation or
+automatically retry failed Botantler calls with it.
 
 kagent cannot bind two different `Authorization` credentials for one origin on
 the same Agent. The private origin is a dedicated listener on the existing
