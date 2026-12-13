@@ -47,11 +47,11 @@ func TestCorootApplicationCopyRejectsAnotherMountOrAttachment(t *testing.T) {
 			"spec":     object{"volumes": volumes}}
 	}
 	source, destination := member.Source.Claim, record.Stage.Claim.Name
-	copy := pod(id, source, destination)
+	copyPod := pod(id, source, destination)
 	extra := benchmarkResource{Name: "other", Namespace: id.Namespace, UID: rustFSFixtureUID(138)}
-	if !corootApplicationCopySoleConsumer([]object{copy}, id, source, destination) ||
-		corootApplicationCopySoleConsumer([]object{copy, pod(extra, source)}, id, source, destination) ||
-		corootApplicationCopySoleConsumer([]object{copy, pod(extra, destination)}, id, source, destination) {
+	if !corootApplicationCopySoleConsumer([]object{copyPod}, id, source, destination) ||
+		corootApplicationCopySoleConsumer([]object{copyPod, pod(extra, source)}, id, source, destination) ||
+		corootApplicationCopySoleConsumer([]object{copyPod, pod(extra, destination)}, id, source, destination) {
 		t.Fatal("the sole consumer check accepted an ambiguous claim mount")
 	}
 	attach := func(name, pv, driver, node, uid string) object {
