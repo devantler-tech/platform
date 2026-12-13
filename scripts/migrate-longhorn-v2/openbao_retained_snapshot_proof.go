@@ -48,8 +48,8 @@ func observeRetainedOpenBaoSnapshotMetadata(ctx context.Context, c client, geten
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("RETAINED_OPENBAO_SNAPSHOT=VERIFIED provider=DETACHED reclaim=RETAIN gitOpsOwner=ABSENT v2Writer=VERIFIED offsiteRecovery=VERIFIED sizeGiB=%d digest=%s writes=0",
-		metadata.Bytes>>30, retainedOpenBaoSnapshotDigest(source, proof, metadata)), nil
+	return fmt.Sprintf("RETAINED_OPENBAO_SNAPSHOT=VERIFIED provider=DETACHED reclaim=RETAIN gitOpsOwner=ABSENT v2Writer=VERIFIED offsiteRecovery=VERIFIED sizeGiB=%d terminalJobs=%d digest=%s writes=0",
+		metadata.Bytes>>30, metadata.TerminalJobCount, retainedOpenBaoSnapshotDigest(source, proof, metadata)), nil
 }
 
 func retainedOpenBaoSnapshotDigest(source string, proof retainedOpenBaoProof, metadata retainedOpenBaoSnapshotMetadata) string {
