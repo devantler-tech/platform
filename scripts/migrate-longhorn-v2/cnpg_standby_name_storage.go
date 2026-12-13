@@ -10,7 +10,7 @@ func observeUmamiUnchangedPeers(ctx context.Context, j *umamiStandbyReplacementJ
 	c, record := j.c, j.record
 	namespace := record.Original.Database.Namespace
 	cluster, err := c.get(ctx, "clusters.postgresql.cnpg.io", namespace, record.Original.Database.Name, false)
-	_, admitted := cnpgStandbyTransition(cluster)
+	profile, admitted := cnpgStandbyTransition(cluster)
 	if err != nil || !admitted || benchmarkIdentity(cluster) != record.Original.Database ||
 		!cnpgCondition(cluster, "ContinuousArchiving") || verifyUmamiReplacementPrimary(ctx, c, cluster, record.Primary) != nil {
 		return cnpgObservation{}, nil, errors.New("the witnessed Umami write leader and archive are unverified")
@@ -19,7 +19,8 @@ func observeUmamiUnchangedPeers(ctx context.Context, j *umamiStandbyReplacementJ
 	if err != nil {
 		return cnpgObservation{}, nil, err
 	}
-	observation := cnpgObservation{Cluster: cluster, States: map[string]postgresState{}, umamiRecoveryPeers: record.OtherPods}
+	observation := cnpgObservation{Cluster: cluster, States: map[string]postgresState{}, umamiRecoveryPeers: record.OtherPods,
+		streamingCutover: c.cnpgStreamingCutover == profile.Source}
 	for _, identity := range record.OtherPods {
 		pod := cnpgRecoveryPodByName(all, identity.Name)
 		if benchmarkIdentity(pod) != identity || verifyPostgresPod(pod, pod, cluster) != nil {

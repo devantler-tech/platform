@@ -727,7 +727,8 @@ jobs:
               inputs.operation != 'observe-elastic-v2-evacuation' && inputs.operation != 'observe-elastic-v2-enrollment' &&
               inputs.operation != 'record-elastic-v2-service-baseline' &&
               inputs.operation != 'resume-native-v2-reclaim' && inputs.operation != 'recover-umami-standby-name' &&
-              inputs.operation != 'recover-wedding-standby-name' && inputs.operation != 'migrate-coroot-keeper-v2' &&
+              inputs.operation != 'recover-wedding-standby-name' && inputs.operation != 'recover-cnpg-v1-standby-name' &&
+              inputs.operation != 'migrate-coroot-keeper-v2' &&
               inputs.operation != 'stage-coroot-clickhouse-v2' && inputs.operation != 'migrate-coroot-clickhouse-v2' &&
               inputs.operation != 'resume-coroot-clickhouse-v2' && inputs.operation != 'rollback-coroot-clickhouse-v2' &&
               inputs.operation != 'expand-coroot-v2-clickhouse-source' &&
@@ -917,7 +918,7 @@ jobs:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Recover the confirmed database standby claim name
-        if: ${{ inputs.operation == 'recover-umami-standby-name' || inputs.operation == 'recover-wedding-standby-name' }}
+        if: ${{ inputs.operation == 'recover-umami-standby-name' || inputs.operation == 'recover-wedding-standby-name' || inputs.operation == 'recover-cnpg-v1-standby-name' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}

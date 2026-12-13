@@ -1,10 +1,102 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestCNPGNameRecoveryCarriesOnlyItsAuthorizedDatabaseScope(t *testing.T) {
+	fixture := cnpgStreamingStandbyStageFixture(t)
+	good := cnpgSource{Namespace: "ate-system", Name: "substrate-db"}
+	primary := benchmarkIdentity(cnpgRecoveryPodByName(fixture.Pods, "substrate-db-1"))
+	spare := benchmarkIdentity(cnpgRecoveryPodByName(fixture.Pods, "substrate-db-3"))
+	if primary.UID == "" || spare.UID == "" {
+		t.Fatal("the fixture must contain the surviving writer and standby")
+	}
+	for _, trial := range []struct {
+		name    string
+		auth    cnpgSource
+		allowed bool
+	}{
+		{name: "exact database", auth: good, allowed: true},
+		{name: "default scope"},
+		{name: "other database", auth: cnpgSource{Namespace: "kagent", Name: "kagent-db"}},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			c := client{context: "admin@prod", cnpgStreamingCutover: trial.auth,
+				run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+					if data != nil || program != "kubectl" || len(args) < 4 || args[2] != "get" {
+						t.Fatalf("unexpected command in name-recovery observation: %s %v", program, args)
+					}
+					switch args[3] {
+					case "clusters.postgresql.cnpg.io":
+						return json.Marshal(fixture.Cluster)
+					case "pod":
+						return json.Marshal(cnpgRecoveryPodByName(fixture.Pods, args[4]))
+					case "pods":
+						return json.Marshal(object{"items": []object{cnpgRecoveryPodByName(fixture.Pods, primary.Name), cnpgRecoveryPodByName(fixture.Pods, spare.Name)}})
+					default:
+						t.Fatalf("unexpected native resource: %s", args[3])
+						return nil, nil
+					}
+				}}
+			journal := umamiStandbyReplacementJournal{c: c, record: umamiStandbyReplacementRecord{
+				Original: cnpgStandbyCutover{Database: benchmarkIdentity(fixture.Cluster)}, Primary: primary,
+				OtherPods: map[string]benchmarkResource{primary.Name: primary, spare.Name: spare},
+			}}
+			observed, _, err := observeUmamiUnchangedPeers(t.Context(), &journal)
+			if err != nil || observed.streamingCutover != trial.allowed || len(observed.Pods) != 2 {
+				t.Fatalf("incorrect surviving-peer scope: authorized=%t peers=%d err=%v", observed.streamingCutover, len(observed.Pods), err)
+			}
+		})
+	}
+}
+
+func TestCNPGStreamingRecoveryChecksTheWALForkAfterSwitchover(t *testing.T) {
+	for _, trial := range []struct {
+		name, timeline, history string
+		qualified               bool
+	}{
+		{name: "original timeline", timeline: "3", qualified: true},
+		{name: "verified fork", timeline: "4", history: "3\t0/8800000\tcontrolled switchover\n", qualified: true},
+		{name: "fork before replayed WAL", timeline: "4", history: "3\t0/7000000\told fork\n"},
+		{name: "unrelated WAL fork", timeline: "4", history: "2\t0/8800000\tother parent\n"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			observation := cnpgStreamingStandbyStageFixture(t)
+			name := text(observation.Cluster, "status", "currentPrimary")
+			writer := cnpgRecoveryPodByName(observation.Pods, name)
+			primary := postgresState{SystemID: "12345", Timeline: trial.timeline, FlushLSN: "0/9000000"}
+			observation.States[name] = primary
+			standby := postgresState{SystemID: "12345", Timeline: "3", InRecovery: true, ReplayLSN: "0/8000000"}
+			queries := 0
+			c := client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
+				if input != nil || program != "kubectl" || len(args) < 4 || trial.timeline == standby.Timeline {
+					t.Fatalf("unexpected operation during recovery lineage check: %s %v", program, args)
+				}
+				switch args[2] {
+				case "get":
+					return json.Marshal(writer)
+				case "exec":
+					if args[3] != name || !slices.Contains(args, "--command="+umamiTimelineSQL) {
+						t.Fatal("timeline verification escaped the exact writer and fixed SQL")
+					}
+					queries++
+					return json.Marshal(object{"system_id": primary.SystemID, "timeline": primary.Timeline, "in_recovery": false, "history": trial.history})
+				default:
+					t.Fatalf("unexpected action: %s", args[2])
+					return nil, nil
+				}
+			}}
+			if err := verifyCNPGStreamingRecoveryLineage(t.Context(), c, observation, standby); (err == nil) != trial.qualified || (queries == 1) != (trial.timeline != standby.Timeline) {
+				t.Fatalf("unexpected recovery lineage result with %d SQL queries: %v", queries, err)
+			}
+		})
+	}
+}
 
 func TestCNPGStreamingCutoverGrantsOnlyTheTwoVerifiedDatabases(t *testing.T) {
 	for _, trial := range []struct {

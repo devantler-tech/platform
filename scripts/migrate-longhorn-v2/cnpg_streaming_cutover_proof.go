@@ -79,7 +79,8 @@ func (a temporaryV2Activation) rebindCNPGStreamingCutoverStorage(ctx context.Con
 	if err != nil {
 		return zero, err
 	}
-	primary := observation.States[text(observation.Cluster, "status", "currentPrimary")]
+	primaryName := text(observation.Cluster, "status", "currentPrimary")
+	primary := observation.States[primaryName]
 	record, err := bindCNPGStreamingCutoverProof(cm, database, benchmarkIdentity(observation.Cluster), primary)
 	if err != nil {
 		return zero, err
@@ -87,6 +88,9 @@ func (a temporaryV2Activation) rebindCNPGStreamingCutoverStorage(ctx context.Con
 	first, err := readFinishedMigrationRunAttempt(ctx, c, record.Run, record.Source, true)
 	if err != nil || first.Conclusion != "success" || first.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" {
 		return zero, errors.Join(err, errCNPGStreamingCutoverProof)
+	}
+	if err := verifyCNPGStreamingRecoveryLineage(ctx, c, observation, record.Barrier); err != nil {
+		return zero, err
 	}
 	var requested *string
 	if needsCapacity {
@@ -107,6 +111,22 @@ func (a temporaryV2Activation) rebindCNPGStreamingCutoverStorage(ctx context.Con
 		return zero, err
 	}
 	return storage, nil
+}
+
+func verifyCNPGStreamingRecoveryLineage(ctx context.Context, c client, observed cnpgObservation, standby postgresState) error {
+	name := text(observed.Cluster, "status", "currentPrimary")
+	primary := observed.States[name]
+	if primary.Timeline == standby.Timeline {
+		return nil
+	}
+	// WAL coordinates also advance on other forks. Bind the live writer's
+	// direct parent and fork point to the replayed recovery barrier.
+	writer := cnpgRecoveryPodByName(observed.Pods, name)
+	barrier := postgresState{SystemID: standby.SystemID, Timeline: standby.Timeline, FlushLSN: standby.ReplayLSN}
+	if err := verifyUmamiTimeline(ctx, c, observed.Cluster, writer, barrier, primary); err != nil {
+		return errors.Join(err, errCNPGStreamingCutoverProof)
+	}
+	return nil
 }
 
 func (j cnpgStreamingRecoveryJournal) verifyRetainedStreamingCutoverVolume(ctx context.Context, key string, disks []cnpgRecoveryDiskBinding) error {
