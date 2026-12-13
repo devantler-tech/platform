@@ -125,14 +125,18 @@ func verifyFilesystemReplayDetached(ctx context.Context, c client, restored file
 	if err != nil || pod != nil {
 		return refused
 	}
-	volume, err := c.get(ctx, "volumes.longhorn.io", "longhorn-system", restored.Volume.Name, false)
-	if err != nil || !recoveredNativeObject(volume, "longhorn.io/v1beta2", "Volume", "longhorn-system") || benchmarkIdentity(volume) != restored.Volume ||
+	return verifyReplayVolumeDetached(ctx, c, restored.PV, restored.Volume, refused)
+}
+
+func verifyReplayVolumeDetached(ctx context.Context, c client, pvID, volumeID benchmarkResource, refused error) error {
+	volume, err := c.get(ctx, "volumes.longhorn.io", "longhorn-system", volumeID.Name, false)
+	if err != nil || !recoveredNativeObject(volume, "longhorn.io/v1beta2", "Volume", "longhorn-system") || benchmarkIdentity(volume) != volumeID ||
 		text(volume, "spec", "dataEngine") != "v2" || verifyBenchmarkDetachedBackendState(volume) != nil {
 		return refused
 	}
-	native, err := c.get(ctx, "volumeattachments.longhorn.io", "longhorn-system", restored.Volume.Name, false)
+	native, err := c.get(ctx, "volumeattachments.longhorn.io", "longhorn-system", volumeID.Name, false)
 	if err != nil || !recoveredNativeObject(native, "longhorn.io/v1beta2", "VolumeAttachment", "longhorn-system") ||
-		!recoveredVolumeOwner(native, volume) || text(native, "spec", "volume") != restored.Volume.Name ||
+		!recoveredVolumeOwner(native, volume) || text(native, "spec", "volume") != volumeID.Name ||
 		!absentOrEmptyMap(value(native, "spec", "attachmentTickets")) || !absentOrEmptyMap(value(native, "status", "attachmentTicketStatuses")) {
 		return refused
 	}
@@ -141,7 +145,7 @@ func verifyFilesystemReplayDetached(ctx context.Context, c client, restored file
 		return refused
 	}
 	for _, attachment := range attachments {
-		if text(attachment, "spec", "source", "persistentVolumeName") == restored.PV.Name {
+		if text(attachment, "spec", "source", "persistentVolumeName") == pvID.Name {
 			return refused
 		}
 	}

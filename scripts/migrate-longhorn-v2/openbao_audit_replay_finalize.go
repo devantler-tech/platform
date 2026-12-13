@@ -189,8 +189,11 @@ func (d openBaoAuditNamespaceDefault) matches(current object, item namespaceinve
 }
 
 func removeAuditReplayAdmission(ctx context.Context, c client, record openBaoAuditReplayRecord, desired object, currentSource string, recovery bool) error {
+	return removeReplayAdmission(ctx, c, desired, currentSource, record.Assets["policy"], record.Assets["binding"], recovery)
+}
+
+func removeReplayAdmission(ctx context.Context, c client, desired object, currentSource string, policyID, bindingID benchmarkResource, recovery bool) error {
 	name := text(desired, "metadata", "name")
-	policyID, bindingID := record.Assets["policy"], record.Assets["binding"]
 	policy, err := c.get(ctx, keeperPolicyKind, "", name, recovery)
 	if err != nil || policy != nil && (benchmarkIdentity(policy) != policyID || !matchesOwnedBenchmarkPolicy(policy, desired, policyID.UID)) {
 		return errOpenBaoAuditArchive

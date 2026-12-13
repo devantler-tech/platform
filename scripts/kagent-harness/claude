@@ -331,13 +331,24 @@ fi
 if [ -n "${lane_role}" ]; then
   set -- "$@" --agent "agentic-engineering:${lane_role}"
 fi
-if [ -n "${lane_permission_prompt}" ]; then
-  # Claude exposes every tool on a bound server. Accept only the local approval
-  # broker. Keep the broker's ephemeral credential in the adapter's file, outside argv.
-  if [ ! -f "${lane_mcp_given}" ] ||
-    ! lane_mcp_config="$(jq -cser --arg path "${lane_mcp_given}" '
+if [ -n "${lane_permission_prompt}" ] || [ -n "${LANE_PORTFOLIO_MEMORY_URL:-}" ]; then
+  # Claude exposes every tool on a bound server. Check the local approval
+  # broker and, when configured, the exact shared memory server. Substrate
+  # replaces the memory placeholder with the verified Session's Actor token.
+  if [ -z "${lane_permission_prompt}" ] || [ ! -f "${lane_mcp_given}" ] ||
+    ! lane_mcp_config="$(jq -cser --arg path "${lane_mcp_given}" --arg memory_url "${LANE_PORTFOLIO_MEMORY_URL:-}" '
+      def expected_servers:
+        if $memory_url == "" then
+          keys == ["kagent_hitl"]
+        else
+          keys == ["kagent_hitl", "portfolio-schedule-memory"] and
+          (.["portfolio-schedule-memory"] |
+            keys == ["headers", "type", "url"] and .type == "http" and
+            .url == $memory_url and (.url | startswith("https://")) and
+            .headers == {Authorization: "Bearer kagent-credential-injected"})
+        end;
       select(length == 1) | .[0] |
-      select(($path | startswith("/")) and keys == ["mcpServers"] and (.mcpServers | keys) == ["kagent_hitl"]) |
+      select(($path | startswith("/")) and keys == ["mcpServers"] and (.mcpServers | expected_servers)) |
       .mcpServers.kagent_hitl |
       select(keys == ["headers", "type", "url"] and .type == "http" and (.headers | keys) == ["Authorization"]
         and (.headers.Authorization | test("^Bearer [a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"))) |

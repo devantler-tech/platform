@@ -113,6 +113,18 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		if fields == nil || fields[1] != originalRun || originalRun == getenv("GITHUB_RUN_ID") {
 			return nil, nil, errors.New("protected Prometheus replay recovery inventory is unverified")
 		}
+	case getenv("LONGHORN_V2_OPERATION") == "replay-rustfs-v2":
+		operation, confirmation = "replay-rustfs-v2", getenv("LONGHORN_V2_CONFIRM")
+		fields := rustFSReplayConfirm.FindStringSubmatch(confirmation)
+		if originalRun != "" || fields == nil || fields[1] == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected RustFS replay admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "recover-rustfs-v2-replay":
+		operation, confirmation = "recover-rustfs-v2-replay", getenv("LONGHORN_V2_CONFIRM")
+		fields := rustFSReplayRecoveryConfirm.FindStringSubmatch(confirmation)
+		if fields == nil || fields[1] != originalRun || originalRun == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected RustFS replay recovery inventory is unverified")
+		}
 	case getenv("LONGHORN_V2_OPERATION") == "copy-codex-sign-in-v2":
 		operation, confirmation = "copy-codex-sign-in-v2", getenv("LONGHORN_V2_CONFIRM")
 		if originalRun != "" || !codexSignInCopyConfirm.MatchString(confirmation) {
@@ -239,10 +251,16 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		scope = directOpenBaoStageRetirement
 	case "replay-openbao-audit":
 		scope = directCreateScope(openBaoAuditReplayScopePrefix + getenv("GITHUB_RUN_ID"))
-	case "recover-openbao-audit-replay", "recover-coroot-prometheus-offsite":
-		scope = directReplayRecoveryRead
+	case "recover-openbao-audit-replay":
+		scope = directOpenBaoAuditRecoveryRead
+	case "replay-rustfs-v2":
+		scope = directCreateScope(rustFSReplayScopePrefix + getenv("GITHUB_RUN_ID"))
+	case "recover-rustfs-v2-replay":
+		scope = directCreateScope(rustFSReplayRecoveryScopePrefix + originalRun)
 	case "replay-coroot-prometheus-offsite":
 		scope = directCreateScope(corootPrometheusReplayScopePrefix + getenv("GITHUB_RUN_ID"))
+	case "recover-coroot-prometheus-offsite":
+		scope = directCreateScope(corootPrometheusRecoveryScopePrefix + originalRun)
 	case "copy-codex-sign-in-v2":
 		scope = directCodexSignInCopy
 	case "migrate-fleetdm-mysql-v2", "resume-fleetdm-mysql-v2":
@@ -315,17 +333,17 @@ type directCreateScope string
 const directClickHouseCreate directCreateScope = "clickhouse"
 
 const (
-	directReclaimCreate          directCreateScope = "reclaim"
-	directUmamiCreate            directCreateScope = "umami"
-	directWeddingCreate          directCreateScope = "wedding-app"
-	directKeeperCreate           directCreateScope = "keeper"
-	directIdentityCreate         directCreateScope = "customer-identity"
-	directPortalCreate           directCreateScope = "business-site"
-	directOpenBaoCreate          directCreateScope = "openbao"
-	directOpenBaoStageRetirement directCreateScope = "openbao-stage-retirement"
-	directCodexSignInCopy        directCreateScope = "codex-sign-in"
-	directFleetDMCreate          directCreateScope = "fleetdm"
-	directReplayRecoveryRead     directCreateScope = "filesystem-replay-recovery-read"
+	directReclaimCreate            directCreateScope = "reclaim"
+	directUmamiCreate              directCreateScope = "umami"
+	directWeddingCreate            directCreateScope = "wedding-app"
+	directKeeperCreate             directCreateScope = "keeper"
+	directIdentityCreate           directCreateScope = "customer-identity"
+	directPortalCreate             directCreateScope = "business-site"
+	directOpenBaoCreate            directCreateScope = "openbao"
+	directOpenBaoStageRetirement   directCreateScope = "openbao-stage-retirement"
+	directCodexSignInCopy          directCreateScope = "codex-sign-in"
+	directFleetDMCreate            directCreateScope = "fleetdm"
+	directOpenBaoAuditRecoveryRead directCreateScope = "openbao-audit-recovery-read"
 )
 
 var corootKeeperCutoverConfirm = regexp.MustCompile(`^migrate-coroot-keeper-v2:[0-2]:[a-f0-9]{64}$`)
@@ -341,6 +359,13 @@ var corootPrometheusReplayConfirm = regexp.MustCompile(`^replay-coroot-prometheu
 
 const openBaoAuditReplayScopePrefix = "openbao-audit-replay:"
 const corootPrometheusReplayScopePrefix = "coroot-prometheus-replay:"
+
+var rustFSReplayConfirm = regexp.MustCompile(`^replay-rustfs-v2:([1-9][0-9]{0,18}):[a-f0-9]{64}$`)
+var rustFSReplayRecoveryConfirm = regexp.MustCompile(`^recover-rustfs-v2-replay:([1-9][0-9]{0,18}):[a-f0-9]{40}:[a-f0-9]{64}$`)
+
+const rustFSReplayScopePrefix = "rustfs-replay:"
+const rustFSReplayRecoveryScopePrefix = "rustfs-replay-recovery:"
+const corootPrometheusRecoveryScopePrefix = "coroot-prometheus-recovery:"
 
 var openBaoStageReclaimPV = regexp.MustCompile(`^/api/v1/persistentvolumes/pvc-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
 var codexSignInCopyConfirm = regexp.MustCompile(`^copy-codex-sign-in-v2:[a-f0-9]{64}:prod-worker-[123]$`)
@@ -418,6 +443,12 @@ func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 		(req.Host != "" && req.Host != peer.host) {
 		return nil, errors.New("direct API request addressed another peer")
 	}
+	if namespace, run := peer.createScope.replayInventoryNamespace(); namespace != "" {
+		if !runPattern.MatchString(run) || !permitsReplayNamespaceInventory(req, namespace) {
+			return nil, errors.New("direct replay recovery API permits only the original namespace inventory")
+		}
+		return peer.transport.RoundTrip(req)
+	}
 	create := req.Method == http.MethodPost && req.URL.RawPath == "" &&
 		req.Header.Get("Content-Type") == "application/json" && peer.createScope.permits(req.URL.Path)
 	patch := req.Method == http.MethodPatch && (peer.createScope == "" || peer.createScope == directReclaimCreate ||
@@ -442,6 +473,48 @@ func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 		req = bound
 	}
 	return peer.transport.RoundTrip(req)
+}
+
+func (scope directCreateScope) replayInventoryNamespace() (namespace, run string) {
+	if run, exact := strings.CutPrefix(string(scope), rustFSReplayRecoveryScopePrefix); exact {
+		return RustFSReplayNamespacePrefix + run, run
+	}
+	if run, exact := strings.CutPrefix(string(scope), corootPrometheusRecoveryScopePrefix); exact {
+		return CorootPrometheusReplayNamespacePrefix + run, run
+	}
+	return "", ""
+}
+
+func permitsReplayNamespaceInventory(req *http.Request, namespace string) bool {
+	if req.Method != http.MethodGet || req.URL.RawPath != "" || req.URL.ForceQuery || req.URL.Fragment != "" {
+		return false
+	}
+	accept := req.Header.Values("Accept")
+	if len(accept) != 1 {
+		return false
+	}
+	path := req.URL.Path
+	if path == "/api/v1/namespaces/"+namespace {
+		return req.URL.RawQuery == "" && accept[0] == metadataObjectAccept
+	}
+	if path == "/api" || path == "/apis" || path == "/apis/apiregistration.k8s.io/v1/apiservices" {
+		return req.URL.RawQuery == "" && accept[0] == "application/json"
+	}
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	var tail []string
+	switch {
+	case len(parts) >= 2 && parts[0] == "api" && versionPattern.MatchString(parts[1]):
+		tail = parts[2:]
+	case len(parts) >= 3 && parts[0] == "apis" && groupPattern.MatchString(parts[1]) && versionPattern.MatchString(parts[2]):
+		tail = parts[3:]
+	default:
+		return false
+	}
+	if len(tail) == 0 {
+		return req.URL.RawQuery == "" && accept[0] == "application/json"
+	}
+	return len(tail) == 3 && tail[0] == "namespaces" && tail[1] == namespace && namePattern.MatchString(tail[2]) &&
+		req.URL.RawQuery == "limit=256" && accept[0] == metadataListAccept
 }
 
 func bindDirectDeleteDryRun(req *http.Request) (*http.Request, error) {
@@ -495,6 +568,7 @@ func (scope directCreateScope) permits(path string) bool {
 		for prefix, namespace := range map[string]string{
 			openBaoAuditReplayScopePrefix:     openBaoAuditRestoreNamespacePrefix,
 			corootPrometheusReplayScopePrefix: CorootPrometheusReplayNamespacePrefix,
+			rustFSReplayScopePrefix:           RustFSReplayNamespacePrefix,
 		} {
 			run, exact := strings.CutPrefix(string(scope), prefix)
 			if exact && runPattern.MatchString(run) && path == "/api/v1/namespaces/"+namespace+run+"/pods" {
