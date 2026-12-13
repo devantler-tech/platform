@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -50,12 +51,13 @@ func TestHandoffOnlyChangesMetadata(t *testing.T) {
 			var patches []operation
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
+				var response string
 				switch req.URL.Path {
 				case sourcePath:
 					if req.Method != http.MethodGet {
 						t.Error("attempted to write to the Flux source")
 					}
-					fmt.Fprintf(w, `{"metadata":{"name":"flux-system","namespace":"flux-system","generation":2},
+					response = fmt.Sprintf(`{"metadata":{"name":"flux-system","namespace":"flux-system","generation":2},
 						"spec":{"url":"oci://ghcr.io/devantler-tech/platform/manifests","verify":{"provider":"cosign"}},
 						"status":{"observedGeneration":2,"artifact":{"revision":%q},"conditions":[
 						{"type":"Ready","status":"True","observedGeneration":2},{"type":"SourceVerified","status":"True","observedGeneration":2}]}}`, revision)
@@ -72,7 +74,7 @@ func TestHandoffOnlyChangesMetadata(t *testing.T) {
 					if tc.stale {
 						stageRevision = "latest@sha256:" + strings.Repeat("b", 64)
 					}
-					fmt.Fprintf(w, `{"metadata":{"name":%q,"namespace":"flux-system","generation":2},
+					response = fmt.Sprintf(`{"metadata":{"name":%q,"namespace":"flux-system","generation":2},
 						"spec":{"sourceRef":{"kind":"OCIRepository","name":"flux-system"}},
 						"status":{"observedGeneration":2,"lastAppliedRevision":%q,"lastAttemptedRevision":%q,
 						"conditions":[{"type":"Ready","status":"True","observedGeneration":2}],
@@ -83,8 +85,8 @@ func TestHandoffOnlyChangesMetadata(t *testing.T) {
 						t.Error("requested a full Secret")
 					}
 					if tc.fullSecret {
-						fmt.Fprint(w, `{"apiVersion":"v1","kind":"Secret","data":{"credentials":"ZmFrZQ=="}}`)
-						return
+						response = `{"apiVersion":"v1","kind":"Secret","data":{"credentials":"ZmFrZQ=="}}`
+						break
 					}
 					owner, prune, uid := previousOwner, tc.protection, "original-uid"
 					if req.Method == http.MethodPatch {
@@ -106,13 +108,17 @@ func TestHandoffOnlyChangesMetadata(t *testing.T) {
 					if prune != "" {
 						annotations += fmt.Sprintf(`,"kustomize.toolkit.fluxcd.io/prune":%q`, prune)
 					}
-					fmt.Fprintf(w, `{"apiVersion":"meta.k8s.io/v1","kind":"PartialObjectMetadata",
+					response = fmt.Sprintf(`{"apiVersion":"meta.k8s.io/v1","kind":"PartialObjectMetadata",
 						"metadata":{"name":%q,"namespace":%q,"uid":%q,"resourceVersion":"42",
 						"labels":{"kustomize.toolkit.fluxcd.io/name":%q,"kustomize.toolkit.fluxcd.io/namespace":"flux-system"},
 						"annotations":{%s}}}`, secretName, secretNamespace, uid, owner, annotations)
 				default:
 					t.Errorf("unexpected request %s %s", req.Method, req.URL.Path)
 					http.NotFound(w, req)
+					return
+				}
+				if _, err := io.WriteString(w, response); err != nil {
+					t.Errorf("write fixture response: %v", err)
 				}
 			}))
 			defer server.Close()
