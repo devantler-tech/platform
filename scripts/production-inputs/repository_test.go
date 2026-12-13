@@ -597,6 +597,9 @@ func TestHistoryReadsSeeEveryWayToCallGit(t *testing.T) {
 // The entry must match exactly: a new subcommand needs a new review.
 func TestReadsFromGitHistoryAreReviewed(t *testing.T) {
 	reviewed := map[string]string{
+		// diff --quiet compares the embedded Coroot recovery pathspec between
+		// related, authenticated commits and returns only a status.
+		"scripts/migrate-longhorn-v2/coroot_application_cutover_resume.go": "diff",
 		// diff compares commit path names and the listed working-tree producer
 		// inputs. show reads only the controllers root Kustomization and the
 		// explicitly listed authorization ledger at the validated current-main
