@@ -19,6 +19,10 @@ case "${1}" in
     if [[ "${2}" == */tenants || "${2}" == */services ]]; then
       if [[ "${ADOPTION_CASE}" == handoff-no-rendered-protection ]]; then pruning='{}'; fi
       printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {namespace: example, name: handoff-example, annotations: %s}\n' "${pruning}"
+      if [[ "${ADOPTION_CASE}" == handoff-testkube-* ]]; then
+        printf '%s\n' '---' 'apiVersion: helm.toolkit.fluxcd.io/v2' 'kind: HelmRelease' \
+          "metadata: {namespace: testkube, name: testkube, annotations: ${pruning}}"
+      fi
       if [[ "${ADOPTION_CASE}" == handoff-tenant-binding-* ]]; then
         printf '%s\n' '---' 'apiVersion: vault.m.upbound.io/v1beta1' 'kind: ProviderConfig' \
           "metadata: {namespace: openbao, name: infrastructure-tenants, annotations: ${pruning}}"
@@ -53,6 +57,20 @@ case "${1}" in
             stage=infrastructure-tenants
             if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then stage=infrastructure; fi
             printf 'token-minter-uid|flux-system|%s|disabled\n' "${stage}"
+            ;;
+          *' get helmrelease.helm.toolkit.fluxcd.io testkube '*)
+            stage=apps
+            testkube_uid=testkube-uid
+            protection=disabled
+            if [[ "${ADOPTION_PHASE}" == after-reconcile || "${ADOPTION_CASE}" == handoff-testkube-settled ]]; then
+              stage=infrastructure-services
+            fi
+            case "${ADOPTION_CASE}" in
+              handoff-testkube-unprotected) protection='<no value>' ;;
+              handoff-testkube-unexpected-owner) stage=infrastructure-tenants ;;
+              handoff-testkube-replaced) testkube_uid=replacement-uid ;;
+            esac
+            printf '%s|flux-system|%s|%s\n' "${testkube_uid}" "${stage}" "${protection}"
             ;;
           *' get providerconfig.vault.m.upbound.io infrastructure-tenants '*)
             if [[ "${ADOPTION_PHASE}" == before-publish ]]; then
@@ -143,11 +161,13 @@ case "${1}" in
           jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" --arg stage "${HANDOFF_STAGE}" '
             (if $stage=="infrastructure-services" then "infrastructure-tenants" else "apps" end) as $previous |
             {items: ([$previous, $stage, "infrastructure", "infrastructure-controllers"] +
+              (if $stage=="infrastructure-services" then ["apps"] else [] end) +
               (if $test=="handoff-retired-root" then ["infrastructure-stalwart"] else [] end) |
               map(. as $name | {
               metadata:{name:$name, namespace:"flux-system", generation:2},
               status:{observedGeneration:2,
-                lastAppliedRevision:(if $test=="handoff-stale" and $name==$previous then "stale" else $revision end),
+                lastAppliedRevision:(if ($test=="handoff-stale" and $name==$previous) or
+                  ($test=="handoff-testkube-stale" and $name=="apps") then "stale" else $revision end),
                 conditions:[{type:"Ready", status:"True", observedGeneration:2}],
                 inventory:{entries:[
                   {id:"baseline"},
@@ -157,6 +177,9 @@ case "${1}" in
                    then {id:"example_handoff-example__ConfigMap"} else empty end),
                   (if $name=="infrastructure"
                    then {id:"openbao_crossplane-token-minter__ServiceAccount"} else empty end),
+                  (if ($test|startswith("handoff-testkube-")) and
+                    ($name==$stage or ($name=="apps" and $test=="handoff-testkube-duplicate"))
+                   then {id:"testkube_testkube_helm.toolkit.fluxcd.io_HelmRelease"} else empty end),
                   (if $name=="infrastructure-tenants" and ($test|startswith("handoff-tenant-binding-"))
                     and ($test=="handoff-tenant-binding-inventoried" or env.ADOPTION_PHASE=="after-reconcile")
                    then {id:"openbao_infrastructure-tenants_vault.m.upbound.io_ProviderConfig"} else empty end)]}}}))}'
@@ -462,6 +485,21 @@ for handoff in infrastructure-tenants stalwart; do
       exit 1
     fi
   done
+done
+verify before-publish handoff-testkube-settled '' stalwart
+verify before-publish handoff-testkube-valid '' stalwart
+verify after-reconcile handoff-testkube-valid '' stalwart
+for bad in unprotected unexpected-owner; do
+  if verify before-publish "handoff-testkube-${bad}" '' stalwart; then
+    printf 'Accepted an unsafe Testkube predecessor: %s\n' "${bad}" >&2
+    exit 1
+  fi
+done
+for bad in duplicate stale replaced; do
+  if verify after-reconcile "handoff-testkube-${bad}" '' stalwart; then
+    printf 'Accepted an unsettled Testkube handoff: %s\n' "${bad}" >&2
+    exit 1
+  fi
 done
 verify before-publish handoff-tenant-binding-new '' infrastructure-tenants
 verify after-reconcile handoff-tenant-binding-new '' infrastructure-tenants
