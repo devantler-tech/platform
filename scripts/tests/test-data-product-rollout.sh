@@ -35,13 +35,6 @@ real_yq="$(command -v yq)"
 readonly real_jq real_yq
 public_probe="$scratch/data-product-http.sh"
 yq -er '.data["data-product-http.sh"]' "$root_dir/k8s/bases/apps/tests/data-product/config-map.yaml" >"$public_probe"
-jq -cn --arg revision "latest@$root_digest" '{
-  metadata:{name:"apps-tests",namespace:"flux-system",uid:"test-stage-uid",generation:1},
-  spec:{sourceRef:{kind:"OCIRepository",name:"flux-system"}},
-  status:{observedGeneration:1,lastAppliedRevision:$revision,lastAttemptedRevision:$revision,
-    conditions:[{type:"Ready",status:"True",observedGeneration:1}],
-    inventory:{entries:[{id:"testkube_platform-data-product-e2e_testworkflows.testkube.io_TestWorkflow",v:"v1"}]}}
-}' >"$scratch/healthy/apps-tests.json"
 
 # Exercise setup consuming the total deadline separately from cleanup of a
 # plugin that really started. A one-second whole-script budget can expire in
@@ -148,6 +141,10 @@ def route($suffix;$host;$backend): {apiVersion:"gateway.networking.k8s.io/v1",ki
   spec:{parentRefs:[{name:"platform",namespace:"kube-system",sectionName:"https"}],hostnames:[$host+".example.com"],rules:[{matches:[{path:{type:"PathPrefix",value:"/"}}],backendRefs:[$backend],filters:(if $suffix == "registry" then [] else [{type:"RequestHeaderModifier",requestHeaderModifier:{remove:["Cookie","Authorization"]}}] end)}]},
   status:{parents:[{parentRef:{group:"gateway.networking.k8s.io",kind:"Gateway",name:"platform",namespace:"kube-system",sectionName:"https"},controllerName:"io.cilium/gateway-controller",conditions:[condition("Accepted"),condition("ResolvedRefs")]}]}};
 {infrastructure:{apiVersion:"kustomize.toolkit.fluxcd.io/v1",kind:"Kustomization",metadata:meta("infrastructure";"flux-system"),spec:{suspend:false,sourceRef:{kind:"OCIRepository",name:"flux-system"}},status:{observedGeneration:3,conditions:[condition("Ready")],lastAppliedRevision:("latest@"+$root_digest)}},
+ "apps-tests":{apiVersion:"kustomize.toolkit.fluxcd.io/v1",kind:"Kustomization",metadata:meta("apps-tests";"flux-system"),
+   spec:{sourceRef:{kind:"OCIRepository",name:"flux-system"}},status:{observedGeneration:3,conditions:[condition("Ready")],
+     lastAppliedRevision:("latest@"+$root_digest),lastAttemptedRevision:("latest@"+$root_digest),
+     inventory:{entries:[{id:"testkube_platform-data-product-e2e_testworkflows.testkube.io_TestWorkflow",v:"v1"}]}}},
  root:{apiVersion:"source.toolkit.fluxcd.io/v1",kind:"OCIRepository",metadata:meta("flux-system";"flux-system"),spec:{suspend:false,verify:root_verify},status:{observedGeneration:3,conditions:[condition("Ready"),condition("SourceVerified")],artifact:{revision:("latest@"+$root_digest),digest:("sha256:"+([range(64)|"e"]|join("")))}}},
  chart:{apiVersion:"source.toolkit.fluxcd.io/v1",kind:"OCIRepository",metadata:meta("data-product-controller";"data-product-controller"),spec:{suspend:false,url:"oci://ghcr.io/devantler-tech/charts/khoist",ref:{digest:$chart},verify:chart_verify},status:{observedGeneration:3,conditions:[condition("Ready"),condition("SourceVerified")],artifact:{revision:$chart,digest:("sha256:"+([range(64)|"e"]|join("")))}}},
  product:{apiVersion:"data.devantler.tech/v1alpha1",kind:"DataProduct",metadata:meta("harbour-observations";"data-product-controller"),spec:{outputs:[{name:"observations",url:"https://harbour-data.example.com/api/observations",contractUrl:"https://harbour-data.example.com/openapi.json"}]},status:{observedGeneration:3,conditions:[condition("Ready")]}},
