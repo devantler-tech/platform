@@ -22,11 +22,13 @@ func TestPortalBookingMarkerKeepsOneExactHistoricalEvent(t *testing.T) {
 		failSet     bool
 		dropWrite   bool
 		future      bool
+		cancelled   bool
 		wantWrites  int
 		wantFailure bool
 	}{
 		{name: "create and replay", wantWrites: 1},
 		{name: "retain exact marker", initial: []string{eventID}},
+		{name: "refuse cancelled marker", initial: []string{eventID}, cancelled: true, wantFailure: true},
 		{name: "refuse wrong calendar", initial: []string{eventID}, drift: true, wantFailure: true},
 		{name: "refuse ambiguous UID", initial: []string{eventID, "e"}, wantFailure: true},
 		{name: "provider state changed", failSet: true, wantWrites: 1, wantFailure: true},
@@ -44,6 +46,9 @@ func TestPortalBookingMarkerKeepsOneExactHistoricalEvent(t *testing.T) {
 			}
 			if tc.drift {
 				event["calendarIds"] = map[string]any{"z": true}
+			}
+			if tc.cancelled {
+				event["status"] = "cancelled"
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				mu.Lock()

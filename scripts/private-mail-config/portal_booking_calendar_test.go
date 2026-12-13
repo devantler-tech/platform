@@ -12,18 +12,23 @@ import (
 func TestPortalBookingAvailabilityIsLimitedToSelectedCalendar(t *testing.T) {
 	const owner, booking, selected, sibling = "b", "c", "d", "e"
 	for _, tc := range []struct {
-		name        string
-		selectedACL map[string]bool
-		siblingACL  map[string]bool
-		failSet     bool
-		drift       bool
-		writes      int32
-		wantErr     bool
+		name         string
+		selectedACL  map[string]bool
+		siblingACL   map[string]bool
+		failSet      bool
+		drift        bool
+		inclusion    string
+		unsubscribed bool
+		writes       int32
+		wantErr      bool
 	}{
 		{name: "grant free busy then read back", writes: 1},
 		{name: "replay retained", selectedACL: map[string]bool{"mayReadFreeBusy": true, "mayReadItems": false}},
 		{name: "existing write access", selectedACL: map[string]bool{"mayReadFreeBusy": true, "mayWriteAll": true}, wantErr: true},
 		{name: "already shared another calendar", siblingACL: map[string]bool{"mayReadFreeBusy": true}, wantErr: true},
+		{name: "owner excludes this calendar", inclusion: "none", wantErr: true},
+		{name: "owner only includes events they attend", inclusion: "attending", wantErr: true},
+		{name: "owner unsubscribed", unsubscribed: true, wantErr: true},
 		{name: "calendar changed concurrently", failSet: true, writes: 1, wantErr: true},
 		{name: "readback omitted intended grant", drift: true, writes: 1, wantErr: true},
 	} {
@@ -65,8 +70,13 @@ func TestPortalBookingAvailabilityIsLimitedToSelectedCalendar(t *testing.T) {
 					if tc.siblingACL != nil {
 						siblingWith = map[string]any{booking: tc.siblingACL}
 					}
+					inclusion := tc.inclusion
+					if inclusion == "" {
+						inclusion = "all"
+					}
 					result = map[string]any{"accountId": owner, "state": "read-version", "notFound": []string{}, "list": []any{
-						map[string]any{"id": selected, "shareWith": selectedWith}, map[string]any{"id": sibling, "shareWith": siblingWith},
+						map[string]any{"id": selected, "shareWith": selectedWith, "includeInAvailability": inclusion, "isSubscribed": !tc.unsubscribed},
+						map[string]any{"id": sibling, "shareWith": siblingWith},
 					}}
 				case "Calendar/set":
 					writes.Add(1)

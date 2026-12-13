@@ -37,7 +37,7 @@ func (m management) reconcileBookingAvailability(ctx context.Context, owner, boo
 
 func (m management) bookingAvailability(ctx context.Context, owner, booking, selected string) (state string, present bool, err error) {
 	result, err := m.callJMAP(ctx, "Calendar/get", calendarCapability, map[string]any{
-		"accountId": owner, "properties": []string{"id", "shareWith"},
+		"accountId": owner, "properties": []string{"id", "shareWith", "isSubscribed", "includeInAvailability"},
 	})
 	if err != nil {
 		return "", false, err
@@ -57,7 +57,14 @@ func (m management) bookingAvailability(ctx context.Context, owner, booking, sel
 		if !ok || !hasID || !jmapIDPattern.MatchString(id) || !hasShares || id == selected && found {
 			return "", false, errConfiguration
 		}
-		found = found || id == selected
+		if id == selected {
+			// The historical proof has no attendees. The owner's calendar
+			// preferences must let it count without changing those preferences.
+			if calendar["isSubscribed"] != true || calendar["includeInAvailability"] != "all" {
+				return "", false, errConfiguration
+			}
+			found = true
+		}
 		if shares == nil {
 			continue
 		}

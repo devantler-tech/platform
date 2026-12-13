@@ -137,6 +137,14 @@ accounts=$(jmap '[["x:Account/query",{},"ids"],["x:Account/get",{"#ids":{"result
 agent_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "agents").id' <<<"$accounts")
 owner_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "maintainer").id' <<<"$accounts")
 booking_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "portal-booking").id' <<<"$accounts")
+change Calendar '{"update":{"singleton":{"defaultHrefName":"stored-booking"}}}' ||
+  fail 'fixture could not set the original calendar creation name'
+list_booking=$(jq -nc --arg id "$booking_id" '[["Calendar/get",{accountId:$id,properties:["id","isDefault"]},"booking"]]')
+calendar_as operator "$scratch/inputs/administrator-password" "$list_booking" |
+  jq -e '.methodResponses[0] | .[0]=="Calendar/get" and (.[1].list|length==1 and .[0].isDefault==true)' >/dev/null ||
+  fail 'fixture could not create the booking account default calendar'
+change Calendar '{"update":{"singleton":{"defaultHrefName":"future-booking"}}}' ||
+  fail 'fixture could not change the default for future calendars'
 agent_credential=$(jq -nc --arg id "$agent_id" \
   '[["x:AppPassword/set",{accountId:$id,create:{app:{description:"Agent mail fixture",permissions:{"@type":"Inherit"}}}},"app"]]')
 jmap "$agent_credential" |
@@ -188,7 +196,7 @@ client_curl portal-booking "$scratch/tmp/booking-app-password" --header 'Content
   jq -e '(.methodResponses[0][0] == "Principal/getAvailability") and
     ([.methodResponses[1:][] | .[0] == "error" and .[1].type == "forbidden"] | length == 2 and all)' >/dev/null
 booking_calendar_access=$(jq -nc --arg id "$booking_id" --arg owner "$owner_id" '
-  [["Principal/getAvailability",{accountId:$id,id:$owner,utcStart:"2026-01-19T13:00:00Z",utcEnd:"2026-01-19T15:00:00Z",showDetails:false},"busy"],
+  [["Principal/getAvailability",{accountId:$id,id:$owner,utcStart:"2026-01-19T13:00:00Z",utcEnd:"2026-01-19T15:00:00Z",showDetails:true},"busy"],
    ["CalendarEvent/query",{accountId:$owner,limit:10},"foreign"]]')
 calendar_as portal-booking "$scratch/tmp/booking-app-password" "$booking_calendar_access" |
   jq -e '(.methodResponses[0] | .[0]=="Principal/getAvailability" and
@@ -199,7 +207,7 @@ calendar_as portal-booking "$scratch/tmp/booking-app-password" "$booking_calenda
   fail 'the booking account did not see exactly the shared busy interval with no event access'
 echo 'PASS: portal booking sees only busy periods on the selected calendar'
 booking_collection=$(jq -er '
-  .ownedCalendar | select(test("^/dav/cal/portal-booking@example[.]test/[A-Za-z0-9_-]+/$"))
+  .ownedCalendar | select(.=="/dav/cal/portal-booking@example.test/stored-booking/")
 ' "$scratch/tmp/booking-enrollment/verification.json")
 booking_resource="http://127.0.0.1:8080${booking_collection}portal-booking-fixture.ics"
 printf '%s\r\n' BEGIN:VCALENDAR VERSION:2.0 PRODID:-//Fixture//Calendar//EN BEGIN:VEVENT \

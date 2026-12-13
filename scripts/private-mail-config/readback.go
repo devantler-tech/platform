@@ -136,18 +136,9 @@ func (m management) request(ctx context.Context, path string, body []byte) ([]by
 	if body != nil {
 		method = http.MethodPost
 	}
-	req, err := http.NewRequestWithContext(ctx, method, m.url+path, bytes.NewReader(body))
+	req, err := m.authenticatedRequest(ctx, method, path, bytes.NewReader(body))
 	if err != nil {
-		return nil, errConfiguration
-	}
-	if m.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+m.apiKey)
-	} else {
-		user := m.user
-		if user == "" {
-			user = "bootstrap"
-		}
-		req.SetBasicAuth(user, m.password)
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	response, err := m.client.Do(req)
@@ -163,6 +154,23 @@ func (m management) request(ctx context.Context, path string, body []byte) ([]by
 		return nil, managementRequestError("invalid response body")
 	}
 	return b, nil
+}
+
+func (m management) authenticatedRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, m.url+path, body)
+	if err != nil {
+		return nil, errConfiguration
+	}
+	if m.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+m.apiKey)
+	} else {
+		user := m.user
+		if user == "" {
+			user = "bootstrap"
+		}
+		req.SetBasicAuth(user, m.password)
+	}
+	return req, nil
 }
 
 func (m management) call(ctx context.Context, object, method string, args any) (map[string]any, error) {

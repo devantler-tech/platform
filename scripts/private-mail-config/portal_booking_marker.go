@@ -80,7 +80,7 @@ func (m management) bookingMarkerID(ctx context.Context, owner string) (string, 
 func (m management) bookingMarkerEvents(ctx context.Context, owner string, ids []string) (string, []any, error) {
 	result, err := m.callJMAP(ctx, "CalendarEvent/get", calendarCapability, map[string]any{
 		"accountId": owner, "ids": ids, "properties": []string{
-			"id", "uid", "calendarIds", "start", "timeZone", "duration", "freeBusyStatus",
+			"id", "uid", "calendarIds", "start", "timeZone", "duration", "freeBusyStatus", "status",
 			"recurrenceRules", "excludedRecurrenceRules", "recurrenceOverrides", "participants",
 		},
 	})
@@ -105,6 +105,9 @@ func (m management) verifyBookingMarker(ctx context.Context, owner, calendar, id
 	event, ok := events[0].(map[string]any)
 	if !ok || event["id"] != id || event["recurrenceRules"] != nil || event["excludedRecurrenceRules"] != nil ||
 		event["recurrenceOverrides"] != nil || event["participants"] != nil {
+		return errConfiguration
+	}
+	if status := event["status"]; status != nil && status != "confirmed" {
 		return errConfiguration
 	}
 	for _, field := range []string{"uid", "start", "timeZone", "duration", "freeBusyStatus"} {
