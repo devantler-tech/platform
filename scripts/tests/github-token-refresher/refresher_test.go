@@ -38,11 +38,11 @@ const (
 	k8s                   = "../../../k8s/"
 	apps                  = k8s + "providers/hetzner/apps/"
 	infraTenants          = k8s + "providers/hetzner/infrastructure/tenants"
-	crossplaneCredentials = k8s + "bases/apps/github-credentials/crossplane"
+	crossplaneCredentials = k8s + "bases/infrastructure/github-credentials/crossplane"
 	agents                = k8s + "providers/hetzner/infrastructure/agents/"
 	infra                 = k8s + "providers/hetzner/infrastructure/"
-	leaf                  = k8s + "bases/apps/github-credentials/runtime/tokens"
-	credentialStage       = "apps-operations"
+	leaf                  = k8s + "bases/infrastructure/github-credentials/runtime/tokens"
+	credentialStage       = "infrastructure-operations"
 	token                 = "ghs_ExampleInstallationToken0123456789"
 	identity              = "header.broker-identity.ABCXYZ019_-z"
 	apiToken              = "header.api-identity.ABCXYZ019_-z"
@@ -620,9 +620,10 @@ func reviewed(t *testing.T) map[string]any {
 			layer = append(layer, doc)
 		}
 	}
-	var refreshers []map[string]any
+	var refreshers, operations []map[string]any
 	if len(layer) == 1 {
-		for _, doc := range build(t, k8s+at(t, layer[0], "spec", "path").(string)) {
+		operations = build(t, k8s+at(t, layer[0], "spec", "path").(string))
+		for _, doc := range operations {
 			if at(t, doc, "metadata", "namespace") != "github-broker" {
 				refreshers = append(refreshers, doc)
 			}
@@ -633,9 +634,9 @@ func reviewed(t *testing.T) map[string]any {
 	resourceKey := func(doc map[string]any) string {
 		return fmt.Sprint(doc["apiVersion"], "/", doc["kind"], "/", at(t, doc, "metadata", "namespace"), "/", at(t, doc, "metadata", "name"))
 	}
-	appResources := make(map[string]map[string]any, len(appObjects))
-	for _, doc := range appObjects {
-		appResources[resourceKey(doc)] = doc
+	operationResources := make(map[string]map[string]any, len(operations))
+	for _, doc := range operations {
+		operationResources[resourceKey(doc)] = doc
 	}
 	for _, w := range workloads {
 		destination := build(t, w.destination)
@@ -643,9 +644,9 @@ func reviewed(t *testing.T) map[string]any {
 			// Review the effective production objects while preserving their existing Flux owner.
 			for i, doc := range destination {
 				key := resourceKey(doc)
-				effective, ok := appResources[key]
+				effective, ok := operationResources[key]
 				if !ok {
-					t.Fatalf("the production apps stage does not render %s", key)
+					t.Fatalf("the production operations stage does not render %s", key)
 				}
 				destination[i] = effective
 			}
@@ -725,8 +726,8 @@ func TestManifests(t *testing.T) {
 		}
 		t.Errorf("%d objects are applied, %d built alone", len(applied), len(alone))
 	}
-	// The refreshers wait for the broker, whose pods wait for apps. In a layer the platform waits for, they would
-	// keep a rebuild, and the repair of a broken broker, waiting forever.
+	// Credential recovery starts after infrastructure services. Serving stages
+	// cannot wait on the broker or refreshers during a rebuild or repair.
 	identity := func(doc map[string]any) string {
 		meta := doc["metadata"].(map[string]any)
 		return fmt.Sprint(doc["apiVersion"], " ", doc["kind"], " ", meta["namespace"], "/", meta["name"])
@@ -751,6 +752,12 @@ func TestManifests(t *testing.T) {
 			t.Errorf("%s waits for the refreshers (%v)", name, err)
 		}
 		if name == credentialStage {
+			if !reflect.DeepEqual(
+				doc["spec"].(map[string]any)["dependsOn"],
+				[]any{map[string]any{"name": "infrastructure-services"}},
+			) || at(t, doc, "spec", "wait") != false {
+				t.Error("credential operations must wait for infrastructure-services independently of apps")
+			}
 			continue
 		}
 		for _, applied := range build(t, k8s+at(t, doc, "spec", "path").(string)) {
@@ -759,8 +766,8 @@ func TestManifests(t *testing.T) {
 			if err != nil || own[key] || bytes.Contains(raw, []byte("/etc/github-token-refresher/refresh.sh")) {
 				t.Errorf("%s also applies %s", name, key)
 			}
-			if name != "apps" && crossplaneDestination[key] {
-				t.Errorf("%s competes with apps for the create-only credential bundle %s", name, key)
+			if crossplaneDestination[key] {
+				t.Errorf("%s competes with infrastructure operations for the credential bundle %s", name, key)
 			}
 		}
 	}

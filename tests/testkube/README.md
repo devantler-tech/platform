@@ -21,7 +21,7 @@ preparation step. The fixture deletes its cluster on exit.
 Download `testkube-webapp-e2e-*` for the tested commit, HTTP verdicts, and
 Testkube output. The report contains verdicts and fixed fixture path names.
 
-The [GitHub Broker smoke suite](../../k8s/bases/apps/tests/github-broker)
+The [GitHub Broker smoke suite](../../k8s/bases/infrastructure/tests/github-broker)
 runs daily through [GitHub Actions](../../.github/workflows/github-broker-smoke.yaml).
 The same workflow supports manual runs from `main`. It requests a short-lived
 GitHub OIDC token for the broker after it sets up a disposable Testkube runner.

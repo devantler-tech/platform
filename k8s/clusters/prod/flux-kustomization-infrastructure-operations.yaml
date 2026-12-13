@@ -4,7 +4,7 @@
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: apps-operations
+  name: infrastructure-operations
   namespace: flux-system
   annotations:
     ksail.devantler.tech/reconcile-exclude: "true"
@@ -12,12 +12,12 @@ spec:
   interval: 10m
   retryInterval: 5m
   timeout: 15m
-  path: providers/__PROVIDER__/apps/operations
+  path: providers/__PROVIDER__/infrastructure/operations
   sourceRef:
     kind: OCIRepository
     name: flux-system
   dependsOn:
-    - name: apps
+    - name: infrastructure-services
   postBuild:
     substituteFrom:
       - kind: ConfigMap
