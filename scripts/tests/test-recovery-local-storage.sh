@@ -11,7 +11,11 @@ trap 'rm -rf -- "$temp" "$private"' EXIT
 trap 'printf "Recovery storage fixture failed at line %s\n" "$LINENO" >&2' ERR
 mkdir -- "$temp/bin" "$temp/candidate" "$temp/trust" "$temp/native"
 tool="$root/scripts/recovery-local-storage.sh"
-digest() { local result; result=$(sha256sum <"$1"); printf '%s\n' "${result%% *}"; }
+digest() {
+  local result
+  result=$(sha256sum <"$1")
+  printf '%s\n' "${result%% *}"
+}
 {
   jq -ncjS '
     {schema:1,target_id:"dr-storage",node_name:"dr-storage-worker-1",node_uid:"12345678-4321-4321-4321-1234567890ab",
@@ -202,7 +206,10 @@ if ! awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps ||
   printf '%s\n' 'Recovery storage refused credential handling with swap or a piped core collector.'
   exit
 fi
-response=$(inspect) || { printf '%s\n' "$response" >&2; exit 1; }
+response=$(inspect) || {
+  printf '%s\n' "$response" >&2
+  exit 1
+}
 jq -e --slurpfile plan "$plan" '
   keys==["mail","openbao"] and
   .openbao=={schema:1,target_id:"dr-storage",storage_class:"platform-recovery-local",volume:"dr-openbao-recovery",
@@ -274,7 +281,10 @@ permit_digest=$(digest "$runner/images.json")
 node_uid=$(jq -er '.node_uid' "$runner/images.json")
 receipt="$runner/state/image-cache/$node_uid-$permit_digest.json"
 expected="{\"generation_sha256\":\"$generation\",\"image_count\":2,\"status\":\"target_images_cached\"}"
-response=$(stage_images yes) || { printf '%s\n' "$response" >&2; exit 1; }
+response=$(stage_images yes) || {
+  printf '%s\n' "$response" >&2
+  exit 1
+}
 [[ "$response" == "$expected" && $(wc -l <"$native/imports") -eq 1 ]]
 [[ $(stat -c '%a' "$receipt") == 600 ]]
 jq -e --arg pin "$permit_digest" --slurpfile permit "$runner/images.json" '
@@ -314,25 +324,25 @@ managed_stage() {
 printf '\n' >>"$runner/storage-plan.json"
 if managed_stage >"$temp/refused"; then exit 1; fi
 [[ $(<"$temp/refused") == 'RECOVERY_IMAGES=REFUSED stage=approval' && ! -e "$native/talos-writes" &&
-   ! -e "$native/kube-writes" && ! -e "$runner/state/storage" ]]
+! -e "$native/kube-writes" && ! -e "$runner/state/storage" ]]
 cp -- "$plan" "$runner/storage-plan.json"
 touch "$native/partitioned"
 if managed_stage >"$temp/refused"; then exit 1; fi
 [[ $(<"$temp/refused") == 'RECOVERY_IMAGES=REFUSED stage=storage' && ! -e "$native/talos-writes" &&
-   ! -e "$native/kube-writes" && ! -e "$runner/state/storage" ]]
+! -e "$native/kube-writes" && ! -e "$runner/state/storage" ]]
 rm -- "$native/partitioned"
 touch "$native/occupied-claims"
 if managed_stage >"$temp/refused"; then exit 1; fi
 [[ $(<"$temp/refused") == 'RECOVERY_IMAGES=REFUSED stage=storage' && ! -e "$native/talos-writes" &&
-   ! -e "$native/kube-writes" && ! -e "$runner/state/storage" ]]
+! -e "$native/kube-writes" && ! -e "$runner/state/storage" ]]
 rm -- "$native/occupied-claims"
 touch "$native/interrupt-create"
 if managed_stage >"$temp/refused"; then exit 1; fi
 [[ $(<"$temp/refused") == 'RECOVERY_IMAGES=REFUSED stage=storage_review' && -s "$runner/state/storage/claim.json" &&
-   ! -e "$runner/state/storage/bindings.json" && -e "$managed/image-api/talosconfig" ]]
+! -e "$runner/state/storage/bindings.json" && -e "$managed/image-api/talosconfig" ]]
 if managed_stage >"$temp/refused"; then exit 1; fi
 [[ $(<"$temp/refused") == 'RECOVERY_IMAGES=REFUSED stage=storage_review' &&
-   $(wc -l <"$native/talos-writes") -eq 1 && $(wc -l <"$native/kube-writes") -eq 1 && $(wc -l <"$native/imports") -eq 2 ]]
+$(wc -l <"$native/talos-writes") -eq 1 && $(wc -l <"$native/kube-writes") -eq 1 && $(wc -l <"$native/imports") -eq 2 ]]
 touch "$native/claims-created"
 [[ $(managed_stage) == "$expected" && ! -e "$managed/image-api/talosconfig" ]]
 storage="$runner/state/storage/bindings.json"
@@ -342,5 +352,5 @@ jq -e --arg storage "$(digest "$storage")" --arg plan "$(digest "$plan")" '
   .storage_bindings_sha256==$storage and .storage_plan_sha256==$plan
 ' "$managed_receipt" >/dev/null
 [[ $(managed_stage) == "$expected" && $(wc -l <"$native/talos-writes") -eq 1 &&
-   $(wc -l <"$native/kube-writes") -eq 1 && $(wc -l <"$native/imports") -eq 3 ]]
+$(wc -l <"$native/kube-writes") -eq 1 && $(wc -l <"$native/imports") -eq 3 ]]
 printf '%s\n' 'Managed preparation refused occupied targets and read back completed bindings without repeating interrupted writes.'

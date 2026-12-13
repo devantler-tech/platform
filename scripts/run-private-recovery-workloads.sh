@@ -6,14 +6,25 @@ umask 077
 export LC_ALL=C
 exec 3>&1 2>/dev/null
 
-refuse() { printf '{"status":"refused","reason":"%s"}\n' "$1" >&3; exit 1; }
+refuse() {
+  printf '{"status":"refused","reason":"%s"}\n' "$1" >&3
+  exit 1
+}
 report() { printf '{"status":"%s","generation_sha256":"%s"}\n' "$1" "$generation" >&3; }
 trap 'refuse workload_operation_error' ERR
 [[ $# == 7 ]] || refuse runner_configuration
 trust=$1 candidate=$2 cutoff=$3 media=$4 runner=$5 generation=$6
 case "$7" in
-  --activate-private) phase=activation; operation=activate_private; role=activator ;;
-  --rollback-private) phase=rollback; operation=rollback_private; role=rollback ;;
+  --activate-private)
+    phase=activation
+    operation=activate_private
+    role=activator
+    ;;
+  --rollback-private)
+    phase=rollback
+    operation=rollback_private
+    role=rollback
+    ;;
   *) refuse runner_configuration ;;
 esac
 [[ "$generation" =~ ^[a-f0-9]{64}$ ]] || refuse runner_configuration
@@ -22,7 +33,11 @@ namespace=platform-recovery-workloads
 uid_pattern='^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
 own_dir() { [[ "$1" == /* && -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' "$1") == 700 ]]; }
 regular() { [[ -f "$1" && ! -L "$1" && -s "$1" && $(stat -c '%s' "$1") -le "$2" ]]; }
-digest() { local result; result=$(sha256sum <"$1") || return; printf '%s\n' "${result%% *}"; }
+digest() {
+  local result
+  result=$(sha256sum <"$1") || return
+  printf '%s\n' "${result%% *}"
+}
 canonical() {
   cmp -s -- "$1" <(jq -cjS -s 'if length==1 then .[0] else error("expected one object") end' "$1")
 }
@@ -97,7 +112,10 @@ expires=$(epoch "$(jq -er '.expires_at' "$permit")") || refuse authorization
 lock="$state/target.lock"
 [[ -f "$lock" && ! -L "$lock" && -O "$lock" ]] || refuse restore_state
 exec 9>>"$lock"
-flock -n 9 || { report in_progress; exit 1; }
+flock -n 9 || {
+  report in_progress
+  exit 1
+}
 restored="$state/receipt.json"
 regular "$restored" 1024 || refuse restore_state
 canonical "$restored" || refuse restore_state
@@ -174,7 +192,7 @@ manifest="$candidate/generation.json"
 catalog="$candidate/platform-artifacts.json"
 regular "$manifest" 16384 && regular "$catalog" 2097152 &&
   [[ $(digest "$manifest") == "$generation" &&
-     $(digest "$catalog") == "$(jq -er '.platform.artifact_closure_sha256' "$manifest")" ]] ||
+  $(digest "$catalog") == "$(jq -er '.platform.artifact_closure_sha256' "$manifest")" ]] ||
   refuse generation_unavailable_or_unverified
 asset() {
   jq -er --arg kind "$1" --arg name "$2" '
@@ -198,7 +216,7 @@ regular "$workloads" 2097152 && [[ $(digest "$boundary") == "$boundary_sha" ]] |
   refuse workload_media
 if [[ "$phase" == activation ]]; then
   [[ "$workload_sha" == "$(jq -er '.workloads_sha256' "$permit")" &&
-     "$boundary_sha" == "$(jq -er '.boundary_sha256' "$permit")" ]] || refuse workload_media
+  "$boundary_sha" == "$(jq -er '.boundary_sha256' "$permit")" ]] || refuse workload_media
 fi
 cp -- "$workloads" "$workspace/workloads.json"
 workloads="$workspace/workloads.json"
@@ -224,7 +242,7 @@ staged_expiry=$(jq -er --arg uid "$namespace_uid" '
   select(keys==["expires_at_epoch","namespace_uid","schema"] and .schema==1 and .namespace_uid==$uid) |
   .expires_at_epoch | select(type=="number" and .>0 and .<=9999999999 and floor==.)
 ' "$handoff") || refuse "${phase}_identity"
-(( $(date -u +%s) < staged_expiry )) || refuse "${phase}_credential_expired"
+(($(date -u +%s) < staged_expiry)) || refuse "${phase}_credential_expired"
 isolated_env=(env -i "PATH=$PATH" "HOME=$workspace/home" "TMPDIR=$workspace/tmp" LC_ALL=C)
 readback=$("${isolated_env[@]}" "$verifier" "--$role" "$target" "$workspace/target.json" "$workspace/client" "$namespace_uid" \
   </dev/null 3>&- 9>&-) || refuse "${phase}_identity"
@@ -299,24 +317,24 @@ run_rollback() {
     [[ $(api auth can-i update "deployments.apps/$name" --subresource=scale -n "$namespace") == yes ]] ||
       refuse rollback_identity
   done
-  (( $(date -u +%s) < deadline )) || refuse rollback_credential_expired
+  (($(date -u +%s) < deadline)) || refuse rollback_credential_expired
   record running || refuse runner_state
 
   # A retry keeps the original live UIDs and monotonically converges to zero.
   # Any replacement under the same name must pass a new operator review.
-  while (( $(date -u +%s) < deadline )); do
+  while (($(date -u +%s) < deadline)); do
     batch=$(rollback_batch) || return 1
     latest=$(jq -cjS 'map({key:.name,value:.uid})|from_entries' <<<"$batch") || return 1
     [[ "$latest" == "$rollback_plan" ]] || return 1
     if jq -e 'all(.[]; .stopped)' <<<"$batch" >/dev/null &&
       api -n "$namespace" get pods -o json | jq -e '.items==[]' >/dev/null; then
-      flux_held && (( $(date -u +%s) < deadline )) || return 1
+      flux_held && (($(date -u +%s) < deadline)) || return 1
       record private_workloads_stopped && consume_identity && remove_workspace || return 1
       report private_workloads_stopped
       return
     fi
     while IFS=$'\t' read -r name version replicas; do
-      (( $(date -u +%s) < deadline )) || return 1
+      (($(date -u +%s) < deadline)) || return 1
       api -n "$namespace" scale "deployment.apps/$name" --resource-version="$version" \
         --current-replicas="$replicas" --replicas=0 >/dev/null || return 1
     done < <(jq -r '.[]|select(.desired>0)|[.name,.version,.desired]|@tsv' <<<"$batch")
@@ -326,7 +344,10 @@ run_rollback() {
 }
 
 if [[ "$phase" == rollback ]]; then
-  if ! run_rollback; then report operator_review_required; exit 1; fi
+  if ! run_rollback; then
+    report operator_review_required
+    exit 1
+  fi
   exit
 fi
 
@@ -372,7 +393,7 @@ held_boundary || refuse private_boundary
 api -n "$namespace" get deployments,pods -o json | jq -e '.items==[]' >/dev/null || refuse activation_target_occupied
 api create --dry-run=server -f "$compiled" >/dev/null || refuse workload_admission
 held_boundary || refuse private_boundary
-(( $(date -u +%s) < deadline )) || refuse activation_identity
+(($(date -u +%s) < deadline)) || refuse activation_identity
 
 mutate() {
   consume_identity || return 1
@@ -382,7 +403,7 @@ mutate() {
   mapfile -t names < <(jq -r '.items[].metadata.name' "$workloads")
   for name in "${names[@]}"; do
     remaining=$((deadline - $(date -u +%s)))
-    (( remaining > 0 )) || return 1
+    ((remaining > 0)) || return 1
     "${isolated_env[@]}" timeout --kill-after=5s "$remaining" "$kubectl" --kubeconfig "$kubeconfig" --request-timeout=0 \
       -n "$namespace" rollout status "deployment/$name" --timeout="${remaining}s" </dev/null >/dev/null 3>&- 9>&- ||
       return 1
@@ -402,7 +423,7 @@ mutate() {
       (.spec.template.spec.containers|map({name,image,imagePullPolicy}))==
         ($wanted.spec.template.spec.containers|map({name,image,imagePullPolicy})))
   ' >/dev/null || return 1
-  (( $(date -u +%s) < deadline )) && held_boundary
+  (($(date -u +%s) < deadline)) && held_boundary
 }
 record running || refuse runner_state
 if ! mutate || ! remove_workspace || ! record private_workloads_ready; then

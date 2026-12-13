@@ -6,9 +6,15 @@ umask 077
 export LC_ALL=C
 exec 3>&1 2>/dev/null
 
-refuse() { printf '{"status":"refused","reason":"%s"}\n' "$1" >&3; exit 1; }
+refuse() {
+  printf '{"status":"refused","reason":"%s"}\n' "$1" >&3
+  exit 1
+}
 report() { printf '{"status":"%s","generation_sha256":"%s"}\n' "$1" "$generation" >&3; }
-hold() { report "$1"; exit 1; }
+hold() {
+  report "$1"
+  exit 1
+}
 trap 'refuse runner_state' ERR
 [[ $# == 6 ]] || refuse runner_configuration
 trust=$1 candidate=$2 cutoff=$3 media=$4 runner=$5 generation=$6
@@ -19,7 +25,11 @@ exists() { [[ -e "$1" || -L "$1" ]]; }
 private() { [[ "$1" == /* && -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' "$1") == 700 ]]; }
 regular() { [[ -f "$1" && ! -L "$1" && -O "$1" && -s "$1" && $(stat -c '%s' "$1") -le "$2" ]]; }
 canonical() { cmp -s -- "$1" <(jq -cjS -s 'if length==1 then .[0] else error("invalid journal") end' "$1"); }
-digest() { local result; result=$(sha256sum <"$1") || return; printf '%s\n' "${result%% *}"; }
+digest() {
+  local result
+  result=$(sha256sum <"$1") || return
+  printf '%s\n' "${result%% *}"
+}
 
 private "$runner" && private "$state" && [[ ! "$runner" -ef "$trust" ]] || refuse runner_configuration
 case $(stat -f -c '%T' "$state") in tmpfs | ramfs) refuse runner_state ;; esac
@@ -57,7 +67,10 @@ approval() {
 
 journal_status() {
   local file=$1 phase=$2
-  if ! exists "$file"; then printf '%s\n' absent; return; fi
+  if ! exists "$file"; then
+    printf '%s\n' absent
+    return
+  fi
   regular "$file" 65536 && canonical "$file" || return 1
   jq -er --arg gen "$generation" --arg target "$target" --arg phase "$phase" '
     select(.generation_sha256==$gen and .target_id==$target and
@@ -93,11 +106,14 @@ run_worker() {
     then [.status,"none"]
     else ["refused","worker_receipt"] end | join(" ")
   ' <<<"$result") || refuse worker_receipt
-  if ((rc==0)) && [[ "$status" == "$expected" ]]; then report "$status"; exit 0; fi
-  if ((rc!=0)); then
+  if ((rc == 0)) && [[ "$status" == "$expected" ]]; then
+    report "$status"
+    exit 0
+  fi
+  if ((rc != 0)); then
     case "$status" in
       refused) refuse "$reason" ;;
-      operator_review_required|in_progress) hold "$status" ;;
+      operator_review_required | in_progress) hold "$status" ;;
     esac
   fi
   refuse worker_receipt
@@ -117,20 +133,26 @@ fi
 restore=$(journal_status "$state/receipt.json" restore) || hold operator_review_required
 activation=$(journal_status "$state/activation-receipt.json" activation) || hold operator_review_required
 rollback=$(journal_status "$state/rollback-receipt.json" rollback) || hold operator_review_required
-if [[ ( "$restore" != absent && "$bootstrap" != target_staged ) ||
-      ( "$activation" != absent && "$restore" != restored_held ) ||
-      ( "$rollback" != absent && "$activation" == absent ) ]]; then
+if [[ ("$restore" != absent && "$bootstrap" != target_staged) ||
+  ("$activation" != absent && "$restore" != restored_held) ||
+  ("$rollback" != absent && "$activation" == absent) ]]; then
   hold operator_review_required
 fi
 
-if [[ "$rollback" == private_workloads_stopped ]]; then report "$rollback"; exit 0; fi
+if [[ "$rollback" == private_workloads_stopped ]]; then
+  report "$rollback"
+  exit 0
+fi
 if approval rollback; then
   [[ "$activation" != absent ]] || refuse approval_out_of_order
   run_worker private_workloads_stopped "$root/run-private-recovery-workloads.sh" \
     "$trust" "$candidate" "$cutoff" "$media" "$runner" "$generation" --rollback-private
 fi
 [[ "$rollback" == absent && "$activation" != running && "$restore" != running ]] || hold operator_review_required
-if [[ "$activation" == private_workloads_ready ]]; then report "$activation"; exit 0; fi
+if [[ "$activation" == private_workloads_ready ]]; then
+  report "$activation"
+  exit 0
+fi
 if [[ "$restore" == restored_held ]]; then
   if approval activation; then
     run_worker private_workloads_ready "$root/run-private-recovery-workloads.sh" \
@@ -152,14 +174,14 @@ if [[ "$bootstrap" == target_staged ]]; then
       [[ ${RECOVERY_IMAGE_IMPORT_APPROVED:-} == yes ]] || refuse image_import_approval_required
       result=$(bash "$root/stage-recovery-images.sh" "$trust" "$candidate" "$generation" "$media" "$runner" --from-bootstrap \
         </dev/null 3>&- 4<&- 8>&-) || {
-          case "$result" in
-            'RECOVERY_IMAGES=REFUSED stage=lease') refuse image_credential_unavailable ;;
-            'RECOVERY_IMAGES=REFUSED stage=lock') hold in_progress ;;
-            'RECOVERY_IMAGES=REFUSED stage=storage_review') hold operator_review_required ;;
-            'RECOVERY_IMAGES=REFUSED stage=storage') refuse storage_preparation_refused ;;
-            *) refuse image_staging_refused ;;
-          esac
-        }
+        case "$result" in
+          'RECOVERY_IMAGES=REFUSED stage=lease') refuse image_credential_unavailable ;;
+          'RECOVERY_IMAGES=REFUSED stage=lock') hold in_progress ;;
+          'RECOVERY_IMAGES=REFUSED stage=storage_review') hold operator_review_required ;;
+          'RECOVERY_IMAGES=REFUSED stage=storage') refuse storage_preparation_refused ;;
+          *) refuse image_staging_refused ;;
+        esac
+      }
       if [[ ${#result} -gt 1024 ]] || ! jq -e --arg gen "$generation" \
         '.status=="target_images_cached" and .generation_sha256==$gen' <<<"$result" >/dev/null; then
         refuse worker_receipt
@@ -195,7 +217,7 @@ if [[ "$mirror_mode" == offline ]]; then
 fi
 if approval bootstrap; then
   [[ ${RECOVERY_HETZNER_CALLS_APPROVED:-} == yes ]] || refuse bootstrap_provider_approval_required
-  if ! ( : <&4 ) 2>/dev/null; then refuse bootstrap_credential_unavailable; fi
+  if ! (: <&4) 2>/dev/null; then refuse bootstrap_credential_unavailable; fi
   result=$(bash "$root/bootstrap-recovery-target.sh" "$trust" "$candidate" "$cutoff" "$media" "$runner" "$generation" \
     <&4 3>&- 4<&- 8>&-) || {
     if [[ "$result" == RECOVERY_BOOTSTRAP=REVIEW_REQUIRED ]]; then hold operator_review_required; fi

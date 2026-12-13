@@ -17,7 +17,11 @@ trust="$temp/trust"
 source="$temp/source"
 media="$temp/media"
 mkdir -p "$trust" "$source/openbao-snapshots" "$source/openbao-unseal" "$media/blobs/sha256"
-digest() { local result; result=$(sha256sum <"$1"); printf '%s\n' "${result%% *}"; }
+digest() {
+  local result
+  result=$(sha256sum <"$1")
+  printf '%s\n' "${result%% *}"
+}
 
 cutoff=2026-12-13T10:00:00Z
 snapshot=openbao-snapshots/openbao-20261213-095500.snap

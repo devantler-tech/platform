@@ -5,7 +5,10 @@ set -Eeuo pipefail
 umask 077
 export LC_ALL=C
 exec 3>&1 2>/dev/null
-refuse() { printf 'RECOVERY_MAIL=REFUSED stage=%s\n' "$1" >&3; exit 1; }
+refuse() {
+  printf 'RECOVERY_MAIL=REFUSED stage=%s\n' "$1" >&3
+  exit 1
+}
 trap 'refuse runtime' ERR
 [[ $# == 5 ]] || refuse arguments
 candidate=$1 generation=$2 target=$3 volatile=$4 verifier=$5
@@ -33,7 +36,7 @@ manifest="$candidate/generation.json"
 catalog="$candidate/platform-artifacts.json"
 [[ "$generation" =~ ^[0-9a-f]{64}$ ]] && regular "$manifest" 16384 && regular "$catalog" 2097152 &&
   [[ $(digest "$manifest") == "$generation" &&
-    $(digest "$catalog") == "$(jq -er '.platform.artifact_closure_sha256' "$manifest")" ]] || refuse generation
+  $(digest "$catalog") == "$(jq -er '.platform.artifact_closure_sha256' "$manifest")" ]] || refuse generation
 lookup() {
   jq -er --arg kind "$1" --arg name "$2" '
     [.artifacts[] | select(.kind==$kind and .name==$name) | .sha256] |

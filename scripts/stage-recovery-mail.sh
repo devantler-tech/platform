@@ -6,7 +6,10 @@ umask 077
 export LC_ALL=C
 exec 3>&1 2>/dev/null
 stage=inputs
-refuse() { printf 'RECOVERY_MAIL=REFUSED stage=%s\n' "$stage" >&3; exit 1; }
+refuse() {
+  printf 'RECOVERY_MAIL=REFUSED stage=%s\n' "$stage" >&3
+  exit 1
+}
 trap refuse ERR
 [[ $# == 9 ]] || refuse
 target=$1 generation=$2 candidate=$3 media=$4 descriptor=$5 kubeconfig=$6 storage=$7 authorization=$8 expiry=$9
@@ -15,12 +18,16 @@ namespace=mail-recovery
 pod=recovery-mail
 uid_pattern='^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
 [[ "$target" =~ ^dr-[a-z0-9][a-z0-9-]{0,62}$ && "$generation" =~ ^[a-f0-9]{64}$ &&
-   "$expiry" =~ ^[1-9][0-9]{0,10}$ &&
-   "$kubeconfig" == /* && -f "$kubeconfig" && ! -L "$kubeconfig" && -O "$kubeconfig" &&
-   $(stat -c '%a:%h' "$kubeconfig") == 600:1 && $(stat -f -c '%T' "$kubeconfig") == tmpfs ]] || refuse
+  "$expiry" =~ ^[1-9][0-9]{0,10}$ &&
+  "$kubeconfig" == /* && -f "$kubeconfig" && ! -L "$kubeconfig" && -O "$kubeconfig" &&
+  $(stat -c '%a:%h' "$kubeconfig") == 600:1 && $(stat -f -c '%T' "$kubeconfig") == tmpfs ]] || refuse
 [[ $(bash "$root/recovery-kubeconfig.sh" "$descriptor" worker) == "$(<"$kubeconfig")" &&
-   $(jq -er '.target_id' "$descriptor") == "$target" ]] || refuse
-digest() { local result; result=$(sha256sum <"$1") || return; printf '%s\n' "${result%% *}"; }
+$(jq -er '.target_id' "$descriptor") == "$target" ]] || refuse
+digest() {
+  local result
+  result=$(sha256sum <"$1") || return
+  printf '%s\n' "${result%% *}"
+}
 regular() { [[ -f "$1" && ! -L "$1" && -s "$1" && $(stat -c '%s' "$1") -le "$2" ]]; }
 
 stage=media
@@ -63,7 +70,7 @@ jq -e -L "$root" --arg target "$target" '
 ' "$storage" >/dev/null || refuse
 image=$(jq -er '.image' "$storage")
 [[ "$image" =~ ^[a-z0-9]+([.-][a-z0-9]+)*(:[0-9]{1,5})?(/[a-z0-9]+([._-][a-z0-9]+)*)+@sha256:[a-f0-9]{64}$ &&
-   "${image#*@}" == "sha256:$(artifact image "${image%@*}")" ]] || refuse
+  "${image#*@}" == "sha256:$(artifact image "${image%@*}")" ]] || refuse
 architecture=$(jq -er '.architecture' "$storage")
 image_root=${image##*:}
 image_blob() {
@@ -136,7 +143,7 @@ fi
 
 stage=credential
 regular "$authorization" 4096 && [[ -O "$authorization" && $(stat -c '%a:%h' "$authorization") == 600:1 &&
-   $(stat -f -c '%T' "$authorization") == tmpfs && $(stat -f -c '%T' "${TMPDIR:?}") == tmpfs ]] || refuse
+$(stat -f -c '%T' "$authorization") == tmpfs && $(stat -f -c '%T' "${TMPDIR:?}") == tmpfs ]] || refuse
 remaining=$((expiry - $(date -u +%s)))
 ((remaining > 0 && remaining <= 14400)) || refuse
 work=$(mktemp -d "$TMPDIR/mail-stage.XXXXXXXX")
@@ -217,22 +224,25 @@ bind_workload || refuse
 # supplied copy or restore command. Run without a TTY so stdin is byte-for-byte.
 remote() {
   "$kubectl" --kubeconfig "$kubeconfig" --request-timeout=0 -n "$namespace" exec -i "$pod" -c restore -- \
-    /bin/sh -euc "$(cat <<'VERIFY_POD'
+    /bin/sh -euc "$(
+      cat <<'VERIFY_POD'
 test "$RECOVERY_POD_UID" = "$1"; shift; exec "$@"
 VERIFY_POD
-)" recovery "$pod_uid" "$@" 3>&-
+    )" recovery "$pod_uid" "$@" 3>&-
 }
 copy_file() {
-  remote /bin/sh -euc "$(cat <<'COPY_FILE'
+  remote /bin/sh -euc "$(
+    cat <<'COPY_FILE'
     umask 077
     set -C
     cat >"$1"
     if [ "$2" = executable ]; then chmod 500 "$1"; fi
 COPY_FILE
-)" recovery-copy "$2" "$3" <"$1" >/dev/null
+  )" recovery-copy "$2" "$3" <"$1" >/dev/null
 }
 stage=transfer
-remote /bin/sh -euc "$(cat <<'PREPARE_VOLUME'
+remote /bin/sh -euc "$(
+  cat <<'PREPARE_VOLUME'
   umask 077
   mountpoint -q /volume
   [ "$(stat -f -c "%T" /tools)" = tmpfs ] && [ "$(stat -f -c "%T" /tmp)" = tmpfs ]
@@ -249,16 +259,17 @@ copy_file "$archive" /volume/.mail-candidate/kopia-repository.tar readonly || re
 
 stage=restore
 # Verify the staged bytes at their destination before streaming the credential.
-remote /bin/sh -euc "$(cat <<'VERIFY_STAGED_FILES'
+remote /bin/sh -euc "$(
+  cat <<'VERIFY_STAGED_FILES'
   printf "%s  %s\n" "$1" /volume/.mail-candidate/generation.json "$2" /volume/.mail-candidate/platform-artifacts.json \
     "$3" /volume/.mail-candidate/kopia-repository.tar "$4" /tools/verify-email-data-recovery \
     "$5" /tools/restore-recovery-kopia "$6" /tools/kopia | sha256sum --status -c
 VERIFY_STAGED_FILES
-)" recovery-hash "$generation" "$catalog_sha" "$archive_sha" "${hashes[verify-email-data-recovery]}" \
-  "${hashes[restore-recovery-kopia]}" "${hashes[kopia]}" </dev/null >/dev/null || refuse
+)" recovery-hash "$generation" "$catalog_sha" "$archive_sha" "${hashes[verify - email - data - recovery]}" \
+  "${hashes[restore - recovery - kopia]}" "${hashes[kopia]}" </dev/null >/dev/null || refuse
 bind_volume || refuse
 bind_workload || refuse
-(( $(date -u +%s) < expiry )) || refuse
+(($(date -u +%s) < expiry)) || refuse
 
 # Hold credentials until the same exec stream has acknowledged readiness
 # and the API still reports the admitted Pod. This closes the gap between a
@@ -273,7 +284,7 @@ original_read=${MAIL_STREAM[0]} original_write=${MAIL_STREAM[1]}
 exec {stream_read}<&"$original_read" {stream_write}>&"$original_write"
 exec {original_read}<&- {original_write}>&-
 if ! IFS= read -r -t 30 -u "$stream_read" ready || [[ "$ready" != RECOVERY_MAIL=READY_FOR_STDIN ]] ||
-  ! bind_volume || ! bind_workload || (( $(date -u +%s) >= expiry )); then
+  ! bind_volume || ! bind_workload || (($(date -u +%s) >= expiry)); then
   exec {stream_write}>&- {stream_read}<&-
   refuse
 fi

@@ -6,7 +6,10 @@ umask 077
 export LC_ALL=C
 exec 3>&1 2>/dev/null
 
-refuse() { printf 'RECOVERY_MAIL=REFUSED stage=%s\n' "$1" >&3; exit 1; }
+refuse() {
+  printf 'RECOVERY_MAIL=REFUSED stage=%s\n' "$1" >&3
+  exit 1
+}
 trap 'refuse runtime' ERR
 [[ $# == 9 ]] || refuse arguments
 trust=$1 candidate=$2 cutoff=$3 generation=$4 media=$5 handoff=$6 volatile=$7 target=$8 tools=$9

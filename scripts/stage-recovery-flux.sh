@@ -6,18 +6,25 @@ umask 077
 export LC_ALL=C
 exec 3>&1 2>/dev/null
 stage=target
-refuse() { printf 'RECOVERY_FLUX=REFUSED stage=%s\n' "$stage" >&3; exit 1; }
+refuse() {
+  printf 'RECOVERY_FLUX=REFUSED stage=%s\n' "$stage" >&3
+  exit 1
+}
 trap refuse ERR
-[[ $# == 6 || ( $# == 7 && ( "$7" == --check || "$7" == --verify-held ) ) ]] || refuse
+[[ $# == 6 || ($# == 7 && ("$7" == --check || "$7" == --verify-held)) ]] || refuse
 operation=${7:-}
 target=$1 generation=$2 candidate=$3 media=$4 target_config=$5 kubeconfig=$6
 [[ "$target" =~ ^dr-[a-z0-9][a-z0-9-]{0,62}$ && "$generation" =~ ^[a-f0-9]{64}$ &&
-   "$kubeconfig" == /* && -f "$kubeconfig" && ! -L "$kubeconfig" && -O "$kubeconfig" &&
-   $(stat -c '%a:%h' "$kubeconfig") == 600:1 && $(stat -f -c '%T' "$kubeconfig") == tmpfs ]] || refuse
+  "$kubeconfig" == /* && -f "$kubeconfig" && ! -L "$kubeconfig" && -O "$kubeconfig" &&
+  $(stat -c '%a:%h' "$kubeconfig") == 600:1 && $(stat -f -c '%T' "$kubeconfig") == tmpfs ]] || refuse
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
 expected_config=$(bash "$root/recovery-kubeconfig.sh" "$target_config" worker)
 [[ "$expected_config" == "$(<"$kubeconfig")" && $(jq -er '.target_id' "$target_config") == "$target" ]] || refuse
-digest() { local result; result=$(sha256sum <"$1") || return; printf '%s\n' "${result%% *}"; }
+digest() {
+  local result
+  result=$(sha256sum <"$1") || return
+  printf '%s\n' "${result%% *}"
+}
 regular() { [[ -f "$1" && ! -L "$1" && -s "$1" && $(stat -c '%s' "$1") -le "$2" ]]; }
 manifest="$candidate/generation.json"
 catalog="$candidate/platform-artifacts.json"
@@ -169,7 +176,7 @@ expect_denial() {
   local result
   if result=$("$@" 2>&1); then return 1; fi
   [[ "$result" == *'platform-recovery-flux-hold'* &&
-     "$result" == *'Platform recovery permits only the suspended root Kustomization'* ]]
+    "$result" == *'Platform recovery permits only the suspended root Kustomization'* ]]
 }
 verify_held() {
   api get --raw=/readyz >/dev/null || return 1

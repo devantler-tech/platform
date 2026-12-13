@@ -6,16 +6,23 @@ umask 077
 export LC_ALL=C
 exec 3>&1 2>/dev/null
 stage=configuration
-refuse() { printf 'RECOVERY_MIRROR=REFUSED stage=%s\n' "$stage" >&3; exit 1; }
+refuse() {
+  printf 'RECOVERY_MIRROR=REFUSED stage=%s\n' "$stage" >&3
+  exit 1
+}
 trap refuse ERR
 [[ $# == 6 ]] || refuse
 trust=$1 candidate=$2 generation=$3 media=$4 scratch=$5 destination=$6
 [[ "$generation" =~ ^[a-f0-9]{64}$ && "$destination" =~ ^127\.0\.0\.1:([1-9][0-9]{0,4})$ ]] || refuse
-(( BASH_REMATCH[1] >= 1024 && BASH_REMATCH[1] <= 65535 )) || refuse
+((BASH_REMATCH[1] >= 1024 && BASH_REMATCH[1] <= 65535)) || refuse
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
 private() { [[ "$1" == /* && -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' "$1") == 700 ]]; }
 regular() { [[ -f "$1" && ! -L "$1" && -O "$1" && -s "$1" ]]; }
-digest() { local result; result=$(sha256sum <"$1") || return; printf '%s\n' "${result%% *}"; }
+digest() {
+  local result
+  result=$(sha256sum <"$1") || return
+  printf '%s\n' "${result%% *}"
+}
 private "$scratch" && private "$media" && [[ ! -L "$media/blobs" && ! -L "$media/blobs/sha256" ]] || refuse
 
 stage=control

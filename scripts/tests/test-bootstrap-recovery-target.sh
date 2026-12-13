@@ -66,7 +66,11 @@ CONF
 cp -- "$public_signer" "$trust/signer.pem"
 cp -- "${public_signer%/*}/settings.json" "$trust/settings.json"
 git -C "$root" archive --format=tar HEAD ksail.prod.yaml talos >"$media/platform-source.tar"
-digest() { local result; result=$(sha256sum <"$1"); printf '%s\n' "${result%% *}"; }
+digest() {
+  local result
+  result=$(sha256sum <"$1")
+  printf '%s\n' "${result%% *}"
+}
 render="$root/scripts/render-recovery-ksail.sh"
 for path in "$temp/render-a" "$temp/render-b"; do
   [[ $(bash "$render" "$media/platform-source.tar" "$target" 10.77.0.0/24 6 "$path") == RECOVERY_KSAIL=RENDERED_PRIVATE ]]
@@ -126,12 +130,12 @@ sign "$temp/approver" "$runner/bootstrap.sig" "$runner/bootstrap.json"
 bootstrap() {
   printf '%064d\n' 0 | env "PATH=$temp/bin:$PATH" KUBECONFIG=synthetic-untrusted TALOSCONFIG=synthetic-untrusted \
     RECOVERY_HETZNER_CALLS_APPROVED="$1" bash "$root/scripts/bootstrap-recovery-target.sh" \
-      "$trust" "$temp/first" "$cutoff" "$media" "$runner" "$generation"
+    "$trust" "$temp/first" "$cutoff" "$media" "$runner" "$generation"
 }
 dispatch() {
   printf '%s\n' "$generation" | env "PATH=$temp/bin:$PATH" KUBECONFIG=synthetic-untrusted TALOSCONFIG=synthetic-untrusted \
     RECOVERY_HETZNER_CALLS_APPROVED="$1" RECOVERY_IMAGE_IMPORT_APPROVED="${2:-no}" bash "$root/scripts/recovery-request.sh" \
-      "$trust" "$temp/first" "$cutoff" "$media" "$runner" --run
+    "$trust" "$temp/first" "$cutoff" "$media" "$runner" --run
 }
 dispatch_refuses() {
   local expected=$1
@@ -195,7 +199,7 @@ mv -- "$runner/state/bootstrap" "$temp/held-journal"
 touch "$temp/provider/replace-csr"
 expect_fail REVIEW_REQUIRED yes
 [[ -s "$runner/state/bootstrap/generation.sha256" && ! -e "$runner/state/bootstrap/target.sha256" &&
-   ! -e "$volatile/bootstrap-$target" && -z $(find "$volatile" -maxdepth 1 -name '.bootstrap.*' -print) ]]
+  ! -e "$volatile/bootstrap-$target" && -z $(find "$volatile" -maxdepth 1 -name '.bootstrap.*' -print) ]]
 rm "$temp/provider/replace-csr"
 mv -- "$temp/provider/created" "$temp/created-csr"
 mv -- "$temp/provider/rbac" "$temp/rbac-csr"
@@ -211,7 +215,7 @@ jq -e --arg target "$target" --arg ca "$(base64 -w0 "$temp/provider/ca.pem")" '
     .kube_system_uid=="12345678-4321-4321-4321-1234567890ab" and .ca_pem==$ca
 ' "$created/target.json" >/dev/null
 [[ -s "$created/target-api/client.key" && -s "$created/restore-api/client.key" &&
-   ! -e "$created/kubeconfig" && ! -e "$created/talosconfig" && ! -e "$created/restore-api/kubeconfig" ]]
+  ! -e "$created/kubeconfig" && ! -e "$created/talosconfig" && ! -e "$created/restore-api/kubeconfig" ]]
 [[ $(wc -l <"$temp/provider/rbac") -eq 3 ]]
 [[ $(wc -l <"$temp/provider/created") -eq 1 ]]
 calls=$(wc -l <"$temp/provider/reads")
@@ -220,7 +224,7 @@ calls=$(wc -l <"$temp/provider/reads")
 [[ $(wc -l <"$temp/provider/reads") -eq "$calls" ]]
 lease="$created/image-api/talosconfig"
 [[ $(<"$lease") == 'synthetic limited Talos credential' && $(stat -f -c '%T' "$lease") == tmpfs &&
-   $(stat -c '%a:%h' "$lease") == 600:1 ]]
+$(stat -c '%a:%h' "$lease") == 600:1 ]]
 jq -ncjS --arg digest "$generation" --arg config "$(digest "$created/target.json")" --arg target "$target" \
   --arg start "$(date -u -d '1 minute ago' +'%Y-%m-%dT%H:%M:%SZ')" --arg end "$(date -u -d '10 minutes' +'%Y-%m-%dT%H:%M:%SZ')" '
   {operation:"import_recovery_images",schema:1,target_id:$target,generation_sha256:$digest,target_config_sha256:$config,
@@ -241,7 +245,7 @@ sign "$temp/approver" "$runner/images.sig" "$runner/images.json"
 cache="{\"status\":\"images_staged\",\"generation_sha256\":\"$generation\"}"
 [[ $(dispatch no yes 4<&-) == "$cache" && ! -e "$lease" && $(wc -l <"$temp/provider/image-imports") -eq 1 ]]
 [[ $(dispatch no yes 4<&-) == "$cache" && ! -e "$lease" && $(wc -l <"$temp/provider/image-imports") -eq 1 &&
-   $(wc -l <"$temp/provider/reads") -eq "$calls" ]]
+$(wc -l <"$temp/provider/reads") -eq "$calls" ]]
 mv -- "$created/image-api" "$created/held-image-api"
 dispatch_refuses "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\"}" no yes 4<&-
 mv -- "$created/held-image-api" "$created/image-api"

@@ -9,11 +9,11 @@ if [[ ${1:-} == --activator ]]; then
   mode=activation
   shift
 fi
-[[ ( "$mode" == bootstrap && $# == 5 ) || ( "$mode" == activation && $# == 7 ) ]] || exit 1
+[[ ("$mode" == bootstrap && $# == 5) || ("$mode" == activation && $# == 7) ]] || exit 1
 kubectl=$1 verifier=$2 admin_config=$3 target=$4 staged=$5
 [[ "$target" =~ ^dr-[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$ &&
-   "$staged" == /* && -d "$staged" && ! -L "$staged" && -O "$staged" &&
-   $(stat -c '%a' "$staged") == 700 && $(stat -f -c '%T' "$staged") == tmpfs ]] || exit 1
+  "$staged" == /* && -d "$staged" && ! -L "$staged" && -O "$staged" &&
+  $(stat -c '%a' "$staged") == 700 && $(stat -f -c '%T' "$staged") == tmpfs ]] || exit 1
 parent=${BASH_SOURCE[0]%/*}
 context="admin@$target"
 [[ "$mode" == bootstrap ]] || context="$target-worker"

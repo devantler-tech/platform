@@ -4,12 +4,15 @@ set +x
 set -euo pipefail
 export LC_ALL=C
 
-refuse() { printf '%s\n' 'RECOVERY_FLUX=REFUSED' >&2; exit 1; }
+refuse() {
+  printf '%s\n' 'RECOVERY_FLUX=REFUSED' >&2
+  exit 1
+}
 trap refuse ERR
 [[ $# == 6 ]] || refuse
 trust=$1 candidate=$2 cutoff=$3 generation=$4 media=$5 mirror=$6
 [[ "$generation" =~ ^[a-f0-9]{64}$ &&
-   "$mirror" =~ ^oci://[a-z0-9]+([.-][a-z0-9]+)*(:[0-9]{1,5})?(/[a-z0-9]+([._-][a-z0-9]+)*)+$ ]] || refuse
+  "$mirror" =~ ^oci://[a-z0-9]+([.-][a-z0-9]+)*(:[0-9]{1,5})?(/[a-z0-9]+([._-][a-z0-9]+)*)+$ ]] || refuse
 
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/.." && pwd -P 2>/dev/null) || refuse
 bash "$root/scripts/recovery-capsule.sh" preflight "$trust" "$candidate" "$cutoff" "$generation" "$media" \
