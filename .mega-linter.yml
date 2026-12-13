@@ -57,6 +57,12 @@ FILTER_REGEX_EXCLUDE: (megalinter-reports/.*|\.megalinter_github_conf/.*|\.agent
 # shfmt defaults to tabs. This repository's shell scripts are 2-space indented, and left to its
 # default shfmt retabbed all four of them — 610 changed lines in one script — and CI committed it.
 # Match the existing style instead of churning it.
+# Sourced libraries use .shlib and keep the shell syntax, formatting and duplication checks.
+ERROR_ON_MISSING_EXEC_BIT: true
+BASH_SHELLCHECK_FILE_EXTENSIONS: [".sh", ".bash", ".dash", ".ksh", ".shlib"]
+BASH_SHFMT_FILE_EXTENSIONS: [".sh", ".bash", ".dash", ".ksh", ".shlib"]
+COPYPASTE_JSCPD_ARGUMENTS: --formats-exts bash:shlib
+
 BASH_SHFMT_ARGUMENTS:
   - -i
   - "2"

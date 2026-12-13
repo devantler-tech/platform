@@ -309,7 +309,7 @@ jobs:
               - 'scripts/tests/test-setup-talosctl.sh'
               - '.github/scripts/setup-supply-chain-tools.sh'
               - 'scripts/tests/test-setup-supply-chain-tools.sh'
-              - '.github/scripts/release-asset-download.sh'
+              - '.github/scripts/release-asset-download.shlib'
               - 'scripts/tests/test-release-asset-download.sh'
               - '.github/actions/deploy-prod/action.yml'
               - '.github/workflows/dr-rebuild.yaml'
@@ -373,12 +373,12 @@ jobs:
               - 'scripts/tests/test-data-product-publisher-host.sh'
               - 'scripts/tests/test-data-product-rollout.sh'
               - 'scripts/tests/test-fixture-workers.sh'
-              - 'scripts/tests/lib/fixture-workers.lib.sh'
-              - 'scripts/tests/lib/helm-pull.lib.sh'
+              - 'scripts/tests/lib/fixture-workers.shlib'
+              - 'scripts/tests/lib/helm-pull.shlib'
               - 'scripts/tests/test-data-product-runtime-digests.sh'
               - 'scripts/verify-data-product-rollout.sh'
               - 'scripts/tests/test-oauth2-proxy-sso-redirects.sh'
-              - 'scripts/flux-render.lib.sh'
+              - 'scripts/flux-render.shlib'
               - 'scripts/tests/test-customer-login-navigation.sh'
               - 'scripts/tests/longhorn-ui-readonly/**'
               - 'scripts/tests/test-dex-theme-mount.sh'
@@ -764,7 +764,7 @@ jobs:
               - 'scripts/build-controller-helm.sh'
               - 'scripts/prepare-helm-render-input-capture.sh'
               # The rendering library both chart-rendering guards source (#4465).
-              - 'scripts/flux-render.lib.sh'
+              - 'scripts/flux-render.shlib'
               - 'scripts/render-helm-chart/**'
               # Both halves and the reviewed exception list, for the same reasons. The
               # guard renders charts with the renderer the two entries above build.
@@ -867,7 +867,7 @@ jobs:
               - 'ksail.prod.yaml'
               - 'ksail.yaml'
               - '.github/scripts/setup-talosctl.sh'
-              - '.github/scripts/release-asset-download.sh'
+              - '.github/scripts/release-asset-download.shlib'
               - 'scripts/validate-talos-kubernetes-compatibility/**'
               - '.github/actions/deploy-prod/**'
               - 'go.mod'
@@ -1032,7 +1032,7 @@ jobs:
       - name: 📦 Validate chart download retries
         timeout-minutes: 1
         run: |
-          shellcheck scripts/tests/lib/helm-pull.lib.sh scripts/tests/test-helm-pull-lib.sh
+          shellcheck scripts/tests/lib/helm-pull.shlib scripts/tests/test-helm-pull-lib.sh
           bash scripts/tests/test-helm-pull-lib.sh
 
       - name: 💾 Validate storage audit regressions
@@ -1986,7 +1986,7 @@ jobs:
           bash scripts/tests/test-data-product-controller-trial.sh
           shellcheck scripts/tests/test-data-product-publisher-host.sh
           bash scripts/tests/test-data-product-publisher-host.sh
-          shellcheck -x scripts/verify-data-product-rollout.sh scripts/tests/test-data-product-rollout.sh scripts/tests/lib/fixture-workers.lib.sh scripts/tests/test-fixture-workers.sh
+          shellcheck -x scripts/verify-data-product-rollout.sh scripts/tests/test-data-product-rollout.sh scripts/tests/lib/fixture-workers.shlib scripts/tests/test-fixture-workers.sh
           bash scripts/tests/test-fixture-workers.sh
           bash scripts/tests/test-data-product-rollout.sh
           shellcheck scripts/tests/test-data-product-runtime-digests.sh
@@ -2244,7 +2244,7 @@ jobs:
       - name: 🔐 Validate the shared release-asset download
         if: needs.changes.outputs.k8s == 'true'
         run: |
-          shellcheck .github/scripts/release-asset-download.sh scripts/tests/test-release-asset-download.sh
+          shellcheck .github/scripts/release-asset-download.shlib scripts/tests/test-release-asset-download.sh
           bash scripts/tests/test-release-asset-download.sh
 
       - name: 🔐 Exercise verified supply-chain tools
@@ -4087,7 +4087,7 @@ jobs:
 
       - name: 🧩 Validate the post-renderer guard
         run: |
-          shellcheck -x scripts/build-controller-helm.sh scripts/guard-controller-helm-profile.sh scripts/prepare-helm-render-input-capture.sh scripts/flux-render.lib.sh scripts/guard-helm-post-renderers.sh scripts/tests/test-guard-helm-post-renderers.sh
+          shellcheck -x scripts/build-controller-helm.sh scripts/guard-controller-helm-profile.sh scripts/prepare-helm-render-input-capture.sh scripts/flux-render.shlib scripts/guard-helm-post-renderers.sh scripts/tests/test-guard-helm-post-renderers.sh
           controller_helm="$RUNNER_TEMP/controller-helm"
           bash scripts/build-controller-helm.sh "$controller_helm"
           echo "CONTROLLER_HELM=$controller_helm" >> "$GITHUB_ENV"
@@ -4148,7 +4148,7 @@ jobs:
             k8s/clusters/local/kustomization.yaml \
             k8s/clusters/prod/bootstrap/config-map.yaml ksail.prod.yaml \
             scripts/tests/test-flux-operator-rendered-placement.sh \
-            scripts/flux-render.lib.sh scripts/build-controller-helm.sh \
+            scripts/flux-render.shlib scripts/build-controller-helm.sh \
             scripts/prepare-helm-render-input-capture.sh \
             scripts/render-helm-chart/go.mod scripts/render-helm-chart/go.sum)"
           if [[ -n "$changed_inputs" ]]; then
@@ -4176,7 +4176,7 @@ jobs:
             k8s/bases/components \
             k8s/clusters ksail.prod.yaml \
             scripts/tests/test-ksail-operator-rendered-placement.sh \
-            scripts/flux-render.lib.sh scripts/build-controller-helm.sh \
+            scripts/flux-render.shlib scripts/build-controller-helm.sh \
             scripts/prepare-helm-render-input-capture.sh \
             scripts/render-helm-chart/go.mod scripts/render-helm-chart/go.sum)"
           if [[ -n "$changed_inputs" ]]; then
@@ -4334,7 +4334,7 @@ jobs:
         # The fixture suite pulls no chart: a stand-in packages its fixture charts, and the
         # renderer built here renders them.
         run: |
-          shellcheck -x scripts/flux-render.lib.sh scripts/prepare-helm-render-input-capture.sh scripts/guard-pdb-selector-match.sh scripts/tests/test-guard-pdb-selector-match.sh
+          shellcheck -x scripts/flux-render.shlib scripts/prepare-helm-render-input-capture.sh scripts/guard-pdb-selector-match.sh scripts/tests/test-guard-pdb-selector-match.sh
           controller_helm="$RUNNER_TEMP/controller-helm"
           bash scripts/build-controller-helm.sh "$controller_helm"
           echo "CONTROLLER_HELM=$controller_helm" >> "$GITHUB_ENV"

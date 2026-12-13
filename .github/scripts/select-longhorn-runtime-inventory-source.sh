@@ -111,7 +111,7 @@ else
   esac
   checkout_git diff --quiet --no-ext-diff "$original" "$current" -- \
     .github/workflows/prepare-longhorn-v2-node.yaml \
-    .github/scripts/select-longhorn-runtime-inventory-source.sh .github/scripts/setup-talosctl.sh .github/scripts/release-asset-download.sh \
+    .github/scripts/select-longhorn-runtime-inventory-source.sh .github/scripts/setup-talosctl.sh .github/scripts/release-asset-download.shlib \
     scripts/verify-prod-recovery-source.sh \
     scripts/use-prod-stable-api-endpoint.sh \
     scripts/migrate-longhorn-v2 internal vendor go.mod go.sum go.work go.work.sum ${observation_input:+"$observation_input"} \
