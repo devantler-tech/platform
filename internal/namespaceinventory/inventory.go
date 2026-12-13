@@ -105,6 +105,7 @@ func ObserveEmailRecovery(ctx context.Context, client *http.Client, endpoint *ur
 
 const openBaoAuditRestoreNamespacePrefix = "openbao-audit-restore-"
 
+// RustFSReplayNamespacePrefix identifies a run-owned RustFS recovery namespace.
 const RustFSReplayNamespacePrefix = "lh-rustfs-replay-"
 
 // ObserveOpenBaoAuditReplay reads every served namespaced kind and the exact
