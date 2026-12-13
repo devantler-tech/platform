@@ -23,6 +23,15 @@ export RECOVERY_HETZNER_CALLS_APPROVED=no RECOVERY_AWS_CALLS_APPROVED=no RECOVER
 if enabled hetzner; then RECOVERY_HETZNER_CALLS_APPROVED=yes; fi
 if enabled aws; then RECOVERY_AWS_CALLS_APPROVED=yes; fi
 if enabled images; then RECOVERY_IMAGE_IMPORT_APPROVED=yes; fi
+unset RECOVERY_MIRROR_LOOPBACK
+mirror="$config/approve-mirror-loopback"
+if [[ -e "$mirror" || -L "$mirror" ]]; then
+  [[ -f "$mirror" && ! -L "$mirror" && $(stat -c '%u:%a:%s' "$mirror") =~ ^0:644:(15|16)$ ]] || refuse
+  IFS= read -r RECOVERY_MIRROR_LOOPBACK <"$mirror" || refuse
+  [[ "$RECOVERY_MIRROR_LOOPBACK" =~ ^127\.0\.0\.1:[1-9][0-9]{3,4}$ &&
+      $(stat -c '%s' "$mirror") == $((${#RECOVERY_MIRROR_LOOPBACK} + 1)) ]] || refuse
+  export RECOVERY_MIRROR_LOOPBACK
+fi
 
 request=(/bin/bash "$install/scripts/recovery-request.sh" "$incident/trust" "$incident/candidate"
   "$cutoff" "$incident/media" "$incident/runner" --run)

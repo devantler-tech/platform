@@ -313,6 +313,30 @@ if [[ -d /dev/shm && $(stat -f -c '%T' -- /dev/shm) == tmpfs ]]; then
   # Synthetic provider: inspect the execution environment at the KMS command
   # boundary, then refuse without a provider call or plaintext response.
   volatile=$(mktemp -d /dev/shm/recovery-capsule-test.XXXXXXXX)
+  # A signed generation that opts in must stop before provider operations
+  # when the write-side registry is unapproved or the media is unavailable.
+  mkdir -p "$temp/mirror-runner/state" "$temp/mirror-candidate" "$temp/mirror-trust"
+  cp -- "$trust/settings.json" "$trust/signer.pem" "$temp/mirror-trust/"
+  archive_sha=$(printf '%064d' 1)
+  jq -c --arg sha "$archive_sha" '.artifacts += [{kind:"oci",name:"mirror-oci-layout.tar",sha256:$sha}]' \
+    "$temp/first/platform-artifacts.json" >"$temp/mirror-candidate/platform-artifacts.json"
+  jq -cjS --arg sha "$(digest "$temp/mirror-candidate/platform-artifacts.json")" '.platform.artifact_closure_sha256=$sha' \
+    "$temp/first/generation.json" >"$temp/mirror-candidate/generation.json"
+  openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
+    -sign "$temp/signer" -out "$temp/mirror-candidate/generation.sig" "$temp/mirror-candidate/generation.json"
+  mirror_generation=$(digest "$temp/mirror-candidate/generation.json")
+  jq -cjS --arg sha "$mirror_generation" '.manifest_sha256=$sha' "$trust/checkpoint.json" >"$temp/mirror-trust/checkpoint.json"
+  jq -ncjS --arg tmp "$volatile" '{schema:1,target_id:"dr-mirror",aws_profile:"fixture",volatile_parent:$tmp}' \
+    >"$temp/mirror-runner/settings.json"
+  request_mirror() {
+    printf '%s\n' "$mirror_generation" | RECOVERY_MIRROR_LOOPBACK="$1" bash "$request_script" \
+      "$temp/mirror-trust" "$temp/mirror-candidate" "$cutoff" "$media" "$temp/mirror-runner" --run
+  }
+  if request_mirror '' >"$temp/mirror-result"; then exit 1; fi
+  [[ $(<"$temp/mirror-result") == '{"status":"refused","reason":"mirror_staging_approval_required"}' ]]
+  if request_mirror '127.0.0.1:5000' >"$temp/mirror-result"; then exit 1; fi
+  [[ $(<"$temp/mirror-result") == '{"status":"refused","reason":"mirror_staging_refused"}' ]]
+  [[ ! -e "$temp/mirror-runner/state/bootstrap" ]]
   printf '[profile fixture]\n' >"$temp/aws-config"
   cat >"$temp/bin/aws" <<'BASH'
 #!/usr/bin/env bash

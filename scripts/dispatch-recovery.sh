@@ -183,6 +183,16 @@ if [[ "$bootstrap" == target_staged ]]; then
   exit 0
 fi
 if exists "$staged"; then hold operator_review_required; fi
+mirror_mode=$(jq -ers '
+  select(length==1) | .[0] | .artifacts |
+  if any(.[]; .kind=="oci" and .name=="mirror-oci-layout.tar") then "offline" else "prepared" end
+' "$candidate/platform-artifacts.json") || refuse generation_unavailable_or_unverified
+if [[ "$mirror_mode" == offline ]]; then
+  [[ -n ${RECOVERY_MIRROR_LOOPBACK:-} ]] || refuse mirror_staging_approval_required
+  result=$(bash "$root/stage-recovery-mirror.sh" "$trust" "$candidate" "$generation" "$media" "$volatile" \
+    "$RECOVERY_MIRROR_LOOPBACK" </dev/null 3>&- 4<&- 8>&-) || refuse mirror_staging_refused
+  [[ "$result" == RECOVERY_MIRROR=SEEDED_AND_VERIFIED ]] || refuse worker_receipt
+fi
 if approval bootstrap; then
   [[ ${RECOVERY_HETZNER_CALLS_APPROVED:-} == yes ]] || refuse bootstrap_provider_approval_required
   if ! ( : <&4 ) 2>/dev/null; then refuse bootstrap_credential_unavailable; fi

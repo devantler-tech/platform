@@ -33,7 +33,7 @@ rebuild tests whether the mirror can actually serve that graph.
 
 | Status | Runner state |
 | --- | --- |
-| `bootstrap_verified` | Complete offline admission passed. With a signed bootstrap permit, provider approval and the private credential handoff, the next request can create the isolated target. |
+| `bootstrap_verified` | Offline admission passed. For a generation with a registry archive, the runner also populated and verified the approved local registry. With a signed bootstrap permit, provider approval and the private credential handoff, the next request can create the isolated target. |
 | `target_staged` | Native bootstrap finished and its target descriptor matches the durable journal. Publish the approved image permit for a managed image handoff. Targets with externally prepared images can proceed with the restore permit and AWS approval. |
 | `images_staged` | The exact restore images are recorded on the admitted worker and the short-lived Talos credential has been removed. With managed storage, the same receipt binds both verified encrypted claims. Publish the restore permit and AWS approval to proceed. |
 | `restored_held` | OpenBao and mail readbacks passed. The root is suspended. A separate activation permit is required to start a private batch. |
@@ -75,6 +75,56 @@ when the bootstrap credential is absent after staging.
 
 The existing offline admission and explicit stage commands remain
 available to the incident operator for inspection and break-glass.
+
+## Rebuild the recovery registry from the generation
+
+The generation can carry a standard OCI image-layout tar archive. Use the
+same signed mirror host and repository paths in the schema 2 Flux package
+and in the catalogue's `image` entries. The root manifest, Flux operator,
+four Flux controllers, and every digest-qualified image recorded for
+that registry must be in the archive. Include the root's key-signed
+Cosign bundle as an OCI referrer.
+
+While the source is available, copy the exact root digest and its
+referrers into an owner-only layout. Repeat for each digest-qualified
+image in the catalogue, using its digest hex as the layout tag. Use the
+digest-qualified references reviewed for this generation.
+
+```sh
+oras cp --recursive --to-oci-layout "$ROOT_REFERENCE" "$LAYOUT:root"
+oras cp --recursive --to-oci-layout "$IMAGE_REFERENCE" "$LAYOUT:${IMAGE_REFERENCE##*:}"
+tar -cf "$ARCHIVE" -C "$LAYOUT" oci-layout index.json blobs
+```
+
+Store the archive as `blobs/sha256/<sha256>` and catalogue it as
+`{kind:"oci",name:"mirror-oci-layout.tar",sha256:"…"}`. Also pin the exact
+runner binaries as `tool` entries named `oras` and `cosign`. Exercise
+the archive against an empty registry before signing and promoting the
+generation. Keep a complete copy of the media off-platform under the same
+retention procedure as the generation. [ORAS OCI layout copy](https://oras.land/docs/commands/oras_cp/)
+
+On the approved independent runner, use a dedicated OCI Distribution
+registry with its own filesystem-backed storage, deletion and garbage
+collection disabled during the incident, and a write listener bound
+only to `127.0.0.1` on a dedicated unprivileged port. The listener is
+private to the recovery host. Serve the same storage to the isolated
+target over private TLS at the signed mirror name. Restrict that
+listener to `GET` and `HEAD`, and verify that the target can resolve
+the name and trust its certificate through infrastructure available
+during the outage. Keep the registry and its files independent of the
+failed cluster. [Distribution registry configuration](https://distribution.github.io/distribution/about/configuration/)
+
+To authorize writes to this local registry, the runner admin installs
+`/etc/platform-recovery/approve-mirror-loopback` as a root-owned
+`0644` file with one newline-terminated address such as
+`127.0.0.1:5000`. The usual digest request then verifies the archive
+and tools, copies by digest, reads back each manifest and checks the
+root's Cosign signature with the archived public key before target
+bootstrap. The runner repeats these content-addressed operations safely
+before a retry. The agent supplies no registry address, registry
+password, or signing key. A missing approval or failed verification
+stops that generation before provider operations. Generations without
+the archive keep the prepared-mirror path.
 
 ## Authorize one isolated restore
 
@@ -963,6 +1013,13 @@ legacy Cosign signature on synthetic OCI artifacts in a disposable local
 registry with external verification traffic blocked. It refused an
 unsigned digest and a wrong key. The Linux executor fixture also refused
 a replaced verification key before starting OpenBao.
+The mirror worker ran on Linux with ORAS 1.4.0 and Cosign 3.1.6 to rebuild a signed
+synthetic Flux root and five synthetic bootstrap artifacts in disposable
+Distribution 3 registries. It read back the exact digests, could repeat the
+copy and refused a changed archive, an invalid write destination and a
+wrong verification key. The pinned Flux verifier accepted the key-signed
+bundle from the rebuilt registry with external verification traffic
+blocked. The rehearsal covered registry transfer and signature verification.
 Keep the existing paths available while the owners review and approve these
 remaining checks.
 
@@ -978,6 +1035,10 @@ remaining checks.
 - Verify the approved archive rejects overwrite and premature removal. Read
   back every artifact from the archive and independently verify the second
   complete copy outside Cloudflare.
+- Use the prepared offline media to start the real isolated Talos target
+  with public registries unavailable. Verify image and chart closure,
+  private name resolution and TLS, read-only client access, cache
+  persistence, registry replacement, and the complete native Flux startup.
 - In an isolated restore, open the exact approved capsule and its bound
   OpenBao lock. Restore the Raft snapshot, open Kopia read-only, and verify
   the catalog-bound mail backup before any cutover. Prove the same readback

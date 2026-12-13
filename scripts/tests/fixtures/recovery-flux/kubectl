@@ -47,7 +47,8 @@ if [[ "$3" == --context ]]; then
         select(.metadata==$previous[0].metadata and .spec==$previous[0].spec and
           .status.conditions==[{type:"Approved",status:"True",reason:"IsolatedRecoveryBootstrap"}])')
       jq -er '.spec.request' <<<"$approved" | base64 -d >"$fixture/$role.csr"
-      [[ $(openssl req -in "$fixture/$role.csr" -verify -noout -subject -nameopt RFC2253 2>/dev/null) == "subject=CN=$subject" ]]
+      openssl req -in "$fixture/$role.csr" -verify -noout >/dev/null 2>&1
+      [[ $(openssl req -in "$fixture/$role.csr" -noout -subject -nameopt RFC2253) == "subject=CN=$subject" ]]
       date -u -d '30 minutes' +%s >"$fixture/$role-expiry"
       jq -ce --arg cert "$(printf 'synthetic %s certificate\n' "$role" | base64 -w0)" \
         '.status.certificate=$cert' <<<"$approved" >"$fixture/$role-csr.json" ;;
