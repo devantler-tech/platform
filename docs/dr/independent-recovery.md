@@ -1572,8 +1572,20 @@ digest-qualified index reference without pulling.
 A local gRPC fixture checked the Talos import and readback boundary. The
 Linux dispatcher fixture exercised issuance, CA mismatch refusal, removal
 after a successful import and a duplicate request without a second import.
-The real Talos API, cache retention through reboot, and Kubernetes Pod
-startup from that cache still need an isolated runner rehearsal.
+A clean two-node Docker rehearsal used Talos v1.13.12 and Kubernetes v1.36.4.
+The native Talos API issued the short-lived image credential. The recovery
+importer sent a synthetic OCI image to the worker using a permit signed by a
+separate fixture approver. The original request and replay verified the
+same digest-qualified cache entry. A Kubernetes Pod started from that entry
+with image pulls disabled and returned the expected synthetic readback.
+A second clean cluster repeated the cache proof and checked the native
+Kubernetes exec handoff. A restricted Pod confirmed its own UID and tmpfs
+mount before reading synthetic bytes from stdin. It refused a wrong UID and
+its container logs stayed empty. Local cleanup removed both clusters and
+their networks.
+The Hetzner rehearsal still covers AMD64 restore images, encrypted storage
+and cache retention through reboot.
+[Talos in Docker](https://docs.siderolabs.com/talos/v1.13/platform-specific-installations/local-platforms/docker)
 Pinned Talos 1.13.12 accepted both rendered volume documents on a synthetic
 worker configuration in strict cloud-mode validation. The storage fixture
 exercised the no-reboot Talos invocation and
