@@ -1299,8 +1299,10 @@ remaining checks.
   Confirm the trigger account cannot read the credential handoff or obtain
   EC2 credentials from instance metadata, and the worker can assume only
   the authorized restore role.
-- Verify the approved archive rejects overwrite and premature removal. Read
-  back every artifact from the archive and independently verify the second
+- Prove that the archive preserves approved versions after a newer version
+  is written and refuses premature deletion of a retained version. Use a
+  separately approved test prefix and retention window for this check.
+  Read back every approved version and independently verify the second
   complete copy outside Cloudflare.
   From a clean runner, prove it reads the signed S3 versions using only the
   archive role and that reading the current object version or decrypting a

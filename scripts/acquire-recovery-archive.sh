@@ -68,7 +68,8 @@ jq -e --arg digest "$generation" '
         (.value | keys==["bytes","sha256","version_id"] and
           (.bytes | type=="number" and .==floor and .>0 and .<=5497558138880) and
           (.sha256|matches("\\A[a-f0-9]{64}\\z")) and
-          (.version_id|matches("\\A[A-Za-z0-9_+=./~-]{1,1024}\\z") and .!="null"))))
+          (.version_id | type=="string" and (utf8bytelength>=1 and utf8bytelength<=1024) and .!="null" and
+            (explode | all(.>=32 and .!=127))))))
 ' "$index" >/dev/null || fail
 
 cache="$runner/archive"
@@ -101,8 +102,9 @@ body_matches() {
 fetch() {
   local path=$1 limit=$2 bytes sha version response destination
   destination="$partial/$path"
-  IFS=$'\t' read -r bytes sha version < <(jq -er --arg path "$path" \
-    '.objects[$path] | [.bytes,.sha256,.version_id] | @tsv' "$index") || return 1
+  IFS=$'\t' read -r bytes sha < <(jq -er --arg path "$path" \
+    '.objects[$path] | [.bytes,.sha256] | @tsv' "$index") || return 1
+  version=$(jq -er --arg path "$path" '.objects[$path].version_id' "$index") || return 1
   ((bytes <= limit)) || return 1
   if body_matches "$destination" "$bytes" "$sha"; then return 0; fi
   if [[ -e "$destination" || -L "$destination" ]]; then
@@ -111,7 +113,7 @@ fetch() {
   incoming="$partial/.incoming"
   response=$("${aws_env[@]}" aws --profile recovery-archive --region "$region" --no-cli-pager --no-cli-auto-prompt \
     --output json --cli-connect-timeout 8 --cli-read-timeout 30 s3api get-object \
-    --bucket "$bucket" --expected-bucket-owner "$owner" --key "generations/$generation/$path" --version-id "$version" \
+    --bucket "$bucket" --expected-bucket-owner "$owner" --key "generations/$generation/$path" --version-id="$version" \
     --range "bytes=0-$((bytes - 1))" "$incoming" 3>&-) || return 1
   jq -e --arg version "$version" --argjson bytes "$bytes" --arg range "bytes 0-$((bytes - 1))/$bytes" '
     .VersionId==$version and .ContentLength==$bytes and .ContentRange==$range

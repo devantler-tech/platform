@@ -25,7 +25,7 @@ jq -ncjS --arg volatile "$volatile" '{schema:1,target_id:"dr-archive",aws_profil
   find candidate media -type f -print | sort | while IFS= read -r path; do
     hash=$(sha256sum <"$path")
     jq -nc --arg path "$path" --arg sha "${hash%% *}" --argjson bytes "$(stat -c '%s' "$path")" \
-      '{key:$path,value:{bytes:$bytes,sha256:$sha,version_id:"fixture-v1"}}'
+      '{key:$path,value:{bytes:$bytes,sha256:$sha,version_id:"--fixture-é+%"}}'
   done
 ) | jq -scjS --arg gen "$generation" '
   {schema:1,generation_sha256:$gen,region:"eu-west-1",bucket:"fixture-recovery-archive",bucket_owner:"123456789012",
@@ -54,18 +54,18 @@ if [[ "$*" == --version ]]; then printf '%s\n' aws-cli/2.fixture; exit; fi
 '--expected-bucket-owner 123456789012 --key '* ]]
 key=${20}
 prefix="generations/$(<"$fixture/generation")/"
-[[ "$key" == "$prefix"* && "${21}" == --version-id && "${22}" == fixture-v1 && "${23}" == --range ]]
+[[ "$key" == "$prefix"* && "${21}" == '--version-id=--fixture-é+%' && "${22}" == --range ]]
 relative="${key#"$prefix"}"
 [[ -f "$fixture/$relative" ]]
 size=$(stat -c '%s' "$fixture/$relative")
-[[ "${24}" == "bytes=0-$((size-1))" && "${25}" == */.incoming ]]
+[[ "${23}" == "bytes=0-$((size-1))" && "${24}" == */.incoming ]]
 printf '%s\n' "$relative" >>"$fixture/reads"
-cp -- "$fixture/$relative" "${25}"
-version=fixture-v1
+cp -- "$fixture/$relative" "${24}"
+version=--fixture-é+%
 if [[ "$relative" == candidate/kopia-repository.tar ]]; then
   if [[ -f "$fixture/interrupt" ]]; then exit 9; fi
   if [[ -f "$fixture/wrong-version" ]]; then version=unexpected-version; fi
-  if [[ -f "$fixture/wrong-bytes" ]]; then printf x | dd of="${25}" bs=1 conv=notrunc status=none; fi
+  if [[ -f "$fixture/wrong-bytes" ]]; then printf x | dd of="${24}" bs=1 conv=notrunc status=none; fi
 fi
 jq -nc --arg version "$version" --argjson size "$size" --arg range "bytes 0-$((size-1))/$size" \
   '{VersionId:$version,ContentLength:$size,ContentRange:$range}'
