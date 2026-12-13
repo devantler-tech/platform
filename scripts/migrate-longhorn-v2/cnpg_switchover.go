@@ -26,6 +26,7 @@ type umamiV2Promotion struct {
 	PreviousState        postgresState
 	Generation           uint64
 	PreviousTargetSince  string
+	StreamingRecovery    *cnpgRecordedStreamingRecovery `json:",omitempty"`
 }
 
 type umamiV2PromotionRecord struct {
@@ -150,6 +151,7 @@ func sameUmamiPromotionWitness(first, latest umamiV2Promotion) bool {
 		first.Database == latest.Database && first.Previous == latest.Previous &&
 		first.OriginalClaim == latest.OriginalClaim && first.OldPV == latest.OldPV && first.OriginalVolume == latest.OriginalVolume &&
 		sameProviderCNPGOriginal(first.OriginalProvider, latest.OriginalProvider) &&
+		sameCNPGStreamingRecovery(first.StreamingRecovery, latest.StreamingRecovery) &&
 		first.Generation == latest.Generation && first.PreviousTargetSince == latest.PreviousTargetSince &&
 		reflect.DeepEqual(first.Standbys, latest.Standbys)
 }
@@ -206,6 +208,9 @@ func promoteRecordedUmamiWriter(ctx context.Context, c client, source string, jo
 	targetStorage, err := readCNPGV2Standby(ctx, c, fresh, target, disks)
 	if err != nil || !reflect.DeepEqual(targetStorage, witness.Standbys[target]) {
 		return errors.New("the selected Umami writer's V2 storage changed before promotion")
+	}
+	if err := verifyRecordedCNPGStreamingRecovery(ctx, c, fresh, database, witness.StreamingRecovery, disks); err != nil {
+		return err
 	}
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
 		return err
@@ -309,7 +314,13 @@ func waitForUmamiV2Primary(ctx context.Context, c client, source, target string,
 		if err := verifyUmamiTimeline(ctx, c, current.Cluster, pods[target], witness.PreviousState, current.States[target]); err != nil {
 			return err
 		}
-		return verifyUmamiWriterService(ctx, c, current.Cluster, pods[target])
+		if err := verifyUmamiWriterService(ctx, c, current.Cluster, pods[target]); err != nil {
+			return err
+		}
+		if err := verifyRecordedCNPGStreamingRecovery(ctx, c, current, database, witness.StreamingRecovery, disks); err != nil {
+			return errors.Join(errReadinessTerminal, err)
+		}
+		return nil
 	})
 }
 
@@ -326,7 +337,7 @@ func runCNPGV2Switchover(ctx context.Context, c client, database cnpgSource, sou
 		return err
 	}
 	activation := temporaryV2Activation{c: c, source: source, owner: run, pools: c.inventoryPools}
-	storage, err := activation.rebindCNPGStandbyArchiveStorage(ctx, database, before, true)
+	storage, err := activation.rebindCNPGStandbyArchiveStorage(ctx, database, before, true, nil)
 	if err != nil {
 		return err
 	}
@@ -335,12 +346,13 @@ func runCNPGV2Switchover(ctx context.Context, c client, database cnpgSource, sou
 		return err
 	}
 	if prior != nil {
-		return resumeCNPGV2Promotion(ctx, c, database, source, run, previous, target, before, prior, storage.Disks)
+		return resumeCNPGV2Promotion(ctx, c, database, source, run, previous, target, before, prior, storage)
 	}
 	first, err := observeUmamiV2Promotion(ctx, c, before, previous, target, storage.Disks)
 	if err != nil {
 		return err
 	}
+	first.StreamingRecovery = storage.streamingRecovery
 	latest, err := observeCNPGMigration(ctx, c, database.Name, source)
 	if err != nil {
 		return err
@@ -349,8 +361,12 @@ func runCNPGV2Switchover(ctx context.Context, c client, database cnpgSource, sou
 		return err
 	}
 	retained, err := observeUmamiV2Promotion(ctx, c, latest, previous, target, storage.Disks)
+	retained.StreamingRecovery = first.StreamingRecovery
 	if err != nil || !sameUmamiPromotionWitness(first, retained) {
 		return errors.New("the witnessed source or standby storage changed before promotion")
+	}
+	if err := verifyRecordedCNPGStreamingRecovery(ctx, c, latest, database, retained.StreamingRecovery, storage.Disks); err != nil {
+		return err
 	}
 	record := umamiV2PromotionRecord{Source: source, Run: run, Target: target, Witness: retained}
 	intent, err := json.Marshal(record)

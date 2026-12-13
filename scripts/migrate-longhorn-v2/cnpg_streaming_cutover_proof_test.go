@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -181,6 +182,80 @@ func TestCNPGStreamingCutoverRequiresTheExactCompletedRecovery(t *testing.T) {
 			got, err := bindCNPGStreamingCutoverProof(cm, database, cluster, primary)
 			if (err == nil) != (trial.change == nil) || err == nil && (got.Run != run || got.Resources["backup"] != backup) {
 				t.Fatalf("unexpected proof admission: %v", err)
+			}
+			if trial.change != nil {
+				return
+			}
+			bound := captureCNPGStreamingRecovery(cm)
+			if !validCNPGRecordedStreamingRecovery(database, &bound) ||
+				!sameCNPGStreamingRecovery(&bound, &bound) {
+				t.Fatal("the completed recovery was not bound to its journal")
+			}
+			missingBackup := errors.New("the recorded retained backup claim is absent")
+			backupReads := 0
+			c := client{context: "admin@prod", cnpgStreamingCutover: database,
+				run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+					if data == nil && program == "gh" && slices.Equal(args, []string{"api", "repos/devantler-tech/platform/actions/runs/" + run + "/attempts/1"}) {
+						return json.Marshal(object{"id": 49044444444, "status": "completed", "conclusion": "success",
+							"head_sha": source, "head_branch": "main", "event": "workflow_dispatch", "run_attempt": 1,
+							"path": ".github/workflows/prepare-longhorn-v2-node.yaml"})
+					}
+					if data == nil && program == "kubectl" && len(args) >= 5 && args[2] == "get" {
+						switch args[3] {
+						case "configmap":
+							return json.Marshal(cm)
+						case "persistentvolumeclaim":
+							if args[4] == backup.Name {
+								backupReads++
+								return nil, missingBackup
+							}
+						case "persistentvolume":
+							if args[4] == "pvc-"+backup.UID {
+								return []byte("{}"), nil
+							}
+						}
+					}
+					t.Fatalf("unexpected native proof read or a write: %s %v", program, args)
+					return nil, nil
+				}}
+			observation := cnpgObservation{
+				Cluster: object{"metadata": object{"name": name, "namespace": ns, "uid": cluster.UID},
+					"status": object{"currentPrimary": name + "-1"}},
+				States: map[string]postgresState{name + "-1": primary}, streamingCutover: true,
+			}
+			if err := verifyRecordedCNPGStreamingRecovery(t.Context(), c, observation, database, &bound, nil); !errors.Is(err, missingBackup) || backupReads != 1 {
+				t.Fatalf("terminal proof must read and reject the missing retained backup, got %v after %d reads", err, backupReads)
+			}
+			for _, change := range []func(){
+				func() { valueObject(cm, "metadata")["uid"] = "55000000-0000-0000-0000-000000000013" },
+				func() {
+					valueObject(cm, "metadata")["uid"] = bound.Journal.UID
+					replacement := r.Resources["replay-longhorn"]
+					replacement.UID = "55000000-0000-0000-0000-000000000014"
+					r.Resources["replay-longhorn"] = replacement
+					replacementRecord, err := json.Marshal(r)
+					if err != nil {
+						t.Fatal(err)
+					}
+					valueObject(cm, "data")["record"] = string(replacementRecord)
+				},
+			} {
+				change()
+				if _, err := bindCNPGStreamingCutoverProof(cm, database, cluster, primary); err != nil {
+					t.Fatalf("the independently valid replacement proof should pass its own validation: %v", err)
+				}
+				current := captureCNPGStreamingRecovery(cm)
+				if sameCNPGStreamingRecovery(&bound, &current) {
+					t.Fatal("an existing cutover accepted a replacement recovery binding")
+				}
+				if err := verifyRecordedCNPGStreamingRecovery(t.Context(), c, observation, database, &bound, nil); !errors.Is(err, errCNPGStreamingCutoverProof) || backupReads != 1 {
+					t.Fatalf("terminal proof accepted or followed a replaced journal: %v", err)
+				}
+			}
+			if validCNPGRecordedStreamingRecovery(database, nil) ||
+				validCNPGRecordedStreamingRecovery(cnpgSource{Namespace: "kagent", Name: "kagent-db"}, &bound) ||
+				!validCNPGRecordedStreamingRecovery(cnpgSource{Namespace: "umami", Name: "umami-db"}, nil) {
+				t.Fatal("the recovery binding must be mandatory only for, and scoped to, the selected streaming database")
 			}
 		})
 	}

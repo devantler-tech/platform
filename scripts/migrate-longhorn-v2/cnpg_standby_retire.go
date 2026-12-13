@@ -126,7 +126,7 @@ func verifyUmamiSpareBeforeRetirement(ctx context.Context, journal *umamiStandby
 		return err
 	}
 	activation := temporaryV2Activation{c: journal.c, source: executor.Source, owner: executor.Run, pools: journal.c.inventoryPools}
-	qualified, err := activation.rebindCNPGStandbyArchiveStorage(ctx, database, observation, true)
+	qualified, err := activation.rebindCNPGStandbyArchiveStorage(ctx, database, observation, true, record.Original.StreamingRecovery)
 	if err != nil {
 		return err
 	}

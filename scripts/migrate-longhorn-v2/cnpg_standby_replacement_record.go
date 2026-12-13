@@ -137,6 +137,7 @@ func validUmamiOriginalReplacement(record umamiStandbyReplacementRecord) bool {
 	namespace, database := profile.Source.Namespace, profile.Source.Name
 	name := witness.Consumer.Name
 	if !admitted || record.Version != 1 || !validBenchmarkOwner(record.Run, record.Source) ||
+		!validCNPGRecordedStreamingRecovery(profile.Source, witness.StreamingRecovery) ||
 		record.Primary.Name == name || record.Primary.Name == witness.Spare.Pod.Name ||
 		witness.Consumer.Namespace != namespace || record.Primary.Namespace != namespace ||
 		witness.Claim.Name != name || witness.Claim.Namespace != namespace ||

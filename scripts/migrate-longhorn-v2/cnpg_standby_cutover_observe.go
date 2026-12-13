@@ -56,7 +56,7 @@ func observeCNPGStandbyCutover(ctx context.Context, c client, source string, dat
 		return cnpgStandbyCutover{}, err
 	}
 	activation := temporaryV2Activation{c: c, source: source, owner: os.Getenv("GITHUB_RUN_ID"), pools: c.inventoryPools}
-	qualified, err := activation.rebindCNPGStandbyArchiveStorage(ctx, database, before, true)
+	qualified, err := activation.rebindCNPGStandbyArchiveStorage(ctx, database, before, true, nil)
 	if err != nil {
 		return cnpgStandbyCutover{}, err
 	}
@@ -117,16 +117,19 @@ func observeCNPGStandbyCutover(ctx context.Context, c client, source string, dat
 		return cnpgStandbyCutover{}, err
 	}
 	result.Spare = spareAfter
+	result.StreamingRecovery = qualified.streamingRecovery
 	return result, nil
 }
 
-func (a temporaryV2Activation) rebindCNPGStandbyArchiveStorage(ctx context.Context, database cnpgSource, observation cnpgObservation, needsCapacity bool) (cnpgStorageEnvironment, error) {
+func (a temporaryV2Activation) rebindCNPGStandbyArchiveStorage(ctx context.Context, database cnpgSource, observation cnpgObservation,
+	needsCapacity bool, expected *cnpgRecordedStreamingRecovery,
+) (cnpgStorageEnvironment, error) {
 	if database.Name != "" && cnpgStreamingRecoveryDatabaseSource(database.Name) == database {
-		return a.rebindCNPGStreamingCutoverStorage(ctx, database, observation, needsCapacity)
+		return a.rebindCNPGStreamingCutoverStorage(ctx, database, observation, needsCapacity, expected)
 	}
 	c := a.c
 	refused := errors.New("the completed V2 backup recovery for this database is unverified")
-	if !knownCNPGArchiveSource(database.Namespace, database.Name) ||
+	if expected != nil || !knownCNPGArchiveSource(database.Namespace, database.Name) ||
 		text(observation.Cluster, "metadata", "namespace") != database.Namespace ||
 		text(observation.Cluster, "metadata", "name") != database.Name {
 		return cnpgStorageEnvironment{}, refused

@@ -13,6 +13,8 @@ type cnpgStorageEnvironment struct {
 	Activation benchmarkResource
 	Targets    map[string]temporaryV2Binding
 	Disks      []cnpgRecoveryDiskBinding
+
+	streamingRecovery *cnpgRecordedStreamingRecovery
 }
 
 // Confirm the archived identity against an already qualified live environment.

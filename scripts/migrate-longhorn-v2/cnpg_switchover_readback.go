@@ -26,6 +26,7 @@ func bindCNPGPromotionRecord(database cnpgSource, journal object, previous, targ
 	executor, source := record.executor()
 	if err != nil || !known || string(encoded) != raw || record.Target != target || witness.Previous.Name != previous ||
 		cnpgPromotionSource(witness.Database) != database ||
+		!validCNPGRecordedStreamingRecovery(database, witness.StreamingRecovery) ||
 		witness.Previous == witness.Standbys[target].Pod || witness.Standbys[target].Pod.Name != target || len(witness.Standbys) != profile.Instances-1 ||
 		witness.Generation == 0 || stampErr != nil || !validBenchmarkOwner(executor, source) ||
 		(record.RetryRun == "") != (record.RetrySource == "") ||
@@ -44,11 +45,15 @@ func bindCNPGPromotionRecord(database cnpgSource, journal object, previous, targ
 	return record, nil
 }
 
-func resumeCNPGV2Promotion(ctx context.Context, c client, database cnpgSource, source, run, previous, target string, observation cnpgObservation, journal object, disks []cnpgRecoveryDiskBinding) error {
+func resumeCNPGV2Promotion(ctx context.Context, c client, database cnpgSource, source, run, previous, target string, observation cnpgObservation, journal object, storage cnpgStorageEnvironment) error {
 	record, err := bindCNPGPromotionRecord(database, journal, previous, target)
 	if err != nil {
 		return err
 	}
+	if !sameCNPGStreamingRecovery(record.Witness.StreamingRecovery, storage.streamingRecovery) {
+		return errCNPGStreamingCutoverProof
+	}
+	disks := storage.Disks
 	prior, priorSource := record.executor()
 	if run == record.Run || run == prior || benchmarkIdentity(observation.Cluster) != record.Witness.Database {
 		return errors.New("the previous Umami switchover run or cluster is unverified")
@@ -66,6 +71,7 @@ func resumeCNPGV2Promotion(ctx context.Context, c client, database cnpgSource, s
 		return errors.New("the prior switchover could have changed the original writer")
 	}
 	witness, err := observeUmamiV2Promotion(ctx, c, observation, previous, target, disks)
+	witness.StreamingRecovery = record.Witness.StreamingRecovery
 	if err != nil || !sameUmamiPromotionWitness(record.Witness, witness) {
 		return errors.New("the original writer or V2 standby proof changed before retry")
 	}

@@ -2,11 +2,38 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 )
 
 var errCNPGStreamingCutoverProof = errors.New("the exact retained PostgreSQL streaming recovery is unverified")
+
+type cnpgRecordedStreamingRecovery struct {
+	Journal      benchmarkResource
+	RecordSHA256 string
+}
+
+func captureCNPGStreamingRecovery(cm object) cnpgRecordedStreamingRecovery {
+	digest := sha256.Sum256([]byte(text(cm, "data", "record")))
+	return cnpgRecordedStreamingRecovery{Journal: benchmarkIdentity(cm), RecordSHA256: hex.EncodeToString(digest[:])}
+}
+
+func validCNPGRecordedStreamingRecovery(database cnpgSource, expected *cnpgRecordedStreamingRecovery) bool {
+	if database.Name == "" || cnpgStreamingRecoveryDatabaseSource(database.Name) != database {
+		return expected == nil
+	}
+	return expected != nil && retentionDigest.MatchString(expected.RecordSHA256) &&
+		stageResourceMatches(expected.Journal, "lh-cnpg-stream-"+database.Name, cnpgStreamingRecoveryJournalNamespace)
+}
+
+func sameCNPGStreamingRecovery(expected, actual *cnpgRecordedStreamingRecovery) bool {
+	if expected == nil || actual == nil {
+		return expected == actual
+	}
+	return *expected == *actual
+}
 
 func cnpgStreamingRecoveryDatabaseSource(name string) cnpgSource {
 	switch name {
@@ -69,27 +96,44 @@ func bindCNPGStreamingCutoverProof(cm object, database cnpgSource, cluster bench
 	return record, nil
 }
 
-func (a temporaryV2Activation) rebindCNPGStreamingCutoverStorage(ctx context.Context, database cnpgSource, observation cnpgObservation, needsCapacity bool) (cnpgStorageEnvironment, error) {
-	var zero cnpgStorageEnvironment
-	c := a.c
+func readCNPGStreamingCutoverJournal(ctx context.Context, c client, database cnpgSource, observation cnpgObservation,
+	expected *cnpgRecordedStreamingRecovery,
+) (cnpgStreamingRecoveryJournal, cnpgRecordedStreamingRecovery, error) {
+	var zero cnpgStreamingRecoveryJournal
+	var noProof cnpgRecordedStreamingRecovery
 	if c.context != "admin@prod" || c.cnpgStreamingCutover != database || !observation.streamingCutover {
-		return zero, errCNPGStreamingCutoverProof
+		return zero, noProof, errCNPGStreamingCutoverProof
 	}
 	cm, err := c.get(ctx, "configmap", cnpgStreamingRecoveryJournalNamespace, "lh-cnpg-stream-"+database.Name, false)
 	if err != nil {
-		return zero, err
+		return zero, noProof, err
 	}
 	primaryName := text(observation.Cluster, "status", "currentPrimary")
 	primary := observation.States[primaryName]
 	record, err := bindCNPGStreamingCutoverProof(cm, database, benchmarkIdentity(observation.Cluster), primary)
 	if err != nil {
-		return zero, err
+		return zero, noProof, err
+	}
+	bound := captureCNPGStreamingRecovery(cm)
+	if expected != nil && !sameCNPGStreamingRecovery(expected, &bound) {
+		return zero, noProof, errCNPGStreamingCutoverProof
 	}
 	first, err := readFinishedMigrationRunAttempt(ctx, c, record.Run, record.Source, true)
 	if err != nil || first.Conclusion != "success" || first.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" {
-		return zero, errors.Join(err, errCNPGStreamingCutoverProof)
+		return zero, noProof, errors.Join(err, errCNPGStreamingCutoverProof)
 	}
 	if err := verifyCNPGStreamingRecoveryLineage(ctx, c, observation, record.Barrier); err != nil {
+		return zero, noProof, err
+	}
+	return cnpgStreamingRecoveryJournal{c: c, identity: bound.Journal, record: record}, bound, nil
+}
+
+func (a temporaryV2Activation) rebindCNPGStreamingCutoverStorage(ctx context.Context, database cnpgSource, observation cnpgObservation,
+	needsCapacity bool, expected *cnpgRecordedStreamingRecovery,
+) (cnpgStorageEnvironment, error) {
+	var zero cnpgStorageEnvironment
+	journal, bound, err := readCNPGStreamingCutoverJournal(ctx, a.c, database, observation, expected)
+	if err != nil {
 		return zero, err
 	}
 	var requested *string
@@ -101,16 +145,27 @@ func (a temporaryV2Activation) rebindCNPGStreamingCutoverStorage(ctx context.Con
 	if err != nil {
 		return zero, err
 	}
-	journal := cnpgStreamingRecoveryJournal{c: c, identity: benchmarkIdentity(cm), record: record}
-	for _, key := range []string{"backup", "replay"} {
-		if err := journal.verifyRetainedStreamingCutoverVolume(ctx, key, storage.Disks); err != nil {
-			return zero, err
-		}
-	}
-	if _, err := journal.current(ctx); err != nil {
+	if err := journal.verifyRetainedStreamingCutoverVolumes(ctx, storage.Disks); err != nil {
 		return zero, err
 	}
+	storage.streamingRecovery = &bound
 	return storage, nil
+}
+
+func verifyRecordedCNPGStreamingRecovery(ctx context.Context, c client, observation cnpgObservation, database cnpgSource,
+	expected *cnpgRecordedStreamingRecovery, disks []cnpgRecoveryDiskBinding,
+) error {
+	if !validCNPGRecordedStreamingRecovery(database, expected) {
+		return errCNPGStreamingCutoverProof
+	}
+	if expected == nil {
+		return nil
+	}
+	journal, _, err := readCNPGStreamingCutoverJournal(ctx, c, database, observation, expected)
+	if err != nil {
+		return err
+	}
+	return journal.verifyRetainedStreamingCutoverVolumes(ctx, disks)
 }
 
 func verifyCNPGStreamingRecoveryLineage(ctx context.Context, c client, observed cnpgObservation, standby postgresState) error {
@@ -127,6 +182,16 @@ func verifyCNPGStreamingRecoveryLineage(ctx context.Context, c client, observed 
 		return errors.Join(err, errCNPGStreamingCutoverProof)
 	}
 	return nil
+}
+
+func (j cnpgStreamingRecoveryJournal) verifyRetainedStreamingCutoverVolumes(ctx context.Context, disks []cnpgRecoveryDiskBinding) error {
+	for _, key := range []string{"backup", "replay"} {
+		if err := j.verifyRetainedStreamingCutoverVolume(ctx, key, disks); err != nil {
+			return err
+		}
+	}
+	_, err := j.current(ctx)
+	return err
 }
 
 func (j cnpgStreamingRecoveryJournal) verifyRetainedStreamingCutoverVolume(ctx context.Context, key string, disks []cnpgRecoveryDiskBinding) error {

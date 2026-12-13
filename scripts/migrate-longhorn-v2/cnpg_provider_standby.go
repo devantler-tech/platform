@@ -64,7 +64,7 @@ func observeProviderCNPGStandby(ctx context.Context, c client, grant providerCNP
 		return err
 	}
 	activation := temporaryV2Activation{c: c, source: grant.Source, owner: grant.Run, pools: c.inventoryPools}
-	disks, err := activation.rebindCNPGStandbyArchiveStorage(ctx, grant.Database, first, false)
+	disks, err := activation.rebindCNPGStandbyArchiveStorage(ctx, grant.Database, first, false, nil)
 	if err != nil {
 		return err
 	}

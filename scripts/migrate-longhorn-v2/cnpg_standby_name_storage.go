@@ -50,7 +50,7 @@ func verifyUmamiNameReleaseArchive(ctx context.Context, j *umamiStandbyReplaceme
 	}
 	database := cnpgSource{Namespace: j.record.Original.Database.Namespace, Name: j.record.Original.Database.Name}
 	activation := temporaryV2Activation{c: c, source: j.executor().Source, owner: j.executor().Run, pools: c.inventoryPools}
-	qualified, err := activation.rebindCNPGStandbyArchiveStorage(ctx, database, observation, true)
+	qualified, err := activation.rebindCNPGStandbyArchiveStorage(ctx, database, observation, true, j.record.Original.StreamingRecovery)
 	if err != nil {
 		return err
 	}
