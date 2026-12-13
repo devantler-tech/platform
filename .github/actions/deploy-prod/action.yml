@@ -245,10 +245,10 @@ runs:
       shell: bash
       run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
 
-    - name: Verify Stalwart handoff protection
-      if: hashFiles('k8s/providers/hetzner/infrastructure/stalwart/server/annotations-transformer-flux-handoff.yaml') != ''
+    - name: Verify Testkube handoff protection
+      if: hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != ''
       shell: bash
-      run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/stalwart-uids" stalwart
+      run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/testkube-uids" testkube
 
     - name: 🛡️ Suspend autoscaling for gated Cilium rollout
       id: cilium_rollout_gate
@@ -371,12 +371,12 @@ runs:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
       run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
 
-    - name: Verify Stalwart Flux ownership
-      if: hashFiles('k8s/providers/hetzner/infrastructure/stalwart/server/annotations-transformer-flux-handoff.yaml') != ''
+    - name: Verify Testkube Flux ownership
+      if: hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != ''
       shell: bash
       env:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
-      run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/stalwart-uids" stalwart
+      run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/testkube-uids" testkube
 
     - name: 🧪 Verify Longhorn CSI registration for the signed runtime
       # The CSI DaemonSet is created by the driver's deployment, outside the

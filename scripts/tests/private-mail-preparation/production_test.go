@@ -1,6 +1,7 @@
 package preparation_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -42,16 +43,25 @@ func TestProductionStalwartFollowsInfrastructureTenants(t *testing.T) {
 	}
 	mailObjects := render(t, productionInfrastructure)
 	tenantObjects := render(t, "k8s/"+tenantPath)
-	for _, grant := range []struct{ kind, name string }{
-		{"Policy", "infra-email-aliases-readonly"},
-		{"Policy", "infra-email-drift-readonly"},
-		{"Policy", "infra-email-storage-readonly"},
-		{"AuthBackendRole", "email-drift-check"},
-		{"AuthBackendRole", "email-storage"},
+	for _, grant := range []struct{ kind, name, externalName string }{
+		{"Policy", "infra-email-aliases-readonly", "infra-email-aliases-readonly"},
+		{"Policy", "infra-email-drift-readonly", "infra-email-drift-readonly"},
+		{"Policy", "infra-email-storage-readonly", "infra-email-storage-readonly"},
+		{"AuthBackendRole", "email-drift-check", "auth/kubernetes/role/email-drift-check"},
+		{"AuthBackendRole", "email-storage", "auth/kubernetes/role/email-storage"},
 	} {
-		metadata := mapping(t, object(t, mailObjects, grant.kind, grant.name)["metadata"])
-		if metadata["namespace"] != "openbao" || mapping(t, metadata["annotations"])["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
-			t.Errorf("%s must keep its protected OpenBao identity", grant.name)
+		resource := object(t, mailObjects, grant.kind, grant.name)
+		metadata := mapping(t, resource["metadata"])
+		annotations := mapping(t, metadata["annotations"])
+		if metadata["namespace"] != "openbao" || annotations["crossplane.io/external-name"] != grant.externalName {
+			t.Errorf("%s must keep its OpenBao identity", grant.name)
+		}
+		if _, exists := annotations["kustomize.toolkit.fluxcd.io/prune"]; exists {
+			t.Errorf("%s still has a temporary Flux handoff annotation", grant.name)
+		}
+		policies := sequence(t, mapping(t, resource["spec"])["managementPolicies"])
+		if !reflect.DeepEqual(policies, []any{"Observe", "Create", "Update", "LateInitialize"}) {
+			t.Errorf("%s must keep its existing Crossplane management policies", grant.name)
 		}
 		for _, tenantObject := range tenantObjects {
 			if tenantObject["kind"] == grant.kind && mapping(t, tenantObject["metadata"])["name"] == grant.name {
