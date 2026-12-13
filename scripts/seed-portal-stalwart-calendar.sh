@@ -46,8 +46,12 @@ jq -cesS '
     and (.accountId | matches("^[A-Za-z0-9_-]{1,128}$"))
     and (.principalId | matches("^[A-Za-z0-9_-]{1,128}$"))
     and .accountId != .principalId) |
-  select((.ownedCalendar | matches("^/dav/cal/[A-Za-z0-9.@%_-]{1,640}/[A-Za-z0-9_-]{1,128}/$"))
-    and ((.ownedCalendar | split("/") | .[3] | gsub("%2[dD]"; "-") | gsub("%2[eE]"; ".") | sub("%40"; "@")) == .username)) |
+  select(.ownedCalendar | matches("^/dav/cal/[A-Za-z0-9.@%_-]{1,640}/[A-Za-z0-9_-]{1,128}/$")) |
+  (.ownedCalendar | split("/")) as $collection |
+  (.username) as $principal |
+  select(($collection[3] | gsub("%2[dD]"; "-") | gsub("%2[eE]"; ".") | sub("%40"; "@")) == $principal) |
+  # Store the decoded collection path that the portal uses to construct its own URLs.
+  .ownedCalendar = ($collection | .[3] = $principal | join("/")) |
   (.accessProofStart | fromdateiso8601) as $start |
   (.accessProofEnd | fromdateiso8601) as $end |
   select($end < now and $end - $start >= 60 and $end - $start <= 1800)

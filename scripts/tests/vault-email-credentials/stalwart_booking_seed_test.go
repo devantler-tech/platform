@@ -13,7 +13,11 @@ import (
 	"testing"
 )
 
-const bookingProjection = `{"origin":"https://stalwart.platform.devantler.tech","ownedCalendar":"/dav/cal/portal-booking%40example.test/booking/","accountId":"booking","principalId":"operator","username":"portal-booking@example.test","password":"app_fictional_secret","accessProofStart":"2026-01-03T10:00:00Z","accessProofEnd":"2026-01-03T10:15:00Z"}`
+const bookingProjection = `{"origin":"https://stalwart.platform.devantler.tech","ownedCalendar":"/dav/cal/portal-booking@example.test/booking/","accountId":"booking","principalId":"operator","username":"portal-booking@example.test","password":"app_fictional_secret","accessProofStart":"2026-01-03T10:00:00Z","accessProofEnd":"2026-01-03T10:15:00Z"}`
+
+func bookingProjectionWithPrincipal(principal string) string {
+	return strings.Replace(bookingProjection, "/portal-booking@example.test/", "/"+principal+"/", 1)
+}
 
 func TestBookingCredentialSeedRoleIsCreateOnce(t *testing.T) {
 	const identity = "portal-stalwart-calendar-seed"
@@ -47,13 +51,16 @@ func TestBookingCredentialSeed(t *testing.T) {
 		pass, loseResponse               bool
 	}{
 		{name: "create and read back", input: bookingProjection, writes: 1, pass: true},
-		{name: "encoded account separators", input: strings.ReplaceAll(bookingProjection, "portal-booking%40example.test", "portal%2Dbooking%40example%2Etest"), writes: 1, pass: true},
+		{name: "encoded account separators", input: bookingProjectionWithPrincipal("portal%2Dbooking%40example%2Etest"), writes: 1, pass: true},
 		{name: "recover after losing the create response", input: bookingProjection, writes: 1, pass: true, loseResponse: true},
 		{name: "replay retained", existing: bookingProjection, input: bookingProjection, pass: true},
+		{name: "encoded input replays canonical record", existing: bookingProjection, input: bookingProjectionWithPrincipal("portal-booking%40example.test"), pass: true},
+		{name: "existing encoded record requires explicit repair", existing: bookingProjectionWithPrincipal("portal-booking%40example.test"), input: bookingProjection},
 		{name: "existing different credential", existing: strings.ReplaceAll(bookingProjection, "fictional_secret", "retained_secret"), input: bookingProjection},
 		{name: "creation race", competing: strings.ReplaceAll(bookingProjection, "fictional_secret", "other_secret"), input: bookingProjection, writes: 1},
 		{name: "refuse unrelated calendar URL", input: strings.ReplaceAll(bookingProjection, "stalwart.platform.devantler.tech", "elsewhere.example.test")},
-		{name: "refuse encoded slash in principal", input: strings.ReplaceAll(bookingProjection, "portal-booking%40example.test", "portal-booking%40example.test%2F..")},
+		{name: "refuse encoded slash in principal", input: bookingProjectionWithPrincipal("portal-booking%40example.test%2F..")},
+		{name: "refuse different principal", input: bookingProjectionWithPrincipal("other%40example.test")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -130,8 +137,15 @@ func TestBookingCredentialSeed(t *testing.T) {
 			if (err == nil) != tc.pass || writes.Load() != tc.writes || strings.Contains(string(output), "fictional_secret") {
 				t.Fatalf("unexpected result, writes=%d error=%v", writes.Load(), err)
 			}
-			if (tc.input == bookingProjection || tc.writes > 0) && !revoked.Load() {
+			if (tc.pass || tc.existing != "" || tc.writes > 0) && !revoked.Load() {
 				t.Fatal("the enrollment token was not revoked")
+			}
+			if tc.pass {
+				var want, got map[string]any
+				if json.Unmarshal([]byte(bookingProjection), &want) != nil ||
+					json.Unmarshal([]byte(stored.Load().(string)), &got) != nil || !reflect.DeepEqual(got, want) {
+					t.Fatal("the stored projection must use the portal's decoded calendar path")
+				}
 			}
 		})
 	}
