@@ -170,14 +170,14 @@ target_expression="$(printf '$%s' '{{ matrix.target }}')"
 planner="${context}/publish-matrix.sh"
 publish_matrix="$(bash "${planner}")"
 pr_targets="$(yq '.jobs.build.strategy.matrix.target[]' "${publisher}" | LC_ALL=C sort)"
-publish_targets="$(jq -r '.include[] | [.target, .artifact] | join(":")' <<< "${publish_matrix}")"
-published_targets="$(jq -r '.include[].target' <<< "${publish_matrix}" | LC_ALL=C sort)"
+publish_targets="$(jq -r '.include[] | [.target, .artifact] | join(":")' <<<"${publish_matrix}")"
+published_targets="$(jq -r '.include[].target' <<<"${publish_matrix}" | LC_ALL=C sort)"
 matrix_expression="$(printf '$%s' '{{ fromJSON(needs.plan-publication.outputs.matrix) }}')"
 [[ "${pr_targets}" == "${published_targets}" &&
-$(yq '.jobs.publish.strategy.matrix' "${publisher}") == "${matrix_expression}" &&
-$(yq '.jobs.publish.env.IMAGE' "${publisher}") == "${image_pattern}" &&
-"${publish_targets}" == $'native:native-harness\nclaude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin\nportfolio-memory:portfolio-memory' &&
-"$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
+  $(yq '.jobs.publish.strategy.matrix' "${publisher}") == "${matrix_expression}" &&
+  $(yq '.jobs.publish.env.IMAGE' "${publisher}") == "${image_pattern}" &&
+  "${publish_targets}" == $'native:native-harness\nclaude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin\nportfolio-memory:portfolio-memory' &&
+  "$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
   fail 'the signed publisher does not match the harness, plugin and shared memory images to their build targets'
 
 matrix_fixture="${work}/publication-git"
@@ -197,7 +197,7 @@ check_publish_paths() {
   previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
   for file in "$@"; do
     mkdir -p "${matrix_fixture}/$(dirname "$file")"
-    printf 'changed\n' >> "${matrix_fixture}/${file}"
+    printf 'changed\n' >>"${matrix_fixture}/${file}"
   done
   git -C "${matrix_fixture}" add -- "$@"
   git -C "${matrix_fixture}" -c commit.gpgsign=false commit -qm 'change inputs'

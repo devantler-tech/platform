@@ -16,31 +16,39 @@ targets=""
 
 # Manual rebuilds and comparisons without a known ancestor use all five targets.
 if [[ $# == 2 && "$1" =~ $sha_pattern && "$2" =~ $sha_pattern ]] &&
-   git merge-base --is-ancestor "$1" "$2" 2>/dev/null &&
-   changed=$(git diff --no-renames --name-only "$1" "$2" -- "$workflow" "$context"); then
+  git merge-base --is-ancestor "$1" "$2" 2>/dev/null &&
+  changed=$(git diff --no-renames --name-only "$1" "$2" -- "$workflow" "$context"); then
   while IFS= read -r file; do
     # Match the transitive COPY and bind inputs of the Dockerfile's release stages.
     case "$file" in
       "$context"/runtime-services/*)
-        targets+=" portfolio-memory" ;;
+        targets+=" portfolio-memory"
+        ;;
       "$context"/agent-plugin.json)
-        targets+=" agent-plugin claude" ;;
-      "$context"/kubeconfig|"$context"/install-tools.sh|"$context"/cmd/lane-state/*)
-        targets+=" native claude codex" ;;
+        targets+=" agent-plugin claude"
+        ;;
+      "$context"/kubeconfig | "$context"/install-tools.sh | "$context"/cmd/lane-state/*)
+        targets+=" native claude codex"
+        ;;
       "$context"/lane-bootstrap)
-        targets+=" claude codex" ;;
-      "$context"/claude|"$context"/lane-redact|"$context"/scheduled-invocation.patch|"$context"/CLAUDE-HARNESS-NOTICE)
-        targets+=" claude" ;;
-      "$context"/codex|"$context"/codex-system.toml)
-        targets+=" codex" ;;
-      "$context"/native-lane.patch|"$context"/lane/*|"$context"/NATIVE-HARNESS-NOTICE)
-        targets+=" native" ;;
+        targets+=" claude codex"
+        ;;
+      "$context"/claude | "$context"/lane-redact | "$context"/scheduled-invocation.patch | "$context"/CLAUDE-HARNESS-NOTICE)
+        targets+=" claude"
+        ;;
+      "$context"/codex | "$context"/codex-system.toml)
+        targets+=" codex"
+        ;;
+      "$context"/native-lane.patch | "$context"/lane/* | "$context"/NATIVE-HARNESS-NOTICE)
+        targets+=" native"
+        ;;
       *)
         # Re-evaluate the whole matrix after a Dockerfile, workflow or unclassified input change.
         targets=""
-        break ;;
+        break
+        ;;
     esac
-  done <<< "$changed"
+  done <<<"$changed"
 fi
 
 jq -cn --argjson images "$images" --arg targets "$targets" '
