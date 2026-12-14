@@ -1483,10 +1483,11 @@ Read the recovery account's available server capacity in the Hetzner Console
 Limits view. Account limits apply across projects. Confirm room for the six
 nodes together with any additional gateway or staging servers and recheck
 before the second attempt. [Hetzner resource limits](https://docs.hetzner.com/cloud/general/faq/#are-there-limits-to-the-number-of-resources-i-can-get)
-Use the AWS runner host plan to verify an approved existing EC2 instance.
-If the rehearsal needs a new one, put its rendered launch request and
-planned cleanup in the approval record.
-[AWS runner host plan](https://github.com/devantler-tech/aws/blob/ba759b0bd44f55b1038b956bf394a30e935b80fd/docs/recovery/runner-host.md)
+Use the AWS runner host plan to verify the approved EC2 instance and its
+retained journal volume. If the rehearsal needs a new instance or volume,
+record the required launch or attachment plan and the cleanup owner in
+the approval record.
+[AWS runner host plan](https://github.com/devantler-tech/aws/blob/ac923d23bc2235abf5b57255d74ffa8e8eed7f4d/docs/recovery/runner-host.md)
 
 | Phase | Approval and evidence |
 | --- | --- |
