@@ -9,7 +9,7 @@ import (
 
 // Capture the disposable identities independently of the payload proof. The
 // Velero restore may fail while its reader and the allocated volume still exist.
-func (j *openBaoAuditReplayJournal) observeRestoreAllocation(ctx context.Context, c client, assets openBaoAuditRecoveryAssets, source string) (bool, error) {
+func (j *openBaoAuditReplayJournal) observeRestoreAllocation(ctx context.Context, c client, assets filesystemReplayManifests, source string) (bool, error) {
 	record := j.record
 	if record.Assets["restored-volume"].UID != "" {
 		return true, nil

@@ -221,11 +221,6 @@ rules:
     keyless:
       issuer: https://token.actions.githubusercontent.com
       subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kyverno-background-hotfix\.yaml@refs/heads/main$
-  # Exact customer identity repository, before the ordinary app catch-all.
-  - image: ghcr.io/devantler-tech/business-site-identity
-    keyless:
-      issuer: https://token.actions.githubusercontent.com
-      subjectRegex: ^https://github\.com/devantler-tech/business-site/\.github/workflows/publish-identity\.yaml@refs/heads/main$
   # Source-built Dex: exact repository before the generic app rule (#5811).
   - image: ghcr.io/devantler-tech/platform-dex
     keyless:
@@ -235,6 +230,10 @@ rules:
     keyless:
       issuer: https://token.actions.githubusercontent.com
       subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kagent-controller\.yaml@refs/heads/main$
+  - image: ghcr.io/devantler-tech/platform-kagent-portfolio-memory
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kagent-claude-harness\.yaml@refs/heads/main$
   # The migration images have separate, exact main-branch publishers.
   - image: ghcr.io/devantler-tech/platform-longhorn-instance-manager
     keyless:

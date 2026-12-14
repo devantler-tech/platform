@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -100,11 +101,14 @@ func proveCNPGStreamingRecoveryFence(ctx context.Context, c client, record cnpgS
 	var epoch benchmarkAdmissionEpoch
 	var latest error
 	err := waitReadyWithin(ctx, 75*time.Second, func(ctx context.Context) error {
-		epoch, latest = proveReferenceFenceForRoster(ctx, c, record.Source, "", policy, receipt, roster,
+		next, probeErr := proveReferenceFenceForRoster(ctx, c, record.Source, "", policy, receipt, roster,
 			func(ctx context.Context, client *http.Client, endpoint *url.URL) error {
 				return probeCNPGStreamingRecoveryFence(ctx, client, endpoint, record.Cluster.Namespace, assets, candidate, policy)
 			})
-		return latest
+		if ctx.Err() == nil {
+			epoch, latest = next, probeErr
+		}
+		return probeErr
 	})
 	return epoch, errors.Join(err, latest)
 }
@@ -121,14 +125,19 @@ func probeCNPGStreamingRecoveryFence(ctx context.Context, c *http.Client, endpoi
 		metadata["name"], metadata["namespace"] = probeName, namespace
 		status, raw, err := benchmarkAdmissionRequest(ctx, c, endpoint, path, http.MethodPost, "application/json", probe)
 		if err != nil || !benchmarkDenialMatches(status, raw, "", "pods", probeName, policyName, policyName, cnpgStreamingRecoveryFenceDenial) {
-			return errors.New("the serving API did not prove the streaming recovery claim fence")
+			return fmt.Errorf("the serving API did not prove the streaming recovery claim fence (HTTP %d)", status)
 		}
 	}
 	status, raw, err := benchmarkAdmissionRequest(ctx, c, endpoint, path, http.MethodPost, "application/json", candidate)
 	var admitted object
-	if err != nil || status != http.StatusCreated || json.Unmarshal(raw, &admitted) != nil ||
-		!matchesCNPGStreamingRecoveryPod(admitted, candidate, namespace) {
-		return errors.New("the serving API did not admit the exact streaming recovery Pod shape")
+	if err != nil || status != http.StatusCreated || json.Unmarshal(raw, &admitted) != nil {
+		return fmt.Errorf("the serving API did not admit the streaming recovery Pod (HTTP %d)", status)
+	}
+	if mismatch := storageCopyVolumePodShapeMismatch(admitted, candidate, namespace, cnpgStreamingRecoveryOwner); mismatch != "" {
+		return fmt.Errorf("the admitted streaming recovery Pod changed %s", mismatch)
+	}
+	if !matchesCNPGStreamingRecoveryPod(admitted, candidate, namespace) {
+		return errors.New("the admitted streaming recovery Pod changed its placement or DNS isolation")
 	}
 	return nil
 }

@@ -30,7 +30,7 @@ identity, empty storage, healthy replicas on surviving workers, and backends
 for every route recorded before drain. It verifies the placement fences and provider protections while
 they are still active. The observation leaves both protections in place.
 
-## Historical Wedding volume archive
+## Archive released database volumes
 
 Select `archive-released-wedding-v1` from reviewed main with
 `archive-released-wedding-v1:pvc-<original claim UID>:<source digest>:<worker>`.
@@ -39,10 +39,18 @@ volume. The operation initializes a retained V2 destination and temporarily
 binds the V1 volume inside an isolated namespace. The copy mounts the original
 read-only and verifies both content and filesystem metadata.
 
+Select `archive-released-database-v1` with
+`archive-released-database-v1:pvc-<original claim UID>:<source digest>:<worker>`
+for the other reviewed released claims. The workflow binds the exact claim
+name, namespace, storage class and size to the observed historical source.
+The scope covers the remaining Wedding, business-site development, Umami and
+Coroot database originals.
+
 After detachment, the operation restores the original PV's full claim reference
 and preserves the V2 archive. A new confirmed dispatch can recover a terminal
 attempt using the same volume, digest and worker. The protected journal records
 the current binding and the copy pod's network isolation before release.
+Verify an independent archive restore before changing the original volume retention.
 
 ## Codex sign-in copy
 

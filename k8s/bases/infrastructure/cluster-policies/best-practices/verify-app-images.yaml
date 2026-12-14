@@ -21,7 +21,7 @@ metadata:
       each product's own release workflow for app images, the platform's
       dedicated compatibility-image publishers, each Crossplane provider's own
       package workflow, KSail's publish-ksail-analysis-runner.yaml workflow, the mail bootstrap publisher,
-      the dedicated customer identity, Dex, kagent controller, automated mail sender,
+      the dedicated customer identity, Dex, kagent controller and memory service, automated mail sender,
       mail alert and Longhorn migration publishers,
       and KSail's release workflow.
       Each class is verified only against its own identity;
@@ -189,14 +189,6 @@ spec:
           identities:
             - issuer: https://token.actions.githubusercontent.com
               subjectRegExp: ^https://github\.com/devantler-tech/world-at-ruin/\.github/workflows/server-cd\.yaml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$
-    # The retained original identity image has a business-site-owned main-only
-    # publisher. Its signature cannot satisfy any other image class.
-    - name: publishcustomeridentity
-      cosign:
-        keyless:
-          identities:
-            - issuer: https://token.actions.githubusercontent.com
-              subjectRegExp: ^https://github\.com/devantler-tech/business-site/\.github/workflows/publish-identity\.yaml@refs/heads/main$
     # The source-built Dex distribution has its own main-only publisher. Its
     # signature cannot satisfy any other image class (platform#5811).
     - name: publishdexsecurity
@@ -211,6 +203,12 @@ spec:
           identities:
             - issuer: https://token.actions.githubusercontent.com
               subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kagent-controller\.yaml@refs/heads/main$
+    - name: publishkagentmemory
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kagent-claude-harness\.yaml@refs/heads/main$
     # The automated company sender has its own main-only publisher. Its
     # signature cannot satisfy any other image class (platform#5400).
     - name: publishmailsubmission
@@ -301,15 +299,15 @@ spec:
           image != 'ghcr.io/devantler-tech/world-at-ruin/zone' &&
           !image.startsWith('ghcr.io/devantler-tech/world-at-ruin/zone:') &&
           !image.startsWith('ghcr.io/devantler-tech/world-at-ruin/zone@') &&
-          image != 'ghcr.io/devantler-tech/business-site-identity' &&
-          !image.startsWith('ghcr.io/devantler-tech/business-site-identity:') &&
-          !image.startsWith('ghcr.io/devantler-tech/business-site-identity@') &&
           image != 'ghcr.io/devantler-tech/platform-dex' &&
           !image.startsWith('ghcr.io/devantler-tech/platform-dex:') &&
           !image.startsWith('ghcr.io/devantler-tech/platform-dex@') &&
           image != 'ghcr.io/devantler-tech/platform-kagent-controller' &&
           !image.startsWith('ghcr.io/devantler-tech/platform-kagent-controller:') &&
           !image.startsWith('ghcr.io/devantler-tech/platform-kagent-controller@') &&
+          image != 'ghcr.io/devantler-tech/platform-kagent-portfolio-memory' &&
+          !image.startsWith('ghcr.io/devantler-tech/platform-kagent-portfolio-memory:') &&
+          !image.startsWith('ghcr.io/devantler-tech/platform-kagent-portfolio-memory@') &&
           image != 'ghcr.io/devantler-tech/platform-longhorn-instance-manager' &&
           !image.startsWith('ghcr.io/devantler-tech/platform-longhorn-instance-manager:') &&
           !image.startsWith('ghcr.io/devantler-tech/platform-longhorn-instance-manager@') &&
@@ -380,17 +378,6 @@ spec:
     - expression: |-
         (images.containers + images.initContainers + images.ephemeralContainers)
         .filter(image,
-          image == 'ghcr.io/devantler-tech/business-site-identity' ||
-          image.startsWith('ghcr.io/devantler-tech/business-site-identity:') ||
-          image.startsWith('ghcr.io/devantler-tech/business-site-identity@'))
-        .map(image, verifyImageSignatures(image, [attestors.publishcustomeridentity]))
-        .all(e, e > 0)
-      message: >-
-        customer identity image is not signed by its main-only original
-        publisher; other first-party images retain their existing signer.
-    - expression: |-
-        (images.containers + images.initContainers + images.ephemeralContainers)
-        .filter(image,
           image == 'ghcr.io/devantler-tech/platform-dex' ||
           image.startsWith('ghcr.io/devantler-tech/platform-dex:') ||
           image.startsWith('ghcr.io/devantler-tech/platform-dex@'))
@@ -409,6 +396,16 @@ spec:
         .all(e, e > 0)
       message: >-
         kagent controller image requires its dedicated main-branch signature
+    - expression: |-
+        (images.containers + images.initContainers + images.ephemeralContainers)
+        .filter(image,
+          image == 'ghcr.io/devantler-tech/platform-kagent-portfolio-memory' ||
+          image.startsWith('ghcr.io/devantler-tech/platform-kagent-portfolio-memory:') ||
+          image.startsWith('ghcr.io/devantler-tech/platform-kagent-portfolio-memory@'))
+        .map(image, verifyImageSignatures(image, [attestors.publishkagentmemory]))
+        .all(e, e > 0)
+      message: >-
+        kagent portfolio memory image requires its reviewed main-branch signature
     - expression: |-
         (images.containers + images.initContainers + images.ephemeralContainers)
         .filter(image,

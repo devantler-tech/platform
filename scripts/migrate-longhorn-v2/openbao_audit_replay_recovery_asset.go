@@ -34,7 +34,7 @@ func (j *openBaoAuditReplayJournal) recoverPendingAsset(ctx context.Context, c c
 	return j.recordAssetFrom(ctx, c, asset.role, id, source)
 }
 
-func openBaoAuditPendingAsset(record openBaoAuditReplayRecord, assets openBaoAuditRecoveryAssets, helper string) (openBaoAuditReplayAsset, error) {
+func openBaoAuditPendingAsset(record openBaoAuditReplayRecord, assets filesystemReplayManifests, helper string) (openBaoAuditReplayAsset, error) {
 	asset := openBaoAuditReplayAsset{role: record.Pending}
 	var err error
 	switch record.Pending {

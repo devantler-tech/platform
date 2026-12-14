@@ -76,9 +76,11 @@ func openBaoAuditReaderMatches(pod, desired, node object, identity benchmarkReso
 		value(process, "restartCount") == float64(0) && text(process, "containerID") != ""
 }
 
-type openBaoAuditRestoration struct {
+type filesystemReplayStorage struct {
 	Restore, Pod, Claim, PV, Volume benchmarkResource
 }
+
+type openBaoAuditRestoration = filesystemReplayStorage
 
 func readOpenBaoAuditCompletedRestore(ctx context.Context, c client, run string, plan openBaoAuditReplayPlan,
 	restoreID, podID, claimID benchmarkResource) (openBaoAuditRestoration, error) {

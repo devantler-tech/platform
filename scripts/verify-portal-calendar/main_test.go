@@ -67,7 +67,7 @@ func TestProbeSelectsTheExplicitProductionContext(t *testing.T) {
 }
 
 func TestProbeUsesOnlyOwnedResources(t *testing.T) {
-	for _, provider := range []string{"google", "icloud", "stalwart"} {
+	for _, provider := range []string{"google", "icloud", "stalwart", "company-stripe-test"} {
 		t.Run(provider, func(t *testing.T) {
 			testProbeResources(t, provider)
 		})
@@ -76,23 +76,30 @@ func TestProbeUsesOnlyOwnedResources(t *testing.T) {
 
 func testProbeResources(t *testing.T, provider string) {
 	t.Helper()
-	check, err := selectCalendarCheck(provider)
+	check, err := selectProviderCheck(provider)
 	if err != nil {
 		t.Fatal(err)
 	}
 	check.image = fixtureImage()
-	fixtureName := provider + "-calendar-check-108"
-	policyName := "business-site-" + provider + "-calendar-verifier"
+	operation := provider + "-calendar"
+	diagnosticPrefix := "could not verify Google Calendar free/busy: "
+	detail := "availability query failed"
+	switch provider {
+	case "icloud":
+		diagnosticPrefix = "could not verify iCloud Calendar free/busy: "
+	case "company-stripe-test":
+		operation = provider
+		diagnosticPrefix = "could not verify company Stripe Test mode: "
+		detail = "test tax rate unavailable or unsuitable"
+	}
+	fixtureName := operation + "-check-108"
+	policyName := "business-site-" + operation + "-verifier"
 	policyURL := "/apis/cilium.io/v2/namespaces/business-site/ciliumnetworkpolicies/" + policyName
 	secretURL := "/api/v1/namespaces/business-site/secrets/" + fixtureName
 	podsURL := "/api/v1/namespaces/business-site/pods"
 	podName := fixtureName + "-abcde"
 	logURL := podsURL + "/" + podName + "/log"
-	providerLabel := "Google"
-	if provider == "icloud" {
-		providerLabel = "iCloud"
-	}
-	diagnostic := "could not verify " + providerLabel + " Calendar free/busy: availability query failed\n"
+	diagnostic := diagnosticPrefix + detail + "\n"
 	for _, trial := range []struct {
 		name           string
 		jobState       string
@@ -113,27 +120,27 @@ func testProbeResources(t *testing.T, provider string) {
 	}{
 		{name: "verified", jobState: "Complete", jobUID: fixtureJobUID, projected: true},
 		{name: "retries a pending projection", jobState: "Complete", jobUID: fixtureJobUID, projected: true, lateProjection: true},
-		{name: "missing credential projection", jobState: "Failed", jobUID: fixtureJobUID, wantError: "calendar check credential projection timed out"},
-		{name: "controller sync error stays private", jobUID: fixtureJobUID, syncError: true, wantError: "calendar check credential projection timed out: secret controller reported a sync error"},
-		{name: "unrelated projection", jobUID: fixtureJobUID, syncError: true, foreignESO: true, wantError: "calendar check credential projection timed out"},
-		{name: "allowed verifier diagnostic", jobState: "Failed", jobUID: fixtureJobUID, projected: true, log: diagnostic, wantError: "calendar check failed: availability query failed"},
-		{name: "mixed output stays private", jobState: "Failed", jobUID: fixtureJobUID, projected: true, log: diagnostic + "private fixture output\n", wantError: "calendar check failed: no recognized verifier verdict"},
-		{name: "unrelated pod", jobState: "Failed", jobUID: fixtureJobUID, projected: true, foreignPod: true, log: diagnostic, wantError: "calendar check failed: verifier pod ownership could not be established"},
-		{name: "unavailable pod lookup stays private", jobState: "Failed", jobUID: fixtureJobUID, projected: true, podUnavailable: true, wantError: "calendar check failed: verifier pod could not be found"},
-		{name: "unavailable log stays private", jobState: "Failed", jobUID: fixtureJobUID, projected: true, logUnavailable: true, wantError: "calendar check failed: verifier output could not be read"},
-		{name: "oversize log stays private", jobState: "Failed", jobUID: fixtureJobUID, projected: true, log: strings.Repeat("x", probeLogLimit+1), wantError: "calendar check failed: verifier output could not be read"},
-		{name: "replaced job", jobState: "Complete", jobUID: "replacement", projected: true, wantError: "calendar check Job identity changed\ncould not remove the owned calendar check Job"},
-		{name: "preexisting credential", preexisting: true, wantError: "calendar check credential already exists"},
-		{name: "metadata not available", metadataDenied: true, wantError: "calendar check credential metadata unavailable"},
-		{name: "missing platform network policy", policyMissing: true, wantError: "calendar check network policy unavailable"},
-		{name: "wrong policy selector", wrongSelector: true, wantError: "calendar check network policy unavailable"},
+		{name: "missing credential projection", jobState: "Failed", jobUID: fixtureJobUID, wantError: "portal provider check credential projection timed out"},
+		{name: "controller sync error stays private", jobUID: fixtureJobUID, syncError: true, wantError: "portal provider check credential projection timed out: secret controller reported a sync error"},
+		{name: "unrelated projection", jobUID: fixtureJobUID, syncError: true, foreignESO: true, wantError: "portal provider check credential projection timed out"},
+		{name: "allowed verifier diagnostic", jobState: "Failed", jobUID: fixtureJobUID, projected: true, log: diagnostic, wantError: "portal provider check failed: " + detail},
+		{name: "mixed output stays private", jobState: "Failed", jobUID: fixtureJobUID, projected: true, log: diagnostic + "private fixture output\n", wantError: "portal provider check failed: no recognized verifier verdict"},
+		{name: "unrelated pod", jobState: "Failed", jobUID: fixtureJobUID, projected: true, foreignPod: true, log: diagnostic, wantError: "portal provider check failed: verifier pod ownership could not be established"},
+		{name: "unavailable pod lookup stays private", jobState: "Failed", jobUID: fixtureJobUID, projected: true, podUnavailable: true, wantError: "portal provider check failed: verifier pod could not be found"},
+		{name: "unavailable log stays private", jobState: "Failed", jobUID: fixtureJobUID, projected: true, logUnavailable: true, wantError: "portal provider check failed: verifier output could not be read"},
+		{name: "oversize log stays private", jobState: "Failed", jobUID: fixtureJobUID, projected: true, log: strings.Repeat("x", probeLogLimit+1), wantError: "portal provider check failed: verifier output could not be read"},
+		{name: "replaced job", jobState: "Complete", jobUID: "replacement", projected: true, wantError: "portal provider check Job identity changed\ncould not remove the owned portal provider check Job"},
+		{name: "preexisting credential", preexisting: true, wantError: "portal provider check credential already exists"},
+		{name: "metadata not available", metadataDenied: true, wantError: "portal provider check credential metadata unavailable"},
+		{name: "missing platform network policy", policyMissing: true, wantError: "portal provider check network policy unavailable"},
+		{name: "wrong policy selector", wrongSelector: true, wantError: "portal provider check network policy unavailable"},
 	} {
 		readOnly := provider != "stalwart"
 		if !readOnly && (trial.syncError || trial.lateProjection) {
 			continue
 		}
 		if !readOnly && trial.jobState == "Failed" && !trial.projected {
-			trial.wantError = "calendar check credential projection missing at failure"
+			trial.wantError = "portal provider check credential projection missing at failure"
 		}
 		t.Run(trial.name, func(t *testing.T) {
 			var mutex sync.Mutex
@@ -161,7 +168,7 @@ func testProbeResources(t *testing.T, provider string) {
 					_, _ = fmt.Fprintf(w, `{"apiVersion":"cilium.io/v2","kind":"CiliumNetworkPolicy","metadata":{"name":%q,"namespace":"business-site"},"spec":{"endpointSelector":{"matchLabels":{"app.kubernetes.io/name":%q}}}}`, policyName, selector)
 				case req.Method == http.MethodPost && path == jobsURL:
 					obj := readFixtureObject(t, req)
-					assertFixtureJob(t, obj, provider, fixtureName, policyName)
+					assertFixtureJob(t, obj, operation, fixtureName, policyName)
 					obj.SetUID(fixtureJobUID)
 					_ = json.NewEncoder(w).Encode(obj)
 				case req.Method == http.MethodPost && path == projectionsURL:
@@ -267,7 +274,7 @@ func testProbeResources(t *testing.T, provider string) {
 			if trial.projected {
 				projectionTimeout = 5 * time.Second
 			}
-			err = verifyCalendar(t.Context(), client, strictSecretMetadata(metadataClient), boundedProbeLogs(metadataClient), "108", check, projectionTimeout)
+			err = verifyProvider(t.Context(), client, strictSecretMetadata(metadataClient), boundedProbeLogs(metadataClient), "108", check, projectionTimeout)
 			if trial.wantError == "" && err != nil || trial.wantError != "" && (err == nil || err.Error() != trial.wantError) {
 				t.Fatalf("check returned %v, want %q", err, trial.wantError)
 			}
@@ -312,8 +319,8 @@ func testProbeResources(t *testing.T, provider string) {
 }
 
 func TestProbeRejectsMalformedRunIDBeforeAccess(t *testing.T) {
-	err := verifyCalendar(t.Context(), nil, nil, nil, "../a-shared-resource", calendarCheck{}, credentialTimeout)
-	if err == nil || !strings.Contains(err.Error(), "invalid calendar check run ID") {
+	err := verifyProvider(t.Context(), nil, nil, nil, "../a-shared-resource", providerCheck{}, credentialTimeout)
+	if err == nil || !strings.Contains(err.Error(), "invalid portal provider check run ID") {
 		t.Fatal("invalid run ID admitted")
 	}
 }
@@ -321,7 +328,7 @@ func TestProbeRejectsMalformedRunIDBeforeAccess(t *testing.T) {
 func TestGoogleCredentialFailureReportsOnlyAnExactFieldVerdict(t *testing.T) {
 	const google = "could not verify Google Calendar free/busy: "
 	const icloud = "could not verify iCloud Calendar free/busy: "
-	const generic = "calendar check failed"
+	const generic = "portal provider check failed"
 	for _, trial := range []struct {
 		name, provider, log, want string
 	}{
@@ -334,8 +341,8 @@ func TestGoogleCredentialFailureReportsOnlyAnExactFieldVerdict(t *testing.T) {
 		{"additional line", "google", google + "service-account key rejected\nprivate fixture value\n", generic},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
-			err := calendarFailureMessage(trial.provider, trial.log)
-			if !errors.Is(err, errCalendarCheckFailed) || err.Error() != trial.want {
+			err := providerFailureMessage(trial.provider, trial.log)
+			if !errors.Is(err, errProviderCheckFailed) || err.Error() != trial.want {
 				t.Fatal("wrong protected calendar failure verdict")
 			}
 		})
@@ -344,7 +351,7 @@ func TestGoogleCredentialFailureReportsOnlyAnExactFieldVerdict(t *testing.T) {
 
 func TestGoogleProbeKeepsTheOriginalConnection(t *testing.T) {
 	const name = "google-calendar-check-108"
-	check, err := selectCalendarCheck("google")
+	check, err := selectProviderCheck("google")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,12 +378,12 @@ func TestGoogleProbeKeepsTheOriginalConnection(t *testing.T) {
 func TestDedicatedCalendarProbesUseOnlyTheirOwnCredential(t *testing.T) {
 	for _, provider := range []string{"icloud", "stalwart"} {
 		t.Run(provider, func(t *testing.T) {
-			check, err := selectCalendarCheck(provider)
+			check, err := selectProviderCheck(provider)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !runtimeImage.MatchString(check.image) {
-				t.Fatal("calendar check must use an immutable Business Site image")
+				t.Fatal("portal provider check must use an immutable Business Site image")
 			}
 			check.image = fixtureImage()
 			assertDedicatedProjection(t, check)
@@ -384,7 +391,7 @@ func TestDedicatedCalendarProbesUseOnlyTheirOwnCredential(t *testing.T) {
 	}
 }
 
-func assertDedicatedProjection(t *testing.T, check calendarCheck) {
+func assertDedicatedProjection(t *testing.T, check providerCheck) {
 	t.Helper()
 	name := check.provider + "-calendar-check-108"
 	storeName := "business-site-" + check.provider + "-calendar"
@@ -393,7 +400,7 @@ func assertDedicatedProjection(t *testing.T, check calendarCheck) {
 		t.Fatal(err)
 	}
 	job, projection := resources[0], resources[1]
-	assertFixtureJob(t, job, check.provider, name, storeName+"-verifier")
+	assertFixtureJob(t, job, check.provider+"-calendar", name, storeName+"-verifier")
 	store, _, _ := unstructured.NestedString(projection.Object, "spec", "secretStoreRef", "name")
 	kind, _, _ := unstructured.NestedString(projection.Object, "spec", "secretStoreRef", "kind")
 	immutable, _, _ := unstructured.NestedBool(projection.Object, "spec", "target", "immutable")
@@ -407,21 +414,21 @@ func assertDedicatedProjection(t *testing.T, check calendarCheck) {
 		},
 	}}
 	if store != storeName || kind != "SecretStore" || !immutable || refresh != "CreatedOnce" || target != name || !reflect.DeepEqual(data, wantData) {
-		t.Fatal("the calendar check does not use its isolated policy and exact immutable projection")
+		t.Fatal("the portal provider check does not use its isolated policy and exact immutable projection")
 	}
 }
 
 func TestProbeRejectsAnUnapprovedProviderOrImageBeforeAccess(t *testing.T) {
-	if _, err := selectCalendarCheck("../other"); err == nil {
+	if _, err := selectProviderCheck("../other"); err == nil {
 		t.Fatal("unknown calendar provider was selected")
 	}
-	check, err := selectCalendarCheck("icloud")
+	check, err := selectProviderCheck("icloud")
 	if err != nil {
 		t.Fatal(err)
 	}
 	check.image = "ghcr.io/devantler-tech/business-site:latest"
-	if err := verifyCalendar(t.Context(), nil, nil, nil, "108", check, credentialTimeout); err == nil ||
-		err.Error() != "calendar check requires an approved immutable image" {
+	if err := verifyProvider(t.Context(), nil, nil, nil, "108", check, credentialTimeout); err == nil ||
+		err.Error() != "portal provider check requires an approved immutable image" {
 		t.Fatal("an unpinned runtime passed the check")
 	}
 }
@@ -436,13 +443,13 @@ func fixtureImage() string {
 	return "ghcr.io/devantler-tech/business-site@sha256:" + strings.Repeat("a", 64)
 }
 
-func assertFixtureJob(t *testing.T, obj *unstructured.Unstructured, provider, fixtureName, policyName string) {
+func assertFixtureJob(t *testing.T, obj *unstructured.Unstructured, operation, fixtureName, policyName string) {
 	t.Helper()
 	pod := []string{"spec", "template", "spec"}
-	token, _, _ := unstructured.NestedBool(obj.Object, append(pod, "automountServiceAccountToken")...)
+	token, tokenConfigured, tokenErr := unstructured.NestedBool(obj.Object, append(pod, "automountServiceAccountToken")...)
 	containers, _, _ := unstructured.NestedSlice(obj.Object, append(pod, "containers")...)
 	podLabel, _, _ := unstructured.NestedString(obj.Object, "spec", "template", "metadata", "labels", "app.kubernetes.io/name")
-	if token || len(containers) != 1 || obj.GetName() != fixtureName || obj.GetNamespace() != "business-site" {
+	if tokenErr != nil || !tokenConfigured || token || len(containers) != 1 || obj.GetName() != fixtureName || obj.GetNamespace() != "business-site" {
 		t.Error("unexpected Job identity, token or container count")
 		return
 	}
@@ -457,9 +464,25 @@ func assertFixtureJob(t *testing.T, obj *unstructured.Unstructured, provider, fi
 	args, _, _ := unstructured.NestedStringSlice(container, "args")
 	image, _, _ := unstructured.NestedString(container, "image")
 	ttl, _, _ := unstructured.NestedInt64(obj.Object, "spec", "ttlSecondsAfterFinished")
-	if !reflect.DeepEqual(args, []string{"--verify-" + provider + "-calendar-projection", "/run/calendar-check/" + provider + "-calendar.json"}) ||
+	volumes, _, _ := unstructured.NestedSlice(obj.Object, append(pod, "volumes")...)
+	mounts, _, _ := unstructured.NestedSlice(container, "volumeMounts")
+	file := operation + ".json"
+	wantVolumes := []any{map[string]any{
+		"name": "provider-credential",
+		"secret": map[string]any{
+			"secretName": fixtureName, "defaultMode": int64(0400),
+			"items": []any{map[string]any{"key": file, "path": file}},
+		},
+	}}
+	wantMounts := []any{map[string]any{
+		"name": "provider-credential", "mountPath": "/run/provider-check", "readOnly": true,
+	}}
+	if !reflect.DeepEqual(volumes, wantVolumes) || !reflect.DeepEqual(mounts, wantMounts) || container["env"] != nil || container["envFrom"] != nil {
+		t.Error("the verifier must receive only its own read-only projection")
+	}
+	if !reflect.DeepEqual(args, []string{"--verify-" + operation + "-projection", "/run/provider-check/" + file}) ||
 		image != fixtureImage() || ttl <= 0 {
-		t.Error("the Job does not run the pinned calendar-only verifier with automatic cleanup")
+		t.Error("the Job does not run the pinned verifier with automatic cleanup")
 	}
 }
 

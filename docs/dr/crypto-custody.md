@@ -249,7 +249,7 @@ bao kv put -mount=secret infrastructure/anthropic/federation \
 ```
 
 **The token broker's gate pins the same public key**, as `local_jwks` of the
-`platform` provider in `k8s/bases/apps/github-credentials/runtime/broker/config-map-gate.yaml`,
+`platform` provider in `k8s/bases/infrastructure/github-credentials/runtime/broker/config-map-gate.yaml`,
 together with `scripts/tests/github-broker-gate.reviewed.json`. It trusts that key
 until the pin changes, whatever the cluster signs with, and octo-sts keeps every key
 it has once seen until it restarts. So after a **leak**:

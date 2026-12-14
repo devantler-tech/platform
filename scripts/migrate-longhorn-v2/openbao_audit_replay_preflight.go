@@ -11,7 +11,7 @@ type openBaoAuditReplayPlan struct {
 	Runtime         nativeRestoreVeleroEpoch
 	Storage         cnpgStorageEnvironment
 	Executor        string
-	Assets          openBaoAuditRecoveryAssets
+	Assets          filesystemReplayManifests
 	Policy, Binding object
 	OriginalClaim   object
 }

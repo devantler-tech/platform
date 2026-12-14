@@ -95,6 +95,14 @@ spec:
                             drop: [ALL]
   # https://github.com/helmforgedev/charts/blob/main/charts/umami/values.yaml
   values:
+    # Run the Umami 3.5.1 server. Chart 2.3.0 defaults to Umami 3.2.0, and no
+    # newer chart has reached a Renovate PR yet (#7370). The provisioner CronJob
+    # (cron-job.yaml) already runs 3.5.x. The chart renders the image as
+    # `<repository>:<tag>`, so the tag carries the digest pin. Renovate does not
+    # track this line: keep it at the CronJob's version, and remove it once the
+    # chart's default is 3.5.1 or later.
+    image:
+      tag: "3.5.1@sha256:3a7d6bc4a873db874c0674fd38cddb2507d416dc7beccacd19e2d196d02222a0"
     # replicaCount intentionally omitted — replicas are owned by the KEDA
     # ScaledObject (scaled-object.yaml) through the Canary's autoscalerRef;
     # the primary scales 2-3 on request rate.

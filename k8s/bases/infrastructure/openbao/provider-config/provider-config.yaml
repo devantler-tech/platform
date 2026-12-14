@@ -10,8 +10,6 @@ kind: ProviderConfig
 metadata:
   name: default
   namespace: openbao
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   address: http://openbao-active.openbao.svc.cluster.local:8200
   skip_child_token: true

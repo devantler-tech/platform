@@ -11,11 +11,6 @@ resources:
   - customer-identity/
   # Actual Budget on Longhorn V2 (#5809).
   - actual-budget/persistent-volume-claim-data-v2.yaml
-  # The GitHub token broker (octo-sts, devantler-tech/monorepo ADR 0020): a
-  # third-party app, so production only (ADR 0016).
-  - ../../../bases/apps/github-credentials/
-  # Infrastructure waits for Testkube's authenticated database readiness Job.
-  - testkube/
   # OpenBao configuration as Crossplane managed resources (platform#7304),
   # reconciled by upbound-provider-vault, whose CRDs the infrastructure layer
   # installs. Prod-only, like the provider.

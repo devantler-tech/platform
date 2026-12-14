@@ -71,7 +71,7 @@ func (c client) adoptRustFSRelease(ctx context.Context, run, source, copyRun, di
 		if err != nil {
 			return err
 		}
-		if err := c.verifyRustFSExposedV2(ctx, r, storage); err != nil {
+		if err := c.verifyRustFSExposedV2(ctx, r, storage, rustFSAdoptedClaim); err != nil {
 			return err
 		}
 		if sourceCurrent(ctx, c.run, source) != nil || c.verifyStorageMigrationRelease(ctx, digest) != nil {
@@ -118,20 +118,26 @@ func rustFSAdoptedRelease(live object, r rustFSCopyRecord, renderers, original [
 }
 
 func rustFSAdoptedClaim(claim object, stage rustFSStageRecord) bool {
-	stagedShape := maps.Clone(claim)
-	labels := maps.Clone(valueObject(claim, "metadata", "labels"))
-	if excluded := labels[rustFSBackupExclude]; excluded != nil && excluded != "true" {
-		return false
-	}
-	if text(labels, "kustomize.toolkit.fluxcd.io/name") != "infrastructure" ||
+	return rustFSAdoptedClaimAtCapacity(claim, stage, rustFSSize)
+}
+
+func rustFSAdoptedClaimAtCapacity(claim object, stage rustFSStageRecord, size string) bool {
+	labels := valueObject(claim, "metadata", "labels")
+	if !matchesRustFSClaimShape(claim, size) || benchmarkIdentity(claim) != stage.Claim ||
+		text(claim, "spec", "volumeName") != stage.PV.Name || text(claim, "status", "phase") != "Bound" ||
+		text(labels, "kustomize.toolkit.fluxcd.io/name") != "infrastructure" ||
 		text(labels, "kustomize.toolkit.fluxcd.io/namespace") != "flux-system" {
 		return false
 	}
-	labels[rustFSBackupExclude] = "true"
-	metadata := maps.Clone(valueObject(claim, "metadata"))
-	metadata["labels"] = labels
-	stagedShape["metadata"] = metadata
-	return benchmarkIdentity(claim) == stage.Claim && matchesRustFSStageClaim(stagedShape, stage)
+	run := labels[rustFSStageLabel]
+	owner := value(claim, "metadata", "annotations", rustFSStageOwner)
+	excluded := labels[rustFSBackupExclude]
+	// Flux can remove all three temporary fields when it adopts the same
+	// retained claim. A partially replaced or foreign staging stamp is unsafe.
+	if run == nil && owner == nil {
+		return excluded == nil
+	}
+	return run == stage.Run && owner == stage.Run+":"+stage.Source && (excluded == nil || excluded == "true")
 }
 
 func (c client) enrollRustFSAdoptedBackup(ctx context.Context, r rustFSCopyRecord, source, digest string) error {

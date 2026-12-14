@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
   - ../../../../bases/infrastructure/agents/context/
   - claude-api/
+  - shared/
   - claude-subscription/
   # Register the Actor-authenticated endpoint before attaching it to schedules.
   - portfolio-memory/remote-mcp-server.yaml

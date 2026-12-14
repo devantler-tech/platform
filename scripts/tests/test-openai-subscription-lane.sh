@@ -60,7 +60,7 @@ object ModelConfig openai-subscription | holds 'the model has an address or a ke
   .metadata.namespace == "agentic-engineer" and .spec == {"provider": "OpenAI", "model": "gpt-6.2-sol",
     "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key",
     "openAI": {"apiFormat": "responses"}}'
-placeholder="$(yq -o=json -I=0 '.spec' "${agents}/claude-api/external-secret-model-placeholder.yaml")"
+placeholder="$(yq -o=json -I=0 '.spec' "${agents}/shared/external-secret-model-placeholder.yaml")"
 holds 'the key kagent requires is not a random one' '.dataFrom[0].sourceRef.generatorRef.kind == "Password" and (has("data") | not) and (has("secretStoreRef") | not)' <<<"${placeholder}"
 # The template is the OpenAI API's with the subscription's model: the same context and native package.
 api_template="$(shared AgentTemplate openai-api)"

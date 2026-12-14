@@ -1,6 +1,7 @@
 ---
 name: Publish Kubescape Storage Hotfix
 
+# Platform CI validates deployment image assertions.
 "on":
   pull_request:
     branches: [main]
@@ -12,7 +13,6 @@ name: Publish Kubescape Storage Hotfix
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-native-codec.patch
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-sbom-forward-codec.patch
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-security-dependencies.patch
-      - scripts/tests/test-kubescape-storage-hotfix.sh
   push:
     branches: [main]
     paths:
@@ -23,7 +23,6 @@ name: Publish Kubescape Storage Hotfix
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-native-codec.patch
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-sbom-forward-codec.patch
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-security-dependencies.patch
-      - scripts/tests/test-kubescape-storage-hotfix.sh
   workflow_dispatch:
 
 permissions: {}
@@ -42,7 +41,7 @@ env:
   NATIVE_CODEC_PATCH_PATH: k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-native-codec.patch
   SBOM_CODEC_PATCH_PATH: k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-sbom-forward-codec.patch
   DEPENDENCY_SECURITY_PATCH_PATH: k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-security-dependencies.patch
-  STORAGE_GO_VERSION: "1.26.11"
+  STORAGE_GO_VERSION: "1.26.12"
   GOTOOLCHAIN: local
 
 jobs:
@@ -117,9 +116,9 @@ jobs:
           test "$(git hash-object build/Dockerfile)" = e57051966907363749904344c08679d79771c8a0
           git apply --check --unidiff-zero "${DEPENDENCY_SECURITY_PATCH}"
           git apply --unidiff-zero "${DEPENDENCY_SECURITY_PATCH}"
-          test "$(git hash-object go.mod)" = a2c6f7d0c07f3f3254d3ec51f804174397c430ea
-          test "$(git hash-object go.sum)" = ea04b6bd297b61ba4ffb84649a28da1692d49b85
-          test "$(git hash-object build/Dockerfile)" = cc7845cc268352216faf22bba941901095200760
+          test "$(git hash-object go.mod)" = 59c15d41663941536dec1bfc838cf46dd84fd9da
+          test "$(git hash-object go.sum)" = bf949e7f4523297b009b453d939402096ea04c1e
+          test "$(git hash-object build/Dockerfile)" = 9e4c1df07fbbc8d79c27e9ed3d4942c462878968
           git diff --check
           go test -race ./pkg/apis/softwarecomposition/... ./pkg/registry/file
 
@@ -221,9 +220,9 @@ jobs:
           test "$(git hash-object build/Dockerfile)" = e57051966907363749904344c08679d79771c8a0
           git apply --check --unidiff-zero "${DEPENDENCY_SECURITY_PATCH}"
           git apply --unidiff-zero "${DEPENDENCY_SECURITY_PATCH}"
-          test "$(git hash-object go.mod)" = a2c6f7d0c07f3f3254d3ec51f804174397c430ea
-          test "$(git hash-object go.sum)" = ea04b6bd297b61ba4ffb84649a28da1692d49b85
-          test "$(git hash-object build/Dockerfile)" = cc7845cc268352216faf22bba941901095200760
+          test "$(git hash-object go.mod)" = 59c15d41663941536dec1bfc838cf46dd84fd9da
+          test "$(git hash-object go.sum)" = bf949e7f4523297b009b453d939402096ea04c1e
+          test "$(git hash-object build/Dockerfile)" = 9e4c1df07fbbc8d79c27e9ed3d4942c462878968
           git diff --check
 
       - name: Set up Buildx container driver

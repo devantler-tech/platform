@@ -35,10 +35,11 @@ recoverable:
 2. **`openbao-unseal` Secret** — unseal key + root token. The **Lock OpenBao
    Unseal Key** workflow (`scripts/lock-openbao-unseal-key.sh`) keeps a locked
    copy of both beside the snapshots, under `openbao-unseal/` in the recovery
-   bucket. Each copy is encrypted to the recovery key that
-   `openbao_recovery_recipient` names. Workflows read that key only from the
-   GitHub `prod` environment (`OPENBAO_RECOVERY_AGE_KEY`); the operator keeps
-   a second copy in the operator vault ([runbook.md](runbook.md)) for a
+   bucket. Each copy is encrypted to the post-quantum recovery key that
+   `openbao_recovery_recipient` names ([Replace the recovery
+   key](#replace-the-recovery-key)). Workflows read both recovery identities
+   from the GitHub `prod` environment during rotation. The operator keeps an
+   independent identity in the operator vault ([runbook.md](runbook.md)) for
    recovery without Actions. Copies are never replaced, and
    a new one is stored whenever the keys change, under a name that sorts after
    the newest copy (a second lock in the same second waits for the next
@@ -398,6 +399,45 @@ Earlier locked copies stay in the bucket: a snapshot taken before the change
 still needs the key that was current then. Pending copies stay as well; only
 the `unseal-key-unconfirmed` case above needs one. Values already stored in
 OpenBao are unchanged.
+
+## Replace the recovery key
+
+The recovery key must be post-quantum. The lock and open scripts refuse an
+`openbao_recovery_recipient` that is not a 1959-character `age1pq1…`
+recipient, because age is retiring encryption to classic X25519 keys.
+Cloudflare recovery uses the recipient declared in its own repository.
+
+1. Generate the key on your own machine with age 1.3 or later and keep the
+   whole file in your password manager.
+
+   ```bash
+   umask 077
+   age-keygen -pq -o ~/openbao-recovery.agekey
+   ```
+
+2. Leave the existing `OPENBAO_RECOVERY_AGE_KEY` secret in place and save the
+   new identity as `OPENBAO_RECOVERY_AGE_KEY_PQ` in the protected
+   `prod` environment.
+
+   ```bash
+   gh secret set OPENBAO_RECOVERY_AGE_KEY_PQ --env prod --repo devantler-tech/platform < ~/openbao-recovery.agekey
+   ```
+
+3. In one PR, set `openbao_recovery_recipient` in
+   `k8s/clusters/prod/bootstrap/config-map.yaml` to the new public key
+   (`age-keygen -y ~/openbao-recovery.agekey`). The scheduled lock and
+   protected backup verification use the post-quantum identity alone.
+
+4. Dispatch **Lock OpenBao Unseal Key** outside 01:30–05:45 UTC. Only the key
+   the recipient names judges the newest copy. That copy is locked to the
+   previous key, so the run stores a new copy locked to the new key and reports
+   `state=stored`.
+5. A snapshot pairs with the newest copy named at or before it, so every
+   snapshot taken before step 4 pairs with a copy locked to the previous key.
+   Rebuild can open those older copies during the rotation. Run the protected
+   verification after a completed snapshot pairs with the new locked copy.
+   Retire the previous identity after proving a post-quantum restore and
+   deciding whether to retain access to older OpenBao snapshots.
 
 ## Prove recovery before moving Email credentials
 

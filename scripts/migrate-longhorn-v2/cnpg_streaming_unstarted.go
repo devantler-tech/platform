@@ -1,0 +1,301 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const retireUnstartedCNPGStreamOperation = "retire-unstarted-v2-database-stream"
+
+var cnpgUnstartedPattern = regexp.MustCompile(`^retire-unstarted-v2-database-stream:(substrate-db|kagent-db):([1-9][0-9]{0,18}):([a-f0-9]{40}):([a-f0-9-]{36})$`)
+var errCNPGUnstartedRecovery = errors.New("the exact database streaming checkpoint is not proven to have stopped before its copy")
+
+type cnpgUnstartedConfirmation struct {
+	database, run, source, uid string
+}
+
+func authorizeCNPGUnstartedRecovery(getenv func(string) string) (cnpgUnstartedConfirmation, error) {
+	confirmation := getenv("LONGHORN_V2_CONFIRM")
+	fields := cnpgUnstartedPattern.FindStringSubmatch(confirmation)
+	if getenv("LONGHORN_V2_OPERATION") != retireUnstartedCNPGStreamOperation || getenv("LONGHORN_V2_NODE") != "" ||
+		len(fields) != 5 || getenv("LONGHORN_V2_DATABASE") != fields[1] || !validCanonicalRunID(fields[2]) ||
+		fields[2] == getenv("GITHUB_RUN_ID") || !isolationUID.MatchString(fields[4]) {
+		return cnpgUnstartedConfirmation{}, errCNPGUnstartedRecovery
+	}
+	return cnpgUnstartedConfirmation{database: fields[1], run: fields[2], source: fields[3], uid: fields[4]}, authorizeWorkflow(getenv, confirmation)
+}
+
+type cnpgUnstartedAsset struct {
+	key, api, kind, resource, namespace, name string
+}
+
+func cnpgUnstartedAssets(record cnpgStreamingRecoveryRecord) []cnpgUnstartedAsset {
+	namespace := record.Cluster.Namespace
+	prefix := "lh-cnpg-stream-" + record.Run
+	fence := "lh-cnpg-stream-pod-" + record.Run
+	return []cnpgUnstartedAsset{
+		{"backup", "v1", "PersistentVolumeClaim", "persistentvolumeclaims", namespace, prefix + "-backup"},
+		{"source-policy", "cilium.io/v2", "CiliumNetworkPolicy", "ciliumnetworkpolicies", namespace, prefix + "-stream-source"},
+		{"copy-policy", "cilium.io/v2", "CiliumNetworkPolicy", "ciliumnetworkpolicies", namespace, prefix + "-copy"},
+		{"copy-isolation", "networking.k8s.io/v1", "NetworkPolicy", "networkpolicies", namespace, prefix + "-copy-isolation"},
+		{"gate", "v1", "ConfigMap", "configmaps", namespace, prefix + "-gate"},
+		{"admission-binding", "admissionregistration.k8s.io/v1", "ValidatingAdmissionPolicyBinding", "validatingadmissionpolicybindings", "", fence},
+		{"admission-policy", "admissionregistration.k8s.io/v1", "ValidatingAdmissionPolicy", "validatingadmissionpolicies", "", fence},
+	}
+}
+
+func (a cnpgUnstartedAsset) reference() (kind, path string) {
+	path = "/apis/" + a.api
+	kind = a.resource + "." + strings.SplitN(a.api, "/", 2)[0]
+	if a.api == "v1" {
+		path, kind = "/api/v1", a.resource
+	}
+	if a.namespace != "" {
+		path += "/namespaces/" + a.namespace
+	}
+	return kind, path + "/" + a.resource + "/" + a.name
+}
+
+func bindCNPGUnstartedRecovery(cm object, prior cnpgUnstartedConfirmation) (cnpgStreamingRecoveryRecord, error) {
+	var record cnpgStreamingRecoveryRecord
+	namespace := map[string]string{"substrate-db": "ate-system", "kagent-db": "kagent"}[prior.database]
+	id := benchmarkIdentity(cm)
+	encoded := text(cm, "data", "record")
+	if namespace == "" || !validBenchmarkOwner(prior.run, prior.source) ||
+		!recoveredNativeObject(cm, "v1", "ConfigMap", cnpgStreamingRecoveryJournalNamespace) ||
+		id.Name != "lh-cnpg-stream-"+prior.database || id.UID != prior.uid ||
+		text(cm, "metadata", "annotations", cnpgStreamingRecoveryOwner) != prior.run+":"+prior.source ||
+		len(valueObject(cm, "data")) != 1 || len(encoded) > 24<<10 || json.Unmarshal([]byte(encoded), &record) != nil ||
+		record.Version != 1 || !record.validSourceBinding() || record.Run != prior.run || record.Source != prior.source || record.Database != prior.database ||
+		record.Phase != "qualified" || record.PendingResource != "" ||
+		!inventoryTarget.MatchString(record.Node) || !stageResourceMatches(record.Cluster, prior.database, namespace) ||
+		!stageResourceMatches(record.Standby, record.Standby.Name, namespace) ||
+		!benchmarkDynamicVolume.MatchString(record.SourcePV.Name) || !stageResourceMatches(record.SourcePV, record.SourcePV.Name, "") ||
+		!stageResourceMatches(record.SourceLH, record.SourcePV.Name, "longhorn-system") ||
+		!record.Barrier.InRecovery || validPostgresState(record.Barrier) != nil {
+		return cnpgStreamingRecoveryRecord{}, errCNPGUnstartedRecovery
+	}
+	canonical, err := json.Marshal(record)
+	_, standbyErr := cnpgInstanceID(record.Standby.Name, record.Database)
+	assets := cnpgUnstartedAssets(record)
+	if err != nil || standbyErr != nil || string(canonical) != encoded || len(record.Resources) != len(assets) {
+		return cnpgStreamingRecoveryRecord{}, errCNPGUnstartedRecovery
+	}
+	seen := map[string]bool{}
+	for _, original := range []benchmarkResource{id, record.Cluster, record.Standby, record.SourcePV, record.SourceLH} {
+		if seen[original.UID] {
+			return cnpgStreamingRecoveryRecord{}, errCNPGUnstartedRecovery
+		}
+		seen[original.UID] = true
+	}
+	for _, asset := range assets {
+		resource := record.Resources[asset.key]
+		if !stageResourceMatches(resource, asset.name, asset.namespace) || seen[resource.UID] {
+			return cnpgStreamingRecoveryRecord{}, errCNPGUnstartedRecovery
+		}
+		seen[resource.UID] = true
+	}
+	return record, nil
+}
+
+func verifyUnstartedCNPGRecoveryRun(ctx context.Context, c client, record cnpgStreamingRecoveryRecord) error {
+	if !record.validSourceBinding() {
+		return errCNPGUnstartedRecovery
+	}
+	first, err := readFinishedMigrationRun(ctx, c, record.Run, record.workflowSource())
+	if err != nil || first.Attempt != 1 || first.Conclusion != "failure" || first.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" {
+		return errors.Join(err, errCNPGUnstartedRecovery)
+	}
+	return nil
+}
+
+func retireUnstartedCNPGStreamingRecovery(ctx context.Context, c client, source, run string, prior cnpgUnstartedConfirmation) error {
+	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || run == prior.run {
+		return errCNPGUnstartedRecovery
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+	defer cancel()
+	name := "lh-cnpg-stream-" + prior.database
+	cm, err := c.get(ctx, "configmap", cnpgStreamingRecoveryJournalNamespace, name, false)
+	if err != nil {
+		return err
+	}
+	record, err := bindCNPGUnstartedRecovery(cm, prior)
+	if err != nil {
+		return err
+	}
+	journal := cnpgStreamingRecoveryJournal{c: c, identity: benchmarkIdentity(cm), record: record}
+	binding, err := readCNPGStreamingRecoverySource(ctx, c, record.Database, source)
+	if err != nil || binding.Cluster != record.Cluster || binding.Member != record.Standby || binding.PV != record.SourcePV ||
+		binding.Volume != record.SourceLH || binding.State.SystemID != record.Barrier.SystemID {
+		return errors.Join(err, errCNPGUnstartedRecovery)
+	}
+	for _, asset := range cnpgUnstartedAssets(record) {
+		if _, err := journal.readUnstartedAsset(ctx, asset); err != nil {
+			return err
+		}
+	}
+	if err := journal.verifyUnstartedStorage(ctx); err != nil {
+		return err
+	}
+	if err := verifyUnstartedCNPGRecoveryRun(ctx, c, record); err != nil {
+		return err
+	}
+	for _, asset := range cnpgUnstartedAssets(record) {
+		if _, err := journal.current(ctx); err != nil {
+			return err
+		}
+		observed, err := journal.readUnstartedAsset(ctx, asset)
+		if err != nil {
+			return err
+		}
+		if observed == nil {
+			continue
+		}
+		if asset.key == "backup" {
+			if err := journal.verifyUnstartedBackupFence(ctx, binding); err != nil {
+				return err
+			}
+		}
+		kind, path := asset.reference()
+		if err := c.deleteObserved(ctx, source, path, observed); err != nil {
+			return err
+		}
+		if err := waitReadyWithin(ctx, 2*time.Minute, func(ctx context.Context) error {
+			actual, err := c.get(ctx, kind, asset.namespace, asset.name, true)
+			if err != nil {
+				return err
+			}
+			if actual != nil {
+				return errCNPGUnstartedRecovery
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	if err := journal.verifyUnstartedStorage(ctx); err != nil {
+		return err
+	}
+	cm, err = journal.current(ctx)
+	if err != nil {
+		return err
+	}
+	path := "/api/v1/namespaces/" + cnpgStreamingRecoveryJournalNamespace + "/configmaps/" + name
+	if err := c.deleteObserved(ctx, source, path, cm); err != nil {
+		return err
+	}
+	return waitReadyWithin(ctx, 2*time.Minute, func(ctx context.Context) error {
+		current, err := c.get(ctx, "configmap", cnpgStreamingRecoveryJournalNamespace, name, true)
+		if err != nil {
+			return err
+		}
+		if current != nil {
+			return errCNPGUnstartedRecovery
+		}
+		return nil
+	})
+}
+
+// Keep the exact Pod fence installed until the unbound claim has gone. This
+// prevents a new consumer from appearing between inventory and claim retirement.
+func (j cnpgStreamingRecoveryJournal) verifyUnstartedBackupFence(ctx context.Context, binding cnpgStreamSource) error {
+	r := j.record
+	executor, err := corootKeeperFenceUser(ctx, j.c)
+	if err != nil {
+		return err
+	}
+	assets, err := renderCNPGStreamingRecoveryAssets(binding, r.Run, r.Source, r.Node)
+	if err != nil {
+		return err
+	}
+	policy, err := cnpgStreamingRecoveryFence(r, assets, executor)
+	if err != nil {
+		return err
+	}
+	receipt := benchmarkFenceReceipt{PolicyUID: r.Resources["admission-policy"].UID, BindingUID: r.Resources["admission-binding"].UID}
+	if _, err := observeBenchmarkReferenceFence(ctx, j.c, policy, receipt); err != nil {
+		return errors.Join(err, errCNPGUnstartedRecovery)
+	}
+	return j.verifyUnstartedStorage(ctx)
+}
+
+func (j cnpgStreamingRecoveryJournal) readUnstartedAsset(ctx context.Context, asset cnpgUnstartedAsset) (object, error) {
+	kind, _ := asset.reference()
+	actual, err := j.c.get(ctx, kind, asset.namespace, asset.name, true)
+	if err != nil || actual == nil {
+		return nil, err
+	}
+	if !recoveredNativeObject(actual, asset.api, asset.kind, asset.namespace) ||
+		benchmarkIdentity(actual) != j.record.Resources[asset.key] ||
+		text(actual, "metadata", "annotations", cnpgStreamingRecoveryOwner) != j.record.Run+":"+j.record.Source {
+		return nil, errCNPGUnstartedRecovery
+	}
+	var owners any
+	if asset.key == "admission-binding" {
+		policy := j.record.Resources["admission-policy"]
+		owners = value(benchmarkDenyBinding(policy.Name, policy.UID), "metadata", "ownerReferences")
+	}
+	if !reflect.DeepEqual(value(actual, "metadata", "ownerReferences"), owners) {
+		return nil, errCNPGUnstartedRecovery
+	}
+	switch asset.key {
+	case "backup":
+		if text(actual, "status", "phase") != "Pending" || text(actual, "spec", "volumeName") != "" ||
+			text(actual, "spec", "storageClassName") != "longhorn-v2" || !providerRWOFilesystem(actual) ||
+			text(actual, "spec", "resources", "requests", "storage") != "5Gi" ||
+			value(actual, "metadata", "annotations", "volume.kubernetes.io/selected-node") != nil ||
+			value(actual, "spec", "dataSource") != nil || value(actual, "spec", "dataSourceRef") != nil {
+			return nil, errCNPGUnstartedRecovery
+		}
+	case "gate":
+		if len(valueObject(actual, "data")) != 1 || text(actual, "data", "state") != "hold" {
+			return nil, errCNPGUnstartedRecovery
+		}
+	}
+	return actual, nil
+}
+
+func (j cnpgStreamingRecoveryJournal) verifyUnstartedStorage(ctx context.Context) error {
+	r := j.record
+	claim := r.Resources["backup"]
+	prefix := "lh-cnpg-stream-" + r.Run
+	pods, err := j.c.list(ctx, "pods", claim.Namespace)
+	if err != nil {
+		return err
+	}
+	for _, pod := range pods {
+		name := text(pod, "metadata", "name")
+		if strings.HasPrefix(name, prefix+"-") || text(pod, "metadata", "labels", cnpgStreamingRunLabel) == r.Run ||
+			podReferencesClaim(pod, claim.Name) || podReferencesClaim(pod, prefix+"-replay") {
+			return errCNPGUnstartedRecovery
+		}
+	}
+	if replay, err := j.c.get(ctx, "persistentvolumeclaim", claim.Namespace, prefix+"-replay", true); err != nil || replay != nil {
+		return errors.Join(err, errCNPGUnstartedRecovery)
+	}
+	handle := "pvc-" + claim.UID
+	volumes, err := j.c.list(ctx, "persistentvolumes", "")
+	if err != nil {
+		return err
+	}
+	for _, pv := range volumes {
+		if text(pv, "metadata", "name") == handle || text(pv, "spec", "csi", "volumeHandle") == handle ||
+			text(pv, "spec", "claimRef", "uid") == claim.UID ||
+			(text(pv, "spec", "claimRef", "namespace") == claim.Namespace && text(pv, "spec", "claimRef", "name") == claim.Name) {
+			return errCNPGUnstartedRecovery
+		}
+	}
+	for _, kind := range []string{"volumes.longhorn.io", "volumeattachments.longhorn.io"} {
+		backing, err := j.c.get(ctx, kind, "longhorn-system", handle, true)
+		if err != nil || backing != nil {
+			return errors.Join(err, errCNPGUnstartedRecovery)
+		}
+	}
+	return j.c.verifyV2StageHasNoCSIAttachment(ctx, handle, handle, errCNPGUnstartedRecovery)
+}

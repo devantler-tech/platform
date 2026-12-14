@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 workflow=.github/workflows/github-broker-smoke.yaml
-suite=k8s/bases/apps/tests/github-broker
+suite=k8s/bases/infrastructure/tests/github-broker
 
 if [[ $(yq -N '.jobs.smoke.steps[] | select(.uses | test("^kubeshop/setup-testkube@[a-f0-9]{40}$")) | .name' "$workflow") != 'Set up the Testkube CLI' ]]; then
   printf '%s\n' 'The GitHub Broker smoke must run through the pinned Testkube setup action' >&2

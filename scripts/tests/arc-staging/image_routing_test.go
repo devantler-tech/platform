@@ -23,6 +23,7 @@ import (
 // `publish-runtime.yaml`) on a release tag except `.github`, see
 // ownReleaseSigners.
 const appPublisher = "https://github.com/devantler-tech/wedding-app/.github/workflows/cd.yaml@refs/tags/v1.2.3"
+const businessSitePublisher = "https://github.com/devantler-tech/business-site/.github/workflows/publish-runtime.yaml@refs/tags/v3.18.2"
 
 var deletedPublishers = []string{
 	"https://github.com/devantler-tech/.github/.github/workflows/publish-app.yaml@af042c540ce8db4d64add98c34b5c57691e0e812",
@@ -48,7 +49,7 @@ var ownReleaseSigners = []struct {
 }{
 	{"https://github.com/devantler-tech/wedding-app/.github/workflows/cd.yaml@refs/tags/v1.2.3", true},
 	{"https://github.com/devantler-tech/ascoachingogvaner/.github/workflows/cd.yaml@refs/tags/v1.2.3-rc.1", true},
-	{"https://github.com/devantler-tech/business-site/.github/workflows/publish-runtime.yaml@refs/tags/v3.18.2", true},
+	{businessSitePublisher, true},
 	{"https://github.com/devantler-tech/bookkeeper/.github/workflows/publish.yaml@refs/tags/v1.0.0", true},
 	{"https://github.com/devantler-tech/wedding-app/.github/workflows/publish.yaml@refs/tags/v1.2.3", false},
 	{"https://github.com/devantler-tech/bookkeeper/.github/workflows/publish-runtime.yaml@refs/tags/v1.0.0", false},
@@ -81,21 +82,21 @@ var ownReleaseSigners = []struct {
 func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 	policy := readYAML(t, "k8s/bases/infrastructure/cluster-policies/best-practices/verify-app-images.yaml")
 	evaluator := newImagePolicyEvaluator(t, policy)
-	identityPublisher := "https://github.com/devantler-tech/business-site/.github/workflows/publish-identity.yaml@refs/heads/main"
+	retiredIdentityPublisher := "https://github.com/devantler-tech/business-site/.github/workflows/publish-identity.yaml@refs/heads/main"
 	retirementPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-longhorn-v1-retirement.yaml@refs/heads/main"
 	v2Publisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-longhorn-v2-only.yaml@refs/heads/main"
 	fioPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-longhorn-fio.yaml@refs/heads/main"
 	senderPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-mail-submission.yaml@refs/heads/main"
 	alertPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-alert-publisher.yaml@refs/heads/main"
+	memoryPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-kagent-claude-harness.yaml@refs/heads/main"
 	tests := []struct {
 		repository, attestor, subject string
 	}{
 		{analysisRepository, "publishksailanalysis", analysisPublisher},
 		{mailRepository, "publishprivatemail", mailPublisher},
 		{mailCandidateRepository, "publishprivatemail", mailPublisher},
-		{"ghcr.io/devantler-tech/business-site-identity", "publishcustomeridentity", identityPublisher},
-		{"ghcr.io/devantler-tech/business-site-identity-other", "publishapp", appPublisher},
-		{"ghcr.io/devantler-tech/business-site-identity/helper", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/business-site-identity", "publishapp", businessSitePublisher},
+		{"ghcr.io/devantler-tech/business-site", "publishapp", businessSitePublisher},
 		{mailRepository + "-other", "publishapp", appPublisher},
 		{mailCandidateRepository + "-other", "publishapp", appPublisher},
 		{mailCandidateRepository + "/helper", "publishapp", appPublisher},
@@ -124,6 +125,9 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 		{"ghcr.io/devantler-tech/platform-dex-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-kagent-controller", "publishkagentcontroller", "https://github.com/devantler-tech/platform/.github/workflows/publish-kagent-controller.yaml@refs/heads/main"},
 		{"ghcr.io/devantler-tech/platform-kagent-controller-other", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/platform-kagent-portfolio-memory", "publishkagentmemory", memoryPublisher},
+		{"ghcr.io/devantler-tech/platform-kagent-portfolio-memory-other", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/platform-kagent-portfolio-memory/helper", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-mail-submission", "publishmailsubmission", senderPublisher},
 		{"ghcr.io/devantler-tech/platform-mail-submission-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-mail-submission/helper", "publishapp", appPublisher},
@@ -146,6 +150,7 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 		{"ghcr.io/devantler-tech/provider-cloudflare/helper", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/ksail", "ksailcd", "https://github.com/devantler-tech/ksail/.github/workflows/cd.yaml@refs/tags/v1.2.3"},
 		{"ghcr.io/devantler-tech/ksail-steer", "ksailcd", "https://github.com/devantler-tech/ksail/.github/workflows/cd.yaml@refs/tags/v1.2.3"},
+		{"ghcr.io/zitadel/zitadel", "", ""},
 		{"ghcr.io/actions/actions-runner", "", ""},
 	}
 	for _, fixture := range tests {
@@ -161,18 +166,8 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 						{"unsigned", "", "", fixture.attestor == ""},
 						{"wrong issuer", fixture.subject, "https://other.example", fixture.attestor == ""},
 						{"cross workflow signer", crossSigner(fixture.subject), githubIssuer, fixture.attestor == ""},
-						{"customer identity signer", identityPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishcustomeridentity"},
+						{"retired identity signer", retiredIdentityPublisher, githubIssuer, fixture.attestor == ""},
 						{"app release signer", appPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishapp"},
-						{"identity wrong workflow", strings.Replace(identityPublisher, "publish-identity.yaml", "publish-runtime.yaml", 1), githubIssuer, fixture.attestor == ""},
-						// The identity workflow on a release tag is not the workflow
-						// business-site releases from (#6306), so no attestor accepts it.
-						// Its release workflow on a release tag is a first-party release
-						// identity (#6265) and satisfies only the generic app attestor,
-						// never the dedicated identity attestor.
-						{"identity tag ref", strings.Replace(identityPublisher, "refs/heads/main", "refs/tags/v4.20.0", 1), githubIssuer, fixture.attestor == ""},
-						{"business-site release tag", strings.Replace(identityPublisher, "publish-identity.yaml@refs/heads/main", "publish-runtime.yaml@refs/tags/v4.20.0", 1), githubIssuer, fixture.attestor == "" || fixture.attestor == "publishapp"},
-						{"identity pull request ref", strings.Replace(identityPublisher, "refs/heads/main", "refs/pull/1/merge", 1), githubIssuer, fixture.attestor == ""},
-						{"identity lookalike branch", identityPublisher + "-other", githubIssuer, fixture.attestor == ""},
 						{"checkpoint signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-coroot-checkpoint-hotfix.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishcorootcheckpoint"},
 						{"Longhorn retirement signer", retirementPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishlonghornretirement"},
 						{"Longhorn V2-only signer", v2Publisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishlonghornv2"},
@@ -182,6 +177,7 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 						{"background signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-kyverno-background-hotfix.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishkyvernobackground"},
 						{"dex signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-dex-security-image.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishdexsecurity"},
 						{"kagent signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-kagent-controller.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishkagentcontroller"},
+						{"kagent memory signer", memoryPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishkagentmemory"},
 						{"automated sender signer", senderPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishmailsubmission"},
 						{"mail alert publisher signer", alertPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishalertpublisher"},
 						{"wrong ref", strings.Split(fixture.subject, "@")[0] + "@refs/heads/other", githubIssuer, fixture.attestor == ""},
