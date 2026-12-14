@@ -704,6 +704,7 @@ jobs:
               - 'scripts/collect-recovery-source.sh'
               - 'scripts/recovery-source.jq'
               - 'scripts/tests/test-collect-recovery-source.sh'
+              - 'scripts/tests/prepare-recovery-source-rehearsal.sh'
               - 'scripts/tests/fixtures/recovery-source/**'
               - 'scripts/acquire-recovery-archive.sh'
               - 'scripts/publish-recovery-archive.sh'
@@ -2295,7 +2296,8 @@ jobs:
           RECOVERY_TRANSPORT_CHANGED: ${{ needs.changes.outputs.recovery_transport }}
         run: |
           shellcheck scripts/recovery-capsule.sh scripts/recovery-request.sh scripts/dispatch-recovery.sh \
-            scripts/collect-recovery-source.sh scripts/tests/test-collect-recovery-source.sh scripts/tests/fixtures/recovery-source/{aws,kopia} \
+            scripts/collect-recovery-source.sh scripts/tests/test-collect-recovery-source.sh \
+            scripts/tests/prepare-recovery-source-rehearsal.sh scripts/tests/fixtures/recovery-source/{aws,kopia} \
             scripts/acquire-recovery-archive.sh scripts/publish-recovery-archive.sh scripts/recovery-archive-aws.shlib \
             scripts/tests/test-acquire-recovery-archive.sh scripts/tests/test-publish-recovery-archive.sh \
             scripts/tests/fixtures/recovery-archive/{aws,reader-aws,session.shlib} \

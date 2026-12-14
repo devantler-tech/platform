@@ -1603,6 +1603,29 @@ cost limit, and who can stop the run and clean up its resources. Record
 only the generation digest, approved target identifier, stage results
 and timestamps in the sanitized receipt.
 
+Build the [synthetic R2 source](../../scripts/tests/prepare-recovery-source-rehearsal.sh)
+on the independent Linux publisher. Use the reviewed OpenBao fixture
+binary and pinned Kopia and Stalwart builds, with the container images
+already available locally. Run as the approved unprivileged user with
+private directories for the volatile handoff and the staged source.
+
+```sh
+bash scripts/tests/prepare-recovery-source-rehearsal.sh \
+  "$OPENBAO_FIXTURE_BINARY" "$PINNED_KOPIA" "$STALWART_IMAGE_ID" \
+  "$VOLATILE_PARENT" "$NEW_SOURCE_FIXTURE"
+```
+
+Use the approved scoped writer to seed only the keys in `objects.json`,
+checking their byte counts and digests before each upload. The fixture
+contains a native OpenBao snapshot and its encrypted unseal copy, two native
+Kopia snapshots of synthetic mail and Velero receipts that select the earlier
+snapshot. `fixture.json` records the source bindings for the rehearsal plan.
+The outside-scope marker exercises a denied read by the publisher. Keep the
+synthetic Age identities and Kopia password in the volatile handoff and use
+the normal custody paths to deliver the approved descriptors. Include seed,
+read, negative tests and cleanup in the approved R2 request cap. Reconcile
+cleanup against `objects.json` and remove the volatile handoff after use.
+
 Size both cold runs from the committed Platform topology. The recovery
 render retains all six static nodes and disables autoscaling. Approve two
 serial targets and their run windows, plus the independent runner, isolated
