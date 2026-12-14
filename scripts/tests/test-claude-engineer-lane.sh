@@ -192,6 +192,15 @@ yq -o=json -I=0 'select(.kind == "EgressPolicy" and .metadata.name == "github")'
   holds 'GitHub is reached with another token than the engineer one' '
     ([.spec.destinations[] | select(.origin == "https://api.github.com" or .origin == "https://github.com")] | length) == 2 and
     ([.spec.destinations[].authentication.secretKeyRef.name | select(. != null)] | unique) == ["brokered-github-token"]'
+# Actions logs come from GitHub's results service through a signed redirect, so it gets no credential.
+# No policy reaches blob storage: the only origin there would be a wildcard over every storage account.
+yq -o=json -I=0 'select(.kind == "EgressPolicy" and .metadata.name == "github")' "${work}/catalog.yaml" |
+  holds 'Actions logs are unreadable, or the results service is sent a credential' '
+    [.spec.destinations[] | select(.origin == "https://results-receiver.actions.githubusercontent.com")] ==
+      [{"origin": "https://results-receiver.actions.githubusercontent.com"}]'
+yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/catalog.yaml" |
+  holds 'an egress policy reaches blob storage' -s '
+    length > 0 and ([.[].spec.destinations[].origin | select(test("windows[.]net"))] == [])'
 yq -o=json -I=0 'select(.kind == "ConfigMap" and .metadata.name == "agent-context")' "${work}/catalog.yaml" |
   holds 'the shared agent context is not there, or Flux would substitute it' '
     .metadata.namespace == "agentic-engineer" and
