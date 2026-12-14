@@ -18,6 +18,7 @@ resources:
   - worker-pool.yaml
   # The Codex harness every OpenAI provider's Agents share.
   - harness-openai.yaml
+  # Retain the former canary's namespace and sign-in claim.
   - codex-subscription/
   - model-proxy/
   - openai-api/
