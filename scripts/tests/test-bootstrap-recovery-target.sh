@@ -330,6 +330,7 @@ mv -- "$runner/state/bootstrap" "$temp/csr-journal"
 jq -cjS '.schema=3 | .image_handoff=true |
   .runner_ip="10.76.0.1" | .runner_link="wg-recovery" | .talos_link="eth0"' \
   "$temp/accepted-plan" >"$runner/bootstrap.json"
+cp -- "$runner/bootstrap.json" "$temp/routed-plan"
 sign "$temp/approver" "$runner/bootstrap.sig" "$runner/bootstrap.json"
 touch "$temp/provider/expect-wireguard"
 calls=$(wc -l <"$temp/provider/reads")
@@ -347,6 +348,22 @@ expect_fail REVIEW_REQUIRED yes
 rm "$temp/provider/wrong-endpoint"
 mv -- "$temp/provider/created" "$temp/created-wrong-endpoint"
 mv -- "$runner/state/bootstrap" "$temp/wrong-endpoint-journal"
+calls=$(wc -l <"$temp/provider/reads")
+jq -cjS '.server_profile="cpx52"' "$temp/routed-plan" >"$runner/bootstrap.json"
+sign "$temp/approver" "$runner/bootstrap.sig" "$runner/bootstrap.json"
+expect_fail REFUSED yes
+[[ $(wc -l <"$temp/provider/reads") -eq "$calls" && ! -e "$runner/state/bootstrap" ]]
+jq -cjS '.server_profile="cpx32-cpx42"' "$temp/routed-plan" >"$runner/bootstrap.json"
+expect_fail REFUSED yes
+[[ $(wc -l <"$temp/provider/reads") -eq "$calls" && ! -e "$runner/state/bootstrap" ]]
+sign "$temp/approver" "$runner/bootstrap.sig" "$runner/bootstrap.json"
+touch "$temp/provider/expect-cpx" "$temp/provider/wrong-shape"
+expect_fail REVIEW_REQUIRED yes
+check_inventory finished 6
+[[ ! -e "$runner/state/bootstrap/target.sha256" && ! -e "$temp/provider/rbac" && ! -e "$volatile/bootstrap-$target" ]]
+rm "$temp/provider/wrong-shape"
+mv -- "$temp/provider/created" "$temp/created-wrong-shape"
+mv -- "$runner/state/bootstrap" "$temp/wrong-shape-journal"
 target_staged="{\"status\":\"target_staged\",\"generation_sha256\":\"$generation\"}"
 [[ $(dispatch yes 4< <(printf '%064d\n' 0)) == "$target_staged" ]]
 [[ -x "$runner/tools/$generation/ksail" && -x "$runner/tools/$generation/kubectl" ]]

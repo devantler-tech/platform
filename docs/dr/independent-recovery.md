@@ -579,6 +579,17 @@ addresses. An unavailable link before creation returns
 `bootstrap_link_unavailable` and can be retried with the same digest
 after the link recovers. [Talos link routes](https://docs.siderolabs.com/talos/v1.13/reference/configuration/network/linkconfig)
 
+When the provider cannot allocate the committed CX33 and CX43 plans, the
+incident approver can add `server_profile: "cpx32-cpx42"` to the signed
+schema 3 permit after approving stock and costs. This profile requires the
+authenticated source configuration to specify CX33 and CX43. It selects
+CPX32 control planes and CPX42 workers with the same vCPU and RAM per node.
+Check storage layout on the larger CPX disks during the rehearsal.
+The runner reads back each server type before issuing restore credentials.
+Omit the field to use the exact types from the authenticated source. An
+unavailable type stops creation and requires provider inventory review
+before another attempt. [Hetzner regular-performance plans](https://www.hetzner.com/cloud/regular-performance/)
+
 Run the [gateway fixture](../../scripts/tests/test-recovery-gateway.sh)
 on an isolated Linux test host with WireGuard, nftables, iproute2,
 iputils, jq, curl and systemd-socket-activate. It uses root to create

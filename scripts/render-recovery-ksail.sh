@@ -10,11 +10,12 @@ refuse() {
 }
 trap refuse ERR
 exec 3>&2 2>/dev/null
-[[ $# == 5 ]] || refuse
-source_bundle=$1 target=$2 cidr=$3 max_nodes=$4 output=$5
+[[ $# == 5 || $# == 6 ]] || refuse
+source_bundle=$1 target=$2 cidr=$3 max_nodes=$4 output=$5 server_profile=${6:-production}
 [[ "$target" =~ ^dr-[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$ &&
   "$cidr" =~ ^10\.([1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.0/24$ &&
   "$max_nodes" =~ ^([2-9]|10)$ ]] || refuse
+[[ "$server_profile" == production || "$server_profile" == cpx32-cpx42 ]] || refuse
 # Keep the recovery network outside the current production range.
 IFS='.' read -r _ second third _ <<<"$cidr"
 ((second <= 255 && third <= 255)) || refuse
@@ -38,8 +39,8 @@ schematic=${factory%% *}
 [[ "$schematic" =~ ^[a-f0-9]{64}$ ]] || refuse
 
 mkdir -- "$output/talos" "$output/talos/cluster" "$output/talos/workers"
-# Reuse the storage and OS configuration. The private network uses KSail's
-# built-in firewall. No production public-network, DNS, WireGuard or OIDC patch
+# Reuse the storage and OS configuration. The private nodes use Talos ingress
+# rules. No production public-network, DNS, WireGuard or OIDC patch
 # enters the output directory.
 patches=(
   cluster/disable-default-cni-and-kube-proxy.yaml
@@ -64,7 +65,8 @@ for patch in "${patches[@]}"; do
   [[ -s "$output/talos/$patch" ]] || refuse
 done
 
-jq -ceS --arg target "$target" --arg cidr "$cidr" --arg schematic "$schematic" --argjson limit "$max_nodes" '
+jq -ceS --arg target "$target" --arg cidr "$cidr" --arg schematic "$schematic" --argjson limit "$max_nodes" \
+  --arg profile "$server_profile" '
   def count: type=="number" and . == floor and . > 0;
   def version: type=="string" and test("\\Av[0-9]+\\.[0-9]+\\.[0-9]+\\z");
   def size: type=="string" and test("\\A(cx|cpx|ccx)[1-9][0-9]{1,3}\\z");
@@ -76,6 +78,10 @@ jq -ceS --arg target "$target" --arg cidr "$cidr" --arg schematic "$schematic" -
     and ($cluster.kubernetesVersion|version) and ($cluster.talos.version|version)
     and ($hetzner.controlPlaneServerType|size) and ($hetzner.workerServerType|size)
     and ($hetzner.location|IN("fsn1","nbg1","hel1")))
+  | ($hetzner | if $profile=="production" then . else
+       select(.controlPlaneServerType=="cx33" and .workerServerType=="cx43") |
+       .controlPlaneServerType="cpx32" | .workerServerType="cpx42"
+     end) as $recovery
   | {apiVersion,kind,metadata:{name:$target},spec:{
       cluster:{
         provider:"Hetzner",distribution:"Talos",distributionConfig:"talos",
@@ -86,7 +92,7 @@ jq -ceS --arg target "$target" --arg cidr "$cidr" --arg schematic "$schematic" -
         metricsServer:"Disabled",policyEngine:"None",autoscaler:{node:{enabled:"Disabled"}}
       },
       provider:{hetzner:{
-        controlPlaneServerType:$hetzner.controlPlaneServerType,workerServerType:$hetzner.workerServerType,
+        controlPlaneServerType:$recovery.controlPlaneServerType,workerServerType:$recovery.workerServerType,
         location:$hetzner.location,serverLimit:$limit,networkCidr:$cidr,floatingIPEnabled:false,
         controlPlanePublicIPv4:false,controlPlanePublicIPv6:false,workerPublicIPv4:false,workerPublicIPv6:false,
         ingressFirewall:"Enabled",allowedCidrs:[$cidr],placementGroupStrategy:"Spread"

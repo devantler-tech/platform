@@ -24,6 +24,9 @@ case "$*" in
   *' server list --selector ksail.owned=true,ksail.cluster.name=dr-fixture --output json')
     if [[ -e "$fixture/created" ]]; then
       public=false wrong_endpoint=false wrong_label=false duplicate_id=false
+      control_plane_type=$(jq -er '.spec.provider.hetzner.controlPlaneServerType' ksail.yaml)
+      worker_type=$(jq -er '.spec.provider.hetzner.workerServerType' ksail.yaml)
+      [[ ! -e "$fixture/wrong-shape" ]] || worker_type=cpx52
       count=6
       [[ ! -e "$fixture/public-attachment" ]] || public=true
       [[ ! -e "$fixture/wrong-endpoint" ]] || wrong_endpoint=true
@@ -31,9 +34,11 @@ case "$*" in
       [[ ! -e "$fixture/duplicate-id" ]] || duplicate_id=true
       [[ ! -e "$fixture/partial-create" ]] || count=2
       jq -nc --argjson public "$public" --argjson wrong "$wrong_endpoint" \
+        --arg cp "$control_plane_type" --arg worker "$worker_type" \
         --argjson wrong_label "$wrong_label" --argjson duplicate_id "$duplicate_id" --argjson count "$count" '
       [range($count) | {
         id:(if $duplicate_id then 16000 else 16000+. end),status:"running",image:{id:15780},
+        server_type:{name:(if .<3 then $cp else $worker end)},
         private_net:(if $count==2 and .==1 then [] else
           [{network:12344,ip:("10.77.0."+((if .<3 then (if $wrong then 12 else 9 end)+. else 17+. end)|tostring))}] end),
         public_net:{ipv4:(if .==0 and $public then {ip:"203.0.113.12"} else null end),ipv6:null,floating_ips:[]},

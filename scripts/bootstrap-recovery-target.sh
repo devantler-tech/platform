@@ -69,9 +69,11 @@ jq -e --arg gen "$generation" --arg target "$target" '
     (split(".")[1:] | map(tonumber) | all(.<256)) and
     (split(".")[-1] | tonumber | .>0 and .<255);
   def base_keys: ["expires_at","gateway","generation_sha256","image_id","max_nodes","network_cidr","network_id","not_before","operation","schema","target_id"];
+  def routed_keys: (base_keys+["image_handoff","runner_ip","runner_link","talos_link"]|sort);
   ((.schema==1 and keys==base_keys) or
    (.schema==2 and keys==(base_keys+["image_handoff"]|sort) and .image_handoff==true) or
-   (.schema==3 and keys==(base_keys+["image_handoff","runner_ip","runner_link","talos_link"]|sort) and
+   (.schema==3 and (keys==routed_keys or
+     (keys==((routed_keys+["server_profile"])|sort) and .server_profile=="cpx32-cpx42")) and
      .image_handoff==true and (.runner_ip|private_ip) and (.runner_link|link) and (.talos_link|link)))
     and .operation=="bootstrap_isolated" and .generation_sha256==$gen and .target_id==$target
     and (.image_id|id) and (.network_id|id) and (.max_nodes|id and .>=2 and .<=10)
@@ -134,9 +136,10 @@ gateway=$(jq -er '.gateway' "$plan")
 network=$(jq -er '.network_id' "$plan")
 image=$(jq -er '.image_id' "$plan")
 limit=$(jq -er '.max_nodes' "$plan")
+server_profile=$(jq -er '.server_profile // "production"' "$plan")
 mkdir -- "$workspace/cluster" "$workspace/home" "$workspace/tmp" "$workspace/staged"
 bash "$script_dir/render-recovery-ksail.sh" "$media/platform-source.tar" "$target" "$cidr" "$limit" "$workspace/cluster" \
-  </dev/null >/dev/null 3>&- 9>&- || refuse REFUSED
+  "$server_profile" </dev/null >/dev/null 3>&- 9>&- || refuse REFUSED
 prefix=${cidr%.0/24}
 [[ "$gateway" == "$prefix".* && "${gateway##*.}" =~ ^[1-9][0-9]{0,2}$ ]] || refuse REFUSED
 ((${gateway##*.} < 255)) || refuse REFUSED
@@ -145,6 +148,8 @@ version=$(jq -er '.spec.cluster.talos.version' "$config")
 schematic=$(jq -er '.spec.cluster.talos.schematicId' "$config")
 control_planes=$(jq -er '.spec.cluster.controlPlanes' "$config")
 workers=$(jq -er '.spec.cluster.workers' "$config")
+control_plane_type=$(jq -er '.spec.provider.hetzner.controlPlaneServerType' "$config")
+worker_type=$(jq -er '.spec.provider.hetzner.workerServerType' "$config")
 cd -- "$workspace/cluster"
 private_env=(env -i "PATH=$PATH" LC_ALL=C "HOME=$workspace/home" "TMPDIR=$workspace/tmp")
 
@@ -313,11 +318,13 @@ mv -T -- "$receipt_tmp" "$state/provider-servers.json"
 sync -f -- "$state"
 within_permit || refuse REVIEW_REQUIRED
 [[ "$native_result" == finished ]] || refuse REVIEW_REQUIRED
-jq -e --argjson net "$network" --argjson cp "$control_planes" --argjson worker "$workers" --argjson image "$image" '
+jq -e --argjson net "$network" --argjson cp "$control_planes" --argjson worker "$workers" --argjson image "$image" \
+  --arg cp_type "$control_plane_type" --arg worker_type "$worker_type" '
     type=="array" and length==($cp+$worker)
     and ([.[] | select(.labels["ksail.node.type"]=="controlplane")]|length==$cp)
     and ([.[] | select(.labels["ksail.node.type"]=="worker")]|length==$worker)
     and all(.[]; .status=="running" and .image.id==$image and ([.private_net[].network]==[$net]) and
+      .server_type.name==(if .labels["ksail.node.type"]=="controlplane" then $cp_type else $worker_type end) and
       (.public_net |
         (.ipv4.ip | IN(null,"","0.0.0.0")) and (.ipv6.ip | IN(null,"","::/0","::")) and .floating_ips==[]))
   ' <<<"$readback" >/dev/null || refuse REVIEW_REQUIRED

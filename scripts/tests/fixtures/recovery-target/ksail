@@ -23,6 +23,9 @@ if [[ -e "$fixture/expect-wireguard" ]]; then
   ' >/dev/null
 fi
 jq -e '.metadata.name=="dr-fixture" and .spec.cluster.gitOpsEngine=="None"' "$2" >/dev/null
+if [[ -e "$fixture/expect-cpx" ]]; then
+  jq -e '.spec.provider.hetzner | .controlPlaneServerType=="cpx32" and .workerServerType=="cpx42"' "$2" >/dev/null
+fi
 printf '%s\n' call >>"$fixture/created"
 [[ ! -e "$fixture/partial-create" ]] || exit 1
 printf 'synthetic kube credential' >"$6"
