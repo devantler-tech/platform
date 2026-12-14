@@ -217,7 +217,10 @@ The December 2 protected drill restored the production 1.2.1 store to separate e
 storage. It verified messages, mailboxes, calendars, tasks and settings, then verified removal
 of the restored copy. [Protected recovery drill](https://github.com/devantler-tech/platform/actions/runs/46935386500)
 
-The independent offsite restore also requires recovery material held outside the running cluster.
+The December 14 independent restore used read-only access to the offsite archive and
+post-quantum recovery material held outside the running cluster. The isolated copy
+preserved the existing account identities and data counts after replaying the signed
+mail configuration. The temporary encrypted volume was detached and removed.
 [Independent restore acceptance](https://github.com/devantler-tech/platform/issues/6256)
 
 The protected workflow selects the claim, its size and the reader from the declared image.

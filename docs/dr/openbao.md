@@ -458,14 +458,21 @@ Cloudflare recovery uses the recipient declared in its own repository.
    age-keygen -pq -o ~/openbao-recovery.agekey
    ```
 
-2. Save the recovery identity as `OPENBAO_RECOVERY_AGE_KEY_PQ` in the protected
-   `prod` environment. To retain access to snapshots during rotation, supply a
-   file containing both the current and replacement post-quantum identities.
-   Exactly one identity must match the declared recipient. The example uses
-   the generated file to store a single identity.
+2. Set `OPENBAO_RECOVERY_AGE_KEY_PQ` in the protected `prod` environment to
+   both post-quantum identities, with the current one first. The lock and
+   recovery jobs still need the current identity until the recipient in step 3
+   deploys. After it deploys, the current identity can still open older copies.
+   Keep both identities in this secret until step 5.
 
    ```bash
-   gh secret set OPENBAO_RECOVERY_AGE_KEY_PQ --env prod --repo devantler-tech/platform < ~/openbao-recovery.agekey
+   (
+     current=$(awk '/^AGE-SECRET-KEY-PQ-1/ { print }' ~/openbao-recovery-current.agekey) || exit 1
+     replacement=$(awk '/^AGE-SECRET-KEY-PQ-1/ { print }' ~/openbao-recovery.agekey) || exit 1
+     [[ $current =~ ^AGE-SECRET-KEY-PQ-1[0-9A-Z]+$ && $replacement =~ ^AGE-SECRET-KEY-PQ-1[0-9A-Z]+$ &&
+        $current != "$replacement" ]] || exit 1
+     printf '%s\n' "$current" "$replacement" |
+       gh secret set OPENBAO_RECOVERY_AGE_KEY_PQ --env prod --repo devantler-tech/platform
+   )
    ```
 
 3. In one PR, set `openbao_recovery_recipient` in
@@ -479,9 +486,13 @@ Cloudflare recovery uses the recipient declared in its own repository.
    `state=stored`.
 5. A snapshot pairs with the newest locked copy created at or before it.
    Run the protected verification after a completed snapshot pairs with the
-   new locked copy. After proving a restore with the new key alone, remove
-   the previous identity from the production environment when you are ready
-   to give up access to snapshots that still depend on it.
+   new locked copy. Prove an independent restore with the replacement identity
+   alone. When you are ready to give up access to snapshots that still depend
+   on the previous identity, set the secret to the replacement identity alone.
+
+   ```bash
+   gh secret set OPENBAO_RECOVERY_AGE_KEY_PQ --env prod --repo devantler-tech/platform < ~/openbao-recovery.agekey
+   ```
 
 ## Prove recovery before moving Email credentials
 
