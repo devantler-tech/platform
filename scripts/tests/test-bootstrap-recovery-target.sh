@@ -296,7 +296,7 @@ check_inventory failed 2
 calls=$(wc -l <"$temp/provider/reads")
 expect_fail REVIEW_REQUIRED yes
 [[ $(wc -l <"$temp/provider/reads") -eq "$calls" &&
-  $(wc -l <"$temp/provider/created") -eq 1 && ! -e "$volatile/bootstrap-$target" ]]
+$(wc -l <"$temp/provider/created") -eq 1 && ! -e "$volatile/bootstrap-$target" ]]
 rm "$temp/provider/partial-create"
 mv -- "$temp/provider/created" "$temp/created-partial"
 mv -- "$runner/state/bootstrap" "$temp/partial-journal"

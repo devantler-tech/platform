@@ -83,7 +83,7 @@ prepare_tools() {
     [[ "$pins" == /* && -f "$pins" && ! -L "$pins" && -s "$pins" &&
       $(stat -c '%s' "$pins") -le 16384 ]] || exit 1
     [[ $(digest "$manifest") == "$generation" &&
-      $(digest "$catalog") == "$(jq -er '.platform.artifact_closure_sha256' "$manifest")" ]] || exit 1
+    $(digest "$catalog") == "$(jq -er '.platform.artifact_closure_sha256' "$manifest")" ]] || exit 1
     plan=$(jq -er --slurpfile pins "$pins" '
       def hash: type=="string" and test("\\A[a-f0-9]{64}\\z");
       ($pins | select(length==1) | .[0] | select(type=="object" and all(.[]; hash))) as $trusted |
@@ -115,7 +115,7 @@ prepare_tools() {
           install -m 500 -- "$media/blobs/sha256/$sha" "$tool" || exit 1
       fi
       regular "$tool" 536870912 && [[ $(stat -c '%a:%h' "$tool") == 500:1 &&
-        $(digest "$tool") == "$sha" ]] || exit 1
+      $(digest "$tool") == "$sha" ]] || exit 1
       count=$((count + 1))
     done <<<"$plan"
     [[ $(find "$work" -mindepth 1 -maxdepth 1 -printf '1\n' | wc -l) -eq "$count" ]] || exit 1
