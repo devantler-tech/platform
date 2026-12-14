@@ -56,6 +56,11 @@ yq -N -o=json '.' "$workflow" |
   ' >/dev/null
 
 probe=k8s/bases/infrastructure/tests/github-broker/github-broker-smoke.sh
+GITHUB_BROKER_SMOKE_POLICY_PATH=$(yq -Nr '
+  select(.kind == "TestWorkflow") | .spec.container.env[] |
+  select(.name == "GITHUB_BROKER_SMOKE_POLICY_PATH") | .value
+' "$scratch/manifests.yaml")
+export GITHUB_BROKER_SMOKE_POLICY_PATH
 bash -n "$probe"
 shellcheck "$probe" tests/testkube/run-github-broker-e2e.sh
 
