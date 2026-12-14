@@ -5,7 +5,7 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
-source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
+source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
 release="${KYVERNO_RELEASE_FILE:-${root_dir}/k8s/bases/infrastructure/controllers/kyverno/helm-release.yaml}"
 repository="${root_dir}/k8s/bases/infrastructure/controllers/kyverno/helm-repository.yaml"
 scratch="$(mktemp -d)"

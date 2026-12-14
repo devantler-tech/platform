@@ -7,7 +7,7 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
-source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
+source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
 readonly root_dir
 readonly rules_path="${root_dir}/scripts/tests/isolated-chart-namespace-rules.yaml"
 readonly prod_rules_path="${root_dir}/scripts/tests/production-authorization-rules.yaml"
