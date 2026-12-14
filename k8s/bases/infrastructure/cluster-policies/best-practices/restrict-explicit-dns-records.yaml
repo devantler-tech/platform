@@ -193,15 +193,22 @@ spec:
           }
         ]
     # The devantler.tech zone's own records that no product owns: the mail
-    # domain's MX, SPF and DMARC, KSail's documentation and the
-    # domain-ownership proofs. The apex CNAME is not one of them: external-dns
-    # would delete it once it owned the apex MX and TXT records, so it is a
-    # Crossplane DNSRecord instead. devantler-tech/cloudflare declares them in one
-    # DNSEndpoint, `zone`, in its tenant namespace (deploy/dns-endpoint.yaml),
-    # and every value is copied from there exactly, TXT quotes included.
-    # external-dns takes each record set over only once that repository has
-    # added its ownership record, so nothing is recreated.
-    - name: cloudflareZoneEndpoints
+    # domain's DMARC, KSail's documentation and the domain-ownership proofs.
+    # devantler-tech/cloudflare declares them in one DNSEndpoint, `zone`, in
+    # its tenant namespace (deploy/dns-endpoint.yaml), and every value is
+    # copied from there exactly, TXT quotes included. external-dns takes each
+    # record set over only once that repository has added its ownership
+    # record, so nothing is recreated.
+    #
+    # No apex record is one of them. external-dns names a record's ownership
+    # record by splitting the name at its first dot, so the apex's would be
+    # _externaldns.<type>-devantler.tech, outside the zone, and it would also
+    # delete the apex CNAME once it owned the apex MX and TXT records. The
+    # apex CNAME, MX and TXT records are Crossplane DNSRecords instead
+    # (devantler-tech/cloudflare ADR 0003, decision 2). The list with the apex
+    # MX and TXT record sets, cloudflareApexEndpoints, is admitted only until
+    # that repository's DNSEndpoint drops them.
+    - name: cloudflareApexEndpoints
       expression: >-
         [
           {
@@ -217,7 +224,11 @@ spec:
             "recordTTL": dyn(3600),
             "targets": dyn(["\"v=spf1 -all\"", "\"apple-domain=e9xblGFwUZq601pe\"", "\"apple-domain-verification=4dQV9V0uTcnCM2Vu\""]),
             "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
-          },
+          }
+        ]
+    - name: cloudflareZoneEndpoints
+      expression: >-
+        [
           {
             "dnsName": dyn("_dmarc.devantler.tech"),
             "recordType": dyn("TXT"),
@@ -279,7 +290,8 @@ spec:
          object.?spec.?endpoints.orValue([]) == variables.ascoachingogvanerMailEndpoints) ||
         (object.metadata.namespace == 'cloudflare' &&
          object.metadata.name == 'zone' &&
-         object.?spec.?endpoints.orValue([]) == variables.cloudflareZoneEndpoints)
+         (object.?spec.?endpoints.orValue([]) == variables.cloudflareZoneEndpoints ||
+          object.?spec.?endpoints.orValue([]) == variables.cloudflareApexEndpoints + variables.cloudflareZoneEndpoints))
       message: >-
         Explicit DNS records require platform ownership and an approved
         endpoint, target, record type and DNS-only provider configuration.
