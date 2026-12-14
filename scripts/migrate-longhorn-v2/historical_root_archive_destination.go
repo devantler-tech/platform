@@ -37,24 +37,38 @@ func historicalRootReceiverConfig(a releasedV1ArchiveAssets) object {
 }
 
 func historicalRootReceiverPod(a releasedV1ArchiveAssets) object {
-	const readyToStage = `set -euo pipefail
+	return historicalRootMountPod(a, historicalRootArchivePod, false)
+}
+
+func historicalRootMountPod(a releasedV1ArchiveAssets, name string, readOnly bool) object {
+	command := `set -euo pipefail
 test -r /receiver/archive.sh
-test -w /archive
-sleep infinity
+test -r /archive
 `
-	pod := a.pod(historicalRootArchivePod, []any{
-		archiveVolume("destination", releasedV1ArchiveDestination, false),
+	if !readOnly {
+		command += `
+test -w /archive
+`
+	}
+	pod := a.pod(name, []any{
+		archiveVolume("destination", releasedV1ArchiveDestination, readOnly),
 		object{"name": "receiver", "configMap": object{"name": historicalRootArchiveScript, "defaultMode": float64(292)}},
 	}, []any{
-		archiveMount("destination", "/archive", false),
+		archiveMount("destination", "/archive", readOnly),
 		archiveMount("receiver", "/receiver", true),
-	}, readyToStage)
+	}, command+"sleep infinity\n")
 	security := valueObject(pod, "spec", "securityContext")
 	security["fsGroup"], security["fsGroupChangePolicy"] = float64(26), "OnRootMismatch"
 	return pod
 }
 
 func (d historicalRootDestination) observe(ctx context.Context, c client, proof historicalRootArchiveProof) (recoveryCiliumDatapath, error) {
+	return d.observeMount(ctx, c, proof, d.Assets.node, historicalRootReceiverPod(d.Assets), d.Pod)
+}
+
+func (d historicalRootDestination) observeMount(ctx context.Context, c client, proof historicalRootArchiveProof,
+	node string, desired object, podID benchmarkResource,
+) (recoveryCiliumDatapath, error) {
 	var zero recoveryCiliumDatapath
 	a := d.Assets
 	if c.context != "admin@prod" || a.capacity != historicalRootArchiveCapacity ||
@@ -77,18 +91,18 @@ func (d historicalRootDestination) observe(ctx context.Context, c client, proof 
 		!reflect.DeepEqual(value(script, "data"), value(historicalRootReceiverConfig(a), "data")) {
 		return zero, errHistoricalRootStage
 	}
-	pod, err := c.readReleasedV1ArchivePod(ctx, historicalRootReceiverPod(a), d.Pod, a.node)
+	pod, err := c.readReleasedV1ArchivePod(ctx, desired, podID, node)
 	if err != nil || !ready(valueObject(pod, "status")) || text(pod, "status", "phase") != "Running" {
 		return zero, errHistoricalRootStage
 	}
-	if err := c.verifyReleasedArchivePods(ctx, a, d.Pod); err != nil {
+	if err := c.verifyReleasedArchivePods(ctx, a, podID); err != nil {
 		return zero, errHistoricalRootStage
 	}
 	claim, err := c.get(ctx, "persistentvolumeclaim", namespace, releasedV1ArchiveDestination, false)
 	if err != nil || benchmarkIdentity(claim) != d.Claim || !matchesReleasedV1ArchiveDestination(claim, a.destination()) {
 		return zero, errHistoricalRootStage
 	}
-	pv, v2, err := readQualifiedV2Attachment(ctx, c, claim, a.node, namespace, historicalRootArchiveCapacity,
+	pv, v2, err := readQualifiedV2Attachment(ctx, c, claim, node, namespace, historicalRootArchiveCapacity,
 		strconv.FormatInt(historicalRootArchiveBytes, 10), d.Disks, errHistoricalRootStage)
 	if err != nil || pv != d.PV || v2 != d.V2 {
 		return zero, errHistoricalRootStage
@@ -103,7 +117,7 @@ func (d historicalRootDestination) observe(ctx context.Context, c client, proof 
 		!reflect.DeepEqual(value(policy, "spec"), value(expected, "spec")) {
 		return zero, errHistoricalRootStage
 	}
-	return isolation.observe(ctx, c, pod, policy, a.run, a.node)
+	return isolation.observe(ctx, c, pod, policy, a.run, node)
 }
 
 func (d historicalRootDestination) stage(ctx context.Context, c client, proof historicalRootArchiveProof,

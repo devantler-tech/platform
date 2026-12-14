@@ -1,11 +1,11 @@
 ---
-name: Stage Retained Longhorn V1 Snapshot
+name: Preserve Retained Longhorn V1 Snapshot
 
 "on":
   workflow_dispatch:
     inputs:
       confirm:
-        description: Type stage-longhorn-v1-root-snapshot:<proof-run>:<proof-source>
+        description: Type stage-longhorn-v1-root-snapshot:<proof-run>:<proof-source> or publish-longhorn-v1-root-snapshot:<stage-run>:<stage-source>
         required: true
         type: string
 
@@ -16,8 +16,8 @@ concurrency:
   queue: max
 
 jobs:
-  stage:
-    name: Stage the verified snapshot on Longhorn V2
+  preserve:
+    name: Preserve the verified snapshot on Longhorn V2
     runs-on: ubuntu-latest
     environment: prod
     timeout-minutes: 40
@@ -36,12 +36,13 @@ jobs:
              "$GITHUB_EVENT_NAME" == workflow_dispatch &&
              "$GITHUB_REF" == refs/heads/main &&
              "$GITHUB_RUN_ATTEMPT" == 1 &&
-             "$LONGHORN_V2_CONFIRM" =~ ^stage-longhorn-v1-root-snapshot:[1-9][0-9]{0,18}:[a-f0-9]{40}$ ]]
+             "$LONGHORN_V2_CONFIRM" =~ ^(stage|publish)-longhorn-v1-root-snapshot:[1-9][0-9]{0,18}:[a-f0-9]{40}$ ]]
 
       - name: Check out the reviewed revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0 # Authenticate the proof on the first-parent main history.
           persist-credentials: false
 
       - name: Require current main
@@ -79,7 +80,7 @@ jobs:
           printf '%s  %s\n' "$KUBECTL_SHA256" "$target" | sha256sum --check
           sudo install "$target" /usr/local/bin/kubectl
 
-      - name: Authenticate production and stage the verified snapshot
+      - name: Authenticate production and preserve the verified snapshot
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -87,7 +88,9 @@ jobs:
           TALOS_CONFIG: ${{ secrets.TALOS_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           LONGHORN_V2_CONFIRM: ${{ inputs.confirm }}
-          LONGHORN_V2_OPERATION: stage-longhorn-v1-root-snapshot
+          LONGHORN_V2_OPERATION: >-
+            ${{ startsWith(inputs.confirm, 'publish-longhorn-v1-root-snapshot:')
+                && 'publish-longhorn-v1-root-snapshot' || 'stage-longhorn-v1-root-snapshot' }}
         run: |
           set +x
           set -euo pipefail

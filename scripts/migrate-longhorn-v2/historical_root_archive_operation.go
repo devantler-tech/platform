@@ -4,36 +4,36 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
 	"time"
 )
 
 const (
-	stageHistoricalRootOperation = "stage-longhorn-v1-root-snapshot"
-	stageHistoricalRootWorkflow  = ".github/workflows/stage-longhorn-v1-root-snapshot.yaml"
-	historicalRootStagedName     = "historical-root-staged"
+	stageHistoricalRootOperation  = "stage-longhorn-v1-root-snapshot"
+	historicalRootArchiveWorkflow = ".github/workflows/archive-longhorn-v1-root-snapshot.yaml"
+	historicalRootStagedName      = "historical-root-staged"
 )
 
 type historicalRootArchiveInput struct {
-	ProofRun, ProofSource, Artifact string
+	Run, Source, Artifact string
 }
 
-func authorizeHistoricalRootArchive(getenv func(string) string) (historicalRootArchiveInput, error) {
+func authorizeHistoricalRootArchive(getenv func(string) string, operation string) (historicalRootArchiveInput, error) {
 	var zero historicalRootArchiveInput
 	confirm := getenv("LONGHORN_V2_CONFIRM")
-	scope, ok := strings.CutPrefix(confirm, stageHistoricalRootOperation+":")
-	proofRun, proofSource, separated := strings.Cut(scope, ":")
+	scope, ok := strings.CutPrefix(confirm, operation+":")
+	run, source, separated := strings.Cut(scope, ":")
 	artifact := getenv("LONGHORN_HISTORICAL_ROOT_ARTIFACT")
-	if !ok || !separated || !validBenchmarkOwner(proofRun, proofSource) || proofRun == getenv("GITHUB_RUN_ID") ||
-		!validFleetDMAppliedDigest(artifact) || getenv("LONGHORN_V2_OPERATION") != stageHistoricalRootOperation ||
+	if (operation != stageHistoricalRootOperation && operation != publishHistoricalRootOperation) ||
+		!ok || !separated || !validBenchmarkOwner(run, source) || run == getenv("GITHUB_RUN_ID") ||
+		!validFleetDMAppliedDigest(artifact) || getenv("LONGHORN_V2_OPERATION") != operation ||
 		getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" {
 		return zero, errHistoricalRootStage
 	}
-	if err := authorizeWorkflowRef(getenv, confirm, stageHistoricalRootWorkflow); err != nil {
+	if err := authorizeWorkflowRef(getenv, confirm, historicalRootArchiveWorkflow); err != nil {
 		return zero, err
 	}
-	return historicalRootArchiveInput{ProofRun: proofRun, ProofSource: proofSource, Artifact: artifact}, nil
+	return historicalRootArchiveInput{Run: run, Source: source, Artifact: artifact}, nil
 }
 
 func runHistoricalRootArchive(ctx context.Context, c client, run, source string, input historicalRootArchiveInput) error {
@@ -46,7 +46,7 @@ func runHistoricalRootArchive(ctx context.Context, c client, run, source string,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 22*time.Minute)
 	defer cancel()
-	proof, err := readHistoricalRootArchiveProof(ctx, c, source, input.ProofRun, input.ProofSource)
+	proof, err := readHistoricalRootArchiveProof(ctx, c, source, input.Run, input.Source)
 	if err != nil {
 		return err
 	}
@@ -73,8 +73,26 @@ func runHistoricalRootArchive(ctx context.Context, c client, run, source string,
 	if err := destination.recordStaged(ctx, c, proof); err != nil {
 		return err
 	}
-	fmt.Printf("HISTORICAL_ROOT_ARCHIVE=STAGED engine=v2 run=%s binding_sha256=%s\n", run, proof.Binding)
+	if err := c.removeReleasedV1ArchivePod(ctx, a, source, destination.Pod); err != nil {
+		return err
+	}
+	if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
+		return destination.detached(ctx, c)
+	}); err != nil {
+		return err
+	}
+	fmt.Printf("HISTORICAL_ROOT_ARCHIVE=STAGED engine=v2 attachment=DETACHED run=%s binding_sha256=%s\n", run, proof.Binding)
 	return nil
+}
+
+func (d historicalRootDestination) detached(ctx context.Context, c client) error {
+	if err := c.verifyReleasedArchiveNamespace(ctx, d.Assets, d.Namespace); err != nil {
+		return err
+	}
+	if err := c.verifyReleasedArchivePods(ctx, d.Assets, benchmarkResource{}); err != nil {
+		return err
+	}
+	return c.verifyDetachedV2Archive(ctx, d.Assets, d.Claim, d.PV, d.V2, historicalRootArchiveBytes)
 }
 
 func (d historicalRootDestination) stagedRecord(proof historicalRootArchiveProof) object {
@@ -97,11 +115,7 @@ func (d historicalRootDestination) recordStaged(ctx context.Context, c client, p
 	desired := d.stagedRecord(proof)
 	created, writeErr := c.create(ctx, d.Assets.source, desired)
 	seen, err := c.get(ctx, "configmap", d.Assets.scope(), historicalRootStagedName, false)
-	if err != nil || !recoveredNativeObject(seen, "v1", "ConfigMap", d.Assets.scope()) ||
-		text(seen, "metadata", "name") != historicalRootStagedName ||
-		text(seen, "metadata", "annotations", releasedV1ArchiveOwner) != d.Assets.owner() ||
-		value(seen, "immutable") != true || value(seen, "binaryData") != nil ||
-		!reflect.DeepEqual(value(seen, "data"), value(desired, "data")) ||
+	if err != nil || !matchHistoricalRootStageRecord(seen, desired) ||
 		created != nil && benchmarkIdentity(seen) != benchmarkIdentity(created) {
 		return errors.Join(err, writeErr, errHistoricalRootStage)
 	}

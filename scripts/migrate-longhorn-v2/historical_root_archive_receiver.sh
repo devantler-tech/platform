@@ -20,8 +20,8 @@ binding=$2
 expected=$3
 
 exact_mount() {
-  awk -v where="$archive" '
-    $5==where {matches++; if (("," $6 ",") ~ /,rw,/) good++}
+  awk -v where="$archive" -v access="$1" '
+    $5==where {matches++; if (index("," $6 ",", "," access ",") > 0) good++}
     index($5, where "/")==1 { nested++ }
     END {exit !(matches==1 && good==1 && nested==0)}
   ' /proc/self/mountinfo
@@ -42,7 +42,9 @@ verify_archive() {
 }
 
 [[ -d "$archive" && ! -L "$archive" ]] || fail archive-mount
-exact_mount || fail archive-mount
+access=rw
+if [[ "$mode" == verify ]]; then access=ro; fi
+exact_mount "$access" || fail archive-mount
 target_identity=$(stat -c '%d:%i' -- "$archive") || fail archive-stat
 target_device=$(stat -c '%d' -- "$archive") || fail archive-stat
 unexpected=$(find "$archive" -mindepth 1 -maxdepth 1 ! -name lost+found ! -name historical-point \
@@ -80,6 +82,12 @@ case "$mode" in
       verify_archive "$final" || fail published-archive
     fi
     printf 'HISTORICAL_ROOT_STREAM=PUBLISHED bytes=%s binding_sha256=%s image_sha256=%s\n' "$bytes" "$binding" "$expected"
+    ;;
+  verify)
+    [[ ! -e "$stage" && ! -L "$stage" ]] || fail unpublished-stage
+    verify_archive "$final" || fail reopened-archive
+    [[ "$(stat -c '%d:%i' -- "$archive")" == "$target_identity" ]] || fail changed-archive
+    printf 'HISTORICAL_ROOT_STREAM=REOPENED bytes=%s binding_sha256=%s image_sha256=%s\n' "$bytes" "$binding" "$expected"
     ;;
   *) fail input ;;
 esac

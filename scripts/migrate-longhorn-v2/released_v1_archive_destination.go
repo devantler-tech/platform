@@ -28,36 +28,38 @@ func (c client) verifyReleasedV1ArchiveDetached(ctx context.Context, r releasedV
 	if err != nil {
 		return err
 	}
-	claim, err := c.get(ctx, "persistentvolumeclaim", a.scope(), releasedV1ArchiveDestination, false)
-	if err != nil || benchmarkIdentity(claim) != r.Destination || !matchesReleasedV1ArchiveDestination(claim, a.destination()) ||
-		text(claim, "status", "phase") != "Bound" || text(claim, "spec", "volumeName") != r.PV.Name {
-		return errors.Join(err, errReleasedV1Archive)
-	}
-	pv, err := c.get(ctx, "persistentvolume", "", r.PV.Name, false)
-	if err != nil || !recoveredNativeObject(pv, "v1", "PersistentVolume", "") || benchmarkIdentity(pv) != r.PV ||
-		text(pv, "status", "phase") != "Bound" || text(pv, "spec", "persistentVolumeReclaimPolicy") != "Retain" ||
-		text(pv, "spec", "storageClassName") != "longhorn-v2" || text(pv, "spec", "capacity", "storage") != a.capacity ||
-		text(pv, "spec", "claimRef", "uid") != r.Destination.UID || text(pv, "spec", "claimRef", "namespace") != a.scope() ||
-		text(pv, "spec", "claimRef", "name") != releasedV1ArchiveDestination ||
-		text(pv, "spec", "csi", "driver") != "driver.longhorn.io" || text(pv, "spec", "csi", "volumeHandle") != r.Volume.Name {
-		return errors.Join(err, errReleasedV1Archive)
-	}
-	return c.verifyReleasedArchiveV2BackendIdle(ctx, r)
+	return c.verifyDetachedV2Archive(ctx, a, r.Destination, r.PV, r.Volume, r.SourceVolume.Bytes)
 }
 
-func (c client) verifyReleasedArchiveV2BackendIdle(ctx context.Context, r releasedV1ArchiveRecord) error {
-	b, err := c.readReleasedArchiveBackend(ctx, r.Volume.Name)
+func (c client) verifyDetachedV2Archive(ctx context.Context, a releasedV1ArchiveAssets,
+	claimID, pvID, volumeID benchmarkResource, bytes int64,
+) error {
+	claim, err := c.get(ctx, "persistentvolumeclaim", a.scope(), releasedV1ArchiveDestination, false)
+	if err != nil || benchmarkIdentity(claim) != claimID || !matchesReleasedV1ArchiveDestination(claim, a.destination()) ||
+		text(claim, "status", "phase") != "Bound" || text(claim, "spec", "volumeName") != pvID.Name {
+		return errors.Join(err, errReleasedV1Archive)
+	}
+	pv, err := c.get(ctx, "persistentvolume", "", pvID.Name, false)
+	if err != nil || !recoveredNativeObject(pv, "v1", "PersistentVolume", "") || benchmarkIdentity(pv) != pvID ||
+		text(pv, "status", "phase") != "Bound" || text(pv, "spec", "persistentVolumeReclaimPolicy") != "Retain" ||
+		text(pv, "spec", "storageClassName") != "longhorn-v2" || text(pv, "spec", "capacity", "storage") != a.capacity ||
+		text(pv, "spec", "claimRef", "uid") != claimID.UID || text(pv, "spec", "claimRef", "namespace") != a.scope() ||
+		text(pv, "spec", "claimRef", "name") != releasedV1ArchiveDestination ||
+		text(pv, "spec", "csi", "driver") != "driver.longhorn.io" || text(pv, "spec", "csi", "volumeHandle") != volumeID.Name {
+		return errors.Join(err, errReleasedV1Archive)
+	}
+	b, err := c.readReleasedArchiveBackend(ctx, volumeID.Name)
 	if err != nil || !recoveredNativeObject(b.volume, "longhorn.io/v1beta2", "Volume", "longhorn-system") ||
-		benchmarkIdentity(b.volume) != r.Volume || text(b.volume, "spec", "dataEngine") != "v2" ||
-		text(b.volume, "spec", "size") != strconv.FormatInt(r.SourceVolume.Bytes, 10) || verifyBenchmarkDetachedBackendState(b.volume) != nil ||
+		benchmarkIdentity(b.volume) != volumeID || text(b.volume, "spec", "dataEngine") != "v2" ||
+		text(b.volume, "spec", "size") != strconv.FormatInt(bytes, 10) || verifyBenchmarkDetachedBackendState(b.volume) != nil ||
 		!recoveredNativeObject(b.tickets, "longhorn.io/v1beta2", "VolumeAttachment", "longhorn-system") ||
-		text(b.tickets, "metadata", "name") != r.Volume.Name || text(b.tickets, "spec", "volume") != r.Volume.Name ||
+		text(b.tickets, "metadata", "name") != volumeID.Name || text(b.tickets, "spec", "volume") != volumeID.Name ||
 		!emptyDetachedV1Tickets(value(b.tickets, "spec", "attachmentTickets")) ||
 		!emptyDetachedV1Tickets(value(b.tickets, "status", "attachmentTicketStatuses")) ||
 		!recoveredStorageInventory(b.attachments, "storage.k8s.io/v1", "VolumeAttachment", "") ||
 		slices.ContainsFunc(b.attachments, func(attachment object) bool {
-			return text(attachment, "spec", "source", "persistentVolumeName") == r.PV.Name ||
-				text(attachment, "spec", "source", "inlineVolumeSpec", "csi", "volumeHandle") == r.Volume.Name
+			return text(attachment, "spec", "source", "persistentVolumeName") == pvID.Name ||
+				text(attachment, "spec", "source", "inlineVolumeSpec", "csi", "volumeHandle") == volumeID.Name
 		}) {
 		return errors.Join(err, errReleasedV1Archive)
 	}

@@ -36,8 +36,8 @@ func main() {
 	var detachedVolume, detachedSnapshot string
 	var authorization error
 	switch operation {
-	case stageHistoricalRootOperation:
-		_, authorization = authorizeHistoricalRootArchive(os.Getenv)
+	case stageHistoricalRootOperation, publishHistoricalRootOperation:
+		_, authorization = authorizeHistoricalRootArchive(os.Getenv, operation)
 	case "prepare-worker":
 		authorization = authorize(os.Getenv, target)
 	case "prepare-unused-temporary-worker":
@@ -523,10 +523,16 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if operation == stageHistoricalRootOperation {
-		input, _ := authorizeHistoricalRootArchive(os.Getenv)
+	if operation == stageHistoricalRootOperation || operation == publishHistoricalRootOperation {
+		input, _ := authorizeHistoricalRootArchive(os.Getenv, operation)
 		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
-		if err := runHistoricalRootArchive(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), input); err != nil {
+		run, source := os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA")
+		if operation == stageHistoricalRootOperation {
+			err = runHistoricalRootArchive(ctx, c, run, source, input)
+		} else {
+			err = runHistoricalRootPublication(ctx, c, run, source, input)
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

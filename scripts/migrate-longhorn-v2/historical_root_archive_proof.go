@@ -73,6 +73,13 @@ func readHistoricalRootArchiveProof(ctx context.Context, c client, current, proo
 }
 
 func verifyHistoricalRootProofRevision(ctx context.Context, c client, current, source string) error {
+	return verifyHistoricalRootReviewedRevision(ctx, c, current, source,
+		historicalRootWorkflow, "scripts/migrate-longhorn-v2/authorization.go",
+		"scripts/migrate-longhorn-v2/historical_root_proof.go", "scripts/migrate-longhorn-v2/detached_v1_source.go",
+		"scripts/migrate-longhorn-v2/detached_v1_snapshot.go", "scripts/migrate-longhorn-v2/detached_v1_replica_snapshot.go")
+}
+
+func verifyHistoricalRootReviewedRevision(ctx context.Context, c client, current, source string, paths ...string) error {
 	raw, err := c.run(ctx, nil, "gh", "api", "repos/devantler-tech/platform/commits/"+source)
 	if err != nil || len(raw) > 1<<20 || strictjson.Validate(raw, map[string][]string{
 		"": {"sha", "commit"}, "commit": {"verification"}, "commit.verification": {"verified", "reason"},
@@ -96,10 +103,8 @@ func verifyHistoricalRootProofRevision(ctx context.Context, c client, current, s
 	if err != nil || !slices.Contains(strings.Split(string(main), "\n"), source) {
 		return errHistoricalRootArchiveProof
 	}
-	_, err = c.run(ctx, nil, "git", "diff", "--quiet", "--no-ext-diff", source, current, "--",
-		historicalRootWorkflow, "scripts/migrate-longhorn-v2/authorization.go",
-		"scripts/migrate-longhorn-v2/historical_root_proof.go", "scripts/migrate-longhorn-v2/detached_v1_source.go",
-		"scripts/migrate-longhorn-v2/detached_v1_snapshot.go", "scripts/migrate-longhorn-v2/detached_v1_replica_snapshot.go")
+	args := append([]string{"diff", "--quiet", "--no-ext-diff", source, current, "--"}, paths...)
+	_, err = c.run(ctx, nil, "git", args...)
 	if err != nil {
 		return errHistoricalRootArchiveProof
 	}
@@ -116,6 +121,12 @@ type historicalRootJobStep struct {
 }
 
 func bindHistoricalRootProofJob(raw []byte, run finishedMigrationRun) (int64, historicalRootJobStep, error) {
+	return bindHistoricalRootJob(raw, run, "Compare retained snapshot replicas",
+		"Require the confirmed first attempt on main", "Check out the reviewed revision",
+		"Require current main", "Compile the snapshot verifier", "Install the verified Kubernetes client", "Compare two stopped replicas")
+}
+
+func bindHistoricalRootJob(raw []byte, run finishedMigrationRun, jobName string, requiredSteps ...string) (int64, historicalRootJobStep, error) {
 	var zero historicalRootJobStep
 	var response struct {
 		Total int `json:"total_count"`
@@ -139,13 +150,12 @@ func bindHistoricalRootProofJob(raw []byte, run finishedMigrationRun) (int64, hi
 	}
 	job := response.Jobs[0]
 	if job.ID <= 0 || job.RunID != run.ID || job.Attempt != 1 || job.SHA != run.Source ||
-		job.Name != "Compare retained snapshot replicas" || job.Status != "completed" || job.Conclusion != "success" {
+		job.Name != jobName || job.Status != "completed" || job.Conclusion != "success" {
 		return 0, zero, errHistoricalRootArchiveProof
 	}
 	var compared historicalRootJobStep
 	var number int
-	for _, name := range []string{"Require the confirmed first attempt on main", "Check out the reviewed revision",
-		"Require current main", "Compile the snapshot verifier", "Install the verified Kubernetes client", "Compare two stopped replicas"} {
+	for _, name := range requiredSteps {
 		var selected historicalRootJobStep
 		for _, step := range job.Steps {
 			if step.Name == name {
@@ -164,25 +174,31 @@ func bindHistoricalRootProofJob(raw []byte, run finishedMigrationRun) (int64, hi
 }
 
 func readHistoricalRootProofDigest(raw []byte, compared historicalRootJobStep) (string, error) {
-	if len(raw) > historicalRootProofLogLimit || compared.StartedAt.IsZero() || compared.CompletedAt.Before(compared.StartedAt) {
+	return readHistoricalRootStepVerdict(raw, compared, historicalRootDigestMarker, historicalRootDigestLine)
+}
+
+// The verdict must occur exactly once inside the exact successful step. The
+// pattern returns the timestamp as its first group and the bound value second.
+func readHistoricalRootStepVerdict(raw []byte, step historicalRootJobStep, marker string, pattern *regexp.Regexp) (string, error) {
+	if len(raw) > historicalRootProofLogLimit || step.StartedAt.IsZero() || step.CompletedAt.Before(step.StartedAt) {
 		return "", errHistoricalRootArchiveProof
 	}
 	var digest string
 	lines := bufio.NewScanner(bytes.NewReader(raw))
 	for lines.Scan() {
 		line := lines.Text()
-		if !strings.HasPrefix(line, historicalRootDigestMarker) {
+		if !strings.HasPrefix(line, marker) {
 			_, body, ok := strings.Cut(line, " ")
-			if !ok || !strings.HasPrefix(body, historicalRootDigestMarker) {
+			if !ok || !strings.HasPrefix(body, marker) {
 				continue
 			}
 		}
-		matches := historicalRootDigestLine.FindStringSubmatch(line)
+		matches := pattern.FindStringSubmatch(line)
 		if digest != "" || len(matches) != 3 {
 			return "", errHistoricalRootArchiveProof
 		}
 		when, err := time.Parse(time.RFC3339Nano, matches[1])
-		if err != nil || when.Before(compared.StartedAt) || when.Truncate(time.Second).After(compared.CompletedAt) {
+		if err != nil || when.Before(step.StartedAt) || when.Truncate(time.Second).After(step.CompletedAt) {
 			return "", errHistoricalRootArchiveProof
 		}
 		digest = matches[2]
