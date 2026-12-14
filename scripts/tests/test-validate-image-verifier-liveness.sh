@@ -181,7 +181,6 @@ readonly background_pattern='ghcr.io/devantler-tech/platform-kyverno-background'
 readonly zone_pattern='ghcr.io/devantler-tech/world-at-ruin/zone'
 readonly mail_pattern='ghcr.io/devantler-tech/platform-private-mail-bootstrap'
 readonly mail_candidate_pattern='ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate'
-readonly customer_identity_pattern='ghcr.io/devantler-tech/business-site-identity'
 readonly dex_pattern='ghcr.io/devantler-tech/platform-dex'
 readonly kagent_pattern='ghcr.io/devantler-tech/platform-kagent-controller'
 readonly kagent_memory_pattern='ghcr.io/devantler-tech/platform-kagent-portfolio-memory'
@@ -257,7 +256,6 @@ write_healthy_rules() {
     resource_obj 0011 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${reports_pattern}"
     resource_obj 0012 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${migrate_pattern}"
     resource_obj 0013 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${background_pattern}"
-    resource_obj 0014 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${customer_identity_pattern}"
     resource_obj 0015 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${dex_pattern}"
     resource_obj 0016 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${kagent_pattern}"
     resource_obj 0017 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${kagent_memory_pattern}"

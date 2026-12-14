@@ -11,7 +11,7 @@ KSail natively installs and manages the Cluster Autoscaler when
 
 ## Architecture
 
-```
+```text
 KSail (static baseline)
 ├── 3 control planes (cx33, 4 vCPU / 8 GB, never autoscaled)
 └── 3 static workers (cx43, 8 vCPU / 16 GB, guaranteed minimum, Longhorn storage nodes)

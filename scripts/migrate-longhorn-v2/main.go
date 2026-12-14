@@ -94,6 +94,8 @@ func main() {
 		_, authorization = authorizeSPIREOrphan(os.Getenv, operation)
 	case observeAbsentProviderOperation, retireAbsentProviderOperation:
 		_, _, authorization = authorizeAbsentProviderMetadata(os.Getenv, operation)
+	case observeRetainedOpenBaoSnapshot:
+		_, authorization = authorizeRetainedOpenBaoSnapshot(os.Getenv)
 	case fleetDMMySQLObservationOperation:
 		authorization = authorizeFleetDMMySQLObservation(os.Getenv)
 	case rustFSObserveOperation:
@@ -190,6 +192,8 @@ func main() {
 		authorization = authorizeActualBudgetBackup(os.Getenv)
 	case actualBudgetRestoreOperation, actualBudgetRestoreResume, actualBudgetRestoreRetry:
 		_, authorization = authorizeActualBudgetRestore(os.Getenv)
+	case observeActualBudgetResidualOperation:
+		_, _, authorization = authorizeActualBudgetResidualObservation(os.Getenv)
 	case detachedV1SourceOperation:
 		detachedVolume, authorization = authorizeDetachedV1Source(os.Getenv)
 	case releasedV1ArchiveOperation, releasedV1DatabaseArchiveOperation:
@@ -219,6 +223,15 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Minute)
 	defer cancel()
+	if operation == observeActualBudgetResidualOperation {
+		receipt, err := observeActualBudgetResidual(ctx, os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(receipt)
+		return
+	}
 	if operation == recordElasticServiceBaselineOperation {
 		target, err := authorizeElasticStorageObservation(os.Getenv, operation)
 		var recorded bool
@@ -586,6 +599,16 @@ func main() {
 		receipt, err := dispatchAbsentProviderMetadata(ctx, c, os.Getenv, operation)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Absent provider metadata verification held")
+			os.Exit(1)
+		}
+		fmt.Println(receipt)
+		return
+	}
+	if operation == observeRetainedOpenBaoSnapshot {
+		c := client{run: execute, context: "admin@prod"}
+		receipt, err := observeRetainedOpenBaoSnapshotMetadata(ctx, c, os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Retained OpenBao snapshot verification held")
 			os.Exit(1)
 		}
 		fmt.Println(receipt)

@@ -404,9 +404,10 @@ for cohort in "${cohorts[@]}"; do
     if [[ "${cohort}:${version}:${kind}:${namespace}:${name}" == agents:v1:PersistentVolumeClaim:codex-engineer:sign-in-v2 ]]; then
       copied_sign_in=true
     fi
+    # A newly registered tenant renders objects that no cluster holds yet.
+    # A missing object still fails below when any Flux inventory records it.
     may_be_new=false
-    if [[ "${cohort}" == agents && "${copied_sign_in}" == false ]] ||
-      [[ "${cohort}:${version}:${kind}:${namespace}:${name}" == infrastructure-tenants:vault.m.upbound.io/v1beta1:ProviderConfig:openbao:infrastructure-tenants ]]; then
+    if [[ "${cohort}" == agents && "${copied_sign_in}" == false ]] || [[ "${cohort}" == infrastructure-tenants ]]; then
       may_be_new=true
     fi
     if [[ "${phase}" == before-publish && "${may_be_new}" == true ]]; then
