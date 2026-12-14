@@ -1,13 +1,48 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/google/cel-go/cel"
 )
+
+func TestHistoricalRootRetirementRefusesStorageSharedWithTheArchive(t *testing.T) {
+	run, source := "9012", strings.Repeat("b", 40)
+	ctx := t.Context()
+	c := client{run: func(context.Context, []byte, string, ...string) ([]byte, error) {
+		t.Fatal("retirement attempted I/O for a conflicting volume identity")
+		return nil, errors.New("retirement crossed the archive ownership boundary")
+	}}
+	archive := historicalRootRestoreFixture(t)
+	namespace := historicalRootRestorePrefix + run
+	plan := historicalRootRestorePlan{Isolation: storageCopyIsolationScope{Namespace: namespace}}
+	verification := benchmarkResource{Name: "historical-root-restored-" + run, Namespace: archive.Destination.Assets.scope(), UID: rustFSFixtureUID(61)}
+	archive.Destination.Claim = benchmarkResource{Name: releasedV1ArchiveDestination, Namespace: verification.Namespace, UID: rustFSFixtureUID(62)}
+	archive.Destination.PV = benchmarkResource{Name: "pvc-" + rustFSFixtureUID(62), UID: rustFSFixtureUID(63)}
+	archive.Destination.V2 = benchmarkResource{Name: archive.Destination.PV.Name, Namespace: "longhorn-system", UID: rustFSFixtureUID(64)}
+	const volumeNS = "longhorn-system"
+	for _, trial := range []struct {
+		name              string
+		claim, pv, volume benchmarkResource
+	}{
+		{"original claim UID", archive.Destination.Claim, benchmarkResource{Name: "scratch-pv", UID: rustFSFixtureUID(65)}, benchmarkResource{Name: "scratch", Namespace: volumeNS, UID: rustFSFixtureUID(66)}},
+		{"original PV name", benchmarkResource{UID: rustFSFixtureUID(67)}, benchmarkResource{Name: archive.Destination.PV.Name, UID: rustFSFixtureUID(65)}, benchmarkResource{Name: "scratch", Namespace: volumeNS, UID: rustFSFixtureUID(66)}},
+		{"original backend UID", benchmarkResource{UID: rustFSFixtureUID(67)}, benchmarkResource{Name: "scratch-pv", UID: rustFSFixtureUID(65)}, benchmarkResource{Name: "scratch", Namespace: volumeNS, UID: archive.Destination.V2.UID}},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			controls := historicalRootRestoreControls{Claim: trial.claim}
+			result := historicalRootRestoreResult{PV: trial.pv, Volume: trial.volume}
+			if err := retireHistoricalRootRestore(ctx, c, source, run, archive, plan, nil, controls, result, benchmarkResource{}, verification); !errors.Is(err, errHistoricalRootRestore) {
+				t.Fatalf("shared storage was not refused: %v", err)
+			}
+		})
+	}
+}
 
 func historicalRootRestoreFixture(t *testing.T) historicalRootOffsiteArchive {
 	t.Helper()

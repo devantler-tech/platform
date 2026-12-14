@@ -9,15 +9,16 @@ import (
 	"time"
 
 	"github.com/devantler-tech/platform/internal/longhorninventory"
+	"github.com/devantler-tech/platform/internal/namespaceinventory"
 )
 
-const restoreHistoricalRootOperation = "restore-longhorn-v1-root-snapshot"
+const restoreHistoricalRootOperation = namespaceinventory.HistoricalRootRestoreOperation
 
 func runHistoricalRootRestore(ctx context.Context, c client, run, source string, input historicalRootArchiveInput) error {
 	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || run == input.Run || !validFleetDMAppliedDigest(input.Artifact) {
 		return errHistoricalRootRestore
 	}
-	ctx, cancel := context.WithTimeout(ctx, 43*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 52*time.Minute)
 	defer cancel()
 	archive, err := readHistoricalRootOffsiteArchive(ctx, c, source, input.Run, input.Source)
 	if err != nil {
@@ -124,10 +125,14 @@ func runHistoricalRootRestore(ctx context.Context, c client, run, source string,
 	if err := readiness(); err != nil {
 		return err
 	}
-	if err := recordHistoricalRootRestore(ctx, c, archive, run, source, intent, restoreID, proof, result); err != nil {
+	verification, err := recordHistoricalRootRestore(ctx, c, archive, run, source, intent, restoreID, proof, result)
+	if err != nil {
 		return err
 	}
-	fmt.Printf("HISTORICAL_ROOT_ARCHIVE=RESTORED engine=v2 source=KOPIA attachment=DETACHED run=%s binding_sha256=%s\n", run, archive.Proof.Binding)
+	if err := retireHistoricalRootRestore(ctx, c, source, run, archive, plan, policy, proof, result, restoreID, verification); err != nil {
+		return err
+	}
+	fmt.Printf("HISTORICAL_ROOT_ARCHIVE=RESTORED engine=v2 source=KOPIA scratch=RETIRED run=%s binding_sha256=%s\n", run, archive.Proof.Binding)
 	return nil
 }
 
@@ -338,11 +343,11 @@ func bindHistoricalRootRestoreTransfer(restore object, pod, claim benchmarkResou
 
 func recordHistoricalRootRestore(ctx context.Context, c client, archive historicalRootOffsiteArchive, run, source string,
 	intent, restore benchmarkResource, controls historicalRootRestoreControls, result historicalRootRestoreResult,
-) error {
+) (benchmarkResource, error) {
 	a := archive.Destination.Assets
 	seenIntent, err := c.get(ctx, "configmap", a.scope(), intent.Name, false)
 	if err != nil || benchmarkIdentity(seenIntent) != intent || value(seenIntent, "immutable") != true {
-		return errHistoricalRootRestore
+		return benchmarkResource{}, errHistoricalRootRestore
 	}
 	name := "historical-root-restored-" + run
 	desired := object{"apiVersion": "v1", "kind": "ConfigMap", "metadata": a.metadata(name), "immutable": true,
@@ -357,7 +362,7 @@ func recordHistoricalRootRestore(ctx context.Context, c client, archive historic
 	seen, err := c.get(ctx, "configmap", a.scope(), name, false)
 	if err != nil || !historicalRootReopenedMatches(seen, desired) ||
 		created != nil && benchmarkIdentity(seen) != benchmarkIdentity(created) {
-		return errors.Join(err, writeErr, errHistoricalRootRestore)
+		return benchmarkResource{}, errors.Join(err, writeErr, errHistoricalRootRestore)
 	}
-	return nil
+	return benchmarkIdentity(seen), nil
 }

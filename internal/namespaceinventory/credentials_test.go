@@ -707,11 +707,21 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 	const rustFSReplayInvocation = "71234567890"
 	const rustFSReplayScope = directCreateScope(rustFSReplayScopePrefix + rustFSReplayInvocation)
 	const rustFSReplayPods = "/api/v1/namespaces/" + RustFSReplayNamespacePrefix + rustFSReplayInvocation + "/pods"
+	const historicalScope = directCreateScope(historicalRootReplayScopePrefix + "71234567890")
+	const historicalNamespace = "/api/v1/namespaces/" + HistoricalRootReplayNamespacePrefix + "71234567890"
 	for _, test := range []struct {
 		method, path, query, contentType string
 		scope                            directCreateScope
 		want                             bool
 	}{
+		{http.MethodPost, historicalNamespace + "/pods", dry, "application/json", historicalScope, true},
+		{http.MethodPost, historicalNamespace + "/pods", "", "application/json", historicalScope, false},
+		{http.MethodPost, historicalNamespace + "/pods", "?dryRun=All&dryRun=", "application/json", historicalScope, false},
+		{http.MethodPost, historicalNamespace + "/persistentvolumeclaims", dry, "application/json", historicalScope, false},
+		{http.MethodPost, "/api/v1/namespaces/" + HistoricalRootReplayNamespacePrefix + "71234567891/pods", dry, "application/json", historicalScope, false},
+		{http.MethodPost, historicalNamespace + "/pods", dry, "application/json", prometheusScope, false},
+		{http.MethodPatch, volumes + "/probe", dry, "application/json-patch+json", historicalScope, false},
+		{http.MethodDelete, historicalNamespace, dry, "application/json", historicalScope, false},
 		{http.MethodPost, prometheusNamespace + "/pods", dry, "application/json", prometheusScope, true},
 		{http.MethodPost, prometheusNamespace + "/pods", "", "application/json", prometheusScope, false},
 		{http.MethodPost, prometheusNamespace + "/persistentvolumeclaims", dry, "application/json", prometheusScope, false},
@@ -847,6 +857,39 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		_, err = peer.RoundTrip(req)
 		if (err == nil) != test.want || (calls == 1) != test.want {
 			t.Errorf("%s %s %s: calls=%d, error=%v", test.method, test.path, test.query, calls, err)
+		}
+	}
+}
+
+func TestHistoricalRootRestoreAdmissionRequiresTheArchiveWorkflow(t *testing.T) {
+	run, previous := "71234567890", "71234567891"
+	source := strings.Repeat("a", 40)
+	fixed := map[string]string{
+		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+		"GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted",
+		"GITHUB_WORKFLOW_REF": "devantler-tech/platform/" + HistoricalRootArchiveWorkflow + "@refs/heads/main",
+		"GITHUB_SHA":          source, "GITHUB_RUN_ID": run, "LONGHORN_V2_OPERATION": HistoricalRootRestoreOperation,
+		"LONGHORN_V2_CONFIRM": HistoricalRootRestoreOperation + ":" + previous + ":" + source,
+	}
+	for _, trial := range []struct {
+		key, value, reject string
+	}{
+		{reject: "fixed benchmark admission credentials"},
+		{key: "GITHUB_WORKFLOW_REF", value: "devantler-tech/platform/.github/workflows/prepare-longhorn-v2-node.yaml@refs/heads/main",
+			reject: "protected benchmark admission dispatch"},
+		{key: "GITHUB_RUN_ATTEMPT", value: "2", reject: "protected benchmark admission dispatch"},
+		{key: "LONGHORN_V2_CONFIRM", value: HistoricalRootRestoreOperation + ":" + run + ":" + source,
+			reject: "protected historical snapshot restore admission dispatch"},
+	} {
+		get := func(key string) string {
+			if key == trial.key {
+				return trial.value
+			}
+			return fixed[key]
+		}
+		_, _, err := LoadBenchmarkAdmissionClient(get, netip.MustParseAddr("203.0.113.10"), "")
+		if err == nil || !strings.Contains(err.Error(), trial.reject) {
+			t.Errorf("override %q: err = %v, want %q", trial.key, err, trial.reject)
 		}
 	}
 }

@@ -5,10 +5,12 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+
+	"github.com/devantler-tech/platform/internal/namespaceinventory"
 )
 
 const (
-	historicalRootRestorePrefix = "longhorn-root-restore-"
+	historicalRootRestorePrefix = namespaceinventory.HistoricalRootReplayNamespacePrefix
 	historicalRootReplayClaim   = "restored-root"
 	historicalRootReplayOwner   = "storage.platform.devantler.tech/historical-root-recovery-run"
 )

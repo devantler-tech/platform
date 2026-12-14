@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/devantler-tech/platform/internal/namespaceinventory"
 )
 
 const (
 	stageHistoricalRootOperation  = "stage-longhorn-v1-root-snapshot"
-	historicalRootArchiveWorkflow = ".github/workflows/archive-longhorn-v1-root-snapshot.yaml"
+	historicalRootArchiveWorkflow = namespaceinventory.HistoricalRootArchiveWorkflow
 	historicalRootStagedName      = "historical-root-staged"
 )
 
