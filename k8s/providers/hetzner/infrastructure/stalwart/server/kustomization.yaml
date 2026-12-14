@@ -4,6 +4,7 @@ resources:
   - ../../../../../bases/infrastructure/stalwart/client-identity/proxy
   # The mail store is encrypted at rest; its key comes from OpenBao (#5387).
   - ../../../../../bases/infrastructure/stalwart/encrypted-storage
+  - ../../../../../bases/infrastructure/stalwart/access
   - secret-settings.enc.yaml
   # The mail server's own load balancer for SMTP, submission and IMAPS (#5481);
   # submission is served on 587 and, with implicit TLS, on 465.
@@ -21,29 +22,24 @@ resources:
   - dns-endpoint-mail-tls-reports.yaml
   # The hourly comparison of the serving configuration with the declared one
   # (#6802), its path to the management port, and the alert's read of its runs.
-  - cron-job-drift-check.yaml
-  - service-account-drift-key-reader.yaml
-  - secret-store-drift-key.yaml
-  - external-secret-drift-key.yaml
-  - service-management.yaml
-  - cilium-network-policy-drift-check.yaml
-  - cilium-network-policy-oidc.yaml
-  # Route Stalwart's private connection to the same public Dex issuer.
-  - config-map-dex-relay.yaml
-  - deployment-dex-relay.yaml
-  - service-dex-relay.yaml
-  - cilium-network-policy-dex-relay.yaml
-  - role-cronjob-failure-alert.yaml
-  - role-binding-mail-alert-publisher.yaml
-  - role-binding-cronjob-failure-alert.yaml
-transformers:
-  - annotations-transformer-flux-handoff.yaml
+  - ../../../../../bases/infrastructure/stalwart/drift-check
+  # The private relay is selected by clusters that need it for Dex.
+  - ../../../../../bases/infrastructure/stalwart/dex-relay
 patches:
   # Production has retained credential custody. Never infer a fresh installation
   # from missing records while an older backup is being restored.
-  - path: patches/disable-admin-credential-seeding.yaml
-  - path: patches/disable-maintainer-credential-seeding.yaml
-  - path: patches/disable-agent-credential-seeding.yaml
+  - target:
+      group: external-secrets.io
+      version: v1alpha1
+      kind: PushSecret
+      name: private-mail-(admin|maintainer|agent)
+      namespace: private-mail
+    patch: |-
+      apiVersion: external-secrets.io/v1alpha1
+      kind: PushSecret
+      metadata:
+        name: bootstrap-credential
+      $patch: delete
   # Serve from the verified encrypted V2 claim while retaining the original PVC.
   - path: patches/serve-from-encrypted-storage.yaml
   # The server now consumes the encrypted claim, so deployment must wait for it

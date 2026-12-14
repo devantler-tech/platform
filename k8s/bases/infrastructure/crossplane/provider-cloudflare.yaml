@@ -1,0 +1,17 @@
+# Native Crossplane provider for Cloudflare (devantler-tech/provider-cloudflare).
+# It manages the Cloudflare zone, its settings, bot management and DNS
+# records, the account's R2 buckets and API tokens, in place of the OpenTofu
+# configuration in devantler-tech/cloudflare (cloudflare#128, monorepo#5328).
+# Those objects are declared in that repository, which is a tenant of this
+# platform.
+#
+# The name is the one Crossplane derives from the package (<org>-<repo>), as
+# scripts/guard-crossplane-provider-name-parity.sh requires of a new provider.
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: devantler-tech-provider-cloudflare
+spec:
+  package: ghcr.io/devantler-tech/provider-cloudflare:v1.2.0
+  runtimeConfigRef:
+    name: provider-cloudflare

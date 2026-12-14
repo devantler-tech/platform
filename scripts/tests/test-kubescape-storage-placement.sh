@@ -7,7 +7,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
-source "${root}/scripts/tests/lib/helm-pull.lib.sh"
+source "${root}/scripts/tests/lib/helm-pull.shlib"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/kubescape-placement.XXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
 
@@ -106,6 +106,10 @@ for mode in install upgrade; do
     fail "$mode post-renderers changed a component's placement"
   store_contract "$scratch/storage.json" ||
     fail "$mode storage lost its single writer, claim, security settings or probes"
+
+  yq ea -o=json -I=0 'select(.kind == "PersistentVolumeClaim" and .metadata.name == "kubescape-storage")' "$scratch/rendered.yaml" |
+    jq -e -s 'length == 1 and .[0].metadata.annotations["helm.sh/resource-policy"] == "keep"' >/dev/null ||
+    fail "$mode must retain the original Kubescape claim during Helm changes"
 
   # Negative controls: each mutation must be refused by the check it targets.
   for mutation in \

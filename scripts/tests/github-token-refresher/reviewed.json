@@ -2,6 +2,20 @@
   "applied by the layer": [
     {
       "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "labels": {
+          "pod-security.kubernetes.io/enforce": "restricted",
+          "pod-security.kubernetes.io/enforce-version": "latest"
+        },
+        "name": "github-broker"
+      }
+    },
+    {
+      "apiVersion": "v1",
       "automountServiceAccountToken": false,
       "kind": "ServiceAccount",
       "metadata": {
@@ -17,6 +31,48 @@
         "name": "github-token-refresher",
         "namespace": "kagent-credentials"
       }
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "Role",
+      "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "name": "github-token-writer",
+        "namespace": "github-config"
+      },
+      "rules": [
+        {
+          "apiGroups": [""],
+          "resourceNames": ["brokered-github-credentials"],
+          "resources": ["secrets"],
+          "verbs": ["patch"]
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "name": "github-token-writer",
+        "namespace": "github-config"
+      },
+      "roleRef": {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": "github-token-writer"
+      },
+      "subjects": [
+        {
+          "kind": "ServiceAccount",
+          "name": "github-token-refresher",
+          "namespace": "github-config"
+        }
+      ]
     },
     {
       "apiVersion": "v1",
@@ -41,6 +97,22 @@
         "name": "github-token-refresher",
         "namespace": "kagent-credentials"
       }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Secret",
+      "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/prune": "disabled",
+          "kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent"
+        },
+        "name": "brokered-github-credentials",
+        "namespace": "github-config"
+      },
+      "stringData": {
+        "credentials": "not filled yet"
+      },
+      "type": "Opaque"
     },
     {
       "apiVersion": "apps/v1",
@@ -627,6 +699,106 @@
           }
         }
       }
+    },
+    {
+      "apiVersion": "kubernetes.vault.m.upbound.io/v1alpha1",
+      "kind": "AuthBackendRole",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "auth/kubernetes/role/github-broker"
+        },
+        "name": "github-broker",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "forProvider": {
+          "backend": "kubernetes",
+          "boundServiceAccountNames": ["github-broker"],
+          "boundServiceAccountNamespaces": ["github-broker"],
+          "roleName": "github-broker",
+          "tokenPolicies": ["infra-github-broker"],
+          "tokenTtl": 3600
+        },
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
+      "apiVersion": "kubernetes.vault.m.upbound.io/v1alpha1",
+      "kind": "AuthBackendRole",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "auth/kubernetes/role/openbao-replacement-observer",
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "name": "openbao-replacement-observer",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "forProvider": {
+          "backend": "kubernetes",
+          "boundServiceAccountNames": ["openbao-replacement-observer"],
+          "boundServiceAccountNamespaces": ["openbao"],
+          "roleName": "openbao-replacement-observer",
+          "tokenMaxTtl": 300,
+          "tokenNoDefaultPolicy": true,
+          "tokenPolicies": ["openbao-replacement-observer"],
+          "tokenTtl": 300
+        },
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
+      "apiVersion": "vault.vault.m.upbound.io/v1alpha1",
+      "kind": "Policy",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "infra-github-broker"
+        },
+        "name": "infra-github-broker",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "forProvider": {
+          "name": "infra-github-broker",
+          "policy": "path \"secret/data/infrastructure/github/apps/botantler-1\" {\n  capabilities = [\"read\"]\n}\npath \"secret/data/infrastructure/github/apps/botantler-2\" {\n  capabilities = [\"read\"]\n}\n"
+        },
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
+      "apiVersion": "vault.vault.m.upbound.io/v1alpha1",
+      "kind": "Policy",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "openbao-replacement-observer",
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "name": "openbao-replacement-observer",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "forProvider": {
+          "name": "openbao-replacement-observer",
+          "policy": "path \"sys/storage/raft/configuration\" {\n  capabilities = [\"read\"]\n}\npath \"auth/token/revoke-self\" {\n  capabilities = [\"update\"]\n}\n"
+        },
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
     }
   ],
   "filled for agentic-engineer": [
@@ -806,19 +978,131 @@
         "annotations": {
           "ksail.devantler.tech/reconcile-exclude": "true"
         },
-        "name": "apps-github-credentials",
+        "name": "infrastructure-operations",
         "namespace": "flux-system"
       },
       "spec": {
         "deletionPolicy": "Orphan",
         "dependsOn": [
           {
-            "name": "apps"
+            "name": "infrastructure-services"
           }
         ],
         "force": false,
+        "healthCheckExprs": [
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "current": "has(status.conditions) \u0026\u0026 status.conditions.exists(c, c.type == 'Healthy' \u0026\u0026 c.status == 'True')",
+            "kind": "Provider"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "current": "has(status.conditions) \u0026\u0026 status.conditions.exists(c, c.type == 'Ready' \u0026\u0026 c.status == 'True') \u0026\u0026 has(status.readyInstances) \u0026\u0026 status.readyInstances \u003e= spec.instances \u0026\u0026 (!((has(spec.plugins) \u0026\u0026 spec.plugins.exists(p,\n\n      (!has(p.enabled) || p.enabled) \u0026\u0026 has(p.isWALArchiver) \u0026\u0026 p.isWALArchiver)) ||\n   (has(spec.backup) \u0026\u0026 has(spec.backup.barmanObjectStore))) ||\n status.conditions.exists(c, c.type == 'ContinuousArchiving' \u0026\u0026 c.status == 'True'))",
+            "kind": "Cluster"
+          }
+        ],
+        "healthChecks": [
+          {
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "name": "github-broker",
+            "namespace": "github-broker"
+          },
+          {
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "name": "github-token-refresher",
+            "namespace": "github-config"
+          },
+          {
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "name": "github-token-refresher",
+            "namespace": "kagent-credentials"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "devantler-tech-provider-anthropic"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "devantler-tech-provider-cloudflare"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "devantler-tech-provider-healthchecks"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "devantler-tech-provider-umami"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "provider-aws-iam"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "provider-upjet-github"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "provider-upjet-unifi"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "upbound-provider-aws-sesv2"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "upbound-provider-family-aws"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "upbound-provider-vault"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "coroot-db",
+            "namespace": "observability"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "kagent-db",
+            "namespace": "kagent"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "substrate-db",
+            "namespace": "ate-system"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "umami-db",
+            "namespace": "umami"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "wedding-db",
+            "namespace": "wedding-app"
+          }
+        ],
         "interval": "10m",
-        "path": "providers/hetzner/apps/github-credentials",
+        "path": "providers/hetzner/infrastructure/operations",
         "postBuild": {
           "substituteFrom": [
             {
@@ -832,13 +1116,13 @@
           ]
         },
         "prune": true,
-        "retryInterval": "2m",
+        "retryInterval": "5m",
         "sourceRef": {
           "kind": "OCIRepository",
           "name": "flux-system"
         },
-        "timeout": "5m",
-        "wait": true
+        "timeout": "15m",
+        "wait": false
       }
     }
   ]

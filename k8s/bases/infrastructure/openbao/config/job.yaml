@@ -333,6 +333,12 @@ spec:
 
               addr() { echo "http://openbao-$1.openbao-internal:8200"; }
               pod_status() { BAO_ADDR="$(addr "$1")" bao status -format=json 2>/dev/null || true; }
+              # unseal_pod <pod index> <key>: the key goes to `sys/unseal` on
+              # stdin (`key=-`, fed by the shell's builtin printf), so it never
+              # appears as a process argument. `bao operator unseal` cannot do
+              # that: it reads a key only from an argument or a terminal, and
+              # takes `-` as the key itself.
+              unseal_pod() { printf '%s' "$2" | BAO_ADDR="$(addr "$1")" bao write sys/unseal key=- >/dev/null; }
 
               first_member_reachable() {
                 FIRST_STATUS_EXIT=0
@@ -443,7 +449,7 @@ spec:
                   fi
 
                   # 2. Unseal openbao-0 with the temp key and wait for a leader.
-                  BAO_ADDR="$(addr 0)" bao operator unseal "$TMP_UNSEAL" >/dev/null
+                  unseal_pod 0 "$TMP_UNSEAL"
                   TRIES=24
                   until pod_status 0 | grep -q '"ha_mode": "active"'; do
                     TRIES=$((TRIES - 1))
@@ -527,7 +533,7 @@ spec:
                   ALL_UNSEALED=false
                   if echo "$STATUS" | grep -q '"sealed": true'; then
                     echo "Unsealing openbao-$i..."
-                    BAO_ADDR="$(addr "$i")" bao operator unseal "$UNSEAL_KEY" >/dev/null \
+                    unseal_pod "$i" "$UNSEAL_KEY" \
                       || echo "WARNING: unseal of openbao-$i failed (not joined yet, or key mismatch)"
                   else
                     echo "openbao-$i not reachable yet"
@@ -789,19 +795,6 @@ spec:
                 echo "If that copy exists, copy its repository-password field to secret/infrastructure/velero/repo as vault-admin, without printing it; the next run of this Job then removes the old copy."
               fi
 
-              # --- 1g. Retire Crossview's generated credentials ---
-              # Crossview, its retained database and their storage were deleted
-              # by the explicit retirement (#2496), so nothing can need these
-              # credentials any more. Their PushSecrets never delete the remote
-              # copies, so destroy every version plus the metadata here.
-              # Deleting absent metadata succeeds, so a later run is a no-op;
-              # any other error fails the Job (set -e) instead of reading as
-              # "already retired".
-              for retired in apps/crossview/db apps/crossview/app apps/crossview/admin; do
-                echo "Retiring secret/$retired..."
-                bao kv metadata delete -mount=secret "$retired"
-              done
-
               # --- 1h. Give the recovery bucket credential its own key (create-only) ---
               # vault-snapshot-r2 reads the credential of the bucket that holds
               # OpenBao's snapshots from secret/recovery/r2-credential, through
@@ -896,10 +889,6 @@ spec:
               }
               POLICY
 
-              # Crossview was removed from the platform; drop its retired read
-              # policy. Deleting an absent policy succeeds, so re-runs are no-ops.
-              bao policy delete app-crossview-readonly
-
               bao policy write infra-oidc-readonly - <<'POLICY'
               path "secret/data/infrastructure/oidc/*" {
                 capabilities = ["read"]
@@ -919,6 +908,12 @@ spec:
               # maintainer deletes them.
               bao delete auth/kubernetes/role/email-history-import
               bao policy delete infra-icloud-readonly
+
+              # Retire the separate portal preview (#7511). Soft deletion
+              # leaves the retired credential version recoverable in KV v2.
+              bao delete auth/kubernetes/role/business-site-preview-dex
+              bao policy delete app-business-site-preview-dex-readonly
+              bao kv delete -mount=secret apps/business-site-dev/oidc
 
               bao policy write vault-snapshot-readonly - <<'POLICY'
               path "sys/health" {
@@ -1283,6 +1278,12 @@ spec:
               path "sys/policies/acl/business-site-smtp-seed" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/portal-stalwart-calendar-seed" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/portal-stalwart-calendar-seed" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/infra-anthropic-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1293,6 +1294,12 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/infra-aws-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/infra-cloudflare-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-cloudflare-readonly" {
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policy/infra-email-aliases-readonly" {
@@ -1380,6 +1387,12 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/business-site-stalwart-calendar" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/portal-stalwart-calendar-seed" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/cloudflare" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/email-drift-check" {

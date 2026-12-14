@@ -326,6 +326,31 @@ func nativeSeedAdmissionDispatch() map[string]string {
 	}
 }
 
+func TestCNPGStreamingAdmissionRequiresTheExactBackupScope(t *testing.T) {
+	const op = "backup-v2-database-stream"
+	for _, trial := range []struct {
+		database, confirmationDatabase, node, original string
+		want                                           bool
+	}{
+		{"substrate-db", "substrate-db", "prod-worker-1", "", true},
+		{"kagent-db", "kagent-db", "prod-worker-3", "", true},
+		{"substrate-db", "kagent-db", "prod-worker-1", "", false},
+		{"portal-preview-db", "portal-preview-db", "prod-worker-1", "", false},
+		{"substrate-db", "substrate-db", "prod-worker-4", "", false},
+		{"substrate-db", "substrate-db", "prod-worker-1", "99", false},
+	} {
+		env := nativeSeedAdmissionDispatch()
+		env["LONGHORN_V2_OPERATION"] = op
+		env["LONGHORN_V2_DATABASE"] = trial.database
+		env["LONGHORN_V2_CONFIRM"] = op + ":" + trial.confirmationDatabase + ":" + strings.Repeat("b", 64) + ":" + trial.node
+		_, _, err := LoadBenchmarkAdmissionClient(func(key string) string { return env[key] }, netip.MustParseAddr("203.0.113.10"), trial.original)
+		reached := err != nil && err.Error() == "fixed benchmark admission credentials and direct IPv4 peer are required"
+		if reached != trial.want {
+			t.Errorf("%+v reached credential validation = %t: %v", trial, reached, err)
+		}
+	}
+}
+
 func TestNativeSeedReachesTheExistingAdmissionCredentialBoundary(t *testing.T) {
 	valid := nativeSeedAdmissionDispatch()
 	getenv := func(key string) string { return valid[key] }
@@ -556,6 +581,12 @@ func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *te
 		{operation: "migrate-rustfs-v2", confirmation: "migrate-rustfs-v2:99", originalRun: "99", createScope: directRustFSCopy},
 		{operation: "resume-rustfs-v2", confirmation: "resume-rustfs-v2:99:98", originalRun: "99", createScope: directRustFSCopy},
 		{operation: "restore-rustfs-original", confirmation: "restore-rustfs-original:99:98", originalRun: "99", createScope: directRustFSCopy},
+		{operation: "adopt-rustfs-v2", confirmation: "adopt-rustfs-v2:98", originalRun: "99", createScope: directRustFSAdoption},
+		{operation: "replay-rustfs-v2", confirmation: "replay-rustfs-v2:99:" + strings.Repeat("a", 64),
+			createScope: directCreateScope(rustFSReplayScopePrefix + nativeSeedAdmissionDispatch()["GITHUB_RUN_ID"])},
+		{operation: "recover-rustfs-v2-replay", confirmation: "recover-rustfs-v2-replay:99:" +
+			strings.Repeat("a", 40) + ":" + strings.Repeat("b", 64), originalRun: "99",
+			createScope: directCreateScope("rustfs-replay-recovery:99")},
 	} {
 		valid := nativeSeedAdmissionDispatch()
 		valid["LONGHORN_V2_OPERATION"], valid["LONGHORN_V2_CONFIRM"] = dispatch.operation, dispatch.confirmation
@@ -579,6 +610,85 @@ func TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials(t *te
 	}
 }
 
+func TestRustFSReplayRecoveryAdmissionRejectsUnboundDispatch(t *testing.T) {
+	confirmation := func(run string) string {
+		return "recover-rustfs-v2-replay:" + run + ":" + strings.Repeat("a", 40) + ":" + strings.Repeat("b", 64)
+	}
+	for _, trial := range []struct {
+		confirmation, originalRun string
+	}{
+		{confirmation("99"), ""},
+		{confirmation("99"), "98"},
+		{confirmation(nativeSeedAdmissionDispatch()["GITHUB_RUN_ID"]), nativeSeedAdmissionDispatch()["GITHUB_RUN_ID"]},
+		{"recover-rustfs-v2-replay:99:invalid:" + strings.Repeat("b", 64), "99"},
+	} {
+		env := nativeSeedAdmissionDispatch()
+		env["LONGHORN_V2_OPERATION"], env["LONGHORN_V2_CONFIRM"] = "recover-rustfs-v2-replay", trial.confirmation
+		_, _, err := LoadBenchmarkAdmissionClient(func(key string) string { return env[key] }, netip.MustParseAddr("203.0.113.10"), trial.originalRun)
+		if err == nil || !strings.Contains(err.Error(), "RustFS replay recovery inventory is unverified") {
+			t.Fatalf("unbound RustFS replay recovery dispatch reached credential loading: %v", err)
+		}
+	}
+}
+
+func TestDirectReplayRecoveryOnlyInventoriesOriginalNamespace(t *testing.T) {
+	for _, scope := range []struct{ name, prefix, namespace string }{
+		{"RustFS", rustFSReplayRecoveryScopePrefix, RustFSReplayNamespacePrefix},
+		{"Prometheus", corootPrometheusRecoveryScopePrefix, CorootPrometheusReplayNamespacePrefix},
+	} {
+		t.Run(scope.name, func(t *testing.T) {
+			checkReplayRecoveryNamespace(t, directCreateScope(scope.prefix+"99"), scope.namespace+"99", scope.namespace+"98")
+		})
+	}
+}
+
+func checkReplayRecoveryNamespace(t *testing.T, scope directCreateScope, namespace, otherNamespace string) {
+	t.Helper()
+	const root = "https://203.0.113.10:6443"
+	namespaced := "/api/v1/namespaces/" + namespace
+	for _, trial := range []struct {
+		method, path, accept string
+		want                 bool
+	}{
+		{http.MethodGet, "/api", "application/json", true},
+		{http.MethodGet, "/apis", "application/json", true},
+		{http.MethodGet, "/api/v1", "application/json", true},
+		{http.MethodGet, "/apis/apps/v1", "application/json", true},
+		{http.MethodGet, "/apis/apiregistration.k8s.io/v1/apiservices", "application/json", true},
+		{http.MethodGet, namespaced, metadataObjectAccept, true},
+		{http.MethodGet, namespaced + "/secrets?limit=256", metadataListAccept, true},
+		{http.MethodGet, "/apis/apps/v1/namespaces/" + namespace + "/deployments?limit=256", metadataListAccept, true},
+		{http.MethodGet, namespaced + "/secrets?limit=256", "application/json", false},
+		{http.MethodGet, namespaced + "/secrets", metadataListAccept, false},
+		{http.MethodGet, namespaced + "/secrets?limit=256&watch=true", metadataListAccept, false},
+		{http.MethodGet, namespaced + "/secrets/example?limit=256", metadataListAccept, false},
+		{http.MethodGet, namespaced + "/pods/example/log?limit=256", metadataListAccept, false},
+		{http.MethodGet, "/api/v1/namespaces/" + otherNamespace + "/pods?limit=256", metadataListAccept, false},
+		{http.MethodGet, "/api/v1/secrets?limit=256", metadataListAccept, false},
+		{http.MethodGet, "/apis/../v1", "application/json", false},
+		{http.MethodPost, namespaced + "/pods?dryRun=All", "application/json", false},
+		{http.MethodPatch, namespaced + "?dryRun=All", "application/json", false},
+		{http.MethodDelete, namespaced + "?dryRun=All", "application/json", false},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), trial.method, root+trial.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Accept", trial.accept)
+		req.Header.Set("Content-Type", "application/json")
+		peer := directAPIPeer{host: req.URL.Host, createScope: scope, transport: transportFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		})}
+		result, err := peer.RoundTrip(req)
+		if result != nil {
+			_ = result.Body.Close()
+		}
+		if (err == nil) != trial.want {
+			t.Errorf("%s %s forwarded=%t, want %t", trial.method, trial.path, err == nil, trial.want)
+		}
+	}
+}
+
 func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 	const rustFSPods = "/api/v1/namespaces/ate-system/pods"
 	const rustFSWriter = rustFSPods + "/rustfs-6d55dbc5dc-8sntt"
@@ -592,11 +702,24 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 	const fleetClaims = "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
 	const auditScope = directCreateScope(openBaoAuditReplayScopePrefix + "71234567890")
 	const auditNamespace = "/api/v1/namespaces/openbao-audit-restore-71234567890"
+	const prometheusScope = directCreateScope(corootPrometheusReplayScopePrefix + "71234567890")
+	const prometheusNamespace = "/api/v1/namespaces/" + CorootPrometheusReplayNamespacePrefix + "71234567890"
+	const rustFSReplayInvocation = "71234567890"
+	const rustFSReplayScope = directCreateScope(rustFSReplayScopePrefix + rustFSReplayInvocation)
+	const rustFSReplayPods = "/api/v1/namespaces/" + RustFSReplayNamespacePrefix + rustFSReplayInvocation + "/pods"
 	for _, test := range []struct {
 		method, path, query, contentType string
 		scope                            directCreateScope
 		want                             bool
 	}{
+		{http.MethodPost, prometheusNamespace + "/pods", dry, "application/json", prometheusScope, true},
+		{http.MethodPost, prometheusNamespace + "/pods", "", "application/json", prometheusScope, false},
+		{http.MethodPost, prometheusNamespace + "/persistentvolumeclaims", dry, "application/json", prometheusScope, false},
+		{http.MethodPost, "/api/v1/namespaces/observability/pods", dry, "application/json", prometheusScope, false},
+		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", prometheusScope, false},
+		{http.MethodPost, "/api/v1/namespaces/" + CorootPrometheusReplayNamespacePrefix + "71234567891/pods", dry, "application/json", prometheusScope, false},
+		{http.MethodPatch, volumes + "/probe", dry, "application/json-patch+json", prometheusScope, false},
+		{http.MethodDelete, prometheusNamespace, dry, "application/json", prometheusScope, false},
 		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", auditScope, true},
 		{http.MethodPost, auditNamespace + "/pods", "", "application/json", auditScope, false},
 		{http.MethodPost, auditNamespace + "/persistentvolumeclaims", dry, "application/json", auditScope, false},
@@ -606,6 +729,12 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		{http.MethodDelete, auditNamespace, dry, "application/json", auditScope, false},
 		{http.MethodPost, auditNamespace + "/pods", dry, "application/json", directOpenBaoAuditRecoveryRead, false},
 		{http.MethodPatch, "/api/v1/persistentvolumes/pvc-example", dry, "application/json-patch+json", directOpenBaoAuditRecoveryRead, false},
+		{http.MethodPost, rustFSReplayPods, dry, "application/json", rustFSReplayScope, true},
+		{http.MethodPost, rustFSReplayPods, "", "application/json", rustFSReplayScope, false},
+		{http.MethodPost, rustFSPods, dry, "application/json", rustFSReplayScope, false},
+		{http.MethodPost, "/api/v1/namespaces/" + RustFSReplayNamespacePrefix + "71234567891/pods", dry, "application/json", rustFSReplayScope, false},
+		{http.MethodPost, volumes, dry, "application/json", rustFSReplayScope, false},
+		{http.MethodPatch, rustFSReplayPods + "/another", dry, "application/json-patch+json", rustFSReplayScope, false},
 		{http.MethodPost, codexPods, dry, "application/json", directCodexSignInCopy, true},
 		{http.MethodPost, codexPods, "", "application/json", directCodexSignInCopy, false},
 		{http.MethodPost, pods, dry, "application/json", directCodexSignInCopy, false},
@@ -633,6 +762,11 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		{http.MethodDelete, rustFSWriter, dry, "text/plain", directRustFSCopy, false},
 		{http.MethodDelete, rustFSPods + "/unrelated", dry, "application/json", directRustFSCopy, false},
 		{http.MethodDelete, "/api/v1/namespaces/fleetdm/pods/rustfs-6d55dbc5dc-8sntt", dry, "application/json", directRustFSCopy, false},
+		{http.MethodPost, rustFSPods, dry, "application/json", directRustFSAdoption, true},
+		{http.MethodPost, rustFSPods, "", "application/json", directRustFSAdoption, false},
+		{http.MethodPost, volumes, dry, "application/json", directRustFSAdoption, false},
+		{http.MethodPatch, rustFSHelmStatusPath, dry, "application/json-patch+json", directRustFSAdoption, false},
+		{http.MethodDelete, rustFSWriter, dry, "application/json", directRustFSAdoption, false},
 		{http.MethodPost, pods, dry, "application/json", directUmamiCreate, true},
 		{http.MethodPost, "/api/v1/namespaces/customer-identity/pods", dry, "application/json", directIdentityCreate, true},
 		{http.MethodPost, "/api/v1/namespaces/customer-identity/persistentvolumeclaims", dry, "application/json", directIdentityCreate, true},
@@ -686,6 +820,14 @@ func TestDirectAPIAllowsOnlyScopedCreateDryRuns(t *testing.T) {
 		{http.MethodPost, "/api/v1/namespaces/observability/pods", dry, "application/json", directWeddingCreate, false},
 		{http.MethodPost, pods, dry, "application/json", directWeddingCreate, false},
 		{http.MethodPatch, "/api/v1/namespaces/wedding-app/pods/named", dry, "application/json-patch+json", directWeddingCreate, false},
+		{http.MethodPost, rustFSPods, dry, "application/json", directSubstrateStream, true},
+		{http.MethodPost, "/api/v1/namespaces/kagent/pods", dry, "application/json", directKagentStream, true},
+		{http.MethodPost, rustFSPods, dry, "application/json", directKagentStream, false},
+		{http.MethodPost, "/api/v1/namespaces/kagent/pods", dry, "application/json", directSubstrateStream, false},
+		{http.MethodPost, "/api/v1/namespaces/kagent/pods", "", "application/json", directKagentStream, false},
+		{http.MethodPost, "/api/v1/namespaces/kagent/persistentvolumeclaims", dry, "application/json", directKagentStream, false},
+		{http.MethodPatch, volumes, dry, "application/json-patch+json", directKagentStream, false},
+		{http.MethodPost, rustFSPods, "?dryRun=All&dryRun=", "application/json", directSubstrateStream, false},
 	} {
 		const host = "203.0.113.10:6443"
 		calls := 0

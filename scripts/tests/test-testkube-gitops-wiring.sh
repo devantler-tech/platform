@@ -12,7 +12,7 @@ for legacy in k8s/bases/tests k8s/providers/hetzner/tests k8s/clusters/prod/test
     exit 1
   fi
 done
-kubectl kustomize k8s/providers/hetzner/apps >"$scratch/runner.yaml"
+kubectl kustomize k8s/providers/hetzner/infrastructure/services >"$scratch/runner.yaml"
 kubectl kustomize k8s/providers/hetzner/infrastructure >"$scratch/dependencies.yaml"
 yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "infrastructure")' "$scratch/prod.yaml" |
   jq -es '
@@ -26,10 +26,16 @@ yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "infrastruc
     (.[0].spec | .dependsOn == [{"name":"infrastructure"}] and .path == "providers/hetzner/infrastructure/tenants"
       and .wait == true)
   ' >/dev/null
+yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "infrastructure-services")' "$scratch/prod.yaml" |
+  jq -es '
+    length == 1 and
+    (.[0].spec | .dependsOn == [{"name":"infrastructure-tenants"}]
+      and .path == "providers/hetzner/infrastructure/services" and .wait == true)
+  ' >/dev/null
 yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "apps")' "$scratch/prod.yaml" |
   jq -es '
     length == 1 and
-    (.[0].spec | .dependsOn == [{"name":"infrastructure-stalwart"}] and .path == "providers/hetzner/apps" and .wait == true)
+    (.[0].spec | .dependsOn == [{"name":"infrastructure-services"}] and .path == "providers/hetzner/apps" and .wait == true)
   ' >/dev/null
 yq -N -o=json 'select(.kind == "Cluster" and .metadata.name == "testkube-db")' "$scratch/dependencies.yaml" |
   jq -es 'length == 1 and .[0].spec.storage.storageClass == "longhorn-v2"' >/dev/null
@@ -72,53 +78,54 @@ yq -N -o=json 'select(.kind == "Job" and .metadata.name == "testkube-postgres-re
   exit 1
 }
 test -z "$(yq -N 'select(.kind == "Cluster" and .metadata.namespace == "testkube") | .metadata.name' "$scratch/runner.yaml")"
+for overlay in apps infrastructure/tenants; do
+  kubectl kustomize "k8s/providers/hetzner/$overlay" >"$scratch/other-owner.yaml"
+  test -z "$(yq -N 'select(.kind == "HelmRelease" and .metadata.namespace == "testkube") | .metadata.name' "$scratch/other-owner.yaml")"
+done
 test -z "$(yq -N 'select(.kind == "HelmRelease" and .metadata.namespace == "testkube") | .metadata.name' "$scratch/dependencies.yaml")"
 yq -N -o=json 'select(.kind == "HelmRelease" and .metadata.name == "testkube")' "$scratch/runner.yaml" |
   jq -es '
     length == 1 and
+    (.[0].metadata | .namespace == "testkube" and .annotations["kustomize.toolkit.fluxcd.io/prune"] == "disabled") and
     (.[0].spec | .install.crds == "Create" and .install.remediation.retries == -1
       and .upgrade.crds == "CreateReplace" and .upgrade.remediation.retries == -1
       and .upgrade.remediation.remediateLastFailure == true and .driftDetection.mode == "enabled"
       and (.values["testkube-api"] | .skipDBCreation == true and .postgresql.secretName == "testkube-db-app"))
-  ' >/dev/null
+  ' >/dev/null || {
+  printf '%s\n' 'The protected Testkube HelmRelease must be managed by infrastructure-services' >&2
+  exit 1
+}
 
 test_path=providers/hetzner/apps/tests
 yq -N -o=json '
   select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and (.metadata.name | test("-tests$")))
 ' "$scratch/prod.yaml" | jq -es --arg path "$test_path" '
-  length == 1 and
-  (.[0] | .metadata.name == "apps-tests"
-    and (.spec | .sourceRef == {"kind":"OCIRepository","name":"flux-system"}
-      and .wait == true
-      and .path == $path
-      and .dependsOn == [{"name":"apps"}]))' >/dev/null
+  length == 4 and
+  (map({key:.metadata.name, value:.spec.path}) | from_entries) == {
+    "bootstrap-tests":"clusters/prod/bootstrap/tests",
+    "infrastructure-controllers-tests":"providers/hetzner/infrastructure/controllers/tests",
+    "infrastructure-tests":"providers/hetzner/infrastructure/tests",
+    "apps-tests":$path
+  } and
+  all(.[];
+    (.metadata.name | sub("-tests$"; "")) as $layer |
+    .metadata.namespace == "flux-system" and
+    (.spec | .sourceRef == {"kind":"OCIRepository","name":"flux-system"}
+      and .wait == true and .prune == true
+      and .dependsOn == [{"name":$layer}]))' >/dev/null
+yq -N -o=json '
+  select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and (.metadata.name | test("-tests$") | not))
+' "$scratch/prod.yaml" | jq -es '
+  length > 0 and all(.[]; all(.spec.dependsOn[]?; (.name | test("-tests$") | not)))
+' >/dev/null
 kubectl kustomize "k8s/$test_path" >"$scratch/apps.yaml"
 
-yq -N -o=json 'select(.kind == "CronJob")' "$scratch/apps.yaml" |
-  jq -es '
-    length == 1 and
-    (.[0].spec | .concurrencyPolicy == "Forbid" and .jobTemplate.spec.backoffLimit == 0
-      and (.jobTemplate.spec.template.spec |
-        .serviceAccountName == "platform-data-product-trigger" and .automountServiceAccountToken == false
-        and ([.volumes[].projected.sources[].serviceAccountToken? | select(. != null)] ==
-          [{"path":"token","expirationSeconds":600}])
-        and .containers[0].volumeMounts == [{"name":"kubernetes-api","mountPath":"/var/run/flux-reader","readOnly":true}]))' >/dev/null
-yq -N -o=json 'select(.kind == "Role")' "$scratch/apps.yaml" |
-  jq -es '
-    length == 1 and (.[0] | .metadata.namespace == "flux-system" and
-      .rules == [{"apiGroups":["kustomize.toolkit.fluxcd.io"],"resources":["kustomizations"],
-        "resourceNames":["apps-tests"],"verbs":["get"]}])' >/dev/null
-test -z "$(yq -N 'select(.kind == "TestTrigger") | .metadata.name' "$scratch/apps.yaml")"
-
-trigger_flags=$(yq -N -o=json 'select(.kind == "CronJob") | .spec.jobTemplate.spec.template.spec.containers[0].env' "$scratch/apps.yaml")
-declaration=k8s/bases/infrastructure/controllers/khoist
-domain=$(yq -er '.data.domain' k8s/clusters/prod/bootstrap/config-map.yaml)
-releases=$(yq -r '.spec.values.demoProduct.ksailReleases.enabled // false' "$declaration/helm-release.yaml")
-publisher=$(yq -r '([.spec.template.spec.containers[0].env[] | select(.name == "PUBLISHER_PREFLIGHT_ENABLED") | .value] | .[0]) // "false"' \
-  "$declaration/deployment-publisher-review.yaml")
-jq -e --arg domain "$domain" --arg releases "$releases" --arg publisher "$publisher" '
-  from_entries | .PLATFORM_DOMAIN == $domain and .KSAIL_RELEASES == $releases and .PUBLISHER_REVIEW == $publisher
-' <<<"$trigger_flags" >/dev/null
+test "$(yq -N 'select(.kind == "TestWorkflow") | .metadata.name' "$scratch/apps.yaml")" = platform-data-product-e2e
+test -z "$(yq -N 'select(.kind == "CronJob" or .kind == "TestTrigger" or .metadata.name == "platform-data-product-trigger") | .metadata.name' "$scratch/apps.yaml")"
+deploy_probe=$(yq -er '.runs.steps[] | select(.name == "Verify the deployed data product UI release") | .run' \
+  .github/actions/deploy-prod/action.yml)
+[[ "$deploy_probe" == *'./scripts/verify-data-product-rollout.sh'* &&
+  "$deploy_probe" == *"--deployment-id \"\${GITHUB_RUN_ID}-\${GITHUB_RUN_ATTEMPT}-\${GITHUB_JOB}\""* ]]
 
 kubectl kustomize k8s/bases/apps/tests/data-product >"$scratch/manual.yaml"
 test "$(yq -N 'select(.kind == "TestWorkflow") | .metadata.name' "$scratch/manual.yaml")" = platform-data-product-e2e
@@ -132,7 +139,4 @@ yq -N -er '.data["data-product-http.sh"] | select(tag == "!!str" and length > 0)
 # This also validates the executable form of the ConfigMap mounted by Testkube.
 bash -n "$scratch/data-product-http.sh"
 shellcheck "$scratch/data-product-http.sh"
-cron_args='.spec.jobTemplate.spec.template.spec.containers[0].args[0]'
-yq -N -er "select(.kind == \"CronJob\") | $cron_args" "$scratch/apps.yaml" >"$scratch/submit.sh"
-shellcheck --shell sh "$scratch/submit.sh"
-printf 'PASS: one Flux test stage, one automatic production trigger, and an isolated Actions entry point\n'
+printf 'PASS: four Flux test stages, one automatic production trigger, and an isolated Actions entry point\n'

@@ -63,7 +63,9 @@ for manifest in "${manifests[@]}"; do
   kind="$(yq eval -r '.kind' "${manifest}")"
   case "${kind}:${manifest#"${root_dir}"/}" in
     *:k8s/bases/apps/* | *:k8s/providers/*/apps/* | *:k8s/providers/*/github-tokens/* | \
+      Deployment:k8s/bases/infrastructure/github-credentials/runtime/tokens/refresher/deployment.yaml | \
       Job:k8s/providers/*/infrastructure/agents/* | Deployment:k8s/providers/*/infrastructure/agents/* | \
+      Job:k8s/providers/*/infrastructure/services/agent-schedules/job-schedule-agents.yaml | \
       Job:k8s/providers/*/infrastructure/controllers/*)
       entries="$(yq eval -r '.. | select(has("image")) | select(.image | test(strenv(COROOT_HELPER_IMAGE_SELECTOR))) | .image + "|" + (.imagePullPolicy // "")' "${manifest}")"
       [ -n "${entries}" ] || fail "could not read the curl+jq containers of ${manifest}"

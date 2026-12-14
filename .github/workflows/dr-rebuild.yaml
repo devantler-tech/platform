@@ -318,7 +318,7 @@ jobs:
       - name: ⏳ Wait for Flux to settle
         id: wait_flux
         run: |
-          for k in bootstrap infrastructure-controllers infrastructure infrastructure-tenants infrastructure-stalwart apps; do
+          for k in bootstrap infrastructure-controllers infrastructure infrastructure-tenants infrastructure-services apps; do
             echo "Waiting for Kustomization ${k}..."
             kubectl -n flux-system wait "kustomization/${k}" \
               --for=condition=Ready --timeout=35m
@@ -407,7 +407,9 @@ jobs:
         env:
           RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
           RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
-          OPENBAO_RECOVERY_AGE_KEY: ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
+          OPENBAO_RECOVERY_AGE_KEY: |-
+            ${{ secrets.OPENBAO_RECOVERY_AGE_KEY_PQ }}
+            ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
         run: |
           set +x
           set -euo pipefail
@@ -783,7 +785,9 @@ jobs:
         env:
           RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
           RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
-          OPENBAO_RECOVERY_AGE_KEY: ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
+          OPENBAO_RECOVERY_AGE_KEY: |-
+            ${{ secrets.OPENBAO_RECOVERY_AGE_KEY_PQ }}
+            ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
         run: |
           set +x
           set -euo pipefail

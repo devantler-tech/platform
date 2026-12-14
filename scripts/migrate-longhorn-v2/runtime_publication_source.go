@@ -7,15 +7,17 @@ import (
 
 func runtimePublicationRoots() map[string]string {
 	return map[string]string{
-		"bootstrap":                  "clusters/prod/bootstrap",
-		"infrastructure-controllers": "providers/hetzner/infrastructure/controllers",
-		"infrastructure":             "providers/hetzner/infrastructure",
-		"infrastructure-tenants":     "providers/hetzner/infrastructure/tenants",
-		"infrastructure-stalwart":    "providers/hetzner/infrastructure/stalwart",
-		"apps":                       "providers/hetzner/apps",
-		"apps-platform-health":       "providers/hetzner/health",
-		"apps-github-credentials":    "providers/hetzner/apps/github-credentials",
-		"apps-tests":                 "providers/hetzner/apps/tests",
+		"bootstrap":                        "clusters/prod/bootstrap",
+		"bootstrap-tests":                  "clusters/prod/bootstrap/tests",
+		"infrastructure-controllers":       "providers/hetzner/infrastructure/controllers",
+		"infrastructure-controllers-tests": "providers/hetzner/infrastructure/controllers/tests",
+		"infrastructure":                   "providers/hetzner/infrastructure",
+		"infrastructure-tests":             "providers/hetzner/infrastructure/tests",
+		"infrastructure-tenants":           "providers/hetzner/infrastructure/tenants",
+		"infrastructure-services":          "providers/hetzner/infrastructure/services",
+		"infrastructure-operations":        "providers/hetzner/infrastructure/operations",
+		"apps":                             "providers/hetzner/apps",
+		"apps-tests":                       "providers/hetzner/apps/tests",
 	}
 }
 

@@ -4,7 +4,7 @@
 set -euo pipefail
 
 if [[ ($# != 2 && $# != 3) || ("$1" != before-publish && "$1" != after-reconcile) ]]; then
-  printf 'Usage: %s <before-publish|after-reconcile> <snapshot-file> [agents|infrastructure-tenants|stalwart]\n' "$0" >&2
+  printf 'Usage: %s <before-publish|after-reconcile> <snapshot-file> [agents|infrastructure-tenants|testkube]\n' "$0" >&2
   exit 2
 fi
 
@@ -22,15 +22,11 @@ live_metadata() {
   kubectl --context admin@prod --request-timeout=10s "$@" -o "go-template=${metadata}"
 }
 
-# A live NotFound alone cannot distinguish a new object from one that has
-# disappeared. Use the complete inventories of the currently verified source.
-inventory_owners() {
-  local id="$1" allow_apps_health_failure="${2:-false}" revision inventories source_info verified_production_source
-  inventories="${work}/inventories-${allow_apps_health_failure}"
-  if [[ ! -s "${inventories}" ]]; then
-    source_info="$(kubectl --context admin@prod --request-timeout=10s -n flux-system \
-      get ocirepositories.source.toolkit.fluxcd.io flux-system -o json |
-      jq -er --argjson allow_apps_health_failure "${allow_apps_health_failure}" '
+capture_inventories() {
+  local allow_apps_health_failure="$1" revision source_info verified_production_source
+  source_info="$(kubectl --context admin@prod --request-timeout=10s -n flux-system \
+    get ocirepositories.source.toolkit.fluxcd.io flux-system -o json |
+    jq -er --argjson allow_apps_health_failure "${allow_apps_health_failure}" '
         .metadata.generation as $generation |
         select(any(.status.conditions[]; .type=="SourceVerified" and .status=="True" and
           (($allow_apps_health_failure|not) or ($generation != null and .observedGeneration == $generation)))) |
@@ -38,11 +34,11 @@ inventory_owners() {
         [$revision, (.spec.url == "oci://ghcr.io/devantler-tech/platform/manifests" and .spec.verify.provider == "cosign" and
           .status.observedGeneration == $generation and any(.status.conditions[]; .type == "Ready" and .status == "True" and
             .observedGeneration == $generation))] | @tsv')" || return 1
-    IFS=$'\t' read -r revision verified_production_source <<<"${source_info}"
-    kubectl --context admin@prod --request-timeout=10s -n flux-system \
-      get kustomizations.kustomize.toolkit.fluxcd.io -o json |
-      jq -e --arg revision "${revision}" --argjson allow_apps_health_failure "${allow_apps_health_failure}" \
-        --argjson verified_production_source "${verified_production_source}" '
+  IFS=$'\t' read -r revision verified_production_source <<<"${source_info}"
+  kubectl --context admin@prod --request-timeout=10s -n flux-system \
+    get kustomizations.kustomize.toolkit.fluxcd.io -o json |
+    jq -e --arg revision "${revision}" --argjson allow_apps_health_failure "${allow_apps_health_failure}" \
+      --argjson verified_production_source "${verified_production_source}" '
         def ready_inventory:
           .metadata.generation as $generation |
           .status.lastAppliedRevision == $revision and
@@ -230,18 +226,47 @@ inventory_owners() {
         [.[] | select(.metadata.name as $name |
           ["apps", "infrastructure", "infrastructure-controllers"] | index($name))] as $roots |
         ([.[] | select(.metadata.name == "infrastructure-tenants")] +
-          [.[] | select(.metadata.name == "infrastructure-stalwart")]) as $bridges |
+          [.[] | select(.metadata.name == "infrastructure-stalwart" or .metadata.name == "infrastructure-services")]) as $bridges |
         $roots |
         if (map(.metadata.name) | sort) == ["apps", "infrastructure", "infrastructure-controllers"] and
           all(.[]; (.status.inventory.entries | valid_entries and length > 0)) and
-          ($bridges | (map(.metadata.name) | . != ["infrastructure-stalwart"] and length == (unique | length)) and
+          ($bridges | (map(.metadata.name) | . == [] or . == ["infrastructure-tenants"] or
+              . == ["infrastructure-tenants", "infrastructure-stalwart"] or
+              . == ["infrastructure-tenants", "infrastructure-services"]) and
             all(.[]; (.status.inventory.entries // [] | valid_entries))) and
           (all(.[]; ready_inventory or apps_inventory_applied) or prior_inventories_after_controller_failure($bridges) or
             prior_inventories_after_infrastructure_dry_run($bridges) or prior_apps_after_infrastructure_health_check($bridges) or
             prior_apps_after_substage_failure($bridges)) then
           (. + $bridges) | map({key:.metadata.name, value:[.status.inventory.entries[]?.id]}) | from_entries
+        elif $verified_production_source and any($roots[];
+          production_stage and .status.lastAppliedRevision == $revision and
+          .status.lastAttemptedRevision == $revision and
+          any(.status.conditions[]?; .type == "Ready" and .status == "Unknown" and .reason == "Progressing")) then
+          "agent handoff requires current Flux inventories (reconciliation in progress)\n" | halt_error(75)
         else error("agent handoff requires current Flux inventories") end
-      ' >"${inventories}" || return 1
+      '
+}
+
+# A live NotFound alone cannot distinguish a new object from one that has
+# disappeared. Use the complete inventories of the currently verified source.
+inventory_owners() {
+  local id="$1" allow_apps_health_failure="${2:-false}" inventories attempt status
+  inventories="${work}/inventories-${allow_apps_health_failure}"
+  if [[ ! -s "${inventories}" ]]; then
+    for attempt in 1 2 3 4; do
+      if capture_inventories "${allow_apps_health_failure}" >"${inventories}" 2>"${inventories}.error"; then
+        break
+      else
+        status=$?
+      fi
+      # A periodic reconciliation briefly reports Ready=Unknown on the same
+      # artifact. Re-read the source and inventories without using that snapshot.
+      if [[ "${status}" != 75 || "${attempt}" == 4 ]]; then
+        cat "${inventories}.error" >&2
+        return 1
+      fi
+      sleep 2
+    done
   fi
   jq -r --arg id "${id}" 'to_entries[] | select(.value | index($id)) | .key' "${inventories}"
 }
@@ -296,8 +321,8 @@ fi
 
 case "${3:-agents}" in
   agents) cohorts=(kagent-crds substrate-crds agents) ;;
-  infrastructure-tenants) cohorts=(infrastructure-tenants) ;;
-  stalwart) cohorts=(stalwart) ;;
+  infrastructure-tenants) cohorts=(infrastructure-tenants openbao-provider-credentials) ;;
+  testkube) cohorts=(testkube) ;;
   *)
     printf "Unknown Flux handoff group\n" >&2
     exit 2
@@ -326,9 +351,14 @@ for cohort in "${cohorts[@]}"; do
       stage=infrastructure-tenants
       previous_owner=apps
       ;;
-    stalwart)
-      source=k8s/providers/hetzner/infrastructure/stalwart
-      stage=infrastructure-stalwart
+    openbao-provider-credentials)
+      source=k8s/bases/infrastructure/openbao/provider-credentials
+      stage=infrastructure
+      previous_owner=infrastructure-tenants
+      ;;
+    testkube)
+      source=k8s/providers/hetzner/infrastructure/testkube/runtime
+      stage=infrastructure-services
       previous_owner=apps
       ;;
   esac
@@ -338,7 +368,8 @@ for cohort in "${cohorts[@]}"; do
     kubectl --context admin@prod -n flux-system wait "kustomization/${stage}" --for=condition=Ready --timeout=5m
   fi
   : >"${work}/handoff-inventories"
-  if [[ "${phase}" == after-reconcile && ("${cohort}" == infrastructure-tenants || "${cohort}" == stalwart) ]]; then
+  if [[ "${phase}" == after-reconcile && ("${cohort}" == infrastructure-tenants ||
+    "${cohort}" == openbao-provider-credentials || "${cohort}" == testkube) ]]; then
     # A new owner label can appear before the old Kustomization drops its entry.
     # Read both settled inventories for this revision alongside other possible owners.
     revision="latest@${PLATFORM_MANIFEST_DIGEST}"
@@ -374,7 +405,7 @@ for cohort in "${cohorts[@]}"; do
         # The controllers aggregate supplies this annotation to both CRD bundles.
         desired_protection=disabled
         ;;
-      infrastructure-tenants | stalwart)
+      infrastructure-tenants | openbao-provider-credentials | testkube)
         if [[ "${desired_protection}" != disabled ]]; then
           printf 'Missing rendered pruning protection for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
           exit 1
@@ -396,14 +427,20 @@ for cohort in "${cohorts[@]}"; do
     if [[ "${cohort}:${version}:${kind}:${namespace}:${name}" == agents:v1:PersistentVolumeClaim:codex-engineer:sign-in-v2 ]]; then
       copied_sign_in=true
     fi
-    if [[ "${phase}" == before-publish && "${cohort}" == agents && "${copied_sign_in}" == false ]]; then
+    # A newly registered tenant renders objects that no cluster holds yet.
+    # A missing object still fails below when any Flux inventory records it.
+    may_be_new=false
+    if [[ "${cohort}" == agents && "${copied_sign_in}" == false ]] || [[ "${cohort}" == infrastructure-tenants ]]; then
+      may_be_new=true
+    fi
+    if [[ "${phase}" == before-publish && "${may_be_new}" == true ]]; then
       args+=(--ignore-not-found)
     fi
     result="$(live_metadata "${args[@]}")"
-    if [[ -z "${result}" && "${phase}" == before-publish && "${cohort}" == agents && "${copied_sign_in}" == false ]]; then
+    if [[ -z "${result}" && "${phase}" == before-publish && "${may_be_new}" == true ]]; then
       owners="$(inventory_owners "${inventory_id}")"
       if [[ -n "${owners}" ]]; then
-        printf 'Missing inventoried agent object %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
+        printf 'Missing inventoried object %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
         exit 1
       fi
       # Flux saves the conditions of a running health check before the inventory it
@@ -411,7 +448,7 @@ for cohort in "${cohorts[@]}"; do
       # The apply came first, so a live read after the inventory read shows it.
       reread="$(live_metadata "${args[@]}")"
       if [[ -n "${reread}" ]]; then
-        printf 'Agent object %s %s/%s appeared while its owner was verified\n' "${kind}" "${namespace}" "${name}" >&2
+        printf 'Object %s %s/%s appeared while its owner was verified\n' "${kind}" "${namespace}" "${name}" >&2
         exit 1
       fi
       printf '%s\t%s\t%s\tnew\n' "${version}" "${kind}" "${namespace}/${name}" >>"${work}/uids"
@@ -430,7 +467,8 @@ for cohort in "${cohorts[@]}"; do
         exit 1
       fi
     elif [[ "${owner_namespace}" != flux-system ||
-      ("${owner}" != "${stage}" && ("${phase}" != before-publish || "${owner}" != "${previous_owner}")) ]]; then
+      ("${owner}" != "${stage}" && ("${phase}" != before-publish ||
+      "${owner}" != "${previous_owner}")) ]]; then
       printf 'Unexpected Flux owner for %s %s/%s during %s\n' "${kind}" "${namespace}" "${name}" "${phase}" >&2
       exit 1
     fi

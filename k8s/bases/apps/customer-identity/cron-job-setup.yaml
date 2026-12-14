@@ -109,7 +109,7 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: sign-token
-              image: docker.io/alpine/openssl:3.5.9@sha256:9698e7956c08e713265da24c4587205beba3eaa6af2b319d73575d30a6ff033e
+              image: docker.io/alpine/openssl:3.5.9@sha256:b5d60ce9b9a318fa4efda9b0cd2111fa1e536342072885e8e2ce37c40f653ed9
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -1530,8 +1530,11 @@ spec:
                     changes+=("allowed only English and kept public organization registration off")
                   fi
                   guidance=$(jq -cn '{
-                    selectAccountText: {description:
-                      "Choose an account or sign in with a different one. Vælg en konto, eller log ind med en anden."},
+                    selectAccountText: {
+                      otherUser: "Use another account / Brug en anden konto",
+                      description: ("For GitHub or another email address, choose Use another account. " +
+                        "Vælg Brug en anden konto for at bruge GitHub eller en anden e-mailadresse.")
+                    },
                     passwordText: {description:
                       "Enter your password or use the reset link. Indtast din adgangskode, eller brug linket til at nulstille den."},
                     initPasswordText: {description:

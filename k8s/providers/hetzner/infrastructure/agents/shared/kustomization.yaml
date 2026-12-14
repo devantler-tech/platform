@@ -1,0 +1,21 @@
+# Identity, egress, and cluster reads shared by the scheduled agent providers.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace-credentials.yaml
+  - service-account-workers.yaml
+  - github-token
+  - password-model-placeholder.yaml
+  - external-secret-model-placeholder.yaml
+  - service-account-cluster-reader.yaml
+  - cluster-role-agentic-engineer-cluster-reader.yaml
+  - cluster-role-binding-agentic-engineer-cluster-reader.yaml
+  - role-agentic-engineer-cluster-reader.yaml
+  - role-binding-agentic-engineer-cluster-reader.yaml
+  - deployment-cluster-reader.yaml
+  - service-cluster-reader.yaml
+  - egress-policy-cluster-reader.yaml
+  - egress-policy-github.yaml
+  - cilium-network-policy-agents.yaml
+  - cilium-network-policy-cluster-reader.yaml

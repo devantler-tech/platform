@@ -3,10 +3,10 @@ kind: Kustomization
 resources:
   - anthropic/
   - aws/
+  - cloudflare/
   - github-config/
   - healthchecks/
+  - openbao/
   - unifi/
-  # Apply the analytics configuration after Umami and its provider are ready.
-  - ../umami/configuration/
 transformers:
   - annotations-transformer-flux-handoff.yaml

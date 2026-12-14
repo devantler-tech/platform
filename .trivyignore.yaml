@@ -555,7 +555,7 @@ misconfigurations:
       delete one.
   - id: KSV-0113
     paths:
-      - k8s/providers/hetzner/infrastructure/agents/claude-api/github-token/role.yaml
+      - k8s/providers/hetzner/infrastructure/agents/shared/github-token/role.yaml
     statement: >-
       This is a namespaced Role in the agentic-engineer namespace, bound to the
       kagent-credentials/github-token-refresher ServiceAccount that keeps the agents' GitHub token
@@ -565,7 +565,7 @@ misconfigurations:
       answer to a patch is the whole object.
   - id: KSV-0113
     paths:
-      - k8s/bases/apps/github-credentials/crossplane/role.yaml
+      - k8s/bases/infrastructure/github-credentials/crossplane/role.yaml
     statement: >-
       This is a namespaced Role in the github-config namespace, bound to the
       github-config/github-token-refresher ServiceAccount that keeps Crossplane's GitHub token
@@ -792,17 +792,13 @@ misconfigurations:
       set for it to execute at all; each container drops every other capability and runs as the
       non-root image identity.
 
-  # KSV-0013 "image tag" on two StatefulSet patch fragments and the drift check's CronJob. Each names
-  # only the repository of the platform bootstrap image:
-  # private-mail-administration/kustomization.yaml pins it by digest with its images transformer, and
-  # private-mail-proxy-identity and hetzner/apps/private-mail copy that same reference onto the
-  # client-proxy and check containers with a replacement, so every rendered container is
-  # digest-pinned. Writing the digest into these files as well would leave copies to keep in step.
+  # KSV-0013 "image tag" on two StatefulSet patch fragments. Administration
+  # pins the bootstrap image by digest. The proxy uses the same reference
+  # through a Kustomize replacement.
   - id: KSV-0013
     paths:
       - k8s/bases/infrastructure/stalwart/administration/patches/serve-after-initialization.yaml
       - k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/add-client-proxy.yaml
-      - k8s/providers/hetzner/infrastructure/stalwart/server/cron-job-drift-check.yaml
     statement: >-
       The files name only the image repository; the kustomization's images transformer and
       replacements pin every rendered container to the signed bootstrap image digest.
@@ -838,7 +834,7 @@ misconfigurations:
       - k8s/bases/infrastructure/openbao/backup/job.yaml
       - k8s/bases/infrastructure/openbao/backup/cron-job.yaml
       - k8s/bases/infrastructure/coroot/components/security-progress/deployment.yaml
-      - k8s/providers/hetzner/infrastructure/agents/claude-api/deployment-cluster-reader.yaml
+      - k8s/providers/hetzner/infrastructure/agents/shared/deployment-cluster-reader.yaml
       - k8s/bases/infrastructure/oidc-issuer/deployment.yaml
     statement: >-
       The pods disable token automounting and project a short-lived token only into the container
@@ -909,7 +905,7 @@ misconfigurations:
       named key, not credential values.
   - id: KSV-01010
     paths:
-      - k8s/bases/apps/github-credentials/runtime/broker/config-map-gate.yaml
+      - k8s/bases/infrastructure/github-credentials/runtime/broker/config-map-gate.yaml
     statement: >-
       The ConfigMap is the GitHub token broker's Envoy caller-gate configuration; Trivy matches the
       key segments of the metadata path the gate reads verified token claims from, not credential

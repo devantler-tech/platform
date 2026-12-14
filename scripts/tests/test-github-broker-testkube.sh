@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 workflow=.github/workflows/github-broker-smoke.yaml
-suite=k8s/bases/apps/tests/github-broker
+suite=k8s/bases/infrastructure/tests/github-broker
 
 if [[ $(yq -N '.jobs.smoke.steps[] | select(.uses | test("^kubeshop/setup-testkube@[a-f0-9]{40}$")) | .name' "$workflow") != 'Set up the Testkube CLI' ]]; then
   printf '%s\n' 'The GitHub Broker smoke must run through the pinned Testkube setup action' >&2
@@ -34,8 +34,9 @@ test -s "$scratch/prod-roots"
 while read -r path; do
   kubectl kustomize "k8s/$path" >"$scratch/prod-layer.yaml"
   rendered_suite=$(yq -N '
-    select(.metadata.namespace == "testkube" and
-      (.metadata.name == "github-broker-smoke" or .metadata.name == "platform-github-broker-e2e")) | .metadata.name
+    select((.metadata.namespace == "testkube" and
+      (.metadata.name == "github-broker-smoke" or .metadata.name == "platform-github-broker-e2e")) or
+      (.kind == "ConfigMap" and .data."github-broker-smoke.sh" != null)) | .metadata.name
   ' "$scratch/prod-layer.yaml")
   if [[ -n "$rendered_suite" ]]; then
     printf 'The hosted broker suite unexpectedly renders in production layer %s\n' "$path" >&2
@@ -55,7 +56,12 @@ yq -N -o=json '.' "$workflow" |
     and ([.jobs.smoke.steps[] | select(.run == "kind delete cluster --name platform-testkube") | .if] == ["always()"])
   ' >/dev/null
 
-probe=tests/e2e/github-broker-smoke.sh
+probe=k8s/bases/infrastructure/tests/github-broker/github-broker-smoke.sh
+GITHUB_BROKER_SMOKE_POLICY_PATH=$(yq -Nr '
+  select(.kind == "TestWorkflow") | .spec.container.env[] |
+  select(.name == "GITHUB_BROKER_SMOKE_POLICY_PATH") | .value
+' "$scratch/manifests.yaml")
+export GITHUB_BROKER_SMOKE_POLICY_PATH
 bash -n "$probe"
 shellcheck "$probe" tests/testkube/run-github-broker-e2e.sh
 

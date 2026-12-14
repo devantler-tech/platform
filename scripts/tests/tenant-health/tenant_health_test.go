@@ -87,28 +87,80 @@ func tenantStageResources(t *testing.T, spec map[string]any) []map[string]any {
 	return render(t, filepath.Join("k8s", path))
 }
 
+type infrastructureCredential struct {
+	apiGroup, kind, namespace, name string
+}
+
 func TestInfrastructureTenantCredentialsMustReconcile(t *testing.T) {
-	spec := tenantStage(t, "infrastructure-tenants")
-	resources := tenantStageResources(t, spec)
-	for _, check := range []struct {
-		apiGroup, kind, namespace, name string
-	}{
-		{"external-secrets.io", "ExternalSecret", "openbao", "crossplane-provider-vault"},
+	testInfrastructureCredentials(t, "infrastructure-tenants", []infrastructureCredential{
 		{"external-secrets.io", "SecretStore", "anthropic", "openbao"},
 		{"external-secrets.io", "SecretStore", "aws", "openbao"},
+		{"external-secrets.io", "SecretStore", "cloudflare", "openbao"},
 		{"external-secrets.io", "SecretStore", "healthchecks", "openbao"},
 		{"external-secrets.io", "SecretStore", "unifi", "openbao"},
 		{"external-secrets.io", "ExternalSecret", "anthropic", "anthropic-federation"},
+		{"external-secrets.io", "ExternalSecret", "cloudflare", "cloudflare-provider-token"},
 		{"external-secrets.io", "ExternalSecret", "healthchecks", "healthchecks-credentials"},
-		{"external-secrets.io", "ExternalSecret", "umami", "umami-provider-credentials"},
 		{"external-secrets.io", "PushSecret", "aws", "email-smtp-credentials"},
 		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "anthropic"},
+		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "cloudflare"},
 		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "healthchecks"},
-		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "email-storage"},
 		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-anthropic-readonly"},
+		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-cloudflare-readonly"},
 		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-healthchecks-readonly"},
+	})
+}
+
+func TestPlatformServiceAccessMustReconcile(t *testing.T) {
+	testInfrastructureCredentials(t, "infrastructure-services", []infrastructureCredential{
+		{"external-secrets.io", "ExternalSecret", "umami", "umami-provider-credentials"},
+		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "email-drift-check"},
+		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "email-storage"},
+		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-email-aliases-readonly"},
+		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-email-drift-readonly"},
 		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-email-storage-readonly"},
-	} {
+	})
+}
+
+func TestInfrastructureTenantOwnership(t *testing.T) {
+	tenantObjects := tenantStageResources(t, tenantStage(t, "infrastructure-tenants"))
+	tenantProviderConfigs := 0
+	for _, object := range tenantObjects {
+		metadata, _ := object["metadata"].(map[string]any)
+		name, _ := metadata["name"].(string)
+		namespace, _ := metadata["namespace"].(string)
+		if namespace == "umami" || namespace == "private-mail" || name == "cluster-heartbeat" {
+			t.Errorf("tenant stage must not own platform service object %s/%s", namespace, name)
+		}
+		if namespace != "openbao" {
+			continue
+		}
+		switch object["kind"] {
+		case "ProviderConfig":
+			tenantProviderConfigs++
+			if name != "infrastructure-tenants" {
+				t.Errorf("tenant stage must own a tenant-specific ProviderConfig, got %s", name)
+			}
+		case "AuthBackendRole", "Policy":
+			spec, _ := object["spec"].(map[string]any)
+			reference, _ := spec["providerConfigRef"].(map[string]any)
+			if reference["name"] != "infrastructure-tenants" {
+				t.Errorf("tenant access %s must use the tenant ProviderConfig", name)
+			}
+		default:
+			t.Errorf("tenant stage must not own shared OpenBao object %s/%s", object["kind"], name)
+		}
+	}
+	if tenantProviderConfigs != 1 {
+		t.Errorf("tenant stage must render one OpenBao ProviderConfig, got %d", tenantProviderConfigs)
+	}
+}
+
+func testInfrastructureCredentials(t *testing.T, stage string, checks []infrastructureCredential) {
+	t.Helper()
+	spec := tenantStage(t, stage)
+	resources := tenantStageResources(t, spec)
+	for _, check := range checks {
 		t.Run(check.kind+"/"+check.namespace+"/"+check.name, func(t *testing.T) {
 			for _, object := range resources {
 				metadata, _ := object["metadata"].(map[string]any)
@@ -134,7 +186,7 @@ func TestInfrastructureTenantCredentialsMustReconcile(t *testing.T) {
 				}
 				return
 			}
-			t.Fatal("the infrastructure tenant stage must render this prerequisite")
+			t.Fatalf("%s must render this prerequisite", stage)
 		})
 	}
 }

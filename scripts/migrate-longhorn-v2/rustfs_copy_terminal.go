@@ -60,20 +60,22 @@ func (c client) confirmRustFSV2Serving(ctx context.Context, r rustFSCopyRecord, 
 	if err != nil {
 		return err
 	}
-	if err := c.verifyRustFSExposedV2(ctx, r, storage); err != nil {
+	if err := c.verifyRustFSExposedV2(ctx, r, storage, matchesRustFSStageClaim); err != nil {
 		return err
 	}
 	_, err = observeBenchmarkReferenceFence(ctx, c, retained, r.RetainedClaimFence)
 	return err
 }
 
-func (c client) verifyRustFSExposedV2(ctx context.Context, r rustFSCopyRecord, storage cnpgStorageEnvironment) error {
+func (c client) verifyRustFSExposedV2(ctx context.Context, r rustFSCopyRecord, storage cnpgStorageEnvironment,
+	matchesClaim func(object, rustFSStageRecord) bool,
+) error {
 	if r.Phase == "v2-verified" {
 		if err := c.verifyRustFSWitnessedProcess(ctx, r); err != nil {
 			return errors.Join(errReadinessTerminal, err)
 		}
 	}
-	before, err := c.readRustFSV2Serving(ctx, r, storage, true)
+	before, err := c.readRustFSV2Serving(ctx, r, storage, true, matchesClaim)
 	if err != nil {
 		return err
 	}
@@ -83,7 +85,7 @@ func (c client) verifyRustFSExposedV2(ctx context.Context, r rustFSCopyRecord, s
 	if err := c.verifyRustFSObjectRead(ctx, before.Pod); err != nil {
 		return err
 	}
-	after, err := c.readRustFSV2Serving(ctx, r, storage, true)
+	after, err := c.readRustFSV2Serving(ctx, r, storage, true, matchesClaim)
 	if err == nil && r.Phase == "v2-verified" && !r.witnessedV2Process(after) {
 		return errors.Join(errReadinessTerminal, errRustFSV2ProcessChanged)
 	}

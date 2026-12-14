@@ -24,6 +24,8 @@ jobs:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A speculative merge group's base may not yet be readable by SHA.
+          fetch-depth: 2
           persist-credentials: false
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -40,17 +42,18 @@ jobs:
         run: |
           shellcheck scripts/validate-webapp-inputs.sh scripts/tests/test-webapp-inputs.sh
           bash scripts/tests/test-webapp-inputs.sh
-      - name: 📥 Fetch the installed Tenant API's revision
+      - name: 📥 Resolve the installed Tenant API's revision
         # KRO updates an installed API only when its compatibility check sees a
         # change, and that check ignores CEL rules, so the compiler judges the
         # Tenant API against the base revision's (platform#6420). A pull
-        # request reads the current tip of its base branch, a merge group its
-        # base_sha. A failed fetch fails the step.
+        # request reads the current tip of its base branch. A merge group uses
+        # its exact base_sha from the checkout when available.
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_REF: ${{ github.base_ref }}
           MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
+          refspec=""
           case "$EVENT_NAME" in
             pull_request)
               [ -n "$PR_BASE_REF" ] || { echo '::error::the pull request names no base branch'; exit 1; }
@@ -58,16 +61,18 @@ jobs:
               base="origin/${PR_BASE_REF}"
               ;;
             merge_group)
-              [ -n "$MERGE_GROUP_BASE_SHA" ] || { echo '::error::the merge group names no base_sha'; exit 1; }
-              refspec="$MERGE_GROUP_BASE_SHA"
+              [[ "$MERGE_GROUP_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::the merge group has no valid base_sha'; exit 1; }
               base="$MERGE_GROUP_BASE_SHA"
+              if ! git cat-file -e "${base}^{commit}"; then
+                refspec="$base"
+              fi
               ;;
             *)
               echo "::error::no base revision is defined for the ${EVENT_NAME} event"
               exit 1
               ;;
           esac
-          if ! git fetch --no-tags --quiet --depth=1 origin "$refspec"; then
+          if [ -n "$refspec" ] && ! git fetch --no-tags --quiet --depth=1 origin "$refspec"; then
             echo "::error::could not fetch the base ${base}, so the installed Tenant API is unreadable"
             exit 1
           fi
@@ -175,7 +180,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@01d98db3fa3bb8fe1a3bfb7fc5426270d5ff9987 # v26.11.4
     with:
       apply-signed-fixes: false
       # Same measured eight-slot bound as the helper regression job above;
@@ -296,7 +301,6 @@ jobs:
               - 'scripts/tests/test-webapp-inputs-wiring.sh'
               - 'scripts/tests/test-webapp-compiler.sh'
               - 'scripts/tests/test-webapp-runtime-hosted.sh'
-              - 'tests/e2e/webapp-smoke.sh'
               - 'tests/testkube/run-webapp-e2e.sh'
               - 'tests/testkube/install-runner.sh'
               - 'tests/testkube/runner-values.yaml'
@@ -309,7 +313,7 @@ jobs:
               - 'scripts/tests/test-setup-talosctl.sh'
               - '.github/scripts/setup-supply-chain-tools.sh'
               - 'scripts/tests/test-setup-supply-chain-tools.sh'
-              - '.github/scripts/release-asset-download.sh'
+              - '.github/scripts/release-asset-download.shlib'
               - 'scripts/tests/test-release-asset-download.sh'
               - '.github/actions/deploy-prod/action.yml'
               - '.github/workflows/dr-rebuild.yaml'
@@ -344,6 +348,7 @@ jobs:
               - 'scripts/tests/openbao-transport-runtime/**'
               - 'scripts/tests/openbao-health-native/**'
               - 'scripts/judge-openbao-health/**'
+              - 'internal/strictflag/**'
               - 'internal/strictjson/**'
               - 'internal/hubblepolicy/**'
               - 'scripts/tests/test-kyverno-auth-reviews.sh'
@@ -373,12 +378,12 @@ jobs:
               - 'scripts/tests/test-data-product-publisher-host.sh'
               - 'scripts/tests/test-data-product-rollout.sh'
               - 'scripts/tests/test-fixture-workers.sh'
-              - 'scripts/tests/lib/fixture-workers.lib.sh'
-              - 'scripts/tests/lib/helm-pull.lib.sh'
+              - 'scripts/tests/lib/fixture-workers.shlib'
+              - 'scripts/tests/lib/helm-pull.shlib'
               - 'scripts/tests/test-data-product-runtime-digests.sh'
               - 'scripts/verify-data-product-rollout.sh'
               - 'scripts/tests/test-oauth2-proxy-sso-redirects.sh'
-              - 'scripts/flux-render.lib.sh'
+              - 'scripts/flux-render.shlib'
               - 'scripts/tests/test-customer-login-navigation.sh'
               - 'scripts/tests/longhorn-ui-readonly/**'
               - 'scripts/tests/test-dex-theme-mount.sh'
@@ -425,6 +430,8 @@ jobs:
               - 'scripts/tests/test-cilium-hubble-baseline-context.sh'
               - 'scripts/tests/test-guard-longhorn-ui-baseline-context.sh'
               - 'scripts/guard-longhorn-ui-baseline-context.sh'
+              - 'scripts/tests/test-verify-longhorn-csi-registration.sh'
+              - 'scripts/verify-longhorn-csi-registration.sh'
               - 'scripts/tests/test-guard-coroot-baseline-context.sh'
               - 'scripts/guard-coroot-baseline-context.sh'
               - 'scripts/tests/test-admit-coroot-baseline-context.sh'
@@ -719,7 +726,7 @@ jobs:
               # The gate words its failures through this classifier (#3545), so an
               # edit to it, its own test, or the cosign output fixtures both tests
               # read must still run the gate's test.
-              - 'scripts/cosign-failure-lib.sh'
+              - 'scripts/cosign-failure-lib.shlib'
               - 'scripts/tests/test-cosign-failure-lib.sh'
               - 'scripts/tests/fixtures/cosign-verify-failures/**'
               # Both halves, so editing the guard alone, or its test alone, still
@@ -762,7 +769,7 @@ jobs:
               - 'scripts/build-controller-helm.sh'
               - 'scripts/prepare-helm-render-input-capture.sh'
               # The rendering library both chart-rendering guards source (#4465).
-              - 'scripts/flux-render.lib.sh'
+              - 'scripts/flux-render.shlib'
               - 'scripts/render-helm-chart/**'
               # Both halves and the reviewed exception list, for the same reasons. The
               # guard renders charts with the renderer the two entries above build.
@@ -865,7 +872,7 @@ jobs:
               - 'ksail.prod.yaml'
               - 'ksail.yaml'
               - '.github/scripts/setup-talosctl.sh'
-              - '.github/scripts/release-asset-download.sh'
+              - '.github/scripts/release-asset-download.shlib'
               - 'scripts/validate-talos-kubernetes-compatibility/**'
               - '.github/actions/deploy-prod/**'
               - 'go.mod'
@@ -905,7 +912,7 @@ jobs:
           env -i PATH="$PATH" curl --disable --fail --silent --show-error --location \
             --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 --retry 3 \
             --output "$RUNNER_TEMP/recovery.tar.gz" \
-            "https://codeload.github.com/$CATALOGUE_REPOSITORY/tar.gz/$CATALOGUE_SHA"
+            "https://codeload.github.com/${CATALOGUE_REPOSITORY}/tar.gz/${CATALOGUE_SHA}"
           mkdir .devantler-tech-recovery
           tar --extract --gzip --file="$RUNNER_TEMP/recovery.tar.gz" \
             --strip-components=1 --directory=.devantler-tech-recovery
@@ -1030,7 +1037,7 @@ jobs:
       - name: 📦 Validate chart download retries
         timeout-minutes: 1
         run: |
-          shellcheck scripts/tests/lib/helm-pull.lib.sh scripts/tests/test-helm-pull-lib.sh
+          shellcheck scripts/tests/lib/helm-pull.shlib scripts/tests/test-helm-pull-lib.sh
           bash scripts/tests/test-helm-pull-lib.sh
 
       - name: 💾 Validate storage audit regressions
@@ -1201,7 +1208,7 @@ jobs:
           set -euo pipefail
           native_dir="$(mktemp -d)"
           archive="helm-${HELM_VERSION}-linux-amd64.tar.gz"
-          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$native_dir/$archive" "https://get.helm.sh/$archive"
+          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$native_dir/$archive" "https://get.helm.sh/${archive}"
           printf '%s  %s\n' "$HELM_SHA256" "$native_dir/$archive" | sha256sum --check -
           tar -xzf "$native_dir/$archive" -C "$native_dir" linux-amd64/helm
           printf 'KYVERNO_LOG_HELM_BIN=%s\n' "$native_dir/linux-amd64/helm" >> "$GITHUB_ENV"
@@ -1649,7 +1656,7 @@ jobs:
         # it — at the classifier and through the check step itself, with cosign
         # stubbed. No registry, network or credential is involved.
         run: |
-          shellcheck -x scripts/cosign-failure-lib.sh scripts/tests/test-cosign-failure-lib.sh
+          shellcheck -x scripts/cosign-failure-lib.shlib scripts/tests/test-cosign-failure-lib.sh
           bash scripts/tests/test-cosign-failure-lib.sh
 
       - name: 🔏 Check the configured matcher verifies the real artifact
@@ -1699,7 +1706,7 @@ jobs:
           # to be reported as the matcher failing to verify (#3545), so an
           # outage, a refused credential or an unrecognised failure is now named
           # as what it is.
-          source scripts/cosign-failure-lib.sh
+          source scripts/cosign-failure-lib.shlib
           COSIGN_LOG="$(mktemp)"
           trap 'rm -f "${COSIGN_LOG}"' EXIT
           if ! cosign verify \
@@ -1984,7 +1991,7 @@ jobs:
           bash scripts/tests/test-data-product-controller-trial.sh
           shellcheck scripts/tests/test-data-product-publisher-host.sh
           bash scripts/tests/test-data-product-publisher-host.sh
-          shellcheck -x scripts/verify-data-product-rollout.sh scripts/tests/test-data-product-rollout.sh scripts/tests/lib/fixture-workers.lib.sh scripts/tests/test-fixture-workers.sh
+          shellcheck -x scripts/verify-data-product-rollout.sh scripts/tests/test-data-product-rollout.sh scripts/tests/lib/fixture-workers.shlib scripts/tests/test-fixture-workers.sh
           bash scripts/tests/test-fixture-workers.sh
           bash scripts/tests/test-data-product-rollout.sh
           shellcheck scripts/tests/test-data-product-runtime-digests.sh
@@ -2050,6 +2057,8 @@ jobs:
           bash scripts/tests/test-add-baseline-context.sh
           shellcheck scripts/tests/test-longhorn-registrar-prestop-policy.sh
           bash scripts/tests/test-longhorn-registrar-prestop-policy.sh
+          shellcheck scripts/verify-longhorn-csi-registration.sh scripts/tests/test-verify-longhorn-csi-registration.sh
+          bash scripts/tests/test-verify-longhorn-csi-registration.sh
           shellcheck scripts/tests/test-csi-sidecar-baseline-context.sh
           bash scripts/tests/test-csi-sidecar-baseline-context.sh
           shellcheck scripts/tests/test-longhorn-csi-plugin-baseline-context.sh
@@ -2240,7 +2249,7 @@ jobs:
       - name: 🔐 Validate the shared release-asset download
         if: needs.changes.outputs.k8s == 'true'
         run: |
-          shellcheck .github/scripts/release-asset-download.sh scripts/tests/test-release-asset-download.sh
+          shellcheck .github/scripts/release-asset-download.shlib scripts/tests/test-release-asset-download.sh
           bash scripts/tests/test-release-asset-download.sh
 
       - name: 🔐 Exercise verified supply-chain tools
@@ -4075,15 +4084,15 @@ jobs:
           install_dir="$(mktemp -d)"
           cd "$install_dir"
           archive="helm-${HELM_VERSION}-linux-amd64.tar.gz"
-          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$archive" "https://get.helm.sh/$archive"
-          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$archive.sha256sum" "https://get.helm.sh/$archive.sha256sum"
+          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$archive" "https://get.helm.sh/${archive}"
+          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$archive.sha256sum" "https://get.helm.sh/${archive}.sha256sum"
           sha256sum --check "$archive.sha256sum"
           tar -xzf "$archive"
           echo "$install_dir/linux-amd64" >> "$GITHUB_PATH"
 
       - name: 🧩 Validate the post-renderer guard
         run: |
-          shellcheck -x scripts/build-controller-helm.sh scripts/guard-controller-helm-profile.sh scripts/prepare-helm-render-input-capture.sh scripts/flux-render.lib.sh scripts/guard-helm-post-renderers.sh scripts/tests/test-guard-helm-post-renderers.sh
+          shellcheck -x scripts/build-controller-helm.sh scripts/guard-controller-helm-profile.sh scripts/prepare-helm-render-input-capture.sh scripts/flux-render.shlib scripts/guard-helm-post-renderers.sh scripts/tests/test-guard-helm-post-renderers.sh
           controller_helm="$RUNNER_TEMP/controller-helm"
           bash scripts/build-controller-helm.sh "$controller_helm"
           echo "CONTROLLER_HELM=$controller_helm" >> "$GITHUB_ENV"
@@ -4144,7 +4153,7 @@ jobs:
             k8s/clusters/local/kustomization.yaml \
             k8s/clusters/prod/bootstrap/config-map.yaml ksail.prod.yaml \
             scripts/tests/test-flux-operator-rendered-placement.sh \
-            scripts/flux-render.lib.sh scripts/build-controller-helm.sh \
+            scripts/flux-render.shlib scripts/build-controller-helm.sh \
             scripts/prepare-helm-render-input-capture.sh \
             scripts/render-helm-chart/go.mod scripts/render-helm-chart/go.sum)"
           if [[ -n "$changed_inputs" ]]; then
@@ -4172,7 +4181,7 @@ jobs:
             k8s/bases/components \
             k8s/clusters ksail.prod.yaml \
             scripts/tests/test-ksail-operator-rendered-placement.sh \
-            scripts/flux-render.lib.sh scripts/build-controller-helm.sh \
+            scripts/flux-render.shlib scripts/build-controller-helm.sh \
             scripts/prepare-helm-render-input-capture.sh \
             scripts/render-helm-chart/go.mod scripts/render-helm-chart/go.sum)"
           if [[ -n "$changed_inputs" ]]; then
@@ -4330,7 +4339,7 @@ jobs:
         # The fixture suite pulls no chart: a stand-in packages its fixture charts, and the
         # renderer built here renders them.
         run: |
-          shellcheck -x scripts/flux-render.lib.sh scripts/prepare-helm-render-input-capture.sh scripts/guard-pdb-selector-match.sh scripts/tests/test-guard-pdb-selector-match.sh
+          shellcheck -x scripts/flux-render.shlib scripts/prepare-helm-render-input-capture.sh scripts/guard-pdb-selector-match.sh scripts/tests/test-guard-pdb-selector-match.sh
           controller_helm="$RUNNER_TEMP/controller-helm"
           bash scripts/build-controller-helm.sh "$controller_helm"
           echo "CONTROLLER_HELM=$controller_helm" >> "$GITHUB_ENV"
@@ -4615,16 +4624,8 @@ jobs:
       - name: 🛡️ Validate the root source repair on main
         # The merge-group gate tested a speculative checkout; main may have
         # advanced before this heal publishes and reconciles its own checkout.
-        # During this PR's own merge-group run, main still predates the repair
-        # test. Keep that one legacy heal path working; after the test lands, a
-        # missing or failing test remains a hard stop.
         shell: bash
-        run: |
-          if [[ ! -f scripts/tests/test-reassert-flux-root-verify.sh ]]; then
-            echo '- Root source repair: main predates the root-source repair; continuing the legacy heal path.' >>"${GITHUB_STEP_SUMMARY}"
-            exit 0
-          fi
-          bash scripts/tests/test-reassert-flux-root-verify.sh
+        run: bash scripts/tests/test-reassert-flux-root-verify.sh
 
       # This job re-deploys main, which a direct push may have changed after the queued
       # revision was validated, so judge the OCIRepository signers on this exact checkout

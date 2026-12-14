@@ -137,7 +137,7 @@ func (c client) prepareReleasedV1ArchiveOriginal(ctx context.Context, cm object,
 	}); err != nil {
 		return err
 	}
-	if _, _, err := c.readWeddingV1Archive(ctx, r.SourceVolume.PVName, r.Confirmation); err != nil {
+	if _, _, err := c.readReleasedV1ArchiveSource(ctx, r.SourceVolume.PVName, r.Confirmation); err != nil {
 		return err
 	}
 	desired, err := r.SourceVolume.claim(a.scope(), a.owner())

@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # Hermetic coverage for scripts/inventory-first-party-image-signatures.sh.
 #
-# Every network and cluster call is stubbed through the script's declared seams, so nothing here
-# depends on a registry, a credential, or the fleet. What is under test is the DECISION LOGIC —
-# which rule an image is held to, and whether an unverifiable image is reported as a failure, as
-# unknown, or (the bug this guards) as nothing at all.
+# Stub registry and cluster reads to test rule selection, signature decisions and
+# how the inventory handles errors.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -21,7 +19,7 @@ check() { # label expected_exit expected_grep actual_exit output
     failures=$((failures + 1))
     return
   fi
-  if [ -n "$want" ] && ! printf '%s\n' "$out" | grep -qE "$want"; then
+  if [ -n "$want" ] && ! grep -qE "$want" <<<"$out"; then
     echo "FAIL  ${label}: output did not match /${want}/"
     printf '%s\n' "$out" | sed 's/^/        /' | head -12
     failures=$((failures + 1))
@@ -99,30 +97,18 @@ check "ksail is held to rule 1, not the catch-all" 0 'ghcr\.io/example/ksail\*' 
 ACCEPT_SUBJECTS='^APP$' PROBE_MAP='' run 'ghcr.io/example/ksail:v1'
 check "the catch-all identity does NOT satisfy ksail" 1 'FAIL' "$RC" "$OUT"
 
-# The committed customer identity rule must win before the generic app rule.
-# Keep the expected contract independent of the rule being selected.
-identity_subject='^https://github\.com/devantler-tech/business-site/\.github/workflows/publish-identity\.yaml@refs/heads/main$'
-identity_policy="${repo_root}/k8s/bases/infrastructure/cluster-policies/best-practices/verify-app-images.yaml"
-identity_rules="${repo_root}/talos/cluster/verify-first-party-images.yaml"
-if [ "$(yq -r '.spec.attestors[] | select(.name == "publishcustomeridentity") | .cosign.keyless.identities[0].subjectRegExp' "$identity_policy")" != "$identity_subject" ] ||
-  [ "$(yq -r '.spec.attestors[] | select(.name == "publishcustomeridentity") | .cosign.keyless.identities[0].issuer' "$identity_policy")" != https://token.actions.githubusercontent.com ]; then
-  echo 'FAIL  dedicated customer identity admission contract is absent or differs'
-  failures=$((failures + 1))
-fi
-digest="sha256:$(printf '%064d' 7)"
-for suffix in '' ':4.20.0-devantler.1' "@$digest" ":4.20.0-devantler.1@$digest"; do
-  EXPECTED_ISSUER=https://token.actions.githubusercontent.com ACCEPT_SUBJECTS="$identity_subject" PROBE_MAP='' \
-    run "ghcr.io/devantler-tech/business-site-identity$suffix" "$identity_rules"
-  check "customer identity exact repository $suffix uses its signer" 0 'PASS=1 FAIL=0 UNKNOWN=0' "$RC" "$OUT"
-done
-for repository in business-site-identity-other business-site-identity/helper business-site; do
-  EXPECTED_ISSUER=https://token.actions.githubusercontent.com ACCEPT_SUBJECTS="$identity_subject" PROBE_MAP='' \
-    run "ghcr.io/devantler-tech/$repository:v1" "$identity_rules"
-  check "customer identity signer does not satisfy $repository" 1 'FAIL=1' "$RC" "$OUT"
-done
-app_subject="$(yq -r '.spec.attestors[] | select(.name == "publishapp") | .cosign.keyless.identities[0].subjectRegExp' "$identity_policy")"
-ACCEPT_SUBJECTS="$app_subject" PROBE_MAP='' run 'ghcr.io/devantler-tech/business-site-identity:v1' "$identity_rules"
-check 'shared app signer does not satisfy customer identity' 1 'FAIL=1' "$RC" "$OUT"
+# The Portal runtime uses the ordinary app verifier. The former identity
+# publisher must fail even for its original repository.
+retired_identity_subject='^https://github\.com/devantler-tech/business-site/\.github/workflows/publish-identity\.yaml@refs/heads/main$'
+app_policy="$repo_root/k8s/bases/infrastructure/cluster-policies/best-practices/verify-app-images.yaml"
+talos_rules="$repo_root/talos/cluster/verify-first-party-images.yaml"
+app_subject="$(yq -r '.spec.attestors[] | select(.name == "publishapp") | .cosign.keyless.identities[0].subjectRegExp' "$app_policy")"
+EXPECTED_ISSUER=https://token.actions.githubusercontent.com ACCEPT_SUBJECTS="$app_subject" PROBE_MAP='' \
+  run 'ghcr.io/devantler-tech/business-site:v1' "$talos_rules"
+check 'Portal runtime uses the ordinary app verifier' 0 'PASS=1 FAIL=0 UNKNOWN=0' "$RC" "$OUT"
+EXPECTED_ISSUER=https://token.actions.githubusercontent.com ACCEPT_SUBJECTS="$retired_identity_subject" PROBE_MAP='' \
+  run 'ghcr.io/devantler-tech/business-site-identity:v1' "$talos_rules"
+check 'retired Portal identity publisher is rejected' 1 'FAIL=1' "$RC" "$OUT"
 
 # --- 2b. a reference carrying a TAG AND a DIGEST is held to its name's rule --
 # `name:tag@digest` is how an operator pins an image it also labels. Left on, the tag makes an
@@ -162,7 +148,7 @@ check "readable but unsigned -> FAIL" 1 'FAIL.*would be REFUSED at pull' "$RC" "
 for code in 401 403; do
   ACCEPT_SUBJECTS='' PROBE_MAP="wedding-app=${code}" run 'ghcr.io/example/wedding-app@sha256:aa'
   check "HTTP ${code} on the image manifest -> UNKNOWN (not FAIL)" 1 'UNKNOWN.*unreadable' "$RC" "$OUT"
-  if printf '%s\n' "$OUT" | grep -q 'FAIL='"[1-9]"; then
+  if grep -q 'FAIL=[1-9]' <<<"$OUT"; then
     echo "FAIL  HTTP ${code} was counted as a FAIL"
     failures=$((failures + 1))
   fi
@@ -179,7 +165,7 @@ check "probe unavailable -> UNKNOWN" 1 'UNKNOWN.*probe could not run' "$RC" "$OU
 for code in 404 429 500; do
   ACCEPT_SUBJECTS='' PROBE_MAP="wedding-app=${code}" run 'ghcr.io/example/wedding-app@sha256:aa'
   check "HTTP ${code} on the image manifest -> UNKNOWN (not FAIL)" 1 'UNKNOWN.*read failed' "$RC" "$OUT"
-  if printf '%s\n' "$OUT" | grep -q 'FAIL=[1-9]'; then
+  if grep -q 'FAIL=[1-9]' <<<"$OUT"; then
     echo "FAIL  HTTP ${code} was counted as a FAIL"
     failures=$((failures + 1))
   fi
@@ -240,13 +226,36 @@ ACCEPT_SUBJECTS='' PROBE_MAP='' run 'registry.k8s.io/pause:3.9
 docker.io/library/nginx:1.27'
 check "zero matches out of a non-empty enumeration -> exit 2" 2 'matcher or the enumeration is broken' "$RC" "$OUT"
 
-# --- 9. a failing enumerator is a producer error, not a clean run ----------
-set +e
-OUT="$(INVENTORY_ENUMERATE_CMD='exit 7' INVENTORY_VERIFY_CMD="${work}/verify" \
-  INVENTORY_PROBE_CMD="${work}/probe" "$script" --rules "${work}/rules.yaml" 2>&1)"
-RC=$?
-set -e
-check "enumerator failure -> exit 2" 2 'enumeration command failed' "$RC" "$OUT"
+# --- 9. enumerate resolved images through kubectl --------------------------
+mkdir "${work}/cluster-bin"
+cat >"${work}/cluster-bin/kubectl" <<'STUB'
+#!/usr/bin/env bash
+[[ "$*" == "--context inventory-fixture get pods --all-namespaces -o json" ]] || exit 8
+cat <<'JSON'
+{
+  "items": [{
+    "spec": {"containers": [{"name": "web", "image": "ghcr.io/example/wedding-app:latest"}]},
+    "status": {"containerStatuses": [{"name": "web", "imageID": "ghcr.io/example/wedding-app@sha256:aa"}]}
+  }]
+}
+JSON
+exit "$KUBECTL_STUB_STATUS"
+STUB
+chmod +x "${work}/cluster-bin/kubectl"
+
+run_cluster() {
+  set +e
+  OUT="$(PATH="${work}/cluster-bin:${PATH}" KUBECTL_STUB_STATUS="$1" ACCEPT_SUBJECTS='^APP$' \
+    INVENTORY_VERIFY_CMD="${work}/verify" INVENTORY_PROBE_CMD="${work}/probe" \
+    "$script" --rules "${work}/rules.yaml" --context inventory-fixture 2>&1)"
+  RC=$?
+  set -e
+}
+
+run_cluster 0
+check "cluster enumeration uses the pulled image digest" 0 'PASS[[:space:]]+ghcr\.io/example/wedding-app@sha256:aa' "$RC" "$OUT"
+run_cluster 7
+check "failed kubectl read with partial data -> exit 2" 2 'could not enumerate pods from context inventory-fixture' "$RC" "$OUT"
 
 # --- 10. malformed and empty rule sets fail closed ------------------------
 printf 'ghcr.io/example/wedding-app@sha256:aa\n' >"${work}/images-app"
@@ -300,9 +309,9 @@ expected_globs="$(printf '%s\n' \
   'ghcr.io/devantler-tech/platform-kyverno-reports' \
   'ghcr.io/devantler-tech/platform-kyverno-migrate' \
   'ghcr.io/devantler-tech/platform-kyverno-background' \
-  'ghcr.io/devantler-tech/business-site-identity' \
   'ghcr.io/devantler-tech/platform-dex' \
   'ghcr.io/devantler-tech/platform-kagent-controller' \
+  'ghcr.io/devantler-tech/platform-kagent-portfolio-memory' \
   'ghcr.io/devantler-tech/platform-longhorn-instance-manager' \
   'ghcr.io/devantler-tech/platform-longhorn-manager' \
   'ghcr.io/devantler-tech/platform-longhorn-fio' \
@@ -311,6 +320,7 @@ expected_globs="$(printf '%s\n' \
   'ghcr.io/devantler-tech/provider-umami' \
   'ghcr.io/devantler-tech/provider-healthchecks' \
   'ghcr.io/devantler-tech/provider-anthropic' \
+  'ghcr.io/devantler-tech/provider-cloudflare' \
   'ghcr.io/devantler-tech/*')"
 if [ "$real_globs" != "$expected_globs" ]; then
   echo "FAIL  the real image routes differ from the expected order"
@@ -325,7 +335,7 @@ OUT="$(INVENTORY_VERIFY_CMD="${work}/verify" INVENTORY_PROBE_CMD="${work}/probe"
   "$script" --rules "$real" --images "${work}/images-app" 2>&1)"
 RC=$?
 set -e
-if printf '%s\n' "$OUT" | grep -qE 'incomplete rule|no rules found|has no .rules sequence'; then
+if grep -qE 'incomplete rule|no rules found|has no .rules sequence' <<<"$OUT"; then
   echo "FAIL  the real rules file does not pass the completeness gate"
   printf '%s\n' "$OUT" | sed 's/^/        /' | head -5
   failures=$((failures + 1))
@@ -510,6 +520,19 @@ else
   echo 'ok    kagent controller publisher identity matches both verifiers'
 fi
 
+memory_repository='ghcr.io/devantler-tech/platform-kagent-portfolio-memory'
+memory_publisher='^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kagent-claude-harness\.yaml@refs/heads/main$'
+memory_digest="sha256:$(printf '%064d' 7)"
+EXPECTED_ISSUER=https://token.actions.githubusercontent.com ACCEPT_SUBJECTS="$memory_publisher" PROBE_MAP='' \
+  run "$memory_repository@$memory_digest" "$real"
+check 'kagent memory digest uses its exact publisher' 0 'PASS=1 FAIL=0 UNKNOWN=0' "$RC" "$OUT"
+EXPECTED_ISSUER=https://token.actions.githubusercontent.com ACCEPT_SUBJECTS="$app_identity" PROBE_MAP='' \
+  run "$memory_repository@$memory_digest" "$real"
+check 'ordinary app publisher cannot satisfy the memory image' 1 'FAIL=1' "$RC" "$OUT"
+EXPECTED_ISSUER=https://token.actions.githubusercontent.com ACCEPT_SUBJECTS="$memory_publisher" PROBE_MAP='' \
+  run "$memory_repository-other:revision" "$real"
+check 'memory publisher cannot satisfy a lookalike repository' 1 'FAIL=1' "$RC" "$OUT"
+
 # The automated company sender has its own exact main-only publisher (#5400).
 # Exercise first-match routing with the real rules, including tag and digest
 # references, and prove that neither publisher can authenticate the other's image.
@@ -580,11 +603,11 @@ else
   echo "ok    provider identity: Talos and Kyverno carry the same regex and issuer"
 fi
 
-# The native Umami, Healthchecks and Anthropic providers (platform#7332, platform#7310,
-# platform#7417) are not provider-upjet-* packages, so Talos names each in a rule of its own. Each
-# rule must carry the same identity and issuer as Kyverno's provider attestor, and the shared
-# identity must accept only the provider repositories' own publisher.
-for native_provider in provider-umami provider-healthchecks provider-anthropic; do
+# The native Umami, Healthchecks, Anthropic and Cloudflare providers (platform#7332, platform#7310,
+# platform#7417, cloudflare#128) are not provider-upjet-* packages, so Talos names each in a rule of
+# its own. Each rule must carry the same identity and issuer as Kyverno's provider attestor, and the
+# shared identity must accept only the provider repositories' own publisher.
+for native_provider in provider-umami provider-healthchecks provider-anthropic provider-cloudflare; do
   native_identity="$(NATIVE_IMAGE="ghcr.io/devantler-tech/${native_provider}" yq -r '.rules[] | select(.image == strenv(NATIVE_IMAGE)) | .keyless.subjectRegex' "$real")"
   native_issuer="$(NATIVE_IMAGE="ghcr.io/devantler-tech/${native_provider}" yq -r '.rules[] | select(.image == strenv(NATIVE_IMAGE)) | .keyless.issuer' "$real")"
   if [ -z "$native_identity" ] || [ "$native_identity" = "null" ] || [ "$native_identity" != "$kyverno_identity" ] ||
@@ -599,10 +622,11 @@ for native_provider in provider-umami provider-healthchecks provider-anthropic; 
 done
 repository_failures=0
 for tc in 'accept provider-umami' 'accept provider-healthchecks' 'accept provider-anthropic' \
-  'accept provider-upjet-unifi' \
+  'accept provider-cloudflare' 'accept provider-upjet-unifi' \
   'reject provider-umami-other' 'reject provider-umamix' 'reject umami' \
   'reject provider-healthchecks-other' 'reject provider-healthchecksx' 'reject healthchecks' \
   'reject provider-anthropic-other' 'reject provider-anthropicx' 'reject anthropic' \
+  'reject provider-cloudflare-other' 'reject provider-cloudflarex' 'reject cloudflare' \
   'reject provider-upjet-' 'reject platform'; do
   want="${tc%% *}"
   repository="${tc##* }"
@@ -652,7 +676,7 @@ for tc in \
   grammar_checked=$((grammar_checked + 1))
   want="${tc%% *}"
   tag="${tc##* }"
-  if printf '%s' "${identity_prefix}${tag}" | grep -Eq "$talos_identity"; then
+  if grep -Eq "$talos_identity" <<<"${identity_prefix}${tag}"; then
     got=accept
   else
     got=reject
@@ -675,7 +699,7 @@ over_length_tag="v1.0.0-$(printf 'a%.0s' $(seq 1 122))"
 if [ "${#over_length_tag}" -ne 129 ]; then
   echo "FAIL  boundary fixture is ${#over_length_tag} chars, expected 129"
   failures=$((failures + 1))
-elif printf '%s' "${identity_prefix}${over_length_tag}" | grep -Eq "$talos_identity"; then
+elif grep -Eq "$talos_identity" <<<"${identity_prefix}${over_length_tag}"; then
   echo "ok    provider identity: the publisher's 128-char cap is deliberately NOT mirrored"
 else
   echo "FAIL  the verifier now rejects a 129-char tag: the documented deliberate difference has"
@@ -740,7 +764,7 @@ for tc in \
   ksail_grammar_checked=$((ksail_grammar_checked + 1))
   want="${tc%% *}"
   tag="${tc##* }"
-  if printf '%s' "${ksail_identity_prefix}${tag}" | grep -Eq "$talos_ksail_identity"; then
+  if grep -Eq "$talos_ksail_identity" <<<"${ksail_identity_prefix}${tag}"; then
     got=accept
   else
     got=reject
@@ -757,7 +781,7 @@ fi
 
 # The same deliberate difference as the provider identity: no length cap, pinned so a change
 # on either side is deliberate rather than silent.
-if printf '%s' "${ksail_identity_prefix}${over_length_tag}" | grep -Eq "$talos_ksail_identity"; then
+if grep -Eq "$talos_ksail_identity" <<<"${ksail_identity_prefix}${over_length_tag}"; then
   echo "ok    ksail identity: the 128-char tag cap is deliberately NOT mirrored"
 else
   echo "FAIL  the ksail identity now rejects a 129-char tag: update the DELIBERATE DIFFERENCE comment in both verifier files"
@@ -831,7 +855,7 @@ run_default_probe 200
 log="$(cat "${work}/curl.log")"
 
 # The probe must actually have run through the real path, or every assertion below is vacuous.
-if printf '%s\n' "$log" | grep -q '^ARGV .*/token?'; then
+if grep -q '^ARGV .*/token?' <<<"$log"; then
   echo "ok    default path: the token exchange was attempted"
 else
   echo "FAIL  default path: no token exchange in the curl log — the probe never ran"
@@ -842,7 +866,7 @@ fi
 for secret_label in "basic credential:${STUB_BASIC_B64}" "bearer token:${STUB_TOKEN_VALUE}"; do
   label="${secret_label%%:*}"
   secret="${secret_label#*:}"
-  if printf '%s\n' "$log" | grep '^ARGV ' | grep -qF -- "$secret"; then
+  if grep '^ARGV ' <<<"$log" | grep -F -- "$secret" >/dev/null; then
     echo "FAIL  the ${label} reached curl's argv (world-readable in the process table)"
     failures=$((failures + 1))
   else
@@ -853,7 +877,7 @@ done
 # ...and the Bearer header must still have been SENT — via the config file. Without this the
 # assertion above is satisfied just as well by dropping authentication altogether, which would
 # silently turn every private package into an UNKNOWN.
-if printf '%s\n' "$log" | grep -qF "CONF header = \"Authorization: Bearer ${STUB_TOKEN_VALUE}\""; then
+if grep -qF "CONF header = \"Authorization: Bearer ${STUB_TOKEN_VALUE}\"" <<<"$log"; then
   echo "ok    the bearer token is delivered through the 0600 config file"
 else
   echo "FAIL  the bearer token was never delivered — the manifest read went out unauthenticated"
@@ -862,7 +886,7 @@ else
 fi
 
 # The same 0600 file carries Basic auth for the exchange itself.
-if printf '%s\n' "$log" | grep -qF "CONF header = \"Authorization: Basic ${STUB_BASIC_B64}\""; then
+if grep -qF "CONF header = \"Authorization: Basic ${STUB_BASIC_B64}\"" <<<"$log"; then
   echo "ok    the pull credential is delivered through the 0600 config file"
 else
   echo "FAIL  the pull credential never reached the token exchange"
@@ -872,7 +896,7 @@ fi
 # End-to-end through the REAL probe: a non-2xx manifest read is UNKNOWN, never FAIL.
 run_default_probe 404
 check "default path: 404 on the manifest -> UNKNOWN (not FAIL)" 1 'UNKNOWN=[1-9]' "$RC" "$OUT"
-if printf '%s\n' "$OUT" | grep -q 'FAIL=[1-9]'; then
+if grep -q 'FAIL=[1-9]' <<<"$OUT"; then
   echo "FAIL  default path: 404 was counted as a FAIL"
   failures=$((failures + 1))
 fi
@@ -887,7 +911,7 @@ else
   grep '^ARGV ' "${work}/curl.log" | sed 's/^/        /' | head -6
   failures=$((failures + 1))
 fi
-if grep '^ARGV ' "${work}/curl.log" | grep -q 'scope=repository:example/wedding-app:pull'; then
+if grep -q '^ARGV .*scope=repository:example/wedding-app:pull' "${work}/curl.log"; then
   echo "ok    default path: the token is scoped to the bare repository"
 else
   echo "FAIL  default path: the token exchange was scoped to a tagged repository name"

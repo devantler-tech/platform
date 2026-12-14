@@ -3,11 +3,11 @@ module github.com/devantler-tech/platform/scripts/tests/tenant-webapp-admission
 go 1.26.12
 
 require (
-	github.com/kyverno/api v0.0.1-alpha.5
+	github.com/kyverno/api v0.0.1-alpha.6
 	github.com/kyverno/kyverno v1.19.2
 	golang.org/x/mod v0.43.0
-	k8s.io/api v0.36.6
-	k8s.io/apimachinery v0.36.6
+	k8s.io/api v0.36.7
+	k8s.io/apimachinery v0.36.7
 	sigs.k8s.io/yaml v1.6.0
 )
 

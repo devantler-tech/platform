@@ -89,7 +89,7 @@ observability_binding="${bundle_dir}/role-binding-cronjob-failure-alert-observab
 pass 'the observability sensors have the same narrow read-only alert grant'
 
 # The mail grant is owned by Stalwart alongside its namespace and drift-check job.
-mail_dir="${root_dir}/k8s/providers/hetzner/infrastructure/stalwart/server"
+mail_dir="${root_dir}/k8s/bases/infrastructure/stalwart/drift-check"
 mail_role="${mail_dir}/role-cronjob-failure-alert.yaml"
 mail_binding="${mail_dir}/role-binding-cronjob-failure-alert.yaml"
 [ "$(yq eval '.metadata.namespace + "/" + .metadata.name' "$mail_role")" = private-mail/cronjob-failure-alert ] ||

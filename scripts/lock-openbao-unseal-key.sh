@@ -47,15 +47,37 @@ bucket=$(setting r2_recovery_bucket "$root/k8s/clusters/prod/bootstrap/config-ma
 recipient=$(setting openbao_recovery_recipient "$root/k8s/clusters/prod/bootstrap/config-map.yaml")
 [[ $endpoint =~ ^https://[a-f0-9]{32}\.r2\.cloudflarestorage\.com$ ]] || fail
 [[ $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != platform-backups ]] || fail
-[[ $recipient =~ ^age1[02-9ac-hj-np-z]{58}$ ]] || fail
+# Only a post-quantum (ML-KEM-768 + X25519) recipient: age is retiring
+# encryption to classic X25519 keys. Length and characters are checked apart,
+# since some regex engines refuse a repeat count this large.
+[[ ${#recipient} == 1959 && $recipient =~ ^age1pq1[02-9ac-hj-np-z]+$ ]] || fail
 
-# The GitHub-held key must be the one the repository locks to, or no copy this
-# run stores could ever be opened by a rebuild.
+# The GitHub-held key must include the one the repository locks to, or no copy
+# this run stores could ever be opened by a rebuild. While the recovery key is
+# replaced it also holds the previous key, one key per line, so snapshots taken
+# before the replacement still open. Only the key the repository locks to judges
+# the newest copy, so a copy locked to the previous key is replaced.
 stage=recovery-key
 identity="$work/recovery.key"
-printf '%s\n' "$OPENBAO_RECOVERY_AGE_KEY" >"$identity"
-unset OPENBAO_RECOVERY_AGE_KEY
-[[ $(age-keygen -y "$identity" 2>/dev/null) == "$recipient" ]] || fail
+matched=0
+while IFS= read -r line || [[ -n $line ]]; do
+  line=${line%$'\r'}
+  case $line in
+    '' | '#'*) continue ;;
+    AGE-SECRET-KEY-*) printf '%s\n' "$line" >"$work/candidate.key" ;;
+    *) fail ;;
+  esac
+  # age-keygen's error for a malformed key can quote part of it, and this log
+  # is public, so its stderr is dropped; the stage still fails.
+  candidate=$(age-keygen -y "$work/candidate.key" 2>/dev/null) || fail
+  if [[ $candidate == "$recipient" ]]; then
+    mv "$work/candidate.key" "$identity"
+    matched=$((matched + 1))
+  fi
+done <<<"$OPENBAO_RECOVERY_AGE_KEY"
+unset OPENBAO_RECOVERY_AGE_KEY line
+rm -f "$work/candidate.key"
+[[ $matched == 1 ]] || fail
 
 # The copy holds the unseal key and the root token together, exactly as the
 # rebuild restores them. The root token adds nothing for whoever can open the
