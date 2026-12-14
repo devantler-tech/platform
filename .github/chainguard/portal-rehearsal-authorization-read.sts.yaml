@@ -11,7 +11,7 @@ claim_pattern:
   event_name: workflow_dispatch
   run_attempt: "1"
   runner_environment: github-hosted
-  actor_id: '^(185060876|296234498)$'
+  actor_id: "^(185060876|296234498)$"
 permissions:
   actions: read
   contents: read
