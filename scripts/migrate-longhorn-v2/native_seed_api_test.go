@@ -47,30 +47,7 @@ func TestNativeSeedJournalThroughKubectl(t *testing.T) {
 				"data": object{"record": string(recordBody), "seed": string(seedBody)}}
 			var mu sync.Mutex
 			reads, patches, applied := 0, 0, 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				mu.Lock()
-				defer mu.Unlock()
-				w.Header().Set("Content-Type", "application/json")
-				write := func(status int, response object) {
-					w.WriteHeader(status)
-					if encodeErr := json.NewEncoder(w).Encode(response); encodeErr != nil {
-						t.Error("fixture response:", encodeErr)
-					}
-				}
-				if r.Method == http.MethodGet {
-					switch r.URL.Path {
-					case "/api":
-						write(200, object{"apiVersion": "v1", "kind": "APIVersions", "versions": []any{"v1"}})
-						return
-					case "/apis":
-						write(200, object{"apiVersion": "v1", "kind": "APIGroupList", "groups": []any{}})
-						return
-					case "/api/v1":
-						write(200, object{"apiVersion": "v1", "kind": "APIResourceList", "groupVersion": "v1", "resources": []any{object{
-							"name": "configmaps", "singularName": "configmap", "namespaced": true, "kind": "ConfigMap", "verbs": []any{"get", "patch"}}}})
-						return
-					}
-				}
+			server := newNativeJournalTestServer(t, &mu, func(w http.ResponseWriter, r *http.Request, write func(int, object)) {
 				if r.URL.Path != "/api/v1/namespaces/longhorn-system/configmaps/"+nativeSeedJournal {
 					t.Error("unexpected fixture API path:", r.Method, r.URL.Path)
 					write(404, object{"apiVersion": "v1", "kind": "Status", "status": "Failure", "reason": "NotFound", "code": 404})
@@ -135,21 +112,9 @@ func TestNativeSeedJournalThroughKubectl(t *testing.T) {
 					t.Error("unexpected fixture API verb:", r.Method)
 					write(405, object{"apiVersion": "v1", "kind": "Status", "status": "Failure", "code": 405})
 				}
-			}))
+			})
 			defer server.Close()
-			config := object{"apiVersion": "v1", "kind": "Config", "current-context": "admin@prod",
-				"clusters": []any{object{"name": "fixture", "cluster": object{"server": server.URL}}},
-				"contexts": []any{object{"name": "admin@prod", "context": object{"cluster": "fixture", "user": "fixture"}}},
-				"users":    []any{object{"name": "fixture", "user": object{}}}}
-			configBody, err := json.Marshal(config)
-			if err != nil {
-				t.Fatal(err)
-			}
-			configPath := filepath.Join(t.TempDir(), "config")
-			if err = os.WriteFile(configPath, configBody, 0600); err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("KUBECONFIG", configPath)
+			setNativeJournalKubeconfig(t, server.URL)
 			c := client{context: "admin@prod", nativeSeed: true, run: func(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {
 				if program == "git" && input == nil && strings.Join(args, " ") == "ls-remote --exit-code https://github.com/devantler-tech/platform.git refs/heads/main" {
 					return fmt.Appendf(nil, "%s\trefs/heads/main\n", record.Source), nil
@@ -181,4 +146,60 @@ func TestNativeSeedJournalThroughKubectl(t *testing.T) {
 			}
 		})
 	}
+}
+
+func newNativeJournalTestServer(
+	t *testing.T, mu *sync.Mutex, journal func(http.ResponseWriter, *http.Request, func(int, object)),
+) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		write := func(status int, response object) {
+			t.Helper()
+			w.WriteHeader(status)
+			if err := json.NewEncoder(w).Encode(response); err != nil {
+				t.Error("fixture response:", err)
+			}
+		}
+		if !serveNativeJournalDiscovery(r, write) {
+			journal(w, r, write)
+		}
+	}))
+}
+
+func serveNativeJournalDiscovery(r *http.Request, write func(int, object)) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api":
+		write(http.StatusOK, object{"apiVersion": "v1", "kind": "APIVersions", "versions": []any{"v1"}})
+	case "/apis":
+		write(http.StatusOK, object{"apiVersion": "v1", "kind": "APIGroupList", "groups": []any{}})
+	case "/api/v1":
+		write(http.StatusOK, object{"apiVersion": "v1", "kind": "APIResourceList", "groupVersion": "v1", "resources": []any{
+			object{"name": "configmaps", "singularName": "configmap", "namespaced": true, "kind": "ConfigMap", "verbs": []any{"get", "patch"}},
+		}})
+	default:
+		return false
+	}
+	return true
+}
+
+func setNativeJournalKubeconfig(t *testing.T, serverURL string) {
+	t.Helper()
+	config := object{"apiVersion": "v1", "kind": "Config", "current-context": "admin@prod",
+		"clusters": []any{object{"name": "fixture", "cluster": object{"server": serverURL}}},
+		"contexts": []any{object{"name": "admin@prod", "context": object{"cluster": "fixture", "user": "fixture"}}},
+		"users":    []any{object{"name": "fixture", "user": object{}}}}
+	configBody, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(configPath, configBody, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KUBECONFIG", configPath)
 }
