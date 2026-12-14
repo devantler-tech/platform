@@ -13,8 +13,8 @@
 #   1. every rule a fixture names exists in a policy that fixture loads, so a
 #      deleted or renamed rule fails even where only `skip` rows name it, and an
 #      autogen rule the policy never generates fails too;
-#   2. every Excluded row declares `result: skip`, the way a fixture marks a
-#      resource the rule is meant to leave alone;
+#   2. every unevaluated assertion declares `result: skip`; a ruleless
+#      assertion can prove evaluation on a second row for the same resource;
 #   3. every resource a results entry names produced a row, and every trigger
 #      of a generated object produced its own;
 #   4. every row is a Pass whose reason is that its rule ran (Ok) or left the
@@ -164,7 +164,7 @@ for test_file in "${test_files[@]}"; do
   done < <(yq -r '.results[] | [.policy, (.rule // "")] | @tsv' "${test_file}" | sort -u)
 done
 
-# Check 2: every Excluded row declares `result: skip`.
+# Check 2: every unevaluated assertion declares `result: skip`.
 if ! kyverno test "${tests_dir}" --remove-color -o json >"${work}/output" 2>&1; then
   cat "${work}/output"
   echo "::error::kyverno test ${tests_dir} failed"
@@ -230,7 +230,9 @@ for file_marker in "${work}"/section-*.file; do
             and (if ($r | contains("/")) then ($parts[-2] + "/" + $parts[-1]) == $r else $parts[-1] == $r end)
           end);'
 
-  # Check 2: an Excluded row must be declared `result: skip`.
+  # Kyverno 1.19.2 can emit Excluded and Ok rows for the same ruleless
+  # assertion. Count the evaluated row only for an exact resource with a
+  # single declaration. Generated resources can share a name across triggers.
   while IFS=$'\t' read -r policy rule resource declared; do
     if [ -z "${declared}" ]; then
       finding "${test_file}: ${policy}/${rule} never evaluated ${resource}, and no row declares an expectation for it. fix: declare result: skip for it if the rule should leave it alone."
@@ -238,11 +240,17 @@ for file_marker in "${work}"/section-*.file; do
       finding "${test_file}: ${policy}/${rule} never evaluated ${resource}, which declares result: ${declared} (kyverno reported it Excluded). fix: make the rule's match select this resource, or declare result: skip if the rule should leave it alone."
     fi
   done < <(jq -r --slurpfile declared "${work}/declared.json" "${matcher}"'
-    .[] | select(.REASON == "Excluded") as $row
+    def identity: [.POLICY, (.RULE // ""), .RESOURCE];
+    map(select(.RESULT == "Pass" and .REASON == "Ok") | identity) as $evaluated
+    | .[] | select(.REASON == "Excluded") as $row
     | [ $declared[0][] as $e | ($e.resources // [])[] as $r
-        | select($row | answers($e; $r)) | $e.result ] | unique as $results
+        | select($row | answers($e; $r)) | $e ] as $matches
+    | ($matches | map(.result) | unique) as $results
     | select($results != ["skip"])
-    | [$row.POLICY, $row.RULE, $row.RESOURCE, ($results | join(","))] | @tsv' "${rows}")
+    | select(($row.RULE // "") != "" or ($matches | length) != 1
+        or $matches[0].generatedResource != null or (any($evaluated[]; . == ($row | identity)) | not))
+    | [$row.POLICY, ($row.RULE | if (. // "") == "" then "(unnamed)" else . end),
+       $row.RESOURCE, ($results | join(","))] | @tsv' "${rows}")
 
   # Check 4: a row kyverno counted as passing that is not a Pass for one of these two
   # reasons asserted nothing. The known case is a policy kyverno refuses to evaluate,

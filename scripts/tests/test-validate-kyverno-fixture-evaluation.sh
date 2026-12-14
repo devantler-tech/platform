@@ -75,6 +75,30 @@ kyverno_passes() {
 
 expect_pass "the committed fixtures" "${repo_root}"
 
+root="$(copy duplicate-results disallow-floating-image-tags)"
+yq -i '.results |= map(select(.kind == "CronJob"))' \
+  "${root}/tests/disallow-floating-image-tags/kyverno-test.yaml"
+mkdir -p "${work}/result-bin"
+cat >"${work}/result-bin/kyverno" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$*" == "test tests --remove-color -o json" ]]
+printf 'Loading test  ( tests/disallow-floating-image-tags/kyverno-test.yaml ) ...\n'
+cat "$KYVERNO_FIXTURE_RESULTS"
+EOF
+chmod +x "${work}/result-bin/kyverno"
+jq -n --arg resource 'batch/v1/CronJob/kube-system/floating-cronjob' '
+  {POLICY:"disallow-floating-image-tags",RULE:"",RESOURCE:$resource,RESULT:"Pass"} as $row
+  | [$row + {REASON:"Excluded"}, $row + {REASON:"Ok"}]
+' >"${work}/duplicate.json"
+PATH="${work}/result-bin:${PATH}" KYVERNO_FIXTURE_RESULTS="${work}/duplicate.json" \
+  expect_pass "an exclusion paired with evaluation of the same ruleless assertion" "${root}"
+jq '.[1].RESOURCE |= sub("/kube-system/"; "/default/")' \
+  "${work}/duplicate.json" >"${work}/different-resource.json"
+PATH="${work}/result-bin:${PATH}" KYVERNO_FIXTURE_RESULTS="${work}/different-resource.json" \
+  expect_fail "an exclusion paired with evaluation in a different namespace" "${root}" 1 \
+    "floating-cronjob, which declares result: fail"
+
 # A misspelled scope must never turn a mutation control into an unrelated pass.
 rc=0
 copy missing-fixture no-such-fixture >"${work}/missing-selection" 2>&1 || rc=$?
