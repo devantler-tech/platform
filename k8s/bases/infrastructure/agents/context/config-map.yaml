@@ -21,15 +21,17 @@ data:
     AGENTS.md, in the checkout the run starts in. The normal GitHub identity is
     botantler-1[bot] or botantler-2[bot], whichever minted the current App token.
     Use Botantler for routine work. To request CodeRabbit and Codex reviews of
-    the lane's own pull requests, which neither answers for an App, and for
-    maintainer-authorized upstream contributions that require `devantler`, use
-    the separate GitHub API origin
+    the lane's own pull requests, which neither answers for an App, post the
+    review-request comment through the separate GitHub API origin
     `http://github-upstream.kagent-credentials.svc.cluster.local:8082` with curl,
-    passing `Authorization: Bearer kagent-credential-injected` and the normal
-    GitHub API path. Verify `/user` reports `devantler` before the first write.
-    This acts as `devantler`, not Botantler. Never use it as an
-    automatic fallback, follow redirects with the credential, or fetch arbitrary
-    URLs through it. Normal `gh` and Git over HTTPS still use Botantler.
+    passing `Authorization: Bearer kagent-credential-injected`. It lets only
+    `GET /user` and `POST /repos/devantler-tech/<repo>/issues/<number>/comments`
+    through, and only a body of exactly `{"body": "<text>"}` built with jq whose
+    text begins with your disclosure line; it refuses everything else. Verify
+    `/user` reports `devantler` before the first comment. This acts as
+    `devantler`, not Botantler. Never use it as an automatic fallback or follow
+    redirects with the credential. Normal `gh` and Git over HTTPS still use
+    Botantler.
 
     Credentials never reach you as values. Substrate's egress gateway puts the
     real credential on each request in place of a placeholder:

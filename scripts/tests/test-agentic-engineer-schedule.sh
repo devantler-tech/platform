@@ -133,9 +133,12 @@ yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${cat
   ' >/dev/null || fail 'the Agents no longer keep Botantler as default alongside the separate upstream PAT origin'
 yq -N 'select(.kind == "ConfigMap" and .metadata.namespace == "kagent-credentials" and .metadata.name == "model-proxy") | .data["envoy.yaml"]' <<<"${catalog}" |
   yq -N -o=json '.' | jq -e '
-    [.static_resources.listeners[] | select(.name == "github-upstream") |
-      .filter_chains[].filters[].typed_config.route_config.virtual_hosts[].routes[].route] ==
+    ([.static_resources.listeners[] | select(.name == "github-upstream") |
+      .filter_chains[].filters[].typed_config.route_config.virtual_hosts[].routes[] | .route // empty] | unique) ==
       [{"cluster":"github-upstream","host_rewrite_literal":"api.github.com"}] and
+    [.static_resources.listeners[] | select(.name == "github-upstream") |
+      .filter_chains[].filters[].typed_config.route_config.virtual_hosts[].routes[-1] |
+      [.match.prefix, .direct_response.status]] == [["/", 403]] and
     [.static_resources.clusters[] | select(.name == "github-upstream") |
       .load_assignment.endpoints[].lb_endpoints[].endpoint.address.socket_address] ==
       [{"address":"api.github.com","port_value":443}] and

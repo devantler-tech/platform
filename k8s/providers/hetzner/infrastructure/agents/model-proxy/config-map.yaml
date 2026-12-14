@@ -273,6 +273,12 @@ data:
                   typed_config:
                     "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                     stat_prefix: github_upstream
+                    # Routes match the path as GitHub resolves it: dot segments and
+                    # doubled slashes are resolved first, and an encoded slash is
+                    # refused, so no path reaches another endpoint with the token.
+                    normalize_path: true
+                    merge_slashes: true
+                    path_with_escaped_slashes_action: REJECT_REQUEST
                     route_config:
                       name: github_upstream
                       virtual_hosts:
@@ -280,12 +286,86 @@ data:
                           domains:
                             - github-upstream.kagent-credentials.svc.cluster.local
                             - "github-upstream.kagent-credentials.svc.cluster.local:8082"
+                          # No header may turn an allowed call into another method.
+                          request_headers_to_remove:
+                            - x-http-method-override
+                            - x-http-method
+                            - x-method-override
+                          # The maintainer's token only reads its own login and posts
+                          # a comment on a devantler-tech issue or pull request: the
+                          # review request an App cannot make. No review, approval,
+                          # merge, GraphQL call or other write leaves with it
+                          # (devantler-tech/monorepo#5418).
                           routes:
-                            - match: {prefix: "/"}
+                            - match:
+                                path: /user
+                                headers: [{name: ":method", string_match: {exact: GET}}]
                               route:
                                 cluster: github-upstream
                                 host_rewrite_literal: api.github.com
+                            - match:
+                                safe_regex: {regex: "/repos/devantler-tech/[A-Za-z0-9._-]+/issues/[0-9]+/comments"}
+                                headers: [{name: ":method", string_match: {exact: POST}}]
+                              route:
+                                cluster: github-upstream
+                                host_rewrite_literal: api.github.com
+                            - match: {prefix: /}
+                              direct_response:
+                                status: 403
+                                body: {inline_string: "only the login check and review-request comments are proxied\n"}
                     http_filters:
+                      # A comment leaves only when it begins with the AI-disclosure
+                      # line, so nothing posted with the token reads as the
+                      # maintainer's own words. The request must be exactly
+                      # {"body": "<one JSON string>"}: a second member, even one
+                      # spelled with escapes, would need an unescaped quote. The
+                      # disclosure's ">" and emoji may be JSON escapes.
+                      - name: envoy.filters.http.lua
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+                          default_source_code:
+                            inline_string: |
+                              local function disclosed(payload)
+                                local value = string.match(payload, '^%s*{%s*"body"%s*:%s*"(.*)"%s*}%s*$')
+                                if value == nil then
+                                  return false
+                                end
+                                local from = 1
+                                while true do
+                                  local quote = string.find(value, '"', from, true)
+                                  if quote == nil then
+                                    break
+                                  end
+                                  local slashes = 0
+                                  local at = quote - 1
+                                  while at >= 1 and string.sub(value, at, at) == "\\" do
+                                    slashes = slashes + 1
+                                    at = at - 1
+                                  end
+                                  if slashes % 2 == 0 then
+                                    return false
+                                  end
+                                  from = quote + 1
+                                end
+                                local head = string.sub(value, 1, 64)
+                                head = string.gsub(head, "\\[uU]003[eE]", ">")
+                                head = string.gsub(head, "\\[uU][dD]83[eE]\\[uU][dD][dD]16", "🤖")
+                                return string.find(head, "> 🤖 Generated by the ", 1, true) == 1
+                              end
+
+                              function envoy_on_request(handle)
+                                if handle:headers():get(":method") ~= "POST" then
+                                  return
+                                end
+                                local buffer = handle:body()
+                                local payload = ""
+                                if buffer ~= nil then
+                                  payload = buffer:getBytes(0, buffer:length())
+                                end
+                                if not disclosed(payload) then
+                                  handle:respond({[":status"] = "403"}, "a comment must begin with the AI-disclosure line\n")
+                                end
+                              end
                       - name: envoy.filters.http.router
                         typed_config:
                           "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router

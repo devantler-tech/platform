@@ -1,6 +1,7 @@
 ---
-# The opt-in upstream route: every Agent may send a GitHub API call to the
-# private origin, and Substrate puts the `devantler` PAT on it. The PAT's
+# The opt-in upstream route: every Agent may send a review-request comment to the
+# private origin, and Substrate puts the `devantler` PAT on it. Envoy refuses
+# every other call (docs/operations/github-upstream-egress.md). The PAT's
 # Secret is synced in the apps layer (apps/agent-github-upstream/), because
 # the OpenBao role that reads it is created there. Until it exists this policy
 # grants nothing, and kagent keeps every Agent Ready.
