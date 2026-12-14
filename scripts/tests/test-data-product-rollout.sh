@@ -3,8 +3,8 @@ set -euo pipefail
 umask 077
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly script="${root_dir}/scripts/verify-data-product-rollout.sh"
-# shellcheck source=scripts/tests/lib/fixture-workers.lib.sh
-source "${root_dir}/scripts/tests/lib/fixture-workers.lib.sh"
+# shellcheck source=scripts/tests/lib/fixture-workers.shlib
+source "${root_dir}/scripts/tests/lib/fixture-workers.shlib"
 scratch="$(mktemp -d)"
 fixture_pool_init "$scratch" 2
 # cleanup joins pending workers before deleting shared scratch and preserves the original failure.
@@ -334,6 +334,9 @@ if [[ "$key" == service-harbour ]]; then
     read-dropped-always) printf 'PRIVATE-ERROR-CANARY\n' >&2; exit 1 ;;
   esac
 fi
+if [[ "$key" == apps-tests && "${MODE:-}" == stage-read-deadline ]]; then
+  sleep 30
+fi
 if [[ "$key" == observer-role && "${MODE:-}" == partial-observer ]]; then
   cat "$FIXTURE/observer-role.json"; exit 1
 fi
@@ -572,7 +575,9 @@ run_case() {
     fi
     [[ $(wc -l <"$fixture/urls") -eq "$expected_urls" ]] || fail "$name: public checks were incomplete"
   else
-    if [[ "$result" == 0 ]] || ! jq -e '.complete == false and (.failure | type == "string")' "$fixture/stdout" >/dev/null; then fail "$name: incomplete or unsafe rollout was accepted"; fi
+    [[ "$result" != 0 ]] || fail "$name: incomplete or unsafe rollout was accepted"
+    jq -e '.complete == false and (.failure | type == "string")' "$fixture/stdout" >/dev/null ||
+      fail "$name: verifier exited $result without a valid failure receipt"
     local public_role='' public_reason=''
     case "$mode" in
       dns-failure)
@@ -705,10 +710,17 @@ done
 run_case recovery-job pass recovery-job
 [[ -s "${scratch}/recovery-job/testkube-submissions" ]] ||
   fail 'a candidate in the same workflow attempt prevented the recovery job from submitting'
+run_case stage-read-deadline fail stage-read-deadline 15
+grep -qx apps-tests "${scratch}/stage-read-deadline/reads" || fail 'stage-read-deadline: the stage read did not start'
+jq -e '.failure == "deadline_exceeded" and .phase == "initial_readiness"' "${scratch}/stage-read-deadline/stdout" >/dev/null ||
+  fail 'stage-read-deadline: the deadline receipt is missing'
+[[ ! -e "${scratch}/stage-read-deadline/testkube-submissions" ]] ||
+  fail 'stage-read-deadline: the verifier submitted a workflow'
 mkdir "${scratch}/stale-stage"
 cp "${scratch}/healthy/"*.json "${scratch}/stale-stage/"
 jq '.status.lastAppliedRevision="latest@sha256:stale"' "${scratch}/healthy/apps-tests.json" >"${scratch}/stale-stage/apps-tests.json"
 run_case stale-stage fail '' 12
+grep -qx apps-tests "${scratch}/stale-stage/reads" || fail 'stale-stage: the stage read did not start'
 [[ ! -e "${scratch}/stale-stage/testkube-submissions" ]] ||
   fail 'a stale Flux test stage could submit a workflow'
 run_case receipt-connection-reset fail connection-reset 15

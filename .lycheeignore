@@ -34,6 +34,19 @@
 #    GitHub's issuer string exactly, so it is not editable to please a link checker.
 ^https://token\.actions\.githubusercontent\.com/?$
 
+# These workflow URIs are certificate identities verified by Cosign. The predicate
+# URIs identify the attestation formats. Keep the published identifiers exact.
+^https://github\.com/devantler-tech/platform/\.github/workflows/publish-(alert-publisher|coroot-checkpoint-hotfix|coroot-node-agent-hotfix|dex-security-image|kagent-claude-harness|kubescape-node-agent-hotfix|kubescape-storage-hotfix|kyverno-background-hotfix|kyverno-migration-runtime|kyverno-reports-hotfix|longhorn-v1-retirement|longhorn-v2-only|private-mail-bootstrap)\.yaml@refs/heads/main$
+^https://devantler\.tech/attestations/(alert-publisher-build|dex-build|longhorn-retirement-build|longhorn-v2-only-build)/v1$
+
+# The reviewed runner policy names artifact download hosts. Their root paths serve no document.
+^https://(objects|release-assets)\.githubusercontent\.com/?$
+
+# Talos stores the OIDC issuer and API endpoint. Discovery uses a separate path,
+# and the API endpoint uses the cluster's certificate authority.
+^https://oidc\.platform\.devantler\.tech/?$
+^https://5\.75\.215\.250:6443/?$
+
 # 6. A third-party status badge in the README. It returns 500 intermittently; its availability is
 #    not something this repository can fix, and it must never gate a merge.
 ^https://api\.star-history\.com/

@@ -184,7 +184,6 @@ func protectedClusterCommand(ctx context.Context, command recoveryCommand) (reco
 	endpoint.Path = protectedClusterPath
 	getArgs := []string{"get", "cluster.postgresql.cnpg.io", clusterName, "-n", namespace, "--show-managed-fields=true", "-o", "json"}
 	patch := patchArgs("cluster", object{"metadata": object{"name": clusterName}})
-	dryRun := append(append([]string{}, patch...), "--dry-run=server")
 	return func(ctx context.Context, args []string, body []byte) ([]byte, error) {
 		if len(args) < 2 || !strings.HasPrefix(args[1], "cluster") {
 			return command(ctx, args, body)
@@ -194,12 +193,9 @@ func protectedClusterCommand(ctx context.Context, command recoveryCommand) (reco
 		var reader io.Reader
 		switch {
 		case reflect.DeepEqual(args, getArgs) && body == nil:
-		case (reflect.DeepEqual(args, patch) || reflect.DeepEqual(args, dryRun)) && len(body) != 0 && json.Valid(body):
+		case reflect.DeepEqual(args, patch) && len(body) != 0 && json.Valid(body):
 			method = http.MethodPatch
 			query := url.Values{"fieldManager": {fieldManager}}
-			if reflect.DeepEqual(args, dryRun) {
-				query.Set("dryRun", "All")
-			}
 			requestURL.RawQuery = query.Encode()
 			// Opaque, nonempty bodies have no GetBody. HTTP/1 cannot replay this
 			// non-idempotent PATCH, even after a stale reused connection fails.

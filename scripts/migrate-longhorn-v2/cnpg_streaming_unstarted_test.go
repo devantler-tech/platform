@@ -118,6 +118,86 @@ func TestUnstartedStreamingCleanupRefusesAnyStorageConsumer(t *testing.T) {
 	}
 }
 
+func TestUnstartedStreamingCleanupReconstructsTheRecordedFence(t *testing.T) {
+	const actor = "workflow-admin"
+	const policyUID = "1ff427ab-4e79-41ca-9661-fcd1366ed376"
+	const bindingUID = "dafcee64-1efa-4ee7-81dc-f12d4551c95d"
+	for _, test := range []struct {
+		name        string
+		changeFence bool
+		changeImage bool
+		want        bool
+	}{
+		{name: "standby has replayed further", want: true},
+		{name: "the original policy was edited", changeFence: true},
+		{name: "the live standby image changed", changeImage: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			original := cnpgStreamingRecoverySourceFixture(t)
+			original.State.ReplayLSN = "2/100"
+			record := cnpgStreamingRecoveryRecord{
+				Run: "1234", Source: strings.Repeat("a", 40), Node: "prod-worker-1",
+				Database: original.Cluster.Name, Cluster: original.Cluster, Barrier: original.State,
+			}
+			assets, err := renderCNPGStreamingRecoveryAssets(original, record.Run, record.Source, record.Node)
+			if err != nil {
+				t.Fatal(err)
+			}
+			policy, err := cnpgStreamingRecoveryFence(record, assets, actor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := text(policy, "metadata", "name")
+			meta := valueObject(policy, "metadata")
+			meta["uid"], meta["resourceVersion"] = policyUID, "13"
+			binding := benchmarkDenyBinding(name, policyUID)
+			meta = valueObject(binding, "metadata")
+			meta["uid"], meta["resourceVersion"] = bindingUID, "14"
+			record.Resources = map[string]benchmarkResource{
+				"backup":            {Name: text(assets.BackupClaim, "metadata", "name"), Namespace: original.Cluster.Namespace, UID: original.Claim.UID},
+				"admission-policy":  benchmarkIdentity(policy),
+				"admission-binding": benchmarkIdentity(binding),
+			}
+			if test.changeFence {
+				valueObject(policy, "spec")["failurePolicy"] = "Ignore"
+			}
+			current := original
+			current.State.ReplayLSN = "2/200"
+			if test.changeImage {
+				current.Process.Image = strings.Replace(current.Process.Image, "@sha256:", "-different@sha256:", 1)
+			}
+			journal := cnpgStreamingRecoveryJournal{record: record, c: client{
+				context: "admin@prod",
+				run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+					if data != nil || program != "kubectl" || len(args) < 5 {
+						t.Fatalf("unexpected command: %s %v", program, args)
+					}
+					switch args[2] {
+					case "auth":
+						return json.Marshal(object{"status": object{"userInfo": object{"username": actor}}})
+					case "get":
+						switch args[3] {
+						case keeperPolicyKind:
+							return json.Marshal(policy)
+						case keeperBindingKind:
+							return json.Marshal(binding)
+						}
+						if slices.Contains(args, "--ignore-not-found") {
+							return nil, nil
+						}
+						return json.Marshal(object{"apiVersion": "v1", "kind": "List", "items": []object{}})
+					}
+					t.Fatalf("unexpected Kubernetes request: %v", args)
+					return nil, nil
+				},
+			}}
+			if err := journal.verifyUnstartedBackupFence(t.Context(), current); (err == nil) != test.want {
+				t.Fatalf("fence verification returned %v, want accepted %t", err, test.want)
+			}
+		})
+	}
+}
+
 func TestUnstartedStreamingCleanupRevalidatesTheObservedClaim(t *testing.T) {
 	const ns = "ate-system"
 	const id = "fc234cb1-e992-4d08-9eb3-06c0882afc90"
@@ -204,6 +284,38 @@ func TestUnstartedStreamingCleanupAcceptsOnlyTheOriginalAdmissionBindingOwner(t 
 						t.Fatalf("binding verification returned %v, want accepted %t", err, test.want)
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestUnstartedStreamingCleanupAuthenticatesOriginalDispatch(t *testing.T) {
+	const runtime = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const dispatch = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	for _, test := range []struct {
+		name, recorded, actual string
+		want                   bool
+	}{
+		{name: "legacy journal", actual: runtime, want: true},
+		{name: "rebound journal", recorded: dispatch, actual: dispatch, want: true},
+		{name: "wrong dispatch provenance", recorded: dispatch, actual: runtime},
+		{name: "malformed alternate source", recorded: "main", actual: runtime},
+		{name: "redundant alternate source", recorded: runtime, actual: runtime},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			record := cnpgStreamingRecoveryRecord{Run: "1234", Source: runtime, DispatchSource: test.recorded}
+			reader := client{run: func(_ context.Context, payload []byte, program string, args ...string) ([]byte, error) {
+				if payload != nil || program != "gh" || len(args) != 2 || args[0] != "api" ||
+					args[1] != "repos/devantler-tech/platform/actions/runs/1234" {
+					t.Fatalf("unexpected run observation: %s %v", program, args)
+				}
+				return json.Marshal(finishedMigrationRun{ID: 1234, Status: "completed", Conclusion: "failure",
+					Source: test.actual, Branch: "main", Event: "workflow_dispatch", Attempt: 1,
+					Path: ".github/workflows/prepare-longhorn-v2-node.yaml"})
+			}}
+			err := verifyUnstartedCNPGRecoveryRun(context.Background(), reader, record)
+			if (err == nil) != test.want {
+				t.Fatalf("unexpected dispatch outcome: %v", err)
 			}
 		})
 	}

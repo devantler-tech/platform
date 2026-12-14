@@ -102,9 +102,16 @@ func (client driftJMAP) request(ctx context.Context, calls [][]any) ([][]json.Ra
 const driftRegistrationDescription = "Disposable scheduled mail drift exercise"
 
 func (client driftJMAP) load(ctx context.Context) (string, error) {
+	if !maildrift.IsExerciseClient(client.clientID) {
+		return "", errors.New("invalid disposable registration")
+	}
 	properties := []string{"id", "clientId", "description", "redirectUris", "postLogoutRedirectUris", "scopes", "grantTypes", "expiresAt", "secret"}
 	response, err := client.request(ctx, [][]any{
-		{"x:OAuthClient/query", map[string]any{"calculateTotal": true, "limit": 33}, "ids"},
+		{"x:OAuthClient/query", map[string]any{
+			"filter":         map[string]string{"clientId": client.clientID},
+			"calculateTotal": true,
+			"limit":          2,
+		}, "ids"},
 		{"x:OAuthClient/get", map[string]any{
 			"#ids":       map[string]string{"resultOf": "ids", "name": "x:OAuthClient/query", "path": "/ids"},
 			"properties": properties,
@@ -131,34 +138,21 @@ func (client driftJMAP) decodeRegistration(query, get json.RawMessage) (string, 
 		NotFound []string
 	}
 	if json.Unmarshal(query, &ids) != nil || json.Unmarshal(get, &clients) != nil ||
-		ids.Total == nil || *ids.Total > 32 || ids.IDs == nil || clients.List == nil ||
+		ids.Total == nil || *ids.Total > 1 || ids.IDs == nil || clients.List == nil ||
 		*ids.Total != len(ids.IDs) || *ids.Total != len(clients.List) || len(clients.NotFound) != 0 {
 		return "", bad
 	}
-	requested := make(map[string]bool, len(ids.IDs))
-	for _, id := range ids.IDs {
-		if id == "" || len(id) > 256 || requested[id] {
-			return "", bad
-		}
-		requested[id] = true
+	if *ids.Total == 0 {
+		return "", nil
 	}
-	var found string
-	for _, setting := range clients.List {
-		if !requested[setting.ID] {
-			return "", bad
-		}
-		delete(requested, setting.ID)
-		if setting.ClientID != client.clientID {
-			continue
-		}
-		if found != "" || setting.Description != driftRegistrationDescription || setting.Secret != "" ||
-			len(setting.RedirectUris) != 0 || len(setting.PostLogoutRedirectUris) != 0 ||
-			len(setting.Scopes) != 0 || len(setting.GrantTypes) != 0 || !setting.ExpiresAt.Equal(client.expiresAt) {
-			return "", bad
-		}
-		found = setting.ID
+	id, setting := ids.IDs[0], clients.List[0]
+	if id == "" || len(id) > 256 || setting.ID != id || setting.ClientID != client.clientID ||
+		setting.Description != driftRegistrationDescription || setting.Secret != "" ||
+		len(setting.RedirectUris) != 0 || len(setting.PostLogoutRedirectUris) != 0 ||
+		len(setting.Scopes) != 0 || len(setting.GrantTypes) != 0 || !setting.ExpiresAt.Equal(client.expiresAt) {
+		return "", bad
 	}
-	return found, nil
+	return id, nil
 }
 
 func (client driftJMAP) create(ctx context.Context) (string, error) {

@@ -75,6 +75,30 @@ kyverno_passes() {
 
 expect_pass "the committed fixtures" "${repo_root}"
 
+# Kyverno may emit a synthetic exclusion alongside the evaluated CronJob row.
+root="$(copy duplicate-autogen-result disallow-floating-image-tags)"
+fixture="${root}/tests/disallow-floating-image-tags/kyverno-test.yaml"
+yq -i '.results |= map(select(.resources[] == "kube-system/floating-cronjob"))' "${fixture}"
+mkdir -p "${work}/result-bin"
+cat >"${work}/result-bin/kyverno" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$*" == "test tests --remove-color -o json" ]]
+printf '%s\n' 'Loading test  ( tests/disallow-floating-image-tags/kyverno-test.yaml ) ...'
+jq -n --arg evaluated "${KYVERNO_EVALUATED_RESOURCE:-}" '
+  def row($resource; $reason):
+    {POLICY:"disallow-floating-image-tags", RULE:"", RESOURCE:$resource, RESULT:"Pass", REASON:$reason};
+  [row("batch/v1/CronJob/kube-system/floating-cronjob"; "Excluded")]
+  + if $evaluated == "" then [] else [row($evaluated; "Ok")] end'
+EOF
+chmod +x "${work}/result-bin/kyverno"
+PATH="${work}/result-bin:${PATH}" KYVERNO_EVALUATED_RESOURCE=batch/v1/CronJob/kube-system/floating-cronjob \
+  expect_pass "duplicate exclusion with an evaluated result" "${root}"
+PATH="${work}/result-bin:${PATH}" KYVERNO_EVALUATED_RESOURCE='' \
+  expect_fail "exclusion without an evaluated result" "${root}" 1 "declares result: fail (kyverno reported it Excluded)"
+PATH="${work}/result-bin:${PATH}" KYVERNO_EVALUATED_RESOURCE=batch/v1/CronJob/other/floating-cronjob \
+  expect_fail "an evaluation for a different namespace" "${root}" 1 "declares result: fail (kyverno reported it Excluded)"
+
 # A misspelled scope must never turn a mutation control into an unrelated pass.
 rc=0
 copy missing-fixture no-such-fixture >"${work}/missing-selection" 2>&1 || rc=$?

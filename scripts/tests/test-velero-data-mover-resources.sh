@@ -9,8 +9,8 @@ readonly helm_release="${root_dir}/k8s/bases/infrastructure/controllers/velero/h
 readonly volume_policy="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/velero/config-maps/config-map-daily-volumes.yaml"
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
 # shellcheck source-path=SCRIPTDIR
-# shellcheck source=../flux-render.lib.sh
-. "${root_dir}/scripts/flux-render.lib.sh"
+# shellcheck source=../flux-render.shlib
+. "${root_dir}/scripts/flux-render.shlib"
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2

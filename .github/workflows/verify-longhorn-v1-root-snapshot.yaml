@@ -1,0 +1,98 @@
+---
+name: Verify Retained Longhorn V1 Snapshot
+
+"on":
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type verify-longhorn-v1-root-snapshot
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: prod-deploy
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  verify:
+    name: Compare retained snapshot replicas
+    runs-on: ubuntu-latest
+    environment: prod
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Require the confirmed first attempt on main
+        shell: bash
+        env:
+          LONGHORN_V2_CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == devantler-tech/platform &&
+             "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+             "$GITHUB_REF" == refs/heads/main &&
+             "$GITHUB_RUN_ATTEMPT" == 1 &&
+             "$LONGHORN_V2_CONFIRM" == verify-longhorn-v1-root-snapshot ]]
+
+      - name: Check out the reviewed revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Require current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/verify-prod-recovery-source.sh "$GITHUB_SHA"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Compile the snapshot verifier
+        run: go build -trimpath -o "$RUNNER_TEMP/verify-retained-snapshot" ./scripts/migrate-longhorn-v2
+
+      - name: Install the verified Kubernetes client
+        shell: bash
+        env:
+          KUBECTL_VERSION: v1.36.2
+          KUBECTL_SHA256: 1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/snapshot-kubectl"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 \
+            --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" -o "$target"
+          printf '%s  %s\n' "$KUBECTL_SHA256" "$target" | sha256sum --check
+          sudo install "$target" /usr/local/bin/kubectl
+
+      - name: Compare two stopped replicas
+        shell: bash
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          TALOS_CONFIG: ${{ secrets.TALOS_CONFIG }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_V2_CONFIRM: ${{ inputs.confirm }}
+          LONGHORN_V2_OPERATION: verify-longhorn-v1-root-snapshot
+        run: |
+          set +x
+          set -euo pipefail
+          [[ -n "$KUBE_CONFIG" && -n "$TALOS_CONFIG" && -n "$HCLOUD_TOKEN" ]]
+          umask 077
+          credential_dir=$(mktemp -d /dev/shm/longhorn-v2.XXXXXXXX)
+          trap 'rm -rf -- "$credential_dir"' EXIT
+          export LONGHORN_V2_CREDENTIAL_DIR="$credential_dir"
+          export KUBECONFIG="$credential_dir/kubeconfig" TALOSCONFIG="$credential_dir/talosconfig"
+          printf '%s' "$KUBE_CONFIG" > "$KUBECONFIG"
+          printf '%s' "$TALOS_CONFIG" > "$TALOSCONFIG"
+          unset KUBE_CONFIG TALOS_CONFIG
+          if ! ./scripts/use-prod-stable-api-endpoint.sh >/dev/null; then
+            printf '%s\n' 'Snapshot verifier could not select the stable production API endpoint.' >&2
+            exit 1
+          fi
+          unset HCLOUD_TOKEN
+          "$RUNNER_TEMP/verify-retained-snapshot"

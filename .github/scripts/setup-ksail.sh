@@ -27,8 +27,8 @@ fi
 download() {
   curl -fsSL --retry 5 --retry-delay 3 --retry-max-time 60 "$@"
 }
-# shellcheck source=.github/scripts/release-asset-download.sh
-source "$(dirname "${BASH_SOURCE[0]}")/release-asset-download.sh"
+# shellcheck source=.github/scripts/release-asset-download.shlib
+source "$(dirname "${BASH_SOURCE[0]}")/release-asset-download.shlib"
 
 release_asset_download devantler-tech/ksail "v${KSAIL_VERSION}" "${asset_name}" "${tarball}"
 release_asset_download devantler-tech/ksail "v${KSAIL_VERSION}" "ksail_${KSAIL_VERSION}_checksums.txt" "${checksums}"
