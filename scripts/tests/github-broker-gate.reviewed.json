@@ -76,8 +76,7 @@
       "kind": "AuthBackendRole",
       "metadata": {
         "annotations": {
-          "crossplane.io/external-name": "auth/kubernetes/role/github-broker",
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+          "crossplane.io/external-name": "auth/kubernetes/role/github-broker"
         },
         "name": "github-broker",
         "namespace": "openbao"
@@ -102,9 +101,6 @@
       "apiVersion": "cilium.io/v2",
       "kind": "CiliumNetworkPolicy",
       "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
         "name": "allow-github-broker",
         "namespace": "github-broker"
       },
@@ -658,9 +654,6 @@
       "apiVersion": "external-secrets.io/v1",
       "kind": "ExternalSecret",
       "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
         "name": "github-broker-apps",
         "namespace": "github-broker"
       },
@@ -718,9 +711,6 @@
       "apiVersion": "gateway.networking.k8s.io/v1",
       "kind": "HTTPRoute",
       "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
         "name": "github-broker",
         "namespace": "github-broker"
       },
@@ -790,9 +780,6 @@
       "apiVersion": "networking.k8s.io/v1",
       "kind": "NetworkPolicy",
       "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
         "name": "default-deny",
         "namespace": "github-broker"
       },
@@ -805,9 +792,6 @@
       "apiVersion": "policy/v1",
       "kind": "PodDisruptionBudget",
       "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
         "name": "github-broker",
         "namespace": "github-broker"
       },
@@ -826,8 +810,7 @@
       "kind": "Policy",
       "metadata": {
         "annotations": {
-          "crossplane.io/external-name": "infra-github-broker",
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+          "crossplane.io/external-name": "infra-github-broker"
         },
         "name": "infra-github-broker",
         "namespace": "openbao"
@@ -848,9 +831,6 @@
       "apiVersion": "external-secrets.io/v1",
       "kind": "SecretStore",
       "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
         "name": "openbao",
         "namespace": "github-broker"
       },
@@ -877,9 +857,6 @@
       "apiVersion": "v1",
       "kind": "Service",
       "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
         "name": "github-broker",
         "namespace": "github-broker"
       },
@@ -904,9 +881,6 @@
       "automountServiceAccountToken": false,
       "kind": "ServiceAccount",
       "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
         "name": "github-broker",
         "namespace": "github-broker"
       }

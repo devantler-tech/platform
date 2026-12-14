@@ -22,24 +22,10 @@
 # added later is the fleet itself, so images are read from the live pod set and resolved to the
 # digest the node ACTUALLY pulled (`.status.containerStatuses[].imageID`), not the spec's tag.
 #
-# 🔴 A cosign failure DOES NOT MEAN UNSIGNED, and treating it as one is the fail-open this guards.
-# GHCR answers `DENIED` both for a signature that is absent and for a package the credential may not
-# read. Those are opposite conclusions: absent is the outage this issue exists to prevent, while
-# unreadable says nothing at all. They are separated by probing the IMAGE MANIFEST itself, and ONLY
-# a manifest actually read (2xx) lets the verdict stand as FAIL — every other status, 401/403 and
-# 404 and 429 and 5xx alike, establishes nothing and is UNKNOWN. Measured 2026-08-25:
-# `ascoachingogvaner` and `wedding-app` are private and answer 401 to an ANONYMOUS read, while
-# `doggy-countdown` answers 404 on its `.sig` TAG yet verifies fine, because its signature is an OCI
-# referrer rather than a tag. A probe that only looked at `.sig` would have called that one unsigned.
-#
-# 🔴 401 IS NOT THE ONLY UNREADABLE STATUS, WHICH IS WHY THE CATCH-ALL IS THE LOAD-BEARING BRANCH.
-# An anonymous read of a private package answers 401, but an identity that AUTHENTICATES and simply
-# lacks read on that package gets 404 — GHCR masks existence rather than admitting the package is
-# there. Measured 2026-08-25 against prod with an under-privileged GHCR identity: both private
-# packages returned 404 and were correctly reported UNKNOWN with exit 1, not FAIL. An
-# under-privileged credential is the likelier real-world failure than an absent one, so a rule that
-# named only 401/403 as unreadable would call those two images REFUSED-at-pull on the strength of a
-# permission problem.
+# After cosign fails, probe the image manifest. Report FAIL only when it can be read (HTTP 2xx).
+# Treat every other response as UNKNOWN. GHCR can return HTTP 404 when an authenticated identity
+# lacks access to a private image, as measured in #3334. Use cosign for signature discovery because
+# an OCI referrer can carry the signature even when the legacy `.sig` tag is absent.
 #
 # EXIT STATUS
 #   0  every matched image PASSED
@@ -75,7 +61,6 @@ usage:
   --images   read newline-separated image references from PATH instead of the cluster (offline/fixture)
 
 Test seams (override for hermetic tests; each must exit non-zero on failure):
-  INVENTORY_ENUMERATE_CMD  prints one image reference per line
   INVENTORY_VERIFY_CMD     <ref> <issuer> <subjectRegex>  -> exit 0 when the signature is accepted
   INVENTORY_PROBE_CMD      <ref>  -> prints the HTTP status of the IMAGE manifest read
 EOF
@@ -172,8 +157,6 @@ enumerate_cluster() {
 if [ -n "$IMAGES_FILE" ]; then
   [ -r "$IMAGES_FILE" ] || die "images file not readable: $IMAGES_FILE"
   all_images="$(cat "$IMAGES_FILE")"
-elif [ -n "${INVENTORY_ENUMERATE_CMD:-}" ]; then
-  all_images="$(eval "$INVENTORY_ENUMERATE_CMD")" || die "enumeration command failed"
 else
   command -v kubectl >/dev/null 2>&1 || die "kubectl is required to enumerate the fleet"
   command -v jq >/dev/null 2>&1 || die "jq is required to enumerate the fleet"

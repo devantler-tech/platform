@@ -185,6 +185,7 @@ named_elsewhere() {
       -e k8s/bases/infrastructure/cluster-security-exceptions/kustomization.yaml \
       -e k8s/providers/hetzner/infrastructure/github-credentials/access/auth-backend-role.yaml \
       -e k8s/providers/hetzner/infrastructure/github-credentials/access/policy.yaml \
+      -e k8s/bases/infrastructure/tests/github-broker/github-broker-smoke.sh \
       -e k8s/bases/infrastructure/tests/github-broker/kustomization.yaml \
       -e k8s/bases/infrastructure/tests/github-broker/service-account.yaml \
       -e k8s/bases/infrastructure/tests/github-broker/test-workflow.yaml || true
