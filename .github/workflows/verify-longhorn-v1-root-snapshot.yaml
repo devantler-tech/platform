@@ -64,8 +64,9 @@ jobs:
         run: |
           set -euo pipefail
           target="$RUNNER_TEMP/snapshot-kubectl"
-          curl -fsSL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 120 \
-            "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl" -o "$target"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 \
+            --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" -o "$target"
           printf '%s  %s\n' "$KUBECTL_SHA256" "$target" | sha256sum --check
           sudo install "$target" /usr/local/bin/kubectl
 
