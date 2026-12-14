@@ -172,17 +172,17 @@ func TestMailDiscoveryCertificateIsTheOnlyOneTheGatewayReads(t *testing.T) {
 	}
 }
 
-// Senders learn of the MTA-STS policy from this record and keep their copy until its
-// id changes. So the record is exactly the reviewed one, and its id belongs to
-// exactly the policy below: a change to the declared policy, or to the host it names,
-// fails here until it comes with a new id.
+// Senders use the DNS id to decide when to fetch the policy again. Keep the
+// existing id while deploying the HTTPS policy. Publish a new id after public
+// readback confirms the new policy, so senders cannot cache the old body with
+// the new id.
 func TestTheMTASTSRecordBelongsToTheDeclaredPolicy(t *testing.T) {
 	const (
 		id          = "2026112901"
 		policy      = `update("MtaSts", map[string]any{"mode": mtaStsMode, "maxAge": 7 * day, "mxHosts": map[string]bool{v.Hostname: true}}),`
 		host        = "--hostname=mail.devantler.tech"
 		enforceFlag = "--mta-sts-enforce"
-		enforcing   = false
+		enforcing   = true
 	)
 	infrastructure := renderProductionMailInfrastructure(t)
 	want := []any{map[string]any{
@@ -213,7 +213,7 @@ func TestTheMTASTSRecordBelongsToTheDeclaredPolicy(t *testing.T) {
 		t.Fatalf("exactly one MTA-STS record may exist, got %d", records)
 	}
 
-	const rule = "give the record a new id, and update the id and the policy here together"
+	const rule = "verify the intended HTTPS policy before publishing a new DNS id"
 	plan, err := os.ReadFile("../../private-mail-config/config.go")
 	if err != nil {
 		t.Fatal(err)

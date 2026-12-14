@@ -94,6 +94,8 @@ func main() {
 		_, authorization = authorizeSPIREOrphan(os.Getenv, operation)
 	case observeAbsentProviderOperation, retireAbsentProviderOperation:
 		_, _, authorization = authorizeAbsentProviderMetadata(os.Getenv, operation)
+	case observeRetainedOpenBaoSnapshot:
+		_, authorization = authorizeRetainedOpenBaoSnapshot(os.Getenv)
 	case fleetDMMySQLObservationOperation:
 		authorization = authorizeFleetDMMySQLObservation(os.Getenv)
 	case rustFSObserveOperation:
@@ -593,6 +595,16 @@ func main() {
 		fmt.Println(receipt)
 		return
 	}
+	if operation == observeRetainedOpenBaoSnapshot {
+		c := client{run: execute, context: "admin@prod"}
+		receipt, err := observeRetainedOpenBaoSnapshotMetadata(ctx, c, os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Retained OpenBao snapshot verification held")
+			os.Exit(1)
+		}
+		fmt.Println(receipt)
+		return
+	}
 	if operation == observeCorootClickHouseOperation {
 		c := client{run: execute, context: "admin@prod"}
 		receipt, err := observeCorootClickHouse(ctx, c, os.Getenv("GITHUB_SHA"))
@@ -958,6 +970,27 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("COROOT_APPLICATION_V2_STAGE=VERIFIED ordinal=%d replicas=3 source=UNCHANGED\n", ordinal)
+		return
+	}
+	switch operation {
+	case corootApplicationPreflightOperation, corootApplicationMigrateOperation, corootApplicationObserveInterrupted,
+		corootApplicationResumeOperation, corootApplicationRollbackOperation:
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		result, err := dispatchCorootApplicationCutover(ctx, c, os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(result)
+		return
+	case observeCorootApplicationTemplate, adoptCorootApplicationTemplate:
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		result, err := dispatchCorootApplicationTemplate(ctx, c, os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(result)
 		return
 	}
 	if operation == releasedV1ArchiveOperation || operation == releasedV1DatabaseArchiveOperation {

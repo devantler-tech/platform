@@ -37,8 +37,7 @@ results:
       - default/floating-ephemeral
     kind: Pod
     result: fail
-  # Autogen: the policy matches only `pods`, so Kyverno generates the same
-  # check for controllers; a floating Deployment fails before any Pod exists.
+  # Controller templates are checked even when a chart renders null lists.
   - policy: disallow-floating-image-tags
     resources:
       - default/pinned-deployment
@@ -48,4 +47,14 @@ results:
     resources:
       - default/floating-deployment
     kind: Deployment
+    result: fail
+  - policy: disallow-floating-image-tags
+    resources:
+      - default/floating-job
+    kind: Job
+    result: fail
+  - policy: disallow-floating-image-tags
+    resources:
+      - kube-system/floating-cronjob
+    kind: CronJob
     result: fail

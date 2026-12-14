@@ -60,18 +60,40 @@ bucket=$(setting r2_recovery_bucket "$root/k8s/clusters/prod/bootstrap/config-ma
 recipient=$(setting openbao_recovery_recipient "$root/k8s/clusters/prod/bootstrap/config-map.yaml")
 [[ $endpoint =~ ^https://[a-f0-9]{32}\.r2\.cloudflarestorage\.com$ ]] || fail
 [[ $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != platform-backups ]] || fail
-[[ $recipient =~ ^age1[02-9ac-hj-np-z]{58}$ ]] || fail
+# Only a post-quantum (ML-KEM-768 + X25519) recipient: age is retiring
+# encryption to classic X25519 keys. Length and characters are checked apart,
+# since some regex engines refuse a repeat count this large.
+[[ ${#recipient} == 1959 && $recipient =~ ^age1pq1[02-9ac-hj-np-z]+$ ]] || fail
 
 stage=workspace
 private=$(mktemp -d "$work/.unseal-copy.XXXXXXXX")
 
-# The GitHub-held key must be the one the repository locks to, or it cannot
-# open a copy the lock stored.
+# The GitHub-held key must include the one the repository locks to, or it
+# cannot open a copy the lock stored. While the recovery key is replaced it also
+# holds the previous key, one key per line, and every key given may open the
+# copy, so a snapshot taken before the replacement still opens.
 stage=recovery-key
-identity="$private/recovery.key"
-printf '%s\n' "$OPENBAO_RECOVERY_AGE_KEY" >"$identity"
-unset OPENBAO_RECOVERY_AGE_KEY
-[[ $(age-keygen -y "$identity" 2>/dev/null) == "$recipient" ]] || fail
+identity="$private/recovery.keys"
+: >"$identity"
+matched=0
+while IFS= read -r line || [[ -n $line ]]; do
+  line=${line%$'\r'}
+  case $line in
+    '' | '#'*) continue ;;
+    AGE-SECRET-KEY-*)
+      printf '%s\n' "$line" >>"$identity"
+      printf '%s\n' "$line" >"$private/candidate.key"
+      ;;
+    *) fail ;;
+  esac
+  # age-keygen's error for a malformed key can quote part of it, and this log
+  # is public, so its stderr is dropped; the stage still fails.
+  candidate=$(age-keygen -y "$private/candidate.key" 2>/dev/null) || fail
+  if [[ $candidate == "$recipient" ]]; then matched=$((matched + 1)); fi
+done <<<"$OPENBAO_RECOVERY_AGE_KEY"
+unset OPENBAO_RECOVERY_AGE_KEY line
+rm -f "$private/candidate.key"
+[[ $matched == 1 ]] || fail
 
 export AWS_ACCESS_KEY_ID=$RECOVERY_R2_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY=$RECOVERY_R2_SECRET_ACCESS_KEY
 unset RECOVERY_R2_ACCESS_KEY_ID RECOVERY_R2_SECRET_ACCESS_KEY

@@ -468,7 +468,7 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: apps-operations
+  name: infrastructure-operations
   namespace: flux-system
   annotations:
     ksail.devantler.tech/reconcile-exclude: "true"
@@ -478,7 +478,7 @@ spec:
   retryInterval: 2m
   prune: true
   wait: false
-  path: providers/hetzner/apps/operations
+  path: providers/hetzner/infrastructure/operations
   sourceRef:
     kind: OCIRepository
     name: flux-system
@@ -490,7 +490,7 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: apps-operations
+  name: infrastructure-operations
   namespace: tenant
   annotations:
     ksail.devantler.tech/reconcile-exclude: "true"
@@ -500,7 +500,7 @@ spec:
   retryInterval: 2m
   prune: true
   wait: false
-  path: providers/hetzner/apps/operations
+  path: providers/hetzner/infrastructure/operations
   sourceRef:
     kind: OCIRepository
     name: flux-system

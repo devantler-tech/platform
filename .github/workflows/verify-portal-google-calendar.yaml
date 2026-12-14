@@ -1,11 +1,13 @@
 ---
-name: Verify Portal Calendar
+name: Verify Portal Calendar or Stripe Test Mode
 
 "on":
   workflow_dispatch:
     inputs:
       confirm:
-        description: "Type verify-portal-google-calendar, verify-portal-icloud-calendar, or verify-portal-stalwart-calendar"
+        description: >-
+          Type verify-portal-google-calendar, verify-portal-icloud-calendar,
+          verify-portal-stalwart-calendar, or verify-company-stripe-test
         required: true
         type: string
 
@@ -13,7 +15,7 @@ permissions: {}
 
 jobs:
   verify:
-    name: Verify the staged calendar credential
+    name: Verify the selected portal provider
     if: ${{ github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main' && github.run_attempt == 1 }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -38,6 +40,7 @@ jobs:
             verify-portal-google-calendar) printf 'provider=google\n' >> "$GITHUB_OUTPUT" ;;
             verify-portal-icloud-calendar) printf 'provider=icloud\n' >> "$GITHUB_OUTPUT" ;;
             verify-portal-stalwart-calendar) printf 'provider=stalwart\n' >> "$GITHUB_OUTPUT" ;;
+            verify-company-stripe-test) printf 'provider=company-stripe-test\n' >> "$GITHUB_OUTPUT" ;;
             *) exit 1 ;;
           esac
 
@@ -104,10 +107,10 @@ jobs:
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/commits/main" |
             jq -e --arg sha "$SELECTED_SHA" '.sha == $sha and .commit.verification.verified == true' >/dev/null
-          printf 'Calendar verifier source %s. Workflow source %s.\n' \
+          printf 'Portal verifier source %s. Workflow source %s.\n' \
             "$SELECTED_SHA" "$GITHUB_WORKFLOW_SHA" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Verify the selected calendar and remove temporary resources
+      - name: Run the check and remove its temporary resources
         shell: bash
         env:
           PROVIDER: ${{ steps.dispatch.outputs.provider }}

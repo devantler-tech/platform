@@ -65,6 +65,7 @@ name: Prepare Longhorn V2 Migration
             retire-orphaned-spire-storage,
             observe-absent-provider-metadata,
             retire-absent-provider-metadata,
+            observe-retained-openbao-snapshot-metadata,
             observe-coroot-v2-clickhouse-expansion,
             expand-coroot-v2-clickhouse-source,
             stage-fleetdm-mysql-v2,
@@ -81,6 +82,13 @@ name: Prepare Longhorn V2 Migration
             observe-coroot-v2-application,
             stage-coroot-v2-application,
             recover-coroot-v2-application-stage,
+            observe-coroot-v2-application-cutover,
+            migrate-coroot-application-v2,
+            observe-coroot-v2-application-interruption,
+            resume-coroot-application-v2,
+            rollback-coroot-application-v2,
+            observe-coroot-application-v2-template,
+            adopt-coroot-application-v2-template,
             migrate-coroot-keeper-v2,
             transfer-coroot-keeper-leadership-to-v2,
             observe-coroot-keeper-v2-template,
@@ -339,6 +347,10 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^retire-absent-provider-metadata:(spire|openbao):[a-f0-9]{64}$ ]]
               ;;
+            observe-retained-openbao-snapshot-metadata)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-retained-openbao-snapshot-metadata:[1-9][0-9]{0,18}:[a-f0-9]{40}$ ]]
+              ;;
             expand-coroot-v2-clickhouse-source)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^expand-coroot-v2-clickhouse-source:0:[a-f0-9]{64}$ ]]
@@ -371,9 +383,24 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^copy-codex-sign-in-v2:[a-f0-9]{64}:prod-worker-[123]$ ]]
               ;;
-            stage-coroot-v2-application|recover-coroot-v2-application-stage)
+            stage-coroot-v2-application|recover-coroot-v2-application-stage|migrate-coroot-application-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[01]:[a-f0-9]{64}$ ]]
+              ;;
+            observe-coroot-v2-application-cutover|observe-coroot-v2-application-interruption)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[01]$ ]]
+              ;;
+            resume-coroot-application-v2|rollback-coroot-application-v2)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:[01]:[a-f0-9]{64}:[1-9][0-9]{0,18}$ ]]
+              ;;
+            observe-coroot-application-v2-template)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              ;;
+            adopt-coroot-application-v2-template)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^adopt-coroot-application-v2-template:[a-f0-9]{64}$ ]]
               ;;
             migrate-coroot-keeper-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
@@ -671,7 +698,9 @@ jobs:
             inputs.operation == 'observe-v2-database-stream-recovery' ||
             inputs.operation == 'backup-v2-database-stream' ||
             inputs.operation == 'replay-coroot-prometheus-offsite' ||
-            inputs.operation == 'recover-coroot-prometheus-offsite') && 64 ||
+            inputs.operation == 'recover-coroot-prometheus-offsite' ||
+            inputs.operation == 'resume-coroot-application-v2' ||
+            inputs.operation == 'rollback-coroot-application-v2') && 64 ||
             1 }}
       - name: Require current main
         id: recovery-source
@@ -812,7 +841,10 @@ jobs:
               inputs.operation != 'expand-coroot-v2-clickhouse-source' &&
               inputs.operation != 'observe-coroot-v2-clickhouse-expansion' &&
               inputs.operation != 'observe-coroot-v2-application' && inputs.operation != 'stage-coroot-v2-application' &&
-              inputs.operation != 'recover-coroot-v2-application-stage' &&
+              inputs.operation != 'recover-coroot-v2-application-stage' && inputs.operation != 'observe-coroot-v2-application-cutover' &&
+              inputs.operation != 'migrate-coroot-application-v2' && inputs.operation != 'observe-coroot-v2-application-interruption' &&
+              inputs.operation != 'resume-coroot-application-v2' && inputs.operation != 'rollback-coroot-application-v2' &&
+              inputs.operation != 'observe-coroot-application-v2-template' && inputs.operation != 'adopt-coroot-application-v2-template' &&
               inputs.operation != 'replace-provider-cnpg-v2-standby' && inputs.operation != 'resume-retained-provider-cnpg-v2-standby' &&
               inputs.operation != 'recover-provider-cnpg-standby-name' && inputs.operation != 'switch-provider-cnpg-primary-to-v2' &&
               inputs.operation != 'migrate-openbao-v2-pair' && inputs.operation != 'resume-openbao-v2-pair' &&
@@ -823,6 +855,7 @@ jobs:
               inputs.operation != 'resume-fleetdm-mysql-v2-template' && inputs.operation != 'release-fleetdm-mysql-v2-template' &&
               inputs.operation != 'observe-orphaned-spire-storage' && inputs.operation != 'retire-orphaned-spire-storage' &&
               inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' &&
+              inputs.operation != 'observe-retained-openbao-snapshot-metadata' &&
               inputs.operation != 'observe-openbao-audit-replay' &&
               inputs.operation != 'observe-coroot-prometheus-offsite-replay' && inputs.operation != 'replay-coroot-prometheus-offsite' &&
               inputs.operation != 'recover-coroot-prometheus-offsite' &&
@@ -903,6 +936,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify the detached OpenBao snapshot source and independent recovery
+        if: ${{ inputs.operation == 'observe-retained-openbao-snapshot-metadata' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
       - name: Run the confirmed Fleet MySQL migration or recovery
         if: >-
           ${{ inputs.operation == 'migrate-fleetdm-mysql-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' ||
@@ -963,6 +1002,16 @@ jobs:
         run: go run ./scripts/migrate-longhorn-v2
       - name: Stage or recover storage for the confirmed Coroot application member
         if: ${{ inputs.operation == 'stage-coroot-v2-application' || inputs.operation == 'recover-coroot-v2-application-stage' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify or migrate the confirmed Coroot application member
+        if: >-
+          ${{ inputs.operation == 'observe-coroot-v2-application-cutover' || inputs.operation == 'migrate-coroot-application-v2' ||
+              inputs.operation == 'observe-coroot-v2-application-interruption' || inputs.operation == 'resume-coroot-application-v2' ||
+              inputs.operation == 'rollback-coroot-application-v2' || inputs.operation == 'observe-coroot-application-v2-template' ||
+              inputs.operation == 'adopt-coroot-application-v2-template' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
