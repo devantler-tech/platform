@@ -7,22 +7,86 @@ root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
 runtime=${RECOVERY_TEST_RUNTIME_ROOT:-$root}
 examples="$runtime/docs/dr/examples/independent-recovery"
 netcat=${RECOVERY_TEST_NETCAT:-/usr/bin/nc}
-fixture=$(mktemp -d /tmp/recovery-transport.XXXXXXXX)
-listener='' peer=''
+wireguard=no
+fixture_root=/tmp
+if [[ $# == 1 && $1 == --wireguard ]]; then
+  wireguard=yes
+  fixture_root=/run
+else
+  [[ $# == 0 ]]
+fi
+fixture=$(mktemp -d "$fixture_root/recovery-transport.XXXXXXXX")
+listener='' peer='' ssh_listener='' signer=''
 cleanup() {
   if [[ -n "$peer" ]]; then kill "$peer" 2>/dev/null || true; fi
   if [[ -n "$listener" ]]; then kill "$listener" 2>/dev/null || true; fi
+  if [[ -n "$ssh_listener" ]]; then kill "$ssh_listener" 2>/dev/null || true; fi
+  if [[ -n "$signer" ]]; then kill "$signer" 2>/dev/null || true; fi
   rm -rf -- "$fixture"
 }
 trap cleanup EXIT
 wait_for() {
   local test=$1 path=$2
-  for _ in {1..100}; do
+  for _ in {1..300}; do
     test "$test" "$path" && return 0
     sleep .05
   done
   printf 'Timed out waiting for fixture state %s\n' "${path##*/}" >&2
   return 1
+}
+
+configure_ssh() {
+  local ssh_user ssh_uid ssh_shell key
+  IFS=: read -r ssh_user _ ssh_uid _ _ _ ssh_shell < <(getent passwd "${SUDO_USER:-1000}")
+  [[ "$ssh_user" =~ ^[a-z_][a-z0-9_-]*$ && $ssh_uid -gt 0 && -x "$ssh_shell" ]]
+  grep -Fxq -- "$ssh_shell" /etc/shells
+  chmod 0711 "$fixture"
+  chown "$ssh_uid" "$fixture/request.sock"
+  chmod 0600 "$fixture/request.sock"
+  printf 'recovery-fixture\n' >"$fixture/principals"
+  chmod 0644 "$fixture/principals" "$fixture/agent-session.sh"
+  for key in host issuer caller; do
+    ssh-keygen -q -t ed25519 -N '' -f "$fixture/$key"
+  done
+  ssh-keygen -q -s "$fixture/issuer" -I wrong -n other-fixture -V -1m:+5m "$fixture/caller.pub"
+  mv "$fixture/caller-cert.pub" "$fixture/wrong-cert.pub"
+  ssh-keygen -q -s "$fixture/issuer" -I expired -n recovery-fixture -V -10m:-5m "$fixture/caller.pub"
+  mv "$fixture/caller-cert.pub" "$fixture/expired-cert.pub"
+  ssh-keygen -q -s "$fixture/issuer" -I recovery -n recovery-fixture -V -1m:+5m "$fixture/caller.pub"
+  rm -- "$fixture/issuer"
+  printf 'platform-recovery %s\n' "$(<"$fixture/host.pub")" >"$fixture/known_hosts"
+  printf 'platform-recovery %s\n' "$(<"$fixture/issuer.pub")" >"$fixture/wrong_known_hosts"
+
+  {
+    printf 'HostKey %s/host\nPidFile %s/sshd.pid\n' "$fixture" "$fixture"
+    sed -e 's/^ListenAddress .*/ListenAddress 10.76.0.1/' \
+      -e "s/^AllowUsers .*/AllowUsers $ssh_user/" \
+      -e "s|/etc/platform-recovery/agent-ca.pub|$fixture/issuer.pub|" \
+      -e "s|/etc/platform-recovery/agent.principals|$fixture/principals|" \
+      -e "s|/etc/platform-recovery/agent-session.sh|$fixture/agent-session.sh|" "$examples/agent-sshd.conf"
+  } >"$fixture/sshd.conf"
+  sed -e 's/^  HostName .*/  HostName 10.76.0.1/' \
+    -e "s/^  User .*/  User $ssh_user/" \
+    -e "s|/etc/platform-recovery-agent/known_hosts|$fixture/known_hosts|" \
+    -e "s|/etc/platform-recovery-agent/trigger.pub|$fixture/caller.pub|" \
+    -e "s|/run/platform-recovery-agent/|$fixture/|" \
+    -e 's/trigger-cert.pub/caller-cert.pub/' "$examples/agent-ssh.conf" >"$fixture/ssh_config"
+
+  ip netns exec caller /usr/bin/ssh-agent -D -a "$fixture/identity.sock" >"$fixture/signer.log" 2>&1 &
+  signer=$!
+  wait_for -S "$fixture/identity.sock"
+  SSH_AUTH_SOCK="$fixture/identity.sock" ssh-add -q -k "$fixture/caller"
+  rm -- "$fixture/caller"
+  ip netns exec runner /usr/sbin/sshd -D -e -f "$fixture/sshd.conf" >"$fixture/sshd.log" 2>&1 &
+  ssh_listener=$!
+  wait_for -f "$fixture/sshd.pid"
+}
+
+ssh_refuses() {
+  local code=0
+  timeout 10s ip netns exec caller ssh -F "$fixture/ssh_config" "$@" platform-recovery \
+    <"$fixture/request" >"$fixture/ssh.stdout" 2>"$fixture/ssh.stderr" || code=$?
+  [[ "$code" == 255 && ! -s "$fixture/ssh.stdout" && ! -e "$fixture/provider-writes" ]]
 }
 
 mkdir -- "$fixture/install" "$fixture/install/scripts" "$fixture/config"
@@ -48,7 +112,7 @@ if ! flock -n 9; then
 fi
 if [[ ! -e "$fixture/completed" ]]; then
   printf 'create\n' >>"$fixture/provider-writes"
-  for _ in {1..100}; do
+  for _ in {1..600}; do
     [[ -e "$fixture/resume" ]] && break
     sleep .05
   done
@@ -78,15 +142,37 @@ done
 
 generation=$(printf '%064d' 1)
 printf '%s\n' "$generation" >"$fixture/request"
-request() { timeout 10s bash "$fixture/agent-session.sh" <"$fixture/request"; }
-if result=$(printf 'invalid\n' | bash "$fixture/agent-session.sh"); then exit 1; fi
+relay=(bash "$fixture/agent-session.sh")
+disconnect=("$netcat" -N -U "$fixture/request.sock")
+if [[ "$wireguard" == yes ]]; then
+  configure_ssh
+  ssh_refuses -o "UserKnownHostsFile=$fixture/wrong_known_hosts"
+  grep -Fq 'Host key verification failed' "$fixture/ssh.stderr"
+  for certificate in wrong expired; do
+    # Use the same signer with only the candidate certificate available.
+    mv "$fixture/caller-cert.pub" "$fixture/valid-cert.pub"
+    cp "$fixture/$certificate-cert.pub" "$fixture/caller-cert.pub"
+    ssh_refuses
+    grep -Fq 'Permission denied (publickey)' "$fixture/ssh.stderr"
+    mv "$fixture/valid-cert.pub" "$fixture/caller-cert.pub"
+  done
+  ssh_refuses -W 10.76.0.1:2222
+  grep -Fq 'administratively prohibited' "$fixture/ssh.stderr"
+  if ip netns exec target "$netcat" -z -w 2 10.76.0.1 2222 ||
+    ip netns exec caller "$netcat" -z -w 2 198.51.100.1 2222; then exit 1; fi
+  printf 'Private SSH rejected the wrong host key, invalid certificates, forwarding and direct access.\n'
+  relay=(ip netns exec caller ssh -F "$fixture/ssh_config" platform-recovery)
+  disconnect=("${relay[@]}")
+fi
+request() { timeout 10s "${relay[@]}" <"$fixture/request"; }
+if result=$(printf 'invalid\n' | timeout 10s "${relay[@]}"); then exit 1; fi
 [[ "$result" == "$invalid" ]]
 # One byte beyond the valid frame exercises the size limit without leaving
 # unread input for the socket to discard when the worker closes.
 [[ $(printf '%s\nx' "$generation" | "$netcat" -N -U "$fixture/request.sock") == "$result" ]]
 [[ ! -e "$fixture/provider-writes" ]]
 
-"$netcat" -N -U "$fixture/request.sock" <"$fixture/request" >/dev/null &
+"${disconnect[@]}" <"$fixture/request" >/dev/null &
 peer=$!
 wait_for -s "$fixture/provider-writes"
 kill "$peer"

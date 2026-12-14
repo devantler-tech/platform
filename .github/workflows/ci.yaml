@@ -202,6 +202,7 @@ jobs:
       pull-requests: read # detect changed files
     outputs:
       k8s: ${{ steps.filter.outputs.k8s }}
+      recovery_transport: ${{ steps.filter.outputs.recovery_transport }}
       bridge_validation: ${{ steps.filter.outputs.bridge_validation }}
       talos: ${{ steps.filter.outputs.talos }}
       queue_receipt: ${{ steps.queue-receipt.outputs.receipt }}
@@ -884,6 +885,14 @@ jobs:
               # push-to-main gate: TestAuthorizationGateRunsOnPushToMain guards it,
               # and that test only runs when this filter matches.
               - '.github/workflows/validate-main.yaml'
+            recovery_transport:
+              - '.github/workflows/ci.yaml'
+              - 'docs/dr/examples/independent-recovery/**'
+              - 'scripts/recovery-request.sh'
+              - 'scripts/recovery-runner-kit.sh'
+              - 'scripts/tests/test-recovery-runner-kit.sh'
+              - 'scripts/tests/test-recovery-runner-transport.sh'
+              - 'scripts/tests/test-recovery-gateway.sh'
             bridge_validation:
               - 'scripts/run-ksail-prod.sh'
               - 'scripts/use-prod-stable-api-endpoint.sh'
@@ -2282,6 +2291,8 @@ jobs:
 
       - name: 🔐 Validate independent recovery generation
         if: needs.changes.outputs.k8s == 'true'
+        env:
+          RECOVERY_TRANSPORT_CHANGED: ${{ needs.changes.outputs.recovery_transport }}
         run: |
           shellcheck scripts/recovery-capsule.sh scripts/recovery-request.sh scripts/dispatch-recovery.sh \
             scripts/collect-recovery-source.sh scripts/tests/test-collect-recovery-source.sh scripts/tests/fixtures/recovery-source/{aws,kopia} \
@@ -2309,7 +2320,14 @@ jobs:
           fixture=$(mktemp -d)
           trap 'rm -rf -- "$fixture"' EXIT
           bash scripts/tests/test-recovery-runner-kit.sh "$fixture/runner-kit"
-          RECOVERY_TEST_RUNTIME_ROOT="$fixture/runner-kit" bash scripts/tests/test-recovery-runner-transport.sh
+          if [[ "$RECOVERY_TRANSPORT_CHANGED" != false ]]; then
+            sudo -n apt-get update -qq
+            sudo -n apt-get install -y --no-install-recommends wireguard-tools nftables openssh-server netcat-openbsd
+            sudo -n env "RECOVERY_TEST_RUNTIME_ROOT=$fixture/runner-kit" RECOVERY_TEST_NETCAT=/usr/bin/nc.openbsd \
+              bash scripts/tests/test-recovery-gateway.sh
+          else
+            RECOVERY_TEST_RUNTIME_ROOT="$fixture/runner-kit" bash scripts/tests/test-recovery-runner-transport.sh
+          fi
           printf 'Filename Type Size Used Priority\n' >"$fixture/swaps"
           printf '|/synthetic-recovery-collector\n' >"$fixture/core-pattern"
           sudo -n unshare --mount --propagation private /bin/bash -s -- "$fixture" "$(id -un)" "$PATH" <<'LINUX_FIXTURE'

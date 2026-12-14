@@ -661,12 +661,16 @@ before another attempt. [Hetzner regular-performance plans](https://www.hetzner.
 
 Run the [gateway fixture](../../scripts/tests/test-recovery-gateway.sh)
 on an isolated Linux test host with WireGuard, nftables, iproute2,
-iputils, jq, curl and systemd-socket-activate. It uses root to create
-private namespaces and synthetic peers. The temporary keys and host
-settings are confined to those namespaces. The fixture checks that a
-separate caller peer reaches only the runner's trigger port, the target
-cannot reach that port, and Talos bootstrap traffic still works. For
-provider acceptance, use the actual authorized caller runtime, machine
+iputils, jq, curl, OpenSSH, OpenBSD netcat and systemd-socket-activate.
+Run it with `sudo` from an unprivileged account with a login shell. The
+fixture creates private namespaces and keeps the synthetic keys in private
+memory-backed storage. It verifies the caller's pinned runner key and
+short-lived signer,
+rejects an expired certificate, an unapproved principal and SSH forwarding,
+and checks that the target cannot reach the trigger port. It disconnects and
+replays the digest over SSH and checks that only one simulated provider
+write occurred. CI repeats this test when the transport inputs change.
+For provider acceptance, use the actual authorized caller runtime, machine
 certificate and pinned runner host key. Send the first request after a
 quiet period, then reconnect and send the same digest without installing a
 new permit. Record the safe status and show that replay never starts a
@@ -1728,14 +1732,16 @@ The Linux WireGuard fixture reached a synthetic Talos maintenance API
 before the node had a default route. After adding the route it reached
 the registry and the approved provider endpoint. It refused another
 private port, an unapproved HTTPS destination and SMTP. A separate caller
-peer reached the synthetic listener on TCP 2222 after the runner initiated
-the tunnel. The caller could reach neither the registry nor the target API.
-The target and the public path could not reach the trigger, and the gateway
-dropped a packet to WireGuard from an unapproved public source. The signed
-bootstrap fixture refused a wrong tunnel route and an unreachable gateway
-before provider contact. It held a mismatched Kubernetes endpoint before
-credential issuance. Talos 1.13.12 accepted the rendered network profile
-for both roles in strict cloud-mode validation.
+peer authenticated to the pinned OpenSSH listener on TCP 2222 after the
+runner initiated the tunnel. It sent the digest to the socket-activated
+worker and replayed the same receipt after disconnect, with a single
+simulated provider write. The caller could reach neither the registry nor
+the target API. The target and the public path could not reach the trigger,
+and the gateway dropped a packet to WireGuard from an unapproved public
+source. The signed bootstrap fixture refused a wrong tunnel route and an
+unreachable gateway before provider contact. It held a mismatched Kubernetes
+endpoint before credential issuance. Talos 1.13.12 accepted the rendered
+network profile for both roles in strict cloud-mode validation.
 Keep the existing paths available while the owners review and approve these
 remaining checks.
 

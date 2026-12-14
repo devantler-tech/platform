@@ -108,13 +108,13 @@ BASH
 ip netns exec target systemd-socket-activate --listen=10.77.0.9:50000 --listen=10.77.0.9:50001 \
   --accept --inetd /bin/bash "$fixture/respond.sh" >"$fixture/target.log" 2>&1 &
 target_listener=$!
-ip netns exec runner systemd-socket-activate --listen=10.76.0.1:2222 --listen=10.76.0.1:443 --listen=10.76.0.1:25 \
+ip netns exec runner systemd-socket-activate --listen=10.76.0.1:443 --listen=10.76.0.1:25 \
   --listen=203.0.113.70:443 --listen=203.0.113.71:443 --accept --inetd \
   /bin/bash "$fixture/respond.sh" >"$fixture/runner.log" 2>&1 &
 runner_listener=$!
 trap 'kill "$target_listener" "$runner_listener" 2>/dev/null || true' EXIT
 for _ in {1..100}; do
-  if [[ $(in_host runner ss -H -ltn | wc -l) -eq 5 && $(in_host target ss -H -ltn | wc -l) -eq 2 ]]; then break; fi
+  if [[ $(in_host runner ss -H -ltn | wc -l) -eq 4 && $(in_host target ss -H -ltn | wc -l) -eq 2 ]]; then break; fi
   sleep .05
 done
 fetch() {
@@ -122,8 +122,7 @@ fetch() {
   shift 2
   in_host "$host" curl --disable --silent --fail --noproxy '*' --max-time 2 "$@" "http://$endpoint"
 }
-[[ $(fetch caller 10.76.0.1:2222) == synthetic ]]
-if fetch caller 10.76.0.1:443 || fetch caller 10.77.0.9:50000 || fetch caller 198.51.100.1:2222; then exit 1; fi
+if fetch caller 10.76.0.1:443 || fetch caller 10.77.0.9:50000; then exit 1; fi
 probe_gid=$(id -g nobody)
 in_host runner sysctl -qw "net.ipv4.ping_group_range=$probe_gid $probe_gid"
 in_host runner runuser -u nobody -- setpriv --no-new-privs \
@@ -132,5 +131,7 @@ in_host runner runuser -u nobody -- setpriv --no-new-privs \
 if fetch runner 10.77.0.9:50001 --interface 10.76.0.1; then exit 1; fi
 ip -n target route add default via 10.77.0.1 dev target-nic
 [[ $(fetch target 10.76.0.1:443) == synthetic && $(fetch target 203.0.113.70:443) == synthetic ]]
-if fetch target 203.0.113.71:443 || fetch target 10.76.0.1:25 || fetch target 10.76.0.1:2222; then exit 1; fi
+if fetch target 203.0.113.71:443 || fetch target 10.76.0.1:25; then exit 1; fi
+mkdir -m 0755 /run/sshd
+bash "$root/scripts/tests/test-recovery-runner-transport.sh" --wireguard
 printf 'WireGuard admitted only the private caller trigger, maintenance traffic and approved target egress.\n'
