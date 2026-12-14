@@ -12,6 +12,6 @@ kind: Provider
 metadata:
   name: devantler-tech-provider-cloudflare
 spec:
-  package: ghcr.io/devantler-tech/provider-cloudflare:v1.2.0
+  package: ghcr.io/devantler-tech/provider-cloudflare:v1.3.0
   runtimeConfigRef:
     name: provider-cloudflare
