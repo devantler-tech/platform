@@ -217,14 +217,6 @@ spec:
           identities:
             - issuer: https://token.actions.githubusercontent.com
               subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kagent-claude-harness\.yaml@refs/heads/main$
-    # The automated company sender has its own main-only publisher. Its
-    # signature cannot satisfy any other image class (platform#5400).
-    - name: publishmailsubmission
-      cosign:
-        keyless:
-          identities:
-            - issuer: https://token.actions.githubusercontent.com
-              subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-mail-submission\.yaml@refs/heads/main$
     - name: publishalertpublisher
       cosign:
         keyless:
@@ -358,9 +350,6 @@ spec:
           image != 'ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate' &&
           !image.startsWith('ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate:') &&
           !image.startsWith('ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@') &&
-          image != 'ghcr.io/devantler-tech/platform-mail-submission' &&
-          !image.startsWith('ghcr.io/devantler-tech/platform-mail-submission:') &&
-          !image.startsWith('ghcr.io/devantler-tech/platform-mail-submission@') &&
           image != 'ghcr.io/devantler-tech/platform-alert-publisher' &&
           !image.startsWith('ghcr.io/devantler-tech/platform-alert-publisher:') &&
           !image.startsWith('ghcr.io/devantler-tech/platform-alert-publisher@') &&
@@ -428,17 +417,6 @@ spec:
         .all(e, e > 0)
       message: >-
         kagent portfolio memory image requires its reviewed main-branch signature
-    - expression: |-
-        (images.containers + images.initContainers + images.ephemeralContainers)
-        .filter(image,
-          image == 'ghcr.io/devantler-tech/platform-mail-submission' ||
-          image.startsWith('ghcr.io/devantler-tech/platform-mail-submission:') ||
-          image.startsWith('ghcr.io/devantler-tech/platform-mail-submission@'))
-        .map(image, verifyImageSignatures(image, [attestors.publishmailsubmission]))
-        .all(e, e > 0)
-      message: >-
-        automated mail sender image is not signed by its main-only publisher;
-        other first-party images retain their existing signer.
     - expression: |-
         (images.containers + images.initContainers + images.ephemeralContainers)
         .filter(image,

@@ -85,7 +85,7 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 	retirementPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-longhorn-v1-retirement.yaml@refs/heads/main"
 	v2Publisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-longhorn-v2-only.yaml@refs/heads/main"
 	fioPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-longhorn-fio.yaml@refs/heads/main"
-	senderPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-mail-submission.yaml@refs/heads/main"
+	retiredSenderPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-mail-submission.yaml@refs/heads/main"
 	alertPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-alert-publisher.yaml@refs/heads/main"
 	memoryPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-kagent-claude-harness.yaml@refs/heads/main"
 	tests := []struct {
@@ -128,7 +128,7 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 		{"ghcr.io/devantler-tech/platform-kagent-portfolio-memory", "publishkagentmemory", memoryPublisher},
 		{"ghcr.io/devantler-tech/platform-kagent-portfolio-memory-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-kagent-portfolio-memory/helper", "publishapp", appPublisher},
-		{"ghcr.io/devantler-tech/platform-mail-submission", "publishmailsubmission", senderPublisher},
+		{"ghcr.io/devantler-tech/platform-mail-submission", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-mail-submission-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-mail-submission/helper", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-alert-publisher", "publishalertpublisher", alertPublisher},
@@ -187,7 +187,7 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 						{"dex signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-dex-security-image.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishdexsecurity"},
 						{"kagent signer", "https://github.com/devantler-tech/platform/.github/workflows/publish-kagent-controller.yaml@refs/heads/main", githubIssuer, fixture.attestor == "" || fixture.attestor == "publishkagentcontroller"},
 						{"kagent memory signer", memoryPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishkagentmemory"},
-						{"automated sender signer", senderPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishmailsubmission"},
+						{"retired mail submission signer", retiredSenderPublisher, githubIssuer, fixture.attestor == ""},
 						{"mail alert publisher signer", alertPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishalertpublisher"},
 						{"wrong ref", strings.Split(fixture.subject, "@")[0] + "@refs/heads/other", githubIssuer, fixture.attestor == ""},
 						{"wrong repository", strings.Replace(fixture.subject, "devantler-tech/", "other-owner/", 1), githubIssuer, fixture.attestor == ""},
