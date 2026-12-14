@@ -26,8 +26,10 @@ data:
     `http://github-upstream.kagent-credentials.svc.cluster.local:8082` with curl,
     passing `Authorization: Bearer kagent-credential-injected`. It lets only
     `GET /user` and `POST /repos/devantler-tech/<repo>/issues/<number>/comments`
-    through, and only a body of exactly `{"body": "<text>"}` built with jq whose
-    text begins with your disclosure line; it refuses everything else. Verify
+    through. Generate the standard comment with the monorepo's
+    `.claude/scripts/review-request-comment.sh` at the current head, without a
+    focus suffix, and wrap it in `{"body": "<text>"}` with jq. The route refuses
+    general comments, bare triggers and added prose. Verify
     `/user` reports `devantler` before the first comment. This acts as
     `devantler`, not Botantler. Never use it as an automatic fallback or follow
     redirects with the credential. Normal `gh` and Git over HTTPS still use
