@@ -101,10 +101,10 @@ func (d historicalRootDestination) observe(ctx context.Context, c client) (recov
 	return isolation.observe(ctx, c, pod, policy, a.run, a.node)
 }
 
-func (d historicalRootDestination) stage(ctx context.Context, c client, binding, digest string,
+func (d historicalRootDestination) stage(ctx context.Context, c client, proof historicalRootArchiveProof,
 	bind func(context.Context) (historicalRootTargets, error), files longhorninventory.Files,
 ) error {
-	if !commandContextActive(ctx) {
+	if !commandContextActive(ctx) || !proof.valid() {
 		return errHistoricalRootStage
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
@@ -113,7 +113,7 @@ func (d historicalRootDestination) stage(ctx context.Context, c client, binding,
 	if err != nil {
 		return errHistoricalRootStage
 	}
-	return streamHistoricalRootStage(ctx, binding, digest, bind,
+	return streamHistoricalRootStage(ctx, proof.Binding, proof.Digest, bind,
 		func(ctx context.Context, target historicalRootTarget, w io.Writer) (string, error) {
 			native := longhorninventory.Native{API: files, Target: target.Address}
 			return native.StageHistoricalRoot(ctx, target.File, w)
@@ -124,7 +124,7 @@ func (d historicalRootDestination) stage(ctx context.Context, c client, binding,
 			if err != nil || !ready(valueObject(pod, "status")) || text(pod, "status", "phase") != "Running" {
 				return nil, errHistoricalRootStage
 			}
-			output, err := executeReader(ctx, input, "kubectl", historicalRootStageArgs(a.scope(), binding, digest)...)
+			output, err := executeReader(ctx, input, "kubectl", historicalRootStageArgs(a.scope(), proof.Binding, proof.Digest)...)
 			if err != nil {
 				return nil, errHistoricalRootStage
 			}

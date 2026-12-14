@@ -79,7 +79,12 @@ func TestHistoricalRootDestinationRefusesChangedReceiverBeforeOpeningPod(t *test
 		return historicalRootTargets{}, errors.New("unexpected source observation")
 	}
 	digest := strings.Repeat("b", 64)
-	if err := d.stage(t.Context(), c, digest, digest, bind, nil); !errors.Is(err, errHistoricalRootStage) || seen != 2 {
+	proof := historicalRootArchiveProof{Run: "12345", Source: a.source, Job: "67890", Digest: digest}
+	if err := d.stage(t.Context(), c, proof, bind, nil); !errors.Is(err, errHistoricalRootStage) || seen != 0 {
+		t.Fatalf("unbound proof gave err = %v after %d requests", err, seen)
+	}
+	proof.Binding = historicalCommitment(historicalRootLookup, historicalRootPlan, proof.Run, proof.Source, proof.Job, proof.Digest)
+	if err := d.stage(t.Context(), c, proof, bind, nil); !errors.Is(err, errHistoricalRootStage) || seen != 2 {
 		t.Fatalf("changed script gave err = %v after %d requests", err, seen)
 	}
 }
