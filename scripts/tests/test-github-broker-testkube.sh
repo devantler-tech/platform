@@ -34,8 +34,9 @@ test -s "$scratch/prod-roots"
 while read -r path; do
   kubectl kustomize "k8s/$path" >"$scratch/prod-layer.yaml"
   rendered_suite=$(yq -N '
-    select(.metadata.namespace == "testkube" and
-      (.metadata.name == "github-broker-smoke" or .metadata.name == "platform-github-broker-e2e")) | .metadata.name
+    select((.metadata.namespace == "testkube" and
+      (.metadata.name == "github-broker-smoke" or .metadata.name == "platform-github-broker-e2e")) or
+      (.kind == "ConfigMap" and .data."github-broker-smoke.sh" != null)) | .metadata.name
   ' "$scratch/prod-layer.yaml")
   if [[ -n "$rendered_suite" ]]; then
     printf 'The hosted broker suite unexpectedly renders in production layer %s\n' "$path" >&2
