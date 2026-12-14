@@ -12,7 +12,7 @@ import (
 
 func TestSelectedMetadataOnly(t *testing.T) {
 	targets, entries := sample()
-	for _, name := range []string{"normal", "preferred-version duplicate", "conflict", "symlink", "missing", "corrupt"} {
+	for _, name := range []string{"normal", "preferred-version duplicate", "data mover omits transient CSI objects", "conflict", "symlink", "missing", "missing bound content", "corrupt"} {
 		t.Run(name, func(t *testing.T) {
 			input := append([]member(nil), entries...)
 			switch name {
@@ -28,13 +28,22 @@ func TestSelectedMetadataOnly(t *testing.T) {
 				input[0].symlink = true
 			case "missing":
 				input = input[1:]
+			case "missing bound content":
+				input = append(input[:2], input[3:]...)
+			case "data mover omits transient CSI objects":
+				input = nil
+				for _, item := range entries {
+					if strings.HasPrefix(item.name, "resources/persistentvolumeclaims/") {
+						input = append(input, item)
+					}
+				}
 			}
 			archive := makeArchive(t, input)
 			if name == "corrupt" {
 				archive[len(archive)-5] ^= 0xff
 			}
 			got, err := readSelected(bytes.NewReader(archive), targets)
-			if name != "normal" && name != "preferred-version duplicate" {
+			if name != "normal" && name != "preferred-version duplicate" && name != "data mover omits transient CSI objects" {
 				if err == nil {
 					t.Fatal("wrong archive was accepted")
 				}
@@ -42,6 +51,13 @@ func TestSelectedMetadataOnly(t *testing.T) {
 			}
 			if err != nil || len(got.Claims) != 4 || len(got.Snapshots) != 4 || len(got.Contents) != 4 {
 				t.Fatalf("complete metadata did not qualify: %v", err)
+			}
+			if name == "data mover omits transient CSI objects" {
+				for i := range got.Snapshots {
+					if got.Snapshots[i].Kind != "" || got.Contents[i].Status.SnapshotHandle != "" {
+						t.Fatal("omitted CSI objects yielded snapshot provenance")
+					}
+				}
 			}
 			data, _ := json.Marshal(got)
 			if bytes.Contains(data, []byte("discard-me")) {

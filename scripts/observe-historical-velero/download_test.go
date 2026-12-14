@@ -151,11 +151,16 @@ func TestEvidenceChecksTheExactMover(t *testing.T) {
 	scope := nativeScope{Transfers: []selected{{
 		Target:   target{PVC: "claim", Namespace: "fixture", Snapshot: "snapshot"},
 		ClaimUID: "original-claim", Volume: "pvc-original", OperationID: "operation", MoverSnapshotID: "original-copy",
+		UploadName: "upload",
 	}}}
 	scope.Backup.Metadata.Name = "backup"
 	var pvc, vs, vsc resource
 	pvc.Metadata.UID = "original-claim"
 	pvc.Spec.VolumeName = "pvc-original"
+	pvc.Metadata.Labels = map[string]string{"velero.io/backup-name": "backup"}
+	pvc.Metadata.Annotations = map[string]string{uploadNameAnnotation: "velero/upload", snapshotNameAnnotation: "snapshot"}
+	vs.Kind = "VolumeSnapshot"
+	vsc.Kind = "VolumeSnapshotContent"
 	vs.Metadata.UID = "snapshot-uid"
 	vs.Metadata.Name = "snapshot"
 	vs.Metadata.Namespace = "fixture"
@@ -180,6 +185,19 @@ func TestEvidenceChecksTheExactMover(t *testing.T) {
 	if _, err := matchEvidence(archive, []backedVolume{info}, scope); err != nil {
 		t.Fatal(err)
 	}
+	archive.Snapshots[0] = resource{}
+	if _, err := matchEvidence(archive, []backedVolume{info}, scope); err == nil {
+		t.Fatal("detached content without its snapshot was accepted")
+	}
+	archive.Contents[0] = resource{}
+	if _, err := matchEvidence(archive, []backedVolume{info}, scope); err != nil {
+		t.Fatal("the data mover archive should qualify its specific upload without CSI objects")
+	}
+	archive.Claims[0].Metadata.Annotations[uploadNameAnnotation] = "velero/other"
+	if _, err := matchEvidence(archive, []backedVolume{info}, scope); err == nil {
+		t.Fatal("an archived PVC that named another upload was accepted")
+	}
+	archive.Claims[0].Metadata.Annotations[uploadNameAnnotation] = "velero/upload"
 	info.SnapshotDataMovementInfo.SnapshotHandle = "other-copy"
 	if _, err := matchEvidence(archive, []backedVolume{info}, scope); err == nil {
 		t.Fatal("unrelated mover snapshot was accepted")

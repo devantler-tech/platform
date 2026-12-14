@@ -54,15 +54,16 @@ type backedVolume struct {
 }
 
 type observation struct {
-	SourceSHA       string         `json:"sourceSHA"`
-	BackupName      string         `json:"backupName"`
-	BackupUID       string         `json:"backupUID"`
-	Expiration      time.Time      `json:"expiration"`
-	Archive         resources      `json:"archive"`
-	BackedVolumes   []backedVolume `json:"backedVolumes"`
-	NativeTransfers []selected     `json:"nativeTransfers"`
-	StorageWrites   int            `json:"storageWrites"`
-	RestoreVerified bool           `json:"restoreVerified"`
+	SourceSHA          string         `json:"sourceSHA"`
+	BackupName         string         `json:"backupName"`
+	BackupUID          string         `json:"backupUID"`
+	Expiration         time.Time      `json:"expiration"`
+	Archive            resources      `json:"archive"`
+	BackedVolumes      []backedVolume `json:"backedVolumes"`
+	NativeTransfers    []selected     `json:"nativeTransfers"`
+	ArchivedCSIHandles int            `json:"archivedCSIHandles"`
+	StorageWrites      int            `json:"storageWrites"`
+	RestoreVerified    bool           `json:"restoreVerified"`
 }
 
 func ownedRequest(found downloadRequest, name, run string, requested downloadTarget) bool {
@@ -211,16 +212,11 @@ func matchEvidence(archive resources, infos []backedVolume, scope nativeScope) (
 	result := make([]backedVolume, 0, len(scope.Transfers))
 	for i, current := range scope.Transfers {
 		pvc, vs, vsc := archive.Claims[i], archive.Snapshots[i], archive.Contents[i]
-		handle := vsc.Status.SnapshotHandle
-		annotation := vs.Metadata.Annotations["velero.io/csi-volumesnapshot-handle"]
 		if pvc.Metadata.UID != current.ClaimUID || pvc.Spec.VolumeName != current.Volume ||
-			vs.Spec.Source.PersistentVolumeClaimName != current.Target.PVC ||
-			vs.Metadata.Labels["velero.io/backup-name"] != scope.Backup.Metadata.Name ||
-			vs.Metadata.UID == "" || vsc.Spec.VolumeSnapshotRef.UID != vs.Metadata.UID ||
-			vsc.Spec.VolumeSnapshotRef.Namespace != vs.Metadata.Namespace || vsc.Spec.VolumeSnapshotRef.Name != vs.Metadata.Name ||
-			vsc.Spec.Driver != longhornDriver || vsc.Spec.Source.VolumeHandle != current.Volume ||
-			vs.Status.ReadyToUse == nil || !*vs.Status.ReadyToUse || vsc.Status.ReadyToUse == nil || !*vsc.Status.ReadyToUse ||
-			!qualifiedSnapshotHandle(handle, current.Volume) || (annotation != "" && annotation != handle) {
+			pvc.Metadata.Labels["velero.io/backup-name"] != scope.Backup.Metadata.Name ||
+			pvc.Metadata.Annotations[uploadNameAnnotation] != "velero/"+current.UploadName ||
+			pvc.Metadata.Annotations[snapshotNameAnnotation] != current.Target.Snapshot ||
+			!validArchivedCSI(vs, vsc, current, scope.Backup.Metadata.Name) {
 			return nil, held
 		}
 		count := 0
@@ -242,6 +238,22 @@ func matchEvidence(archive resources, infos []backedVolume, scope nativeScope) (
 		}
 	}
 	return result, nil
+}
+
+func validArchivedCSI(vs, vsc resource, current selected, backupName string) bool {
+	if vs.Kind == "" && vsc.Kind == "" {
+		return true
+	}
+	handle := vsc.Status.SnapshotHandle
+	annotation := vs.Metadata.Annotations["velero.io/csi-volumesnapshot-handle"]
+	return vs.Kind == "VolumeSnapshot" && vsc.Kind == "VolumeSnapshotContent" &&
+		vs.Spec.Source.PersistentVolumeClaimName == current.Target.PVC &&
+		vs.Metadata.Labels["velero.io/backup-name"] == backupName &&
+		vs.Metadata.UID != "" && vsc.Spec.VolumeSnapshotRef.UID == vs.Metadata.UID &&
+		vsc.Spec.VolumeSnapshotRef.Namespace == vs.Metadata.Namespace && vsc.Spec.VolumeSnapshotRef.Name == vs.Metadata.Name &&
+		vsc.Spec.Driver == longhornDriver && vsc.Spec.Source.VolumeHandle == current.Volume &&
+		vs.Status.ReadyToUse != nil && *vs.Status.ReadyToUse && vsc.Status.ReadyToUse != nil && *vsc.Status.ReadyToUse &&
+		qualifiedSnapshotHandle(handle, current.Volume) && (annotation == "" || annotation == handle)
 }
 
 func qualifiedSnapshotHandle(handle, volume string) bool {
@@ -294,6 +306,13 @@ func observe(ctx context.Context, call kubeCall, request input, run string) (obs
 	if err != nil || !reflect.DeepEqual(scope, after) {
 		return observation{}, errors.New("the backup, object store or retained transfer identities changed")
 	}
+	archivedHandles := 0
+	for _, content := range archive.Contents {
+		if content.Status.SnapshotHandle != "" {
+			archivedHandles++
+		}
+	}
 	return observation{BackupName: scope.Backup.Metadata.Name, BackupUID: scope.Backup.Metadata.UID,
-		Expiration: scope.Backup.Status.Expiration, Archive: archive, BackedVolumes: qualified, NativeTransfers: scope.Transfers}, nil
+		Expiration: scope.Backup.Status.Expiration, Archive: archive, BackedVolumes: qualified,
+		NativeTransfers: scope.Transfers, ArchivedCSIHandles: archivedHandles}, nil
 }

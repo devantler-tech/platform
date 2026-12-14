@@ -135,6 +135,7 @@ type selected struct {
 	VolumeUID       string
 	LonghornUID     string
 	UploadUID       string
+	UploadName      string
 	OperationID     string
 	MoverSnapshotID string
 }
@@ -292,7 +293,8 @@ func verifyTransfer(ctx context.Context, call kubeCall, parent backup, upload da
 		return selected{}, held
 	}
 	return selected{Target: selection, ClaimUID: pvcUID, Volume: volumeName, VolumeUID: pv.Metadata.UID,
-		LonghornUID: lh.Metadata.UID, UploadUID: upload.Metadata.UID, OperationID: operation, MoverSnapshotID: upload.Status.SnapshotID}, nil
+		LonghornUID: lh.Metadata.UID, UploadUID: upload.Metadata.UID, UploadName: upload.Metadata.Name,
+		OperationID: operation, MoverSnapshotID: upload.Status.SnapshotID}, nil
 }
 
 func main() {

@@ -19,6 +19,10 @@ const maxInflated = 256 << 20
 const maxMembers = 250000
 
 var dnsName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$`)
+
+const uploadNameAnnotation = "velero.io/data-upload-name"
+const snapshotNameAnnotation = "velero.io/volume-snapshot-name"
+
 var archiveMembers = map[string][]string{
 	"":                       {"apiVersion", "kind", "metadata", "spec", "status"},
 	"metadata":               {"name", "namespace", "uid", "labels", "annotations"},
@@ -154,7 +158,7 @@ func readSelected(input io.Reader, targets []target) (resources, error) {
 			return result, errors.New("backup metadata population exceeds the scan bound")
 		}
 		for annotation := range record.Metadata.Annotations {
-			if annotation != "velero.io/csi-volumesnapshot-handle" {
+			if annotation != "velero.io/csi-volumesnapshot-handle" && annotation != uploadNameAnnotation && annotation != snapshotNameAnnotation {
 				delete(record.Metadata.Annotations, annotation)
 			}
 		}
@@ -183,10 +187,17 @@ func readSelected(input io.Reader, targets []target) (resources, error) {
 		snap, okSnapshot := records[key{"VolumeSnapshot", t.Namespace, t.Snapshot}]
 		contentKey := snap.Status.BoundVolumeSnapshotContentName
 		content, okContent := records[key{"VolumeSnapshotContent", "", contentKey}]
-		if !okPVC || !okSnapshot || !okContent || contentSeen[contentKey] {
-			return resources{}, errors.New("selected claim, snapshot or unique bound content is absent")
+		if !okPVC {
+			return resources{}, errors.New("selected archived claim is absent")
 		}
-		contentSeen[contentKey] = true
+		// Velero data-mover backups can omit both transient CSI objects. Keep
+		// the pair empty so that upload provenance cannot imply a CSI handle.
+		if okSnapshot {
+			if !okContent || contentSeen[contentKey] {
+				return resources{}, errors.New("selected archived snapshot has no unique bound content")
+			}
+			contentSeen[contentKey] = true
+		}
 		result.Claims = append(result.Claims, pvc)
 		result.Snapshots = append(result.Snapshots, snap)
 		result.Contents = append(result.Contents, content)
