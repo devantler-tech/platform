@@ -23,7 +23,7 @@ set -euo pipefail
 TALOS_VERSION="1.13.13"
 # SHA-256 of talosctl-linux-amd64 for the TALOS_VERSION above, from that
 # release's sha256sum.txt. UPDATE BOTH TOGETHER.
-TALOSCTL_SHA256="4ce4218764c24d6a6bd561097199b60ed8619db073792fce5b7cfce7fa8d12fc"
+TALOSCTL_SHA256="05221b13cfa84eb6da3c5438cdb50910ab7dd578250fc0e22f6fef20fdf462b2"
 
 asset_name="talosctl-linux-amd64"
 release_base="https://github.com/siderolabs/talos/releases/download/v${TALOS_VERSION}"
