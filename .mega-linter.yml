@@ -334,8 +334,7 @@ DISABLE_ERRORS_LINTERS:
   # jscpd (17): all in test files — scripts/validate-eks-ci-role-policy/main_test.go (#2777) and
   # two scripts/tests/*.py files that are themselves migration targets off Python (#2778).
   - COPYPASTE_JSCPD
-  # cspell (1616 after the exclusions below, from 8043): product, tool and hostname spellings that
-  # need a curated project dictionary rather than per-file fixes. Tracked by #2786.
+  # CSpell findings remain advisory while #2786 resolves misspellings and curates the project dictionary.
   - SPELL_CSPELL
 
 # ---------------------------------------------------------------------------------------------
@@ -343,6 +342,8 @@ DISABLE_ERRORS_LINTERS:
 # linters (checkov, trivy, jscpd) must be scoped through their own arguments instead.
 
 SPELL_CSPELL_FILTER_REGEX_EXCLUDE: (k8s/.*|\.agents/.*)
+# Suggestion generation exceeded the scan time limit. CSpell still reports each unknown word.
+SPELL_CSPELL_ARGUMENTS: --no-show-suggestions
 # The Hubble parser fixture is a captured index. Its relative asset links need the live Hubble UI.
 SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: (k8s/.*|\.agents/.*|(^|/)scripts/check-hubble-ui-streaming/testdata/frontend-v0\.13\.6-index\.html$)
 # approved-surface-history.md is frozen: history_frozen_test.go accepts only its recorded sha256,
