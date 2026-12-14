@@ -28,7 +28,7 @@ command -v yq >/dev/null 2>&1 || fail 'yq is required to read the Talos pin'
 # check_root <dir>: prints one line per finding; exits 0 clean, 1 findings, 2 unreadable.
 check_root() {
   local dir="$1" version notes paths hits findings=0
-  local file line text prev escaped
+  local file line text prev escaped comment
 
   version="$(yq -e '.spec.cluster.talos.version' "$dir/ksail.prod.yaml" 2>/dev/null)" || {
     echo "cannot read .spec.cluster.talos.version from $dir/ksail.prod.yaml"
@@ -79,6 +79,20 @@ check_root() {
     hit="${hit#*:}"
     line="${hit%%:*}"
     text="${hit#*:}"
+    # In a Go module file a version belongs to the module named on its line, so a requirement,
+    # exclusion, replacement or checksum for another module, or the go directive, does not name
+    # Talos even at the same number (#7699). A line naming siderolabs/talos, or a comment that
+    # names the version, is still checked below.
+    case "$file" in
+      go.mod | go.sum | */go.mod | */go.sum)
+        comment=''
+        [[ "$text" != *//* ]] || comment="${text#*//}"
+        if [[ "$text" != *github.com/siderolabs/talos* ]] &&
+          ! [[ "$comment" =~ (^|[^0-9.])v?${escaped}([^0-9]|$) ]]; then
+          continue
+        fi
+        ;;
+    esac
     # Moved by Renovate: a line its ksail.prod.yaml manager matches, an annotated line, or
     # the grouped machinery module.
     if [ "$file" = ksail.prod.yaml ] && [[ "$text" =~ ^[[:space:]]+version:[[:space:]]*v[0-9.]+([[:space:]]|$) ]]; then
@@ -167,6 +181,25 @@ printf 'v1.2.3\n' >"$scratch/untracked/scripts/scratch.yaml"
 git -C "$scratch/untracked" add -A
 git -C "$scratch/untracked" rm -q --cached scripts/scratch.yaml
 expect untracked 0 ''
+
+# Another Go module at the Talos version is not a Talos pin, in a nested module too: its
+# requirement, its checksums (one carrying `//` inside the hash) and the go directive (#7699).
+fixture other-module
+mkdir -p "$scratch/other-module/tools"
+printf 'module example.com/tools\n\ngo 1.2.3\n\nrequire example.com/sdk v1.2.3 // indirect\n' \
+  >"$scratch/other-module/tools/go.mod"
+printf 'example.com/sdk v1.2.3 h1:ab//cd=\nexample.com/sdk v1.2.3/go.mod h1:ef//gh=\n' \
+  >"$scratch/other-module/tools/go.sum"
+git -C "$scratch/other-module" add -A
+expect other-module 0 ''
+
+# A comment in a Go module file that names the Talos version is still a hand-moved pin.
+fixture module-comment
+mkdir -p "$scratch/module-comment/tools"
+printf 'module example.com/tools\n\n// Matches Talos v1.2.3.\nrequire example.com/sdk v1.0.0\n' \
+  >"$scratch/module-comment/tools/go.mod"
+git -C "$scratch/module-comment" add -A
+expect module-comment 1 'tools/go.mod:3 names Talos v1.2.3'
 
 fixture no-rule
 jq '.packageRules = []' "$scratch/no-rule/.github/renovate.json" >"$scratch/no-rule/renovate.json" &&
