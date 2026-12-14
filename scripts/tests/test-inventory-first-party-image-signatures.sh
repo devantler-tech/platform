@@ -535,7 +535,8 @@ check 'memory publisher cannot satisfy a lookalike repository' 1 'FAIL=1' "$RC" 
 # References to the former mail gateway use the ordinary app verifier.
 sender_repository='ghcr.io/devantler-tech/platform-mail-submission'
 retired_sender_identity='^https://github\.com/devantler-tech/platform/\.github/workflows/publish-mail-submission\.yaml@refs/heads/main$'
-for suffix in '' ':revision' "@$digest" ":revision@$digest"; do
+sender_digest="sha256:$(printf '%064d' 7)"
+for suffix in '' ':revision' "@$sender_digest" ":revision@$sender_digest"; do
   EXPECTED_ISSUER=https://token.actions.githubusercontent.com ACCEPT_SUBJECTS="$app_identity" PROBE_MAP='' \
     run "$sender_repository$suffix" "$real"
   check "former mail gateway uses the ordinary app verifier ($suffix)" 0 'PASS=1 FAIL=0 UNKNOWN=0' "$RC" "$OUT"
