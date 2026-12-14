@@ -49,6 +49,7 @@ type detachedV1Snapshot struct {
 	Bytes         int64
 	Encrypted     bool
 	Replicas      int
+	Layers        int
 }
 
 func bindDetachedV1Snapshot(source detachedV1SourceObjects, engines []object, snapshot object, name string) (detachedV1Snapshot, error) {

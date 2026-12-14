@@ -308,8 +308,8 @@ func main() {
 			os.Exit(1)
 		}
 		if replicaSnapshot {
-			fmt.Printf("DETACHED_V1_REPLICA_SNAPSHOT=OBSERVED phase=%s bytes=%d encrypted=%t copies=%d digest=%s writes=0\n",
-				receipt.Phase, receipt.Bytes, receipt.Encrypted, receipt.Replicas, receipt.Digest)
+			fmt.Printf("DETACHED_V1_REPLICA_SNAPSHOT=OBSERVED phase=%s bytes=%d encrypted=%t copies=%d layers=%d digest=%s writes=0\n",
+				receipt.Phase, receipt.Bytes, receipt.Encrypted, receipt.Replicas, receipt.Layers, receipt.Digest)
 			return
 		}
 		fmt.Printf("DETACHED_V1_SNAPSHOT=OBSERVED phase=%s bytes=%d encrypted=%t digest=%s writes=0\n",

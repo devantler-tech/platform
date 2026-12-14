@@ -8,7 +8,7 @@ import (
 func TestDetachedV1ReplicaSnapshotBindsStoppedIndependentCopies(t *testing.T) {
 	source, engine, snapshot, replicas, nodes := detachedV1ReplicaSnapshotFixture()
 	result, err := bindDetachedV1ReplicaSnapshot(source, []object{engine}, snapshot, detachedFixtureSnapshot, replicas, nodes)
-	if err != nil || result.Replicas != 3 || !retentionDigest.MatchString(result.Digest) {
+	if err != nil || result.Replicas != 3 || result.Layers != 1 || !retentionDigest.MatchString(result.Digest) {
 		t.Fatalf("replica receipt = %+v, error = %v", result, err)
 	}
 	replicas[0], replicas[2] = replicas[2], replicas[0]
@@ -20,6 +20,40 @@ func TestDetachedV1ReplicaSnapshotBindsStoppedIndependentCopies(t *testing.T) {
 	restarted, err := bindDetachedV1ReplicaSnapshot(source, []object{engine}, snapshot, detachedFixtureSnapshot, replicas, nodes)
 	if err != nil || restarted.Digest == result.Digest {
 		t.Fatalf("node reboot did not change the receipt: %+v, %v", restarted, err)
+	}
+}
+
+func TestDetachedV1ReplicaSnapshotBindsRemovedAncestor(t *testing.T) {
+	const root = "a22aa000-1111-2222-3333-0123456789ab"
+	source, engine, snapshot, replicas, nodes := detachedV1ReplicaSnapshotFixture()
+	snapshots := valueObject(engine, "status", "snapshots")
+	valueObject(snapshots, detachedFixtureSnapshot)["parent"] = root
+	valueObject(snapshot, "status")["parent"] = root
+	ancestor := object{"name": root, "created": "2026-06-17T00:02:03Z", "size": "4096", "usercreated": false,
+		"removed": true, "parent": "", "children": object{detachedFixtureSnapshot: true}}
+	snapshots[root] = ancestor
+	observe := func() (detachedV1Snapshot, error) {
+		return bindDetachedV1ReplicaSnapshot(source, []object{engine}, snapshot, detachedFixtureSnapshot, replicas, nodes)
+	}
+	twoLayers, err := observe()
+	if err != nil || twoLayers.Layers != 2 {
+		t.Fatalf("snapshot receipt = %+v, error = %v", twoLayers, err)
+	}
+	ancestor["size"] = "8192"
+	changed, err := observe()
+	if err != nil || changed.Digest == twoLayers.Digest {
+		t.Fatalf("ancestor change did not change the receipt: %+v, %v", changed, err)
+	}
+	ancestor["children"] = object{detachedFixtureSnapshot: false}
+	if _, err := observe(); err == nil {
+		t.Fatal("accepted a one-sided ancestry edge")
+	}
+	ancestor["children"] = object{detachedFixtureSnapshot: true}
+	ancestor["created"] = text(valueObject(snapshots, detachedFixtureSnapshot), "created")
+	ancestor["parent"] = detachedFixtureSnapshot
+	valueObject(snapshots, detachedFixtureSnapshot)["children"] = object{root: true}
+	if _, err := observe(); err == nil {
+		t.Fatal("accepted a cyclic snapshot chain")
 	}
 }
 
@@ -39,6 +73,9 @@ func TestDetachedV1ReplicaSnapshotRefusesAmbiguousCopies(t *testing.T) {
 		}},
 		{"active copy service", func(_ object, replicas, _ []object) {
 			valueObject(replicas[0], "status")["instanceManagerName"] = "still-running"
+		}},
+		{"copy relies on a backing image", func(_ object, replicas, _ []object) {
+			valueObject(replicas[0], "spec")["backingImage"] = "unbound-base-image"
 		}},
 		{"missing copy", func(_ object, replicas, _ []object) {
 			replicas[0] = nil
@@ -85,6 +122,7 @@ func detachedV1ReplicaSnapshotFixture() (detachedV1SourceObjects, object, object
 	valueObject(source.volume, "spec")["numberOfReplicas"] = float64(3)
 	valueObject(snapshot, "metadata")["deletionTimestamp"] = "2026-12-14T01:00:00Z"
 	valueObject(engine, "spec")["image"] = "longhorn-engine:v1.13.0"
+	valueObject(engine, "status", "snapshots", detachedFixtureSnapshot)["parent"] = ""
 	refs := value(engine, "metadata", "ownerReferences")
 	var replicas, nodes []object
 	for index := 1; index <= 3; index++ {

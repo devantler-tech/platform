@@ -61,10 +61,13 @@ an independent restore of the selected point before retiring it.
 
 For a selected point that is pending deletion, use
 `observe-detached-v1-replica-snapshot:pvc-<original claim UID>:snapshot-<snapshot UUID>`.
-The receipt binds the stopped engine and three stopped replicas on distinct
-Ready nodes and disks. The observer reads Kubernetes metadata only. Recover
-and compare the selected contents from isolated replica copies, then verify
-an independent restore of the recovered archive.
+The receipt binds the stopped engine, the selected point's full snapshot chain,
+and three stopped replicas on distinct Ready nodes and disks. One layer means
+the point has no older snapshot parent. More layers require recovery of the
+entire chain, including any removed snapshots on it. Points backed by a
+separate image require a different recovery path. The observer reads
+Kubernetes metadata only. Recover and compare the selected contents from
+isolated replica copies, then verify an independent archive restore.
 
 ## Codex sign-in copy
 

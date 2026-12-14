@@ -22,6 +22,12 @@ type detachedV1SnapshotCopy struct {
 	HealthyAt     string
 }
 
+type detachedV1SnapshotLayer struct {
+	Name, Created        string
+	Size                 uint64
+	UserCreated, Removed bool
+}
+
 func (c client) readDetachedV1ReplicaSnapshot(ctx context.Context, source detachedV1SourceObjects,
 	engines []object, snapshot object, name string) (detachedV1Snapshot, error) {
 	replicas, err := c.list(ctx, "replicas.longhorn.io", "longhorn-system")
@@ -42,6 +48,10 @@ func bindDetachedV1ReplicaSnapshot(source detachedV1SourceObjects, engines []obj
 	point, engine, err := bindDetachedV1SnapshotPoint(source, engines, snapshot, name, true)
 	if err != nil {
 		return detachedV1Snapshot{}, err
+	}
+	layers, err := detachedV1SnapshotAncestry(engine, name)
+	if err != nil || !absentOrEmptyString(value(source.volume, "spec", "backingImage")) {
+		return detachedV1Snapshot{}, errDetachedV1Snapshot
 	}
 	const api, namespace = "longhorn.io/v1beta2", "longhorn-system"
 	replicaCount, countKnown := nativeObservationUint(value(source.volume, "spec", "numberOfReplicas"))
@@ -72,6 +82,7 @@ func bindDetachedV1ReplicaSnapshot(source detachedV1SourceObjects, engines []obj
 			text(replica, "spec", "desireState") != "stopped" || text(replica, "status", "currentState") != "stopped" ||
 			!falseOrAbsent(value(replica, "status", "started")) || !falseOrAbsent(value(replica, "status", "starting")) ||
 			!absentOrEmptyString(value(replica, "status", "instanceManagerName")) ||
+			!absentOrEmptyString(value(replica, "spec", "backingImage")) ||
 			!absentOrEmptyString(value(replica, "spec", "failedAt")) || healthErr != nil {
 			return detachedV1Snapshot{}, errDetachedV1Snapshot
 		}
@@ -97,11 +108,45 @@ func bindDetachedV1ReplicaSnapshot(source detachedV1SourceObjects, engines []obj
 		return detachedV1Snapshot{}, errDetachedV1Snapshot
 	}
 	sort.Slice(copies, func(i, j int) bool { return copies[i].Replica.UID < copies[j].Replica.UID })
-	bound, err := json.Marshal([]any{point.Digest, copies})
+	bound, err := json.Marshal([]any{point.Digest, layers, copies})
 	if err != nil {
 		return detachedV1Snapshot{}, errDetachedV1Snapshot
 	}
 	point.Digest = fmt.Sprintf("%x", sha256.Sum256(bound))
 	point.Replicas = len(copies)
+	point.Layers = len(layers)
 	return point, nil
+}
+
+// Follow only the selected point's lineage. A removed system snapshot can
+// still supply sectors to its child and must stay in the archive binding.
+func detachedV1SnapshotAncestry(engine object, name string) ([]detachedV1SnapshotLayer, error) {
+	snapshots := valueObject(engine, "status", "snapshots")
+	seen := map[string]bool{}
+	var layers []detachedV1SnapshotLayer
+	var child string
+	var childTime time.Time
+	for name != "" {
+		if seen[name] || (!validDetachedV1SnapshotName(name) && !isolationUID.MatchString(name)) {
+			return nil, errDetachedV1Snapshot
+		}
+		entry := valueObject(snapshots, name)
+		parent, parentKnown := value(entry, "parent").(string)
+		userCreated, userKnown := value(entry, "usercreated").(bool)
+		removed, removedKnown := value(entry, "removed").(bool)
+		created := text(entry, "created")
+		when, timeErr := time.Parse(time.RFC3339Nano, created)
+		rawSize := text(entry, "size")
+		size, sizeErr := strconv.ParseUint(rawSize, 10, 64)
+		if text(entry, "name") != name || !parentKnown || !userKnown || !removedKnown ||
+			timeErr != nil || sizeErr != nil || strconv.FormatUint(size, 10) != rawSize ||
+			(child != "" && (when.After(childTime) || value(entry, "children", child) != true)) {
+			return nil, errDetachedV1Snapshot
+		}
+		seen[name] = true
+		layers = append(layers, detachedV1SnapshotLayer{Name: name, Created: created, Size: size,
+			UserCreated: userCreated, Removed: removed})
+		child, childTime, name = name, when, parent
+	}
+	return layers, nil
 }
