@@ -247,8 +247,8 @@ func TestDriftCheckHoldsOnlyItsFourInputs(t *testing.T) {
 	for path, want := range map[string]string{
 		"settings.json":  "private-mail-settings/settings.json",
 		"relay-username": "private-mail-relay/username", "maintainer-aliases": "private-mail-aliases/aliases",
-		"portal-booking-source-calendar": "private-mail-settings/portal-booking-source-calendar",
-		"portal-booking-proof-start":     "private-mail-settings/portal-booking-proof-start",
+		"portal-booking-source-calendar": "private-mail-portal-booking-selection/portal-booking-source-calendar",
+		"portal-booking-proof-start":     "private-mail-portal-booking-selection/portal-booking-proof-start",
 	} {
 		if setup[path] != want {
 			t.Fatalf("the setup reads %s from %q and the check from %q", path, setup[path], want)

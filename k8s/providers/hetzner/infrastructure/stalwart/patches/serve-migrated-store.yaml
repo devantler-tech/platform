@@ -94,7 +94,7 @@
   path: /spec/template/spec/volumes/3/projected/sources/-
   value:
     secret:
-      name: private-mail-settings
+      name: private-mail-portal-booking-selection
       optional: true
       items:
         - key: portal-booking-source-calendar

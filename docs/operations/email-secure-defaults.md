@@ -443,10 +443,11 @@ sender list and mailbox details in the approved private configuration.
 
 ## Recover portal booking enrollment
 
-Set `portal-booking-source-calendar` to the approved owner calendar ID and
-`portal-booking-proof-start` to the past proof interval start in the encrypted
-mail settings. The initializer uses both inputs to grant free/busy access and stage
-the dedicated portal credential on the encrypted mail volume.
+The encrypted booking selection records the approved owner calendar ID under
+`portal-booking-source-calendar`. Enrollment also requires an approved past
+proof interval under `portal-booking-proof-start`. With both inputs, the
+initializer grants free/busy access and stages the dedicated portal credential
+on the encrypted mail volume.
 
 Run **Seed Website Mail or Booking Credential** with `seed-portal-stalwart-calendar`
 after the mail rollout is Ready. The protected workflow moves the staged record
