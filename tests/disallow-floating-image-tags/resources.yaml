@@ -229,6 +229,8 @@ spec:
     metadata:
       labels: { app: floating }
     spec:
+      initContainers: null
+      ephemeralContainers: null
       containers:
         - name: app
           image: ghcr.io/vendor/approver:main
@@ -245,6 +247,37 @@ spec:
     metadata:
       labels: { app: pinned }
     spec:
+      initContainers: null
+      ephemeralContainers: null
       containers:
         - name: app
           image: nginx:1.27.0
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: floating-job
+  namespace: default
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: app
+          image: nginx:latest
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: floating-cronjob
+  namespace: kube-system
+spec:
+  schedule: "0 0 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: app
+              image: nginx:latest

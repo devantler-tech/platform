@@ -14,7 +14,7 @@ kube=(kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace t
 "${kube[@]}" label namespace testkube \
   pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=latest --overwrite
 "${kube[@]}" create configmap github-broker-smoke --from-file=tests/e2e/github-broker-smoke.sh
-"${kube[@]}" apply -k k8s/bases/apps/tests/github-broker
+"${kube[@]}" apply -k k8s/bases/infrastructure/tests/github-broker
 
 umask 077
 scratch=$(mktemp -d)

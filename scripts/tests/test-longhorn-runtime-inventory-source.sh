@@ -122,6 +122,64 @@ git -C "$upstream" rm -q -- k8s/providers/hetzner/infrastructure/coroot/storage.
 git -C "$upstream" commit -qm restore-clickhouse-placement
 current="$(git -C "$upstream" rev-parse HEAD)"
 
+export LONGHORN_V2_OPERATION=retire-unstarted-v2-database-stream LONGHORN_V2_DATABASE=substrate-db
+cleanup_confirmation="retire-unstarted-v2-database-stream:substrate-db:12345678901:$original:3a123456-1111-4444-8444-111111111111"
+export LONGHORN_V2_CONFIRM="$cleanup_confirmation"
+[[ "$(select_source)" == "$current" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+printf 'PASS: unstarted database cleanup follows an unrelated signed change\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+export LONGHORN_V2_CONFIRM=retire-unstarted-v2-database-stream:substrate-db
+must_refuse "unstarted database cleanup without the exact old run and journal identity"
+export LONGHORN_V2_CONFIRM="$cleanup_confirmation"
+mkdir -p "$upstream/k8s/providers/hetzner/infrastructure/controllers/longhorn"
+printf 'changed storage placement\n' >"$upstream/k8s/providers/hetzner/infrastructure/controllers/longhorn/storage.yaml"
+git -C "$upstream" add -- k8s/providers/hetzner/infrastructure/controllers/longhorn/storage.yaml
+git -C "$upstream" commit -qm change-database-storage-input
+must_refuse "unstarted cleanup after a Longhorn placement change"
+git -C "$upstream" rm -q -- k8s/providers/hetzner/infrastructure/controllers/longhorn/storage.yaml
+git -C "$upstream" commit -qm restore-database-storage-input
+current="$(git -C "$upstream" rev-parse HEAD)"
+
+export LONGHORN_V2_OPERATION=observe-v2-database-stream-recovery
+export LONGHORN_V2_CONFIRM=observe-v2-database-stream-recovery:substrate-db
+[[ "$(select_source)" == "$current" ]]
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+mkdir -p "$upstream/k8s/bases/infrastructure/controllers/cloudnative-pg"
+printf 'changed database controller\n' >"$upstream/k8s/bases/infrastructure/controllers/cloudnative-pg/helm-release.yaml"
+git -C "$upstream" add -- k8s/bases/infrastructure/controllers/cloudnative-pg/helm-release.yaml
+git -C "$upstream" commit -qm change-cnpg-controller
+must_refuse "database observation after a CloudNativePG controller change"
+git -C "$upstream" rm -q -- k8s/bases/infrastructure/controllers/cloudnative-pg/helm-release.yaml
+git -C "$upstream" commit -qm restore-cnpg-controller
+current="$(git -C "$upstream" rev-parse HEAD)"
+
+export LONGHORN_V2_OPERATION=backup-v2-database-stream
+export LONGHORN_V2_CONFIRM="backup-v2-database-stream:substrate-db:$rustfs_digest:prod-worker-1"
+[[ "$(select_source)" == "$current" ]]
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+
+cilium_patch=k8s/providers/hetzner/infrastructure/controllers/cilium/patches/enforce-wireguard-strict-mode.yaml
+mkdir -p "$upstream/${cilium_patch%/*}"
+printf 'changed Cilium overlay\n' >"$upstream/$cilium_patch"
+git -C "$upstream" add -- "$cilium_patch"
+git -C "$upstream" commit -qm change-cilium-overlay
+must_refuse "database backup after a production Cilium overlay change"
+git -C "$upstream" rm -q -- "$cilium_patch"
+git -C "$upstream" commit -qm restore-cilium-overlay
+
+mkdir -p "$upstream/k8s/bases/components/longhorn-platform-runtime"
+printf "changed component chart pin\\n" >"$upstream/k8s/bases/components/longhorn-platform-runtime/oci-repository.yaml"
+git -C "$upstream" add -- k8s/bases/components/longhorn-platform-runtime/oci-repository.yaml
+git -C "$upstream" commit -qm change-longhorn-runtime-component
+must_refuse "database backup after a Longhorn runtime component change"
+git -C "$upstream" rm -q -- k8s/bases/components/longhorn-platform-runtime/oci-repository.yaml
+git -C "$upstream" commit -qm restore-longhorn-runtime-component
+current="$(git -C "$upstream" rev-parse HEAD)"
+export LONGHORN_V2_CONFIRM="backup-v2-database-stream:substrate-db:$rustfs_digest:prod-worker-4"
+must_refuse "database backup on an unreviewed host"
+unset LONGHORN_V2_DATABASE
+
 export LONGHORN_V2_OPERATION=observe-cnpg-proof-retirement LONGHORN_V2_DATABASE=customer-identity-db
 export LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:customer-identity-db
 [[ "$(select_source)" == "$current" ]]

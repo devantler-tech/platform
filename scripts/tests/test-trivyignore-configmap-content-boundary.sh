@@ -67,12 +67,14 @@ readonly IMAGE_REF_VALUE_RE='^[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*"?[a-z0-9-
 # "standard base64 starting with a slash" fixture below stays detected.
 readonly FILE_PATH_VALUE_RE='^[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*"?(/[a-z0-9._-]+)+"?[[:space:]]*$'
 
-# An age recipient (`age1` and 58 lowercase bech32 characters) is a PUBLIC key: anyone may hold it,
-# and it can only lock data, never open it. The prod ConfigMap names the recovery recipient so the
-# lock and open scripts can check the GitHub-held key against it. Excluded by the exact format,
-# anchored at both ends: an age PRIVATE key starts `AGE-SECRET-KEY-1` in uppercase, so it can never
-# match, and the "age private key" and "overlong age recipient" fixtures below pin that.
-readonly AGE_RECIPIENT_VALUE_RE='^[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*"?age1[02-9ac-hj-np-z]{58}"?[[:space:]]*$'
+# A post-quantum age recipient (`age1pq1` and 1952 lowercase bech32 characters) is a PUBLIC key:
+# anyone may hold it, and it can only lock data, never open it. The prod ConfigMap names the recovery
+# recipient so the lock and open scripts can check the GitHub-held key against it; both scripts refuse
+# a classic `age1` recipient, so only the post-quantum form is excluded. Excluded by the exact format,
+# anchored at both ends: an age PRIVATE key starts `AGE-SECRET-KEY-` in uppercase, so it can never
+# match, and the private-key, overlong and short fixtures below pin that. The count is written as
+# 8 x 244 because some regex engines refuse a single repeat count above 255.
+readonly AGE_RECIPIENT_VALUE_RE='^[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*"?age1pq1([02-9ac-hj-np-z]{244}){8}"?[[:space:]]*$'
 
 # Credential-shaped lines in a file, minus image/registry references. Defined once so the file loop
 # and the self-test exercise the SAME composition — a self-test against a differently-composed
@@ -118,9 +120,9 @@ fail() {
 command -v yq >/dev/null 2>&1 || fail "yq is required to check the KSV-01010 disposition boundary"
 
 readonly EXPECTED_PATHS="k8s/bases/apps/actual-budget/config-map.yaml
-k8s/bases/apps/github-credentials/runtime/broker/config-map-gate.yaml
 k8s/bases/apps/homepage/config-map.yaml
 k8s/bases/infrastructure/coroot/components/security-progress/config-map.yaml
+k8s/bases/infrastructure/github-credentials/runtime/broker/config-map-gate.yaml
 k8s/clusters/local/bootstrap/config-map.yaml
 k8s/clusters/prod/bootstrap/config-map.yaml"
 
@@ -281,13 +283,19 @@ check_fixture yes no "standard base64 containing a slash" 'QUJDREVGR0hJSktMTU5PU
 check_fixture no no "projected token file path" '/var/run/secrets/kubernetes.io/serviceaccount/token'
 check_fixture yes no "standard base64 starting with a slash" '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgK'
 
-# The age-recipient exclusion must clear a public recipient and nothing else: the private key that
-# opens it, and a value that merely begins like a recipient, must still be detected. The private
-# key is assembled from parts for the same reason as the issued tokens above.
-check_fixture no no "age recipient" 'age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
-check_fixture yes no "age private key" \
+# The age-recipient exclusion must clear a post-quantum public recipient and nothing else: the
+# private keys, a classic recipient, and a value that merely begins like a recipient must still be
+# detected. The keys are assembled from parts for the same reason as the issued tokens above, and the
+# 1952-character body is repeated from an 8-character bech32 unit.
+pq_body="$(for _ in $(seq 244); do printf 'qyqszqgp'; done)"
+check_fixture no no "post-quantum age recipient" "age1pq1$pq_body"
+check_fixture yes no "post-quantum age private key" \
+  "$(mk 'AGE-SECRET-KEY' "-PQ-1$(printf '%s' "$pq_body" | tr '[:lower:]' '[:upper:]')")"
+check_fixture yes no "overlong post-quantum age recipient" "age1pq1${pq_body}q"
+check_fixture yes no "short post-quantum age recipient" "age1pq1${pq_body%?}"
+check_fixture yes no "classic age recipient" 'age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
+check_fixture yes no "classic age private key" \
   "$(mk 'AGE-SECRET-KEY' '-1QYQSZQGPQYQSZQGPQYQSZQGPQYQSZQGPQYQSZQGPQYQSZQGPQYQSQX6JLM')"
-check_fixture yes no "overlong age recipient" 'age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlmq'
 
 # MUST NOT be detected by either — the real reviewed values these exceptions exist for.
 check_fixture no no "acme contact address" 'ned@devantler.tech'
@@ -474,7 +482,7 @@ assert_reviewed_key_sets "$CHECK_ID" \
   "k8s/bases/apps/actual-budget/config-map.yaml:$REVIEWED_KEYS_actual" \
   "k8s/bases/apps/homepage/config-map.yaml:$REVIEWED_KEYS_homepage" \
   "k8s/bases/infrastructure/coroot/components/security-progress/config-map.yaml:$REVIEWED_KEYS_progress" \
-  "k8s/bases/apps/github-credentials/runtime/broker/config-map-gate.yaml:$REVIEWED_KEYS_gate"
+  "k8s/bases/infrastructure/github-credentials/runtime/broker/config-map-gate.yaml:$REVIEWED_KEYS_gate"
 
 # --- The KSV-0109 dispositions' content premises. ---
 # KSV-0109 "ConfigMap stores secrets" is the other ConfigMap check, and it is the one that matches

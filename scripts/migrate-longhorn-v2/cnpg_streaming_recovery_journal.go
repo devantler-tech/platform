@@ -15,12 +15,25 @@ var errCNPGStreamingRecoveryJournal = errors.New("the exact streaming recovery c
 type cnpgStreamingRecoveryRecord struct {
 	Version            int
 	Run, Source, Node  string
+	DispatchSource     string `json:",omitempty"`
 	Database, Phase    string
 	Cluster, Standby   benchmarkResource
 	SourcePV, SourceLH benchmarkResource
 	Barrier            postgresState
 	PendingResource    string
 	Resources          map[string]benchmarkResource
+}
+
+func (r cnpgStreamingRecoveryRecord) workflowSource() string {
+	if r.DispatchSource != "" {
+		return r.DispatchSource
+	}
+	return r.Source
+}
+
+func (r cnpgStreamingRecoveryRecord) validSourceBinding() bool {
+	return validBenchmarkOwner(r.Run, r.Source) && (r.DispatchSource == "" ||
+		r.DispatchSource != r.Source && benchmarkSourcePattern.MatchString(r.DispatchSource))
 }
 
 type cnpgStreamingRecoveryJournal struct {
@@ -31,7 +44,7 @@ type cnpgStreamingRecoveryJournal struct {
 
 func newCNPGStreamingRecoveryJournal(ctx context.Context, c client, record cnpgStreamingRecoveryRecord) (cnpgStreamingRecoveryJournal, error) {
 	var none cnpgStreamingRecoveryJournal
-	if c.context != "admin@prod" || record.Version != 1 || !validBenchmarkOwner(record.Run, record.Source) ||
+	if c.context != "admin@prod" || record.Version != 1 || !record.validSourceBinding() ||
 		!knownCNPGStreamingRecoveryDatabase(record.Database) || record.Phase != "qualified" ||
 		record.PendingResource != "" || len(record.Resources) != 0 || !kubeName.MatchString(record.Node) ||
 		record.Cluster.Name != record.Database || !isolationUID.MatchString(record.Cluster.UID) ||
@@ -75,6 +88,9 @@ func (j cnpgStreamingRecoveryJournal) current(ctx context.Context) (object, erro
 }
 
 func (j *cnpgStreamingRecoveryJournal) replace(ctx context.Context, next cnpgStreamingRecoveryRecord) error {
+	if next.Run != j.record.Run || next.Source != j.record.Source || next.DispatchSource != j.record.DispatchSource {
+		return errCNPGStreamingRecoveryJournal
+	}
 	current, err := j.current(ctx)
 	if err != nil {
 		return err
