@@ -4,7 +4,7 @@ kind: Kustomization
 # documents the storage transition and recovery procedure.
 resources:
   - server/
-  - portal-booking-selection.enc.yaml
+  - secret-portal-booking-selection.enc.yaml
 patches:
   - target:
       group: apps

@@ -914,9 +914,14 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 	for n, pod := range steps {
 		step := items(child(pod, "spec"), "containers")[0]
 		command, _ := step["command"].([]any)
-		want := []any{"/usr/local/bin/private-mail-bootstrap", "bootstrap"}
-		if declared, ok := overlay[n]["command"].([]any); ok {
-			want = declared
+		const bootstrap = "/usr/local/bin/private-mail-bootstrap"
+		declared, _ := overlay[n]["command"].([]any)
+		// Production may enroll the booking credential after reading its private
+		// selectors. Recovery calls the same bootstrap directly on the restored copy.
+		if len(declared) != 5 || !slices.Equal(declared[:3], []any{"/usr/bin/sh", "-eu", "-c"}) ||
+			declared[4] != "configure-private-mail" ||
+			!strings.HasSuffix(strings.TrimSpace(fmt.Sprint(declared[3])), `exec `+bootstrap+` bootstrap "$@"`) {
+			t.Fatal("the serving overlay must forward its arguments to the reviewed mail bootstrap")
 		}
 		arguments, _ := overlay[n]["args"].([]any)
 		// The independent rehearsal uses local authentication without Dex.
@@ -925,8 +930,14 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 			t.Fatal("the serving overlay must declare the reviewed Dex issuer")
 		}
 		localArgs := slices.Delete(slices.Clone(arguments), issuer, issuer+1)
-		if expected := append(slices.Clone(want), localArgs...); !reflect.DeepEqual(command, expected) {
-			t.Errorf("the rehearsal runs %q, want %q", command, expected)
+		if slices.ContainsFunc(localArgs, func(argument any) bool {
+			value, _ := argument.(string)
+			return value == "--portal-booking-availability" || strings.HasPrefix(value, "--portal-booking-enrollment-dir")
+		}) {
+			t.Fatal("the recovery rehearsal must not enroll a production booking credential")
+		}
+		if expected := append([]any{bootstrap, "bootstrap"}, localArgs...); !slices.Equal(command, expected) {
+			t.Error("the rehearsal must run the same mail bootstrap with the shared server arguments and local authentication")
 		}
 		if got, want := volumes(step), volumes(overlay[n]); !reflect.DeepEqual(got, want) {
 			t.Errorf("step %d sees %v, and production %v", n, got, want)

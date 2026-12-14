@@ -59,14 +59,23 @@ projection_checks=$(
   [ ! -e "$dir/booking-enrollment.pending.json" ] && [ ! -L "$dir/booking-enrollment.pending.json" ] || exit 1
 CHECKS
 )
-readonly projection_checks
+read_projection=$(cat <<'READ_PROJECTION'
+head -c 16385 -- "$path"
+READ_PROJECTION
+)
+remove_projection=$(cat <<'REMOVE_PROJECTION'
+IFS= read -r expected
+found=$(sha256sum -- "$path")
+[ "${found%% *}" = "$expected" ]
+rm -- "$path"
+REMOVE_PROJECTION
+)
+readonly projection_checks read_projection remove_projection
 stage='mail-identity'
 identity=$(mail_identity) || fail
 stage=staged-projection
 "${mail[@]}" exec private-mail-0 -c private-mail -- /usr/bin/sh -eu -c \
-  "$projection_checks"'
-  head -c 16385 -- "$path"
-' booking-credential "$enrollment" >"$projection" 2>/dev/null || fail
+  "$projection_checks"$'\n'"$read_projection" booking-credential "$enrollment" >"$projection" 2>/dev/null || fail
 [[ -s "$projection" && $(wc -c <"$projection") -le 16384 ]] || fail
 stage='mail-identity'
 [[ $(mail_identity) == "$identity" ]] || fail
@@ -81,12 +90,7 @@ stage=verified-cleanup
 expected=$(sha256sum -- "$projection")
 printf '%s\n' "${expected%% *}" |
   "${mail[@]}" exec -i private-mail-0 -c private-mail -- /usr/bin/sh -eu -c \
-    "$projection_checks"'
-  IFS= read -r expected
-  found=$(sha256sum -- "$path")
-  [ "${found%% *}" = "$expected" ]
-  rm -- "$path"
-' booking-credential "$enrollment" >/dev/null 2>&1 || fail
+    "$projection_checks"$'\n'"$remove_projection" booking-credential "$enrollment" >/dev/null 2>&1 || fail
 stage='mail-identity'
 [[ $(mail_identity) == "$identity" ]] || fail
 printf '%s\n' 'PORTAL_STALWART_TRANSFER=PASS'
