@@ -70,7 +70,7 @@ kop() (
   exec "$kopia" --config-file="$work/repo.config" --log-dir="$work/kopia-log" --no-persist-credentials "$@"
 )
 stage=kopia
-kop repository create filesystem --path="$repository" --flat --no-check-for-updates >"$work/kopia.log" 2>&1
+kop repository create filesystem --path="$work/kopia-source" --flat --no-check-for-updates >"$work/kopia.log" 2>&1
 kop snapshot create "$work/mail" --json >"$work/selected.json" 2>>"$work/kopia.log"
 selected=$(jq -er '.id | select(test("^[a-f0-9]{32}$"))' "$work/selected.json")
 mail_bytes=$(find "$work/mail" -type f -printf '%s\n' | awk '{sum += $1} END {if (sum > 0) print sum; else exit 1}')
@@ -78,6 +78,20 @@ printf '%s\n' 'Later synthetic snapshot' >"$work/mail/later-fixture"
 kop snapshot create "$work/mail" --json >"$work/later.json" 2>>"$work/kopia.log"
 [[ $(jq -er '.id' "$work/later.json") != "$selected" ]] || fail
 kop snapshot verify "$selected" --verify-files-percent=100 >>"$work/kopia.log" 2>&1
+# S3 uses the logical blob IDs. Copy the native bytes of each reported blob
+# from its flat filesystem path and leave storage-specific metadata behind.
+kop blob list --json >"$work/blobs.json" 2>>"$work/kopia.log"
+jq -er '
+  select(length>0 and (map(.id)|length==(unique|length)) and all(.[]; .id|type=="string"))
+  | .[] | [.id,.length] | @tsv
+' "$work/blobs.json" >"$work/blobs.tsv"
+while IFS=$'\t' read -r blob bytes; do
+  [[ "$blob" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ && "$bytes" =~ ^[1-9][0-9]*$ ]] || fail
+  file="$work/kopia-source/$blob.f"
+  [[ -f "$file" && ! -L "$file" && $(stat -c %s -- "$file") == "$bytes" ]] || fail
+  install -m 600 -- "$file" "$repository/$blob"
+done <"$work/blobs.tsv"
+[[ -s "$repository/kopia.repository" ]] || fail
 
 stage=inventory
 finished=$(date -u +%FT%TZ)
@@ -112,7 +126,7 @@ jq -nc --arg bucket platform-recovery-rehearsal --arg prefix "$prefix" --arg bac
    openbao_lock:$lock,kopia_snapshot_id:$selected,backup_completed_utc:$ended,openbao_recipient:$bao,sops_recipient:$sops,
    objects:($inventory[0]|length),bytes:($inventory[0]|map(.bytes)|add)}
 ' >"$staged/fixture.json"
-jq -e '.objects > 3 and .objects <= 10000 and .bytes > 0 and .bytes <= 2000000000' "$staged/fixture.json" >/dev/null
+jq -e '.objects >= 6 and .objects < 1000 and .bytes > 0 and .bytes <= 2000000000' "$staged/fixture.json" >/dev/null
 mv -T --no-clobber -- "$staged" "$output"
 [[ ! -e "$staged" ]] || fail
 complete=yes

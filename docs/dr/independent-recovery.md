@@ -1615,16 +1615,41 @@ bash scripts/tests/prepare-recovery-source-rehearsal.sh \
   "$VOLATILE_PARENT" "$NEW_SOURCE_FIXTURE"
 ```
 
-Use the approved scoped writer to seed only the keys in `objects.json`,
-checking their byte counts and digests before each upload. The fixture
-contains a native OpenBao snapshot and its encrypted unseal copy, two native
-Kopia snapshots of synthetic mail and Velero receipts that select the earlier
-snapshot. `fixture.json` records the source bindings for the rehearsal plan.
-The outside-scope marker exercises a denied read by the publisher. Keep the
+The fixture contains a native OpenBao snapshot and its encrypted unseal copy,
+two native Kopia snapshots of synthetic mail and Velero receipts that select
+the earlier snapshot. The source uses Kopia's logical S3 blob names.
+`fixture.json` records the bindings for the rehearsal plan. Keep the
 synthetic Age identities and Kopia password in the volatile handoff and use
-the normal custody paths to deliver the approved descriptors. Include seed,
-read, negative tests and cleanup in the approved R2 request cap. Reconcile
-cleanup against `objects.json` and remove the volatile handoff after use.
+the normal custody paths to deliver the approved descriptors.
+
+Render the inventory plan from the independent publisher. Bind its digest to
+the approved account and the dedicated rehearsal bucket. Record the remaining
+request allowance after reserving the collector and negative-test operations.
+The writer credential comes directly from approved custody on descriptor 4 as
+`access_key_id`, `secret_access_key`, `session_token` (empty for a static
+fixture writer) and `expires_utc`. Use a bucket-scoped writer from one
+publisher. The read-only collector receives its separate lease.
+
+```sh
+bash scripts/tests/manage-recovery-source-rehearsal.sh plan "$NEW_SOURCE_FIXTURE" "$R2_ACCOUNT"
+bash scripts/tests/manage-recovery-source-rehearsal.sh seed "$NEW_SOURCE_FIXTURE" "$R2_ACCOUNT" \
+  "$APPROVED_FIXTURE_SHA256" "$VOLATILE_PARENT" "$CLASS_A_REMAINING" "$CLASS_B_REMAINING" 4<&"$FIXTURE_WRITER_FD"
+```
+
+The writer claims the outside-scope marker with a create-only upload. It
+matches existing object bytes and run ownership before retrying and verifies
+all seeded bytes before returning. Save its request counts in the receipt.
+The collector uses the marker for its denied-read proof.
+
+Stop seed activity and settle uncertain writes before cleanup. Use the same
+inventory and digest with `clean` in place of `seed` and the updated request
+allowance. Cleanup verifies all remaining objects before deleting them, uses
+the exclusive fixture writer, removes the claim last, and checks that the
+bucket is empty. The fixture writer protects the read-and-delete sequence
+because R2 documents conditional writes for creation and replacement.
+Retain the empty-bucket receipt, remove the volatile handoff, and verify
+expiry or revocation of the test credentials.
+[Cloudflare R2 conditional operations](https://developers.cloudflare.com/r2/api/s3/conditional-operations/)
 
 Size both cold runs from the committed Platform topology. The recovery
 render retains all six static nodes and disables autoscaling. Approve two
