@@ -130,6 +130,7 @@ func proveHistoricalRootArchiveJob(ctx context.Context, c client, stage finished
 type historicalRootPublishedArchive struct {
 	historicalRootStagedArchive
 	Publication benchmarkResource
+	Run, Source string
 }
 
 func readHistoricalRootPublishedArchive(ctx context.Context, c client, current, publicationRun, publicationSource string) (historicalRootPublishedArchive, error) {
@@ -169,5 +170,7 @@ func readHistoricalRootPublishedArchive(ctx context.Context, c client, current, 
 		!historicalRootReopenedMatches(record, staged.reopenedRecord(publicationRun, publicationSource, publisher, reader)) {
 		return zero, errHistoricalRootPublication
 	}
-	return historicalRootPublishedArchive{historicalRootStagedArchive: staged, Publication: benchmarkIdentity(record)}, nil
+	return historicalRootPublishedArchive{
+		historicalRootStagedArchive: staged, Publication: benchmarkIdentity(record), Run: publicationRun, Source: publicationSource,
+	}, nil
 }

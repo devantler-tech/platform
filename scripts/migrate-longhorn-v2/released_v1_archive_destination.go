@@ -48,6 +48,10 @@ func (c client) verifyDetachedV2Archive(ctx context.Context, a releasedV1Archive
 		text(pv, "spec", "csi", "driver") != "driver.longhorn.io" || text(pv, "spec", "csi", "volumeHandle") != volumeID.Name {
 		return errors.Join(err, errReleasedV1Archive)
 	}
+	return c.verifyDetachedV2ArchiveBackend(ctx, pvID, volumeID, bytes)
+}
+
+func (c client) verifyDetachedV2ArchiveBackend(ctx context.Context, pvID, volumeID benchmarkResource, bytes int64) error {
 	b, err := c.readReleasedArchiveBackend(ctx, volumeID.Name)
 	if err != nil || !recoveredNativeObject(b.volume, "longhorn.io/v1beta2", "Volume", "longhorn-system") ||
 		benchmarkIdentity(b.volume) != volumeID || text(b.volume, "spec", "dataEngine") != "v2" ||

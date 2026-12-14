@@ -36,7 +36,7 @@ func main() {
 	var detachedVolume, detachedSnapshot string
 	var authorization error
 	switch operation {
-	case stageHistoricalRootOperation, publishHistoricalRootOperation, backupHistoricalRootOperation:
+	case stageHistoricalRootOperation, publishHistoricalRootOperation, backupHistoricalRootOperation, restoreHistoricalRootOperation:
 		_, authorization = authorizeHistoricalRootArchive(os.Getenv, operation)
 	case "prepare-worker":
 		authorization = authorize(os.Getenv, target)
@@ -523,7 +523,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if operation == stageHistoricalRootOperation || operation == publishHistoricalRootOperation || operation == backupHistoricalRootOperation {
+	if operation == stageHistoricalRootOperation || operation == publishHistoricalRootOperation ||
+		operation == backupHistoricalRootOperation || operation == restoreHistoricalRootOperation {
 		input, _ := authorizeHistoricalRootArchive(os.Getenv, operation)
 		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
 		run, source := os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA")
@@ -534,6 +535,8 @@ func main() {
 			err = runHistoricalRootPublication(ctx, c, run, source, input)
 		case backupHistoricalRootOperation:
 			err = runHistoricalRootBackup(ctx, c, run, source, input)
+		case restoreHistoricalRootOperation:
+			err = runHistoricalRootRestore(ctx, c, run, source, input)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

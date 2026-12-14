@@ -24,7 +24,8 @@ func authorizeHistoricalRootArchive(getenv func(string) string, operation string
 	scope, ok := strings.CutPrefix(confirm, operation+":")
 	run, source, separated := strings.Cut(scope, ":")
 	artifact := getenv("LONGHORN_HISTORICAL_ROOT_ARTIFACT")
-	if (operation != stageHistoricalRootOperation && operation != publishHistoricalRootOperation && operation != backupHistoricalRootOperation) ||
+	if (operation != stageHistoricalRootOperation && operation != publishHistoricalRootOperation &&
+		operation != backupHistoricalRootOperation && operation != restoreHistoricalRootOperation) ||
 		!ok || !separated || !validBenchmarkOwner(run, source) || run == getenv("GITHUB_RUN_ID") ||
 		!validFleetDMAppliedDigest(artifact) || getenv("LONGHORN_V2_OPERATION") != operation ||
 		getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" {

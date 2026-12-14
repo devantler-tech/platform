@@ -197,53 +197,61 @@ func waitHistoricalRootBackup(ctx context.Context, c client, desired object, bac
 ) (rustFSBackupReceipt, error) {
 	var receipt rustFSBackupReceipt
 	err := waitReadyWithin(ctx, 20*time.Minute, func(ctx context.Context) error {
-		parent, err := c.get(ctx, "backups.velero.io", "velero", backupID.Name, false)
-		if err != nil || benchmarkIdentity(parent) != backupID || !historicalRootBackupMatches(parent, desired) || actualBudgetBackupFailed(parent) {
-			return errors.Join(errReadinessTerminal, errHistoricalRootBackup)
-		}
-		if err := cleanVeleroResult(parent); err != nil {
-			return errHistoricalRootBackup
-		}
-		children, err := c.list(ctx, "podvolumebackups.velero.io", "velero")
-		if err != nil || !recoveredStorageInventory(children, "velero.io/v1", "PodVolumeBackup", "velero") {
-			return errHistoricalRootBackup
-		}
-		selected := openBaoAuditBackupTransfers(parent, children)
-		if len(selected) != 1 {
-			return errors.Join(errReadinessTerminal, errHistoricalRootBackup)
-		}
-		transfer := selected[0]
-		if text(transfer, "spec", "pod", "uid") != podID.UID || text(transfer, "spec", "pod", "name") != podID.Name ||
-			text(transfer, "spec", "pod", "namespace") != podID.Namespace || text(transfer, "spec", "node") != historicalRootRestoreWorker {
-			return errors.Join(errReadinessTerminal, errHistoricalRootBackup)
-		}
-		repositories, err := c.list(ctx, "backuprepositories.velero.io", "velero")
-		if err != nil || !recoveredStorageInventory(repositories, "velero.io/v1", "BackupRepository", "velero") {
-			return errHistoricalRootBackup
-		}
-		var repo object
-		for _, candidate := range repositories {
-			if text(candidate, "spec", "volumeNamespace") != claimID.Namespace ||
-				text(candidate, "spec", "backupStorageLocation") != "default" || text(candidate, "spec", "repositoryType") != "kopia" {
-				continue
-			}
-			if repo != nil || !readyFilesystemBackupRepository(candidate, claimID.Namespace) {
-				return errHistoricalRootBackup
-			}
-			repo = candidate
-		}
-		seen, spec, err := c.readRustFSBackupLocation(ctx, time.Now())
-		if err != nil || seen != location || spec != locationSpec {
-			return errHistoricalRootBackup
-		}
-		receipt, err = qualifyFilesystemBackup(claimID, historicalRootBackupReader, transfer, parent, repo, location,
-			locationSpec, historicalRootArchiveBytes, time.Now())
+		var err error
+		receipt, err = qualifyHistoricalRootBackup(ctx, c, desired, backupID, claimID, podID, location, locationSpec)
 		return err
 	})
 	if err != nil {
 		return rustFSBackupReceipt{}, err
 	}
 	return receipt, nil
+}
+
+func qualifyHistoricalRootBackup(ctx context.Context, c client, desired object, backupID, claimID, podID, location benchmarkResource,
+	locationSpec string,
+) (rustFSBackupReceipt, error) {
+	var zero rustFSBackupReceipt
+	parent, err := c.get(ctx, "backups.velero.io", "velero", backupID.Name, false)
+	if err != nil || benchmarkIdentity(parent) != backupID || !historicalRootBackupMatches(parent, desired) || actualBudgetBackupFailed(parent) {
+		return zero, errors.Join(errReadinessTerminal, errHistoricalRootBackup)
+	}
+	if err := cleanVeleroResult(parent); err != nil {
+		return zero, errHistoricalRootBackup
+	}
+	children, err := c.list(ctx, "podvolumebackups.velero.io", "velero")
+	if err != nil || !recoveredStorageInventory(children, "velero.io/v1", "PodVolumeBackup", "velero") {
+		return zero, errHistoricalRootBackup
+	}
+	selected := openBaoAuditBackupTransfers(parent, children)
+	if len(selected) != 1 {
+		return zero, errors.Join(errReadinessTerminal, errHistoricalRootBackup)
+	}
+	transfer := selected[0]
+	if text(transfer, "spec", "pod", "uid") != podID.UID || text(transfer, "spec", "pod", "name") != podID.Name ||
+		text(transfer, "spec", "pod", "namespace") != podID.Namespace || text(transfer, "spec", "node") != historicalRootRestoreWorker {
+		return zero, errors.Join(errReadinessTerminal, errHistoricalRootBackup)
+	}
+	repositories, err := c.list(ctx, "backuprepositories.velero.io", "velero")
+	if err != nil || !recoveredStorageInventory(repositories, "velero.io/v1", "BackupRepository", "velero") {
+		return zero, errHistoricalRootBackup
+	}
+	var repo object
+	for _, candidate := range repositories {
+		if text(candidate, "spec", "volumeNamespace") != claimID.Namespace ||
+			text(candidate, "spec", "backupStorageLocation") != "default" || text(candidate, "spec", "repositoryType") != "kopia" {
+			continue
+		}
+		if repo != nil || !readyFilesystemBackupRepository(candidate, claimID.Namespace) {
+			return zero, errHistoricalRootBackup
+		}
+		repo = candidate
+	}
+	seen, spec, err := c.readRustFSBackupLocation(ctx, time.Now())
+	if err != nil || seen != location || spec != locationSpec {
+		return zero, errHistoricalRootBackup
+	}
+	return qualifyFilesystemBackup(claimID, historicalRootBackupReader, transfer, parent, repo, location,
+		locationSpec, historicalRootArchiveBytes, time.Now())
 }
 
 func recordHistoricalRootOffsite(ctx context.Context, c client, published historicalRootPublishedArchive,
@@ -262,6 +270,7 @@ func recordHistoricalRootOffsite(ctx context.Context, c client, published histor
 	desired := object{"apiVersion": "v1", "kind": "ConfigMap", "metadata": a.metadata(name), "immutable": true,
 		"data": object{"binding": published.Proof.Binding, "digest": published.Proof.Digest,
 			"publication-receipt-uid": published.Publication.UID, "workflow-run": run, "source": source,
+			"publication-run": published.Run, "publication-source": published.Source,
 			"intent-uid": intent.UID, "reader-name": pod.Name, "reader-uid": pod.UID, "backup": string(raw)}}
 	created, writeErr := c.create(ctx, source, desired)
 	seen, err := c.get(ctx, "configmap", a.scope(), name, false)
