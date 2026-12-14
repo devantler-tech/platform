@@ -198,7 +198,7 @@ guard above rather than by a ledger approval.
 
 The required `validate-go-regressions` job in [`.github/workflows/ci.yaml`](../.github/workflows/ci.yaml) checks every tracked module with `bash scripts/check-go-modules-tidy.sh` and runs the complete Go regression suite. The tidy guard leaves module files unchanged, names modules requiring tidying, and refuses failed or empty discovery. Its offline controls are `bash scripts/tests/test-go-modules-tidy.sh`.
 
-Platform opts into the organization Go workflow through the `AlwaysValidateGoProject` repository property. GitHub enforces the shared `validate-go-project.yaml` directly. The repository guard checks that the opt-in rule still covers the default branch and requires the latest native Go workflow to pass at every same-repository pull request head. `CI - Required Checks` requires that guard. The Go workflow covers lint, dead code, tests, race coverage and whole-repository MegaLinter. MegaLinter scope and dispositions live in [`.mega-linter.yml`](../.mega-linter.yml).
+Platform opts into the organization Go workflow through the `AlwaysValidateGoProject` repository property. GitHub requires the shared `validate-go-project.yaml` to pass before merge. The repository guard verifies that exactly one active organization rule requires that workflow on the default branch, and `CI - Required Checks` requires the guard to pass. The Go workflow covers lint, dead code, tests, race coverage and whole-repository MegaLinter. MegaLinter scope and dispositions live in [`.mega-linter.yml`](../.mega-linter.yml).
 
 ## CI validation jobs
 

@@ -953,7 +953,6 @@ jobs:
     name: 🛡️ Validate Repository Guards
     runs-on: ubuntu-latest
     permissions:
-      actions: read # read native Go workflow runs
       contents: read # checkout repository
     steps:
       - name: 📑 Checkout
@@ -1482,12 +1481,10 @@ jobs:
           shellcheck scripts/guard-kustomize-published-sources.sh
           bash scripts/guard-kustomize-published-sources.sh
 
-      - name: 🧪 Require the native Go workflow
-        timeout-minutes: 6
+      - name: 🧪 Verify coverage by the native Go workflow rule
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || '' }}
-        run: bash scripts/check-native-go-workflow.sh "$PR_HEAD_SHA"
+        run: bash scripts/check-native-go-workflow.sh
 
   # Run the independent guards and the native receiver proof in their own checkout.
   # They consume source, not outputs of the complete Go regression suite.

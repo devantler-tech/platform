@@ -139,8 +139,7 @@ cat >"${work}/guards.jq" <<'JQ'
     $workflow.jobs[$name] as $job |
     ($job | type == "object") and
     ($job["runs-on"] == "ubuntu-latest") and
-    ($job.permissions ==
-      (if $name == "validate-repository-guards" then {contents: "read", actions: "read"} else {contents: "read"} end)) and
+    ($job.permissions == {contents: "read"}) and
     ($job | has("if") | not) and
     (($job["continue-on-error"] // false) == false) and
     (($job.steps | length) > 3) and
@@ -169,7 +168,7 @@ for mutation in \
   '.jobs["validate-independent-guards"].needs = ["changes"]' \
   '.jobs["validate-independent-guards"].permissions.contents = "write"' \
   '.jobs["validate-repository-guards"].permissions.actions = "write"' \
-  'del(.jobs["validate-repository-guards"].permissions.actions)' \
+  '.jobs["validate-repository-guards"].permissions.actions = "read"' \
   '.jobs["deploy-prod"].needs -= ["validate-independent-guards"]' \
   '.jobs["ci-required-checks"].needs -= ["validate-independent-guards"]' \
   '.jobs["validate-independent-guards"].steps |= map(select(.env.GATEWAY_RECEIVER_NATIVE_TEST == null))' \
@@ -295,18 +294,17 @@ for event in pull_request merge_group; do
 done
 echo 'PASS: all eleven manifest regressions run once and selected non-success outcomes are refused'
 
-jq -e --arg head "\${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || '' }}" '
+jq -e '
   .jobs["validate-repository-guards"] as $guards |
   .jobs["ci-required-checks"] as $gate |
-  [$guards.steps[] | select(.run == "bash scripts/check-native-go-workflow.sh \"$PR_HEAD_SHA\"")] as $native |
+  [$guards.steps[] | select(.run == "bash scripts/check-native-go-workflow.sh")] as $native |
   all(.jobs[]; ((.uses // "") | contains("/validate-go-project.yaml@") | not)) and
-  ($guards.permissions.actions == "read") and
   (($guards["continue-on-error"] // false) == false) and
   ($native | length == 1) and ($native[0].if == null) and
   (($native[0]["continue-on-error"] // false) == false) and
-  ($native[0].env == {GH_TOKEN: "${{ github.token }}", PR_HEAD_SHA: $head}) and
+  ($native[0].env == {GH_TOKEN: "${{ github.token }}"}) and
   ($gate.needs | index("validate-repository-guards") != null) and
   any($gate.steps[];
     (.with["job-results"] // "") | contains("${{ needs.validate-repository-guards.result }}"))
 ' "${work}/workflow.json" >/dev/null
-echo 'PASS: required CI consumes the native Go workflow check'
+echo 'PASS: required CI checks native Go rule coverage without rerunning the workflow'

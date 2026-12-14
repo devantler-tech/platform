@@ -13,10 +13,6 @@ set -euo pipefail
 case "$*" in
   'api repos/devantler-tech/platform/rules/branches/main --paginate --slurp') cat "$RULES" ;;
   'api repos/devantler-tech/platform/rulesets/12?includes_parents=true') cat "$RULE" ;;
-  "api repos/devantler-tech/platform/actions/runs?head_sha=${TEST_HEAD}&event=pull_request&per_page=100 --paginate --slurp")
-    cat "$RUNS"
-    [[ "${PARTIAL_READ:-0}" == 0 ]] || exit 47
-    ;;
   "api --paginate --slurp repos/devantler-tech/platform/actions/runs?head_sha=${TEST_HEAD}&per_page=100")
     cat "$RUNS"
     [[ "${PARTIAL_READ:-0}" == 0 ]] || exit 47
@@ -113,8 +109,8 @@ printf '[{"workflow_runs":[]}]\n' >"$RUNS"
 if FAIL_READ=1 bash "$work/count.sh" >/dev/null 2>&1; then fail 'actual runbook query accepted a failed API read'; fi
 printf 'Required merge-workflow source consumer passed.\n'
 
-# The CI gate accepts the opted-in organization rule and the latest native
-# result at the requested PR head. A same-named local workflow cannot satisfy it.
+# The CI guard checks coverage by the opted-in organization rule. Its API
+# fixture provides no Actions run endpoint, so it cannot depend on run timing.
 export RULE="$work/rule.json"
 native="$root/scripts/check-native-go-workflow.sh"
 workflow=.github/workflows/validate-go-project.yaml
@@ -123,20 +119,10 @@ jq '.[1][0].parameters.workflows[0].repository_id = 933213756' "$RULES" >"$work/
 cp "$work/native-rules.json" "$RULES"
 jq -n '{id:12,name:"Require workflows to pass before merging for opted-in Go projects",enforcement:"active",source:"devantler-tech",source_type:"Organization",target:"branch"}' >"$work/native-rule.json"
 cp "$work/native-rule.json" "$RULE"
-jq -n --arg head "$TEST_HEAD" --arg path "$workflow" '{
-  id:14, head_sha:$head, event:"pull_request", path:$path,
-  head_repository:{full_name:"devantler-tech/platform"},
-  workflow_url:"https://api.github.com/repos/devantler-tech/platform/actions/required_workflows/42",
-  status:"completed", conclusion:"success"
-}' >"$work/native-run.json"
-jq -s '[{total_count:length,workflow_runs:.}]' "$work/native-run.json" >"$RUNS"
 bash "$native"
-bash "$native" "$TEST_HEAD"
 native_refuses() {
-  local detail="$1"
-  shift
-  if bash "$native" "$@" >"$work/output" 2>"$work/error"; then
-    fail "native Go workflow accepted $detail"
+  if bash "$native" >"$work/output" 2>"$work/error"; then
+    fail "native Go rule guard accepted $1"
   fi
 }
 for mutation in '.name = "Require workflows to pass before merging for Go"' '.enforcement = "evaluate"' '.id = 41'; do
@@ -152,33 +138,9 @@ grep -q 'expected one active organization rule' "$work/error"
 jq '.[1] += [.[1][0] | .ruleset_id=13]' "$work/native-rules.json" >"$RULES"
 native_refuses 'overlapping Go rules'
 grep -q 'expected one active organization rule' "$work/error"
-cp "$work/native-rules.json" "$RULES"
-
-for conclusion in '"failure"' '"cancelled"' '"skipped"' null; do
-  jq -s --argjson conclusion "$conclusion" '
-    [ .[0] ] as $older
-    | (.[0] | .id=15 | .conclusion=$conclusion) as $latest
-    | [{total_count:2,workflow_runs:$older}, {total_count:2,workflow_runs:[$latest]}]
-  ' "$work/native-run.json" >"$RUNS"
-  native_refuses "$conclusion on the latest run" "$TEST_HEAD"
-  grep -q 'latest native Go workflow concluded failure' "$work/error"
-done
-jq -s '[{total_count:2,workflow_runs:[.[0],(.[0] | .id=15 | .status="in_progress" | .conclusion=null)]}]' "$work/native-run.json" >"$RUNS"
-native_refuses 'an earlier success with a newer pending run' "$TEST_HEAD"
-grep -q 'no successful native Go workflow' "$work/error"
-
-jq -s '[{total_count:2,workflow_runs:[.[0]]},{total_count:2,workflow_runs:[(.[0] | .id=15 | .workflow_url="https://api.github.com/repos/devantler-tech/platform/actions/workflows/42")]}]' "$work/native-run.json" >"$RUNS"
-bash "$native" "$TEST_HEAD"
-jq -s '[{total_count:2,workflow_runs:[(.[0] | .head_sha="eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"),(.[0] | .id=15 | .workflow_url="https://api.github.com/repos/devantler-tech/platform/actions/workflows/42")]}]' "$work/native-run.json" >"$RUNS"
-native_refuses 'a stale head and a same-named local workflow' "$TEST_HEAD"
-grep -q 'no successful native Go workflow' "$work/error"
-
-jq -s '[{total_count:2,workflow_runs:.}]' "$work/native-run.json" >"$RUNS"
-native_refuses 'an incomplete run listing' "$TEST_HEAD"
-grep -q 'could not interpret native Go workflow runs' "$work/error"
-jq -s '[{total_count:length,workflow_runs:.}]' "$work/native-run.json" >"$RUNS"
-PARTIAL_READ=1 native_refuses 'a failed API read after valid output' "$TEST_HEAD"
-grep -q 'could not read native workflow runs' "$work/error"
-native_refuses 'an invalid head' invalid
-grep -q 'expected a full pull request head SHA' "$work/error"
-printf 'Native Go coverage and run-result controls passed.\n'
+fixture .github/workflows/replacement.yaml
+native_refuses 'a missing Go workflow'
+grep -q 'expected one active organization rule' "$work/error"
+FAIL_READ=1 native_refuses 'a failed branch rules read'
+grep -q 'could not read effective branch protection' "$work/error"
+printf 'Native Go rule coverage controls passed.\n'
