@@ -6,7 +6,8 @@ import (
 	"testing"
 )
 
-func TestStreamingRecoverySeparatesCredentialedCopyFromIsolatedReplay(t *testing.T) {
+func cnpgStreamingRecoverySourceFixture(t *testing.T) cnpgStreamSource {
+	t.Helper()
 	observation := cnpgStreamObservationFixture(t, 3)
 	observation.readOnlyStreamStage = true
 	storage := valueObject(observation.Cluster, "spec", "storage")
@@ -18,6 +19,11 @@ func TestStreamingRecoverySeparatesCredentialedCopyFromIsolatedReplay(t *testing
 	source.Claim = benchmarkResource{Name: source.Member.Name, Namespace: source.Member.Namespace, UID: "d827f800-8471-40c6-815a-7e59617ee620"}
 	source.PV = benchmarkResource{Name: "pvc-" + source.Claim.UID, UID: "a4f66240-e801-4624-a98a-af06d7fbfb2f"}
 	source.Volume = benchmarkResource{Name: source.PV.Name, Namespace: "longhorn-system", UID: "7860ea13-bc1d-4e4c-9a12-ed34c67dbbed"}
+	return source
+}
+
+func TestStreamingRecoverySeparatesCredentialedCopyFromIsolatedReplay(t *testing.T) {
+	source := cnpgStreamingRecoverySourceFixture(t)
 	run, sha := "78901", strings.Repeat("a", 40)
 	assets, err := renderCNPGStreamingRecoveryAssets(source, run, sha, "prod-worker-1")
 	if err != nil {

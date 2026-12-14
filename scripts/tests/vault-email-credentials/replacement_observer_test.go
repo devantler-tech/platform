@@ -11,7 +11,27 @@ import (
 // ServiceAccount and adds no default policy. Both are Crossplane resources
 // (monorepo#5328).
 func TestReplacementObserverReadsOnlyTheRaftMembership(t *testing.T) {
-	policy, role := readerPolicyAndRole(t, "openbao-replacement-observer", "openbao-replacement-observer")
+	const observer = "openbao-replacement-observer"
+	for _, layer := range []struct {
+		path string
+		want int
+	}{
+		{"k8s/providers/hetzner/infrastructure/operations", 2},
+		{"k8s/providers/hetzner/apps", 0},
+	} {
+		objects, _ := renderLayer(t, layer.path)
+		count := 0
+		for _, object := range objects {
+			kind, namespace, name := identify(object)
+			if (kind == "AuthBackendRole" || kind == "Policy") && namespace == "openbao" && name == observer {
+				count++
+			}
+		}
+		if count != layer.want {
+			t.Errorf("%s renders %d preflight policies and roles, want %d", layer.path, count, layer.want)
+		}
+	}
+	policy, role := readerPolicyAndRole(t, observer, observer)
 	wantPolicy := `
 		path "sys/storage/raft/configuration" {
 			capabilities = ["read"]

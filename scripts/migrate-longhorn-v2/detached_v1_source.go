@@ -37,10 +37,17 @@ func authorizeDetachedV1Source(getenv func(string) string) (string, error) {
 
 func detachedV1SourceReadCommand(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {
 	sourceRead := program == "git" && runtimeObservationReadAllowed(program, args...)
-	clusterRead := program == "kubectl" && len(args) >= 5 && args[0] == "--context=admin@prod" &&
-		args[1] == "--request-timeout=20s" && args[2] == "get" &&
-		slices.Contains([]string{"persistentvolume", "persistentvolumeclaim", "pods", "volumes.longhorn.io",
-			"volumeattachments.longhorn.io", "volumeattachments.storage.k8s.io"}, args[3])
+	clusterRead := false
+	if program == "kubectl" && len(args) >= 5 && slices.Equal(args[:3], []string{"--context=admin@prod", "--request-timeout=20s", "get"}) {
+		clusterRead = slices.Contains([]string{"persistentvolume", "persistentvolumeclaim", "pods", "volumes.longhorn.io",
+			"volumeattachments.longhorn.io", "volumeattachments.storage.k8s.io"}, args[3]) ||
+			slices.Equal(args[3:], []string{"engines.longhorn.io", "--output=json", "--namespace=longhorn-system"}) ||
+			slices.Equal(args[3:], []string{"replicas.longhorn.io", "--output=json", "--namespace=longhorn-system"}) ||
+			slices.Equal(args[3:], []string{"snapshots.longhorn.io", "--output=json", "--namespace=longhorn-system"}) ||
+			slices.Equal(args[3:], []string{"nodes", "--output=json"}) ||
+			len(args) == 7 && args[3] == "snapshots.longhorn.io" && validDetachedV1SnapshotName(args[4]) &&
+				slices.Equal(args[5:], []string{"--output=json", "--namespace=longhorn-system"})
+	}
 	if input != nil || (!sourceRead && !clusterRead) || !commandContextActive(ctx) {
 		return nil, errors.New("detached V1 qualification permits only source and Kubernetes reads")
 	}

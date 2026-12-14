@@ -5,12 +5,12 @@ applied directly: a provider overlay in [`../providers`](../providers) includes
 the parts it wants, and a cluster in [`../clusters`](../clusters) selects one
 provider.
 
-| Directory                          | Holds                                                                                            |
+| Directory | Holds |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------ |
-| [`bootstrap/`](bootstrap)          | Values Flux substitutes into the other layers, plus the limit ranges and priority classes they need. |
-| [`infrastructure/`](infrastructure) | Platform services: controllers first, then the resources that depend on them.                    |
-| [`apps/`](apps)                    | Applications and tenant deployments.                                                             |
-| [`components/`](components)        | Kustomize components that overlays opt in to, such as Flux defaults for every HelmRelease.       |
+| [`bootstrap/`](bootstrap) | Values Flux substitutes into the other layers, plus the limit ranges and priority classes they need. |
+| [`infrastructure/`](infrastructure) | Platform services: controllers first, then the resources that depend on them. |
+| [`apps/`](apps) | Applications and tenant deployments. |
+| [`components/`](components) | Kustomize components that overlays opt in to, such as Flux defaults for every HelmRelease. |
 
 See the [architecture guide](../../docs/architecture.md#how-the-layers-fit-together)
 for Flux stages and the [service index](../../docs/architecture.md#find-a-service)
