@@ -59,6 +59,13 @@ original. It holds a snapshot pending deletion and records whether the original
 is encrypted. Copying the volume head cannot prove historical contents. Verify
 an independent restore of the selected point before retiring it.
 
+For a selected point that is pending deletion, use
+`observe-detached-v1-replica-snapshot:pvc-<original claim UID>:snapshot-<snapshot UUID>`.
+The receipt binds the stopped engine and three stopped replicas on distinct
+Ready nodes and disks. The observer reads Kubernetes metadata only. Recover
+and compare the selected contents from isolated replica copies, then verify
+an independent restore of the recovered archive.
+
 ## Codex sign-in copy
 
 Select `copy-codex-sign-in-v2` from reviewed main with

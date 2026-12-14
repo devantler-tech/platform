@@ -124,6 +124,7 @@ name: Prepare Longhorn V2 Migration
             retry-rejected-actual-budget-v2,
             observe-detached-v1-source,
             observe-detached-v1-snapshot,
+            observe-detached-v1-replica-snapshot,
             archive-released-wedding-v1,
             archive-released-database-v1,
             retain-v1-source,
@@ -551,10 +552,10 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^observe-detached-v1-source:pvc-${uid_re}$ ]]
               ;;
-            observe-detached-v1-snapshot)
+            observe-detached-v1-snapshot|observe-detached-v1-replica-snapshot)
               uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
-                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-detached-v1-snapshot:pvc-${uid_re}:snapshot-${uid_re}$ ]]
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:pvc-${uid_re}:snapshot-${uid_re}$ ]]
               ;;
             archive-released-wedding-v1|archive-released-database-v1)
               uid_re='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'

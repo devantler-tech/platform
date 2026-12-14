@@ -103,6 +103,15 @@ func TestDetachedV1SnapshotAcceptsOnlyTheProtectedExactPoint(t *testing.T) {
 	if err != nil || pv != detachedFixturePV || point != detachedFixtureSnapshot {
 		t.Fatalf("qualification input = %s/%s, %v", pv, point, err)
 	}
+	env["LONGHORN_V2_OPERATION"] = detachedV1ReplicaSnapshotOperation
+	if _, _, err := authorizeDetachedV1Snapshot(get); err == nil {
+		t.Fatal("normal snapshot confirmation authorized the replica operation")
+	}
+	env["LONGHORN_V2_CONFIRM"] = detachedV1ReplicaSnapshotOperation + ":" + detachedFixturePV + ":" + detachedFixtureSnapshot
+	if _, _, err := authorizeDetachedV1Snapshot(get); err != nil {
+		t.Fatal(err)
+	}
+	env["LONGHORN_V2_OPERATION"] = detachedV1SnapshotOperation
 	env["LONGHORN_V2_CONFIRM"] = detachedV1SnapshotOperation + ":" + detachedFixturePV + ":volume-head"
 	if _, _, err := authorizeDetachedV1Snapshot(get); err == nil {
 		t.Fatal("the current volume head was accepted as an exact historical point")

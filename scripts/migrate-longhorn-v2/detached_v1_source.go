@@ -42,6 +42,8 @@ func detachedV1SourceReadCommand(ctx context.Context, input []byte, program stri
 		clusterRead = slices.Contains([]string{"persistentvolume", "persistentvolumeclaim", "pods", "volumes.longhorn.io",
 			"volumeattachments.longhorn.io", "volumeattachments.storage.k8s.io"}, args[3]) ||
 			slices.Equal(args[3:], []string{"engines.longhorn.io", "--output=json", "--namespace=longhorn-system"}) ||
+			slices.Equal(args[3:], []string{"replicas.longhorn.io", "--output=json", "--namespace=longhorn-system"}) ||
+			slices.Equal(args[3:], []string{"nodes", "--output=json"}) ||
 			len(args) == 7 && args[3] == "snapshots.longhorn.io" && validDetachedV1SnapshotName(args[4]) &&
 				slices.Equal(args[5:], []string{"--output=json", "--namespace=longhorn-system"})
 	}

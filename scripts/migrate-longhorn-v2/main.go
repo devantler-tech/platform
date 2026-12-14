@@ -195,7 +195,7 @@ func main() {
 		_, authorization = authorizeActualBudgetRestore(os.Getenv)
 	case detachedV1SourceOperation:
 		detachedVolume, authorization = authorizeDetachedV1Source(os.Getenv)
-	case detachedV1SnapshotOperation:
+	case detachedV1SnapshotOperation, detachedV1ReplicaSnapshotOperation:
 		detachedVolume, detachedSnapshot, authorization = authorizeDetachedV1Snapshot(os.Getenv)
 	case releasedV1ArchiveOperation, releasedV1DatabaseArchiveOperation:
 		_, authorization = authorizeReleasedV1Archive(os.Getenv)
@@ -295,9 +295,10 @@ func main() {
 		fmt.Printf("DETACHED_V1_SOURCE=VERIFIED phase=%s bytes=%d digest=%s writes=0\n", receipt.Phase, receipt.Bytes, receipt.Digest)
 		return
 	}
-	if operation == detachedV1SnapshotOperation {
+	if operation == detachedV1SnapshotOperation || operation == detachedV1ReplicaSnapshotOperation {
 		c := client{run: detachedV1SourceReadCommand, context: "admin@prod"}
-		receipt, err := c.observeDetachedV1Snapshot(ctx, os.Getenv("GITHUB_SHA"), detachedVolume, detachedSnapshot)
+		replicaSnapshot := operation == detachedV1ReplicaSnapshotOperation
+		receipt, err := c.observeDetachedV1Snapshot(ctx, os.Getenv("GITHUB_SHA"), detachedVolume, detachedSnapshot, replicaSnapshot)
 		if err != nil {
 			reason := "unverified snapshot metadata"
 			if errors.Is(err, errDetachedV1SnapshotDeleting) {
@@ -305,6 +306,11 @@ func main() {
 			}
 			fmt.Fprintln(os.Stderr, "Detached V1 snapshot qualification held:", reason)
 			os.Exit(1)
+		}
+		if replicaSnapshot {
+			fmt.Printf("DETACHED_V1_REPLICA_SNAPSHOT=OBSERVED phase=%s bytes=%d encrypted=%t copies=%d digest=%s writes=0\n",
+				receipt.Phase, receipt.Bytes, receipt.Encrypted, receipt.Replicas, receipt.Digest)
+			return
 		}
 		fmt.Printf("DETACHED_V1_SNAPSHOT=OBSERVED phase=%s bytes=%d encrypted=%t digest=%s writes=0\n",
 			receipt.Phase, receipt.Bytes, receipt.Encrypted, receipt.Digest)
