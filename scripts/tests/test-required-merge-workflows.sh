@@ -120,6 +120,18 @@ cp "$work/native-rules.json" "$RULES"
 jq -n '{id:12,name:"Require workflows to pass before merging for opted-in Go projects",enforcement:"active",source:"devantler-tech",source_type:"Organization",target:"branch"}' >"$work/native-rule.json"
 cp "$work/native-rule.json" "$RULE"
 bash "$native"
+
+jq --arg sha "$TEST_HEAD" '.[1][0].parameters.workflows += [
+  {path:".github/workflows/dependency-review.yaml",repository_id:948529001,sha:$sha}
+]' "$work/native-rules.json" >"$RULES"
+output="$(bash "$root/scripts/required-merge-workflows.sh")"
+jq -e --arg sha "$TEST_HEAD" '
+  length == 2 and
+  any(.[]; .path == ".github/workflows/dependency-review.yaml" and .ref == null and .sha == $sha) and
+  any(.[]; .path == ".github/workflows/validate-go-project.yaml" and .ref == "refs/heads/main")
+' <<<"$output" >/dev/null || fail 'mixed workflow sources lost the pinned dependency or the shared Go ref'
+bash "$native"
+
 native_refuses() {
   if bash "$native" >"$work/output" 2>"$work/error"; then
     fail "native Go rule guard accepted $1"
@@ -132,6 +144,9 @@ for mutation in '.name = "Require workflows to pass before merging for Go"' '.en
 done
 cp "$work/native-rule.json" "$RULE"
 
+jq '.[1][0].parameters.workflows[0].sha = "short-sha"' "$work/native-rules.json" >"$RULES"
+native_refuses 'a malformed workflow revision'
+grep -q 'could not read effective branch protection' "$work/error"
 jq '.[1][0].parameters.workflows[0].repository_id = 948529001' "$work/native-rules.json" >"$RULES"
 native_refuses 'the wrong workflow source'
 grep -q 'expected one active organization rule' "$work/error"
@@ -140,6 +155,14 @@ native_refuses 'overlapping Go rules'
 grep -q 'expected one active organization rule' "$work/error"
 jq '.[1] += [.[1][0] | .ruleset_id=13 | .parameters.workflows[0].ref="refs/heads/release"]' "$work/native-rules.json" >"$RULES"
 native_refuses 'overlapping Go rules at different workflow refs'
+grep -q 'expected one active organization rule' "$work/error"
+jq --arg sha "$TEST_HEAD" '.[1][0].parameters.workflows += [
+  .[1][0].parameters.workflows[0] | .sha = $sha
+]' "$work/native-rules.json" >"$RULES"
+native_refuses 'overlapping Go requirements for the same ref at different source revisions'
+grep -q 'expected one active organization rule' "$work/error"
+jq --arg sha "$TEST_HEAD" '.[1][0].parameters.workflows[0].sha = $sha' "$work/native-rules.json" >"$RULES"
+native_refuses 'a pinned Go workflow in place of the shared main ref'
 grep -q 'expected one active organization rule' "$work/error"
 fixture .github/workflows/replacement.yaml
 native_refuses 'a missing Go workflow'

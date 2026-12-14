@@ -15,7 +15,7 @@ rules="$(bash "$script_dir/required-merge-workflows.sh")" || fail 'could not rea
 rule_id="$(jq -er --arg path "$workflow" '
   [.[] | select(.path == $path)]
   | select(length == 1) | .[0]
-  | select(.repository_id == 933213756 and .ref == "refs/heads/main" and
+  | select(.repository_id == 933213756 and .ref == "refs/heads/main" and .sha == null and
     .ruleset_source_type == "Organization" and .ruleset_source == "devantler-tech")
   | .ruleset_id
 ' <<<"$rules")" || fail 'expected one active organization rule for the shared Go workflow'
