@@ -6,15 +6,21 @@ Each kagent Agent in the `agentic-engineer` catalog has both policies:
 - `github-upstream` uses the `devantler` PAT only on an explicit call to
   `http://github-upstream.kagent-credentials.svc.cluster.local:8082`.
 
-The PAT route exists for one thing the App cannot do: request CodeRabbit and Codex
+The PAT route exists for two things the App cannot do: request CodeRabbit and Codex
 reviews of the lane's own pull requests, which neither answers for an App
-(maintainer direction, 13 December 2026; devantler-tech/monorepo#5418). Envoy
-lets exactly two calls through, and refuses everything else with `403`:
+(maintainer direction, 13 December 2026; devantler-tech/monorepo#5418), and
+contribute to the allow-listed upstream projects below (#7703). Envoy lets only
+these calls through, and refuses everything else with `403`:
 
 | Call | Why |
 | --- | --- |
 | `GET /user` | Check which login the route carries. |
 | `POST /repos/devantler-tech/<repo>/issues/<number>/comments` | Post a review request on a devantler-tech issue or pull request. |
+| `POST /repos/<upstream>/forks` | Fork an allow-listed upstream into devantler-tech. |
+| `POST /repos/<upstream>/issues` | Open an upstream issue. |
+| `POST /repos/<upstream>/pulls` | Open an upstream pull request from a devantler-tech branch. |
+| `POST /repos/<upstream>/issues/<number>/comments` | Comment on an upstream issue or pull request. |
+| `POST /repos/<upstream>/pulls/<number>/comments/<id>/replies` | Reply to a review comment on an upstream pull request. |
 
 The request body must be exactly `{"body": "<text>"}`. Generate `<text>` with the
 monorepo's `.claude/scripts/review-request-comment.sh`, using the current full
@@ -23,10 +29,8 @@ the head marker and its matching standard trigger. It refuses free-form
 comments and additional prose. Reviews, approvals,
 merges, GraphQL, reads of repository content, edits and deletes are all refused,
 so the route cannot approve or merge the lane's own work. Cursor Bugbot's bare
-trigger is refused too, because it carries no disclosure line. Upstream
-contributions to third-party projects are not on the list; they need their own
-reviewed allowlist before this route can carry them. Envoy resolves dot segments
-and doubled slashes before matching, refuses an encoded slash, and drops
+trigger is refused too, because it carries no disclosure line. Envoy resolves dot
+segments and doubled slashes before matching, refuses an encoded slash, and drops
 method-override headers.
 
 Build the body with `jq`, which keeps `>` and the emoji as they are. Envoy also
@@ -80,3 +84,36 @@ Then check that a refused call stays refused, for example that
 use the existing `github` policy. To disable the route, remove its Agent policy
 references and gateway configuration through GitOps. Revoke the token in GitHub
 immediately if exposure is suspected.
+
+## Upstream contributions
+
+`<upstream>` is one of the repositories in the allowlist, which is one Envoy
+route per repository in
+`k8s/providers/hetzner/infrastructure/agents/model-proxy/config-map.yaml`:
+
+- `kagent-dev/kagent`
+- `kagent-dev/substrate`
+
+The maintainer decided on 14 December 2026 that forks live in devantler-tech
+and that only reviewed repositories are reachable. Add a repository with a
+reviewed pull request that copies an existing route and changes only the
+repository name; `scripts/tests/test-model-proxy-envoy-config.sh` refuses any
+other change to a route's endpoints, and any route for devantler-tech or the
+maintainer's own account. A contribution still needs the conditions in the
+monorepo's egress guide: its necessity recorded, the employment boundary
+cleared and the target project's contribution and AI policies met.
+
+The flow keeps the PAT off every Git write:
+
+1. Fork once into devantler-tech: `POST /repos/<upstream>/forks` with exactly
+   `{"organization": "devantler-tech"}`, optionally with `"default_branch_only"`.
+   GitHub Apps can fork only from accounts where they are installed, so Botantler
+   cannot do this step. Any other body, such as a new fork name, is refused.
+2. Push the branch to `devantler-tech/<fork>` with normal Git, which uses Botantler.
+3. Open the issue or pull request through the route. A pull request's `head` must
+   be exactly one `devantler-tech:<branch>`; `head_repo` and any `\u` escape in the
+   body are refused, so a second, escaped `head` key cannot replace the checked one.
+   Build bodies with `jq`, which writes ordinary text as it is, without `\u` escapes.
+
+Reviews, merges, edits, labels and every other call on an upstream repository are
+refused, so the route can propose a change but never decide one.

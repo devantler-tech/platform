@@ -35,6 +35,18 @@ data:
     redirects with the credential. Normal `gh` and Git over HTTPS still use
     Botantler.
 
+    The same origin also carries upstream contributions, as `devantler`, to the
+    allow-listed repositories only (`kagent-dev/kagent`, `kagent-dev/substrate`),
+    once the monorepo egress guide's conditions hold. Fork once with
+    `POST /repos/<upstream>/forks` and exactly `{"organization": "devantler-tech"}`,
+    push your branch to the devantler-tech fork with normal Git (Botantler), then
+    `POST /repos/<upstream>/pulls` with `head` set to `devantler-tech:<branch>`.
+    `POST /repos/<upstream>/issues`, `.../issues/<number>/comments` and
+    `.../pulls/<number>/comments/<id>/replies` also pass. Build every body with jq.
+    Reviews, merges, edits and other calls are refused. To reach another
+    repository, open a platform pull request that adds it to the allowlist
+    (docs/operations/github-upstream-egress.md).
+
     Credentials never reach you as values. Substrate's egress gateway puts the
     real credential on each request in place of a placeholder:
     - GitHub API: `gh` works as is. With curl, send

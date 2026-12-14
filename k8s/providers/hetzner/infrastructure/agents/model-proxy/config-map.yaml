@@ -291,11 +291,12 @@ data:
                             - x-http-method-override
                             - x-http-method
                             - x-method-override
-                          # The maintainer's token only reads its own login and posts
-                          # a comment on a devantler-tech issue or pull request: the
-                          # review request an App cannot make. No review, approval,
-                          # merge, GraphQL call or other write leaves with it
-                          # (devantler-tech/monorepo#5418).
+                          # The maintainer's token only reads its own login, posts a
+                          # review request on a devantler-tech issue or pull request
+                          # (devantler-tech/monorepo#5418), and contributes to the
+                          # allow-listed upstream repositories below (#7703). No review,
+                          # approval, merge, edit, GraphQL call or other write leaves
+                          # with it.
                           routes:
                             - match:
                                 path: /user
@@ -309,13 +310,37 @@ data:
                               route:
                                 cluster: github-upstream
                                 host_rewrite_literal: api.github.com
+                            # Upstream allowlist, one route per repository: add one only
+                            # in a reviewed pull request, with exactly the same endpoints.
+                            # The token forks it into devantler-tech, opens issues and pull
+                            # requests, and comments or replies on them; Botantler pushes
+                            # the branch to the fork. (One regex per repository keeps each
+                            # under RE2's default program-size limit.)
+                            - match:
+                                safe_regex:
+                                  regex: "/repos/kagent-dev/kagent/(forks|issues|pulls|issues/[0-9]+/comments|pulls/[0-9]+/comments/[0-9]+/replies)"
+                                headers: [{name: ":method", string_match: {exact: POST}}]
+                              route:
+                                cluster: github-upstream
+                                host_rewrite_literal: api.github.com
+                            - match:
+                                safe_regex:
+                                  regex: "/repos/kagent-dev/substrate/(forks|issues|pulls|issues/[0-9]+/comments|pulls/[0-9]+/comments/[0-9]+/replies)"
+                                headers: [{name: ":method", string_match: {exact: POST}}]
+                              route:
+                                cluster: github-upstream
+                                host_rewrite_literal: api.github.com
                             - match: {prefix: /}
                               direct_response:
                                 status: 403
-                                body: {inline_string: "only the login check and review-request comments are proxied\n"}
+                                body: {inline_string: "only the login check, review requests and allow-listed upstream contributions are proxied\n"}
                     http_filters:
-                      # Match the review-request envelope, not a general-purpose
-                      # comment. Both disclosure characters may be JSON escapes.
+                      # On devantler-tech, match the review-request envelope, not a
+                      # general-purpose comment; both disclosure characters may be
+                      # JSON escapes. Upstream, a fork goes only to devantler-tech and
+                      # a pull request's head is only a devantler-tech branch. Issues,
+                      # comments and replies follow the target project's own policy.
+                      # The routes above still decide which paths pass at all.
                       - name: envoy.filters.http.lua
                         typed_config:
                           "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
@@ -342,17 +367,55 @@ data:
                                     trigger == "@coderabbitai full review"))
                               end
 
+                              -- A fork goes only to devantler-tech, optionally with its
+                              -- default branch alone. No other field, such as a new name.
+                              local function upstream_fork(payload)
+                                local org = '"organization"%s*:%s*"devantler%-tech"'
+                                local only = '"default_branch_only"%s*:%s*(%a+)'
+                                if string.match(payload, '^%s*{%s*' .. org .. '%s*}%s*$') then
+                                  return true
+                                end
+                                local value = string.match(payload, '^%s*{%s*' .. org .. '%s*,%s*' .. only .. '%s*}%s*$') or
+                                  string.match(payload, '^%s*{%s*' .. only .. '%s*,%s*' .. org .. '%s*}%s*$')
+                                return value == "true" or value == "false"
+                              end
+
+                              -- A pull request's head is one devantler-tech branch. A key
+                              -- spelled with a \u escape would decode to a second `head`
+                              -- this count cannot see, so no escape is accepted at all.
+                              local function upstream_pull(payload)
+                                if string.find(payload, "\\u", 1, true) or
+                                  string.find(payload, '"head_repo"', 1, true) then
+                                  return false
+                                end
+                                local heads, branch = 0, nil
+                                for value in string.gmatch(payload, '"head"%s*:%s*"([^"\\]*)"') do
+                                  heads = heads + 1
+                                  branch = value
+                                end
+                                return heads == 1 and string.match(branch, "^devantler%-tech:[^:]+$") ~= nil
+                              end
+
                               function envoy_on_request(handle)
                                 if handle:headers():get(":method") ~= "POST" then
                                   return
                                 end
+                                local path = string.match(handle:headers():get(":path") or "", "^[^?]*")
                                 local buffer = handle:body()
                                 local payload = ""
                                 if buffer ~= nil then
                                   payload = buffer:getBytes(0, buffer:length())
                                 end
-                                if not review_request(payload) then
-                                  handle:respond({[":status"] = "403"}, "only standard disclosed review requests are proxied\n")
+                                local allowed = true
+                                if string.match(path, "^/repos/devantler%-tech/") then
+                                  allowed = review_request(payload)
+                                elseif string.match(path, "/forks$") then
+                                  allowed = upstream_fork(payload)
+                                elseif string.match(path, "/pulls$") then
+                                  allowed = upstream_pull(payload)
+                                end
+                                if not allowed then
+                                  handle:respond({[":status"] = "403"}, "only disclosed review requests and devantler-tech forks and branches are proxied\n")
                                 end
                               end
                       - name: envoy.filters.http.router
