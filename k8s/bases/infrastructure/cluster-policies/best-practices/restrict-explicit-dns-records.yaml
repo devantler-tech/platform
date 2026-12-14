@@ -205,27 +205,8 @@ spec:
     # _externaldns.<type>-devantler.tech, outside the zone, and it would also
     # delete the apex CNAME once it owned the apex MX and TXT records. The
     # apex CNAME, MX and TXT records are Crossplane DNSRecords instead
-    # (devantler-tech/cloudflare ADR 0003, decision 2). The list with the apex
-    # MX and TXT record sets, cloudflareApexEndpoints, is admitted only until
-    # that repository's DNSEndpoint drops them.
-    - name: cloudflareApexEndpoints
-      expression: >-
-        [
-          {
-            "dnsName": dyn("devantler.tech"),
-            "recordType": dyn("MX"),
-            "recordTTL": dyn(3600),
-            "targets": dyn(["10 mail.devantler.tech"]),
-            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
-          },
-          {
-            "dnsName": dyn("devantler.tech"),
-            "recordType": dyn("TXT"),
-            "recordTTL": dyn(3600),
-            "targets": dyn(["\"v=spf1 -all\"", "\"apple-domain=e9xblGFwUZq601pe\"", "\"apple-domain-verification=4dQV9V0uTcnCM2Vu\""]),
-            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
-          }
-        ]
+    # (devantler-tech/cloudflare ADR 0003, decision 2), so a DNSEndpoint that
+    # declares an apex record is refused.
     - name: cloudflareZoneEndpoints
       expression: >-
         [
@@ -290,8 +271,7 @@ spec:
          object.?spec.?endpoints.orValue([]) == variables.ascoachingogvanerMailEndpoints) ||
         (object.metadata.namespace == 'cloudflare' &&
          object.metadata.name == 'zone' &&
-         (object.?spec.?endpoints.orValue([]) == variables.cloudflareZoneEndpoints ||
-          object.?spec.?endpoints.orValue([]) == variables.cloudflareApexEndpoints + variables.cloudflareZoneEndpoints))
+         object.?spec.?endpoints.orValue([]) == variables.cloudflareZoneEndpoints)
       message: >-
         Explicit DNS records require platform ownership and an approved
         endpoint, target, record type and DNS-only provider configuration.

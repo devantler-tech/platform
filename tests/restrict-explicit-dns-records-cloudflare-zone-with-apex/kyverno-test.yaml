@@ -2,16 +2,16 @@
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata:
-  name: restrict-explicit-dns-records-cloudflare-zone-without-apex
+  name: restrict-explicit-dns-records-cloudflare-zone-with-apex
 policies:
   - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-explicit-dns-records.yaml
 resources:
   - resources.yaml
 variables: ../restrict-explicit-dns-records-create/values.yaml
 results:
-  # The zone's records once its apex MX and TXT records are DNSRecords.
+  # The zone's records with the apex MX and TXT record sets, which are DNSRecords.
   - policy: restrict-explicit-dns-records
     resources:
       - cloudflare/zone
     kind: DNSEndpoint
-    result: pass
+    result: fail

@@ -7,24 +7,6 @@ metadata:
   namespace: cloudflare
 spec:
   endpoints:
-    - dnsName: devantler.tech
-      recordTTL: 3600
-      recordType: MX
-      targets:
-        - 10 mail.devantler.tech
-      providerSpecific:
-        - name: cloudflare/proxied
-          value: "false"
-    - dnsName: devantler.tech
-      recordTTL: 3600
-      recordType: TXT
-      targets:
-        - '"v=spf1 -all"'
-        - '"apple-domain=e9xblGFwUZq601pe"'
-        - '"apple-domain-verification=4dQV9V0uTcnCM2Vu"'
-      providerSpecific:
-        - name: cloudflare/proxied
-          value: "false"
     - dnsName: _dmarc.devantler.tech
       recordType: TXT
       targets:
@@ -76,24 +58,6 @@ metadata:
   namespace: wedding-app
 spec:
   endpoints:
-    - dnsName: devantler.tech
-      recordTTL: 3600
-      recordType: MX
-      targets:
-        - 10 mail.devantler.tech
-      providerSpecific:
-        - name: cloudflare/proxied
-          value: "false"
-    - dnsName: devantler.tech
-      recordTTL: 3600
-      recordType: TXT
-      targets:
-        - '"v=spf1 -all"'
-        - '"apple-domain=e9xblGFwUZq601pe"'
-        - '"apple-domain-verification=4dQV9V0uTcnCM2Vu"'
-      providerSpecific:
-        - name: cloudflare/proxied
-          value: "false"
     - dnsName: _dmarc.devantler.tech
       recordType: TXT
       targets:
@@ -145,24 +109,6 @@ metadata:
   namespace: cloudflare
 spec:
   endpoints:
-    - dnsName: devantler.tech
-      recordTTL: 3600
-      recordType: MX
-      targets:
-        - 10 mail.devantler.tech
-      providerSpecific:
-        - name: cloudflare/proxied
-          value: "false"
-    - dnsName: devantler.tech
-      recordTTL: 3600
-      recordType: TXT
-      targets:
-        - '"v=spf1 -all"'
-        - '"apple-domain=e9xblGFwUZq601pe"'
-        - '"apple-domain-verification=4dQV9V0uTcnCM2Vu"'
-      providerSpecific:
-        - name: cloudflare/proxied
-          value: "false"
     - dnsName: _dmarc.devantler.tech
       recordType: TXT
       targets:
