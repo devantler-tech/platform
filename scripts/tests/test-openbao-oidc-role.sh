@@ -13,6 +13,8 @@ readonly hetzner_apps_dir="${root_dir}/k8s/providers/hetzner/apps"
 readonly openbao_apps_dir="${hetzner_apps_dir}/openbao"
 readonly tenant_stage_dir="${root_dir}/k8s/providers/hetzner/infrastructure/tenants"
 readonly services_stage_dir="${root_dir}/k8s/providers/hetzner/infrastructure/services"
+readonly operations_stage_dir="${root_dir}/k8s/providers/hetzner/infrastructure/operations"
+readonly broker_access_dir="${root_dir}/k8s/providers/hetzner/infrastructure/github-credentials/access"
 readonly openbao_tenant_dir="${root_dir}/k8s/bases/infrastructure/tenants/openbao"
 readonly openbao_provider_dir="${root_dir}/k8s/bases/infrastructure/openbao/provider-config"
 readonly stalwart_access_dir="${root_dir}/k8s/bases/infrastructure/stalwart/access"
@@ -43,6 +45,8 @@ provider="$(kubectl kustomize "${openbao_provider_dir}")" ||
   fail 'the platform OpenBao ProviderConfig must render'
 mail="$(kubectl kustomize "${stalwart_access_dir}")" ||
   fail 'the OpenBao mail access bundle must render'
+broker="$(kubectl kustomize "${broker_access_dir}")" ||
+  fail 'the OpenBao broker access bundle must render'
 
 # Require each bundle in its own rendered Flux stage, with unique identities.
 vault_documents() {
@@ -57,6 +61,8 @@ tenant_vault="$(kubectl kustomize "${tenant_stage_dir}" | vault_documents)" ||
   fail 'the infrastructure tenants layer must render'
 services_vault="$(kubectl kustomize "${services_stage_dir}" | vault_documents)" ||
   fail 'the infrastructure services layer must render'
+operations_vault="$(kubectl kustomize "${operations_stage_dir}" | vault_documents)" ||
+  fail 'the infrastructure operations layer must render'
 expected_services="$(printf '%s\n---\n%s\n' "${provider}" "${mail}" | vault_documents)"
 [[ -n "${apps_vault}" && "${apps_vault}" == "$(vault_documents <<<"${apps}")" ]] ||
   fail 'the apps layer must deploy the OpenBao apps bundle'
@@ -64,7 +70,9 @@ expected_services="$(printf '%s\n---\n%s\n' "${provider}" "${mail}" | vault_docu
   fail 'the infrastructure tenants layer must own the tenant OpenBao bundle'
 [[ -n "${services_vault}" && "${services_vault}" == "${expected_services}" ]] ||
   fail 'the infrastructure services layer must own the platform ProviderConfig and mail access'
-[[ -z "$(printf '%s\n' "${apps_vault}" "${tenant_vault}" "${services_vault}" | LC_ALL=C sort | uniq -d)" ]] ||
+[[ -n "${operations_vault}" && "${operations_vault}" == "$(vault_documents <<<"${broker}")" ]] ||
+  fail 'the infrastructure operations layer must own the broker OpenBao bundle'
+[[ -z "$(printf '%s\n' "${apps_vault}" "${tenant_vault}" "${services_vault}" "${operations_vault}" | LC_ALL=C sort | uniq -d)" ]] ||
   fail 'a managed OpenBao object appears in more than one Flux layer'
 
 # Search the source as well, including provider objects in List manifests.
@@ -75,6 +83,8 @@ while IFS= read -r candidate; do
     k8s/providers/hetzner/apps/openbao/* | \
       k8s/bases/infrastructure/openbao/infrastructure-access/* | \
       k8s/bases/infrastructure/openbao/provider-config/* | \
+      k8s/providers/hetzner/infrastructure/github-credentials/access/auth-backend-role.yaml | \
+      k8s/providers/hetzner/infrastructure/github-credentials/access/policy.yaml | \
       k8s/bases/infrastructure/stalwart/access/*) continue ;;
   esac
   # References in the Flux health checks have no resource metadata.
@@ -108,7 +118,7 @@ jq -e -s '
   ([.[] | select(.apiVersion | startswith("jwt.vault.m.upbound.io/"))] | length) == 2 and
   ([.[] | select([.spec.forProvider.tokenPolicies[]?, .spec.initProvider.tokenPolicies[]?] | index("vault-admin"))]
     | map(.kind + "/" + .metadata.name)) == ["AuthBackendRole/admin"]
-' < <(printf '%s\n---\n%s\n---\n%s\n---\n%s\n' "${apps}" "${tenants}" "${provider}" "${mail}" |
+' < <(printf '%s\n---\n%s\n---\n%s\n---\n%s\n---\n%s\n' "${apps}" "${tenants}" "${provider}" "${mail}" "${broker}" |
   yq eval -o=json -I=0 '.' -) >/dev/null ||
   fail 'only the oidc method and its admin role may sign anyone in as vault-admin'
 

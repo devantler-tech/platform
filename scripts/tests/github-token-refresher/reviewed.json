@@ -2,6 +2,20 @@
   "applied by the layer": [
     {
       "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "labels": {
+          "pod-security.kubernetes.io/enforce": "restricted",
+          "pod-security.kubernetes.io/enforce-version": "latest"
+        },
+        "name": "github-broker"
+      }
+    },
+    {
+      "apiVersion": "v1",
       "automountServiceAccountToken": false,
       "kind": "ServiceAccount",
       "metadata": {
@@ -17,6 +31,48 @@
         "name": "github-token-refresher",
         "namespace": "kagent-credentials"
       }
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "Role",
+      "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "name": "github-token-writer",
+        "namespace": "github-config"
+      },
+      "rules": [
+        {
+          "apiGroups": [""],
+          "resourceNames": ["brokered-github-credentials"],
+          "resources": ["secrets"],
+          "verbs": ["patch"]
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "name": "github-token-writer",
+        "namespace": "github-config"
+      },
+      "roleRef": {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": "github-token-writer"
+      },
+      "subjects": [
+        {
+          "kind": "ServiceAccount",
+          "name": "github-token-refresher",
+          "namespace": "github-config"
+        }
+      ]
     },
     {
       "apiVersion": "v1",
@@ -41,6 +97,22 @@
         "name": "github-token-refresher",
         "namespace": "kagent-credentials"
       }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Secret",
+      "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/prune": "disabled",
+          "kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent"
+        },
+        "name": "brokered-github-credentials",
+        "namespace": "github-config"
+      },
+      "stringData": {
+        "credentials": "not filled yet"
+      },
+      "type": "Opaque"
     },
     {
       "apiVersion": "apps/v1",
@@ -627,6 +699,56 @@
           }
         }
       }
+    },
+    {
+      "apiVersion": "kubernetes.vault.m.upbound.io/v1alpha1",
+      "kind": "AuthBackendRole",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "auth/kubernetes/role/github-broker",
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "name": "github-broker",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "forProvider": {
+          "backend": "kubernetes",
+          "boundServiceAccountNames": ["github-broker"],
+          "boundServiceAccountNamespaces": ["github-broker"],
+          "roleName": "github-broker",
+          "tokenPolicies": ["infra-github-broker"],
+          "tokenTtl": 3600
+        },
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
+      "apiVersion": "vault.vault.m.upbound.io/v1alpha1",
+      "kind": "Policy",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "infra-github-broker",
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "name": "infra-github-broker",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "forProvider": {
+          "name": "infra-github-broker",
+          "policy": "path \"secret/data/infrastructure/github/apps/botantler-1\" {\n  capabilities = [\"read\"]\n}\npath \"secret/data/infrastructure/github/apps/botantler-2\" {\n  capabilities = [\"read\"]\n}\n"
+        },
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
     }
   ],
   "filled for agentic-engineer": [
@@ -806,14 +928,14 @@
         "annotations": {
           "ksail.devantler.tech/reconcile-exclude": "true"
         },
-        "name": "apps-operations",
+        "name": "infrastructure-operations",
         "namespace": "flux-system"
       },
       "spec": {
         "deletionPolicy": "Orphan",
         "dependsOn": [
           {
-            "name": "apps"
+            "name": "infrastructure-services"
           }
         ],
         "force": false,
@@ -930,7 +1052,7 @@
           }
         ],
         "interval": "10m",
-        "path": "providers/hetzner/apps/operations",
+        "path": "providers/hetzner/infrastructure/operations",
         "postBuild": {
           "substituteFrom": [
             {
