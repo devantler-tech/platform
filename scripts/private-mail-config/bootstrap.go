@@ -31,6 +31,8 @@ type bootstrapRuntime struct {
 	portalBookingAvailability          *bool
 	portalBookingEnrollmentDir         string
 	portalBookingEnrollmentWritten     *bool
+	driftWriterUntil                   string
+	driftWriterStaged                  *bool
 	names                              deploymentNames
 }
 
@@ -61,12 +63,15 @@ func bootstrapCommand(args []string, log io.Writer) int {
 		bookingAvailabilityVerified = new(bool)
 	}
 	var bookingEnrollmentWritten bool
+	var driftWriterStaged bool
+	driftWriterUntil := os.Getenv("PLATFORM_MAIL_DRIFT_WRITER_UNTIL")
 	runtime := bootstrapRuntime{
 		server: "/usr/local/bin/stalwart", cli: "/usr/local/bin/stalwart-cli", url: "http://127.0.0.1:" + bootstrapRecoveryPort,
 		dataDir: "/var/lib/stalwart", serverArgs: []string{"--config", "/etc/stalwart/config.json"},
 		startup: 2 * time.Minute, shutdown: 30 * time.Second,
 		proxyClientIP: proxy.value, mailProxySource: mailProxy.value, names: names, portalBookingAvailability: bookingAvailabilityVerified,
 		portalBookingEnrollmentDir: *bookingEnrollment, portalBookingEnrollmentWritten: &bookingEnrollmentWritten,
+		driftWriterUntil: driftWriterUntil, driftWriterStaged: &driftWriterStaged,
 	}
 	if err := bootstrap(ctx, *dir, runtime); err != nil {
 		_, _ = fmt.Fprintln(log, "Email bootstrap failed; serving must remain stopped.", err)
@@ -87,6 +92,15 @@ func bootstrapCommand(args []string, log io.Writer) int {
 			verdict = "STAGED"
 		}
 		if _, err := fmt.Fprintf(log, "PORTAL_BOOKING_ENROLLMENT=%s\n", verdict); err != nil {
+			return 2
+		}
+	}
+	if driftWriterUntil != "" {
+		verdict := "UNVERIFIED"
+		if driftWriterStaged {
+			verdict = "STAGED"
+		}
+		if _, err := fmt.Fprintf(log, "MAIL_DRIFT_WRITER=%s\n", verdict); err != nil {
 			return 2
 		}
 	}
@@ -269,6 +283,11 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 					v.webHostname, v.Domain, owner, booking, bookingProofStart) == nil
 			}
 		}
+	}
+	if runtime.driftWriterUntil != "" && runtime.driftWriterStaged != nil {
+		accounts, _, err := managedAccountIDs(inventory, v)
+		*runtime.driftWriterStaged = profile.v1 && err == nil &&
+			m.stageDriftWriter(ctx, accounts[v.Administrator], runtime.driftWriterUntil, time.Now()) == nil
 	}
 	// A successful configuration cannot mask an early child exit or a forced
 	// kill. A clean, bounded shutdown is the final promotion barrier.

@@ -33,7 +33,8 @@ func TestScheduledMailDriftRefusesUnconfirmedAccess(t *testing.T) {
 			key: "API_test_writer_fixture_only", wantCode: 3, wantOutput: "stage=dispatch-or-writer-key"},
 		{name: "second attempt", change: "GITHUB_RUN_ATTEMPT", value: "2",
 			key: "API_test_writer_fixture_only", wantCode: 3, wantOutput: "stage=dispatch-or-writer-key"},
-		{name: "missing writer", wantCode: 3, wantOutput: "stage=dispatch-or-writer-key"},
+		{name: "malformed writer", key: "malformed", wantCode: 3, wantOutput: "stage=dispatch-or-writer-key"},
+		{name: "pod writer outside the window", wantCode: 1, wantOutput: "outside the safe lead time"},
 		{name: "outside the window", key: "API_test_writer_fixture_only", wantCode: 1, wantOutput: "outside the safe lead time"},
 	} {
 		t.Run(trial.name, func(t *testing.T) {

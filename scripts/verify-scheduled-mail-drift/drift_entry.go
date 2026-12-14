@@ -19,7 +19,6 @@ const (
 )
 
 var driftRunID = regexp.MustCompile(`^[0-9]{5,20}$`)
-var driftWriterKey = regexp.MustCompile(`^API_[A-Za-z0-9_-]{16,252}$`)
 
 func runDriftEntry(ctx context.Context, env func(string) string, writer []byte, run executor, send inputExecutor,
 	pause func(context.Context) error, now func() time.Time, out io.Writer,
@@ -31,7 +30,7 @@ func runDriftEntry(ctx context.Context, env func(string) string, writer []byte, 
 		env("RUNNER_ENVIRONMENT") != "github-hosted" ||
 		env("GITHUB_WORKFLOW_REF") != "devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main" ||
 		env("PROD_OPERATION") != driftOperation || env("PROD_OPERATION_CONFIRM") != driftOperation ||
-		!driftRunID.MatchString(env("GITHUB_RUN_ID")) || !driftWriterKey.Match(writer) {
+		!driftRunID.MatchString(env("GITHUB_RUN_ID")) || len(writer) != 0 && !maildrift.ValidWriterKey(writer) {
 		_, _ = io.WriteString(out, "MAIL_DRIFT_EXERCISE=UNVERIFIED stage=dispatch-or-writer-key\n")
 		return 3
 	}
@@ -77,6 +76,9 @@ func collectScheduledMailDrift(ctx context.Context, clientID string, writer []by
 	binding, err := readDriftPod(ctx, run, image)
 	if err != nil {
 		return err
+	}
+	if len(writer) == 0 && !binding.stagedWriter {
+		return errors.New("serving mail container has no verified exercise writer mount")
 	}
 	client := driftJMAP{
 		run: run, send: send, image: image, binding: binding, authorization: writer,

@@ -394,12 +394,13 @@ kubectl -n private-mail logs --follow --pod-running-timeout=5m "job/$job"
 ```
 
 For the production drift exercise, run **Verify Scheduled Mail Drift** from
-protected main during a clear production window. Provision a short-lived
-exercise credential in Replace mode with authentication and OAuth client query,
-get, create and destroy permissions. Store it as `EMAIL_DRIFT_WRITER_API_KEY`
-in the production environment. Keep the hourly check's key read-only. Plan for
-the operation to reach its exercise step 30 seconds to three minutes before the
-next scheduled check.
+protected main during a clear production window. A reviewed deployment can arm
+the bootstrap with `PLATFORM_MAIL_DRIFT_WRITER_UNTIL` and an expiry up to two hours away
+in UTC. Mount the dedicated memory volume in the bootstrap and mount it
+read-only in the mail server. Check that the bootstrap reported
+`MAIL_DRIFT_WRITER=STAGED` before dispatching. The hourly check keeps its
+read-only key. Plan for the operation to reach its exercise step 30 seconds to
+three minutes before the next scheduled check.
 
 The preceding scheduled check must confirm it can detect an exercise
 registration. The exercise creates one randomly named, expiring OAuth
@@ -407,10 +408,12 @@ registration with no grants, scopes, redirects or credential. The next
 scheduled check detects the registration, then the exercise deletes it and
 verifies its absence. Existing OAuth registrations are never edited. Verify the
 alert on the maintainer's GitHub channel and its recovery after the next clean
-scheduled check. Revoke the exercise credential and remove its environment
-secret after the run. A normal cancellation forwards the runner signal to the
-exercise so it can remove its registration and record the result in the
-encrypted output. If the readback is missing or unverified, including after a
+scheduled check. Remove the bootstrap setting and memory mount through the
+reviewed deployment path after the run. Stalwart expires the credential at the
+configured UTC time. If an exercise used the legacy environment secret, revoke
+that credential and remove the secret after the run. A normal cancellation
+forwards the runner signal to the exercise so it can remove its registration
+and record the result in the encrypted output. If the readback is missing or unverified, including after a
 runner loss, use the protected Stalwart administration path to check the
 registration inventory before trying another exercise. Remove only the
 expired disposable registration from that run.
