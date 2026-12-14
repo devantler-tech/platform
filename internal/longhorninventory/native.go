@@ -44,11 +44,15 @@ var bootFormat = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 var kernelPartitionName = regexp.MustCompile(`^[a-z][a-z0-9]{0,62}$`)
 
 func (n Native) requestContext(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	return n.timedRequestContext(ctx, 15*time.Second)
+}
+
+func (n Native) timedRequestContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc, error) {
 	address, err := netip.ParseAddr(n.Target)
 	if err != nil || address.Zone() != "" || address.String() != n.Target || n.API == nil {
 		return nil, nil, errNative
 	}
-	ctx, cancel := context.WithTimeout(talos.WithNode(ctx, n.Target), 15*time.Second)
+	ctx, cancel := context.WithTimeout(talos.WithNode(ctx, n.Target), timeout)
 	if !active(ctx) {
 		cancel()
 		return nil, nil, errNative

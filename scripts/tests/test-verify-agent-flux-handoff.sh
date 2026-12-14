@@ -120,7 +120,8 @@ case "${1}" in
             if [[ "${ADOPTION_RACE}" == owner-moved && -e "${STUB_READS}/claude" ]]; then moved=true; fi
             : >"${STUB_READS}/claude"
             if [[ "${ADOPTION_PHASE}" == after-reconcile || "${ADOPTION_CASE}" == already-released-protection ||
-              "${ADOPTION_CASE}" == apps-*-existing-protection || "${ADOPTION_CASE}" == blocked-*-protection ]]; then
+              "${ADOPTION_CASE}" == apps-*-existing-protection || "${ADOPTION_CASE}" == blocked-*-protection ||
+              "${ADOPTION_CASE}" == controllers-progressing-existing-protection ]]; then
               harness_uid=harness-uid
               if [[ "${ADOPTION_CASE}" == replaced-protection ]]; then harness_uid=changed-uid; fi
               jq -n --arg uid "${harness_uid}" --arg test "${ADOPTION_CASE}" --argjson moved "${moved}" '
@@ -188,7 +189,15 @@ case "${1}" in
                    then {id:"_new-tenant__Namespace"} else empty end)]}}}))}'
           exit 0
         fi
-        jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
+        controllers_progressing=false
+        if [[ "${ADOPTION_CASE}" == controllers-progressing-existing-protection ]]; then
+          if [[ "${ADOPTION_RACE}" != inventory-settles || ! -e "${STUB_READS}/inventory" ]]; then
+            controllers_progressing=true
+          fi
+          : >"${STUB_READS}/inventory"
+        fi
+        jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" \
+          --argjson controllers_progressing "${controllers_progressing}" '
           {items: (["infrastructure-controllers", "infrastructure", "apps"] | map(
             . as $stage |
             ($stage=="apps" and ($test|startswith("apps-"))) as $unready |
@@ -217,7 +226,11 @@ case "${1}" in
                 elif ($test|endswith("protection")) and $stage=="infrastructure" then
                   {id:"agentic-engineer_claude_api.kagent.dev_Harness"}
                 else empty end)]}}} |
-            if ($test|startswith("blocked-infrastructure-health-")) then
+            if $controllers_progressing and $stage == "infrastructure-controllers" then
+              .status.conditions=[
+                {type:"Ready",status:"Unknown",reason:"Progressing",observedGeneration:2},
+                {type:"Reconciling",status:"True",reason:"Progressing",observedGeneration:2}]
+            elif ($test|startswith("blocked-infrastructure-health-")) then
               # Infrastructure applied this revision, then failed or is retrying its health check;
               # apps waits for it at the revision both last applied (7 December 2026).
               "latest@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as $prior |
@@ -457,7 +470,11 @@ case "${1}" in
   *) exit 2 ;;
 esac
 STUB
-chmod +x "${work}/bin/kubectl"
+cat >"${work}/bin/sleep" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$1" >>"${STUB_READS}/inventory-retry-delays"
+STUB
+chmod +x "${work}/bin/kubectl" "${work}/bin/sleep"
 export PATH="${work}/bin:${PATH}"
 export PLATFORM_MANIFEST_DIGEST=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
@@ -579,6 +596,13 @@ for bad in replaced-protection unowned-protection still-protected-protection; do
   fi
 done
 verify before-publish already-released-protection
+verify before-publish controllers-progressing-existing-protection inventory-settles
+[[ "$(cat "${work}/reads/inventory-retry-delays")" == 2 ]]
+if verify before-publish controllers-progressing-existing-protection; then
+  printf 'Accepted Flux inventories while controllers were still reconciling\n' >&2
+  exit 1
+fi
+[[ "$(cat "${work}/reads/inventory-retry-delays")" == $'2\n2\n2' ]]
 if verify before-publish previous-owner-protection; then
   printf 'Released prune protection while the prior owner still recorded the object\n' >&2
   exit 1

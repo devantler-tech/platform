@@ -18,17 +18,12 @@
 # - runAsUser and runAsGroup are injected TOGETHER at the POD level, and only there.
 #   A pod-level runAsGroup with NO runAsUser yields the OCI user string ":1000",
 #   which containerd rejects ("user group \"1000\" is specified without user") so the
-#   pod sandbox never starts. Injecting runAsGroup alone did exactly that to homepage
-#   (its chart sets runAsUser only at the CONTAINER level) and to tofu-controller's
-#   tf-runner. Pairing a matching runAsUser:1000 keeps the pod-level user+group
-#   complete so the sandbox always builds. Both use +(key) conditional anchors: a
-#   chart that sets its own pod-level value keeps it, and a container that sets its
-#   own runAsUser still overrides this pod-level default for that container (so e.g.
-#   homepage's container keeps runAsUser:1000, auth-proxy keeps 65532, etc.).
-# - EXEMPTIONS — images with a baked-in non-1000 UID and no chart-set runAsUser must
-#   NOT be forced to 1000 (cert-manager, trust-manager and
-#   keda run as 65532; tofu-controller tf-runner takes its UID from its
-#   runnerPodTemplate). They are excluded from add-pod-security-context and handled by
+#   pod sandbox never starts. The Homepage chart sets runAsUser at the container
+#   level, so the pod-level default pairs runAsGroup with a matching runAsUser:1000.
+#   Both use +(key) conditional anchors to preserve pod-level values set by the
+#   chart. A container-level runAsUser still overrides the pod default.
+# - EXEMPTIONS — cert-manager, trust-manager and keda run as UID 65532.
+#   They are excluded from add-pod-security-context and handled by
 #   add-imageuid-pod-security-context below, which supplies pod-level seccomp,
 #   runAsNonRoot, fsGroup and fsGroupChangePolicy but NEITHER runAsUser NOR runAsGroup
 #   — so they keep their image UID and their sandbox still builds (no group without
@@ -148,12 +143,6 @@ spec:
               namespaces:
                 - cert-manager
                 - keda
-          # tofu-controller runner pods take their UID from their runnerPodTemplate
-          # and ship no image-baked UID; same handling as the namespaces above.
-          - resources:
-              selector:
-                matchLabels:
-                  app.kubernetes.io/created-by: tofu-controller
       mutate:
         foreach:
           - list: "[request.object]"
@@ -336,16 +325,8 @@ spec:
               - op: add
                 path: /spec/initContainers/{{elementIndex}}/securityContext/seLinuxOptions
                 value: {}
-    # Pods exempt from the pod-level runAsUser/runAsGroup injection in
-    # add-pod-security-context (cert-manager and keda use image-baked non-1000
-    # UIDs; tofu-controller runner pods inherit their template UID) still must
-    # satisfy the rest of C-0211 at the pod level. tofu-controller does NOT propagate its
-    # runnerPodTemplate's pod-level securityContext to the created runner pod, and
-    # the excluded namespaces' charts do not all set these either, so re-supply them
-    # here — everything the pod rule injects EXCEPT the sandbox-sensitive
-    # runAsUser/runAsGroup: seccompProfile + runAsNonRoot + fsGroup +
-    # fsGroupChangePolicy. These pods keep their image UID; the sandbox builds because
-    # neither runAsUser nor runAsGroup is set at the pod level (no group without user).
+    # Pods in cert-manager and keda keep their image UID. Supply the pod-level
+    # seccomp profile, runAsNonRoot, fsGroup and fsGroupChangePolicy for C-0211.
     - name: add-imageuid-pod-security-context
       match:
         any:
@@ -353,14 +334,6 @@ spec:
               kinds:
                 - Pod
               # CREATE only — same immutability rationale as the rules above.
-              operations:
-                - CREATE
-              selector:
-                matchLabels:
-                  app.kubernetes.io/created-by: tofu-controller
-          - resources:
-              kinds:
-                - Pod
               operations:
                 - CREATE
               namespaces:

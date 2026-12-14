@@ -23,8 +23,8 @@ func TestPreparePairedFixtureReplayBindsTheJournalAndReadyGuard(t *testing.T) {
 			addFixtureReplayDatabaseTestInputs(t, f)
 			journal := fixtureReplayJournal{
 				Account: strings.Repeat("a", 32), Bucket: "fictional-journal", Namespace: fixturePairedNamespace,
-				Access: "fictional-storage-access", Secret: "fictional-storage-secret",
-				IndexKey: strings.Repeat("b", 64), EnvelopeKey: strings.Repeat("c", 64),
+				pairedFixtureJournalCredential: pairedFixtureJournalCredential{Access: "fictional-storage-access", Secret: "fictional-storage-secret"},
+				IndexKey:                       strings.Repeat("b", 64), EnvelopeKey: strings.Repeat("c", 64),
 			}
 			input.JournalScope = pairedPolicyDigest([]byte(journal.Account + "/" + journal.Bucket + "/" + journal.Namespace))
 			switch fault {
