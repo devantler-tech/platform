@@ -16,54 +16,56 @@ import (
 const maxSnapshotBytes int64 = 256 << 20
 
 var credentialPaths = []string{"apps/private-mail/admin", "apps/private-mail/maintainer", "apps/private-mail/agent"}
-var snapshotName = regexp.MustCompile(`^openbao-[0-9]{8}-[0-9]{6}\.snap$`)
+var snapshotETag = regexp.MustCompile(`^"[a-fA-F0-9]{32}(?:-[1-9][0-9]{0,5})?"$`)
 var errEvidence = errors.New("recovery evidence is incomplete or invalid")
 
 type snapshotObject struct {
-	Status       string    `json:"status"`
-	Type         string    `json:"type"`
-	Key          string    `json:"key"`
-	Size         int64     `json:"size"`
-	LastModified time.Time `json:"lastModified"`
+	Key, ETag    string
+	Size         int64
+	LastModified time.Time
+}
+
+type snapshotInventory struct {
+	newest snapshotObject
+	oldest time.Time
+	count  int
 }
 
 // selectSnapshot examines the entire bounded listing, rather than trusting its last line.
-func selectSnapshot(input io.Reader, fresh bool, start, end time.Time) (snapshotObject, error) {
-	var selected snapshotObject
-	b, err := io.ReadAll(io.LimitReader(input, (1<<20)+1))
-	if err != nil || len(b) > 1<<20 || (fresh && (start.IsZero() || end.Before(start))) {
-		return selected, errEvidence
+func selectSnapshot(objects []snapshotObject, start, end, now time.Time) (snapshotInventory, error) {
+	const keyTime = "openbao-20060102-150405.snap"
+	if len(objects) == 0 || len(objects) > 256 || start.IsZero() || end.Before(start) {
+		return snapshotInventory{}, errEvidence
 	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	seen := map[string]bool{}
-	for count := 0; ; count++ {
-		var object snapshotObject
-		err := d.Decode(&object)
-		if err == io.EOF {
-			break
-		}
-		if err != nil || count >= 256 || object.Status != "success" || object.Type != "file" || !snapshotName.MatchString(object.Key) || seen[object.Key] || object.Size <= 0 || object.Size > maxSnapshotBytes || object.LastModified.IsZero() {
-			return selected, errEvidence
-		}
-		stamp, err := time.Parse("20060102-150405", strings.TrimSuffix(strings.TrimPrefix(object.Key, "openbao-"), ".snap"))
-		if err != nil || stamp.After(time.Now().UTC().Add(5*time.Minute)) || object.LastModified.After(time.Now().UTC().Add(5*time.Minute)) {
-			return selected, errEvidence
+	var inventory snapshotInventory
+	var newest time.Time
+	maxTime := now.Add(5 * time.Minute)
+	seen := make(map[string]bool, len(objects))
+	for i, object := range objects {
+		name, found := strings.CutPrefix(object.Key, snapshotPrefix)
+		stamp, err := time.Parse(keyTime, name)
+		if !found || err != nil || stamp.Format(keyTime) != name || seen[object.Key] || !snapshotETag.MatchString(object.ETag) ||
+			object.Size <= 0 || object.Size > maxSnapshotBytes || object.LastModified.IsZero() ||
+			stamp.After(maxTime) || object.LastModified.After(maxTime) {
+			return snapshotInventory{}, errEvidence
 		}
 		seen[object.Key] = true
-		if selected.Key == "" || object.Key > selected.Key {
-			selected = object
+		// The key records when the backup was taken, even after a later upload.
+		if i == 0 || stamp.Before(inventory.oldest) {
+			inventory.oldest = stamp
+		}
+		if i == 0 || stamp.After(newest) {
+			newest = stamp
+			inventory.newest = object
 		}
 	}
-	if selected.Key == "" {
-		return selected, errEvidence
+	start = start.Add(-5 * time.Second)
+	end = end.Add(5 * time.Second)
+	if newest.Before(start) || newest.After(end) || inventory.newest.LastModified.Before(start) || inventory.newest.LastModified.After(end) {
+		return snapshotInventory{}, errEvidence
 	}
-	if fresh {
-		stamp, err := time.Parse("20060102-150405", strings.TrimSuffix(strings.TrimPrefix(selected.Key, "openbao-"), ".snap"))
-		if err != nil || stamp.Before(start.Add(-5*time.Second)) || stamp.After(end.Add(5*time.Second)) || selected.LastModified.Before(start.Add(-5*time.Second)) || selected.LastModified.After(end.Add(5*time.Second)) {
-			return selected, errEvidence
-		}
-	}
-	return selected, nil
+	inventory.count = len(objects)
+	return inventory, nil
 }
 
 // recordValue retains number spelling and requires a complete credential object.

@@ -1,0 +1,32 @@
+# Lets the cloudflare tenant's own ServiceAccount (bases/infrastructure/tenants/cloudflare/) read
+# the API token of its ClusterProviderConfig, and nothing else.
+#
+# Created by Crossplane, never by the vault-config Job. Delete is left out of
+# the management policies, so removing this file leaves the role in OpenBao.
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: cloudflare
+  namespace: openbao
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+    crossplane.io/external-name: auth/kubernetes/role/cloudflare
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: kubernetes
+    roleName: cloudflare
+    boundServiceAccountNames:
+      - cloudflare
+    boundServiceAccountNamespaces:
+      - cloudflare
+    tokenPolicies:
+      - infra-cloudflare-readonly
+    tokenTtl: 3600
+  providerConfigRef:
+    kind: ProviderConfig
+    name: infrastructure-tenants

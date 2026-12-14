@@ -156,11 +156,17 @@ nonce_shaped() {
 }
 
 # The cluster must be settled: every replica ready on one revision, unsealed,
-# exactly one active and no Job running.
+# exactly one active and no Job running. OpenBao updates OnDelete, and the
+# StatefulSet controller advances currentRevision only after a rolling update,
+# so it keeps naming the old revision after every server is replaced. The
+# observed update revision is the one every replica must run.
 stage=preflight
 k get statefulset openbao -o json >"$work/keys-sts.json" 2>/dev/null || stop
-jq -er 'select(.spec.replicas >= 1 and .status.readyReplicas == .spec.replicas and
-  .status.currentRevision == .status.updateRevision) | .spec.replicas' "$work/keys-sts.json" >"$work/keys-replicas" 2>/dev/null || stop
+jq -er 'select(.spec.replicas >= 1 and .metadata.generation >= 1 and
+  .status.observedGeneration == .metadata.generation and
+  (.status.updateRevision | type == "string" and length > 0) and
+  .status.readyReplicas == .spec.replicas and .status.updatedReplicas == .spec.replicas) |
+  .spec.replicas' "$work/keys-sts.json" >"$work/keys-replicas" 2>/dev/null || stop
 replicas=$(<"$work/keys-replicas")
 pods=()
 active=

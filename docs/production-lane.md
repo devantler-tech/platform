@@ -2,7 +2,20 @@
 
 How to diagnose merge-queue evictions, cancel a deploy safely, hold production, and retire stateful resources and Crossplane providers. [AGENTS.md](../AGENTS.md#maintenance) keeps a one-line version of each rule.
 
-**Merge queue — `main` IS gated by a GitHub merge queue** (`Require merge queue` ruleset). Use the monorepo [merge policy's author-specific commands and queue rules](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/merge-policy.md); the queue does not widen permission to use `--auto`. The queue sets the strategy, so omit `--squash` and retain the repository and exact-head pins. Confirm queue membership with `isInMergeQueue` or `mergeQueueEntry`: `autoMergeRequest` can stay `null` while a PR is queued. A queued PR runs the **`merge_group`** event of `ci.yaml`, whose `deploy-prod` job **deploys to the real prod cluster** — so a `merge_group` failure **evicts the PR from the queue**. **Root-cause a stall/kick-out before re-queuing** (per the monorepo contract *Merge policy → Merge-queue repos*): a PR that "was queued" but didn't merge has usually failed its `merge_group` run — pull it (`gh run list --repo devantler-tech/platform --event merge_group --json headBranch,conclusion` → `pr-<n>` → `gh run view --repo devantler-tech/platform --log-failed`) and diagnose. The `deploy-prod` step's inline tenant provisioning can still expose a real platform fault during the gating verify; when that happens, re-queuing just re-hits it — advance the root-cause fix rather than looping the PR. Only a genuine one-off transient (runner OOM, network) warrants a clean re-queue.
+**Merge queue — `main` IS gated by a GitHub merge queue** (`Require merge queue` ruleset). Use the monorepo
+[merge policy's author-specific commands and queue
+rules](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/merge-policy.md); the queue does not
+widen permission to use `--auto`. The queue sets the strategy, so omit `--squash` and retain the repository and
+exact-head pins. Confirm queue membership with `isInMergeQueue` or `mergeQueueEntry`: `autoMergeRequest` can
+stay `null` while a PR is queued. A queued PR runs the **`merge_group`** event of `ci.yaml`, whose `deploy-prod`
+job **deploys to the real prod cluster** — so a `merge_group` failure **evicts the PR from the
+queue**. **Root-cause a stall/kick-out before re-queuing** (per the monorepo contract *Merge policy →
+Merge-queue repos*): a PR that "was queued" but didn't merge has usually failed its `merge_group` run — pull
+it (`gh run list --repo devantler-tech/platform --event merge_group --json headBranch,conclusion` → `pr-<n>`
+→ `gh run view --repo devantler-tech/platform --log-failed`) and diagnose. The `deploy-prod` step's inline
+tenant provisioning can still expose a real platform fault during the gating verify; when that happens,
+re-queuing just re-hits it — advance the root-cause fix rather than looping the PR. Only a genuine one-off
+transient (runner OOM, network) warrants a clean re-queue.
 
 **Tell a timeout eviction from a failed-check eviction before diagnosing the run.** They look the same on the PR, and a timeout can follow a `merge_group` run that later ends `success`. The PR timeline records which one it was:
 
@@ -10,7 +23,13 @@ How to diagnose merge-queue evictions, cancel a deploy safely, hold production, 
 gh api graphql -f query='{repository(owner:"devantler-tech",name:"platform"){pullRequest(number:<n>){timelineItems(itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT],last:10){nodes{... on RemovedFromMergeQueueEvent{createdAt reason}}}}}}'
 ```
 
-`failed_checks` means a required check failed, so diagnose the `merge_group` run as above. `checks_timed_out` means no result arrived within the queue's check-response timeout. That timeout is 120 minutes and is managed in `devantler-tech/.github` (`deploy/repository-rulesets/require-merge-queue-on-platform.yaml`). For a timeout, look for what kept the run waiting, such as the `prod-deploy` concurrency lock or a runner queue, rather than a deploy fault. The [delivery-lane decision](adr/delivery-lane-throughput.md) records how the queue spends its time and what a runner queue does to it. `manual` means someone removed the PR from the queue, and `merged` is a normal merge.
+`failed_checks` means a required check failed, so diagnose the `merge_group` run as above. `checks_timed_out`
+means no result arrived within the queue's check-response timeout. That timeout is 120 minutes and is managed in
+`devantler-tech/.github` (`deploy/repository-rulesets/require-merge-queue-on-platform.yaml`). For a timeout,
+look for what kept the run waiting, such as the `prod-deploy` concurrency lock or a runner queue, rather than a
+deploy fault. The [delivery-lane decision](adr/delivery-lane-throughput.md) records how the queue spends its
+time and what a runner queue does to it. `manual` means someone removed the PR from the queue, and `merged` is a
+normal merge.
 
 **Green checks with `mergeStateStatus: BLOCKED` do not identify the blocker.** Rule out unresolved
 threads, approvals and other branch rules first. A missing current-head run of an effective required

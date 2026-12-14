@@ -3,7 +3,7 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
-source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
+source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
 script_dir="${root_dir}/scripts"
 die() {
   printf 'UNKNOWN: %s\n' "$1" >&2
@@ -13,8 +13,8 @@ fail() {
   printf 'FAIL: %s\n' "$1" >&2
   exit 1
 }
-# shellcheck source=scripts/flux-render.lib.sh
-source "${script_dir}/flux-render.lib.sh"
+# shellcheck source=scripts/flux-render.shlib
+source "${script_dir}/flux-render.shlib"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/flux-operator-placement.XXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
 flux_render_init "$scratch"

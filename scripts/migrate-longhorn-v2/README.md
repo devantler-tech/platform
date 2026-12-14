@@ -52,6 +52,29 @@ attempt using the same volume, digest and worker. The protected journal records
 the current binding and the copy pod's network isolation before release.
 Verify an independent archive restore before changing the original volume retention.
 
+For a historical recovery point, use
+`observe-detached-v1-snapshot:pvc-<original claim UID>:snapshot-<snapshot UUID>`.
+The receipt binds a ready snapshot to the stopped V1 engine and the retained
+original. It holds a snapshot pending deletion and records whether the original
+is encrypted. Copying the volume head cannot prove historical contents. Verify
+an independent restore of the selected point before retiring it.
+
+For a selected point that is pending deletion, use
+`observe-detached-v1-replica-snapshot:pvc-<original claim UID>:snapshot-<snapshot UUID>`.
+The receipt binds the stopped engine, the selected point's full snapshot chain,
+and three stopped replicas on distinct Ready nodes and disks. One layer means
+the point has no older snapshot parent. More layers require recovery of the
+entire chain, including any removed snapshots on it. Points backed by a
+separate image require a different recovery path. The observer reads
+Kubernetes metadata only. Recover and compare the selected contents from
+isolated replica copies, then verify an independent archive restore.
+
+Use the **Verify Retained Longhorn V1 Snapshot** workflow for the pinned
+unencrypted root snapshot. Its confirmation is
+`verify-longhorn-v1-root-snapshot`. The workflow reads two stopped replicas
+through Talos and emits a digest only when their complete logical images
+agree. Verify an independent V2 archive restore before changing retention.
+
 ## Codex sign-in copy
 
 Select `copy-codex-sign-in-v2` from reviewed main with
@@ -525,6 +548,13 @@ The journal retains the original boot and OS observations for audit. Later
 registration recovery and acceptance compare its durable worker, partition and
 preparation identities, while each native read still requires an unchanged live
 boot bracket. A normal reboot does not adopt replacement hardware or storage.
+
+Use `observe-retained-v2-capacity:temporary-v2-1` to qualify the unused retained
+extent on the first temporary V2 worker. After the production queue grants a
+turn, this read can follow a signed descendant of the dispatch revision if the
+reviewed storage and workflow inputs match. The workflow authenticates the
+active production artifact and records both revisions with the read result.
+Registration has its own confirmation, current-main gate and native checks.
 
 Filesystem and CSI recovery probes follow separately under platform#5809.
 They must verify restored bytes, persistence after reattachment and owned scratch

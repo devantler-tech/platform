@@ -48,8 +48,8 @@ verify_digest() {
 # GITHUB_TOKEN set they use the authenticated asset API first and fall back to the public
 # URL (#5942). Every byte is still checked against the reviewed pin below, and a
 # persistent failure still stops here.
-# shellcheck source=.github/scripts/release-asset-download.sh
-source "$(dirname "${BASH_SOURCE[0]}")/release-asset-download.sh"
+# shellcheck source=.github/scripts/release-asset-download.shlib
+source "$(dirname "${BASH_SOURCE[0]}")/release-asset-download.shlib"
 
 if [[ ${1:-} == trivy-boundary ]]; then
   : "${RUNNER_TEMP:?RUNNER_TEMP must name the runner temporary directory}"

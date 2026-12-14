@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hermetic coverage for scripts/cosign-failure-lib.sh and for the ci.yaml step that uses it.
+# Hermetic coverage for scripts/cosign-failure-lib.shlib and for the ci.yaml step that uses it.
 #
 # The subject is the wording of a FAILED `cosign verify`. A ghcr.io timeout used to be reported as
 # "the cosign matcher in the manifests does not verify" (#3545): a supply-chain finding the run had
@@ -27,8 +27,8 @@ readonly workflow="${root_dir}/.github/workflows/ci.yaml"
 readonly step_name="🔏 Check the configured matcher verifies the real artifact"
 readonly matcher_finding="does not verify"
 
-# shellcheck source=scripts/cosign-failure-lib.sh
-source "${root_dir}/scripts/cosign-failure-lib.sh"
+# shellcheck source=scripts/cosign-failure-lib.shlib
+source "${root_dir}/scripts/cosign-failure-lib.shlib"
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
@@ -121,12 +121,12 @@ fi
 for class in infrastructure unrecognised; do
   for fixture in "${fixtures}/${class}"-*.log; do break; done
   report="$(cosign_report_no_verdict "${class}" "ghcr.io/example/artifact:tag" "${fixture}")"
-  if printf '%s\n' "${report}" | grep -q "${matcher_finding}"; then
+  if grep -q "${matcher_finding}" <<<"${report}"; then
     bad "the ${class} report does not claim the matcher refused" "report: ${report}"
   else
     ok "the ${class} report does not claim the matcher refused"
   fi
-  if printf '%s\n' "${report}" | grep -qv '^::error::'; then
+  if grep -qv '^::error::' <<<"${report}"; then
     bad "every ${class} report line is an error annotation" "report: ${report}"
   else
     ok "every ${class} report line is an error annotation"
@@ -134,8 +134,8 @@ for class in infrastructure unrecognised; do
 done
 
 report="$(cosign_report_no_verdict infrastructure "ghcr.io/example/artifact:tag" "${fixtures}/infrastructure-dial-timeout.log")"
-if printf '%s\n' "${report}" | grep -q '^::error::cosign reported: Error: Get "https://ghcr.io/v2/": dial tcp 192.0.2.10:443: i/o timeout$' &&
-  printf '%s\n' "${report}" | grep -q 'NOT a verdict on the cosign matcher'; then
+if grep -q '^::error::cosign reported: Error: Get "https://ghcr.io/v2/": dial tcp 192.0.2.10:443: i/o timeout$' <<<"${report}" &&
+  grep -q 'NOT a verdict on the cosign matcher' <<<"${report}"; then
   ok "an outage is named as infrastructure, quoting cosign's error"
 else
   bad "an outage is named as infrastructure, quoting cosign's error" "report: ${report}"
@@ -152,8 +152,8 @@ collision_output="$(
   cosign_report_no_verdict "$(cosign_failure_class "${log}")" "ghcr.io/example/artifact:tag" "${log}"
   echo "reached the end"
 )" || true
-if printf '%s\n' "${collision_output}" | grep -q '::error::cosign reported: ' &&
-  printf '%s\n' "${collision_output}" | grep -q 'reached the end'; then
+if grep -q '::error::cosign reported: ' <<<"${collision_output}" &&
+  grep -q 'reached the end' <<<"${collision_output}"; then
   ok "the library works beside a caller's readonly globals"
 else
   bad "the library works beside a caller's readonly globals" "output: ${collision_output}"
@@ -229,7 +229,7 @@ EOF
 }
 
 run_step 0 /dev/null
-if [[ "${step_rc}" == "0" ]] && printf '%s' "${step_output}" | grep -q 'the check above is not vacuous'; then
+if [[ "${step_rc}" == "0" ]] && grep -q 'the check above is not vacuous' <<<"${step_output}"; then
   ok "a matcher that verifies passes the step"
 else
   bad "a matcher that verifies passes the step" "exit ${step_rc}: ${step_output}"
@@ -241,8 +241,8 @@ for fixture in rejected-legacy-identity rejected-bundle-identity; do
   run_step '12 0' "${fixtures}/${fixture}.log"
   if [[ "${step_rc}" != "0" ]] &&
     [[ "${step_positive_calls}" = 1 ]] &&
-    printf '%s' "${step_output}" | grep -q "::error::the cosign matcher in the manifests ${matcher_finding} " &&
-    printf '%s' "${step_output}" | grep -q '::error::a matcher that matches nothing is inert'; then
+    grep -q "::error::the cosign matcher in the manifests ${matcher_finding} " <<<"${step_output}" &&
+    grep -q '::error::a matcher that matches nothing is inert' <<<"${step_output}"; then
     ok "a genuine rejection (${fixture}) keeps the matcher finding and fails"
   else
     bad "a genuine rejection (${fixture}) keeps the matcher finding and fails" "exit ${step_rc}: ${step_output}"
@@ -255,9 +255,9 @@ for fixture in infrastructure-dial-timeout infrastructure-dns infrastructure-una
   run_step '1 0' "${fixtures}/${fixture}.log"
   if [[ "${step_rc}" == "0" ]]; then
     bad "${fixture} fails the step" "exit 0: ${step_output}"
-  elif printf '%s' "${step_output}" | grep -q "${matcher_finding}"; then
+  elif grep -q "${matcher_finding}" <<<"${step_output}"; then
     bad "${fixture} is not reported as a matcher finding" "output: ${step_output}"
-  elif ! printf '%s' "${step_output}" | grep -q '::error::cosign reported: '; then
+  elif ! grep -q '::error::cosign reported: ' <<<"${step_output}"; then
     bad "${fixture} names cosign's underlying error" "output: ${step_output}"
   elif [[ "${step_positive_calls}" != 1 ]]; then
     bad "${fixture} stops at the first failed verification" "positive calls: ${step_positive_calls}"
@@ -268,8 +268,8 @@ done
 
 run_step '1 0' "${fixtures}/unrecognised-unknown-shape.log"
 if [[ "${step_rc}" != "0" ]] &&
-  ! printf '%s' "${step_output}" | grep -q "${matcher_finding}" &&
-  printf '%s' "${step_output}" | grep -q 'cannot say whether the matcher refused'; then
+  ! grep -q "${matcher_finding}" <<<"${step_output}" &&
+  grep -q 'cannot say whether the matcher refused' <<<"${step_output}"; then
   ok "an unrecognised failure fails without claiming a verdict either way"
 else
   bad "an unrecognised failure fails without claiming a verdict either way" "exit ${step_rc}: ${step_output}"
@@ -292,7 +292,7 @@ fi
 success_warning="${work}/success-warning.log"
 printf '%s\n' 'verification succeeded with a trusted-root fallback warning' >"${success_warning}"
 run_step '0 0' "${success_warning}"
-if [[ "${step_rc}" = 0 ]] && printf '%s' "${step_output}" | grep -qF 'trusted-root fallback warning'; then
+if [[ "${step_rc}" = 0 ]] && grep -qF 'trusted-root fallback warning' <<<"${step_output}"; then
   ok "the first successful verification retains its stderr warning"
 else
   bad "the first successful verification retains its stderr warning" "exit ${step_rc}: ${step_output}"
@@ -300,7 +300,7 @@ fi
 
 # cosign's raw output still reaches the log on every failure path.
 run_step 1 "${fixtures}/infrastructure-rate-limited.log"
-if [[ "${step_rc}" != "0" ]] && printf '%s' "${step_output}" | grep -q 'TOOMANYREQUESTS: retry-after'; then
+if [[ "${step_rc}" != "0" ]] && grep -q 'TOOMANYREQUESTS: retry-after' <<<"${step_output}"; then
   ok "cosign's full output is printed on failure"
 else
   bad "cosign's full output is printed on failure" "exit ${step_rc}: ${step_output}"
