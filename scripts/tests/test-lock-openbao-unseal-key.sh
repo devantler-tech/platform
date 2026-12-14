@@ -12,13 +12,24 @@ fail() {
   exit 1
 }
 
+workflow="$root_dir/.github/workflows/lock-openbao-unseal-key.yaml"
+grep -Fxq "          OPENBAO_RECOVERY_AGE_KEY: \${{ secrets.OPENBAO_RECOVERY_AGE_KEY_PQ }}" "$workflow" ||
+  fail 'The lock workflow must use the post-quantum secret'
+if grep -Eq 'secrets\.OPENBAO_RECOVERY_AGE_KEY([^_[:alnum:]]|$)' "$workflow"; then
+  fail 'The lock workflow must not reference the older secret'
+fi
+
 # The fixture keys are assembled from two parts, so the source holds no
 # key-shaped literal for the repository's secret scanner to flag. The values the
 # script sees are unchanged.
 key_a="$(printf '%s%s' 'AbCdEfGhIjKlMnOpQrStUvWxYz' '0123456789+/AbCdE=')"
 key_b="$(printf '%s%s' 'ZyXwVuTsRqPoNmLkJiHgFeDcBa' '9876543210+/ZyXwV=')"
-recipient='age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
-other_recipient='age1zyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
+# Synthetic post-quantum recipients: "age1pq1" and 1952 characters of the
+# recipient alphabet, 1959 in all, the length of an ML-KEM-768 + X25519 key.
+pq_recipient() { printf 'age1pq1%s' "$(printf "%1952s" "" | tr ' ' "$1")"; }
+recipient=$(pq_recipient q)
+other_recipient=$(pq_recipient z)
+classic_recipient='age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsqx6jlm'
 endpoint='https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com'
 
 fake="$tmp/fake"
@@ -78,11 +89,19 @@ case $verb in
   *) exit 3 ;;
 esac
 EOF
+# One recipient per key in the file, as age-keygen -y prints them; the test
+# key stands for the current recovery key and the -PREVIOUS one for the key it
+# replaced.
 cat >"$bin/age-keygen" <<'EOF'
 #!/usr/bin/env bash
-[[ $1 == -y ]] || exit 3
-[[ $(cat "$2") == AGE-SECRET-KEY-TEST ]] && printf '%s\n' "$FAKE_IDENTITY_RECIPIENT" && exit 0
-exit 1
+[[ $1 == -y && -s $2 ]] || exit 3
+while IFS= read -r key; do
+  case $key in
+    AGE-SECRET-KEY-TEST) printf '%s\n' "$FAKE_IDENTITY_RECIPIENT" ;;
+    AGE-SECRET-KEY-TEST-PREVIOUS) printf '%s\n' "${FAKE_PREVIOUS_RECIPIENT:?}" ;;
+    *) exit 1 ;;
+  esac
+done <"$2"
 EOF
 cat >"$bin/age" <<'EOF'
 #!/usr/bin/env bash
@@ -93,7 +112,8 @@ case $1 in
     ;;
   --decrypt)
     [[ $2 == --identity && $4 == --output && $# == 6 ]] || exit 3
-    [[ $(head -n 1 "$6") == "$(age-keygen -y "$3")" ]] || exit 1
+    recipients=$(age-keygen -y "$3") || exit 1
+    grep -qxF -- "$(head -n 1 "$6")" <<<"$recipients" || exit 1
     tail -n +2 "$6" | base64 -d >"$5" 2>/dev/null || exit 1
     ;;
   *) exit 3 ;;
@@ -124,7 +144,7 @@ run() {
   printf 'kubeconfig' >"$work/kubeconfig"
   set +e
   env PATH="$bin:$PATH" FAKE_DIR="$fake" KUBECONFIG="$work/kubeconfig" \
-    FAKE_IDENTITY_RECIPIENT="${identity_recipient:-$recipient}" \
+    FAKE_IDENTITY_RECIPIENT="${identity_recipient:-$recipient}" FAKE_PREVIOUS_RECIPIENT="$other_recipient" \
     RECOVERY_R2_ACCESS_KEY_ID=access RECOVERY_R2_SECRET_ACCESS_KEY=secret \
     OPENBAO_RECOVERY_AGE_KEY=AGE-SECRET-KEY-TEST "$@" \
     bash "$repo/scripts/lock-openbao-unseal-key.sh" "$work" ${lock_kind:+"$lock_kind"} >"$tmp/out" 2>&1
@@ -174,6 +194,33 @@ run FAKE_UNSEAL="$key_b"
 expect 0 'state=stored$' 'a copy the recovery key cannot open must be replaced by a new copy'
 [[ $(objects) == 4 ]] || fail 'the unopenable copy must be kept'
 
+# While the recovery key is replaced, the previous key stands beside it. The
+# previous key still opens a copy locked to it, but only the key the repository
+# locks to may judge the newest copy, so a new copy is stored.
+newest=$(find "$fake/bucket/openbao-unseal" -type f | sort | tail -n 1)
+sed -i.bak "1s/.*/$other_recipient/" "$newest" && rm -f "$newest.bak"
+both=$'# previous\nAGE-SECRET-KEY-TEST-PREVIOUS\n\nAGE-SECRET-KEY-TEST\r\n'
+sleep 1
+run FAKE_UNSEAL="$key_b" OPENBAO_RECOVERY_AGE_KEY="$both"
+expect 0 'state=stored$' 'a copy only the previous key opens must be replaced'
+[[ $(objects) == 5 ]] || fail 'the copy locked to the previous key must be kept'
+newest=$(find "$fake/bucket/openbao-unseal" -type f | sort | tail -n 1)
+[[ $(head -n 1 "$newest") == "$recipient" ]] || fail 'the new copy must be locked to the repository recipient'
+run FAKE_UNSEAL="$key_b" OPENBAO_RECOVERY_AGE_KEY=$'AGE-SECRET-KEY-TEST\nAGE-SECRET-KEY-TEST-PREVIOUS'
+expect 0 'state=unchanged$' 'the current key must judge its own copy, whichever line it is on'
+[[ $(objects) == 5 ]] || fail 'an unchanged copy must not be stored again'
+run FAKE_UNSEAL="$key_b" OPENBAO_RECOVERY_AGE_KEY=AGE-SECRET-KEY-TEST-PREVIOUS
+expect 2 'stage=recovery-key$' 'the previous key alone must be refused'
+run FAKE_UNSEAL="$key_b" OPENBAO_RECOVERY_AGE_KEY=$'AGE-SECRET-KEY-TEST\nAGE-SECRET-KEY-TEST'
+expect 2 'stage=recovery-key$' 'the current key given twice must be refused'
+run FAKE_UNSEAL="$key_b" OPENBAO_RECOVERY_AGE_KEY=$'AGE-SECRET-KEY-TEST\nnot a key'
+expect 2 'stage=recovery-key$' 'a line that is not a key must be refused'
+run FAKE_UNSEAL="$key_b" OPENBAO_RECOVERY_AGE_KEY=$'AGE-SECRET-KEY-TEST\nAGE-SECRET-KEY-UNREADABLE'
+expect 2 'stage=recovery-key$' 'a key age cannot read must be refused'
+run FAKE_UNSEAL="$key_b" OPENBAO_RECOVERY_AGE_KEY=$'# only a comment\n'
+expect 2 'stage=recovery-key$' 'a recovery key with no key in it must be refused'
+[[ $(objects) == 5 ]] || fail 'a refused recovery key must write nothing'
+
 run FAKE_UNSEAL="$key_b" FAKE_FAIL_GET=1
 expect 2 'stage=compare$' 'an unreadable newest copy must stop the run'
 run FAKE_UNSEAL="$key_b" FAKE_FAIL_LIST=1
@@ -208,6 +255,16 @@ expect 2 'stage=configuration$' 'the shared bucket must never hold the copy'
 write_config "$endpoint" platform-recovery ''
 run FAKE_UNSEAL="$key_a"
 expect 2 'stage=configuration$' 'a missing recipient must stop the run'
+# Only a post-quantum recipient is locked to, even when the key matches it.
+write_config "$endpoint" platform-recovery "$classic_recipient"
+identity_recipient="$classic_recipient" run FAKE_UNSEAL="$key_a"
+expect 2 'stage=configuration$' 'a classic recipient must stop the run'
+write_config "$endpoint" platform-recovery "${recipient}q"
+identity_recipient="${recipient}q" run FAKE_UNSEAL="$key_a"
+expect 2 'stage=configuration$' 'a recipient of the wrong length must stop the run'
+write_config "$endpoint" platform-recovery "${recipient%q}b"
+identity_recipient="${recipient%q}b" run FAKE_UNSEAL="$key_a"
+expect 2 'stage=configuration$' 'a recipient outside the alphabet must stop the run'
 [[ $(objects) == "$before" ]] || fail 'a refused configuration must write nothing'
 
 write_config
@@ -267,5 +324,17 @@ expect 0 'object=openbao-unseal/pending-20200101-000000\.age state=stored$' 'a p
 timed "$newest_ts 99991231-235959"
 expect 0 'object=openbao-unseal/99991231-235959\.age state=stored$' 'a lock in the second of the newest copy must take the next second'
 [[ $sleeps == 1 ]] || fail "a lock in the second of the newest copy must wait once (slept $sleeps)"
+
+# The recipient committed for production must pass the lock's own check, or
+# every lock and open in production would stop at stage=configuration.
+# An empty bucket keeps the clock cases above out of it.
+committed=$(sed -n 's/^  openbao_recovery_recipient: *//p' "$root_dir/k8s/clusters/prod/bootstrap/config-map.yaml")
+rm -rf "$fake/bucket/openbao-unseal"
+mkdir -p "$fake/bucket/openbao-unseal"
+write_config "$endpoint" platform-recovery "$committed"
+identity_recipient="$committed" run FAKE_UNSEAL="$key_a"
+expect 0 'state=stored$' 'the committed production recovery recipient must pass the lock'
+[[ $(head -n 1 "$(find "$fake/bucket/openbao-unseal" -type f)") == "$committed" ]] ||
+  fail 'the copy must be locked to the committed production recipient'
 
 printf '%s\n' 'OpenBao unseal key lock controls passed.'

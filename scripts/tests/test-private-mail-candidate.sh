@@ -118,7 +118,7 @@ webui=$(jq -er .sha256 "$root/scripts/private-mail-config/webui-v1-pins.json")
 store=native-clients
 mkdir "$scratch/$store"
 native_args=(--web-hostname=stalwart.example.test --webmail-hostname=webmail.example.test)
-setup "${native_args[@]}" || fail 'local setup for native clients failed'
+setup "${native_args[@]}" --portal-booking-account || fail 'local setup for native clients failed'
 serve
 agent_id=$(jmap '[["x:Account/query",{},"ids"],["x:Account/get",{"#ids":{"resultOf":"ids","name":"x:Account/query","path":"/ids"},"properties":["name"]},"accounts"]]' |
   jq -er '.methodResponses[1][1].list[] | select(.name == "agents").id')
@@ -128,8 +128,14 @@ jmap "$agent_credential" |
   jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/agent-app-password"
 jmap_as maintainer maintainer '[["x:AppPassword/set",{"create":{"app":{"description":"Native mail fixture"}}},"app"]]' |
   jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/maintainer-app-password"
+booking_id=$(jmap '[["x:Account/query",{},"ids"],["x:Account/get",{"#ids":{"resultOf":"ids","name":"x:Account/query","path":"/ids"},"properties":["name"]},"accounts"]]' |
+  jq -er '.methodResponses[1][1].list[] | select(.name == "portal-booking").id')
+booking_credential=$(jq -nc --arg id "$booking_id" \
+  '[["x:AppPassword/set",{accountId:$id,create:{app:{description:"Portal booking fixture",permissions:{"@type":"Inherit"}}}},"app"]]')
+jmap "$booking_credential" |
+  jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/booking-app-password"
 stop
-setup "${native_args[@]}" --oidc-issuer=https://dex.example.test || fail 'OIDC cutover for native clients failed'
+setup "${native_args[@]}" --portal-booking-account --oidc-issuer=https://dex.example.test || fail 'OIDC cutover for native clients failed'
 serve
 
 client_curl() {
@@ -144,6 +150,15 @@ local_mail_session() {
 [ "$(local_mail_session agents "$scratch/tmp/agent-app-password")" = 200 ] || fail 'agent app password denied by JMAP'
 [ "$(local_mail_session maintainer "$scratch/tmp/maintainer-app-password")" = 200 ] || fail 'maintainer app password denied by JMAP'
 [ "$(local_mail_session maintainer "$scratch/tmp/agent-app-password")" = 401 ] || fail 'another account accepted the agent app password'
+[ "$(local_mail_session portal-booking "$scratch/tmp/booking-app-password")" = 200 ] || fail 'booking app password denied after OIDC replay'
+booking_access=$(jq -nc --arg id "$booking_id" \
+  '{using:["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:ietf:params:jmap:principals","urn:ietf:params:jmap:principals:availability"],methodCalls:[
+    ["Principal/getAvailability",{accountId:$id,id:$id,utcStart:"2026-01-01T10:00:00Z",utcEnd:"2026-01-01T10:30:00Z",showDetails:false},"busy"],
+    ["Principal/query",{accountId:$id,limit:1},"directory"],["Mailbox/query",{accountId:$id},"mail"]]}')
+client_curl portal-booking "$scratch/tmp/booking-app-password" --header 'Content-Type: application/json' \
+  --data "$booking_access" http://127.0.0.1:8080/jmap |
+  jq -e '(.methodResponses[0][0] == "Principal/getAvailability") and
+    ([.methodResponses[1:][] | .[0] == "error" and .[1].type == "forbidden"] | length == 2 and all)' >/dev/null
 local_password_status=$(local_mail_session agents "$scratch/inputs/agent-password")
 case "$local_password_status" in
   # In this network-isolated fixture, the external issuer may fail discovery.

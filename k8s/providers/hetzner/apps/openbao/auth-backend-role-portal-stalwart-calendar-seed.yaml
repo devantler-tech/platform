@@ -1,0 +1,29 @@
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: portal-stalwart-calendar-seed
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/portal-stalwart-calendar-seed
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: kubernetes
+    roleName: portal-stalwart-calendar-seed
+    audience: vault
+    boundServiceAccountNames:
+      - portal-stalwart-calendar-seed
+    boundServiceAccountNamespaces:
+      - business-site
+    tokenPolicies:
+      - portal-stalwart-calendar-seed
+    tokenTtl: 600
+    tokenMaxTtl: 600
+    tokenNoDefaultPolicy: true
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

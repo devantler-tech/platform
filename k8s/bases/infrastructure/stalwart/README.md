@@ -13,7 +13,7 @@ server. [Mail access policies](access/)
 | --- | --- |
 | [Server](server) | StatefulSet, service, and base configuration |
 | [Administration](administration) | Administration route, certificate, and account setup |
-| [Client identity](client-identity) | [Proxy transport](client-identity/proxy), selected by production, and the [direct transport](client-identity/direct) alternative |
+| [Client identity](client-identity/proxy) | Production proxy transport |
 | [Storage](storage) | Namespace and original claim |
 | [Encrypted storage](encrypted-storage) | Encrypted storage classes and claims |
 | [Access](access) | OpenBao grants for aliases, drift checks, and encrypted storage |

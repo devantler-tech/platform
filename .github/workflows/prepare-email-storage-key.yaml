@@ -83,7 +83,9 @@ jobs:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
           RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
-          OPENBAO_RECOVERY_AGE_KEY: ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
+          OPENBAO_RECOVERY_AGE_KEY: |-
+            ${{ secrets.OPENBAO_RECOVERY_AGE_KEY_PQ }}
+            ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
           EMAIL_STORAGE_CONFIRM: ${{ inputs.confirm }}
         run: |
           set +x
