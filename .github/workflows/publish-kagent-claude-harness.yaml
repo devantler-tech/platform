@@ -180,28 +180,46 @@ jobs:
           fi
           test "${refusal}" = "usage: kagent-portfolio-memory /path/to/config.json"
 
+  plan-publication:
+    name: Select kagent image publication targets
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Check out publication inputs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Select affected build targets
+        id: plan
+        env:
+          PREVIOUS_HEAD: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "${GITHUB_EVENT_NAME}" == push && "$(git rev-parse --verify HEAD)" == "${GITHUB_SHA}" ]]; then
+            args=("${PREVIOUS_HEAD}" "${GITHUB_SHA}")
+          fi
+          matrix=$(bash scripts/kagent-harness/publish-matrix.sh "${args[@]}")
+          printf 'matrix=%s\n' "${matrix}" >> "${GITHUB_OUTPUT}"
+
   publish:
     name: Publish and sign ${{ matrix.artifact }}
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: plan-publication
     runs-on: ubuntu-latest
     strategy:
-      matrix:
-        include:
-          - target: native
-            artifact: native-harness
-            version: 1.0.1
-          - target: claude
-            artifact: claude-harness
-            version: 1.0.0
-          - target: codex
-            artifact: codex-harness
-            version: 1.0.1
-          - target: agent-plugin
-            artifact: agentic-engineering-plugin
-            version: 1.0.0
-          - target: portfolio-memory
-            artifact: portfolio-memory
-            version: 1.0.0
+      matrix: ${{ fromJSON(needs.plan-publication.outputs.matrix) }}
     env:
       IMAGE: ghcr.io/devantler-tech/platform-kagent-${{ matrix.artifact }}
       IMAGE_TAG: ${{ matrix.version }}-${{ github.sha }}

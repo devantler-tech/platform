@@ -17,9 +17,11 @@ import (
 )
 
 const (
-	corootProxy  = "/api/v1/namespaces/observability/services/coroot-coroot:8080/proxy"
-	rulesPath    = "/apis/kubescape.io/v1/namespaces/kubescape/rules"
-	bindingsPath = "/apis/kubescape.io/v1/runtimerulealertbindings"
+	corootProxy            = "/api/v1/namespaces/observability/services/coroot-coroot:8080/proxy"
+	rulesPath              = "/apis/kubescape.io/v1/namespaces/kubescape/rules"
+	bindingsPath           = "/apis/kubescape.io/v1/runtimerulealertbindings"
+	terraformGroupVersion  = "infra.contrib.fluxcd.io/v1alpha2"
+	terraformInventoryPath = "/apis/" + terraformGroupVersion + "/terraforms?limit=1"
 )
 
 var (
@@ -53,6 +55,7 @@ type snapshot struct {
 	Bindings                   int       `json:"runtime_binding_objects"`
 	BoundEntries               int       `json:"runtime_binding_entries"`
 	PortForwardEnabledAndBound bool      `json:"port_forward_enabled_and_bound"`
+	RetiredTerraformInventory  string    `json:"retired_terraform_inventory"`
 	FullAcceptanceVerified     bool      `json:"full_platform_acceptance_verified"`
 }
 
@@ -303,6 +306,35 @@ func readAlerts(data json.RawMessage, s *snapshot) error {
 	return nil
 }
 
+// The cluster-wide list has no namespace or filters. Limit the response to one
+// object since only a complete empty list is evidence for pruning the retired API.
+func retiredTerraformInventory(ctx context.Context, read readFunc) string {
+	body, err := read(ctx, terraformInventoryPath)
+	if err != nil {
+		return "unverified"
+	}
+	var list struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			ResourceVersion string `json:"resourceVersion"`
+			Continue        string `json:"continue"`
+		} `json:"metadata"`
+		Items []json.RawMessage `json:"items"`
+	}
+	if json.Unmarshal(body, &list) != nil || list.APIVersion != terraformGroupVersion || list.Kind != "TerraformList" ||
+		list.Metadata.ResourceVersion == "" || list.Items == nil {
+		return "unverified"
+	}
+	if len(list.Items) > 0 {
+		return "present"
+	}
+	if list.Metadata.Continue != "" {
+		return "unverified"
+	}
+	return "empty"
+}
+
 func observe(ctx context.Context, read readFunc, now time.Time) (snapshot, error) {
 	// Coroot parses absolute milliseconds at whole-second resolution.
 	windowEnd := now.UTC().Truncate(time.Second)
@@ -360,6 +392,7 @@ func observe(ctx context.Context, read readFunc, now time.Time) (snapshot, error
 	if readRuleBaseline(ctx, read, &s) != nil {
 		return s, errors.New("runtime-rule-readback")
 	}
+	s.RetiredTerraformInventory = retiredTerraformInventory(ctx, read)
 	// This snapshot neither queries every raw log event nor triggers a detector.
 	// Presence of definitions and a binding is not end-to-end alert delivery.
 	return s, nil
