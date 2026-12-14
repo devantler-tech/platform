@@ -45,19 +45,25 @@ func (c client) readDetachedV1ReplicaSnapshot(ctx context.Context, source detach
 // observation. Its digest identifies candidate copies, never their contents.
 func bindDetachedV1ReplicaSnapshot(source detachedV1SourceObjects, engines []object, snapshot object,
 	name string, replicas, nodes []object) (detachedV1Snapshot, error) {
+	point, _, err := planDetachedV1ReplicaSnapshot(source, engines, snapshot, name, replicas, nodes)
+	return point, err
+}
+
+func planDetachedV1ReplicaSnapshot(source detachedV1SourceObjects, engines []object, snapshot object,
+	name string, replicas, nodes []object) (detachedV1Snapshot, []detachedV1SnapshotCopy, error) {
 	point, engine, err := bindDetachedV1SnapshotPoint(source, engines, snapshot, name, true)
 	if err != nil {
-		return detachedV1Snapshot{}, err
+		return detachedV1Snapshot{}, nil, err
 	}
 	layers, err := detachedV1SnapshotAncestry(engine, name)
 	if err != nil || !absentOrEmptyString(value(source.volume, "spec", "backingImage")) {
-		return detachedV1Snapshot{}, errDetachedV1Snapshot
+		return detachedV1Snapshot{}, nil, errDetachedV1Snapshot
 	}
 	const api, namespace = "longhorn.io/v1beta2", "longhorn-system"
 	replicaCount, countKnown := nativeObservationUint(value(source.volume, "spec", "numberOfReplicas"))
 	nodeByName, nodeErr := indexed(nodes)
 	if !countKnown || replicaCount != 3 || replicas == nil || nodes == nil || nodeErr != nil {
-		return detachedV1Snapshot{}, errDetachedV1Snapshot
+		return detachedV1Snapshot{}, nil, errDetachedV1Snapshot
 	}
 	volume := text(source.volume, "metadata", "name")
 	nodeSeen, diskSeen, replicaSeen := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -84,19 +90,19 @@ func bindDetachedV1ReplicaSnapshot(source detachedV1SourceObjects, engines []obj
 			!absentOrEmptyString(value(replica, "status", "instanceManagerName")) ||
 			!absentOrEmptyString(value(replica, "spec", "backingImage")) ||
 			!absentOrEmptyString(value(replica, "spec", "failedAt")) || healthErr != nil {
-			return detachedV1Snapshot{}, errDetachedV1Snapshot
+			return detachedV1Snapshot{}, nil, errDetachedV1Snapshot
 		}
 		if !recoveredNativeObject(node, "v1", "Node", "") || !ready(valueObject(node, "status")) ||
 			!isolationUID.MatchString(boot) || !isolationUID.MatchString(disk) ||
 			!named || !detachedReplicaDirectorySuffix.MatchString(directory) ||
 			!strings.HasPrefix(diskPath, "/var/") || path.Clean(diskPath) != diskPath ||
 			nodeSeen[nodeName] || diskSeen[disk] || replicaSeen[member.UID] {
-			return detachedV1Snapshot{}, errDetachedV1Snapshot
+			return detachedV1Snapshot{}, nil, errDetachedV1Snapshot
 		}
 		image := text(replica, "spec", "image")
 		if image == "" || image != text(engine, "spec", "image") ||
 			!absentOrEmptyString(value(replica, "status", "currentImage")) {
-			return detachedV1Snapshot{}, errDetachedV1Snapshot
+			return detachedV1Snapshot{}, nil, errDetachedV1Snapshot
 		}
 		nodeSeen[nodeName], diskSeen[disk], replicaSeen[member.UID] = true, true, true
 		copies = append(copies, detachedV1SnapshotCopy{
@@ -105,17 +111,17 @@ func bindDetachedV1ReplicaSnapshot(source detachedV1SourceObjects, engines []obj
 		})
 	}
 	if len(copies) != int(replicaCount) {
-		return detachedV1Snapshot{}, errDetachedV1Snapshot
+		return detachedV1Snapshot{}, nil, errDetachedV1Snapshot
 	}
 	sort.Slice(copies, func(i, j int) bool { return copies[i].Replica.UID < copies[j].Replica.UID })
 	bound, err := json.Marshal([]any{point.Digest, layers, copies})
 	if err != nil {
-		return detachedV1Snapshot{}, errDetachedV1Snapshot
+		return detachedV1Snapshot{}, nil, errDetachedV1Snapshot
 	}
 	point.Digest = fmt.Sprintf("%x", sha256.Sum256(bound))
 	point.Replicas = len(copies)
 	point.Layers = len(layers)
-	return point, nil
+	return point, copies, nil
 }
 
 // Follow only the selected point's lineage. A removed system snapshot can

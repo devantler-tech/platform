@@ -69,6 +69,12 @@ separate image require a different recovery path. The observer reads
 Kubernetes metadata only. Recover and compare the selected contents from
 isolated replica copies, then verify an independent archive restore.
 
+Use the **Verify Retained Longhorn V1 Snapshot** workflow for the pinned
+unencrypted root snapshot. Its confirmation is
+`verify-longhorn-v1-root-snapshot`. The workflow reads two stopped replicas
+through Talos and emits a digest only when their complete logical images
+agree. Verify an independent V2 archive restore before changing retention.
+
 ## Codex sign-in copy
 
 Select `copy-codex-sign-in-v2` from reviewed main with

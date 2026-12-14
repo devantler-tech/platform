@@ -18,6 +18,13 @@ func main() {
 		os.Exit(1)
 	}
 	operation := os.Getenv("LONGHORN_V2_OPERATION")
+	if operation == verifyHistoricalRootOperation {
+		if err := runHistoricalRootProof(os.Getenv); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if operation == runtimePublicationCaptureOperation || operation == runtimePublicationCheckOperation {
 		if err := runRuntimePublication(context.Background(), os.Getenv); err != nil {
 			fmt.Fprintln(os.Stderr, err)
