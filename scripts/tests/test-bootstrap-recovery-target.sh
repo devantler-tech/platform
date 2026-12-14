@@ -164,6 +164,11 @@ for entry in chart:cilium.tgz chart:hcloud-ccm.tgz trust:gateway-api.yaml; do
   cp -- "$temp/$name" "$media/blobs/sha256/$sha"
   jq -nc --arg kind "$kind" --arg name "ksail-bootstrap-$name" --arg sha "$sha" '{kind:$kind,name:$name,sha256:$sha}'
 done >>"$temp/tools.jsonl"
+printf '%s\n' 'synthetic Talos boot disk' >"$temp/talos-seed"
+seed_digest=$(digest "$temp/talos-seed")
+seed_blob="$media/blobs/sha256/$seed_digest"
+cp -- "$temp/talos-seed" "$seed_blob"
+jq -nc --arg sha "$seed_digest" '{kind:"image",name:"talos-hetzner-amd64.raw.xz",sha256:$sha}' >>"$temp/tools.jsonl"
 jq -nc --arg root "$oci" --arg source "$(digest "$media/platform-source.tar")" --slurpfile tools "$temp/tools.jsonl" '
   {schema:1,git_commit:("a"*40),root_manifest_digest:("sha256:"+$root),source_bundle_sha256:$source,
    artifacts:([{kind:"oci",name:"fixture",sha256:$root}]+$tools)}
@@ -253,6 +258,10 @@ printf 'changed archive\n' >>"$archive"
 expect_fail REFUSED yes
 [[ ! -e "$temp/provider/reads" ]]
 cp -- "$temp/cilium.tgz" "$archive"
+printf 'changed boot disk\n' >>"$seed_blob"
+expect_fail REFUSED yes
+[[ ! -e "$temp/provider/reads" ]]
+cp -- "$temp/talos-seed" "$seed_blob"
 touch "$temp/provider/wrong-network"
 expect_fail REFUSED yes
 rm "$temp/provider/wrong-network"

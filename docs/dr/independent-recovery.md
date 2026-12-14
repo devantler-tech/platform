@@ -522,6 +522,61 @@ the approved gateway. Pre-stage one protected, available x86 Talos
 snapshot labeled for the exact target, release and schematic.
 [Hetzner Cloud networks and project credentials](https://docs.hetzner.cloud/reference/cloud)
 
+### Prepare a missing Talos snapshot
+
+Reuse a protected snapshot when the private preparation receipt and fresh
+provider readback agree on the image ID, project, target, Talos release and
+schematic. Prepare a new snapshot before scheduling a cold run when that
+readback is missing. This preparation belongs to the provider operator.
+It requires approval for the temporary server, snapshot storage and scoped
+project access.
+
+For media intended to prepare a snapshot, the release publisher acquires
+`hcloud-amd64.raw.xz` for the committed Talos release and exact Image Factory
+schematic. Review the acquisition and record its URL and digest. Include the
+compressed bytes under their digest in the media and add an inventory entry
+of kind `image` named `talos-hetzner-amd64.raw.xz` before signing the
+generation. This binds the publisher's approved disk bytes to recovery media.
+Detached signatures for raw disk assets require Enterprise Image Factory.
+[Image Factory artifact verification](https://github.com/siderolabs/image-factory/blob/main/docs/api.md#signatures)
+
+On the isolated operator host, preflight the exact signed generation. Use
+the target, release and schematic from its validated private render and
+an approved x86 seed type and location. The v1.4.0 uploader accepts CPX22
+when CX23 is unavailable. Verify the approved `hcloud-upload-image` binary
+digest and inject the project credential only into the operator process.
+Run the preparation in the private operator session with tracing disabled.
+
+```bash
+set -euo pipefail
+set +x
+bash "$RUNNER_KIT/scripts/recovery-capsule.sh" preflight \
+  "$TRUST" "$CANDIDATE" "$CUTOFF_UTC" "$GENERATION_SHA256" "$MEDIA"
+seed_sha=$(jq -er '
+  [.artifacts[] | select(.kind=="image" and .name=="talos-hetzner-amd64.raw.xz") | .sha256] |
+  select(length==1) | .[0] | select(test("^[a-f0-9]{64}$"))
+' "$CANDIDATE/platform-artifacts.json")
+seed="$MEDIA/blobs/sha256/$seed_sha"
+test "$(sha256sum <"$seed" | cut -d ' ' -f 1)" = "$seed_sha"
+hcloud-upload-image upload --image-path "$seed" --format raw --compression xz \
+  --server-type "$SEED_SERVER_TYPE" --location "$SEED_LOCATION" \
+  --labels "ksail.io/cluster=$TARGET,ksail.io/talos-version=$TALOS_VERSION,ksail.io/talos-schematic=${SCHEMATIC:0:63}"
+```
+
+Read back the uploaded image in the approved project. Enable delete
+protection with `hcloud image enable-protection "$IMAGE_ID" delete` and
+verify the resulting x86 snapshot, availability, protection and labels with
+`hcloud image describe "$IMAGE_ID" --output json`. Check that the upload
+server and temporary SSH key are gone. Record the seed digest, provider
+image ID and preparation result privately before the incident approver
+issues a permit for that exact ID. During a cold run the recovery runner
+consumes the protected snapshot by ID. The image uploader is used only
+for advance preparation. If the upload is interrupted, reconcile the
+snapshot, server and key inventory in the isolated project before retrying.
+[Pinned uploader options](https://raw.githubusercontent.com/apricote/hcloud-upload-image/v1.4.0/docs/reference/cli/hcloud-upload-image_upload.md)
+
+### Authorize the image handoff
+
 For the managed image handoff, set bootstrap `schema: 2` and add
 `image_handoff: true`. The signed inventory must pin the image importer.
 After binding the private target, the runner requests a fresh 45-minute
