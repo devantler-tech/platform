@@ -99,6 +99,7 @@ const migrationDispatchFreshness = `set -euo pipefail
 if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ||
       "${LONGHORN_V2_OPERATION}" == observe-fleetdm-mysql-v2 ||
       "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ||
+      "${LONGHORN_V2_OPERATION}" == observe-retained-v2-capacity ||
       "${LONGHORN_V2_OPERATION}" =~ ^(retire-unstarted-v2-database-stream|observe-v2-database-stream-recovery|backup-v2-database-stream)$ ||
       "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ||
       "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2 ||
@@ -111,6 +112,8 @@ if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ||
     printf 'LONGHORN_RUNTIME_INVENTORY_SOURCE=BOUND sha=%s\n' "${source_sha}"
   elif [[ "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ]]; then
     printf 'LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+  elif [[ "${LONGHORN_V2_OPERATION}" == observe-retained-v2-capacity ]]; then
+    printf 'LONGHORN_RETAINED_CAPACITY_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
   elif [[ "${LONGHORN_V2_OPERATION}" =~ ^(retire-unstarted-v2-database-stream|observe-v2-database-stream-recovery|backup-v2-database-stream)$ ]]; then
     printf 'LONGHORN_CNPG_STREAM_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
   elif [[ "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ]]; then
@@ -162,7 +165,7 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			}
 		case "Checkout reviewed source":
 			const history = "${{ (inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || " +
-				"inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || " +
+				"inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'observe-retained-v2-capacity' || inputs.operation == 'release-fleetdm-mysql-v2-template' || " +
 				"inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || " +
 				"inputs.operation == 'adopt-rustfs-v2' || inputs.operation == 'observe-rustfs-v2-replay' || " +
 				"inputs.operation == 'replay-rustfs-v2' || inputs.operation == 'recover-rustfs-v2-replay' || " +
@@ -182,7 +185,7 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 				!strings.Contains(text(step, "if"), "inputs.operation != 'recover-coroot-prometheus-offsite'") {
 				return errors.New("a dedicated migration operation also reaches the generic step")
 			}
-			for _, binding := range []string{"LONGHORN_RUNTIME_INVENTORY_SOURCE", "LONGHORN_FLEETDM_OBSERVATION_SOURCE", "LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE", "LONGHORN_RUSTFS_STAGE_SOURCE", "LONGHORN_RUSTFS_OBSERVATION_SOURCE"} {
+			for _, binding := range []string{"LONGHORN_RUNTIME_INVENTORY_SOURCE", "LONGHORN_FLEETDM_OBSERVATION_SOURCE", "LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE", "LONGHORN_RETAINED_CAPACITY_SOURCE", "LONGHORN_RUSTFS_STAGE_SOURCE", "LONGHORN_RUSTFS_OBSERVATION_SOURCE"} {
 				if text(step, "env", binding) != "${{ steps.recovery-source.outputs.sha }}" {
 					return errors.New("the operation must use the source selected by the freshness gate: " + binding)
 				}
@@ -202,7 +205,7 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			}
 		case "Authenticate the active production artifact for the selected source":
 			if !migrationDispatchMustSucceed(step) || text(step, "id") != "recovery-release" ||
-				strings.Join(strings.Fields(text(step, "if")), " ") != "${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' || inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' || inputs.operation == 'recover-rustfs-v2-replay' || inputs.operation == 'retire-unstarted-v2-database-stream' || inputs.operation == 'observe-v2-database-stream-recovery' || inputs.operation == 'backup-v2-database-stream' || inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' }}" ||
+				strings.Join(strings.Fields(text(step, "if")), " ") != "${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'observe-retained-v2-capacity' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' || inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' || inputs.operation == 'recover-rustfs-v2-replay' || inputs.operation == 'retire-unstarted-v2-database-stream' || inputs.operation == 'observe-v2-database-stream-recovery' || inputs.operation == 'backup-v2-database-stream' || inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' }}" ||
 				text(step, "env", "ARTIFACT_SOURCE") != "${{ steps.recovery-source.outputs.sha }}" ||
 				!strings.Contains(text(step, "run"), `go run ./scripts/resolve-prod-convergence --digest "${digest}" --main-ref "${ARTIFACT_SOURCE}"`) {
 				return errors.New("the queued operation must authenticate the selected production release")
@@ -383,6 +386,7 @@ func TestMigrationDispatchRejectsUnboundReadersAndReboundWriters(t *testing.T) {
 		"inventory-v1-runtime":           "retain-provider-source",
 		"observe-fleetdm-mysql-v2":       "resume-fleetdm-mysql-v2",
 		"observe-cnpg-proof-retirement":  "retire-cnpg-proof",
+		"observe-retained-v2-capacity":   "register-retained-v2-capacity",
 		"stage-rustfs-v2":                "migrate-fleetdm-mysql-v2",
 		"observe-rustfs-v2":              "migrate-rustfs-v2",
 		"resume-coroot-clickhouse-v2 ||": "rollback-coroot-clickhouse-v2 ||",
@@ -411,6 +415,10 @@ func TestMigrationDispatchRejectsUnboundReadersAndReboundWriters(t *testing.T) {
 	artifact["if"] = strings.Replace(condition.(string), "inputs.operation == 'resume-coroot-clickhouse-v2' || ", "", 1)
 	if validateMigrationDispatchSourceSteps(workflow) == nil {
 		t.Fatal("ClickHouse recovery was allowed to skip checking the active artifact")
+	}
+	artifact["if"] = strings.Replace(condition.(string), "inputs.operation == 'observe-retained-v2-capacity'", "false", 1)
+	if validateMigrationDispatchSourceSteps(workflow) == nil {
+		t.Fatal("the retained disk observation was allowed to skip checking the active artifact")
 	}
 	for _, replay := range rustFSReplayGuardedSteps {
 		artifact["if"] = strings.Replace(condition.(string), "inputs.operation == '"+replay.operation+"'", "false", 1)
