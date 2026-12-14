@@ -7,10 +7,11 @@ umask 077
 # --context NAME --domain PUBLIC_DOMAIN --image-digest sha256:...
 # --runtime-digest sha256:... (repeat) --chart-digest sha256:...
 # --probe-runtime-digest sha256:... (repeat, resolved from the declared probe image)
-# --root-digest sha256:... --root-verify-file /absolute/public-policy.json [--timeout SECONDS]
+# --root-digest sha256:... --root-verify-file /absolute/public-policy.json
+# --deployment-id RUN-ATTEMPT-JOB [--timeout SECONDS]
 # Expected readiness activation comes from this checkout's Helm declaration.
 # Browser authentication remains a separate acceptance check. This helper reads no Secrets or authenticated URLs.
-context='' domain='' image_digest='' chart_digest='' root_digest='' root_verify_file='' timeout_seconds=300
+context='' domain='' image_digest='' chart_digest='' root_digest='' root_verify_file='' deployment_id='' timeout_seconds=300
 runtime_digests=() scratch='' active='' watchdog='' changed='' started_at=$SECONDS
 probe_runtime_digests=()
 phase='' public_started_after=''
@@ -55,9 +56,9 @@ fail() {
     detail=$(printf ',"phase":"public_contract","role":"%s","reason":"%s"' "$role" "$reason")
     if [[ -n "$http_code" ]]; then detail+=$(printf ',"httpStatus":%d' "$http_code"); fi
     if [[ -n "$curl_code" ]]; then detail+=$(printf ',"curlExit":%d' "$curl_code"); fi
-    # Where the budget went: when the public pass that failed began, and on which snapshot pair.
+    # Where the budget went: when the public Testkube execution was requested.
     if [[ "$public_started_after" =~ ^(0|[1-9][0-9]{0,3})$ ]]; then
-      detail+=$(printf ',"publicStartedAfterSeconds":%d,"attempt":%d' "$public_started_after" "${attempt:-0}")
+      detail+=$(printf ',"publicStartedAfterSeconds":%d' "$public_started_after")
     fi
   elif [[ ("$1" == deadline_exceeded || "$1" == read_incomplete) &&
     ("$phase" == initial_readiness || "$phase" == rollout_stability) ]]; then
@@ -84,7 +85,11 @@ fail() {
     fi
     detail=$(printf ',"phase":"%s","role":"%s","reason":"%s"' "$phase" "$role" "$reason")
   fi
-  # Once a snapshot pair has differed, every later refusal still names what moved.
+  if [[ -n "$scratch" && -s "$scratch/testkube-execution" ]]; then
+    local execution
+    execution=$(<"$scratch/testkube-execution")
+    if [[ "$execution" =~ ^[a-f0-9]{24}$ ]]; then detail+=$(printf ',"testkubeExecution":"%s"' "$execution"); fi
+  fi
   if [[ -n "$changed" ]]; then
     printf '{"complete":false,"failure":"%s"%s,"changed":%s}\n' "$1" "$detail" "$changed"
   else
@@ -115,6 +120,7 @@ while (($#)); do
     --chart-digest) chart_digest=$2 ;;
     --root-digest | --apps-digest) root_digest=$2 ;;
     --root-verify-file | --apps-verify-file) root_verify_file=$2 ;;
+    --deployment-id) deployment_id=$2 ;;
     --timeout) timeout_seconds=$2 ;;
     *) fail invalid_arguments 2 ;;
   esac
@@ -123,6 +129,7 @@ done
 [[ -n "$context" && ${#context} -le 253 && "$context" != *$'\n'* && "$context" != *$'\r'* ]] || fail invalid_arguments 2
 [[ ${KUBECONFIG:-} == /* && "$KUBECONFIG" != *:* && -f "$KUBECONFIG" && -r "$KUBECONFIG" ]] || fail invalid_arguments 2
 [[ "$root_verify_file" == /* && -f "$root_verify_file" && -r "$root_verify_file" ]] || fail invalid_arguments 2
+[[ "$deployment_id" =~ ^[1-9][0-9]{0,19}-[1-9][0-9]{0,4}-[A-Za-z_][A-Za-z0-9_-]{0,35}$ ]] || fail invalid_arguments 2
 [[ ${#domain} -le 253 && "$domain" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ && ! "$domain" =~ ^[0-9.]+$ ]] || fail invalid_arguments 2
 case "$domain" in *.local | *.localhost | *.lan | *.invalid | *.test) fail invalid_arguments 2 ;; esac
 [[ ${#runtime_digests[@]} -gt 0 && ${#runtime_digests[@]} -le 8 ]] || fail invalid_arguments 2
@@ -135,10 +142,120 @@ for tool in kubectl jq curl yq; do command -v "$tool" >/dev/null || fail missing
 scratch=$(mktemp -d) || fail private_storage_unavailable
 chmod 700 "$scratch"
 readonly deadline=$((started_at + timeout_seconds))
-# One public fetch attempt may use a tenth of the budget, never less than five seconds.
-fetch_seconds=$((timeout_seconds / 10))
-((fetch_seconds >= 5)) || fetch_seconds=5
-readonly fetch_seconds
+# Production runner access through the authenticated Kubernetes Service proxy.
+
+readonly testkube_api='/api/v1/namespaces/testkube/services/testkube-api-server:8088/proxy/v1'
+readonly testkube_workflow='platform-data-product-e2e'
+readonly testkube_revision="latest@$root_digest"
+
+# Save the exact Flux artifact and workflow inventory, leaving stdout for the verdict.
+testkube_stage() {
+  kubectl --kubeconfig "$KUBECONFIG" --context "$context" --namespace flux-system --request-timeout 5s \
+    get kustomizations.kustomize.toolkit.fluxcd.io apps-tests -o json 2>/dev/null |
+    jq -ce --arg revision "$testkube_revision" --arg workflow "$testkube_workflow" '
+      select(.metadata.name == "apps-tests" and .metadata.namespace == "flux-system"
+        and (.metadata.uid|type == "string" and length > 0)
+        and .metadata.deletionTimestamp == null and .spec.suspend != true
+        and .spec.sourceRef == {kind:"OCIRepository",name:"flux-system"}
+        and .metadata.generation == .status.observedGeneration
+        and .status.lastAppliedRevision == $revision and .status.lastAttemptedRevision == $revision)
+      | .metadata.generation as $generation
+      | select(any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $generation))
+      | select([.status.inventory.entries[] | select(.id == ("testkube_" + $workflow + "_testworkflows.testkube.io_TestWorkflow") and .v == "v1")] | length == 1)
+      | [.metadata.uid,$generation]' >"$1" 2>/dev/null
+}
+
+testkube_request() {
+  kubectl --kubeconfig "$KUBECONFIG" --context "$context" --namespace testkube --request-timeout 5s "$@" 2>/dev/null
+}
+
+# Testkube requires an explicit JSON Content-Type on submit. Restrict the
+# localhost proxy to the single workflow endpoint and close it after the POST.
+submit_testkube() (
+  local endpoint=$1 request=$2 proxy_pid listen port
+  set +m
+  kubectl --kubeconfig "$KUBECONFIG" --context "$context" --namespace testkube --request-timeout 15s \
+    proxy --address=127.0.0.1 --port=0 --accept-paths="^$endpoint$" \
+    --reject-methods='^(GET|HEAD|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT)$' >"$scratch/testkube-proxy" 2>/dev/null &
+  proxy_pid=$!
+  trap 'kill "$proxy_pid" 2>/dev/null || true; wait "$proxy_pid" 2>/dev/null || true' EXIT
+  for _ in {1..20}; do
+    if read -r listen 2>/dev/null <"$scratch/testkube-proxy" &&
+      [[ "$listen" =~ ^Starting\ to\ serve\ on\ 127\.0\.0\.1:([1-9][0-9]{0,4})$ ]]; then
+      port=${BASH_REMATCH[1]}
+      ((port <= 65535)) || return 1
+      curl --disable --noproxy '*' --proto '=http' --silent --fail --connect-timeout 2 --max-time 15 \
+        --header 'Content-Type: application/json' --data-binary "@$request" "http://127.0.0.1:$port$endpoint"
+      return
+    fi
+    kill -0 "$proxy_pid" 2>/dev/null || return 1
+    sleep 0.2
+  done
+  return 1
+)
+
+testkube_execution() {
+  jq -ers --arg workflow "$testkube_workflow" --arg revision "$testkube_revision" --arg deploy "$deployment_id" '
+    select(length == 1) | .[0] |
+    select(.workflow.name == $workflow and .workflow.namespace == "testkube"
+      and .tags.origin == "protected-deploy" and .tags["flux-revision"] == $revision and .tags["deployment-id"] == $deploy)
+    | .id | strings | select(test("^[a-f0-9]{24}$"))' 2>/dev/null
+}
+
+read_testkube_receipt() {
+  local id=$1 status=$2 receipt="$scratch/public-result.json"
+  testkube_request get --raw "$testkube_api/test-workflow-executions/$id/artifacts/public-result.json" >"$receipt" || return 1
+  jq -es --arg revision "$testkube_revision" --arg status "$status" '
+    length == 1 and (.[0] | length == 4 and .revision == $revision and .verdict == $status
+      and (.diagnostic | type == "string" and length <= 128 and (test("[\\r\\n]")|not))
+      and (.publicRetries | type == "number" and . == floor and . >= 0 and . <= 13)
+      and ($status != "passed" or .diagnostic == ""))' "$receipt" >/dev/null 2>&1 || return 2
+  jq -r '.diagnostic | select(length > 0)' "$receipt" >"$scratch/public-failure"
+  jq -r '.publicRetries' "$receipt" >"$scratch/public-retries"
+}
+
+wait_testkube_result() {
+  local id=$1 endpoint=$2 result status checked_id receipt_status
+  while ((SECONDS < deadline)); do
+    if result=$(testkube_request get --raw "$endpoint/$id"); then
+      checked_id=$(testkube_execution <<<"$result") || return 1
+      [[ "$checked_id" == "$id" ]] || return 1
+      status=$(jq -er '.result.status | strings' <<<"$result") || return 1
+      case "$status" in
+        passed | failed)
+          receipt_status=0
+          read_testkube_receipt "$id" "$status" || receipt_status=$?
+          if ((receipt_status == 0)); then
+            [[ "$status" == passed ]]
+            return
+          fi
+          ((receipt_status == 1)) || return 1
+          ;;
+        queued | scheduled | assigned | starting | scheduling | running) ;;
+        *) return 1 ;;
+      esac
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+run_public_testkube() {
+  local endpoint="$testkube_api/test-workflows/$testkube_workflow/executions" id prior response
+  prior=$(testkube_request get --raw "$endpoint?tagSelector=deployment-id%3D$deployment_id&pageSize=10") || return 1
+  jq -es 'length == 1 and .[0].results == []' <<<"$prior" >/dev/null 2>&1 || return 1
+  jq -cn --arg revision "$testkube_revision" --arg deploy "$deployment_id" \
+    --arg domain "$domain" --arg releases "$expected_releases" --arg publisher "$expected_publisher" '
+    {tags:{origin:"protected-deploy","flux-revision":$revision,"deployment-id":$deploy},
+      config:{revision:$revision,domain:$domain,ksailReleases:$releases,publisherReview:$publisher}}' >"$scratch/testkube-request.json"
+  # A lost response must fail the gate instead of repeating a POST that may
+  # already have queued a test.
+  response=$(submit_testkube "$endpoint" "$scratch/testkube-request.json") || return 1
+  id=$(testkube_execution <<<"$response") || return 1
+  printf '%s\n' "$id" >"$scratch/testkube-execution"
+  wait_testkube_result "$id" "$endpoint"
+}
+
 set -m
 # remaining enforces the shared deadline and records the time left for reads.
 remaining() {
@@ -698,14 +815,6 @@ check() {
   return "$result"
 }
 
-# Read the same probe that Flux supplies to Testkube.
-probe_config="$root/k8s/bases/apps/tests/data-product/config-map.yaml"
-yq -er '.data["data-product-http.sh"] | select(tag == "!!str" and length > 0)' "$probe_config" \
-  >"$scratch/data-product-http.sh" 2>/dev/null || fail invalid_public_probe
-# shellcheck source=/dev/null
-source "$scratch/data-product-http.sh"
-# quiet_public_checks prevents response details from reaching the rollout receipt.
-quiet_public_checks() { public_checks >/dev/null 2>&1; }
 # name_changes: which parts of the rollout differ between the two snapshots, as
 # the helper's own role and field names only. A name that is not plain letters
 # is reduced to its role, so no value read from the cluster reaches the output.
@@ -715,59 +824,43 @@ name_changes() {
     ($before[0]|leaves) as $b | ($after[0]|leaves) as $a |
     [(($b-$a)+($a-$b))[] | .p | map(select(type=="string")) |
       if (.[1:3]|all(.[];test("^[A-Za-z]+$"))) then .[:3] else .[:1] end | join(".")] | unique | .[:16]
-  ' >"$scratch/changed" 2>/dev/null || return 1
-  # Every retaken pair's names, kept for the report of a rollout that then holds
-  # still. Written whole and moved into place, so a read never sees half of it.
-  jq -cn --slurpfile seen "$scratch/settled" --slurpfile now "$scratch/changed" \
-    '($seen[0]+$now[0])|unique|.[:16]' >"$scratch/settled.next" 2>/dev/null || return 1
-  mv "$scratch/settled.next" "$scratch/settled"
+  ' >"$scratch/changed" 2>/dev/null
 }
-printf '[]\n' >"$scratch/settled"
-# The public checks only count when the rollout they ran against did not move.
-# An ordinary reconcile can start between the two snapshots, so a pair that
-# differs is retaken from the start, public checks included, at most three
-# times. A rollout that never holds still is refused and the changes are named.
-# Public checks that fail while the rollout moves are retaken with it; they
-# refuse the deploy once the rollout they failed against is known to be still.
-attempt=0
+phase=initial_readiness
 while :; do
-  attempt=$((attempt + 1))
-  if ((attempt == 1)); then phase=initial_readiness; else phase=rollout_stability; fi
-  while :; do
-    collect "$scratch/before"
-    if bounded check "$scratch/before"; then break; fi
-    remaining
-    sleep 0.2
-  done
-  public_ok=1
-  public_started_after=$((SECONDS - started_at))
-  phase=public_contract
-  bounded quiet_public_checks || public_ok=0
-  ((public_ok || deadline - SECONDS > 0)) || fail public_contract_incomplete
-  phase=rollout_stability
-  collect "$scratch/after"
-  if bounded check "$scratch/after" && bounded cmp -s "$scratch/before/snapshot" "$scratch/after/snapshot"; then
-    ((public_ok)) || fail public_contract_incomplete
-    break
-  fi
-  bounded name_changes || fail read_incomplete
-  changed=$(<"$scratch/changed")
-  # No moving pair validates its public result, even on the last attempt.
-  # Discard it before either retrying or reporting that the rollout never settled.
-  rm -f "$scratch/public-failure"
-  if ((attempt >= 3)); then
-    fail rollout_changed
-  fi
-  remaining
+  collect "$scratch/before"
+  if bounded check "$scratch/before" && bounded testkube_stage "$scratch/before/testkube-stage"; then break; fi
   sleep 0.2
 done
+phase=public_contract
+public_started_after=$((SECONDS - started_at))
+public_ok=1
+bounded run_public_testkube || public_ok=0
+((public_ok || deadline - SECONDS > 0)) || fail public_contract_incomplete
+
+# The result only counts if the tested workloads and suite held the same
+# identities for this execution. A moving rollout cannot start a second run.
+phase=rollout_stability
+collect "$scratch/after"
+if ! bounded testkube_stage "$scratch/after/testkube-stage" ||
+  ! bounded cmp -s "$scratch/before/testkube-stage" "$scratch/after/testkube-stage"; then
+  changed='["apps-tests"]'
+  fail rollout_changed
+fi
+if ! bounded check "$scratch/after" || ! bounded cmp -s "$scratch/before/snapshot" "$scratch/after/snapshot"; then
+  bounded name_changes || fail read_incomplete
+  changed=$(<"$scratch/changed")
+  fail rollout_changed
+fi
+((public_ok)) || fail public_contract_incomplete
 remaining
 if [[ "$expected_state" == active ]]; then expected_pods=8; else expected_pods=6; fi
 if [[ "$expected_releases" == true ]]; then public_count=13; else public_count=11; fi
 # An accepted receipt still counts the dropped connections and failed reads it
 # absorbed, so a retry cannot hide a dependency that keeps dropping them.
 retries_field=''
-if [[ -s "$scratch/public-retries" ]]; then retries_field=$(printf ',"publicRetries":%d' "$(wc -l <"$scratch/public-retries")"); fi
+public_retries=$(<"$scratch/public-retries")
+if ((public_retries > 0)); then retries_field=$(printf ',"publicRetries":%d' "$public_retries"); fi
 if [[ -s "$scratch/read-retries" ]]; then retries_field+=$(printf ',"readRetries":%d' "$(wc -l <"$scratch/read-retries")"); fi
 # The inventory reports and does not gate: a product elsewhere must not refuse this
 # rollout. Only counts leave the verifier, and an unread inventory never reads as zero.
@@ -776,11 +869,5 @@ if bounded_optional 10 inventory_products && read -r inventoried with_ui <"$scra
   inventory_field=$(printf ',"productsInventoried":%d,"productsDeclaringUI":%d' "$inventoried" "$with_ui")
 fi
 retries_field+=$inventory_field
-# Keep the accepted state and the names of changes that settled in one receipt.
-# A retake reports only role/field names; no cluster values leave the verifier.
-if ((attempt > 1)); then
-  printf '{"complete":true,"deployments":4,"pods":%s,"routes":3,"publicChecks":%d,"readinessState":"%s","ksailReleasesEnabled":%s,"publisherReviewEnabled":%s,"retaken":%d,"settled":%s%s}\n' \
-    "$expected_pods" "$public_count" "$expected_state" "$expected_releases" "$expected_publisher" "$((attempt - 1))" "$(<"$scratch/settled")" "$retries_field"
-else
-  printf '{"complete":true,"deployments":4,"pods":%s,"routes":3,"publicChecks":%d,"readinessState":"%s","ksailReleasesEnabled":%s,"publisherReviewEnabled":%s%s}\n' "$expected_pods" "$public_count" "$expected_state" "$expected_releases" "$expected_publisher" "$retries_field"
-fi
+printf '{"complete":true,"deployments":4,"pods":%s,"routes":3,"publicChecks":%d,"readinessState":"%s","ksailReleasesEnabled":%s,"publisherReviewEnabled":%s,"testkubeExecution":"%s"%s}\n' \
+  "$expected_pods" "$public_count" "$expected_state" "$expected_releases" "$expected_publisher" "$(<"$scratch/testkube-execution")" "$retries_field"

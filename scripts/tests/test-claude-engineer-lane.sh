@@ -59,6 +59,7 @@ bindings='[
 
 object Harness claude-subscription | holds 'the harness is another runtime' '(.spec | keys == ["claude", "env", "substrate", "workload"]) and .spec.claude == {}'
 image="$(object Harness claude-subscription | jq -er '.spec.workload.image')"
+plugin_image="$(object AgentTemplate claude-subscription | jq -er '.spec.plugins[0].source.oci')"
 # shellcheck disable=SC2016 # $-names are jq arguments.
 object Harness claude-subscription | holds 'the harness does not use the pinned image, the subscription settings and both role stores' '
   .spec.workload == {"image": $image}
@@ -67,7 +68,7 @@ object Harness claude-subscription | holds 'the harness does not use the pinned 
     "snapshotPolicy": {"location": "gs://ate-snapshots/claude-subscription/"}}
   and (.spec.env | length) == 8
   and (.spec.env | map({(.name): .value}) | add | .LANE_MEMORY_STORE_BINDINGS |= fromjson) == {
-    "LANE_PLUGIN_OCI": $image,
+    "LANE_PLUGIN_OCI": $pluginImage,
     "LANE_SIGN_IN_URL": $signIn,
     "LANE_SWITCH_URL": $switch,
     "CLAUDE_CODE_EFFORT_LEVEL": "xhigh",
@@ -75,7 +76,7 @@ object Harness claude-subscription | holds 'the harness does not use the pinned 
     "GH_TOKEN": "kagent-credential-injected",
     "KUBECONFIG": "/opt/kagent-lane/kubeconfig",
     "LANE_MEMORY_STORE_BINDINGS": $bindings
-  }' --arg image "${image}" --arg signIn "${store}/token" --arg switch "${switch}" --argjson bindings "${bindings}"
+  }' --arg image "${image}" --arg pluginImage "${plugin_image}" --arg signIn "${store}/token" --arg switch "${switch}" --argjson bindings "${bindings}"
 object ModelConfig claude-subscription | holds 'the model is not the approved one on its own address, with a key that is none' \
   '.spec == {"provider": "Anthropic", "model": "claude-opus-5-5", "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key"}'
 placeholder="$(yq -o=json -I=0 '.spec' "${root}/k8s/providers/hetzner/infrastructure/agents/shared/external-secret-model-placeholder.yaml")"
@@ -84,9 +85,10 @@ holds 'the key kagent requires is not a random one' '.dataFrom[0].sourceRef.gene
 object AgentTemplate claude-subscription | holds 'the template uses another plugin, model or context, or has tools' '
   (.spec | keys == ["modelConfig", "plugins", "systemPromptFrom"])
   and .spec.modelConfig == {"name": "claude-subscription"}
-  and .spec.plugins == [{"source": {"oci": $image, "path": "opt/agent-plugins/agentic-engineering"}}]
+  and .spec.plugins == [{"source": {"oci": $pluginImage, "path": "opt/agent-plugins/agentic-engineering"}}]
+  and ($pluginImage | test("^ghcr[.]io/devantler-tech/platform-kagent-agentic-engineering-plugin@sha256:[0-9a-f]{64}$"))
   and .spec.systemPromptFrom == {"name": "agent-context", "key": "system-prompt"}
-' --arg image "${image}"
+' --arg pluginImage "${plugin_image}"
 [[ "$(yq -N 'select(.kind == "Agent" or .kind == "AgentTemplate" or .kind == "Harness") | .kind + "/" + .metadata.name' "${work}/rendered.yaml" | sort | paste -sd ' ' -)" == 'Agent/agent-improver-claude-subscription Agent/agentic-engineer-claude-subscription AgentTemplate/claude-subscription Harness/claude-subscription' ]] ||
   fail 'the lane has another Agent, template or harness than its two roles share'
 
@@ -107,10 +109,13 @@ yq -N -o=json -I=0 '
     (map(select(.kind == "Harness") | .metadata.name) | sort) == ([$providers[] | harness] | unique) and
     (map(select(.kind == "Agent") | .metadata.name) | sort) ==
       ([$providers[] as $p | "agentic-engineer-" + $p, "agent-improver-" + $p] | sort) and
+    all(.[] | select(.kind == "AgentTemplate");
+      (.spec.plugins | length) == 1 and .spec.plugins[0].source.oci == $pluginImage) and
     all(.[] | select(.kind == "AgentTemplate"); .spec.modelConfig == {name: .metadata.name}) and
     all(.[] | select(.kind == "Agent"); (.metadata.name | sub("^(agentic-engineer|agent-improver)-"; "")) as $p |
       .spec.template == {ref: {name: $p}} and .spec.harnessRef == {name: ($p | harness)})
-  ' >/dev/null || fail 'an Agent, template, harness or model is not named after its role and provider'
+  ' --arg pluginImage "${plugin_image}" >/dev/null ||
+  fail 'a provider binding has unexpected names or does not use the shared OCI plugin'
 # The Claude API's Agents run kagent's native harness on the platform's native image, with the API's
 # model behind its proxy, the roles from the plugin's native package that the OpenAI API's template
 # uses too, and each role's shared store, chosen by the Agent that runs.
@@ -202,7 +207,7 @@ yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/catalog.yaml" |
       ($role_stores | map({(.): ["http://" + . + ".agentic-engineer.svc.cluster.local:8080"]}) | add)
   ' >/dev/null || fail 'a role store is missing from the catalog or reached at another origin'
 # The lane has no GitHub token of its own: the read-only one it had before it did real work is retired.
-[[ -z "$(find "${lane}" "${root}/k8s/bases/apps/github-credentials/runtime/tokens" -name '*.yaml' -exec grep -l -e brokered-claude-github-token -e claude-credentials {} +)" ]] ||
+[[ -z "$(find "${lane}" "${root}/k8s/bases/infrastructure/github-credentials/runtime/tokens" -name '*.yaml' -exec grep -l -e brokered-claude-github-token -e claude-credentials {} +)" ]] ||
   fail 'the retired read-only GitHub token or its namespace is back'
 [[ -z "$(yq 'select(.kind == "GithubAccessToken").metadata.name' "${work}/rendered.yaml")" ]] ||
   fail 'the lane mints a GitHub token of its own again'

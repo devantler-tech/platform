@@ -1,12 +1,82 @@
 {
-  "apps": [
+  "apps": [],
+  "flux": [
+    {
+      "apiVersion": "kustomize.toolkit.fluxcd.io/v1",
+      "kind": "Kustomization",
+      "metadata": {
+        "name": "apps",
+        "namespace": "flux-system"
+      },
+      "spec": {
+        "force": false,
+        "path": "providers/hetzner/apps",
+        "postBuild": {
+          "substituteFrom": [
+            {
+              "kind": "ConfigMap",
+              "name": "variables-base"
+            },
+            {
+              "kind": "ConfigMap",
+              "name": "variables-cluster"
+            },
+            {
+              "kind": "Secret",
+              "name": "variables-cluster"
+            }
+          ]
+        },
+        "prune": true,
+        "sourceRef": {
+          "kind": "OCIRepository",
+          "name": "flux-system"
+        },
+        "wait": true
+      }
+    },
+    {
+      "apiVersion": "kustomize.toolkit.fluxcd.io/v1",
+      "kind": "Kustomization",
+      "metadata": {
+        "annotations": {
+          "ksail.devantler.tech/reconcile-exclude": "true"
+        },
+        "name": "infrastructure-operations",
+        "namespace": "flux-system"
+      },
+      "spec": {
+        "deletionPolicy": "Orphan",
+        "force": false,
+        "path": "providers/hetzner/infrastructure/operations",
+        "postBuild": {
+          "substituteFrom": [
+            {
+              "kind": "ConfigMap",
+              "name": "variables-base"
+            },
+            {
+              "kind": "ConfigMap",
+              "name": "variables-cluster"
+            }
+          ]
+        },
+        "prune": true,
+        "sourceRef": {
+          "kind": "OCIRepository",
+          "name": "flux-system"
+        },
+        "wait": false
+      }
+    }
+  ],
+  "operations": [
     {
       "apiVersion": "kubernetes.vault.m.upbound.io/v1alpha1",
       "kind": "AuthBackendRole",
       "metadata": {
         "annotations": {
-          "crossplane.io/external-name": "auth/kubernetes/role/github-broker",
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+          "crossplane.io/external-name": "auth/kubernetes/role/github-broker"
         },
         "name": "github-broker",
         "namespace": "openbao"
@@ -31,9 +101,6 @@
       "apiVersion": "cilium.io/v2",
       "kind": "CiliumNetworkPolicy",
       "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
         "name": "allow-github-broker",
         "namespace": "github-broker"
       },
@@ -117,335 +184,6 @@
         ]
       }
     },
-    {
-      "apiVersion": "external-secrets.io/v1",
-      "kind": "ExternalSecret",
-      "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
-        "name": "github-broker-apps",
-        "namespace": "github-broker"
-      },
-      "spec": {
-        "data": [
-          {
-            "remoteRef": {
-              "key": "infrastructure/github/apps/botantler-1",
-              "property": "app_id"
-            },
-            "secretKey": "botantler1AppId"
-          },
-          {
-            "remoteRef": {
-              "key": "infrastructure/github/apps/botantler-1",
-              "property": "pem"
-            },
-            "secretKey": "botantler1Pem"
-          },
-          {
-            "remoteRef": {
-              "key": "infrastructure/github/apps/botantler-2",
-              "property": "app_id"
-            },
-            "secretKey": "botantler2AppId"
-          },
-          {
-            "remoteRef": {
-              "key": "infrastructure/github/apps/botantler-2",
-              "property": "pem"
-            },
-            "secretKey": "botantler2Pem"
-          }
-        ],
-        "refreshInterval": "1h",
-        "secretStoreRef": {
-          "kind": "SecretStore",
-          "name": "openbao"
-        },
-        "target": {
-          "creationPolicy": "Owner",
-          "name": "github-broker-apps",
-          "template": {
-            "data": {
-              "botantler-1.pem": "{{ .botantler1Pem }}",
-              "botantler-2.pem": "{{ .botantler2Pem }}",
-              "config.yaml": "orgs:\n  - name: devantler-tech\n    apps:\n      - app_id: {{ .botantler1AppId | trim | int64 }}\n        app_name: botantler-1\n        private_key_file: /etc/github-broker/apps/botantler-1.pem\n      - app_id: {{ .botantler2AppId | trim | int64 }}\n        app_name: botantler-2\n        private_key_file: /etc/github-broker/apps/botantler-2.pem\n"
-            },
-            "engineVersion": "v2"
-          }
-        }
-      }
-    },
-    {
-      "apiVersion": "gateway.networking.k8s.io/v1",
-      "kind": "HTTPRoute",
-      "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
-        "name": "github-broker",
-        "namespace": "github-broker"
-      },
-      "spec": {
-        "hostnames": ["sts.${domain}"],
-        "parentRefs": [
-          {
-            "name": "platform",
-            "namespace": "kube-system",
-            "sectionName": "https"
-          }
-        ],
-        "rules": [
-          {
-            "backendRefs": [
-              {
-                "name": "github-broker",
-                "port": 80
-              }
-            ],
-            "filters": [
-              {
-                "requestHeaderModifier": {
-                  "remove": ["Cookie"]
-                },
-                "type": "RequestHeaderModifier"
-              },
-              {
-                "responseHeaderModifier": {
-                  "set": [
-                    {
-                      "name": "Strict-Transport-Security",
-                      "value": "max-age=63072000; includeSubDomains; preload"
-                    }
-                  ]
-                },
-                "type": "ResponseHeaderModifier"
-              }
-            ],
-            "matches": [
-              {
-                "path": {
-                  "type": "PathPrefix",
-                  "value": "/"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "apiVersion": "v1",
-      "kind": "Namespace",
-      "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
-        "labels": {
-          "pod-security.kubernetes.io/enforce": "restricted",
-          "pod-security.kubernetes.io/enforce-version": "latest"
-        },
-        "name": "github-broker"
-      }
-    },
-    {
-      "apiVersion": "networking.k8s.io/v1",
-      "kind": "NetworkPolicy",
-      "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
-        "name": "default-deny",
-        "namespace": "github-broker"
-      },
-      "spec": {
-        "podSelector": {},
-        "policyTypes": ["Ingress", "Egress"]
-      }
-    },
-    {
-      "apiVersion": "policy/v1",
-      "kind": "PodDisruptionBudget",
-      "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
-        "name": "github-broker",
-        "namespace": "github-broker"
-      },
-      "spec": {
-        "maxUnavailable": 1,
-        "selector": {
-          "matchLabels": {
-            "app.kubernetes.io/instance": "github-broker",
-            "app.kubernetes.io/name": "github-broker"
-          }
-        }
-      }
-    },
-    {
-      "apiVersion": "vault.vault.m.upbound.io/v1alpha1",
-      "kind": "Policy",
-      "metadata": {
-        "annotations": {
-          "crossplane.io/external-name": "infra-github-broker",
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
-        "name": "infra-github-broker",
-        "namespace": "openbao"
-      },
-      "spec": {
-        "forProvider": {
-          "name": "infra-github-broker",
-          "policy": "path \"secret/data/infrastructure/github/apps/botantler-1\" {\n  capabilities = [\"read\"]\n}\npath \"secret/data/infrastructure/github/apps/botantler-2\" {\n  capabilities = [\"read\"]\n}\n"
-        },
-        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
-        "providerConfigRef": {
-          "kind": "ProviderConfig",
-          "name": "default"
-        }
-      }
-    },
-    {
-      "apiVersion": "external-secrets.io/v1",
-      "kind": "SecretStore",
-      "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
-        "name": "openbao",
-        "namespace": "github-broker"
-      },
-      "spec": {
-        "provider": {
-          "vault": {
-            "auth": {
-              "kubernetes": {
-                "mountPath": "kubernetes",
-                "role": "github-broker",
-                "serviceAccountRef": {
-                  "name": "github-broker"
-                }
-              }
-            },
-            "path": "secret",
-            "server": "http://openbao-active.openbao.svc.cluster.local:8200",
-            "version": "v2"
-          }
-        }
-      }
-    },
-    {
-      "apiVersion": "v1",
-      "kind": "Service",
-      "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
-        "name": "github-broker",
-        "namespace": "github-broker"
-      },
-      "spec": {
-        "ports": [
-          {
-            "name": "http",
-            "port": 80,
-            "protocol": "TCP",
-            "targetPort": "gate"
-          }
-        ],
-        "selector": {
-          "app.kubernetes.io/instance": "github-broker",
-          "app.kubernetes.io/name": "github-broker"
-        },
-        "type": "ClusterIP"
-      }
-    },
-    {
-      "apiVersion": "v1",
-      "automountServiceAccountToken": false,
-      "kind": "ServiceAccount",
-      "metadata": {
-        "annotations": {
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
-        },
-        "name": "github-broker",
-        "namespace": "github-broker"
-      }
-    }
-  ],
-  "flux": [
-    {
-      "apiVersion": "kustomize.toolkit.fluxcd.io/v1",
-      "kind": "Kustomization",
-      "metadata": {
-        "name": "apps",
-        "namespace": "flux-system"
-      },
-      "spec": {
-        "force": false,
-        "path": "providers/hetzner/apps",
-        "postBuild": {
-          "substituteFrom": [
-            {
-              "kind": "ConfigMap",
-              "name": "variables-base"
-            },
-            {
-              "kind": "ConfigMap",
-              "name": "variables-cluster"
-            },
-            {
-              "kind": "Secret",
-              "name": "variables-cluster"
-            }
-          ]
-        },
-        "prune": true,
-        "sourceRef": {
-          "kind": "OCIRepository",
-          "name": "flux-system"
-        },
-        "wait": true
-      }
-    },
-    {
-      "apiVersion": "kustomize.toolkit.fluxcd.io/v1",
-      "kind": "Kustomization",
-      "metadata": {
-        "annotations": {
-          "ksail.devantler.tech/reconcile-exclude": "true"
-        },
-        "name": "apps-operations",
-        "namespace": "flux-system"
-      },
-      "spec": {
-        "deletionPolicy": "Orphan",
-        "force": false,
-        "path": "providers/hetzner/apps/operations",
-        "postBuild": {
-          "substituteFrom": [
-            {
-              "kind": "ConfigMap",
-              "name": "variables-base"
-            },
-            {
-              "kind": "ConfigMap",
-              "name": "variables-cluster"
-            }
-          ]
-        },
-        "prune": true,
-        "sourceRef": {
-          "kind": "OCIRepository",
-          "name": "flux-system"
-        },
-        "wait": false
-      }
-    }
-  ],
-  "server": [
     {
       "apiVersion": "v1",
       "data": {
@@ -910,6 +648,241 @@
             ]
           }
         }
+      }
+    },
+    {
+      "apiVersion": "external-secrets.io/v1",
+      "kind": "ExternalSecret",
+      "metadata": {
+        "name": "github-broker-apps",
+        "namespace": "github-broker"
+      },
+      "spec": {
+        "data": [
+          {
+            "remoteRef": {
+              "key": "infrastructure/github/apps/botantler-1",
+              "property": "app_id"
+            },
+            "secretKey": "botantler1AppId"
+          },
+          {
+            "remoteRef": {
+              "key": "infrastructure/github/apps/botantler-1",
+              "property": "pem"
+            },
+            "secretKey": "botantler1Pem"
+          },
+          {
+            "remoteRef": {
+              "key": "infrastructure/github/apps/botantler-2",
+              "property": "app_id"
+            },
+            "secretKey": "botantler2AppId"
+          },
+          {
+            "remoteRef": {
+              "key": "infrastructure/github/apps/botantler-2",
+              "property": "pem"
+            },
+            "secretKey": "botantler2Pem"
+          }
+        ],
+        "refreshInterval": "1h",
+        "secretStoreRef": {
+          "kind": "SecretStore",
+          "name": "openbao"
+        },
+        "target": {
+          "creationPolicy": "Owner",
+          "name": "github-broker-apps",
+          "template": {
+            "data": {
+              "botantler-1.pem": "{{ .botantler1Pem }}",
+              "botantler-2.pem": "{{ .botantler2Pem }}",
+              "config.yaml": "orgs:\n  - name: devantler-tech\n    apps:\n      - app_id: {{ .botantler1AppId | trim | int64 }}\n        app_name: botantler-1\n        private_key_file: /etc/github-broker/apps/botantler-1.pem\n      - app_id: {{ .botantler2AppId | trim | int64 }}\n        app_name: botantler-2\n        private_key_file: /etc/github-broker/apps/botantler-2.pem\n"
+            },
+            "engineVersion": "v2"
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "gateway.networking.k8s.io/v1",
+      "kind": "HTTPRoute",
+      "metadata": {
+        "name": "github-broker",
+        "namespace": "github-broker"
+      },
+      "spec": {
+        "hostnames": ["sts.${domain}"],
+        "parentRefs": [
+          {
+            "name": "platform",
+            "namespace": "kube-system",
+            "sectionName": "https"
+          }
+        ],
+        "rules": [
+          {
+            "backendRefs": [
+              {
+                "name": "github-broker",
+                "port": 80
+              }
+            ],
+            "filters": [
+              {
+                "requestHeaderModifier": {
+                  "remove": ["Cookie"]
+                },
+                "type": "RequestHeaderModifier"
+              },
+              {
+                "responseHeaderModifier": {
+                  "set": [
+                    {
+                      "name": "Strict-Transport-Security",
+                      "value": "max-age=63072000; includeSubDomains; preload"
+                    }
+                  ]
+                },
+                "type": "ResponseHeaderModifier"
+              }
+            ],
+            "matches": [
+              {
+                "path": {
+                  "type": "PathPrefix",
+                  "value": "/"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "labels": {
+          "pod-security.kubernetes.io/enforce": "restricted",
+          "pod-security.kubernetes.io/enforce-version": "latest"
+        },
+        "name": "github-broker"
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "default-deny",
+        "namespace": "github-broker"
+      },
+      "spec": {
+        "podSelector": {},
+        "policyTypes": ["Ingress", "Egress"]
+      }
+    },
+    {
+      "apiVersion": "policy/v1",
+      "kind": "PodDisruptionBudget",
+      "metadata": {
+        "name": "github-broker",
+        "namespace": "github-broker"
+      },
+      "spec": {
+        "maxUnavailable": 1,
+        "selector": {
+          "matchLabels": {
+            "app.kubernetes.io/instance": "github-broker",
+            "app.kubernetes.io/name": "github-broker"
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "vault.vault.m.upbound.io/v1alpha1",
+      "kind": "Policy",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "infra-github-broker"
+        },
+        "name": "infra-github-broker",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "forProvider": {
+          "name": "infra-github-broker",
+          "policy": "path \"secret/data/infrastructure/github/apps/botantler-1\" {\n  capabilities = [\"read\"]\n}\npath \"secret/data/infrastructure/github/apps/botantler-2\" {\n  capabilities = [\"read\"]\n}\n"
+        },
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
+      "apiVersion": "external-secrets.io/v1",
+      "kind": "SecretStore",
+      "metadata": {
+        "name": "openbao",
+        "namespace": "github-broker"
+      },
+      "spec": {
+        "provider": {
+          "vault": {
+            "auth": {
+              "kubernetes": {
+                "mountPath": "kubernetes",
+                "role": "github-broker",
+                "serviceAccountRef": {
+                  "name": "github-broker"
+                }
+              }
+            },
+            "path": "secret",
+            "server": "http://openbao-active.openbao.svc.cluster.local:8200",
+            "version": "v2"
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "github-broker",
+        "namespace": "github-broker"
+      },
+      "spec": {
+        "ports": [
+          {
+            "name": "http",
+            "port": 80,
+            "protocol": "TCP",
+            "targetPort": "gate"
+          }
+        ],
+        "selector": {
+          "app.kubernetes.io/instance": "github-broker",
+          "app.kubernetes.io/name": "github-broker"
+        },
+        "type": "ClusterIP"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "automountServiceAccountToken": false,
+      "kind": "ServiceAccount",
+      "metadata": {
+        "name": "github-broker",
+        "namespace": "github-broker"
       }
     }
   ]

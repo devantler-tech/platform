@@ -71,7 +71,7 @@ func bindCNPGUnstartedRecovery(cm object, prior cnpgUnstartedConfirmation) (cnpg
 		id.Name != "lh-cnpg-stream-"+prior.database || id.UID != prior.uid ||
 		text(cm, "metadata", "annotations", cnpgStreamingRecoveryOwner) != prior.run+":"+prior.source ||
 		len(valueObject(cm, "data")) != 1 || len(encoded) > 24<<10 || json.Unmarshal([]byte(encoded), &record) != nil ||
-		record.Version != 1 || record.Run != prior.run || record.Source != prior.source || record.Database != prior.database ||
+		record.Version != 1 || !record.validSourceBinding() || record.Run != prior.run || record.Source != prior.source || record.Database != prior.database ||
 		record.Phase != "qualified" || record.PendingResource != "" ||
 		!inventoryTarget.MatchString(record.Node) || !stageResourceMatches(record.Cluster, prior.database, namespace) ||
 		!stageResourceMatches(record.Standby, record.Standby.Name, namespace) ||
@@ -103,6 +103,17 @@ func bindCNPGUnstartedRecovery(cm object, prior cnpgUnstartedConfirmation) (cnpg
 	return record, nil
 }
 
+func verifyUnstartedCNPGRecoveryRun(ctx context.Context, c client, record cnpgStreamingRecoveryRecord) error {
+	if !record.validSourceBinding() {
+		return errCNPGUnstartedRecovery
+	}
+	first, err := readFinishedMigrationRun(ctx, c, record.Run, record.workflowSource())
+	if err != nil || first.Attempt != 1 || first.Conclusion != "failure" || first.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" {
+		return errors.Join(err, errCNPGUnstartedRecovery)
+	}
+	return nil
+}
+
 func retireUnstartedCNPGStreamingRecovery(ctx context.Context, c client, source, run string, prior cnpgUnstartedConfirmation) error {
 	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || run == prior.run {
 		return errCNPGUnstartedRecovery
@@ -132,9 +143,8 @@ func retireUnstartedCNPGStreamingRecovery(ctx context.Context, c client, source,
 	if err := journal.verifyUnstartedStorage(ctx); err != nil {
 		return err
 	}
-	first, err := readFinishedMigrationRun(ctx, c, record.Run, record.Source)
-	if err != nil || first.Attempt != 1 || first.Conclusion != "failure" || first.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" {
-		return errors.Join(err, errCNPGUnstartedRecovery)
+	if err := verifyUnstartedCNPGRecoveryRun(ctx, c, record); err != nil {
+		return err
 	}
 	for _, asset := range cnpgUnstartedAssets(record) {
 		if _, err := journal.current(ctx); err != nil {
@@ -200,6 +210,8 @@ func (j cnpgStreamingRecoveryJournal) verifyUnstartedBackupFence(ctx context.Con
 	if err != nil {
 		return err
 	}
+	// The installed replay command pins the original WAL coordinate. The healthy standby has continued replaying since then.
+	binding.State.ReplayLSN = r.Barrier.ReplayLSN
 	assets, err := renderCNPGStreamingRecoveryAssets(binding, r.Run, r.Source, r.Node)
 	if err != nil {
 		return err

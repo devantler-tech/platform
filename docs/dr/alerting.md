@@ -120,11 +120,11 @@ stays quiet by design, exactly as the old Alertmanager did.
   cluster without Crossplane, and is independent of any Flux health gate.
 - **Flux evaluates the same two predicates natively (platform#6269).** The
   production-only leaf Kustomization
-  `apps-operations` deploys the GitHub credential services and health-checks
+  `infrastructure-operations` deploys the GitHub credential services and health-checks
   the broker, refreshers, selected Providers, and CNPG Clusters by name. The provider
   and database `healthCheckExprs` match the two CronJobs above. The 15-minute `timeout`
   plays the role of their grace, and a failure reaches Slack through the
-  `platform-reconciliation` Alert. It depends on `apps`, nothing depends on it, and the deploy's
+  `platform-reconciliation` Alert. It depends on `infrastructure-services`, and the deploy's
   `ksail workload reconcile` skips it (`ksail.devantler.tech/reconcile-exclude`),
   so it can report degradation during credential recovery. The scheduled
   checks above discover newly added Providers and databases automatically.
@@ -294,13 +294,13 @@ It is behind GitHub SSO (oauth2-proxy, `devantler` only).
 
 ## Resource footprint (prod, approximate)
 
-| Component   | Notes                                                        |
+| Component | Notes |
 | ----------- | ------------------------------------------------------------ |
-| Coroot app  | small web app; 2 Gi state PVC                                |
-| Prometheus  | bundled TSDB, 14 d retention, 20 Gi PVC                      |
-| ClickHouse  | logs/traces/profiles store, 15 Gi PVC (+ 2 Gi keeper)        |
-| node-agent  | eBPF DaemonSet (×node), `platform-critical`                  |
-| cluster-agent / operator | lightweight controllers                         |
+| Coroot app | small web app; 2 Gi state PVC |
+| Prometheus | bundled TSDB, 14 d retention, 20 Gi PVC |
+| ClickHouse | logs/traces/profiles store, 15 Gi PVC (+ 2 Gi keeper) |
+| node-agent | eBPF DaemonSet (×node), `platform-critical` |
+| cluster-agent / operator | lightweight controllers |
 
 ClickHouse is a new stateful component versus the old stack; on the
 memory-constrained Hetzner cluster keep retention modest (`logsTTL` /

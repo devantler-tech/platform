@@ -10,7 +10,7 @@ on:
       - go.mod
       - go.sum
       - .github/scripts/setup-supply-chain-tools.sh
-      - .github/scripts/release-asset-download.sh
+      - .github/scripts/release-asset-download.shlib
       - k8s/bases/infrastructure/controllers/dex/DexSecurity.Dockerfile
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-network.patch
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-mail-administration.patch
@@ -24,7 +24,7 @@ on:
       - go.mod
       - go.sum
       - .github/scripts/setup-supply-chain-tools.sh
-      - .github/scripts/release-asset-download.sh
+      - .github/scripts/release-asset-download.shlib
       - k8s/bases/infrastructure/controllers/dex/DexSecurity.Dockerfile
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-network.patch
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-mail-administration.patch

@@ -75,7 +75,7 @@ jobs:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           RECOVERY_R2_ACCESS_KEY_ID: ${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}
           RECOVERY_R2_SECRET_ACCESS_KEY: ${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}
-          OPENBAO_RECOVERY_AGE_KEY: ${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}
+          OPENBAO_RECOVERY_AGE_KEY: ${{ secrets.OPENBAO_RECOVERY_AGE_KEY_PQ }}
         run: |
           set +x
           set -euo pipefail
@@ -148,6 +148,11 @@ jobs:
             fail
           fi
           [[ $(cat "$proof_dir/collection-result") == OPENBAO_BACKUP_INPUTS=PASS ]] || fail
+          stage=snapshot-inventory
+          inventory=$(grep '^OPENBAO_SNAPSHOT_INVENTORY=' "$proof_dir/collection.log") || fail
+          inventory_pattern='^OPENBAO_SNAPSHOT_INVENTORY=PASS count=([1-9][0-9]{0,2}) oldest=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+          [[ "$inventory" =~ $inventory_pattern ]] || fail
+          (( BASH_REMATCH[1] <= 256 )) || fail
           stage=private-handoff
           kill "$forward_pid" 2>/dev/null || fail
           wait "$forward_pid" 2>/dev/null || true
@@ -165,4 +170,4 @@ jobs:
           stage=proof-format
           result=$(cat "$proof_dir/verification-result")
           [[ "$result" == 'OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.3' ]] || fail
-          printf '%s\n' "$result"
+          printf '%s\n' "$result" "$inventory"
