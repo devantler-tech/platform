@@ -13,9 +13,9 @@
 #   products and checks that drive clusters and GitOps sources with them.
 # - kubectl for the lane's read-only cluster view.
 #
-# The final stages supply the runtime-specific settings. Claude's native harness
-# is rebuilt with scheduler proof, and kagent's own native harness with the role
-# lane. Coding CLIs stay at their pinned versions.
+# The final stages supply the runtime-specific settings. The rebuilt adapters
+# preserve the scheduler contract and run with the shared role tooling.
+# Coding CLIs stay at their pinned versions.
 
 # kubectl, from the image the platform's own jobs and the cluster-reader proxy
 # run, pinned by digest.
@@ -67,6 +67,12 @@ FROM kagent-source AS native-claude
 COPY scheduled-invocation.patch /tmp/scheduled-invocation.patch
 RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/scheduled-invocation.patch && \
     CGO_ENABLED=0 go build -trimpath -o /kagent-claude ./harness/claude/cmd
+
+FROM kagent-source AS native-codex
+COPY codex-terminal-frame.patch /tmp/codex-terminal-frame.patch
+RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/codex-terminal-frame.patch && \
+    CGO_ENABLED=0 go test -mod=readonly ./harness/codex/internal/driver && \
+    CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-codex ./harness/codex/cmd
 
 # The native harness, rebuilt so an Agent bound to a role store runs as its role
 # with the role's memory held for each turn. The lane package is copied into
@@ -150,6 +156,9 @@ HEALTHCHECK NONE
 FROM ghcr.io/kagent-dev/kagent/codex-harness:1.0.1@sha256:6885f229b4ee70c9babf37f89ef5d93438eab049875e5bc129799fef6e4cfd19 AS codex
 
 USER 0
+COPY --from=native-codex /kagent-codex /usr/local/bin/kagent-codex
+COPY --from=native-codex /upstream/LICENSE /usr/share/licenses/kagent/LICENSE
+COPY --chmod=0644 CODEX-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE
 COPY --from=tools /usr/local/ /usr/local/
 RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
 RUN install -d -m 0755 /etc/codex /opt/kagent-lane
