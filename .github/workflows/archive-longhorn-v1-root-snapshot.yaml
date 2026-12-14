@@ -5,7 +5,7 @@ name: Preserve Retained Longhorn V1 Snapshot
   workflow_dispatch:
     inputs:
       confirm:
-        description: Type stage-longhorn-v1-root-snapshot:<proof-run>:<proof-source> or publish-longhorn-v1-root-snapshot:<stage-run>:<stage-source>
+        description: Type <stage|publish|backup>-longhorn-v1-root-snapshot:<previous-run>:<previous-source>
         required: true
         type: string
 
@@ -20,7 +20,7 @@ jobs:
     name: Preserve the verified snapshot on Longhorn V2
     runs-on: ubuntu-latest
     environment: prod
-    timeout-minutes: 40
+    timeout-minutes: 55
     permissions:
       actions: read # Inspect the exact snapshot proof job and its digest log.
       contents: read # Check out the reviewed source and bind current main.
@@ -36,7 +36,7 @@ jobs:
              "$GITHUB_EVENT_NAME" == workflow_dispatch &&
              "$GITHUB_REF" == refs/heads/main &&
              "$GITHUB_RUN_ATTEMPT" == 1 &&
-             "$LONGHORN_V2_CONFIRM" =~ ^(stage|publish)-longhorn-v1-root-snapshot:[1-9][0-9]{0,18}:[a-f0-9]{40}$ ]]
+             "$LONGHORN_V2_CONFIRM" =~ ^(stage|publish|backup)-longhorn-v1-root-snapshot:[1-9][0-9]{0,18}:[a-f0-9]{40}$ ]]
 
       - name: Check out the reviewed revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,9 +88,6 @@ jobs:
           TALOS_CONFIG: ${{ secrets.TALOS_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           LONGHORN_V2_CONFIRM: ${{ inputs.confirm }}
-          LONGHORN_V2_OPERATION: >-
-            ${{ startsWith(inputs.confirm, 'publish-longhorn-v1-root-snapshot:')
-                && 'publish-longhorn-v1-root-snapshot' || 'stage-longhorn-v1-root-snapshot' }}
         run: |
           set +x
           set -euo pipefail
@@ -120,4 +117,5 @@ jobs:
           rm -rf -- "$DOCKER_CONFIG"
           unset DOCKER_CONFIG
           export LONGHORN_HISTORICAL_ROOT_ARTIFACT="$digest"
+          export LONGHORN_V2_OPERATION="${LONGHORN_V2_CONFIRM%%:*}"
           "$RUNNER_TEMP/stage-retained-snapshot"

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 var errHistoricalRootPublication = errors.New("retained Longhorn snapshot archive publication is unverified")
@@ -14,6 +15,10 @@ const historicalRootStagedMarker = "HISTORICAL_ROOT_ARCHIVE="
 
 var historicalRootStagedLine = regexp.MustCompile(
 	`^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z) HISTORICAL_ROOT_ARCHIVE=STAGED engine=v2 attachment=DETACHED run=([1-9][0-9]{0,18} binding_sha256=[a-f0-9]{64})$`,
+)
+
+var historicalRootReopenedLine = regexp.MustCompile(
+	`^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z) HISTORICAL_ROOT_ARCHIVE=REOPENED engine=v2 attachment=DETACHED run=([1-9][0-9]{0,18} binding_sha256=[a-f0-9]{64})$`,
 )
 
 type historicalRootStagedArchive struct {
@@ -48,7 +53,7 @@ func readHistoricalRootStagedArchive(ctx context.Context, c client, current, sta
 	if err != nil || !matchHistoricalRootArchiveIntent(intent, historicalRootArchiveIntent(a, proof)) {
 		return zero, errHistoricalRootPublication
 	}
-	if err := proveHistoricalRootStageJob(ctx, c, stage, stageRun, proof.Binding); err != nil {
+	if err := proveHistoricalRootArchiveJob(ctx, c, stage, stageRun, proof.Binding, historicalRootStagedLine); err != nil {
 		return zero, err
 	}
 	staged, err := c.get(ctx, "configmap", a.scope(), historicalRootStagedName, false)
@@ -97,7 +102,7 @@ func matchHistoricalRootStageRecord(seen, desired object) bool {
 		reflect.DeepEqual(value(seen, "data"), value(desired, "data"))
 }
 
-func proveHistoricalRootStageJob(ctx context.Context, c client, stage finishedMigrationRun, run, binding string) error {
+func proveHistoricalRootArchiveJob(ctx context.Context, c client, stage finishedMigrationRun, run, binding string, verdictLine *regexp.Regexp) error {
 	raw, err := c.run(ctx, nil, "gh", "api",
 		"repos/devantler-tech/platform/actions/runs/"+run+"/attempts/1/jobs?per_page=100")
 	if err != nil {
@@ -115,9 +120,54 @@ func proveHistoricalRootStageJob(ctx context.Context, c client, stage finishedMi
 	if err != nil {
 		return errHistoricalRootPublication
 	}
-	verdict, err := readHistoricalRootStepVerdict(raw, step, historicalRootStagedMarker, historicalRootStagedLine)
+	verdict, err := readHistoricalRootStepVerdict(raw, step, historicalRootStagedMarker, verdictLine)
 	if err != nil || verdict != run+" binding_sha256="+binding {
 		return errHistoricalRootPublication
 	}
 	return nil
+}
+
+type historicalRootPublishedArchive struct {
+	historicalRootStagedArchive
+	Publication benchmarkResource
+}
+
+func readHistoricalRootPublishedArchive(ctx context.Context, c client, current, publicationRun, publicationSource string) (historicalRootPublishedArchive, error) {
+	var zero historicalRootPublishedArchive
+	publication, err := readFinishedWorkflowRun(ctx, c, publicationRun, publicationSource, false,
+		func(path string) bool { return path == historicalRootArchiveWorkflow })
+	if err != nil || publication.Attempt != 1 || publication.Conclusion != "success" ||
+		verifyHistoricalRootReviewedRevision(ctx, c, current, publicationSource,
+			historicalRootArchiveWorkflow, "scripts/migrate-longhorn-v2/historical_root_archive_publish_run.go",
+			"scripts/migrate-longhorn-v2/historical_root_archive_receiver.sh") != nil {
+		return zero, errHistoricalRootPublication
+	}
+	intent, err := c.get(ctx, "configmap", historicalRootArchiveSystem, historicalRootArchiveIntentName, false)
+	if err != nil {
+		return zero, errHistoricalRootPublication
+	}
+	stageRun, stageSource, ok := strings.Cut(text(intent, "metadata", "annotations", releasedV1ArchiveOwner), ":")
+	if !ok || stageRun == publicationRun {
+		return zero, errHistoricalRootPublication
+	}
+	staged, err := readHistoricalRootStagedArchive(ctx, c, current, stageRun, stageSource)
+	if err != nil {
+		return zero, err
+	}
+	if err := proveHistoricalRootArchiveJob(ctx, c, publication, publicationRun, staged.Proof.Binding, historicalRootReopenedLine); err != nil {
+		return zero, err
+	}
+	a := staged.Destination.Assets
+	name := historicalRootReopenedName(publicationRun)
+	record, err := c.get(ctx, "configmap", a.scope(), name, false)
+	if err != nil {
+		return zero, errHistoricalRootPublication
+	}
+	publisher, reader := text(record, "data", "publisher-pod-uid"), text(record, "data", "reader-pod-uid")
+	if !isolationUID.MatchString(publisher) || !isolationUID.MatchString(reader) ||
+		publisher == reader || publisher == staged.Destination.Pod.UID || reader == staged.Destination.Pod.UID ||
+		!historicalRootReopenedMatches(record, staged.reopenedRecord(publicationRun, publicationSource, publisher, reader)) {
+		return zero, errHistoricalRootPublication
+	}
+	return historicalRootPublishedArchive{historicalRootStagedArchive: staged, Publication: benchmarkIdentity(record)}, nil
 }

@@ -51,10 +51,10 @@ test -w /archive
 `
 	}
 	pod := a.pod(name, []any{
-		archiveVolume("destination", releasedV1ArchiveDestination, readOnly),
+		archiveVolume("data", releasedV1ArchiveDestination, readOnly),
 		object{"name": "receiver", "configMap": object{"name": historicalRootArchiveScript, "defaultMode": float64(292)}},
 	}, []any{
-		archiveMount("destination", "/archive", readOnly),
+		archiveMount("data", "/archive", readOnly),
 		archiveMount("receiver", "/receiver", true),
 	}, command+"sleep infinity\n")
 	security := valueObject(pod, "spec", "securityContext")

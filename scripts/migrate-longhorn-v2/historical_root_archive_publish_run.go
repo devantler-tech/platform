@@ -58,7 +58,7 @@ func runHistoricalRootPublication(ctx context.Context, c client, run, source str
 	if err := guard(ctx); err != nil {
 		return err
 	}
-	if err := staged.recordReopened(ctx, c, run, source, pods); err != nil {
+	if err := staged.recordReopened(ctx, c, run, source, pods[0].UID, pods[1].UID); err != nil {
 		return err
 	}
 	fmt.Printf("HISTORICAL_ROOT_ARCHIVE=REOPENED engine=v2 attachment=DETACHED run=%s binding_sha256=%s\n", run, staged.Proof.Binding)
@@ -110,14 +110,7 @@ func (s historicalRootStagedArchive) runMount(ctx context.Context, c client, sou
 	if err := guard(ctx); err != nil {
 		return zero, err
 	}
-	execCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
-	defer cancel()
-	output, err := c.run(execCtx, nil, "kubectl", "--context=admin@prod", "--request-timeout=225s",
-		"exec", "--namespace="+a.scope(), id.Name, "--container=archive", "--pod-running-timeout=20s",
-		"--", "/bin/bash", "/receiver/archive.sh", step.Mode, s.Proof.Binding, s.Proof.Digest)
-	expected := fmt.Sprintf("HISTORICAL_ROOT_STREAM=%s bytes=%d binding_sha256=%s image_sha256=%s\n",
-		step.Verdict, longhorninventory.HistoricalRootBytes, s.Proof.Binding, s.Proof.Digest)
-	if err != nil || string(output) != expected {
+	if err := runHistoricalRootPayload(ctx, c, id, s.Proof, step.Mode, step.Verdict); err != nil {
 		return zero, errHistoricalRootPublication
 	}
 	after, err := observe(ctx)
@@ -135,24 +128,49 @@ func (s historicalRootStagedArchive) runMount(ctx context.Context, c client, sou
 	return id, nil
 }
 
-func (s historicalRootStagedArchive) recordReopened(ctx context.Context, c client, run, source string, pods [2]benchmarkResource) error {
+func runHistoricalRootPayload(ctx context.Context, c client, pod benchmarkResource, proof historicalRootArchiveProof, mode, verdict string) error {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer cancel()
+	output, err := c.run(ctx, nil, "kubectl", "--context=admin@prod", "--request-timeout=225s",
+		"exec", "--namespace="+pod.Namespace, pod.Name, "--container=archive", "--pod-running-timeout=20s",
+		"--", "/bin/bash", "/receiver/archive.sh", mode, proof.Binding, proof.Digest)
+	expected := fmt.Sprintf("HISTORICAL_ROOT_STREAM=%s bytes=%d binding_sha256=%s image_sha256=%s\n",
+		verdict, longhorninventory.HistoricalRootBytes, proof.Binding, proof.Digest)
+	if err != nil || string(output) != expected {
+		return errHistoricalRootPublication
+	}
+	return nil
+}
+
+func historicalRootReopenedName(run string) string { return "historical-root-reopened-" + run }
+
+func (s historicalRootStagedArchive) reopenedRecord(run, source, publisher, reader string) object {
 	a := s.Destination.Assets
-	name := "historical-root-reopened-" + run
-	desired := object{
+	return object{
 		"apiVersion": "v1", "kind": "ConfigMap",
-		"metadata": a.metadata(name), "immutable": true,
+		"metadata": a.metadata(historicalRootReopenedName(run)), "immutable": true,
 		"data": object{
 			"binding": s.Proof.Binding, "digest": s.Proof.Digest, "stage-receipt-uid": s.Receipt.UID,
 			"volume-uid": s.Destination.V2.UID, "workflow-run": run, "source": source, "reader": historicalRootRestoreWorker,
-			"publisher-pod-uid": pods[0].UID, "reader-pod-uid": pods[1].UID,
+			"publisher-pod-uid": publisher, "reader-pod-uid": reader,
 		},
 	}
+}
+
+func historicalRootReopenedMatches(actual, expected object) bool {
+	return recoveredNativeObject(actual, "v1", "ConfigMap", text(expected, "metadata", "namespace")) &&
+		text(actual, "metadata", "name") == text(expected, "metadata", "name") &&
+		text(actual, "metadata", "annotations", releasedV1ArchiveOwner) == text(expected, "metadata", "annotations", releasedV1ArchiveOwner) &&
+		value(actual, "immutable") == true && value(actual, "binaryData") == nil &&
+		reflect.DeepEqual(value(actual, "data"), value(expected, "data"))
+}
+
+func (s historicalRootStagedArchive) recordReopened(ctx context.Context, c client, run, source, publisher, reader string) error {
+	a := s.Destination.Assets
+	desired := s.reopenedRecord(run, source, publisher, reader)
 	created, writeErr := c.create(ctx, source, desired)
-	seen, err := c.get(ctx, "configmap", a.scope(), name, false)
-	if err != nil || !recoveredNativeObject(seen, "v1", "ConfigMap", a.scope()) ||
-		text(seen, "metadata", "name") != name || text(seen, "metadata", "annotations", releasedV1ArchiveOwner) != a.owner() ||
-		value(seen, "immutable") != true || value(seen, "binaryData") != nil ||
-		!reflect.DeepEqual(value(seen, "data"), value(desired, "data")) ||
+	seen, err := c.get(ctx, "configmap", a.scope(), historicalRootReopenedName(run), false)
+	if err != nil || !historicalRootReopenedMatches(seen, desired) ||
 		created != nil && benchmarkIdentity(seen) != benchmarkIdentity(created) {
 		return errors.Join(err, writeErr, errHistoricalRootPublication)
 	}
