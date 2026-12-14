@@ -210,6 +210,8 @@ func (j cnpgStreamingRecoveryJournal) verifyUnstartedBackupFence(ctx context.Con
 	if err != nil {
 		return err
 	}
+	// The installed replay command pins the original WAL coordinate. The healthy standby has continued replaying since then.
+	binding.State.ReplayLSN = r.Barrier.ReplayLSN
 	assets, err := renderCNPGStreamingRecoveryAssets(binding, r.Run, r.Source, r.Node)
 	if err != nil {
 		return err
