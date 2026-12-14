@@ -13,28 +13,33 @@ import (
 func TestSnapshotSelectionRejectsUnexaminedAndStaleEvidence(t *testing.T) {
 	start := time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)
 	end := start.Add(time.Minute)
-	entry := `{"status":"success","type":"file","key":"openbao-20260102-030430.snap","size":123,"lastModified":"2026-01-02T03:04:40Z"}`
-	for _, tc := range []struct {
-		name, input string
-		fresh, want bool
-	}{
-		{"fresh matching object", entry, true, true},
-		{"empty listing", "", false, false},
-		{"provider failure", `{"status":"error","error":{"message":"private provider detail"}}`, false, false},
-		{"outside prefix", strings.Replace(entry, "openbao-20260102-030430.snap", "../other.snap", 1), false, false},
-		{"empty object", strings.Replace(entry, `"size":123`, `"size":0`, 1), false, false},
-		{"oversized object", strings.Replace(entry, `"size":123`, `"size":9999999999`, 1), false, false},
-		{"stale name", strings.Replace(entry, "20260102", "20250102", 1), true, false},
-		{"stale upload", strings.Replace(entry, "2026-01-02T03:04:40Z", "2025-01-02T03:04:40Z", 1), true, false},
-		{"unexamined suffix", entry + "\nnot-json", false, false},
-		{"duplicate key", entry + "\n" + entry, false, false},
+	entry := snapshotObject{Key: snapshotPrefix + "openbao-20260102-030430.snap", ETag: `"` + strings.Repeat("a", 32) + `"`, Size: 123, LastModified: start.Add(40 * time.Second)}
+	inventory, err := selectSnapshot([]snapshotObject{entry}, start, end, end)
+	if err != nil || inventory.newest != entry || inventory.count != 1 || !inventory.oldest.Equal(start.Add(30*time.Second)) {
+		t.Fatal("fresh listing did not report its inventory")
+	}
+	for name, modify := range map[string]func(*snapshotObject){
+		"outside prefix": func(o *snapshotObject) { o.Key = "../other.snap" },
+		"noncanonical":   func(o *snapshotObject) { o.Key = snapshotPrefix + "openbao-20260102-030430.25.snap" },
+		"empty object":   func(o *snapshotObject) { o.Size = 0 },
+		"oversize":       func(o *snapshotObject) { o.Size = maxSnapshotBytes + 1 },
+		"missing ETag":   func(o *snapshotObject) { o.ETag = "" },
+		"stale name":     func(o *snapshotObject) { o.Key = snapshotPrefix + "openbao-20250102-030430.snap" },
+		"stale upload":   func(o *snapshotObject) { o.LastModified = start.Add(-time.Hour) },
+		"future upload":  func(o *snapshotObject) { o.LastModified = end.Add(time.Hour) },
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := selectSnapshot(strings.NewReader(tc.input), tc.fresh, start, end)
-			if (err == nil) != tc.want {
-				t.Fatalf("selection success=%v, want=%v", err == nil, tc.want)
+		t.Run(name, func(t *testing.T) {
+			invalid := entry
+			modify(&invalid)
+			if got, err := selectSnapshot([]snapshotObject{invalid}, start, end, end); err == nil || got != (snapshotInventory{}) {
+				t.Fatal("refused object reported inventory")
 			}
 		})
+	}
+	for _, invalid := range [][]snapshotObject{nil, {entry, entry}, make([]snapshotObject, 257)} {
+		if got, err := selectSnapshot(invalid, start, end, end); err == nil || got != (snapshotInventory{}) {
+			t.Fatal("refused listing reported inventory")
+		}
 	}
 }
 
