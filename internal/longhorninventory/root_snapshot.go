@@ -47,7 +47,21 @@ func (n Native) HistoricalRootDigest(ctx context.Context, root HistoricalRoot) (
 	return n.historicalRootDigest(ctx, root, HistoricalRootBytes)
 }
 
+// StageHistoricalRoot streams the exact image to an already isolated staging
+// destination. The caller must wait for the digest and a successful return
+// before publishing, since a failed stream may have delivered partial bytes.
+func (n Native) StageHistoricalRoot(ctx context.Context, root HistoricalRoot, stage io.Writer) (string, error) {
+	if stage == nil {
+		return "", errHistoricalRoot
+	}
+	return n.readHistoricalRoot(ctx, root, HistoricalRootBytes, stage)
+}
+
 func (n Native) historicalRootDigest(ctx context.Context, root HistoricalRoot, imageBytes int64) (string, error) {
+	return n.readHistoricalRoot(ctx, root, imageBytes, io.Discard)
+}
+
+func (n Native) readHistoricalRoot(ctx context.Context, root HistoricalRoot, imageBytes int64, stage io.Writer) (string, error) {
 	_, timeErr := time.Parse(time.RFC3339Nano, root.Created)
 	if !historicalDirectory.MatchString(root.Directory) || !historicalPoint.MatchString(root.Point) ||
 		!bootFormat.MatchString(root.Boot+"\n") || timeErr != nil {
@@ -60,7 +74,7 @@ func (n Native) historicalRootDigest(ctx context.Context, root HistoricalRoot, i
 		return "", err
 	}
 	hash := sha256.New()
-	if err := n.hashHistoricalArchive(ctx, path.Join(dir, image), imageBytes, hash); err != nil {
+	if err := n.readHistoricalArchive(ctx, path.Join(dir, image), imageBytes, io.MultiWriter(hash, stage)); err != nil {
 		return "", err
 	}
 	after, err := n.readHistoricalMetadata(ctx, root, image, imageBytes)
@@ -216,8 +230,8 @@ type historicalCopyAPI interface {
 }
 
 // Use Talos's single-file gzip stream to keep the known sparse image out of
-// the raw 1 KiB message stream. No tar member is extracted or persisted.
-func (n Native) hashHistoricalArchive(ctx context.Context, file string, length int64, sink io.Writer) (resultErr error) {
+// the raw 1 KiB message stream. Only its validated file payload reaches the sink.
+func (n Native) readHistoricalArchive(ctx context.Context, file string, length int64, sink io.Writer) (resultErr error) {
 	api, ok := n.API.(historicalCopyAPI)
 	if !ok {
 		return errHistoricalRoot
