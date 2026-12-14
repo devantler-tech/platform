@@ -70,7 +70,7 @@ curl -fsSL https://get.docker.com -o get-docker.sh && sudo sh get-docker.sh
 sudo apt-get update && sudo apt-get install -y age
 
 # SOPS — secret management
-wget -O /tmp/sops_amd64.deb https://github.com/getsops/sops/releases/download/v3.8.1/sops_3.8.1_amd64.deb
+wget -O /tmp/sops_amd64.deb https://github.com/getsops/sops/releases/download/v3.13.3/sops_3.13.3_amd64.deb
 sudo dpkg -i /tmp/sops_amd64.deb
 
 # yq v4 — exact YAML field queries in production lifecycle/recovery scripts
