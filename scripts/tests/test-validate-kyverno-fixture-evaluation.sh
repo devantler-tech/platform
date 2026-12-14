@@ -97,7 +97,7 @@ jq '.[1].RESOURCE |= sub("/kube-system/"; "/default/")' \
   "${work}/duplicate.json" >"${work}/different-resource.json"
 PATH="${work}/result-bin:${PATH}" KYVERNO_FIXTURE_RESULTS="${work}/different-resource.json" \
   expect_fail "an exclusion paired with evaluation in a different namespace" "${root}" 1 \
-    "floating-cronjob, which declares result: fail"
+  "floating-cronjob, which declares result: fail"
 
 # A misspelled scope must never turn a mutation control into an unrelated pass.
 rc=0
