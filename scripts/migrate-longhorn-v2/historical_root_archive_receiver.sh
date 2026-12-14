@@ -99,15 +99,16 @@ case "$mode" in
     [[ ! -e "$pending" && ! -L "$pending" ]] || fail pending-stage
     if [[ -e "$final" || -L "$final" ]]; then
       [[ ! -e "$stage" && ! -L "$stage" ]] || fail existing-archive
-      verify_archive "$final" || fail existing-archive
     else
       verify_archive "$stage" || fail unverified-stage
       [[ "$(stat -c '%d:%i' -- "$archive")" == "$target_identity" ]] || fail changed-archive
       mv -nT -- "$stage" "$final" || fail publish
       [[ ! -e "$stage" && ! -L "$stage" ]] || fail competing-archive
-      sync -f "$archive" || fail flush-archive
-      verify_archive "$final" || fail published-archive
     fi
+    # A previous attempt can stop after the rename and before the flush.
+    [[ "$(stat -c '%d:%i' -- "$archive")" == "$target_identity" ]] || fail changed-archive
+    sync -f "$archive" || fail flush-archive
+    verify_archive "$final" || fail published-archive
     printf 'HISTORICAL_ROOT_STREAM=PUBLISHED bytes=%s binding_sha256=%s image_sha256=%s\n' "$bytes" "$binding" "$expected"
     ;;
   verify)
