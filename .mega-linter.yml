@@ -71,13 +71,6 @@ BASH_SHFMT_ARGUMENTS:
   - -ci
 
 DISABLE_LINTERS:
-  # gitleaks is deprecated in MegaLinter's own descriptor, which recommends exactly this entry and
-  # prints the notice on every run. Its 2 findings were triaged before removing it: both are
-  # `generic-api-key` hits on ExternalSecret/PushSecret *key references* — Vault paths naming where
-  # a secret lives, not secret material. betterleaks, secretlint and trufflehog remain enabled;
-  # note they report 0 on this tree, so they are not asserted to be equivalent to gitleaks, only
-  # to be the scanners this repository continues to gate on.
-  - REPOSITORY_GITLEAKS
   # markdown-table-formatter pads every cell in a table to the width of the widest cell in its
   # column. docs/dr/runbook.md has a recovery-instructions cell ~700 characters long, so it
   # rewrote that table into 700-character rows and made the file unreadable in an editor — and,
