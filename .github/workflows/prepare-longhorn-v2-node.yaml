@@ -232,8 +232,8 @@ jobs:
     environment: prod
     permissions:
       contents: read
-      actions: read
-      packages: read # verify signed manifests for the queued FleetDM resume
+      actions: read # verify prior protected runs and the current manifest producer
+      packages: read # verify signed manifests for source-bound operations
     env:
       LONGHORN_V2_NODE: ${{ fromJSON(inputs.node == 'no-target' && '""' || toJSON(inputs.node || '')) }}
       LONGHORN_V2_DATABASE: ${{ fromJSON(inputs.database == 'no-target' && '""' || toJSON(inputs.database || '')) }}
