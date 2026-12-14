@@ -221,6 +221,10 @@ require_pattern \
   "${production_upgrade}" \
   '^[[:space:]]*remediateLastFailure:[[:space:]]*true[[:space:]]*$' \
   'the temporary Helm wait handoff must preserve last-failure remediation'
+printf '%s' "${production_release}" | yq e -e '
+  .metadata.labels["helm.toolkit.fluxcd.io/remediation"] != "enabled"
+' - >/dev/null ||
+  fail 'production Cilium must keep its unlimited retries at admission'
 require_pattern \
   "${production_encryption}" \
   '^[[:space:]]*enabled:[[:space:]]*true[[:space:]]*$' \

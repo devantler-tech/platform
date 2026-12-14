@@ -142,6 +142,15 @@ configMapGenerator:
     options:
       disableNameSuffixHash: true
 patches:
+  # Keep the Cilium rollout's unlimited Helm retries through admission.
+  - patch: |
+      apiVersion: helm.toolkit.fluxcd.io/v2
+      kind: HelmRelease
+      metadata:
+        name: cilium
+        namespace: kube-system
+        labels:
+          helm.toolkit.fluxcd.io/remediation: null
   - path: cilium/patches/keep-hubble-ready-during-drains.yaml
   # Keep the two stateless canary-test endpoints on qualified workers during
   # the Longhorn maintenance rollout. Retire this placement with #6432.
