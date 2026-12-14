@@ -13,7 +13,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 provider="${root}/k8s/providers/hetzner"
-lane="${provider}/infrastructure/agents/schedules"
+lane="${provider}/infrastructure/services/agent-schedules"
 job="${lane}/job-schedule-agents.yaml"
 release="${root}/k8s/bases/infrastructure/kagent/helm-release-control-plane.yaml"
 work="$(mktemp -d)"

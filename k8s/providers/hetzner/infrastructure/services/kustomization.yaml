@@ -5,7 +5,7 @@ resources:
   # Infrastructure completes Testkube's authenticated database check first.
   - ../testkube/runtime/
   # The schedule Job requires the kagent controller and the deployed agent catalog.
-  - ../agents/schedules/
+  - agent-schedules/
   - ../../../../bases/infrastructure/openbao/provider-config/
   # Both consumers use provider APIs or outputs made available by earlier stages.
   - ../../../../bases/infrastructure/umami/configuration/
