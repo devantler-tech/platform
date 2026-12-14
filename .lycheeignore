@@ -34,6 +34,10 @@
 #    GitHub's issuer string exactly, so it is not editable to please a link checker.
 ^https://token\.actions\.githubusercontent\.com/?$
 
+# The Longhorn build verifier compares these exact identifiers in its certificate and attestation.
+^https://github\.com/devantler-tech/platform/\.github/workflows/publish-longhorn-v2-only\.yaml@refs/heads/main$
+^https://devantler\.tech/attestations/longhorn-v2-only-build/v1$
+
 # 6. A third-party status badge in the README. It returns 500 intermittently; its availability is
 #    not something this repository can fix, and it must never gate a merge.
 ^https://api\.star-history\.com/
