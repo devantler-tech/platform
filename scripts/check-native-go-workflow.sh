@@ -13,9 +13,11 @@ workflow=.github/workflows/validate-go-project.yaml
 
 rules="$(bash "$script_dir/required-merge-workflows.sh")" || fail 'could not read effective branch protection'
 rule_id="$(jq -er --arg path "$workflow" '
-  [.[] | select(.path == $path and .repository_id == 933213756 and
-    .ref == "refs/heads/main" and .ruleset_source_type == "Organization" and .ruleset_source == "devantler-tech")]
-  | if length == 1 then .[0].ruleset_id else empty end
+  [.[] | select(.path == $path)]
+  | select(length == 1) | .[0]
+  | select(.repository_id == 933213756 and .ref == "refs/heads/main" and
+    .ruleset_source_type == "Organization" and .ruleset_source == "devantler-tech")
+  | .ruleset_id
 ' <<<"$rules")" || fail 'expected one active organization rule for the shared Go workflow'
 [[ "$rule_id" =~ ^[1-9][0-9]*$ ]] || fail 'the active Go ruleset has an invalid ID'
 rule="$(gh api "repos/$repo/rulesets/$rule_id?includes_parents=true")" || fail 'could not identify the active Go ruleset'

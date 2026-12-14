@@ -138,6 +138,9 @@ grep -q 'expected one active organization rule' "$work/error"
 jq '.[1] += [.[1][0] | .ruleset_id=13]' "$work/native-rules.json" >"$RULES"
 native_refuses 'overlapping Go rules'
 grep -q 'expected one active organization rule' "$work/error"
+jq '.[1] += [.[1][0] | .ruleset_id=13 | .parameters.workflows[0].ref="refs/heads/release"]' "$work/native-rules.json" >"$RULES"
+native_refuses 'overlapping Go rules at different workflow refs'
+grep -q 'expected one active organization rule' "$work/error"
 fixture .github/workflows/replacement.yaml
 native_refuses 'a missing Go workflow'
 grep -q 'expected one active organization rule' "$work/error"
