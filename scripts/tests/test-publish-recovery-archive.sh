@@ -10,7 +10,7 @@ trap 'rm -rf -- "$temp"' EXIT
 trap 'printf "Archive publisher fixture failed at line %s\n" "$LINENO" >&2' ERR
 mkdir -- "$temp/provider" "$temp/bin" "$temp/output" "$temp/large-output"
 cp -- "$root/scripts/tests/fixtures/recovery-archive/aws" "$temp/bin/aws"
-cp -- "$root/scripts/tests/fixtures/recovery-archive/session.sh" "$temp/bin/"
+cp -- "$root/scripts/tests/fixtures/recovery-archive/session.shlib" "$temp/bin/"
 chmod 700 "$temp/bin/aws"
 date -u -d '+ 90 days' +%FT%TZ >"$temp/provider/retain"
 expected='RECOVERY_ARCHIVE_PUBLISH=AWAITING_SIGNATURE'

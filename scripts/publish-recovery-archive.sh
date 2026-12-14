@@ -15,8 +15,8 @@ trap fail ERR
 [[ $# == 7 && ${RECOVERY_ARCHIVE_PUBLISH_APPROVED:-} == yes ]] || fail
 trust=$1 candidate=$2 cutoff=$3 media=$4 plan=$5 volatile=$6 output=$7
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
-# shellcheck source=scripts/recovery-archive-aws.sh
-source "$root/recovery-archive-aws.sh"
+# shellcheck source=scripts/recovery-archive-aws.shlib
+source "$root/recovery-archive-aws.shlib"
 private() { [[ "$1" == /* && -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' -- "$1") == 700 ]]; }
 regular() { [[ -f "$1" && ! -L "$1" && -O "$1" && -s "$1" ]]; }
 hash() {

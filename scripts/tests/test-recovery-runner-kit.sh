@@ -50,7 +50,7 @@ expected="RECOVERY_RUNNER_KIT=STAGED sha256=${sha%% *}"
 [[ $(from_kit stage "$archive" "$temp/kit.sig" "$fingerprint" "$destination") == "$expected" ]]
 [[ $(from_kit stage "$archive" "$temp/kit.sig" "$fingerprint" "$destination") == "$expected" ]]
 cmp -s -- "$root/scripts/recovery-request.sh" "$destination/scripts/recovery-request.sh"
-[[ -f "$destination/scripts/recovery-archive-aws.sh" && -f "$destination/scripts/recovery-source.jq" &&
+[[ -f "$destination/scripts/recovery-archive-aws.shlib" && -f "$destination/scripts/recovery-source.jq" &&
   -f "$destination/docs/dr/examples/independent-recovery/platform-recovery@.service" ]]
 [[ $(from_kit stage "$archive" "$temp/kit.sig" "$fingerprint" "$temp/changed") == "$expected" ]]
 printf 'synthetic local edit\n' >>"$temp/changed/scripts/recovery-request.sh"

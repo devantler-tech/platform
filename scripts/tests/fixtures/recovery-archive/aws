@@ -2,8 +2,8 @@
 # Simulates the versioned S3 publishing boundary and refuses all other calls.
 set -euo pipefail
 fixture="${BASH_SOURCE[0]%/*}/../provider"
-# shellcheck source=scripts/tests/fixtures/recovery-archive/session.sh
-source "${BASH_SOURCE[0]%/*}/session.sh"
+# shellcheck source=scripts/tests/fixtures/recovery-archive/session.shlib
+source "${BASH_SOURCE[0]%/*}/session.shlib"
 fixture_archive_session publisher arn:aws:iam::123456789012:role/fixture-archive-publisher "$fixture" recovery-archive-publisher "$@"
 [[ "${*:1:8}" == '--profile recovery-archive-publisher --region eu-west-1 --no-cli-pager --no-cli-auto-prompt --output json' &&
   "${*:9:5}" == '--cli-connect-timeout 8 --cli-read-timeout 30 s3api' ]]

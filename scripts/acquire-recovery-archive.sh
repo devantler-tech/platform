@@ -15,8 +15,8 @@ trap fail ERR
 trust=$1 cutoff=$2 runner=$3 volatile=$4 generation=$5
 [[ "$generation" =~ ^[a-f0-9]{64}$ ]] || fail
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd -P)
-# shellcheck source=scripts/recovery-archive-aws.sh
-source "$root/recovery-archive-aws.sh"
+# shellcheck source=scripts/recovery-archive-aws.shlib
+source "$root/recovery-archive-aws.shlib"
 private() { [[ "$1" == /* && -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' -- "$1") == 700 ]]; }
 regular() { [[ -f "$1" && ! -L "$1" && -O "$1" && -s "$1" && $(stat -c '%s' -- "$1") -le "$2" ]]; }
 digest() {

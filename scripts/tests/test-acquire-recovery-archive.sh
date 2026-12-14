@@ -39,7 +39,7 @@ sign_index() {
 }
 sign_index
 cp -- "$root/scripts/tests/fixtures/recovery-archive/reader-aws" "$temp/bin/aws"
-cp -- "$root/scripts/tests/fixtures/recovery-archive/session.sh" "$temp/bin/"
+cp -- "$root/scripts/tests/fixtures/recovery-archive/session.shlib" "$temp/bin/"
 chmod 700 "$temp/bin/aws"
 pins="$temp/approved-tool-pins.json"
 jq -cjS '[.artifacts[] | select(.kind=="tool" and .name!="bash")|{key:.name,value:.sha256}]|from_entries' \

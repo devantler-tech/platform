@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 fixture="${BASH_SOURCE[0]%/*}/../provider"
-# shellcheck source=scripts/tests/fixtures/recovery-archive/session.sh
-source "${BASH_SOURCE[0]%/*}/session.sh"
+# shellcheck source=scripts/tests/fixtures/recovery-archive/session.shlib
+source "${BASH_SOURCE[0]%/*}/session.shlib"
 fixture_archive_session reader arn:aws:iam::123456789012:role/fixture-archive-reader "$fixture" recovery-archive "$@"
 [[ "${*:1:8}" == '--profile recovery-archive --region eu-west-1 --no-cli-pager --no-cli-auto-prompt --output json' &&
   "${*:9:11}" == '--cli-connect-timeout 8 --cli-read-timeout 30 s3api get-object --bucket fixture-recovery-archive --expected-bucket-owner 123456789012 --key' ]]

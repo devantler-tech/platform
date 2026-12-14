@@ -21,7 +21,8 @@ paths=(
   docs/dr/examples/independent-recovery/{runner-sysusers.conf,runner-tmpfiles.conf}
   docs/dr/examples/independent-recovery/{recovery-gateway.nft,registry-reader.yaml,registry-writer.yaml,runner-imds.nft,runner-session.sh}
   scripts/{acquire-recovery-archive,bootstrap-recovery-target,dispatch-recovery,issue-recovery-target-credentials}.sh
-  scripts/{recovery-archive-aws,recovery-boot-mirror,recovery-capsule,recovery-execute}.sh
+  scripts/recovery-archive-aws.shlib
+  scripts/{recovery-boot-mirror,recovery-capsule,recovery-execute}.sh
   scripts/{recovery-kubeconfig,recovery-local-storage,recovery-request,render-private-recovery-rbac}.sh
   scripts/{render-recovery-ksail,restore-recovery-mail,run-private-recovery-workloads}.sh
   scripts/{stage-recovery-flux,stage-recovery-images,stage-recovery-mail,stage-recovery-mirror,stage-recovery-openbao,verify-staged-recovery-mail}.sh

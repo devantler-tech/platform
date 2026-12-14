@@ -585,9 +585,9 @@ iputils, jq, curl and systemd-socket-activate. It uses root to create
 private namespaces and synthetic peers. The temporary keys and host
 settings are confined to those namespaces.
 
-~~~sh
+```sh
 sudo bash scripts/tests/test-recovery-gateway.sh
-~~~
+```
 
 Enable `RECOVERY_HETZNER_CALLS_APPROVED=yes` in the fixed operator service
 after approving the target, scope and spend. The supervised digest
@@ -1493,7 +1493,7 @@ the approval record.
 | --- | --- |
 | Clean runner and source | The operator verifies the offline kit, independent issuer, fresh machine principal and private provider access. Record the kit and generation digests, the authenticated digest-only request, and the scoped source and archive readbacks. |
 | Cold rebuild and restore | The incident owner approves the exact isolated target and restore permit. Record the native cluster and Flux readbacks, OpenBao snapshot and seal-cycle proof, and retrieval of the selected synthetic mail data under private routing. Capture the ordered restore checkpoints and final held receipt from the worker. |
-| Repeat and rollback | Exercise a caller disconnect or interrupted transfer, resume with the same digest, and check that recorded completed work is reused. Repeat the cold admission and restore on a fresh isolated target under its matching approvals. Record the private rollback and exercise the direct break-glass procedure with synthetic custody and data. Confirm the existing break-glass copy and custody by readback. |
+| Repeat and rollback | Disconnect the caller or interrupt a transfer. Resume with the same digest and verify that completed work is reused. Repeat admission and restore on a fresh isolated target under matching approvals. Record private rollback. Exercise direct break-glass with synthetic custody and data, and confirm the existing copy and custody by readback. |
 | Cleanup | The cleanup owner reconciles each run's private journal with fresh provider readback, approves exact resource IDs for removal, verifies absence and revokes that run's provider token. Keep the approved shared prerequisites available. Record retained test versions and their expiration so cleanup can resume after the lock expires. The public mail cutover decision stays separate. |
 
 ## Evidence required before rollout
