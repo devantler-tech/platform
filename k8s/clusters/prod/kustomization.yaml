@@ -45,6 +45,11 @@ patches:
         namespace: flux-system
       spec:
         timeout: 25m
+        # Dex uses an encrypted company mail identity in production.
+        decryption:
+          provider: sops
+          secretRef:
+            name: sops-age
   - patch: |
       apiVersion: kustomize.toolkit.fluxcd.io/v1
       kind: Kustomization

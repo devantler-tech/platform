@@ -212,7 +212,7 @@ jobs:
           set -euo pipefail
           private="$(mktemp -d)"
           trap 'rm -rf "$private"' EXIT
-          source scripts/judge-openbao-replacement.lib.sh
+          source scripts/judge-openbao-replacement.shlib
           status=0
           judge_openbao_replacement "$private" "$ALREADY_REPLACED" || status=$?
           verdict="$(openbao_verdict "$status")"
@@ -232,7 +232,7 @@ jobs:
           set -euo pipefail
           private="$(mktemp -d)"
           trap 'rm -rf "$private"' EXIT
-          source scripts/judge-openbao-replacement.lib.sh
+          source scripts/judge-openbao-replacement.shlib
           bin="$RUNNER_TEMP/bin"
           status=0
           judge_openbao_replacement "$private" "$ALREADY_REPLACED" || status=$?

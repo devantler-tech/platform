@@ -148,7 +148,7 @@ readonly testkube_api='/api/v1/namespaces/testkube/services/testkube-api-server:
 readonly testkube_workflow='platform-data-product-e2e'
 readonly testkube_revision="latest@$root_digest"
 
-# Bind the workflow declaration to the exact artifact and Flux inventory.
+# Save the exact Flux artifact and workflow inventory, leaving stdout for the verdict.
 testkube_stage() {
   kubectl --kubeconfig "$KUBECONFIG" --context "$context" --namespace flux-system --request-timeout 5s \
     get kustomizations.kustomize.toolkit.fluxcd.io apps-tests -o json 2>/dev/null |
@@ -162,7 +162,7 @@ testkube_stage() {
       | .metadata.generation as $generation
       | select(any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $generation))
       | select([.status.inventory.entries[] | select(.id == ("testkube_" + $workflow + "_testworkflows.testkube.io_TestWorkflow") and .v == "v1")] | length == 1)
-      | [.metadata.uid,$generation]' 2>/dev/null
+      | [.metadata.uid,$generation]' >"$1" 2>/dev/null
 }
 
 testkube_request() {
@@ -829,7 +829,7 @@ name_changes() {
 phase=initial_readiness
 while :; do
   collect "$scratch/before"
-  if bounded check "$scratch/before" && bounded testkube_stage >"$scratch/before/testkube-stage"; then break; fi
+  if bounded check "$scratch/before" && bounded testkube_stage "$scratch/before/testkube-stage"; then break; fi
   sleep 0.2
 done
 phase=public_contract
@@ -842,7 +842,7 @@ bounded run_public_testkube || public_ok=0
 # identities for this execution. A moving rollout cannot start a second run.
 phase=rollout_stability
 collect "$scratch/after"
-if ! bounded testkube_stage >"$scratch/after/testkube-stage" ||
+if ! bounded testkube_stage "$scratch/after/testkube-stage" ||
   ! bounded cmp -s "$scratch/before/testkube-stage" "$scratch/after/testkube-stage"; then
   changed='["apps-tests"]'
   fail rollout_changed

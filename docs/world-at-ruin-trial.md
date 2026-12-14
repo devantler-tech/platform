@@ -6,9 +6,9 @@ authenticated TLS WebSocket stream. It has no public HTTP route, external Servic
 database, persistent volume, player account or progression integration.
 
 World at Ruin owns the zone image and tenant manifests. Flux accepts stable
-release artifacts signed by that repository's `server-cd.yaml`; both Kyverno
-admission and Talos pulls verify the same image repository and signing
-identity. Other application images retain their existing publisher boundary.
+release artifacts signed by that repository's `server-cd.yaml`. Kyverno and
+Talos apply the same signing identity to the exact
+`ghcr.io/devantler-tech/world-at-ruin/zone` image repository.
 
 The platform owns the namespace, its default-deny network policy, resource budget,
 tenant identity and OpenBao policy. The game image and manifests are public
@@ -45,14 +45,15 @@ public DNS record pointing at localhost or change workstation host mappings.
 
 ## Delivery and readback
 
-Publish and verify both signed game packages before admitting the platform changes
-to the production merge queue. First deliver the scoped image signer with the
-tenant and namespace fanout disabled, then prove the exact rule is running on every
-Talos node. The ordinary deploy waits for Flux before syncing Talos machine config;
-enabling the tenant in that first delivery could block its image pull and prevent
-the machine config sync. A second reviewed change enables the tenant and its
-anonymous package pulls. That deploy establishes the namespace,
-certificate, secrets and Flux tenant; no manual apply is necessary.
+Publish and verify both signed game packages before updating the tenant. When a
+release needs a new zone signer, deliver its scoped policy first and keep the
+running image trusted through the cutover. Platform waits for Flux before it
+synchronizes Talos machine configuration. Run the
+[read-only image verifier check](../.github/workflows/validate-image-verifier-liveness.yaml)
+from reviewed main. Confirm the ordered rules, exact signer issuer and subject,
+and loaded trust material on every node in the complete inventory before
+deploying the image signed by the new identity.
+
 Verify the tenant's exact artifact and image digest, Ready certificate,
 ExternalSecrets and Deployment, then prove invalid admission is rejected and the
 released client consumes the zone stream over the verified TLS tunnel. Observe

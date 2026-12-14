@@ -4,12 +4,14 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestPairedFixtureJournalReaderRequiresPositiveReadAndExplicitDenials(t *testing.T) {
@@ -34,6 +36,9 @@ func TestPairedFixtureJournalReaderRequiresPositiveReadAndExplicitDenials(t *tes
 	for _, trial := range tests {
 		t.Run(trial.name, func(t *testing.T) {
 			archives, runner, receipt, custody, scope := fixtureJournalProjectionInputs(t)
+			if trial.name == "scoped reader" {
+				useFixtureJournalSessions(&custody, receipt.Run)
+			}
 			if err := writePairedFixtureJournalInputs(archives, runner, receipt, custody, scope); err != nil {
 				t.Fatal(err)
 			}
@@ -53,6 +58,9 @@ func TestPairedFixtureJournalReaderRequiresPositiveReadAndExplicitDenials(t *tes
 				if !strings.HasPrefix(req.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential="+custody.Reader.Access+"/") ||
 					strings.Contains(req.Header.Get("Authorization"), custody.Writer.Access) {
 					t.Error("request did not use the prepared reader")
+				}
+				if req.Header.Get("X-Amz-Security-Token") != custody.Reader.SessionToken {
+					t.Error("request did not use the prepared reader session")
 				}
 				code := ""
 				switch requests.Add(1) {
@@ -133,5 +141,30 @@ func TestPairedFixtureJournalReaderRefusesUnboundFiles(t *testing.T) {
 				t.Fatal("unbound journal inputs were accepted")
 			}
 		})
+	}
+}
+
+func TestPairedFixtureJournalReaderRejectsAnExpiredProjection(t *testing.T) {
+	archives, runner, receipt, custody, scope := fixtureJournalProjectionInputs(t)
+	useFixtureJournalSessions(&custody, receipt.Run)
+	if err := writePairedFixtureJournalInputs(archives, runner, receipt, custody, scope); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Remove(fixtureWriterJournalFile); err != nil {
+		t.Fatal(err)
+	}
+	var reader fixtureReplayJournal
+	readFixtureJournalProjection(t, runner, fixtureReplayJournalFile, &reader)
+	reader.ExpiresAt = time.Now().Add(-time.Minute)
+	raw, err := json.Marshal(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.WriteFile(fixtureReplayJournalFile, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	controlScope := pairedPolicyDigest([]byte(custody.Account + "/" + custody.ControlBucket))
+	if _, _, err := readPairedFixtureJournalReader(runner, receipt.Run, scope, controlScope); err == nil {
+		t.Fatal("expired reader projection was accepted")
 	}
 }
