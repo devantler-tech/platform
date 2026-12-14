@@ -12,6 +12,10 @@
   "language": "en,en-GB",
   "overrides": [
     {
+      "filename": ["**/go.sum", "**/go.work.sum"],
+      "ignoreRegExpList": ["/(?<=[\\t ])h1:[A-Za-z0-9+/]{43}=$/gm"]
+    },
+    {
       "filename": ".sops.yaml",
       "ignoreRegExpList": [
         "/\\bage1[02-9ac-hj-np-z]{58}\\b/g",
