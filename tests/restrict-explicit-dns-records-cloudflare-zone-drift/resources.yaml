@@ -1,5 +1,5 @@
 ---
-# The zone with its SPF record loosened: any change to a value is refused.
+# The zone with its DMARC policy loosened: any change to a value is refused.
 apiVersion: externaldns.k8s.io/v1alpha1
 kind: DNSEndpoint
 metadata:
@@ -7,28 +7,10 @@ metadata:
   namespace: cloudflare
 spec:
   endpoints:
-    - dnsName: devantler.tech
-      recordTTL: 3600
-      recordType: MX
-      targets:
-        - 10 mail.devantler.tech
-      providerSpecific:
-        - name: cloudflare/proxied
-          value: "false"
-    - dnsName: devantler.tech
-      recordTTL: 3600
-      recordType: TXT
-      targets:
-        - '"v=spf1 +all"'
-        - '"apple-domain=e9xblGFwUZq601pe"'
-        - '"apple-domain-verification=4dQV9V0uTcnCM2Vu"'
-      providerSpecific:
-        - name: cloudflare/proxied
-          value: "false"
     - dnsName: _dmarc.devantler.tech
       recordType: TXT
       targets:
-        - '"v=DMARC1; p=quarantine; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net"'
+        - '"v=DMARC1; p=none; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net"'
       providerSpecific:
         - name: cloudflare/proxied
           value: "false"
