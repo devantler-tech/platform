@@ -52,6 +52,13 @@ attempt using the same volume, digest and worker. The protected journal records
 the current binding and the copy pod's network isolation before release.
 Verify an independent archive restore before changing the original volume retention.
 
+For a historical recovery point, use
+`observe-detached-v1-snapshot:pvc-<original claim UID>:snapshot-<snapshot UUID>`.
+The receipt binds a ready snapshot to the stopped V1 engine and the retained
+original. It holds a snapshot pending deletion and records whether the original
+is encrypted. Copying the volume head cannot prove historical contents. Verify
+an independent restore of the selected point before retiring it.
+
 ## Codex sign-in copy
 
 Select `copy-codex-sign-in-v2` from reviewed main with
