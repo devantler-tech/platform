@@ -590,13 +590,25 @@ original bootstrap credentials before returning.
 ### Connect a clean runner to the recovery network
 
 Use the approved standalone WireGuard gateway in the isolated Hetzner
-project. The runner needs its own peer and an address outside the node,
-pod, service and production ranges. Configure the runner peer to route
-only the approved recovery subnet over the tunnel. Configure the gateway
-peer to accept only the runner's tunnel address. Keep the two machine
-keys with their hosts, using approved custody that delivers them through
-root-only volatile credentials. Pin the peer public keys and gateway
-endpoint independently of Platform, OpenBao and production WireGuard.
+project. Give the runner and the authorized caller host distinct WireGuard
+peers and tunnel addresses outside the node, pod, service and production
+ranges. On the gateway, bind each peer's public key to its own tunnel `/32`.
+On the caller, route only the runner's tunnel `/32` to the gateway peer.
+Set that runner address in the pinned SSH client profile. On the runner,
+route the approved recovery subnet and the caller's tunnel `/32` to the
+gateway peer. Bind the SSH listener to the runner's tunnel address. The
+gateway forwards TCP 2222 from the caller to the runner and preserves the
+caller's tunnel source address. The pinned SSH host key and the short-lived
+machine certificate still authenticate the trigger end to end.
+
+Keep the WireGuard keys with their hosts in approved custody that delivers
+them through root-only volatile credentials. Keep the caller's tunnel and
+SSH signer under the caller host administrator's control. Pin the peer
+public keys and gateway endpoint independently of Platform, OpenBao and
+production WireGuard. Set `PersistentKeepalive = 25` on the runner's gateway
+peer when the runner is behind the AWS NAT gateway. Establish that session
+before admitting trigger traffic so the gateway can forward the first caller
+request through the runner's outbound UDP mapping.
 [WireGuard routing and peer configuration](https://www.wireguard.com/quickstart/)
 
 Use the [dedicated gateway firewall example](examples/independent-recovery/recovery-gateway.nft)
@@ -613,8 +625,10 @@ Serve DNS, NTP and the signed read-only registry on the runner's private
 tunnel address. The example allows node-initiated access to those ports
 and HTTPS egress only to the independently approved Hetzner API
 addresses for the cloud controller. Resolve and verify that allowlist
-again before the rehearsal. Use the existing gateway host firewall to
-limit inbound WireGuard and administration to their approved sources.
+again before the rehearsal. The gateway rules restrict its WireGuard port
+to the approved runner and caller public egress addresses. Set both sources
+in the gateway's provider firewall, and limit gateway administration to
+its separately approved sources. Keep public ingress to the runner closed.
 Keep public registries, inbound workload traffic, SMTP, and access to
 AWS instance metadata unavailable from the target.
 [Hetzner virtual-network routing](https://docs.hetzner.com/networking/networks/technical-concepts/architecture/)
@@ -649,7 +663,14 @@ Run the [gateway fixture](../../scripts/tests/test-recovery-gateway.sh)
 on an isolated Linux test host with WireGuard, nftables, iproute2,
 iputils, jq, curl and systemd-socket-activate. It uses root to create
 private namespaces and synthetic peers. The temporary keys and host
-settings are confined to those namespaces.
+settings are confined to those namespaces. The fixture checks that a
+separate caller peer reaches only the runner's trigger port, the target
+cannot reach that port, and Talos bootstrap traffic still works. For
+provider acceptance, use the actual authorized caller runtime, machine
+certificate and pinned runner host key. Send the first request after a
+quiet period, then reconnect and send the same digest without installing a
+new permit. Record the safe status and show that replay never starts a
+second worker for the same stage.
 
 ```sh
 sudo bash scripts/tests/test-recovery-gateway.sh
@@ -1706,7 +1727,11 @@ shared Kubernetes secret.
 The Linux WireGuard fixture reached a synthetic Talos maintenance API
 before the node had a default route. After adding the route it reached
 the registry and the approved provider endpoint. It refused another
-private port, an unapproved HTTPS destination and SMTP. The signed
+private port, an unapproved HTTPS destination and SMTP. A separate caller
+peer reached the synthetic listener on TCP 2222 after the runner initiated
+the tunnel. The caller could reach neither the registry nor the target API.
+The target and the public path could not reach the trigger, and the gateway
+dropped a packet to WireGuard from an unapproved public source. The signed
 bootstrap fixture refused a wrong tunnel route and an unreachable gateway
 before provider contact. It held a mismatched Kubernetes endpoint before
 credential issuance. Talos 1.13.12 accepted the rendered network profile
@@ -1724,7 +1749,8 @@ remaining checks.
   lease, a read outside the approved paths and an attempted write are denied.
   Bind the resulting archive to the separately approved generation digest.
 - From the authorized agent host, verify the pinned runner host key and
-  machine certificate, execute the digest-only request, and confirm rejection
+  machine certificate, then execute the digest-only request, including the
+  first request after a quiet period. Confirm rejection
   of an expired certificate, an unapproved principal and a forwarding
   request. Exercise competing requests against one target. Inspect the
   runner's durable journal and its behavior after the caller disconnects.
