@@ -1,4 +1,5 @@
 {
+  "dictionaries": ["aws", "bash", "docker", "golang", "k8s", "terraform"],
   "ignorePaths": [
     "**/node_modules/**",
     "**/vscode-extension/**",
