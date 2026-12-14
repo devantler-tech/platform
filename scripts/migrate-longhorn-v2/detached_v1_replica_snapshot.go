@@ -59,10 +59,14 @@ func planDetachedV1ReplicaSnapshot(source detachedV1SourceObjects, engines []obj
 	if err != nil || !absentOrEmptyString(value(source.volume, "spec", "backingImage")) {
 		return detachedV1Snapshot{}, nil, errDetachedV1Snapshot
 	}
-	const api, namespace = "longhorn.io/v1beta2", "longhorn-system"
+	const (
+		api              = "longhorn.io/v1beta2"
+		namespace        = "longhorn-system"
+		requiredReplicas = 3
+	)
 	replicaCount, countKnown := nativeObservationUint(value(source.volume, "spec", "numberOfReplicas"))
 	nodeByName, nodeErr := indexed(nodes)
-	if !countKnown || replicaCount != 3 || replicas == nil || nodes == nil || nodeErr != nil {
+	if !countKnown || replicaCount != requiredReplicas || replicas == nil || nodes == nil || nodeErr != nil {
 		return detachedV1Snapshot{}, nil, errDetachedV1Snapshot
 	}
 	volume := text(source.volume, "metadata", "name")
@@ -110,7 +114,7 @@ func planDetachedV1ReplicaSnapshot(source detachedV1SourceObjects, engines []obj
 			Path: path.Join(diskPath, "replicas", volume+"-"+directory), Image: image, HealthyAt: healthyAt,
 		})
 	}
-	if len(copies) != int(replicaCount) {
+	if len(copies) != requiredReplicas {
 		return detachedV1Snapshot{}, nil, errDetachedV1Snapshot
 	}
 	sort.Slice(copies, func(i, j int) bool { return copies[i].Replica.UID < copies[j].Replica.UID })

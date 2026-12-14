@@ -29,8 +29,7 @@ func detachedSnapshotFixture() (detachedV1SourceObjects, object, object) {
 		"status": object{"readyToUse": true, "userCreated": true, "markRemoved": false,
 			"creationTime": created, "size": float64(4096), "restoreSize": float64(10 << 30)},
 	}
-	return detachedV1SourceObjects{pv: f.pv, claim: f.claim, volume: f.volume, tickets: f.tickets,
-		pods: f.pods, attachments: f.attachments}, engine, snapshot
+	return detachedV1SourceObjects(f), engine, snapshot
 }
 
 func TestDetachedV1SnapshotBindsTheExactPoint(t *testing.T) {

@@ -217,7 +217,7 @@ type historicalCopyAPI interface {
 
 // Use Talos's single-file gzip stream to keep the known sparse image out of
 // the raw 1 KiB message stream. No tar member is extracted or persisted.
-func (n Native) hashHistoricalArchive(ctx context.Context, file string, length int64, sink io.Writer) error {
+func (n Native) hashHistoricalArchive(ctx context.Context, file string, length int64, sink io.Writer) (resultErr error) {
 	api, ok := n.API.(historicalCopyAPI)
 	if !ok {
 		return errHistoricalRoot
@@ -236,7 +236,11 @@ func (n Native) hashHistoricalArchive(ctx context.Context, file string, length i
 	if err != nil {
 		return errHistoricalRoot
 	}
-	defer compressed.Close()
+	defer func() {
+		if compressed.Close() != nil {
+			resultErr = errHistoricalRoot
+		}
+	}()
 	compressed.Multistream(false)
 	bounded := &io.LimitedReader{R: compressed, N: length + (1 << 20)}
 	archive := tar.NewReader(bounded)

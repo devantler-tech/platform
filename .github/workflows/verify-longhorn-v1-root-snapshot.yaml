@@ -89,7 +89,7 @@ jobs:
           printf '%s' "$KUBE_CONFIG" > "$KUBECONFIG"
           printf '%s' "$TALOS_CONFIG" > "$TALOSCONFIG"
           unset KUBE_CONFIG TALOS_CONFIG
-          if ! ./scripts/use-prod-stable-api-endpoint.sh >/dev/null 2>&1; then
+          if ! ./scripts/use-prod-stable-api-endpoint.sh >/dev/null; then
             printf '%s\n' 'Snapshot verifier could not select the stable production API endpoint.' >&2
             exit 1
           fi
