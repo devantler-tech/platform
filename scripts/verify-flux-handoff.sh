@@ -25,8 +25,8 @@ live_metadata() {
 capture_inventories() {
   local allow_apps_health_failure="$1" revision source_info verified_production_source
   source_info="$(kubectl --context admin@prod --request-timeout=10s -n flux-system \
-      get ocirepositories.source.toolkit.fluxcd.io flux-system -o json |
-      jq -er --argjson allow_apps_health_failure "${allow_apps_health_failure}" '
+    get ocirepositories.source.toolkit.fluxcd.io flux-system -o json |
+    jq -er --argjson allow_apps_health_failure "${allow_apps_health_failure}" '
         .metadata.generation as $generation |
         select(any(.status.conditions[]; .type=="SourceVerified" and .status=="True" and
           (($allow_apps_health_failure|not) or ($generation != null and .observedGeneration == $generation)))) |
@@ -36,9 +36,9 @@ capture_inventories() {
             .observedGeneration == $generation))] | @tsv')" || return 1
   IFS=$'\t' read -r revision verified_production_source <<<"${source_info}"
   kubectl --context admin@prod --request-timeout=10s -n flux-system \
-      get kustomizations.kustomize.toolkit.fluxcd.io -o json |
-      jq -e --arg revision "${revision}" --argjson allow_apps_health_failure "${allow_apps_health_failure}" \
-        --argjson verified_production_source "${verified_production_source}" '
+    get kustomizations.kustomize.toolkit.fluxcd.io -o json |
+    jq -e --arg revision "${revision}" --argjson allow_apps_health_failure "${allow_apps_health_failure}" \
+      --argjson verified_production_source "${verified_production_source}" '
         def ready_inventory:
           .metadata.generation as $generation |
           .status.lastAppliedRevision == $revision and
