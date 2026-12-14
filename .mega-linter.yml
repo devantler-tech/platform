@@ -58,6 +58,7 @@ FILTER_REGEX_EXCLUDE: (megalinter-reports/.*|\.megalinter_github_conf/.*|\.agent
 # default shfmt retabbed all four of them — 610 changed lines in one script — and CI committed it.
 # Match the existing style instead of churning it.
 # Sourced libraries use .shlib and keep the shell syntax, formatting and duplication checks.
+ERROR_ON_MISSING_EXEC_BIT: true
 BASH_SHELLCHECK_FILE_EXTENSIONS: [".sh", ".bash", ".dash", ".ksh", ".shlib"]
 BASH_SHFMT_FILE_EXTENSIONS: [".sh", ".bash", ".dash", ".ksh", ".shlib"]
 COPYPASTE_JSCPD_ARGUMENTS: --formats-exts bash:shlib
@@ -68,12 +69,6 @@ BASH_SHFMT_ARGUMENTS:
   # -ci keeps `case` patterns indented inside the switch, which is how every script here is
   # written. Without it shfmt de-indents them and CI commits the reflow.
   - -ci
-
-# This file is a sourced library, not an executable entry point. MegaLinter 10
-# selects all .sh files even without a shebang. Only its execute-bit check is
-# scoped off this exact path; ShellCheck and formatting still inspect it.
-# guard-test-script-exec-bit.sh checks both this boundary and its tracked mode.
-BASH_EXEC_FILTER_REGEX_EXCLUDE: '(^|/)scripts/cosign-failure-lib\.sh$'
 
 DISABLE_LINTERS:
   # gitleaks is deprecated in MegaLinter's own descriptor, which recommends exactly this entry and
@@ -342,23 +337,18 @@ DISABLE_ERRORS_LINTERS:
   # cspell (1616 after the exclusions below, from 8043): product, tool and hostname spellings that
   # need a curated project dictionary rather than per-file fixes. Tracked by #2786.
   - SPELL_CSPELL
-  # lychee reaches the public internet from a shared runner, so as a HARD gate it flakes on sites
-  # that are demonstrably healthy — fluxcd.io and kubernetes.io each reset a connection here while
-  # answering 200 seconds later, across three separate runs and even with retries and reduced
-  # concurrency. A check that reddens a pull request for someone else's transient network is a
-  # check people learn to ignore. It still runs and still reports every finding on every pull
-  # request — that is how the one genuinely dead link in this pull request was found. Tracked by
-  # #2789.
-  - SPELL_LYCHEE
 
 # ---------------------------------------------------------------------------------------------
 # Per-linter scoping. Only list_of_files linters honour *_FILTER_REGEX_EXCLUDE; project-mode
 # linters (checkov, trivy, jscpd) must be scoped through their own arguments instead.
 
 SPELL_CSPELL_FILTER_REGEX_EXCLUDE: (k8s/.*|\.agents/.*)
-SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: (k8s/.*|\.agents/.*)
+# The Hubble parser fixture is a captured index. Its relative asset links need the live Hubble UI.
+SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: (k8s/.*|\.agents/.*|(^|/)scripts/check-hubble-ui-streaming/testdata/frontend-v0\.13\.6-index\.html$)
 # approved-surface-history.md is frozen: history_frozen_test.go accepts only its recorded sha256,
 # so markdownlint's fixes would fail that test. New approvals go in approved-surface.txt instead.
+# Markdownlint reports remaining errors even after its automatic fixes run.
+MARKDOWN_MARKDOWNLINT_DISABLE_ERRORS: false
 MARKDOWN_MARKDOWNLINT_FILTER_REGEX_EXCLUDE: (\.agents/.*|scripts/validate-eks-ci-role-policy/approved-surface-history\.md)
 
 # prettier rewrites JSON in place, and these four sets must keep their exact bytes:
@@ -397,6 +387,7 @@ YAML_YAMLLINT_FILTER_REGEX_EXCLUDE: k8s/.*
 # whole gate while answering 200 from here seconds later. Retry and slow down rather than adding a
 # live site to .lycheeignore, which would stop checking it for real.
 SPELL_LYCHEE_ARGUMENTS:
+  - --exclude-loopback
   - --max-retries
   - "5"
   - --retry-wait-time
