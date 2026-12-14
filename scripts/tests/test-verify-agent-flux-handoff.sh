@@ -138,6 +138,9 @@ case "${1}" in
         signature_generation=1
         if [[ "${ADOPTION_CASE}" == unverified-store ]]; then signature=False; fi
         if [[ "${ADOPTION_CASE}" == apps-stale-source-existing-protection ]]; then signature_generation=0; fi
+        if [[ "${ADOPTION_CASE}" == controller-source-moved-store && -e "${STUB_READS}/inventory" ]]; then
+          revision=latest@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        fi
         jq -n --arg revision "${revision}" --arg signature "${signature}" --arg test "${ADOPTION_CASE}" \
           --argjson signature_generation "${signature_generation}" '
           {metadata:{generation:1}, spec:{url:"oci://ghcr.io/devantler-tech/platform/manifests",
@@ -175,7 +178,16 @@ case "${1}" in
                    then {id:"openbao_infrastructure-tenants_vault.m.upbound.io_ProviderConfig"} else empty end)]}}}))}'
           exit 0
         fi
-        jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
+        controller_progressing=false
+        if [[ "${ADOPTION_CASE}" == controller-reconciling-store || "${ADOPTION_CASE}" == controller-stuck-store ||
+          "${ADOPTION_CASE}" == controller-source-moved-store ]]; then
+          if [[ "${ADOPTION_CASE}" == controller-stuck-store || ! -e "${STUB_READS}/inventory" ]]; then
+            controller_progressing=true
+          fi
+          printf 'read\n' >>"${STUB_READS}/inventory"
+        fi
+        jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" \
+          --argjson controller_progressing "${controller_progressing}" '
           {items: (["infrastructure-controllers", "infrastructure", "apps"] | map(
             . as $stage |
             ($stage=="apps" and ($test|startswith("apps-"))) as $unready |
@@ -191,11 +203,13 @@ case "${1}" in
               lastAppliedRevision:
                 (if $unready or ($test=="stale-store" and $stage=="apps") then "stale" else $revision end),
               lastAttemptedRevision:$attempt,
-              conditions:(if $unready then [
+              conditions:(if $stage=="infrastructure-controllers" and $controller_progressing then [
+                {type:"Ready",status:"Unknown",reason:"Progressing",observedGeneration:2}
+              ] elif $unready then [
                 {type:"Ready",status:"False",reason:$reason,observedGeneration:$observed},
                 {type:"Healthy",status:"False",reason:$reason,observedGeneration:$observed}
               ] else [{type:"Ready",status:"True",observedGeneration:$observed}] end), inventory:{entries:[
-                {id:"baseline"},
+                (if $test=="empty-controller-store" and $stage=="infrastructure-controllers" then empty else {id:"baseline"} end),
                 (if $test=="missing-store" and $stage=="infrastructure" then
                   {id:"agentic-engineer_role-store__Service"}
                 elif ($test=="previous-owner-protection" or $test=="apps-duplicate-existing-protection" or
@@ -539,12 +553,40 @@ for bad in no-final-owner new-uid; do
 done
 
 verify before-publish new-store
+verify before-publish controller-reconciling-store
+[[ $(wc -l <"${work}/reads/inventory") -eq 2 ]]
+if verify before-publish controller-stuck-store 2>"${work}/inventory-error"; then
+  printf 'Accepted a Flux controller that never finished reconciling\n' >&2
+  exit 1
+fi
+[[ $(wc -l <"${work}/reads/inventory") -eq 5 ]]
+grep -q 'root reconciliation is still progressing' "${work}/inventory-error"
+if verify before-publish controller-source-moved-store 2>"${work}/inventory-error"; then
+  printf 'Accepted Flux inventories after the verified source changed\n' >&2
+  exit 1
+fi
+[[ $(wc -l <"${work}/reads/inventory") -eq 1 ]]
+grep -q 'The verified Flux source changed' "${work}/inventory-error"
+if verify before-publish empty-controller-store 2>"${work}/inventory-error"; then
+  printf 'Accepted an empty Flux root inventory\n' >&2
+  exit 1
+fi
+grep -q 'root inventory is empty or invalid' "${work}/inventory-error"
+if verify before-publish stale-store 2>"${work}/inventory-error"; then
+  printf 'Accepted a Flux root inventory at a stale revision\n' >&2
+  exit 1
+fi
+grep -q 'root revision is stale' "${work}/inventory-error"
+if verify before-publish controller-reconciling-store appeared; then
+  printf 'Accepted an object that appeared while the Flux controller reconciled\n' >&2
+  exit 1
+fi
 verify after-reconcile new-store
 if verify after-reconcile absent-after-store; then
   printf 'Accepted a new store that did not reconcile\n' >&2
   exit 1
 fi
-for bad in missing-store stale-store unverified-store forbidden-store; do
+for bad in missing-store unverified-store forbidden-store; do
   if verify before-publish "${bad}"; then
     printf 'Accepted missing state without proof of a first install: %s\n' "${bad}" >&2
     exit 1

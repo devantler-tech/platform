@@ -22,24 +22,29 @@ live_metadata() {
   kubectl --context admin@prod --request-timeout=10s "$@" -o "go-template=${metadata}"
 }
 
+verified_inventory_source() {
+  kubectl --context admin@prod --request-timeout=10s -n flux-system \
+    get ocirepositories.source.toolkit.fluxcd.io flux-system -o json |
+    jq -er --argjson allow_apps_health_failure "$1" '
+      .metadata.generation as $generation |
+      select(any(.status.conditions[]; .type=="SourceVerified" and .status=="True" and
+        (($allow_apps_health_failure|not) or ($generation != null and .observedGeneration == $generation)))) |
+      (.status.artifact.revision | select(test("^latest@sha256:[0-9a-f]{64}$"))) as $revision |
+      [$revision, (.spec.url == "oci://ghcr.io/devantler-tech/platform/manifests" and .spec.verify.provider == "cosign" and
+        .status.observedGeneration == $generation and any(.status.conditions[]; .type == "Ready" and .status == "True" and
+          .observedGeneration == $generation))] | @tsv'
+}
+
 # A live NotFound alone cannot distinguish a new object from one that has
 # disappeared. Use the complete inventories of the currently verified source.
 inventory_owners() {
   local id="$1" allow_apps_health_failure="${2:-false}" revision inventories source_info verified_production_source
+  local remaining_retries=4 status current_source
   inventories="${work}/inventories-${allow_apps_health_failure}"
   if [[ ! -s "${inventories}" ]]; then
-    source_info="$(kubectl --context admin@prod --request-timeout=10s -n flux-system \
-      get ocirepositories.source.toolkit.fluxcd.io flux-system -o json |
-      jq -er --argjson allow_apps_health_failure "${allow_apps_health_failure}" '
-        .metadata.generation as $generation |
-        select(any(.status.conditions[]; .type=="SourceVerified" and .status=="True" and
-          (($allow_apps_health_failure|not) or ($generation != null and .observedGeneration == $generation)))) |
-        (.status.artifact.revision | select(test("^latest@sha256:[0-9a-f]{64}$"))) as $revision |
-        [$revision, (.spec.url == "oci://ghcr.io/devantler-tech/platform/manifests" and .spec.verify.provider == "cosign" and
-          .status.observedGeneration == $generation and any(.status.conditions[]; .type == "Ready" and .status == "True" and
-            .observedGeneration == $generation))] | @tsv')" || return 1
+    source_info="$(verified_inventory_source "${allow_apps_health_failure}")" || return 1
     IFS=$'\t' read -r revision verified_production_source <<<"${source_info}"
-    kubectl --context admin@prod --request-timeout=10s -n flux-system \
+    until kubectl --context admin@prod --request-timeout=10s -n flux-system \
       get kustomizations.kustomize.toolkit.fluxcd.io -o json |
       jq -e --arg revision "${revision}" --argjson allow_apps_health_failure "${allow_apps_health_failure}" \
         --argjson verified_production_source "${verified_production_source}" '
@@ -48,6 +53,11 @@ inventory_owners() {
           .status.lastAppliedRevision == $revision and
           any(.status.conditions[]; .type == "Ready" and .status == "True" and
             (($allow_apps_health_failure|not) or ($generation != null and .observedGeneration == $generation)));
+        def reconciling_inventory:
+          .metadata.generation as $generation |
+          $generation != null and .status.lastAppliedRevision == $revision and
+          any(.status.conditions[]; .type == "Ready" and .status == "Unknown" and
+            .reason == "Progressing" and .observedGeneration == $generation);
         # Flux records the inventory after apply and prune, before health checks.
         # The conditions observe the failed generation even when status keeps
         # the last successful generation. Every attempt at a revision, the
@@ -232,18 +242,41 @@ inventory_owners() {
         ([.[] | select(.metadata.name == "infrastructure-tenants")] +
           [.[] | select(.metadata.name == "infrastructure-stalwart" or .metadata.name == "infrastructure-services")]) as $bridges |
         $roots |
-        if (map(.metadata.name) | sort) == ["apps", "infrastructure", "infrastructure-controllers"] and
-          all(.[]; (.status.inventory.entries | valid_entries and length > 0)) and
+        if (map(.metadata.name) | sort) != ["apps", "infrastructure", "infrastructure-controllers"] then
+          error("agent handoff requires current Flux inventories: required root missing or duplicated")
+        elif any(.[]; (.status.inventory.entries | (valid_entries and length > 0)|not)) then
+          error("agent handoff requires current Flux inventories: root inventory is empty or invalid")
+        elif (
           ($bridges | (map(.metadata.name) | . == [] or . == ["infrastructure-tenants"] or
               . == ["infrastructure-tenants", "infrastructure-stalwart"] or
               . == ["infrastructure-tenants", "infrastructure-services"]) and
-            all(.[]; (.status.inventory.entries // [] | valid_entries))) and
-          (all(.[]; ready_inventory or apps_inventory_applied) or prior_inventories_after_controller_failure($bridges) or
+            all(.[]; (.status.inventory.entries // [] | valid_entries))) | not) then
+          error("agent handoff requires current Flux inventories: unexpected or invalid intermediate inventory")
+        elif all(.[]; ready_inventory or apps_inventory_applied) or prior_inventories_after_controller_failure($bridges) or
             prior_inventories_after_infrastructure_dry_run($bridges) or prior_apps_after_infrastructure_health_check($bridges) or
-            prior_apps_after_substage_failure($bridges)) then
+            prior_apps_after_substage_failure($bridges) then
           (. + $bridges) | map({key:.metadata.name, value:[.status.inventory.entries[]?.id]}) | from_entries
-        else error("agent handoff requires current Flux inventories") end
-      ' >"${inventories}" || return 1
+        elif all(.[]; ready_inventory or apps_inventory_applied or reconciling_inventory) then
+          "agent handoff requires current Flux inventories: root reconciliation is still progressing\n" | halt_error(75)
+        elif any(.[]; .status.lastAppliedRevision != $revision) then
+          error("agent handoff requires current Flux inventories: root revision is stale")
+        else error("agent handoff requires current Flux inventories: root reconciliation is not ready") end
+      ' >"${inventories}" 2>"${work}/inventory-error"; do
+      status=$?
+      # Retry an already-applied verified revision passing through normal reconciliation.
+      # The same inventory and owner checks still have to pass before publication.
+      if [[ ${status} -ne 75 || ${remaining_retries} -eq 0 ]]; then
+        cat "${work}/inventory-error" >&2
+        return 1
+      fi
+      remaining_retries=$((remaining_retries - 1))
+      sleep 2
+      current_source="$(verified_inventory_source "${allow_apps_health_failure}")" || return 1
+      if [[ "${current_source}" != "${source_info}" ]]; then
+        printf 'The verified Flux source changed while its inventories were reconciling\n' >&2
+        return 1
+      fi
+    done
   fi
   jq -r --arg id "${id}" 'to_entries[] | select(.value | index($id)) | .key' "${inventories}"
 }
