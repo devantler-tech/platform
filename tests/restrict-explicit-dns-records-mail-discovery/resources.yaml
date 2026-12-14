@@ -10,7 +10,7 @@ spec:
       recordTTL: 300
       recordType: TXT
       targets:
-        - v=STSv1; id=2026112901
+        - v=STSv1; id=2026121201
       providerSpecific:
         - name: cloudflare/proxied
           value: "false"
@@ -42,7 +42,7 @@ spec:
       recordTTL: 300
       recordType: TXT
       targets:
-        - v=STSv1; id=2026112901
+        - v=STSv1; id=2026121201
       providerSpecific:
         - name: cloudflare/proxied
           value: "false"
@@ -58,7 +58,7 @@ spec:
       recordTTL: 300
       recordType: TXT
       targets:
-        - v=STSv1; id=2026112901
+        - v=STSv1; id=2026121201
       providerSpecific:
         - name: cloudflare/proxied
           value: "false"

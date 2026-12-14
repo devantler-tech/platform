@@ -20,6 +20,7 @@ resources:
   - policy-app-business-site-preview-readonly.yaml
   - policy-app-business-site-smtp-readonly.yaml
   - policy-app-business-site-stalwart-calendar-readonly.yaml
+  - policy-portal-stalwart-calendar-seed.yaml
   - policy-app-customer-identity-readonly.yaml
   - policy-app-fleetdm-readonly.yaml
   - policy-app-kagent-readonly.yaml
@@ -42,6 +43,7 @@ resources:
   - auth-backend-role-business-site-preview.yaml
   - auth-backend-role-business-site-smtp-seed.yaml
   - auth-backend-role-business-site-stalwart-calendar.yaml
+  - auth-backend-role-portal-stalwart-calendar-seed.yaml
   - auth-backend-role-business-site.yaml
   - auth-backend-role-openbao-replacement-observer.yaml
   - auth-backend-role-umami-db-rotated.yaml

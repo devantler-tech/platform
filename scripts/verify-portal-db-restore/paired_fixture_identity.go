@@ -3,7 +3,7 @@ package main
 import "regexp"
 
 const (
-	pairedFixtureIdentityImage        = "ghcr.io/zitadel/zitadel@sha256:1b30fea7ed88826dc0a98dacee4e2f2c8b05201fd26f5e4cb5386615b29f7638"
+	pairedFixtureIdentityImage        = "ghcr.io/zitadel/zitadel@sha256:0e7230f53b34ae65a846ab77eddf7c9ec804715de44076f133a09933b7b2659d"
 	pairedIdentityServiceName         = "accounts-restore"
 	pairedIdentityDatabaseHost        = "identity-restore-rw"
 	pairedFixtureIdentityTLSSecret    = "paired-fixture-identity-tls"
