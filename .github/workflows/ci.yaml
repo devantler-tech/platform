@@ -24,6 +24,8 @@ jobs:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A speculative merge group's base may not yet be readable by SHA.
+          fetch-depth: 2
           persist-credentials: false
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -40,17 +42,18 @@ jobs:
         run: |
           shellcheck scripts/validate-webapp-inputs.sh scripts/tests/test-webapp-inputs.sh
           bash scripts/tests/test-webapp-inputs.sh
-      - name: 📥 Fetch the installed Tenant API's revision
+      - name: 📥 Resolve the installed Tenant API's revision
         # KRO updates an installed API only when its compatibility check sees a
         # change, and that check ignores CEL rules, so the compiler judges the
         # Tenant API against the base revision's (platform#6420). A pull
-        # request reads the current tip of its base branch, a merge group its
-        # base_sha. A failed fetch fails the step.
+        # request reads the current tip of its base branch. A merge group uses
+        # its exact base_sha from the checkout when available.
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_REF: ${{ github.base_ref }}
           MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
+          refspec=""
           case "$EVENT_NAME" in
             pull_request)
               [ -n "$PR_BASE_REF" ] || { echo '::error::the pull request names no base branch'; exit 1; }
@@ -58,16 +61,18 @@ jobs:
               base="origin/${PR_BASE_REF}"
               ;;
             merge_group)
-              [ -n "$MERGE_GROUP_BASE_SHA" ] || { echo '::error::the merge group names no base_sha'; exit 1; }
-              refspec="$MERGE_GROUP_BASE_SHA"
+              [[ "$MERGE_GROUP_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::the merge group has no valid base_sha'; exit 1; }
               base="$MERGE_GROUP_BASE_SHA"
+              if ! git cat-file -e "${base}^{commit}"; then
+                refspec="$base"
+              fi
               ;;
             *)
               echo "::error::no base revision is defined for the ${EVENT_NAME} event"
               exit 1
               ;;
           esac
-          if ! git fetch --no-tags --quiet --depth=1 origin "$refspec"; then
+          if [ -n "$refspec" ] && ! git fetch --no-tags --quiet --depth=1 origin "$refspec"; then
             echo "::error::could not fetch the base ${base}, so the installed Tenant API is unreadable"
             exit 1
           fi
