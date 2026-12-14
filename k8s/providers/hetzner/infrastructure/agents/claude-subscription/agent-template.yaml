@@ -11,3 +11,7 @@ spec:
   systemPromptFrom:
     name: agent-context
     key: system-prompt
+  plugins:
+    - source:
+        oci: ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin@sha256:760d86be78d9b97e43f778e211a2f65f2eaac75b7659b0ac52063f0d4415efe9
+        path: opt/agent-plugins/agentic-engineering

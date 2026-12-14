@@ -57,6 +57,7 @@ func openbaoDocuments(t *testing.T) []openbaoDocument {
 		"k8s/bases/infrastructure/openbao/infrastructure-access",
 		"k8s/bases/infrastructure/stalwart/access",
 		"k8s/providers/hetzner/infrastructure/github-credentials/access",
+		"k8s/providers/hetzner/infrastructure/openbao/replacement-observer",
 		"k8s/providers/hetzner/apps/openbao",
 	} {
 		dir := filepath.Join(repositoryRoot(), path)
