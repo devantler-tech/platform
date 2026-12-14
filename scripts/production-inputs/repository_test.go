@@ -600,6 +600,9 @@ func TestReadsFromGitHistoryAreReviewed(t *testing.T) {
 		// diff --quiet compares the embedded Coroot recovery pathspec between
 		// related, authenticated commits and returns only a status.
 		"scripts/migrate-longhorn-v2/coroot_application_cutover_resume.go": "diff",
+		// diff --quiet checks explicit archive and protected proof inputs at
+		// authenticated first-parent revisions without returning file contents.
+		"scripts/migrate-longhorn-v2/historical_root_archive_proof.go": "diff",
 		// diff compares commit path names and the listed working-tree producer
 		// inputs. show reads only the controllers root Kustomization and the
 		// explicitly listed authorization ledger at the validated current-main
