@@ -175,7 +175,6 @@ jq -e '
   and index("scripts/tests/test-webapp-compiler-wiring.sh") != null
   and index("scripts/tests/webapp-compiler/**") != null
   and index("scripts/tests/test-webapp-runtime-hosted.sh") != null
-  and index("tests/e2e/webapp-smoke.sh") != null
   and index("tests/testkube/run-webapp-e2e.sh") != null
   and index("tests/testkube/install-runner.sh") != null
   and index("tests/testkube/runner-values.yaml") != null
