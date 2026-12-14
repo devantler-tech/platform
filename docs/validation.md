@@ -212,26 +212,21 @@ scope and dispositions live in [`.mega-linter.yml`](../.mega-linter.yml).
 
 The CI jobs that validate a pull request, and the limits of the Kubescape gate.
 
-CI runs **static manifest validation** on PRs that touch k8s-related paths (`k8s/**`, `ksail*.yaml`,
-`.sops.yaml`, `talos*/**`, the naming configuration `.github/manifest-naming.yaml`, the validation scripts
-`scripts/validate-embedded-json/` / `scripts/validate-embedded-json.sh` /
-`scripts/generate-kubescape-exceptions/`, or `ci.yaml` — the authoritative list is the `k8s` filter in
-`.github/workflows/ci.yaml`) — the `validate` job in `.github/workflows/ci.yaml` first json-parses every
-registered embedded-JSON ConfigMap key via
-[`scripts/validate-embedded-json.sh`](../scripts/validate-embedded-json.sh) (keys listed in the Go command's
-`registeredKeys` or ending in `.json` — schema validation treats such blobs as opaque strings, so a stray
-comma would otherwise ship silently; run `bash scripts/validate-embedded-json.sh` locally when touching one,
-from any directory via the script's absolute path), then runs `ksail workload validate` for both the local and
-prod overlays plus a Kubescape scan (`scripts/generate-kubescape-exceptions` converts the
-`ClusterSecurityException` CRs into Kubescape's exceptions format, then `ksail workload scan --framework
-nsa,mitre --exceptions <generated> --compliance-threshold <floor>` gates on the combined score — the exact
-floor lives in `ci.yaml`). It is fast, needs no secrets (so it runs on fork PRs too), and starts no cluster. PRs
-touching `talos/**` or `talos-local/**` additionally run the `validate-talos` job: it renders the machine config
-with every patch applied (placeholder values stand in for env-expanded secrets like `${WG_SERVER_PRIVATE_KEY}`)
-and `talosctl validate`s the result, so a broken patch or an empty env expansion fails the PR event instead of
-the merge group's deploy (#2477). There is **no longer a full-cluster system test**: the local Docker cluster is
-a thin manual test-bed (see [Local Development Cluster](../AGENTS.md#local-development-cluster)), not a CI prod
-stand-in.
+CI selects static manifest checks on pull requests through the `k8s` and `bridge_validation` filters. The
+`validate-rendered-workloads` job in [`.github/workflows/ci.yaml`](../.github/workflows/ci.yaml) validates
+every cluster overlay on selected PRs and every merge group. It runs schema checks and evaluates the production
+authorization rules and Kyverno policies against the effective Flux and Helm output. Floating-image tags fail
+CI through an enforcing copy of the admission policy. Platform admission reports those tags in Audit mode. Run
+[`scripts/validate-workload-overlays.sh`](../scripts/validate-workload-overlays.sh) with the job's pinned KSail
+release to reproduce the check offline.
+
+The `validate` job parses registered embedded JSON in ConfigMaps through
+[`scripts/validate-embedded-json.sh`](../scripts/validate-embedded-json.sh) and runs the Kubescape NSA and
+MITRE scan. [`scripts/generate-kubescape-exceptions`](../scripts/generate-kubescape-exceptions) converts the
+`ClusterSecurityException` resources into scanner exceptions. The workflow pins the minimum coverage score. PRs
+touching Talos configuration also run `validate-talos` against the fully rendered machine configuration, with
+stand-ins for secrets supplied by the deployment environment. These jobs run without a cluster or production
+credentials.
 
 The complete cluster-policy fixtures and offline regressions run in fixed suites of the
 `validate-cluster-policies` PR matrix, under the existing `k8s` path selection. At most three suites run
