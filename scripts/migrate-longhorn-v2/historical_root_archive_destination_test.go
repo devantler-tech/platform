@@ -49,6 +49,11 @@ func TestHistoricalRootDestinationRefusesChangedReceiverBeforeOpeningPod(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
+	digest := strings.Repeat("b", 64)
+	proof := historicalRootArchiveProof{Run: "12345", Source: a.source, Job: "67890", Digest: digest}
+	intent := historicalRootArchiveIntent(a, proof)
+	valueObject(intent, "metadata")["uid"] = "33333333-3333-4333-8333-333333333333"
+	valueObject(intent, "metadata")["resourceVersion"] = "9"
 	namespace, config := a.namespace(), historicalRootReceiverConfig(a)
 	valueObject(namespace, "metadata")["uid"] = "11111111-1111-4111-8111-111111111111"
 	valueObject(namespace, "metadata")["resourceVersion"] = "7"
@@ -67,24 +72,30 @@ func TestHistoricalRootDestinationRefusesChangedReceiverBeforeOpeningPod(t *test
 		case "namespace":
 			return json.Marshal(namespace)
 		case "configmap":
+			if args[4] == historicalRootArchiveIntentName {
+				return json.Marshal(intent)
+			}
 			return json.Marshal(config)
 		default:
 			t.Fatal("opened the destination after its script changed")
 			return nil, errors.New("unexpected resource")
 		}
 	}}
-	d := historicalRootDestination{Assets: a, Namespace: wantNamespace, Script: wantConfig}
+	d := historicalRootDestination{Assets: a, Intent: benchmarkIdentity(intent), Namespace: wantNamespace, Script: wantConfig}
 	bind := func(context.Context) (historicalRootTargets, error) {
 		t.Fatal("opened the source before verifying the destination")
 		return historicalRootTargets{}, errors.New("unexpected source observation")
 	}
-	digest := strings.Repeat("b", 64)
-	proof := historicalRootArchiveProof{Run: "12345", Source: a.source, Job: "67890", Digest: digest}
 	if err := d.stage(t.Context(), c, proof, bind, nil); !errors.Is(err, errHistoricalRootStage) || seen != 0 {
 		t.Fatalf("unbound proof gave err = %v after %d requests", err, seen)
 	}
 	proof.Binding = historicalCommitment(historicalRootLookup, historicalRootPlan, proof.Run, proof.Source, proof.Job, proof.Digest)
-	if err := d.stage(t.Context(), c, proof, bind, nil); !errors.Is(err, errHistoricalRootStage) || seen != 2 {
+	if err := d.stage(t.Context(), c, proof, bind, nil); !errors.Is(err, errHistoricalRootStage) || seen != 1 {
+		t.Fatalf("changed intent gave err = %v after %d requests", err, seen)
+	}
+	valueObject(intent, "data")["binding"] = proof.Binding
+	seen = 0
+	if err := d.stage(t.Context(), c, proof, bind, nil); !errors.Is(err, errHistoricalRootStage) || seen != 3 {
 		t.Fatalf("changed script gave err = %v after %d requests", err, seen)
 	}
 }

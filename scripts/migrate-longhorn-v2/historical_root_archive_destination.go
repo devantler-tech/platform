@@ -22,10 +22,11 @@ const (
 var historicalRootArchiveReceiver string
 
 type historicalRootDestination struct {
-	Assets                        releasedV1ArchiveAssets
-	Namespace, Script, Pod, Claim benchmarkResource
-	PV, V2, Policy                benchmarkResource
-	Disks                         []cnpgRecoveryDiskBinding
+	Assets                    releasedV1ArchiveAssets
+	Intent, Namespace, Script benchmarkResource
+	Pod, Claim                benchmarkResource
+	PV, V2, Policy            benchmarkResource
+	Disks                     []cnpgRecoveryDiskBinding
 }
 
 func historicalRootReceiverConfig(a releasedV1ArchiveAssets) object {
@@ -53,11 +54,15 @@ sleep infinity
 	return pod
 }
 
-func (d historicalRootDestination) observe(ctx context.Context, c client) (recoveryCiliumDatapath, error) {
+func (d historicalRootDestination) observe(ctx context.Context, c client, proof historicalRootArchiveProof) (recoveryCiliumDatapath, error) {
 	var zero recoveryCiliumDatapath
 	a := d.Assets
 	if c.context != "admin@prod" || a.capacity != historicalRootArchiveCapacity ||
-		!validBenchmarkOwner(a.run, a.source) || !inventoryTarget.MatchString(a.node) {
+		!validBenchmarkOwner(a.run, a.source) || a.node != historicalRootArchiveWorker || !proof.valid() {
+		return zero, errHistoricalRootStage
+	}
+	intent, err := c.get(ctx, "configmap", historicalRootArchiveSystem, historicalRootArchiveIntentName, false)
+	if err != nil || benchmarkIdentity(intent) != d.Intent || !matchHistoricalRootArchiveIntent(intent, historicalRootArchiveIntent(a, proof)) {
 		return zero, errHistoricalRootStage
 	}
 	if err := c.verifyReleasedArchiveNamespace(ctx, a, d.Namespace); err != nil {
@@ -109,7 +114,7 @@ func (d historicalRootDestination) stage(ctx context.Context, c client, proof hi
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	before, err := d.observe(ctx, c)
+	before, err := d.observe(ctx, c, proof)
 	if err != nil {
 		return errHistoricalRootStage
 	}
@@ -128,7 +133,7 @@ func (d historicalRootDestination) stage(ctx context.Context, c client, proof hi
 			if err != nil {
 				return nil, errHistoricalRootStage
 			}
-			after, err := d.observe(ctx, c)
+			after, err := d.observe(ctx, c, proof)
 			if err != nil || !sameStorageCopyIsolation(before, after) {
 				return nil, errHistoricalRootStage
 			}

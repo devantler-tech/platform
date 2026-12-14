@@ -36,6 +36,8 @@ func main() {
 	var detachedVolume, detachedSnapshot string
 	var authorization error
 	switch operation {
+	case stageHistoricalRootOperation:
+		_, authorization = authorizeHistoricalRootArchive(os.Getenv)
 	case "prepare-worker":
 		authorization = authorize(os.Getenv, target)
 	case "prepare-unused-temporary-worker":
@@ -520,6 +522,15 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	if operation == stageHistoricalRootOperation {
+		input, _ := authorizeHistoricalRootArchive(os.Getenv)
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		if err := runHistoricalRootArchive(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), input); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
 	if operation == observeCNPGStreamOperation {
 		c := client{run: execute, context: "admin@prod"}
