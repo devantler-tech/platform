@@ -2,9 +2,12 @@
 # run, so three let the Engineer and the Improver of two providers overlap
 # without waiting long.
 # kagent starts a run for every due firing, so a run that outlasts its role's
-# next firing takes another worker and waits for the role's lease; a run that
-# finds no free worker waits for one. A worker holds no credential: the gateway
-# adds each Agent's own at egress.
+# next firing makes that firing take another worker and wait for the role's
+# lease. It waits ten minutes at most and then gives the worker back, so a
+# long run cannot leave the other role's runs, or the golden actor a deploy's
+# new template needs, without a worker (platform#6903). A run that finds no
+# free worker waits for one. A worker holds no credential: the gateway adds
+# each Agent's own at egress.
 apiVersion: ate.dev/v1
 kind: WorkerPool
 metadata:

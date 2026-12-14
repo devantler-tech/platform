@@ -27,16 +27,24 @@ const (
 var leaseTime = fmt.Sprintf("Second-%d", leaseLength/time.Second)
 
 // Every provider's Agent of one role shares the role's store. A run that finds
-// another run's lease waits for it, checking every leaseRetry, for the lease's
-// own length, and then fails. The store cannot say why it is still busy: a live
-// run may outlast the lease, since it renews it every two hours (keepLease);
-// live runs may have taken it one after another (a waiter has no turn); an
-// interrupted save may have left it endless, or a holder may have died after
-// renewing, since a lease lasts its length from the last renewal. Failing keeps
-// two runs from writing at once whatever the cause.
+// another run's lease waits for it, checking every leaseRetry, for leaseWait,
+// and then fails without starting its agent. The store cannot say why it is
+// still busy: a live run may outlast the lease, since it renews it every two
+// hours (keepLease); live runs may have taken it one after another (a waiter
+// has no turn); an interrupted save may have left it endless, or a holder may
+// have died after renewing, since a lease lasts its length from the last
+// renewal. Failing keeps two runs from writing at once whatever the cause.
+//
+// The wait is short because a waiting run holds one of the pool's few workers
+// for all of it (platform#6903). While one run of a role went on for hours,
+// the role's later firings each took a worker and waited, until no worker was
+// left for the other role's runs or for the golden actor a deploy's new
+// template needs, and the deploy timed out. A firing that finds its role busy
+// gives up its worker after a few minutes, which is enough for a finishing run
+// to save and release, and the role's next firing tries again.
 var (
 	leaseRetry = time.Minute
-	leaseWait  = leaseLength
+	leaseWait  = 10 * time.Minute
 	// A held lease is renewed at half its length.
 	leaseRenewal = leaseLength / 2
 )

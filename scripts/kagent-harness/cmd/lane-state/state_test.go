@@ -177,8 +177,8 @@ func TestBusyStorePreventsAgentStart(t *testing.T) {
 }
 
 // Every provider's Agent of a role shares the role's store, so a run that finds
-// another run's lease waits for it rather than failing, and then starts from
-// the state that run saved.
+// another run's lease waits a while for it rather than failing at once, and
+// then starts from the state that run saved.
 func TestBusyStoreStartsTheAgentOnceReleased(t *testing.T) {
 	shortLeaseWait(t, time.Minute)
 	store := newTestStore(t)
@@ -221,11 +221,16 @@ func TestBusyStoreStartsTheAgentOnceReleased(t *testing.T) {
 	}
 }
 
-// The wait ends when the other run's lease would have lapsed, so both come
-// from one length.
-func TestTheWaitIsTheLeaseLength(t *testing.T) {
-	if leaseTime != "Second-14400" || leaseWait != 4*time.Hour {
-		t.Fatalf("leaseTime=%s leaseWait=%s, want four hours each", leaseTime, leaseWait)
+// A waiting run holds a worker, so it waits minutes, not the length of the
+// lease it waits for: a role's long run must not let its later firings take
+// every worker (platform#6903). The wait still spans a few retries, so a run
+// that is saving as this one starts is not refused.
+func TestTheWaitIsShortAndTheLeaseIsNot(t *testing.T) {
+	if leaseTime != "Second-14400" {
+		t.Fatalf("leaseTime=%s, want four hours", leaseTime)
+	}
+	if leaseWait != 10*time.Minute || leaseWait < 3*leaseRetry {
+		t.Fatalf("leaseWait=%s leaseRetry=%s, want a ten-minute wait of several retries", leaseWait, leaseRetry)
 	}
 }
 
