@@ -1,0 +1,173 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestProtectedDownloadLifecycle(t *testing.T) {
+	for _, test := range []struct {
+		name           string
+		redirect       bool
+		badObject      bool
+		cleanupFailure bool
+	}{
+		{name: "scoped TLS fetch and exact UID retirement"},
+		{name: "blocks redirects", redirect: true},
+		{name: "blocks different object", badObject: true},
+		{name: "refuses unverified retirement", cleanupFailure: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fetches := 0
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fetches++
+				if r.Method != http.MethodGet || r.URL.Path != "/test-bucket/recovery/backups/fixture/fixture.tar.gz" {
+					t.Errorf("unexpected archive object request")
+				}
+				if test.redirect {
+					w.Header().Set("Location", "/other")
+					w.WriteHeader(http.StatusFound)
+					return
+				}
+				_, _ = io.WriteString(w, "archive fixture")
+			}))
+			defer server.Close()
+			now := time.Now().UTC()
+			expires := now.Add(10 * time.Minute)
+			value := downloadRequest{Kind: "DownloadRequest", APIVersion: "velero.io/v1"}
+			value.Metadata = identity{
+				Name: "historical-velero-123456789-archive", Namespace: "velero",
+				UID: "11111111-2222-3333-4444-555555555555", ResourceVersion: "1",
+				Labels: map[string]string{runLabel: "123456789"},
+			}
+			value.Spec.Target = downloadTarget{"BackupContents", "fixture"}
+			value.Status.Phase = "Processed"
+			value.Status.Expiration = &expires
+			object := "fixture.tar.gz"
+			if test.badObject {
+				object = "different.tar.gz"
+			}
+			value.Status.DownloadURL = "https://fixture-storage.example/test-bucket/recovery/backups/fixture/" + object +
+				"?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=fixture&X-Amz-Date=" + now.Format("20060102T150405Z") +
+				"&X-Amz-Expires=600&X-Amz-SignedHeaders=host&X-Amz-Signature=" + strings.Repeat("a", 64)
+			calls := map[string]int{}
+			kube := func(_ context.Context, input []byte, args ...string) ([]byte, error) {
+				calls[args[0]]++
+				switch args[0] {
+				case "create":
+					if args[2] != downloads {
+						t.Fatal("wrong create endpoint")
+					}
+					return nil, nil
+				case "get":
+					if args[2] != downloads+"/"+value.Metadata.Name {
+						t.Fatal("wrong request lookup")
+					}
+					return json.Marshal(value)
+				case "delete":
+					var body struct{ Preconditions struct{ UID string } }
+					if args[1] != "--raw="+downloads+"/"+value.Metadata.Name ||
+						json.Unmarshal(input, &body) != nil || body.Preconditions.UID != value.Metadata.UID {
+						t.Fatal("retirement lacked the exact object precondition")
+					}
+					if test.cleanupFailure {
+						return nil, errors.New("retirement failure fixture")
+					}
+					return nil, nil
+				case "-n":
+					if args[1] != "velero" || args[3] != "downloadrequests.velero.io" || args[4] != value.Metadata.Name {
+						t.Fatal("wrong retirement readback")
+					}
+					return nil, nil
+				default:
+					t.Fatalf("unexpected Kubernetes command %q", args[0])
+					return nil, nil
+				}
+			}
+			scope := nativeScope{}
+			scope.Backup.Metadata.Name = "fixture"
+			scope.Location.Spec.Config = map[string]string{"s3Url": "https://fixture-storage.example"}
+			scope.Location.Spec.ObjectStorage.Bucket = "test-bucket"
+			scope.Location.Spec.ObjectStorage.Prefix = "recovery"
+			client := server.Client()
+			local, err := url.Parse(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			realTransport := client.Transport
+			client.Transport = fixtureTransport(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host != "fixture-storage.example" {
+					t.Fatal("request did not bind the reviewed test origin")
+				}
+				mapped := req.Clone(req.Context())
+				mapped.URL.Host = local.Host
+				return realTransport.RoundTrip(mapped)
+			})
+			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			err = readArtifact(t.Context(), kube, client, scope, "123456789", "BackupContents", "archive", func(input io.Reader) error {
+				data, err := io.ReadAll(input)
+				if err != nil || string(data) != "archive fixture" {
+					return errors.New("wrong scoped content")
+				}
+				return nil
+			})
+			if (err != nil) != (test.redirect || test.badObject || test.cleanupFailure) {
+				t.Fatalf("unexpected result: %v", err)
+			}
+			if fetches > 1 || (test.badObject && fetches != 0) || calls["create"] != 1 || calls["delete"] != 1 {
+				t.Fatalf("scope or cleanup not enforced: %v", calls)
+			}
+		})
+	}
+}
+
+type fixtureTransport func(*http.Request) (*http.Response, error)
+
+func (f fixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestEvidenceChecksTheExactMover(t *testing.T) {
+	scope := nativeScope{Transfers: []selected{{
+		Target:   target{PVC: "claim", Namespace: "fixture", Snapshot: "snapshot"},
+		ClaimUID: "original-claim", Volume: "pvc-original", OperationID: "operation", MoverSnapshotID: "original-copy",
+	}}}
+	scope.Backup.Metadata.Name = "backup"
+	var pvc, vs, vsc resource
+	pvc.Metadata.UID = "original-claim"
+	pvc.Spec.VolumeName = "pvc-original"
+	vs.Metadata.UID = "snapshot-uid"
+	vs.Metadata.Name = "snapshot"
+	vs.Metadata.Namespace = "fixture"
+	vs.Metadata.Labels = map[string]string{"velero.io/backup-name": "backup"}
+	vs.Spec.Source.PersistentVolumeClaimName = "claim"
+	ready := true
+	vs.Status.ReadyToUse = &ready
+	vsc.Spec.VolumeSnapshotRef.Name = vs.Metadata.Name
+	vsc.Spec.VolumeSnapshotRef.Namespace = vs.Metadata.Namespace
+	vsc.Spec.VolumeSnapshotRef.UID = vs.Metadata.UID
+	vsc.Spec.Source.VolumeHandle = "pvc-original"
+	vsc.Spec.Driver = longhornDriver
+	vsc.Status.ReadyToUse = &ready
+	vsc.Status.SnapshotHandle = "snap://pvc-original/snapshot-11111111-2222-3333-4444-555555555555"
+	archive := resources{[]resource{pvc}, []resource{vs}, []resource{vsc}}
+	info := backedVolume{PVName: "pvc-original", PVCName: "claim", PVCNamespace: "fixture",
+		BackupMethod: "CSISnapshot", Result: "succeeded", SnapshotDataMoved: true}
+	info.SnapshotDataMovementInfo.Phase = "Completed"
+	info.SnapshotDataMovementInfo.UploaderType = "kopia"
+	info.SnapshotDataMovementInfo.OperationID = "operation"
+	info.SnapshotDataMovementInfo.SnapshotHandle = "original-copy"
+	if _, err := matchEvidence(archive, []backedVolume{info}, scope); err != nil {
+		t.Fatal(err)
+	}
+	info.SnapshotDataMovementInfo.SnapshotHandle = "other-copy"
+	if _, err := matchEvidence(archive, []backedVolume{info}, scope); err == nil {
+		t.Fatal("unrelated mover snapshot was accepted")
+	}
+}
