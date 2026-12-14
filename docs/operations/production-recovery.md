@@ -12,12 +12,17 @@ candidate revision and does not use the recovery check.
 
 The production lock, artifact evidence checks, rollout guards and orphaned-object check remain required. Freshness is checked at each boundary; the GitHub ref read and registry promotion are separate operations. A passing freshness check does not replace the exact published-revision convergence receipt or prove cleanup succeeded.
 
-Before it publishes, the deployment's agent handoff check (`scripts/verify-agent-flux-handoff.sh
-before-publish`) reads the Flux inventories. When the stranded revision keeps `apps` failing its health check,
-the check accepts `apps` in two states at the source revision: while it reports `HealthCheckFailed`, and while
-it retries that health check, because Flux records the inventory before either. It still refuses while a retry
-is applying, and at another revision or a stale generation. A recovery that reaches the check during the few
-seconds of a retry's apply stops before publishing, and the next attempt proceeds (#7347).
+Before publishing, `scripts/verify-flux-handoff.sh before-publish` verifies the Flux inventories against the
+signed source. If a root is briefly reconciling its already-applied revision, the check takes up to five
+inventory snapshots, two seconds apart, and requires the verified source to stay the same. A refusal identifies
+a missing root, invalid inventory, stale revision, or root that has yet to become Ready. Read back the source
+revision and root inventories, then start a fresh protected run once the relevant prerequisite is satisfied.
+
+When the stranded revision keeps `apps` failing its health check, the check accepts `apps` in two states at the
+source revision: while it reports `HealthCheckFailed`, and while it retries that health check, because Flux
+records the inventory before either. It still refuses while a retry is applying, and at another revision or a
+stale generation. A recovery that reaches the check during the few seconds of a retry's apply stops before
+publishing, and the next attempt proceeds (#7347).
 
 The same holds one layer earlier. When the stranded revision keeps `infrastructure` failing its health check,
 `apps` waits for it and never attempts that revision. The check accepts this state when
