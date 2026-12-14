@@ -10,11 +10,12 @@ says nothing about the rollout. An accepted receipt counts these in `readRetries
 as it counts dropped or timed-out public requests in `publicRetries`. A second
 failure of the same read refuses with `read_incomplete`.
 
-Each public request may use a tenth of the deadline, and at least five seconds,
-before it times out. So one stalled response cannot use the whole budget. A
-request that drops its connection, times out, or gets a 520 to 524 answer (the
-edge could not reach the cluster) is tried once more inside the shared deadline;
-any other public failure refuses at once.
+The protected deployment submits one Testkube execution after both the rollout
+and its Flux test stage are ready. The deployment job and the recovery job each
+have their own execution identity within the same GitHub Actions run attempt.
+The Testkube HTTP step budgets 90 seconds
+for its checks and up to nine seconds per transfer. It retries a dropped
+connection, timeout, or 520 to 524 edge response once inside that budget.
 
 For snapshot failures, `phase` identifies `initial_readiness` or
 `rollout_stability`. `role` names a fixed resource role or check group, and
@@ -32,13 +33,11 @@ cause of an incident. `snapshot`, `workloads`, `backends`, `routes`, and
 `readiness` describe groups when no narrower completed result exists.
 
 Public-response failures use `phase: public_contract` and their fixed endpoint
-role and failure class. A public failure also reports `publicStartedAfterSeconds`,
-the seconds the verifier had used when that public pass began, and `attempt`, the
-snapshot pair it ran on. A large value means the readiness wait used the budget;
-a small one means the public requests did. A public failure observed against a moving snapshot pair
-is discarded. `changed` retains only the verifier's field names when a pair
-moved; no object values, resource identities, response bodies, addresses, or
-credentials appear in diagnostics.
+role and failure class. `publicStartedAfterSeconds` gives the seconds spent
+before the verifier requested Testkube. Use `testkubeExecution` to find the test
+logs and result artifact. The deployment refuses a changed rollout even when
+Testkube passes. Its `changed` field identifies which observations differed,
+using fixed role and field names.
 
 Read the receipt from the protected deployment job. Investigate the named check
 through the authorized read-only evidence path before attempting another
