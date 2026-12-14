@@ -16,12 +16,13 @@ else
   [[ $# == 0 ]]
 fi
 fixture=$(mktemp -d "$fixture_root/recovery-transport.XXXXXXXX")
-listener='' peer='' ssh_listener='' signer=''
+listener='' peer='' ssh_listener='' signer='' issuer_signer=''
 cleanup() {
   if [[ -n "$peer" ]]; then kill "$peer" 2>/dev/null || true; fi
   if [[ -n "$listener" ]]; then kill "$listener" 2>/dev/null || true; fi
   if [[ -n "$ssh_listener" ]]; then kill "$ssh_listener" 2>/dev/null || true; fi
   if [[ -n "$signer" ]]; then kill "$signer" 2>/dev/null || true; fi
+  if [[ -n "$issuer_signer" ]]; then kill "$issuer_signer" 2>/dev/null || true; fi
   rm -rf -- "$fixture"
 }
 trap cleanup EXIT
@@ -35,6 +36,41 @@ wait_for() {
   return 1
 }
 
+issue_fixture_certificates() {
+  local issuer_fingerprint caller_fingerprint result enrollment
+  local helper="$examples/issue-trigger-certificate.sh"
+  mkdir -- "$fixture/issued"
+  issuer_fingerprint=$(ssh-keygen -l -E sha256 -f "$fixture/issuer.pub" | awk '{print $2}')
+  caller_fingerprint=$(ssh-keygen -l -E sha256 -f "$fixture/caller.pub" | awk '{print $2}')
+  jq -n --arg issuer "$issuer_fingerprint" --arg caller "$caller_fingerprint" \
+    '{issuer_fingerprint:$issuer,caller_fingerprint:$caller,caller_ipv4:"10.76.0.3"}' >"$fixture/enrollment.json"
+  jq '.caller_ipv4 = "10.76.0.4"' "$fixture/enrollment.json" >"$fixture/other-source.json"
+
+  /usr/bin/ssh-agent -D -a "$fixture/issuer.sock" >"$fixture/issuer.log" 2>&1 &
+  issuer_signer=$!
+  wait_for -S "$fixture/issuer.sock"
+  SSH_AUTH_SOCK="$fixture/issuer.sock" ssh-add -q -k "$fixture/issuer"
+  rm -- "$fixture/issuer"
+  if result=$(SSH_AUTH_SOCK="$fixture/issuer.sock" bash "$helper" "$fixture/issuer.pub" "$fixture/issuer.pub" \
+    "$fixture/enrollment.json" "$fixture/issued/rejected.pub" 2>&1); then exit 1; fi
+  [[ "$result" == 'RECOVERY_TRIGGER_CERT=REFUSED reason=caller_key' && ! -e "$fixture/issued/rejected.pub" ]]
+  if result=$(SSH_AUTH_SOCK="$fixture/absent.sock" bash "$helper" "$fixture/issuer.pub" "$fixture/caller.pub" \
+    "$fixture/enrollment.json" "$fixture/issued/rejected.pub" 2>&1); then exit 1; fi
+  [[ "$result" == 'RECOVERY_TRIGGER_CERT=REFUSED reason=signer' && ! -e "$fixture/issued/rejected.pub" ]]
+  for enrollment in other-source enrollment; do
+    result=$(SSH_AUTH_SOCK="$fixture/issuer.sock" bash "$helper" "$fixture/issuer.pub" "$fixture/caller.pub" \
+      "$fixture/$enrollment.json" "$fixture/issued/candidate.pub")
+    [[ "$result" == 'RECOVERY_TRIGGER_CERT=ISSUED' ]]
+    if [[ "$enrollment" == other-source ]]; then
+      cp "$fixture/issued/candidate.pub" "$fixture/wrong-source-cert.pub"
+    fi
+  done
+  mv "$fixture/issued/candidate.pub" "$fixture/caller-cert.pub"
+  kill "$issuer_signer"
+  wait "$issuer_signer" 2>/dev/null || true
+  issuer_signer=''
+}
+
 configure_ssh() {
   local ssh_user ssh_uid ssh_shell key
   IFS=: read -r ssh_user _ ssh_uid _ _ _ ssh_shell < <(getent passwd "${SUDO_USER:-1000}")
@@ -43,17 +79,16 @@ configure_ssh() {
   chmod 0711 "$fixture"
   chown "$ssh_uid" "$fixture/request.sock"
   chmod 0600 "$fixture/request.sock"
-  printf 'recovery-fixture\n' >"$fixture/principals"
+  printf 'platform-recovery-trigger\n' >"$fixture/principals"
   chmod 0644 "$fixture/principals" "$fixture/agent-session.sh"
   for key in host issuer caller; do
     ssh-keygen -q -t ed25519 -N '' -f "$fixture/$key"
   done
   ssh-keygen -q -s "$fixture/issuer" -I wrong -n other-fixture -V -1m:+5m "$fixture/caller.pub"
   mv "$fixture/caller-cert.pub" "$fixture/wrong-cert.pub"
-  ssh-keygen -q -s "$fixture/issuer" -I expired -n recovery-fixture -V -10m:-5m "$fixture/caller.pub"
+  ssh-keygen -q -s "$fixture/issuer" -I expired -n platform-recovery-trigger -V -10m:-5m "$fixture/caller.pub"
   mv "$fixture/caller-cert.pub" "$fixture/expired-cert.pub"
-  ssh-keygen -q -s "$fixture/issuer" -I recovery -n recovery-fixture -V -1m:+5m "$fixture/caller.pub"
-  rm -- "$fixture/issuer"
+  issue_fixture_certificates
   printf 'platform-recovery %s\n' "$(<"$fixture/host.pub")" >"$fixture/known_hosts"
   printf 'platform-recovery %s\n' "$(<"$fixture/issuer.pub")" >"$fixture/wrong_known_hosts"
 
@@ -148,7 +183,7 @@ if [[ "$wireguard" == yes ]]; then
   configure_ssh
   ssh_refuses -o "UserKnownHostsFile=$fixture/wrong_known_hosts"
   grep -Fq 'Host key verification failed' "$fixture/ssh.stderr"
-  for certificate in wrong expired; do
+  for certificate in wrong expired wrong-source; do
     # Use the same signer with only the candidate certificate available.
     mv "$fixture/caller-cert.pub" "$fixture/valid-cert.pub"
     cp "$fixture/$certificate-cert.pub" "$fixture/caller-cert.pub"

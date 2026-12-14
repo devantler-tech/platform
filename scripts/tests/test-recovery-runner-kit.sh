@@ -65,6 +65,9 @@ done
 diff -qr --no-dereference -- "$host" "$temp/second-host"
 diff -qr --no-dereference -- "$destination/scripts" "$host/opt/platform-recovery/scripts"
 examples="$destination/docs/dr/examples/independent-recovery"
+[[ -f "$examples/issue-trigger-certificate.sh" &&
+  ! -e "$host/etc/platform-recovery/issue-trigger-certificate.sh" &&
+  ! -e "$host/opt/platform-recovery/scripts/issue-trigger-certificate.sh" ]]
 ssh -G -F "$examples/agent-ssh.conf" platform-recovery >"$temp/client"
 for option in 'hostname runner.invalid' 'hostkeyalias platform-recovery' \
   'userknownhostsfile /etc/platform-recovery-agent/known_hosts' 'identityfile /etc/platform-recovery-agent/trigger.pub' \

@@ -59,10 +59,10 @@ cutover stays with the separate incident procedure.
 The [OpenSSH example](examples/independent-recovery/agent-sshd.conf) and
 [forced command](examples/independent-recovery/agent-session.sh) relay the
 digest to an independent Linux worker supervised by systemd. Bind SSH to
-the approved private interface and pin its host key on the caller. Use
-an independently managed SSH certificate issuer and a short-lived machine
-principal in `/etc/platform-recovery/agent.principals`. The caller host
-keeps its machine key outside the agent. SSH disables forwarding and
+the approved private interface and pin its host key on the caller. Trust the
+dedicated independent issuer's public key and install the single
+`platform-recovery-trigger` principal in `/etc/platform-recovery/agent.principals`.
+The caller host keeps its machine key outside the agent. SSH disables forwarding and
 terminal access and clears the command environment. [OpenSSH server options](https://man.openbsd.org/sshd_config)
 
 Install the kit's [client profile](examples/independent-recovery/agent-ssh.conf)
@@ -87,6 +87,44 @@ interactive prompts, agent forwarding and connection reuse. An authentication
 or transport failure produces a nonzero exit. If it arrives without a runner
 receipt, replay the same digest when the route and credential service are
 available. [OpenSSH client options](https://man.openbsd.org/ssh_config)
+
+### Issue the caller's short-lived certificate
+
+Approve the caller public key fingerprint, its WireGuard address and the
+dedicated issuer key fingerprint together. Keep the approved enrollment and
+the issuer's signing socket under independent operator custody. The caller
+controls its own signing socket. The issuer verifies the enrolled public
+keys before signing, and the runner checks the signed source address against
+the caller's tunnel address.
+
+Use the [native OpenSSH issuance helper](examples/independent-recovery/issue-trigger-certificate.sh)
+from the approved offline kit on the issuer host. Set `SSH_AUTH_SOCK` to the
+dedicated, authorized issuer socket. Use a mode-`0700` directory on tmpfs for
+the issued certificate. The enrollment JSON uses these fields.
+
+```json
+{
+  "issuer_fingerprint": "<approved SSH SHA256 fingerprint>",
+  "caller_fingerprint": "<approved SSH SHA256 fingerprint>",
+  "caller_ipv4": "<approved WireGuard IPv4 address>"
+}
+```
+
+```sh
+bash docs/dr/examples/independent-recovery/issue-trigger-certificate.sh \
+  "$ISSUER_PUBLIC_KEY" "$CALLER_PUBLIC_KEY" "$APPROVED_ENROLLMENT" "$VOLATILE_CERTIFICATE_PATH"
+```
+
+The helper asks the issuer socket to sign a certificate for the trigger
+principal and the enrolled IPv4 `/32`. The certificate expires five minutes
+after issuance and allows 30 seconds of clock skew at the start. The
+authorized caller host service installs only the signed public certificate
+at the client profile's volatile `CertificateFile` path. Deliver the renewal
+through the approved host-to-host channel before the agent connects. The
+agent invokes the same digest-only command and obtains neither signing socket's
+private key. The issuer can renew the certificate under the approved
+enrollment without altering recovery-stage approvals.
+[OpenSSH certificate options](https://man.openbsd.org/ssh-keygen#CERTIFICATES)
 
 ### Prepare the offline runner kit
 
@@ -665,9 +703,9 @@ iputils, jq, curl, OpenSSH, OpenBSD netcat and systemd-socket-activate.
 Run it with `sudo` from an unprivileged account with a login shell. The
 fixture creates private namespaces and keeps the synthetic keys in private
 memory-backed storage. It verifies the caller's pinned runner key and
-short-lived signer,
-rejects an expired certificate, an unapproved principal and SSH forwarding,
-and checks that the target cannot reach the trigger port. It disconnects and
+short-lived signer, rejects an expired certificate, an unapproved principal,
+a certificate for a different tunnel source and SSH forwarding, and checks
+that the target cannot reach the trigger port. It disconnects and
 replays the digest over SSH and checks that only one simulated provider
 write occurred. CI repeats this test when the transport inputs change.
 For provider acceptance, use the actual authorized caller runtime, machine

@@ -18,6 +18,7 @@ kit=platform-recovery-kit
 paths=(
   docs/dr/{crypto-custody,independent-recovery,openbao,runbook,velero-cnpg}.md
   docs/dr/examples/independent-recovery/{agent-session.sh,agent-ssh.conf,agent-sshd.conf,platform-recovery.socket,platform-recovery@.service}
+  docs/dr/examples/independent-recovery/issue-trigger-certificate.sh
   docs/dr/examples/independent-recovery/{runner-sysusers.conf,runner-tmpfiles.conf}
   docs/dr/examples/independent-recovery/{recovery-gateway.nft,registry-reader.yaml,registry-writer.yaml,runner-imds.nft,runner-session.sh}
   scripts/{acquire-recovery-archive,bootstrap-recovery-target,dispatch-recovery,issue-recovery-target-credentials}.sh
