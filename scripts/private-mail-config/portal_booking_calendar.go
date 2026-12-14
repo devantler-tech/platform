@@ -1,16 +1,83 @@
 package main
 
-import "context"
+import (
+	"context"
+	"reflect"
+	"time"
+)
 
 const calendarCapability = "urn:ietf:params:jmap:calendars"
 const bookingFreeBusyRight = "mayReadFreeBusy"
 
+// Stalwart reports this past period as unavailable only while the caller can
+// read the principal's availability. It has no appointment or event behind it.
+const bookingAccessProofStart = "2026-01-19T02:00:00Z"
+const bookingAccessProofDuration = 15 * time.Minute
+
+// The same Copenhagen working hours apply each week. Existing mailbox hours
+// are either identical or left to the account owner. The recovery server is
+// local to bootstrap, so no other account client can edit during initialization.
+func (m management) reconcileBookingWorkingHours(ctx context.Context, owner string) error {
+	if !jmapIDPattern.MatchString(owner) {
+		return errConfiguration
+	}
+	desired := map[string]any{
+		"enable": true, "timeZone": "Europe/Copenhagen",
+		"slots": map[string]any{
+			"0": map[string]any{
+				"days":  map[string]any{"monday": true, "tuesday": true, "wednesday": true, "thursday": true, "friday": true},
+				"start": "16:30", "end": "21:00",
+			},
+			"1": map[string]any{
+				"days":  map[string]any{"saturday": true, "sunday": true},
+				"start": "09:00", "end": "21:00",
+			},
+		},
+	}
+	before, err := m.bookingWorkingHours(ctx, owner)
+	if err != nil || reflect.DeepEqual(before, desired) {
+		return err
+	}
+	empty := map[string]any{"enable": false, "timeZone": nil, "slots": map[string]any{}}
+	if !reflect.DeepEqual(before, empty) {
+		return errConfiguration
+	}
+	updated, err := m.call(ctx, "CalendarSettings", "set", map[string]any{
+		"accountId": owner,
+		"update":    map[string]any{"singleton": map[string]any{"workingHours": desired}},
+	})
+	if err != nil || updated["accountId"] != owner || updated["notUpdated"] != nil ||
+		!reflect.DeepEqual(updated["updated"], map[string]any{"singleton": nil}) {
+		return errConfiguration
+	}
+	after, err := m.bookingWorkingHours(ctx, owner)
+	if err != nil || !reflect.DeepEqual(after, desired) {
+		return errConfiguration
+	}
+	return nil
+}
+
+func (m management) bookingWorkingHours(ctx context.Context, owner string) (any, error) {
+	response, err := m.call(ctx, "CalendarSettings", "get", map[string]any{
+		"accountId": owner, "ids": []string{"singleton"}, "properties": []string{"workingHours"},
+	})
+	if err != nil || response["accountId"] != owner {
+		return nil, errConfiguration
+	}
+	list, err := bookingEnrollmentList(response)
+	if err != nil || len(list) != 1 {
+		return nil, errConfiguration
+	}
+	settings, ok := list[0].(map[string]any)
+	if !ok || settings["id"] != "singleton" {
+		return nil, errConfiguration
+	}
+	return settings["workingHours"], nil
+}
+
 // reconcileBookingAvailability patches only the booking principal's rights on
 // the approved calendar. It leaves concurrent edits and unrelated shares alone.
 func (m management) reconcileBookingAvailability(ctx context.Context, owner, booking, calendar string) error {
-	if !jmapIDPattern.MatchString(owner) || !jmapIDPattern.MatchString(booking) || !jmapIDPattern.MatchString(calendar) || owner == booking {
-		return errConfiguration
-	}
 	state, present, err := m.bookingAvailability(ctx, owner, booking, calendar)
 	if err != nil || present {
 		return err
@@ -36,6 +103,9 @@ func (m management) reconcileBookingAvailability(ctx context.Context, owner, boo
 }
 
 func (m management) bookingAvailability(ctx context.Context, owner, booking, selected string) (state string, present bool, err error) {
+	if !jmapIDPattern.MatchString(owner) || !jmapIDPattern.MatchString(booking) || !jmapIDPattern.MatchString(selected) || owner == booking {
+		return "", false, errConfiguration
+	}
 	result, err := m.callJMAP(ctx, "Calendar/get", calendarCapability, map[string]any{
 		"accountId": owner, "properties": []string{"id", "shareWith", "isSubscribed", "includeInAvailability"},
 	})

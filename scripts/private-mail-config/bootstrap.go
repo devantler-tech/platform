@@ -125,7 +125,7 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		proof, proofErr := privateInput(inputDir, "portal-booking-proof-start", int64(len("2006-01-02T15:04:05Z")))
 		start, parseErr := time.Parse(time.RFC3339, string(proof))
 		if err == nil && jmapIDPattern.Match(raw) && proofErr == nil && parseErr == nil &&
-			start.UTC().Format(time.RFC3339) == string(proof) && start.Add(bookingMarkerDuration).Before(time.Now()) {
+			string(proof) == bookingAccessProofStart && start.Add(bookingAccessProofDuration).Before(time.Now()) {
 			bookingCalendar = string(raw)
 			bookingProofStart = start
 		}
@@ -262,8 +262,10 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		// soon as its own configuration and recovery shutdown are verified.
 		if bookingCalendar != "" {
 			owner, booking := accounts[v.Maintainer], accounts[portalBookingName]
-			*runtime.portalBookingAvailability = m.reconcileBookingAvailability(ctx, owner, booking, bookingCalendar) == nil &&
-				m.reconcileBookingMarker(ctx, owner, bookingCalendar, bookingProofStart, time.Now()) == nil
+			_, _, accessErr := m.bookingAvailability(ctx, owner, booking, bookingCalendar)
+			*runtime.portalBookingAvailability = accessErr == nil &&
+				m.reconcileBookingWorkingHours(ctx, owner) == nil &&
+				m.reconcileBookingAvailability(ctx, owner, booking, bookingCalendar) == nil
 			if *runtime.portalBookingAvailability && runtime.portalBookingEnrollmentDir != "" {
 				*runtime.portalBookingEnrollmentWritten = m.enrollPortalBooking(ctx, runtime.portalBookingEnrollmentDir,
 					v.webHostname, v.Domain, owner, booking, bookingProofStart) == nil

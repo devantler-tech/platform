@@ -165,12 +165,12 @@ other_calendar=$(calendar_as maintainer "$owner_password" "$create_other" | jq -
 create_other_event=$(jq -nc --arg id "$owner_id" --arg calendar "$other_calendar" '
   [["CalendarEvent/set",{accountId:$id,create:{other:{
     "@type":"Event",uid:"unshared-event@example.test",title:"Unshared synthetic event",
-    calendarIds:{($calendar):true},start:"2026-01-19T14:05:00",duration:"PT15M",timeZone:"Etc/UTC",freeBusyStatus:"busy"
+    calendarIds:{($calendar):true},start:"2026-01-19T16:05:00",duration:"PT15M",timeZone:"Etc/UTC",freeBusyStatus:"busy"
   }}},"other-event"]]')
 calendar_as maintainer "$owner_password" "$create_other_event" |
   jq -e '.methodResponses[0][1].created.other.id | type == "string"' >/dev/null
 printf '%s' "$calendar_id" >"$scratch/inputs/portal-booking-source-calendar"
-printf '%s' 2026-01-19T13:05:00Z >"$scratch/inputs/portal-booking-proof-start"
+printf '%s' 2026-01-19T02:00:00Z >"$scratch/inputs/portal-booking-proof-start"
 mkdir "$scratch/tmp/booking-enrollment"
 stop
 setup "${native_args[@]}" --portal-booking-account --oidc-issuer=https://dex.example.test \
@@ -179,7 +179,7 @@ setup "${native_args[@]}" --portal-booking-account --oidc-issuer=https://dex.exa
 grep -Fxq 'PORTAL_BOOKING_ENROLLMENT=STAGED' "$scratch/setup.log" || fail 'native booking enrollment did not stage a credential'
 jq -erj --arg owner "$owner_id" --arg booking "$booking_id" '
   select(.origin=="https://stalwart.example.test" and .accountId==$booking and .principalId==$owner and
-    .accessProofStart=="2026-01-19T13:05:00Z" and .accessProofEnd=="2026-01-19T13:20:00Z") |
+    .accessProofStart=="2026-01-19T02:00:00Z" and .accessProofEnd=="2026-01-19T02:15:00Z") |
   .password | select(startswith("app_"))
 ' "$scratch/tmp/booking-enrollment/verification.json" >"$scratch/tmp/booking-app-password"
 serve
@@ -200,16 +200,23 @@ client_curl portal-booking "$scratch/tmp/booking-app-password" --header 'Content
   jq -e '(.methodResponses[0][0] == "Principal/getAvailability") and
     ([.methodResponses[1:][] | .[0] == "error" and .[1].type == "forbidden"] | length == 2 and all)' >/dev/null
 booking_calendar_access=$(jq -nc --arg id "$booking_id" --arg owner "$owner_id" '
-  [["Principal/getAvailability",{accountId:$id,id:$owner,utcStart:"2026-01-19T13:00:00Z",utcEnd:"2026-01-19T15:00:00Z",showDetails:true},"busy"],
+  [["Principal/getAvailability",{accountId:$id,id:$owner,utcStart:"2026-01-19T02:00:00Z",utcEnd:"2026-01-19T02:15:00Z",showDetails:false},"proof"],
+   ["Principal/getAvailability",{accountId:$id,id:$owner,utcStart:"2026-01-19T16:00:00Z",utcEnd:"2026-01-19T18:00:00Z",showDetails:false},"window"],
    ["CalendarEvent/query",{accountId:$owner,limit:10},"foreign"]]')
 calendar_as portal-booking "$scratch/tmp/booking-app-password" "$booking_calendar_access" |
   jq -e '(.methodResponses[0] | .[0]=="Principal/getAvailability" and
-       (.[1].list | length==1 and .[0].utcStart=="2026-01-19T13:05:00Z" and .[0].utcEnd=="2026-01-19T13:20:00Z" and
-        .[0].accountId==null and .[0].event==null)) and
-    (.methodResponses[1] | (.[0]=="error" and (.[1].type=="accountNotFound" or .[1].type=="forbidden")) or
+       (.[1].list | length==1 and .[0].utcStart=="2026-01-19T02:00:00Z" and .[0].utcEnd=="2026-01-19T02:15:00Z" and
+        .[0].busyStatus=="unavailable" and .[0].accountId==null and .[0].event==null)) and
+    (.methodResponses[1] | .[0]=="Principal/getAvailability" and .[1].list==[]) and
+    (.methodResponses[2] | (.[0]=="error" and (.[1].type=="accountNotFound" or .[1].type=="forbidden")) or
                          (.[0]=="CalendarEvent/query" and .[1].ids==[]))' >/dev/null ||
-  fail 'the booking account did not see exactly the shared busy interval with no event access'
-echo 'PASS: portal booking sees only busy periods on the selected calendar'
+  fail 'the booking account did not see working hours independently of unshared events'
+source_events=$(jq -nc --arg id "$owner_id" --arg calendar "$calendar_id" '
+  [["CalendarEvent/query",{accountId:$id,filter:{inCalendar:$calendar},limit:1},"source"]]')
+calendar_as maintainer "$owner_password" "$source_events" |
+  jq -e '.methodResponses[0] | .[0]=="CalendarEvent/query" and .[1].ids==[]' >/dev/null ||
+  fail 'availability verification created an event on its read-only calendar'
+echo 'PASS: portal booking verifies access from working hours with an empty source calendar'
 booking_collection=$(jq -er '
   .ownedCalendar | select(.=="/dav/cal/portal-booking@example.test/stored-booking/")
 ' "$scratch/tmp/booking-enrollment/verification.json")
@@ -235,6 +242,16 @@ deleted_status=$(booking_dav --request DELETE --header "If-Match: $booking_tag" 
 [ "$(booking_dav --output /dev/null --write-out '%{http_code}')" = 404 ] ||
   fail 'the cancelled appointment is still present'
 echo 'PASS: portal booking can create, read and cancel an appointment in its own calendar'
+
+revoke_booking=$(jq -nc --arg owner "$owner_id" --arg booking "$booking_id" --arg calendar "$calendar_id" '
+  [["Calendar/set",{accountId:$owner,update:{($calendar):{("shareWith/"+$booking):null}}},"revoke"]]')
+calendar_as maintainer "$owner_password" "$revoke_booking" |
+  jq -e --arg calendar "$calendar_id" '.methodResponses[0][1].updated | has($calendar)' >/dev/null ||
+  fail 'the fixture could not revoke the selected availability grant'
+calendar_as portal-booking "$scratch/tmp/booking-app-password" "$booking_calendar_access" |
+  jq -e '.methodResponses[0] | .[0]=="Principal/getAvailability" and .[1].list==[]' >/dev/null ||
+  fail 'a revoked grant still supplied the working hours proof'
+echo 'PASS: revoking the selected share removes the working hours proof'
 
 local_password_status=$(local_mail_session agents "$scratch/inputs/agent-password")
 case "$local_password_status" in

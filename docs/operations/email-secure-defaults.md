@@ -443,6 +443,12 @@ sender list and mailbox details in the approved private configuration.
 
 ## Recover portal booking enrollment
 
+The initializer uses the company mailbox’s Copenhagen working hours for
+availability verification. It configures the approved weekday and weekend
+schedule when the mailbox has no working hours, and leaves a different schedule
+for the owner to resolve. The verification reads a fixed period outside those
+hours. Appointment and verification events belong in the dedicated booking calendar.
+
 Keep the same private enrollment directory for a retry. The pending journal records
 the exact attempt before issuance and holds the receipt after Stalwart returns it.
 A retry with a receipt checks the stored credential and publishes the projection

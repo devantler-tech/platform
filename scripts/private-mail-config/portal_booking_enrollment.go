@@ -63,7 +63,7 @@ func (m management) enrollPortalBooking(ctx context.Context, dir, host, domain, 
 	projection := bookingProjection{
 		Origin: "https://" + host, OwnedCalendar: href, AccountID: booking, PrincipalID: owner, Username: username,
 		AccessProofStart: start.UTC().Format(time.RFC3339),
-		AccessProofEnd:   start.Add(bookingMarkerDuration).UTC().Format(time.RFC3339),
+		AccessProofEnd:   start.Add(bookingAccessProofDuration).UTC().Format(time.RFC3339),
 	}
 	attempt, err := readBookingEnrollment(dir, projection)
 	if err != nil {
