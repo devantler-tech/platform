@@ -795,19 +795,6 @@ spec:
                 echo "If that copy exists, copy its repository-password field to secret/infrastructure/velero/repo as vault-admin, without printing it; the next run of this Job then removes the old copy."
               fi
 
-              # --- 1g. Retire Crossview's generated credentials ---
-              # Crossview, its retained database and their storage were deleted
-              # by the explicit retirement (#2496), so nothing can need these
-              # credentials any more. Their PushSecrets never delete the remote
-              # copies, so destroy every version plus the metadata here.
-              # Deleting absent metadata succeeds, so a later run is a no-op;
-              # any other error fails the Job (set -e) instead of reading as
-              # "already retired".
-              for retired in apps/crossview/db apps/crossview/app apps/crossview/admin; do
-                echo "Retiring secret/$retired..."
-                bao kv metadata delete -mount=secret "$retired"
-              done
-
               # --- 1h. Give the recovery bucket credential its own key (create-only) ---
               # vault-snapshot-r2 reads the credential of the bucket that holds
               # OpenBao's snapshots from secret/recovery/r2-credential, through
@@ -901,10 +888,6 @@ spec:
                 capabilities = ["read"]
               }
               POLICY
-
-              # Crossview was removed from the platform; drop its retired read
-              # policy. Deleting an absent policy succeeds, so re-runs are no-ops.
-              bao policy delete app-crossview-readonly
 
               bao policy write infra-oidc-readonly - <<'POLICY'
               path "secret/data/infrastructure/oidc/*" {
@@ -1313,6 +1296,12 @@ spec:
               path "sys/policies/acl/infra-aws-readonly" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/infra-cloudflare-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-cloudflare-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/infra-email-aliases-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1401,6 +1390,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/portal-stalwart-calendar-seed" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/cloudflare" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/email-drift-check" {

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+policy=$GITHUB_BROKER_SMOKE_POLICY_PATH
 umask 077
 scratch=$(mktemp -d)
 api=https://api.github.com
 repository=devantler-tech/platform
-policy=.github/chainguard/github-broker-smoke.sts.yaml
 broker="https://sts.platform.devantler.tech/sts/exchange?scope=$repository"
 body="$scratch/response"
 installation="$scratch/installation-header"

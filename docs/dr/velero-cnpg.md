@@ -8,7 +8,7 @@ contents, and Postgres data.
 
 ## Architecture
 
-```
+```text
  ┌─────────────────────────────┐   ┌─────────────────────────────┐
  │ R2 recovery bucket          │   │ R2 shared bucket            │
  │ (r2_recovery_bucket)        │   │ (r2_bucket)                 │

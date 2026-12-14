@@ -108,7 +108,7 @@ automatically.
 
 ## Authentication flow
 
-```
+```text
 kubectl get pods
       │
       ▼
