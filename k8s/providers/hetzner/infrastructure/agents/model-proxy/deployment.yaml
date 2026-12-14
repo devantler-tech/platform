@@ -132,7 +132,9 @@ spec:
             - name: anthropic
               containerPort: 8081
               protocol: TCP
-          # Both listeners belong to the same Envoy, so one port tells whether it serves.
+            - name: github-upstream
+              containerPort: 8082
+              protocol: TCP
           readinessProbe:
             tcpSocket:
               port: openai

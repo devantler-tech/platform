@@ -148,9 +148,9 @@ shared AgentTemplate claude-api | holds 'the API template uses another model, co
 for role in agentic-engineer agent-improver; do
   # shellcheck disable=SC2016 # $state is a jq argument.
   shared Agent "${role}-claude-api" |
-    holds "the API ${role} reaches something other than GitHub, the cluster view and its role's store" '
+    holds "the API ${role} reaches something other than GitHub, the opt-in upstream route, the cluster view and its role's store" '
       (.spec | keys == ["egressPolicyRefs", "harnessRef", "template"])
-      and .spec.egressPolicyRefs == [{"name": "github"}, {"name": "cluster-reader"}, {"name": $state}]
+      and .spec.egressPolicyRefs == [{"name": "github"}, {"name": "cluster-reader"}, {"name": $state}, {"name": "github-upstream"}]
     ' --arg state "${role}-lane-store"
 done
 # Every Agent names a template, harness and egress policies that exist, and every template's

@@ -30,6 +30,7 @@ resources:
   - policy-app-wedding-readonly.yaml
   - policy-app-world-at-ruin.yaml
   - policy-business-site-smtp-seed.yaml
+  - policy-infra-github-upstream-readonly.yaml
   - policy-openbao-replacement-observer.yaml
   - policy-umami-db-rotator.yaml
   - policy-vault-admin.yaml
@@ -45,6 +46,7 @@ resources:
   - auth-backend-role-business-site-stalwart-calendar.yaml
   - auth-backend-role-portal-stalwart-calendar-seed.yaml
   - auth-backend-role-business-site.yaml
+  - auth-backend-role-github-upstream.yaml
   - auth-backend-role-openbao-replacement-observer.yaml
   - auth-backend-role-umami-db-rotated.yaml
   - auth-backend-role-umami-db-rotator.yaml

@@ -7,4 +7,5 @@ resources:
   - config-map.yaml
   - deployment.yaml
   - service.yaml
+  - service-github-upstream.yaml
   - cilium-network-policy.yaml

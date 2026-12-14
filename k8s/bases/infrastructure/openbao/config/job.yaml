@@ -842,6 +842,25 @@ spec:
                 echo "WARNING: the recovery bucket credential could not be copied to secret/$recovery_key; the next run tries again."
               fi
 
+              # --- 1i. Seed a placeholder kagent upstream PAT (only if absent) ---
+              # The kagent Agents' opt-in upstream GitHub route reads the
+              # `devantler` PAT from this key, through the `github-upstream`
+              # SecretStore (providers/hetzner/apps/agent-github-upstream). Seeded
+              # as a PLACEHOLDER only while the key is absent, so its ExternalSecret
+              # still syncs and `apps` stays healthy; GitHub rejects the
+              # placeholder, so the route fails closed until the maintainer
+              # writes the real token with `bao kv put`. `-cas=0` writes only
+              # while the key does not exist, so a real token is never replaced.
+              upstream_pat_key=infrastructure/github/classic-personal-access-tokens/kagent-upstream
+              if bao kv metadata get -mount=secret "$upstream_pat_key" >/dev/null 2>&1; then
+                echo "Upstream PAT already present at secret/$upstream_pat_key (leaving as-is)."
+              elif bao kv put -mount=secret -cas=0 "$upstream_pat_key" \
+                token="REPLACE_WITH_DEVANTLER_UPSTREAM_PAT" >/dev/null 2>&1; then
+                echo "Seeded a placeholder upstream PAT at secret/$upstream_pat_key."
+              else
+                echo "WARNING: could not seed a placeholder at secret/$upstream_pat_key; the next run tries again."
+              fi
+
               # --- 2. Enable Kubernetes auth ---
               if ! bao auth list -format=json | grep -q '"kubernetes/"'; then
                 echo "Enabling Kubernetes auth method..."
@@ -1337,6 +1356,12 @@ spec:
               path "sys/policies/acl/infra-github-broker" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/infra-github-upstream-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-github-upstream-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/infra-healthchecks-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1410,6 +1435,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/github-broker" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/github-upstream" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/healthchecks" {

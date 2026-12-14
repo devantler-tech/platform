@@ -331,7 +331,9 @@ func recoveryCopyStep(t *testing.T, source string) string {
 			script = c.Command[2]
 		}
 	}
-	match := regexp.MustCompile(`(?s)\n(# --- 1h\. .*?)\n# --- 2\. `).FindStringSubmatch(script)
+	// End at the next step header, whatever its number, so a later step never
+	// runs inside the copy step and answers for it.
+	match := regexp.MustCompile(`(?s)\n(# --- 1h\. .*?)\n# --- [0-9]+[a-z]*\. `).FindStringSubmatch(script)
 	if len(match) != 2 || strings.Count(match[1], "${r2_recovery_credential}") != 1 {
 		t.Fatal("the vault-config Job has no recovery credential copy step")
 	}
