@@ -23,7 +23,9 @@ org_label() { printf '%s' "$1"; }
 assert_bilingual_guidance() {
   jq -e '
     (.loginText.description | contains("Log ind"))
-    and (.selectAccountText.description | contains("Vælg en konto"))
+    and (.selectAccountText.otherUser == "Use another account / Brug en anden konto")
+    and (.selectAccountText.description | contains("For GitHub or another email address, choose Use another account.")
+      and contains("Vælg Brug en anden konto for at bruge GitHub eller en anden e-mailadresse."))
     and (.passwordText.description | contains("Indtast din adgangskode"))
     and (.initPasswordText.description | contains("koden fra din e-mail"))
     and (.passwordResetDoneText.description | contains("Tjek din e-mail"))

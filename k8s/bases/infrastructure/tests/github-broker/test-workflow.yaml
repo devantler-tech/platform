@@ -25,6 +25,8 @@ spec:
     env:
       - name: TESTED_REVISION
         value: "{{ config.revision }}"
+      - name: GITHUB_BROKER_SMOKE_POLICY_PATH
+        value: .github/chainguard/github-broker-smoke.sts.yaml
     securityContext:
       runAsNonRoot: true
       allowPrivilegeEscalation: false

@@ -13,7 +13,7 @@ metadata:
     kustomize.toolkit.fluxcd.io/force: enabled
 spec:
   # Kubernetes stores this as a signed int32. A Failed Job can never turn
-  # healthy for the apps layer's wait, so a Job that cannot reach kagent keeps
+  # healthy for the infrastructure services stage, so a Job that cannot reach kagent keeps
   # retrying with the controller's backoff instead of failing for good.
   backoffLimit: 2147483647
   template:

@@ -20,10 +20,10 @@ spec:
     git:
       uri: https://github.com/devantler-tech/platform.git
       revision: "{{ config.revision }}"
-      paths: [tests/e2e/webapp-smoke.sh]
+      paths: [k8s/bases/apps/tests/webapp/webapp-smoke.sh]
       cone: false
   container:
-    image: docker.io/library/golang:1.26.11-bookworm@sha256:66c04b389c4b0a2e0f0d51f3a37de0109650887a321b2a3b8cd9f573d7490a01
+    image: docker.io/library/golang:1.27.4-bookworm@sha256:8c4f7ee39e95f12739404475e5be21f2be462ddeb4470eb0f88f5edbd330a375
     workingDir: /data/repo
     env:
       - name: EXPECTED_REVISION
@@ -47,7 +47,7 @@ spec:
       run:
         command: [bash, -e, -u, -o, pipefail, -c]
         args:
-          - bash tests/e2e/webapp-smoke.sh 2>&1 | tee /data/artifacts/webapp-http.log
+          - bash k8s/bases/apps/tests/webapp/webapp-smoke.sh 2>&1 | tee /data/artifacts/webapp-http.log
     - name: Collect the tested revision and HTTP results
       condition: always
       workingDir: /data/artifacts

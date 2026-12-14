@@ -16,7 +16,15 @@ approved `workflow_dispatch` workflows provide self-service. See [developer-plat
 
 - **Flux CD** — GitOps engine reconciling from OCI artifacts
 - **Kustomize** — manifest templating and overlays
-- **Cilium** — CNI and Gateway API. WireGuard wire encryption is enabled for pod-to-pod traffic in prod. Cilium authentication and its SPIRE integration are disabled while no narrowly scoped authentication policy consumes them; enabling SPIRE without a consumer causes delegated-identity subscriptions to emit continuous `no identity issued` errors. Re-enable both only alongside a narrow consumer. The platform does **not** install a blanket cluster-wide mTLS policy: Cilium ingress rules are allow rules, so an authentication rule with a semantically empty source selector would impose no allow-list and weaken namespace/application isolation. Empty forms include `fromEndpoints: [{}]` and selectors with `matchLabels: {}`, `matchExpressions: []`, or both fields empty. The Docker provider overlay also disables encryption for local/CI.
+- **Cilium** — CNI and Gateway API. WireGuard wire encryption is enabled for pod-to-pod traffic in prod.
+  Cilium authentication and its SPIRE integration are disabled while no narrowly scoped authentication policy
+  consumes them; enabling SPIRE without a consumer causes delegated-identity subscriptions to emit
+  continuous `no identity issued` errors. Re-enable both only alongside a narrow consumer. The platform
+  does **not** install a blanket cluster-wide mTLS policy: Cilium ingress rules are allow rules, so an
+  authentication rule with a semantically empty source selector would impose no allow-list and weaken
+  namespace/application isolation. Empty forms include `fromEndpoints: [{}]` and selectors with `matchLabels:
+  {}`, `matchExpressions: []`, or both fields empty. The Docker provider overlay also disables encryption for
+  local/CI.
 - **Talos Linux** — immutable Kubernetes OS
 - **KSail** — unified cluster and workload lifecycle management (Talos + Docker for local, Talos + Hetzner for prod)
 - **SOPS + Age** — secret encryption at rest (per-environment Age keys)
@@ -25,7 +33,7 @@ approved `workflow_dispatch` workflows provide self-service. See [developer-plat
 
 ## Repository Structure
 
-```
+```text
 k8s/                  # All Kubernetes manifests
   bases/              # Shared base resources (never modify directly from overlays)
     bootstrap/        # Flux post-build substitution variables (ConfigMap + SOPS secret)
@@ -87,7 +95,11 @@ The complete Go suite runs as one unpartitioned `validate-go-regressions` job,
 `go test -parallel 8 -timeout 20m ./...`, on every pull request and merge
 group. Production and the required check wait for it.
 
-The repository has static manifest checks, Go tests and linters, and MegaLinter. **Never run a cluster for maintenance.** For Go changes, run the affected packages' tests from the repository root (for example, `go test ./scripts/validate-eks-ci-role-policy`) and the relevant offline script regressions. The Go module and organization-workflow checks are in [docs/validation.md](docs/validation.md#go-checks). For manifest changes, validate with:
+The repository has static manifest checks, Go tests and linters, and MegaLinter. **Never run a cluster for
+maintenance.** For Go changes, run the affected packages' tests from the repository root (for example, `go test
+./scripts/validate-eks-ci-role-policy`) and the relevant offline script regressions. The Go module and
+organization-workflow checks are in [docs/validation.md](docs/validation.md#go-checks). For manifest changes,
+validate with:
 
 ```bash
 # Preferred when KSail is installed: schema-aware validation with Flux variable
@@ -229,9 +241,28 @@ Secrets* above and the rules under *Validate before any manifest PR* below.
 - **Draft PRs** — always create PRs as drafts.
 - **Small, focused changes** — one concern per PR.
 - **Never commit plaintext secrets** — all secrets must be SOPS-encrypted with the `.enc.yaml` suffix.
-- **Put a change in the layer that matches its scope** — edit `k8s/bases/` when it should hold for **every consumer of that resource**; add an overlay `patches/` fragment only for a genuine per-consumer difference. "Every consumer" is **not** "every cluster": much of `k8s/bases/` has a single consumer today by design, since the local Docker overlay opts *in* to apps and heavier infrastructure rather than deploying them. A shared component's canonical configuration still belongs in its base — patching it into the one provider that happens to use it today leaves the base stale for whoever opts in next. Bases are shared, not frozen: editing them is the ordinary case, not an exception — `k8s/bases/` changes in about half of all commits, far more often than the overlays it feeds. What to avoid is mutating a base to obtain a *per-overlay* result — that silently moves every other consumer with it. One question decides it: **would every consumer of this resource want the change?** If yes, the base is correct.
-- **Flux dependency order** — `bootstrap` → `infrastructure-controllers` → `infrastructure` → `apps`. Bootstrap waits for the Flux instance so upgraded CRDs are ready before the later layers are applied. The prod-only autoscaler buffer (`CapacityBuffer` in `k8s/providers/hetzner/infrastructure/overprovisioning/`) is part of the Hetzner `infrastructure` layer. Declarative GitHub org management runs as a normal **app** (`github-config`) consuming the `devantler-tech/.github` artifact, with its Crossplane provider in the `infrastructure` layer. See [the production graph](docs/architecture.md#how-the-layers-fit-together) for the test and app substages and [GitHub management](docs/github-management.md) for the tenant.
-- **File & directory naming** — kebab-case folders, one resource per file, and filenames led by the resource Kind (CR folders and `patches/` excepted — both name files by intent). Talos machine-config patches (`talos/`, `talos-local/`) also hold one document per file with intent names; only the k8s-manifest-specific rules don't apply to them. Enforced by the `naming` CI job. See [File and Directory Naming Conventions](#file-and-directory-naming-conventions) below.
+- **Put a change in the layer that matches its scope** — edit `k8s/bases/` when it should hold for **every
+  consumer of that resource**; add an overlay `patches/` fragment only for a genuine per-consumer difference.
+  "Every consumer" is **not** "every cluster": much of `k8s/bases/` has a single consumer today by design, since
+  the local Docker overlay opts *in* to apps and heavier infrastructure rather than deploying them. A shared
+  component's canonical configuration still belongs in its base — patching it into the one provider that
+  happens to use it today leaves the base stale for whoever opts in next. Bases are shared, not frozen: editing
+  them is the ordinary case, not an exception — `k8s/bases/` changes in about half of all commits, far more
+  often than the overlays it feeds. What to avoid is mutating a base to obtain a *per-overlay* result — that
+  silently moves every other consumer with it. One question decides it: **would every consumer of this resource
+  want the change?** If yes, the base is correct.
+- **Flux dependency order** — `bootstrap` → `infrastructure-controllers` → `infrastructure` → `apps`.
+  Bootstrap waits for the Flux instance so upgraded CRDs are ready before the later layers are applied. The
+  prod-only autoscaler buffer (`CapacityBuffer` in `k8s/providers/hetzner/infrastructure/overprovisioning/`) is
+  part of the Hetzner `infrastructure` layer. Declarative GitHub org management runs as a normal **app**
+  (`github-config`) consuming the `devantler-tech/.github` artifact, with its Crossplane provider in
+  the `infrastructure` layer. See [the production graph](docs/architecture.md#how-the-layers-fit-together) for
+  the test and app substages and [GitHub management](docs/github-management.md) for the tenant.
+- **File & directory naming** — kebab-case folders, one resource per file, and filenames led by the resource
+  Kind (CR folders and `patches/` excepted — both name files by intent). Talos machine-config patches
+  (`talos/`, `talos-local/`) also hold one document per file with intent names; only the k8s-manifest-specific
+  rules don't apply to them. Enforced by the `naming` CI job. See [File and Directory Naming
+  Conventions](#file-and-directory-naming-conventions) below.
 - **Every database is monitored in Coroot** — a PR that adds a CloudNativePG `Cluster` ships its Coroot Postgres integration in the same PR. That means four things:
   - the `coroot.com/postgres-scrape` annotations in `spec.inheritedMetadata`;
   - a `coroot_monitor` login in `pg_monitor`, with its generated `ExternalSecret`;
@@ -250,16 +281,31 @@ local command are in [docs/manifest-naming.md](docs/manifest-naming.md).
 
 ### Infrastructure File Structure Convention
 
-Resources under `k8s/bases/infrastructure/` are **component-folder-first**: a component's HelmRelease/HelmRepository and its own CRs live together in a folder named after the component — `controllers/<component>/` in the controller layer, and a sibling folder in the `infrastructure` layer (e.g. `gateway/`, `coroot/`, `policy-reporter/`, `vault-*/`). The central Cilium `Gateway`, its HTTP→HTTPS `HTTPRoute` and its TLS `Certificate` all live in `gateway/` and deploy to `kube-system` (the Cilium namespace).
+Resources under `k8s/bases/infrastructure/` are **component-folder-first**: a component's
+HelmRelease/HelmRepository and its own CRs live together in a folder named after the component
+— `controllers/<component>/` in the controller layer, and a sibling folder in the `infrastructure` layer
+(e.g. `gateway/`, `coroot/`, `policy-reporter/`, `vault-*/`). The central Cilium `Gateway`, its
+HTTP→HTTPS `HTTPRoute` and its TLS `Certificate` all live in `gateway/` and deploy to `kube-system` (the
+Cilium namespace).
 
 A CR is split out into its own **plural-Kind folder** only when it cannot live with its component:
 
-- **Dependency split** — the CRD ships with the controller's HelmRelease, so the CR must reconcile a layer later to avoid the CR-and-its-CRD-in-one-Kustomization deadlock: `metric-templates/` (Flagger `MetricTemplate`; see [`docs/progressive-delivery.md`](docs/progressive-delivery.md)), `tracing-policies/` (Tetragon `TracingPolicy`), the Coroot CR in `coroot/`, and `resource-graph-definitions/` (KRO, which also installs its CRD via the controller layer).
-- **Cluster-scoped / cross-cutting** — no single owning component: `cluster-policies/` (Kyverno), `deleting-policies/` (Kyverno `DeletingPolicy`), `cluster-roles/` + `cluster-role-bindings/`, `cluster-secret-stores/`, `external-secrets/` (bootstrap ExternalSecrets) and `cluster-security-exceptions/` (Kubescape). Two cross-cutting folders live outside this layer: `limit-ranges/` and `priority-classes/` in `k8s/bases/bootstrap/`, and the prod system VPAs in `k8s/providers/hetzner/infrastructure/vertical-pod-autoscalers/`.
+- **Dependency split** — the CRD ships with the controller's HelmRelease, so the CR must reconcile a layer
+  later to avoid the CR-and-its-CRD-in-one-Kustomization deadlock: `metric-templates/`
+  (Flagger `MetricTemplate`; see
+  [`docs/progressive-delivery.md`](docs/progressive-delivery.md)), `tracing-policies/`
+  (Tetragon `TracingPolicy`), the Coroot CR in `coroot/`, and `resource-graph-definitions/` (KRO, which also
+  installs its CRD via the controller layer).
+- **Cluster-scoped / cross-cutting** — no single owning component: `cluster-policies/`
+  (Kyverno), `deleting-policies/`
+  (Kyverno `DeletingPolicy`), `cluster-roles/` + `cluster-role-bindings/`, `cluster-secret-stores/`, `external-secrets/` (bootstrap ExternalSecrets) and `cluster-security-exceptions/` (Kubescape). Two cross-cutting folders live outside this layer: `limit-ranges/` and `priority-classes/` in `k8s/bases/bootstrap/`, and the prod system VPAs in `k8s/providers/hetzner/infrastructure/vertical-pod-autoscalers/`.
 
 ### Kustomization Flow
 
-The platform uses a hierarchical kustomization structure: **base** configurations in `k8s/bases/` → **provider-specific** overlays in `k8s/providers/` → **cluster-specific** overlays in `k8s/clusters/`. The cluster overlay's `cluster-meta` ConfigMap drives Kustomize `replacements:` that repoint each Flux Kustomization (`bootstrap`, `infrastructure-controllers`, `infrastructure`, `apps`) at the correct provider/cluster path.
+The platform uses a hierarchical kustomization structure: **base** configurations in `k8s/bases/`
+→ **provider-specific** overlays in `k8s/providers/` → **cluster-specific** overlays in `k8s/clusters/`. The
+cluster overlay's `cluster-meta` ConfigMap drives Kustomize `replacements:` that repoint each Flux Kustomization
+(`bootstrap`, `infrastructure-controllers`, `infrastructure`, `apps`) at the correct provider/cluster path.
 
 ## Validation Scenarios
 
@@ -339,11 +385,34 @@ add a row here.
 
 ## Maintenance
 
-Repository maintenance follows the **Agentic Engineer** contract in the [devantler-tech monorepo `AGENTS.md`](https://github.com/devantler-tech/monorepo/blob/main/AGENTS.md) and its [agent guides](https://github.com/devantler-tech/monorepo/tree/main/.claude/guides). Resolve trusted identities and the registered writer namespace from its **Trust gate** and **Writer namespaces**; use the [claim protocol](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/claim-protocol.md) and [worktree rules](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/git-and-worktrees.md) before editing. The [readiness guide](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/pr-readiness.md) governs draft promotion and user evaluation, the [merge policy](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/merge-policy.md) governs PR ownership, dependency automation and author-specific merge commands, and the [artifact conventions](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/github-artifacts.md) govern titles and disclosure. Shared rules are not redefined here. Before editing manifests, also skim the manifest-structure sections above.
+Repository maintenance follows the **Agentic Engineer** contract in the [devantler-tech
+monorepo `AGENTS.md`](https://github.com/devantler-tech/monorepo/blob/main/AGENTS.md) and its [agent
+guides](https://github.com/devantler-tech/monorepo/tree/main/.claude/guides). Resolve trusted identities and the
+registered writer namespace from its **Trust gate** and **Writer namespaces**; use the [claim
+protocol](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/claim-protocol.md) and [worktree
+rules](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/git-and-worktrees.md) before editing.
+The [readiness guide](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/pr-readiness.md)
+governs draft promotion and user evaluation, the [merge
+policy](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/merge-policy.md) governs PR
+ownership, dependency automation and author-specific merge commands, and the [artifact
+conventions](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/github-artifacts.md) govern
+titles and disclosure. Shared rules are not redefined here. Before editing manifests, also skim the
+manifest-structure sections above.
 
-**Platform evaluation** — inspect rendered output for the intended manifest effect, or use authorized read-only checks against the running cluster; after deployment, confirm the effect the same read-only way. Static checks do not prove runtime behaviour or satisfy a named provider or rollout gate. A change with no exercisable runtime surface (documentation or agent instructions) explains that in its readiness comment. Maintenance validation starts no cluster.
+**Platform evaluation** — inspect rendered output for the intended manifest effect, or use authorized
+read-only checks against the running cluster; after deployment, confirm the effect the same read-only way.
+Static checks do not prove runtime behaviour or satisfy a named provider or rollout gate. A change with no
+exercisable runtime surface (documentation or agent instructions) explains that in its readiness comment.
+Maintenance validation starts no cluster.
 
-**Validate before any manifest PR** with the commands under [Validation](#validation), and confirm each changed file appears in the validator's output rather than trusting a zero exit. CI runs the same static checks, and there is no full-cluster system test to rely on. **Never run a cluster** (no `ksail up`/create/switch/delete, no mutating `~/.kube/config`). **No file in this repo is off-limits any more — the maintainer lifted the never-modify list on 2026-07-16** (`ksail.prod.yaml` first, then `*.enc.yaml` + `.sops.yaml`). `ksail.prod.yaml` is now ordinary config: draft PR, validated, reasoning in the body — the old rule had left a one-line fix unshippable through two prod-CD outages. **The SOPS files are editable but NOT ordinary — they carry live secrets, and the failure mode is irreversible, so these rules are absolute:**
+**Validate before any manifest PR** with the commands under [Validation](#validation), and confirm each changed
+file appears in the validator's output rather than trusting a zero exit. CI runs the same static checks, and
+there is no full-cluster system test to rely on. **Never run a cluster** (no `ksail up`/create/switch/delete, no
+mutating `~/.kube/config`). **No file in this repo is off-limits any more — the maintainer lifted the
+never-modify list on 2026-07-16** (`ksail.prod.yaml` first, then `*.enc.yaml` + `.sops.yaml`). `ksail.prod.yaml`
+is now ordinary config: draft PR, validated, reasoning in the body — the old rule had left a one-line fix
+unshippable through two prod-CD outages. **The SOPS files are editable but NOT ordinary — they carry live
+secrets, and the failure mode is irreversible, so these rules are absolute:**
 - **NEVER decrypt into the session.** No `sops -d` to stdout, no `cat`/`Read` of a decrypted file, no plaintext in a command's output. Transcripts are durable: a secret that reaches one is leaked, full stop. *(Maintainer's condition, verbatim: "as long as you do not read the unencrypted files into the session".)*
 - **Edit in place with the non-printing primitives**, never a decrypt→edit→encrypt round-trip: `sops set <file> '["key"]' '"value"'` and `sops unset` change a value without emitting the document; `sops updatekeys <file>` re-encrypts to new recipients after a `.sops.yaml` change.
 - **Verify a file is still ENCRYPTED before you stage it.** It must contain a `sops:` metadata block and `ENC[AES256_GCM,` values. If either is missing it is plaintext — do NOT stage it.

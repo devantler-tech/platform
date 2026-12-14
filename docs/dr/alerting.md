@@ -294,13 +294,13 @@ It is behind GitHub SSO (oauth2-proxy, `devantler` only).
 
 ## Resource footprint (prod, approximate)
 
-| Component   | Notes                                                        |
+| Component | Notes |
 | ----------- | ------------------------------------------------------------ |
-| Coroot app  | small web app; 2 Gi state PVC                                |
-| Prometheus  | bundled TSDB, 14 d retention, 20 Gi PVC                      |
-| ClickHouse  | logs/traces/profiles store, 15 Gi PVC (+ 2 Gi keeper)        |
-| node-agent  | eBPF DaemonSet (×node), `platform-critical`                  |
-| cluster-agent / operator | lightweight controllers                         |
+| Coroot app | small web app; 2 Gi state PVC |
+| Prometheus | bundled TSDB, 14 d retention, 20 Gi PVC |
+| ClickHouse | logs/traces/profiles store, 15 Gi PVC (+ 2 Gi keeper) |
+| node-agent | eBPF DaemonSet (×node), `platform-critical` |
+| cluster-agent / operator | lightweight controllers |
 
 ClickHouse is a new stateful component versus the old stack; on the
 memory-constrained Hetzner cluster keep retention modest (`logsTTL` /

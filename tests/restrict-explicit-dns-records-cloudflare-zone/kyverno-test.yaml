@@ -1,0 +1,24 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-explicit-dns-records-cloudflare-zone
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-explicit-dns-records.yaml
+resources:
+  - resources.yaml
+variables: ../restrict-explicit-dns-records-create/values.yaml
+results:
+  # The zone's own records, exactly as devantler-tech/cloudflare declares them.
+  - policy: restrict-explicit-dns-records
+    resources:
+      - cloudflare/zone
+    kind: DNSEndpoint
+    result: pass
+  # The same records from another tenant, or under another name, are refused.
+  - policy: restrict-explicit-dns-records
+    resources:
+      - wedding-app/zone
+      - cloudflare/records
+    kind: DNSEndpoint
+    result: fail

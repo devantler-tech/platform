@@ -13,7 +13,7 @@ reconciles each one against the controller API. The Managed Resource _is_ the
 state (observed status in `.status.atProvider`); there is no Terraform and no
 separate state store.
 
-```
+```text
 devantler-tech/unifi (Crossplane Managed Resources)
    │  signed release artifact (oci://ghcr.io/devantler-tech/unifi/manifests)
    │  Flux OCIRepository (newest stable release) + Kustomization
@@ -30,13 +30,13 @@ Broadening coverage (VLANs/WLANs/firewall) and a cross-resource reference for
 
 ## Where it lives
 
-| Piece                                                                                                                                                     | Path                                               |
+| Piece | Path |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| Provider install (prod): `Provider` + `DeploymentRuntimeConfig` + `ManagedResourceActivationPolicy`                                                       | `k8s/bases/infrastructure/crossplane/` |
+| Provider install (prod): `Provider` + `DeploymentRuntimeConfig` + `ManagedResourceActivationPolicy` | `k8s/bases/infrastructure/crossplane/` |
 | Tenant (ns, SA/RBAC, netpol, namespaced `SecretStore`, `ProviderConfig`, credential + WireGuard `ExternalSecret`s, `OCIRepository`, Flux `Kustomization`) | `k8s/bases/infrastructure/tenants/unifi/` |
-| OpenBao read policy (`infra-unifi-readonly`), as a Crossplane `Policy`                                                                                    | `k8s/bases/infrastructure/openbao/infrastructure-access/` |
-| Dedicated `unifi` auth role, as a Crossplane `AuthBackendRole`                                                                                            | `k8s/bases/infrastructure/openbao/infrastructure-access/` |
-| Placeholder seeding (Job)                                                                                                                                 | `k8s/bases/infrastructure/openbao/config/job.yaml` |
+| OpenBao read policy (`infra-unifi-readonly`), as a Crossplane `Policy` | `k8s/bases/infrastructure/openbao/infrastructure-access/` |
+| Dedicated `unifi` auth role, as a Crossplane `AuthBackendRole` | `k8s/bases/infrastructure/openbao/infrastructure-access/` |
+| Placeholder seeding (Job) | `k8s/bases/infrastructure/openbao/config/job.yaml` |
 | Selected in the production infrastructure tenants | `k8s/providers/hetzner/infrastructure/tenants/kustomization.yaml` |
 
 Flux applies UniFi in `infrastructure-tenants`, after `infrastructure` installs
@@ -76,7 +76,7 @@ pulled into the `unifi` namespace by `ExternalSecret`s through the tenant's own
 `restrict-tenant-secret-stores` Kyverno policy blocks tenants from it), authorised
 by the dedicated `unifi` OpenBao auth role (only `infra-unifi-readonly`).
 
-```
+```text
 vault-config Job  ── seeds PLACEHOLDERS (only if absent) ──▶
 OpenBao  secret/infrastructure/unifi/controller   {api_key, api_url (unused placeholder)}
          secret/infrastructure/unifi/wireguard    {private_key, peer_public_key}

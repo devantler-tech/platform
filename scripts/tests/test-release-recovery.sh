@@ -30,7 +30,7 @@ cat >"$work/guard.jq" <<'JQ'
   def source: .env == {CATALOGUE_REPOSITORY:"devantler-tech/.github",CATALOGUE_SHA:"8e2dfbd3f9249b76b58234189ccbbae98d11b32b"} and
     (.run | contains("[[ \"$CATALOGUE_REPOSITORY\" == devantler-tech/.github && \"$CATALOGUE_SHA\" =~ ^[0-9a-f]{40}$ ]]")) and
     (.run | contains("env -i PATH=\"$PATH\" curl --disable")) and
-    (.run | contains("https://codeload.github.com/$CATALOGUE_REPOSITORY/tar.gz/$CATALOGUE_SHA")) and
+    (.run | contains("https://codeload.github.com/${CATALOGUE_REPOSITORY}/tar.gz/${CATALOGUE_SHA}")) and
     (.run | contains("cmd/publish-release-recovery/main.go"));
   def build: .env == {GOWORK:"off",GOFLAGS:"",GOTOOLCHAIN:"local",CGO_ENABLED:"0"} and
     (.run | contains("build -trimpath -o \"$PWD/.devantler-tech-recovery/publish-release-recovery\" ./cmd/publish-release-recovery"));
@@ -57,7 +57,7 @@ cat >"$work/guard.jq" <<'JQ'
   $s[6].id == "read-only-refusal" and $s[6].uses == null and $s[6].with == null and $s[6].shell == "bash" and
   $s[6].env == {GH_TOKEN:builtInToken,REPOSITORY:"${{ github.repository }}",DEFAULT_BRANCH:"${{ github.event.repository.default_branch }}"} and
   ($s[6].run | contains("env -i PATH=\"$PATH\" curl --disable")) and
-  ($s[6].run | contains("https://api.github.com/repos/$REPOSITORY/releases/generate-notes")) and
+  ($s[6].run | contains("https://api.github.com/repos/${REPOSITORY}/releases/generate-notes")) and
   ([$s[] | select(.env.GH_TOKEN != null) | .id] == ["read-admission","read-only-refusal"]) and
   # The writer job: only after the read job proved a missing release and a refused read-only token.
   ($p.needs == "inspect" or $p.needs == ["inspect"]) and $p["continue-on-error"] == null and $p.outputs == null and

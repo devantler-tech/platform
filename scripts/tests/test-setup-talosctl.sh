@@ -83,7 +83,7 @@ make_variant() {
   pinned_digest=$1
   variant="${test_root}/setup-talosctl-variant.sh"
   # The installer sources its download function from beside itself.
-  cp "${repo_root}/.github/scripts/release-asset-download.sh" "${test_root}/"
+  cp "${repo_root}/.github/scripts/release-asset-download.shlib" "${test_root}/"
   sed \
     -e "s|^TALOS_VERSION=.*|TALOS_VERSION=\"${test_version}\"|" \
     -e "s|^TALOSCTL_SHA256=.*|TALOSCTL_SHA256=\"${pinned_digest}\"|" \

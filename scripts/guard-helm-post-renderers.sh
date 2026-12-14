@@ -64,7 +64,7 @@
 # No cluster overlay, a directory under `clusters/` other than `base` that holds no kustomization
 # file, an overlay that names no Flux Kustomization, or a tree that renders no HelmRelease at all,
 # is exit 2 as well: a selector that matched nothing is indistinguishable from a clean tree.
-# The overlays are rendered and the charts pulled by `scripts/flux-render.lib.sh`, the library
+# The overlays are rendered and the charts pulled by `scripts/flux-render.shlib`, the library
 # the PodDisruptionBudget selector guard renders with.
 #
 # Usage: guard-helm-post-renderers.sh --flux-version 2.9.6 [--release <namespace/name>] [--base <git-revision>] [--kube-version <version> [--base-kube-version <version>]] <k8s-root>
@@ -144,8 +144,8 @@ if [ -n "$base" ]; then
   command -v git >/dev/null 2>&1 || die "git is required for --base but not installed"
 fi
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || die "cannot resolve the script directory"
-# shellcheck source=scripts/flux-render.lib.sh
-source "$script_dir/flux-render.lib.sh"
+# shellcheck source=scripts/flux-render.shlib
+source "$script_dir/flux-render.shlib"
 
 scratch="$(mktemp -d)" || die "cannot create a scratch directory"
 trap 'rm -rf "$scratch"' EXIT

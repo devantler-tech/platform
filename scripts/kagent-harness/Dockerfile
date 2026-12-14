@@ -79,7 +79,7 @@ RUN git -C /upstream apply --whitespace=error-all /tmp/native-lane.patch && \
 
 # ksail and the Flux CLI from their own release images, pinned by digest;
 # Renovate moves them. Both binaries are static, so they run on Alpine.
-FROM ghcr.io/devantler-tech/ksail:v7.217.51@sha256:e1d1d7d369d2ec704a3631298aab16c4bd37278b4ad11d238b032f099e07281a AS ksail
+FROM ghcr.io/devantler-tech/ksail:v7.218.2@sha256:6b76eb1f7094027374d38c467508e9328f16ad805125eb1bb0975f4aff99d1b5 AS ksail
 FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74ae28c2866f8a1c8dfb39d0466122f AS flux
 
 # The plugin, fetched by its exact commit. Renovate moves the commit to the

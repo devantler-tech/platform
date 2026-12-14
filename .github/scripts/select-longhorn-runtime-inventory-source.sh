@@ -10,9 +10,11 @@ refuse() {
 [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == workflow_dispatch &&
   "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_REPOSITORY:-}" == devantler-tech/platform &&
   "${GITHUB_RUN_ATTEMPT:-}" == 1 &&
-  -z "${LONGHORN_V2_NODE:-}" && -n "${GH_TOKEN:-}" &&
+  -n "${GH_TOKEN:-}" &&
   -n "${GITHUB_WORKSPACE:-}" && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]] ||
   refuse 'the confirmed first-attempt main workflow is required'
+[[ -z "${LONGHORN_V2_NODE:-}" || "${LONGHORN_V2_OPERATION:-}" == observe-retained-v2-capacity ]] ||
+  refuse 'the operation does not accept a node selector'
 case "${LONGHORN_V2_OPERATION:-}" in
   inventory-v1-runtime | observe-fleetdm-mysql-v2)
     [[ -z "${LONGHORN_V2_DATABASE:-}" && "${LONGHORN_V2_CONFIRM:-}" == "$LONGHORN_V2_OPERATION" ]] ||
@@ -25,6 +27,11 @@ case "${LONGHORN_V2_OPERATION:-}" in
       "${LONGHORN_V2_CONFIRM:-}" == "$LONGHORN_V2_OPERATION:$LONGHORN_V2_DATABASE" ]] ||
       refuse 'the exact database proof observation is required'
     observation_input=scripts/resolve-prod-convergence
+    ;;
+  observe-retained-v2-capacity)
+    [[ "${LONGHORN_V2_NODE:-}" == temporary-v2-1 && -z "${LONGHORN_V2_DATABASE:-}" &&
+      "${LONGHORN_V2_CONFIRM:-}" == observe-retained-v2-capacity:temporary-v2-1 ]] ||
+      refuse 'the exact retained disk observation is required'
     ;;
   observe-v2-database-stream-recovery)
     [[ "${LONGHORN_V2_DATABASE:-}" =~ ^(substrate-db|kagent-db)$ &&
@@ -113,6 +120,13 @@ if [[ "$LONGHORN_V2_OPERATION" == resume-fleetdm-mysql-v2 ]]; then
 else
   storage_inputs=()
   case "$LONGHORN_V2_OPERATION" in
+    observe-retained-v2-capacity)
+      storage_inputs=(scripts/resolve-prod-convergence ksail.prod.yaml talos
+        k8s/clusters/base k8s/clusters/prod k8s/bases/infrastructure/cluster-policies
+        k8s/bases/infrastructure/controllers/longhorn k8s/bases/components/longhorn-platform-runtime
+        k8s/bases/components/longhorn-v2-only
+        k8s/providers/hetzner/infrastructure)
+      ;;
     stage-rustfs-v2 | observe-rustfs-v2)
       storage_inputs=(scripts/resolve-prod-convergence ksail.prod.yaml
         k8s/clusters/prod k8s/bases/infrastructure/substrate k8s/providers/hetzner/infrastructure)
@@ -141,7 +155,7 @@ else
   esac
   checkout_git diff --quiet --no-ext-diff "$original" "$current" -- \
     .github/workflows/prepare-longhorn-v2-node.yaml \
-    .github/scripts/select-longhorn-runtime-inventory-source.sh .github/scripts/setup-talosctl.sh .github/scripts/release-asset-download.sh \
+    .github/scripts/select-longhorn-runtime-inventory-source.sh .github/scripts/setup-talosctl.sh .github/scripts/release-asset-download.shlib \
     scripts/verify-prod-recovery-source.sh \
     scripts/use-prod-stable-api-endpoint.sh \
     scripts/migrate-longhorn-v2 internal vendor go.mod go.sum go.work go.work.sum ${observation_input:+"$observation_input"} \
