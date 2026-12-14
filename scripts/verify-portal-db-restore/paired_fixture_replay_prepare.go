@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -20,11 +21,10 @@ const (
 var fixtureJournalBucket = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
 
 type fixtureReplayJournal struct {
-	Account     string `json:"account"`
-	Bucket      string `json:"bucket"`
-	Namespace   string `json:"namespace"`
-	Access      string `json:"accessKeyId"`
-	Secret      string `json:"secretAccessKey"`
+	Account   string `json:"account"`
+	Bucket    string `json:"bucket"`
+	Namespace string `json:"namespace"`
+	pairedFixtureJournalCredential
 	IndexKey    string `json:"indexKey"`
 	EnvelopeKey string `json:"envelopeKey"`
 }
@@ -55,7 +55,7 @@ func readFixtureReplayJournal(root *os.Root, run, scope string) (fixtureReplayJo
 	raw, err := pairedFixtureSeedBytes(root, fixtureReplayJournalFile)
 	var journal fixtureReplayJournal
 	if err != nil || !readPairedRestoreInput(bytes.NewReader(raw), &journal) || !journal.matchesScope(run, scope) ||
-		!validFixtureJournalCredential(journal.Access) || !validFixtureJournalCredential(journal.Secret) ||
+		!journal.valid(time.Now()) ||
 		!validFixtureJournalKey(journal.IndexKey) || !validFixtureJournalKey(journal.EnvelopeKey) ||
 		strings.EqualFold(journal.IndexKey, journal.EnvelopeKey) {
 		return fixtureReplayJournal{}, refusal{"fixture-replay-journal-scope"}

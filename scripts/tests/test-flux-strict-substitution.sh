@@ -15,8 +15,8 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
 # shellcheck source-path=SCRIPTDIR
-# shellcheck source=../flux-render.lib.sh
-. "${root_dir}/scripts/flux-render.lib.sh"
+# shellcheck source=../flux-render.shlib
+. "${root_dir}/scripts/flux-render.shlib"
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2

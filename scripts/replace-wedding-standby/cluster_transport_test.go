@@ -234,8 +234,8 @@ func TestInvalidClusterResponseReportsOnlyEnvelopeShape(t *testing.T) {
 			snapshot := clusterResponse()
 			_, config := transportFixture(t, func(w http.ResponseWriter, r *http.Request) {
 				patches.Add(1)
-				if r.Method != http.MethodPatch || r.URL.Path != clusterAPIPath || r.URL.RawQuery != "dryRun=All&fieldManager="+fieldManager {
-					t.Error("diagnostic changed its non-persisting scope")
+				if r.Method != http.MethodPatch || r.URL.Path != clusterAPIPath || r.URL.RawQuery != "fieldManager="+fieldManager {
+					t.Error("conditional patch changed its recovery scope")
 				}
 				_, _ = io.Copy(io.Discard, r.Body)
 				if test.truncated {
@@ -244,10 +244,7 @@ func TestInvalidClusterResponseReportsOnlyEnvelopeShape(t *testing.T) {
 				w.WriteHeader(http.StatusUnprocessableEntity)
 				_, _ = io.WriteString(w, test.body)
 			})
-			command := configuredCommand(t, config, &fallback)
-			c := client{command: func(ctx context.Context, args []string, body []byte) ([]byte, error) {
-				return command(ctx, append(args, "--dry-run=server"), body)
-			}}
+			c := client{command: configuredCommand(t, config, &fallback)}
 			err := c.patch(context.Background(), "cluster", snapshot, pausePatch(snapshot, str(snapshot, "status", "currentPrimary")))
 			if err == nil || err.Error() != "conditional patch failed (reason="+test.want+"); no retry or cleanup write" || patches.Load() != 1 || fallback.Load() != 0 {
 				t.Fatalf("category or single-request contract failed: error=%v patches=%d fallback=%d", err, patches.Load(), fallback.Load())
@@ -321,24 +318,31 @@ func TestProtectedConfigRefusesUnboundedOrMalformedExport(t *testing.T) {
 	}
 }
 
-// TestClusterTransportDryRunAndScope keeps diagnostics non-persisting and scoped.
-func TestClusterTransportDryRunAndScope(t *testing.T) {
+// TestClusterTransportScopesRequests keeps the protected transport on the expected request.
+func TestClusterTransportScopesRequests(t *testing.T) {
 	var requests, fallback atomic.Int32
 	snapshot := clusterResponse()
 	patch := transportJSON(t, pausePatch(snapshot, str(snapshot, "status", "currentPrimary")))
 	_, config := transportFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		body, _ := io.ReadAll(r.Body)
-		if r.Method != "PATCH" || r.URL.Path != clusterAPIPath || r.URL.RawQuery != "dryRun=All&fieldManager="+fieldManager || string(body) != string(patch) {
-			t.Error("dry-run request lost its exact non-persisting patch contract")
+		if r.Method != "PATCH" || r.URL.Path != clusterAPIPath || r.URL.RawQuery != "fieldManager="+fieldManager || string(body) != string(patch) {
+			t.Error("recovery request lost its exact conditional patch contract")
 		}
 		_ = json.NewEncoder(w).Encode(snapshot)
 	})
 	command := configuredCommand(t, config, &fallback)
-	if _, err := command(context.Background(), append(patchArgs("cluster", snapshot), "--dry-run=server"), patch); err != nil {
-		t.Fatal("fixed server-side dry run failed")
+	if _, err := command(context.Background(), patchArgs("cluster", snapshot), patch); err != nil {
+		t.Fatal("guarded recovery patch failed")
 	}
-	for _, args := range [][]string{{"delete", "cluster.postgresql.cnpg.io", clusterName}, {"patch", "cluster", clusterName}, {"get", "clusters.postgresql.cnpg.io"}, {"get", "cluster.postgresql.cnpg.io", "other"}, append(patchArgs("cluster", snapshot), "--dry-run=client")} {
+	for _, args := range [][]string{
+		{"delete", "cluster.postgresql.cnpg.io", clusterName},
+		{"patch", "cluster", clusterName},
+		{"get", "clusters.postgresql.cnpg.io"},
+		{"get", "cluster.postgresql.cnpg.io", "other"},
+		append(patchArgs("cluster", snapshot), "--dry-run=client"),
+		append(patchArgs("cluster", snapshot), "--dry-run=server"),
+	} {
 		if _, err := command(context.Background(), args, patch); err == nil {
 			t.Fatal("unsupported Cluster operation accepted")
 		}
@@ -456,7 +460,7 @@ func TestProtectedTransportWiring(t *testing.T) {
 	}
 	source := string(data)
 	gate := strings.Index(source, "contextName := \"oidc@prod\"")
-	transport := strings.Index(source, "if *quarantine && (*execute || *diagnose) {")
+	transport := strings.Index(source, "if *quarantine && *execute {")
 	proof := strings.Index(source, "c.source = func(ctx context.Context) error {")
 	if gate < 0 || transport < gate || proof < transport || !strings.Contains(source[transport:proof], "protectedClusterCommand(ctx, c.command)") || !strings.Contains(source[transport:proof], "defer closeTransport()") {
 		t.Fatal("persistent transport escaped protected completed-join dispatch or initialization order")

@@ -103,7 +103,7 @@ jobs:
               next
             }
             /^ADD --checksum=sha256:[^ ]+ https:\/\/github\.com\/stalwartlabs\/spam-filter\/releases\// {
-              print "ADD --checksum=" rules[2] " https://github.com/stalwartlabs/spam-filter/releases/download/v" rules[1] "/spam-filter-rules.json.gz /spam-filter-rules.json.gz"
+              printf "ADD --checksum=%s https://%s/stalwartlabs/spam-filter/releases/download/v%s/spam-filter-rules.json.gz /spam-filter-rules.json.gz\n", rules[2], "github.com", rules[1]
               rules_count++
               next
             }
