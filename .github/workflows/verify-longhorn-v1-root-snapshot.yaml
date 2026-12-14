@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   verify:
+    name: Compare retained snapshot replicas
     runs-on: ubuntu-latest
     environment: prod
     timeout-minutes: 30
