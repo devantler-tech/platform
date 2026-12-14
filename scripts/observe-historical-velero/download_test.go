@@ -18,14 +18,18 @@ func TestProtectedDownloadLifecycle(t *testing.T) {
 		name           string
 		redirect       bool
 		badObject      bool
+		cancelOnCreate bool
 		cleanupFailure bool
 	}{
 		{name: "scoped TLS fetch and exact UID retirement"},
 		{name: "blocks redirects", redirect: true},
 		{name: "blocks different object", badObject: true},
+		{name: "cancellation after create still retires the request", cancelOnCreate: true},
 		{name: "refuses unverified retirement", cleanupFailure: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			fetches := 0
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				fetches++
@@ -59,20 +63,30 @@ func TestProtectedDownloadLifecycle(t *testing.T) {
 				"?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=fixture&X-Amz-Date=" + now.Format("20060102T150405Z") +
 				"&X-Amz-Expires=600&X-Amz-SignedHeaders=host&X-Amz-Signature=" + strings.Repeat("a", 64)
 			calls := map[string]int{}
-			kube := func(_ context.Context, input []byte, args ...string) ([]byte, error) {
+			kube := func(callContext context.Context, input []byte, args ...string) ([]byte, error) {
 				calls[args[0]]++
 				switch args[0] {
 				case "create":
 					if args[2] != downloads {
 						t.Fatal("wrong create endpoint")
 					}
+					if test.cancelOnCreate {
+						cancel()
+						return nil, ctx.Err()
+					}
 					return nil, nil
 				case "get":
 					if args[2] != downloads+"/"+value.Metadata.Name {
 						t.Fatal("wrong request lookup")
 					}
+					if err := callContext.Err(); err != nil {
+						return nil, err
+					}
 					return json.Marshal(value)
 				case "delete":
+					if callContext.Err() != nil {
+						t.Fatal("cleanup reused the cancelled operation context")
+					}
 					var body struct{ Preconditions struct{ UID string } }
 					if args[1] != "--raw="+downloads+"/"+value.Metadata.Name ||
 						json.Unmarshal(input, &body) != nil || body.Preconditions.UID != value.Metadata.UID {
@@ -112,17 +126,17 @@ func TestProtectedDownloadLifecycle(t *testing.T) {
 				return realTransport.RoundTrip(mapped)
 			})
 			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-			err = readArtifact(t.Context(), kube, client, scope, "123456789", "BackupContents", "archive", func(input io.Reader) error {
+			err = readArtifact(ctx, kube, client, scope, "123456789", "BackupContents", "archive", func(input io.Reader) error {
 				data, err := io.ReadAll(input)
 				if err != nil || string(data) != "archive fixture" {
 					return errors.New("wrong scoped content")
 				}
 				return nil
 			})
-			if (err != nil) != (test.redirect || test.badObject || test.cleanupFailure) {
+			if (err != nil) != (test.redirect || test.badObject || test.cleanupFailure || test.cancelOnCreate) {
 				t.Fatalf("unexpected result: %v", err)
 			}
-			if fetches > 1 || (test.badObject && fetches != 0) || calls["create"] != 1 || calls["delete"] != 1 {
+			if fetches > 1 || ((test.badObject || test.cancelOnCreate) && fetches != 0) || calls["create"] != 1 || calls["delete"] != 1 {
 				t.Fatalf("scope or cleanup not enforced: %v", calls)
 			}
 		})

@@ -54,6 +54,7 @@ type backedVolume struct {
 }
 
 type observation struct {
+	SourceSHA       string         `json:"sourceSHA"`
 	BackupName      string         `json:"backupName"`
 	BackupUID       string         `json:"backupUID"`
 	Expiration      time.Time      `json:"expiration"`
@@ -71,6 +72,9 @@ func ownedRequest(found downloadRequest, name, run string, requested downloadTar
 }
 
 func openDownloadRequest(ctx context.Context, call kubeCall, name, run string, target downloadTarget) (downloadRequest, error) {
+	if ctx.Err() != nil {
+		return downloadRequest{}, errors.New("download was cancelled before it started")
+	}
 	manifest := map[string]any{
 		"apiVersion": "velero.io/v1", "kind": "DownloadRequest",
 		"metadata": map[string]any{"name": name, "namespace": "velero", "labels": map[string]string{runLabel: run}},
@@ -79,7 +83,11 @@ func openDownloadRequest(ctx context.Context, call kubeCall, name, run string, t
 	raw, _ := json.Marshal(manifest)
 	// Recover an ambiguous create by reading the same run-owned object. Never issue a second create.
 	_, createErr := call(ctx, raw, "create", "--raw", downloads, "-f", "-")
-	request, err := kubeRead[downloadRequest](ctx, call, downloads+"/"+name)
+	// A cancellation can arrive after the API has stored the request. Obtain
+	// its identity under a bounded cleanup context so the caller can retire it.
+	lookup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 18*time.Second)
+	defer cancel()
+	request, err := kubeRead[downloadRequest](lookup, call, downloads+"/"+name)
 	if err != nil || !ownedRequest(request, name, run, target) {
 		if createErr != nil {
 			return downloadRequest{}, errors.New("download creation could not be verified")

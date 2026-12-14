@@ -12,9 +12,11 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/devantler-tech/platform/internal/strictjson"
@@ -27,6 +29,7 @@ const longhornDriver = "driver.longhorn.io"
 
 var uuid = regexp.MustCompile(`^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
 var sha256Hex = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var sourceSHA = regexp.MustCompile(`^[a-f0-9]{40}$`)
 var runIDPattern = regexp.MustCompile(`^[1-9][0-9]{8,18}$`)
 
 type kubeCall func(context.Context, []byte, ...string) ([]byte, error)
@@ -293,22 +296,27 @@ func verifyTransfer(ctx context.Context, call kubeCall, parent backup, upload da
 }
 
 func main() {
+	source := os.Getenv("GITHUB_SHA")
 	if os.Getenv("GITHUB_REPOSITORY") != "devantler-tech/platform" || os.Getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" ||
 		os.Getenv("GITHUB_REF") != "refs/heads/main" || os.Getenv("GITHUB_RUN_ATTEMPT") != "1" ||
 		os.Getenv("GITHUB_WORKFLOW_REF") != "devantler-tech/platform/.github/workflows/observe-historical-velero.yaml@refs/heads/main" ||
-		os.Getenv("PROD_OPERATION") != program || !runIDPattern.MatchString(os.Getenv("GITHUB_RUN_ID")) {
+		os.Getenv("PROD_OPERATION") != program || !runIDPattern.MatchString(os.Getenv("GITHUB_RUN_ID")) ||
+		!sourceSHA.MatchString(source) {
 		refuse(errors.New("this operation requires its guarded main workflow"))
 	}
 	request, err := parseArgs(os.Args[1:])
 	if err != nil {
 		refuse(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	signalContext, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(signalContext, 4*time.Minute)
 	defer cancel()
 	result, err := observe(ctx, kubeCommand, request, os.Getenv("GITHUB_RUN_ID"))
 	if err != nil {
 		refuse(err)
 	}
+	result.SourceSHA = source
 	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 		refuse(errors.New("cannot write scoped archive evidence"))
 	}
