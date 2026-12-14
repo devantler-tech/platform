@@ -1,0 +1,40 @@
+---
+apiVersion: builtin
+kind: AnnotationsTransformer
+metadata:
+  name: protect-github-credentials-during-flux-handoff
+annotations:
+  kustomize.toolkit.fluxcd.io/prune: disabled
+# Flux skips updates to the create-only destination Secret. Its metadata is
+# protected separately by the reviewed production operation.
+fieldSpecs:
+  - kind: CiliumNetworkPolicy
+    path: metadata/annotations
+    create: true
+  - kind: ExternalSecret
+    path: metadata/annotations
+    create: true
+  - kind: HTTPRoute
+    path: metadata/annotations
+    create: true
+  - kind: NetworkPolicy
+    path: metadata/annotations
+    create: true
+  - kind: PodDisruptionBudget
+    path: metadata/annotations
+    create: true
+  - kind: Role
+    path: metadata/annotations
+    create: true
+  - kind: RoleBinding
+    path: metadata/annotations
+    create: true
+  - kind: SecretStore
+    path: metadata/annotations
+    create: true
+  - kind: Service
+    path: metadata/annotations
+    create: true
+  - kind: ServiceAccount
+    path: metadata/annotations
+    create: true

@@ -15,19 +15,30 @@ func TestFluxStagesWaitForEarlierPhases(t *testing.T) {
 					t.Errorf("missing required Flux stage flux-system/%s", name)
 				}
 			}
+			const operations = "flux-system/infrastructure-operations"
+			if direct, exists := dependencies[operations]; exists {
+				if fluxPrerequisites(dependencies, "flux-system/apps")[operations] {
+					t.Errorf("apps must reconcile while %s is unavailable", operations)
+				}
+				if len(direct) != 1 || direct[0] != "flux-system/infrastructure-services" {
+					t.Errorf("%s must wait for infrastructure-services", operations)
+				}
+			}
 
+			for stage, direct := range dependencies {
+				for _, dependency := range direct {
+					if _, exists := dependencies[dependency]; !exists {
+						t.Errorf("Flux stage %s depends on missing stage %s", stage, dependency)
+					}
+				}
+				if fluxPrerequisites(dependencies, stage)[stage] {
+					t.Errorf("Flux stage %s participates in a dependency cycle", stage)
+				}
+			}
 			var earlier []string
 			for _, phase := range phases {
 				for _, stage := range phase {
-					for _, dependency := range dependencies[stage] {
-						if _, exists := dependencies[dependency]; !exists {
-							t.Errorf("Flux stage %s depends on missing stage %s", stage, dependency)
-						}
-					}
 					prerequisites := fluxPrerequisites(dependencies, stage)
-					if prerequisites[stage] {
-						t.Errorf("Flux stage %s participates in a dependency cycle", stage)
-					}
 					for _, required := range earlier {
 						if !prerequisites[required] {
 							t.Errorf("Flux stage %s must wait for %s", stage, required)
@@ -82,6 +93,9 @@ func renderedFluxStages(t *testing.T, cluster string) (map[string][]string, [4][
 		stage := namespace + "/" + name
 
 		switch {
+		case name == "bootstrap-tests", name == "infrastructure-controllers-tests",
+			name == "infrastructure-tests", name == "apps-tests", name == "infrastructure-operations":
+			// These stages depend on serving layers without gating later phases.
 		case name == "bootstrap" || strings.HasPrefix(name, "bootstrap-"):
 			phases[0] = append(phases[0], stage)
 		case name == "infrastructure-controllers":

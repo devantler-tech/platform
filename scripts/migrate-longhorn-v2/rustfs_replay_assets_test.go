@@ -25,6 +25,28 @@ func rustFSReplayFixtureScope() rustFSReplayScope {
 	}
 }
 
+func TestRustFSReplaySizesScratchFromTheQualifiedExpandedBackup(t *testing.T) {
+	const run = "12345678901"
+	helper := "docker.io/velero/velero@sha256:" + strings.Repeat("a", 64)
+	scope := rustFSReplayFixtureScope()
+	scope.Backup.Bytes = 11 << 30
+	if _, err := rustFSReplayAssets(run, scope, helper); err == nil {
+		t.Fatal("an 11 GiB archive was accepted without a qualified expanded claim")
+	}
+	scope.ExpandedClaimCapacity = "20Gi"
+	assets, err := rustFSReplayAssets(run, scope, helper)
+	if err != nil {
+		t.Fatalf("the qualified expanded archive was refused: %v", err)
+	}
+	if storage := text(assets.claim, "spec", "resources", "requests", "storage"); storage != "13Gi" {
+		t.Fatalf("restore scratch request is %q, want 13Gi", storage)
+	}
+	scope.Backup.Bytes = (20 << 30) + 1
+	if _, err := rustFSReplayAssets(run, scope, helper); err == nil {
+		t.Fatal("an archive larger than the expanded claim was accepted")
+	}
+}
+
 func TestRustFSReplayAssetsRestoreOnlyTheScopedDataPod(t *testing.T) {
 	const run = "12345678901"
 	const hash = "b9c9b9797f"

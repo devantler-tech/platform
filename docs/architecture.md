@@ -47,7 +47,7 @@ Use the provider overlay for a difference specific to that environment.
 | Device management (FleetDM) | [Fleet server](../k8s/bases/infrastructure/fleetdm) | [Storage and operator access](../k8s/providers/hetzner/infrastructure/fleetdm) | `infrastructure`. [Server setup](../k8s/bases/infrastructure/fleetdm/README.md) |
 | Business-site | [Application deployment](https://github.com/devantler-tech/business-site/tree/main/deploy) · [Bookkeeper](https://github.com/devantler-tech/business-site/tree/main/deploy/bookkeeper) | [Tenant and production inputs](../k8s/bases/apps/tenants/business-site) · [Practice workspace](../k8s/bases/apps/tenants/business-site/practice) | `apps`. [Tenant onboarding](TENANTS.md) |
 | Customer sign-in | [ZITADEL and customer Dex](../k8s/bases/apps/customer-identity) | [Database placement and storage](../k8s/providers/hetzner/apps/customer-identity) | `apps`. [Customer branding](brand.md) |
-| GitHub credentials | [Broker resources](../k8s/bases/apps/github-credentials) · [Broker and token refreshers](../k8s/bases/apps/github-credentials/runtime) | [Production runtime selection](../k8s/providers/hetzner/apps/operations) | `apps` prepares the broker resources and `apps-operations` starts the broker and refreshers. [GitHub management](github-management.md) |
+| GitHub credentials | [Broker resources](../k8s/bases/infrastructure/github-credentials) · [Broker and token refreshers](../k8s/bases/infrastructure/github-credentials/runtime) | [Production broker configuration](../k8s/providers/hetzner/infrastructure/github-credentials) | `infrastructure-operations` owns the broker and refreshers after infrastructure services are ready. [GitHub management](github-management.md) |
 | Infrastructure tenants | [Base tenant registrations](../k8s/bases/infrastructure/tenants/) | [Tenant selection](../k8s/providers/hetzner/infrastructure/tenants/) | `infrastructure-tenants`. [Tenant ordering](TENANTS.md#where-tenants-live) |
 | Tenant apps | [Shared app registrations](../k8s/bases/apps/tenants/) | [Production tenants](../k8s/providers/hetzner/apps/tenants/) | `apps` registers the tenant. The tenant repository owns its application manifests. [Tenant onboarding](TENANTS.md) |
 
@@ -195,19 +195,25 @@ graph TB
   infra["infrastructure"]
   apps["apps"]
   subgraph production["Production only"]
+    bootstrapTests["bootstrap-tests"]
+    controllersTests["infrastructure-controllers-tests"]
+    infraTests["infrastructure-tests"]
     infraTenants["infrastructure-tenants"]
     services["infrastructure-services"]
     appTests["apps-tests"]
-    operations["apps-operations"]
+    operations["infrastructure-operations"]
   end
 
   controllers -- "depends on" --> bootstrap
   infra -- "depends on" --> controllers
+  bootstrapTests -- "depends on" --> bootstrap
+  controllersTests -- "depends on" --> controllers
+  infraTests -- "depends on" --> infra
   infraTenants -- "depends on" --> infra
   services -- "depends on" --> infraTenants
   apps -- "depends on" --> services
   appTests -- "depends on" --> apps
-  operations -- "depends on" --> apps
+  operations -- "depends on" --> services
 ```
 
 The controllers, infrastructure, and apps layers have matching folders under
@@ -227,9 +233,10 @@ stores before it registers tenants and their access policies. The infrastructure
 services stage configures platform-owned services once their providers and
 tenant-supplied credentials are ready. That stage starts Testkube after
 `infrastructure` completes its authenticated database check. The `apps`
-stage deploys end-user services. The `apps-tests` stage waits for those services
-before applying their end-to-end workflows.
-`apps-operations` runs the GitHub broker and refreshers and reports platform
+stage deploys end-user services. Each production layer has a test stage that
+waits for its deployment. Only `apps-tests` currently applies a production
+TestWorkflow. [Production tests](../tests/testkube/README.md#production-tests)
+`infrastructure-operations` runs the GitHub broker and refreshers and reports platform
 health outside the deployment gate. Guarded storage operations read provider
 and database health directly on the authenticated revision.
 

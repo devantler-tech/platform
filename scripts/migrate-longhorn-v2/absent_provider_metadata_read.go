@@ -56,6 +56,11 @@ func readAbsentProviderMetadataGraph(ctx context.Context, c client, target strin
 			return graph, err
 		}
 	}
+	return readProviderMetadataGraph(ctx, c, namespace, claimName, nil)
+}
+
+func readProviderMetadataGraph(ctx context.Context, c client, namespace, claimName string, historicalJob func(object) bool) (absentProviderMetadataGraph, error) {
+	var graph absentProviderMetadataGraph
 	var err error
 	graph.claim, err = c.get(ctx, "persistentvolumeclaim", namespace, claimName, true)
 	if err != nil {
@@ -69,11 +74,11 @@ func readAbsentProviderMetadataGraph(ctx context.Context, c client, target strin
 	if err != nil {
 		return graph, err
 	}
-	graph.podSpecs, err = readAbsentProviderConsumers(ctx, c, namespace)
+	graph.podSpecs, err = readAbsentProviderConsumers(ctx, c, namespace, historicalJob)
 	return graph, err
 }
 
-func readAbsentProviderConsumers(ctx context.Context, c client, namespace string) ([]object, error) {
+func readAbsentProviderConsumers(ctx context.Context, c client, namespace string, historicalJob func(object) bool) ([]object, error) {
 	var specs []object
 	for _, workload := range []struct {
 		kind string
@@ -97,6 +102,9 @@ func readAbsentProviderConsumers(ctx context.Context, c client, namespace string
 			if spec == nil || text(resource, "metadata", "namespace") != namespace {
 				return nil, errAbsentProviderMetadata
 			}
+			if workload.kind == "jobs" && historicalJob != nil && historicalJob(resource) {
+				continue
+			}
 			specs = append(specs, spec)
 		}
 	}
@@ -104,18 +112,23 @@ func readAbsentProviderConsumers(ctx context.Context, c client, namespace string
 }
 
 func verifyReplacementSnapshotArchive(ctx context.Context, c client) error {
+	_, err := readReplacementSnapshotArchive(ctx, c)
+	return err
+}
+
+func readReplacementSnapshotArchive(ctx context.Context, c client) (object, error) {
 	const namespace = "openbao"
 	const archive = "vault-snapshots-recovery-v2"
 	cron, err := c.get(ctx, "cronjob", namespace, "vault-snapshot", false)
 	if err != nil || !recoveredNativeObject(cron, "batch/v1", "CronJob", namespace) ||
 		value(cron, "spec", "suspend") == true ||
 		!snapshotWritesToArchive(valueObject(cron, "spec", "jobTemplate", "spec", "template"), archive) {
-		return errAbsentProviderMetadata
+		return nil, errAbsentProviderMetadata
 	}
 	claim, err := c.get(ctx, "persistentvolumeclaim", namespace, archive, false)
 	if err != nil || !recoveredNativeObject(claim, "v1", "PersistentVolumeClaim", namespace) ||
 		text(claim, "spec", "storageClassName") != "longhorn-v2" || text(claim, "status", "phase") != "Bound" {
-		return errAbsentProviderMetadata
+		return nil, errAbsentProviderMetadata
 	}
 	pv, err := c.get(ctx, "persistentvolume", "", text(claim, "spec", "volumeName"), false)
 	if err != nil || !recoveredNativeObject(pv, "v1", "PersistentVolume", "") ||
@@ -123,7 +136,7 @@ func verifyReplacementSnapshotArchive(ctx context.Context, c client) error {
 		text(pv, "spec", "claimRef", "namespace") != namespace ||
 		text(pv, "spec", "claimRef", "name") != archive || text(pv, "spec", "claimRef", "uid") != text(claim, "metadata", "uid") ||
 		text(pv, "spec", "csi", "driver") != "driver.longhorn.io" || text(pv, "spec", "persistentVolumeReclaimPolicy") != "Retain" {
-		return errAbsentProviderMetadata
+		return nil, errAbsentProviderMetadata
 	}
 	volume, err := c.get(ctx, "volumes.longhorn.io", "longhorn-system", text(pv, "spec", "csi", "volumeHandle"), false)
 	if err != nil || !recoveredNativeObject(volume, "longhorn.io/v1beta2", "Volume", "longhorn-system") ||
@@ -131,7 +144,7 @@ func verifyReplacementSnapshotArchive(ctx context.Context, c client) error {
 		text(volume, "status", "kubernetesStatus", "pvcName") != archive ||
 		text(volume, "status", "kubernetesStatus", "pvName") != text(pv, "metadata", "name") ||
 		text(volume, "status", "kubernetesStatus", "namespace") != namespace {
-		return errAbsentProviderMetadata
+		return nil, errAbsentProviderMetadata
 	}
 	// A job that predates any part of the current binding could have written
 	// to a predecessor using the same Kubernetes names.
@@ -139,7 +152,7 @@ func verifyReplacementSnapshotArchive(ctx context.Context, c client) error {
 	for _, resource := range []object{claim, pv, volume} {
 		created, err := time.Parse(time.RFC3339, text(resource, "metadata", "creationTimestamp"))
 		if err != nil {
-			return errAbsentProviderMetadata
+			return nil, errAbsentProviderMetadata
 		}
 		if created.After(boundAfter) {
 			boundAfter = created
@@ -147,26 +160,30 @@ func verifyReplacementSnapshotArchive(ctx context.Context, c client) error {
 	}
 	jobs, err := c.list(ctx, "jobs", namespace)
 	if err != nil || !recoveredStorageInventory(jobs, "batch/v1", "Job", namespace) {
-		return errAbsentProviderMetadata
+		return nil, errAbsentProviderMetadata
 	}
 	now := time.Now()
 	for _, job := range jobs {
 		if completedReplacementSnapshot(job, cron, archive, boundAfter, now) {
-			return nil
+			return cron, nil
 		}
 	}
-	return errAbsentProviderMetadata
+	return nil, errAbsentProviderMetadata
 }
 
-func completedReplacementSnapshot(job, cron object, archive string, boundAfter, now time.Time) bool {
+func snapshotCronOwnsJob(job, cron object) bool {
 	owners, _ := value(job, "metadata", "ownerReferences").([]any)
 	if !recoveredNativeObject(job, "batch/v1", "Job", text(cron, "metadata", "namespace")) || len(owners) != 1 {
 		return false
 	}
 	owner, _ := owners[0].(object)
-	if text(owner, "apiVersion") != "batch/v1" || text(owner, "kind") != "CronJob" ||
-		text(owner, "name") != text(cron, "metadata", "name") || text(owner, "uid") != text(cron, "metadata", "uid") ||
-		value(owner, "controller") != true {
+	return text(owner, "apiVersion") == "batch/v1" && text(owner, "kind") == "CronJob" &&
+		text(owner, "name") == text(cron, "metadata", "name") && text(owner, "uid") == text(cron, "metadata", "uid") &&
+		value(owner, "controller") == true
+}
+
+func completedReplacementSnapshot(job, cron object, archive string, boundAfter, now time.Time) bool {
+	if !snapshotCronOwnsJob(job, cron) {
 		return false
 	}
 	status := valueObject(job, "status")
