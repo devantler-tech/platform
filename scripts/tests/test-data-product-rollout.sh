@@ -3,8 +3,8 @@ set -euo pipefail
 umask 077
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly script="${root_dir}/scripts/verify-data-product-rollout.sh"
-# shellcheck source=scripts/tests/lib/fixture-workers.lib.sh
-source "${root_dir}/scripts/tests/lib/fixture-workers.lib.sh"
+# shellcheck source=scripts/tests/lib/fixture-workers.shlib
+source "${root_dir}/scripts/tests/lib/fixture-workers.shlib"
 scratch="$(mktemp -d)"
 fixture_pool_init "$scratch" 2
 # cleanup joins pending workers before deleting shared scratch and preserves the original failure.

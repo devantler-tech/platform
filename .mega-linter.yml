@@ -57,18 +57,18 @@ FILTER_REGEX_EXCLUDE: (megalinter-reports/.*|\.megalinter_github_conf/.*|\.agent
 # shfmt defaults to tabs. This repository's shell scripts are 2-space indented, and left to its
 # default shfmt retabbed all four of them — 610 changed lines in one script — and CI committed it.
 # Match the existing style instead of churning it.
+# Sourced libraries use .shlib and keep the shell syntax, formatting and duplication checks.
+ERROR_ON_MISSING_EXEC_BIT: true
+BASH_SHELLCHECK_FILE_EXTENSIONS: [".sh", ".bash", ".dash", ".ksh", ".shlib"]
+BASH_SHFMT_FILE_EXTENSIONS: [".sh", ".bash", ".dash", ".ksh", ".shlib"]
+COPYPASTE_JSCPD_ARGUMENTS: --formats-exts bash:shlib
+
 BASH_SHFMT_ARGUMENTS:
   - -i
   - "2"
   # -ci keeps `case` patterns indented inside the switch, which is how every script here is
   # written. Without it shfmt de-indents them and CI commits the reflow.
   - -ci
-
-# This file is a sourced library, not an executable entry point. MegaLinter 10
-# selects all .sh files even without a shebang. Only its execute-bit check is
-# scoped off this exact path; ShellCheck and formatting still inspect it.
-# guard-test-script-exec-bit.sh checks both this boundary and its tracked mode.
-BASH_EXEC_FILTER_REGEX_EXCLUDE: '(^|/)scripts/cosign-failure-lib\.sh$'
 
 DISABLE_LINTERS:
   # gitleaks is deprecated in MegaLinter's own descriptor, which recommends exactly this entry and
