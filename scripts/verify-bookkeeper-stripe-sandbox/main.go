@@ -91,12 +91,50 @@ func verify(ctx context.Context) error {
 		"--since", since, "--until", until,
 	)
 	if err != nil {
-		return errors.New("sandbox scanner exited unsuccessfully")
+		return scannerFailure(output, err)
 	}
 	if err := verifySummary(output); err != nil {
 		return err
 	}
 	return verifyCandidate(ctx)
+}
+
+// Report only fixed diagnostics. Scanner output may contain private provider details.
+func scannerFailure(output []byte, runErr error) error {
+	var exitErr *exec.ExitError
+	if errors.As(runErr, &exitErr) {
+		switch exitErr.ExitCode() {
+		case 125, 126, 127:
+			return errors.New("could not start the sandbox scanner container")
+		}
+	}
+
+	const fallback = "sandbox scanner exited unsuccessfully"
+	var entry struct {
+		Level, Msg, Error string
+	}
+	if len(output) > 1024 || json.Unmarshal(output, &entry) != nil || entry.Level != "ERROR" {
+		return errors.New(fallback)
+	}
+	switch entry.Msg {
+	case "stripe sync refused: use a restricted Stripe key for the selected mode":
+		return errors.New("sandbox scanner could not use the projected test key")
+	case "stripe sync stopped":
+		switch entry.Error {
+		case "could not read the Stripe balance ledger: HTTP 401",
+			"could not read the Stripe balance ledger: HTTP 403":
+			return errors.New("sandbox balance ledger request received a Stripe refusal")
+		case "could not read the Stripe balance ledger: HTTP 429":
+			return errors.New("sandbox balance ledger request reached the Stripe rate limit")
+		case "could not read the Stripe balance ledger":
+			return errors.New("sandbox scanner could not reach the Stripe balance ledger")
+		case "invalid page from the Stripe balance ledger":
+			return errors.New("sandbox balance ledger page from Stripe was invalid")
+		case "too many stripe transactions; use a shorter reporting window":
+			return errors.New("sandbox balance ledger exceeded the verifier's limit")
+		}
+	}
+	return errors.New(fallback)
 }
 
 func verifyCandidate(ctx context.Context) error {
