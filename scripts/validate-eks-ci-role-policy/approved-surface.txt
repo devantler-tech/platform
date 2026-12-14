@@ -282,7 +282,7 @@ rbac.authorization.k8s.io/v1|Role|ate-system|substrate-ca-reader 0657a89b6fd41de
 
 rbac.authorization.k8s.io/v1|Role|aws|aws-managed-resources b74f7e1cb0c59aeb25fcf7a322973a62cec4805aa612a42afbd4b6a31b5d59f6
 
-rbac.authorization.k8s.io/v1|Role|cloudflare|cloudflare-managed-resources 92d3871405382d3281554aeb0aa1b4dd8064aadbe8f6a5b5a0923fec095ef689
+rbac.authorization.k8s.io/v1|Role|cloudflare|cloudflare-managed-resources fe4f7aa810e193fa4ba6a390c1207c557530dd1ef786447553ed00adfd49334b
 
 rbac.authorization.k8s.io/v1|Role|customer-identity|customer-identity-setup 01be2b59329444dcaf4a2752f95569b06d3d1a9681f4d2de8f092359f5cfa3a4
 
