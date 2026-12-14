@@ -3,6 +3,7 @@ package preparation_test
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -122,11 +123,49 @@ func TestDriftCheckDeclaresWhatTheSetupDeclares(t *testing.T) {
 	objects := render(t, productionInfrastructure)
 	pod, check := driftCheckPod(t, objects)
 	setup := mailContainer(t, objects, "initContainers", "configure")
-	if setup["command"] != nil {
-		t.Fatal("the setup's flags must all be arguments, where the check takes them from")
-	}
 	if args := sequence(t, setup["args"]); !reflect.DeepEqual(check["args"], args) {
 		t.Fatalf("the check must run with the setup's flags\n check: %v\n setup: %v", check["args"], args)
+	}
+	// Execute the initializer's wrapper against synthetic inputs and a recorder
+	// so it can only add the two bootstrap-only flags under the intended condition.
+	work := t.TempDir()
+	record := filepath.Join(work, "record")
+	if err := os.WriteFile(record, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(work, ".portal-booking-enrollment")
+	cmd := sequence(t, setup["command"])
+	if len(cmd) != 5 || cmd[0] != "/usr/bin/sh" || cmd[1] != "-eu" || cmd[2] != "-c" ||
+		cmd[4] != "configure-private-mail" {
+		t.Fatalf("the setup must run the booking enrollment wrapper: %v", cmd)
+	}
+	wrapper := strings.NewReplacer("/usr/local/bin/private-mail-bootstrap", record,
+		"/etc/private-mail/", work+"/", "/var/lib/stalwart/.portal-booking-enrollment", stage).Replace(cmd[3].(string))
+	want := "bootstrap\n"
+	args := []string{"-eu", "-c", wrapper, "configure-private-mail"}
+	for _, value := range sequence(t, setup["args"]) {
+		arg := value.(string)
+		want += arg + "\n"
+		args = append(args, arg)
+	}
+	// Missing inputs and a partial declaration must leave the shared flags alone.
+	run := func(expected string) {
+		t.Helper()
+		if output, err := exec.Command("/bin/sh", args...).CombinedOutput(); err != nil || string(output) != expected {
+			t.Fatalf("the wrapper ran with %q, want %q (%v)", output, expected, err)
+		}
+	}
+	run(want)
+	if err := os.WriteFile(filepath.Join(work, "portal-booking-source-calendar"), []byte("calendar"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(want)
+	if err := os.WriteFile(filepath.Join(work, "portal-booking-proof-start"), []byte("2026-01-02T15:04:05Z"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(want + "--portal-booking-availability\n--portal-booking-enrollment-dir=" + stage + "\n")
+	if staging, err := os.Lstat(stage); err != nil || !staging.IsDir() || staging.Mode().Perm() != 0o700 {
+		t.Fatal("the initializer must stage credentials in an owner-only directory")
 	}
 	// The server is found through its Service's environment variable: no DNS.
 	service := object(t, objects, "Service", "private-mail-management")
@@ -208,6 +247,8 @@ func TestDriftCheckHoldsOnlyItsFourInputs(t *testing.T) {
 	for path, want := range map[string]string{
 		"settings.json":  "private-mail-settings/settings.json",
 		"relay-username": "private-mail-relay/username", "maintainer-aliases": "private-mail-aliases/aliases",
+		"portal-booking-source-calendar": "private-mail-settings/portal-booking-source-calendar",
+		"portal-booking-proof-start":     "private-mail-settings/portal-booking-proof-start",
 	} {
 		if setup[path] != want {
 			t.Fatalf("the setup reads %s from %q and the check from %q", path, setup[path], want)

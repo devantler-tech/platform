@@ -65,6 +65,42 @@
 - op: add
   path: /spec/template/spec/initContainers/0/args/-
   value: --portal-booking-account
+# The drift check still receives only the shared server settings in args.
+- op: add
+  path: /spec/template/spec/initContainers/0/command
+  value:
+    - /usr/bin/sh
+    - -eu
+    - -c
+    - |
+      if [ -s /etc/private-mail/portal-booking-source-calendar ] &&
+         [ -s /etc/private-mail/portal-booking-proof-start ]; then
+        enrollment=/var/lib/stalwart/.portal-booking-enrollment
+        if [ ! -e "$enrollment" ] && [ ! -L "$enrollment" ]; then
+          umask 077
+          mkdir -m 0700 -- "$enrollment" || printf '%s\n' 'Portal booking staging directory unavailable.' >&2
+        fi
+        if [ -d "$enrollment" ] && [ ! -L "$enrollment" ]; then
+          set -- "$@" --portal-booking-availability --portal-booking-enrollment-dir="$enrollment"
+        fi
+      fi
+      exec /usr/local/bin/private-mail-bootstrap bootstrap "$@"
+    - configure-private-mail
+# These optional keys are private calendar selectors, never credentials.
+- op: test
+  path: /spec/template/spec/volumes/3/name
+  value: private-inputs
+- op: add
+  path: /spec/template/spec/volumes/3/projected/sources/-
+  value:
+    secret:
+      name: private-mail-settings
+      optional: true
+      items:
+        - key: portal-booking-source-calendar
+          path: portal-booking-source-calendar
+        - key: portal-booking-proof-start
+          path: portal-booking-proof-start
 - op: replace
   path: /spec/template/spec/containers/0/volumeMounts
   value:

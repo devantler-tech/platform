@@ -65,8 +65,13 @@ func TestThe1xOverlayServesTheMigratedStoreAlone(t *testing.T) {
 	}
 	setup := mapping(t, initializers[0])
 	if setup["name"] != "configure" || setup["restartPolicy"] != "Never" || setup["terminationMessagePolicy"] != "FallbackToLogsOnError" ||
-		setup["command"] != nil || !reflect.DeepEqual(setup["args"], arguments) {
+		!reflect.DeepEqual(setup["args"], arguments) {
 		t.Errorf("the setup runs %v %v", setup["command"], setup["args"])
+	}
+	command := sequence(t, setup["command"])
+	if len(command) != 5 || !slices.Equal(command[:3], []any{"/usr/bin/sh", "-eu", "-c"}) ||
+		command[4] != "configure-private-mail" {
+		t.Fatalf("the setup uses an unexpected command: %v", command)
 	}
 	for name, want := range map[string]map[string]string{
 		"configure": {"/etc/stalwart/config.json": "datastore ro config.json<nil>", "/var/lib/stalwart": "data-1x", "/etc/private-mail": "private-inputs ro",

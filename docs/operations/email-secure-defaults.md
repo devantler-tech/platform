@@ -443,6 +443,16 @@ sender list and mailbox details in the approved private configuration.
 
 ## Recover portal booking enrollment
 
+Set `portal-booking-source-calendar` to the approved owner calendar ID and
+`portal-booking-proof-start` to the past proof interval start in the encrypted
+mail settings. The initializer uses both inputs to grant free/busy access and stage
+the dedicated portal credential on the encrypted mail volume.
+
+Run **Seed Website Mail or Booking Credential** with `seed-portal-stalwart-calendar`
+after the mail rollout is Ready. The protected workflow moves the staged record
+into OpenBao and removes the staging file after matching the stored record. Run
+the protected Stalwart calendar verification separately before enabling booking.
+
 Keep the same private enrollment directory for a retry. The pending journal records
 the exact attempt before issuance and holds the receipt after Stalwart returns it.
 A retry with a receipt checks the stored credential and publishes the projection
