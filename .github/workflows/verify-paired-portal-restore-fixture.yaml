@@ -97,6 +97,7 @@ jobs:
           archive="$tools/age.tar.gz"
           curl --disable --fail --silent --show-error --proto '=https' --proto-redir '=https' \
             --location --max-redirs 3 --connect-timeout 10 --max-time 60 \
+            --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
             https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz -o "$archive"
           printf '%s  %s\n' cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10 "$archive" | sha256sum --check --status
           tar -xzf "$archive" -C "$tools" age/age age/age-keygen
