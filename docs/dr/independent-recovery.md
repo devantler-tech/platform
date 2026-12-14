@@ -273,10 +273,12 @@ For private Talos bootstrap, include a canonical JSON trust artifact named
 the mirror's public root certificate in `ca_pem`, independent private IPv4
 addresses in `dns` and `ntp`, and `images` entries of `{ref,sha256}` sorted
 by their fully qualified source reference. Each reference includes the
-original tag or digest. Set the schema 2 Flux mirror to the approved private
-`10.x.x.x` address, with its TLS port if needed. The mirror certificate
-must identify that IP address. Keep its private signing and serving keys
-in the independently managed registry service.
+original tag, digest, or both. Preserve references exactly as rendered.
+The runner stages references with a digest under that digest. References
+with only a tag retain the tag binding. Set the schema 2 Flux mirror to
+the approved private `10.x.x.x` address, with its TLS port if needed.
+The mirror certificate must identify that IP address. Keep its private
+signing and serving keys in the independently managed registry service.
 
 Run the pinned `talosctl image k8s-bundle --k8s-version` for the
 generation's Kubernetes version to list the baseline. Add the source images

@@ -23,6 +23,8 @@ pin=$(printf '%064d' 1)
 jq -nc --arg pin "$pin" --rawfile ca "$temp/ca.pem" '
   {ca_pem:$ca,dns:"10.72.6.1",ntp:"10.72.6.2",schema:1,images:[
       {ref:("ghcr.io/siderolabs/kubelet@sha256:"+$pin),sha256:$pin},
+      {ref:("quay.io/cilium/cilium:v1.20.5@sha256:"+$pin),sha256:$pin},
+      {ref:("quay.io/cilium/cilium@sha256:"+$pin),sha256:$pin},
       {ref:"registry.k8s.io/kube-apiserver:v1.36.4",sha256:$pin}]}
 ' >"$temp/boot.json"
 printf '{"schema":2,"verify":{"provider":"cosign"},"mirror":"oci://10.72.6.4:5443/private/platform"}\n' >"$temp/flux.json"
@@ -42,8 +44,11 @@ bind_generation() {
 plan() { bash "$root/scripts/recovery-boot-mirror.sh" "$temp/candidate" "$temp/media" "$generation"; }
 
 bind
-plan | jq -e --arg pin "$(digest "$temp/boot.json")" --rawfile ca "$temp/ca.pem" '
+plan | jq -e --arg pin "$(digest "$temp/boot.json")" --arg image "$pin" --rawfile ca "$temp/ca.pem" '
   .registry=="10.72.6.4:5443" and .ca_pem==$ca and
+  (.sources|index("quay.io/cilium/cilium:v1.20.5@sha256:"+$image)!=null) and
+  ([.images[] | select(.ref==("boot-recovery/"+$pin+"/sources/quay.io/cilium/cilium@sha256:"+$image)
+    and .sha256==$image)] | length==1) and
   any(.images[]; .ref==("boot-recovery/"+$pin+"/sources/registry.k8s.io/kube-apiserver:v1.36.4")) and
   any(.patches[]; .kind=="RegistryMirrorConfig" and .name=="registry.k8s.io" and .skipFallback and
     .endpoints==[{url:("https://10.72.6.4:5443/v2/boot-recovery/"+$pin+"/sources/registry.k8s.io"),overridePath:true}]) and
@@ -54,8 +59,9 @@ cp -- "$temp/boot.json" "$temp/valid-boot.json"
 cp -- "$temp/flux.json" "$temp/valid-flux.json"
 printf 'changed bytes\n' >>"$temp/media/blobs/sha256/$(digest "$temp/boot.json")"
 if plan >/dev/null 2>&1; then exit 1; fi
-for malformed in '.images[0].sha256=("2"*64)' '.images += [.images[0]]' '.dns="8.8.8.8"' \
-  '.images[1].ref="registry.k8s.io/../../unrelated:tag"' '.ca_pem += "extra certificate data"'; do
+for malformed in '.images[0].sha256=("2"*64)' '.images[1].sha256=("2"*64)' \
+  '.images += [.images[0]]' '.dns="8.8.8.8"' \
+  '.images[3].ref="registry.k8s.io/../../unrelated:tag"' '.ca_pem += "extra certificate data"'; do
   jq -c "$malformed" "$temp/valid-boot.json" >"$temp/boot.json"
   bind
   if plan >/dev/null 2>&1; then exit 1; fi

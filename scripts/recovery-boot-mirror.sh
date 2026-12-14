@@ -46,10 +46,11 @@ plan=$(jq -ces --arg pin "$boot_sha" --slurpfile flux "$flux" '
     (split(".")[1:] | map(tonumber) | all(.<256)) and
     (split(".")[-1] | tonumber | .>0 and .<255);
   def digest: type=="string" and test("\\A[a-f0-9]{64}\\z");
+  def mirror_ref: sub(":[^/:@]+@"; "@");
   def image:
     type=="object" and keys==["ref","sha256"] and (.sha256|digest) and
     (.ref | type=="string" and length<=255 and
-      test("\\A[a-z0-9]+([.-][a-z0-9]+)+(/[a-z0-9]+([._-][a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[a-f0-9]{64})\\z")) and
+      test("\\A[a-z0-9]+([.-][a-z0-9]+)+(/[a-z0-9]+([._-][a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}(@sha256:[a-f0-9]{64})?|@sha256:[a-f0-9]{64})\\z")) and
     (if (.ref | contains("@")) then (.ref | split("@sha256:")[1])==.sha256 else true end);
   select(length==1) | .[0] |
   select(keys==["ca_pem","dns","images","ntp","schema"] and .schema==1 and
@@ -68,7 +69,7 @@ plan=$(jq -ces --arg pin "$boot_sha" --slurpfile flux "$flux" '
     {apiVersion:"v1alpha1",kind:"RegistryMirrorConfig",name:$name,skipFallback:true,
      endpoints:[{url:("https://"+$registry+$path),overridePath:true}]};
   {registry:$registry,ca_pem:.ca_pem,sources:[.images[].ref],
-   images:[.images[] | {ref:($base+"/sources/"+.ref),sha256}],
+   images:([.images[] | {ref:($base+"/sources/"+(.ref|mirror_ref)),sha256}] | unique_by(.ref)),
    patches: ([{cluster:{discovery:{enabled:false}}},
      {apiVersion:"v1alpha1",kind:"ResolverConfig",nameservers:[{address:.dns}],searchDomains:{disableDefault:true}},
      {apiVersion:"v1alpha1",kind:"TimeSyncConfig",ntp:{servers:[.ntp]}},
