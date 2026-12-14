@@ -2770,7 +2770,7 @@ jobs:
         # Kustomization, every quiet shape and every silent-zero guard against
         # a stubbed API, state record and delivery.
         run: |
-          shellcheck scripts/tests/test-prune-protected-orphan-alert.sh
+          shellcheck -x scripts/tests/test-prune-protected-orphan-alert.sh
           bash scripts/tests/test-prune-protected-orphan-alert.sh
 
       - name: 🔕 Validate narrow Coroot alert suppressions
