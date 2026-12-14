@@ -105,9 +105,7 @@ jobs:
             exit 1
           fi
           export LONGHORN_V2_OPERATION="${LONGHORN_V2_CONFIRM%%:*}"
-          if [[ "$LONGHORN_V2_OPERATION" != restore-longhorn-v1-root-snapshot ]]; then
-            unset HCLOUD_TOKEN
-          fi
+          unset HCLOUD_TOKEN
           revision=$(kubectl --context=admin@prod --request-timeout=20s -n flux-system get \
             ocirepositories.source.toolkit.fluxcd.io flux-system -o json | jq -er '.status.artifact.revision')
           [[ "$revision" =~ ^latest@sha256:[0-9a-f]{64}$ ]]

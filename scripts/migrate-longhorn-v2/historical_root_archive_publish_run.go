@@ -151,6 +151,7 @@ func (s historicalRootStagedArchive) reopenedRecord(run, source, publisher, read
 		"metadata": a.metadata(historicalRootReopenedName(run)), "immutable": true,
 		"data": object{
 			"binding": s.Proof.Binding, "digest": s.Proof.Digest, "stage-receipt-uid": s.Receipt.UID,
+			"stage-run": s.Run, "stage-source": s.Source,
 			"volume-uid": s.Destination.V2.UID, "workflow-run": run, "source": source, "reader": historicalRootRestoreWorker,
 			"publisher-pod-uid": publisher, "reader-pod-uid": reader,
 		},

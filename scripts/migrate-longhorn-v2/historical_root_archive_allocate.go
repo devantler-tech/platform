@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -41,15 +42,54 @@ func matchHistoricalRootArchiveIntent(seen, desired object) bool {
 		reflect.DeepEqual(value(seen, "data"), value(desired, "data"))
 }
 
+func historicalRootIntentAssets(intent object) (releasedV1ArchiveAssets, error) {
+	run, source, _ := strings.Cut(text(intent, "metadata", "annotations", releasedV1ArchiveOwner), ":")
+	return newReleasedV1ArchiveAssets(run, source, historicalRootArchiveWorker, historicalRootArchiveCapacity)
+}
+
+func readHistoricalRootStageAllocation(ctx context.Context, c client, run, source string, proof historicalRootArchiveProof,
+) (releasedV1ArchiveAssets, object, error) {
+	var zero releasedV1ArchiveAssets
+	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || !proof.valid() || run == proof.Run {
+		return zero, nil, errHistoricalRootStage
+	}
+	intent, err := c.get(ctx, "configmap", historicalRootArchiveSystem, historicalRootArchiveIntentName, true)
+	if err != nil {
+		return zero, nil, err
+	}
+	if intent == nil {
+		a, err := newReleasedV1ArchiveAssets(run, source, historicalRootArchiveWorker, historicalRootArchiveCapacity)
+		return a, nil, err
+	}
+	a, err := historicalRootIntentAssets(intent)
+	if err != nil || a.run == run || a.run == proof.Run || !matchHistoricalRootArchiveIntent(intent, historicalRootArchiveIntent(a, proof)) {
+		return zero, nil, errHistoricalRootStage
+	}
+	previous, err := readFinishedWorkflowRun(ctx, c, a.run, a.source, false,
+		func(path string) bool { return path == historicalRootArchiveWorkflow })
+	if err != nil || previous.Attempt != 1 || verifyHistoricalRootStageRevision(ctx, c, source, a.source) != nil {
+		return zero, nil, errHistoricalRootStage
+	}
+	switch previous.Conclusion {
+	case "failure", "cancelled", "timed_out":
+		return a, intent, nil
+	default:
+		return zero, nil, errHistoricalRootStage
+	}
+}
+
+func verifyHistoricalRootStageRevision(ctx context.Context, c client, current, previous string) error {
+	return verifyHistoricalRootReviewedRevision(ctx, c, current, previous,
+		historicalRootArchiveWorkflow, "scripts/migrate-longhorn-v2/historical_root_archive_operation.go",
+		"scripts/migrate-longhorn-v2/historical_root_archive_allocate.go", "scripts/migrate-longhorn-v2/historical_root_archive_destination.go",
+		"scripts/migrate-longhorn-v2/historical_root_archive_stream.go", "scripts/migrate-longhorn-v2/historical_root_archive_receiver.sh")
+}
+
 func (c client) allocateHistoricalRootArchive(ctx context.Context, a releasedV1ArchiveAssets,
-	proof historicalRootArchiveProof,
+	run, source string, proof historicalRootArchiveProof, intent object,
 ) (historicalRootDestination, error) {
 	var zero historicalRootDestination
-	if c.context != "admin@prod" || !validBenchmarkOwner(a.run, a.source) || a.node != historicalRootArchiveWorker ||
-		a.capacity != historicalRootArchiveCapacity || !proof.valid() || a.run == proof.Run {
-		return zero, errHistoricalRootStage
-	}
-	if err := sourceCurrent(ctx, c.run, a.source); err != nil {
+	if err := sourceCurrent(ctx, c.run, source); err != nil {
 		return zero, err
 	}
 	if err := verifyLonghornV2RetainClass(ctx, c); err != nil {
@@ -60,7 +100,8 @@ func (c client) allocateHistoricalRootArchive(ctx context.Context, a releasedV1A
 	}
 	cm, err := c.get(ctx, "configmap", historicalRootArchiveSystem, historicalRootArchiveIntentName, true)
 	desired := historicalRootArchiveIntent(a, proof)
-	if err != nil || cm != nil && !matchHistoricalRootArchiveIntent(cm, desired) {
+	if err != nil || benchmarkIdentity(cm) != benchmarkIdentity(intent) ||
+		cm != nil && !matchHistoricalRootArchiveIntent(cm, desired) {
 		return zero, errors.Join(err, errHistoricalRootStage)
 	}
 	if cm == nil {
@@ -77,13 +118,13 @@ func (c client) allocateHistoricalRootArchive(ctx context.Context, a releasedV1A
 	if claim == nil || text(claim, "spec", "volumeName") == "" {
 		reservation = &a.capacity
 	}
-	activation := temporaryV2Activation{c: c, source: a.source, owner: a.run, pools: c.inventoryPools}
+	activation := temporaryV2Activation{c: c, source: source, owner: run, pools: c.inventoryPools}
 	capacity, err := activation.observeRecoveryStorage(ctx, reservation)
 	if err != nil {
 		return zero, err
 	}
 	if cm == nil {
-		created, writeErr := c.create(ctx, a.source, desired)
+		created, writeErr := c.create(ctx, source, desired)
 		cm, err = c.get(ctx, "configmap", historicalRootArchiveSystem, historicalRootArchiveIntentName, false)
 		if err != nil || !matchHistoricalRootArchiveIntent(cm, desired) ||
 			created != nil && benchmarkIdentity(cm) != benchmarkIdentity(created) {
@@ -91,7 +132,7 @@ func (c client) allocateHistoricalRootArchive(ctx context.Context, a releasedV1A
 		}
 	}
 	destination := historicalRootDestination{Assets: a, Intent: benchmarkIdentity(cm), Disks: capacity.Disks}
-	if err := c.ensureHistoricalRootArchiveAssets(ctx, &destination, claim); err != nil {
+	if err := c.ensureHistoricalRootArchiveAssets(ctx, source, &destination, claim); err != nil {
 		return zero, err
 	}
 	if err := waitReadyWithin(ctx, 4*time.Minute, func(ctx context.Context) error {
@@ -112,14 +153,14 @@ func (c client) allocateHistoricalRootArchive(ctx context.Context, a releasedV1A
 	return destination, nil
 }
 
-func (c client) ensureHistoricalRootArchiveAssets(ctx context.Context, d *historicalRootDestination, claim object) error {
+func (c client) ensureHistoricalRootArchiveAssets(ctx context.Context, source string, d *historicalRootDestination, claim object) error {
 	a := d.Assets
 	namespace, err := c.get(ctx, "namespace", "", a.scope(), true)
 	if err != nil {
 		return err
 	}
 	if namespace == nil {
-		created, writeErr := c.create(ctx, a.source, a.namespace())
+		created, writeErr := c.create(ctx, source, a.namespace())
 		namespace, err = c.get(ctx, "namespace", "", a.scope(), false)
 		if err != nil || created != nil && benchmarkIdentity(namespace) != benchmarkIdentity(created) {
 			return errors.Join(err, writeErr, errHistoricalRootStage)
@@ -132,7 +173,7 @@ func (c client) ensureHistoricalRootArchiveAssets(ctx context.Context, d *histor
 		return err
 	}
 	if claim == nil {
-		created, writeErr := c.create(ctx, a.source, a.destination())
+		created, writeErr := c.create(ctx, source, a.destination())
 		claim, err = c.get(ctx, "persistentvolumeclaim", a.scope(), releasedV1ArchiveDestination, false)
 		if err != nil || !matchesReleasedV1ArchiveDestination(claim, a.destination()) ||
 			created != nil && benchmarkIdentity(claim) != benchmarkIdentity(created) {
@@ -140,6 +181,9 @@ func (c client) ensureHistoricalRootArchiveAssets(ctx context.Context, d *histor
 		}
 	}
 	d.Claim = benchmarkIdentity(claim)
+	if err := c.removeTerminalHistoricalRootWriter(ctx, source, a); err != nil {
+		return err
+	}
 	for _, step := range []struct {
 		resource, field string
 		desired         object
@@ -149,11 +193,31 @@ func (c client) ensureHistoricalRootArchiveAssets(ctx context.Context, d *histor
 		{"configmap", "data", historicalRootReceiverConfig(a), &d.Script},
 		{"pod", "", historicalRootReceiverPod(a), &d.Pod},
 	} {
-		asset, err := c.ensureReleasedV1ArchiveAsset(ctx, a.source, a, step.resource, step.field, step.desired)
+		asset, err := c.ensureReleasedV1ArchiveAsset(ctx, source, a, step.resource, step.field, step.desired)
 		if err != nil {
 			return err
 		}
 		*step.identity = benchmarkIdentity(asset)
 	}
 	return nil
+}
+
+func (c client) removeTerminalHistoricalRootWriter(ctx context.Context, source string, a releasedV1ArchiveAssets) error {
+	pod, err := c.get(ctx, "pod", a.scope(), historicalRootArchivePod, true)
+	if err != nil || pod == nil {
+		return err
+	}
+	switch text(pod, "status", "phase") {
+	case "Failed", "Succeeded":
+		id := benchmarkIdentity(pod)
+		expected, err := c.expectedCopyPodTopology(ctx, pod, historicalRootReceiverPod(a), a.node)
+		if err != nil || !recoveredNativeObject(pod, "v1", "Pod", a.scope()) ||
+			!matchStorageCopyVolumePodShape(pod, expected, a.scope(), releasedV1ArchiveOwner) ||
+			c.verifyReleasedArchivePods(ctx, a, id) != nil {
+			return errHistoricalRootStage
+		}
+		return c.removeReleasedV1ArchivePod(ctx, a, source, id)
+	default:
+		return nil
+	}
 }

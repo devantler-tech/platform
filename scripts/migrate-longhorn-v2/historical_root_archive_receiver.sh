@@ -13,6 +13,7 @@ fail() {
 archive=/archive
 final=$archive/historical-point
 stage=$archive/.historical-point-staged
+pending=$archive/.historical-point-pending
 bytes=2147483648
 [[ $# == 3 && "$2" =~ ^[a-f0-9]{64}$ && "$3" =~ ^[a-f0-9]{64}$ ]] || fail input
 mode=$1
@@ -47,29 +48,55 @@ if [[ "$mode" == verify ]]; then access=ro; fi
 exact_mount "$access" || fail archive-mount
 target_identity=$(stat -c '%d:%i' -- "$archive") || fail archive-stat
 target_device=$(stat -c '%d' -- "$archive") || fail archive-stat
+exec 8<"$archive"
+flock -n 8 || fail competing-operation
+[[ "$(stat -Lc '%d:%i' -- /proc/self/fd/8)" == "$target_identity" ]] || fail changed-archive
 unexpected=$(find "$archive" -mindepth 1 -maxdepth 1 ! -name lost+found ! -name historical-point \
-  ! -name .historical-point-staged -print -quit) || fail archive-layout
+  ! -name .historical-point-staged ! -name .historical-point-pending -print -quit) || fail archive-layout
 [[ -z "$unexpected" ]] || fail archive-layout
+
+remove_pending() {
+  local entry extra
+  [[ ! -e "$pending" && ! -L "$pending" ]] && return 0
+  [[ -d "$pending" && ! -L "$pending" &&
+     "$(stat -c '%d:%u' -- "$pending")" == "$target_device:$(id -u)" ]] || return 1
+  extra=$(find "$pending" -mindepth 1 -maxdepth 1 ! -name point.img ! -name manifest -print -quit) || return 1
+  [[ -z "$extra" ]] || return 1
+  for entry in "$pending/point.img" "$pending/manifest"; do
+    [[ -e "$entry" || -L "$entry" ]] || continue
+    [[ -f "$entry" && ! -L "$entry" &&
+       "$(stat -c '%d:%u:%h' -- "$entry")" == "$target_device:$(id -u):1" ]] || return 1
+  done
+  rm -f -- "$pending/point.img" "$pending/manifest" && rmdir -- "$pending"
+}
 
 case "$mode" in
   stage)
-    [[ ! -e "$final" && ! -L "$final" && ! -e "$stage" && ! -L "$stage" ]] || fail existing-archive
-    pending=$(mktemp -d "$archive/.point-transfer.XXXXXXXX") || fail staging
-    cleanup() { [[ ! -d "$pending" ]] || rm -rf -- "$pending"; }
-    trap cleanup EXIT
-    dd iflag=count_bytes,fullblock bs=1048576 count=$((bytes+1)) conv=sparse of="$pending/point.img" status=none || fail input-read
-    [[ "$(stat -c %s -- "$pending/point.img")" == "$bytes" ]] || fail stream-length
-    manifest > "$pending/manifest" || fail manifest
-    verify_archive "$pending" || fail stream-digest
+    [[ ! -e "$final" && ! -L "$final" ]] || fail existing-archive
+    if [[ -e "$stage" || -L "$stage" ]]; then
+      [[ ! -e "$pending" && ! -L "$pending" ]] || fail competing-stage
+      verify_archive "$stage" || fail unverified-stage
+      cmp -s -- - "$stage/point.img" || fail stream-digest
+    else
+      remove_pending || fail conflicting-pending
+      mkdir -- "$pending" || fail staging
+      trap remove_pending EXIT
+      dd iflag=count_bytes,fullblock bs=1048576 count=$((bytes+1)) conv=sparse of="$pending/point.img" status=none || fail input-read
+      [[ "$(stat -c %s -- "$pending/point.img")" == "$bytes" ]] || fail stream-length
+      manifest > "$pending/manifest" || fail manifest
+      verify_archive "$pending" || fail stream-digest
+      [[ "$(stat -c '%d:%i' -- "$archive")" == "$target_identity" ]] || fail changed-archive
+      sync -f "$pending" || fail flush-stage
+      mv -nT -- "$pending" "$stage" || fail stage-rename
+      [[ ! -e "$pending" && ! -L "$pending" ]] || fail competing-stage
+    fi
     [[ "$(stat -c '%d:%i' -- "$archive")" == "$target_identity" ]] || fail changed-archive
-    sync -f "$pending" || fail flush-stage
-    mv -nT -- "$pending" "$stage" || fail stage-rename
-    [[ ! -e "$pending" && ! -L "$pending" ]] || fail competing-stage
     sync -f "$archive" || fail flush-archive
     verify_archive "$stage" || fail readback
     printf 'HISTORICAL_ROOT_STREAM=STAGED bytes=%s binding_sha256=%s image_sha256=%s\n' "$bytes" "$binding" "$expected"
     ;;
   publish)
+    [[ ! -e "$pending" && ! -L "$pending" ]] || fail pending-stage
     if [[ -e "$final" || -L "$final" ]]; then
       [[ ! -e "$stage" && ! -L "$stage" ]] || fail existing-archive
       verify_archive "$final" || fail existing-archive
@@ -84,6 +111,7 @@ case "$mode" in
     printf 'HISTORICAL_ROOT_STREAM=PUBLISHED bytes=%s binding_sha256=%s image_sha256=%s\n' "$bytes" "$binding" "$expected"
     ;;
   verify)
+    [[ ! -e "$pending" && ! -L "$pending" ]] || fail pending-stage
     [[ ! -e "$stage" && ! -L "$stage" ]] || fail unpublished-stage
     verify_archive "$final" || fail reopened-archive
     [[ "$(stat -c '%d:%i' -- "$archive")" == "$target_identity" ]] || fail changed-archive
