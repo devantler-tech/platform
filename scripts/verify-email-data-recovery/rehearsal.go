@@ -360,14 +360,14 @@ type mailAccounts struct {
 	agentAliases                             []string
 }
 
-// copiedAccounts reads the declared names from the copy, so that the rehearsal needs no
-// private input of the serving deployment. Any other set of accounts refuses.
+// copiedAccounts reads the three mailbox roles and recognizes the optional, separately
+// managed booking account. The rehearsal needs no private input of the serving deployment.
 func (c *mailboxClient) copiedAccounts(ctx context.Context) (mailAccounts, error) {
 	everything := func(kind string) object {
 		return object{"#ids": object{"resultOf": "query", "name": "x:" + kind + "/query", "path": "/ids"}}
 	}
 	fields := everything("Account")
-	fields["properties"] = []any{"id", "name", "@type", "domainId", "roles", "aliases"}
+	fields["properties"] = []any{"id", "name", "@type", "domainId", "roles", "aliases", "description"}
 	results, err := c.manage(ctx, []any{"x:Account/query", object{"calculateTotal": true}, "query"}, []any{"x:Account/get", fields, "accounts"})
 	if err != nil {
 		return mailAccounts{}, err
@@ -390,11 +390,20 @@ func declaredAccounts(accounts, domains []object) (mailAccounts, error) {
 			id = text(entry, "id")
 		}
 	}
-	if id == "" || len(accounts) != 3 {
+	if id == "" || len(accounts) < 3 || len(accounts) > 4 {
 		return mailAccounts{}, refused
 	}
+	seenBooking := false
 	for _, account := range accounts {
 		name, role, aliases := text(account, "name"), text(child(account, "roles"), "@type"), child(account, "aliases")
+		if strings.EqualFold(name, "portal-booking") {
+			if seenBooking || name != "portal-booking" || role != "User" || text(account, "@type") != "User" ||
+				text(account, "domainId") != id || len(aliases) != 0 || text(account, "description") != "Managed portal appointment calendar service" {
+				return mailAccounts{}, refused
+			}
+			seenBooking = true
+			continue
+		}
 		target := &found.agent
 		switch {
 		case name == local:
@@ -426,6 +435,9 @@ func declaredAccounts(accounts, domains []object) (mailAccounts, error) {
 				found.aliases = append(found.aliases, localName+"@"+domain)
 			}
 		}
+	}
+	if found.maintainer == "" || found.agent == "" || found.administrator == "" {
+		return mailAccounts{}, refused
 	}
 	return found, nil
 }

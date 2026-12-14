@@ -978,6 +978,49 @@ func TestRehearsalTakesTheDeclaredNamesFromTheCopy(t *testing.T) {
 	}
 }
 
+func TestRehearsalAcceptsOnlyTheManagedBookingAccount(t *testing.T) {
+	domains := []object{{"id": "b", "name": "devantler.tech"}}
+	accounts := func() []object { return items(object{"list": copiedAccountsFixture()}, "list") }
+	booking := func() object {
+		return object{
+			"id": "e", "name": "portal-booking", "@type": "User", "domainId": "b",
+			"description": "Managed portal appointment calendar service", "roles": object{"@type": "User"},
+			"aliases": object{},
+		}
+	}
+	want, err := declaredAccounts(accounts(), domains)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := declaredAccounts(append(accounts(), booking()), domains)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("the managed booking account changed the recovered mailbox identities: %v", err)
+	}
+
+	for name, changed := range map[string]func(object){
+		"unmanaged lookalike": func(entry object) { entry["description"] = "Other account" },
+		"case variant":        func(entry object) { entry["name"] = "PORTAL-BOOKING" },
+		"different domain":    func(entry object) { entry["domainId"] = "foreign" },
+		"administrator":       func(entry object) { entry["roles"] = object{"@type": "Admin"} },
+		"unrecognized type":   func(entry object) { entry["@type"] = "Group" },
+		"receiving alias":     func(entry object) { entry["aliases"] = object{"0": object{"name": "unexpected"}} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			entry := booking()
+			changed(entry)
+			if _, err := declaredAccounts(append(accounts(), entry), domains); err == nil {
+				t.Fatal("an unexpected account was accepted")
+			}
+		})
+	}
+	if _, err := declaredAccounts(append(accounts()[:2], booking()), domains); err == nil {
+		t.Fatal("the booking account replaced a required mailbox identity")
+	}
+	if _, err := declaredAccounts(append(accounts(), booking(), booking()), domains); err == nil {
+		t.Fatal("duplicate booking accounts were accepted")
+	}
+}
+
 // Each guard of the workflow is run as it is written.
 func TestRehearsalPreservesTheAgentAlias(t *testing.T) {
 	for _, enabledField := range []string{"enable", "enabled"} {
