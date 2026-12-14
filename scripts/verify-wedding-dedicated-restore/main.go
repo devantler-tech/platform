@@ -16,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/devantler-tech/platform/internal/restoreproof"
 )
 
 type object = map[string]any
@@ -39,46 +41,23 @@ var endpoint = regexp.MustCompile(`^https://([0-9a-f]{32}\.r2\.cloudflarestorage
 const credential = "wedding-db-backup-r2-dedicated"
 const ownerKey = "platform.devantler.tech/restore-proof-run"
 
-func value(o object, path ...string) any {
-	var v any = o
-	for _, key := range path {
-		m, ok := v.(map[string]any)
-		if !ok {
-			return nil
-		}
-		v = m[key]
-	}
-	return v
-}
-func str(o object, path ...string) string { v, _ := value(o, path...).(string); return v }
-func number(o object, path ...string) int { v, _ := value(o, path...).(float64); return int(v) }
-func ready(o object, kind string) bool {
-	conditions, _ := value(o, "status", "conditions").([]any)
-	for _, item := range conditions {
-		c, _ := item.(map[string]any)
-		if c["type"] == kind && c["status"] == "True" {
-			return true
-		}
-	}
-	return false
-}
 func validateSource(c, s, b object) (source, error) {
-	uid := str(c, "metadata", "uid")
-	if str(c, "metadata", "name") != "wedding-db" || str(c, "metadata", "namespace") != "wedding-app" || !uuid.MatchString(uid) || value(c, "metadata", "deletionTimestamp") != nil || number(c, "metadata", "generation") < 1 || number(c, "spec", "instances") != 3 || number(c, "status", "readyInstances") != 3 || !ready(c, "Ready") || !ready(c, "ContinuousArchiving") {
+	uid := restoreproof.String(c, "metadata", "uid")
+	if restoreproof.String(c, "metadata", "name") != "wedding-db" || restoreproof.String(c, "metadata", "namespace") != "wedding-app" || !uuid.MatchString(uid) || restoreproof.Value(c, "metadata", "deletionTimestamp") != nil || restoreproof.Number(c, "metadata", "generation") < 1 || restoreproof.Number(c, "spec", "instances") != 3 || restoreproof.Number(c, "status", "readyInstances") != 3 || !restoreproof.Ready(c, "Ready") || !restoreproof.Ready(c, "ContinuousArchiving") {
 		return source{}, errRefused
 	}
-	p, _ := value(c, "spec", "plugins").([]any)
+	p, _ := restoreproof.Value(c, "spec", "plugins").([]any)
 	if len(p) != 1 {
 		return source{}, errRefused
 	}
 	plugin, _ := p[0].(map[string]any)
-	if plugin["name"] != "barman-cloud.cloudnative-pg.io" || plugin["enabled"] != true || plugin["isWALArchiver"] != true || str(plugin, "parameters", "barmanObjectName") != "wedding-db-dedicated" || str(plugin, "parameters", "serverName") != "wedding-db-20260909" {
+	if plugin["name"] != "barman-cloud.cloudnative-pg.io" || plugin["enabled"] != true || plugin["isWALArchiver"] != true || restoreproof.String(plugin, "parameters", "barmanObjectName") != "wedding-db-dedicated" || restoreproof.String(plugin, "parameters", "serverName") != "wedding-db-20260909" {
 		return source{}, errRefused
 	}
-	if str(s, "metadata", "name") != "wedding-db-dedicated" || str(s, "metadata", "namespace") != "wedding-app" || !uuid.MatchString(str(s, "metadata", "uid")) || number(s, "metadata", "generation") < 1 || value(s, "metadata", "deletionTimestamp") != nil || str(s, "spec", "configuration", "destinationPath") != "s3://wedding-db-backups/cnpg/wedding-db" {
+	if restoreproof.String(s, "metadata", "name") != "wedding-db-dedicated" || restoreproof.String(s, "metadata", "namespace") != "wedding-app" || !uuid.MatchString(restoreproof.String(s, "metadata", "uid")) || restoreproof.Number(s, "metadata", "generation") < 1 || restoreproof.Value(s, "metadata", "deletionTimestamp") != nil || restoreproof.String(s, "spec", "configuration", "destinationPath") != "s3://wedding-db-backups/cnpg/wedding-db" {
 		return source{}, errRefused
 	}
-	host := endpoint.FindStringSubmatch(str(s, "spec", "configuration", "endpointURL"))
+	host := endpoint.FindStringSubmatch(restoreproof.String(s, "spec", "configuration", "endpointURL"))
 	if len(host) != 2 {
 		return source{}, errRefused
 	}
@@ -86,17 +65,17 @@ func validateSource(c, s, b object) (source, error) {
 	for field, key := range map[string]string{"accessKeyId": "ACCESS_KEY_ID", "secretAccessKey": "SECRET_ACCESS_KEY", "region": "REGION"} {
 		want[field] = object{"name": credential, "key": key}
 	}
-	if !reflect.DeepEqual(value(s, "spec", "configuration", "s3Credentials"), want) {
+	if !reflect.DeepEqual(restoreproof.Value(s, "spec", "configuration", "s3Credentials"), want) {
 		return source{}, errRefused
 	}
-	if str(b, "metadata", "namespace") != "wedding-app" || str(b, "status", "phase") != "completed" || str(b, "spec", "cluster", "name") != "wedding-db" || str(b, "spec", "method") != "plugin" || str(b, "spec", "pluginConfiguration", "name") != "barman-cloud.cloudnative-pg.io" || str(b, "status", "pluginMetadata", "clusterUID") != uid || str(b, "status", "pluginMetadata", "name") != "barman-cloud.cloudnative-pg.io" || !regexp.MustCompile(`^[0-9]{8}T[0-9]{6}$`).MatchString(str(b, "status", "backupId")) {
+	if restoreproof.String(b, "metadata", "namespace") != "wedding-app" || restoreproof.String(b, "status", "phase") != "completed" || restoreproof.String(b, "spec", "cluster", "name") != "wedding-db" || restoreproof.String(b, "spec", "method") != "plugin" || restoreproof.String(b, "spec", "pluginConfiguration", "name") != "barman-cloud.cloudnative-pg.io" || restoreproof.String(b, "status", "pluginMetadata", "clusterUID") != uid || restoreproof.String(b, "status", "pluginMetadata", "name") != "barman-cloud.cloudnative-pg.io" || !regexp.MustCompile(`^[0-9]{8}T[0-9]{6}$`).MatchString(restoreproof.String(b, "status", "backupId")) {
 		return source{}, errRefused
 	}
-	image, size := str(c, "spec", "imageName"), str(c, "spec", "storage", "size")
-	if !regexp.MustCompile(`^ghcr\.io/cloudnative-pg/postgresql:18\.[0-9]+-[a-z0-9-]+$`).MatchString(image) || !regexp.MustCompile(`^[1-9][0-9]*(Mi|Gi)$`).MatchString(size) || str(c, "spec", "storage", "storageClass") != "longhorn-wffc" {
+	image, size := restoreproof.String(c, "spec", "imageName"), restoreproof.String(c, "spec", "storage", "size")
+	if !regexp.MustCompile(`^ghcr\.io/cloudnative-pg/postgresql:18\.[0-9]+-[a-z0-9-]+$`).MatchString(image) || !regexp.MustCompile(`^[1-9][0-9]*(Mi|Gi)$`).MatchString(size) || restoreproof.String(c, "spec", "storage", "storageClass") != "longhorn-wffc" {
 		return source{}, errRefused
 	}
-	return source{uid, str(s, "metadata", "uid"), image, size, host[1], str(b, "status", "backupId"), number(c, "metadata", "generation"), number(s, "metadata", "generation")}, nil
+	return source{uid, restoreproof.String(s, "metadata", "uid"), image, size, host[1], restoreproof.String(b, "status", "backupId"), restoreproof.Number(c, "metadata", "generation"), restoreproof.Number(s, "metadata", "generation")}, nil
 }
 
 func metadata(name, namespace, run string) object {
@@ -216,7 +195,7 @@ func (k client) inventory(ns, primary string) (inventory, error) {
 	return result, nil
 }
 func owns(o object, run string) bool {
-	return o != nil && str(o, "metadata", "name") == "wedding-restore-"+run && str(o, "metadata", "labels", ownerKey) == run && uuid.MatchString(str(o, "metadata", "uid"))
+	return o != nil && restoreproof.String(o, "metadata", "name") == "wedding-restore-"+run && restoreproof.String(o, "metadata", "labels", ownerKey) == run && uuid.MatchString(restoreproof.String(o, "metadata", "uid"))
 }
 func cleanup(k client, run, expectedUID string) error {
 	ns := "wedding-restore-" + run
@@ -225,11 +204,11 @@ func cleanup(k client, run, expectedUID string) error {
 		return err
 	}
 	if o != nil {
-		if !owns(o, run) || (expectedUID != "" && str(o, "metadata", "uid") != expectedUID) {
+		if !owns(o, run) || (expectedUID != "" && restoreproof.String(o, "metadata", "uid") != expectedUID) {
 			return errRefused
 		}
 		// Raw DELETE carries a UID precondition; a same-name replacement is safe.
-		body, _ := json.Marshal(object{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": object{"uid": str(o, "metadata", "uid")}, "propagationPolicy": "Foreground"})
+		body, _ := json.Marshal(object{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": object{"uid": restoreproof.String(o, "metadata", "uid")}, "propagationPolicy": "Foreground"})
 		if _, err = k.call("", body, "delete", "--raw=/api/v1/namespaces/"+ns, "-f", "-"); err != nil {
 			return errRefused
 		}
@@ -246,9 +225,9 @@ func cleanup(k client, run, expectedUID string) error {
 		}
 		remaining := false
 		for _, pv := range volumes {
-			if str(pv, "spec", "claimRef", "namespace") == ns {
+			if restoreproof.String(pv, "spec", "claimRef", "namespace") == ns {
 				remaining = true
-				if str(pv, "spec", "persistentVolumeReclaimPolicy") != "Delete" {
+				if restoreproof.String(pv, "spec", "persistentVolumeReclaimPolicy") != "Delete" {
 					return errRefused
 				}
 			}
@@ -291,12 +270,12 @@ func prove(k client, run string) (result object, err error) {
 	if err != nil {
 		return nil, err
 	}
-	before, err := k.inventory("wedding-app", str(c, "status", "currentPrimary"))
+	before, err := k.inventory("wedding-app", restoreproof.String(c, "status", "currentPrimary"))
 	if err != nil {
 		return nil, err
 	}
 	// Flush the current segment so the restore can observe recent committed data.
-	if _, err = k.call("wedding-app", nil, "exec", str(c, "status", "currentPrimary"), "--container=postgres", "--", "psql", "--username=postgres", "--dbname=postgres", "--set=ON_ERROR_STOP=1", "--quiet", "--command=SELECT pg_switch_wal();"); err != nil {
+	if _, err = k.call("wedding-app", nil, "exec", restoreproof.String(c, "status", "currentPrimary"), "--container=postgres", "--", "psql", "--username=postgres", "--dbname=postgres", "--set=ON_ERROR_STOP=1", "--quiet", "--command=SELECT pg_switch_wal();"); err != nil {
 		return nil, errRefused
 	}
 	items := resources(run, state)
@@ -307,7 +286,7 @@ func prove(k client, run string) (result object, err error) {
 	if err != nil || !owns(created, run) {
 		return nil, errRefused
 	}
-	nsUID := str(created, "metadata", "uid")
+	nsUID := restoreproof.String(created, "metadata", "uid")
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 		defer cancel()
@@ -329,8 +308,8 @@ func prove(k client, run string) (result object, err error) {
 	if err != nil {
 		return nil, errRefused
 	}
-	data, _ := value(secret, "data").(map[string]any)
-	if len(data) != 3 || str(secret, "metadata", "name") != credential {
+	data, _ := restoreproof.Value(secret, "data").(map[string]any)
+	if len(data) != 3 || restoreproof.String(secret, "metadata", "name") != credential {
 		return nil, errRefused
 	}
 	for _, key := range []string{"ACCESS_KEY_ID", "SECRET_ACCESS_KEY", "REGION"} {
@@ -351,16 +330,16 @@ func prove(k client, run string) (result object, err error) {
 		return nil, errRefused
 	}
 	restored, err := k.get(ns, "clusters.postgresql.cnpg.io", "restore")
-	if err != nil || number(restored, "status", "readyInstances") != 1 || !ready(restored, "Ready") || value(restored, "spec", "plugins") != nil {
+	if err != nil || restoreproof.Number(restored, "status", "readyInstances") != 1 || !restoreproof.Ready(restored, "Ready") || restoreproof.Value(restored, "spec", "plugins") != nil {
 		return nil, errRefused
 	}
 	// Resolve the live service first and prove the probe works locally. Only
 	// PostgreSQL's no-response result satisfies the negative connectivity check.
 	const isolationProbe = `set -eu; pg_isready -h 127.0.0.1 -p 5432 -t 3 >/dev/null; getent ahostsv4 wedding-db-rw.wedding-app.svc.cluster.local >/dev/null; set +e; pg_isready -h wedding-db-rw.wedding-app.svc.cluster.local -p 5432 -t 3 >/dev/null; rc=$?; test "$rc" -eq 2`
-	if _, err = k.call(ns, nil, "exec", str(restored, "status", "currentPrimary"), "--container=postgres", "--", "sh", "-c", isolationProbe); err != nil {
+	if _, err = k.call(ns, nil, "exec", restoreproof.String(restored, "status", "currentPrimary"), "--container=postgres", "--", "sh", "-c", isolationProbe); err != nil {
 		return nil, errRefused
 	}
-	recovered, err := k.inventory(ns, str(restored, "status", "currentPrimary"))
+	recovered, err := k.inventory(ns, restoreproof.String(restored, "status", "currentPrimary"))
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +355,7 @@ func prove(k client, run string) (result object, err error) {
 	if err != nil || state != stateAfter {
 		return nil, errRefused
 	}
-	after, err := k.inventory("wedding-app", str(cAfter, "status", "currentPrimary"))
+	after, err := k.inventory("wedding-app", restoreproof.String(cAfter, "status", "currentPrimary"))
 	if err != nil {
 		return nil, err
 	}
