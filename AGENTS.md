@@ -204,8 +204,9 @@ sops unset <file>.enc.yaml '["stringData"]["obsolete-key"]'
 # Re-encrypt to new recipients after a .sops.yaml change
 sops updatekeys <file>.enc.yaml
 
-# Encrypt a new secret (then delete the plaintext source)
-sops -e --input-type yaml --output-type yaml secret.yaml > secret.enc.yaml
+# Use the destination path to select the environment's rule, then delete the plaintext source.
+sops encrypt --filename-override k8s/clusters/local/bootstrap/new-secret.enc.yaml \
+  < secret.yaml > k8s/clusters/local/bootstrap/new-secret.enc.yaml
 ```
 
 You **cannot** decrypt existing secrets without the proper Age keys. For local development on a fork:
