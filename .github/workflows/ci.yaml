@@ -296,7 +296,6 @@ jobs:
               - 'scripts/tests/test-webapp-inputs-wiring.sh'
               - 'scripts/tests/test-webapp-compiler.sh'
               - 'scripts/tests/test-webapp-runtime-hosted.sh'
-              - 'tests/e2e/webapp-smoke.sh'
               - 'tests/testkube/run-webapp-e2e.sh'
               - 'tests/testkube/install-runner.sh'
               - 'tests/testkube/runner-values.yaml'

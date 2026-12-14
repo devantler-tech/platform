@@ -55,7 +55,7 @@ yq -N -o=json '.' "$workflow" |
     and ([.jobs.smoke.steps[] | select(.run == "kind delete cluster --name platform-testkube") | .if] == ["always()"])
   ' >/dev/null
 
-probe=tests/e2e/github-broker-smoke.sh
+probe=k8s/bases/infrastructure/tests/github-broker/github-broker-smoke.sh
 bash -n "$probe"
 shellcheck "$probe" tests/testkube/run-github-broker-e2e.sh
 
