@@ -8,8 +8,8 @@ readonly controllers_dir="${root_dir}/k8s/providers/hetzner/infrastructure/contr
 readonly opt_in_fixture="${root_dir}/tests/cilium-bandwidth-manager-bbr"
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
 
-# shellcheck source=scripts/tests/lib/cilium-render.lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/cilium-render.lib.sh"
+# shellcheck source=scripts/tests/lib/cilium-render.shlib
+source "$(dirname "${BASH_SOURCE[0]}")/lib/cilium-render.shlib"
 
 awk '
   /^      - name: 🚦 Validate default-off Cilium bandwidth manager$/ {

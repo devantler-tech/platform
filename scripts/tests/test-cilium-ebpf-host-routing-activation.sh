@@ -12,8 +12,8 @@ readonly controllers_dir="${root_dir}/k8s/providers/hetzner/infrastructure/contr
 readonly controllers_kustomization="${controllers_dir}/kustomization.yaml"
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
 
-# shellcheck source=scripts/tests/lib/cilium-render.lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/cilium-render.lib.sh"
+# shellcheck source=scripts/tests/lib/cilium-render.shlib
+source "$(dirname "${BASH_SOURCE[0]}")/lib/cilium-render.shlib"
 
 grep -Fq 'bash scripts/tests/test-cilium-ebpf-host-routing-activation.sh' "${ci_workflow}" ||
   fail 'CI must run the eBPF host-routing activation test'

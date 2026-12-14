@@ -487,7 +487,7 @@ jobs:
               - 'scripts/tests/test-validate-homepage-bookmarks.sh'
               - 'scripts/tests/homepage-bookmarks/**'
               - 'scripts/tests/test-kyverno-umami-mutation-rbac.sh'
-              - 'scripts/tests/lib/rendered-resource.lib.sh'
+              - 'scripts/tests/lib/rendered-resource.shlib'
               - 'scripts/tests/test-kyverno-github-team-report-rbac.sh'
               - 'scripts/tests/test-tenant-route-hostname-boundary.sh'
               - 'scripts/tests/test-umami-provisioning-bootstrap.sh'
@@ -603,7 +603,7 @@ jobs:
               - 'go.mod'
               - 'go.sum'
               - 'scripts/tests/test-cilium-bandwidth-manager-component.sh'
-              - 'scripts/tests/lib/cilium-render.lib.sh'
+              - 'scripts/tests/lib/cilium-render.shlib'
               - 'scripts/tests/test-cilium-metadata-egress-policy.sh'
               # Both halves, so editing the guard alone — or its test alone —
               # still runs the check that covers it.
@@ -653,6 +653,7 @@ jobs:
               - 'scripts/tests/test-kube-system-addon-cpu-limits.sh'
               - 'scripts/tests/test-coroot-cost-convergence.sh'
               - 'scripts/tests/test-crossplane-sync-exporter.sh'
+              - 'scripts/tests/lib/rendered-resource.shlib'
               - 'scripts/tests/test-crossplane-sync-alerter.sh'
               - 'scripts/tests/test-stranded-autoscaler-node-alerter.sh'
               - 'scripts/tests/test-crossplane-egress-policy.sh'
@@ -2073,7 +2074,7 @@ jobs:
         run: |
           shellcheck scripts/tests/test-audit-privileged-rbac.sh
           bash scripts/tests/test-audit-privileged-rbac.sh
-          shellcheck -x scripts/tests/test-kyverno-umami-mutation-rbac.sh scripts/tests/lib/rendered-resource.lib.sh
+          shellcheck -x scripts/tests/test-kyverno-umami-mutation-rbac.sh scripts/tests/lib/rendered-resource.shlib
           bash scripts/tests/test-kyverno-umami-mutation-rbac.sh
           shellcheck scripts/tests/test-kyverno-github-team-report-rbac.sh
           bash scripts/tests/test-kyverno-github-team-report-rbac.sh

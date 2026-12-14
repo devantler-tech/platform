@@ -2,8 +2,8 @@
 
 set -euo pipefail
 
-# shellcheck source=scripts/tests/lib/rendered-resource.lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/rendered-resource.lib.sh"
+# shellcheck source=scripts/tests/lib/rendered-resource.shlib
+source "$(dirname "${BASH_SOURCE[0]}")/lib/rendered-resource.shlib"
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
