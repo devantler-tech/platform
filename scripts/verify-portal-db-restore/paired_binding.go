@@ -51,9 +51,12 @@ func readPairedRestoreAuthority(input io.Reader) (pairedRestoreAuthority, error)
 }
 
 func readPairedRestoreInput(input io.Reader, dst any) bool {
-	const limit = 16 << 10
+	return readBoundedPairedRestoreInput(input, dst, 16<<10)
+}
+
+func readBoundedPairedRestoreInput(input io.Reader, dst any, limit int64) bool {
 	data, err := io.ReadAll(io.LimitReader(input, limit+1))
-	if err != nil || len(data) > limit {
+	if err != nil || int64(len(data)) > limit {
 		return false
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
