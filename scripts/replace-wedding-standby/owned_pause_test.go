@@ -54,7 +54,7 @@ func TestOwnedPauseContinuationAdmission(t *testing.T) {
 }
 
 func TestOwnedPauseCLIRejectsMixedOrUnconfirmedModes(t *testing.T) {
-	for _, failure := range []string{"old confirmation", "missing nonce", "initial mode", "diagnostic", "no quarantine", "missing UID"} {
+	for _, failure := range []string{"old confirmation", "missing nonce", "initial mode", "fenced proof", "no quarantine", "missing UID"} {
 		t.Run(failure, func(t *testing.T) {
 			env := map[string]string{"GITHUB_WORKFLOW_REF": "devantler-tech/platform/.github/workflows/recover-retained-wedding-standby.yaml@refs/heads/main", "GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": "123", "GITHUB_SHA": strings.Repeat("a", 40), "WEDDING_REPAIR_CONFIRM": "continue-owned-pause-retain-volume"}
 			for k, v := range env {
@@ -68,8 +68,8 @@ func TestOwnedPauseCLIRejectsMixedOrUnconfirmedModes(t *testing.T) {
 				t.Setenv("GITHUB_RUN_ID", "")
 			case "initial mode":
 				args = append(args[:3], args[4:]...)
-			case "diagnostic":
-				args = append(args, "--diagnose-pause")
+			case "fenced proof":
+				args = append(args, "--prove-fenced")
 			case "no quarantine":
 				args = append(args[:2], args[3:]...)
 			case "missing UID":

@@ -815,7 +815,7 @@ func main() {
 			}
 			return json.NewEncoder(os.Stdout).Encode(object{"fixtureIngressDenied": true, "probePolicyUid": policyUID})
 		case "verify-paired-fixture-journal-custody":
-			_, err := k.readPairedFixtureJournalCustody(os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE"), os.Getenv("PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE"))
+			_, err := k.readPairedFixtureJournalCustody(run, os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE"), os.Getenv("PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE"))
 			return err
 		case "verify-paired-fixture-journal-reader":
 			var proof struct {
@@ -847,7 +847,7 @@ func main() {
 			}
 			defer func() { _ = archives.Close() }()
 			defer func() { _ = runner.Close() }()
-			custody, err := k.readPairedFixtureJournalCustody(os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE"), os.Getenv("PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE"))
+			custody, err := k.readPairedFixtureJournalCustody(run, os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE"), os.Getenv("PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE"))
 			if err != nil {
 				return err
 			}

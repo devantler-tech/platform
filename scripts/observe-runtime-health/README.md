@@ -15,6 +15,12 @@ The application inventory must be nonempty; an empty or absent response cannot
 become a clean snapshot. The dedicated alerts query propagates database errors
 that the overview's context otherwise hides.
 
+The temporary `retired_terraform_inventory` field supports removal of the
+retired Terraform API. `empty` requires a complete cluster-wide list with zero
+instances. `present` means the API returned an instance. A refused, invalid
+or incomplete list reports `unverified`. The observer publishes only this
+status. Remove the field with the retired API definition.
+
 Application issues, log-error **patterns**, and risks refer to a fixed one-hour
 window. Absolute request timestamps use Coroot's epoch-millisecond convention.
 Window edges match its whole-second resolution, including in the reported snapshot.

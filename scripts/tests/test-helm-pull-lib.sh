@@ -6,7 +6,7 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
-source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
+source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
 scratch="$(mktemp -d)"
 trap 'rm -rf "${scratch}"' EXIT
 export HELM_PULL_RETRY_DELAY=0
@@ -43,7 +43,7 @@ grep -qF 'chart demo was not downloaded' "${scratch}/stderr" || fail 'a lost dow
 
 # A caller's own `set -e` must stop on a lost download.
 if bash -c 'set -euo pipefail; source "$1"; helm() { return 7; }; helm_pull demo; echo reached' _ \
-  "${root_dir}/scripts/tests/lib/helm-pull.lib.sh" >"${scratch}/stdout" 2>/dev/null; then
+  "${root_dir}/scripts/tests/lib/helm-pull.shlib" >"${scratch}/stdout" 2>/dev/null; then
   fail 'a lost download must stop its test'
 fi
 [ ! -s "${scratch}/stdout" ] || fail 'a test must not continue without its chart'

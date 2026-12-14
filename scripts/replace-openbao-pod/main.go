@@ -52,6 +52,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/devantler-tech/platform/internal/strictflag"
 )
 
 const (
@@ -314,26 +316,8 @@ func applied(ctx context.Context, k cluster) (int, string) {
 	return 0, "OPENBAO_PLATFORM_REVISION=APPLIED digest=" + layer.digest
 }
 
-// onceValue refuses a second Set, so a flag given twice is an error rather
-// than a quiet swap of the target.
-type onceValue struct {
-	flag.Value
-	name string
-	set  bool
-}
-
-func (v *onceValue) Set(value string) error {
-	if v.set {
-		return fmt.Errorf("--%s was given more than once", v.name)
-	}
-	v.set = true
-	return v.Value.Set(value)
-}
-
 func parse(set *flag.FlagSet, args []string) error {
-	set.SetOutput(io.Discard)
-	set.VisitAll(func(f *flag.Flag) { f.Value = &onceValue{Value: f.Value, name: f.Name} })
-	if err := set.Parse(args); err != nil {
+	if err := strictflag.Parse(set, args); err != nil {
 		return err
 	}
 	if set.NArg() != 0 {
