@@ -12,10 +12,10 @@ fail() {
 die() {
   fail "$1"
 }
-# shellcheck source=scripts/flux-render.lib.sh
-source "$root/scripts/flux-render.lib.sh"
-[[ "$(yq -er '.spec.ref.tag' "$root/k8s/bases/infrastructure/controllers/flux-operator/oci-repository.yaml")" == 0.64.1 ]] || fail 'native composition must use the admitted operator version'
-[[ "$("$operator" version --client)" == 'client: 0.64.1' ]] || fail 'released flux-operator 0.64.1 is required'
+# shellcheck source=scripts/flux-render.shlib
+source "$root/scripts/flux-render.shlib"
+[[ "$(yq -er '.spec.ref.tag' "$root/k8s/bases/infrastructure/controllers/flux-operator/oci-repository.yaml")" == 0.64.0 ]] || fail 'native composition must use the admitted operator version'
+[[ "$("$operator" version --client)" == 'client: 0.64.0' ]] || fail 'released flux-operator 0.64.0 is required'
 artifact='oci://ghcr.io/controlplaneio-fluxcd/flux-operator-manifests@sha256:033a75c33b911d534e10c58cbcc60dda75027c99054fcd414339c9fd5019f7c3'
 for provider in docker hetzner; do
   instance="$work/$provider-instance.yaml"
