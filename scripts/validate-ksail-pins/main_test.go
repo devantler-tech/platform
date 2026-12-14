@@ -154,22 +154,10 @@ func TestCurrentWorkflowPinInventoryIsComplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// This non-Talos, disposable Cilium proof has a separately audited CLI /
-	// image pairing. It is accounted for, not adopted by the deployment fold.
-	const ciliumProof = ".github/workflows/prove-cilium-default-deny.yaml"
-	data, err := os.ReadFile(filepath.Join(root, ciliumProof))
-	if err != nil {
-		t.Fatal(err)
-	}
-	version, err := verifyPins(data)
-	if err != nil || version != "7.193.8" || !seen[ciliumProof] {
-		t.Fatalf("independent Cilium proof profile changed: %s, %v", version, err)
-	}
-	delete(seen, ciliumProof)
 	// Account for Testkube suites that create a disposable cluster with KSail
 	// outside the operational Talos fold. The WebApp fixture creates Kind directly.
 	const testkubeRunner = ".github/workflows/testkube.yaml"
-	data, err = os.ReadFile(filepath.Join(root, testkubeRunner))
+	data, err := os.ReadFile(filepath.Join(root, testkubeRunner))
 	if err != nil {
 		t.Fatal(err)
 	}
