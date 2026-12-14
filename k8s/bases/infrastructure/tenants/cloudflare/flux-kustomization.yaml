@@ -1,0 +1,26 @@
+---
+# Applies every release devantler-tech/cloudflare publishes, as the tenant's
+# own ServiceAccount, into this namespace. No patch narrows the management
+# policies: each resource declares its own in the source, and the source
+# never gives the zone, buckets or tokens Delete (its ADR 0003).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: cloudflare
+  namespace: cloudflare
+  labels:
+    app.kubernetes.io/managed-by: ksail
+  annotations:
+    ksail.devantler.tech/reconcile-exclude: "true"
+spec:
+  interval: 1m
+  timeout: 5m
+  retryInterval: 2m
+  path: ./
+  prune: true
+  wait: true
+  serviceAccountName: cloudflare
+  sourceRef:
+    kind: OCIRepository
+    name: cloudflare
+  targetNamespace: cloudflare
