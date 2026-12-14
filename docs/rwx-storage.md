@@ -35,7 +35,7 @@ headers and contents are never logged. Negative probes name an impossible resour
 action, so a missing filter cannot change real data. This network proof is
 separate from observing sign-in and the dashboard in a browser.
 
-```
+```text
 Worker root filesystem: /var/lib/longhorn (bind-mounted into the kubelet by Talos)
   └── Longhorn engine
         ├── longhorn-wffc StorageClass (default — RWO + RWX, WaitForFirstConsumer)

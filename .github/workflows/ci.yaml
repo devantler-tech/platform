@@ -344,6 +344,7 @@ jobs:
               - 'scripts/tests/openbao-transport-runtime/**'
               - 'scripts/tests/openbao-health-native/**'
               - 'scripts/judge-openbao-health/**'
+              - 'internal/strictflag/**'
               - 'internal/strictjson/**'
               - 'internal/hubblepolicy/**'
               - 'scripts/tests/test-kyverno-auth-reviews.sh'
@@ -4619,16 +4620,8 @@ jobs:
       - name: 🛡️ Validate the root source repair on main
         # The merge-group gate tested a speculative checkout; main may have
         # advanced before this heal publishes and reconciles its own checkout.
-        # During this PR's own merge-group run, main still predates the repair
-        # test. Keep that one legacy heal path working; after the test lands, a
-        # missing or failing test remains a hard stop.
         shell: bash
-        run: |
-          if [[ ! -f scripts/tests/test-reassert-flux-root-verify.sh ]]; then
-            echo '- Root source repair: main predates the root-source repair; continuing the legacy heal path.' >>"${GITHUB_STEP_SUMMARY}"
-            exit 0
-          fi
-          bash scripts/tests/test-reassert-flux-root-verify.sh
+        run: bash scripts/tests/test-reassert-flux-root-verify.sh
 
       # This job re-deploys main, which a direct push may have changed after the queued
       # revision was validated, so judge the OCIRepository signers on this exact checkout

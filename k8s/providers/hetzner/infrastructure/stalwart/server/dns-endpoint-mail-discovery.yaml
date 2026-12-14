@@ -1,8 +1,7 @@
-# Tells senders that the domain has an MTA-STS policy (RFC 8461, #6662): they then
-# fetch https://mta-sts.devantler.tech/.well-known/mta-sts.txt. The setup declares
-# that policy (scripts/private-mail-config), and a test ties this id to it: change
-# both together, or senders keep using their cached copy of the old policy. The
-# policy's mode decides what senders do; it is `testing`, so nothing is refused.
+# Senders use this ID to detect a change to the MTA-STS policy (RFC 8461, #6662).
+# Serve and verify policy changes at
+# https://mta-sts.devantler.tech/.well-known/mta-sts.txt before updating this ID.
+# The initializer in scripts/private-mail-config sets the served policy.
 #
 # restrict-explicit-dns-records admits exactly this endpoint list in this
 # namespace and under this name. The host addresses come from the HTTPRoutes.
@@ -19,7 +18,7 @@ spec:
       recordTTL: 300
       recordType: TXT
       targets:
-        - v=STSv1; id=2026112901
+        - v=STSv1; id=2026121201
       providerSpecific:
         - name: cloudflare/proxied
           value: "false"

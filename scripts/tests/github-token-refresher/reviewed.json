@@ -705,8 +705,7 @@
       "kind": "AuthBackendRole",
       "metadata": {
         "annotations": {
-          "crossplane.io/external-name": "auth/kubernetes/role/github-broker",
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+          "crossplane.io/external-name": "auth/kubernetes/role/github-broker"
         },
         "name": "github-broker",
         "namespace": "openbao"
@@ -732,8 +731,7 @@
       "kind": "Policy",
       "metadata": {
         "annotations": {
-          "crossplane.io/external-name": "infra-github-broker",
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+          "crossplane.io/external-name": "infra-github-broker"
         },
         "name": "infra-github-broker",
         "namespace": "openbao"
