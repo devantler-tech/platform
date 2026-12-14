@@ -41,7 +41,13 @@ func pairedFixtureJournalReaderClient(journal fixtureReplayJournal, endpoint str
 	return s3.New(s3.Options{
 		Region: "auto", BaseEndpoint: aws.String(endpoint), UsePathStyle: true,
 		Credentials: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
-			return aws.Credentials{AccessKeyID: journal.Access, SecretAccessKey: journal.Secret, Source: "fixture-reader"}, nil
+			if !journal.valid(time.Now()) {
+				return aws.Credentials{}, refusal{"fixture-journal-reader-credential"}
+			}
+			return aws.Credentials{
+				AccessKeyID: journal.Access, SecretAccessKey: journal.Secret, SessionToken: journal.SessionToken,
+				CanExpire: journal.temporary(), Expires: journal.ExpiresAt, Source: "fixture-reader",
+			}, nil
 		}),
 		HTTPClient: httpClient, Retryer: aws.NopRetryer{},
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,

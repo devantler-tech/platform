@@ -32,8 +32,8 @@ case "${script_dir}" in
   *) script_dir="." ;;
 esac
 readonly script_dir
-# shellcheck source=scripts/cosign-failure-lib.sh
-source "${script_dir}/cosign-failure-lib.sh"
+# shellcheck source=scripts/cosign-failure-lib.shlib
+source "${script_dir}/cosign-failure-lib.shlib"
 
 readonly digest="${1-}"
 

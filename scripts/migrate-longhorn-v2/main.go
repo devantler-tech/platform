@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -17,6 +18,13 @@ func main() {
 		os.Exit(1)
 	}
 	operation := os.Getenv("LONGHORN_V2_OPERATION")
+	if operation == verifyHistoricalRootOperation {
+		if err := runHistoricalRootProof(os.Getenv); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if operation == runtimePublicationCaptureOperation || operation == runtimePublicationCheckOperation {
 		if err := runRuntimePublication(context.Background(), os.Getenv); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -25,7 +33,7 @@ func main() {
 		return
 	}
 	target := os.Getenv("LONGHORN_V2_NODE")
-	var detachedVolume string
+	var detachedVolume, detachedSnapshot string
 	var authorization error
 	switch operation {
 	case "prepare-worker":
@@ -196,6 +204,8 @@ func main() {
 		_, _, authorization = authorizeActualBudgetResidualObservation(os.Getenv)
 	case detachedV1SourceOperation:
 		detachedVolume, authorization = authorizeDetachedV1Source(os.Getenv)
+	case detachedV1SnapshotOperation, detachedV1ReplicaSnapshotOperation:
+		detachedVolume, detachedSnapshot, authorization = authorizeDetachedV1Snapshot(os.Getenv)
 	case releasedV1ArchiveOperation, releasedV1DatabaseArchiveOperation:
 		_, authorization = authorizeReleasedV1Archive(os.Getenv)
 	case retainV1SourceOperation:
@@ -301,6 +311,27 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("DETACHED_V1_SOURCE=VERIFIED phase=%s bytes=%d digest=%s writes=0\n", receipt.Phase, receipt.Bytes, receipt.Digest)
+		return
+	}
+	if operation == detachedV1SnapshotOperation || operation == detachedV1ReplicaSnapshotOperation {
+		c := client{run: detachedV1SourceReadCommand, context: "admin@prod"}
+		replicaSnapshot := operation == detachedV1ReplicaSnapshotOperation
+		receipt, err := c.observeDetachedV1Snapshot(ctx, os.Getenv("GITHUB_SHA"), detachedVolume, detachedSnapshot, replicaSnapshot)
+		if err != nil {
+			reason := "unverified snapshot metadata"
+			if errors.Is(err, errDetachedV1SnapshotDeleting) {
+				reason = "snapshot pending deletion"
+			}
+			fmt.Fprintln(os.Stderr, "Detached V1 snapshot qualification held:", reason)
+			os.Exit(1)
+		}
+		if replicaSnapshot {
+			fmt.Printf("DETACHED_V1_REPLICA_SNAPSHOT=OBSERVED phase=%s bytes=%d encrypted=%t copies=%d layers=%d digest=%s writes=0\n",
+				receipt.Phase, receipt.Bytes, receipt.Encrypted, receipt.Replicas, receipt.Layers, receipt.Digest)
+			return
+		}
+		fmt.Printf("DETACHED_V1_SNAPSHOT=OBSERVED phase=%s bytes=%d encrypted=%t digest=%s writes=0\n",
+			receipt.Phase, receipt.Bytes, receipt.Encrypted, receipt.Digest)
 		return
 	}
 	if operation == prepareActualBudgetScratch || operation == retireActualBudgetScratch {
