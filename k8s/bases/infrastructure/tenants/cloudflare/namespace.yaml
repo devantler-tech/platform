@@ -1,0 +1,12 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cloudflare
+  labels:
+    # The cloudflare tenant holds the Cloudflare account's Crossplane resources,
+    # the zone's own DNSEndpoint, and the API token Secret of their
+    # ClusterProviderConfig (the provider runs in crossplane-system). No pods
+    # run here. Restricted PSS is enforced.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

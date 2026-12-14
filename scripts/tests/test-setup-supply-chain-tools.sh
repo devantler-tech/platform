@@ -94,7 +94,7 @@ make_variant() {
     -e "s|/usr/local/bin/syft version|${test_root}/installed/syft version|" \
     "${installer}" >"${test_root}/installer.sh"
   # The installer sources its download function from beside itself.
-  cp "${repo_root}/.github/scripts/release-asset-download.sh" "${test_root}/"
+  cp "${repo_root}/.github/scripts/release-asset-download.shlib" "${test_root}/"
   for assignment in 'COSIGN_VERSION="9.9.9"' 'SYFT_VERSION="9.9.9"' \
     "COSIGN_SHA256=\"$1\"" "SYFT_SHA256=\"$2\""; do
     grep -Fxq "${assignment}" "${test_root}/installer.sh" || fail "fixture did not substitute ${assignment}"

@@ -44,5 +44,5 @@ and one `annotate`; the regressions pin them.
 It prints one status line and never a pod UID, secret or response body.
 
 Run the regressions with `go test ./scripts/replace-openbao-pod`. They stand in for kubectl, and they
-run the workflow's shared judgement, [`judge-openbao-replacement.lib.sh`](../judge-openbao-replacement.lib.sh),
+run the workflow's shared judgement, [`judge-openbao-replacement.shlib`](../judge-openbao-replacement.shlib),
 against stand-ins for the collector and both judges.

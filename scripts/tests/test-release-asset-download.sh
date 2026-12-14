@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline tests for .github/scripts/release-asset-download.sh (#5942).
+# Offline tests for .github/scripts/release-asset-download.shlib (#5942).
 #
 # curl is replaced by a fake that serves fixtures by URL and records every
 # request, so each case asserts which path served the asset, what the log line
@@ -7,7 +7,7 @@
 set -euo pipefail
 
 repo_root=$(git rev-parse --show-toplevel)
-lib="${repo_root}/.github/scripts/release-asset-download.sh"
+lib="${repo_root}/.github/scripts/release-asset-download.shlib"
 test_root=$(mktemp -d "${TMPDIR:-/tmp}/test-release-asset-download.XXXXXX")
 trap 'rm -rf "${test_root}"' EXIT
 mkdir -p "${test_root}/bin" "${test_root}/fixtures" "${test_root}/runner"
@@ -145,7 +145,7 @@ TEST_FAIL='anonymous' run ''
 
 # --- 8. Every helper that pulls a GitHub release asset sources and calls this
 # function. Each helper's own test asserts which URLs it requests.
-expected_source="source \"\$(dirname \"\${BASH_SOURCE[0]}\")/release-asset-download.sh\""
+expected_source="source \"\$(dirname \"\${BASH_SOURCE[0]}\")/release-asset-download.shlib\""
 for helper in setup-talosctl.sh setup-supply-chain-tools.sh setup-ksail.sh; do
   path="${repo_root}/.github/scripts/${helper}"
   grep -Fqx "${expected_source}" "${path}" ||

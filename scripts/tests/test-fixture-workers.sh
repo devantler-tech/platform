@@ -72,7 +72,7 @@ esac
 fixture_pool_finish
 DRIVER
 chmod +x "$work/driver"
-library="$root/scripts/tests/lib/fixture-workers.lib.sh"
+library="$root/scripts/tests/lib/fixture-workers.shlib"
 for mode in good failed early-error peer-failure missing corrupt extra duplicate unregistered interrupted signalled; do
   mkdir "$work/$mode"
   result=0

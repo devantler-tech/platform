@@ -100,12 +100,12 @@ placeholders it writes only where a key is missing, the recovery credential
 copy above, and the deletion of retired roles and policies. A managed resource
 would overwrite the real values with the placeholders.
 
-The replacement preflight's policy and role, `openbao-replacement-observer`,
-are in `apps`, because no layer waits for them. After a rebuild from an empty
-OpenBao, `Replace OpenBao Server` therefore cannot read the Raft membership
-until Flux has applied `apps`. Until then it stops at the preflight with
-`OPENBAO_REPLACEMENT_EVIDENCE=UNVERIFIED` and replaces nothing. A restore from
-a snapshot keeps the role.
+The replacement preflight uses the `openbao-replacement-observer` policy and
+role from `infrastructure-operations`. The stage applies them after
+`infrastructure-services` supplies the OpenBao ProviderConfig. A fresh rebuild
+can run the preflight once those resources reconcile, even if `apps` is still
+pending. If the access is unavailable, the preflight stops with
+`OPENBAO_REPLACEMENT_EVIDENCE=UNVERIFIED`. A snapshot restore keeps the role.
 
 Four policies that nothing read were removed rather than moved
 (monorepo#5328): `infra-monitoring-readonly`, `infra-tls-readonly`,

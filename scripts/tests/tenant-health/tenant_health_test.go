@@ -95,14 +95,18 @@ func TestInfrastructureTenantCredentialsMustReconcile(t *testing.T) {
 	testInfrastructureCredentials(t, "infrastructure-tenants", []infrastructureCredential{
 		{"external-secrets.io", "SecretStore", "anthropic", "openbao"},
 		{"external-secrets.io", "SecretStore", "aws", "openbao"},
+		{"external-secrets.io", "SecretStore", "cloudflare", "openbao"},
 		{"external-secrets.io", "SecretStore", "healthchecks", "openbao"},
 		{"external-secrets.io", "SecretStore", "unifi", "openbao"},
 		{"external-secrets.io", "ExternalSecret", "anthropic", "anthropic-federation"},
+		{"external-secrets.io", "ExternalSecret", "cloudflare", "cloudflare-provider-token"},
 		{"external-secrets.io", "ExternalSecret", "healthchecks", "healthchecks-credentials"},
 		{"external-secrets.io", "PushSecret", "aws", "email-smtp-credentials"},
 		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "anthropic"},
+		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "cloudflare"},
 		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "healthchecks"},
 		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-anthropic-readonly"},
+		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-cloudflare-readonly"},
 		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-healthchecks-readonly"},
 	})
 }
