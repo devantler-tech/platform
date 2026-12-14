@@ -60,6 +60,7 @@ name: Prepare Longhorn V2 Migration
             retire-orphaned-spire-storage,
             observe-absent-provider-metadata,
             retire-absent-provider-metadata,
+            observe-retained-openbao-snapshot-metadata,
             observe-coroot-v2-clickhouse-expansion,
             expand-coroot-v2-clickhouse-source,
             stage-fleetdm-mysql-v2,
@@ -119,9 +120,12 @@ name: Prepare Longhorn V2 Migration
             retire-actual-budget-backup-scratch,
             backup-actual-budget-v1,
             restore-actual-budget-v2,
+            observe-actual-budget-v2-residual,
             resume-unstarted-actual-budget-v2,
             retry-rejected-actual-budget-v2,
             observe-detached-v1-source,
+            observe-detached-v1-snapshot,
+            observe-detached-v1-replica-snapshot,
             archive-released-wedding-v1,
             archive-released-database-v1,
             retain-v1-source,
@@ -326,6 +330,10 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^retire-absent-provider-metadata:(spire|openbao):[a-f0-9]{64}$ ]]
               ;;
+            observe-retained-openbao-snapshot-metadata)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-retained-openbao-snapshot-metadata:[1-9][0-9]{0,18}:[a-f0-9]{40}$ ]]
+              ;;
             expand-coroot-v2-clickhouse-source)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^expand-coroot-v2-clickhouse-source:0:[a-f0-9]{64}$ ]]
@@ -527,6 +535,10 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^restore-actual-budget-v2:[1-9][0-9]{0,18}:[0-9a-f]{40}:[0-9a-f]{64}$ ]]
               ;;
+            observe-actual-budget-v2-residual)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-actual-budget-v2-residual:[1-9][0-9]{0,18}:[a-f0-9]{40}$ ]]
+              ;;
             resume-unstarted-actual-budget-v2)
               run_re='[1-9][0-9]{0,18}'
               sha_re='[0-9a-f]{40}'
@@ -544,6 +556,11 @@ jobs:
               uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^observe-detached-v1-source:pvc-${uid_re}$ ]]
+              ;;
+            observe-detached-v1-snapshot|observe-detached-v1-replica-snapshot)
+              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:pvc-${uid_re}:snapshot-${uid_re}$ ]]
               ;;
             archive-released-wedding-v1|archive-released-database-v1)
               uid_re='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
@@ -829,6 +846,7 @@ jobs:
               inputs.operation != 'resume-fleetdm-mysql-v2-template' && inputs.operation != 'release-fleetdm-mysql-v2-template' &&
               inputs.operation != 'observe-orphaned-spire-storage' && inputs.operation != 'retire-orphaned-spire-storage' &&
               inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' &&
+              inputs.operation != 'observe-retained-openbao-snapshot-metadata' &&
               inputs.operation != 'observe-openbao-audit-replay' &&
               inputs.operation != 'observe-coroot-prometheus-offsite-replay' && inputs.operation != 'replay-coroot-prometheus-offsite' &&
               inputs.operation != 'recover-coroot-prometheus-offsite' &&
@@ -905,6 +923,12 @@ jobs:
         run: go run ./scripts/migrate-longhorn-v2
       - name: Verify the confirmed absent Hetzner storage metadata
         if: ${{ inputs.operation == 'observe-absent-provider-metadata' || inputs.operation == 'retire-absent-provider-metadata' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify the detached OpenBao snapshot source and independent recovery
+        if: ${{ inputs.operation == 'observe-retained-openbao-snapshot-metadata' }}
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}

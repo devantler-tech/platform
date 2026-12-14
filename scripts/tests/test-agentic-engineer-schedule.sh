@@ -12,7 +12,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-lane="${root}/k8s/providers/hetzner/apps/agent-schedules"
+provider="${root}/k8s/providers/hetzner"
+lane="${provider}/infrastructure/services/agent-schedules"
 job="${lane}/job-schedule-agents.yaml"
 release="${root}/k8s/bases/infrastructure/kagent/helm-release-control-plane.yaml"
 work="$(mktemp -d)"
@@ -37,6 +38,15 @@ done
 
 kubectl kustomize "${lane}" >"${work}/manifests.yaml"
 job_name=agent-schedules
+for stage in infrastructure/services infrastructure apps; do
+  stage_job="$(kubectl kustomize "${provider}/${stage}" | NAME="${job_name}" yq -N -r \
+    'select(.kind == "Job" and .metadata.namespace == "agentic-engineer" and .metadata.name == strenv(NAME)) | .metadata.name')"
+  if [[ "${stage}" == infrastructure/services ]]; then
+    [[ "${stage_job}" == "${job_name}" ]] || fail 'infrastructure-services must reconcile the schedule Job once'
+  else
+    [[ -z "${stage_job}" ]] || fail "${stage} also reconciles the schedule Job"
+  fi
+done
 schedules_job="$(NAME="${job_name}" yq -o=json -I=0 \
   'select(.kind == "Job" and .metadata.name == strenv(NAME))' "${work}/manifests.yaml")"
 [[ "$(yq 'select(.kind == "Job") | .metadata.name' "${work}/manifests.yaml")" == "${job_name}" ]] ||

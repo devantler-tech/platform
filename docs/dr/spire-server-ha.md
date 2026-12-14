@@ -90,7 +90,7 @@ datastore-only → still a SPOF).
 
 ## Target architecture
 
-```
+```text
 infrastructure-controllers layer (must be ready before SPIRE serves):
   cnpg operator (already here)  ──►  NEW CNPG Cluster: spire-db (cnpg-system or kube-system-adjacent infra ns)
                                          │  3 instances, longhorn? NO — see "datastore storage" below
