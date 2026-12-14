@@ -42,9 +42,11 @@
 # The reviewed runner policy names artifact download hosts. Their root paths serve no document.
 ^https://(objects|release-assets)\.githubusercontent\.com/?$
 
-# The kagent GitHub egress policy names the Actions results service, which serves logs only at
-# signed paths. Its root path serves no document.
+# The kagent GitHub egress policy names origins, not documents. The Actions results service serves
+# logs only at signed paths, and the API root answers 403 to an unauthenticated client once the
+# shared runner's rate limit is spent (seen on two pull requests on 14 December 2026).
 ^https://results-receiver\.actions\.githubusercontent\.com/?$
+^https://api\.github\.com/?$
 
 # Talos stores the OIDC issuer and API endpoint. Discovery uses a separate path,
 # and the API endpoint uses the cluster's certificate authority.
