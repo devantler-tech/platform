@@ -395,6 +395,10 @@ SPELL_LYCHEE_ARGUMENTS:
   - "3"
   - --max-concurrency
   - "8"
+  - --host-concurrency
+  - "2"
+  - --host-request-interval
+  - "500ms"
 
 # v8r resolves a schema by FILE NAME, so it matched the three CNPG `Cluster` custom resources named
 # cluster.yaml — and ksail.prod.yaml — against unrelated schemas that reject apiVersion, kind,
