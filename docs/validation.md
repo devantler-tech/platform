@@ -196,17 +196,16 @@ guard above rather than by a ledger approval.
 
 ## Go checks
 
-The required `validate-go-regressions` job in [`.github/workflows/ci.yaml`](../.github/workflows/ci.yaml) checks
-every tracked module once with `bash scripts/check-go-modules-tidy.sh`. Its offline controls are `bash
-scripts/tests/test-go-modules-tidy.sh`. The guard leaves module files unchanged and names the module needing `go
-mod tidy`; it also refuses failed or empty discovery. The organization's required Go workflow
-(`validate-go-project.yaml` in devantler-tech/.github) applies whenever GitHub detects this repository's
-language as Go, and Go and Shell are within a few kilobytes of each other, so enrolment can flip with any
-change. Keep the repository passing that workflow whichever language is detected: its golangci-lint, dead-code,
-test, race-coverage and whole-repository MegaLinter jobs (#5852). The `validate-go-project` job in `ci.yaml`
-calls the same workflow read-only on every same-repository pull request, and `CI - Required Checks` requires its
-success, so a regression cannot merge while the organization rule is not selecting this repository. MegaLinter's
-scope and dispositions live in [`.mega-linter.yml`](../.mega-linter.yml).
+The required `validate-go-regressions` job in [`.github/workflows/ci.yaml`](../.github/workflows/ci.yaml) checks every
+tracked module with `bash scripts/check-go-modules-tidy.sh` and runs the complete Go regression suite. The tidy guard
+leaves module files unchanged, names modules requiring tidying, and refuses failed or empty discovery. Its offline
+controls are `bash scripts/tests/test-go-modules-tidy.sh`.
+
+Platform opts into the organization Go workflow through the `AlwaysValidateGoProject` repository property. GitHub
+requires the shared `validate-go-project.yaml` to pass before merge. The repository guard verifies that exactly one
+active organization rule requires that workflow on the default branch, and `CI - Required Checks` requires the guard to
+pass. The Go workflow covers lint, dead code, tests, race coverage and whole-repository MegaLinter. MegaLinter scope and
+dispositions live in [`.mega-linter.yml`](../.mega-linter.yml).
 
 ## CI validation jobs
 
