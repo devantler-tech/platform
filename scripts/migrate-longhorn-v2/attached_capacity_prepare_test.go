@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -167,5 +168,39 @@ func TestAttachedPreparationPreservesExistingTalosVolumeSpecs(t *testing.T) {
 	after["u-other"] = volume("2", "luks2")
 	if sameAttachedPreparationVolumeConfigs(before, after) {
 		t.Fatal("preparation accepted a replaced system volume declaration")
+	}
+}
+
+func TestAttachedPreparationReceiptBindsBothProtectedRuns(t *testing.T) {
+	const uid, selection = "8f83a4ea-349f-4968-8da8-ff1a333d4267", "temporary-v1-1"
+	data := object{"run": "124", "source": strings.Repeat("a", 40), "artifact": "sha256:" + strings.Repeat("b", 64),
+		"observation": strings.Repeat("c", 64), "acquisitionUID": uid, "acquisitionRun": "123", "acquisitionSource": strings.Repeat("d", 40),
+		"nodeUID": uid, "bootID": uid, "volume": "121", "device": "/dev/sdc", "selection": selection}
+	receipt := object{"apiVersion": "v1", "kind": "ConfigMap", "immutable": true,
+		"metadata": object{"name": attachedPreparationIntentName(selection), "namespace": "longhorn-system", "uid": uid, "resourceVersion": "4"},
+		"data":     data}
+	proof, err := decodeAttachedPreparation(receipt, selection)
+	if err != nil || proof.Run != "124" || proof.AcquisitionRun != "123" ||
+		proof.AcquisitionSource != data["acquisitionSource"] || proof.Intent.UID != uid ||
+		proof.VolumeID != 121 || proof.DevicePath != "/dev/sdc" {
+		t.Fatal("the preparation did not retain both owners and the exact device")
+	}
+	for key, wrong := range map[string]string{
+		"selection": "temporary-v1-2", "acquisitionRun": "124", "acquisitionSource": "", "acquisitionUID": "unknown",
+		"artifact": strings.Repeat("b", 64), "observation": "", "volume": "0121", "device": "/dev/sdc/../sdb",
+	} {
+		t.Run(key, func(t *testing.T) {
+			changed := maps.Clone(data)
+			changed[key] = wrong
+			testReceipt := maps.Clone(receipt)
+			testReceipt["data"] = changed
+			if _, err := decodeAttachedPreparation(testReceipt, selection); err == nil {
+				t.Fatal("an altered preparation receipt qualified")
+			}
+		})
+	}
+	receipt["immutable"] = false
+	if _, err := decodeAttachedPreparation(receipt, selection); err == nil {
+		t.Fatal("a mutable preparation receipt qualified")
 	}
 }

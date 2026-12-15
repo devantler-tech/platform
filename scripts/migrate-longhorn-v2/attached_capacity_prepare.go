@@ -15,9 +15,14 @@ import (
 const (
 	prepareAttachedV2Capacity = "prepare-attached-v2-capacity"
 	attachedRawConfigName     = "longhorn-attached"
+	attachedDeviceSizeBytes   = attachedCapacityGB * recoveryGiB
 )
 
 var errAttachedCapacityPreparation = errors.New("temporary V2 disk preparation held; preserve the acquisition and preparation evidence")
+
+func attachedPreparationIntentName(selection string) string {
+	return "platform-longhorn-v2-prepare-attached-" + selection
+}
 
 func authorizeAttachedCapacityPreparation(getenv func(string) string) (attachedRawDiskPlan, string, error) {
 	var zero attachedRawDiskPlan
@@ -66,14 +71,14 @@ encryption:
 func (a temporaryV2Activation) prepareAttachedCapacity(ctx context.Context, transport http.RoundTripper,
 	token, selection, artifact, observedDigest string, plan attachedRawDiskPlan) (string, error) {
 	before, err := a.observeTemporaryAttachedRawDisk(ctx, transport, token, selection, artifact, plan)
-	if err != nil || before.Digest != observedDigest || before.SizeBytes != uint64(attachedCapacityGB)*recoveryGiB {
+	if err != nil || before.Digest != observedDigest || before.SizeBytes != attachedDeviceSizeBytes {
 		return "", errAttachedCapacityPreparation
 	}
 	acquired, err := a.c.readAttachedCapacityIntent(ctx, before.Plan)
 	if err != nil {
 		return "", err
 	}
-	name := "platform-longhorn-v2-prepare-attached-" + selection
+	name := attachedPreparationIntentName(selection)
 	previous, err := a.c.get(ctx, "configmap", "longhorn-system", name, true)
 	if err != nil || previous != nil {
 		return "", errAttachedCapacityPreparation
@@ -94,8 +99,9 @@ func (a temporaryV2Activation) prepareAttachedCapacity(ctx context.Context, tran
 	payload := object{"apiVersion": "v1", "kind": "ConfigMap", "immutable": true,
 		"metadata": object{"name": name, "namespace": "longhorn-system"},
 		"data": object{"run": a.owner, "source": a.source, "artifact": artifact, "observation": before.Digest,
-			"acquisitionUID": text(acquired, "metadata", "uid"), "nodeUID": before.Plan.Temporary.NodeUID,
-			"bootID": before.Plan.Temporary.BootID, "volume": strconv.FormatInt(before.Plan.VolumeID, 10),
+			"acquisitionUID": text(acquired, "metadata", "uid"), "acquisitionRun": before.Plan.Run, "acquisitionSource": before.Plan.Source,
+			"nodeUID": before.Plan.Temporary.NodeUID,
+			"bootID":  before.Plan.Temporary.BootID, "volume": strconv.FormatInt(before.Plan.VolumeID, 10),
 			"device": before.DevicePath, "selection": selection},
 	}
 	intent, err := a.c.create(ctx, a.source, payload)
@@ -111,8 +117,8 @@ func (a temporaryV2Activation) prepareAttachedCapacity(ctx context.Context, tran
 		return "", errAttachedCapacityPreparation
 	}
 	live, err := a.c.get(ctx, "configmap", "longhorn-system", name, false)
-	if err != nil || !recoveredNativeObject(live, "v1", "ConfigMap", "longhorn-system") ||
-		benchmarkIdentity(live) != benchmarkIdentity(intent) || value(live, "immutable") != true ||
+	ownership, ownerErr := decodeAttachedPreparation(live, selection)
+	if err != nil || ownerErr != nil || ownership.Intent != benchmarkIdentity(intent) ||
 		!recoveryJSONEqual(value(live, "data"), value(payload, "data")) {
 		return "", errAttachedCapacityPreparation
 	}
@@ -134,7 +140,7 @@ func (a temporaryV2Activation) prepareAttachedCapacity(ctx context.Context, tran
 	if err != nil {
 		return "", errAttachedCapacityPreparation
 	}
-	return a.waitForPreparedAttachedVolume(ctx, transport, token, artifact, after, selector, configs, system, intent)
+	return a.waitForPreparedAttachedVolume(ctx, transport, token, artifact, after, configs, system, ownership)
 }
 
 func (a temporaryV2Activation) attachedSystemVolumes(ctx context.Context, observation attachedRawDiskObservation) (map[string]object, error) {
@@ -173,54 +179,34 @@ func (a temporaryV2Activation) attachedSystemVolumes(ctx context.Context, observ
 }
 
 func (a temporaryV2Activation) waitForPreparedAttachedVolume(ctx context.Context, transport http.RoundTripper,
-	token, artifact string, observation attachedRawDiskObservation, selector string, configs, system map[string]object, intent object) (string, error) {
+	token, artifact string, observation attachedRawDiskObservation, configs, system map[string]object, ownership attachedPreparation) (string, error) {
 	var receipt string
 	probe := temporaryPreparation{preparation: preparation{c: a.c}}
 	err := waitReadyWithin(ctx, 2*time.Minute, func(ctx context.Context) error {
 		currentConfigs, err := probe.readVolumeConfigs(ctx, observation.Address, temporaryAttachedRawID)
-		if err != nil || !matchesAttachedVolumeConfig(currentConfigs[temporaryAttachedRawID], selector) {
+		if err != nil || currentConfigs[temporaryAttachedRawID] == nil {
 			return errAttachedCapacityPreparation
 		}
 		delete(currentConfigs, temporaryAttachedRawID)
 		if !sameAttachedPreparationVolumeConfigs(configs, currentConfigs) {
 			return errReadinessTerminal
 		}
-		volume, err := a.c.talosVolume(ctx, observation.Address, temporaryAttachedRawID)
-		if err != nil || !matchesPreparedAttachedVolume(volume, observation) {
-			return errAttachedCapacityPreparation
-		}
-		current, err := a.attachedSystemVolumes(ctx, observation)
-		if err != nil || !recoveryJSONEqual(system, current) {
-			return errReadinessTerminal
-		}
-		handle := strconv.FormatInt(observation.Plan.VolumeID, 10)
-		node, err := a.c.get(ctx, "node", "", observation.Plan.Temporary.Name, false)
+		media, err := a.observePreparedAttachedMedia(ctx, transport, token, *observation.Plan.Temporary, ownership)
 		if err != nil {
 			return errAttachedCapacityPreparation
 		}
-		provider, err := readOpenBaoProviderVolume(ctx, transport, token, handle)
-		if err != nil {
-			return errAttachedCapacityPreparation
-		}
-		if _, _, err = bindOwnedAttachedProviderVolume(observation.Plan, node, provider); err != nil {
-			return errReadinessTerminal
-		}
-		devices, err := readProviderDevices(ctx, a.c, observation.Address)
-		if err != nil || devices[handle] != observation.DevicePath {
-			return errReadinessTerminal
-		}
-		if _, err := a.c.readAttachedProviderSources(ctx, handle); err != nil {
+		if observation.Address != media.Observation.Address || !recoveryJSONEqual(system, media.System) {
 			return errReadinessTerminal
 		}
 		if _, err := a.c.confirmAttachedV2Release(ctx, artifact); err != nil || sourceCurrent(ctx, a.c.run, a.source) != nil {
 			return errReadinessTerminal
 		}
-		currentIntent, err := a.c.get(ctx, "configmap", "longhorn-system", text(intent, "metadata", "name"), false)
-		if err != nil || benchmarkIdentity(currentIntent) != benchmarkIdentity(intent) ||
-			value(currentIntent, "immutable") != true || !recoveryJSONEqual(value(currentIntent, "data"), value(intent, "data")) {
+		currentIntent, err := a.c.get(ctx, "configmap", "longhorn-system", ownership.Intent.Name, false)
+		currentOwnership, ownerErr := decodeAttachedPreparation(currentIntent, observation.Plan.Temporary.Selection)
+		if err != nil || ownerErr != nil || currentOwnership != ownership {
 			return errReadinessTerminal
 		}
-		verified, err := preparedAttachedVolumeDigest(observation, benchmarkIdentity(intent), volume)
+		verified, err := preparedAttachedVolumeDigest(media.Observation, ownership.Intent, media.Volume)
 		if err != nil {
 			return errReadinessTerminal
 		}

@@ -163,3 +163,23 @@ func TestCreateAttachedProviderVolumeMakesOneUnformattedRequest(t *testing.T) {
 		})
 	}
 }
+func TestAttachedCapacitySlotRemainsAvailableAfterOtherWorkerEnrolls(t *testing.T) {
+	first := cnpgRecoveryDiskBinding{Selection: "temporary-v1-1", DiskName: temporaryAttachedDiskName}
+	reserve := cnpgRecoveryDiskBinding{Selection: temporaryReserveSelection, DiskName: temporaryReserveDiskName}
+	for _, trial := range []struct {
+		name, selection string
+		disks           []cnpgRecoveryDiskBinding
+		want            bool
+	}{
+		{"reserve missing", "temporary-v1-2", []cnpgRecoveryDiskBinding{first}, false},
+		{"other slot enrolled", "temporary-v1-2", []cnpgRecoveryDiskBinding{first, reserve}, true},
+		{"same slot enrolled", "temporary-v1-1", []cnpgRecoveryDiskBinding{first, reserve}, false},
+		{"third worker", temporaryReserveSelection, []cnpgRecoveryDiskBinding{reserve}, false},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			if got := attachedCapacitySlotAvailable(trial.disks, trial.selection); got != trial.want {
+				t.Fatalf("slot availability = %t, want %t", got, trial.want)
+			}
+		})
+	}
+}

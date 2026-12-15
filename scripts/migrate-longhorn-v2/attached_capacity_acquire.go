@@ -114,7 +114,7 @@ func (a temporaryV2Activation) acquireAttachedCapacity(ctx context.Context, tran
 		return err
 	}
 	storage, err := a.observeRecoveryStorage(ctx, nil)
-	if err != nil || len(storage.Disks) != len(temporaryV2Selections)+1 {
+	if err != nil || !attachedCapacitySlotAvailable(storage.Disks, selection) {
 		// Exhaust the paid third-domain reserve route before ordering either disk.
 		return errAttachedCapacityAcquisition
 	}
@@ -182,6 +182,22 @@ func (a temporaryV2Activation) acquireAttachedCapacity(ctx context.Context, tran
 		return errAttachedCapacityAcquisition
 	}
 	return nil
+}
+
+func attachedCapacitySlotAvailable(disks []cnpgRecoveryDiskBinding, selection string) bool {
+	if attachedTemporaryPoolRole(selection) != "v1" {
+		return false
+	}
+	hasReserve := false
+	for _, disk := range disks {
+		if disk.DiskName == temporaryReserveDiskName && disk.Selection == temporaryReserveSelection {
+			hasReserve = true
+		}
+		if disk.DiskName == temporaryAttachedDiskName && disk.Selection == selection {
+			return false
+		}
+	}
+	return hasReserve
 }
 
 func verifyAttachedCapacityOffer(ctx context.Context, transport http.RoundTripper, token, name, worker string, server int64) error {
