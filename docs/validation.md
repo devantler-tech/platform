@@ -60,7 +60,6 @@ cluster state are outside this view.
 
 Use the tool that owns reconciliation when comparing desired state with a live
 cluster. Platform uses [`flux diff kustomization`](https://fluxcd.io/flux/cmd/flux_diff_kustomization/).
-For Argo CD workloads, use [`argocd app diff`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
 For rendered Kubernetes manifests, [`kubectl diff`](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/)
 shows what an apply would change. Continue to use the KSail validation commands
 above for schema checks.
