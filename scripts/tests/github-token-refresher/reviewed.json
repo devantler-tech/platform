@@ -731,8 +731,7 @@
       "kind": "AuthBackendRole",
       "metadata": {
         "annotations": {
-          "crossplane.io/external-name": "auth/kubernetes/role/openbao-replacement-observer",
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+          "crossplane.io/external-name": "auth/kubernetes/role/openbao-replacement-observer"
         },
         "name": "openbao-replacement-observer",
         "namespace": "openbao"
@@ -782,8 +781,7 @@
       "kind": "Policy",
       "metadata": {
         "annotations": {
-          "crossplane.io/external-name": "openbao-replacement-observer",
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+          "crossplane.io/external-name": "openbao-replacement-observer"
         },
         "name": "openbao-replacement-observer",
         "namespace": "openbao"
