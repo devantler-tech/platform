@@ -39,7 +39,7 @@ verify_archive() {
   [[ "$entries" == xx && "$(stat -c '%d:%h:%s' -- "$image")" == "$target_device:1:$bytes" ]] || return 1
   [[ "$(stat -c '%d:%h' -- "$receipt")" == "$target_device:1" && "$(stat -c %s -- "$receipt")" -le 256 ]] || return 1
   cmp -s "$receipt" <(manifest) || return 1
-  digest=$(sha256sum < "$image") && [[ "$digest" == "$expected  -" ]]
+  digest=$(sha256sum <"$image") && [[ "$digest" == "$expected  -" ]]
 }
 
 [[ -d "$archive" && ! -L "$archive" ]] || fail archive-mount
@@ -59,13 +59,13 @@ remove_pending() {
   local entry extra
   [[ ! -e "$pending" && ! -L "$pending" ]] && return 0
   [[ -d "$pending" && ! -L "$pending" &&
-     "$(stat -c '%d:%u' -- "$pending")" == "$target_device:$(id -u)" ]] || return 1
+    "$(stat -c '%d:%u' -- "$pending")" == "$target_device:$(id -u)" ]] || return 1
   extra=$(find "$pending" -mindepth 1 -maxdepth 1 ! -name point.img ! -name manifest -print -quit) || return 1
   [[ -z "$extra" ]] || return 1
   for entry in "$pending/point.img" "$pending/manifest"; do
     [[ -e "$entry" || -L "$entry" ]] || continue
     [[ -f "$entry" && ! -L "$entry" &&
-       "$(stat -c '%d:%u:%h' -- "$entry")" == "$target_device:$(id -u):1" ]] || return 1
+      "$(stat -c '%d:%u:%h' -- "$entry")" == "$target_device:$(id -u):1" ]] || return 1
   done
   rm -f -- "$pending/point.img" "$pending/manifest" && rmdir -- "$pending"
 }
@@ -81,9 +81,9 @@ case "$mode" in
       remove_pending || fail conflicting-pending
       mkdir -- "$pending" || fail staging
       trap remove_pending EXIT
-      dd iflag=count_bytes,fullblock bs=1048576 count=$((bytes+1)) conv=sparse of="$pending/point.img" status=none || fail input-read
+      dd iflag=count_bytes,fullblock bs=1048576 count=$((bytes + 1)) conv=sparse of="$pending/point.img" status=none || fail input-read
       [[ "$(stat -c %s -- "$pending/point.img")" == "$bytes" ]] || fail stream-length
-      manifest > "$pending/manifest" || fail manifest
+      manifest >"$pending/manifest" || fail manifest
       verify_archive "$pending" || fail stream-digest
       [[ "$(stat -c '%d:%i' -- "$archive")" == "$target_identity" ]] || fail changed-archive
       sync -f "$pending" || fail flush-stage
