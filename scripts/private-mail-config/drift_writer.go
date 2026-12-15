@@ -12,7 +12,7 @@ import (
 )
 
 const driftWriterLifetime = 2 * time.Hour
-const driftWriterDescription = "Platform scheduled mail drift writer "
+const driftWriterDescription = "Platform scheduled mail drift writer"
 
 var driftWriterPermissions = map[string]any{
 	"@type": "Replace",
@@ -44,23 +44,26 @@ func (m management) stageDriftWriter(parent context.Context, account, until stri
 
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
-	description := driftWriterDescription + until
 	records, err := m.driftWriterRecords(ctx, account, nil)
 	if err != nil {
 		return err
 	}
 	var prior string
 	for _, record := range records {
-		if record["description"] != description {
+		if record["description"] != driftWriterDescription {
 			continue
 		}
 		id, _ := record["id"].(string)
-		if prior != "" || !jmapIDPattern.MatchString(id) || !matchesDriftWriter(record, id, description, until) {
+		oldUntil, _ := record["expiresAt"].(string)
+		oldExpiry, err := time.Parse(time.RFC3339, oldUntil)
+		if prior != "" || !jmapIDPattern.MatchString(id) || err != nil ||
+			oldExpiry.UTC().Format(time.RFC3339) != oldUntil || oldExpiry.Sub(now) > driftWriterLifetime ||
+			!matchesDriftWriter(record, id, oldUntil) {
 			return errConfiguration
 		}
 		prior = id
 	}
-	// A repeated init may replace only this activation, retaining its original expiry.
+	// Expired keys still count against Stalwart's quota. Only replace the managed writer.
 	if prior != "" && m.removeDriftWriter(ctx, account, prior) != nil {
 		return errConfiguration
 	}
@@ -68,7 +71,7 @@ func (m management) stageDriftWriter(parent context.Context, account, until stri
 		"accountId": account,
 		"create": map[string]any{
 			"writer": map[string]any{
-				"description": description, "expiresAt": until, "permissions": driftWriterPermissions,
+				"description": driftWriterDescription, "expiresAt": until, "permissions": driftWriterPermissions,
 				"allowedIps": map[string]bool{"127.0.0.1/32": true},
 			},
 		},
@@ -97,7 +100,7 @@ func (m management) stageDriftWriter(parent context.Context, account, until stri
 		return errConfiguration
 	}
 	records, err = m.driftWriterRecords(ctx, account, []string{id})
-	if err != nil || len(records) != 1 || !matchesDriftWriter(records[0], id, description, until) {
+	if err != nil || len(records) != 1 || !matchesDriftWriter(records[0], id, until) {
 		return errConfiguration
 	}
 	if _, err := fmt.Fprintf(file, "header = \"Authorization: Bearer %s\"\n", key); err != nil {
@@ -136,9 +139,9 @@ func (m management) driftWriterRecords(ctx context.Context, account string, ids 
 	return records, nil
 }
 
-func matchesDriftWriter(record map[string]any, id, description, until string) bool {
+func matchesDriftWriter(record map[string]any, id, until string) bool {
 	ip, ok := record["allowedIps"].(map[string]any)
-	return record["id"] == id && record["description"] == description && record["expiresAt"] == until &&
+	return record["id"] == id && record["description"] == driftWriterDescription && record["expiresAt"] == until &&
 		reflect.DeepEqual(record["permissions"], driftWriterPermissions) &&
 		ok && len(ip) == 1 && (ip["127.0.0.1"] == true || ip["127.0.0.1/32"] == true)
 }

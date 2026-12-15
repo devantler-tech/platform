@@ -319,11 +319,17 @@ done
 stop
 mkdir "$scratch/writer"
 writer_expiry=$(date -u -d '+15 minutes' '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -ju -v+15M '+%Y-%m-%dT%H:%M:%SZ')
-run --mount "type=bind,source=$scratch/writer,target=/run/private-mail-drift" \
-  --env "PLATFORM_MAIL_DRIFT_WRITER_UNTIL=$writer_expiry" \
-  "$image" --hostname=mail.example.test "${native_args[@]}" --oidc-issuer=https://dex.example.test >"$scratch/setup.log" 2>&1 ||
-  fail 'the native directory could not be configured for scoped readback'
-grep -Fxq 'MAIL_DRIFT_WRITER=STAGED' "$scratch/setup.log" || fail 'the bootstrap did not stage the scoped exercise writer'
+next_expiry=$(date -u -d '+16 minutes' '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -ju -v+16M '+%Y-%m-%dT%H:%M:%SZ')
+stage_writer() {
+  run --mount "type=bind,source=$scratch/writer,target=/run/private-mail-drift" \
+    --env "PLATFORM_MAIL_DRIFT_WRITER_UNTIL=$1" \
+    "$image" --hostname=mail.example.test "${native_args[@]}" --oidc-issuer=https://dex.example.test >"$scratch/setup.log" 2>&1 ||
+    fail 'the native directory could not be configured for scoped readback'
+  grep -Fxq 'MAIL_DRIFT_WRITER=STAGED' "$scratch/setup.log" || fail 'the bootstrap did not stage the scoped exercise writer'
+}
+stage_writer "$writer_expiry"
+cp "$scratch/writer/writer.conf" "$scratch/writer/previous.conf"
+stage_writer "$next_expiry"
 serve --mount "type=bind,source=$scratch/writer,target=/run/private-mail-drift,readonly"
 check_inputs=legacy-drift expect_check 1 'drift in Directory:' --api-key "${native_args[@]}" --oidc-issuer=https://dex.example.test
 check_inputs=native-drift expect_check 1 'Email sign-in drift:' --api-key "${native_args[@]}" --oidc-issuer=https://dex.example.test
@@ -339,6 +345,11 @@ writer_jmap 'x:OAuthClient/query' '{"filter":{"clientId":"drift-test-fixture-non
 writer_jmap 'x:Account/query' '{"limit":1}' |
   jq -e '.methodResponses[0] | .[0] == "error" and .[1].type == "forbidden"' >/dev/null ||
   fail 'the scoped exercise writer was not confined to OAuth registrations'
+previous_status=$(printf '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:OAuthClient/query",{"limit":1},"writer"]]}' |
+  docker exec -i "$name" curl --disable --config /run/private-mail-drift/previous.conf \
+    --noproxy '*' --proto '=http' --silent --max-time 5 --header 'Content-Type: application/json' \
+    --data-binary @- --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/jmap)
+[ "$previous_status" = 401 ] || [ "$previous_status" = 403 ] || fail 'the replaced exercise writer was still accepted'
 stop
 unset store
 echo 'PASS: native OIDC setup preserves local recovery and scoped drift check and exercise access'
