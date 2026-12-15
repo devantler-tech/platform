@@ -281,3 +281,35 @@ spec:
           containers:
             - name: app
               image: nginx:latest
+---
+apiVersion: v1
+kind: ReplicationController
+metadata:
+  name: pinned-replication-controller
+  namespace: default
+spec:
+  replicas: 1
+  selector: { app: pinned }
+  template:
+    metadata:
+      labels: { app: pinned }
+    spec:
+      containers:
+        - name: app
+          image: nginx:1.27.0
+---
+apiVersion: v1
+kind: ReplicationController
+metadata:
+  name: floating-replication-controller
+  namespace: default
+spec:
+  replicas: 1
+  selector: { app: floating }
+  template:
+    metadata:
+      labels: { app: floating }
+    spec:
+      containers:
+        - name: app
+          image: nginx:latest
