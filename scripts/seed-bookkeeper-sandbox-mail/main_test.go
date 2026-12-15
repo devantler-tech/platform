@@ -19,6 +19,13 @@ func TestPublisherOnlyMountsTheVerifiedReceipt(t *testing.T) {
 		spec.AutomountServiceAccountToken == nil || *spec.AutomountServiceAccountToken || spec.SecurityContext.FSGroup != nil {
 		t.Fatal("publisher Job does not have the dedicated identity and isolated mounts")
 	}
+	identity := spec.SecurityContext
+	if identity.RunAsUser == nil || *identity.RunAsUser != 10001 ||
+		identity.RunAsGroup == nil || *identity.RunAsGroup != 10001 ||
+		identity.SupplementalGroupsPolicy == nil || *identity.SupplementalGroupsPolicy != corev1.SupplementalGroupsPolicyStrict ||
+		!slices.Equal(identity.SupplementalGroups, []int64{2000}) {
+		t.Fatal("publisher must use its own identity with only the receipt group")
+	}
 	container := spec.Containers[0]
 	if len(container.Args) != 7 || !strings.Contains(container.Args[0], "BOOKKEEPER_SANDBOX_SEED=PASS") ||
 		!slices.Equal(container.Args[1:], []string{publisher, openbaoOrigin, "/tmp/seed-jwt", receiptPath, "2000-01-02", "/tmp"}) {
