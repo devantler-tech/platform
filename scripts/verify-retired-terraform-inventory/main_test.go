@@ -1,7 +1,7 @@
 package main
 
 import (
-	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,7 +35,9 @@ func TestVerifyEmpty(t *testing.T) {
 				}
 				writer.Header().Set("Content-Type", "application/json")
 				writer.WriteHeader(test.status)
-				fmt.Fprint(writer, test.reply)
+				if _, err := io.WriteString(writer, test.reply); err != nil {
+					t.Errorf("write inventory response: %v", err)
+				}
 			}))
 			defer server.Close()
 			client, err := metadata.NewForConfig(&rest.Config{Host: server.URL})
