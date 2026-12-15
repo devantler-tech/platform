@@ -170,9 +170,11 @@ jobs:
         run: |
           set -euo pipefail
           [[ "${DIGEST}" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "${GITHUB_SERVER_URL}" == "https://github.com" ]]
+          [[ "${GITHUB_WORKFLOW_REF}" == "devantler-tech/platform/.github/workflows/publish-inference-gateway.yaml@refs/heads/main" ]]
           cosign sign --yes "${IMAGE}@${DIGEST}"
           cosign verify \
-            --certificate-identity 'https://github.com/devantler-tech/platform/.github/workflows/publish-inference-gateway.yaml@refs/heads/main' \
+            --certificate-identity "${GITHUB_SERVER_URL}/${GITHUB_WORKFLOW_REF}" \
             --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
             "${IMAGE}@${DIGEST}"
           printf 'Published signed image %s@%s\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"

@@ -23,9 +23,9 @@ build_dir="$(mktemp -d "${TMPDIR:-/tmp}/inference-gateway-build.XXXXXXXX")"
 trap 'rm -rf -- "$build_dir"' EXIT
 tar -xzf "$archive" -C "$build_dir" --strip-components=1
 cd -- "$build_dir"
-git apply --unidiff-zero --whitespace=error "$script_dir/private-inference.patch"
+GIT_CEILING_DIRECTORIES="$(dirname -- "$build_dir")" git apply --unidiff-zero --whitespace=error "$script_dir/private-inference.patch"
 
-go test -mod=readonly ./api ./api/middlewares ./config ./internal/guardrails ./providers/routing ./tests
+go test -mod=readonly ./api ./api/middlewares ./cmd/gateway ./config ./internal/guardrails ./providers/routing ./tests
 for arch in amd64 arm64; do
   stage="$output_dir/linux-$arch"
   mkdir -p -- "$stage"

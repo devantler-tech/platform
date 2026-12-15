@@ -861,11 +861,115 @@ index 0c85b85a9237af76bb52ff698be451b073d9538e..45c7a13ae91f06e4d49db509d7eea175
 @@ -261 +310 @@ func markUpstreamError(r *http.Request, resp *http.Response) {
 -	span.SetStatus(codes.Error, resp.Status)
 +	span.SetStatus(codes.Error, http.StatusText(resp.StatusCode))
+diff --git a/cmd/gateway/healthcheck.go b/cmd/gateway/healthcheck.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..cec7312294fc70bad2e5e4ac908602fcbf853215
+--- /dev/null
++++ b/cmd/gateway/healthcheck.go
+@@ -0,0 +1,41 @@
++package main
++
++import (
++	"fmt"
++	"net"
++	"net/http"
++	"strconv"
++	"time"
++
++	"github.com/inference-gateway/inference-gateway/api/middlewares"
++)
++
++func checkLocalHealth(port string) error {
++	if port == "" {
++		port = "8080"
++	}
++	portNumber, err := strconv.ParseUint(port, 10, 16)
++	if err != nil || portNumber == 0 {
++		return fmt.Errorf("invalid SERVER_PORT for the health check")
++	}
++
++	client := &http.Client{
++		Timeout:   2 * time.Second,
++		Transport: &http.Transport{},
++		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
++			return http.ErrUseLastResponse
++		},
++	}
++	defer client.CloseIdleConnections()
++
++	address := net.JoinHostPort("127.0.0.1", strconv.FormatUint(portNumber, 10))
++	response, err := client.Get("http://" + address + middlewares.HealthPath)
++	if err != nil {
++		return fmt.Errorf("local gateway health check: %w", err)
++	}
++	defer response.Body.Close()
++	if response.StatusCode != http.StatusOK {
++		return fmt.Errorf("local gateway health check returned HTTP %d", response.StatusCode)
++	}
++	return nil
++}
+diff --git a/cmd/gateway/healthcheck_test.go b/cmd/gateway/healthcheck_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..e6beba5981c13b70f7d9e3ebba913bf732221fb8
+--- /dev/null
++++ b/cmd/gateway/healthcheck_test.go
+@@ -0,0 +1,38 @@
++package main
++
++import (
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"github.com/inference-gateway/inference-gateway/api/middlewares"
++)
++
++func TestLocalHealthCheck(t *testing.T) {
++	for _, status := range []int{http.StatusOK, http.StatusServiceUnavailable, http.StatusTemporaryRedirect} {
++		t.Run(http.StatusText(status), func(t *testing.T) {
++			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
++				if request.URL.Path == "/elsewhere" {
++					writer.WriteHeader(http.StatusOK)
++					return
++				}
++				if request.Method != http.MethodGet || request.URL.Path != middlewares.HealthPath {
++					http.Error(writer, "unexpected health check request", http.StatusBadRequest)
++					return
++				}
++				writer.Header().Set("Location", "/elsewhere")
++				writer.WriteHeader(status)
++			}))
++			defer server.Close()
++			_, port, err := net.SplitHostPort(server.Listener.Addr().String())
++			if err != nil {
++				t.Fatal(err)
++			}
++			err = checkLocalHealth(port)
++			if (err == nil) != (status == http.StatusOK) {
++				t.Fatalf("health check for HTTP %d returned %v", status, err)
++			}
++		})
++	}
++}
 diff --git a/cmd/gateway/main.go b/cmd/gateway/main.go
-index d97f751bd2eb3784fabd43afc9da0a7106345224..b70c3e43f44655173dc5551908e4e22e368fc678 100644
+index d97f751bd2eb3784fabd43afc9da0a7106345224..080ca411d35e2d7cb7fc5de1dfbb30f5c9d0bc5f 100644
 --- a/cmd/gateway/main.go
 +++ b/cmd/gateway/main.go
-@@ -264,0 +265,15 @@ func main() {
+@@ -76,0 +77 @@ func main() {
++	healthcheckFlag := flag.Bool("healthcheck", false, "Check the local HTTP health endpoint")
+@@ -78,0 +80,8 @@ func main() {
++	if *healthcheckFlag {
++		if err := checkLocalHealth(os.Getenv("SERVER_PORT")); err != nil {
++			fmt.Fprintln(os.Stderr, err)
++			os.Exit(1)
++		}
++		return
++	}
++
+@@ -91,0 +101 @@ func main() {
++		fmt.Println("  --healthcheck  Check the local HTTP health endpoint")
+@@ -264,0 +275,15 @@ func main() {
 +	if cfg.Guardrails != nil && cfg.Guardrails.RequirePolicy &&
 +		(!cfg.Guardrails.Enabled || cfg.Guardrails.FailMode != guardrails.FailModeClosed) {
 +		appLogger.Error("required guardrail policy needs enabled guardrails and closed failure mode", nil)
@@ -881,20 +985,20 @@ index d97f751bd2eb3784fabd43afc9da0a7106345224..b70c3e43f44655173dc5551908e4e22e
 +			return
 +		}
 +	}
-@@ -267 +282,5 @@ func main() {
+@@ -267 +292,5 @@ func main() {
 -		evaluator, err := guardrails.NewEvaluator(ctx, cfg.Guardrails.PolicyDir)
 +		newEvaluator := guardrails.NewEvaluator
 +		if cfg.Guardrails.RequirePolicy {
 +			newEvaluator = guardrails.NewRequiredEvaluator
 +		}
 +		evaluator, err := newEvaluator(ctx, cfg.Guardrails.PolicyDir)
-@@ -358,0 +378 @@ func main() {
+@@ -358,0 +388 @@ func main() {
 +	mux.HandleFunc("POST "+middlewares.CompactResponsesPath, api.CompactResponsesHandler)
-@@ -362 +382,2 @@ func main() {
+@@ -362 +392,2 @@ func main() {
 -	mux.HandleFunc("POST /v1/messages", api.MessagesHandler)
 +	mux.HandleFunc("POST "+middlewares.MessagesPath, api.MessagesHandler)
 +	mux.HandleFunc("POST "+middlewares.CountMessageTokensPath, api.CountMessageTokensHandler)
-@@ -378 +399,6 @@ func main() {
+@@ -378 +409,6 @@ func main() {
 -	pipeline = append(pipeline, oidcAuthenticator.Middleware(), guardrailsMiddleware.Middleware())
 +	admission, err := middlewares.NewInferenceAdmission(cfg, telemetryImpl)
 +	if err != nil {
@@ -902,7 +1006,7 @@ index d97f751bd2eb3784fabd43afc9da0a7106345224..b70c3e43f44655173dc5551908e4e22e
 +		return
 +	}
 +	pipeline = append(pipeline, oidcAuthenticator.Middleware(), guardrailsMiddleware.Middleware(), admission)
-@@ -400,0 +427 @@ func main() {
+@@ -400,0 +437 @@ func main() {
 +		ConnContext:  selfListener.ConnContext,
 diff --git a/config/config.go b/config/config.go
 index a1cc631169fbcf7b1ee03f0f464a0dedb7e2f7e2..92d6b0276b4deb3e15294e479c8a52b626a81b13 100644
