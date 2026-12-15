@@ -14,11 +14,17 @@ type nativeAttachedDiskReader interface {
 	ListAttachedDisk(context.Context, string, []string, uint64) (longhorninventory.AttachedDiskReport, longhorninventory.AttachedDiskIdentity, error)
 }
 
+type attachedRawDiskObservation struct {
+	longhorninventory.AttachedDiskReport
+	Plan                attachedRawDiskPlan
+	Address, DevicePath string
+}
+
 // observeTemporaryAttachedRawDisk derives the host from the accepted recovery
 // pool. Repeat the native pool verification before returning the disk receipt.
 func (a temporaryV2Activation) observeTemporaryAttachedRawDisk(ctx context.Context, transport http.RoundTripper,
-	token, selection, digest string, plan attachedRawDiskPlan) (longhorninventory.AttachedDiskReport, error) {
-	var zero longhorninventory.AttachedDiskReport
+	token, selection, digest string, plan attachedRawDiskPlan) (attachedRawDiskObservation, error) {
+	var zero attachedRawDiskObservation
 	if attachedTemporaryPoolRole(selection) != "v1" || plan.Temporary != nil || plan.ServerID != 0 || plan.VolumeID != 0 ||
 		!validBenchmarkOwner(plan.Run, plan.Source) || !validBenchmarkOwner(a.owner, a.source) || plan.Run == a.owner {
 		return zero, errAttachedRawDisk
@@ -65,8 +71,8 @@ func (a temporaryV2Activation) observeTemporaryAttachedRawDisk(ctx context.Conte
 }
 
 func observeOwnedAttachedRawDisk(ctx context.Context, c client, factory inventoryReaderFactory, transport http.RoundTripper,
-	token, source, worker string, plan attachedRawDiskPlan) (report longhorninventory.AttachedDiskReport, err error) {
-	var zero longhorninventory.AttachedDiskReport
+	token, source, worker string, plan attachedRawDiskPlan) (observation attachedRawDiskObservation, err error) {
+	var zero attachedRawDiskObservation
 	validWorker := inventoryTarget.MatchString(worker)
 	if plan.Temporary != nil {
 		validWorker = inventoryTemporaryNode.MatchString(worker) && plan.Temporary.Name == worker &&
@@ -119,7 +125,7 @@ func observeOwnedAttachedRawDisk(ctx context.Context, c client, factory inventor
 	}
 	defer func() {
 		if closeReader() != nil || !commandContextActive(ctx) {
-			report, err = zero, errAttachedRawDisk
+			observation, err = zero, errAttachedRawDisk
 		}
 	}()
 	reader, ok := base.(nativeAttachedDiskReader)
@@ -164,7 +170,7 @@ func observeOwnedAttachedRawDisk(ctx context.Context, c client, factory inventor
 	if err != nil || finalBoot != boot || sourceCurrent(ctx, c.run, source) != nil {
 		return zero, errAttachedRawDisk
 	}
-	return report, nil
+	return attachedRawDiskObservation{AttachedDiskReport: report, Plan: plan, Address: address, DevicePath: identity.DevPath}, nil
 }
 
 func (c client) readAttachedProviderSources(ctx context.Context, candidate string) ([]string, error) {

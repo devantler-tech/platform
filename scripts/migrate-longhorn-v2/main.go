@@ -50,6 +50,8 @@ func main() {
 		_, authorization = authorizeAttachedV2Capacity(os.Getenv)
 	case acquireAttachedV2Capacity:
 		authorization = authorizeAttachedCapacityAcquisition(os.Getenv)
+	case prepareAttachedV2Capacity:
+		_, _, authorization = authorizeAttachedCapacityPreparation(os.Getenv)
 	case temporaryReserveRegistrationOperation:
 		authorization = authorizeTemporaryReserveRegistration(os.Getenv)
 	case "benchmark-v1", "benchmark-v2":
@@ -1203,6 +1205,27 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("LONGHORN_V2_ATTACHED_CAPACITY=ACQUIRED providerGB=%d nativeQualification=PENDING\n", attachedCapacityGB)
+		return
+	}
+	if operation == prepareAttachedV2Capacity {
+		plan, observedDigest, err := authorizeAttachedCapacityPreparation(os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		preparing, stop := context.WithTimeout(ctx, 25*time.Minute)
+		defer stop()
+		activation := temporaryV2Activation{
+			c:      client{run: execute, context: "admin@prod", inventoryPools: pools},
+			source: os.Getenv("GITHUB_SHA"), owner: os.Getenv("GITHUB_RUN_ID"), pools: pools,
+		}
+		receipt, err := activation.prepareAttachedCapacity(preparing, nil, os.Getenv("HCLOUD_TOKEN"), target,
+			os.Getenv("LONGHORN_ATTACHED_DEVICE_DIGEST"), observedDigest, plan)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("LONGHORN_V2_ATTACHED_CAPACITY=ENCRYPTED reboot=NO registration=PENDING digest=%s\n", receipt)
 		return
 	}
 	if operation == temporaryReserveRegistrationOperation {

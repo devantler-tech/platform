@@ -576,8 +576,18 @@ page and the accepted worker, excludes current CSI sources and provider volumes
 still bearing CSI custody labels, and checks the same native device before and
 after the provider and Kubernetes reads. Its report contains
 geometry and a digest. The read does not purchase, attach, format or register
-any device. Capacity admission and application performance require their own
-protected checks.
+any device.
+
+Use the blank-device digest from that protected observation to confirm
+`prepare-attached-v2-capacity:<worker>:<acquisition run>:<source SHA>:<observation digest>`.
+The preparation operation brackets the exact provider slot and blank disk,
+records its own immutable intent, and applies one Talos raw-volume
+configuration with reboot disabled. The volume uses LUKS2 with the worker's
+existing STATE salt. Readback requires the same worker boot, unchanged system
+volumes, matching provider attachment, exact configuration and the unlocked
+partition on the intended parent disk. Interrupted preparation keeps its
+original intent for readback. Longhorn registration, capacity admission and
+application performance still require separate protected checks.
 
 Filesystem and CSI recovery probes follow separately under platform#5809.
 They must verify restored bytes, persistence after reattachment and owned scratch

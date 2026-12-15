@@ -63,25 +63,36 @@ func attachedCapacityIntentAllowed(raw []byte) bool {
 // A terminal run may have lost the provider response after creating the disk.
 // The original exact intent can admit observation, but cannot repeat the write.
 func (c client) attachedCapacityInterruptedOwner(ctx context.Context, run finishedMigrationRun, plan attachedRawDiskPlan) bool {
-	if plan.Temporary == nil || plan.SizeGB != attachedCapacityGB ||
-		run.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" ||
+	if run.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" ||
 		!slices.Contains([]string{"failure", "cancelled", "timed_out"}, run.Conclusion) {
 		return false
+	}
+	_, err := c.readAttachedCapacityIntent(ctx, plan)
+	return err == nil
+}
+
+func (c client) readAttachedCapacityIntent(ctx context.Context, plan attachedRawDiskPlan) (object, error) {
+	if plan.Temporary == nil || plan.SizeGB != attachedCapacityGB {
+		return nil, errAttachedCapacityAcquisition
 	}
 	binding := plan.Temporary
 	name := attachedCapacityIntentName(binding.Selection)
 	intent, err := c.get(ctx, "configmap", "longhorn-system", name, false)
 	if err != nil || !recoveredNativeObject(intent, "v1", "ConfigMap", "longhorn-system") ||
 		text(intent, "metadata", "name") != name || value(intent, "immutable") != true {
-		return false
+		return nil, errAttachedCapacityAcquisition
 	}
 	data := valueObject(intent, "data")
 	digest, hasDigestPrefix := strings.CutPrefix(text(data, "artifact"), "sha256:")
-	return len(data) == 9 && hasDigestPrefix && retentionDigest.MatchString(digest) &&
+	matches := len(data) == 9 && hasDigestPrefix && retentionDigest.MatchString(digest) &&
 		isolationUID.MatchString(text(data, "activation")) && text(data, "run") == plan.Run &&
 		text(data, "source") == plan.Source && text(data, "selection") == binding.Selection &&
 		text(data, "nodeUID") == binding.NodeUID && text(data, "providerID") == binding.ProviderID &&
 		text(data, "bootID") == binding.BootID && text(data, "providerGB") == strconv.Itoa(attachedCapacityGB)
+	if !matches {
+		return nil, errAttachedCapacityAcquisition
+	}
+	return intent, nil
 }
 
 func authorizeAttachedCapacityAcquisition(getenv func(string) string) error {

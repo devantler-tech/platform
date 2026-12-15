@@ -1,0 +1,171 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/devantler-tech/platform/internal/longhorninventory"
+	"sigs.k8s.io/yaml"
+)
+
+func TestAttachedPreparationConfigTargetsOnlyTheAcquiredDevice(t *testing.T) {
+	const id = 121
+	selector, err := attachedDiskSelector(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc object
+	if err := yaml.UnmarshalStrict([]byte(attachedEncryptedVolumePatch(selector)), &doc); err != nil ||
+		text(doc, "apiVersion") != "v1alpha1" || text(doc, "kind") != "RawVolumeConfig" || text(doc, "name") != attachedRawConfigName ||
+		text(doc, "provisioning", "diskSelector", "match") != selector || text(doc, "provisioning", "minSize") != "55GiB" {
+		t.Fatalf("the patch did not preserve the exact single-volume selection: %v", err)
+	}
+	keys, _ := value(doc, "encryption", "keys").([]any)
+	if text(doc, "encryption", "provider") != "luks2" || len(keys) != 1 ||
+		!recoveryJSONEqual(keys[0], object{"nodeID": object{}, "slot": float64(0), "lockToState": true}) {
+		t.Fatal("the patch did not bind encryption to the existing node and STATE")
+	}
+	if !strings.Contains(selector, "!system_disk") || !strings.Contains(selector, providerDeviceLink+"121") ||
+		!strings.Contains(selector, "disk.size == 56u * GiB") {
+		t.Fatal("the selector lost the device or boot-disk boundary")
+	}
+	if _, err := attachedDiskSelector(0); err == nil {
+		t.Fatal("a missing provider ID generated a patch")
+	}
+}
+
+func TestAttachedPreparationRequiresTheExactBlankObservation(t *testing.T) {
+	source, digest := strings.Repeat("a", 40), strings.Repeat("b", 64)
+	env := map[string]string{
+		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+		"GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted",
+		"GITHUB_WORKFLOW_REF": "devantler-tech/platform/.github/workflows/prepare-longhorn-v2-node.yaml@refs/heads/main",
+		"GITHUB_SHA":          strings.Repeat("c", 40), "GITHUB_RUN_ID": "500", "GITHUB_ACTOR": "devantler",
+		"LONGHORN_V2_OPERATION": prepareAttachedV2Capacity, "LONGHORN_V2_NODE": "temporary-v1-1",
+		"LONGHORN_V2_CONFIRM": "prepare-attached-v2-capacity:temporary-v1-1:123:" + source + ":" + digest,
+	}
+	getenv := func(k string) string { return env[k] }
+	plan, observed, err := authorizeAttachedCapacityPreparation(getenv)
+	if err != nil || plan.Run != "123" || plan.Source != source || plan.SizeGB != 56 || observed != digest {
+		t.Fatalf("the exact preparation request did not qualify: %v", err)
+	}
+	env["LONGHORN_V2_CONFIRM"] = "prepare-attached-v2-capacity:temporary-v1-1:500:" + source + ":" + digest
+	if _, _, err := authorizeAttachedCapacityPreparation(getenv); err == nil {
+		t.Fatal("preparation claimed its own run as acquisition evidence")
+	}
+}
+
+func TestPreparedAttachedVolumeRejectsAnotherDiskOrEncryptionPolicy(t *testing.T) {
+	observation := attachedRawDiskObservation{
+		AttachedDiskReport: longhorninventory.AttachedDiskReport{SizeBytes: 56 * recoveryGiB},
+		DevicePath:         "/dev/sdc",
+	}
+	for _, fault := range []string{"", "different provider disk", "different child", "unencrypted", "unlocked", "wrong key", "wrong size"} {
+		t.Run(fault, func(t *testing.T) {
+			spec := object{
+				"phase": "ready", "type": "partition", "parentLocation": "/dev/sdc", "location": "/dev/sdc1",
+				"mountLocation": "/dev/dm-3", "encryptionProvider": "luks2", "encryptionLockedToState": true,
+				"configuredEncryptionKeys": []any{"nodeID"}, "partitionUUID": "cb077216-6a43-4af6-b9cd-909bce2446d9",
+				"size": float64(55 * recoveryGiB),
+			}
+			volume := object{"metadata": object{"id": temporaryAttachedRawID, "type": "VolumeStatuses.block.talos.dev",
+				"namespace": "runtime", "phase": "running"}, "spec": spec}
+			switch fault {
+			case "different provider disk":
+				spec["parentLocation"] = "/dev/sdb"
+			case "different child":
+				spec["location"] = "/dev/sdca1"
+			case "unencrypted":
+				spec["encryptionProvider"] = ""
+			case "unlocked":
+				spec["encryptionLockedToState"] = false
+			case "wrong key":
+				spec["configuredEncryptionKeys"] = []any{"static"}
+			case "wrong size":
+				spec["size"] = float64(54 * recoveryGiB)
+			}
+			if matchesPreparedAttachedVolume(volume, observation) != (fault == "") {
+				t.Fatal("Talos partition proof did not distinguish the exact encrypted device")
+			}
+		})
+	}
+}
+
+func TestAttachedVolumeConfigReadbackRejectsSystemDiskOrExpandedScope(t *testing.T) {
+	selector, err := attachedDiskSelector(121)
+	if err != nil {
+		t.Fatal(err)
+	}
+	partition := object{"grow": false, "minSize": float64(55 * recoveryGiB)}
+	diskSelector := object{"match": selector}
+	key := object{"type": "nodeID", "slot": float64(0), "lockToState": true}
+	config := object{
+		"metadata": object{"id": temporaryAttachedRawID, "type": "VolumeConfigs.block.talos.dev",
+			"namespace": "runtime", "phase": "running"},
+		"spec": object{"type": "partition", "provisioning": object{"diskSelector": diskSelector, "partitionSpec": partition},
+			"encryption": object{"provider": "luks2", "keys": []any{key}}},
+	}
+	if !matchesAttachedVolumeConfig(config, selector) {
+		t.Fatal("the exact Talos volume declaration was refused")
+	}
+	diskSelector["match"] = "system_disk"
+	if matchesAttachedVolumeConfig(config, selector) {
+		t.Fatal("a declaration targeting the boot disk was accepted")
+	}
+	diskSelector["match"] = selector
+	partition["grow"] = true
+	if matchesAttachedVolumeConfig(config, selector) {
+		t.Fatal("an expanding partition declaration was accepted")
+	}
+	partition["grow"] = false
+	key["lockToState"] = false
+	if matchesAttachedVolumeConfig(config, selector) {
+		t.Fatal("a declaration detached from the STATE salt was accepted")
+	}
+}
+
+func TestPreparedAttachedDigestChangesWithThePartitionIdentity(t *testing.T) {
+	const uid = "8f83a4ea-349f-4968-8da8-ff1a333d4267"
+	observation := attachedRawDiskObservation{
+		AttachedDiskReport: longhorninventory.AttachedDiskReport{SizeBytes: 56 * recoveryGiB, Digest: strings.Repeat("a", 64)},
+		DevicePath:         "/dev/sdc",
+		Plan:               attachedRawDiskPlan{VolumeID: 121, Temporary: &temporaryV2Binding{NodeUID: uid, ProviderID: "hcloud://32", BootID: uid}},
+	}
+	spec := object{
+		"phase": "ready", "type": "partition", "parentLocation": "/dev/sdc", "location": "/dev/sdc1",
+		"mountLocation": "/dev/dm-3", "encryptionProvider": "luks2", "encryptionLockedToState": true,
+		"configuredEncryptionKeys": []any{"nodeID"}, "partitionUUID": uid, "size": float64(55 * recoveryGiB),
+	}
+	volume := object{"metadata": object{"id": temporaryAttachedRawID, "type": "VolumeStatuses.block.talos.dev",
+		"namespace": "runtime", "phase": "running"}, "spec": spec}
+	intent := benchmarkResource{Name: "prepared", Namespace: "longhorn-system", UID: uid}
+	before, err := preparedAttachedVolumeDigest(observation, intent, volume)
+	if err != nil || !retentionDigest.MatchString(before) {
+		t.Fatalf("the verified encrypted partition did not produce a digest: %v", err)
+	}
+	spec["partitionUUID"] = "cb077216-6a43-4af6-b9cd-909bce2446d9"
+	after, err := preparedAttachedVolumeDigest(observation, intent, volume)
+	if err != nil || before == after {
+		t.Fatal("the preparation digest did not distinguish a replaced partition")
+	}
+}
+
+func TestAttachedPreparationPreservesExistingTalosVolumeSpecs(t *testing.T) {
+	volume := func(revision, provider string) object {
+		return object{"metadata": object{"version": revision}, "spec": object{"encryption": object{"provider": provider}}}
+	}
+	before := map[string]object{"EPHEMERAL": volume("1", "luks2"), "r-longhorn": volume("1", "luks2")}
+	after := map[string]object{"EPHEMERAL": volume("2", "luks2"), "r-longhorn": volume("2", "luks2")}
+	if !sameAttachedPreparationVolumeConfigs(before, after) {
+		t.Fatal("a version change with the same rendered layout was refused")
+	}
+	after["EPHEMERAL"] = volume("2", "")
+	if sameAttachedPreparationVolumeConfigs(before, after) {
+		t.Fatal("preparation accepted a changed system volume encryption policy")
+	}
+	delete(after, "EPHEMERAL")
+	after["u-other"] = volume("2", "luks2")
+	if sameAttachedPreparationVolumeConfigs(before, after) {
+		t.Fatal("preparation accepted a replaced system volume declaration")
+	}
+}

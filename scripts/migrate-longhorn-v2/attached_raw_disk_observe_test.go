@@ -130,7 +130,7 @@ func TestAttachedDiskObservationBindsTheFinalNativeIdentity(t *testing.T) {
 			}
 			report, err := observeOwnedAttachedRawDisk(t.Context(), c, factory, transport, token, source, node, plan)
 			if trial.replacedNode {
-				if err == nil || report != (longhorninventory.AttachedDiskReport{}) ||
+				if err == nil || report != (attachedRawDiskObservation{}) ||
 					nodeReads != 2 || providerReads != 1 || sourceReads != 1 || reader.reads != 1 || closes != 1 {
 					t.Fatal("a replaced temporary worker reached a second provider read or returned a disk witness")
 				}
@@ -143,7 +143,7 @@ func TestAttachedDiskObservationBindsTheFinalNativeIdentity(t *testing.T) {
 				if err != nil || report.SizeBytes != 160_000_000_000 {
 					t.Fatalf("stable provider and native witnesses failed: %v", err)
 				}
-			} else if err == nil || report != (longhorninventory.AttachedDiskReport{}) {
+			} else if err == nil || report != (attachedRawDiskObservation{}) {
 				t.Fatal("a changed source, native disk or boot returned an attached disk witness")
 			}
 		})
