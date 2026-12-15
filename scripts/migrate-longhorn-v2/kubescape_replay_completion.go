@@ -37,12 +37,15 @@ func (r kubescapeReplayRecord) validResult(seen map[string]bool) bool {
 		r.Result.UID != r.Archive.Source.Backup.Transfer.UID
 }
 
-func runKubescapeReplayProof(ctx context.Context, c client, request kubescapeReplayRequest) (kubescapeReplayJournal, error) {
+func runKubescapeReplay(ctx context.Context, c client, request kubescapeReplayRequest) (kubescapeReplayJournal, error) {
 	j, err := startKubescapeReplayRestore(ctx, c, request)
 	if err != nil {
 		return j, err
 	}
 	err = j.recordRestoreProof(ctx, c)
+	if err == nil {
+		err = j.retireKubescapeReplayStorage(ctx, c)
+	}
 	return j, err
 }
 

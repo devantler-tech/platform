@@ -32,6 +32,7 @@ type kubescapeReplayRecord struct {
 	Assets     []benchmarkResource
 	Attachment *kubescapeReplayAttachment `json:",omitempty"`
 	Result     *benchmarkResource         `json:",omitempty"`
+	Retirement string                     `json:",omitempty"`
 }
 
 type kubescapeReplayJournal struct {
@@ -89,6 +90,15 @@ func (r kubescapeReplayRecord) manifest() (object, error) {
 		seen[id.UID] = true
 	}
 	if !r.validResult(seen) {
+		return nil, errKubescapeReplayJournal
+	}
+	switch r.Retirement {
+	case "":
+	case kubescapeRetireVerifier, kubescapeReleaseScratch, kubescapeReclaimScratch, kubescapeScratchRetired:
+		if r.Result == nil {
+			return nil, errKubescapeReplayJournal
+		}
+	default:
 		return nil, errKubescapeReplayJournal
 	}
 	payload, err := json.Marshal(r)
