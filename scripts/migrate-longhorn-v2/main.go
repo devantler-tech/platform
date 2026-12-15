@@ -158,6 +158,8 @@ func main() {
 		_, authorization = authorizeCorootKeeperOperation(os.Getenv, operation)
 	case observeKeeperTemplateOperation, adoptKeeperTemplateOperation:
 		_, authorization = authorizeKeeperTemplate(os.Getenv, operation)
+	case observeKeeperStageOperation:
+		_, authorization = authorizeKeeperStageObservation(os.Getenv)
 	case openBaoPairOperation:
 		_, _, authorization = authorizeOpenBaoPair(os.Getenv)
 	case openBaoPairResumeOperation:
@@ -233,6 +235,20 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Minute)
 	defer cancel()
+	if operation == observeKeeperStageOperation {
+		input, err := authorizeKeeperStageObservation(os.Getenv)
+		var digest string
+		if err == nil {
+			reader := client{context: "admin@prod", run: keeperStageReadCommand(input)}
+			digest, err = observeUnwrittenKeeperStage(ctx, reader, input, os.Getenv("GITHUB_SHA"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_KEEPER_PRECOPY_STAGE=VERIFIED detached=true scope=%s writes=0\n", digest)
+		return
+	}
 	if operation == observeActualBudgetResidualOperation {
 		receipt, err := observeActualBudgetResidual(ctx, os.Getenv)
 		if err != nil {

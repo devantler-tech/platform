@@ -87,6 +87,7 @@ name: Prepare Longhorn V2 Migration
             migrate-coroot-keeper-v2,
             transfer-coroot-keeper-leadership-to-v2,
             observe-coroot-keeper-v2-template,
+            observe-coroot-keeper-stage-retirement,
             adopt-coroot-keeper-v2-template,
             migrate-openbao-v2-pair,
             resume-openbao-v2-pair,
@@ -396,6 +397,10 @@ jobs:
             observe-coroot-keeper-v2-template)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              ;;
+            observe-coroot-keeper-stage-retirement)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-coroot-keeper-stage-retirement:[0-2]:[1-9][0-9]{0,18}:[a-f0-9]{40}:${uid_re}$ ]]
               ;;
             adopt-coroot-keeper-v2-template)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
@@ -832,6 +837,7 @@ jobs:
               inputs.operation != 'record-elastic-v2-service-baseline' &&
               inputs.operation != 'resume-native-v2-reclaim' && inputs.operation != 'recover-umami-standby-name' &&
               inputs.operation != 'recover-wedding-standby-name' && inputs.operation != 'migrate-coroot-keeper-v2' &&
+              inputs.operation != 'observe-coroot-keeper-stage-retirement' &&
               inputs.operation != 'stage-coroot-clickhouse-v2' && inputs.operation != 'migrate-coroot-clickhouse-v2' &&
               inputs.operation != 'resume-coroot-clickhouse-v2' && inputs.operation != 'rollback-coroot-clickhouse-v2' &&
               inputs.operation != 'expand-coroot-v2-clickhouse-source' &&
@@ -869,6 +875,11 @@ jobs:
           LONGHORN_RUSTFS_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
           LONGHORN_CNPG_STREAM_SOURCE: ${{ steps.recovery-source.outputs.sha }}
           LONGHORN_CNPG_STREAM_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Observe the confirmed Keeper staging disk
+        if: ${{ inputs.operation == 'observe-coroot-keeper-stage-retirement' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Observe the exact Coroot Prometheus archive
         if: ${{ inputs.operation == 'observe-coroot-prometheus-offsite-replay' }}
