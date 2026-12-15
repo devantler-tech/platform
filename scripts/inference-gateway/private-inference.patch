@@ -1,0 +1,1208 @@
+diff --git a/api/chat.go b/api/chat.go
+index f0579f2d0252295a08797dbcd85c571332098f9a..ece6c1045f865a2e9d78c6ad0208dd0d4cf066ef 100644
+--- a/api/chat.go
++++ b/api/chat.go
+@@ -35 +35 @@ func (router *RouterImpl) ChatCompletionsHandler(w http.ResponseWriter, r *http.
+-	if providerID == "" {
++	if !isRouted {
+@@ -44 +44 @@ func (router *RouterImpl) ChatCompletionsHandler(w http.ResponseWriter, r *http.
+-	if reason := router.modelDenied(originalModel); reason != "" {
++	if reason := router.modelDeniedForRoute(providerID, req.Model, originalModel); reason != "" {
+@@ -223,0 +224 @@ func writeProviderError(w http.ResponseWriter, err error) {
++	message := err.Error()
+@@ -226,0 +228 @@ func writeProviderError(w http.ResponseWriter, err error) {
++		message = httpErr.Message
+@@ -231 +233 @@ func writeProviderError(w http.ResponseWriter, err error) {
+-	middlewares.WriteJSON(w, status, ErrorResponse{Error: err.Error()})
++	middlewares.WriteJSON(w, status, ErrorResponse{Error: message})
+diff --git a/api/messages.go b/api/messages.go
+index 709d2e31e1725c8a81c4384b50e2c55d59ef0317..2c9afc0a305747bc11d921aa7848095002e1e9cb 100644
+--- a/api/messages.go
++++ b/api/messages.go
+@@ -6,0 +7 @@ import (
++	"strings"
+@@ -15,0 +17,2 @@ import (
++const messagesEndpoint = "/messages"
++
+@@ -31,0 +35,9 @@ func (router *RouterImpl) MessagesHandler(w http.ResponseWriter, r *http.Request
++	router.serveMessages(w, r, messagesEndpoint)
++}
++
++// CountMessageTokensHandler relays token counting to Anthropic.
++func (router *RouterImpl) CountMessageTokensHandler(w http.ResponseWriter, r *http.Request) {
++	router.serveMessages(w, r, messagesEndpoint+"/count_tokens")
++}
++
++func (router *RouterImpl) serveMessages(w http.ResponseWriter, r *http.Request, endpoint string) {
+@@ -55 +67 @@ func (router *RouterImpl) MessagesHandler(w http.ResponseWriter, r *http.Request
+-	providerID, model, msg := router.resolveProvider(r, model, "anthropic/claude-sonnet-4-5")
++	providerID, model, msg := router.resolveMessagesModel(r, model)
+@@ -67 +79 @@ func (router *RouterImpl) MessagesHandler(w http.ResponseWriter, r *http.Request
+-	if reason := router.modelDenied(originalModel); reason != "" {
++	if reason := router.modelDenied(string(providerID) + "/" + model); reason != "" {
+@@ -96 +108,9 @@ func (router *RouterImpl) MessagesHandler(w http.ResponseWriter, r *http.Request
+-	isStreaming := req.Stream != nil && *req.Stream
++	isStreaming := endpoint == messagesEndpoint && req.Stream != nil && *req.Stream
++	nativeModel := ""
++	if endpoint == messagesEndpoint {
++		nativeModel = model
++	}
++	query := ""
++	if r.URL.Query().Get("beta") == "true" {
++		query = "beta=true"
++	}
+@@ -98,5 +118,8 @@ func (router *RouterImpl) MessagesHandler(w http.ResponseWriter, r *http.Request
+-		endpointPath: "/messages",
+-		body:         bytes.NewReader(body),
+-		contentType:  contentTypeJSON,
+-		accept:       acceptHeaderFor(isStreaming),
+-		streaming:    isStreaming,
++		endpointPath:    endpoint,
++		query:           query,
++		body:            bytes.NewReader(body),
++		contentType:     contentTypeJSON,
++		accept:          acceptHeaderFor(isStreaming),
++		streaming:       isStreaming,
++		protocolHeaders: anthropicProtocolHeaders(r.Header),
++		nativeModel:     nativeModel,
+@@ -106,0 +130,17 @@ func (router *RouterImpl) MessagesHandler(w http.ResponseWriter, r *http.Request
++
++func (router *RouterImpl) resolveMessagesModel(r *http.Request, model string) (types.Provider, string, string) {
++	if r.URL.Query().Get("provider") == "" && model != "" && !strings.Contains(model, "/") {
++		return constants.AnthropicID, model, ""
++	}
++	return router.resolveProvider(r, model, "anthropic/claude-sonnet-4-5")
++}
++
++func anthropicProtocolHeaders(headers http.Header) http.Header {
++	protocol := make(http.Header, 2)
++	for _, name := range []string{"Anthropic-Beta", "Anthropic-Version"} {
++		for _, value := range headers.Values(name) {
++			protocol.Add(name, value)
++		}
++	}
++	return protocol
++}
+diff --git a/api/middlewares/guardrails.go b/api/middlewares/guardrails.go
+index 4fafa9ff80e24588fa6160c80a635c357d7f0fab..933dd3da413bdab0d7fd25559a004ce36c6344fa 100644
+--- a/api/middlewares/guardrails.go
++++ b/api/middlewares/guardrails.go
+@@ -13,0 +14 @@ import (
++	inprocess "github.com/inference-gateway/inference-gateway/internal/platform/inprocess"
+@@ -86,3 +87,4 @@ func (m *GuardrailsMiddlewareImpl) Middleware() func(http.Handler) http.Handler
+-				Method: r.Method,
+-				Path:   path,
+-				Phase:  guardrails.PhasePreCall,
++				Method:   r.Method,
++				Path:     path,
++				Phase:    guardrails.PhasePreCall,
++				Internal: inprocess.IsInternal(r.Context()),
+@@ -157,3 +159,4 @@ func (m *GuardrailsMiddlewareImpl) evaluateResponse(w http.ResponseWriter, r *ht
+-		Method: r.Method,
+-		Path:   path,
+-		Phase:  guardrails.PhasePostCall,
++		Method:   r.Method,
++		Path:     path,
++		Phase:    guardrails.PhasePostCall,
++		Internal: inprocess.IsInternal(r.Context()),
+@@ -296 +299,2 @@ func extractModel(body []byte, path string) string {
+-	if path == ChatCompletionsPath || path == ResponsesPath {
++	switch path {
++	case ChatCompletionsPath, ResponsesPath, CompactResponsesPath, MessagesPath, CountMessageTokensPath:
+diff --git a/api/middlewares/inference_admission.go b/api/middlewares/inference_admission.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..88b1710b670cfda940499f88e0f866b3519e31d6
+--- /dev/null
++++ b/api/middlewares/inference_admission.go
+@@ -0,0 +1,91 @@
++package middlewares
++
++import (
++	"errors"
++	"net/http"
++	"strconv"
++	"strings"
++
++	"golang.org/x/time/rate"
++
++	config "github.com/inference-gateway/inference-gateway/config"
++	"github.com/inference-gateway/inference-gateway/internal/platform/inprocess"
++	otel "github.com/inference-gateway/inference-gateway/internal/platform/otel"
++)
++
++// NewInferenceAdmission limits calls on a single authenticated gateway replica.
++// Install it after OIDC and endpoint policy evaluation.
++func NewInferenceAdmission(cfg config.Config, telemetry otel.OpenTelemetry) (func(http.Handler) http.Handler, error) {
++	policy := cfg.Guardrails
++	if policy == nil {
++		return identityHandler, nil
++	}
++	requests := policy.InferenceRequestsPerMinute
++	burst := policy.InferenceBurst
++	maxInFlight := policy.InferenceMaxInFlight
++	if requests == 0 && burst == 0 && maxInFlight == 0 {
++		return identityHandler, nil
++	}
++	if requests <= 0 || burst <= 0 || maxInFlight <= 0 {
++		return nil, errors.New("inference admission limits must all be positive")
++	}
++	if cfg.Auth == nil || !cfg.Auth.Enabled || !policy.Enabled || !policy.RequirePolicy || policy.FailMode != "closed" {
++		return nil, errors.New("inference admission requires OIDC and a required, fail-closed endpoint policy")
++	}
++
++	limiter := rate.NewLimiter(rate.Limit(float64(requests)/60), burst)
++	active := make(chan struct{}, maxInFlight)
++	rateRetryAfter := strconv.Itoa(1 + 59/requests)
++	return func(next http.Handler) http.Handler {
++		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++			route := inferenceAdmissionRoute(r.URL.Path)
++			if route == "" || inprocess.IsInternal(r.Context()) {
++				next.ServeHTTP(w, r)
++				return
++			}
++			select {
++			case active <- struct{}{}:
++				defer func() { <-active }()
++			default:
++				refuseInference(w, r, telemetry, route, "concurrency_limited", "1")
++				return
++			}
++			if !limiter.Allow() {
++				refuseInference(w, r, telemetry, route, "rate_limited", rateRetryAfter)
++				return
++			}
++			next.ServeHTTP(w, r)
++		})
++	}, nil
++}
++
++func identityHandler(next http.Handler) http.Handler { return next }
++
++func inferenceAdmissionRoute(path string) string {
++	switch path {
++	case ChatCompletionsPath, ResponsesPath, CompactResponsesPath, MessagesPath, CountMessageTokensPath, "/v1/models":
++		return path
++	}
++	if strings.HasPrefix(path, "/v1/models/") {
++		return "/v1/models/{id}"
++	}
++	return ""
++}
++
++func refuseInference(w http.ResponseWriter, r *http.Request, telemetry otel.OpenTelemetry, route, reason, retryAfter string) {
++	if telemetry != nil {
++		telemetry.RecordGuardrail(r.Context(), otel.SourceGateway, "pre_call", reason, route, "")
++	}
++	w.Header().Set("Retry-After", retryAfter)
++	const message = "Inference gateway request limit reached"
++	if route == MessagesPath || route == CountMessageTokensPath {
++		WriteJSON(w, http.StatusTooManyRequests, map[string]any{
++			"type":  "error",
++			"error": map[string]string{"type": "rate_limit_error", "message": message},
++		})
++		return
++	}
++	WriteJSON(w, http.StatusTooManyRequests, map[string]any{
++		"error": map[string]string{"type": "rate_limit_error", "code": "rate_limit_exceeded", "message": message},
++	})
++}
+diff --git a/api/middlewares/inference_admission_test.go b/api/middlewares/inference_admission_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..951bc09e649aad4d76a18af3e1030c78c9a559d2
+--- /dev/null
++++ b/api/middlewares/inference_admission_test.go
+@@ -0,0 +1,125 @@
++package middlewares
++
++import (
++	"context"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++
++	config "github.com/inference-gateway/inference-gateway/config"
++	otel "github.com/inference-gateway/inference-gateway/internal/platform/otel"
++)
++
++type admissionMetrics struct {
++	otel.OpenTelemetry
++	reason string
++	path   string
++}
++
++func (m *admissionMetrics) RecordGuardrail(_ context.Context, _, _, action, path, _ string) {
++	m.reason, m.path = action, path
++}
++
++func TestInferenceAdmissionRate(t *testing.T) {
++	metrics := &admissionMetrics{}
++	admit, err := NewInferenceAdmission(admissionTestConfig(1, 1, 1), metrics)
++	require.NoError(t, err)
++	calls := 0
++	handler := admit(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
++		calls++
++		w.WriteHeader(http.StatusNoContent)
++	}))
++	request := httptest.NewRecorder()
++	handler.ServeHTTP(request, httptest.NewRequest(http.MethodPost, MessagesPath, nil))
++	require.Equal(t, http.StatusNoContent, request.Code)
++
++	limited := httptest.NewRecorder()
++	handler.ServeHTTP(limited, httptest.NewRequest(http.MethodPost, MessagesPath, nil))
++	require.Equal(t, http.StatusTooManyRequests, limited.Code)
++	require.Equal(t, "60", limited.Header().Get("Retry-After"))
++	require.JSONEq(t, `{"type":"error","error":{"type":"rate_limit_error","message":"Inference gateway request limit reached"}}`, limited.Body.String())
++	require.Equal(t, "rate_limited", metrics.reason)
++	require.Equal(t, MessagesPath, metrics.path)
++	require.Equal(t, 1, calls, "a rejected call must not reach the provider")
++
++	probe := httptest.NewRecorder()
++	handler.ServeHTTP(probe, httptest.NewRequest(http.MethodGet, HealthPath, nil))
++	require.Equal(t, http.StatusNoContent, probe.Code)
++}
++
++func TestInferenceAdmissionConcurrencyReleasesOnCancellation(t *testing.T) {
++	metrics := &admissionMetrics{}
++	admit, err := NewInferenceAdmission(admissionTestConfig(1, 2, 1), metrics)
++	require.NoError(t, err)
++	started, finished := make(chan struct{}), make(chan struct{})
++	handler := admit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path == ResponsesPath {
++			close(started)
++			<-r.Context().Done()
++		}
++		w.WriteHeader(http.StatusNoContent)
++	}))
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	go func() {
++		defer close(finished)
++		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodPost, ResponsesPath, nil))
++	}()
++	awaitAdmissionSignal(t, started)
++
++	limited := httptest.NewRecorder()
++	handler.ServeHTTP(limited, httptest.NewRequest(http.MethodPost, CompactResponsesPath, nil))
++	require.Equal(t, http.StatusTooManyRequests, limited.Code)
++	require.Equal(t, "1", limited.Header().Get("Retry-After"))
++	require.JSONEq(t, `{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"Inference gateway request limit reached"}}`, limited.Body.String())
++	require.Equal(t, "concurrency_limited", metrics.reason)
++	cancel()
++	awaitAdmissionSignal(t, finished)
++
++	after := httptest.NewRecorder()
++	handler.ServeHTTP(after, httptest.NewRequest(http.MethodPost, CompactResponsesPath, nil))
++	require.Equal(t, http.StatusNoContent, after.Code, "a rejected overlap must not spend a token")
++	empty := httptest.NewRecorder()
++	handler.ServeHTTP(empty, httptest.NewRequest(http.MethodGet, "/v1/models/untrusted-path", nil))
++	require.Equal(t, http.StatusTooManyRequests, empty.Code)
++	require.Equal(t, "/v1/models/{id}", metrics.path)
++}
++
++func TestInferenceAdmissionConfig(t *testing.T) {
++	_, err := NewInferenceAdmission(config.Config{}, nil)
++	require.NoError(t, err)
++	for _, invalid := range []config.Config{
++		admissionTestConfig(0, 1, 1),
++		admissionTestConfig(-1, 1, 1),
++		{Guardrails: admissionTestConfig(1, 1, 1).Guardrails},
++		{Auth: &config.AuthConfig{Enabled: true}, Guardrails: &config.GuardrailsConfig{
++			Enabled: true, RequirePolicy: true, FailMode: "open",
++			InferenceRequestsPerMinute: 1, InferenceBurst: 1, InferenceMaxInFlight: 1,
++		}},
++	} {
++		_, err := NewInferenceAdmission(invalid, nil)
++		require.Error(t, err)
++	}
++}
++
++func admissionTestConfig(requests, burst, concurrent int) config.Config {
++	return config.Config{
++		Auth: &config.AuthConfig{Enabled: true},
++		Guardrails: &config.GuardrailsConfig{
++			Enabled: true, RequirePolicy: true, FailMode: "closed",
++			InferenceRequestsPerMinute: requests, InferenceBurst: burst, InferenceMaxInFlight: concurrent,
++		},
++	}
++}
++
++func awaitAdmissionSignal(t *testing.T, signal <-chan struct{}) {
++	t.Helper()
++	select {
++	case <-signal:
++	case <-time.After(5 * time.Second):
++		t.Fatal("inference handler did not signal")
++	}
++}
+diff --git a/api/middlewares/shared.go b/api/middlewares/shared.go
+index cb7e3ab35d3cf38524d9b4832e057db0d4c3bd89..76251bdccbd1f488894b3fe607576c2d820a212a 100644
+--- a/api/middlewares/shared.go
++++ b/api/middlewares/shared.go
+@@ -17,0 +18,3 @@ const (
++	CompactResponsesPath     = ResponsesPath + "/compact"
++	MessagesPath             = "/v1/messages"
++	CountMessageTokensPath   = MessagesPath + "/count_tokens"
+diff --git a/api/native_telemetry.go b/api/native_telemetry.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..b9a356b3d0da7232cc28525f46b645934c62218e
+--- /dev/null
++++ b/api/native_telemetry.go
+@@ -0,0 +1,169 @@
++package api
++
++import (
++	"bytes"
++	"cmp"
++	"encoding/json"
++	"math"
++	"net/http"
++	"strconv"
++	"time"
++
++	otel "github.com/inference-gateway/inference-gateway/internal/platform/otel"
++	constants "github.com/inference-gateway/inference-gateway/providers/constants"
++	core "github.com/inference-gateway/inference-gateway/providers/core"
++	types "github.com/inference-gateway/inference-gateway/providers/types"
++)
++
++const maxNativeUsageBytes = 1 << 20
++
++type nativeTokens struct {
++	Input         *int64 `json:"input_tokens"`
++	Output        *int64 `json:"output_tokens"`
++	CacheRead     *int64 `json:"cache_read_input_tokens"`
++	CacheCreation *int64 `json:"cache_creation_input_tokens"`
++}
++
++type nativeObservation struct {
++	provider         types.Provider
++	model            string
++	started          time.Time
++	status           int
++	stream, terminal bool
++	streamError      string
++	tokens           nativeTokens
++	buffer           []byte
++	truncated        bool
++}
++
++func (router *RouterImpl) observeNative(provider core.IProvider, model string) *nativeObservation {
++	if router.telemetry == nil || model == "" {
++		return nil
++	}
++	return &nativeObservation{provider: *provider.GetID(), model: model, started: time.Now()}
++}
++
++// Write buffers one event or one JSON response for telemetry without limiting
++// the bytes forwarded to the client. A truncated observation has no token data.
++func (n *nativeObservation) Write(data []byte) (int, error) {
++	if !n.truncated {
++		if len(data) > maxNativeUsageBytes-len(n.buffer) {
++			n.truncated = true
++			n.buffer = nil
++		} else {
++			n.buffer = append(n.buffer, data...)
++		}
++	}
++	return len(data), nil
++}
++
++func (n *nativeObservation) observeLine(line []byte) {
++	line = bytes.TrimRight(line, "\r\n")
++	if len(line) == 0 {
++		if !n.truncated && len(n.buffer) > 0 {
++			n.observeEvent(n.buffer)
++		}
++		n.buffer = n.buffer[:0]
++		n.truncated = false
++		return
++	}
++	if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
++		if len(n.buffer) != 0 {
++			_, _ = n.Write([]byte{'\n'})
++		}
++		_, _ = n.Write(bytes.TrimPrefix(data, []byte(" ")))
++	}
++}
++
++func (n *nativeObservation) observeEvent(payload []byte) {
++	var event struct {
++		Type    string        `json:"type"`
++		Usage   *nativeTokens `json:"usage"`
++		Message struct {
++			Usage *nativeTokens `json:"usage"`
++		} `json:"message"`
++		Response struct {
++			Usage *nativeTokens `json:"usage"`
++		} `json:"response"`
++	}
++	if json.Unmarshal(payload, &event) != nil {
++		return
++	}
++	switch event.Type {
++	case "message_start":
++		n.mergeTokens(event.Message.Usage)
++	case "message_delta":
++		n.mergeTokens(event.Usage)
++	case "message_stop":
++		n.terminal = true
++	case "response.completed", "response.incomplete":
++		n.terminal = true
++		n.mergeTokens(event.Response.Usage)
++		if event.Type == "response.incomplete" {
++			n.streamError = "response_incomplete"
++		}
++	case "error", "response.failed":
++		n.streamError = "provider_stream_error"
++	}
++}
++
++func (n *nativeObservation) mergeTokens(usage *nativeTokens) {
++	if usage == nil {
++		return
++	}
++	// Anthropic deltas report cumulative values and can omit fields from start.
++	n.tokens.Input = cmp.Or(usage.Input, n.tokens.Input)
++	n.tokens.Output = cmp.Or(usage.Output, n.tokens.Output)
++	n.tokens.CacheRead = cmp.Or(usage.CacheRead, n.tokens.CacheRead)
++	n.tokens.CacheCreation = cmp.Or(usage.CacheCreation, n.tokens.CacheCreation)
++}
++
++func (n *nativeObservation) record(router *RouterImpl, r *http.Request) {
++	ctx := r.Context()
++	claims, _ := ctx.Value(types.ClaimsContextKey).(map[string]any)
++	var team string
++	if router.cfg.Telemetry != nil {
++		team, _ = claims[router.cfg.Telemetry.TeamFromClaim].(string)
++	}
++	outcome := n.streamError
++	if ctx.Err() != nil {
++		outcome = "cancelled"
++	} else if n.status >= http.StatusBadRequest {
++		outcome = strconv.Itoa(n.status)
++	} else if n.stream && !n.terminal && outcome == "" {
++		outcome = "incomplete_stream"
++	}
++	router.telemetry.RecordRequestDuration(ctx, otel.SourceGateway, team, string(n.provider), n.model,
++		outcome, time.Since(n.started).Seconds())
++
++	if n.status >= http.StatusBadRequest || ctx.Err() != nil || n.streamError == "provider_stream_error" {
++		return
++	}
++	if !n.stream && !n.truncated && len(n.buffer) > 0 {
++		var reply struct {
++			Usage *nativeTokens `json:"usage"`
++		}
++		if json.Unmarshal(n.buffer, &reply) == nil {
++			n.mergeTokens(reply.Usage)
++		}
++	}
++	if (n.stream && !n.terminal) || n.tokens.Input == nil || n.tokens.Output == nil {
++		return
++	}
++	input, output := *n.tokens.Input, *n.tokens.Output
++	if input < 0 || output < 0 {
++		return
++	}
++	if n.provider == constants.AnthropicID {
++		for _, cached := range []*int64{n.tokens.CacheRead, n.tokens.CacheCreation} {
++			if cached == nil {
++				continue
++			}
++			if *cached < 0 || *cached > math.MaxInt64-input {
++				return
++			}
++			input += *cached
++		}
++	}
++	router.telemetry.RecordTokenUsage(ctx, otel.SourceGateway, team, string(n.provider), n.model, input, output)
++}
+diff --git a/api/native_telemetry_test.go b/api/native_telemetry_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..d690c91feed578d8d370af5fdcc865a4eb592de0
+--- /dev/null
++++ b/api/native_telemetry_test.go
+@@ -0,0 +1,121 @@
++package api
++
++import (
++	"context"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++	"time"
++
++	config "github.com/inference-gateway/inference-gateway/config"
++	otel "github.com/inference-gateway/inference-gateway/internal/platform/otel"
++	constants "github.com/inference-gateway/inference-gateway/providers/constants"
++)
++
++type capturedNativeMetrics struct {
++	otel.OpenTelemetry
++	input, output int64
++	usageSamples  int
++	outcome       string
++}
++
++func (c *capturedNativeMetrics) RecordTokenUsage(_ context.Context, _, _, _, _ string, input, output int64) {
++	c.input, c.output = input, output
++	c.usageSamples++
++}
++
++func (c *capturedNativeMetrics) RecordRequestDuration(_ context.Context, _, _, _, _, outcome string, _ float64) {
++	c.outcome = outcome
++}
++
++func TestNativeObservation_AnthropicCumulativeUsage(t *testing.T) {
++	observation := &nativeObservation{provider: constants.AnthropicID, stream: true, status: http.StatusOK, started: time.Now()}
++	for _, line := range []string{
++		`data: {"type":"message_start","message":{"usage":{"input_tokens":123,"output_tokens":1,"cache_read_input_tokens":5,"cache_creation_input_tokens":2}}}`,
++		"",
++		`data: {"type":"message_delta","usage":{"output_tokens":6}}`,
++		"",
++		`data: {"type":"message_delta",`,
++		`data: "usage":{"input_tokens":124,"output_tokens":12}}`,
++		"",
++		`data: {"type":"message_stop"}`,
++		"",
++	} {
++		observation.observeLine([]byte(line + "\r\n"))
++	}
++	metrics := &capturedNativeMetrics{}
++	router := &RouterImpl{cfg: config.Config{}, telemetry: metrics}
++	observation.record(router, httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
++	if metrics.usageSamples != 1 || metrics.input != 131 || metrics.output != 12 || metrics.outcome != "" {
++		t.Fatalf("unexpected Anthropic metrics: %+v", metrics)
++	}
++}
++
++func TestNativeObservation_ResponsesAndIncompleteStreams(t *testing.T) {
++	for _, fixture := range []struct {
++		name, terminalEvent, wantOutcome string
++		wantSamples                      int
++	}{
++		{"completed", `{"type":"response.completed","response":{"usage":{"input_tokens":30,"output_tokens":8}}}`, "", 1},
++		{"incomplete", `{"type":"response.incomplete","response":{"usage":{"input_tokens":30,"output_tokens":8}}}`, "response_incomplete", 1},
++		{"ended without terminal event", "", "incomplete_stream", 0},
++		{"provider error", `{"type":"error","error":{"message":"private fixture detail"}}`, "provider_stream_error", 0},
++	} {
++		t.Run(fixture.name, func(t *testing.T) {
++			observation := &nativeObservation{provider: constants.OpenaiID, stream: true, status: http.StatusOK, started: time.Now()}
++			observation.observeLine([]byte("data: " + strings.Repeat("x", maxNativeUsageBytes+1) + "\n"))
++			observation.observeLine([]byte("\n"))
++			observation.observeLine([]byte("data: " + fixture.terminalEvent + "\n"))
++			observation.observeLine([]byte("\n"))
++			metrics := &capturedNativeMetrics{}
++			router := &RouterImpl{cfg: config.Config{}, telemetry: metrics}
++			observation.record(router, httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
++			if metrics.usageSamples != fixture.wantSamples || metrics.outcome != fixture.wantOutcome {
++				t.Fatalf("unexpected Responses metrics: %+v", metrics)
++			}
++			if fixture.wantSamples > 0 && (metrics.input != 30 || metrics.output != 8) {
++				t.Fatalf("incorrect Responses token totals: %+v", metrics)
++			}
++		})
++	}
++}
++
++func TestNativeObservation_CompactionUsage(t *testing.T) {
++	const reply = `{"usage":{"input_tokens":84,"output_tokens":16}}`
++	for _, fixture := range []struct {
++		name, body, outcome string
++		status, wantSamples int
++		cancelled           bool
++	}{
++		{"reported", reply, "", http.StatusOK, 1, false},
++		{"absent", `{"usage":{"input_tokens":84}}`, "", http.StatusOK, 0, false},
++		{"negative", `{"usage":{"input_tokens":-1,"output_tokens":16}}`, "", http.StatusOK, 0, false},
++		{"oversized", reply + strings.Repeat(" ", maxNativeUsageBytes), "", http.StatusOK, 0, false},
++		{"rate limited", reply, "429", http.StatusTooManyRequests, 0, false},
++		{"cancelled", reply, "cancelled", http.StatusOK, 0, true},
++		{"cancelled before upstream headers", "", "cancelled", http.StatusBadGateway, 0, true},
++	} {
++		t.Run(fixture.name, func(t *testing.T) {
++			observation := &nativeObservation{provider: constants.OpenaiID, status: fixture.status, started: time.Now()}
++			written, err := observation.Write([]byte(fixture.body))
++			if err != nil || written != len(fixture.body) {
++				t.Fatalf("telemetry changed the byte count: wrote %d, error %v", written, err)
++			}
++			ctx, cancel := context.WithCancel(context.Background())
++			defer cancel()
++			if fixture.cancelled {
++				cancel()
++			}
++			request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses/compact", nil)
++			metrics := &capturedNativeMetrics{}
++			observation.record(&RouterImpl{telemetry: metrics}, request)
++			if metrics.usageSamples != fixture.wantSamples || metrics.outcome != fixture.outcome {
++				t.Fatalf("unexpected compaction metrics: %+v", metrics)
++			}
++			if fixture.wantSamples > 0 && (metrics.input != 84 || metrics.output != 16) {
++				t.Fatalf("incorrect compaction token totals: %+v", metrics)
++			}
++		})
++	}
++}
+diff --git a/api/provider_binding_test.go b/api/provider_binding_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..24ea17b99f6042a27dfa4ee1bbcb29ea36d58229
+--- /dev/null
++++ b/api/provider_binding_test.go
+@@ -0,0 +1,47 @@
++package api
++
++import (
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	config "github.com/inference-gateway/inference-gateway/config"
++	logger "github.com/inference-gateway/inference-gateway/internal/platform/logger"
++	types "github.com/inference-gateway/inference-gateway/providers/types"
++)
++
++func TestRequiredProviderBinding(t *testing.T) {
++	router := &RouterImpl{
++		cfg: config.Config{
++			AllowedModels: "openai/shared-model,anthropic/claude-model",
++			Guardrails:    &config.GuardrailsConfig{RequirePolicy: true},
++		},
++		logger: logger.NewNoopLogger(),
++	}
++	for _, trial := range []struct {
++		name, query, requested, resolved string
++		provider                         types.Provider
++		wantAllowed, wantConflict        bool
++	}{
++		{"discovery model", "", "openai/shared-model", "shared-model", "openai", true, false},
++		{"native client", "?provider=openai", "shared-model", "shared-model", "openai", true, false},
++		{"same qualified route", "?provider=openai", "openai/shared-model", "shared-model", "openai", true, false},
++		{"other provider with same model name", "?provider=anthropic", "shared-model", "shared-model", "anthropic", false, false},
++		{"contradictory inputs", "?provider=anthropic", "openai/shared-model", "", "", false, true},
++		{"separate Anthropic binding", "", "anthropic/claude-model", "claude-model", "anthropic", true, false},
++	} {
++		t.Run(trial.name, func(t *testing.T) {
++			request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions"+trial.query, nil)
++			provider, model, message := router.resolveProvider(request, trial.requested, "openai/shared-model")
++			if (message != "") != trial.wantConflict || provider != trial.provider || model != trial.resolved {
++				t.Fatalf("unexpected binding: provider=%q model=%q error=%q", provider, model, message)
++			}
++			if trial.wantConflict {
++				return
++			}
++			if allowed := router.modelDeniedForRoute(provider, model, trial.requested) == ""; allowed != trial.wantAllowed {
++				t.Fatalf("allowlist says allowed=%t, want %t", allowed, trial.wantAllowed)
++			}
++		})
++	}
++}
+diff --git a/api/proxy.go b/api/proxy.go
+index c61dffa739976087ae06b652c721c917ba7905fe..55a2a21cd084972050909b95fce11baff477fa74 100644
+--- a/api/proxy.go
++++ b/api/proxy.go
+@@ -15,0 +16 @@ import (
++	inprocess "github.com/inference-gateway/inference-gateway/internal/platform/inprocess"
+@@ -41 +42,2 @@ func (router *RouterImpl) ProxyHandler(w http.ResponseWriter, r *http.Request) {
+-	if router.cfg.AllowedModels != "" || router.cfg.DisallowedModels != "" {
++	hasModelPolicy := router.cfg.AllowedModels != "" || router.cfg.DisallowedModels != ""
++	if hasModelPolicy && !inprocess.IsInternal(r.Context()) {
+@@ -103 +105 @@ func handleStreamingRequest(w http.ResponseWriter, r *http.Request, provider cor
+-	router.relaySSE(w, r, resp.Body, fullURL.String())
++	router.relaySSE(w, r, resp.Body, fullURL.String(), nil)
+diff --git a/api/responses.go b/api/responses.go
+index a8d2e20b6e5f5ecbeccea5c33543138ae0d969f3..25cb369c071d0cb9a3ce4a19d5d68b58ab9bcbaa 100644
+--- a/api/responses.go
++++ b/api/responses.go
+@@ -30,0 +31,9 @@ func (router *RouterImpl) ResponsesHandler(w http.ResponseWriter, r *http.Reques
++	router.serveResponses(w, r, false)
++}
++
++// CompactResponsesHandler relays conversation compaction to OpenAI.
++func (router *RouterImpl) CompactResponsesHandler(w http.ResponseWriter, r *http.Request) {
++	router.serveResponses(w, r, true)
++}
++
++func (router *RouterImpl) serveResponses(w http.ResponseWriter, r *http.Request, compact bool) {
+@@ -60 +69 @@ func (router *RouterImpl) ResponsesHandler(w http.ResponseWriter, r *http.Reques
+-	if reason := router.modelDenied(originalModel); reason != "" {
++	if reason := router.modelDeniedForRoute(providerID, model, originalModel); reason != "" {
+@@ -91 +100,4 @@ func (router *RouterImpl) ResponsesHandler(w http.ResponseWriter, r *http.Reques
+-	isStreaming := req.Stream != nil && *req.Stream
++	if compact {
++		endpoint += "/compact"
++	}
++	isStreaming := !compact && req.Stream != nil && *req.Stream
+@@ -97,0 +110 @@ func (router *RouterImpl) ResponsesHandler(w http.ResponseWriter, r *http.Reques
++		nativeModel:  model,
+diff --git a/api/sse.go b/api/sse.go
+index 4aa25c8fd783d00dca68ad710245af8497064e1f..8a580154708db2ce441d2d5aa36f0a7d641d64ff 100644
+--- a/api/sse.go
++++ b/api/sse.go
+@@ -5 +4,0 @@ import (
+-	"bytes"
+@@ -16 +15 @@ const (
+-	// sseChunkLogMinBytes is the line size above which development mode logs a chunk preview.
++	// sseChunkLogMinBytes is the line size above which development mode logs chunk metadata.
+@@ -18,3 +17 @@ const (
+-	// sseChunkPreviewBytes caps the logged preview length.
+-	sseChunkPreviewBytes = 200
+-	// sseChunkSampleEvery samples smaller /proxy chunks for the development preview.
++	// sseChunkSampleEvery samples metadata from smaller /proxy chunks in development mode.
+@@ -29 +26 @@ const (
+-func (router *RouterImpl) relaySSE(w http.ResponseWriter, r *http.Request, upstream io.Reader, logURL string) {
++func (router *RouterImpl) relaySSE(w http.ResponseWriter, r *http.Request, upstream io.Reader, logURL string, observation *nativeObservation) {
+@@ -36,0 +34,3 @@ func (router *RouterImpl) relaySSE(w http.ResponseWriter, r *http.Request, upstr
++			if observation != nil {
++				observation.observeLine(line)
++			}
+@@ -52,2 +52 @@ func (router *RouterImpl) relaySSE(w http.ResponseWriter, r *http.Request, upstr
+-// logStreamChunk emits a development-only preview of large (or sampled
+-// /proxy) SSE lines.
++// logStreamChunk emits development-only size metadata for large or sampled SSE lines.
+@@ -62,5 +61 @@ func (router *RouterImpl) logStreamChunk(r *http.Request, line []byte) {
+-	preview := string(bytes.TrimSpace(line))
+-	if len(preview) > sseChunkPreviewBytes {
+-		preview = preview[:sseChunkPreviewBytes] + "... (truncated)"
+-	}
+-	router.logger.Debug("stream chunk", "provider", providerParam, "bytes", len(line), "data_preview", preview)
++	router.logger.Debug("stream chunk", "provider", providerParam, "bytes", len(line))
+diff --git a/api/upstream.go b/api/upstream.go
+index 0c85b85a9237af76bb52ff698be451b073d9538e..45c7a13ae91f06e4d49db509d7eea1751c9d74c4 100644
+--- a/api/upstream.go
++++ b/api/upstream.go
+@@ -11,0 +12 @@ import (
++	"slices"
+@@ -56 +57,11 @@ func (router *RouterImpl) resolveProvider(r *http.Request, model, exampleModel s
+-	providerID, resolved, ok := routing.ResolveProvider(r.URL.Query().Get("provider"), model)
++	queryProvider := r.URL.Query().Get("provider")
++	if router.providerModelBindingsRequired() && queryProvider != "" {
++		provider, resolved := routing.DetermineProviderAndModelName(model)
++		if provider != nil {
++			if *provider != types.Provider(queryProvider) {
++				return "", "", "The model provider must match the requested provider."
++			}
++			return *provider, resolved, ""
++		}
++	}
++	providerID, resolved, ok := routing.ResolveProvider(queryProvider, model)
+@@ -70,0 +82,11 @@ func (router *RouterImpl) resolveProvider(r *http.Request, model, exampleModel s
++func (router *RouterImpl) providerModelBindingsRequired() bool {
++	return router.cfg.Guardrails != nil && router.cfg.Guardrails.RequirePolicy
++}
++
++func (router *RouterImpl) modelDeniedForRoute(provider types.Provider, resolved, requested string) string {
++	if router.providerModelBindingsRequired() {
++		return router.modelDenied(string(provider) + "/" + resolved)
++	}
++	return router.modelDenied(requested)
++}
++
+@@ -81 +103 @@ func (router *RouterImpl) resolveUpstreamOrRespond(w http.ResponseWriter, r *htt
+-	if reason := router.modelDenied(model); reason != "" {
++	if reason := router.modelDeniedForRoute(providerID, strippedModel, model); reason != "" {
+@@ -155,7 +177,9 @@ type upstreamRequest struct {
+-	method       string
+-	endpointPath string
+-	query        string
+-	body         io.Reader
+-	contentType  string
+-	accept       string
+-	streaming    bool
++	method          string
++	endpointPath    string
++	query           string
++	body            io.Reader
++	contentType     string
++	accept          string
++	streaming       bool
++	protocolHeaders http.Header
++	nativeModel     string
+@@ -212,0 +237,4 @@ func (router *RouterImpl) callUpstream(r *http.Request, provider core.IProvider,
++	for name, values := range req.protocolHeaders {
++		upstreamReq.Header[name] = slices.Clone(values)
++	}
++
+@@ -235,0 +264,4 @@ func (router *RouterImpl) forwardUpstream(w http.ResponseWriter, r *http.Request
++	observation := router.observeNative(provider, req.nativeModel)
++	if observation != nil {
++		defer observation.record(router, r)
++	}
+@@ -237,0 +270,3 @@ func (router *RouterImpl) forwardUpstream(w http.ResponseWriter, r *http.Request
++		if observation != nil {
++			observation.status = failure.status
++		}
+@@ -242,0 +278,4 @@ func (router *RouterImpl) forwardUpstream(w http.ResponseWriter, r *http.Request
++	if retryAfter := resp.Header.Get("Retry-After"); retryAfter != "" {
++		w.Header().Set("Retry-After", retryAfter)
++	}
++
+@@ -244,2 +283,11 @@ func (router *RouterImpl) forwardUpstream(w http.ResponseWriter, r *http.Request
+-	if !strings.HasPrefix(contentType, contentTypeEventStream) {
+-		writeDataFromReader(w, resp.StatusCode, resp.ContentLength, contentType, resp.Body)
++	streaming := strings.HasPrefix(contentType, contentTypeEventStream)
++	if observation != nil {
++		observation.status = resp.StatusCode
++		observation.stream = streaming
++	}
++	if !streaming {
++		body := io.Reader(resp.Body)
++		if observation != nil && resp.StatusCode < http.StatusBadRequest && strings.HasPrefix(contentType, contentTypeJSON) {
++			body = io.TeeReader(body, observation)
++		}
++		writeDataFromReader(w, resp.StatusCode, resp.ContentLength, contentType, body)
+@@ -250 +298,2 @@ func (router *RouterImpl) forwardUpstream(w http.ResponseWriter, r *http.Request
+-	router.relaySSE(w, r, resp.Body, req.url(provider))
++	w.WriteHeader(resp.StatusCode)
++	router.relaySSE(w, r, resp.Body, req.url(provider), observation)
+@@ -261 +310 @@ func markUpstreamError(r *http.Request, resp *http.Response) {
+-	span.SetStatus(codes.Error, resp.Status)
++	span.SetStatus(codes.Error, http.StatusText(resp.StatusCode))
+diff --git a/cmd/gateway/main.go b/cmd/gateway/main.go
+index d97f751bd2eb3784fabd43afc9da0a7106345224..b70c3e43f44655173dc5551908e4e22e368fc678 100644
+--- a/cmd/gateway/main.go
++++ b/cmd/gateway/main.go
+@@ -264,0 +265,15 @@ func main() {
++	if cfg.Guardrails != nil && cfg.Guardrails.RequirePolicy &&
++		(!cfg.Guardrails.Enabled || cfg.Guardrails.FailMode != guardrails.FailModeClosed) {
++		appLogger.Error("required guardrail policy needs enabled guardrails and closed failure mode", nil)
++		return
++	}
++	if cfg.Guardrails != nil && cfg.Guardrails.RequirePolicy {
++		if err := routing.ValidateProviderModelAllowlist(cfg.AllowedModels); err != nil {
++			appLogger.Error("invalid provider model allowlist", err)
++			return
++		}
++		if cfg.Routing != nil && cfg.Routing.Enabled {
++			appLogger.Error("required endpoint policy needs explicitly bound provider routes", nil)
++			return
++		}
++	}
+@@ -267 +282,5 @@ func main() {
+-		evaluator, err := guardrails.NewEvaluator(ctx, cfg.Guardrails.PolicyDir)
++		newEvaluator := guardrails.NewEvaluator
++		if cfg.Guardrails.RequirePolicy {
++			newEvaluator = guardrails.NewRequiredEvaluator
++		}
++		evaluator, err := newEvaluator(ctx, cfg.Guardrails.PolicyDir)
+@@ -358,0 +378 @@ func main() {
++	mux.HandleFunc("POST "+middlewares.CompactResponsesPath, api.CompactResponsesHandler)
+@@ -362 +382,2 @@ func main() {
+-	mux.HandleFunc("POST /v1/messages", api.MessagesHandler)
++	mux.HandleFunc("POST "+middlewares.MessagesPath, api.MessagesHandler)
++	mux.HandleFunc("POST "+middlewares.CountMessageTokensPath, api.CountMessageTokensHandler)
+@@ -378 +399,6 @@ func main() {
+-	pipeline = append(pipeline, oidcAuthenticator.Middleware(), guardrailsMiddleware.Middleware())
++	admission, err := middlewares.NewInferenceAdmission(cfg, telemetryImpl)
++	if err != nil {
++		appLogger.Error("invalid inference admission configuration", err)
++		return
++	}
++	pipeline = append(pipeline, oidcAuthenticator.Middleware(), guardrailsMiddleware.Middleware(), admission)
+@@ -400,0 +427 @@ func main() {
++		ConnContext:  selfListener.ConnContext,
+diff --git a/config/config.go b/config/config.go
+index a1cc631169fbcf7b1ee03f0f464a0dedb7e2f7e2..92d6b0276b4deb3e15294e479c8a52b626a81b13 100644
+--- a/config/config.go
++++ b/config/config.go
+@@ -107,5 +107,9 @@ type GuardrailsConfig struct {
+-	Enabled         bool          `env:"ENABLED, default=false" description:"Enable gateway guardrails (OPA/Rego policy enforcement)"`
+-	PolicyDir       string        `env:"POLICY_DIR" description:"Directory of .rego files compiled at startup"`
+-	FailMode        string        `env:"FAIL_MODE, default=closed" description:"closed or open: behavior on policy/external error or timeout"`
+-	ExternalUrl     string        `env:"EXTERNAL_URL" description:"Optional external HTTP guardrail service"`
+-	ExternalTimeout time.Duration `env:"EXTERNAL_TIMEOUT, default=5s" description:"Timeout for the external guardrail service"`
++	Enabled                    bool          `env:"ENABLED, default=false" description:"Enable gateway guardrails (OPA/Rego policy enforcement)"`
++	RequirePolicy              bool          `env:"REQUIRE_POLICY, default=false" description:"Require a local policy and a valid decision for every request"`
++	PolicyDir                  string        `env:"POLICY_DIR" description:"Directory of .rego files compiled at startup"`
++	FailMode                   string        `env:"FAIL_MODE, default=closed" description:"closed or open: behavior on policy/external error or timeout"`
++	ExternalUrl                string        `env:"EXTERNAL_URL" description:"Optional external HTTP guardrail service"`
++	ExternalTimeout            time.Duration `env:"EXTERNAL_TIMEOUT, default=5s" description:"Timeout for the external guardrail service"`
++	InferenceRequestsPerMinute int           `env:"INFERENCE_REQUESTS_PER_MINUTE, default=0" description:"Accepted external inference requests per minute per replica. Set all three inference limits together with OIDC and required guardrails."`
++	InferenceBurst             int           `env:"INFERENCE_BURST, default=0" description:"Maximum external inference burst per replica."`
++	InferenceMaxInFlight       int           `env:"INFERENCE_MAX_IN_FLIGHT, default=0" description:"Maximum concurrent inference requests per replica, including active streams."`
+diff --git a/go.mod b/go.mod
+index 330f94db65df5c33310a1ed0667e7f3d93931a84..feca939435026f79c32cb980b6327742a2a04a4e 100644
+--- a/go.mod
++++ b/go.mod
+@@ -28,0 +29 @@ require (
++	golang.org/x/time v0.16.0
+diff --git a/internal/guardrails/guardrails.go b/internal/guardrails/guardrails.go
+index 0f16c4402119ac92eeeea0870c3b6b07a74e1621..a141aa93c587861b351e823640fb5e4962d02804 100644
+--- a/internal/guardrails/guardrails.go
++++ b/internal/guardrails/guardrails.go
+@@ -7,0 +8 @@ import (
++	"errors"
+@@ -71,0 +73 @@ type Input struct {
++	Internal bool           `json:"internal,omitempty"`
+@@ -94,2 +96,3 @@ type Evaluator struct {
+-	query    rego.PreparedEvalQuery
+-	decision *Decision
++	query           rego.PreparedEvalQuery
++	decision        *Decision
++	requireDecision bool
+@@ -102 +105,2 @@ func NewEvaluator(ctx context.Context, dir string) (*Evaluator, error) {
+-	e := &Evaluator{}
++	return newEvaluator(ctx, dir, false)
++}
+@@ -104,4 +108,5 @@ func NewEvaluator(ctx context.Context, dir string) (*Evaluator, error) {
+-	if dir == "" {
+-		e.decision = &Decision{Action: ActionAllow}
+-		return e, nil
+-	}
++// NewRequiredEvaluator refuses to start without policy modules and treats a
++// missing or malformed decision as an evaluation error.
++func NewRequiredEvaluator(ctx context.Context, dir string) (*Evaluator, error) {
++	return newEvaluator(ctx, dir, true)
++}
+@@ -109 +114,2 @@ func NewEvaluator(ctx context.Context, dir string) (*Evaluator, error) {
+-	modules := make(map[string]string)
++func newEvaluator(ctx context.Context, dir string, required bool) (*Evaluator, error) {
++	e := &Evaluator{requireDecision: required}
+@@ -111,5 +117 @@ func NewEvaluator(ctx context.Context, dir string) (*Evaluator, error) {
+-	if err != nil {
+-		if os.IsNotExist(err) {
+-			e.decision = &Decision{Action: ActionAllow}
+-			return e, nil
+-		}
++	if err != nil && !os.IsNotExist(err) {
+@@ -118,0 +121 @@ func NewEvaluator(ctx context.Context, dir string) (*Evaluator, error) {
++	modules := make(map[string]string)
+@@ -130,0 +134,3 @@ func NewEvaluator(ctx context.Context, dir string) (*Evaluator, error) {
++		if required {
++			return nil, errors.New("guardrails: required policy directory contains no Rego modules")
++		}
+@@ -170 +176 @@ func (e *Evaluator) Eval(ctx context.Context, input *Input) (Decision, error) {
+-		return Decision{Action: ActionAllow}, nil
++		return e.invalidDecision()
+@@ -175 +181 @@ func (e *Evaluator) Eval(ctx context.Context, input *Input) (Decision, error) {
+-		return Decision{Action: ActionAllow}, nil
++		return e.invalidDecision()
+@@ -180 +186,4 @@ func (e *Evaluator) Eval(ctx context.Context, input *Input) (Decision, error) {
+-		action = ActionAllow
++		return e.invalidDecision()
++	}
++	if e.requireDecision && action != ActionAllow && action != ActionBlock && action != ActionRedact && action != ActionWarn {
++		return e.invalidDecision()
+@@ -190,0 +200,7 @@ func (e *Evaluator) Eval(ctx context.Context, input *Input) (Decision, error) {
++func (e *Evaluator) invalidDecision() (Decision, error) {
++	if e.requireDecision {
++		return Decision{}, errors.New("guardrails: required policy returned no valid decision")
++	}
++	return Decision{Action: ActionAllow}, nil
++}
++
+diff --git a/internal/guardrails/guardrails_test.go b/internal/guardrails/guardrails_test.go
+index ae2b4565358f296572325f32168cb8769c969214..da01bf67459afca829913d8a8fdb596f8b16187f 100644
+--- a/internal/guardrails/guardrails_test.go
++++ b/internal/guardrails/guardrails_test.go
+@@ -59,0 +60,36 @@ func TestEvaluateToolCall_NilEvaluator(t *testing.T) {
++
++func TestRequiredEvaluatorRejectsMissingPolicy(t *testing.T) {
++	dir := t.TempDir()
++	for _, path := range []string{"", dir, filepath.Join(dir, "missing")} {
++		_, err := guardrails.NewRequiredEvaluator(t.Context(), path)
++		require.ErrorContains(t, err, "contains no Rego modules")
++	}
++
++	evaluator, err := guardrails.NewEvaluator(t.Context(), dir)
++	require.NoError(t, err)
++	decision, err := evaluator.Eval(t.Context(), &guardrails.Input{})
++	require.NoError(t, err)
++	require.Equal(t, guardrails.ActionAllow, decision.Action)
++}
++
++func TestRequiredEvaluatorRejectsInvalidDecision(t *testing.T) {
++	for _, fixture := range []struct {
++		name, decision string
++	}{
++		{"undefined", ""},
++		{"not an object", `main := true`},
++		{"missing action", `main := {"message": "no action"}`},
++		{"unknown action", `main := {"action": "unknown"}`},
++	} {
++		t.Run(fixture.name, func(t *testing.T) {
++			dir := t.TempDir()
++			source := "package guardrails\n" + fixture.decision + "\n"
++			require.NoError(t, os.WriteFile(filepath.Join(dir, "policy.rego"), []byte(source), 0o600))
++
++			evaluator, err := guardrails.NewRequiredEvaluator(t.Context(), dir)
++			require.NoError(t, err)
++			_, err = evaluator.Eval(t.Context(), &guardrails.Input{})
++			require.ErrorContains(t, err, "no valid decision")
++		})
++	}
++}
+diff --git a/internal/platform/inprocess/listener.go b/internal/platform/inprocess/listener.go
+index 534b61c6795b8bd8ddf6deb6d60dafee50003cd0..370314f46319e9b5852ca7a7a88a916591b33c53 100644
+--- a/internal/platform/inprocess/listener.go
++++ b/internal/platform/inprocess/listener.go
+@@ -10,0 +11,13 @@ const network = "inprocess"
++type connectionContextKey struct{}
++
++// ConnContext marks requests accepted on the gateway's in-process server.
++func (l *Listener) ConnContext(ctx context.Context, _ net.Conn) context.Context {
++	return context.WithValue(ctx, connectionContextKey{}, l)
++}
++
++// IsInternal reports whether the request arrived through an in-process listener.
++func IsInternal(ctx context.Context) bool {
++	listener, _ := ctx.Value(connectionContextKey{}).(*Listener)
++	return listener != nil
++}
++
+diff --git a/openapi.yaml b/openapi.yaml
+index 3ead0c2052d3b9823107b1a072fdb69d147a9f67..aa1dbc706054b9d51151ad0feb888c48e4e148ae 100644
+--- a/openapi.yaml
++++ b/openapi.yaml
+@@ -5646,0 +5647,5 @@ components:
++                - name: guardrails_require_policy
++                  env: 'GUARDRAILS_REQUIRE_POLICY'
++                  type: bool
++                  default: 'false'
++                  description: 'Require a local policy and a valid decision for every request'
+@@ -5664,0 +5670,15 @@ components:
++                - name: guardrails_inference_requests_per_minute
++                  env: 'GUARDRAILS_INFERENCE_REQUESTS_PER_MINUTE'
++                  type: int
++                  default: '0'
++                  description: 'Accepted external inference requests per minute per replica. Set all three inference limits together with OIDC and required guardrails.'
++                - name: guardrails_inference_burst
++                  env: 'GUARDRAILS_INFERENCE_BURST'
++                  type: int
++                  default: '0'
++                  description: 'Maximum external inference burst per replica.'
++                - name: guardrails_inference_max_in_flight
++                  env: 'GUARDRAILS_INFERENCE_MAX_IN_FLIGHT'
++                  type: int
++                  default: '0'
++                  description: 'Maximum concurrent inference requests per replica, including active streams.'
+diff --git a/providers/core/provider.go b/providers/core/provider.go
+index 2645f92cc6b530b97591fa52a5486149834bd668..65c7f2483f6381390b5417ccd4d840dd7f5df2e8 100644
+--- a/providers/core/provider.go
++++ b/providers/core/provider.go
+@@ -24 +24 @@ import (
+-// HTTPError represents an HTTP error with status code and message
++// HTTPError preserves the upstream status and the client-visible message.
+@@ -32 +32,2 @@ func (e *HTTPError) Error() string {
+-	return e.Message
++	// Provider responses can include request content. Keep Error safe for logs.
++	return fmt.Sprintf("upstream returned HTTP %d", e.StatusCode)
+diff --git a/providers/routing/model_filter.go b/providers/routing/model_filter.go
+index e70cc33be789bc65e83dd347dabdca035c975c46..4ee4b46e42009bce420a97fbecad227a8c8d3f2f 100644
+--- a/providers/routing/model_filter.go
++++ b/providers/routing/model_filter.go
+@@ -3,0 +4 @@ import (
++	"errors"
+@@ -10,0 +12,16 @@ import (
++// ValidateProviderModelAllowlist requires explicit provider/model bindings for a
++// gateway using a required endpoint policy.
++func ValidateProviderModelAllowlist(csv string) error {
++	models := ParseModelSet(csv)
++	if len(models) == 0 {
++		return errors.New("required endpoint policy needs an explicit provider-qualified model allowlist")
++	}
++	for id := range models {
++		provider, model := DetermineProviderAndModelName(id)
++		if provider == nil || model == "" {
++			return errors.New("model allowlist entries must have a recognized provider and model name")
++		}
++	}
++	return nil
++}
++
+diff --git a/providers/routing/model_filter_test.go b/providers/routing/model_filter_test.go
+index 6b312732611a810e3308b19921f48a318f3d6c09..481c855c19b7a048543aa487e0caf311ef9e1143 100644
+--- a/providers/routing/model_filter_test.go
++++ b/providers/routing/model_filter_test.go
+@@ -121,0 +122,17 @@ func TestModelDenied(t *testing.T) {
++func TestValidateProviderModelAllowlist(t *testing.T) {
++	for _, trial := range []struct {
++		list  string
++		valid bool
++	}{
++		{"openai/shared-model,anthropic/claude-model", true},
++		{"", false},
++		{"shared-model", false},
++		{"openai/", false},
++		{"unknown/shared-model", false},
++		{"anthropic/claude-model,shared-model", false},
++	} {
++		if err := ValidateProviderModelAllowlist(trial.list); (err == nil) != trial.valid {
++			t.Errorf("validate %q: error=%v, want valid=%t", trial.list, err, trial.valid)
++		}
++	}
++}
+diff --git a/tests/api_messages_test.go b/tests/api_messages_test.go
+index 090a399e598db9d698b42f80b2a3c5a133d3e16b..f24ea3becbadf9d8afd891d568667cc38553a4e9 100644
+--- a/tests/api_messages_test.go
++++ b/tests/api_messages_test.go
+@@ -153 +153 @@ func TestMessagesHandler_Errors(t *testing.T) {
+-			body:           `{"model":"claude-sonnet-4-5","max_tokens":16,"messages":[]}`,
++			body:           `{"model":"unknown/claude-sonnet-4-5","max_tokens":16,"messages":[]}`,
+diff --git a/tests/api_responses_test.go b/tests/api_responses_test.go
+index f6105e73d40cf36df8d123757c2ba94f0963beff..70eabd0742e2a208f646839c9c6cbcec5f64cf68 100644
+--- a/tests/api_responses_test.go
++++ b/tests/api_responses_test.go
+@@ -3,0 +4 @@ import (
++	"context"
+@@ -135,0 +137,57 @@ func TestResponsesHandler_StreamingPassthrough(t *testing.T) {
++func TestResponsesHandler_StreamingRateLimit(t *testing.T) {
++	const event = "event: error\ndata: {\"type\":\"error\",\"code\":\"rate_limit_exceeded\"}\n\n"
++	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
++		w.Header().Set("Content-Type", "text/event-stream")
++		w.Header().Set("Retry-After", "17")
++		w.WriteHeader(http.StatusTooManyRequests)
++		_, _ = io.WriteString(w, event)
++	}))
++	defer upstream.Close()
++	router := newResponsesTestRouter(t, upstream.URL)
++	request := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(
++		`{"model":"openai/gpt-4o","input":"Hello","stream":true}`))
++	w := httptest.NewRecorder()
++	router.ResponsesHandler(w, request)
++	assert.Equal(t, http.StatusTooManyRequests, w.Code)
++	assert.Equal(t, "17", w.Header().Get("Retry-After"))
++	assert.Equal(t, event, w.Body.String())
++}
++
++func TestResponsesHandler_StreamingCancellation(t *testing.T) {
++	const firstEvent = "data: {\"type\":\"response.created\"}\n\n"
++	upstreamDone := make(chan error, 1)
++	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		w.Header().Set("Content-Type", "text/event-stream")
++		_, _ = io.WriteString(w, firstEvent)
++		_ = http.NewResponseController(w).Flush()
++		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
++		defer cancel()
++		<-ctx.Done()
++		upstreamDone <- ctx.Err()
++	}))
++	defer upstream.Close()
++	router := newResponsesTestRouter(t, upstream.URL)
++	gateway := httptest.NewServer(http.HandlerFunc(router.ResponsesHandler))
++	defer gateway.Close()
++
++	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++	defer cancel()
++	request, err := http.NewRequestWithContext(ctx, http.MethodPost, gateway.URL+"/v1/responses", strings.NewReader(
++		`{"model":"openai/gpt-4o","input":"Hello","stream":true}`))
++	require.NoError(t, err)
++	resp, err := gateway.Client().Do(request)
++	require.NoError(t, err)
++	defer resp.Body.Close()
++	data := make([]byte, len(firstEvent))
++	_, err = io.ReadFull(resp.Body, data)
++	require.NoError(t, err)
++	require.Equal(t, firstEvent, string(data))
++	cancel()
++	select {
++	case err := <-upstreamDone:
++		require.ErrorIs(t, err, context.Canceled)
++	case <-time.After(4 * time.Second):
++		t.Fatal("cancelling the client did not cancel the provider request")
++	}
++}
++
