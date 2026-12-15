@@ -8,6 +8,7 @@ import (
 )
 
 const kubescapeReplayTestRun = "12345678901"
+const kubescapeReplayTestExecutor = "maintenance-executor"
 
 func kubescapeReplayAssetsFixture() (benchmarkResource, rustFSBackupReceipt, string, string, []kubescapeReplaySample) {
 	pod := benchmarkResource{
@@ -32,7 +33,7 @@ func kubescapeReplayAssetsFixture() (benchmarkResource, rustFSBackupReceipt, str
 
 func TestKubescapeReplayRestoresOnlyIntoBlankArchiveAndRunsTheVerifier(t *testing.T) {
 	pod, backup, helper, verifier, samples := kubescapeReplayAssetsFixture()
-	assets, err := makeKubescapeReplayAssets(kubescapeReplayTestRun, pod, backup, helper, verifier, samples)
+	assets, err := makeKubescapeReplayAssets(kubescapeReplayTestRun, pod, backup, helper, verifier, kubescapeReplayTestExecutor, samples)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,9 +116,12 @@ func TestKubescapeReplayRejectsUnboundInputs(t *testing.T) {
 		{"duplicate-sample", kubescapeReplayTestRun, verifier, pod, []kubescapeReplaySample{samples[0], samples[0]}},
 	} {
 		t.Run(exam.name, func(t *testing.T) {
-			if _, err := makeKubescapeReplayAssets(exam.run, exam.pod, backup, helper, exam.verifier, exam.samples); err == nil {
+			if _, err := makeKubescapeReplayAssets(exam.run, exam.pod, backup, helper, exam.verifier, kubescapeReplayTestExecutor, exam.samples); err == nil {
 				t.Fatal("unbound source or witness was accepted")
 			}
 		})
+	}
+	if _, err := makeKubescapeReplayAssets(kubescapeReplayTestRun, pod, backup, helper, verifier, openBaoAuditVeleroActor, samples); err == nil {
+		t.Fatal("the executor must be distinct from the Velero actor")
 	}
 }

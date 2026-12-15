@@ -28,12 +28,13 @@ type kubescapeReplaySample struct {
 }
 
 type kubescapeReplayAssets struct {
-	Restore filesystemReplayManifests
-	Witness object
+	Restore         filesystemReplayManifests
+	Witness         object
+	Policy, Binding object
 }
 
 func makeKubescapeReplayAssets(run string, pod benchmarkResource, backup rustFSBackupReceipt,
-	helper, verifier string, samples []kubescapeReplaySample,
+	helper, verifier, executor string, samples []kubescapeReplaySample,
 ) (kubescapeReplayAssets, error) {
 	var zero kubescapeReplayAssets
 	parts := kubescapeArchivedPodName.FindStringSubmatch(pod.Name)
@@ -42,7 +43,8 @@ func makeKubescapeReplayAssets(run string, pod benchmarkResource, backup rustFSB
 	if !validCanonicalRunID(run) || len(parts) != 2 || !stageResourceMatches(pod, pod.Name, kubescapeReplayNamespace) ||
 		!backup.valid() || len(backup.Parent.Name) > 63 || !kubeName.MatchString(backup.Parent.Name) ||
 		!helperPinned || !retentionDigest.MatchString(helperDigest) ||
-		!imagePinned || !retentionDigest.MatchString(imageDigest) || len(samples) == 0 || len(samples) > 8 {
+		!imagePinned || !retentionDigest.MatchString(imageDigest) || len(samples) == 0 || len(samples) > 8 ||
+		!validCorootKeeperFenceUser(executor) || executor == openBaoAuditVeleroActor {
 		return zero, errKubescapeReplayAssets
 	}
 	seen := map[string]bool{}
@@ -72,6 +74,7 @@ func makeKubescapeReplayAssets(run string, pod benchmarkResource, backup rustFSB
 	if err != nil || len(payload) > 12<<10 {
 		return zero, errKubescapeReplayAssets
 	}
+	policy, binding := kubescapeReplayAdmission(run, namespace, pod.Name, backup.Parent.Name, helper, verifier, executor, witnessName)
 	return kubescapeReplayAssets{
 		Restore: newFilesystemReplayManifests(filesystemReplaySpec{
 			Namespace: namespace, OwnerLabel: kubescapeReplayOwner, Run: run, Claim: kubescapeReplayClaim,
@@ -81,6 +84,7 @@ func makeKubescapeReplayAssets(run string, pod benchmarkResource, backup rustFSB
 		Witness: object{"apiVersion": "v1", "kind": "ConfigMap", "immutable": true,
 			"metadata": object{"namespace": namespace, "name": witnessName, "labels": labels},
 			"data":     object{"samples.json": string(payload)}},
+		Policy: policy, Binding: binding,
 	}, nil
 }
 
