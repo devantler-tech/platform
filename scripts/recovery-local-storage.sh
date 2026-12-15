@@ -225,6 +225,11 @@ if [[ "$operation" == prepare ]]; then
     jq -ce '.talos[0]' "$workspace/rendered.json" >"$workspace/openbao-volume.yaml"
     jq -ce '.talos[1]' "$workspace/rendered.json" >"$workspace/mail-volume.yaml"
     jq -ce '.kubernetes' "$workspace/rendered.json" >"$workspace/claims.json"
+    stage=node_identity
+    # Talos can partition the disk before its nodeID key handler rejects an invalid UUID.
+    talos get systeminformation systeminformation -o json | one | jq -e -L "$root" '
+      include "recovery-local-storage"; valid_node_identity
+    ' >/dev/null || refuse
     stage=empty_disk
     read_disks || refuse
     talos get discoveredvolumes -o json | jq -cs '.' >"$workspace/discovered.json" || refuse

@@ -92,6 +92,7 @@ set -euo pipefail
    "${*:3:6}" == '--context dr-storage --endpoints 10.77.0.10 --nodes 10.77.0.10' && ! -v TALOSCONFIG ]]
 fixture="${BASH_SOURCE[0]%/*}/../native"
 case "${*:9}" in
+  'get systeminformation systeminformation -o json') kind=system-information ;;
   'get systemdisk system-disk -o json') kind=system-disk ;;
   'get disks -o json') kind=disk ;;
   'get mountstatus -o json') kind=mounts ;;
@@ -164,6 +165,7 @@ jq -c '{kind:"Node",metadata:{name:.node_name,uid:.node_uid,labels:{"kubernetes.
           nodeInfo:{operatingSystem:"linux",architecture:"amd64"}}}' "$plan" >"$native/node.json"
 jq -c '.kubernetes.items[] | select(.kind=="StorageClass")' "$temp/rendered.json" >"$native/storage-class.json"
 printf '%s\n' '{"items":[]}' >"$native/empty.json"
+printf '%s\n' '{"metadata":{"id":"systeminformation","namespace":"hardware","phase":"running","type":"SystemInformations.hardware.talos.dev"},"spec":{"uuid":"818d0d80-f6b2-4893-9a65-3ceb11abb8d8"}}' >"$native/system-information.json"
 printf '%s\n' '{"metadata":{"id":"system-disk","namespace":"runtime","phase":"running","type":"SystemDisks.block.talos.dev"},"spec":{"diskID":"vda","devPath":"/dev/vda"}}' >"$native/system-disk.json"
 jq -c '{
   metadata:{id:"vdb",namespace:"runtime",phase:"running",type:"Disks.block.talos.dev"},
@@ -327,6 +329,12 @@ if managed_stage >"$temp/refused"; then exit 1; fi
 [[ $(<"$temp/refused") == 'RECOVERY_IMAGES=REFUSED stage=approval' && ! -e "$native/talos-writes" &&
 ! -e "$native/kube-writes" && ! -e "$runner/state/storage" ]]
 cp -- "$plan" "$runner/storage-plan.json"
+cp -- "$native/system-information.json" "$temp/system-information.json"
+jq -c '.spec.uuid="00000000-0000-0000-0000-000000000000"' "$temp/system-information.json" >"$native/system-information.json"
+if managed_stage >"$temp/refused"; then exit 1; fi
+[[ $(<"$temp/refused") == 'RECOVERY_IMAGES=REFUSED stage=storage' && ! -e "$native/talos-writes" &&
+! -e "$native/kube-writes" && ! -e "$runner/state/storage" ]]
+cp -- "$temp/system-information.json" "$native/system-information.json"
 touch "$native/partitioned"
 if managed_stage >"$temp/refused"; then exit 1; fi
 [[ $(<"$temp/refused") == 'RECOVERY_IMAGES=REFUSED stage=storage' && ! -e "$native/talos-writes" &&

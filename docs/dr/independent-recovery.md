@@ -886,6 +886,8 @@ jq -c '.kubernetes' "$WORKSPACE/storage.json" > "$WORKSPACE/restore-claims.json"
 
 The authorized Talos operator reviews the two bounded partition requests
 and applies them only to the selected empty disk on the isolated worker.
+Managed preparation checks that Talos reports a hardware UUID suitable for
+its node-derived encryption key before it journals or modifies the disk.
 After Talos mounts both filesystems, the authorized Kubernetes operator
 creates the two namespaces, dedicated storage class, and prebound PV and
 PVC pairs from the rendered List. Keep the existing route for admitting

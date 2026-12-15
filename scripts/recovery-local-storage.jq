@@ -69,6 +69,11 @@ def check_target($ns;$node;$plan;$target):
     .status.nodeInfo.operatingSystem=="linux" and (.status.nodeInfo.architecture|IN("amd64","arm64")));
 
 def talos($type): .metadata.namespace=="runtime" and .metadata.phase=="running" and .metadata.type==$type;
+def valid_node_identity:
+  .metadata.namespace=="hardware" and .metadata.phase=="running" and
+  .metadata.type=="SystemInformations.hardware.talos.dev" and .metadata.id=="systeminformation" and
+  (.spec.uuid | (ascii_downcase | uid) and
+    ((length / 2) as $limit | explode | group_by(.) | all(.[]; length <= $limit)));
 def device: type=="string" and test("\\A/dev/[a-z][a-z0-9-]{1,63}\\z");
 def encrypted_source: type=="string" and test("\\A/dev/(dm-[0-9]+|mapper/luks2-[a-zA-Z0-9-]+)\\z");
 def check_disk($disk;$system):
