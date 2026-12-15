@@ -497,6 +497,13 @@
       "allowedVersions": "/^v?0\\./"
     },
     {
+      "description": "CEL Go v0.32.0 moved to cel.dev/cel-go. Offer the root go.mod legacy requirement only versions that still declare github.com/google/cel-go. Remove this rule when the legacy requirement is gone (#6761).",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["go.mod"],
+      "matchPackageNames": ["github.com/google/cel-go"],
+      "allowedVersions": "<0.32.0"
+    },
+    {
       "description": "The recovery profile uses Flux 2.9.6 with the separately pinned Helm controller. Update the base only with a new composition and recovery audit.",
       "matchPackageNames": ["fluxcd/flux2"],
       "allowedVersions": "/^v?2\\.9\\.6$/",
