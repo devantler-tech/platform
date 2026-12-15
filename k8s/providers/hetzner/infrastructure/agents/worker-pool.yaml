@@ -1,10 +1,14 @@
 # The gVisor workers of every provider's scheduled runs. One worker holds one
-# run, so three let the Engineer and the Improver of two providers overlap
-# without waiting long.
+# run. A role's runs take turns on its lease, so at most one Engineer and one
+# Improver run at once.
 # kagent starts a run for every due firing, so a run that outlasts its role's
-# next firing takes another worker and waits for the role's lease; a run that
-# finds no free worker waits for one. A worker holds no credential: the gateway
-# adds each Agent's own at egress.
+# next firing makes that firing take another worker and wait for the role's
+# lease (platform#6903). A deploy that changes an Agent's template also needs a
+# free worker for that template's golden actor, or Flux times out with the
+# Agent InProgress. Five workers leave room for both roles' runs, a firing
+# waiting for its lease and the golden actors. A run that finds no free worker
+# waits for one. A worker requests a quarter of a CPU and holds no credential:
+# the gateway adds each Agent's own at egress.
 apiVersion: ate.dev/v1
 kind: WorkerPool
 metadata:
@@ -15,7 +19,7 @@ metadata:
     kagent.dev/worker-pool-name: agent-workers
     kagent.dev/worker-pool-namespace: agentic-engineer
 spec:
-  replicas: 3
+  replicas: 5
   workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.0
   sandboxClasses:
     - name: gvisor
