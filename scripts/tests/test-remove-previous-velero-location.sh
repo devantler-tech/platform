@@ -245,6 +245,13 @@ case "$1" in
           '.items += [($old[0].items[] | select(.metadata.name == $name) | .metadata.uid = "recreated")]' "${list}.next" >"${list}.again"
         mv "${list}.again" "${list}.next"
       fi
+      # A sync that brings back a record under another name.
+      if [ -e "${k}/resync" ] && [ ! -e "${k}/resynced" ]; then
+        jq '.items += [{metadata:{name:"velero-daily-full-resynced",uid:"uid-resynced",labels:{"velero.io/storage-location":"previous"}},
+          spec:{storageLocation:"previous"},status:{phase:"Failed",expiration:"2026-12-01T00:00:00Z"}}]' "${list}.next" >"${list}.again"
+        mv "${list}.again" "${list}.next"
+        touch "${k}/resynced"
+      fi
       mv "${list}.next" "${list}"
       # Velero synchronises the location a little later, unless it is stalled.
       if [ ! -e "${k}/no-sync" ]; then
@@ -703,11 +710,13 @@ printf 'PASS: a current daily backup, a current OpenBao snapshot and the reviewe
 # ---------------------------------------------------------------------------
 # Listing failures and other prefixes.
 # ---------------------------------------------------------------------------
-for bad in ls-rc error-record escaped-key no-umami never-ready; do
+for bad in ls-rc error-record error-file-record escaped-key no-umami never-ready; do
   new_case
   case "${bad}" in
     ls-rc) printf '1' >"${k}/mc/ls-rc" ;;
     error-record) printf '{"status":"error","error":{"message":"listing interrupted"}}\n' >>"${k}/mc/bucket" ;;
+    # A record that is not a success is refused even when it looks like an object.
+    error-file-record) record 'cnpg/coroot-db/coroot-db/base/partial' | sed 's/"status":"success"/"status":"error"/' >>"${k}/mc/bucket" ;;
     escaped-key) record "cnpg/umami-db/odd$(printf '\134')u0026name" >>"${k}/mc/bucket" ;;
     no-umami) grep -v 'cnpg/umami-db/' "${k}/mc/bucket" >"${k}/mc/bucket.next" && mv "${k}/mc/bucket.next" "${k}/mc/bucket" ;;
     never-ready) touch "${k}/never-ready" ;;
@@ -774,7 +783,7 @@ printf 'PASS: anything the after listing still shows fails the run, whatever mc 
 # ---------------------------------------------------------------------------
 # The Backup records.
 # ---------------------------------------------------------------------------
-for bad in recreate no-sync raw-refuse; do
+for bad in recreate resync no-sync raw-refuse; do
   new_case
   touch "${k}/${bad}"
   run_case
@@ -782,6 +791,7 @@ for bad in recreate no-sync raw-refuse; do
   refute_text "${out}" COMPLETE "records ${bad}"
   case "${bad}" in
     recreate) require_text "${err}" 'recreated after it was deleted' "records ${bad}" ;;
+    resync) require_text "${err}" '1 Backup records at the previous location remain after a sync' "records ${bad}" ;;
     no-sync) require_text "${err}" 'Velero did not synchronise the previous location' "records ${bad}" ;;
     raw-refuse) require_text "${err}" 'was not deleted in time' "records ${bad}" ;;
   esac
@@ -808,14 +818,21 @@ pod platform-backups velero/prod openbao-snapshots serve
 require_text "${pod_out}" '==== PREVIOUS LOCATION POD READY ====' 'serve'
 [[ "$(cat "${k}/mc/aliases")" == "store AKIDEXAMPLE" ]] || fail 'serve did not store the credential under one alias'
 refute_text "${pod_out}" 'secret-value' 'serve: the stored value reached the output'
+# Each unreviewed location is refused by its own check, before mc runs at all.
+rm -f "${k}/mc/listed"
 pod other-backups velero/prod openbao-snapshots snapshot before
 [[ "${pod_rc}" -eq 1 ]] || fail 'the pod accepted another bucket'
+require_text "${pod_out}" 'the bucket is not the reviewed shared bucket' 'another bucket'
 pod platform-backups velero openbao-snapshots snapshot before
 [[ "${pod_rc}" -eq 1 ]] || fail 'the pod accepted another Velero prefix'
+require_text "${pod_out}" 'the Velero prefix is not the reviewed one' 'another Velero prefix'
 pod platform-backups velero/prod openbao-snapshots-old snapshot before
 [[ "${pod_rc}" -eq 1 ]] || fail 'the pod accepted another snapshot prefix'
+require_text "${pod_out}" 'the snapshot prefix is not the reviewed one' 'another snapshot prefix'
 POD_ENDPOINT='http://plain.example.com' pod platform-backups velero/prod openbao-snapshots snapshot before
 [[ "${pod_rc}" -eq 1 ]] || fail 'the pod accepted a plain http endpoint'
+require_text "${pod_out}" 'the R2 endpoint must be https' 'plain http endpoint'
+[[ ! -e "${k}/mc/listed" && ! -e "${k}/mc/forbidden" ]] || fail 'the pod ran mc for an unreviewed location'
 for unknown in delete rm purge mirror ''; do
   pod platform-backups velero/prod openbao-snapshots "${unknown}"
   [[ "${pod_rc}" -eq 1 ]] || fail "the pod accepted the command '${unknown}'"
