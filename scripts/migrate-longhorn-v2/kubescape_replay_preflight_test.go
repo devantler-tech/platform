@@ -22,6 +22,8 @@ func TestKubescapeReplayScopeRejectsAbandonedStorageAndAdmission(t *testing.T) {
 			object{"claimRef": object{"namespace": ns}}, nil)},
 		{name: "unowned but named modifier", kind: "configmaps",
 			item: rustFSObject("v1", "ConfigMap", "velero", ns+"-modifiers", 53, nil, nil)},
+		{name: "interrupted journal before any assets", kind: "configmaps",
+			item: rustFSObject("v1", "ConfigMap", kubescapeReplayJournalNamespace, kubescapeReplayJournalPrefix+kubescapeReplayTestRun, 55, nil, nil)},
 		{name: "abandoned admission binding", kind: "validatingadmissionpolicybindings.admissionregistration.k8s.io",
 			item: rustFSObject(benchmarkAdmissionAPI, "ValidatingAdmissionPolicyBinding", "", "dangling-binding", 54, object{"policyName": ns}, nil)},
 	} {
@@ -31,7 +33,7 @@ func TestKubescapeReplayScopeRejectsAbandonedStorageAndAdmission(t *testing.T) {
 					return nil, errors.New("unexpected command during read-only qualification")
 				}
 				items := []any{}
-				if args[3] == test.kind {
+				if args[3] == test.kind && (test.kind != "configmaps" || args[len(args)-1] == "--namespace="+text(test.item, "metadata", "namespace")) {
 					items = append(items, test.item)
 				}
 				return json.Marshal(object{"items": items})

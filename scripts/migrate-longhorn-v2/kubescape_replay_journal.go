@@ -1,0 +1,173 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+)
+
+const (
+	kubescapeReplayJournalNamespace = "longhorn-system"
+	kubescapeReplayJournalPrefix    = "kubescape-replay-attempt-"
+	kubescapeReplayRestoreOperation = "replay-kubescape-offsite"
+)
+
+var errKubescapeReplayJournal = errors.New("the isolated Kubescape recovery journal is unverified")
+
+var kubescapeReplayRoles = [...]string{"policy", "binding", "namespace", "network", "witness", "claim", "modifiers", "restore"}
+
+type kubescapeReplayAsset struct {
+	resource string
+	manifest object
+}
+
+type kubescapeReplayRecord struct {
+	Request  kubescapeReplayRequest
+	Archive  kubescapeQualifiedArchive
+	Runtime  nativeRestoreVeleroEpoch
+	Storage  cnpgStorageEnvironment
+	Executor string
+	Pending  string
+	Assets   []benchmarkResource
+}
+
+type kubescapeReplayJournal struct {
+	ID     benchmarkResource
+	Record kubescapeReplayRecord
+}
+
+func kubescapeReplayAssetList(assets kubescapeReplayAssets, policyUID string) [len(kubescapeReplayRoles)]kubescapeReplayAsset {
+	return [...]kubescapeReplayAsset{
+		{keeperPolicyKind, assets.Policy},
+		{keeperBindingKind, assets.admissionBinding(policyUID)},
+		{"namespace", assets.Restore.namespace},
+		{"ciliumnetworkpolicies.cilium.io", assets.Restore.network},
+		{"configmap", assets.Witness},
+		{"persistentvolumeclaim", assets.Restore.claim},
+		{"configmap", assets.Restore.modifiers},
+		{"restores.velero.io", assets.Restore.restore},
+	}
+}
+
+func (r kubescapeReplayRecord) asset(role string) benchmarkResource {
+	i := slices.Index(kubescapeReplayRoles[:], role)
+	if i < 0 || i >= len(r.Assets) {
+		return benchmarkResource{}
+	}
+	return r.Assets[i]
+}
+
+func (r kubescapeReplayRecord) manifest() (object, error) {
+	req := r.Request
+	digest, err := req.verifiedConfirmation(r.Archive)
+	if err != nil || digest != req.Confirmation || !validBenchmarkOwner(req.Run, req.Source) ||
+		!retentionDigest.MatchString(r.Runtime.Digest) || len(r.Storage.Disks) < 3 || r.Assets == nil ||
+		len(r.Assets) > len(kubescapeReplayRoles) || r.Pending != "" &&
+		(len(r.Assets) == len(kubescapeReplayRoles) || kubescapeReplayRoles[len(r.Assets)] != r.Pending) {
+		return nil, errKubescapeReplayJournal
+	}
+	assets, err := prepareKubescapeArchiveReplay(req.Run, r.Archive, req.Before, req.After,
+		"docker.io/velero/velero@sha256:"+r.Runtime.Digest, kubescapeVerifierRepository+req.Verifier.Index, r.Executor)
+	if err != nil {
+		return nil, errKubescapeReplayJournal
+	}
+	expected := kubescapeReplayAssetList(assets, r.asset("policy").UID)
+	seen := map[string]bool{}
+	for i, id := range r.Assets {
+		manifest := expected[i].manifest
+		if !stageResourceMatches(id, text(manifest, "metadata", "name"), text(manifest, "metadata", "namespace")) || seen[id.UID] {
+			return nil, errKubescapeReplayJournal
+		}
+		seen[id.UID] = true
+	}
+	payload, err := json.Marshal(r)
+	if err != nil || len(payload) > 48<<10 {
+		return nil, errKubescapeReplayJournal
+	}
+	return object{"apiVersion": "v1", "kind": "ConfigMap",
+		"metadata": object{
+			"name": kubescapeReplayJournalPrefix + req.Run, "namespace": kubescapeReplayJournalNamespace,
+			"labels":      object{kubescapeReplayOwner: req.Run, "velero.io/exclude-from-backup": "true"},
+			"annotations": object{kubescapeReplayOwner: req.Run + ":" + req.Source},
+		},
+		"data": object{"record": string(payload)},
+	}, nil
+}
+
+func openKubescapeReplayJournal(ctx context.Context, c client, record kubescapeReplayRecord) (kubescapeReplayJournal, error) {
+	var zero kubescapeReplayJournal
+	if c.context != "admin@prod" || record.Pending != "" || len(record.Assets) != 0 {
+		return zero, errKubescapeReplayJournal
+	}
+	manifest, err := record.manifest()
+	if err != nil {
+		return zero, err
+	}
+	name := text(manifest, "metadata", "name")
+	prior, err := c.get(ctx, "configmap", kubescapeReplayJournalNamespace, name, true)
+	if err != nil || prior != nil {
+		return zero, errors.Join(err, errKubescapeReplayJournal)
+	}
+	created, err := c.create(ctx, record.Request.Source, manifest)
+	if err != nil {
+		return zero, err
+	}
+	journal := kubescapeReplayJournal{ID: benchmarkIdentity(created), Record: record}
+	_, err = journal.readback(ctx, c)
+	return journal, err
+}
+
+func (j kubescapeReplayJournal) readback(ctx context.Context, c client) (object, error) {
+	expected, err := j.Record.manifest()
+	if err != nil || !stageResourceMatches(j.ID, text(expected, "metadata", "name"), kubescapeReplayJournalNamespace) {
+		return nil, errKubescapeReplayJournal
+	}
+	current, err := c.get(ctx, "configmap", j.ID.Namespace, j.ID.Name, false)
+	if err != nil || !recoveredNativeObject(current, "v1", "ConfigMap", j.ID.Namespace) || benchmarkIdentity(current) != j.ID ||
+		value(current, "metadata", "ownerReferences") != nil || value(current, "binaryData") != nil ||
+		text(current, "metadata", "annotations", kubescapeReplayOwner) != text(expected, "metadata", "annotations", kubescapeReplayOwner) ||
+		text(current, "metadata", "labels", kubescapeReplayOwner) != j.Record.Request.Run ||
+		text(current, "metadata", "labels", "velero.io/exclude-from-backup") != "true" || len(valueObject(current, "data")) != 1 ||
+		text(current, "data", "record") != text(expected, "data", "record") {
+		return nil, errors.Join(err, errKubescapeReplayJournal)
+	}
+	return current, nil
+}
+
+func (j *kubescapeReplayJournal) advance(ctx context.Context, c client, role string, id benchmarkResource) error {
+	current := j.Record
+	if len(current.Assets) >= len(kubescapeReplayRoles) || kubescapeReplayRoles[len(current.Assets)] != role {
+		return errKubescapeReplayJournal
+	}
+	next := current
+	switch {
+	case current.Pending == "" && id == (benchmarkResource{}):
+		next.Pending = role
+	case current.Pending == role && id != (benchmarkResource{}) && id.UID != j.ID.UID:
+		next.Pending = ""
+		next.Assets = append(slices.Clone(current.Assets), id)
+	default:
+		return errKubescapeReplayJournal
+	}
+	body, err := next.manifest()
+	if err != nil {
+		return err
+	}
+	cm, err := j.readback(ctx, c)
+	if err != nil {
+		return err
+	}
+	if err := sourceCurrent(ctx, c.run, current.Request.Source); err != nil {
+		return err
+	}
+	patchErr := c.patch(ctx, "configmap", j.ID.Namespace, cm,
+		object{"op": "test", "path": "/data/record", "value": text(cm, "data", "record")},
+		object{"op": "replace", "path": "/data/record", "value": text(body, "data", "record")})
+	candidate := kubescapeReplayJournal{ID: j.ID, Record: next}
+	if _, err := candidate.readback(ctx, c); err != nil {
+		return errors.Join(err, patchErr)
+	}
+	*j = candidate
+	return nil
+}

@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-func TestPrepareKubescapeArchiveReplayRequiresTheWitnessToBracketTheExactBackup(t *testing.T) {
-	archived, backup, helper, verifier, _ := kubescapeReplayAssetsFixture()
+func kubescapeReplayWitnessFixture() (kubescapeQualifiedArchive, kubescapeWitnessCapture, kubescapeWitnessCapture) {
+	archived, backup, _, _, _ := kubescapeReplayAssetsFixture()
 	serving := kubescapeServingStorage{Pod: archived,
 		Claim:  benchmarkResource{Name: kubescapeServingClaim, Namespace: kubescapeReplayNamespace, UID: rustFSFixtureUID(61)},
 		PV:     benchmarkResource{Name: "source-pv", UID: rustFSFixtureUID(62)},
@@ -32,15 +32,21 @@ func TestPrepareKubescapeArchiveReplayRequiresTheWitnessToBracketTheExactBackup(
 	olderBackup := backup
 	olderBackup.Parent = benchmarkResource{Name: "daily-earlier", UID: rustFSFixtureUID(76), Namespace: "velero"}
 	olderBackup.Transfer = benchmarkResource{Name: "earlier-transfer", UID: rustFSFixtureUID(77), Namespace: "velero"}
+	return source, capture(start.Add(-time.Hour), olderBackup), capture(start.Add(time.Hour), backup)
+}
+
+func TestPrepareKubescapeArchiveReplayRequiresTheWitnessToBracketTheExactBackup(t *testing.T) {
+	_, backup, helper, verifier, _ := kubescapeReplayAssetsFixture()
+	archive, _, _ := kubescapeReplayWitnessFixture()
 	for _, test := range []struct {
 		name  string
 		alter func(before, after *kubescapeWitnessCapture)
 		want  bool
 	}{
 		{name: "both captures agree", want: true},
-		{name: "prior read overlapped the backup", alter: func(before, _ *kubescapeWitnessCapture) { before.Completed = start }},
-		{name: "follow-up read before completion", alter: func(_, after *kubescapeWitnessCapture) { after.Started = source.Completes }},
-		{name: "follow-up after expiry", alter: func(_, after *kubescapeWitnessCapture) { after.Completed = source.Expires }},
+		{name: "prior read overlapped the backup", alter: func(before, _ *kubescapeWitnessCapture) { before.Completed = archive.Starts }},
+		{name: "follow-up read before completion", alter: func(_, after *kubescapeWitnessCapture) { after.Started = archive.Completes }},
+		{name: "follow-up after expiry", alter: func(_, after *kubescapeWitnessCapture) { after.Completed = archive.Expires }},
 		{name: "prior read already selected the restore source", alter: func(before, _ *kubescapeWitnessCapture) { before.Backup = backup }},
 		{name: "prior read reused the restore transfer", alter: func(before, _ *kubescapeWitnessCapture) { before.Backup.Transfer = backup.Transfer }},
 		{name: "repository changed", alter: func(before, _ *kubescapeWitnessCapture) {
@@ -60,8 +66,7 @@ func TestPrepareKubescapeArchiveReplayRequiresTheWitnessToBracketTheExactBackup(
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			before := capture(start.Add(-time.Hour), olderBackup)
-			after := capture(start.Add(time.Hour), backup)
+			source, before, after := kubescapeReplayWitnessFixture()
 			if test.alter != nil {
 				test.alter(&before, &after)
 			}

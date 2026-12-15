@@ -12,6 +12,8 @@ import (
 
 var errKubescapeReplayPreflight = errors.New("Kubescape recovery inputs or protected storage admission are unverified")
 
+const kubescapeVerifierRepository = "ghcr.io/devantler-tech/platform-kubescape-storage@"
+
 // The protected runner verifies the published index's signature and resolves
 // its exact Linux amd64 child before supplying these two digests.
 type kubescapeVerifierRelease struct {
@@ -82,8 +84,7 @@ func prepareKubescapeReplay(ctx context.Context, c client, request kubescapeRepl
 		return zero, err
 	}
 	helper := "docker.io/velero/velero@sha256:" + velero.Digest
-	const verifierRepository = "ghcr.io/devantler-tech/platform-kubescape-storage@"
-	verifier := verifierRepository + request.Verifier.Index
+	verifier := kubescapeVerifierRepository + request.Verifier.Index
 	assets, err := prepareKubescapeArchiveReplay(request.Run, archive, request.Before, request.After, helper, verifier, executor)
 	if err != nil {
 		return zero, err
@@ -108,7 +109,7 @@ func prepareKubescapeReplay(ctx context.Context, c client, request kubescapeRepl
 	}
 	return kubescapeReplayPlan{
 		Archive: archive, Runtime: velero, Assets: assets, Storage: storage, Executor: executor,
-		VerifierManifestImage: verifierRepository + request.Verifier.Manifest,
+		VerifierManifestImage: kubescapeVerifierRepository + request.Verifier.Manifest,
 	}, nil
 }
 
@@ -120,6 +121,7 @@ func (c client) verifyKubescapeReplayScopeClear(ctx context.Context) error {
 		resource, api, kind, namespace string
 	}{
 		{"configmaps", "v1", "ConfigMap", "velero"},
+		{"configmaps", "v1", "ConfigMap", kubescapeReplayJournalNamespace},
 		{"validatingadmissionpolicies.admissionregistration.k8s.io", benchmarkAdmissionAPI, "ValidatingAdmissionPolicy", ""},
 		{"validatingadmissionpolicybindings.admissionregistration.k8s.io", benchmarkAdmissionAPI, "ValidatingAdmissionPolicyBinding", ""},
 	} {
@@ -129,6 +131,7 @@ func (c client) verifyKubescapeReplayScopeClear(ctx context.Context) error {
 		}
 		for _, item := range items {
 			if strings.HasPrefix(text(item, "metadata", "name"), kubescapeReplayPrefix) ||
+				strings.HasPrefix(text(item, "metadata", "name"), kubescapeReplayJournalPrefix) ||
 				text(item, "metadata", "labels", kubescapeReplayOwner) != "" ||
 				strings.HasPrefix(text(item, "spec", "policyName"), kubescapeReplayPrefix) {
 				return errKubescapeReplayPreflight
