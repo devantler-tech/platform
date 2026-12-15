@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/devantler-tech/platform/internal/namespaceinventory"
 	"github.com/devantler-tech/platform/internal/strictjson"
@@ -32,6 +33,7 @@ type kubescapeReplayRecord struct {
 	Storage    cnpgStorageEnvironment
 	Executor   string
 	Pending    string
+	PendingAt  string `json:",omitempty"`
 	Assets     []benchmarkResource
 	Attachment *kubescapeReplayAttachment `json:",omitempty"`
 	Result     *benchmarkResource         `json:",omitempty"`
@@ -98,6 +100,13 @@ func (r kubescapeReplayRecord) manifest() (object, error) {
 		(len(r.Assets) == len(kubescapeReplayRoles) || kubescapeReplayRoles[len(r.Assets)] != r.Pending) {
 		return nil, errKubescapeReplayJournal
 	}
+	if r.Pending == "" {
+		if r.PendingAt != "" {
+			return nil, errKubescapeReplayJournal
+		}
+	} else if pending, err := time.Parse(time.RFC3339, r.PendingAt); err != nil || !pending.Before(r.Archive.Expires) {
+		return nil, errKubescapeReplayJournal
+	}
 	if recovery := r.Recovery; recovery != nil && (!validBenchmarkOwner(recovery.Run, recovery.Source) ||
 		recovery.Run == req.Run || !isolationUID.MatchString(recovery.JournalUID) || !validFleetDMAppliedDigest(recovery.PlatformDigest)) {
 		return nil, errKubescapeReplayJournal
@@ -144,7 +153,7 @@ func (r kubescapeReplayRecord) manifest() (object, error) {
 
 func openKubescapeReplayJournal(ctx context.Context, c client, record kubescapeReplayRecord) (kubescapeReplayJournal, error) {
 	var zero kubescapeReplayJournal
-	if c.context != "admin@prod" || record.Pending != "" || len(record.Assets) != 0 || record.Recovery != nil ||
+	if c.context != "admin@prod" || record.Pending != "" || record.PendingAt != "" || len(record.Assets) != 0 || record.Recovery != nil ||
 		record.Attachment != nil || record.Result != nil {
 		return zero, errKubescapeReplayJournal
 	}
@@ -222,8 +231,9 @@ func (j *kubescapeReplayJournal) advance(ctx context.Context, c client, role str
 	switch {
 	case current.Pending == "" && id == (benchmarkResource{}):
 		next.Pending = role
+		next.PendingAt = time.Now().UTC().Format(time.RFC3339)
 	case current.Pending == role && id != (benchmarkResource{}) && id.UID != j.ID.UID:
-		next.Pending = ""
+		next.Pending, next.PendingAt = "", ""
 		next.Assets = append(slices.Clone(current.Assets), id)
 	default:
 		return errKubescapeReplayJournal

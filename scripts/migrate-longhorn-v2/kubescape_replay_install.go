@@ -36,23 +36,36 @@ func startKubescapeReplayRestore(ctx context.Context, c client, request kubescap
 	if err != nil {
 		return journal, err
 	}
-	for _, control := range kubescapeReplayRoles[:len(kubescapeReplayRoles)-1] {
-		if control == "witness" {
-			// Prove admission before allocating scratch resources. Repeat it
-			// after the other controls are installed and just before Restore.
-			if err := journal.proveAdmission(ctx, c, plan); err != nil {
-				return journal, err
-			}
-		}
-		if err := journal.createAsset(ctx, c, plan.Assets, control); err != nil {
-			return journal, err
-		}
-	}
-	if err := journal.verifyRestoreAdmission(ctx, c, plan); err != nil {
-		return journal, err
-	}
-	err = journal.createAsset(ctx, c, plan.Assets, "restore")
+	err = journal.installRemaining(ctx, c, plan)
 	return journal, err
+}
+
+func (j *kubescapeReplayJournal) installRemaining(ctx context.Context, c client, plan kubescapeReplayPlan) error {
+	if j.Record.Pending != "" {
+		return errKubescapeReplayJournal
+	}
+	for _, role := range kubescapeReplayRoles[len(j.Record.Assets):] {
+		if err := j.qualifyNextKubescapeAsset(ctx, c, plan, role); err != nil {
+			return err
+		}
+		if err := j.createAsset(ctx, c, plan.Assets, role); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (j kubescapeReplayJournal) qualifyNextKubescapeAsset(ctx context.Context, c client, plan kubescapeReplayPlan, role string) error {
+	// Prove admission before allocating scratch resources and again before
+	// Velero creates any pods in the isolated namespace.
+	switch role {
+	case "claim":
+		return j.proveAdmission(ctx, c, plan)
+	case "restore":
+		return j.verifyRestoreAdmission(ctx, c, plan)
+	default:
+		return nil
+	}
 }
 
 func kubescapeReplayAssetMatches(current object, asset kubescapeReplayAsset, id benchmarkResource, run string) bool {
@@ -76,7 +89,19 @@ func (j *kubescapeReplayJournal) createAsset(ctx context.Context, c client, asse
 	if err := j.advance(ctx, c, role, benchmarkResource{}); err != nil {
 		return err
 	}
-	created, err := c.create(ctx, j.Record.Request.Source, asset.manifest)
+	return j.createPendingKubescapeAsset(ctx, c, asset, role)
+}
+
+func (j *kubescapeReplayJournal) createPendingKubescapeAsset(ctx context.Context, c client, asset kubescapeReplayAsset, role string) error {
+	if j.Record.Pending != role {
+		return errKubescapeReplayJournal
+	}
+	executor, err := j.execution()
+	if err != nil {
+		return err
+	}
+	name, namespace := text(asset.manifest, "metadata", "name"), text(asset.manifest, "metadata", "namespace")
+	created, err := c.create(ctx, executor.Source, asset.manifest)
 	if err != nil {
 		return err
 	}
@@ -90,44 +115,62 @@ func (j *kubescapeReplayJournal) createAsset(ctx context.Context, c client, asse
 
 func (j kubescapeReplayJournal) proveAdmission(ctx context.Context, c client, plan kubescapeReplayPlan) error {
 	request := j.Record.Request
+	executor, err := j.execution()
+	if err != nil {
+		return err
+	}
+	originalRun := ""
+	if j.Record.Recovery != nil {
+		originalRun = request.Run
+	}
 	receipt := benchmarkFenceReceipt{PolicyUID: j.Record.asset("policy").UID, BindingUID: j.Record.asset("binding").UID}
-	return proveKubescapeReplayAdmission(ctx, c, request.Run, request.Source, plan, receipt)
+	return proveKubescapeReplayAdmission(ctx, c, request.Run, executor.Source, originalRun, plan, receipt)
 }
 
 func (j kubescapeReplayJournal) verifyRestoreAdmission(ctx context.Context, c client, plan kubescapeReplayPlan) error {
-	request := j.Record.Request
-	if j.Record.Pending != "" || len(j.Record.Assets) != len(kubescapeReplayRoles)-1 {
+	if (j.Record.Pending != "" && j.Record.Pending != "restore") || len(j.Record.Assets) != len(kubescapeReplayRoles)-1 {
 		return errKubescapeReplayJournal
 	}
-	if err := c.verifyStorageMigrationRelease(ctx, request.PlatformDigest); err != nil {
+	executor, err := j.execution()
+	if err != nil {
+		return err
+	}
+	if err := c.verifyStorageMigrationRelease(ctx, executor.PlatformDigest); err != nil {
 		return err
 	}
 	if err := c.verifyKubescapeReplayArchive(ctx, j.Record.Archive); err != nil {
 		return errors.Join(err, errKubescapeReplayPreflight)
 	}
-	runtime, err := captureNativeRestoreVelero(ctx, c, request.Source)
+	runtime, err := captureNativeRestoreVelero(ctx, c, executor.Source)
 	if err != nil || runtime != j.Record.Runtime {
 		return errors.Join(err, errKubescapeReplayPreflight)
 	}
 	if err := verifyActualBudgetRestoreClass(ctx, c); err != nil {
 		return err
 	}
-	activation := temporaryV2Activation{c: c, source: request.Source, owner: request.Run, pools: c.inventoryPools}
+	activation := temporaryV2Activation{c: c, source: executor.Source, owner: executor.Run, pools: c.inventoryPools}
 	size := text(plan.Assets.Restore.claim, "spec", "resources", "requests", "storage")
 	storage, err := activation.recoveryClaimStorage(ctx, size)
 	if err != nil || !recoveryJSONEqual(storage, j.Record.Storage) {
 		return errors.Join(err, errKubescapeReplayPreflight)
 	}
-	assets := kubescapeReplayAssetList(plan.Assets, j.Record.asset("policy").UID)
-	for i, id := range j.Record.Assets {
-		asset := assets[i]
-		current, err := c.get(ctx, asset.resource, id.Namespace, id.Name, false)
-		if err != nil || !kubescapeReplayAssetMatches(current, asset, id, request.Run) {
-			return errors.Join(err, errKubescapeReplayJournal)
-		}
+	if err := j.verifyInstalledKubescapeAssets(ctx, c, plan.Assets); err != nil {
+		return err
 	}
-	if err := c.verifyStorageMigrationRelease(ctx, request.PlatformDigest); err != nil {
+	if err := c.verifyStorageMigrationRelease(ctx, executor.PlatformDigest); err != nil {
 		return err
 	}
 	return j.proveAdmission(ctx, c, plan)
+}
+
+func (j kubescapeReplayJournal) verifyInstalledKubescapeAssets(ctx context.Context, c client, plan kubescapeReplayAssets) error {
+	assets := kubescapeReplayAssetList(plan, j.Record.asset("policy").UID)
+	for i, id := range j.Record.Assets {
+		asset := assets[i]
+		current, err := c.get(ctx, asset.resource, id.Namespace, id.Name, false)
+		if err != nil || !kubescapeReplayAssetMatches(current, asset, id, j.Record.Request.Run) {
+			return errors.Join(err, errKubescapeReplayJournal)
+		}
+	}
+	return nil
 }

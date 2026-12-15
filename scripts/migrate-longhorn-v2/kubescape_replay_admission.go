@@ -95,7 +95,7 @@ func (a kubescapeReplayAssets) admissionBinding(policyUID string) object {
 	return binding
 }
 
-func proveKubescapeReplayAdmission(ctx context.Context, c client, run, source string, plan kubescapeReplayPlan, receipt benchmarkFenceReceipt) error {
+func proveKubescapeReplayAdmission(ctx context.Context, c client, run, source, originalRun string, plan kubescapeReplayPlan, receipt benchmarkFenceReceipt) error {
 	namespace := kubescapeReplayPrefix + run
 	archive := plan.Archive.Source
 	assets := plan.Assets
@@ -115,7 +115,7 @@ func proveKubescapeReplayAdmission(ctx context.Context, c client, run, source st
 		return probeKubescapeReplayAdmission(ctx, api, endpoint, assets, archive.Pod.Name, placeholder)
 	}
 	return waitReadyWithin(ctx, 75*time.Second, func(ctx context.Context) error {
-		return proveReferenceFenceOnServingAPIs(ctx, c, source, "", assets.Policy, receipt, probe)
+		return proveReferenceFenceOnServingAPIs(ctx, c, source, originalRun, assets.Policy, receipt, probe)
 	})
 }
 

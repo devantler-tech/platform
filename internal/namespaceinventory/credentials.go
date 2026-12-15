@@ -276,7 +276,7 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 	case KubescapeReplayOperation:
 		scope = directCreateScope(kubescapeReplayScopePrefix + getenv("GITHUB_RUN_ID"))
 	case KubescapeResumeOperation:
-		scope = directCreateScope(kubescapeResumeScopePrefix + originalRun)
+		scope = directCreateScope(kubescapeReplayScopePrefix + originalRun)
 	case "replay-openbao-audit":
 		scope = directCreateScope(openBaoAuditReplayScopePrefix + getenv("GITHUB_RUN_ID"))
 	case "recover-openbao-audit-replay":
@@ -364,7 +364,6 @@ const KubescapeReplayOperation = "replay-kubescape-offsite"
 // KubescapeResumeOperation identifies a protected continuation of a submitted restore.
 const KubescapeResumeOperation = "resume-kubescape-offsite"
 const kubescapeReplayScopePrefix = "kubescape-replay:"
-const kubescapeResumeScopePrefix = "kubescape-resume:"
 
 var kubescapeReplayConfirm = regexp.MustCompile("^" + KubescapeReplayOperation + ":[a-f0-9]{64}$")
 var kubescapeResumeConfirm = regexp.MustCompile("^" + KubescapeResumeOperation + ":([1-9][0-9]{0,18}):[a-f0-9]{64}$")
@@ -483,12 +482,6 @@ func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != "https" || req.URL.Host != peer.host || req.URL.User != nil || req.URL.Opaque != "" ||
 		(req.Host != "" && req.Host != peer.host) {
 		return nil, errors.New("direct API request addressed another peer")
-	}
-	if run, resume := strings.CutPrefix(string(peer.createScope), kubescapeResumeScopePrefix); resume {
-		if !runPattern.MatchString(run) || !permitsReplayNamespaceInventory(req, KubescapeReplayNamespacePrefix+run) {
-			return nil, errors.New("direct Kubescape resume API permits only the original namespace inventory")
-		}
-		return peer.transport.RoundTrip(req)
 	}
 	if run, kubescapeReplay := strings.CutPrefix(string(peer.createScope), kubescapeReplayScopePrefix); kubescapeReplay {
 		namespace := KubescapeReplayNamespacePrefix + run

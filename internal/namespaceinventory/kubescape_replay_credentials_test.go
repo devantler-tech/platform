@@ -76,7 +76,7 @@ func TestDirectKubescapeReplayOnlyForwardsScopedDryRunsAndMetadataReads(t *testi
 	}
 }
 
-func TestKubescapeResumeAdmissionBindsTheOriginalRunAndAllowsOnlyInventory(t *testing.T) {
+func TestKubescapeResumeAdmissionBindsTheOriginalRun(t *testing.T) {
 	const root = "https://203.0.113.10:6443"
 	const originalRun = "71234567890"
 	const namespace = "/api/v1/namespaces/" + KubescapeReplayNamespacePrefix + originalRun
@@ -96,7 +96,7 @@ func TestKubescapeResumeAdmissionBindsTheOriginalRunAndAllowsOnlyInventory(t *te
 			t.Fatalf("resume admission error = %v, want %q", err, trial.want)
 		}
 	}
-	peer := directAPIPeer{host: "203.0.113.10:6443", createScope: directCreateScope(kubescapeResumeScopePrefix + originalRun),
+	peer := directAPIPeer{host: "203.0.113.10:6443", createScope: directCreateScope(kubescapeReplayScopePrefix + originalRun),
 		transport: transportFunc(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 		})}
@@ -107,7 +107,8 @@ func TestKubescapeResumeAdmissionBindsTheOriginalRunAndAllowsOnlyInventory(t *te
 		{http.MethodGet, namespace + "/pods?limit=256", metadataListAccept, true},
 		{http.MethodGet, namespace + "/secrets?limit=256", "application/json", false},
 		{http.MethodGet, "/api/v1/namespaces/kubescape/pods?limit=256", metadataListAccept, false},
-		{http.MethodPost, namespace + "/pods?dryRun=All", "application/json", false},
+		{http.MethodPost, namespace + "/pods?dryRun=All", "application/json", true},
+		{http.MethodPost, namespace + "/pods", "application/json", false},
 	} {
 		req, err := http.NewRequestWithContext(t.Context(), trial.method, root+trial.path, nil)
 		if err != nil {

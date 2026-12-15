@@ -27,12 +27,11 @@ type kubescapeReplayRequest struct {
 }
 
 type kubescapeReplayPlan struct {
-	Archive               kubescapeQualifiedArchive
-	Assets                kubescapeReplayAssets
-	Runtime               nativeRestoreVeleroEpoch
-	Storage               cnpgStorageEnvironment
-	Executor              string
-	VerifierManifestImage string
+	Archive  kubescapeQualifiedArchive
+	Assets   kubescapeReplayAssets
+	Runtime  nativeRestoreVeleroEpoch
+	Storage  cnpgStorageEnvironment
+	Executor string
 }
 
 func (r kubescapeReplayRequest) verifiedConfirmation(archive kubescapeQualifiedArchive) (string, error) {
@@ -113,7 +112,6 @@ func prepareKubescapeReplay(ctx context.Context, c client, request kubescapeRepl
 	}
 	return kubescapeReplayPlan{
 		Archive: archive, Runtime: velero, Assets: assets, Storage: storage, Executor: executor,
-		VerifierManifestImage: kubescapeVerifierRepository + request.Verifier.Manifest,
 	}, nil
 }
 

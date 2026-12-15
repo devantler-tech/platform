@@ -43,8 +43,7 @@ func readInterruptedKubescapeReplay(ctx context.Context, c client, run string) (
 		return zero, err
 	}
 	j, err := decodeKubescapeReplayJournal(cm)
-	if err != nil || j.Record.Request.Run != run || len(j.Record.Assets) != len(kubescapeReplayRoles) ||
-		j.Record.Pending != "" || j.Record.Retirement == kubescapeReplayRetired {
+	if err != nil || j.Record.Request.Run != run || j.Record.Retirement == kubescapeReplayRetired {
 		return zero, errKubescapeReplayJournal
 	}
 	if err := j.verifyStoppedExecutors(ctx, c); err != nil {
@@ -79,21 +78,22 @@ func requireStoppedKubescapeReplayRun(ctx context.Context, c client, run, source
 	}
 }
 
-func (j kubescapeReplayJournal) resumeConfirmation(source, digest string) (string, error) {
-	if !benchmarkSourcePattern.MatchString(source) || !validFleetDMAppliedDigest(digest) {
+func (j kubescapeReplayJournal) resumeConfirmation(source, digest string, pending kubescapePendingAsset) (string, error) {
+	if !benchmarkSourcePattern.MatchString(source) || !validFleetDMAppliedDigest(digest) || pending.Role != j.Record.Pending {
 		return "", errKubescapeReplayJournal
 	}
 	return keeperTemplateSHA(struct {
 		ID                     benchmarkResource
 		Record                 kubescapeReplayRecord
 		Source, PlatformDigest string
-	}{j.ID, j.Record, source, digest})
+		Pending                kubescapePendingAsset
+	}{j.ID, j.Record, source, digest, pending})
 }
 
 func (j *kubescapeReplayJournal) claimKubescapeReplayResume(ctx context.Context, c client, next kubescapeReplayExecution) error {
 	if c.context != "admin@prod" || !validBenchmarkOwner(next.Run, next.Source) || next.JournalUID != j.ID.UID ||
 		next.Run == j.Record.Request.Run || j.Record.Recovery != nil && next.Run == j.Record.Recovery.Run ||
-		j.Record.Retirement == kubescapeReplayRetired || j.Record.Pending != "" || len(j.Record.Assets) != len(kubescapeReplayRoles) {
+		j.Record.Retirement == kubescapeReplayRetired {
 		return errKubescapeReplayJournal
 	}
 	if err := j.verifyStoppedExecutors(ctx, c); err != nil {
@@ -108,7 +108,7 @@ func (j *kubescapeReplayJournal) claimKubescapeReplayResume(ctx context.Context,
 	return nil
 }
 
-func dispatchKubescapeReplayResume(ctx context.Context, getenv func(string) string) error {
+func dispatchKubescapeReplayResume(ctx context.Context, getenv func(string) string, pools map[string]migrationPool) error {
 	run, confirmation, err := authorizeKubescapeReplayResume(getenv)
 	if err != nil {
 		return err
@@ -125,7 +125,11 @@ func dispatchKubescapeReplayResume(ctx context.Context, getenv func(string) stri
 	if err := reader.verifyKubescapeReplayArchive(ctx, j.Record.Archive); err != nil {
 		return err
 	}
-	verified, err := j.resumeConfirmation(source, digest)
+	pending, err := j.observePendingKubescapeAsset(ctx, reader.context)
+	if err != nil {
+		return err
+	}
+	verified, err := j.resumeConfirmation(source, digest, pending)
 	if err != nil || sourceCurrent(ctx, reader.run, source) != nil {
 		return errKubescapeReplayJournal
 	}
@@ -137,8 +141,11 @@ func dispatchKubescapeReplayResume(ctx context.Context, getenv func(string) stri
 		return errKubescapeReplayJournal
 	}
 	executor := kubescapeReplayExecution{Run: getenv("GITHUB_RUN_ID"), Source: source, PlatformDigest: digest, JournalUID: j.ID.UID}
-	c := client{context: "admin@prod", run: execute}
+	c := client{context: "admin@prod", run: execute, inventoryPools: pools}
 	if err := j.claimKubescapeReplayResume(ctx, c, executor); err != nil {
+		return err
+	}
+	if err := j.resumeKubescapeSetup(ctx, c, pending); err != nil {
 		return err
 	}
 	if j.Record.Result == nil {

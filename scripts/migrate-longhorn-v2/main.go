@@ -246,13 +246,6 @@ func main() {
 		}
 		return
 	}
-	if operation == observeKubescapeResumeOperation || operation == resumeKubescapeReplayOperation {
-		if err := dispatchKubescapeReplayResume(ctx, os.Getenv); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		return
-	}
 	if operation == observeActualBudgetResidualOperation {
 		receipt, err := observeActualBudgetResidual(ctx, os.Getenv)
 		if err != nil {
@@ -554,6 +547,13 @@ func main() {
 	}
 	if operation == observeKubescapeReplayOperation || operation == kubescapeReplayRestoreOperation {
 		if err := dispatchKubescapeReplay(ctx, os.Getenv, pools); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == observeKubescapeResumeOperation || operation == resumeKubescapeReplayOperation {
+		if err := dispatchKubescapeReplayResume(ctx, os.Getenv, pools); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

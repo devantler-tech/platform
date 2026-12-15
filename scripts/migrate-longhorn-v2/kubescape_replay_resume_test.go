@@ -80,7 +80,7 @@ func TestKubescapeResumeConfirmationBindsTheExactRecordAndAcceptedRelease(t *tes
 	id := benchmarkResource{Name: kubescapeReplayJournalPrefix + r.Request.Run, Namespace: kubescapeReplayJournalNamespace, UID: rustFSFixtureUID(183)}
 	j := kubescapeReplayJournal{ID: id, Record: r}
 	source, artifact := strings.Repeat("f", 40), "sha256:"+strings.Repeat("a", 64)
-	want, err := j.resumeConfirmation(source, artifact)
+	want, err := j.resumeConfirmation(source, artifact, kubescapePendingAsset{})
 	if err != nil || !retentionDigest.MatchString(want) {
 		t.Fatalf("valid stopped replay journal was refused: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestKubescapeResumeConfirmationBindsTheExactRecordAndAcceptedRelease(t *tes
 		{strings.Repeat("e", 40), artifact, j},
 		{source, artifact, kubescapeReplayJournal{ID: benchmarkResource{Name: id.Name, Namespace: id.Namespace, UID: rustFSFixtureUID(184)}, Record: r}},
 	} {
-		actual, err := trial.journal.resumeConfirmation(trial.source, trial.artifact)
+		actual, err := trial.journal.resumeConfirmation(trial.source, trial.artifact, kubescapePendingAsset{})
 		if err != nil || actual == want {
 			t.Fatal("changing the active release or stopped journal did not change the required confirmation")
 		}
