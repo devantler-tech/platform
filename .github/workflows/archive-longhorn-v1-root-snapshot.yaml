@@ -105,6 +105,10 @@ jobs:
             exit 1
           fi
           export LONGHORN_V2_OPERATION="${LONGHORN_V2_CONFIRM%%:*}"
+          provider_read_token=''
+          if [[ "$LONGHORN_V2_OPERATION" == restore-longhorn-v1-root-snapshot ]]; then
+            provider_read_token=$HCLOUD_TOKEN
+          fi
           unset HCLOUD_TOKEN
           revision=$(kubectl --context=admin@prod --request-timeout=20s -n flux-system get \
             ocirepositories.source.toolkit.fluxcd.io flux-system -o json | jq -er '.status.artifact.revision')
@@ -118,4 +122,8 @@ jobs:
           rm -rf -- "$DOCKER_CONFIG"
           unset DOCKER_CONFIG
           export LONGHORN_HISTORICAL_ROOT_ARTIFACT="$digest"
-          "$RUNNER_TEMP/stage-retained-snapshot"
+          if [[ "$LONGHORN_V2_OPERATION" == restore-longhorn-v1-root-snapshot ]]; then
+            HCLOUD_TOKEN="$provider_read_token" "$RUNNER_TEMP/stage-retained-snapshot"
+          else
+            "$RUNNER_TEMP/stage-retained-snapshot"
+          fi

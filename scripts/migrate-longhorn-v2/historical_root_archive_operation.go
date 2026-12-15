@@ -36,6 +36,9 @@ func authorizeHistoricalRootArchive(getenv func(string) string, operation string
 	if err := authorizeWorkflowRef(getenv, confirm, historicalRootArchiveWorkflow); err != nil {
 		return zero, err
 	}
+	if operation == restoreHistoricalRootOperation && strings.TrimSpace(getenv("HCLOUD_TOKEN")) == "" {
+		return zero, errors.New("the historical root restore requires the provider read credential for admission")
+	}
 	return historicalRootArchiveInput{Run: run, Source: source, Artifact: artifact}, nil
 }
 

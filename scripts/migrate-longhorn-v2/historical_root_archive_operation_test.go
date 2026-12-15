@@ -33,6 +33,17 @@ func TestHistoricalRootArchiveAuthorization(t *testing.T) {
 	if _, err := authorizeHistoricalRootArchive(publishEnv, stageHistoricalRootOperation); err == nil {
 		t.Fatal("publication confirmation admitted snapshot staging")
 	}
+	restore := maps.Clone(env)
+	restore["LONGHORN_V2_OPERATION"] = restoreHistoricalRootOperation
+	restore["LONGHORN_V2_CONFIRM"] = restoreHistoricalRootOperation + ":" + proofRun + ":" + proofSource
+	restoreEnv := func(key string) string { return restore[key] }
+	if _, err := authorizeHistoricalRootArchive(restoreEnv, restoreHistoricalRootOperation); err == nil {
+		t.Fatal("restore reached allocation without the provider admission credential")
+	}
+	restore["HCLOUD_TOKEN"] = "synthetic-provider-reader"
+	if got, err := authorizeHistoricalRootArchive(restoreEnv, restoreHistoricalRootOperation); err != nil || got != want {
+		t.Fatal("the confirmed restore did not reach admission with the provider reader", err)
+	}
 	for _, invalid := range []struct{ key, value string }{
 		{"GITHUB_WORKFLOW_REF", "devantler-tech/platform/" + historicalRootWorkflow + "@refs/heads/main"},
 		{"GITHUB_REF", "refs/heads/draft"},
