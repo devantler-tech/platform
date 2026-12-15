@@ -12,6 +12,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/devantler-tech/platform/internal/restoreproof"
 )
 
 func obj(t *testing.T, text string) object {
@@ -45,20 +47,20 @@ func TestDedicatedSourceAndIsolation(t *testing.T) {
 		t.Fatalf("want namespace, deny policy, store and cluster; got %d", len(plan))
 	}
 	cluster := plan[3]
-	if str(cluster, "metadata", "namespace") != "wedding-restore-12345" || number(cluster, "spec", "instances") != 1 {
+	if restoreproof.String(cluster, "metadata", "namespace") != "wedding-restore-12345" || restoreproof.Number(cluster, "spec", "instances") != 1 {
 		t.Fatal("restore must be a separate one-instance database")
 	}
-	if value(cluster, "spec", "plugins") != nil {
+	if restoreproof.Value(cluster, "spec", "plugins") != nil {
 		t.Fatal("restore must never archive into the live destination")
 	}
-	if str(cluster, "spec", "bootstrap", "recovery", "recoveryTarget", "backupID") != "20261001T074121" {
+	if restoreproof.String(cluster, "spec", "bootstrap", "recovery", "recoveryTarget", "backupID") != "20261001T074121" {
 		t.Fatal("restore must bind the proven fresh backup")
 	}
-	if str(plan[2], "spec", "configuration", "s3Credentials", "accessKeyId", "name") != "wedding-db-backup-r2-dedicated" {
+	if restoreproof.String(plan[2], "spec", "configuration", "s3Credentials", "accessKeyId", "name") != "wedding-db-backup-r2-dedicated" {
 		t.Fatal("restore must use only dedicated credential")
 	}
 	policy := plan[1]
-	deny := value(policy, "spec", "egressDeny").([]any)[0].(map[string]any)
+	deny := restoreproof.Value(policy, "spec", "egressDeny").([]any)[0].(map[string]any)
 	selectors := deny["toEndpoints"].([]any)
 	if selectors[0].(map[string]any)["matchLabels"].(map[string]any)["k8s:io.kubernetes.pod.namespace"] != "wedding-app" {
 		t.Fatal("production database traffic must be denied")
@@ -76,12 +78,12 @@ func TestRestoreBackupDNSInterception(t *testing.T) {
 	encoded, _ := json.Marshal(resources("12345", source)[1])
 	policy := obj(t, string(encoded))
 	var dns, https object
-	for _, entry := range value(policy, "spec", "egress").([]any) {
+	for _, entry := range restoreproof.Value(policy, "spec", "egress").([]any) {
 		rule := entry.(map[string]any)
-		if value(rule, "toEndpoints") != nil {
+		if restoreproof.Value(rule, "toEndpoints") != nil {
 			dns = rule
 		}
-		if value(rule, "toFQDNs") != nil {
+		if restoreproof.Value(rule, "toFQDNs") != nil {
 			https = rule
 		}
 	}
@@ -224,8 +226,8 @@ func TestProofCleanupAcrossFailures(t *testing.T) {
 					if json.Unmarshal(input, &o) != nil {
 						t.Fatal("invalid request")
 					}
-					n := str(o, "metadata", "namespace")
-					kind := str(o, "kind")
+					n := restoreproof.String(o, "metadata", "namespace")
+					kind := restoreproof.String(o, "kind")
 					if n == "wedding-app" {
 						t.Fatal("restore mutated production namespace")
 					}
@@ -272,7 +274,7 @@ func TestProofCleanupAcrossFailures(t *testing.T) {
 					}
 					var options object
 					_ = json.Unmarshal(input, &options)
-					if str(options, "preconditions", "uid") != "00000000-0000-0000-0000-000000000003" {
+					if restoreproof.String(options, "preconditions", "uid") != "00000000-0000-0000-0000-000000000003" {
 						t.Fatal("deletion lacks UID precondition")
 					}
 					if failure == "cleanup" {
@@ -330,7 +332,7 @@ func TestRawNamespaceDeleteCarriesUID(t *testing.T) {
 		}
 		var options object
 		_ = json.NewDecoder(r.Body).Decode(&options)
-		if str(options, "preconditions", "uid") != "00000000-0000-0000-0000-000000000003" {
+		if restoreproof.String(options, "preconditions", "uid") != "00000000-0000-0000-0000-000000000003" {
 			t.Error("UID precondition missing")
 		}
 		seen = true
