@@ -30,7 +30,17 @@ func prepareKubescapeArchiveReplay(run string, source kubescapeQualifiedArchive,
 	if err != nil {
 		return kubescapeReplayAssets{}, err
 	}
-	return makeKubescapeReplayAssets(run, source.Source.Pod, source.Source.Backup, helper, verifier, executor, samples)
+	assets, err := makeKubescapeReplayAssets(run, source.Source.Pod, source.Source.Backup, helper, verifier, executor, samples)
+	if err != nil {
+		return kubescapeReplayAssets{}, err
+	}
+	if schedule := source.Source.BackupSchedule; schedule != "" {
+		if len(schedule) > 63 || !kubeName.MatchString(schedule) {
+			return kubescapeReplayAssets{}, errKubescapeArchiveWitness
+		}
+		valueObject(assets.Restore.restore, "metadata")["annotations"] = object{filesystemReplaySchedule: schedule}
+	}
+	return assets, nil
 }
 
 func bindKubescapeArchiveWitness(source kubescapeQualifiedArchive, before, after kubescapeWitnessCapture) ([]kubescapeReplaySample, error) {

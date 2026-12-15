@@ -13,7 +13,9 @@ func TestKubescapeReplayReadbackBindsTheCompletedVerifierToTheExactTransfer(t *t
 		t.Fatal(err)
 	}
 	scope := kubescapeReplayPrefix + kubescapeReplayTestRun
-	source := kubescapeReplaySource{Pod: archived, Backup: backup,
+	const schedule = "velero-daily-full"
+	valueObject(assets.Restore.restore, "metadata")["annotations"] = object{filesystemReplaySchedule: schedule}
+	source := kubescapeReplaySource{Pod: archived, Backup: backup, BackupSchedule: schedule,
 		Claim: benchmarkResource{Name: "kubescape-storage-v2", Namespace: kubescapeReplayNamespace, UID: rustFSFixtureUID(70)}}
 	verifierImageID := kubescapeReplayImage + strings.Repeat("c", 64)
 	const finished = "2026-12-15T14:00:00Z"
@@ -54,12 +56,23 @@ func TestKubescapeReplayReadbackBindsTheCompletedVerifierToTheExactTransfer(t *t
 		{name: "restore changed scope", log: receipt, mutate: func(restore, _, _, _ object, _ *kubescapeReplayIdentity) {
 			valueObject(restore, "spec")["restorePVs"] = true
 		}},
+		{name: "controller used the wrong schedule", log: receipt, mutate: func(restore, _, _, _ object, _ *kubescapeReplayIdentity) {
+			valueObject(restore, "spec")["scheduleName"] = "unrelated-schedule"
+		}},
+		{name: "completed restore is missing the schedule", log: receipt, mutate: func(restore, _, _, _ object, _ *kubescapeReplayIdentity) {
+			delete(valueObject(restore, "spec"), "scheduleName")
+		}},
+		{name: "restore changed the exact backup within the same schedule", log: receipt, mutate: func(restore, _, _, _ object, _ *kubescapeReplayIdentity) {
+			valueObject(restore, "spec")["backupName"] = "a-later-backup"
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			restore := rustFSObject("velero.io/v1", "Restore", "velero", scope, 71, cloneKubescapeReplayFixture(valueObject(assets.Restore.restore, "spec")),
 				object{"phase": "Completed", "completionTimestamp": finished})
 			valueObject(restore, "metadata")["labels"] = value(assets.Restore.restore, "metadata", "labels")
+			valueObject(restore, "metadata")["annotations"] = object{filesystemReplaySchedule: schedule}
 			spec := valueObject(restore, "spec")
+			spec["scheduleName"] = schedule
 			spec["excludedResources"] = append(slices.Clone(spec["excludedResources"].([]any)), "nodes", "events", "events.events.k8s.io",
 				"backups.velero.io", "restores.velero.io", "resticrepositories.velero.io", "csinodes.storage.k8s.io",
 				"volumeattachments.storage.k8s.io", "backuprepositories.velero.io")

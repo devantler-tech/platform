@@ -67,6 +67,10 @@ func (c client) readKubescapeQualifiedArchive(ctx context.Context, now time.Time
 	if err != nil {
 		return zero, errKubescapeReplaySource
 	}
+	schedule := text(parent, "metadata", "labels", "velero.io/schedule-name")
+	if schedule != "" && (len(schedule) > 63 || !kubeName.MatchString(schedule)) {
+		return zero, errKubescapeReplaySource
+	}
 	// The native qualifier parsed and bounded each of these clock values.
 	start, _ := time.Parse(time.RFC3339, text(parent, "status", "startTimestamp"))
 	completion, _ := time.Parse(time.RFC3339, text(parent, "status", "completionTimestamp"))
@@ -80,7 +84,7 @@ func (c client) readKubescapeQualifiedArchive(ctx context.Context, now time.Time
 		return zero, errKubescapeReplaySource
 	}
 	return kubescapeQualifiedArchive{
-		Storage: serving, Source: kubescapeReplaySource{Pod: serving.Pod, Claim: serving.Claim, Backup: verified},
+		Storage: serving, Source: kubescapeReplaySource{Pod: serving.Pod, Claim: serving.Claim, Backup: verified, BackupSchedule: schedule},
 		Starts: start, Completes: completion, Expires: expiry,
 	}, nil
 }

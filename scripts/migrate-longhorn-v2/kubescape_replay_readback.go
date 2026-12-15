@@ -11,8 +11,9 @@ import (
 var errKubescapeReplayReadback = errors.New("Kubescape recovery does not match the confirmed archive and verifier run")
 
 type kubescapeReplaySource struct {
-	Pod, Claim benchmarkResource
-	Backup     rustFSBackupReceipt
+	Pod, Claim     benchmarkResource
+	Backup         rustFSBackupReceipt
+	BackupSchedule string
 }
 
 type kubescapeReplayIdentity struct {
@@ -36,16 +37,17 @@ func qualifyKubescapeReplayReadback(run string, source kubescapeReplaySource, id
 		!stageResourceMatches(ids.Claim, kubescapeReplayClaim, ns) || !stageResourceMatches(ids.Witness, ns+"-witness", ns) ||
 		ids.Pod.UID == source.Pod.UID || ids.Claim.UID == source.Claim.UID || !source.Backup.valid() ||
 		text(assets.Restore.restore, "spec", "backupName") != source.Backup.Parent.Name ||
+		text(assets.Restore.restore, "metadata", "annotations", filesystemReplaySchedule) != source.BackupSchedule ||
 		!filesystemReplayRestoreMatches(restore, assets.Restore.restore, ids.Restore, kubescapeReplayOwner, run) ||
 		cleanVeleroResult(restore) != nil {
 		return zero, errKubescapeReplayReadback
 	}
 	scratchBytes := providerVolumeBytes(text(assets.Restore.claim, "spec", "resources", "requests", "storage"))
-	transfer := filesystemReplayTransfer(restore, ids.Pod, ids.Claim, filesystemRestorePayload{
+	transfer, err := uniqueFilesystemRestoreTransfer(restore, ids.Pod, ids.Claim, filesystemRestorePayload{
 		Namespace: kubescapeReplayNamespace, Volume: "data", Location: source.Backup.Location.Name,
 		Snapshot: source.Backup.Snapshot, Bytes: source.Backup.Bytes, MaxBytes: scratchBytes,
-	}, transfers)
-	if transfer == zero || !kubescapeReplayWitnessMatches(witness, assets.Witness, ids.Witness, log) ||
+	}, transfers, errKubescapeReplayReadback)
+	if err != nil || !kubescapeReplayWitnessMatches(witness, assets.Witness, ids.Witness, log) ||
 		!kubescapeReplayVerifierCompleted(pod, node, ids, assets, verifierManifestImage) {
 		return zero, errKubescapeReplayReadback
 	}

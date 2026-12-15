@@ -103,3 +103,25 @@ func TestPrepareKubescapeArchiveReplayRequiresTheWitnessToBracketTheExactBackup(
 		})
 	}
 }
+
+func TestPrepareKubescapeArchiveReplayRecordsScheduleWithoutSelectingIt(t *testing.T) {
+	source, before, after := kubescapeReplayWitnessFixture()
+	_, _, helper, verifier, _ := kubescapeReplayAssetsFixture()
+	source.Source.BackupSchedule = "velero-daily-full"
+	assets, err := prepareKubescapeArchiveReplay(kubescapeReplayTestRun, source, before, after, helper, verifier, kubescapeReplayTestExecutor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := assets.Restore.restore
+	if text(restore, "spec", "backupName") != source.Source.Backup.Parent.Name || value(restore, "spec", "scheduleName") != nil ||
+		text(restore, "metadata", "annotations", filesystemReplaySchedule) != source.Source.BackupSchedule {
+		t.Fatal("the restore must request the exact backup and retain its observed schedule for readback")
+	}
+	pending := cloneKubescapeReplayFixture(restore)
+	valueObject(pending, "metadata")["uid"] = rustFSFixtureUID(106)
+	valueObject(pending, "metadata")["resourceVersion"] = "3"
+	pending["status"] = object{"phase": "New"}
+	if !filesystemReplayRestoreMatches(pending, restore, benchmarkIdentity(pending), kubescapeReplayOwner, kubescapeReplayTestRun) {
+		t.Fatal("the pre-validation restore was rejected before Velero could write its schedule")
+	}
+}

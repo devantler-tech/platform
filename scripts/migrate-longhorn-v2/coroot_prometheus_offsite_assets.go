@@ -31,7 +31,7 @@ func corootPrometheusOffsiteAssets(run string, source corootPrometheusOffsiteArc
 	selector := object{"matchLabels": object{
 		"app.kubernetes.io/name": corootPrometheusDeployment, "pod-template-hash": parts[1],
 	}}
-	modifier, err := filesystemReplayPodModifier(corootPrometheusNamespace, pod.Name, selector, labels, corootPrometheusOffsiteTransferSpec(helper))
+	modifier, err := corootPrometheusOffsitePodModifier(pod.Name, selector, labels, helper)
 	if err != nil {
 		return zero, err
 	}
@@ -40,6 +40,10 @@ func corootPrometheusOffsiteAssets(run string, source corootPrometheusOffsiteArc
 		ModifierKey: "prometheus-restore.json", SourceNamespace: corootPrometheusNamespace, Backup: source.Backup.Parent.Name,
 		Modifier: modifier, Selector: selector, Bytes: source.Backup.Bytes,
 	}), nil
+}
+
+func corootPrometheusOffsitePodModifier(name string, selector, labels object, helper string) (string, error) {
+	return filesystemReplayPodModifier(corootPrometheusNamespace, name, selector, labels, corootPrometheusOffsiteTransferSpec(helper))
 }
 
 func corootPrometheusOffsiteTransferSpec(helper string) object {

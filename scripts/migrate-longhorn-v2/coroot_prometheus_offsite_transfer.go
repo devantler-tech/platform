@@ -16,9 +16,5 @@ func qualifyCorootPrometheusOffsiteTransfer(restore object, pod, claim benchmark
 	}
 	payload := filesystemRestorePayload{Namespace: corootPrometheusNamespace, Volume: "data",
 		Location: source.Backup.Location.Name, Snapshot: source.Backup.Snapshot, Bytes: source.Backup.Bytes, MaxBytes: 12 * recoveryGiB}
-	selected := filesystemReplayTransfer(restore, pod, claim, payload, transfers)
-	if selected == zero {
-		return zero, errCorootPrometheusOffsiteArchive
-	}
-	return selected, nil
+	return uniqueFilesystemRestoreTransfer(restore, pod, claim, payload, transfers, errCorootPrometheusOffsiteArchive)
 }

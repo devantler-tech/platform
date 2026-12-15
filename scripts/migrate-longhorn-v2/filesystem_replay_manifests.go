@@ -60,10 +60,10 @@ func newFilesystemReplayManifests(s filesystemReplaySpec) filesystemReplayManife
 	}
 }
 
-// Retain the restore UID supplied by Velero but replace the executable PodSpec
-// and remove archived ownership before admitting the isolated replay Pod.
-func filesystemReplayPodModifier(namespace, name string, selector, labels, podSpec object) (string, error) {
-	spec, err := json.Marshal(podSpec)
+// Velero creates restore-wait with the new Restore UID. Carry only that
+// argument into the replacement spec and strip archived Pod metadata.
+func filesystemReplayPodModifier(namespace, pod string, selector, labels, replacement object) (string, error) {
+	spec, err := json.Marshal(replacement)
 	if err != nil {
 		return "", err
 	}
@@ -83,7 +83,7 @@ func filesystemReplayPodModifier(namespace, name string, selector, labels, podSp
 		{"operation": "add", "path": "/metadata/finalizers", "value": "[]"},
 	}
 	config, err := json.Marshal(object{"version": "v1", "resourceModifierRules": []any{object{
-		"conditions": object{"groupResource": "pods", "resourceNameRegex": "^" + regexp.QuoteMeta(name) + "$",
+		"conditions": object{"groupResource": "pods", "resourceNameRegex": "^" + regexp.QuoteMeta(pod) + "$",
 			"namespaces": []any{namespace}, "labelSelector": selector},
 		"patches": patches,
 	}}})
