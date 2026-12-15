@@ -148,15 +148,7 @@ func dispatchKubescapeReplayResume(ctx context.Context, getenv func(string) stri
 	if err := j.resumeKubescapeSetup(ctx, c, pending); err != nil {
 		return err
 	}
-	if j.Record.Result == nil {
-		if err := j.recordRestoreProof(ctx, c); err != nil {
-			return err
-		}
-	}
-	if err := j.retireKubescapeReplayStorage(ctx, c); err != nil {
-		return err
-	}
-	if err := j.retireKubescapeReplayControls(ctx, c); err != nil {
+	if err := j.finishKubescapeReplay(ctx, c); err != nil {
 		return err
 	}
 	fmt.Println("KUBESCAPE_ARCHIVE_RESUME=VERIFIED engine=v2 scratch=RETIRED servingVolume=RETAINED")

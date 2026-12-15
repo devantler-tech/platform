@@ -42,18 +42,34 @@ func runKubescapeReplay(ctx context.Context, c client, request kubescapeReplayRe
 	if err != nil {
 		return j, err
 	}
-	err = j.recordRestoreProof(ctx, c)
-	if err == nil {
-		err = j.retireKubescapeReplayStorage(ctx, c)
-	}
-	if err == nil {
-		err = j.retireKubescapeReplayControls(ctx, c)
-	}
+	err = j.finishKubescapeReplay(ctx, c)
 	return j, err
 }
 
+func (j *kubescapeReplayJournal) finishKubescapeReplay(ctx context.Context, c client) error {
+	if j.Record.Result == nil && j.Record.Failure == nil {
+		err := j.recordRestoreProof(ctx, c)
+		if errors.Is(err, errKubescapeReplayFailedTransferTerminal) {
+			err = j.recordKubescapeReplayFailure(ctx, c)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := j.retireKubescapeReplayStorage(ctx, c); err != nil {
+		return err
+	}
+	if err := j.retireKubescapeReplayControls(ctx, c); err != nil {
+		return err
+	}
+	if j.Record.Failure != nil {
+		return errKubescapeReplayFailedScratchRetired
+	}
+	return nil
+}
+
 func (j *kubescapeReplayJournal) recordRestoreProof(ctx context.Context, c client) error {
-	if c.context != "admin@prod" || j.Record.Result != nil || j.Record.asset("restore").UID == "" {
+	if c.context != "admin@prod" || j.Record.Result != nil || j.Record.Failure != nil || j.Record.asset("restore").UID == "" {
 		return errKubescapeReplayJournal
 	}
 	if _, err := j.readback(ctx, c); err != nil {
@@ -117,7 +133,11 @@ func (j *kubescapeReplayJournal) readRestoreResult(ctx context.Context, c client
 	phase := text(restore, "status", "phase")
 	switch phase {
 	case "FailedValidation", "PartiallyFailed", "Failed":
-		if err := c.verifyKubescapeFailedTransferTerminal(ctx, r, assets, restore); err != nil {
+		storage := filesystemReplayStorage{Restore: restoreID, Claim: claimID}
+		if r.Attachment != nil {
+			storage.Pod = r.Attachment.Pod
+		}
+		if _, err := c.readKubescapeFailedTransfer(ctx, r, assets, restore, storage); err != nil {
 			return zero, errors.Join(errReadinessTerminal, err)
 		}
 		return zero, errors.Join(errReadinessTerminal, errKubescapeReplayFailedTransferTerminal)
@@ -134,7 +154,16 @@ func (j *kubescapeReplayJournal) readRestoreResult(ctx context.Context, c client
 	if err != nil {
 		return zero, err
 	}
-	if text(pod, "status", "phase") == "Failed" || !kubescapeReplayPodMatches(pod, node, podID, restoreID, assets) {
+	if !kubescapeReplayPodMatches(pod, node, podID, restoreID, assets) {
+		return zero, errors.Join(errReadinessTerminal, errKubescapeReplayReadback)
+	}
+	if text(pod, "status", "phase") == "Failed" {
+		if phase == "Completed" {
+			storage := filesystemReplayStorage{Restore: restoreID, Pod: podID, Claim: claimID}
+			if _, err := c.readKubescapeFailedTransfer(ctx, r, assets, restore, storage); err == nil {
+				return zero, errors.Join(errReadinessTerminal, errKubescapeReplayFailedTransferTerminal)
+			}
+		}
 		return zero, errors.Join(errReadinessTerminal, errKubescapeReplayReadback)
 	}
 	claim, err := c.get(ctx, "persistentvolumeclaim", claimID.Namespace, claimID.Name, false)

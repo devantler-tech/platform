@@ -15,7 +15,7 @@ const (
 )
 
 func (j *kubescapeReplayJournal) retireKubescapeReplayControls(ctx context.Context, c client) error {
-	if c.context != "admin@prod" || j.Record.Result == nil || j.Record.Attachment == nil {
+	if c.context != "admin@prod" || j.Record.Result == nil && j.Record.Failure == nil {
 		return errKubescapeReplayJournal
 	}
 	if _, err := j.readback(ctx, c); err != nil {
@@ -145,19 +145,27 @@ func (j kubescapeReplayJournal) removeKubescapeVeleroRestore(ctx context.Context
 		return errors.Join(err, errKubescapeReplayJournal)
 	}
 	if restore != nil && value(restore, "metadata", "deletionTimestamp") == nil {
-		if !filesystemReplayRestoreMatches(restore, assets.Restore.restore, id, kubescapeReplayOwner, j.Record.Request.Run) ||
-			cleanVeleroResult(restore) != nil {
+		if !filesystemReplayRestoreMatches(restore, assets.Restore.restore, id, kubescapeReplayOwner, j.Record.Request.Run) {
 			return errKubescapeReplayReadback
 		}
-		expected := *j.Record.Result
-		transfers, err := readKubescapeRelatedVeleroTransfers(ctx, c, storage, expected)
-		if err != nil {
-			return err
-		}
-		payload := kubescapeRestorePayload(j.Record.Archive.Source, assets)
-		if len(transfers) != 1 || benchmarkIdentity(transfers[0]) != expected ||
-			!filesystemRestoredPayload(transfers[0], restore, storage.Pod, storage.Claim, payload) {
-			return errKubescapeReplayReadback
+		if j.Record.Failure != nil {
+			if err := j.verifyKubescapeReplayFailureQuiescent(ctx, c, assets, storage, restore); err != nil {
+				return err
+			}
+		} else {
+			if cleanVeleroResult(restore) != nil {
+				return errKubescapeReplayReadback
+			}
+			expected := *j.Record.Result
+			transfers, err := readKubescapeRelatedVeleroTransfers(ctx, c, storage, expected)
+			if err != nil {
+				return err
+			}
+			payload := kubescapeRestorePayload(j.Record.Archive.Source, assets)
+			if len(transfers) != 1 || benchmarkIdentity(transfers[0]) != expected ||
+				!filesystemRestoredPayload(transfers[0], restore, storage.Pod, storage.Claim, payload) {
+				return errKubescapeReplayReadback
+			}
 		}
 		path := "/apis/velero.io/v1/namespaces/velero/restores/" + id.Name
 		executor, err := j.execution()
@@ -172,7 +180,7 @@ func (j kubescapeReplayJournal) removeKubescapeVeleroRestore(ctx context.Context
 		return err
 	}
 	return waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
-		return verifyKubescapeVeleroTransferAbsent(ctx, c, storage, *j.Record.Result)
+		return j.verifyKubescapeReplayTransferRetired(ctx, c, storage)
 	})
 }
 
@@ -235,6 +243,16 @@ func (j kubescapeReplayJournal) verifyKubescapeReplayControlsAbsent(ctx context.
 		if err != nil || current != nil {
 			return errors.Join(err, errKubescapeReplayJournal)
 		}
+	}
+	return j.verifyKubescapeReplayTransferRetired(ctx, c, storage)
+}
+
+func (j kubescapeReplayJournal) verifyKubescapeReplayTransferRetired(ctx context.Context, c client, storage filesystemReplayStorage) error {
+	if failure := j.Record.Failure; failure != nil {
+		if err := verifyKubescapeVeleroTransferAbsent(ctx, c, storage, failure.Transfer); err != nil {
+			return err
+		}
+		return verifyKubescapeTransferExposureAbsent(ctx, c, failure.Transfer)
 	}
 	return verifyKubescapeVeleroTransferAbsent(ctx, c, storage, *j.Record.Result)
 }

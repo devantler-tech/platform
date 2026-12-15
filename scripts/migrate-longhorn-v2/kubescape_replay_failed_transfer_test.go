@@ -65,7 +65,7 @@ func TestKubescapeReplayChecksNativeTerminalFailureWithoutWriting(t *testing.T) 
 					"backups.velero.io", "restores.velero.io", "resticrepositories.velero.io", "csinodes.storage.k8s.io",
 					"volumeattachments.storage.k8s.io", "backuprepositories.velero.io")
 			}
-			transfers := []object{}
+			transfers := []object{rustFSObject("velero.io/v1", "PodVolumeRestore", "velero", "unrelated", 273, nil, nil)}
 			if !trial.noChild {
 				pod, claim := r.Attachment.Pod, r.asset("claim")
 				payload := kubescapeRestorePayload(r.Archive.Source, assets)

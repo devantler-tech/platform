@@ -37,6 +37,7 @@ type kubescapeReplayRecord struct {
 	Assets     []benchmarkResource
 	Attachment *kubescapeReplayAttachment `json:",omitempty"`
 	Result     *benchmarkResource         `json:",omitempty"`
+	Failure    *kubescapeReplayFailure    `json:",omitempty"`
 	Retirement string                     `json:",omitempty"`
 	Recovery   *kubescapeReplayExecution  `json:",omitempty"`
 }
@@ -124,14 +125,14 @@ func (r kubescapeReplayRecord) manifest() (object, error) {
 		}
 		seen[id.UID] = true
 	}
-	if !r.validResult(seen) {
+	if r.Failure == nil && !r.validResult(seen) || r.Failure != nil && !r.validFailure(seen) {
 		return nil, errKubescapeReplayJournal
 	}
 	switch r.Retirement {
 	case "":
 	case kubescapeRetireVerifier, kubescapeReleaseScratch, kubescapeReclaimScratch, kubescapeScratchRetired,
 		kubescapeRetireControls, kubescapeRetireFence, kubescapeReplayRetired:
-		if r.Result == nil {
+		if r.Result == nil && r.Failure == nil {
 			return nil, errKubescapeReplayJournal
 		}
 	default:
@@ -154,7 +155,7 @@ func (r kubescapeReplayRecord) manifest() (object, error) {
 func openKubescapeReplayJournal(ctx context.Context, c client, record kubescapeReplayRecord) (kubescapeReplayJournal, error) {
 	var zero kubescapeReplayJournal
 	if c.context != "admin@prod" || record.Pending != "" || record.PendingAt != "" || len(record.Assets) != 0 || record.Recovery != nil ||
-		record.Attachment != nil || record.Result != nil {
+		record.Attachment != nil || record.Result != nil || record.Failure != nil {
 		return zero, errKubescapeReplayJournal
 	}
 	manifest, err := record.manifest()
@@ -252,7 +253,8 @@ func (j *kubescapeReplayJournal) replace(ctx context.Context, c client, next kub
 func (j *kubescapeReplayJournal) writeRecord(ctx context.Context, c client, source string, next kubescapeReplayRecord) error {
 	current := j.Record
 	if !recoveryJSONEqual(next.Request, current.Request) || next.Archive != current.Archive ||
-		next.Runtime != current.Runtime || !recoveryJSONEqual(next.Storage, current.Storage) || next.Executor != current.Executor {
+		next.Runtime != current.Runtime || !recoveryJSONEqual(next.Storage, current.Storage) || next.Executor != current.Executor ||
+		current.Failure != nil && !recoveryJSONEqual(next.Failure, current.Failure) {
 		return errKubescapeReplayJournal
 	}
 	body, err := next.manifest()

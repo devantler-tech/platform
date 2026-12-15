@@ -14,7 +14,7 @@ const (
 )
 
 func (j *kubescapeReplayJournal) retireKubescapeReplayStorage(ctx context.Context, c client) error {
-	if c.context != "admin@prod" || j.Record.Result == nil || j.Record.Attachment == nil {
+	if c.context != "admin@prod" || j.Record.Result == nil && j.Record.Failure == nil {
 		return errKubescapeReplayJournal
 	}
 	if _, err := j.readback(ctx, c); err != nil {
@@ -32,6 +32,9 @@ func (j *kubescapeReplayJournal) retireKubescapeReplayStorage(ctx context.Contex
 	defer cancel()
 	storage := j.Record.scratch()
 	if j.Record.Retirement == "" {
+		if j.Record.Result == nil {
+			return errKubescapeReplayJournal
+		}
 		transfer, err := j.readRestoreResult(ctx, c, assets)
 		if err != nil || transfer != *j.Record.Result {
 			return errors.Join(err, errKubescapeReplayReadback)
@@ -59,23 +62,30 @@ func (j *kubescapeReplayJournal) retireKubescapeReplayStorage(ctx context.Contex
 	if j.Record.Retirement != kubescapeReclaimScratch {
 		return errKubescapeReplayJournal
 	}
-	pv, err := readReleasedKubescapeScratch(ctx, c, storage, true)
-	if err != nil {
-		return err
-	}
-	if pv != nil && text(pv, "spec", "persistentVolumeReclaimPolicy") == "Retain" {
-		if err := j.allowKubescapeRetirementWrite(ctx, c); err != nil {
+	if j.Record.Failure != nil {
+		if err := j.recheckKubescapeFailureBeforeStorageWrite(ctx, c, assets, storage); err != nil {
 			return err
 		}
-		executor, err := j.execution()
+	}
+	if storage.PV.UID != "" {
+		pv, err := readReleasedKubescapeScratch(ctx, c, storage, true)
 		if err != nil {
 			return err
 		}
-		if err := sourceCurrent(ctx, c.run, executor.Source); err != nil {
-			return err
-		}
-		if err := patchFilesystemReplayReclaimPolicy(ctx, c, pv, "Retain", "Delete"); err != nil {
-			return err
+		if pv != nil && text(pv, "spec", "persistentVolumeReclaimPolicy") == "Retain" {
+			if err := j.allowKubescapeRetirementWrite(ctx, c); err != nil {
+				return err
+			}
+			executor, err := j.execution()
+			if err != nil {
+				return err
+			}
+			if err := sourceCurrent(ctx, c.run, executor.Source); err != nil {
+				return err
+			}
+			if err := patchFilesystemReplayReclaimPolicy(ctx, c, pv, "Retain", "Delete"); err != nil {
+				return err
+			}
 		}
 	}
 	if err := waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
@@ -90,6 +100,14 @@ func (j *kubescapeReplayJournal) retireKubescapeReplayStorage(ctx context.Contex
 }
 
 func (r kubescapeReplayRecord) scratch() filesystemReplayStorage {
+	if f := r.Failure; f != nil {
+		restore := r.asset("restore")
+		pod := f.Pod
+		if pod.UID == "" {
+			pod = benchmarkResource{Name: r.Archive.Source.Pod.Name, Namespace: restore.Name}
+		}
+		return filesystemReplayStorage{Restore: restore, Pod: pod, Claim: r.asset("claim"), PV: f.PV, Volume: f.Volume}
+	}
 	a := r.Attachment
 	return filesystemReplayStorage{Restore: r.asset("restore"), Pod: a.Pod, Claim: r.asset("claim"), PV: a.PV, Volume: a.Volume}
 }
@@ -112,7 +130,7 @@ func (j *kubescapeReplayJournal) setKubescapeRetirement(ctx context.Context, c c
 	case kubescapeRetireFence:
 		allowed = kubescapeReplayRetired
 	}
-	if allowed == "" || phase != allowed || j.Record.Result == nil {
+	if allowed == "" || phase != allowed || j.Record.Result == nil && j.Record.Failure == nil {
 		return errKubescapeReplayJournal
 	}
 	next := j.Record
@@ -141,17 +159,28 @@ func (j kubescapeReplayJournal) allowKubescapeRetirementWrite(ctx context.Contex
 }
 
 func (j kubescapeReplayJournal) removeKubescapeVerifier(ctx context.Context, c client, assets kubescapeReplayAssets, storage filesystemReplayStorage) error {
+	if j.Record.Failure != nil {
+		if err := j.recheckKubescapeFailureBeforeStorageWrite(ctx, c, assets, storage); err != nil {
+			return err
+		}
+	}
 	pod, err := c.get(ctx, "pod", storage.Pod.Namespace, storage.Pod.Name, true)
 	if err != nil || pod != nil && benchmarkIdentity(pod) != storage.Pod {
 		return errors.Join(err, errKubescapeReplayReadback)
 	}
 	if pod != nil && value(pod, "metadata", "deletionTimestamp") == nil {
-		node, err := c.get(ctx, "node", "", j.Record.Attachment.Node.Name, false)
-		ids := kubescapeReplayIdentity{Restore: storage.Restore, Pod: storage.Pod}
-		image := kubescapeVerifierRepository + j.Record.Request.Verifier.Manifest
-		if err != nil || benchmarkIdentity(node) != j.Record.Attachment.Node ||
-			!kubescapeReplayVerifierCompleted(pod, node, ids, assets, image) {
-			return errors.Join(err, errKubescapeReplayReadback)
+		if j.Record.Failure != nil {
+			if err := j.verifyKubescapeFailurePodShape(ctx, c, assets, pod); err != nil {
+				return err
+			}
+		} else {
+			node, err := c.get(ctx, "node", "", j.Record.Attachment.Node.Name, false)
+			ids := kubescapeReplayIdentity{Restore: storage.Restore, Pod: storage.Pod}
+			image := kubescapeVerifierRepository + j.Record.Request.Verifier.Manifest
+			if err != nil || benchmarkIdentity(node) != j.Record.Attachment.Node ||
+				!kubescapeReplayVerifierCompleted(pod, node, ids, assets, image) {
+				return errors.Join(err, errKubescapeReplayReadback)
+			}
 		}
 		if err := j.allowKubescapeRetirementWrite(ctx, c); err != nil {
 			return err
@@ -166,23 +195,44 @@ func (j kubescapeReplayJournal) removeKubescapeVerifier(ctx context.Context, c c
 		}
 	}
 	return waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
+		if storage.PV.UID == "" {
+			current, err := c.get(ctx, "pod", storage.Pod.Namespace, storage.Pod.Name, true)
+			if err != nil || current != nil {
+				return errors.Join(err, errKubescapeReplayReadback)
+			}
+			return verifyFilesystemReplayBackendAbsent(ctx, c, storage.Claim.Namespace, storage.Claim, errKubescapeReplayReadback)
+		}
 		return verifyFilesystemReplayDetached(ctx, c, storage, errKubescapeReplayReadback)
 	})
 }
 
 func (j kubescapeReplayJournal) releaseKubescapeScratchClaim(ctx context.Context, c client, assets kubescapeReplayAssets, storage filesystemReplayStorage) error {
+	if j.Record.Failure != nil {
+		if err := j.recheckKubescapeFailureBeforeStorageWrite(ctx, c, assets, storage); err != nil {
+			return err
+		}
+	}
 	claim, err := c.get(ctx, "persistentvolumeclaim", storage.Claim.Namespace, storage.Claim.Name, true)
 	if err != nil || claim != nil && benchmarkIdentity(claim) != storage.Claim {
 		return errors.Join(err, errKubescapeReplayReadback)
 	}
 	if claim != nil && value(claim, "metadata", "deletionTimestamp") == nil {
-		match := func(o object) bool {
-			return filesystemReplayBoundScratch(o, assets.Restore.claim, storage.Claim, storage.PV.Name, kubescapeReplayClaim, kubescapeReplayOwner)
-		}
-		_, claim, err = readFilesystemReplayDetachedScratch(ctx, c, storage, kubescapeReplayClaim, storage.Claim.Namespace,
-			"Retain", match, errKubescapeReplayReadback)
-		if err != nil {
-			return err
+		if storage.PV.UID == "" {
+			if !prometheusPendingScratch(claim, assets.Restore.claim, storage.Claim) {
+				return errKubescapeReplayReadback
+			}
+			if err := verifyFilesystemReplayBackendAbsent(ctx, c, storage.Claim.Namespace, storage.Claim, errKubescapeReplayReadback); err != nil {
+				return err
+			}
+		} else {
+			match := func(o object) bool {
+				return filesystemReplayBoundScratch(o, assets.Restore.claim, storage.Claim, storage.PV.Name, kubescapeReplayClaim, kubescapeReplayOwner)
+			}
+			_, claim, err = readFilesystemReplayDetachedScratch(ctx, c, storage, kubescapeReplayClaim, storage.Claim.Namespace,
+				"Retain", match, errKubescapeReplayReadback)
+			if err != nil {
+				return err
+			}
 		}
 		if err := j.allowKubescapeRetirementWrite(ctx, c); err != nil {
 			return err
@@ -209,6 +259,9 @@ func (j kubescapeReplayJournal) releaseKubescapeScratchClaim(ctx context.Context
 				return errors.Join(errReadinessTerminal, errKubescapeReplayReadback)
 			}
 			return errKubescapeReplayReadback
+		}
+		if storage.PV.UID == "" {
+			return verifyKubescapeScratchAbsent(ctx, c, storage)
 		}
 		_, err = readReleasedKubescapeScratch(ctx, c, storage, false)
 		return err
@@ -273,7 +326,7 @@ func verifyNoKubescapeScratchClaims(ctx context.Context, c client, storage files
 	for _, claim := range claims {
 		id := benchmarkIdentity(claim)
 		if id.UID == storage.Claim.UID || id.Name == storage.Claim.Name && id.Namespace == storage.Claim.Namespace ||
-			text(claim, "spec", "volumeName") == storage.PV.Name {
+			storage.PV.Name != "" && text(claim, "spec", "volumeName") == storage.PV.Name {
 			return errors.Join(errReadinessTerminal, errKubescapeReplayReadback)
 		}
 	}
@@ -296,6 +349,9 @@ func verifyNoKubescapeScratchConsumers(ctx context.Context, c client, storage fi
 func verifyKubescapeScratchAbsent(ctx context.Context, c client, storage filesystemReplayStorage) error {
 	if err := verifyNoKubescapeScratchClaims(ctx, c, storage); err != nil {
 		return err
+	}
+	if storage.PV.UID == "" {
+		return verifyFilesystemReplayBackendAbsent(ctx, c, storage.Claim.Namespace, storage.Claim, errKubescapeReplayReadback)
 	}
 	graph, err := readNativeRestoreStorageGraph(ctx, c)
 	if err != nil {
