@@ -560,9 +560,11 @@ media and add these entries to the signed catalogue.
 
 The runner requires all three files if any entry is present. It copies and hashes
 them in its private workspace before reading the provider token. It generates
-`hetzner-bootstrap.json` in that directory from the signed bootstrap permit and
-passes the directory to `ksail cluster create --bootstrap-assets`. Use a reviewed
-KSail release whose help names this binding file. KSail reads the network and
+`hetzner-bootstrap.json` from the signed bootstrap permit and passes the
+directory and a separate `--bootstrap-asset-sha256` for each file to KSail.
+The three archived asset pins come from the signed catalogue. The binding
+pin comes from the rendered permit. Use a reviewed KSail release that
+verifies those pins before provisioning. KSail reads the network and
 protected snapshot by exact ID and stops on a missing or mismatched resource
 before its first provider write. The server request uses those same IDs and
 the cloud controller uses the network ID for node initialization. Cilium

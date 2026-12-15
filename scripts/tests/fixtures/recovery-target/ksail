@@ -3,10 +3,10 @@ set -euo pipefail
 fixture="${BASH_SOURCE[0]%/*}/../provider"
 if [[ "$*" == 'cluster create --help' ]]; then
   [[ ! -v HCLOUD_TOKEN ]]
-  printf '%s\n' '--bootstrap-assets directory containing hetzner-bootstrap.json'
+  printf '%s\n' '--bootstrap-assets directory containing hetzner-bootstrap.json' '--bootstrap-asset-sha256 filename=SHA256'
   exit
 fi
-[[ $# == 8 && "$1" == --config && "$3" == cluster && "$4" == create && "$5" == --kubeconfig &&
+[[ $# == 16 && "$1" == --config && "$3" == cluster && "$4" == create && "$5" == --kubeconfig &&
   "$7" == --bootstrap-assets && $(stat -f -c '%T' "$8") == tmpfs &&
   "$HCLOUD_TOKEN" == "$(printf '%064d' 0)" && ! -v KUBECONFIG && ! -v TALOSCONFIG &&
   $(stat -f -c '%T' "$HOME") == tmpfs && $(stat -f -c '%T' "$PWD") == tmpfs &&
@@ -15,6 +15,14 @@ for name in cilium.tgz hcloud-ccm.tgz gateway-api.yaml; do
   [[ $(<"$8/$name") == "synthetic release asset $name" ]]
 done
 jq -e '.=={schema:1,network_id:12344,image_id:15780,gateway:"10.77.0.5"}' "$8/hetzner-bootstrap.json" >/dev/null
+index=9
+for name in cilium.tgz hcloud-ccm.tgz gateway-api.yaml hetzner-bootstrap.json; do
+  [[ "${!index}" == --bootstrap-asset-sha256 ]]
+  ((index += 1))
+  digest=$(sha256sum <"$8/$name")
+  [[ "${!index}" == "$name=${digest%% *}" ]]
+  ((index += 1))
+done
 if [[ -e "$fixture/expect-wireguard" ]]; then
   yq -o=json '.' talos/cluster/zz-recovery-network.yaml | jq -se '
     length==2 and .[0].machine.kubelet.nodeIP.validSubnets==["10.77.0.0/24"] and

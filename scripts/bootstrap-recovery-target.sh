@@ -163,6 +163,7 @@ if [[ "$asset_count" != 0 ]]; then
   [[ "$asset_count" == 3 ]] || refuse REFUSED
   assets="$workspace/ksail-assets"
   mkdir -- "$assets"
+  asset_pins=()
   for entry in chart:cilium.tgz:33554432 chart:hcloud-ccm.tgz:33554432 trust:gateway-api.yaml:10485760; do
     kind=${entry%%:*} suffix=${entry#*:}
     filename=${suffix%:*} limit_bytes=${suffix##*:}
@@ -174,13 +175,16 @@ if [[ "$asset_count" != 0 ]]; then
     regular "$blob" "$limit_bytes" || refuse REFUSED
     cp -- "$blob" "$assets/$filename"
     [[ $(hash "$assets/$filename") == "$sha" ]] || refuse REFUSED
+    asset_pins+=(--bootstrap-asset-sha256 "$filename=$sha")
   done
   help=$("${private_env[@]}" "$ksail" cluster create --help </dev/null 3>&- 9>&-) || refuse REFUSED
-  [[ "$help" == *--bootstrap-assets*hetzner-bootstrap.json* ]] || refuse REFUSED
+  [[ "$help" == *--bootstrap-assets* && "$help" == *--bootstrap-asset-sha256* ]] || refuse REFUSED
   jq -ncjS --argjson network "$network" --argjson image "$image" --arg gateway "$gateway" '
     {schema:1,network_id:$network,image_id:$image,gateway:$gateway}
   ' >"$assets/hetzner-bootstrap.json" || refuse REFUSED
-  bootstrap_args=(--bootstrap-assets "$assets")
+  binding_sha=$(hash "$assets/hetzner-bootstrap.json") || refuse REFUSED
+  bootstrap_args=(--bootstrap-assets "$assets" "${asset_pins[@]}"
+    --bootstrap-asset-sha256 "hetzner-bootstrap.json=$binding_sha")
 fi
 route_uses_runner_link() {
   ip -j -4 route get "$1" from "$runner_ip" |
