@@ -59,11 +59,13 @@ projection_checks=$(
   [ ! -e "$dir/booking-enrollment.pending.json" ] && [ ! -L "$dir/booking-enrollment.pending.json" ] || exit 1
 CHECKS
 )
-read_projection=$(cat <<'READ_PROJECTION'
+read_projection=$(
+  cat <<'READ_PROJECTION'
 head -c 16385 -- "$path"
 READ_PROJECTION
 )
-remove_projection=$(cat <<'REMOVE_PROJECTION'
+remove_projection=$(
+  cat <<'REMOVE_PROJECTION'
 IFS= read -r expected
 found=$(sha256sum -- "$path")
 [ "${found%% *}" = "$expected" ]
