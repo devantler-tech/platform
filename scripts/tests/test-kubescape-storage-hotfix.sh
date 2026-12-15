@@ -14,7 +14,7 @@ readonly dependency_security_patch_file="${root_dir}/k8s/bases/infrastructure/co
 readonly helm_release="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/helm-release.yaml"
 readonly source_commit='b35788b68337134fc2514574cde1ba7f1225fd43'
 readonly image_repository='ghcr.io/devantler-tech/platform-kubescape-storage'
-readonly image_tag='v0.0.297-sqlite-contention.11-ee02c6f9678b9332aed7af2bcc8c7a6686eb3552@sha256:cf539713a84613e00cd3cf9fa4c8c4f68eeb0719299fbb6ac91bca1d215e005b'
+readonly image_tag='v0.0.297-sqlite-contention.11-9e12e2cb464463da549b3af7eabe44c2248fe08f@sha256:9ba493e6a80cfb8eb1cad7cbee210e8b843eb46d761fa1ee3d87141a966dd81d'
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -44,6 +44,9 @@ command -v yq >/dev/null 2>&1 || fail 'yq v4 is required'
   fail 'the workflow must pin the reviewed v0.0.297 source commit'
 [[ "$(yq -er '.env.IMAGE' "${workflow}")" == "${image_repository}" ]] ||
   fail 'the workflow image destination drifted'
+builder_go_version="$(sed -nE 's#^\+FROM --platform=[$]BUILDPLATFORM golang:([0-9]+\.[0-9]+\.[0-9]+)(-[^@[:space:]]+)?@sha256:[a-f0-9]{64} AS builder$#\1#p' "${dependency_security_patch_file}")"
+[[ -n "${builder_go_version}" && "${builder_go_version}" == "$(yq -er '.env.STORAGE_GO_VERSION' "${workflow}")" ]] ||
+  fail 'the audited Go version must match the pinned container builder'
 # The literal GitHub expression is the contract.
 # shellcheck disable=SC2016
 [[ "$(yq -er '.env.IMAGE_TAG' "${workflow}")" == 'v0.0.297-sqlite-contention.11-${{ github.sha }}' ]] ||
@@ -277,7 +280,7 @@ grep -qF '"workloadconfigurationscans":          {deleteScanRecordByWlid},' "${c
 grep -qF '"workloadconfigurationscansummaries":  {deleteScanRecordByWlid},' "${cleanup_patch_file}" ||
   fail 'the object lookup must be registered for configuration scan summaries'
 if grep -E '^\+' "${cleanup_patch_file}" | grep -E '\{[^}]*deleteScanRecordByWlid[^}]*\},' |
-  grep -vqE '"workloadconfigurationscan(s|summaries)": +\{deleteScanRecordByWlid\},'; then
+  grep -vE '"workloadconfigurationscan(s|summaries)": +\{deleteScanRecordByWlid\},' >/dev/null; then
   fail 'the object lookup must not be registered for any other record type'
 fi
 grep -qF 'TestObjectPresenceAsksADeniedResourceOnlyOnce' "${cleanup_patch_file}" ||

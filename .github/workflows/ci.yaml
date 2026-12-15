@@ -24,6 +24,8 @@ jobs:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A speculative merge group's base may not yet be readable by SHA.
+          fetch-depth: 2
           persist-credentials: false
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -40,17 +42,18 @@ jobs:
         run: |
           shellcheck scripts/validate-webapp-inputs.sh scripts/tests/test-webapp-inputs.sh
           bash scripts/tests/test-webapp-inputs.sh
-      - name: 📥 Fetch the installed Tenant API's revision
+      - name: 📥 Resolve the installed Tenant API's revision
         # KRO updates an installed API only when its compatibility check sees a
         # change, and that check ignores CEL rules, so the compiler judges the
         # Tenant API against the base revision's (platform#6420). A pull
-        # request reads the current tip of its base branch, a merge group its
-        # base_sha. A failed fetch fails the step.
+        # request reads the current tip of its base branch. A merge group uses
+        # its exact base_sha from the checkout when available.
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_REF: ${{ github.base_ref }}
           MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
+          refspec=""
           case "$EVENT_NAME" in
             pull_request)
               [ -n "$PR_BASE_REF" ] || { echo '::error::the pull request names no base branch'; exit 1; }
@@ -58,16 +61,18 @@ jobs:
               base="origin/${PR_BASE_REF}"
               ;;
             merge_group)
-              [ -n "$MERGE_GROUP_BASE_SHA" ] || { echo '::error::the merge group names no base_sha'; exit 1; }
-              refspec="$MERGE_GROUP_BASE_SHA"
+              [[ "$MERGE_GROUP_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::the merge group has no valid base_sha'; exit 1; }
               base="$MERGE_GROUP_BASE_SHA"
+              if ! git cat-file -e "${base}^{commit}"; then
+                refspec="$base"
+              fi
               ;;
             *)
               echo "::error::no base revision is defined for the ${EVENT_NAME} event"
               exit 1
               ;;
           esac
-          if ! git fetch --no-tags --quiet --depth=1 origin "$refspec"; then
+          if [ -n "$refspec" ] && ! git fetch --no-tags --quiet --depth=1 origin "$refspec"; then
             echo "::error::could not fetch the base ${base}, so the installed Tenant API is unreadable"
             exit 1
           fi
@@ -175,7 +180,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@3146fee278a4f503ef03ae0f7e4314abc8a7f0f3 # v26.7.0
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@01d98db3fa3bb8fe1a3bfb7fc5426270d5ff9987 # v26.11.4
     with:
       apply-signed-fixes: false
       # Same measured eight-slot bound as the helper regression job above;
@@ -296,7 +301,6 @@ jobs:
               - 'scripts/tests/test-webapp-inputs-wiring.sh'
               - 'scripts/tests/test-webapp-compiler.sh'
               - 'scripts/tests/test-webapp-runtime-hosted.sh'
-              - 'tests/e2e/webapp-smoke.sh'
               - 'tests/testkube/run-webapp-e2e.sh'
               - 'tests/testkube/install-runner.sh'
               - 'tests/testkube/runner-values.yaml'
@@ -309,7 +313,7 @@ jobs:
               - 'scripts/tests/test-setup-talosctl.sh'
               - '.github/scripts/setup-supply-chain-tools.sh'
               - 'scripts/tests/test-setup-supply-chain-tools.sh'
-              - '.github/scripts/release-asset-download.sh'
+              - '.github/scripts/release-asset-download.shlib'
               - 'scripts/tests/test-release-asset-download.sh'
               - '.github/actions/deploy-prod/action.yml'
               - '.github/workflows/dr-rebuild.yaml'
@@ -323,6 +327,12 @@ jobs:
               - '.github/workflows/lock-openbao-unseal-key.yaml'
               - 'scripts/lock-openbao-unseal-key.sh'
               - 'scripts/tests/test-lock-openbao-unseal-key.sh'
+              - '.github/workflows/change-openbao-keys.yaml'
+              - 'scripts/change-openbao-keys.sh'
+              - 'scripts/tests/test-change-openbao-keys.sh'
+              - '.github/workflows/sync-flux-sops-key.yaml'
+              - 'scripts/sync-flux-sops-key.sh'
+              - 'scripts/tests/test-sync-flux-sops-key.sh'
               - 'scripts/open-openbao-unseal-copy.sh'
               - 'scripts/tests/test-open-openbao-unseal-copy.sh'
               - 'scripts/seed-openbao-recovery-credential.sh'
@@ -338,6 +348,7 @@ jobs:
               - 'scripts/tests/openbao-transport-runtime/**'
               - 'scripts/tests/openbao-health-native/**'
               - 'scripts/judge-openbao-health/**'
+              - 'internal/strictflag/**'
               - 'internal/strictjson/**'
               - 'internal/hubblepolicy/**'
               - 'scripts/tests/test-kyverno-auth-reviews.sh'
@@ -367,11 +378,12 @@ jobs:
               - 'scripts/tests/test-data-product-publisher-host.sh'
               - 'scripts/tests/test-data-product-rollout.sh'
               - 'scripts/tests/test-fixture-workers.sh'
-              - 'scripts/tests/lib/fixture-workers.lib.sh'
-              - 'scripts/tests/lib/helm-pull.lib.sh'
+              - 'scripts/tests/lib/fixture-workers.shlib'
+              - 'scripts/tests/lib/helm-pull.shlib'
               - 'scripts/tests/test-data-product-runtime-digests.sh'
               - 'scripts/verify-data-product-rollout.sh'
               - 'scripts/tests/test-oauth2-proxy-sso-redirects.sh'
+              - 'scripts/flux-render.shlib'
               - 'scripts/tests/test-customer-login-navigation.sh'
               - 'scripts/tests/longhorn-ui-readonly/**'
               - 'scripts/tests/test-dex-theme-mount.sh'
@@ -418,6 +430,8 @@ jobs:
               - 'scripts/tests/test-cilium-hubble-baseline-context.sh'
               - 'scripts/tests/test-guard-longhorn-ui-baseline-context.sh'
               - 'scripts/guard-longhorn-ui-baseline-context.sh'
+              - 'scripts/tests/test-verify-longhorn-csi-registration.sh'
+              - 'scripts/verify-longhorn-csi-registration.sh'
               - 'scripts/tests/test-guard-coroot-baseline-context.sh'
               - 'scripts/guard-coroot-baseline-context.sh'
               - 'scripts/tests/test-admit-coroot-baseline-context.sh'
@@ -513,26 +527,13 @@ jobs:
               # The probe re-checks its negative control with this script just
               # before the pull, so a change to it re-runs the probe's suite.
               - 'scripts/verify-image-unsigned.sh'
-              # The #2284 ipcache diagnostic, its test and its workflow are one
-              # contract: the test pins that the script stays read-only and prints
-              # no address into a public log, so a change to any of them re-runs it.
-              - 'scripts/diagnose-cilium-ext-authz-ipcache.sh'
-              - 'scripts/tests/test-diagnose-cilium-ext-authz-ipcache.sh'
-              - '.github/workflows/diagnose-cilium-ext-authz-ipcache.yaml'
               # The #2284 cross-node datapath probe, its test and its workflow are
-              # one contract for the same reason: the test pins what the probe may
+              # one contract: the test pins what the probe may
               # write to production, that it cleans up, and that no address reaches
               # the public log.
               - 'scripts/probe-cilium-externalauth-crossnode.sh'
               - 'scripts/tests/test-probe-cilium-externalauth-crossnode.sh'
               - '.github/workflows/probe-cilium-externalauth-crossnode.yaml'
-              # The #5448 denied-peer probe, its test and its workflow are one contract:
-              # the test pins what the probe may write to production, that it cleans
-              # up, and that no address reaches the public log.
-              - 'scripts/probe-gateway-denied-peer.sh'
-              - 'scripts/tests/test-probe-gateway-denied-peer.sh'
-              - 'scripts/tests/gateway-denied-peer-wire/**'
-              - '.github/workflows/probe-gateway-denied-peer.yaml'
               - 'scripts/generate-kubescape-exceptions/**'
               - 'scripts/tests/test-kubescape-self-hosted-scan-persistence.sh'
               - 'scripts/tests/test-kubescape-storage-hotfix.sh'
@@ -681,7 +682,7 @@ jobs:
               - 'scripts/tests/test-flux-strict-substitution.sh'
               - 'scripts/tests/test-codex-engineer-lane.sh'
               - 'scripts/tests/test-verify-agent-flux-handoff.sh'
-              - 'scripts/verify-agent-flux-handoff.sh'
+              - 'scripts/verify-flux-handoff.sh'
               - 'scripts/tests/test-codex-egress-proxy.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
@@ -725,7 +726,7 @@ jobs:
               # The gate words its failures through this classifier (#3545), so an
               # edit to it, its own test, or the cosign output fixtures both tests
               # read must still run the gate's test.
-              - 'scripts/cosign-failure-lib.sh'
+              - 'scripts/cosign-failure-lib.shlib'
               - 'scripts/tests/test-cosign-failure-lib.sh'
               - 'scripts/tests/fixtures/cosign-verify-failures/**'
               # Both halves, so editing the guard alone, or its test alone, still
@@ -768,7 +769,7 @@ jobs:
               - 'scripts/build-controller-helm.sh'
               - 'scripts/prepare-helm-render-input-capture.sh'
               # The rendering library both chart-rendering guards source (#4465).
-              - 'scripts/flux-render.lib.sh'
+              - 'scripts/flux-render.shlib'
               - 'scripts/render-helm-chart/**'
               # Both halves and the reviewed exception list, for the same reasons. The
               # guard renders charts with the renderer the two entries above build.
@@ -871,7 +872,7 @@ jobs:
               - 'ksail.prod.yaml'
               - 'ksail.yaml'
               - '.github/scripts/setup-talosctl.sh'
-              - '.github/scripts/release-asset-download.sh'
+              - '.github/scripts/release-asset-download.shlib'
               - 'scripts/validate-talos-kubernetes-compatibility/**'
               - '.github/actions/deploy-prod/**'
               - 'go.mod'
@@ -894,7 +895,7 @@ jobs:
     permissions: {}
     steps:
       - name: "\U0001F6E1️ Harden runner"
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - name: "\U0001F4D1 Download immutable recovery source"
@@ -911,7 +912,7 @@ jobs:
           env -i PATH="$PATH" curl --disable --fail --silent --show-error --location \
             --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 --retry 3 \
             --output "$RUNNER_TEMP/recovery.tar.gz" \
-            "https://codeload.github.com/$CATALOGUE_REPOSITORY/tar.gz/$CATALOGUE_SHA"
+            "https://codeload.github.com/${CATALOGUE_REPOSITORY}/tar.gz/${CATALOGUE_SHA}"
           mkdir .devantler-tech-recovery
           tar --extract --gzip --file="$RUNNER_TEMP/recovery.tar.gz" \
             --strip-components=1 --directory=.devantler-tech-recovery
@@ -1036,7 +1037,7 @@ jobs:
       - name: 📦 Validate chart download retries
         timeout-minutes: 1
         run: |
-          shellcheck scripts/tests/lib/helm-pull.lib.sh scripts/tests/test-helm-pull-lib.sh
+          shellcheck scripts/tests/lib/helm-pull.shlib scripts/tests/test-helm-pull-lib.sh
           bash scripts/tests/test-helm-pull-lib.sh
 
       - name: 💾 Validate storage audit regressions
@@ -1164,9 +1165,8 @@ jobs:
           go test ./scripts/validate-ksail-pins
           go run ./scripts/validate-ksail-pins
 
-      # The read-only shared-catalogue coverage proof still uses this evaluator.
-      - name: 💒 Validate Wedding backup catalogue evaluator
-        run: go test ./scripts/mirror-wedding-backup-catalogue
+      - name: 💒 Validate Wedding backup coverage evaluator
+        run: go test ./scripts/evaluate-wedding-backup-coverage
 
       - name: 💒 Validate isolated Wedding bootstrap proof
         run: go test ./scripts/verify-wedding-backup-bootstrap
@@ -1189,7 +1189,7 @@ jobs:
             | sha256sum --check
           tar --extract --gzip --file "$native_hubble/hubble.tar.gz" --directory "$native_hubble"
           export HUBBLE_TEST_BIN="$native_hubble/hubble"
-          go test -race ./internal/hubblepolicy ./scripts/verify-arc-transport ./scripts/diagnose-email-startup
+          go test -race ./internal/hubblepolicy ./scripts/verify-arc-transport
           shellcheck scripts/verify-arc-transport.sh scripts/tests/test-verify-arc-transport.sh
           bash scripts/tests/test-verify-arc-transport.sh
 
@@ -1208,7 +1208,7 @@ jobs:
           set -euo pipefail
           native_dir="$(mktemp -d)"
           archive="helm-${HELM_VERSION}-linux-amd64.tar.gz"
-          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$native_dir/$archive" "https://get.helm.sh/$archive"
+          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$native_dir/$archive" "https://get.helm.sh/${archive}"
           printf '%s  %s\n' "$HELM_SHA256" "$native_dir/$archive" | sha256sum --check -
           tar -xzf "$native_dir/$archive" -C "$native_dir" linux-amd64/helm
           printf 'KYVERNO_LOG_HELM_BIN=%s\n' "$native_dir/linux-amd64/helm" >> "$GITHUB_ENV"
@@ -1248,11 +1248,6 @@ jobs:
         run: |
           shellcheck scripts/verify-wedding-shared-backup-coverage.sh scripts/verify-wedding-shared-backup-coverage-pod.sh scripts/tests/test-verify-wedding-shared-backup-coverage.sh
           bash scripts/tests/test-verify-wedding-shared-backup-coverage.sh
-
-      - name: Validate generated autoscaler cleanup
-        run: |
-          shellcheck scripts/cleanup-orphan-generated-vpas.sh scripts/tests/test-cleanup-orphan-generated-vpas.sh
-          bash scripts/tests/test-cleanup-orphan-generated-vpas.sh
 
       - name: 💾 Validate two-stage PVC retirement
         # A merge-group artifact is speculative, but a PVC deletion is not: its
@@ -1354,16 +1349,16 @@ jobs:
       # would otherwise drop silently (#2996).
       - name: 🔐 Validate Flux verification is in effect
         run: |
+          set -euo pipefail
           go test ./scripts/validate-flux-verify
-          go run ./scripts/validate-flux-verify \
-            ksail.prod.yaml \
-            k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml
+          flux_instance="$(kubectl kustomize k8s/clusters/prod/bootstrap/flux-instance)"
+          go run ./scripts/validate-flux-verify ksail.prod.yaml /dev/stdin <<<"${flux_instance}"
 
       - name: 🧩 Verify the exact reversible controller profile natively
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          shellcheck scripts/guard-controller-helm-profile.sh scripts/tests/test-controller-helm-profile.sh
+          shellcheck -x scripts/guard-controller-helm-profile.sh scripts/tests/test-controller-helm-profile.sh
           tool_dir="$(mktemp -d "$RUNNER_TEMP/flux-profile.XXXXXX")"
           archive="$tool_dir/flux-operator.tar.gz"
           curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 \
@@ -1468,13 +1463,6 @@ jobs:
         run: |
           shellcheck scripts/tests/test-controller-helm-sdk-renovate-pin.sh
           bash scripts/tests/test-controller-helm-sdk-renovate-pin.sh
-
-      # The Kopia reader follows Velero's own fork pin, a pseudo-version that
-      # semver ranks below every older tag, so Renovate must not offer it.
-      - name: 📌 Validate the Velero Kopia Renovate pin
-        run: |
-          shellcheck scripts/tests/test-velero-kopia-renovate-pin.sh
-          bash scripts/tests/test-velero-kopia-renovate-pin.sh
 
       # The web-app compiler check requires the KRO Go module to match the
       # controller's chart tag, so Renovate must move both together (#5204).
@@ -1668,7 +1656,7 @@ jobs:
         # it — at the classifier and through the check step itself, with cosign
         # stubbed. No registry, network or credential is involved.
         run: |
-          shellcheck -x scripts/cosign-failure-lib.sh scripts/tests/test-cosign-failure-lib.sh
+          shellcheck -x scripts/cosign-failure-lib.shlib scripts/tests/test-cosign-failure-lib.sh
           bash scripts/tests/test-cosign-failure-lib.sh
 
       - name: 🔏 Check the configured matcher verifies the real artifact
@@ -1688,9 +1676,9 @@ jobs:
 
           go test ./scripts/validate-matcher-efficacy
 
+          flux_instance="$(kubectl kustomize k8s/clusters/prod/bootstrap/flux-instance)"
           MATCHER_JSON="$(go run ./scripts/validate-matcher-efficacy --print-matcher \
-            ksail.prod.yaml \
-            k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml)"
+            ksail.prod.yaml /dev/stdin <<<"${flux_instance}")"
           # 🔴 DECODE AS JSON, never line-per-value. A matcher value may legitimately
           # contain a newline — a YAML literal block is valid for these fields — and a
           # line-based read would take only its first line, verifying against a
@@ -1718,7 +1706,7 @@ jobs:
           # to be reported as the matcher failing to verify (#3545), so an
           # outage, a refused credential or an unrecognised failure is now named
           # as what it is.
-          source scripts/cosign-failure-lib.sh
+          source scripts/cosign-failure-lib.shlib
           COSIGN_LOG="$(mktemp)"
           trap 'rm -f "${COSIGN_LOG}"' EXIT
           if ! cosign verify \
@@ -2003,12 +1991,12 @@ jobs:
           bash scripts/tests/test-data-product-controller-trial.sh
           shellcheck scripts/tests/test-data-product-publisher-host.sh
           bash scripts/tests/test-data-product-publisher-host.sh
-          shellcheck -x scripts/verify-data-product-rollout.sh scripts/tests/test-data-product-rollout.sh scripts/tests/lib/fixture-workers.lib.sh scripts/tests/test-fixture-workers.sh
+          shellcheck -x scripts/verify-data-product-rollout.sh scripts/tests/test-data-product-rollout.sh scripts/tests/lib/fixture-workers.shlib scripts/tests/test-fixture-workers.sh
           bash scripts/tests/test-fixture-workers.sh
           bash scripts/tests/test-data-product-rollout.sh
           shellcheck scripts/tests/test-data-product-runtime-digests.sh
           bash scripts/tests/test-data-product-runtime-digests.sh
-          shellcheck scripts/tests/test-oauth2-proxy-sso-redirects.sh
+          shellcheck -x scripts/tests/test-oauth2-proxy-sso-redirects.sh
           bash scripts/tests/test-oauth2-proxy-sso-redirects.sh
           shellcheck scripts/tests/test-customer-login-navigation.sh
           bash scripts/tests/test-customer-login-navigation.sh
@@ -2069,6 +2057,8 @@ jobs:
           bash scripts/tests/test-add-baseline-context.sh
           shellcheck scripts/tests/test-longhorn-registrar-prestop-policy.sh
           bash scripts/tests/test-longhorn-registrar-prestop-policy.sh
+          shellcheck scripts/verify-longhorn-csi-registration.sh scripts/tests/test-verify-longhorn-csi-registration.sh
+          bash scripts/tests/test-verify-longhorn-csi-registration.sh
           shellcheck scripts/tests/test-csi-sidecar-baseline-context.sh
           bash scripts/tests/test-csi-sidecar-baseline-context.sh
           shellcheck scripts/tests/test-longhorn-csi-plugin-baseline-context.sh
@@ -2212,6 +2202,24 @@ jobs:
           shellcheck -x scripts/lock-openbao-unseal-key.sh scripts/tests/test-lock-openbao-unseal-key.sh
           bash scripts/tests/test-lock-openbao-unseal-key.sh
 
+      - name: 🔐 Validate changing the OpenBao keys
+        if: needs.changes.outputs.k8s == 'true'
+        # The new unseal key is stored before OpenBao uses it, a failed step is
+        # undone or reported as unconfirmed, the old root token must be refused
+        # afterwards, and no key or token is printed or passed as an argument.
+        run: |
+          shellcheck -x scripts/change-openbao-keys.sh scripts/tests/test-change-openbao-keys.sh
+          bash scripts/tests/test-change-openbao-keys.sh
+
+      - name: 🔐 Validate copying the SOPS key into the cluster
+        if: needs.changes.outputs.k8s == 'true'
+        # The copy writes nothing unless its keys open every production
+        # encrypted file, reads the Secret back, proves Flux decrypts, and never
+        # prints a key.
+        run: |
+          shellcheck -x scripts/sync-flux-sops-key.sh scripts/tests/test-sync-flux-sops-key.sh
+          bash scripts/tests/test-sync-flux-sops-key.sh
+
       - name: 🔐 Validate opening the locked OpenBao unseal key
         if: needs.changes.outputs.k8s == 'true'
         # A rebuild and the recovery proofs open the newest copy stored at or
@@ -2241,7 +2249,7 @@ jobs:
       - name: 🔐 Validate the shared release-asset download
         if: needs.changes.outputs.k8s == 'true'
         run: |
-          shellcheck .github/scripts/release-asset-download.sh scripts/tests/test-release-asset-download.sh
+          shellcheck .github/scripts/release-asset-download.shlib scripts/tests/test-release-asset-download.sh
           bash scripts/tests/test-release-asset-download.sh
 
       - name: 🔐 Exercise verified supply-chain tools
@@ -2554,20 +2562,9 @@ jobs:
           shellcheck scripts/probe-image-signature-enforcement.sh scripts/tests/test-probe-image-signature-enforcement.sh
           bash scripts/tests/test-probe-image-signature-enforcement.sh
 
-      - name: 🔎 Validate Cilium ExternalAuth ipcache diagnostic
-        if: needs.changes.outputs.k8s == 'true'
-        # The diagnostic needs prod and runs only on dispatch. Its test fakes
-        # kubectl from fixtures, and pins what makes dispatching it safe: only
-        # `get` plus one exact `exec cilium-dbg bpf ipcache list`, and no address
-        # in the public log. Both conclusive verdicts carry a one-fixture control.
-        run: |
-          shellcheck scripts/diagnose-cilium-ext-authz-ipcache.sh scripts/tests/test-diagnose-cilium-ext-authz-ipcache.sh
-          bash scripts/tests/test-diagnose-cilium-ext-authz-ipcache.sh
-
       - name: 🧪 Validate Cilium ExternalAuth cross-node probe
         if: needs.changes.outputs.k8s == 'true'
-        # The probe needs prod and runs only on dispatch, and unlike the ipcache
-        # diagnostic it WRITES while it runs. Its test fakes kubectl from fixtures
+        # The probe needs prod and writes while it runs. Its offline test fakes kubectl
         # and pins what makes dispatching it acceptable: no exec/patch and only
         # run-scoped deletes, cleanup whenever anything was created, nothing created
         # over leftovers, pods pinned to the right nodes, no address in the public
@@ -2575,15 +2572,6 @@ jobs:
         run: |
           shellcheck scripts/probe-cilium-externalauth-crossnode.sh scripts/tests/test-probe-cilium-externalauth-crossnode.sh
           bash scripts/tests/test-probe-cilium-externalauth-crossnode.sh
-
-      - name: 🚧 Validate Gateway denied-peer probe
-        if: needs.changes.outputs.k8s == 'true'
-        # The probe needs prod, runs only on dispatch and writes while it runs. Its
-        # test pins verdicts and cleanup, then executes both rendered transport modes with
-        # real curl and synthetic loopback HTTP/TLS peers.
-        run: |
-          shellcheck scripts/probe-gateway-denied-peer.sh scripts/tests/test-probe-gateway-denied-peer.sh
-          bash scripts/tests/test-probe-gateway-denied-peer.sh
 
       - name: 🔐 Validate Cilium mutual-auth policy scope
         if: needs.changes.outputs.k8s == 'true'
@@ -2895,7 +2883,7 @@ jobs:
         # checks its rendered limits: suspended, one run at a time, the sign-in out
         # of logs and transcripts, the named hosts only, and no per-token route.
         run: |
-          shellcheck scripts/tests/test-codex-engineer-lane.sh scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-agent-flux-handoff.sh
+          shellcheck scripts/tests/test-codex-engineer-lane.sh scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-flux-handoff.sh
           bash scripts/tests/test-codex-engineer-lane.sh
           bash scripts/tests/test-verify-agent-flux-handoff.sh
           shellcheck scripts/tests/test-codex-egress-proxy.sh
@@ -3083,21 +3071,8 @@ jobs:
 
       - name: 🔗 Validate the pod-security exception still matches its mutation's scope
         if: needs.changes.outputs.k8s == 'true'
-        # The exception suppresses C-0016/C-0055 everywhere EXCEPT the fourteen
-        # namespaces its compensating mutation does not reach. #2824 happened because
-        # those two scopes drifted apart in silence, and the narrowing that fixed it
-        # left the agreement resting on a code comment. Both directions of drift read
-        # as compliance: a namespace added to the mutation's exclusions and not the
-        # exception re-creates the original defect, and one removed from the
-        # exclusions but left in the exception enforces controls where the mutation
-        # now runs, producing findings that are not real gaps.
-        #
-        # The comparison is NOT against the exclusion list: add-pod-security-context
-        # excludes sixteen namespaces, and two of them (cert-manager and keda)
-        # are reached by the by-name add-imageuid rule. Reading exclusions
-        # alone reports two false differences on a correct tree, and the natural way
-        # to silence that is to add them to the exception — the very drift this
-        # catches (#3224).
+        # Keep the Kubescape exception aligned with both Kyverno mutation rules.
+        # The separate image-UID rule provides pod security in cert-manager and keda.
         run: |
           bash scripts/guard-pod-security-exception-scope.sh
           bash scripts/tests/test-guard-pod-security-exception-scope.sh
@@ -3334,8 +3309,9 @@ jobs:
 
       - name: Verify the Flux Testkube layers and trigger ownership
         run: |
-          shellcheck scripts/tests/test-testkube-gitops-wiring.sh
+          shellcheck scripts/tests/test-testkube-gitops-wiring.sh scripts/tests/test-github-broker-testkube.sh
           bash scripts/tests/test-testkube-gitops-wiring.sh
+          bash scripts/tests/test-github-broker-testkube.sh
 
       - name: ✉️ Prove the disabled mail service's preparation runtime
         if: needs.changes.outputs.k8s == 'true'
@@ -3857,7 +3833,7 @@ jobs:
       contents: read # checkout repository
     steps:
       - name: 🛡️ Harden runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -3868,7 +3844,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@3146fee278a4f503ef03ae0f7e4314abc8a7f0f3 # v26.7.0
+        uses: devantler-tech/.github/actions/validate-naming@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
 
       - name: Confirm naming validation completed
         env:
@@ -4108,15 +4084,15 @@ jobs:
           install_dir="$(mktemp -d)"
           cd "$install_dir"
           archive="helm-${HELM_VERSION}-linux-amd64.tar.gz"
-          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$archive" "https://get.helm.sh/$archive"
-          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$archive.sha256sum" "https://get.helm.sh/$archive.sha256sum"
+          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$archive" "https://get.helm.sh/${archive}"
+          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$archive.sha256sum" "https://get.helm.sh/${archive}.sha256sum"
           sha256sum --check "$archive.sha256sum"
           tar -xzf "$archive"
           echo "$install_dir/linux-amd64" >> "$GITHUB_PATH"
 
       - name: 🧩 Validate the post-renderer guard
         run: |
-          shellcheck -x scripts/build-controller-helm.sh scripts/guard-controller-helm-profile.sh scripts/prepare-helm-render-input-capture.sh scripts/flux-render.lib.sh scripts/guard-helm-post-renderers.sh scripts/tests/test-guard-helm-post-renderers.sh
+          shellcheck -x scripts/build-controller-helm.sh scripts/guard-controller-helm-profile.sh scripts/prepare-helm-render-input-capture.sh scripts/flux-render.shlib scripts/guard-helm-post-renderers.sh scripts/tests/test-guard-helm-post-renderers.sh
           controller_helm="$RUNNER_TEMP/controller-helm"
           bash scripts/build-controller-helm.sh "$controller_helm"
           echo "CONTROLLER_HELM=$controller_helm" >> "$GITHUB_ENV"
@@ -4177,7 +4153,7 @@ jobs:
             k8s/clusters/local/kustomization.yaml \
             k8s/clusters/prod/bootstrap/config-map.yaml ksail.prod.yaml \
             scripts/tests/test-flux-operator-rendered-placement.sh \
-            scripts/flux-render.lib.sh scripts/build-controller-helm.sh \
+            scripts/flux-render.shlib scripts/build-controller-helm.sh \
             scripts/prepare-helm-render-input-capture.sh \
             scripts/render-helm-chart/go.mod scripts/render-helm-chart/go.sum)"
           if [[ -n "$changed_inputs" ]]; then
@@ -4205,7 +4181,7 @@ jobs:
             k8s/bases/components \
             k8s/clusters ksail.prod.yaml \
             scripts/tests/test-ksail-operator-rendered-placement.sh \
-            scripts/flux-render.lib.sh scripts/build-controller-helm.sh \
+            scripts/flux-render.shlib scripts/build-controller-helm.sh \
             scripts/prepare-helm-render-input-capture.sh \
             scripts/render-helm-chart/go.mod scripts/render-helm-chart/go.sum)"
           if [[ -n "$changed_inputs" ]]; then
@@ -4363,7 +4339,7 @@ jobs:
         # The fixture suite pulls no chart: a stand-in packages its fixture charts, and the
         # renderer built here renders them.
         run: |
-          shellcheck -x scripts/flux-render.lib.sh scripts/prepare-helm-render-input-capture.sh scripts/guard-pdb-selector-match.sh scripts/tests/test-guard-pdb-selector-match.sh
+          shellcheck -x scripts/flux-render.shlib scripts/prepare-helm-render-input-capture.sh scripts/guard-pdb-selector-match.sh scripts/tests/test-guard-pdb-selector-match.sh
           controller_helm="$RUNNER_TEMP/controller-helm"
           bash scripts/build-controller-helm.sh "$controller_helm"
           echo "CONTROLLER_HELM=$controller_helm" >> "$GITHUB_ENV"
@@ -4648,16 +4624,8 @@ jobs:
       - name: 🛡️ Validate the root source repair on main
         # The merge-group gate tested a speculative checkout; main may have
         # advanced before this heal publishes and reconciles its own checkout.
-        # During this PR's own merge-group run, main still predates the repair
-        # test. Keep that one legacy heal path working; after the test lands, a
-        # missing or failing test remains a hard stop.
         shell: bash
-        run: |
-          if [[ ! -f scripts/tests/test-reassert-flux-root-verify.sh ]]; then
-            echo '- Root source repair: main predates the root-source repair; continuing the legacy heal path.' >>"${GITHUB_STEP_SUMMARY}"
-            exit 0
-          fi
-          bash scripts/tests/test-reassert-flux-root-verify.sh
+        run: bash scripts/tests/test-reassert-flux-root-verify.sh
 
       # This job re-deploys main, which a direct push may have changed after the queued
       # revision was validated, so judge the OCIRepository signers on this exact checkout
@@ -4937,7 +4905,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@3146fee278a4f503ef03ae0f7e4314abc8a7f0f3 # v26.7.0
+        uses: devantler-tech/.github/actions/aggregate-job-checks@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
         with:
           check-workflow-startup: "true"
           job-results: >-

@@ -40,6 +40,7 @@ func expectedPayload(kind string) string {
 "secret/data/apps/business-site/smtp":{"capabilities":["read"]},
 "secret/data/apps/business-site/numina":{"capabilities":["read"]},
 "secret/data/apps/business-site/stripe":{"capabilities":["read"]},
+"secret/data/apps/business-site/stripe-test":{"capabilities":["read"]},
 "secret/data/apps/business-site/portal-calendar-google":{"capabilities":["read"]},
 "auth/token/lookup-self":{"capabilities":["read"]},
 "auth/token/revoke-self":{"capabilities":["update"]}}}`
@@ -49,23 +50,11 @@ func expectedPayload(kind string) string {
 "bound_service_account_namespaces":["business-site-dev"],
 "token_policies":["app-business-site-preview-readonly"],
 "token_no_default_policy":true,"token_ttl":3600,"token_max_ttl":3600}`
-	case "preview-dex-role":
-		return `{
-"bound_service_account_names":["business-site-preview-dex-secrets"],
-"bound_service_account_namespaces":["customer-identity"],
-"token_policies":["app-business-site-preview-dex-readonly"],
-"token_no_default_policy":true,"token_ttl":3600,"token_max_ttl":3600}`
 	case "preview-policy":
 		return `{"path":{
-"secret/data/apps/business-site-dev/oidc":{"capabilities":["read"]},
 "secret/data/apps/business-site-dev/portal-migrator":{"capabilities":["read"]},
 "secret/data/apps/business-site-dev/portal-web":{"capabilities":["read"]},
 "secret/data/apps/business-site-dev/portal-db-ca":{"capabilities":["read"]},
-"auth/token/lookup-self":{"capabilities":["read"]},
-"auth/token/revoke-self":{"capabilities":["update"]}}}`
-	case "preview-dex-policy":
-		return `{"path":{
-"secret/data/apps/business-site-dev/oidc":{"capabilities":["read"]},
 "auth/token/lookup-self":{"capabilities":["read"]},
 "auth/token/revoke-self":{"capabilities":["update"]}}}`
 	case "icloud-role":

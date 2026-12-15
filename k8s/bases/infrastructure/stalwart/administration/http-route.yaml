@@ -1,0 +1,147 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: private-mail
+  namespace: private-mail
+  annotations:
+    gethomepage.dev/enabled: "true"
+    gethomepage.dev/name: Stalwart
+    gethomepage.dev/description: Company email administration with Stalwart.
+    gethomepage.dev/group: Email
+    gethomepage.dev/icon: stalwart.svg
+    gethomepage.dev/href: https://stalwart.${domain}/admin
+    gethomepage.dev/pod-selector: app=private-mail
+spec:
+  parentRefs:
+    - name: platform
+      namespace: kube-system
+      sectionName: https
+  # Stalwart's web side (JMAP, OAuth sign-in, /account, /admin, DAV) has its own
+  # name; mail.${domain} is the Bulwark webmail's (#6662).
+  #
+  # People sign in with GitHub before they reach the mail server's own sign-in,
+  # account and administration pages. Everything goes to oauth2-proxy unless the
+  # first two rules list it, so any other path is behind the sign-on.
+  hostnames:
+    - stalwart.${domain}
+  rules:
+    # Open: what mail apps and programs call, which cannot sign in with GitHub.
+    # Only exact paths and whole path segments, each with its caller. The mail
+    # server checks the mailbox sign-in on them itself; the rest are public
+    # documents. scripts/tests/private-mail-preparation pins the list, and
+    # docs/operations/email-secure-defaults.md explains it.
+    - matches:
+        # JMAP: the webmail in the browser and its server, the bookkeeper, the
+        # agents, and the account and administration pages once signed in.
+        - path: &jmap
+            type: PathPrefix
+            value: /jmap
+          headers: &bulwark-origin
+            - name: Origin
+              value: https://mail.${domain}
+        # Calendars and contacts: phones, computers and the webmail.
+        - path: &dav
+            type: PathPrefix
+            value: /dav
+          headers: *bulwark-origin
+        # Tokens: the webmail's server exchanges and renews its own, and the
+        # account and administration pages fetch theirs.
+        - path: &token
+            type: Exact
+            value: /auth/token
+          headers: *bulwark-origin
+        # Where each of them looks first.
+        - path: &jmap-discovery
+            type: Exact
+            value: /.well-known/jmap
+          headers: *bulwark-origin
+        - path: &caldav-discovery
+            type: Exact
+            value: /.well-known/caldav
+          headers: *bulwark-origin
+        - path: &carddav-discovery
+            type: Exact
+            value: /.well-known/carddav
+          headers: *bulwark-origin
+        - path: &oauth-discovery
+            type: Exact
+            value: /.well-known/oauth-authorization-server
+          headers: *bulwark-origin
+        # Backend readiness for the approved webmail origin.
+        - path: &readiness
+            type: Exact
+            value: /healthz/ready
+          headers: *bulwark-origin
+      backendRefs: &mail-backend
+        - name: private-mail
+          port: 8080
+      filters:
+        # The Gateway API allows one ResponseHeaderModifier per rule, so the
+        # CORS headers share this filter with HSTS.
+        #
+        # CORS: browsers may call Stalwart's JMAP and OAuth endpoints from
+        # Bulwark's origin only. Bulwark sends its token in the Authorization
+        # header and never cookies, so credentials are not allowed. Stalwart
+        # answers a preflight with 204 and no CORS headers of its own; `set`
+        # adds these to that answer and overrides the wildcard origin Stalwart
+        # puts on its OAuth metadata. Vary is added, not set, so that a Vary
+        # the server sends is kept.
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: max-age=63072000; includeSubDomains; preload
+              - name: Access-Control-Allow-Origin
+                value: https://mail.${domain}
+              - name: Access-Control-Allow-Methods
+                value: GET, POST, PUT, DELETE, OPTIONS
+              - name: Access-Control-Allow-Headers
+                value: Authorization, Content-Type, Accept, X-Requested-With
+              - name: Access-Control-Max-Age
+                value: "600"
+            add:
+              - name: Vary
+                value: Origin
+            remove:
+              - Access-Control-Allow-Credentials
+              - Access-Control-Expose-Headers
+    # Keep the same paths available to native clients. Gateway API gives the
+    # rule with an Origin match precedence when both rules match a path.
+    - matches:
+        - path: *jmap
+        - path: *dav
+        - path: *token
+        - path: *jmap-discovery
+        - path: *caldav-discovery
+        - path: *carddav-discovery
+        - path: *oauth-discovery
+        - path: *readiness
+      backendRefs: *mail-backend
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: max-age=63072000; includeSubDomains; preload
+            add:
+              - name: Vary
+                value: Origin
+            remove:
+              - Access-Control-Allow-Origin
+              - Access-Control-Allow-Methods
+              - Access-Control-Allow-Headers
+              - Access-Control-Max-Age
+              - Access-Control-Allow-Credentials
+              - Access-Control-Expose-Headers
+    # Everything else: the sign-in, account and administration pages, their
+    # files and the API behind them, and /oauth2, which oauth2-proxy answers.
+    - backendRefs:
+        - name: oauth2-proxy
+          namespace: oauth2-proxy
+          port: 80
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: max-age=63072000; includeSubDomains; preload

@@ -113,14 +113,15 @@ process with both filesystems mounted) and it exercises the DR restore path.
    ```sh
    kubectl -n openbao exec -ti openbao-0 -- bao operator init -key-shares=1 -key-threshold=1
    # save the NEW unseal key + root token; update the openbao-unseal Secret (SOPS)
-   kubectl -n openbao exec -ti openbao-0 -- bao operator unseal <new-unseal-key>
+   kubectl -n openbao exec -ti openbao-0 -- bao operator unseal   # paste the NEW unseal key at the hidden prompt
    ```
    With `retry_join`, openbao-1 and openbao-2 auto-join openbao-0; then unseal
    each (the `postStart` hook does this once the Secret carries the new key, or
-   unseal manually):
+   unseal manually). Give the key at the prompt, never as an argument, so it
+   does not appear as a process argument:
    ```sh
-   kubectl -n openbao exec -ti openbao-1 -- bao operator unseal <new-unseal-key>
-   kubectl -n openbao exec -ti openbao-2 -- bao operator unseal <new-unseal-key>
+   kubectl -n openbao exec -ti openbao-1 -- bao operator unseal
+   kubectl -n openbao exec -ti openbao-2 -- bao operator unseal
    kubectl -n openbao exec -ti openbao-0 -- bao operator raft list-peers   # expect 3 voters
    ```
 5. **Restore the data** into the fresh raft cluster:

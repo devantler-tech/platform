@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
+
+var errCorootClickHousePeerWorkPending = errors.New("the serving ClickHouse peer has recoverable queue work")
 
 func (j corootClickHouseCutoverJournal) verifyServingPeer(ctx context.Context) error {
 	_, err := j.readVerifiedServingPeer(ctx, false)
@@ -63,7 +66,7 @@ func (j corootClickHouseCutoverJournal) readVerifiedServingPeer(ctx context.Cont
 	}
 	rawTables, err := j.client.readCorootClickHouseCatalog(ctx, before, corootClickHouseTablesQuery)
 	if err != nil {
-		return none, err
+		return none, fmt.Errorf("read the serving ClickHouse table catalog: %w", err)
 	}
 	tables, err := readClickHouseStorageRows[corootClickHouseTable](rawTables)
 	if err != nil {
@@ -74,9 +77,22 @@ func (j corootClickHouseCutoverJournal) readVerifiedServingPeer(ctx context.Cont
 	if err != nil {
 		return none, err
 	}
-	replicas, err := j.client.readCorootClickHouseReplicas(ctx, before, members, servingOnly)
-	if err != nil || !corootClickHousePeerReplicasWritable(before.Pod.Name, tables, replicas) {
-		return none, errors.Join(err, errCorootClickHouseCutover)
+	qualify := func() error {
+		replicas, err := j.client.readCorootClickHouseReplicas(ctx, before, members, servingOnly)
+		if err != nil {
+			return fmt.Errorf("read the serving ClickHouse replication state: %w", err)
+		}
+		return verifyCorootClickHousePeerReplicasWritable(before.Pod.Name, tables, replicas)
+	}
+	err = qualify()
+	if errors.Is(err, errCorootClickHousePeerWorkPending) {
+		if waitErr := waitForCorootClickHouseTransientFetch(ctx, j.client, before); waitErr != nil {
+			return none, fmt.Errorf("%w: %w", err, waitErr)
+		}
+		err = qualify()
+	}
+	if err != nil {
+		return none, err
 	}
 	if servingOnly != "" {
 		confirmed, err := j.allowedSingleClickHousePeer(ctx)
@@ -128,9 +144,9 @@ func (j corootClickHouseCutoverJournal) allowedSingleClickHousePeer(ctx context.
 	return "", nil
 }
 
-func corootClickHousePeerReplicasWritable(member string, tables []corootClickHouseTable, replicas []corootClickHouseReplica) bool {
+func verifyCorootClickHousePeerReplicasWritable(member string, tables []corootClickHouseTable, replicas []corootClickHouseReplica) error {
 	if member == "" || len(replicas) == 0 {
-		return false
+		return fmt.Errorf("the serving member or its replicated tables are missing: %w", errCorootClickHouseCutover)
 	}
 	type table struct{ database, name string }
 	expected := make(map[table]string, len(replicas))
@@ -140,22 +156,40 @@ func corootClickHousePeerReplicasWritable(member string, tables []corootClickHou
 		}
 		name := table{row.Database, row.Name}
 		if name.database == "" || name.name == "" || expected[name] != "" {
-			return false
+			return fmt.Errorf("the serving ClickHouse table catalog has an invalid or duplicate identity: %w", errCorootClickHouseCutover)
 		}
 		expected[name] = row.Engine
 	}
+	var pending error
 	for _, row := range replicas {
 		name := table{row.Database, row.Name}
-		_, delayErr := strconv.ParseUint(row.DelaySeconds, 10, 64)
 		engine, exists := expected[name]
-		if !exists || engine != row.Engine ||
-			row.Replica != member || !strings.HasPrefix(row.KeeperPath, "/") ||
-			row.ActiveReplicas < 1 || row.ActiveReplicas > 2 || row.TotalReplicas != 2 ||
-			row.ReadOnly != "0" || row.SessionExpired != "0" || row.PartsToCheck != "0" || row.LostParts != "0" ||
-			row.KeeperErrorAbsent != 1 || row.queueHoldReason() != "" || delayErr != nil {
-			return false
+		if !exists || engine != row.Engine || row.Replica != member || !strings.HasPrefix(row.KeeperPath, "/") {
+			return fmt.Errorf("a serving ClickHouse replica has an unexpected table or Keeper identity: %w", errCorootClickHouseCutover)
+		}
+		if row.ActiveReplicas < 1 || row.ActiveReplicas > 2 || row.TotalReplicas != 2 {
+			return fmt.Errorf("the serving ClickHouse replica has an unqualified replica count: %w", errCorootClickHouseCutover)
+		}
+		if row.ReadOnly != "0" || row.SessionExpired != "0" || row.KeeperErrorAbsent != 1 {
+			return fmt.Errorf("the serving ClickHouse replica is read-only or lacks a healthy Keeper session: %w", errCorootClickHouseCutover)
+		}
+		if row.PartsToCheck != "0" || row.LostParts != "0" {
+			return fmt.Errorf("the serving ClickHouse replica has unchecked or lost parts: %w", errCorootClickHouseCutover)
+		}
+		if reason := row.queueHoldReason(); reason != "" {
+			hold := fmt.Errorf("the serving ClickHouse replication queue is unqualified (%s): %w", reason, errCorootClickHouseCutover)
+			if !row.hasKeeperWorkToRecheck() {
+				return hold
+			}
+			pending = fmt.Errorf("%w: %w", errCorootClickHousePeerWorkPending, hold)
+		}
+		if _, err := strconv.ParseUint(row.DelaySeconds, 10, 64); err != nil {
+			return fmt.Errorf("the serving ClickHouse replica delay is unverified: %w", errCorootClickHouseCutover)
 		}
 		delete(expected, name)
 	}
-	return len(expected) == 0
+	if len(expected) != 0 {
+		return fmt.Errorf("some serving ClickHouse replicated tables lack current proof: %w", errCorootClickHouseCutover)
+	}
+	return pending
 }

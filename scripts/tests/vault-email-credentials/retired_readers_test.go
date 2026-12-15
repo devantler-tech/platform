@@ -11,7 +11,7 @@ import (
 
 // Four infrastructure readers that nothing read were retired (monorepo#5328).
 // The Job deletes each one and writes none of them, no Crossplane resource names
-// them, no policy reaches the monitoring or TLS values that only they read, and
+// them, no policy grants access to the retired monitoring, TLS or Flux paths, and
 // the seed-hcloud PushSecret keeps its write access to the Hetzner Cloud token.
 func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 	root := repositoryRoot()
@@ -21,10 +21,9 @@ func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 	}
 	job := string(data)
 
-	// Every file the openbao apps kustomization deploys, as it lists them. The
-	// managed policies and roles must be among them, or this fails.
+	// Every file the OpenBao bundles list. The managed policies and roles
+	// must be among them, or this fails.
 	managed, _ := crossplaneOpenBao(t)
-	crossplaneDir := filepath.Join(root, "k8s/providers/hetzner/apps/openbao")
 	var crossplane strings.Builder
 	read := map[string]bool{}
 	for _, document := range openbaoDocuments(t) {
@@ -32,7 +31,7 @@ func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 			continue
 		}
 		read[document.resource] = true
-		content, err := os.ReadFile(filepath.Join(crossplaneDir, document.resource))
+		content, err := os.ReadFile(document.resource)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -91,6 +90,8 @@ func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 			"secret/metadata/infrastructure/monitoring/value",
 			"secret/data/infrastructure/tls/value",
 			"secret/metadata/infrastructure/tls/value",
+			"secret/data/flux/value",
+			"secret/metadata/flux/value",
 		} {
 			if covers(strings.TrimPrefix(found.path, "/"), key) {
 				t.Errorf("policy %s reaches the retired %s through %q", found.policy, key, found.path)

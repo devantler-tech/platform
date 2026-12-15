@@ -104,6 +104,18 @@ post_render() { # <out> <jq filter over one renderer's patches>
 post_render after '.'
 post_render baseline '.patches |= map(select(.target.kind != "Job"))'
 
+assert_v2_writer() {
+  jq -e --arg deployment "Deployment/${namespace}/rustfs" --arg old "PersistentVolumeClaim/${namespace}/rustfs-data" '
+    .[$deployment].spec.strategy == {"type":"Recreate"} and
+    ([.[$deployment].spec.template.spec.volumes[] | select(.name == "data") | .persistentVolumeClaim.claimName]
+      == ["rustfs-data-v2"]) and
+    .[$old].metadata.annotations["helm.sh/resource-policy"] == "keep"
+  ' "$1" >/dev/null ||
+    fail 'RustFS must render one V2 data mount under Recreate and retain the original claim'
+}
+
+assert_v2_writer "${work}/after.json"
+
 jq -e --arg key "${key}" --arg hook "${hook}" --arg policy "${policy}" '
   .[$key].metadata.annotations["helm.sh/hook"] == $hook and
   .[$key].metadata.annotations["helm.sh/hook-delete-policy"] == $policy
@@ -164,6 +176,8 @@ hooks="$(yq ea -o=json '[. | select(tag == "!!map") | "\(.kind)/\(.metadata.name
 yq ea -o=json '[. | select(tag == "!!map") | "\(.kind)/\(.metadata.name)"]' "${work}/manifest.yaml" |
   jq -e --arg job "Job/${job}" 'index($job) == null and length > 0' >/dev/null ||
   fail 'the Job must not remain an ordinary release object'
+normalized "${work}/manifest.yaml" >"${work}/install.json"
+assert_v2_writer "${work}/install.json"
 
 grep -Fq 'bash scripts/tests/test-substrate-bucket-init-hook.sh' "${root}/.github/workflows/ci.yaml" ||
   fail 'CI must run this test'

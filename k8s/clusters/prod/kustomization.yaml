@@ -3,15 +3,14 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../base
-  - tests/
-  # Production-only leaf health signal; nothing depends on it (platform#6269).
-  - flux-kustomization-platform-health.yaml
-  # Production-only leaf that applies the GitHub token broker's pods, so a
-  # broker without its keys never gates `apps` (#6605).
-  - flux-kustomization-github-broker.yaml
-  # Production-only leaf that keeps the workloads' GitHub tokens fresh, so a
-  # broker that gives none never gates `apps` (#6606).
-  - flux-kustomization-github-tokens.yaml
+  - flux-kustomization-bootstrap-tests.yaml
+  - flux-kustomization-infrastructure-controllers-tests.yaml
+  - flux-kustomization-infrastructure-tests.yaml
+  - flux-kustomization-infrastructure-tenants.yaml
+  - flux-kustomization-apps-tests.yaml
+  - flux-kustomization-infrastructure-services.yaml
+  # Independent production operations and alerting.
+  - flux-kustomization-infrastructure-operations.yaml
 
 # Template inputs for this cluster. cluster-meta drives the replacements
 # below; it is annotated local-config and never applied to the cluster.
@@ -25,6 +24,15 @@ patches:
       data:
         cluster_name: prod
         provider: hetzner
+  - patch: |
+      apiVersion: kustomize.toolkit.fluxcd.io/v1
+      kind: Kustomization
+      metadata:
+        name: apps
+        namespace: flux-system
+      spec:
+        dependsOn:
+          - name: infrastructure-services
   # Prod has heavier components (Longhorn, Coroot's operator + ClickHouse +
   # Prometheus, etc.) that need more time to reconcile than the 3m base
   # timeout allows; adding margin gives the full chain
@@ -37,6 +45,11 @@ patches:
         namespace: flux-system
       spec:
         timeout: 25m
+        # Dex uses an encrypted company mail identity in production.
+        decryption:
+          provider: sops
+          secretRef:
+            name: sops-age
   - patch: |
       apiVersion: kustomize.toolkit.fluxcd.io/v1
       kind: Kustomization
@@ -72,17 +85,14 @@ replacements:
           kind: Kustomization
           namespace: flux-system
         reject:
-          # bootstrap uses a __CLUSTER__ path (rewritten by cluster_name below),
-          # not a __PROVIDER__ path, so exclude it from the provider rewrite.
-          - name: bootstrap
-          # Test layers and their runner already point at specific overlays.
-          - name: (testkube|.*-tests)
+          # Bootstrap and its tests use cluster-specific paths.
+          - name: bootstrap(-tests)?
         fieldPaths:
           - spec.path
         options:
           delimiter: "/"
           index: 1
-  # Point the bootstrap Flux Kustomization at this cluster's bootstrap directory.
+  # Point the bootstrap stages at this cluster's bootstrap directory.
   - source:
       kind: ConfigMap
       name: cluster-meta
@@ -91,7 +101,7 @@ replacements:
       - select:
           kind: Kustomization
           namespace: flux-system
-          name: bootstrap
+          name: bootstrap(-tests)?
         fieldPaths:
           - spec.path
         options:

@@ -5,7 +5,7 @@
 #
 # #2824 exists because these two scopes drifted apart in silence: the exception
 # suppressed C-0016/C-0055 cluster-wide while the Kyverno mutation it cites,
-# `add-security-context`, does not run in fourteen namespaces. The narrowing made them
+# `add-security-context`, applied to a narrower set of namespaces. The narrowing made them
 # agree — and left that agreement resting on a code comment. Both directions of drift
 # read as compliance:
 #
@@ -20,22 +20,15 @@
 #
 # 🔴 THE EXCLUSION LIST IS NOT THE ANSWER — READ THE MATCH BLOCKS TOO.
 #
-# `add-pod-security-context` excludes SIXTEEN namespaces, not fourteen: the fourteen plus
-# cert-manager and keda. Those two are excluded there only because
-# `add-imageuid-pod-security-context` matches them BY NAME and supplies the same
-# pod-level fields, so the mutation does reach them and the exception correctly does
-# not list them. A guard that compares the exception against the exclusion list alone
-# reports two false differences on a correct tree, and the natural way to silence it
-# is to add those two to the exception — which is precisely the drift it is meant to
-# catch. So the set this guard compares is:
+# `add-pod-security-context` excludes cert-manager and keda. The dedicated
+# `add-imageuid-pod-security-context` rule matches both by name and supplies
+# the same fields. The guard derives effective coverage from both rules.
 #
 #     namespaces the mutation does NOT reach
 #       = exclusions(add-pod-security-context) MINUS matches(add-imageuid-pod-security-context)
 #
-# `add-container-security-context` excludes the fourteen directly and is not used to
-# derive the set: it supplies container-level fields, while the exception's rationale
-# is about the pod-level ones. It is cross-checked instead, because a divergence
-# between the two mutation rules is its own drift and would otherwise be invisible.
+# A separate comparison checks `add-container-security-context` against the
+# effective pod-level exclusions. Both sets of fields must reach the same namespaces.
 #
 # 🔴 FAIL CLOSED. Every input this guard cannot read is exit 2, never a quiet pass. An
 # empty set compared against an empty set is the failure mode that makes a guard look
@@ -125,10 +118,7 @@ report_diff \
   'the mutation-unreached set (add-pod-security-context exclusions minus add-imageuid-pod-security-context matches)' \
   "the exception's NotIn values" || status=1
 
-# A cross-check, not the primary comparison: the two mutation rules exclude the same
-# fourteen today, and a divergence between them means one of the two field sets is being
-# injected where the other is not — which changes what the exception is compensating
-# for without touching the exception at all.
+# Cross-check the container exclusions against the effective pod-level exclusions.
 report_diff \
   'the two add-security-context rules no longer exclude the same namespaces' \
   "$unreached" "$container_rule_exclusions" \

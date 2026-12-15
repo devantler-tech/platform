@@ -17,6 +17,19 @@ func TestReleasedV1ArchiveConfirmationIsExact(t *testing.T) {
 	if err != nil || got != (releasedV1ArchiveInput{PV: detachedFixturePV, Digest: digest, Node: "prod-worker-1"}) {
 		t.Fatalf("the reviewed historical source confirmation was refused: %v", err)
 	}
+	env["LONGHORN_V2_OPERATION"] = releasedV1DatabaseArchiveOperation
+	if _, err := authorizeReleasedV1Archive(getenv); err == nil {
+		t.Fatal("the additional database scope accepted the Wedding operation confirmation")
+	}
+	env["LONGHORN_V2_CONFIRM"] = strings.Replace(confirmation, releasedV1ArchiveOperation, releasedV1DatabaseArchiveOperation, 1)
+	got, err = authorizeReleasedV1Archive(getenv)
+	if err != nil || !got.Database || got.PV != detachedFixturePV || got.Digest != digest || got.Node != "prod-worker-1" {
+		t.Fatalf("the additional database archive did not bind its exact scope: %v", err)
+	}
+	env["LONGHORN_V2_OPERATION"] = releasedV1ArchiveOperation
+	if _, err := authorizeReleasedV1Archive(getenv); err == nil {
+		t.Fatal("the Wedding scope accepted the additional database confirmation")
+	}
 	for _, invalid := range []string{
 		releasedV1ArchiveOperation,
 		strings.Replace(confirmation, "prod-worker-1", "prod-controlplane-1", 1),

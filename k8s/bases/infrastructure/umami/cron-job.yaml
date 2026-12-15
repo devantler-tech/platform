@@ -7,7 +7,7 @@
 # password and offers no setting, environment variable or API to choose the
 # initial password instead. Everything else — teams, websites, the customer
 # login and its team membership — is managed by devantler-tech-provider-umami
-# (the Crossplane objects in providers/hetzner/apps/umami/), which logs in with
+# (the Crossplane objects in bases/infrastructure/umami/configuration/), which logs in with
 # this managed password and so can manage nothing until this rotation has run.
 #
 # Each run first logs in with the managed password and stops there when that

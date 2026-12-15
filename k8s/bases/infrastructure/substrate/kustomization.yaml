@@ -36,6 +36,7 @@ resources:
   - password-rustfs.yaml
   - config-map.yaml
   - cluster.yaml
+  - persistent-volume-claim-rustfs-v2.yaml
   - oci-repository-atelet.yaml
   - oci-repository-control-plane.yaml
   - oci-repository-podcert.yaml

@@ -2,9 +2,8 @@
 # Measure whether the Gateway API ExternalAuth subrequest crosses nodes on the deployed Cilium.
 #
 # THE QUESTION (devantler-tech/platform#2284, #3784). On Cilium 1.20.0-pre.3 the gateway Envoy's
-# ext_authz subrequest to oauth2-proxy was black-holed whenever it crossed nodes. The ipcache read
-# (diagnose-cilium-ext-authz-ipcache.sh) cannot settle it while node encryption is off, so this
-# script sends real requests through a test-only route and observes whether they arrive.
+# ext_authz subrequest to oauth2-proxy was black-holed whenever it crossed nodes. This script sends
+# real requests through a test-only route and observes whether they arrive.
 #
 # THE PATH. Requests enter through the gateway's Hetzner load balancer, as public traffic does. The
 # gateway listeners accept TLS only from the load balancer's private address (the `gateway-receiver`

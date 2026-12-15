@@ -70,18 +70,91 @@ func TestNativeEmptyMetadataListMayContainNullItems(t *testing.T) {
 	}
 }
 
-func TestFixedLonghornCalibrationReadsMetadataWithoutRetirementAuthority(t *testing.T) {
-	result, err := observeFixtureInNamespace(t, "", "longhorn-system")
-	if err != nil || len(result.Bindings()) != 2 {
-		t.Fatalf("fixed calibration failed: %v", err)
-	}
-	result, err = observeFixtureInNamespace(t, "native empty list", "longhorn-system")
-	if err == nil || len(result.Bindings()) != 0 {
-		t.Fatal("empty production calibration accepted")
+func TestInventoryRejectsTheLonghornSystemNamespace(t *testing.T) {
+	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("an out-of-scope namespace started an API request")
+		return nil, errors.New("outside the reviewed namespaces")
+	})}
+	endpoint := &url.URL{Scheme: "https", Host: "reviewed.invalid"}
+	if _, err := observeNamespace(t.Context(), client, endpoint, "longhorn-system", "namespace-uid"); err == nil {
+		t.Fatal("the Longhorn system namespace was accepted")
 	}
 }
 
 const testEmailNamespace = "email-data-recovery-45123456789"
+const testAuditRun = "71234567890"
+const testAuditNamespace = openBaoAuditRestoreNamespacePrefix + testAuditRun
+const testRustFSReplayNamespace = RustFSReplayNamespacePrefix + testAuditRun
+const testPrometheusReplayNamespace = CorootPrometheusReplayNamespacePrefix + testAuditRun
+
+func TestAuditReplayInventoryEnforcesItsOwnNamespaceAndNativeCoverage(t *testing.T) {
+	result, err := observeFixtureInNamespace(t, "scan records", testAuditNamespace)
+	if err != nil || len(result.Bindings()) != 2 || len(result.scanRecords) != 3 {
+		t.Fatalf("the exact audit namespace inventory is incomplete: %v", err)
+	}
+	for _, failure := range []string{"namespace replaced", "full Secret response", "remote deletable API", "scan records from another service"} {
+		result, err := observeFixtureInNamespace(t, failure, testAuditNamespace)
+		if err == nil || len(result.Bindings()) != 0 {
+			t.Fatalf("an incomplete audit namespace inventory was admitted: %s", failure)
+		}
+	}
+	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("an out-of-scope namespace started an API request")
+		return nil, errors.New("outside the audit replay invocation")
+	})}
+	endpoint := &url.URL{Scheme: "https", Host: "reviewed.invalid"}
+	for _, run := range []string{"", "01234567890", "../production", testEmailNamespace, testAuditNamespace} {
+		if _, err := ObserveOpenBaoAuditReplay(t.Context(), client, endpoint, run, "uid"); err == nil {
+			t.Fatal("a foreign audit replay invocation was accepted")
+		}
+	}
+}
+
+func TestRustFSReplayInventoryRequiresItsOwnNamespaceAndCompleteReads(t *testing.T) {
+	result, err := observeFixtureInNamespace(t, "scan records", testRustFSReplayNamespace)
+	if err != nil || len(result.Bindings()) != 2 || len(result.scanRecords) != 3 {
+		t.Fatalf("the exact RustFS replay namespace inventory is incomplete: %v", err)
+	}
+	for _, failure := range []string{"namespace replaced", "full Secret response", "remote deletable API", "scan records from another service"} {
+		result, err := observeFixtureInNamespace(t, failure, testRustFSReplayNamespace)
+		if err == nil || len(result.Bindings()) != 0 {
+			t.Fatalf("an incomplete RustFS namespace inventory was admitted: %s", failure)
+		}
+	}
+	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("an out-of-scope RustFS namespace started an API request")
+		return nil, errors.New("outside the RustFS replay invocation")
+	})}
+	endpoint := &url.URL{Scheme: "https", Host: "reviewed.invalid"}
+	for _, run := range []string{"", "01234567890", "../production", testEmailNamespace, testAuditNamespace, testRustFSReplayNamespace} {
+		if _, err := ObserveRustFSReplay(t.Context(), client, endpoint, run, "uid"); err == nil {
+			t.Fatal("a foreign RustFS replay invocation was accepted")
+		}
+	}
+}
+
+func TestPrometheusReplayInventoryRequiresItsOwnNamespaceAndCompleteReads(t *testing.T) {
+	result, err := observeFixtureInNamespace(t, "scan records", testPrometheusReplayNamespace)
+	if err != nil || len(result.Bindings()) != 2 || len(result.scanRecords) != 3 {
+		t.Fatalf("the exact Prometheus replay namespace inventory is incomplete: %v", err)
+	}
+	for _, failure := range []string{"namespace replaced", "full Secret response", "remote deletable API", "scan records from another service"} {
+		result, err := observeFixtureInNamespace(t, failure, testPrometheusReplayNamespace)
+		if err == nil || len(result.Bindings()) != 0 {
+			t.Fatalf("an incomplete Prometheus namespace inventory was admitted: %s", failure)
+		}
+	}
+	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("an out-of-scope Prometheus namespace started an API request")
+		return nil, errors.New("outside the Prometheus replay invocation")
+	})}
+	endpoint := &url.URL{Scheme: "https", Host: "reviewed.invalid"}
+	for _, run := range []string{"", "01234567890", "../production", testRustFSReplayNamespace, testPrometheusReplayNamespace} {
+		if _, err := ObserveCorootPrometheusReplay(t.Context(), client, endpoint, run, "uid"); err == nil {
+			t.Fatal("a foreign Prometheus replay invocation was accepted")
+		}
+	}
+}
 
 func TestEmailInventoryCoversAllServedKinds(t *testing.T) {
 	result, err := observeFixtureInNamespace(t, "", testEmailNamespace)
@@ -454,10 +527,20 @@ func observeFixtureInNamespace(t *testing.T, failure, namespace string) (Invento
 	var result Inventory
 	var err error
 	switch namespace {
-	case "longhorn-system":
-		result, err = CalibrateLonghornSystem(ctx, server.Client(), endpoint, "namespace-uid")
 	case testEmailNamespace:
 		result, err = ObserveEmailRecovery(ctx, server.Client(), endpoint, namespace, "namespace-uid")
+	case testAuditNamespace:
+		result, err = ObserveOpenBaoAuditReplay(ctx, server.Client(), endpoint, testAuditRun, "namespace-uid")
+	case testRustFSReplayNamespace:
+		client := *server.Client()
+		client.Transport = directAPIPeer{host: endpoint.Host, transport: client.Transport,
+			createScope: directCreateScope(rustFSReplayRecoveryScopePrefix + testAuditRun)}
+		result, err = ObserveRustFSReplay(ctx, &client, endpoint, testAuditRun, "namespace-uid")
+	case testPrometheusReplayNamespace:
+		client := *server.Client()
+		client.Transport = directAPIPeer{host: endpoint.Host, transport: client.Transport,
+			createScope: directCreateScope(corootPrometheusRecoveryScopePrefix + testAuditRun)}
+		result, err = ObserveCorootPrometheusReplay(ctx, &client, endpoint, testAuditRun, "namespace-uid")
 	default:
 		result, err = Observe(ctx, server.Client(), endpoint, testNamespace, "namespace-uid")
 	}

@@ -12,7 +12,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-lane="${root}/k8s/providers/hetzner/apps/agent-schedules"
+provider="${root}/k8s/providers/hetzner"
+lane="${provider}/infrastructure/services/agent-schedules"
 job="${lane}/job-schedule-agents.yaml"
 release="${root}/k8s/bases/infrastructure/kagent/helm-release-control-plane.yaml"
 work="$(mktemp -d)"
@@ -37,6 +38,15 @@ done
 
 kubectl kustomize "${lane}" >"${work}/manifests.yaml"
 job_name=agent-schedules
+for stage in infrastructure/services infrastructure apps; do
+  stage_job="$(kubectl kustomize "${provider}/${stage}" | NAME="${job_name}" yq -N -r \
+    'select(.kind == "Job" and .metadata.namespace == "agentic-engineer" and .metadata.name == strenv(NAME)) | .metadata.name')"
+  if [[ "${stage}" == infrastructure/services ]]; then
+    [[ "${stage_job}" == "${job_name}" ]] || fail 'infrastructure-services must reconcile the schedule Job once'
+  else
+    [[ -z "${stage_job}" ]] || fail "${stage} also reconciles the schedule Job"
+  fi
+done
 schedules_job="$(NAME="${job_name}" yq -o=json -I=0 \
   'select(.kind == "Job" and .metadata.name == strenv(NAME))' "${work}/manifests.yaml")"
 [[ "$(yq 'select(.kind == "Job") | .metadata.name' "${work}/manifests.yaml")" == "${job_name}" ]] ||
@@ -92,14 +102,14 @@ schedules_entries="$(env "${schedules_environment[@]}" sh -ec "${schedules_entry
 # shellcheck disable=SC2016 # The backticks are literal Markdown in the prompt.
 jq -es '
   map([.name,.agent,.schedule,.paused]) == [
-    ["agentic-engineer-claude-api","agentic-engineer-claude-api","5 0,3,6,9,12,15,18,21 * * *","true"],
-    ["agent-improver-claude-api","agent-improver-claude-api","0 0,12 * * *","true"],
+    ["agentic-engineer-claude-api","agentic-engineer-claude-api","5 0 * * *","false"],
+    ["agent-improver-claude-api","agent-improver-claude-api","0 12 * * 1","false"],
     ["agentic-engineer-claude-subscription","agentic-engineer-claude-subscription","50 */3 * * *","false"],
     ["agent-improver-claude-subscription","agent-improver-claude-subscription","0 6,18 * * *","false"],
-    ["agentic-engineer-openai-api","agentic-engineer-openai-api","20 2,5,8,11,14,17,20,23 * * *","false"],
-    ["agent-improver-openai-api","agent-improver-openai-api","0 9,21 * * *","false"],
-    ["agentic-engineer-openai-subscription","agentic-engineer-openai-subscription","35 1,4,7,10,13,16,19,22 * * *","true"],
-    ["agent-improver-openai-subscription","agent-improver-openai-subscription","5 3,15 * * *","true"]
+    ["agentic-engineer-openai-api","agentic-engineer-openai-api","20 * * * *","false"],
+    ["agent-improver-openai-api","agent-improver-openai-api","0 1,7,13,19 * * *","false"],
+    ["agentic-engineer-openai-subscription","agentic-engineer-openai-subscription","35 1,4,7,10,13,16,19,22 * * *","false"],
+    ["agent-improver-openai-subscription","agent-improver-openai-subscription","5 3,15 * * *","false"]
   ] and all(.[]; .name as $name | .agent as $agent |
     (if ($agent | startswith("agent-improver-")) then "Agent Improver" else "Agentic Engineer" end) as $role |
     (if ($agent | startswith("agent-improver-")) then "agent-improver" else "agentic-engineer" end) as $id |

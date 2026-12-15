@@ -99,7 +99,21 @@ func runRuntimePublication(ctx context.Context, getenv func(string) string) (err
 	}
 	verdict := "NOT_REQUESTED"
 	var receipt runtimeInventoryReceipt
-	if image != runtimeStockImage {
+	if image == runtimePlatformV1DisabledPublication {
+		phase = "native-v1-shutdown"
+		estate, err := observeRuntimeV2OnlyEpoch(ctx, client{run: runtimeV2OnlyStorageReadCommand, context: "admin@prod"}, binding.Base, true)
+		if err != nil {
+			return err
+		}
+		verdict = "PLATFORM_V1_DISABLED"
+		receipt.EpochSHA = estate.Digest
+		if estate.V1Enabled {
+			phase = "isolated-v1-shutdown"
+			if err := runtimePublicationV1Shutdown(ctx, binding); err != nil {
+				return err
+			}
+		}
+	} else if image != runtimeStockImage {
 		phase = "native-inventory"
 		receipt, err = observeRuntimeInventory(ctx, client{run: runtimeInventoryReadCommand, context: "admin@prod"}, binding.Base)
 		if err != nil {

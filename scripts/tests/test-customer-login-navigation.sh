@@ -7,7 +7,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 yq -r '.spec.jobTemplate.spec.template.spec.containers[] | select(.name == "setup") | .command[2]' \
-  "${1:-$repo_root/k8s/providers/hetzner/apps/customer-identity/cron-job-setup.yaml}" |
+  "${1:-$repo_root/k8s/bases/apps/customer-identity/cron-job-setup.yaml}" |
   awk '/# --- Languages / { selected=1; print; next } selected && /# --- / { selected=0 } selected' >"$scratch/reconcile.sh"
 [[ -s $scratch/reconcile.sh ]] || {
   echo 'No setup reconciliation selected' >&2
@@ -23,7 +23,9 @@ org_label() { printf '%s' "$1"; }
 assert_bilingual_guidance() {
   jq -e '
     (.loginText.description | contains("Log ind"))
-    and (.selectAccountText.description | contains("Vælg en konto"))
+    and (.selectAccountText.otherUser == "Use another account / Brug en anden konto")
+    and (.selectAccountText.description | contains("For GitHub or another email address, choose Use another account.")
+      and contains("Vælg Brug en anden konto for at bruge GitHub eller en anden e-mailadresse."))
     and (.passwordText.description | contains("Indtast din adgangskode"))
     and (.initPasswordText.description | contains("koden fra din e-mail"))
     and (.passwordResetDoneText.description | contains("Tjek din e-mail"))

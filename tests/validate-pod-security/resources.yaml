@@ -3141,11 +3141,11 @@ spec:
         seccompProfile:
           type: Unconfined
 ---
-# The same Pod in the exempt namespace chaos-mesh: no check applies.
+# The retired Chaos Mesh namespace follows the standard pod security policy.
 apiVersion: v1
 kind: Pod
 metadata:
-  name: exempt-chaos-mesh
+  name: former-chaos-namespace
   namespace: chaos-mesh
 spec:
   containers:

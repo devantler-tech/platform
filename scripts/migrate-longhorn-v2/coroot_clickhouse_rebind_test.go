@@ -4,6 +4,20 @@ import (
 	"testing"
 )
 
+func TestClickHouseProductionClaimRemainsEligibleForVelero(t *testing.T) {
+	r, _, _, _ := clickHouseRebindFixture()
+	claim := r.desiredClaim()
+	valueObject(claim, "metadata")["uid"] = "cf636280-b6ff-4679-b8f4-4ea378adb580"
+	valueObject(claim, "metadata")["resourceVersion"] = "22"
+	if !r.matchesReplacementClaim(claim) || text(claim, "metadata", "labels", "velero.io/exclude-from-backup") == "true" {
+		t.Fatal("the serving claim must remain eligible for its independent backup")
+	}
+	valueObject(claim, "metadata", "labels")["velero.io/exclude-from-backup"] = "true"
+	if r.matchesReplacementClaim(claim) {
+		t.Fatal("a replacement production claim marked as excluded from backup was accepted")
+	}
+}
+
 func TestCorootClickHouseRebindPreservesBothRetainedVolumeIdentities(t *testing.T) {
 	record, source, destination, backend := clickHouseRebindFixture()
 	desired, err := record.replacement(source, destination, backend)

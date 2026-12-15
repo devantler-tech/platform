@@ -393,6 +393,46 @@ func TestCheckReportsDrift(t *testing.T) {
 	}
 }
 
+func TestCheckDetectsOnlyTheDisposableDriftRegistration(t *testing.T) {
+	const hostname = "webmail.example.test"
+	v := fixture()
+	v.RuntimeVersion = "1.2.1"
+	v.webmailHostname = hostname
+	settings, err := json.Marshal(v.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := checkInputs(t)
+	writeCheckInput(t, dir, "settings.json", string(settings))
+
+	for _, test := range []struct {
+		name, clientID, log string
+		status              int
+	}{
+		{
+			name: "unrelated registration", clientID: "another-service",
+			log:    "The hourly mail check verified that no exercise registration is present.\nEmail configuration matches the declared configuration.\n",
+			status: checkMatches,
+		},
+		{
+			name: "disposable registration", clientID: "mail-drift-exercise-12345-12abcd3456abcd78",
+			log:    "Email configuration drift: the disposable mail exercise registration is present.\n",
+			status: checkDrift,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := newStoredServerWithInputs(t, v, func(stored storedObjects) {
+				stored["OAuthClient"]["fixture"] = map[string]any{"id": "fixture", "clientId": test.clientID}
+			})
+			var log bytes.Buffer
+			status := command([]string{"check", "--input-dir", dir, "--url", server.URL, "--webmail-hostname", hostname}, &log)
+			if status != test.status || !strings.Contains(log.String(), test.log) || strings.Contains(log.String(), test.clientID) {
+				t.Fatalf("status %d: %s", status, log.String())
+			}
+		})
+	}
+}
+
 // TestCheckReportsAnUndeclaredAccount covers what the setup itself accepts: an
 // account beside the three it declares, such as a person's second mailbox. Its
 // name is never printed, and it hides no other drift.

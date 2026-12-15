@@ -23,7 +23,7 @@ The platform has **already adopted KRO** to collapse that copy into one small ty
   `sops` field for compatibility. Omit it from Tenant manifests.
 - `k8s/bases/infrastructure/resource-graph-definitions/webapp/` defines the `WebApp` RGD (Deployment +
   Service + HTTPRoute, with replicas/probe/resource inputs) that composes onto a `Tenant` namespace.
-- `k8s/providers/docker/apps/tenant-ascoachingogvaner.yaml` and `.../web-app-wedding-app.yaml` are the
+- `k8s/providers/docker/apps/tenants/ascoachingogvaner/tenant.yaml` and `.../web-app-wedding-app.yaml` are the
   live tenant/app instances.
 
 Onboarding is now a ~5-line CR:

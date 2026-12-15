@@ -106,21 +106,21 @@ func TestBusinessSiteSenderCredentialIsExactAndSendOnly(t *testing.T) {
 		t.Fatal("the seed role must bind only its AWS namespaced identity and exact policy")
 	}
 
-	aws := readYAML(t, "k8s/providers/hetzner/apps/aws/kustomization.yaml")
+	aws := readYAML(t, "k8s/bases/infrastructure/tenants/aws/kustomization.yaml")
 	resources := mailField[[]any](t, aws, "resources")
 	if slices.Contains(resources, any("push-secret-business-site-smtp.yaml")) ||
 		!slices.Contains(resources, any("service-account-business-site-smtp-seed.yaml")) {
 		t.Fatal("the scoped seed identity must replace the automatic credential writer")
 	}
-	account := readYAML(t, "k8s/providers/hetzner/apps/aws/service-account-business-site-smtp-seed.yaml")
+	account := readYAML(t, "k8s/bases/infrastructure/tenants/aws/service-account-business-site-smtp-seed.yaml")
 	equal(t, mailField[string](t, account, "metadata", "name"), "business-site-smtp-seed")
 	equal(t, mailField[string](t, account, "metadata", "namespace"), "aws")
 	equal(t, mailField[bool](t, account, "automountServiceAccountToken"), false)
 
-	key := readYAML(t, "k8s/providers/hetzner/apps/aws/access-key-business-site-smtp.yaml")
+	key := readYAML(t, "k8s/bases/infrastructure/tenants/aws/access-key-business-site-smtp.yaml")
 	equal(t, mailField[string](t, key, "spec", "forProvider", "userRef", "name"), "business-site-smtp")
 	equal(t, mailField[string](t, key, "spec", "writeConnectionSecretToRef", "name"), "business-site-smtp-credentials")
-	attachment := readYAML(t, "k8s/providers/hetzner/apps/aws/user-policy-attachment-business-site-smtp.yaml")
+	attachment := readYAML(t, "k8s/bases/infrastructure/tenants/aws/user-policy-attachment-business-site-smtp.yaml")
 	equal(t, mailField[string](t, attachment, "spec", "forProvider", "userRef", "name"), "business-site-smtp")
 	equal(t, mailField[string](t, attachment, "spec", "forProvider", "policyArnRef", "name"), "business-site-smtp-send")
 	for _, path := range []string{
@@ -129,7 +129,7 @@ func TestBusinessSiteSenderCredentialIsExactAndSendOnly(t *testing.T) {
 		"user-policy-attachment-business-site-smtp.yaml",
 		"access-key-business-site-smtp.yaml",
 	} {
-		policies := mailField[[]any](t, readYAML(t, "k8s/providers/hetzner/apps/aws/"+path), "spec", "managementPolicies")
+		policies := mailField[[]any](t, readYAML(t, "k8s/bases/infrastructure/tenants/aws/"+path), "spec", "managementPolicies")
 		if slices.Contains(policies, any("Delete")) || slices.Contains(policies, any("*")) {
 			t.Fatalf("%s must not let a prune delete the sender identity", path)
 		}
@@ -139,7 +139,7 @@ func TestBusinessSiteSenderCredentialIsExactAndSendOnly(t *testing.T) {
 		Version   string
 		Statement []map[string]any
 	}
-	source := mailField[string](t, readYAML(t, "k8s/providers/hetzner/apps/aws/policy-business-site-smtp-send.yaml"), "spec", "forProvider", "policy")
+	source := mailField[string](t, readYAML(t, "k8s/bases/infrastructure/tenants/aws/policy-business-site-smtp-send.yaml"), "spec", "forProvider", "policy")
 	if err := json.Unmarshal([]byte(source), &document); err != nil {
 		t.Fatal(err)
 	}

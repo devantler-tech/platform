@@ -19,7 +19,7 @@ func TestCorootClickHouseStorageEvidenceJoinsBothReplicas(t *testing.T) {
 	}
 	replica := corootClickHouseReplica{
 		Database: "app", Name: "traces", Engine: "ReplicatedMergeTree", Replica: "coroot-clickhouse-shard-0-0",
-		KeeperPath: "/test/shard/traces", ReadOnly: "0", SessionExpired: "0", PartsToCheck: "0",
+		KeeperPath: "/test/shard/traces", ReadOnly: "0", SessionExpired: "0", PartsToCheck: "0", LostParts: "0",
 		ActiveReplicas: 2, TotalReplicas: 2, DelaySeconds: "0", QueueErrorAbsent: 1, KeeperErrorAbsent: 1,
 	}
 	other := replica
@@ -43,6 +43,8 @@ func TestCorootClickHouseStorageEvidenceJoinsBothReplicas(t *testing.T) {
 		{"read-only replica", func(r *corootClickHouseReplica) { r.ReadOnly = "1" }},
 		{"Keeper session", func(r *corootClickHouseReplica) { r.SessionExpired = "1" }},
 		{"parts pending verification", func(r *corootClickHouseReplica) { r.PartsToCheck = "" }},
+		{"zero lost parts are unverified", func(r *corootClickHouseReplica) { r.LostParts = "" }},
+		{"zero lost parts are unverified", func(r *corootClickHouseReplica) { r.LostParts = "1" }},
 		{"replica delay observation", func(r *corootClickHouseReplica) { r.DelaySeconds = "unknown" }},
 		{"replication queue exception", func(r *corootClickHouseReplica) { r.QueueErrorAbsent = 0 }},
 		{"Keeper exception", func(r *corootClickHouseReplica) { r.KeeperErrorAbsent = 0 }},

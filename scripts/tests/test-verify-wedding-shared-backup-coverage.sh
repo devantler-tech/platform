@@ -38,7 +38,7 @@ command -v go >/dev/null 2>&1 || {
   exit 1
 }
 readonly evaluator="${work_dir}/evaluator"
-(cd "${root_dir}" && go build -o "${evaluator}" ./scripts/mirror-wedding-backup-catalogue)
+(cd "${root_dir}" && go build -o "${evaluator}" ./scripts/evaluate-wedding-backup-coverage)
 
 readonly bin="${work_dir}/bin"
 mkdir -p "${bin}"

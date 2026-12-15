@@ -7,7 +7,7 @@ name: Publish Longhorn V1 Retirement Image
     paths:
       - .github/workflows/publish-longhorn-v1-retirement.yaml
       - .github/scripts/setup-supply-chain-tools.sh
-      - .github/scripts/release-asset-download.sh
+      - .github/scripts/release-asset-download.shlib
       - k8s/providers/hetzner/infrastructure/controllers/longhorn/InstanceManagerRetirement.Dockerfile
       - k8s/providers/hetzner/infrastructure/controllers/longhorn/instance-manager-v1.13.0-retirement.patch
   push:
@@ -15,7 +15,7 @@ name: Publish Longhorn V1 Retirement Image
     paths:
       - .github/workflows/publish-longhorn-v1-retirement.yaml
       - .github/scripts/setup-supply-chain-tools.sh
-      - .github/scripts/release-asset-download.sh
+      - .github/scripts/release-asset-download.shlib
       - k8s/providers/hetzner/infrastructure/controllers/longhorn/InstanceManagerRetirement.Dockerfile
       - k8s/providers/hetzner/infrastructure/controllers/longhorn/instance-manager-v1.13.0-retirement.patch
 
@@ -44,7 +44,7 @@ jobs:
       artifact_name: ${{ steps.build.outputs.artifact_name }}
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -152,7 +152,7 @@ jobs:
       id-token: write
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 

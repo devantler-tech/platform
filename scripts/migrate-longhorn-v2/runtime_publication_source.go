@@ -7,17 +7,17 @@ import (
 
 func runtimePublicationRoots() map[string]string {
 	return map[string]string{
-		"bootstrap": "clusters/prod/bootstrap", "flux-instance": "providers/hetzner/infrastructure/controllers/flux-instance",
-		"infrastructure-controllers": "providers/hetzner/infrastructure/controllers", "infrastructure": "providers/hetzner/infrastructure",
-		"apps": "providers/hetzner/apps", "platform-health": "providers/hetzner/health",
-		"github-broker":                    "providers/hetzner/apps/github-broker/server",
-		"github-tokens":                    "providers/hetzner/github-tokens",
-		"testkube":                         "providers/hetzner/tests/runner",
-		"testkube-dependencies":            "providers/hetzner/tests/runner/dependencies",
-		"bootstrap-tests":                  "clusters/prod/tests/bootstrap",
-		"infrastructure-controllers-tests": "clusters/prod/tests/infrastructure-controllers",
-		"infrastructure-tests":             "clusters/prod/tests/infrastructure",
-		"apps-tests":                       "clusters/prod/tests/apps",
+		"bootstrap":                        "clusters/prod/bootstrap",
+		"bootstrap-tests":                  "clusters/prod/bootstrap/tests",
+		"infrastructure-controllers":       "providers/hetzner/infrastructure/controllers",
+		"infrastructure-controllers-tests": "providers/hetzner/infrastructure/controllers/tests",
+		"infrastructure":                   "providers/hetzner/infrastructure",
+		"infrastructure-tests":             "providers/hetzner/infrastructure/tests",
+		"infrastructure-tenants":           "providers/hetzner/infrastructure/tenants",
+		"infrastructure-services":          "providers/hetzner/infrastructure/services",
+		"infrastructure-operations":        "providers/hetzner/infrastructure/operations",
+		"apps":                             "providers/hetzner/apps",
+		"apps-tests":                       "providers/hetzner/apps/tests",
 	}
 }
 

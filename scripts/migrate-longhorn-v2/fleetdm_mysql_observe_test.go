@@ -66,9 +66,16 @@ func TestFleetDMMySQLReadUsesTheApplicationRoleAndAFixedQuery(t *testing.T) {
 		"unknown\t8.4.10\t1\t1\t2\t/var/lib/mysql/\n",
 		result + result,
 	} {
-		if _, err := parseFleetDMMySQLIdentity([]byte(invalid)); err == nil {
+		if _, err := parseFleetDMMySQLIdentity([]byte(invalid), "8.4.10"); err == nil {
 			t.Errorf("incomplete or different server accepted for %q", invalid)
 		}
+	}
+	result = strings.Replace(result, "\t8.4.10\t", "\t8.4.11\t", 1)
+	if uuid, err := readFleetDMMySQLIdentityAtVersion(t.Context(), c, "8.4.11"); err != nil || uuid != identity {
+		t.Fatalf("the reviewed patch release changed the verified server identity: %v", err)
+	}
+	if _, err := readFleetDMMySQLIdentity(t.Context(), c); err == nil {
+		t.Fatal("the historical cutover reader accepted a different patch release")
 	}
 }
 

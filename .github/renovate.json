@@ -25,7 +25,7 @@
       "customType": "regex",
       "description": "Track the exact Flux base separately from the adjacent-minor Helm controller override. Changing either requires native composition and recovery proof.",
       "managerFilePatterns": [
-        "/^k8s/providers/(?:docker|hetzner)/infrastructure/controllers/flux-instance/flux-instance\\.yaml$/"
+        "/^k8s/bases/bootstrap/flux-instance/flux-instance\\.yaml$/"
       ],
       "matchStrings": [
         "\\n    version: \"(?<currentValue>2\\.[0-9]+\\.[0-9]+)\""
@@ -39,7 +39,8 @@
       "customType": "regex",
       "description": "Track the signed Helm controller in FluxInstance patches. An update needs the generated CRD and the matching SDK audit.",
       "managerFilePatterns": [
-        "/^k8s/providers/(?:docker|hetzner)/infrastructure/controllers/flux-instance/flux-instance\\.yaml$/"
+        "/^k8s/bases/bootstrap/flux-instance/flux-instance\\.yaml$/",
+        "/^k8s/clusters/prod/bootstrap/flux-instance/patches/configure-production-profile\\.yaml$/"
       ],
       "matchStrings": [
         "value: ghcr\\.io/fluxcd/helm-controller:(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
@@ -335,6 +336,14 @@
       "automerge": false
     },
     {
+      "description": "Renovate checks the release-age wait twice, and for a digest update the two checks disagree (#6586, upstream renovatebot/renovate#45236). When it looks up updates it ages a Docker Hub digest against its tag's last push, so the 7-day wait is applied there and an under-age digest gets no branch, because internalChecksFilter defaults to strict. When it then sets the branch status it reads a release timestamp that a digest update never carries, and the default timestamp-required behaviour reports renovate/stability-days as pending forever, so digest PRs opened after the wait never become mergeable. timestamp-optional ends only that second, timestamp-less check. It is limited to tagged Docker Hub images, where the lookup check has a date to apply: a digest pinned with no tag (matchCurrentValue excludes it) and every other registry keep the default, so no update gains a shorter wait. The repository-wide minimumReleaseAge is unchanged. Remove this rule once Renovate dates digest updates at the branch stage.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["docker.io/**"],
+      "matchUpdateTypes": ["digest"],
+      "matchCurrentValue": "/.+/",
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
       "description": "KRO moves as one pull request: the controller chart (dedicated regex manager above) and the github.com/kubernetes-sigs/kro Go module the web-app compiler check builds against, which must match it (#5204). The chart registry gives Renovate no release date, so the repository-wide wait would hold the chart back forever while the module arrived alone and failed; minimumReleaseAge is 0 days for both so they arrive together, and minimumGroupSize 2 holds the PR until both have an update, so one never arrives alone. Automerge is off: a controller bump is reviewed against KRO's release notes. Placed after the broad automerge rules so none of them can turn automerge back on.",
       "matchPackageNames": [
         "registry.k8s.io/kro/charts/kro",
@@ -480,15 +489,6 @@
       "matchPackageNames": ["helm.sh/helm/v4"],
       "allowedVersions": "/^v?4\\.3\\.1$/",
       "automerge": false
-    },
-    {
-      "description": "The Kopia reader (internal/backupcatalogue) replaces github.com/kopia/kopia with the exact project-velero/kopia commit the deployed Velero's own go.mod pins, so it reads the backup format production writes. That fork is pinned by pseudo-version, and semver ranks every v0.0.0 pseudo-version below every tag, so Renovate offers the older v0.19.0-velero.1 (February 2025, 390 commits behind the pin, December 2025) as a minor update with automerge on. Only a compile error stops that downgrade. github.com/kopia/kopia is covered too: the replacement means its require version is never the code we build, and Velero carries v0.16.0 beside this same replacement, so a bump would change nothing we run and make go.mod say something untrue. The pin moves with Velero instead: when a Velero bump changes the fork commit in its go.mod, change it here in one reviewed change. scripts/tests/test-velero-kopia-renovate-pin.sh fails once the replacement is no longer a pseudo-version, which is when this rule can go.",
-      "matchManagers": ["gomod"],
-      "matchPackageNames": [
-        "github.com/kopia/kopia",
-        "github.com/project-velero/kopia"
-      ],
-      "enabled": false
     },
     {
       "description": "Offer only the modern v0.x family of k8s.io/client-go (#5813). client-go also carries legacy v1.x to v12.x tags from before Kubernetes moved its libraries to v0.x; Go reports the higher ones as v11.0.0+incompatible (or v12.0.0 when read from the source tags), which outranks every v0.x release, so Renovate proposed it as a major update that cannot build (#5812). Upstream keeps the major version at zero for Kubernetes v1 releases. Patch and minor updates within v0.x, and the grouped Kubernetes update, stay unchanged. scripts/tests/renovate-client-go checks this rule.",

@@ -243,7 +243,7 @@ func TestPreparationUsesServerImage(t *testing.T) {
 					claims := statefulSet.Spec.VolumeClaimTemplates
 					nodeSelector := statefulSet.Spec.Template.Spec.NodeSelector
 					persistentMySQL = len(claims) == 1 &&
-						claims[0].Spec.StorageClassName == "hcloud" &&
+						claims[0].Spec.StorageClassName == "longhorn-v2" &&
 						nodeSelector["platform.devantler.tech/baseline-worker"] == "true"
 				}
 				if doc["kind"] == "Service" && metadata["name"] == "fleetdm-valkey" {
@@ -261,7 +261,7 @@ func TestPreparationUsesServerImage(t *testing.T) {
 				}
 			}
 			if !persistentMySQL || !internalCache {
-				t.Fatal("Fleet needs its Hetzner-backed MySQL volume on baseline workers and an internal Valkey service")
+				t.Fatal("Fleet needs its Longhorn V2 MySQL volume on baseline workers and an internal Valkey service")
 			}
 			if deployment == nil {
 				t.Fatal("chart rendered no Fleet Deployment")

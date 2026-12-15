@@ -1,0 +1,20 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: bookkeeper
+  namespace: business-site-dev
+  annotations:
+    # Keep the sandbox egress policy through the same ownership transfer.
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  egress:
+    - toFQDNs:
+        - matchName: stalwart.platform.devantler.tech
+        - matchName: api.numina.app
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: bookkeeper

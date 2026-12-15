@@ -14,8 +14,8 @@ func TestProductionRecoveryCannotSeedFromRegeneratedCredentialCaches(t *testing.
 		path string
 		seed bool
 	}{
-		{"k8s/bases/apps/mail/administration", true},
-		{"k8s/providers/hetzner/apps/mail/server", false},
+		{"k8s/bases/infrastructure/stalwart/administration", true},
+		{"k8s/providers/hetzner/infrastructure/stalwart/server", false},
 	} {
 		t.Run(test.path, func(t *testing.T) {
 			command := exec.Command("kubectl", "kustomize", test.path)

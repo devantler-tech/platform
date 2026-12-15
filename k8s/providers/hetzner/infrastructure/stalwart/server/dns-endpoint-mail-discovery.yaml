@@ -1,0 +1,24 @@
+# Senders use this ID to detect a change to the MTA-STS policy (RFC 8461, #6662).
+# Serve and verify policy changes at
+# https://mta-sts.devantler.tech/.well-known/mta-sts.txt before updating this ID.
+# The initializer in scripts/private-mail-config sets the served policy.
+#
+# restrict-explicit-dns-records admits exactly this endpoint list in this
+# namespace and under this name. The host addresses come from the HTTPRoutes.
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: mail-discovery
+  namespace: private-mail
+  labels:
+    app.kubernetes.io/managed-by: ksail
+spec:
+  endpoints:
+    - dnsName: _mta-sts.devantler.tech
+      recordTTL: 300
+      recordType: TXT
+      targets:
+        - v=STSv1; id=2026121201
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"

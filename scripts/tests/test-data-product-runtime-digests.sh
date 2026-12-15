@@ -8,12 +8,16 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "${scratch}"' EXIT
 mkdir -p "${scratch}/bin" "${scratch}/scripts" "${scratch}/k8s/clusters/prod/bootstrap" \
   "${scratch}/k8s/bases/infrastructure/controllers/khoist" \
-  "${scratch}/k8s/providers/hetzner/infrastructure/controllers/flux-instance"
+  "${scratch}/k8s/bases/bootstrap/flux-instance" \
+  "${scratch}/k8s/clusters/prod/bootstrap/flux-instance/patches"
 for file in k8s/clusters/prod/bootstrap/config-map.yaml \
   k8s/bases/infrastructure/controllers/khoist/helm-release.yaml \
   k8s/bases/infrastructure/controllers/khoist/deployment-contract-probe.yaml \
   k8s/bases/infrastructure/controllers/khoist/oci-repository.yaml \
-  k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml; do
+  k8s/bases/bootstrap/flux-instance/kustomization.yaml \
+  k8s/bases/bootstrap/flux-instance/flux-instance.yaml \
+  k8s/clusters/prod/bootstrap/flux-instance/kustomization.yaml \
+  k8s/clusters/prod/bootstrap/flux-instance/patches/configure-production-profile.yaml; do
   cp "${root_dir}/${file}" "${scratch}/${file}"
 done
 index="sha256:$(printf 'a%.0s' {1..64})"
@@ -52,15 +56,18 @@ cat >"${scratch}/scripts/verify-data-product-rollout.sh" <<'SH'
 set -euo pipefail
 actual=()
 actual_probe=()
+deployment_id=''
 while (($#)); do
   case "$1" in
     --runtime-digest) actual+=("$2"); shift 2 ;;
     --probe-runtime-digest) actual_probe+=("$2"); shift 2 ;;
     --image-digest) [[ "$2" == "$index" ]] || exit 93; shift 2 ;;
+    --deployment-id) [[ -z "$deployment_id" ]] || exit 93; deployment_id=$2; shift 2 ;;
     --context|--domain|--chart-digest|--root-digest|--root-verify-file) shift 2 ;;
     *) exit 94 ;;
   esac
 done
+[[ "$deployment_id" == "$EXPECTED_DEPLOYMENT_ID" ]] || exit 93
 printf '%s\n' "${actual[@]}" | sort -u >"${RUNNER_TEMP}/actual"
 cmp -s "${RUNNER_TEMP}/expected" "${RUNNER_TEMP}/actual" || exit 95
 [[ ${#actual_probe[@]} -gt 0 ]] || exit 96
@@ -81,11 +88,13 @@ printf '%s\n' "$probe_index" "$probe_child" | sort -u >"${scratch}/expected-prob
 
 run_case() {
   local name=$1 expected=$2 registry_failure=${3:-false} probe_registry_failure=${4:-false} result=0
+  local job_id=${5:-deploy-prod}
   rm -f "${scratch}/verified" "${scratch}/actual"
   (
     cd "$scratch"
     PATH="${scratch}/bin:$PATH" DPC_RUNTIME_DIGEST="$legacy_runtime" \
-      PLATFORM_MANIFEST_DIGEST="$index" REGISTRY_FAILURE="$registry_failure" \
+      PLATFORM_MANIFEST_DIGEST="$index" REGISTRY_FAILURE="$registry_failure" GITHUB_RUN_ID=100 GITHUB_RUN_ATTEMPT=1 \
+      GITHUB_JOB="$job_id" EXPECTED_DEPLOYMENT_ID="100-1-$job_id" \
       PROBE_REGISTRY_FAILURE="$probe_registry_failure" \
       bash -e -o pipefail verify.sh
   ) >"${scratch}/stdout" 2>"${scratch}/stderr" || result=$?
@@ -109,6 +118,7 @@ jq -n --arg amd64 "$amd64" --arg arm64 "$arm64" '{schemaVersion:2,mediaType:"app
   {digest:"sha256:attestation-not-a-runtime",platform:{os:"unknown",architecture:"unknown"}}]}' >"$REGISTRY_MANIFEST"
 printf '%s\n' "$index" "$amd64" "$arm64" | sort -u >"${scratch}/expected"
 run_case changed-multi-platform-release pass
+run_case changed-multi-platform-recovery pass false false heal-prod-on-failure
 
 jq '.mediaType="application/vnd.docker.distribution.manifest.list.v2+json"' "$REGISTRY_MANIFEST" >"${scratch}/docker-index.json"
 cp "${scratch}/docker-index.json" "$REGISTRY_MANIFEST"

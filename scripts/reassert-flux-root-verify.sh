@@ -5,7 +5,7 @@
 # recoverable (platform#3014).
 #
 # WHY. The trust configuration for the root source is delivered THROUGH that
-# source: flux-instance.yaml → Kustomization flux-instance →
+# source: flux-instance.yaml → Kustomization bootstrap →
 # FluxInstance/flux → rendered by flux-operator onto OCIRepository/flux-system,
 # which must verify the artifact carrying that very config. Once the live
 # matcher is wrong, main can hold the corrected value and never deliver it:
@@ -48,7 +48,8 @@ readonly instance='flux'
 readonly source_name='flux-system'
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly root_dir
-readonly declared_file="${FLUX_INSTANCE_FILE:-${root_dir}/k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml}"
+readonly declared_overlay="${root_dir}/k8s/clusters/prod/bootstrap/flux-instance"
+readonly declared_file="${FLUX_INSTANCE_FILE:-}"
 readonly render_timeout="${FLUX_VERIFY_RENDER_TIMEOUT_SECONDS:-180}"
 readonly poll_interval="${FLUX_VERIFY_POLL_INTERVAL_SECONDS:-5}"
 
@@ -70,7 +71,11 @@ kubectl_prod() {
 
 command -v jq >/dev/null 2>&1 || die 'jq is required but not on PATH'
 command -v yq >/dev/null 2>&1 || die 'yq is required but not on PATH'
-[[ -r "${declared_file}" ]] || die "cannot read ${declared_file}"
+if [[ -n "${declared_file}" ]]; then
+  declared_manifest="$(cat "${declared_file}")" || die "cannot read ${declared_file}"
+else
+  declared_manifest="$(kubectl kustomize "${declared_overlay}")" || die "cannot render ${declared_overlay}"
+fi
 
 # Prints the canonical JSON of the single /spec/verify value a JSON6902 patch
 # (YAML text on stdin) sets. Nested operations can change that value after the
@@ -90,10 +95,10 @@ verify_of_patch() {
 
 readonly source_patch_filter='.target.kind == "OCIRepository" and .target.name == "flux-system"'
 
-declared_patches="$(yq -o=json '[.spec.kustomize.patches[] | select('"${source_patch_filter}"')]' "${declared_file}")" ||
-  die "could not parse ${declared_file}"
+declared_patches="$(yq -o=json '[.spec.kustomize.patches[] | select('"${source_patch_filter}"')]' <<<"${declared_manifest}")" ||
+  die 'could not parse the declared FluxInstance'
 [[ "$(jq 'length' <<<"${declared_patches}")" -eq 1 ]] ||
-  die "${declared_file} must declare exactly one OCIRepository/flux-system patch"
+  die 'the declared FluxInstance must declare exactly one OCIRepository/flux-system patch'
 declared_patch="$(jq -r '.[0].patch' <<<"${declared_patches}")"
 declared_target="$(jq -S -c '.[0].target' <<<"${declared_patches}")"
 declared_verify="$(verify_of_patch <<<"${declared_patch}")" ||

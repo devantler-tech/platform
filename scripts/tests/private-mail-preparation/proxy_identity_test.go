@@ -6,7 +6,7 @@ import (
 )
 
 func TestProxyIdentityKeepsNativeBackendFencedAndProxyCredentialless(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/mail/client-identity/proxy")
+	objects := render(t, "k8s/bases/infrastructure/stalwart/client-identity/proxy")
 	service := mapping(t, object(t, objects, "Service", "private-mail")["spec"])
 	ports := sequence(t, service["ports"])
 	if len(ports) != 1 || mapping(t, ports[0])["port"] != 8080 || mapping(t, ports[0])["targetPort"] != "client-proxy" {
@@ -62,7 +62,7 @@ func TestProxyIdentityKeepsNativeBackendFencedAndProxyCredentialless(t *testing.
 }
 
 func TestMaintainedProxyIsActiveInProduction(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
+	objects := render(t, productionInfrastructure)
 	pod := mapping(t, mapping(t, mapping(t, object(t, objects, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
 	setup := mailContainer(t, objects, "initContainers", "configure")
 	// Production also names the server (TestProductionNamesTheMailServer).

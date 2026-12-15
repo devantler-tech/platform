@@ -10,7 +10,6 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
-readonly flux_instance="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml"
 readonly cert_manager_release="${root_dir}/k8s/bases/infrastructure/controllers/cert-manager/helm-release.yaml"
 readonly admission_verifier="${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/verify-app-images.yaml"
 readonly node_verifier="${root_dir}/talos/cluster/verify-first-party-images.yaml"
@@ -24,15 +23,18 @@ pass() {
   printf 'ok — %s\n' "$1"
 }
 
-for tool in yq jq; do
+for tool in kubectl yq jq; do
   command -v "${tool}" >/dev/null 2>&1 || {
     printf '::error::%s is required to run this contract test.\n' "${tool}" >&2
     exit 64
   }
 done
 
+flux_instance="$(kubectl kustomize "${root_dir}/k8s/clusters/prod/bootstrap/flux-instance")" ||
+  fail 'could not render the production FluxInstance'
+
 kustomize_controller_patch="$({
-  yq -er '.spec.kustomize.patches[] | select(.target.kind == "Deployment" and .target.name == "kustomize-controller") | .patch' "${flux_instance}"
+  yq -er '.spec.kustomize.patches[] | select(.target.kind == "Deployment" and .target.name == "kustomize-controller") | .patch' <<<"${flux_instance}"
 })" || fail 'the kustomize-controller patch is missing'
 readonly kustomize_controller_patch
 [[ "${kustomize_controller_patch}" == *'/spec/template/spec/containers/0/readinessProbe/initialDelaySeconds'* &&
@@ -48,7 +50,7 @@ for controller in kustomize-controller helm-controller notification-controller; 
       .spec.kustomize.patches[] |
       select(.target.kind == "Deployment" and .target.name == strenv(CONTROLLER)) |
       .patch
-    ' "${flux_instance}"
+    ' <<<"${flux_instance}"
   })" || fail "the ${controller} patch is missing"
 
   printf '%s\n' "${controller_patch}" | yq -e '
@@ -68,7 +70,7 @@ yq -e '
    .patch | from_yaml | .[] |
    select(.path == "/spec/replicas" or .path == "/spec/minReadySeconds")] |
   length == 0
-' "${flux_instance}" >/dev/null ||
+' <<<"${flux_instance}" >/dev/null ||
   fail 'source-controller must remain outside the replica and readiness-floor patches'
 pass 'source-controller remains outside the replicated-controller rollout contract'
 

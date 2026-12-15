@@ -52,7 +52,7 @@
 # The SAME defaulting applies to Kustomization, so it needs the same list: the
 # cluster Kustomizations live in flux-system, but every TENANT has its own
 # Kustomization in its own namespace (wedding-app, ascoachingogvaner,
-# github-config, healthchecks, unifi, aws). A bare `kind: Kustomization, name: "*"` would have
+# github-config, healthchecks, unifi, aws, anthropic, cloudflare). A bare `kind: Kustomization, name: "*"` would have
 # watched only flux-system and let a failing tenant reconcile pass silently —
 # exactly the failure mode this alert exists to catch.
 #
@@ -78,10 +78,16 @@ spec:
       namespace: flux-system
     - kind: Kustomization
       name: "*"
+      namespace: anthropic
+    - kind: Kustomization
+      name: "*"
       namespace: ascoachingogvaner
     - kind: Kustomization
       name: "*"
       namespace: aws
+    - kind: Kustomization
+      name: "*"
+      namespace: cloudflare
     - kind: Kustomization
       name: "*"
       namespace: data-product-controller
@@ -192,6 +198,9 @@ spec:
       namespace: reloader
     - kind: HelmRelease
       name: "*"
+      namespace: testkube
+    - kind: HelmRelease
+      name: "*"
       namespace: umami
     - kind: HelmRelease
       name: "*"
@@ -202,6 +211,9 @@ spec:
     - kind: HelmRelease
       name: "*"
       namespace: whoami
+    - kind: OCIRepository
+      name: "*"
+      namespace: anthropic
     - kind: OCIRepository
       name: "*"
       namespace: arc-ksail-analysis
@@ -228,6 +240,9 @@ spec:
       namespace: cert-manager
     - kind: OCIRepository
       name: "*"
+      namespace: cloudflare
+    - kind: OCIRepository
+      name: "*"
       namespace: data-product-controller
     - kind: OCIRepository
       name: "*"
@@ -250,6 +265,12 @@ spec:
     - kind: OCIRepository
       name: "*"
       namespace: ksail-operator
+    - kind: OCIRepository
+      name: "*"
+      namespace: longhorn-system
+    - kind: OCIRepository
+      name: "*"
+      namespace: testkube
     - kind: OCIRepository
       name: "*"
       namespace: unifi

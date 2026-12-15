@@ -25,6 +25,8 @@ type settings struct {
 	AgentAliases         []string `json:"agentAliases,omitempty"`
 	UseForwardedClientIP bool     `json:"useForwardedClientIP,omitempty"`
 	UseProxyClientIP     bool     `json:"useProxyClientIP,omitempty"`
+
+	BookkeeperReceiptRouting bool `json:"bookkeeperReceiptRouting,omitempty"`
 }
 type inputs struct {
 	settings
@@ -53,8 +55,9 @@ type inputs struct {
 	// implicitSubmission serves submission with implicit TLS on 465. Only the
 	// deployment's --hostname flag sets it; without it a stored listener is
 	// removed (implicitSubmissionRemoval).
-	implicitSubmission bool
-	enforceMTASTS      bool
+	implicitSubmission   bool
+	enforceMTASTS        bool
+	portalBookingAccount bool
 }
 
 // senderAuth declares the inbound sender checks. SPF and reverse-IP judge the
@@ -87,6 +90,9 @@ var localPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,31}$`)
 var passwordPattern = regexp.MustCompile(`^[a-zA-Z0-9]{40,128}$`)
 var relayUsernamePattern = regexp.MustCompile(`^AKIA[A-Z0-9]{16}$`)
 
+const portalBookingName = "portal-booking"
+const portalBookingDescription = "Managed portal appointment calendar service"
+
 // validRelayPassword accepts only an SES SMTP password: version byte 4 and a
 // 32-byte signature, Base64 encoded. A raw IAM secret key, or a truncated or
 // wrapped value, would fail authentication only when mail is sent. The decoder
@@ -105,6 +111,12 @@ const relayHost = "email-smtp.eu-central-1.amazonaws.com"
 func render(v inputs) ([]byte, error) {
 	profile, err := schemaFor(v.RuntimeVersion)
 	if err != nil {
+		return nil, errConfiguration
+	}
+	if v.BookkeeperReceiptRouting && !profile.v1 {
+		return nil, errConfiguration
+	}
+	if v.portalBookingAccount && !profile.v1 {
 		return nil, errConfiguration
 	}
 	if v.UseForwardedClientIP && v.UseProxyClientIP {
@@ -129,6 +141,9 @@ func render(v inputs) ([]byte, error) {
 		return nil, errConfiguration
 	}
 	accountNames := []string{v.Maintainer, v.Agent, v.Administrator}
+	if v.portalBookingAccount {
+		accountNames = append(accountNames, portalBookingName)
+	}
 	agentAliases := v.AgentAliases
 	if v.AgentPreviousName != "" {
 		if len(agentAliases) > 1 || (len(agentAliases) == 1 && agentAliases[0] != v.AgentPreviousName) {
@@ -218,6 +233,26 @@ func render(v inputs) ([]byte, error) {
 			newAccounts[item.ref] = item.value
 		}
 	}
+	if v.portalBookingAccount {
+		// Native app passwords are enrolled separately. Neither creation nor
+		// reconciliation provisions a normal password or replaces credentials.
+		booking := map[string]any{
+			"@type": "User", "name": portalBookingName, "domainId": "#domain",
+			"description": portalBookingDescription, "roles": map[string]any{"@type": "User"},
+			"permissions": map[string]any{
+				"@type": "Replace",
+				"enabledPermissions": map[string]bool{
+					"authenticate": true, "jmapPrincipalGetAvailability": true,
+					"davCalPropFind": true, "davCalGet": true, "davCalPut": true, "davCalDelete": true,
+				},
+			},
+		}
+		if id := v.accountIDs[portalBookingName]; id != "" {
+			accountUpdates = append(accountUpdates, map[string]any{"@type": "update", "object": "Account", "id": id, "value": booking})
+		} else {
+			newAccounts["portalBooking"] = booking
+		}
+	}
 	agentID := v.accountIDs[v.Agent]
 	if agentID == "" {
 		agentID = "#agents"
@@ -266,9 +301,14 @@ func render(v inputs) ([]byte, error) {
 		// Implicit-TLS submission (RFC 8314), served on 465.
 		listeners["submissions"] = mailListener(implicitSubmissionListener, "smtp", "0.0.0.0:1465", true)
 	}
+	systemScripts := map[string]any{replyThreadingName: replyThreading()}
+	dataScript := replyThreadingStage()
+	if v.BookkeeperReceiptRouting {
+		systemScripts, dataScript = bookkeeperReceiptRouting(v)
+	}
 	stageData := map[string]any{
 		"addAuthResultsHeader": inbound("true", "false"), "addReceivedHeader": inbound("true", "false"),
-		"addReturnPathHeader": inbound("true", "false"), "script": replyThreadingStage(),
+		"addReturnPathHeader": inbound("true", "false"), "script": dataScript,
 	}
 	senderChecks := senderAuth(inbound, v.mailProxySource != "")
 	// The server signs nothing it sends; Amazon SES signs every relayed message.
@@ -367,7 +407,7 @@ func render(v inputs) ([]byte, error) {
 		// so webmail can attach files and save filters (uploadRule).
 		update("Http", httpSettings(v, profile)),
 		upsert("Application", []string{"description"}, map[string]any{"webadmin": webAdmin}),
-		upsert("SieveSystemScript", []string{"name"}, map[string]any{"reply-threading": replyThreading()}),
+		upsert("SieveSystemScript", []string{"name"}, systemScripts),
 		// Upstream keys these on local port 25; the inbound listener is 1025.
 		update("MtaStageData", stageData),
 		update("MtaStageEhlo", map[string]any{"rejectNonFqdn": inbound("true", "false")}),

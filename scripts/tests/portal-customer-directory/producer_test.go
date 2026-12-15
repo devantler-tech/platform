@@ -30,7 +30,7 @@ func producerFunction(t *testing.T, name string) string {
 
 func producerScript(t *testing.T) string {
 	t.Helper()
-	doc := manifest(t, "k8s/providers/hetzner/apps/customer-identity/cron-job-setup.yaml")
+	doc := manifest(t, "k8s/bases/apps/customer-identity/cron-job-setup.yaml")
 	containers, ok := field(t, doc, "spec", "jobTemplate", "spec", "template", "spec", "containers").([]any)
 	if !ok || len(containers) == 0 {
 		t.Fatal("missing producer containers")
@@ -323,7 +323,7 @@ func TestPortalOperatorSignsInAsItsEmailBesideTheAdministratorsFirstName(t *test
 	if len(declared) != 1 {
 		t.Fatalf("want one administrator username declaration, got %d", len(declared))
 	}
-	doc := manifest(t, "k8s/providers/hetzner/apps/customer-identity/helm-release-zitadel.yaml")
+	doc := manifest(t, "k8s/bases/apps/customer-identity/helm-release-zitadel.yaml")
 	first := field(t, doc, "spec", "values", "zitadel", "configmapConfig", "FirstInstance", "Org", "Human", "UserName")
 	if declared[0][1] != first {
 		t.Fatalf("administrator username %q differs from the FirstInstance username %v", declared[0][1], first)
@@ -627,7 +627,7 @@ connect() {
 }
 
 func TestSetupTokenCoversTheJobDeadline(t *testing.T) {
-	doc := manifest(t, "k8s/providers/hetzner/apps/customer-identity/cron-job-setup.yaml")
+	doc := manifest(t, "k8s/bases/apps/customer-identity/cron-job-setup.yaml")
 	deadline, ok := field(t, doc, "spec", "jobTemplate", "spec", "activeDeadlineSeconds").(int)
 	if !ok {
 		t.Fatal("missing setup Job deadline")

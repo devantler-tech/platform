@@ -91,6 +91,25 @@ func TestClickHouseResumeCanRefreshVerifiedReplacementIdentity(t *testing.T) {
 	}
 }
 
+func TestClickHouseCutoverJournalSeparatesTheWorkflowAndRuntimeSources(t *testing.T) {
+	record := clickHouseCutoverFixture(t)
+	if record.attemptWorkflowSource() != record.AttemptSource {
+		t.Fatal("legacy recovery journal lost its original workflow revision")
+	}
+	record.AttemptDispatchSource = strings.Repeat("e", 40)
+	if record.validate() {
+		t.Fatal("the initial cutover cannot claim a different workflow revision")
+	}
+	record.AttemptRun = "12345678989"
+	if !record.validate() || record.attemptWorkflowSource() != record.AttemptDispatchSource {
+		t.Fatal("the interrupted run must preserve its distinct workflow revision")
+	}
+	record.AttemptDispatchSource = record.AttemptSource
+	if record.validate() {
+		t.Fatal("same-source recovery must use the original journal shape")
+	}
+}
+
 func TestClickHouseCutoverJournalRejectsPhaseSkipsAndIdentityChanges(t *testing.T) {
 	planned := clickHouseCutoverFixture(t)
 	installed := planned

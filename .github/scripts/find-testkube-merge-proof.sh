@@ -3,6 +3,8 @@ set -euo pipefail
 
 [[ "$GITHUB_REPOSITORY" == devantler-tech/platform && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
 
+peer_event=merge_group
+report_label='merge queue report'
 case "$1" in
   webapp)
     workflow=ci.yaml
@@ -17,16 +19,22 @@ case "$1" in
     runtime='Exercise the real binary, persisted dashboards and browser rendering'
     retention='Preserve synthetic native API and browser evidence'
     artifact_prefix='coroot-security-native'
+    if [[ "${GITHUB_EVENT_NAME:-}" == merge_group ]]; then
+      peer_event=push
+      report_label='main report'
+    fi
     ;;
   *) exit 2 ;;
 esac
 
 github_api() { timeout --kill-after=3s 10s gh api "$@"; }
-if runs=$(github_api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=merge_group&head_sha=$GITHUB_SHA&per_page=20"); then
-  run_ids=$(jq -er --arg sha "$GITHUB_SHA" '
+if runs=$(github_api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=$peer_event&head_sha=$GITHUB_SHA&per_page=20"); then
+  run_ids=$(jq -er --arg sha "$GITHUB_SHA" --arg event "$peer_event" '
     .workflow_runs |
-    map(select(.event == "merge_group" and .head_sha == $sha
-      and (.head_branch | startswith("gh-readonly-queue/main/pr-"))))[:5] | .[].id
+    map(select(.event == $event and .head_sha == $sha
+      and (if $event == "merge_group" then
+        (.head_branch // "" | startswith("gh-readonly-queue/main/pr-"))
+      else .head_branch == "main" end)))[:5] | .[].id
   ' <<<"$runs") || run_ids=
   for run_id in $run_ids; do
     [[ "$run_id" =~ ^[1-9][0-9]*$ ]] || continue
@@ -51,8 +59,8 @@ if runs=$(github_api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?
       ' <<<"$artifacts") || continue
       [[ "$artifact_id" =~ ^[1-9][0-9]*$ ]] || continue
       printf 'reusable=true\n' >>"$GITHUB_OUTPUT"
-      printf 'Testkube results for %s are available in the successful [merge queue report](https://github.com/%s/actions/runs/%s/artifacts/%s).\n' \
-        "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$run_id" "$artifact_id" >>"$GITHUB_STEP_SUMMARY"
+      printf 'Testkube results for %s are available in the successful [%s](https://github.com/%s/actions/runs/%s/artifacts/%s).\n' \
+        "$GITHUB_SHA" "$report_label" "$GITHUB_REPOSITORY" "$run_id" "$artifact_id" >>"$GITHUB_STEP_SUMMARY"
       exit 0
     fi
   done

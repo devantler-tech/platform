@@ -4,7 +4,7 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 umami_dir="${root_dir}/k8s/bases/infrastructure/umami"
-infrastructure_flux_kustomization="${root_dir}/k8s/clusters/base/flux-kustomization-infrastructure.yaml"
+infrastructure_flux_kustomization="${root_dir}/k8s/clusters/base/flux-kustomization-infrastructure-deploy.yaml"
 dr_rebuild_workflow="${root_dir}/.github/workflows/dr-rebuild.yaml"
 
 fail() {

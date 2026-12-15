@@ -25,10 +25,10 @@ kind: Kustomization
 #
 # Tenant RGD pilot (#1932 step 3) — opt-in like the apps above. Enabling it has
 # the KRO controller expand ascoachingogvaner's full control-plane skeleton from
-# the one typed declaration in tenant-ascoachingogvaner.yaml (see that file's
+# the one typed declaration in tenants/ascoachingogvaner/tenant.yaml (see that file's
 # header for what to expect without locally-seeded GHCR credentials):
 #   resources:
-#     - tenant-ascoachingogvaner.yaml
+#     - tenants/ascoachingogvaner/
 #
 # WebApp RGD pilot (#1933 pilot migration) — opt-in like the Tenant pilot above.
 # Enabling it has the KRO controller expand a Deployment + Service + HTTPRoute

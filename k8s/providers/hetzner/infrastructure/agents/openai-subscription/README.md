@@ -3,18 +3,18 @@
 Codex in kagent, signed in with the ChatGPT plan and never billed per token (devantler-tech/monorepo#4853,
 ADR 0015). Two Agents, `agentic-engineer-openai-subscription` and `agent-improver-openai-subscription`, share
 one template and the OpenAI providers' harness, `openai` ([harness-openai.yaml](../harness-openai.yaml)), and run
-on their kagent schedules ([agent-schedules](../../../apps/agent-schedules/)). The maintainer chose to run it on
+on their [kagent schedules](../../services/agent-schedules/). The maintainer chose to run it on
 the public repositories too (6 December 2026), although OpenAI's guide for unattended Codex sign-ins is written
 for private automation.
 
-The schedules are paused until the plan's limits have reset. Then they run at the low
-pace of the other providers: the Engineer every three hours at `:35` from 01:35, and the Improver at 03:05 and
-15:05 (Europe/Copenhagen).
+They run at the low pace of the other providers: the Engineer every three hours at `:35` from 01:35, and
+the Improver at 03:05 and 15:05 (Europe/Copenhagen). While the plan's limits are spent, the plan refuses
+the runs and each ends at once.
 
 ## Stop it
 
 Set both schedules' `paused` to `true` in
-[job-schedule-agents.yaml](../../../apps/agent-schedules/job-schedule-agents.yaml), and cancel a run under way
+[job-schedule-agents.yaml](../../services/agent-schedules/job-schedule-agents.yaml), and cancel a run under way
 in kagent's UI. A run cannot start without the sign-in, so ending the sign-in (*End the sign-in*) stops the
 lane too.
 

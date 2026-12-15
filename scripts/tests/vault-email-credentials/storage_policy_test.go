@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -22,7 +21,7 @@ func emailStoragePolicy(t *testing.T) (string, map[string]any) {
 
 // readerPolicyAndRole reads a reader's OpenBao policy and the
 // forProvider of its Kubernetes sign-in role. Both are Crossplane resources
-// that the openbao apps kustomization deploys (monorepo#5328).
+// that Flux deploys from the OpenBao bundles (monorepo#5328).
 func readerPolicyAndRole(t *testing.T, policyName, roleName string) (string, map[string]any) {
 	t.Helper()
 	var policy, roleFile string
@@ -43,7 +42,7 @@ func readerPolicyAndRole(t *testing.T, policyName, roleName string) (string, map
 	if policy == "" || roleFile == "" {
 		t.Fatal("declared reader policy or role is missing")
 	}
-	data, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/providers/hetzner/apps/openbao", roleFile))
+	data, err := os.ReadFile(roleFile)
 	if err != nil {
 		t.Fatal(err)
 	}

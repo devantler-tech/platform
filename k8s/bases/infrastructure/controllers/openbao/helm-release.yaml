@@ -71,6 +71,10 @@ spec:
       # (2026-06-10: openbao-1/2 rescheduled mid-cutover and never unsealed).
       # An uninitialized server exits immediately — on cold bootstrap the
       # vault-config Job owns init and unseals every pod afterwards.
+      # The key goes to `sys/unseal` on stdin (`key=-`, fed by the shell's
+      # builtin printf), so it never appears as a process argument.
+      # `bao operator unseal` cannot do that: it reads a key only from an
+      # argument or a terminal, and takes `-` as the key itself.
       postStart:
         - /bin/sh
         - -ec
@@ -90,7 +94,7 @@ spec:
                 exit 0
               fi
               if echo "$STATUS" | grep -q '"sealed": true'; then
-                bao operator unseal "$UNSEAL_KEY" || true
+                printf '%s' "$UNSEAL_KEY" | bao write sys/unseal key=- || true
               fi
               ATTEMPTS=$((ATTEMPTS - 1))
               sleep 5

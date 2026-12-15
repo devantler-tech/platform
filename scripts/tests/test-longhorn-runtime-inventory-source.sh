@@ -75,6 +75,163 @@ export LONGHORN_V2_OPERATION=observe-fleetdm-mysql-v2 LONGHORN_V2_CONFIRM=observ
 [[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
 printf 'PASS: FleetDM can observe the current main after an unrelated queued change\n'
 git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+
+export LONGHORN_V2_OPERATION=observe-rustfs-v2 LONGHORN_V2_CONFIRM=observe-rustfs-v2
+[[ "$(select_source)" == "$current" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+printf 'PASS: RustFS observation follows an unrelated signed change\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+export LONGHORN_V2_CONFIRM=stage-rustfs-v2
+must_refuse "RustFS observation with an unrelated confirmation"
+
+rustfs_digest=$(printf 'b%.0s' {1..64})
+export LONGHORN_V2_OPERATION=stage-rustfs-v2 LONGHORN_V2_CONFIRM=stage-rustfs-v2:$rustfs_digest
+[[ "$(select_source)" == "$current" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+printf 'PASS: RustFS staging follows an unrelated signed change\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+export LONGHORN_V2_CONFIRM=stage-rustfs-v2:invalid
+must_refuse "RustFS staging without a verified observation digest"
+export LONGHORN_V2_CONFIRM=stage-rustfs-v2:$rustfs_digest
+mkdir -p "$upstream/k8s/bases/infrastructure/substrate"
+printf 'changed RustFS placement\n' >"$upstream/k8s/bases/infrastructure/substrate/storage.yaml"
+git -C "$upstream" add -- k8s/bases/infrastructure/substrate/storage.yaml
+git -C "$upstream" commit -qm change-rustfs-placement
+must_refuse "changed RustFS production inputs"
+export LONGHORN_V2_OPERATION=observe-rustfs-v2 LONGHORN_V2_CONFIRM=observe-rustfs-v2
+must_refuse "RustFS observation after a changed production input"
+git -C "$upstream" rm -q -- k8s/bases/infrastructure/substrate/storage.yaml
+git -C "$upstream" commit -qm restore-rustfs-placement
+current="$(git -C "$upstream" rev-parse HEAD)"
+
+clickhouse_confirmation=resume-coroot-clickhouse-v2:1:$rustfs_digest:12345678901
+export LONGHORN_V2_OPERATION=resume-coroot-clickhouse-v2 LONGHORN_V2_CONFIRM="$clickhouse_confirmation"
+[[ "$(select_source)" == "$current" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+printf 'PASS: ClickHouse recovery follows an unrelated signed change\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+export LONGHORN_V2_CONFIRM=resume-coroot-clickhouse-v2:2:$rustfs_digest:12345678901
+must_refuse "ClickHouse recovery for an unknown ordinal"
+export LONGHORN_V2_CONFIRM="$clickhouse_confirmation"
+mkdir -p "$upstream/k8s/providers/hetzner/infrastructure/coroot"
+printf 'changed ClickHouse placement\n' >"$upstream/k8s/providers/hetzner/infrastructure/coroot/storage.yaml"
+git -C "$upstream" add -- k8s/providers/hetzner/infrastructure/coroot/storage.yaml
+git -C "$upstream" commit -qm change-clickhouse-placement
+must_refuse "changed ClickHouse production inputs"
+git -C "$upstream" rm -q -- k8s/providers/hetzner/infrastructure/coroot/storage.yaml
+git -C "$upstream" commit -qm restore-clickhouse-placement
+current="$(git -C "$upstream" rev-parse HEAD)"
+
+export LONGHORN_V2_OPERATION=retire-unstarted-v2-database-stream LONGHORN_V2_DATABASE=substrate-db
+cleanup_confirmation="retire-unstarted-v2-database-stream:substrate-db:12345678901:$original:3a123456-1111-4444-8444-111111111111"
+export LONGHORN_V2_CONFIRM="$cleanup_confirmation"
+[[ "$(select_source)" == "$current" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+printf 'PASS: unstarted database cleanup follows an unrelated signed change\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+export LONGHORN_V2_CONFIRM=retire-unstarted-v2-database-stream:substrate-db
+must_refuse "unstarted database cleanup without the exact old run and journal identity"
+export LONGHORN_V2_CONFIRM="$cleanup_confirmation"
+mkdir -p "$upstream/k8s/providers/hetzner/infrastructure/controllers/longhorn"
+printf 'changed storage placement\n' >"$upstream/k8s/providers/hetzner/infrastructure/controllers/longhorn/storage.yaml"
+git -C "$upstream" add -- k8s/providers/hetzner/infrastructure/controllers/longhorn/storage.yaml
+git -C "$upstream" commit -qm change-database-storage-input
+must_refuse "unstarted cleanup after a Longhorn placement change"
+git -C "$upstream" rm -q -- k8s/providers/hetzner/infrastructure/controllers/longhorn/storage.yaml
+git -C "$upstream" commit -qm restore-database-storage-input
+current="$(git -C "$upstream" rev-parse HEAD)"
+
+export LONGHORN_V2_OPERATION=observe-v2-database-stream-recovery
+export LONGHORN_V2_CONFIRM=observe-v2-database-stream-recovery:substrate-db
+[[ "$(select_source)" == "$current" ]]
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+mkdir -p "$upstream/k8s/bases/infrastructure/controllers/cloudnative-pg"
+printf 'changed database controller\n' >"$upstream/k8s/bases/infrastructure/controllers/cloudnative-pg/helm-release.yaml"
+git -C "$upstream" add -- k8s/bases/infrastructure/controllers/cloudnative-pg/helm-release.yaml
+git -C "$upstream" commit -qm change-cnpg-controller
+must_refuse "database observation after a CloudNativePG controller change"
+git -C "$upstream" rm -q -- k8s/bases/infrastructure/controllers/cloudnative-pg/helm-release.yaml
+git -C "$upstream" commit -qm restore-cnpg-controller
+current="$(git -C "$upstream" rev-parse HEAD)"
+
+export LONGHORN_V2_OPERATION=backup-v2-database-stream
+export LONGHORN_V2_CONFIRM="backup-v2-database-stream:substrate-db:$rustfs_digest:prod-worker-1"
+[[ "$(select_source)" == "$current" ]]
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+
+cilium_patch=k8s/providers/hetzner/infrastructure/controllers/cilium/patches/enforce-wireguard-strict-mode.yaml
+mkdir -p "$upstream/${cilium_patch%/*}"
+printf 'changed Cilium overlay\n' >"$upstream/$cilium_patch"
+git -C "$upstream" add -- "$cilium_patch"
+git -C "$upstream" commit -qm change-cilium-overlay
+must_refuse "database backup after a production Cilium overlay change"
+git -C "$upstream" rm -q -- "$cilium_patch"
+git -C "$upstream" commit -qm restore-cilium-overlay
+
+mkdir -p "$upstream/k8s/bases/components/longhorn-platform-runtime"
+printf "changed component chart pin\\n" >"$upstream/k8s/bases/components/longhorn-platform-runtime/oci-repository.yaml"
+git -C "$upstream" add -- k8s/bases/components/longhorn-platform-runtime/oci-repository.yaml
+git -C "$upstream" commit -qm change-longhorn-runtime-component
+must_refuse "database backup after a Longhorn runtime component change"
+git -C "$upstream" rm -q -- k8s/bases/components/longhorn-platform-runtime/oci-repository.yaml
+git -C "$upstream" commit -qm restore-longhorn-runtime-component
+current="$(git -C "$upstream" rev-parse HEAD)"
+export LONGHORN_V2_CONFIRM="backup-v2-database-stream:substrate-db:$rustfs_digest:prod-worker-4"
+must_refuse "database backup on an unreviewed host"
+unset LONGHORN_V2_DATABASE
+
+export LONGHORN_V2_OPERATION=observe-retained-v2-capacity LONGHORN_V2_NODE=temporary-v2-1
+export LONGHORN_V2_CONFIRM=observe-retained-v2-capacity:temporary-v2-1
+[[ "$(select_source)" == "$current" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+printf 'PASS: retained disk observation follows an unrelated signed change\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+export LONGHORN_V2_NODE=temporary-v2-2
+must_refuse "retained disk observation for a different node binding"
+export LONGHORN_V2_NODE=temporary-v2-1 LONGHORN_V2_DATABASE=kagent-db
+must_refuse "retained disk observation with an unrelated database"
+unset LONGHORN_V2_DATABASE
+export LONGHORN_V2_CONFIRM=register-retained-v2-capacity:temporary-v2-1
+must_refuse "retained disk observation with the registration confirmation"
+export LONGHORN_V2_OPERATION=register-retained-v2-capacity
+must_refuse "retained disk registration rebinding"
+export LONGHORN_V2_OPERATION=inventory-v1-runtime LONGHORN_V2_CONFIRM=inventory-v1-runtime
+must_refuse "a V1 inventory with a retained disk node selector"
+export LONGHORN_V2_OPERATION=observe-retained-v2-capacity LONGHORN_V2_CONFIRM=observe-retained-v2-capacity:temporary-v2-1
+mkdir -p "$upstream/talos/workers"
+printf 'changed retained worker layout\n' >"$upstream/talos/workers/storage.yaml"
+git -C "$upstream" add -- talos/workers/storage.yaml
+git -C "$upstream" commit -qm change-retained-worker-layout
+must_refuse "retained disk observation after a Talos worker layout change"
+git -C "$upstream" rm -q -- talos/workers/storage.yaml
+git -C "$upstream" commit -qm restore-retained-worker-layout
+unset LONGHORN_V2_NODE
+current="$(git -C "$upstream" rev-parse HEAD)"
+
+export LONGHORN_V2_OPERATION=observe-cnpg-proof-retirement LONGHORN_V2_DATABASE=customer-identity-db
+export LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:customer-identity-db
+[[ "$(select_source)" == "$current" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+printf 'PASS: database proof observation follows an unrelated signed change\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+mkdir -p "$upstream/scripts/resolve-prod-convergence"
+printf 'changed production artifact verifier\n' >"$upstream/scripts/resolve-prod-convergence/input.txt"
+git -C "$upstream" add -- scripts/resolve-prod-convergence/input.txt
+git -C "$upstream" commit -qm change-artifact-verifier
+must_refuse "changed database proof production artifact verifier"
+git -C "$upstream" rm -q -- scripts/resolve-prod-convergence/input.txt
+git -C "$upstream" commit -qm restore-artifact-verifier
+export LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:umami-db
+must_refuse "a database proof confirmation for a different database"
+export LONGHORN_V2_DATABASE=substrate-db LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:substrate-db
+must_refuse "a database that has no isolated retirement proof"
+export LONGHORN_V2_OPERATION=retire-cnpg-proof LONGHORN_V2_DATABASE=customer-identity-db
+retirement_digest=$(printf 'a%.0s' {1..64})
+export LONGHORN_V2_CONFIRM=retire-cnpg-proof:customer-identity-db:$retirement_digest
+must_refuse "a database proof retirement writer"
+unset LONGHORN_V2_DATABASE
+export LONGHORN_V2_OPERATION=observe-fleetdm-mysql-v2 LONGHORN_V2_CONFIRM=observe-fleetdm-mysql-v2
+
 printf 'workerCapacity: 20\n' >"$upstream/ksail.prod.yaml"
 git -C "$upstream" add -- ksail.prod.yaml
 git -C "$upstream" commit -qm capacity-change
@@ -127,6 +284,10 @@ git -C "$upstream" commit -qm library-change
 must_refuse "changed inventory dependencies"
 export LONGHORN_V2_OPERATION=observe-fleetdm-mysql-v2 LONGHORN_V2_CONFIRM=observe-fleetdm-mysql-v2
 must_refuse "changed FleetDM observation dependencies"
+export LONGHORN_V2_OPERATION=observe-cnpg-proof-retirement LONGHORN_V2_DATABASE=wedding-db
+export LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:wedding-db
+must_refuse "changed database proof observation dependencies"
+unset LONGHORN_V2_DATABASE
 export LONGHORN_V2_OPERATION=inventory-v1-runtime LONGHORN_V2_CONFIRM=inventory-v1-runtime
 
 git -C "$upstream" restore --source="$original" internal/runtime/input.txt

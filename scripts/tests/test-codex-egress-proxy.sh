@@ -9,7 +9,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-lane="${root}/k8s/providers/hetzner/infrastructure/agents/codex-subscription"
+infrastructure="${root}/k8s/providers/hetzner/infrastructure"
+lane="${infrastructure}/agents/codex-subscription"
 work="$(mktemp -d)"
 name="codex-egress-test-$$"
 completed=0
@@ -110,7 +111,7 @@ docker cp -q "${work}/server" "${name}-server:/conf"
 docker cp -q "${work}/server" "${name}-other:/conf"
 docker cp -q "${work}/proxy" "${name}-proxy:/etc/codex-egress"
 docker start "${name}-server" "${name}-other" "${name}-proxy" >/dev/null
-client="$(kubectl kustomize "${lane}/probe-v2" |
+client="$(kubectl kustomize "${infrastructure}" |
   yq -o=json -I=0 'select(.kind == "Job" and .metadata.name == "codex-engineer-probe-v2").spec.template.spec.containers[0].image' |
   jq -ser 'select(length == 1 and (.[0] | type) == "string") | .[0]')" ||
   fail 'the V2 probe did not provide exactly one client image'

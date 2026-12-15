@@ -137,6 +137,35 @@ func TestCompletedJoinPlanRejectsUnsafeHold(t *testing.T) {
 	}
 }
 
+// TestPausePatchPreservesEverySemanticPrecondition pins the guarded request
+// independently of the recovery code that submits it.
+func TestPausePatchPreservesEverySemanticPrecondition(t *testing.T) {
+	for _, annotations := range []object{nil, {"keep": "unchanged"}} {
+		cluster := object{"metadata": object{"uid": "cluster-uid", "resourceVersion": "12"}}
+		if annotations != nil {
+			at(cluster, "metadata")["annotations"] = annotations
+		}
+		want := []object{
+			{"op": "test", "path": "/metadata/uid", "value": "cluster-uid"},
+			{"op": "test", "path": "/metadata/resourceVersion", "value": "12"},
+			{"op": "test", "path": "/status/currentPrimary", "value": "stable-primary"},
+			{"op": "test", "path": "/status/targetPrimary", "value": "stable-primary"},
+			{"op": "test", "path": "/spec/instances", "value": float64(3)},
+		}
+		if annotations == nil {
+			want = append(want, object{"op": "add", "path": "/metadata/annotations", "value": object{pauseKey: "disabled"}})
+		} else {
+			want = append(want, object{"op": "test", "path": "/metadata/annotations", "value": annotations}, object{"op": "add", "path": "/metadata/annotations/cnpg.io~1reconciliationLoop", "value": "disabled"})
+		}
+		before, _ := json.Marshal(cluster)
+		got := pausePatch(cluster, "stable-primary")
+		after, _ := json.Marshal(cluster)
+		if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(before, after) {
+			t.Fatal("shared pause patch weakened its preconditions or changed the observed Cluster")
+		}
+	}
+}
+
 // TestPauseAcknowledgmentIsFreshAndBound rejects stale or unrelated controller logs.
 func TestPauseAcknowledgmentIsFreshAndBound(t *testing.T) {
 	for _, failure := range []string{"", "stale", "future", "wrong namespace", "wrong cluster", "wrong context", "wrong message", "missing reconcile", "wrong level", "malformed reconcile", "truncated", "mixed malformed"} {

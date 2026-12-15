@@ -19,7 +19,7 @@ namespaceSelector:
     labels:
       pod-security.devantler.tech/baseline-context: enabled
       pod-security.devantler.tech/baseline-context-controllers: enabled
-  - name: chaos-mesh
+  - name: flux-system
     labels: {}
   # observability, opted in alongside velero. Declared here so the ON-state
   # assertions for the coroot-node-agent fixture are evaluated rather than

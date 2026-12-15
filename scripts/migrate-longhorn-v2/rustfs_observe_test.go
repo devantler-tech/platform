@@ -116,6 +116,35 @@ func TestRustFSSourceObservation(t *testing.T) {
 	}
 }
 
+func TestRustFSProcessBindsThePinnedImage(t *testing.T) {
+	tests := []struct {
+		name    string
+		imageID string
+		want    bool
+	}{
+		{"digest reference", rustFSImageID, true},
+		{"tag and digest reference", "docker.io/" + rustFSImage, true},
+		{"wrong tag", "docker.io/" + rustFSImageRepository + ":other@" + rustFSImageDigest, false},
+		{"wrong digest", "docker.io/" + rustFSImageRepository + "@sha256:" + strings.Repeat("a", 64), false},
+		{"wrong repository", "docker.io/other/rustfs@" + rustFSImageDigest, false},
+	}
+	for _, trial := range tests {
+		t.Run(trial.name, func(t *testing.T) {
+			objects := rustFSServingFixture()
+			original, err := rustFSSourceIdentity(objects)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pod := objects.pods[0]
+			value(pod, "status", "containerStatuses").([]any)[0].(object)["imageID"] = trial.imageID
+			_, err = rustFSSourceIdentity(objects)
+			if (err == nil) != trial.want || (rustFSOriginalContainer(pod, original) != nil) != trial.want {
+				t.Fatalf("unexpected result for image ID %q: %v", trial.imageID, err)
+			}
+		})
+	}
+}
+
 func rustFSFixtureUID(n int) string {
 	return fmt.Sprintf("d253ec5f-d91a-4bb5-b196-%012d", n)
 }
@@ -168,7 +197,8 @@ func rustFSServingFixture() rustFSObjects {
 	valueObject(replicaSet, "metadata")["ownerReferences"] = rustFSFixtureOwner("Deployment", deployment)
 	pod := rustFSObject("v1", "Pod", namespace, "rustfs-6d98-abc1", 3, podSpec(),
 		object{"phase": "Running", "podIP": "10.42.0.12", "conditions": ready, "containerStatuses": []any{
-			object{"name": "rustfs", "ready": true, "containerID": "containerd://c0", "restartCount": float64(0),
+			object{"name": "rustfs", "ready": true, "containerID": "containerd://" + strings.Repeat("c", 64),
+				"imageID": rustFSImageID, "restartCount": float64(0),
 				"state": object{"running": object{"startedAt": "2026-12-04T20:00:00Z"}}},
 		}})
 	valueObject(pod, "metadata")["ownerReferences"] = rustFSFixtureOwner("ReplicaSet", replicaSet)

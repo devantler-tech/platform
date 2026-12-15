@@ -12,6 +12,7 @@ resources:
   - storage-class-longhorn-v2.yaml
   # Velero's intermediate copies only; durable workload classes keep 3 replicas.
   - storage-class-longhorn-backup.yaml
+  - storage-class-longhorn-backup-v2.yaml
   - cilium-network-policy.yaml
   - http-route.yaml
   - pod-disruption-budget-ui.yaml

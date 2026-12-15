@@ -11,7 +11,7 @@ import (
 // same host, or the documents that set up mail apps and the JMAP session would
 // point at different places.
 func TestProductionNamesTheMailServer(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
+	objects := render(t, productionInfrastructure)
 	pod := mapping(t, mapping(t, mapping(t, object(t, objects, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
 	var configure, server map[string]any
 	for _, item := range sequence(t, pod["initContainers"]) {
