@@ -29,10 +29,7 @@ func TestBookkeeperSandboxEnrollmentReplay(t *testing.T) {
 		{name: "lost one-time reply stops issuance", lostReply: true, wantWrites: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			if err := os.Chmod(dir, 0700); err != nil {
-				t.Fatal(err)
-			}
+			dir := filepath.Join(t.TempDir(), "bookkeeper-sandbox-enrollment")
 			path := filepath.Join(dir, bookkeeperEnrollmentFile)
 			var writes atomic.Int32
 			var replay atomic.Bool
@@ -101,6 +98,10 @@ func TestBookkeeperSandboxEnrollmentReplay(t *testing.T) {
 			if (enroll() == nil) != (tc.wantReplay && !tc.delayedRead) {
 				t.Fatal("the initial enrollment returned the wrong verification result")
 			}
+			info, err := os.Lstat(dir)
+			if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+				t.Fatal("enrollment did not create the private staging directory")
+			}
 			before, _ := os.ReadFile(path)
 			replay.Store(true)
 			if (enroll() == nil) != tc.wantReplay || writes.Load() != tc.wantWrites {
@@ -125,5 +126,42 @@ func TestBookkeeperSandboxEnrollmentReplay(t *testing.T) {
 				t.Fatal("replay changed the private enrollment record")
 			}
 		})
+	}
+}
+
+func TestBookkeeperSandboxEnrollmentRefusesUnsafeStaging(t *testing.T) {
+	parent := t.TempDir()
+	target := filepath.Join(parent, "private")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(parent, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(parent, "shared")
+	if err := os.Mkdir(shared, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, 0755); err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+	m := management{client: server.Client(), url: server.URL}
+	for _, path := range []string{link + "/", shared, filepath.Join(parent, "missing-parent", "enrollment")} {
+		if err := m.enrollBookkeeperSandbox(t.Context(), path, "stalwart.example.test", "example.test", "sf3"); err != errConfiguration {
+			t.Fatalf("unsafe staging path received %v", err)
+		}
+	}
+	if requests.Load() != 0 {
+		t.Fatal("enrollment contacted Stalwart before it secured the staging directory")
+	}
+	if info, err := os.Lstat(shared); err != nil || info.Mode().Perm() != 0755 {
+		t.Fatal("enrollment changed permissions on a shared directory")
 	}
 }

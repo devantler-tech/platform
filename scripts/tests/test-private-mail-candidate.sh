@@ -131,8 +131,7 @@ webui=$(jq -er .sha256 "$root/scripts/private-mail-config/webui-v1-pins.json")
 store=native-clients
 mkdir "$scratch/$store"
 native_args=(--web-hostname=stalwart.example.test --webmail-hostname=webmail.example.test)
-mkdir "$scratch/tmp/bookkeeper-enrollment"
-bookkeeper_args=(--bookkeeper-sandbox-mailbox --bookkeeper-sandbox-enrollment-dir=/tmp/bookkeeper-enrollment)
+bookkeeper_args=(--bookkeeper-sandbox-mailbox --bookkeeper-sandbox-enrollment-dir=/var/lib/stalwart/bookkeeper-sandbox-enrollment)
 setup "${native_args[@]}" "${bookkeeper_args[@]}" --portal-booking-account || fail 'local setup for native clients failed'
 grep -Fxq 'BOOKKEEPER_SANDBOX_ENROLLMENT=STAGED' "$scratch/setup.log" || fail 'Bookkeeper enrollment did not verify a credential'
 serve
@@ -141,7 +140,7 @@ agent_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "agents").id'
 owner_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "maintainer").id' <<<"$accounts")
 booking_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "portal-booking").id' <<<"$accounts")
 sandbox_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "bookkeeper-sandbox").id' <<<"$accounts")
-bookkeeper_receipt="$scratch/tmp/bookkeeper-enrollment/bookkeeper-sandbox-mail.json"
+bookkeeper_receipt="$scratch/$store/bookkeeper-sandbox-enrollment/bookkeeper-sandbox-mail.json"
 jq -erj --arg id "$sandbox_id" '
   select(.origin=="https://stalwart.example.test" and .accountId==$id and
     .username=="bookkeeper-sandbox@example.test" and .verified==true) |
@@ -151,7 +150,8 @@ sandbox_jmap() {
   local body
   body=$(jq -nc --argjson calls "$1" '
     {using:["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:stalwart:jmap"],methodCalls:$calls}')
-  client_curl bookkeeper-sandbox "$scratch/tmp/sandbox-app-password" +    --fail --header 'Content-Type: application/json' --data "$body" http://127.0.0.1:8080/jmap
+  client_curl bookkeeper-sandbox "$scratch/tmp/sandbox-app-password" \
+    --fail --header 'Content-Type: application/json' --data "$body" http://127.0.0.1:8080/jmap
 }
 sandbox_boxes=$(jq -nc --arg sandbox "$sandbox_id" --arg owner "$owner_id" '
   [["Mailbox/get",{accountId:$sandbox,properties:["id","role"]},"own"],

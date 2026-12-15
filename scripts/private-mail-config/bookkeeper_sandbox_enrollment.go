@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,8 +34,17 @@ func (m management) enrollBookkeeperSandbox(ctx context.Context, dir, host, doma
 	if !filepath.IsAbs(dir) || !hostnameUnder(host, domain) || len(domain) > 200 || !jmapIDPattern.MatchString(account) {
 		return errConfiguration
 	}
+	dir = filepath.Clean(dir)
+	// The stated parent already exists on the mail volume. Make the private
+	// leaf durable before issuing a password that Stalwart only returns once.
+	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return errConfiguration
+	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+		return errConfiguration
+	}
+	if err := syncDirectory(filepath.Dir(dir)); err != nil {
 		return errConfiguration
 	}
 

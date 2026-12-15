@@ -448,8 +448,10 @@ receipts. The candidate rehearsal checks that company-mailbox access and
 message deletion are refused.
 
 The optional `--bookkeeper-sandbox-enrollment-dir` writes a private receipt
-for one app password while the initializer owns the recovery process. Reuse
-the enrollment directory until the verified receipt has been stored in
+for one app password while the initializer owns the recovery process. The
+initializer creates the private staging directory under its existing parent
+on the mail volume when needed. Reuse the enrollment directory until the
+verified receipt has been stored in
 OpenBao. If the one-time response is lost, reconcile the uniquely labeled
 attempt through the protected recovery procedure before retrying. Connect the
 collector after custody and synthetic fixture delivery have been verified.
