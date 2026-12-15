@@ -6,6 +6,149 @@ metadata:
   name: flux-ownership-handoff
 annotations:
   kustomize.toolkit.fluxcd.io/prune: disabled
+# Keep the selector scoped to the resource kinds participating in this handoff.
 fieldSpecs:
-  - path: metadata/annotations
+  - kind: Deployment
+    group: apps
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: StatefulSet
+    group: apps
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: CronJob
+    group: batch
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: Job
+    group: batch
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: Certificate
+    group: cert-manager.io
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: CiliumNetworkPolicy
+    group: cilium.io
+    version: v2
+    path: metadata/annotations
+    create: true
+  - kind: ExternalSecret
+    group: external-secrets.io
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: SecretStore
+    group: external-secrets.io
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: DNSEndpoint
+    group: externaldns.k8s.io
+    version: v1alpha1
+    path: metadata/annotations
+    create: true
+  - kind: HTTPRoute
+    group: gateway.networking.k8s.io
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: ReferenceGrant
+    group: gateway.networking.k8s.io
+    version: v1beta1
+    path: metadata/annotations
+    create: true
+  - kind: Password
+    group: generators.external-secrets.io
+    version: v1alpha1
+    path: metadata/annotations
+    create: true
+  - kind: AuthBackendRole
+    group: kubernetes.vault.m.upbound.io
+    version: v1alpha1
+    path: metadata/annotations
+    create: true
+  - kind: PodDisruptionBudget
+    group: policy
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: Role
+    group: rbac.authorization.k8s.io
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: RoleBinding
+    group: rbac.authorization.k8s.io
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: StorageClass
+    group: storage.k8s.io
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: ProviderConfig
+    group: umami.m.crossplane.io
+    version: v1alpha1
+    path: metadata/annotations
+    create: true
+  - kind: Team
+    group: umami.m.crossplane.io
+    version: v1alpha1
+    path: metadata/annotations
+    create: true
+  - kind: TeamUser
+    group: umami.m.crossplane.io
+    version: v1alpha1
+    path: metadata/annotations
+    create: true
+  - kind: User
+    group: umami.m.crossplane.io
+    version: v1alpha1
+    path: metadata/annotations
+    create: true
+  - kind: Website
+    group: umami.m.crossplane.io
+    version: v1alpha1
+    path: metadata/annotations
+    create: true
+  - kind: ProviderConfig
+    group: vault.m.upbound.io
+    version: v1beta1
+    path: metadata/annotations
+    create: true
+  - kind: Policy
+    group: vault.vault.m.upbound.io
+    version: v1alpha1
+    path: metadata/annotations
+    create: true
+  - kind: ConfigMap
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: Namespace
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: PersistentVolumeClaim
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: Secret
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: Service
+    version: v1
+    path: metadata/annotations
+    create: true
+  - kind: ServiceAccount
+    version: v1
+    path: metadata/annotations
     create: true
