@@ -260,6 +260,8 @@ func render(v inputs) ([]byte, error) {
 		}
 	}
 	if v.bookkeeperSandboxMailbox {
+		// A protected fixture import supplies this mailbox. Disabling mail
+		// delivery keeps messages sent to its address out of the sandbox.
 		mailbox := map[string]any{
 			"@type": "User", "name": bookkeeperSandboxName, "domainId": "#domain",
 			"description": bookkeeperSandboxDescription, "roles": map[string]any{"@type": "User"},
@@ -269,6 +271,7 @@ func render(v inputs) ([]byte, error) {
 					"authenticate": true, "jmapMailboxGet": true, "jmapEmailQuery": true,
 					"jmapEmailGet": true, "jmapBlobGet": true, "jmapEmailUpdate": true,
 				},
+				"disabledPermissions": map[string]bool{"emailReceive": true},
 			},
 		}
 		if id := v.accountIDs[bookkeeperSandboxName]; id != "" {

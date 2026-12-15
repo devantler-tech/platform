@@ -447,6 +447,10 @@ mailboxes, find and read messages, download attachments, and mark handled
 receipts. The candidate rehearsal checks that company-mailbox access and
 message deletion are refused.
 
+Use a protected fixture import to seed fictional receipts for the development
+collector. The account disables SMTP delivery and the candidate rehearsal
+reads back that policy before importing a fictional message through JMAP.
+
 The optional `--bookkeeper-sandbox-enrollment-dir` writes a private receipt
 for one app password while the initializer owns the recovery process. The
 initializer creates the private staging directory under its existing parent

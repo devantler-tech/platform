@@ -140,6 +140,14 @@ agent_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "agents").id'
 owner_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "maintainer").id' <<<"$accounts")
 booking_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "portal-booking").id' <<<"$accounts")
 sandbox_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "bookkeeper-sandbox").id' <<<"$accounts")
+sandbox_permissions=$(jq -nc --arg id "$sandbox_id" '
+  [["x:Account/get",{ids:[$id],properties:["id","permissions"]},"sandbox-permissions"]]')
+jmap "$sandbox_permissions" | jq -e --arg id "$sandbox_id" '
+  .methodResponses[0] | .[0] == "x:Account/get" and (.[1].list | length == 1 and
+    (.[0] | .id == $id and .permissions."@type" == "Replace" and
+      .permissions.disabledPermissions.emailReceive == true and
+      .permissions.enabledPermissions.emailReceive != true))
+' >/dev/null || fail 'the sandbox mailbox permits incoming mail delivery'
 bookkeeper_receipt="$scratch/$store/bookkeeper-sandbox-enrollment/bookkeeper-sandbox-mail.json"
 jq -erj --arg id "$sandbox_id" '
   select(.origin=="https://stalwart.example.test" and .accountId==$id and

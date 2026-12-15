@@ -32,6 +32,7 @@ func TestBookkeeperSandboxMailboxPlan(t *testing.T) {
 				"authenticate": true, "jmapMailboxGet": true, "jmapEmailQuery": true,
 				"jmapEmailGet": true, "jmapBlobGet": true, "jmapEmailUpdate": true,
 			},
+			"disabledPermissions": map[string]any{"emailReceive": true},
 		},
 	}
 	for _, id := range []string{"", "sandbox-id"} {
