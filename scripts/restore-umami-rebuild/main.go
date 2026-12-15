@@ -25,7 +25,7 @@ type archiveChoice struct {
 	Completed time.Time `json:"completed"`
 }
 
-var noEligibleBackup = errors.New("no Umami backup completed before this rebuild")
+var errNoEligibleBackup = errors.New("no Umami backup completed before this rebuild")
 
 // Select from the native archive catalogue, which survives the loss of
 // Kubernetes Backup resources. Only backups completed before this rebuild may
@@ -55,7 +55,7 @@ func newestBackup(catalogue io.Reader, cutoff time.Time) (archiveChoice, error) 
 		}
 	}
 	if newest.Backup == "" {
-		return archiveChoice{}, noEligibleBackup
+		return archiveChoice{}, errNoEligibleBackup
 	}
 	return newest, nil
 }
@@ -74,11 +74,11 @@ func selectArchive(input io.Reader, cutoff time.Time) (archiveChoice, error) {
 	seen := make(map[string]bool)
 	for _, entry := range archives {
 		if !serverName.MatchString(entry.Server) || seen[entry.Server] {
-			return archiveChoice{}, errors.New("Umami archive server names must be distinct and valid")
+			return archiveChoice{}, errors.New("the Umami archive server names must be distinct and valid")
 		}
 		seen[entry.Server] = true
 		candidate, err := newestBackup(bytes.NewReader(entry.Catalogue), cutoff)
-		if errors.Is(err, noEligibleBackup) {
+		if errors.Is(err, errNoEligibleBackup) {
 			continue
 		}
 		if err != nil {
@@ -96,7 +96,7 @@ func selectArchive(input io.Reader, cutoff time.Time) (archiveChoice, error) {
 		return archiveChoice{}, errors.New("two Umami archive servers have the same latest completion time")
 	}
 	if best.Backup == "" {
-		return archiveChoice{}, noEligibleBackup
+		return archiveChoice{}, errNoEligibleBackup
 	}
 	return best, nil
 }

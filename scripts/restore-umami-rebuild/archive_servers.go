@@ -24,7 +24,6 @@ func connectArchive(source archive) (*s3.Client, func(), error) {
 	if credential == nil {
 		return nil, nil, errors.New("the Umami archive credential pipe is missing")
 	}
-	defer credential.Close()
 	var secret struct {
 		APIVersion string            `json:"apiVersion"`
 		Kind       string            `json:"kind"`
@@ -32,7 +31,11 @@ func connectArchive(source archive) (*s3.Client, func(), error) {
 		Data       map[string][]byte `json:"data"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(credential, 16384))
-	if decoder.Decode(&secret) != nil || !errors.Is(decoder.Decode(new(json.RawMessage)), io.EOF) ||
+	decoded := decoder.Decode(&secret) == nil && errors.Is(decoder.Decode(new(json.RawMessage)), io.EOF)
+	if err := credential.Close(); err != nil {
+		return nil, nil, errors.New("cannot close the Umami archive credential pipe")
+	}
+	if !decoded ||
 		secret.APIVersion != "v1" || secret.Kind != "Secret" || secret.Metadata.Name != archiveSecret || secret.Metadata.Namespace != namespace ||
 		secret.Metadata.DeletionTimestamp != nil || string(secret.Data["REGION"]) != "auto" ||
 		len(secret.Data["ACCESS_KEY_ID"]) == 0 || len(secret.Data["SECRET_ACCESS_KEY"]) == 0 {

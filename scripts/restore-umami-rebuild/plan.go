@@ -95,7 +95,7 @@ func bindArchive(input observation, cutoff time.Time) (archive, error) {
 	if cluster.APIVersion != cnpgAPI || cluster.Kind != "Cluster" || store.APIVersion != archiveAPI || store.Kind != "ObjectStore" ||
 		!validIdentity(cluster.Metadata) || !validIdentity(store.Metadata) || !pgImage.MatchString(cluster.Spec.ImageName) || !capacity.MatchString(cluster.Spec.Storage.Size) ||
 		cluster.Spec.Storage.StorageClass != "longhorn-v2" || len(cluster.Spec.Plugins) != 1 {
-		return archive{}, errors.New("Umami recovery requires the fresh rebuild's database and archive store")
+		return archive{}, errors.New("recovery requires the fresh rebuild's Umami database and archive store")
 	}
 	writer := cluster.Spec.Plugins[0]
 	server := writer.Parameters["serverName"]
@@ -107,7 +107,7 @@ func bindArchive(input observation, cutoff time.Time) (archive, error) {
 	if writer.Name != archivePlugin || !writer.IsWALArchiver || writer.Enabled != nil && !*writer.Enabled || writer.Parameters["barmanObjectName"] != store.Metadata.Name ||
 		!serverName.MatchString(server) || !r2Endpoint.MatchString(conf.EndpointURL) || !r2Path.MatchString(conf.DestinationPath) ||
 		keys.AccessKeyID != (secretKey{archiveSecret, "ACCESS_KEY_ID"}) || keys.SecretAccessKey != (secretKey{archiveSecret, "SECRET_ACCESS_KEY"}) || keys.Region != (secretKey{archiveSecret, "REGION"}) {
-		return archive{}, errors.New("Umami recovery could not bind the reviewed Barman archive")
+		return archive{}, errors.New("cannot bind the reviewed Barman archive for Umami recovery")
 	}
 	return archive{
 		name: store.Metadata.Name, endpoint: conf.EndpointURL, path: conf.DestinationPath, server: server,
