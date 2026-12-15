@@ -9,6 +9,7 @@ import (
 
 const (
 	kubescapeReplayNamespace = "kubescape"
+	kubescapeServingClaim    = "kubescape-storage-v2"
 	kubescapeReplayPrefix    = "lh-kubescape-replay-"
 	kubescapeReplayOwner     = "storage.platform.devantler.tech/kubescape-replay"
 	kubescapeReplayClaim     = "restored-data"

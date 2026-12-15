@@ -1,0 +1,82 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestPrepareKubescapeArchiveReplayRequiresTheWitnessToBracketTheExactBackup(t *testing.T) {
+	archived, backup, helper, verifier, _ := kubescapeReplayAssetsFixture()
+	serving := kubescapeServingStorage{Pod: archived,
+		Claim:  benchmarkResource{Name: kubescapeServingClaim, Namespace: kubescapeReplayNamespace, UID: rustFSFixtureUID(61)},
+		PV:     benchmarkResource{Name: "source-pv", UID: rustFSFixtureUID(62)},
+		Volume: benchmarkResource{Name: "source-pv", Namespace: "longhorn-system", UID: rustFSFixtureUID(63)}}
+	start := time.Date(2026, 12, 16, 2, 0, 0, 0, time.UTC)
+	source := kubescapeQualifiedArchive{Storage: serving, Source: kubescapeReplaySource{Pod: archived, Claim: serving.Claim, Backup: backup},
+		Starts: start, Completes: start.Add(30 * time.Minute), Expires: start.Add(14 * 24 * time.Hour)}
+	capture := func(starts time.Time, receipt rustFSBackupReceipt) kubescapeWitnessCapture {
+		records := map[string]kubescapeScanRecord{}
+		for _, name := range []string{"scan-c", "scan-a", "scan-b"} {
+			records[name] = kubescapeScanRecord{
+				Expected: kubescapeReplaySample{
+					Namespace: kubescapeReplayNamespace, Name: name, UID: rustFSFixtureUID(int(name[len(name)-1])), SpecHash: strings.Repeat("a", 64),
+				},
+				ResourceVersion: "100", Created: start.Add(-2 * time.Hour),
+			}
+		}
+		return kubescapeWitnessCapture{Started: starts, Completed: starts.Add(time.Second),
+			Storage: serving, Backup: receipt, Records: records}
+	}
+	olderBackup := backup
+	olderBackup.Parent = benchmarkResource{Name: "daily-earlier", UID: rustFSFixtureUID(76), Namespace: "velero"}
+	olderBackup.Transfer = benchmarkResource{Name: "earlier-transfer", UID: rustFSFixtureUID(77), Namespace: "velero"}
+	for _, test := range []struct {
+		name  string
+		alter func(before, after *kubescapeWitnessCapture)
+		want  bool
+	}{
+		{name: "both captures agree", want: true},
+		{name: "prior read overlapped the backup", alter: func(before, _ *kubescapeWitnessCapture) { before.Completed = start }},
+		{name: "follow-up read before completion", alter: func(_, after *kubescapeWitnessCapture) { after.Started = source.Completes }},
+		{name: "follow-up after expiry", alter: func(_, after *kubescapeWitnessCapture) { after.Completed = source.Expires }},
+		{name: "prior read already selected the restore source", alter: func(before, _ *kubescapeWitnessCapture) { before.Backup = backup }},
+		{name: "prior read reused the restore transfer", alter: func(before, _ *kubescapeWitnessCapture) { before.Backup.Transfer = backup.Transfer }},
+		{name: "repository changed", alter: func(before, _ *kubescapeWitnessCapture) {
+			before.Backup.RepositorySpec = strings.Repeat("d", 64)
+		}},
+		{name: "wrong transfer", alter: func(_, after *kubescapeWitnessCapture) { after.Backup.Transfer.UID = rustFSFixtureUID(90) }},
+		{name: "volume ownership changed", alter: func(_, after *kubescapeWitnessCapture) { after.Storage.Volume.UID = rustFSFixtureUID(91) }},
+		{name: "changed scan", alter: func(_, after *kubescapeWitnessCapture) {
+			changed := after.Records["scan-a"]
+			changed.Expected.SpecHash = strings.Repeat("e", 64)
+			after.Records["scan-a"] = changed
+		}},
+		{name: "matching content but later scan resource version", alter: func(_, after *kubescapeWitnessCapture) {
+			changed := after.Records["scan-a"]
+			changed.ResourceVersion = "101"
+			after.Records["scan-a"] = changed
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			before := capture(start.Add(-time.Hour), olderBackup)
+			after := capture(start.Add(time.Hour), backup)
+			if test.alter != nil {
+				test.alter(&before, &after)
+			}
+			assets, err := prepareKubescapeArchiveReplay(kubescapeReplayTestRun, source, before, after, helper, verifier, kubescapeReplayTestExecutor)
+			if !test.want {
+				if err == nil {
+					t.Fatal("an incomplete or mismatched witness created restore assets")
+				}
+				return
+			}
+			var records []kubescapeReplaySample
+			if err != nil || json.Unmarshal([]byte(text(assets.Witness, "data", "samples.json")), &records) != nil ||
+				len(records) != 3 || records[0].Name != "scan-a" || records[1].Name != "scan-b" || records[2].Name != "scan-c" {
+				t.Fatalf("the exact backup did not produce the deterministic verifier input: %v", err)
+			}
+		})
+	}
+}

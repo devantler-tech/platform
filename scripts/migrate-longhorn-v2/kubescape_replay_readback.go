@@ -29,7 +29,7 @@ func qualifyKubescapeReplayReadback(run string, source kubescapeReplaySource, id
 ) (benchmarkResource, error) {
 	var zero benchmarkResource
 	ns := kubescapeReplayPrefix + run
-	if !validCanonicalRunID(run) || !stageResourceMatches(source.Claim, "kubescape-storage-v2", kubescapeReplayNamespace) ||
+	if !validCanonicalRunID(run) || !stageResourceMatches(source.Claim, kubescapeServingClaim, kubescapeReplayNamespace) ||
 		!stageResourceMatches(source.Pod, source.Pod.Name, kubescapeReplayNamespace) ||
 		!kubescapeArchivedPodName.MatchString(source.Pod.Name) ||
 		!stageResourceMatches(ids.Restore, ns, "velero") || !stageResourceMatches(ids.Pod, source.Pod.Name, ns) ||

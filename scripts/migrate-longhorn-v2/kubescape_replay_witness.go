@@ -1,0 +1,68 @@
+package main
+
+import (
+	"errors"
+	"slices"
+	"time"
+)
+
+var errKubescapeArchiveWitness = errors.New("the exact backup has no matching before-and-after Kubescape scan witness")
+
+type kubescapeScanRecord struct {
+	Expected        kubescapeReplaySample
+	ResourceVersion string
+	Created         time.Time
+}
+
+// Each capture records the native serving graph, the current independent
+// backup receipt, and two matching application reads in its time window.
+type kubescapeWitnessCapture struct {
+	Started, Completed time.Time
+	Storage            kubescapeServingStorage
+	Backup             rustFSBackupReceipt
+	Records            map[string]kubescapeScanRecord
+}
+
+func prepareKubescapeArchiveReplay(run string, source kubescapeQualifiedArchive,
+	before, after kubescapeWitnessCapture, helper, verifier, executor string,
+) (kubescapeReplayAssets, error) {
+	samples, err := bindKubescapeArchiveWitness(source, before, after)
+	if err != nil {
+		return kubescapeReplayAssets{}, err
+	}
+	return makeKubescapeReplayAssets(run, source.Source.Pod, source.Source.Backup, helper, verifier, executor, samples)
+}
+
+func bindKubescapeArchiveWitness(source kubescapeQualifiedArchive, before, after kubescapeWitnessCapture) ([]kubescapeReplaySample, error) {
+	backup := source.Source.Backup
+	if !backup.valid() || !before.Backup.valid() ||
+		before.Storage != source.Storage || after.Storage != source.Storage ||
+		source.Source.Claim != source.Storage.Claim || source.Source.Pod != source.Storage.Pod ||
+		before.Backup.Parent.UID == backup.Parent.UID || before.Backup.Transfer.UID == backup.Transfer.UID || after.Backup != backup ||
+		before.Backup.Location != backup.Location || before.Backup.LocationSpec != backup.LocationSpec ||
+		before.Backup.Repository != backup.Repository || before.Backup.RepositorySpec != backup.RepositorySpec ||
+		before.Started.IsZero() || !before.Started.Before(before.Completed) || !before.Completed.Before(source.Starts) ||
+		!source.Starts.Before(source.Completes) || !source.Completes.Before(after.Started) ||
+		!after.Started.Before(after.Completed) || !after.Completed.Before(source.Expires) ||
+		len(before.Records) < 3 || len(before.Records) > 8 || len(before.Records) != len(after.Records) {
+		return nil, errKubescapeArchiveWitness
+	}
+
+	keys := make([]string, 0, len(before.Records))
+	for key, earlier := range before.Records {
+		later := after.Records[key]
+		if earlier.Expected.Name != key || earlier.Expected.Namespace != kubescapeReplayNamespace ||
+			earlier.ResourceVersion == "" || earlier.Created.IsZero() || !earlier.Created.Before(before.Started) ||
+			earlier.Expected != later.Expected || !earlier.Created.Equal(later.Created) ||
+			earlier.ResourceVersion != later.ResourceVersion {
+			return nil, errKubescapeArchiveWitness
+		}
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	samples := make([]kubescapeReplaySample, 0, len(keys))
+	for _, key := range keys {
+		samples = append(samples, before.Records[key].Expected)
+	}
+	return samples, nil
+}
