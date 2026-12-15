@@ -1,0 +1,129 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+)
+
+func TestBookkeeperSandboxEnrollmentReplay(t *testing.T) {
+	const account = "sf3"
+	for _, tc := range []struct {
+		name        string
+		existing    bool
+		lostReply   bool
+		delayedRead bool
+		wantWrites  int32
+		wantReplay  bool
+	}{
+		{name: "verified receipt is retained", wantWrites: 1, wantReplay: true},
+		{name: "readback resumes the issued credential", delayedRead: true, wantWrites: 1, wantReplay: true},
+		{name: "unrelated existing credential is retained", existing: true},
+		{name: "lost one-time reply stops issuance", lostReply: true, wantWrites: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Chmod(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, bookkeeperEnrollmentFile)
+			var writes atomic.Int32
+			var replay atomic.Bool
+			var mu sync.Mutex
+			var description string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				var request struct {
+					MethodCalls [][]json.RawMessage `json:"methodCalls"`
+				}
+				if r.URL.Path != "/jmap" || json.NewDecoder(r.Body).Decode(&request) != nil ||
+					len(request.MethodCalls) != 1 || len(request.MethodCalls[0]) != 3 {
+					t.Error("unexpected enrollment request")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				var method, tag string
+				var args map[string]any
+				call := request.MethodCalls[0]
+				if json.Unmarshal(call[0], &method) != nil || json.Unmarshal(call[1], &args) != nil ||
+					json.Unmarshal(call[2], &tag) != nil || args["accountId"] != account {
+					t.Error("enrollment did not stay on the sandbox account")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				result := map[string]any{"accountId": account}
+				switch method {
+				case "x:AppPassword/get":
+					list := []map[string]string{}
+					switch {
+					case tc.existing:
+						list = append(list, map[string]string{"id": "off2", "description": "Existing application"})
+					case writes.Load() != 0 && (!tc.delayedRead || replay.Load()):
+						list = append(list, map[string]string{"id": "ap2", "description": description})
+					}
+					result["list"], result["notFound"] = list, []string{}
+				case "x:AppPassword/set":
+					create, _ := args["create"].(map[string]any)
+					credential, _ := create["bookkeeper"].(map[string]any)
+					permission, _ := credential["permissions"].(map[string]any)
+					description, _ = credential["description"].(string)
+					if token, ok := strings.CutPrefix(description, bookkeeperCredentialDescription+" "); !ok || !enrollmentAttemptToken.MatchString(token) || permission["@type"] != "Inherit" || len(args) != 2 || len(create) != 1 {
+						t.Error("issuance was not bound to one managed sandbox credential")
+					}
+					writes.Add(1)
+					if tc.lostReply {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					result["created"] = map[string]map[string]string{
+						"bookkeeper": {"id": "ap2", "secret": "app_synthetic_receipt"},
+					}
+				default:
+					t.Error("unexpected enrollment method")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": [][]any{{method, result, tag}}})
+			}))
+			defer server.Close()
+			m := management{client: server.Client(), url: server.URL}
+			enroll := func() error {
+				return m.enrollBookkeeperSandbox(t.Context(), dir, "stalwart.example.test", "example.test", account)
+			}
+			if (enroll() == nil) != (tc.wantReplay && !tc.delayedRead) {
+				t.Fatal("the initial enrollment returned the wrong verification result")
+			}
+			before, _ := os.ReadFile(path)
+			replay.Store(true)
+			if (enroll() == nil) != tc.wantReplay || writes.Load() != tc.wantWrites {
+				t.Fatalf("replay did not preserve the expected issuance count, got %d", writes.Load())
+			}
+			after, err := os.ReadFile(path)
+			if tc.existing {
+				if !os.IsNotExist(err) {
+					t.Fatal("a pre-existing credential caused a new enrollment record")
+				}
+				return
+			}
+			var receipt bookkeeperEnrollmentReceipt
+			if err != nil || json.Unmarshal(after, &receipt) != nil || receipt.Verified != tc.wantReplay {
+				t.Fatal("the private receipt did not record the correct verification state")
+			}
+			if tc.wantReplay && (receipt.Username != "bookkeeper-sandbox@example.test" || receipt.AccountID != account ||
+				receipt.Origin != "https://stalwart.example.test" || receipt.Password != "app_synthetic_receipt") {
+				t.Fatal("the receipt was not bound to the exact sandbox credential")
+			}
+			if !tc.delayedRead && !bytes.Equal(before, after) {
+				t.Fatal("replay changed the private enrollment record")
+			}
+		})
+	}
+}

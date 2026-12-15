@@ -445,9 +445,14 @@ The initializer can declare an isolated Bookkeeper mailbox with
 `--bookkeeper-sandbox-mailbox`. Its permission set lets Bookkeeper list
 mailboxes, find and read messages, download attachments, and mark handled
 receipts. The candidate rehearsal checks that company-mailbox access and
-message deletion are refused. Enroll a dedicated app password and seed
-synthetic fixtures through the reviewed development procedure before
-connecting the collector.
+message deletion are refused.
+
+The optional `--bookkeeper-sandbox-enrollment-dir` writes a private receipt
+for one app password while the initializer owns the recovery process. Reuse
+the enrollment directory until the verified receipt has been stored in
+OpenBao. If the one-time response is lost, reconcile the uniquely labeled
+attempt through the protected recovery procedure before retrying. Connect the
+collector after custody and synthetic fixture delivery have been verified.
 
 ## Recover portal booking enrollment
 

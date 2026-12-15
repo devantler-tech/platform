@@ -131,17 +131,22 @@ webui=$(jq -er .sha256 "$root/scripts/private-mail-config/webui-v1-pins.json")
 store=native-clients
 mkdir "$scratch/$store"
 native_args=(--web-hostname=stalwart.example.test --webmail-hostname=webmail.example.test)
-setup "${native_args[@]}" --portal-booking-account --bookkeeper-sandbox-mailbox || fail 'local setup for native clients failed'
+mkdir "$scratch/tmp/bookkeeper-enrollment"
+bookkeeper_args=(--bookkeeper-sandbox-mailbox --bookkeeper-sandbox-enrollment-dir=/tmp/bookkeeper-enrollment)
+setup "${native_args[@]}" "${bookkeeper_args[@]}" --portal-booking-account || fail 'local setup for native clients failed'
+grep -Fxq 'BOOKKEEPER_SANDBOX_ENROLLMENT=STAGED' "$scratch/setup.log" || fail 'Bookkeeper enrollment did not verify a credential'
 serve
 accounts=$(jmap '[["x:Account/query",{},"ids"],["x:Account/get",{"#ids":{"resultOf":"ids","name":"x:Account/query","path":"/ids"},"properties":["name"]},"accounts"]]')
 agent_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "agents").id' <<<"$accounts")
 owner_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "maintainer").id' <<<"$accounts")
 booking_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "portal-booking").id' <<<"$accounts")
 sandbox_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "bookkeeper-sandbox").id' <<<"$accounts")
-sandbox_credential=$(jq -nc --arg id "$sandbox_id" '
-  [["x:AppPassword/set",{accountId:$id,create:{app:{description:"Bookkeeper fixture",permissions:{"@type":"Inherit"}}}},"app"]]')
-jmap "$sandbox_credential" |
-  jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/sandbox-app-password"
+bookkeeper_receipt="$scratch/tmp/bookkeeper-enrollment/bookkeeper-sandbox-mail.json"
+jq -erj --arg id "$sandbox_id" '
+  select(.origin=="https://stalwart.example.test" and .accountId==$id and
+    .username=="bookkeeper-sandbox@example.test" and .verified==true) |
+  .password | select(startswith("app_"))
+' "$bookkeeper_receipt" >"$scratch/tmp/sandbox-app-password"
 sandbox_jmap() {
   local body
   body=$(jq -nc --argjson calls "$1" '
@@ -207,10 +212,13 @@ printf '%s' "$calendar_id" >"$scratch/inputs/portal-booking-source-calendar"
 printf '%s' 2026-01-19T02:00:00Z >"$scratch/inputs/portal-booking-proof-start"
 mkdir "$scratch/tmp/booking-enrollment"
 stop
-setup "${native_args[@]}" --portal-booking-account --bookkeeper-sandbox-mailbox --oidc-issuer=https://dex.example.test \
+setup "${native_args[@]}" "${bookkeeper_args[@]}" --portal-booking-account --oidc-issuer=https://dex.example.test \
   --portal-booking-availability --portal-booking-enrollment-dir=/tmp/booking-enrollment ||
   fail 'OIDC cutover and calendar enrollment for native clients failed'
 grep -Fxq 'PORTAL_BOOKING_ENROLLMENT=STAGED' "$scratch/setup.log" || fail 'native booking enrollment did not stage a credential'
+grep -Fxq 'BOOKKEEPER_SANDBOX_ENROLLMENT=STAGED' "$scratch/setup.log" || fail 'Bookkeeper enrollment did not verify its existing credential'
+jq -erj '.password' "$bookkeeper_receipt" | cmp -s - "$scratch/tmp/sandbox-app-password" ||
+  fail 'Bookkeeper enrollment replaced a credential during replay'
 jq -erj --arg owner "$owner_id" --arg booking "$booking_id" '
   select(.origin=="https://stalwart.example.test" and .accountId==$booking and .principalId==$owner and
     .accessProofStart=="2026-01-19T02:00:00Z" and .accessProofEnd=="2026-01-19T02:15:00Z") |

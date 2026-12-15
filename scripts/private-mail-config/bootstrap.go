@@ -31,6 +31,7 @@ type bootstrapRuntime struct {
 	portalBookingAvailability          *bool
 	portalBookingEnrollmentDir         string
 	portalBookingEnrollmentWritten     *bool
+	bookkeeperEnrollment               *bookkeeperEnrollmentRun
 	names                              deploymentNames
 }
 
@@ -47,8 +48,10 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	names.register(f)
 	bookingAvailability := f.Bool("portal-booking-availability", false, "share free/busy and prove access to the selected booking calendar")
 	bookingEnrollment := f.String("portal-booking-enrollment-dir", "", "private staging directory for a new portal credential")
+	bookkeeperEnrollmentDir := f.String("bookkeeper-sandbox-enrollment-dir", "", "private staging directory for a Bookkeeper sandbox credential")
 	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*dir) ||
-		(*bookingEnrollment != "" && (!*bookingAvailability || !filepath.IsAbs(*bookingEnrollment))) {
+		(*bookingEnrollment != "" && (!*bookingAvailability || !filepath.IsAbs(*bookingEnrollment))) ||
+		(*bookkeeperEnrollmentDir != "" && (!names.bookkeeperSandboxMailbox || !filepath.IsAbs(*bookkeeperEnrollmentDir))) {
 		_, _ = fmt.Fprintln(log, "Email bootstrap refused invalid arguments.")
 		return 2
 	}
@@ -61,12 +64,17 @@ func bootstrapCommand(args []string, log io.Writer) int {
 		bookingAvailabilityVerified = new(bool)
 	}
 	var bookingEnrollmentWritten bool
+	var bookkeeperEnrollment *bookkeeperEnrollmentRun
+	if *bookkeeperEnrollmentDir != "" {
+		bookkeeperEnrollment = &bookkeeperEnrollmentRun{dir: *bookkeeperEnrollmentDir}
+	}
 	runtime := bootstrapRuntime{
 		server: "/usr/local/bin/stalwart", cli: "/usr/local/bin/stalwart-cli", url: "http://127.0.0.1:" + bootstrapRecoveryPort,
 		dataDir: "/var/lib/stalwart", serverArgs: []string{"--config", "/etc/stalwart/config.json"},
 		startup: 2 * time.Minute, shutdown: 30 * time.Second,
 		proxyClientIP: proxy.value, mailProxySource: mailProxy.value, names: names, portalBookingAvailability: bookingAvailabilityVerified,
 		portalBookingEnrollmentDir: *bookingEnrollment, portalBookingEnrollmentWritten: &bookingEnrollmentWritten,
+		bookkeeperEnrollment: bookkeeperEnrollment,
 	}
 	if err := bootstrap(ctx, *dir, runtime); err != nil {
 		_, _ = fmt.Fprintln(log, "Email bootstrap failed; serving must remain stopped.", err)
@@ -87,6 +95,15 @@ func bootstrapCommand(args []string, log io.Writer) int {
 			verdict = "STAGED"
 		}
 		if _, err := fmt.Fprintf(log, "PORTAL_BOOKING_ENROLLMENT=%s\n", verdict); err != nil {
+			return 2
+		}
+	}
+	if bookkeeperEnrollment != nil {
+		verdict := "UNVERIFIED"
+		if bookkeeperEnrollment.staged {
+			verdict = "STAGED"
+		}
+		if _, err := fmt.Fprintf(log, "BOOKKEEPER_SANDBOX_ENROLLMENT=%s\n", verdict); err != nil {
 			return 2
 		}
 	}
@@ -250,7 +267,7 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 	}
 	// The initial plan denies every upload when there is no verified account ID.
 	// Bind the newly created maintainer before the first normal server starts.
-	if creatingMaintainer || bookingCalendar != "" {
+	if creatingMaintainer || bookingCalendar != "" || runtime.bookkeeperEnrollment != nil {
 		accounts, _, err := managedAccountIDs(inventory, v)
 		if err != nil {
 			return errConfiguration
@@ -270,6 +287,10 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 				*runtime.portalBookingEnrollmentWritten = m.enrollPortalBooking(ctx, runtime.portalBookingEnrollmentDir,
 					v.webHostname, v.Domain, owner, booking, bookingProofStart) == nil
 			}
+		}
+		if enrollment := runtime.bookkeeperEnrollment; enrollment != nil && v.bookkeeperSandboxMailbox {
+			enrollment.staged = m.enrollBookkeeperSandbox(ctx, enrollment.dir, v.webHostname, v.Domain,
+				accounts[bookkeeperSandboxName]) == nil
 		}
 	}
 	// A successful configuration cannot mask an early child exit or a forced

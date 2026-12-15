@@ -1,0 +1,114 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const bookkeeperEnrollmentFile = "bookkeeper-sandbox-mail.json"
+const bookkeeperCredentialDescription = "Managed Bookkeeper sandbox connection"
+
+type bookkeeperEnrollmentRun struct {
+	dir    string
+	staged bool
+}
+
+type bookkeeperEnrollmentReceipt struct {
+	Origin       string `json:"origin"`
+	AccountID    string `json:"accountId"`
+	Username     string `json:"username"`
+	Description  string `json:"description"`
+	CredentialID string `json:"credentialId,omitempty"`
+	Password     string `json:"password,omitempty"`
+	Verified     bool   `json:"verified"`
+}
+
+// enrollBookkeeperSandbox runs under the mail-store lock with the loopback
+// recovery administrator. Only a verified receipt can be sent to custody.
+func (m management) enrollBookkeeperSandbox(ctx context.Context, dir, host, domain, account string) error {
+	if !filepath.IsAbs(dir) || !hostnameUnder(host, domain) || len(domain) > 200 || !jmapIDPattern.MatchString(account) {
+		return errConfiguration
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+		return errConfiguration
+	}
+
+	binding := bookkeeperEnrollmentReceipt{
+		Origin: "https://" + host, AccountID: account, Username: bookkeeperSandboxName + "@" + domain,
+	}
+	receipt, err := readBookkeeperEnrollment(dir, binding)
+	if err != nil {
+		return err
+	}
+	credentials, err := m.managedAppPasswords(ctx, account)
+	if err != nil {
+		return err
+	}
+
+	path := filepath.Join(dir, bookkeeperEnrollmentFile)
+	if receipt.CredentialID == "" {
+		// If issuance succeeded but the one-time response was lost, preserve
+		// that credential and refuse a second issuance.
+		if len(credentials) != 0 {
+			return errConfiguration
+		}
+		if receipt.Description == "" {
+			receipt.Description = bookkeeperCredentialDescription + " " + rand.Text()
+			if err := writePrivateEnrollment(path, receipt, false); err != nil {
+				return err
+			}
+		}
+		id, secret, err := m.createManagedAppPassword(ctx, account, "bookkeeper", receipt.Description)
+		if err != nil {
+			return err
+		}
+		receipt.CredentialID, receipt.Password = id, secret
+		if err := writePrivateEnrollment(path, receipt, true); err != nil {
+			return err
+		}
+		credentials, err = m.managedAppPasswords(ctx, account)
+		if err != nil {
+			return err
+		}
+	}
+	if len(credentials) != 1 {
+		return errConfiguration
+	}
+	record, _ := credentials[0].(map[string]any)
+	if record["id"] != receipt.CredentialID || record["description"] != receipt.Description || record["secret"] != nil {
+		return errConfiguration
+	}
+	if receipt.Verified {
+		return nil
+	}
+	receipt.Verified = true
+	return writePrivateEnrollment(path, receipt, true)
+}
+
+func readBookkeeperEnrollment(dir string, binding bookkeeperEnrollmentReceipt) (bookkeeperEnrollmentReceipt, error) {
+	info, err := os.Lstat(filepath.Join(dir, bookkeeperEnrollmentFile))
+	if os.IsNotExist(err) {
+		return binding, nil
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return bookkeeperEnrollmentReceipt{}, errConfiguration
+	}
+	raw, err := privateInput(dir, bookkeeperEnrollmentFile, 4096)
+	var receipt bookkeeperEnrollmentReceipt
+	if err != nil || json.Unmarshal(raw, &receipt) != nil {
+		return bookkeeperEnrollmentReceipt{}, errConfiguration
+	}
+	token, matches := strings.CutPrefix(receipt.Description, bookkeeperCredentialDescription+" ")
+	if !matches || !enrollmentAttemptToken.MatchString(token) || receipt.Origin != binding.Origin ||
+		receipt.AccountID != binding.AccountID || receipt.Username != binding.Username ||
+		receipt.CredentialID == "" && (receipt.Password != "" || receipt.Verified) ||
+		receipt.CredentialID != "" && (!jmapIDPattern.MatchString(receipt.CredentialID) || !managedAppPassword.MatchString(receipt.Password)) {
+		return bookkeeperEnrollmentReceipt{}, errConfiguration
+	}
+	return receipt, nil
+}
