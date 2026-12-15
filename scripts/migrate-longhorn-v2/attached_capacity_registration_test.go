@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -30,6 +33,62 @@ func TestAttachedRegistrationRequiresTheCompletedPreparationHandoff(t *testing.T
 			t.Fatalf("the registration accepted a changed %s", field)
 		}
 		env[field] = original
+	}
+	t.Run("enable consumes the separate protected registration", func(t *testing.T) {
+		env["LONGHORN_V2_OPERATION"] = enableAttachedV2Capacity
+		env["LONGHORN_V2_CONFIRM"] = "enable-attached-v2-capacity:temporary-v1-1:123:" + source
+		run, revision, err := authorizeAttachedScheduling(get)
+		if err != nil || run != "123" || revision != source {
+			t.Fatal("the exact registration did not authorize scheduling", err)
+		}
+		env["LONGHORN_V2_CONFIRM"] += ":" + digest
+		if _, _, err := authorizeAttachedScheduling(get); err == nil {
+			t.Fatal("the scheduling step accepted preparation confirmation syntax")
+		}
+	})
+}
+
+func TestAttachedSchedulingRollbackOnlyClosesTheOwningRunsDisk(t *testing.T) {
+	const ourRun, otherRun = "123:our-source", "456:other-source"
+	cause := errors.New("the current recovery placement changed")
+	for _, owner := range []string{ourRun, otherRun} {
+		t.Run(owner, func(t *testing.T) {
+			writes := 0
+			state := reserveEnabled
+			node := object{"metadata": object{"name": "worker", "uid": "the-worker-uid", "resourceVersion": "41",
+				"annotations": object{attachedSchedulingOwner: owner}}}
+			a := temporaryV2Activation{c: client{context: "admin@prod",
+				run: func(ctx context.Context, payload []byte, program string, args ...string) ([]byte, error) {
+					if ctx.Err() != nil || program != "kubectl" || len(args) < 6 ||
+						args[2] != "patch" || args[3] != "nodes.longhorn.io" || args[4] != "worker" {
+						t.Fatal("rollback escaped the selected Longhorn node")
+					}
+					var operations []object
+					if json.Unmarshal(payload, &operations) != nil || len(operations) != 5 ||
+						text(operations[2], "path") != "/metadata/annotations/storage.platform.devantler.tech~1longhorn-v2-attached-scheduling" ||
+						text(operations[2], "value") != ourRun || text(operations[4], "path") != "/spec/disks/longhorn-v2-attached/allowScheduling" ||
+						value(operations[4], "value") != false {
+						t.Fatal("rollback lost the owning run or precise scheduling change")
+					}
+					writes++
+					state = reserveHeld
+					return nil, nil
+				}}}
+			ctx, stop := context.WithCancel(t.Context())
+			stop()
+			err := a.rollbackAttachedScheduling(ctx, func(context.Context) (object, reserveState, error) {
+				return node, state, nil
+			}, ourRun, cause)
+			if !errors.Is(err, cause) {
+				t.Fatal("rollback lost the original hold reason")
+			}
+			if owner == ourRun && (writes != 1 || state != reserveHeld) {
+				t.Fatal("the owning run's scheduling flag remained open")
+			}
+			if owner == otherRun && (writes != 0 || state != reserveEnabled || !errors.Is(err, errReadinessTerminal)) {
+				t.Fatal("rollback touched another run's scheduling flag")
+			}
+		})
 	}
 }
 

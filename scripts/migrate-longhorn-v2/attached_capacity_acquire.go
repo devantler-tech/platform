@@ -123,6 +123,9 @@ func (a temporaryV2Activation) acquireAttachedCapacity(ctx context.Context, tran
 	if !found || !valid || binding.Selection != selection {
 		return errAttachedCapacityAcquisition
 	}
+	if err := a.confirmAttachedCapacityShortfall(ctx, storage, binding); err != nil {
+		return err
+	}
 	name := attachedCapacityIntentName(selection)
 	plan := attachedRawDiskPlan{Run: a.owner, Source: a.source, ServerID: server, SizeGB: attachedCapacityGB, Temporary: &binding}
 	if err := verifyAttachedCapacityOffer(ctx, transport, token, name, binding.Name, server); err != nil {
@@ -164,6 +167,9 @@ func (a temporaryV2Activation) acquireAttachedCapacity(ctx context.Context, tran
 	if err != nil || latest != release || sourceCurrent(ctx, a.c.run, a.source) != nil {
 		return errAttachedCapacityAcquisition
 	}
+	if err := a.confirmAttachedCapacityShortfall(ctx, current, binding); err != nil {
+		return err
+	}
 	// Once the intent exists, this is the only provider write. A timeout,
 	// cancellation or uncertain outcome leaves the intent intact for readback.
 	plan.VolumeID, err = createAttachedProviderVolume(ctx, transport, token, name, plan)
@@ -182,6 +188,53 @@ func (a temporaryV2Activation) acquireAttachedCapacity(ctx context.Context, tran
 		return errAttachedCapacityAcquisition
 	}
 	return nil
+}
+
+// A replica needs one eligible disk on its worker. Recheck that the existing
+// primary still cannot support the planned recovery before incurring spend.
+func (a temporaryV2Activation) confirmAttachedCapacityShortfall(ctx context.Context,
+	qualified cnpgStorageEnvironment, worker temporaryV2Binding) error {
+	var primary cnpgRecoveryDiskBinding
+	for _, disk := range qualified.Disks {
+		if disk.Selection == worker.Selection && disk.DiskName == "" {
+			primary = disk
+		}
+	}
+	node, err := a.c.get(ctx, "nodes.longhorn.io", "longhorn-system", worker.Name, false)
+	if err != nil || primary.Node != worker.Name || primary.NodeUID != worker.LonghornUID ||
+		!attachedCapacityShortfall(node, primary) {
+		return errors.New("the temporary worker's need for additional capacity is unverified")
+	}
+	return nil
+}
+
+func attachedCapacityShortfall(node object, primary cnpgRecoveryDiskBinding) bool {
+	if !recoveredNativeObject(node, "longhorn.io/v1beta2", "Node", "longhorn-system") ||
+		text(node, "metadata", "name") != primary.Node || text(node, "metadata", "uid") != primary.NodeUID ||
+		primary.DiskUUID == "" || primary.InstanceManager == "" {
+		return false
+	}
+	spec := valueObject(node, "spec", "disks", "longhorn-v2")
+	status := valueObject(node, "status", "diskStatus", "longhorn-v2")
+	if !reviewedBlockDisk(spec, valueObject(blockDisksFor(temporaryRawID(primary.Selection)), "longhorn-v2")) ||
+		text(status, "diskUUID") != primary.DiskUUID || text(status, "instanceManagerName") != primary.InstanceManager ||
+		text(status, "diskPath") != text(spec, "path") || text(status, "diskType") != "block" ||
+		text(status, "diskDriver") != "aio" || !ready(status) {
+		return false
+	}
+	maximum, maxOK := nativeObservationUint(status["storageMaximum"])
+	available, freeOK := nativeObservationUint(status["storageAvailable"])
+	scheduled, scheduledOK := nativeObservationUint(status["storageScheduled"])
+	reserve, reserveOK := nativeObservationUint(spec["storageReserved"])
+	gib, err := strconv.ParseUint(strings.TrimSuffix(corootClickHouseDataSize, "Gi"), 10, 64)
+	if !maxOK || !freeOK || !scheduledOK || !reserveOK || maximum < reserve ||
+		maximum > stagingRawDiskGiB*recoveryGiB || available > maximum || err != nil || gib == 0 {
+		return false
+	}
+	limit := longhornLogicalLimit(maximum, reserve)
+	request := gib * recoveryGiB
+	return scheduled <= limit && (request+2*recoveryGiB > limit-scheduled ||
+		available <= maximum/4+request+reserve+2*recoveryGiB)
 }
 
 func attachedCapacitySlotAvailable(disks []cnpgRecoveryDiskBinding, selection string) bool {

@@ -74,6 +74,9 @@ func attachedV2CapacityReadAllowed(program string, args []string) bool {
 	if slices.Equal(args[3:], []string{attachedV2SourceKind, "flux-system", "--output=json", "--namespace=flux-system"}) {
 		return true
 	}
+	if len(args) == 7 && args[3] == "nodes.longhorn.io" && inventoryTemporaryNode.MatchString(args[4]) {
+		return slices.Equal(args[5:], []string{"--output=json", "--namespace=longhorn-system"})
+	}
 	return len(args) >= 7 && args[3] == "configmap" &&
 		slices.Contains([]string{temporaryReserveJournal,
 			attachedCapacityIntentName("temporary-v1-1"), attachedCapacityIntentName("temporary-v1-2"),

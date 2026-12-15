@@ -183,3 +183,31 @@ func TestAttachedCapacitySlotRemainsAvailableAfterOtherWorkerEnrolls(t *testing.
 		})
 	}
 }
+
+func TestAttachedAcquisitionRequiresTheSelectedWorkerToLackCapacity(t *testing.T) {
+	const uid, name = "8f83a4ea-349f-4968-8da8-ff1a333d4267", "autoscale-longhorn-v1-0000000000000000"
+	b := cnpgRecoveryDiskBinding{Selection: "temporary-v1-1", Node: name, NodeUID: uid, DiskUUID: "owned-primary", InstanceManager: "pinned-manager"}
+	disks := blockDisksFor(temporaryRawID(b.Selection))
+	status := object{"diskUUID": b.DiskUUID, "instanceManagerName": b.InstanceManager,
+		"diskPath": text(disks, "longhorn-v2", "path"), "diskType": "block", "diskDriver": "aio",
+		"conditions": readyConditions(), "storageMaximum": float64(143 * recoveryGiB),
+		"storageAvailable": float64(60 * recoveryGiB), "storageScheduled": float64(400 * recoveryGiB)}
+	node := object{"apiVersion": "longhorn.io/v1beta2", "kind": "Node",
+		"metadata": object{"name": name, "namespace": "longhorn-system", "uid": uid, "resourceVersion": "4"},
+		"spec":     object{"disks": disks}, "status": object{"diskStatus": object{"longhorn-v2": status}}}
+	if !attachedCapacityShortfall(node, b) {
+		t.Fatal("the measured logical shortfall was not detected")
+	}
+	status["storageScheduled"] = float64(300 * recoveryGiB)
+	if attachedCapacityShortfall(node, b) {
+		t.Fatal("the existing worker has room for the planned recovery")
+	}
+	status["storageAvailable"] = float64(50 * recoveryGiB)
+	if !attachedCapacityShortfall(node, b) {
+		t.Fatal("the measured physical shortfall was not detected")
+	}
+	status["diskUUID"] = "replacement-primary"
+	if attachedCapacityShortfall(node, b) {
+		t.Fatal("an unqualified disk could justify a purchase")
+	}
+}

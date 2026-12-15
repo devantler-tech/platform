@@ -596,6 +596,15 @@ its identity after Longhorn reports the expected empty block disk and usable
 capacity. The disk stays in its worker's original failure domain. Placement
 admission and application performance require separate protected checks.
 
+Enable one sealed disk with
+`enable-attached-v2-capacity:<worker>:<registration run>:<source SHA>`.
+The operation rechecks provider custody and all reviewed disks, then tests
+whether the planned 35 GiB Coroot recovery can fit across the three existing
+worker domains. It may include a second sealed disk in that calculation and
+changes only the selected worker. The result reports whether the current
+enabled disks can already place the recovery. The recovery itself rechecks
+capacity immediately before allocation.
+
 Filesystem and CSI recovery probes follow separately under platform#5809.
 They must verify restored bytes, persistence after reattachment and owned scratch
 cleanup before any application cutover. This activation operation has no data

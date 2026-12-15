@@ -92,7 +92,7 @@ func TestRecoveryCapacityReservesFullDatabaseSizeOnEveryReplicaDisk(t *testing.T
 	}
 }
 
-func TestRecoveryCapacityCountsAttachedDisksWithinTheOriginalDomains(t *testing.T) {
+func additionalRecoveryCapacityFixture() ([]object, []object, []cnpgRecoveryDiskBinding) {
 	nodes, replicas, primary := recoveryCapacityFixture()
 	bindings := slices.Clone(primary)
 	for i, disk := range primary {
@@ -113,6 +113,11 @@ func TestRecoveryCapacityCountsAttachedDisksWithinTheOriginalDomains(t *testing.
 			"conditions": []any{object{"type": "Ready", "status": "True"}, object{"type": "Schedulable", "status": "True"}},
 		}
 	}
+	return nodes, replicas, bindings
+}
+
+func TestRecoveryCapacityCountsAttachedDisksWithinTheOriginalDomains(t *testing.T) {
+	nodes, replicas, bindings := additionalRecoveryCapacityFixture()
 	check := func(candidate []cnpgRecoveryDiskBinding) error {
 		return verifyRecoveryClaimCapacity("35Gi", nodes, replicas, nil, nil, candidate)
 	}
@@ -134,13 +139,60 @@ func TestRecoveryCapacityCountsAttachedDisksWithinTheOriginalDomains(t *testing.
 		t.Fatal("an enrolled disk without a qualified binding was counted")
 	}
 	changed := slices.Clone(bindings)
-	changed[3].Node = primary[1].Node
+	changed[3].Node = bindings[1].Node
 	if err := check(changed); err == nil {
 		t.Fatal("a disk moved to a different verified node was counted")
 	}
 	valueObject(nodes[0], "spec", "disks", "longhorn-v2-attached")["allowScheduling"] = false
 	if err := check(bindings); err == nil {
 		t.Fatal("a disabled attached disk was admitted for a new allocation")
+	}
+}
+
+func TestAttachedSchedulingProjectionKeepsTheOriginalFailureDomains(t *testing.T) {
+	nodes, replicas, bindings := additionalRecoveryCapacityFixture()
+	s := inventory{storageNodes: nodes, replicas: replicas, attached: map[string]cnpgRecoveryDiskBinding{}}
+	for _, binding := range bindings {
+		if binding.DiskName == temporaryAttachedDiskName {
+			s.attached[binding.Node] = binding
+		}
+	}
+	for _, node := range s.storageNodes {
+		primary := recoveryDisk(node)
+		primary["storageAvailable"] = float64((95 * recoveryGiB) / 4)
+		primary["conditions"] = []any{
+			object{"type": "Ready", "status": "True"},
+			object{"type": "Schedulable", "status": "False", "reason": "DiskPressure"},
+		}
+		if s.attached[text(node, "metadata", "name")].DiskUUID != "" {
+			valueObject(node, "spec", "disks", temporaryAttachedDiskName)["allowScheduling"] = false
+		}
+	}
+	selected := bindings[0].Node
+	main, err := projectAttachedScheduling(s, selected, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qualify := func(s inventory) error {
+		return verifyRecoveryClaimCapacity(corootClickHouseDataSize, s.storageNodes, s.replicas, nil, nil, bindings)
+	}
+	if qualify(main) == nil {
+		t.Fatal("one new disk gave a false three-domain readiness verdict")
+	}
+	expected, err := projectAttachedScheduling(s, selected, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := qualify(expected); err != nil {
+		t.Fatal("the independently verified planned placement did not qualify", err)
+	}
+	if qualify(s) == nil || value(s.storageNodes[0], "spec", "disks", temporaryAttachedDiskName, "allowScheduling") != false {
+		t.Fatal("the projection changed the live registration snapshot")
+	}
+	status := valueObject(s.storageNodes[0], "status", "diskStatus", temporaryAttachedDiskName)
+	status["diskUUID"] = "replaced"
+	if _, err := projectAttachedScheduling(s, selected, false); err == nil {
+		t.Fatal("a replaced disk was counted under the existing enrollment")
 	}
 }
 

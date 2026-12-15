@@ -1248,6 +1248,27 @@ func main() {
 		fmt.Println("LONGHORN_V2_ATTACHED_CAPACITY=REGISTERED scheduling=DISABLED")
 		return
 	}
+	if operation == enableAttachedV2Capacity {
+		registrationRun, registrationSource, err := authorizeAttachedScheduling(os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		enabling, stop := context.WithTimeout(ctx, 25*time.Minute)
+		defer stop()
+		activation := temporaryV2Activation{
+			c:      client{run: execute, context: "admin@prod", inventoryPools: pools},
+			source: os.Getenv("GITHUB_SHA"), owner: os.Getenv("GITHUB_RUN_ID"), pools: pools,
+		}
+		fits, err := activation.enableAttachedCapacity(enabling, nil, os.Getenv("HCLOUD_TOKEN"), target,
+			os.Getenv("LONGHORN_ATTACHED_DEVICE_DIGEST"), registrationRun, registrationSource)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("LONGHORN_V2_ATTACHED_CAPACITY=ENABLED restoreSize=%s threeDomainAllocation=%t\n", corootClickHouseDataSize, fits)
+		return
+	}
 	if operation == temporaryReserveRegistrationOperation {
 		registering, stop := context.WithTimeout(ctx, 20*time.Minute)
 		defer stop()
