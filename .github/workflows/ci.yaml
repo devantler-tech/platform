@@ -558,6 +558,7 @@ jobs:
               # so both halves re-run when either changes.
               - 'scripts/guard-cert-approver-image-pin.sh'
               - 'scripts/tests/test-guard-cert-approver-image-pin.sh'
+              - 'scripts/tests/lib/manifest-guard-assertions.shlib'
               # The Trivy dispositions and the local CI-equivalent scan are one
               # contract: a path-scoped ignore is inert unless both callers load it.
               - '.mega-linter.yml'
