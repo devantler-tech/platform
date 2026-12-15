@@ -344,7 +344,13 @@ func TestActualBudgetOffsiteArchiveRechecksCustody(t *testing.T) {
 					return nil, nil
 				}
 			}}
-			got, err := (actualBudgetOffsiteJournal{Attempt: a}).readActualBudgetOffsiteArchiveExpiry(t.Context(), c)
+			j := actualBudgetOffsiteJournal{Attempt: a}
+			dispositionExpiry, expired, dispositionErr := j.readActualBudgetOffsiteRecoveryArchive(t.Context(), c)
+			if expired || (dispositionErr == nil) != (drift == "") || drift == "" && !dispositionExpiry.Equal(expiry) {
+				t.Fatalf("recovery archive disposition got expiry=%v, expired=%t, err=%v for drift %q",
+					dispositionExpiry, expired, dispositionErr, drift)
+			}
+			got, err := j.readActualBudgetOffsiteArchiveExpiry(t.Context(), c)
 			if drift == "" && (err != nil || !got.Equal(expiry)) || drift != "" && (err == nil || !got.IsZero()) {
 				t.Fatalf("unexpected deletion permit: expiry=%v, error=%v", got, err)
 			}

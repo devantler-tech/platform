@@ -215,23 +215,7 @@ func (j actualBudgetOffsiteJournal) readActualBudgetOffsiteArchiveExpiry(ctx con
 	if expired {
 		return time.Time{}, errors.New("the source archive expired and the replay claim may hold its only recoverable copy")
 	}
-	if err != nil {
-		return time.Time{}, err
-	}
-	backup := j.Attempt.Observation.Backup
-	repo, err := c.readActualBudgetOffsiteRepository(ctx)
-	if err != nil || benchmarkIdentity(repo) != backup.Repository || !seedVeleroIdentity(repo) {
-		return time.Time{}, errors.Join(err, errActualBudgetOffsiteSource)
-	}
-	repoSpec, err := seedSpecDigest(repo)
-	if err != nil || repoSpec != backup.RepositorySpec {
-		return time.Time{}, errors.Join(err, errActualBudgetOffsiteSource)
-	}
-	location, locationSpec, err := c.readRustFSBackupLocation(ctx, time.Now())
-	if err != nil || location != backup.Location || locationSpec != backup.LocationSpec || !time.Now().Before(expiry) {
-		return time.Time{}, errors.Join(err, errActualBudgetOffsiteSource)
-	}
-	return expiry, nil
+	return expiry, err
 }
 
 func reclaimActualBudgetOffsiteScratch(ctx context.Context, c client, source string, storage filesystemReplayStorage,

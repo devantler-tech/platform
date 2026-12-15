@@ -142,7 +142,25 @@ func (j actualBudgetOffsiteJournal) readActualBudgetOffsiteRecoveryArchive(ctx c
 		return time.Time{}, expired, err
 	}
 	expiry, err := time.Parse(time.RFC3339, text(parent, "status", "expiration"))
-	return expiry, false, err
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	// Backup and transfer metadata can survive a repointed storage location.
+	// Verify the recorded archive custody before treating the archive as live.
+	backup := a.Backup
+	repo, err := c.readActualBudgetOffsiteRepository(ctx)
+	if err != nil || benchmarkIdentity(repo) != backup.Repository || !seedVeleroIdentity(repo) {
+		return time.Time{}, false, errors.Join(err, errActualBudgetOffsiteSource)
+	}
+	repoSpec, err := seedSpecDigest(repo)
+	if err != nil || repoSpec != backup.RepositorySpec {
+		return time.Time{}, false, errors.Join(err, errActualBudgetOffsiteSource)
+	}
+	location, locationSpec, err := c.readRustFSBackupLocation(ctx, time.Now())
+	if err != nil || location != backup.Location || locationSpec != backup.LocationSpec || !time.Now().Before(expiry) {
+		return time.Time{}, false, errors.Join(err, errActualBudgetOffsiteSource)
+	}
+	return expiry, false, nil
 }
 
 func actualBudgetOffsiteArchiveExpired(a actualBudgetOffsiteObservation, parent, transfer object, now time.Time) (bool, error) {
