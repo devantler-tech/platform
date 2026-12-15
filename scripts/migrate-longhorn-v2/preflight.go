@@ -10,6 +10,17 @@ type object = map[string]any
 type inventory struct {
 	nodes, storageNodes, volumes, replicas, engines, pods, orphans []object
 	reserve                                                        *cnpgRecoveryDiskBinding
+	attached                                                       map[string]cnpgRecoveryDiskBinding
+}
+
+func (s inventory) additionalRecoveryDisk(node string) *cnpgRecoveryDiskBinding {
+	if s.reserve != nil && s.reserve.Node == node {
+		return s.reserve
+	}
+	if attached, found := s.attached[node]; found {
+		return &attached
+	}
+	return nil
 }
 
 func value(o object, path ...string) any {

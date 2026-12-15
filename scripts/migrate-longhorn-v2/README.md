@@ -586,8 +586,15 @@ configuration with reboot disabled. The volume uses LUKS2 with the worker's
 existing STATE salt. Readback requires the same worker boot, unchanged system
 volumes, matching provider attachment, exact configuration and the unlocked
 partition on the intended parent disk. Interrupted preparation keeps its
-original intent for readback. Longhorn registration, capacity admission and
-application performance still require separate protected checks.
+original intent for readback.
+
+Register one prepared device with
+`register-attached-v2-capacity:<worker>:<preparation run>:<source SHA>:<preparation digest>`.
+The operation rechecks the completed preparation, provider attachment and live
+encrypted partition. It registers the disk with scheduling disabled and seals
+its identity after Longhorn reports the expected empty block disk and usable
+capacity. The disk stays in its worker's original failure domain. Placement
+admission and application performance require separate protected checks.
 
 Filesystem and CSI recovery probes follow separately under platform#5809.
 They must verify restored bytes, persistence after reattachment and owned scratch

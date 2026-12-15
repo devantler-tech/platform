@@ -123,6 +123,7 @@ func (a temporaryV2Activation) observeRecoveryStorage(ctx context.Context, newCl
 		return result, err
 	}
 	result.Activation, result.Targets = benchmarkIdentity(cm), map[string]temporaryV2Binding{}
+	var additionalDisks []cnpgRecoveryDiskBinding
 	phase = "native-disks"
 	for _, selection := range temporaryV2Selections {
 		name, _, e := resolveTemporaryInventoryTarget(selection, s.nodes, a.pools)
@@ -130,7 +131,8 @@ func (a temporaryV2Activation) observeRecoveryStorage(ctx context.Context, newCl
 			return result, refused
 		}
 		node, lh := nodes[name], storage[name]
-		registered, e := temporaryRecoveryRegistrationState(lh, text(cm, "metadata", "uid"), selection, s.reserve)
+		additional := s.additionalRecoveryDisk(name)
+		registered, e := temporaryRecoveryRegistrationState(lh, text(cm, "metadata", "uid"), selection, additional)
 		if e != nil || !registered {
 			return result, refused
 		}
@@ -156,11 +158,13 @@ func (a temporaryV2Activation) observeRecoveryStorage(ctx context.Context, newCl
 		}
 		result.Targets[selection] = binding
 		result.Disks = append(result.Disks, cnpgRecoveryDiskBinding{Selection: selection, Node: name, NodeUID: binding.LonghornUID, DiskUUID: text(d, "diskUUID"), InstanceManager: text(d, "instanceManagerName")})
+		if additional != nil {
+			additionalDisks = append(additionalDisks, *additional)
+		}
 	}
+	result.Disks = append(result.Disks, additionalDisks...)
 	reserve := s.reserve
-	if reserve != nil {
-		result.Disks = append(result.Disks, *reserve)
-	}
+	attached := s.attached
 	// The native reads may take time. Rebind the complete runtime and allocation
 	// graph afterwards rather than charging capacity against the earlier snapshot.
 	phase = "runtime-continuity"
@@ -168,7 +172,7 @@ func (a temporaryV2Activation) observeRecoveryStorage(ctx context.Context, newCl
 	if err != nil {
 		return result, err
 	}
-	if !recoveryJSONEqual(reserve, s.reserve) {
+	if !recoveryJSONEqual(reserve, s.reserve) || !recoveryJSONEqual(attached, s.attached) {
 		return result, refused
 	}
 	nodes, err = indexed(s.nodes)
@@ -181,7 +185,7 @@ func (a temporaryV2Activation) observeRecoveryStorage(ctx context.Context, newCl
 	}
 	for _, binding := range result.Targets {
 		node, lh := nodes[binding.Name], storage[binding.Name]
-		registered, e := temporaryRecoveryRegistrationState(lh, result.Activation.UID, binding.Selection, s.reserve)
+		registered, e := temporaryRecoveryRegistrationState(lh, result.Activation.UID, binding.Selection, s.additionalRecoveryDisk(binding.Name))
 		if e != nil || !registered || text(node, "metadata", "uid") != binding.NodeUID || text(node, "spec", "providerID") != binding.ProviderID || text(node, "status", "nodeInfo", "systemUUID") != binding.MachineUUID || text(node, "status", "nodeInfo", "bootID") != binding.BootID || text(node, "status", "nodeInfo", "osImage") != binding.OSImage || text(lh, "metadata", "uid") != binding.LonghornUID || text(node, "metadata", "annotations", fenceAnnotation) != "" {
 			return result, refused
 		}

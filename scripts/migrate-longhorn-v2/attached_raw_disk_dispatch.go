@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -48,6 +49,21 @@ func attachedV2CapacityReadAllowed(program string, args []string) bool {
 	if temporaryReserveReadAllowed(program, args) {
 		return true
 	}
+	if program == "talosctl" && len(args) >= 4 && strings.HasPrefix(args[0], "--nodes=") && args[1] == "get" {
+		address, err := netip.ParseAddr(strings.TrimPrefix(args[0], "--nodes="))
+		if err != nil || !netip.MustParsePrefix("10.0.0.0/16").Contains(address) {
+			return false
+		}
+		switch args[2] {
+		case "disks":
+			return slices.Equal(args[3:], []string{"--output=json"})
+		case "volumeconfig":
+			return slices.Equal(args[3:], []string{temporaryAttachedRawID, "--output=json"})
+		case "volumestatus":
+			return len(args) == 5 && (args[3] == temporaryAttachedRawID || args[3] == "STATE") && args[4] == "--output=json"
+		}
+		return false
+	}
 	if program != "kubectl" || len(args) < 4 ||
 		!slices.Equal(args[:3], []string{"--context=admin@prod", "--request-timeout=20s", "get"}) {
 		return false
@@ -59,8 +75,10 @@ func attachedV2CapacityReadAllowed(program string, args []string) bool {
 		return true
 	}
 	return len(args) >= 7 && args[3] == "configmap" &&
-		(args[4] == temporaryReserveJournal || args[4] == attachedCapacityIntentName("temporary-v1-1") ||
-			args[4] == attachedCapacityIntentName("temporary-v1-2")) &&
+		slices.Contains([]string{temporaryReserveJournal,
+			attachedCapacityIntentName("temporary-v1-1"), attachedCapacityIntentName("temporary-v1-2"),
+			attachedPreparationIntentName("temporary-v1-1"), attachedPreparationIntentName("temporary-v1-2"),
+			attachedRegistrationName("temporary-v1-1"), attachedRegistrationName("temporary-v1-2")}, args[4]) &&
 		(slices.Equal(args[5:], []string{"--output=json", "--namespace=longhorn-system"}) ||
 			slices.Equal(args[5:], []string{"--output=json", "--namespace=longhorn-system", "--ignore-not-found"}))
 }
