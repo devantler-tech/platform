@@ -41,18 +41,18 @@ func (f *fixtureAPI) node() map[string]any {
 	}
 }
 
-func (f *fixtureAPI) handler(w http.ResponseWriter, r *http.Request) {
+func (f *fixtureAPI) handler(t *testing.T, w http.ResponseWriter, r *http.Request) {
+	t.Helper()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
-	output := json.NewEncoder(w)
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == fixtureNodePath:
 		page := ""
 		if f.paginatedNodes {
 			page = "next"
 		}
-		_ = output.Encode(map[string]any{
+		writeFixtureJSON(t, w, map[string]any{
 			"apiVersion": "v1", "kind": "NodeList", "metadata": map[string]string{"continue": page},
 			"items": []map[string]any{f.node()},
 		})
@@ -66,23 +66,23 @@ func (f *fixtureAPI) handler(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal([]byte(fixturePatch), &want); err != nil ||
 			r.Header.Get("Content-Type") != "application/json-patch+json" || !reflect.DeepEqual(got, want) ||
 			f.patchConflict {
-			writeStatus(w, http.StatusConflict, "Conflict")
+			writeStatus(t, w, http.StatusConflict, "Conflict")
 			return
 		}
 		if !f.ignoredPatch {
 			delete(f.annotations, fixtureKey)
 		}
-		_ = output.Encode(f.node())
+		writeFixtureJSON(t, w, f.node())
 	case r.URL.Path == fixtureLeasePath && r.Method == http.MethodGet:
 		if !f.lease {
-			writeStatus(w, http.StatusNotFound, "NotFound")
+			writeStatus(t, w, http.StatusNotFound, "NotFound")
 			return
 		}
 		createdAt := "2026-08-10T05:31:02Z"
 		if f.postRetirement {
 			createdAt = "2026-12-01T10:00:00Z"
 		}
-		_ = output.Encode(map[string]any{
+		writeFixtureJSON(t, w, map[string]any{
 			"apiVersion": "coordination.k8s.io/v1", "kind": "Lease",
 			"metadata": map[string]string{"name": leaseName, "uid": "lease-uid", "resourceVersion": "42", "creationTimestamp": createdAt},
 			"spec":     map[string]any{"holderIdentity": f.holder, "leaseDurationSeconds": 1, "renewTime": "2026-11-15T01:26:00Z"},
@@ -94,21 +94,29 @@ func (f *fixtureAPI) handler(w http.ResponseWriter, r *http.Request) {
 			got.Preconditions.UID == nil || *got.Preconditions.UID != "lease-uid" ||
 			got.Preconditions.ResourceVersion == nil || *got.Preconditions.ResourceVersion != "42" ||
 			f.replacement {
-			writeStatus(w, http.StatusConflict, "Conflict")
+			writeStatus(t, w, http.StatusConflict, "Conflict")
 			return
 		}
 		f.lease = false
-		writeStatus(w, http.StatusOK, "")
+		writeStatus(t, w, http.StatusOK, "")
 	default:
-		writeStatus(w, http.StatusBadRequest, "BadRequest")
+		writeStatus(t, w, http.StatusBadRequest, "BadRequest")
 	}
 }
 
-func writeStatus(w http.ResponseWriter, code int, reason metav1.StatusReason) {
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(metav1.Status{
-		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Status"}, Code: int32(code), Reason: reason,
+func writeStatus(t *testing.T, w http.ResponseWriter, code int32, reason metav1.StatusReason) {
+	t.Helper()
+	w.WriteHeader(int(code))
+	writeFixtureJSON(t, w, metav1.Status{
+		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Status"}, Code: code, Reason: reason,
 	})
+}
+
+func writeFixtureJSON(t *testing.T, w http.ResponseWriter, value any) {
+	t.Helper()
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		t.Errorf("write fixture response: %v", err)
+	}
 }
 
 func TestRetire(t *testing.T) {
@@ -135,7 +143,9 @@ func TestRetire(t *testing.T) {
 			if tc.change != nil {
 				tc.change(f)
 			}
-			server := httptest.NewServer(http.HandlerFunc(f.handler))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				f.handler(t, w, r)
+			}))
 			defer server.Close()
 			client, err := dynamic.NewForConfig(&rest.Config{Host: server.URL})
 			if err != nil {
