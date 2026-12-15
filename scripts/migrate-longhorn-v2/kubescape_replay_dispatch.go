@@ -112,6 +112,9 @@ func kubescapeReplayReadAllowed(program string, args ...string) bool {
 	switch args[3] {
 	case "backuprepositories.velero.io", "backups.velero.io", "podvolumebackups.velero.io":
 		return len(name) <= 253 && kubeName.MatchString(name) && slices.Equal(tail, []string{"--output=json", "--namespace=velero"})
+	case "configmap":
+		run, exact := strings.CutPrefix(name, kubescapeReplayJournalPrefix)
+		return exact && validCanonicalRunID(run) && slices.Equal(tail, []string{"--output=json", "--namespace=" + kubescapeReplayJournalNamespace})
 	case fleetDMFluxSourceKind:
 		return name == fleetDMFluxNamespace && slices.Equal(tail, []string{"--output=json", "--namespace=" + fleetDMFluxNamespace})
 	case fleetDMFluxRootKind:

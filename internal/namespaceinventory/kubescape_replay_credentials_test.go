@@ -75,3 +75,52 @@ func TestDirectKubescapeReplayOnlyForwardsScopedDryRunsAndMetadataReads(t *testi
 		})
 	}
 }
+
+func TestKubescapeResumeAdmissionBindsTheOriginalRunAndAllowsOnlyInventory(t *testing.T) {
+	const root = "https://203.0.113.10:6443"
+	const originalRun = "71234567890"
+	const namespace = "/api/v1/namespaces/" + KubescapeReplayNamespacePrefix + originalRun
+	env := nativeSeedAdmissionDispatch()
+	env["LONGHORN_V2_OPERATION"] = KubescapeResumeOperation
+	env["LONGHORN_V2_CONFIRM"] = KubescapeResumeOperation + ":" + originalRun + ":" + strings.Repeat("a", 64)
+	env["GITHUB_RUN_ID"] = "71234567891"
+	env["KUBECONFIG"] = ""
+	for _, trial := range []struct{ run, want string }{
+		{originalRun, "fixed benchmark admission credentials and direct IPv4 peer are required"},
+		{"71234567892", "protected Kubescape replay resume inventory is unverified"},
+		{"", "protected Kubescape replay resume inventory is unverified"},
+	} {
+		_, _, err := LoadBenchmarkAdmissionClient(func(key string) string { return env[key] },
+			netip.MustParseAddr("203.0.113.10"), trial.run)
+		if err == nil || err.Error() != trial.want {
+			t.Fatalf("resume admission error = %v, want %q", err, trial.want)
+		}
+	}
+	peer := directAPIPeer{host: "203.0.113.10:6443", createScope: directCreateScope(kubescapeResumeScopePrefix + originalRun),
+		transport: transportFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		})}
+	for _, trial := range []struct {
+		method, path, accept string
+		want                 bool
+	}{
+		{http.MethodGet, namespace + "/pods?limit=256", metadataListAccept, true},
+		{http.MethodGet, namespace + "/secrets?limit=256", "application/json", false},
+		{http.MethodGet, "/api/v1/namespaces/kubescape/pods?limit=256", metadataListAccept, false},
+		{http.MethodPost, namespace + "/pods?dryRun=All", "application/json", false},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), trial.method, root+trial.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Accept", trial.accept)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := peer.RoundTrip(req)
+		if res != nil {
+			_ = res.Body.Close()
+		}
+		if (err == nil) != trial.want {
+			t.Fatalf("%s %s forwarded=%t, want=%t", trial.method, trial.path, err == nil, trial.want)
+		}
+	}
+}

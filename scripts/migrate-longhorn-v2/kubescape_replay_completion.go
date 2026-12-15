@@ -59,6 +59,10 @@ func (j *kubescapeReplayJournal) recordRestoreProof(ctx context.Context, c clien
 	if _, err := j.readback(ctx, c); err != nil {
 		return err
 	}
+	executor, err := j.execution()
+	if err != nil {
+		return err
+	}
 	assets, err := j.Record.replayAssets()
 	if err != nil {
 		return err
@@ -74,15 +78,14 @@ func (j *kubescapeReplayJournal) recordRestoreProof(ctx context.Context, c clien
 	if err != nil {
 		return err
 	}
-	req := j.Record.Request
 	if err := c.verifyKubescapeReplayArchive(ctx, j.Record.Archive); err != nil {
 		return err
 	}
-	runtime, err := captureNativeRestoreVelero(ctx, c, req.Source)
+	runtime, err := captureNativeRestoreVelero(ctx, c, executor.Source)
 	if err != nil || runtime != j.Record.Runtime {
 		return errors.Join(err, errKubescapeReplayReadback)
 	}
-	if err := c.verifyStorageMigrationRelease(ctx, req.PlatformDigest); err != nil {
+	if err := c.verifyStorageMigrationRelease(ctx, executor.PlatformDigest); err != nil {
 		return err
 	}
 	fence := benchmarkFenceReceipt{PolicyUID: j.Record.asset("policy").UID, BindingUID: j.Record.asset("binding").UID}

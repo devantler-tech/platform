@@ -130,6 +130,8 @@ func main() {
 		_, authorization = authorizeKubescapeWitnessCapture(os.Getenv)
 	case observeKubescapeReplayOperation, kubescapeReplayRestoreOperation:
 		_, authorization = authorizeKubescapeReplayDispatch(os.Getenv)
+	case observeKubescapeResumeOperation, resumeKubescapeReplayOperation:
+		_, _, authorization = authorizeKubescapeReplayResume(os.Getenv)
 	case observeOpenBaoAuditReplayOperation:
 		_, _, authorization = authorizeOpenBaoAuditReplayObservation(os.Getenv)
 	case replayOpenBaoAuditOperation:
@@ -239,6 +241,13 @@ func main() {
 	defer cancel()
 	if operation == recordKubescapeWitnessOperation {
 		if err := dispatchKubescapeWitnessCapture(ctx, os.Getenv); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == observeKubescapeResumeOperation || operation == resumeKubescapeReplayOperation {
+		if err := dispatchKubescapeReplayResume(ctx, os.Getenv); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

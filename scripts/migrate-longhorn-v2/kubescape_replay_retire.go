@@ -14,14 +14,14 @@ const (
 )
 
 func (j *kubescapeReplayJournal) retireKubescapeReplayStorage(ctx context.Context, c client) error {
-	req := j.Record.Request
 	if c.context != "admin@prod" || j.Record.Result == nil || j.Record.Attachment == nil {
 		return errKubescapeReplayJournal
 	}
 	if _, err := j.readback(ctx, c); err != nil {
 		return err
 	}
-	if j.Record.Retirement == kubescapeScratchRetired {
+	if j.Record.Retirement == kubescapeScratchRetired || j.Record.Retirement == kubescapeRetireControls ||
+		j.Record.Retirement == kubescapeRetireFence || j.Record.Retirement == kubescapeReplayRetired {
 		return verifyKubescapeScratchAbsent(ctx, c, j.Record.scratch())
 	}
 	assets, err := j.Record.replayAssets()
@@ -67,7 +67,11 @@ func (j *kubescapeReplayJournal) retireKubescapeReplayStorage(ctx context.Contex
 		if err := j.allowKubescapeRetirementWrite(ctx, c); err != nil {
 			return err
 		}
-		if err := sourceCurrent(ctx, c.run, req.Source); err != nil {
+		executor, err := j.execution()
+		if err != nil {
+			return err
+		}
+		if err := sourceCurrent(ctx, c.run, executor.Source); err != nil {
 			return err
 		}
 		if err := patchFilesystemReplayReclaimPolicy(ctx, c, pv, "Retain", "Delete"); err != nil {
@@ -117,10 +121,14 @@ func (j *kubescapeReplayJournal) setKubescapeRetirement(ctx context.Context, c c
 }
 
 func (j kubescapeReplayJournal) allowKubescapeRetirementWrite(ctx context.Context, c client) error {
+	executor, err := j.execution()
+	if err != nil {
+		return err
+	}
 	if err := c.verifyKubescapeReplayArchive(ctx, j.Record.Archive); err != nil {
 		return err
 	}
-	if err := c.verifyStorageMigrationRelease(ctx, j.Record.Request.PlatformDigest); err != nil {
+	if err := c.verifyStorageMigrationRelease(ctx, executor.PlatformDigest); err != nil {
 		return err
 	}
 	assets, err := j.Record.replayAssets()
@@ -149,7 +157,11 @@ func (j kubescapeReplayJournal) removeKubescapeVerifier(ctx context.Context, c c
 			return err
 		}
 		path := "/api/v1/namespaces/" + storage.Pod.Namespace + "/pods/" + storage.Pod.Name
-		if err := c.deleteObserved(ctx, j.Record.Request.Source, path, pod); err != nil {
+		executor, err := j.execution()
+		if err != nil {
+			return err
+		}
+		if err := c.deleteObserved(ctx, executor.Source, path, pod); err != nil {
 			return err
 		}
 	}
@@ -179,7 +191,11 @@ func (j kubescapeReplayJournal) releaseKubescapeScratchClaim(ctx context.Context
 			return err
 		}
 		path := "/api/v1/namespaces/" + storage.Claim.Namespace + "/persistentvolumeclaims/" + storage.Claim.Name
-		if err := c.deleteObserved(ctx, j.Record.Request.Source, path, claim); err != nil {
+		executor, err := j.execution()
+		if err != nil {
+			return err
+		}
+		if err := c.deleteObserved(ctx, executor.Source, path, claim); err != nil {
 			return err
 		}
 	}

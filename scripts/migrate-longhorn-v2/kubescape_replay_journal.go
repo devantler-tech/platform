@@ -36,11 +36,30 @@ type kubescapeReplayRecord struct {
 	Attachment *kubescapeReplayAttachment `json:",omitempty"`
 	Result     *benchmarkResource         `json:",omitempty"`
 	Retirement string                     `json:",omitempty"`
+	Recovery   *kubescapeReplayExecution  `json:",omitempty"`
 }
 
 type kubescapeReplayJournal struct {
-	ID     benchmarkResource
-	Record kubescapeReplayRecord
+	ID        benchmarkResource
+	Record    kubescapeReplayRecord
+	recoverer kubescapeReplayExecution
+}
+
+type kubescapeReplayExecution struct {
+	Run, Source, PlatformDigest, JournalUID string
+}
+
+func (j kubescapeReplayJournal) execution() (kubescapeReplayExecution, error) {
+	request := j.Record.Request
+	if j.Record.Recovery == nil && j.recoverer == (kubescapeReplayExecution{}) {
+		return kubescapeReplayExecution{
+			Run: request.Run, Source: request.Source, PlatformDigest: request.PlatformDigest, JournalUID: j.ID.UID,
+		}, nil
+	}
+	if j.Record.Recovery == nil || *j.Record.Recovery != j.recoverer || j.recoverer.JournalUID != j.ID.UID {
+		return kubescapeReplayExecution{}, errKubescapeReplayJournal
+	}
+	return j.recoverer, nil
 }
 
 func kubescapeReplayAssetList(assets kubescapeReplayAssets, policyUID string) [len(kubescapeReplayRoles)]kubescapeReplayAsset {
@@ -77,6 +96,10 @@ func (r kubescapeReplayRecord) manifest() (object, error) {
 		!retentionDigest.MatchString(r.Runtime.Digest) || len(r.Storage.Disks) < 3 || r.Assets == nil ||
 		len(r.Assets) > len(kubescapeReplayRoles) || r.Pending != "" &&
 		(len(r.Assets) == len(kubescapeReplayRoles) || kubescapeReplayRoles[len(r.Assets)] != r.Pending) {
+		return nil, errKubescapeReplayJournal
+	}
+	if recovery := r.Recovery; recovery != nil && (!validBenchmarkOwner(recovery.Run, recovery.Source) ||
+		recovery.Run == req.Run || !isolationUID.MatchString(recovery.JournalUID) || !validFleetDMAppliedDigest(recovery.PlatformDigest)) {
 		return nil, errKubescapeReplayJournal
 	}
 	assets, err := r.replayAssets()
@@ -121,7 +144,7 @@ func (r kubescapeReplayRecord) manifest() (object, error) {
 
 func openKubescapeReplayJournal(ctx context.Context, c client, record kubescapeReplayRecord) (kubescapeReplayJournal, error) {
 	var zero kubescapeReplayJournal
-	if c.context != "admin@prod" || record.Pending != "" || len(record.Assets) != 0 ||
+	if c.context != "admin@prod" || record.Pending != "" || len(record.Assets) != 0 || record.Recovery != nil ||
 		record.Attachment != nil || record.Result != nil {
 		return zero, errKubescapeReplayJournal
 	}
@@ -169,14 +192,25 @@ func matchesKubescapeReplayJournal(current, expected object, id benchmarkResourc
 }
 
 func isRetiredKubescapeReplayJournal(current object) bool {
+	j, err := decodeKubescapeReplayJournal(current)
+	return err == nil && j.Record.Retirement == kubescapeReplayRetired
+}
+
+func decodeKubescapeReplayJournal(current object) (kubescapeReplayJournal, error) {
+	var zero kubescapeReplayJournal
 	payload := []byte(text(current, "data", "record"))
 	var record kubescapeReplayRecord
 	if len(payload) > 48<<10 || strictjson.Validate(payload, nil) != nil ||
-		json.Unmarshal(payload, &record) != nil || record.Retirement != kubescapeReplayRetired {
-		return false
+		json.Unmarshal(payload, &record) != nil {
+		return zero, errKubescapeReplayJournal
 	}
 	expected, err := record.manifest()
-	return err == nil && matchesKubescapeReplayJournal(current, expected, benchmarkIdentity(current), record.Request.Run)
+	id := benchmarkIdentity(current)
+	if err != nil || !matchesKubescapeReplayJournal(current, expected, id, record.Request.Run) ||
+		record.Recovery != nil && record.Recovery.JournalUID != id.UID {
+		return zero, errKubescapeReplayJournal
+	}
+	return kubescapeReplayJournal{ID: id, Record: record}, nil
 }
 
 func (j *kubescapeReplayJournal) advance(ctx context.Context, c client, role string, id benchmarkResource) error {
@@ -198,6 +232,19 @@ func (j *kubescapeReplayJournal) advance(ctx context.Context, c client, role str
 }
 
 func (j *kubescapeReplayJournal) replace(ctx context.Context, c client, next kubescapeReplayRecord) error {
+	exec, err := j.execution()
+	if err != nil || !recoveryJSONEqual(j.Record.Recovery, next.Recovery) {
+		return errKubescapeReplayJournal
+	}
+	return j.writeRecord(ctx, c, exec.Source, next)
+}
+
+func (j *kubescapeReplayJournal) writeRecord(ctx context.Context, c client, source string, next kubescapeReplayRecord) error {
+	current := j.Record
+	if !recoveryJSONEqual(next.Request, current.Request) || next.Archive != current.Archive ||
+		next.Runtime != current.Runtime || !recoveryJSONEqual(next.Storage, current.Storage) || next.Executor != current.Executor {
+		return errKubescapeReplayJournal
+	}
 	body, err := next.manifest()
 	if err != nil {
 		return err
@@ -206,13 +253,13 @@ func (j *kubescapeReplayJournal) replace(ctx context.Context, c client, next kub
 	if err != nil {
 		return err
 	}
-	if err := sourceCurrent(ctx, c.run, j.Record.Request.Source); err != nil {
+	if err := sourceCurrent(ctx, c.run, source); err != nil {
 		return err
 	}
 	patchErr := c.patch(ctx, "configmap", j.ID.Namespace, cm,
 		object{"op": "test", "path": "/data/record", "value": text(cm, "data", "record")},
 		object{"op": "replace", "path": "/data/record", "value": text(body, "data", "record")})
-	candidate := kubescapeReplayJournal{ID: j.ID, Record: next}
+	candidate := kubescapeReplayJournal{ID: j.ID, Record: next, recoverer: j.recoverer}
 	if _, err := candidate.readback(ctx, c); err != nil {
 		return errors.Join(err, patchErr)
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"time"
 )
 
 func authorizeKubescapeReplay(getenv func(string) string, request kubescapeReplayRequest) error {
@@ -103,8 +102,7 @@ func (j kubescapeReplayJournal) verifyRestoreAdmission(ctx context.Context, c cl
 	if err := c.verifyStorageMigrationRelease(ctx, request.PlatformDigest); err != nil {
 		return err
 	}
-	archive, err := c.readKubescapeQualifiedArchive(ctx, time.Now().UTC())
-	if err != nil || archive != j.Record.Archive {
+	if err := c.verifyKubescapeReplayArchive(ctx, j.Record.Archive); err != nil {
 		return errors.Join(err, errKubescapeReplayPreflight)
 	}
 	runtime, err := captureNativeRestoreVelero(ctx, c, request.Source)

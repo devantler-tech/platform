@@ -59,12 +59,15 @@ func (j *kubescapeReplayJournal) retireKubescapeReplayControls(ctx context.Conte
 	if err := c.verifyKubescapeReplayArchive(ctx, j.Record.Archive); err != nil {
 		return err
 	}
-	req := j.Record.Request
-	if err := c.verifyStorageMigrationRelease(ctx, req.PlatformDigest); err != nil {
+	executor, err := j.execution()
+	if err != nil {
+		return err
+	}
+	if err := c.verifyStorageMigrationRelease(ctx, executor.PlatformDigest); err != nil {
 		return err
 	}
 	fence := benchmarkFenceReceipt{PolicyUID: j.Record.asset("policy").UID, BindingUID: j.Record.asset("binding").UID}
-	if err := c.removeCorootPrometheusFence(ctx, req.Source, assets.Policy, fence, errKubescapeReplayJournal); err != nil {
+	if err := c.removeCorootPrometheusFence(ctx, executor.Source, assets.Policy, fence, errKubescapeReplayJournal); err != nil {
 		return err
 	}
 	if err := j.setKubescapeRetirement(ctx, c, kubescapeReplayRetired); err != nil {
@@ -82,7 +85,10 @@ func (j kubescapeReplayJournal) removeKubescapeReplayControls(ctx context.Contex
 	if err := j.removeKubescapeVeleroRestore(ctx, c, assets, storage); err != nil {
 		return err
 	}
-	req := j.Record.Request
+	executor, err := j.execution()
+	if err != nil {
+		return err
+	}
 	for _, control := range []struct {
 		id       benchmarkResource
 		manifest object
@@ -100,7 +106,7 @@ func (j kubescapeReplayJournal) removeKubescapeReplayControls(ctx context.Contex
 				return errKubescapeReplayJournal
 			}
 			path := "/api/v1/namespaces/" + id.Namespace + "/configmaps/" + id.Name
-			if err := c.deleteObserved(ctx, req.Source, path, current); err != nil {
+			if err := c.deleteObserved(ctx, executor.Source, path, current); err != nil {
 				return err
 			}
 		}
@@ -114,12 +120,16 @@ func (j kubescapeReplayJournal) removeKubescapeReplayControls(ctx context.Contex
 		return errors.Join(err, errKubescapeReplayJournal)
 	}
 	if current != nil && value(current, "metadata", "deletionTimestamp") == nil {
-		empty, err := readEmptyFilesystemReplayNamespace(ctx, c, req.Run, "", ns, j.Record.asset("network"),
+		run, originalRun := j.Record.Request.Run, ""
+		if j.Record.Recovery != nil {
+			originalRun = run
+		}
+		empty, err := readEmptyFilesystemReplayNamespace(ctx, c, run, originalRun, ns, j.Record.asset("network"),
 			assets.Restore.namespace, namespaceinventory.ObserveKubescapeReplay, errKubescapeReplayJournal)
 		if err != nil {
 			return err
 		}
-		if err := c.deleteObserved(ctx, req.Source, "/api/v1/namespaces/"+ns.Name, empty); err != nil {
+		if err := c.deleteObserved(ctx, executor.Source, "/api/v1/namespaces/"+ns.Name, empty); err != nil {
 			return err
 		}
 	}
@@ -150,7 +160,11 @@ func (j kubescapeReplayJournal) removeKubescapeVeleroRestore(ctx context.Context
 			return errKubescapeReplayReadback
 		}
 		path := "/apis/velero.io/v1/namespaces/velero/restores/" + id.Name
-		if err := c.deleteObserved(ctx, j.Record.Request.Source, path, restore); err != nil {
+		executor, err := j.execution()
+		if err != nil {
+			return err
+		}
+		if err := c.deleteObserved(ctx, executor.Source, path, restore); err != nil {
 			return err
 		}
 	}
