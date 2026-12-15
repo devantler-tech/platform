@@ -728,6 +728,7 @@ jobs:
               - 'scripts/private-recovery-boundary.json'
               - 'scripts/validate-private-recovery-workloads.jq'
               - 'scripts/bootstrap-recovery-target.sh'
+              - 'scripts/verify-recovery-seed-disk.sh'
               - 'scripts/issue-recovery-target-credentials.sh'
               - 'scripts/recovery-kubeconfig.sh'
               - 'scripts/render-recovery-ksail.sh'
@@ -2312,7 +2313,8 @@ jobs:
             scripts/stage-recovery-images.sh scripts/stage-recovery-mirror.sh scripts/recovery-boot-mirror.sh scripts/tests/test-recovery-boot-mirror.sh \
             scripts/stage-recovery-flux.sh scripts/stage-recovery-openbao.sh scripts/stage-recovery-mail.sh scripts/package-recovery-flux.sh \
             scripts/tests/fixtures/recovery-flux/{kubectl,openbao-backup-recovery} \
-            scripts/bootstrap-recovery-target.sh scripts/render-recovery-ksail.sh scripts/tests/test-bootstrap-recovery-target.sh \
+            scripts/bootstrap-recovery-target.sh scripts/verify-recovery-seed-disk.sh \
+            scripts/render-recovery-ksail.sh scripts/tests/test-bootstrap-recovery-target.sh \
             scripts/recovery-local-storage.sh scripts/tests/test-recovery-local-storage.sh \
             scripts/issue-recovery-target-credentials.sh scripts/recovery-kubeconfig.sh \
             scripts/tests/fixtures/recovery-target/{hcloud,ksail,kubectl,verify-recovery-target} \

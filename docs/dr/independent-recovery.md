@@ -613,8 +613,11 @@ snapshot labeled for the exact target, release and schematic.
 
 Reuse a protected snapshot when the private preparation receipt and fresh
 provider readback agree on the image ID, project, target, Talos release and
-schematic. Prepare a new snapshot before scheduling a cold run when that
-readback is missing. This preparation belongs to the provider operator.
+schematic. For a target that can receive recovery secrets, require a prior
+authenticated measurement of that exact snapshot. Measure an existing
+protected snapshot when its receipt is missing. Prepare a new snapshot
+when no suitable protected image is available. The provider operator
+completes this work before scheduling a cold run.
 It requires approval for the temporary server, snapshot storage and scoped
 project access.
 
@@ -647,20 +650,59 @@ seed="$MEDIA/blobs/sha256/$seed_sha"
 test "$(sha256sum <"$seed" | cut -d ' ' -f 1)" = "$seed_sha"
 hcloud-upload-image upload --image-path "$seed" --format raw --compression xz \
   --server-type "$SEED_SERVER_TYPE" --location "$SEED_LOCATION" \
-  --labels "ksail.io/cluster=$TARGET,ksail.io/talos-version=$TALOS_VERSION,ksail.io/talos-schematic=${SCHEMATIC:0:63}"
+  --labels "ksail.io/cluster=$TARGET,ksail.io/talos-version=$TALOS_VERSION,ksail.io/talos-schematic=${SCHEMATIC:0:63},devantler.tech/dr-seed=${GENERATION_SHA256:0:32}"
 ```
 
 Read back the uploaded image in the approved project. Enable delete
 protection with `hcloud image enable-protection "$IMAGE_ID" delete` and
 verify the resulting x86 snapshot, availability, protection and labels with
-`hcloud image describe "$IMAGE_ID" --output json`. Check that the upload
-server and temporary SSH key are gone. Record the seed digest, provider
-image ID and preparation result privately before the incident approver
-issues a permit for that exact ID. During a cold run the recovery runner
-consumes the protected snapshot by ID. The image uploader is used only
-for advance preparation. If the upload is interrupted, reconcile the
-snapshot, server and key inventory in the isolated project before retrying.
+`hcloud image describe "$IMAGE_ID" --output json`. Check the approved
+project for the exact run's snapshot, temporary server and SSH key with
+the seed and target labels. After an interruption, confirm that the upload
+and pending provider actions have stopped. Reconcile those resources and
+the Primary IP inventory before retrying. The uploader's general cleanup
+selects resources across the project with its shared creator label. Use
+the exact resource IDs from the approved run for any cleanup.
 [Pinned uploader options](https://raw.githubusercontent.com/apricote/hcloud-upload-image/v1.4.0/docs/reference/cli/hcloud-upload-image_upload.md)
+
+The pinned uploader skips SSH host authentication during its Rescue
+session. Use it only to transfer the public Talos seed. Before admitting
+the snapshot for recovery secrets, measure a disposable clone of the
+exact protected image. Approve the verification target and its costs
+before provisioning it. Start the clone in Hetzner Rescue before its
+Talos disk boots. Obtain the Rescue host's public key from the authenticated
+Hetzner console for that clone. Pin the key in OpenSSH, require strict
+host-key checking and disable forwarding. Keep the provider console and
+Rescue authentication in the operator session.
+[Uploader Rescue SSH setup](https://raw.githubusercontent.com/apricote/hcloud-upload-image/v1.4.0/hcloudimages/client.go#L278-L313) ·
+[Hetzner VNC console](https://docs.hetzner.com/cloud/servers/getting-started/vnc-console/)
+
+On the operator host, derive the expected uncompressed byte count and
+SHA-256 from the authenticated compressed image verified above. In the
+authenticated Rescue session, identify the clone's unmounted boot disk
+and run the verifier from the signed kit against it.
+
+```bash
+# Operator host
+set -euo pipefail
+EXPECTED_RAW_BYTES=$(xz --robot --list -- "$seed" | awk '$1 == "totals" {print $5}')
+EXPECTED_RAW_SHA256=$(xz -dc -- "$seed" | sha256sum)
+EXPECTED_RAW_SHA256=${EXPECTED_RAW_SHA256%% *}
+
+# Authenticated Rescue session with the expected values supplied by the operator
+bash verify-recovery-seed-disk.sh "$CLONE_BOOT_DISK" "$EXPECTED_RAW_BYTES" "$EXPECTED_RAW_SHA256"
+```
+
+Require `HETZNER_SEED_BYTES=VERIFIED source=block_device`. The verifier
+measures the image prefix and checks that every remaining disk byte is
+zero. The private preparation receipt binds the approved project, snapshot
+and clone IDs, Rescue host-key fingerprint, raw digest and measurement time.
+The incident approver checks that receipt before issuing the existing
+bootstrap permit for the measured snapshot ID. Reuse that protected ID on
+subsequent runs while the signed generation and provider readback agree.
+The measurement trusts the Hetzner control plane and Rescue image. Hetzner
+Cloud lacks Secure Boot and TPM support.
+[Hetzner Cloud server FAQ](https://docs.hetzner.com/cloud/servers/faq/)
 
 ### Authorize the image handoff
 

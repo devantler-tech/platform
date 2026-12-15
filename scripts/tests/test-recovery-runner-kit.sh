@@ -52,6 +52,28 @@ expected="RECOVERY_RUNNER_KIT=STAGED sha256=${sha%% *}"
 cmp -s -- "$root/scripts/recovery-request.sh" "$destination/scripts/recovery-request.sh"
 [[ -f "$destination/scripts/recovery-archive-aws.shlib" && -f "$destination/scripts/recovery-source.jq" &&
   -f "$destination/docs/dr/examples/independent-recovery/platform-recovery@.service" ]]
+
+seed_verifier="$destination/scripts/verify-recovery-seed-disk.sh"
+seed="$temp/seed.raw"
+printf 'synthetic boot image\n' >"$seed"
+raw_bytes=$(stat -c '%s' -- "$seed")
+raw_hash=$(sha256sum <"$seed")
+raw_hash=${raw_hash%% *}
+truncate -s "$((raw_bytes + 4096))" "$seed"
+seed_verdict="HETZNER_SEED_BYTES=VERIFIED source=disk_image raw_sha256=$raw_hash raw_bytes=$raw_bytes zero_tail_bytes=4096"
+[[ $(bash "$seed_verifier" "$seed" "$raw_bytes" "$raw_hash") == "$seed_verdict" ]]
+seed_refuses() {
+  local stage=$1 verdict
+  if verdict=$(bash "$seed_verifier" "$seed" "$raw_bytes" "$raw_hash"); then exit 1; fi
+  [[ "$verdict" == "HETZNER_SEED_BYTES=REFUSED stage=$stage" ]]
+}
+printf x | dd of="$seed" bs=1 seek="$raw_bytes" conv=notrunc status=none
+seed_refuses trailing_bytes
+printf x | dd of="$seed" bs=1 seek=0 conv=notrunc status=none
+seed_refuses image_digest
+truncate -s "$((raw_bytes - 1))" "$seed"
+seed_refuses readback_source
+
 [[ $(from_kit stage "$archive" "$temp/kit.sig" "$fingerprint" "$temp/changed") == "$expected" ]]
 printf 'synthetic local edit\n' >>"$temp/changed/scripts/recovery-request.sh"
 refuses destination stage "$archive" "$temp/kit.sig" "$fingerprint" "$temp/changed"
