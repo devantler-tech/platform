@@ -1,6 +1,10 @@
 package main
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+)
 
 const filesystemReplayRestrictedContainer = `has(c.securityContext) && c.securityContext.allowPrivilegeEscalation == false &&
 		c.securityContext.readOnlyRootFilesystem && c.securityContext.runAsNonRoot &&
@@ -54,4 +58,34 @@ func newFilesystemReplayManifests(s filesystemReplaySpec) filesystemReplayManife
 				"includeClusterResources": false, "existingResourcePolicy": "none", "itemOperationTimeout": "70m0s",
 				"labelSelector": s.Selector, "resourceModifier": object{"kind": "ConfigMap", "name": modifierName}}},
 	}
+}
+
+// Retain the restore UID supplied by Velero but replace the executable PodSpec
+// and remove archived ownership before admitting the isolated replay Pod.
+func filesystemReplayPodModifier(namespace, name string, selector, labels, podSpec object) (string, error) {
+	spec, err := json.Marshal(podSpec)
+	if err != nil {
+		return "", err
+	}
+	labelJSON, err := json.Marshal(labels)
+	if err != nil {
+		return "", err
+	}
+	patches := []object{
+		{"operation": "test", "path": "/spec/initContainers/0/name", "value": "restore-wait"},
+		{"operation": "test", "path": "/spec/initContainers/0/command", "value": `["/velero-restore-helper"]`},
+		{"operation": "copy", "from": "/spec/initContainers/0/args", "path": "/restoreArguments"},
+		{"operation": "replace", "path": "/spec", "value": string(spec)},
+		{"operation": "move", "from": "/restoreArguments", "path": "/spec/initContainers/0/args"},
+		{"operation": "add", "path": "/metadata/labels", "value": string(labelJSON)},
+		{"operation": "add", "path": "/metadata/annotations", "value": "{}"},
+		{"operation": "add", "path": "/metadata/ownerReferences", "value": "[]"},
+		{"operation": "add", "path": "/metadata/finalizers", "value": "[]"},
+	}
+	config, err := json.Marshal(object{"version": "v1", "resourceModifierRules": []any{object{
+		"conditions": object{"groupResource": "pods", "resourceNameRegex": "^" + regexp.QuoteMeta(name) + "$",
+			"namespaces": []any{namespace}, "labelSelector": selector},
+		"patches": patches,
+	}}})
+	return string(config), err
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"regexp"
 	"strings"
 
@@ -32,7 +31,7 @@ func corootPrometheusOffsiteAssets(run string, source corootPrometheusOffsiteArc
 	selector := object{"matchLabels": object{
 		"app.kubernetes.io/name": corootPrometheusDeployment, "pod-template-hash": parts[1],
 	}}
-	modifier, err := corootPrometheusOffsitePodModifier(pod.Name, selector, labels, helper)
+	modifier, err := filesystemReplayPodModifier(corootPrometheusNamespace, pod.Name, selector, labels, corootPrometheusOffsiteTransferSpec(helper))
 	if err != nil {
 		return zero, err
 	}
@@ -41,36 +40,6 @@ func corootPrometheusOffsiteAssets(run string, source corootPrometheusOffsiteArc
 		ModifierKey: "prometheus-restore.json", SourceNamespace: corootPrometheusNamespace, Backup: source.Backup.Parent.Name,
 		Modifier: modifier, Selector: selector, Bytes: source.Backup.Bytes,
 	}), nil
-}
-
-func corootPrometheusOffsitePodModifier(name string, selector, labels object, helper string) (string, error) {
-	spec, err := json.Marshal(corootPrometheusOffsiteTransferSpec(helper))
-	if err != nil {
-		return "", err
-	}
-	labelJSON, err := json.Marshal(labels)
-	if err != nil {
-		return "", err
-	}
-	// Velero creates restore-wait with the new Restore UID. Carry only that
-	// argument into the replacement spec and strip archived Pod metadata.
-	patches := []object{
-		{"operation": "test", "path": "/spec/initContainers/0/name", "value": "restore-wait"},
-		{"operation": "test", "path": "/spec/initContainers/0/command", "value": `["/velero-restore-helper"]`},
-		{"operation": "copy", "from": "/spec/initContainers/0/args", "path": "/restoreArguments"},
-		{"operation": "replace", "path": "/spec", "value": string(spec)},
-		{"operation": "move", "from": "/restoreArguments", "path": "/spec/initContainers/0/args"},
-		{"operation": "add", "path": "/metadata/labels", "value": string(labelJSON)},
-		{"operation": "add", "path": "/metadata/annotations", "value": "{}"},
-		{"operation": "add", "path": "/metadata/ownerReferences", "value": "[]"},
-		{"operation": "add", "path": "/metadata/finalizers", "value": "[]"},
-	}
-	config, err := json.Marshal(object{"version": "v1", "resourceModifierRules": []any{object{
-		"conditions": object{"groupResource": "pods", "resourceNameRegex": "^" + regexp.QuoteMeta(name) + "$",
-			"namespaces": []any{corootPrometheusNamespace}, "labelSelector": selector},
-		"patches": patches,
-	}}})
-	return string(config), err
 }
 
 func corootPrometheusOffsiteTransferSpec(helper string) object {
