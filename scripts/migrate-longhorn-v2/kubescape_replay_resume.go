@@ -122,7 +122,7 @@ func dispatchKubescapeReplayResume(ctx context.Context, getenv func(string) stri
 	if err != nil {
 		return err
 	}
-	if err := reader.verifyKubescapeReplayArchive(ctx, j.Record.Archive); err != nil {
+	if err := j.Record.verifyKubescapeRetirementSource(ctx, reader); err != nil {
 		return err
 	}
 	pending, err := j.observePendingKubescapeAsset(ctx, reader.context)

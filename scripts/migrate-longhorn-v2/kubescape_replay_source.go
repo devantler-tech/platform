@@ -141,6 +141,21 @@ func (c client) verifyKubescapeReplayArchive(ctx context.Context, expected kubes
 	return nil
 }
 
+// Retirement can outlive Velero's retention window once an outcome is
+// durable. The fallback identifies the live serving storage by UID; it
+// establishes no archive proof and cannot authorize a new Restore.
+func (r kubescapeReplayRecord) verifyKubescapeRetirementSource(ctx context.Context, c client) error {
+	if (r.Result == nil && r.Failure == nil) || r.Archive.Expires.IsZero() || time.Now().Before(r.Archive.Expires) {
+		return c.verifyKubescapeReplayArchive(ctx, r.Archive)
+	}
+	current, err := c.readKubescapeServingStorage(ctx)
+	expected := r.Archive.Storage
+	if err != nil || current.Claim != expected.Claim || current.PV != expected.PV || current.Volume != expected.Volume {
+		return errKubescapeReplaySource
+	}
+	return nil
+}
+
 // Prefer the most recent complete parent that attempted the scoped payload.
 // An ambiguous or wrong newest transfer must not silently select an old backup.
 func latestKubescapeArchive(serving kubescapeServingStorage, parents, transfers []object, now time.Time) (object, object) {

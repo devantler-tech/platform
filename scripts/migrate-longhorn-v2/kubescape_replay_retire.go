@@ -28,8 +28,6 @@ func (j *kubescapeReplayJournal) retireKubescapeReplayStorage(ctx context.Contex
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithDeadline(ctx, j.Record.Archive.Expires)
-	defer cancel()
 	storage := j.Record.scratch()
 	if j.Record.Retirement == "" {
 		if j.Record.Result == nil {
@@ -143,7 +141,7 @@ func (j kubescapeReplayJournal) allowKubescapeRetirementWrite(ctx context.Contex
 	if err != nil {
 		return err
 	}
-	if err := c.verifyKubescapeReplayArchive(ctx, j.Record.Archive); err != nil {
+	if err := j.Record.verifyKubescapeRetirementSource(ctx, c); err != nil {
 		return err
 	}
 	if err := c.verifyStorageMigrationRelease(ctx, executor.PlatformDigest); err != nil {

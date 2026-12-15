@@ -29,8 +29,6 @@ func (j *kubescapeReplayJournal) retireKubescapeReplayControls(ctx context.Conte
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithDeadline(ctx, j.Record.Archive.Expires)
-	defer cancel()
 	if j.Record.Retirement == kubescapeScratchRetired {
 		if err := j.allowKubescapeRetirementWrite(ctx, c); err != nil {
 			return err
@@ -56,7 +54,7 @@ func (j *kubescapeReplayJournal) retireKubescapeReplayControls(ctx context.Conte
 	if err := j.verifyKubescapeReplayControlsAbsent(ctx, c, storage); err != nil {
 		return err
 	}
-	if err := c.verifyKubescapeReplayArchive(ctx, j.Record.Archive); err != nil {
+	if err := j.Record.verifyKubescapeRetirementSource(ctx, c); err != nil {
 		return err
 	}
 	executor, err := j.execution()
