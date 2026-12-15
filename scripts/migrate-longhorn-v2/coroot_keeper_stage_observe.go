@@ -110,8 +110,10 @@ func keeperStageKubeReadAllowed(input keeperStageRetirementInput, args []string)
 		return slices.Equal(tail, []string{corootKeeperStagingPrefix + input.Run, "--output=json", "--namespace=" + corootKeeperNamespace})
 	case "pods":
 		return slices.Equal(tail, []string{"--output=json", "--namespace=" + corootKeeperNamespace})
-	case "volumeattachments.storage.k8s.io":
+	case "persistentvolumes", "volumeattachments.storage.k8s.io":
 		return slices.Equal(tail, []string{"--output=json"})
+	case "persistentvolumeclaims":
+		return slices.Equal(tail, []string{"--output=json", "--all-namespaces"})
 	case "volumeattachments.longhorn.io", "engines.longhorn.io", "enginefrontends.longhorn.io":
 		return slices.Equal(tail, []string{"--output=json", "--namespace=longhorn-system"})
 	case "persistentvolume", "volumes.longhorn.io":
@@ -153,6 +155,9 @@ func observeUnwrittenKeeperStage(ctx context.Context, c client, input keeperStag
 		if err != nil || target != record.RollbackStaging {
 			return "", errKeeperStageRetirement
 		}
+		if err := verifyKeeperStageExclusiveBinding(ctx, c, record.StagedClaim, target); err != nil {
+			return "", err
+		}
 		if err := verifyCorootKeeperDetach(ctx, c, corootKeeperRebind{StagedPV: target.PV, StagedVolume: target.Volume}, false); err != nil {
 			return "", err
 		}
@@ -177,4 +182,19 @@ func observeUnwrittenKeeperStage(ctx context.Context, c client, input keeperStag
 		Stage   corootKeeperRetainedStage
 		Source  string
 	}{benchmarkIdentity(archive), record.StagedClaim, record.RollbackStaging, source})
+}
+
+func verifyKeeperStageExclusiveBinding(ctx context.Context, c client, claim benchmarkResource, target corootKeeperRetainedStage) error {
+	pvs, err := c.list(ctx, "persistentvolumes", "")
+	if err != nil {
+		return err
+	}
+	claims, err := c.list(ctx, "persistentvolumeclaims", "*")
+	if err != nil {
+		return err
+	}
+	if onlyRetainedCSIClaim(claim, target.PV, target.Volume, pvs, claims) == nil {
+		return errKeeperStageRetirement
+	}
+	return nil
 }

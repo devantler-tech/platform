@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -67,6 +68,9 @@ func TestKeeperStageReadScopeRefusesMutationAndForeignNamespace(t *testing.T) {
 		{[]string{"get", "configmap", input.archiveName(), "--output=json", "--namespace=longhorn-system"}, true},
 		{[]string{"get", "configmap", corootKeeperJournalName(1), "--output=json", "--namespace=longhorn-system"}, false},
 		{[]string{"get", "persistentvolumeclaim", corootKeeperStagingPrefix + input.Run, "--output=json", "--namespace=foreign"}, false},
+		{[]string{"get", "persistentvolumes", "--output=json"}, true},
+		{[]string{"get", "persistentvolumeclaims", "--output=json", "--all-namespaces"}, true},
+		{[]string{"get", "persistentvolumeclaims", "--output=json", "--namespace=foreign"}, false},
 		{[]string{"get", "enginefrontends.longhorn.io", "--output=json", "--namespace=longhorn-system"}, true},
 		{[]string{"delete", "configmap", input.archiveName(), "--output=json", "--namespace=longhorn-system"}, false},
 		{[]string{"get", "secret", "unrelated", "--output=json", "--namespace=longhorn-system"}, false},
@@ -74,5 +78,63 @@ func TestKeeperStageReadScopeRefusesMutationAndForeignNamespace(t *testing.T) {
 		if got := keeperStageKubeReadAllowed(input, append(prefix, trial.args...)); got != trial.want {
 			t.Errorf("%v allowed=%t, want %t", trial.args, got, trial.want)
 		}
+	}
+}
+
+func TestKeeperStageObservationRequiresExclusiveBinding(t *testing.T) {
+	claim := benchmarkResource{"keeper-stage", corootKeeperNamespace, "dee1be27-27da-4dae-ad83-ae7e6ed69510"}
+	target := corootKeeperRetainedStage{
+		PV:     benchmarkResource{"pvc-" + claim.UID, "", "ce7d9793-7d25-4810-a0ff-9fab07b64f72"},
+		Volume: benchmarkResource{"pvc-" + claim.UID, "longhorn-system", "23a0d4c8-759a-428c-9c88-29945f81a6dd"},
+	}
+	for _, trial := range []struct {
+		name       string
+		extraPV    object
+		extraClaim object
+		omitPV     bool
+	}{
+		{name: "only original binding"},
+		{name: "original PV missing from complete list", omitPV: true},
+		{name: "another PV aliases backend", extraPV: object{"csi": object{"volumeHandle": target.Volume.Name}}},
+		{name: "another PV references claim name", extraPV: object{"claimRef": object{"namespace": claim.Namespace, "name": claim.Name}}},
+		{name: "another PV references claim UID", extraPV: object{"claimRef": object{"uid": claim.UID}}},
+		{name: "another namespace requests original PV", extraClaim: object{"volumeName": target.PV.Name}},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			pvs := []object{{
+				"metadata": object{"name": target.PV.Name, "uid": target.PV.UID},
+				"spec": object{
+					"csi":      object{"volumeHandle": target.Volume.Name},
+					"claimRef": object{"name": claim.Name, "namespace": claim.Namespace, "uid": claim.UID},
+				},
+			}}
+			if trial.omitPV {
+				pvs = []object{}
+			}
+			claims := []object{{
+				"metadata": object{"name": claim.Name, "namespace": claim.Namespace, "uid": claim.UID},
+				"spec":     object{"volumeName": target.PV.Name},
+			}}
+			if trial.extraPV != nil {
+				pvs = append(pvs, object{"metadata": object{"name": "another-pv"}, "spec": trial.extraPV})
+			}
+			if trial.extraClaim != nil {
+				claims = append(claims, object{"metadata": object{"name": "another-claim", "namespace": "other"}, "spec": trial.extraClaim})
+			}
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if data != nil || program != "kubectl" || !keeperStageKubeReadAllowed(keeperStageRetirementInput{}, args) {
+					t.Fatalf("unexpected command: %s %v", program, args)
+				}
+				if args[3] == "persistentvolumes" {
+					return json.Marshal(object{"items": pvs})
+				}
+				return json.Marshal(object{"items": claims})
+			}}
+			err := verifyKeeperStageExclusiveBinding(t.Context(), c, claim, target)
+			want := trial.extraPV == nil && trial.extraClaim == nil && !trial.omitPV
+			if (err == nil) != want {
+				t.Fatalf("binding accepted=%v, want %v: %v", err == nil, want, err)
+			}
+		})
 	}
 }
