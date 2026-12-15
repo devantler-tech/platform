@@ -120,7 +120,7 @@ func TestTheEarlierClaimsAreRetainedWithoutAPod(t *testing.T) {
 	}
 }
 
-// The overlay adds the booking selection and changes the server's Pod,
+// The overlay adds the booking inputs and changes the server's Pod,
 // the earlier claims' health and backup markers, and the drift check's arguments.
 func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 	today, overlay := render(t, servingOverlay), render(t, overlay1x)
@@ -131,9 +131,18 @@ func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 		!strings.HasPrefix(calendar, "ENC[AES256_GCM,") {
 		t.Fatal("the 1.x overlay must project the encrypted calendar selection into private mail")
 	}
+	proofs := 0
 	overlay = slices.DeleteFunc(overlay, func(resource map[string]any) bool {
-		return resource["kind"] == "Secret" && mapping(t, resource["metadata"])["name"] == selectionName
+		name := stringField(t, mapping(t, resource["metadata"]), "name")
+		if resource["kind"] == "ConfigMap" && strings.HasPrefix(name, "private-mail-portal-booking-proof-") {
+			proofs++
+			return true
+		}
+		return resource["kind"] == "Secret" && name == selectionName
 	})
+	if proofs != 1 {
+		t.Fatal("the 1.x overlay must render exactly one working-hours proof")
+	}
 	if len(today) != len(overlay) {
 		t.Fatalf("the overlay has %d objects, want %d", len(overlay), len(today))
 	}

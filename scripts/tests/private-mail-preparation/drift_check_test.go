@@ -230,6 +230,7 @@ func TestDriftCheckHoldsOnlyItsFourInputs(t *testing.T) {
 
 	// Both commands read the same Secret entries for the inputs they compare.
 	setup := map[string]string{}
+	var proofName string
 	server := mapping(t, mapping(t, mapping(t, object(t, objects, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
 	for _, item := range sequence(t, server["volumes"]) {
 		volume := mapping(t, item)
@@ -237,18 +238,36 @@ func TestDriftCheckHoldsOnlyItsFourInputs(t *testing.T) {
 			continue
 		}
 		for _, source := range sequence(t, mapping(t, volume["projected"])["sources"]) {
-			secret := mapping(t, mapping(t, source)["secret"])
+			projection := mapping(t, source)
+			if configMap := projection["configMap"]; configMap != nil {
+				proof := mapping(t, configMap)
+				proofName = stringField(t, proof, "name")
+				items := []any{map[string]any{"key": "portal-booking-proof-start", "path": "portal-booking-proof-start"}}
+				if !strings.HasPrefix(proofName, "private-mail-portal-booking-proof-") || !reflect.DeepEqual(proof["items"], items) {
+					t.Fatal("setup must project only the fixed working-hours proof from its generated ConfigMap")
+				}
+				continue
+			}
+			secret := mapping(t, projection["secret"])
 			for _, value := range sequence(t, secret["items"]) {
 				entry := mapping(t, value)
 				setup[stringField(t, entry, "path")] = stringField(t, secret, "name") + "/" + stringField(t, entry, "key")
 			}
 		}
 	}
+	if proofName == "" {
+		t.Fatal("setup did not project the working-hours proof")
+	}
+	proof := object(t, objects, "ConfigMap", proofName)
+	if mapping(t, proof["metadata"])["namespace"] != "private-mail" ||
+		!reflect.DeepEqual(proof["data"], map[string]any{"portal-booking-proof-start": "2026-01-19T02:00:00Z"}) ||
+		setup["portal-booking-proof-start"] != "" {
+		t.Fatal("the proof must come from the dedicated mail ConfigMap")
+	}
 	for path, want := range map[string]string{
 		"settings.json":  "private-mail-settings/settings.json",
 		"relay-username": "private-mail-relay/username", "maintainer-aliases": "private-mail-aliases/aliases",
 		"portal-booking-source-calendar": "private-mail-portal-booking-selection/portal-booking-source-calendar",
-		"portal-booking-proof-start":     "private-mail-portal-booking-selection/portal-booking-proof-start",
 	} {
 		if setup[path] != want {
 			t.Fatalf("the setup reads %s from %q and the check from %q", path, setup[path], want)

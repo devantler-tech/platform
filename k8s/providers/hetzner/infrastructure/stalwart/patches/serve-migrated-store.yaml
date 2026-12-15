@@ -86,7 +86,7 @@
       fi
       exec /usr/local/bin/private-mail-bootstrap bootstrap "$@"
     - configure-private-mail
-# These optional keys are private calendar selectors, never credentials.
+# Mount the encrypted calendar selection and the fixed working-hours proof.
 - op: test
   path: /spec/template/spec/volumes/3/name
   value: private-inputs
@@ -99,6 +99,12 @@
       items:
         - key: portal-booking-source-calendar
           path: portal-booking-source-calendar
+- op: add
+  path: /spec/template/spec/volumes/3/projected/sources/-
+  value:
+    configMap:
+      name: private-mail-portal-booking-proof
+      items:
         - key: portal-booking-proof-start
           path: portal-booking-proof-start
 - op: replace
