@@ -28,9 +28,10 @@ type kubescapeReplaySample struct {
 }
 
 type kubescapeReplayAssets struct {
-	Restore         filesystemReplayManifests
-	Witness         object
-	Policy, Binding object
+	Restore          filesystemReplayManifests
+	Witness          object
+	Policy, Binding  object
+	helper, verifier string
 }
 
 func makeKubescapeReplayAssets(run string, pod benchmarkResource, backup rustFSBackupReceipt,
@@ -85,6 +86,7 @@ func makeKubescapeReplayAssets(run string, pod benchmarkResource, backup rustFSB
 			"metadata": object{"namespace": namespace, "name": witnessName, "labels": labels},
 			"data":     object{"samples.json": string(payload)}},
 		Policy: policy, Binding: binding,
+		helper: helper, verifier: verifier,
 	}, nil
 }
 
@@ -115,7 +117,7 @@ func kubescapeReplayPodSpec(helper, verifier, witness string) object {
 		"containers": []any{reader}, "initContainers": []any{init},
 		"volumes": []any{
 			object{"name": "data", "persistentVolumeClaim": object{"claimName": kubescapeReplayClaim}},
-			object{"name": "witness", "configMap": object{"name": witness}},
+			object{"name": "witness", "configMap": object{"name": witness, "defaultMode": float64(420)}},
 			object{"name": "work", "emptyDir": object{"sizeLimit": "4Gi"}},
 		},
 	}
