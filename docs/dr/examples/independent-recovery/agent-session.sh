@@ -27,6 +27,11 @@ if [[ "$result" =~ $refusal ]]; then
   printf '%s\n' "$result"
   exit 1
 fi
+flux_review='^\{"status":"operator_review_required","generation_sha256":"'"$generation"'","reason":"(flux_operator_rollout|flux_controller_readiness)"\}$'
+if [[ "$result" =~ $flux_review ]]; then
+  printf '%s\n' "$result"
+  exit 1
+fi
 receipt='^\{"status":"([a-z_]{1,64})","generation_sha256":"'"$generation"'"\}$'
 [[ "$result" =~ $receipt ]] || refuse runner_receipt_unavailable
 case "${BASH_REMATCH[1]}" in

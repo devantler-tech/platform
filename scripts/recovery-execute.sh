@@ -410,8 +410,15 @@ $(
     state=${13} permit_digest=${14}
     progress="$state/restore-progress.json"
     checkpoint() { restore_checkpoint "$1" || { printf "checkpoint\n"; exit 1; }; }
-    [[ $(bash "$flux" "$target" "$generation" "$candidate" "$media" "$config" "$kubeconfig") == RECOVERY_FLUX=STAGED_SUSPENDED ]] ||
-      { printf "flux\n"; exit 1; }
+    if ! flux_result=$(bash "$flux" "$target" "$generation" "$candidate" "$media" "$config" "$kubeconfig") ||
+      [[ "$flux_result" != RECOVERY_FLUX=STAGED_SUSPENDED ]]; then
+      case "$flux_result" in
+        'RECOVERY_FLUX=REFUSED stage=operator_rollout') printf 'flux_operator_rollout\n' ;;
+        'RECOVERY_FLUX=REFUSED stage=controller_readiness') printf 'flux_controller_readiness\n' ;;
+        *) printf 'flux\n' ;;
+      esac
+      exit 1
+    fi
     checkpoint flux_staged_held
     [[ $(bash "$bao" "$target" "$generation" "$candidate" "$config" "$kubeconfig" "$storage" "$handoff" "$credentials") == RECOVERY_OPENBAO=RESTORED ]] ||
       { printf "openbao\n"; exit 1; }
@@ -445,7 +452,7 @@ RESTORE_WORKER
   "$activation_boundary" "$script_dir/issue-recovery-target-credentials.sh" "$activation_kubectl" "$verifier" "$activation_workloads" \
   "$state" "$permit_digest" </dev/null 3>&- 9>&-); then
   remove_workspace || :
-  if [[ "$worker_notice" =~ ^(flux|openbao|platform_hold|activation_handoff|handoff_cleanup|checkpoint|mail_(inputs|media|image|storage|credential|workload|transfer|restore|finish|process))$ ]]; then
+  if [[ "$worker_notice" =~ ^(flux(_operator_rollout|_controller_readiness)?|openbao|platform_hold|activation_handoff|handoff_cleanup|checkpoint|mail_(inputs|media|image|storage|credential|workload|transfer|restore|finish|process))$ ]]; then
     printf '{"status":"operator_review_required","generation_sha256":"%s","reason":"%s"}\n' "$generation" "$worker_notice" >&3
   else
     report operator_review_required

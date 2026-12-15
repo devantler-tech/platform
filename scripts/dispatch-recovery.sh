@@ -175,6 +175,9 @@ run_worker() {
       "rollback_identity","rollback_credential_expired","rollback_target","private_boundary",
       "workload_admission","image_cache_unverified","generation_unavailable_or_unverified"))
     then ["refused",.reason]
+    elif .generation_sha256==$gen and .status=="operator_review_required" and
+      (.reason | IN("flux_operator_rollout","flux_controller_readiness"))
+    then [.status,.reason]
     elif .generation_sha256==$gen and (.status | IN("restored_held","private_workloads_ready",
       "private_workloads_stopped","operator_review_required","in_progress"))
     then [.status,"none"]
@@ -187,7 +190,12 @@ run_worker() {
   if ((rc != 0)); then
     case "$status" in
       refused) refuse "$reason" ;;
-      operator_review_required | in_progress) hold "$status" ;;
+      operator_review_required)
+        if [[ "$reason" == none ]]; then hold "$status"; fi
+        printf '{"status":"operator_review_required","generation_sha256":"%s","reason":"%s"}\n' "$generation" "$reason" >&3
+        exit 1
+        ;;
+      in_progress) hold "$status" ;;
     esac
   fi
   refuse worker_receipt

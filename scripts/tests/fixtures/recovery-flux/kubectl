@@ -200,8 +200,15 @@ case "$*" in
       cat "$fixture/source-key"
     fi
     ;;
-  'wait --for='*' --timeout=90s crd/fluxinstances.fluxcd.controlplane.io'|'-n flux-system rollout status deployment/flux-operator --timeout=180s')
+  'wait --for='*' --timeout=90s crd/fluxinstances.fluxcd.controlplane.io')
     [[ -s "$fixture/operator" ]] ;;
+  '-n flux-system rollout status deployment/flux-operator --timeout=180s')
+    [[ -s "$fixture/operator" ]]
+    if [[ "$target" == dr-flux-operator-rollout ]]; then
+      printf 'synthetic diagnostic from the operator rollout\n' >&2
+      exit 1
+    fi
+    ;;
   'create --field-manager=platform-recovery -f '*'/controllers.json -o json')
     jq -ce 'select(.spec.sync==null and (.spec.distribution|has("artifact")|not) and
       (.spec.kustomize.patches[-1].patch|fromjson)==[{op:"add",path:"/spec/suspend",value:true}]) |
@@ -213,6 +220,10 @@ case "$*" in
     ;;
   '-n flux-system wait --for=create --timeout='*' deployment/source-controller'|'-n flux-system wait --for=create --timeout='*' deployment/kustomize-controller'|'-n flux-system wait --for=create --timeout='*' deployment/helm-controller'|'-n flux-system wait --for=create --timeout='*' deployment/notification-controller')
     [[ $# == 6 && "$5" =~ ^--timeout=([1-9][0-9]{0,2})s$ && ${BASH_REMATCH[1]} -le 180 && -s "$fixture/controllers" ]]
+    if [[ "$target" == dr-flux-controller-readiness ]]; then
+      printf 'synthetic diagnostic from the controller wait\n' >&2
+      exit 1
+    fi
     ;;
   'wait --for=condition=Established --timeout=180s crd/kustomizations.kustomize.toolkit.fluxcd.io crd/ocirepositories.source.toolkit.fluxcd.io')
     [[ -s "$fixture/controllers" ]] ;;

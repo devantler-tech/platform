@@ -169,7 +169,10 @@ if [[ ! -e "$fixture/completed" ]]; then
   [[ -e "$fixture/resume" ]]
   touch "$fixture/completed"
 fi
-if [[ -e "$fixture/unsafe-response" ]]; then
+if [[ -f "$fixture/review-reason" ]]; then
+  printf '{"status":"operator_review_required","generation_sha256":"%s","reason":"%s"}\n' "$6" "$(<"$fixture/review-reason")"
+  exit 1
+elif [[ -e "$fixture/unsafe-response" ]]; then
   printf 'synthetic unsafe content\n'
 else
   printf '{"status":"target_staged","generation_sha256":"%s"}\n' "$6"
@@ -255,6 +258,17 @@ wait_for -f "$fixture/completed"
 flock -w 5 "$fixture/worker.lock" true
 [[ $(request) == '{"status":"target_staged","generation_sha256":"'"$generation"'"}' ]]
 [[ $(<"$fixture/provider-writes") == create ]]
+
+stage=review_receipt
+for reason in flux_operator_rollout flux_controller_readiness; do
+  printf '%s\n' "$reason" >"$fixture/review-reason"
+  if result=$(request); then fail "$LINENO"; fi
+  [[ "$result" == '{"status":"operator_review_required","generation_sha256":"'"$generation"'","reason":"'"$reason"'"}' ]]
+done
+printf '%s\n' synthetic_private_diagnostic >"$fixture/review-reason"
+if result=$(request); then fail "$LINENO"; fi
+[[ "$result" == '{"status":"refused","reason":"runner_receipt_unavailable"}' ]]
+rm -- "$fixture/review-reason"
 touch "$fixture/unsafe-response"
 if result=$(request); then fail "$LINENO"; fi
 [[ "$result" == '{"status":"refused","reason":"runner_receipt_unavailable"}' ]]

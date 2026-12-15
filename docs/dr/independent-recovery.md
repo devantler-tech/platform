@@ -48,6 +48,12 @@ when the socket is reachable. These statuses convey a missing receipt.
 The durable journal still decides whether work is running, complete, or held
 for review.
 
+The first held response from Flux can include `flux_operator_rollout` when
+the operator Deployment fails its rollout check, or `flux_controller_readiness`
+when the FluxInstance or its controller resources fail admission or readback.
+Inspect the matching resources through the approved operator session. A repeat
+digest request keeps the target held and returns the journal status.
+
 The runner accepts only the digest, so an agent cannot choose a stage or
 set the provider approval flags. It uses the target lock for worker
 execution and a separate lock to serialize requests. Workers verify their own

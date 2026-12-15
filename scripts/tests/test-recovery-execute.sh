@@ -265,11 +265,14 @@ expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\
 dispatch_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\"}" no
 [[ $(wc -l <"$temp/kms-calls") -eq 1 && -e "$staged/restore-api/client.key" ]]
 rm "$notes"
-cold="$runner/state/bootstrap"
-mkdir -- "$cold"
-printf '%s\n' "$generation" >"$cold/generation.sha256"
-printf '%s' 'synthetic native bootstrap plan' | sha256sum | cut -d' ' -f1 >"$cold/plan.sha256"
-digest "$staged/target.json" >"$cold/target.sha256"
+record_bootstrap() {
+  local cold="$runner/state/bootstrap"
+  mkdir -- "$cold"
+  printf '%s\n' "$generation" >"$cold/generation.sha256"
+  printf '%s' 'synthetic native bootstrap plan' | sha256sum | cut -d' ' -f1 >"$cold/plan.sha256"
+  digest "$staged/target.json" >"$cold/target.sha256"
+}
+record_bootstrap
 mv -- "$runner/permit.json" "$temp/staged-restore-permit"
 mv -- "$runner/permit.sig" "$temp/staged-restore-signature"
 [[ $(dispatch no) == "{\"status\":\"target_staged\",\"generation_sha256\":\"$generation\"}" ]]
@@ -638,5 +641,20 @@ sign "$start" "$end" "$target"
 expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"flux\"}"
 [[ -s "$temp/flux-$target/controllers" && -e "$temp/flux-$target/only-root" &&
   ! -e "$temp/flux-$target/source" && ! -e "$temp/flux-$target/openbao" && $(wc -l <"$temp/kms-calls") -eq 13 ]]
+
+for reason in flux_operator_rollout flux_controller_readiness; do
+  setup "dr-${reason//_/-}"
+  prepare
+  sign "$start" "$end" "$target"
+  record_bootstrap
+  kms_before=$(wc -l <"$temp/kms-calls")
+  dispatch_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"$reason\"}"
+  [[ ! -e "$temp/flux-$target/openbao" && $(wc -l <"$temp/kms-calls") -eq $((kms_before + 1)) ]]
+  assert_progress 1
+  recorded_progress=$(digest "$runner/state/restore-progress.json")
+  dispatch_failure "$held"
+  [[ $(digest "$runner/state/restore-progress.json") == "$recorded_progress" &&
+  $(wc -l <"$temp/kms-calls") -eq $((kms_before + 1)) ]]
+done
 [[ -z $(find "$volatile" -maxdepth 1 -name 'recovery-run.*' -print) ]]
 printf 'Recovery executor approvals, bound restores, scoped identities, private rollout and rollback checks passed.\n'

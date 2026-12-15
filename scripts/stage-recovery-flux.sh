@@ -284,7 +284,9 @@ stage=controllers
 api create -f "$work/operator.json" >/dev/null || refuse
 wait_api wait --for=create --timeout=90s crd/fluxinstances.fluxcd.controlplane.io >/dev/null || refuse
 wait_api wait --for=condition=Established --timeout=90s crd/fluxinstances.fluxcd.controlplane.io >/dev/null || refuse
+stage=operator_rollout
 wait_api -n flux-system rollout status deployment/flux-operator --timeout=180s >/dev/null || refuse
+stage=controller_readiness
 api create --field-manager=platform-recovery -f "$work/controllers.json" -o json >"$work/created-instance.json" || refuse
 wait_created "" 180 \
   crd/kustomizations.kustomize.toolkit.fluxcd.io crd/ocirepositories.source.toolkit.fluxcd.io >/dev/null || refuse
