@@ -160,7 +160,7 @@ rbac.authorization.k8s.io/v1|ClusterRole||external-secrets-tenant-edit 4a07e6040
 
 rbac.authorization.k8s.io/v1|ClusterRole||gateway-tenant-edit a0e15194da1c43a248423e2ed13a3ffde1a3f00b59493e7280bde6249a75b7df
 
-rbac.authorization.k8s.io/v1|ClusterRole||kro-tenant-rgd 619d047d0a7a68c6ab4ad563d9adbb446769b15b3acb9a16763f9d3eef176e84
+rbac.authorization.k8s.io/v1|ClusterRole||kro-tenant-rgd 0172759b05df78d9d7db8bd79bfe91b913fad1b23d5bd91856de5daf7f29995c
 
 rbac.authorization.k8s.io/v1|ClusterRole||kubescape-hostdata-cleanup 250568f4c5cb71653cb5d3647b9e01fe37f4e93046c58c7b887a2b1917257275
 
