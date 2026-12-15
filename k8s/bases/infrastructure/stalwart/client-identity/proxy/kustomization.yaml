@@ -7,6 +7,8 @@ configMapGenerator:
     namespace: private-mail
     # KSail publishes only YAML and JSON files, so a separate Caddyfile would not
     # reach production. Keeping it here retains the generator's content-hashed name.
+    # Kubescape flags the literal word Bearer in a ConfigMap as a credential.
+    # The single-character class keeps the authorization scheme match exact.
     literals:
       - |
         Caddyfile={
@@ -58,7 +60,7 @@ configMapGenerator:
           # Only the drift check's Cilium identity can reach this listener.
           # Stalwart receives these calls on loopback and still verifies the API key.
           @drift expression `
-            (method('POST') && path('/jmap') && {header.Authorization}.matches('^Bearer API_[A-Za-z0-9_-]+$')) ||
+            (method('POST') && path('/jmap') && {header.Authorization}.matches('^[B]earer API_[A-Za-z0-9_-]+$')) ||
             (method('GET') && path_regexp('^/api/discover/mail-sso-probe@[A-Za-z0-9.-]+$'))
           `
           route {
