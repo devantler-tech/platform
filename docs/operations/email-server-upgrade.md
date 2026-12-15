@@ -213,9 +213,17 @@ If the nightly backup misses the serving volume, dispatch **Verify Email Mailbox
 on `main` with `verify-email-data-backup`, outside the 02:17 UTC backup window. A pass records
 a completed capture of the serving encrypted mailbox volume. Velero retains that backup for 24 hours.
 
-The restore proof reads the 1.2.1 store: it selects the claim, its size and the reader
-from the declared image. It has not run in production on 1.2.1 yet. It needs an app
-password, which the maintainer makes for it and deletes afterwards:
+The December 2 protected drill restored the production 1.2.1 store to separate encrypted
+storage. It verified messages, mailboxes, calendars, tasks and settings, then verified removal
+of the restored copy. [Protected recovery drill](https://github.com/devantler-tech/platform/actions/runs/46935386500)
+
+The December 14 independent restore used read-only access to the offsite archive and
+post-quantum recovery material held outside the running cluster. The isolated copy
+preserved the existing account identities and data counts after replaying the signed
+mail configuration. The temporary encrypted volume was detached and removed.
+[Independent restore acceptance](https://github.com/devantler-tech/platform/issues/6256)
+
+The protected workflow selects the claim, its size and the reader from the declared image.
 
 1. Make an app password at `https://stalwart.platform.devantler.tech/account`.
 2. Save it as the `prod` environment's secret `EMAIL_RECOVERY_APP_PASSWORD`.
