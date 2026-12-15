@@ -92,6 +92,10 @@ func (a temporaryV2Activation) prepareAttachedCapacity(ctx context.Context, tran
 	if err != nil {
 		return "", err
 	}
+	layout, err := attachedPreparationLayoutDigest(configs, system)
+	if err != nil {
+		return "", err
+	}
 	selector, err := attachedDiskSelector(before.Plan.VolumeID)
 	if err != nil {
 		return "", err
@@ -102,7 +106,7 @@ func (a temporaryV2Activation) prepareAttachedCapacity(ctx context.Context, tran
 			"acquisitionUID": text(acquired, "metadata", "uid"), "acquisitionRun": before.Plan.Run, "acquisitionSource": before.Plan.Source,
 			"nodeUID": before.Plan.Temporary.NodeUID,
 			"bootID":  before.Plan.Temporary.BootID, "volume": strconv.FormatInt(before.Plan.VolumeID, 10),
-			"device": before.DevicePath, "selection": selection},
+			"device": before.DevicePath, "selection": selection, "layout": layout},
 	}
 	intent, err := a.c.create(ctx, a.source, payload)
 	if err != nil {
@@ -140,7 +144,7 @@ func (a temporaryV2Activation) prepareAttachedCapacity(ctx context.Context, tran
 	if err != nil {
 		return "", errAttachedCapacityPreparation
 	}
-	return a.waitForPreparedAttachedVolume(ctx, transport, token, artifact, after, configs, system, ownership)
+	return a.waitForPreparedAttachedVolume(ctx, transport, token, artifact, after, ownership)
 }
 
 func (a temporaryV2Activation) attachedSystemVolumes(ctx context.Context, observation attachedRawDiskObservation) (map[string]object, error) {
@@ -179,23 +183,14 @@ func (a temporaryV2Activation) attachedSystemVolumes(ctx context.Context, observ
 }
 
 func (a temporaryV2Activation) waitForPreparedAttachedVolume(ctx context.Context, transport http.RoundTripper,
-	token, artifact string, observation attachedRawDiskObservation, configs, system map[string]object, ownership attachedPreparation) (string, error) {
+	token, artifact string, observation attachedRawDiskObservation, ownership attachedPreparation) (string, error) {
 	var receipt string
-	probe := temporaryPreparation{preparation: preparation{c: a.c}}
 	err := waitReadyWithin(ctx, 2*time.Minute, func(ctx context.Context) error {
-		currentConfigs, err := probe.readVolumeConfigs(ctx, observation.Address, temporaryAttachedRawID)
-		if err != nil || currentConfigs[temporaryAttachedRawID] == nil {
-			return errAttachedCapacityPreparation
-		}
-		delete(currentConfigs, temporaryAttachedRawID)
-		if !sameAttachedPreparationVolumeConfigs(configs, currentConfigs) {
-			return errReadinessTerminal
-		}
 		media, err := a.observePreparedAttachedMedia(ctx, transport, token, *observation.Plan.Temporary, ownership)
 		if err != nil {
 			return errAttachedCapacityPreparation
 		}
-		if observation.Address != media.Observation.Address || !recoveryJSONEqual(system, media.System) {
+		if observation.Address != media.Observation.Address {
 			return errReadinessTerminal
 		}
 		if _, err := a.c.confirmAttachedV2Release(ctx, artifact); err != nil || sourceCurrent(ctx, a.c.run, a.source) != nil {
@@ -217,6 +212,22 @@ func (a temporaryV2Activation) waitForPreparedAttachedVolume(ctx context.Context
 		return "", err
 	}
 	return receipt, nil
+}
+
+func attachedPreparationLayoutDigest(configs, system map[string]object) (string, error) {
+	specs := make(map[string]object, len(configs))
+	for id, config := range configs {
+		spec := valueObject(config, "spec")
+		if len(spec) == 0 {
+			return "", errAttachedCapacityPreparation
+		}
+		specs[id] = spec
+	}
+	encoded, err := json.Marshal([]any{"attached-v2-existing-layout/v1", specs, system})
+	if err != nil {
+		return "", errAttachedCapacityPreparation
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
 }
 
 func sameAttachedPreparationVolumeConfigs(before, after map[string]object) bool {

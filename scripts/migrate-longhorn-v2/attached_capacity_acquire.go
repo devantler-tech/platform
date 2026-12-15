@@ -38,7 +38,7 @@ func attachedCapacityAcquireCommand(ctx context.Context, input []byte, program s
 	}) || !attachedCapacityIntentAllowed(input) {
 		return nil, errAttachedCapacityAcquisition
 	}
-	return inventoryExecuteCommand(ctx, program, args...)
+	return execute(ctx, input, program, args...)
 }
 
 func attachedCapacityIntentAllowed(raw []byte) bool {

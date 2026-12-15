@@ -19,6 +19,7 @@ type attachedPreparation struct {
 	AcquisitionSource       string
 	NodeUID, BootID         string
 	Observation, DevicePath string
+	Layout                  string
 	VolumeID                int64
 }
 
@@ -36,9 +37,11 @@ func decodeAttachedPreparation(cm object, selection string) (attachedPreparation
 		Intent: benchmarkIdentity(cm), Run: text(data, "run"), Source: text(data, "source"), Artifact: text(data, "artifact"),
 		AcquisitionUID: text(data, "acquisitionUID"), AcquisitionRun: text(data, "acquisitionRun"),
 		AcquisitionSource: text(data, "acquisitionSource"), NodeUID: text(data, "nodeUID"), BootID: text(data, "bootID"),
-		Observation: text(data, "observation"), DevicePath: text(data, "device"), VolumeID: id,
+		Observation: text(data, "observation"), DevicePath: text(data, "device"), VolumeID: id, Layout: text(data, "layout"),
 	}
-	if len(data) != 12 || text(data, "selection") != selection || !validID || !artifactPrefix || !retentionDigest.MatchString(artifact) ||
+	_, hasLayout := data["layout"]
+	if (hasLayout && (len(data) != 13 || !retentionDigest.MatchString(r.Layout))) || (!hasLayout && len(data) != 12) ||
+		text(data, "selection") != selection || !validID || !artifactPrefix || !retentionDigest.MatchString(artifact) ||
 		!validBenchmarkOwner(r.Run, r.Source) || !validBenchmarkOwner(r.AcquisitionRun, r.AcquisitionSource) || r.Run == r.AcquisitionRun ||
 		!isolationUID.MatchString(r.AcquisitionUID) || !isolationUID.MatchString(r.NodeUID) || !isolationUID.MatchString(r.BootID) ||
 		!retentionDigest.MatchString(r.Observation) || !providerDiskPath.MatchString(r.DevicePath) {
@@ -50,7 +53,7 @@ func decodeAttachedPreparation(cm object, selection string) (attachedPreparation
 type preparedAttachedMedia struct {
 	Observation attachedRawDiskObservation
 	Volume      object
-	System      map[string]object
+	Activation  string
 }
 
 // Prove the current prepared media from its acquisition and preparation
@@ -112,5 +115,17 @@ func (a temporaryV2Activation) observePreparedAttachedMedia(ctx context.Context,
 	if err != nil {
 		return zero, errAttachedCapacityPreparation
 	}
-	return preparedAttachedMedia{Observation: observation, Volume: volume, System: system}, nil
+	if owner.Layout != "" {
+		probe := temporaryPreparation{preparation: preparation{c: a.c}}
+		configs, err := probe.readVolumeConfigs(ctx, address, temporaryAttachedRawID)
+		if err != nil || !matchesAttachedVolumeConfig(configs[temporaryAttachedRawID], selector) {
+			return zero, errAttachedCapacityPreparation
+		}
+		delete(configs, temporaryAttachedRawID)
+		layout, err := attachedPreparationLayoutDigest(configs, system)
+		if err != nil || layout != owner.Layout {
+			return zero, errAttachedCapacityPreparation
+		}
+	}
+	return preparedAttachedMedia{Observation: observation, Volume: volume, Activation: text(acquired, "data", "activation")}, nil
 }

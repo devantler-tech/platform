@@ -50,14 +50,11 @@ func (a temporaryV2Activation) registerAttachedCapacity(ctx context.Context, tra
 	if !found {
 		return errAttachedRegistration
 	}
-	prepared, err := a.c.get(ctx, "configmap", "longhorn-system", attachedPreparationIntentName(selection), false)
-	owner, errOwner := decodeAttachedPreparation(prepared, selection)
-	if err != nil || errOwner != nil || owner.Run != input.Run || owner.Source != input.Source {
+	owner, err := a.c.readAttachedPreparation(ctx, selection)
+	if err != nil || owner.Run != input.Run || owner.Source != input.Source {
 		return errAttachedRegistration
 	}
-	run, err := previousMigrationRun(ctx, a.c, owner.Run, owner.Source)
-	if err != nil || text(run, "conclusion") != "success" ||
-		text(run, "path") != ".github/workflows/prepare-longhorn-v2-node.yaml" {
+	if err := verifyAttachedPreparationRun(ctx, a.c, owner); err != nil {
 		return errAttachedRegistration
 	}
 	currentMedia := func(ctx context.Context) (string, error) {
@@ -66,11 +63,11 @@ func (a temporaryV2Activation) registerAttachedCapacity(ctx context.Context, tra
 			return "", err
 		}
 		digest, err := preparedAttachedVolumeDigest(media.Observation, owner.Intent, media.Volume)
-		if err != nil || digest != input.Digest {
+		if err != nil || digest != input.Digest || media.Activation != qualified.Activation.UID {
 			return "", errAttachedRegistration
 		}
-		acquired, err := a.c.readAttachedCapacityIntent(ctx, media.Observation.Plan)
-		if err != nil || text(acquired, "data", "activation") != qualified.Activation.UID {
+		currentOwner, err := a.c.readAttachedPreparation(ctx, selection)
+		if err != nil || currentOwner != owner {
 			return "", errAttachedRegistration
 		}
 		return strings.ToLower(text(media.Volume, "spec", "partitionUUID")), nil

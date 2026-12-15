@@ -585,13 +585,18 @@ records its own immutable intent, and applies one Talos raw-volume
 configuration with reboot disabled. The volume uses LUKS2 with the worker's
 existing STATE salt. Readback requires the same worker boot, unchanged system
 volumes, matching provider attachment, exact configuration and the unlocked
-partition on the intended parent disk. Interrupted preparation keeps its
-original intent for readback.
+partition on the intended parent disk. If apply or readback ends without a
+receipt, use
+`observe-prepared-attached-v2-capacity:<worker>:<preparation run>:<source SHA>`.
+The observer requires a terminal original attempt and reads the encrypted
+device twice against the original immutable intent and its pre-write system
+layout. It returns the preparation digest without repeating the Talos patch.
 
 Register one prepared device with
 `register-attached-v2-capacity:<worker>:<preparation run>:<source SHA>:<preparation digest>`.
-The operation rechecks the completed preparation, provider attachment and live
-encrypted partition. It registers the disk with scheduling disabled and seals
+The operation rechecks the original preparation, provider attachment and live
+encrypted partition. An interrupted attempt also requires the original
+pre-write layout to match. It registers the disk with scheduling disabled and seals
 its identity after Longhorn reports the expected empty block disk and usable
 capacity. The disk stays in its worker's original failure domain. Placement
 admission and application performance require separate protected checks.
