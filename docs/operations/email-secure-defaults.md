@@ -445,6 +445,19 @@ For rollback, reactivate the previous personal script with a fresh state
 check before turning off receipt routing in the private settings. Keep the
 sender list and mailbox details in the approved private configuration.
 
+## Enroll the portal booking credential
+
+The encrypted booking selection records the approved owner calendar ID under
+`portal-booking-source-calendar`. The mail overlay projects the bootstrap's
+fixed past working-hours proof under `portal-booking-proof-start`. With both
+inputs, the initializer grants free/busy access and stages the dedicated
+portal credential on the encrypted mail volume.
+
+Run **Seed Website Mail or Booking Credential** with `seed-portal-stalwart-calendar`
+after the mail rollout is Ready. The protected workflow moves the staged record
+into OpenBao and removes the staging file after matching the stored record. Run
+the protected Stalwart calendar verification separately before enabling booking.
+
 ## Recover portal booking enrollment
 
 The initializer uses the company mailbox’s Copenhagen working hours for
