@@ -24,23 +24,40 @@ var repositoryAuthorizationRender = sync.OnceValues(func() ([]byte, error) {
 func repositoryInputs(t *testing.T) ([]byte, []byte, []byte) {
 	t.Helper()
 
-	repoRoot := filepath.Join("..", "..")
-	read := func(path string) []byte {
-		t.Helper()
-		contents, err := os.ReadFile(filepath.Join(repoRoot, path)) //nolint:gosec // Explicit repository path.
-		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
-		}
-		return contents
-	}
-
 	rendered, err := repositoryAuthorizationRender()
 	if err != nil {
 		t.Fatalf("render authorization layers: %v", err)
 	}
 
 	// Each mutation test owns its input bytes even though the source render is shared.
-	return read(roleManifestPath), read(boundaryManifestPath), bytes.Clone(rendered)
+	return readRepositoryFixture(t, roleManifestPath), readRepositoryFixture(t, boundaryManifestPath), bytes.Clone(rendered)
+}
+
+func readRepositoryFixture(t *testing.T, path string) []byte {
+	t.Helper()
+	contents, err := os.ReadFile(filepath.Join("..", "..", path)) //nolint:gosec // Explicit repository test input.
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return contents
+}
+
+func fixtureDocument(t *testing.T, name string, contents []byte) map[string]any {
+	t.Helper()
+	documents, err := decodeDocuments(contents)
+	if err != nil || len(documents) != 1 {
+		t.Fatalf("decode %s: documents=%d error=%v", name, len(documents), err)
+	}
+	return documents[0]
+}
+
+func fixtureWorkflowJobs(t *testing.T, path string, contents []byte) map[string]any {
+	t.Helper()
+	jobs, err := nestedMap(fixtureDocument(t, path, contents), "jobs")
+	if err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return jobs
 }
 
 func clusterReaderSecretBoundaryViolations(manifest []byte) ([]string, error) {
@@ -951,7 +968,7 @@ subjects:
 // Helm-rendered RBAC is checked separately from the actual rendered children;
 // the HelmRelease declaration is not itself a path to the aws/aws identity.
 func TestEKSAuthorizationSelectionIgnoresUnrelatedHelmReleases(t *testing.T) {
-	documents, err := decodeDocuments([]byte(`apiVersion: helm.toolkit.fluxcd.io/v2
+	document := fixtureDocument(t, "unrelated HelmRelease", []byte(`apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
   name: data-product-controller
@@ -968,14 +985,11 @@ spec:
     registry:
       publicURL: https://data-products.${domain}
 `))
-	if err != nil || len(documents) != 1 {
-		t.Fatalf("decode unrelated HelmRelease: documents=%d error=%v", len(documents), err)
-	}
 
-	if isAuthorizationResource(documents[0], identityOf(documents[0])) {
+	if isAuthorizationResource(document, identityOf(document)) {
 		t.Fatal("unrelated HelmRelease joined the EKS CI authorization surface")
 	}
-	if isAuthorizationCapableDocument(documents[0], identityOf(documents[0])) {
+	if isAuthorizationCapableDocument(document, identityOf(document)) {
 		t.Fatal("unrelated HelmRelease substitution joined the EKS CI authorization surface")
 	}
 }
@@ -1011,16 +1025,22 @@ spec:
 
 	assertValid := func(name, manifest string) {
 		t.Helper()
-		documents, err := decodeDocuments([]byte(manifest))
-		if err != nil || len(documents) != 1 {
-			t.Fatalf("decode %s: documents=%d error=%v", name, len(documents), err)
-		}
-		if err := validateAuthorizationIsolation(documents[0], identityOf(documents[0])); err != nil {
+		document := fixtureDocument(t, name, []byte(manifest))
+		if err := validateAuthorizationIsolation(document, identityOf(document)); err != nil {
 			t.Fatalf("validate %s: %v", name, err)
 		}
 	}
 	assertValid("HelmRelease", validHelmRelease)
 	assertValid("OCIRepository", validSource)
+
+	withSpecFields := func(manifest, fields string) string {
+		t.Helper()
+		modified := strings.Replace(manifest, "spec:\n", "spec:\n"+fields, 1)
+		if modified == manifest {
+			t.Fatal("isolation fixture has no spec to modify")
+		}
+		return modified
+	}
 
 	tests := []struct {
 		name     string
@@ -1041,34 +1061,19 @@ spec:
 			),
 		},
 		{
-			name:    "cross-namespace target",
-			wantErr: "isolated-chart HelmRelease must target only its own namespace",
-			manifest: strings.Replace(
-				validHelmRelease,
-				"spec:\n",
-				"spec:\n  targetNamespace: aws\n",
-				1,
-			),
+			name:     "cross-namespace target",
+			wantErr:  "isolated-chart HelmRelease must target only its own namespace",
+			manifest: withSpecFields(validHelmRelease, "  targetNamespace: aws\n"),
 		},
 		{
-			name:    "cross-namespace storage",
-			wantErr: "isolated-chart HelmRelease must store release metadata only in its own namespace",
-			manifest: strings.Replace(
-				validHelmRelease,
-				"spec:\n",
-				"spec:\n  storageNamespace: aws\n",
-				1,
-			),
+			name:     "cross-namespace storage",
+			wantErr:  "isolated-chart HelmRelease must store release metadata only in its own namespace",
+			manifest: withSpecFields(validHelmRelease, "  storageNamespace: aws\n"),
 		},
 		{
-			name:    "privileged reconciliation identity",
-			wantErr: "isolated-chart HelmRelease must not select a reconciliation service account",
-			manifest: strings.Replace(
-				validHelmRelease,
-				"spec:\n",
-				"spec:\n  serviceAccountName: aws\n",
-				1,
-			),
+			name:     "privileged reconciliation identity",
+			wantErr:  "isolated-chart HelmRelease must not select a reconciliation service account",
+			manifest: withSpecFields(validHelmRelease, "  serviceAccountName: aws\n"),
 		},
 		{
 			name:    "RBAC post-renderer",
@@ -1102,14 +1107,9 @@ spec:
 			),
 		},
 		{
-			name:    "cross-cluster kubeconfig",
-			wantErr: "isolated-chart HelmRelease must not target another cluster",
-			manifest: strings.Replace(
-				validHelmRelease,
-				"spec:\n",
-				"spec:\n  kubeConfig:\n    secretRef:\n      name: aws\n",
-				1,
-			),
+			name:     "cross-cluster kubeconfig",
+			wantErr:  "isolated-chart HelmRelease must not target another cluster",
+			manifest: withSpecFields(validHelmRelease, "  kubeConfig:\n    secretRef:\n      name: aws\n"),
 		},
 		{
 			name:    "cross-namespace chart reference",
@@ -1132,44 +1132,24 @@ spec:
 			),
 		},
 		{
-			name:    "source secretRef",
-			wantErr: "isolated-chart OCIRepository must not configure secretRef",
-			manifest: strings.Replace(
-				validSource,
-				"spec:\n",
-				"spec:\n  secretRef:\n    name: aws\n",
-				1,
-			),
+			name:     "source secretRef",
+			wantErr:  "isolated-chart OCIRepository must not configure secretRef",
+			manifest: withSpecFields(validSource, "  secretRef:\n    name: aws\n"),
 		},
 		{
-			name:    "source certSecretRef",
-			wantErr: "isolated-chart OCIRepository must not configure certSecretRef",
-			manifest: strings.Replace(
-				validSource,
-				"spec:\n",
-				"spec:\n  certSecretRef:\n    name: aws\n",
-				1,
-			),
+			name:     "source certSecretRef",
+			wantErr:  "isolated-chart OCIRepository must not configure certSecretRef",
+			manifest: withSpecFields(validSource, "  certSecretRef:\n    name: aws\n"),
 		},
 		{
-			name:    "source proxySecretRef",
-			wantErr: "isolated-chart OCIRepository must not configure proxySecretRef",
-			manifest: strings.Replace(
-				validSource,
-				"spec:\n",
-				"spec:\n  proxySecretRef:\n    name: aws\n",
-				1,
-			),
+			name:     "source proxySecretRef",
+			wantErr:  "isolated-chart OCIRepository must not configure proxySecretRef",
+			manifest: withSpecFields(validSource, "  proxySecretRef:\n    name: aws\n"),
 		},
 		{
-			name:    "source serviceAccountName",
-			wantErr: "isolated-chart OCIRepository must not configure serviceAccountName",
-			manifest: strings.Replace(
-				validSource,
-				"spec:\n",
-				"spec:\n  serviceAccountName: aws\n",
-				1,
-			),
+			name:     "source serviceAccountName",
+			wantErr:  "isolated-chart OCIRepository must not configure serviceAccountName",
+			manifest: withSpecFields(validSource, "  serviceAccountName: aws\n"),
 		},
 		{
 			name:    "unsupported annotated kind",
@@ -1273,11 +1253,8 @@ spec:
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			documents, err := decodeDocuments([]byte(tt.manifest))
-			if err != nil || len(documents) != 1 {
-				t.Fatalf("decode fixture: documents=%d error=%v", len(documents), err)
-			}
-			err = validateAuthorizationIsolation(documents[0], identityOf(documents[0]))
+			document := fixtureDocument(t, tt.name, []byte(tt.manifest))
+			err := validateAuthorizationIsolation(document, identityOf(document))
 			if err == nil {
 				t.Fatal("validateAuthorizationIsolation() error = nil, want fail-closed rejection")
 			}
@@ -1293,7 +1270,7 @@ spec:
 
 // TestGrantsAuthorizationControlDetectsProtectedResourceWrites covers CRD mutation.
 func TestGrantsAuthorizationControlDetectsProtectedResourceWrites(t *testing.T) {
-	documents, err := decodeDocuments([]byte(`apiVersion: rbac.authorization.k8s.io/v1
+	document := fixtureDocument(t, "protected writer", []byte(`apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: protected-resource-writer
@@ -1302,17 +1279,14 @@ rules:
     resources: [roles, policies]
     verbs: [patch]
 `))
-	if err != nil || len(documents) != 1 {
-		t.Fatalf("decode protected writer: documents=%d error=%v", len(documents), err)
-	}
-	if !grantsAuthorizationControl(documents[0]) {
+	if !grantsAuthorizationControl(document) {
 		t.Fatal("grantsAuthorizationControl() = false for protected IAM resource writer")
 	}
 }
 
 // TestContainsEmbeddedAuthorizationTemplateDetectsIAM covers deferred CRDs.
 func TestContainsEmbeddedAuthorizationTemplateDetectsIAM(t *testing.T) {
-	documents, err := decodeDocuments([]byte(`apiVersion: kro.run/v1alpha1
+	document := fixtureDocument(t, "IAM template", []byte(`apiVersion: kro.run/v1alpha1
 kind: ResourceGraphDefinition
 metadata:
   name: generated-iam
@@ -1326,10 +1300,7 @@ spec:
           name: eks-ci
           namespace: aws
 `))
-	if err != nil || len(documents) != 1 {
-		t.Fatalf("decode IAM template: documents=%d error=%v", len(documents), err)
-	}
-	if !containsEmbeddedAuthorizationTemplate(documents[0], 0) {
+	if !containsEmbeddedAuthorizationTemplate(document, 0) {
 		t.Fatal("containsEmbeddedAuthorizationTemplate() = false for IAM template")
 	}
 }
@@ -1517,18 +1488,8 @@ spec:
 
 // TestWorkflowValidatesAuthorizationBeforeMergeGroupDeploy pins deployment order.
 func TestWorkflowValidatesAuthorizationBeforeMergeGroupDeploy(t *testing.T) {
-	contents, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "ci.yaml")) //nolint:gosec // Explicit repository path.
-	if err != nil {
-		t.Fatalf("read CI workflow: %v", err)
-	}
-	documents, err := decodeDocuments(contents)
-	if err != nil || len(documents) != 1 {
-		t.Fatalf("decode CI workflow: documents=%d error=%v", len(documents), err)
-	}
-	jobs, err := nestedMap(documents[0], "jobs")
-	if err != nil {
-		t.Fatal(err)
-	}
+	const path = ".github/workflows/ci.yaml"
+	jobs := fixtureWorkflowJobs(t, path, readRepositoryFixture(t, path))
 	authorizationJob, ok := jobs["validate-eks-authorization"].(map[string]any)
 	if !ok {
 		t.Fatal("CI workflow is missing validate-eks-authorization job")
@@ -1569,15 +1530,8 @@ func TestWorkflowValidatesAuthorizationBeforeMergeGroupDeploy(t *testing.T) {
 func TestManifestValidationAppliesEffectiveAuthorizationRules(t *testing.T) {
 	const rulesPath = "scripts/tests/production-authorization-rules.yaml"
 	for _, configPath := range []string{"ksail.yaml", "ksail.prod.yaml"} {
-		contents, err := os.ReadFile(filepath.Join("..", "..", configPath)) //nolint:gosec // Explicit repository path.
-		if err != nil {
-			t.Fatalf("read %s: %v", configPath, err)
-		}
-		documents, err := decodeDocuments(contents)
-		if err != nil || len(documents) != 1 {
-			t.Fatalf("decode %s: documents=%d error=%v", configPath, len(documents), err)
-		}
-		validation, err := nestedMap(documents[0], "spec", "workload", "validation")
+		document := fixtureDocument(t, configPath, readRepositoryFixture(t, configPath))
+		validation, err := nestedMap(document, "spec", "workload", "validation")
 		if err != nil {
 			t.Fatalf("%s: %v", configPath, err)
 		}
@@ -1593,7 +1547,7 @@ func TestManifestValidationAppliesEffectiveAuthorizationRules(t *testing.T) {
 
 // TestIndirectAuthorizationPolicyIgnoresNonRBACWildcardSelectors prevents noise.
 func TestIndirectAuthorizationPolicyIgnoresNonRBACWildcardSelectors(t *testing.T) {
-	documents, err := decodeDocuments([]byte(`apiVersion: kyverno.io/v1
+	document := fixtureDocument(t, "non-RBAC policy", []byte(`apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
   name: mutate-pods
@@ -1611,10 +1565,7 @@ spec:
             labels:
               example: safe
 `))
-	if err != nil || len(documents) != 1 {
-		t.Fatalf("decode policy: documents=%d error=%v", len(documents), err)
-	}
-	if isIndirectAuthorizationPolicy(documents[0], identityOf(documents[0])) {
+	if isIndirectAuthorizationPolicy(document, identityOf(document)) {
 		t.Fatal("isIndirectAuthorizationPolicy() = true for non-RBAC wildcard selector")
 	}
 }
@@ -1634,7 +1585,7 @@ func TestIndirectAuthorizationPolicyCatchesIAMPolicySelectors(t *testing.T) {
 		"Policy",
 		"RolePolicyAttachment",
 	} {
-		documents, err := decodeDocuments([]byte(`apiVersion: kyverno.io/v1
+		document := fixtureDocument(t, selector, []byte(`apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
   name: widen-boundary
@@ -1644,7 +1595,7 @@ spec:
       match:
         any:
           - resources:
-              kinds: ["` + selector + `"]
+              kinds: ["`+selector+`"]
               namespaces: ["aws"]
       mutate:
         patchStrategicMerge:
@@ -1652,10 +1603,7 @@ spec:
             forProvider:
               policy: '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}'
 `))
-		if err != nil || len(documents) != 1 {
-			t.Fatalf("decode policy for %q: documents=%d error=%v", selector, len(documents), err)
-		}
-		if !isIndirectAuthorizationPolicy(documents[0], identityOf(documents[0])) {
+		if !isIndirectAuthorizationPolicy(document, identityOf(document)) {
 			t.Fatalf("isIndirectAuthorizationPolicy() = false for IAM selector %q — a rule mutating "+
 				"spec.forProvider.policy would widen the permissions boundary without moving the "+
 				"validator hash", selector)
@@ -1678,16 +1626,9 @@ func TestValidateAuthorizationAcceptsCommittedPolicy(t *testing.T) {
 // unrelated bindings to Kubernetes' built-in edit role must inherit neither.
 func TestCiliumTenantEditSupportsFluxReconciliationWithoutBuiltInEditAggregation(t *testing.T) {
 	const manifestPath = "k8s/bases/infrastructure/cluster-roles/cilium-tenant-edit.yaml"
-	contents, err := os.ReadFile(filepath.Join("..", "..", manifestPath)) //nolint:gosec // Explicit repository path.
-	if err != nil {
-		t.Fatalf("read %s: %v", manifestPath, err)
-	}
-	documents, err := decodeDocuments(contents)
-	if err != nil || len(documents) != 1 {
-		t.Fatalf("decode %s: documents=%d error=%v", manifestPath, len(documents), err)
-	}
+	document := fixtureDocument(t, manifestPath, readRepositoryFixture(t, manifestPath))
 
-	metadata, ok := documents[0]["metadata"].(map[string]any)
+	metadata, ok := document["metadata"].(map[string]any)
 	if !ok {
 		t.Fatal("cilium-tenant-edit metadata is missing or malformed")
 	}
@@ -1702,9 +1643,9 @@ func TestCiliumTenantEditSupportsFluxReconciliationWithoutBuiltInEditAggregation
 		t.Fatalf("tenant-edit aggregation label = %v, want true", got)
 	}
 
-	rules, ok := documents[0]["rules"].([]any)
+	rules, ok := document["rules"].([]any)
 	if !ok || len(rules) != 1 {
-		t.Fatalf("cilium-tenant-edit rules = %T len=%d, want one rule", documents[0]["rules"], len(rules))
+		t.Fatalf("cilium-tenant-edit rules = %T len=%d, want one rule", document["rules"], len(rules))
 	}
 	rule, ok := rules[0].(map[string]any)
 	if !ok {
@@ -2062,11 +2003,7 @@ func TestValidateRendererVersionPinsKubectlAndKustomize(t *testing.T) {
 
 // TestWorkflowRunsValidatorForAuthorizationChanges pins CI path coverage.
 func TestWorkflowRunsValidatorForAuthorizationChanges(t *testing.T) {
-	workflow, err := os.ReadFile(filepath.Join("..", "..", ".github/workflows/ci.yaml"))
-	if err != nil {
-		t.Fatalf("read CI workflow: %v", err)
-	}
-	contract := string(workflow)
+	contract := string(readRepositoryFixture(t, ".github/workflows/ci.yaml"))
 	for _, required := range []string{
 		"- 'scripts/validate-eks-ci-role-policy/**'",
 		"KUBECTL_VERSION: \"v1.36.2\"",
@@ -2090,10 +2027,8 @@ func TestWorkflowRunsValidatorForAuthorizationChanges(t *testing.T) {
 // manifests with no authorization check at all — dispatching CD after a direct
 // push was a complete bypass, not a gap in coverage.
 func TestManualDeployIsGatedByTheValidator(t *testing.T) {
-	workflow, err := os.ReadFile(filepath.Join("..", "..", ".github/workflows/cd.yaml"))
-	if err != nil {
-		t.Fatalf("read CD workflow: %v", err)
-	}
+	const path = ".github/workflows/cd.yaml"
+	workflow := readRepositoryFixture(t, path)
 	contract := string(workflow)
 	for _, required := range []string{
 		"validate-eks-authorization:",
@@ -2113,14 +2048,7 @@ func TestManualDeployIsGatedByTheValidator(t *testing.T) {
 	// joins the list. That combination is the worst of both — it obstructs
 	// correct work while still not proving what it claims. Membership is
 	// stronger and stable under a growing gate list.
-	documents, err := decodeDocuments(workflow)
-	if err != nil || len(documents) != 1 {
-		t.Fatalf("decode CD workflow: documents=%d error=%v", len(documents), err)
-	}
-	jobs, err := nestedMap(documents[0], "jobs")
-	if err != nil {
-		t.Fatal(err)
-	}
+	jobs := fixtureWorkflowJobs(t, path, workflow)
 	deploy, ok := jobs["deploy-prod"].(map[string]any)
 	if !ok {
 		t.Fatal("CD workflow is missing the deploy-prod job")
@@ -2142,10 +2070,7 @@ func TestManualDeployIsGatedByTheValidator(t *testing.T) {
 // proxy for the property: the same text survives in a comment, or moved under
 // another filter bucket, while the k8s entry it is supposed to prove is gone.
 func TestValidatorRunsWhenTheManualGateItselfChanges(t *testing.T) {
-	workflow, err := os.ReadFile(filepath.Join("..", "..", ".github/workflows/ci.yaml"))
-	if err != nil {
-		t.Fatalf("read CI workflow: %v", err)
-	}
+	workflow := readRepositoryFixture(t, ".github/workflows/ci.yaml")
 	var parsed struct {
 		Jobs map[string]struct {
 			Steps []struct {
