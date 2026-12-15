@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-func runCorootPrometheusReplay(ctx context.Context, c client, run, source, digest, confirmation string) (string, error) {
+func runCorootPrometheusReplay(ctx context.Context, c client, run, source, digest, confirmation string, memoryWindow bool) (string, error) {
 	if err := c.verifyStorageMigrationRelease(ctx, digest); err != nil {
 		return "", err
 	}
@@ -31,7 +31,11 @@ func runCorootPrometheusReplay(ctx context.Context, c client, run, source, diges
 	if err := c.verifyStorageMigrationRelease(ctx, digest); err != nil {
 		return "", err
 	}
-	receipt, err := finishCorootPrometheusReplay(ctx, c, journal, plan, data)
+	var memory corootPrometheusArchiveMemory
+	if memoryWindow {
+		memory = observeCorootPrometheusArchiveMemory(ctx, run, source, data.Pod, plan.Source.Archive.Started)
+	}
+	receipt, err := finishCorootPrometheusReplay(ctx, c, journal, plan, data, memory)
 	if err != nil || c.verifyStorageMigrationRelease(ctx, digest) != nil {
 		return "", errors.Join(err, errCorootPrometheusOffsiteArchive)
 	}

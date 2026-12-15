@@ -69,24 +69,41 @@ func readCorootPrometheusHistory(ctx context.Context, pod benchmarkResource, at 
 }
 
 func readCorootPrometheusReplayHistory(ctx context.Context, run string, pod benchmarkResource, at int64) (corootPrometheusHistory, error) {
-	namespace := corootPrometheusReplayPrefix + run
-	if !validCanonicalRunID(run) || !corootPrometheusArchivedPod.MatchString(pod.Name) ||
-		!stageResourceMatches(pod, pod.Name, namespace) {
-		return corootPrometheusHistory{}, errCorootPrometheusHistory
-	}
 	ctx, cancel := context.WithTimeout(ctx, 22*time.Second)
 	defer cancel()
-	return readPrometheusForwardedHistory(ctx, cancel, prometheusPortForward(ctx, pod), at)
+	cmd, err := corootPrometheusReplayPortForward(ctx, run, pod)
+	if err != nil {
+		return corootPrometheusHistory{}, err
+	}
+	return readPrometheusForwardedHistory(ctx, cancel, cmd, at)
+}
+
+func corootPrometheusReplayPortForward(ctx context.Context, run string, pod benchmarkResource) (*exec.Cmd, error) {
+	if !validCanonicalRunID(run) || !corootPrometheusArchivedPod.MatchString(pod.Name) ||
+		!stageResourceMatches(pod, pod.Name, corootPrometheusReplayPrefix+run) {
+		return nil, errCorootPrometheusHistory
+	}
+	return prometheusPortForward(ctx, pod), nil
 }
 
 func readPrometheusForwardedHistory(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, at int64) (corootPrometheusHistory, error) {
+	var history corootPrometheusHistory
+	err := withPrometheusForward(cancel, cmd, func(address string) error {
+		var err error
+		history, err = queryCorootPrometheusHistory(ctx, address, at)
+		return err
+	})
+	return history, err
+}
+
+func withPrometheusForward(cancel context.CancelFunc, cmd *exec.Cmd, read func(string) error) error {
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return corootPrometheusHistory{}, errCorootPrometheusHistory
+		return errCorootPrometheusHistory
 	}
 	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {
-		return corootPrometheusHistory{}, errCorootPrometheusHistory
+		return errCorootPrometheusHistory
 	}
 	defer func() {
 		cancel()
@@ -97,10 +114,10 @@ func readPrometheusForwardedHistory(ctx context.Context, cancel context.CancelFu
 	for scanner.Scan() {
 		match := corootPrometheusForward.FindStringSubmatch(scanner.Text())
 		if len(match) == 2 {
-			return queryCorootPrometheusHistory(ctx, "http://127.0.0.1:"+match[1], at)
+			return read("http://127.0.0.1:" + match[1])
 		}
 	}
-	return corootPrometheusHistory{}, errCorootPrometheusHistory
+	return errCorootPrometheusHistory
 }
 
 func queryCorootPrometheusHistory(ctx context.Context, address string, at int64) (corootPrometheusHistory, error) {
@@ -113,25 +130,33 @@ func queryCorootPrometheusHistory(ctx context.Context, address string, at int64)
 		"time":    {strconv.FormatInt(at, 10)},
 		"timeout": {"5s"},
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address+"/api/v1/query?"+params.Encode(), nil)
+	body, err := queryForwardedPrometheus(ctx, address, "/api/v1/query?"+params.Encode(), corootPrometheusHistoryLimit, 7*time.Second)
 	if err != nil {
-		return none, errCorootPrometheusHistory
+		return none, err
+	}
+	return parseCorootPrometheusHistory(body, at)
+}
+
+func queryForwardedPrometheus(ctx context.Context, address, query string, responseLimit int64, timeout time.Duration) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address+query, nil)
+	if err != nil {
+		return nil, errCorootPrometheusHistory
 	}
 	transport := &http.Transport{DisableCompression: true, DisableKeepAlives: true}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 7 * time.Second,
+	client := &http.Client{Transport: transport, Timeout: timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return none, errCorootPrometheusHistory
+		return nil, errCorootPrometheusHistory
 	}
-	body, readErr := io.ReadAll(io.LimitReader(response.Body, corootPrometheusHistoryLimit+1))
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, responseLimit+1))
 	closeErr := response.Body.Close()
-	if response.StatusCode != http.StatusOK || readErr != nil || closeErr != nil || len(body) > corootPrometheusHistoryLimit {
-		return none, errCorootPrometheusHistory
+	if response.StatusCode != http.StatusOK || readErr != nil || closeErr != nil || int64(len(body)) > responseLimit {
+		return nil, errCorootPrometheusHistory
 	}
-	return parseCorootPrometheusHistory(body, at)
+	return body, nil
 }
 
 func parseCorootPrometheusHistory(body []byte, at int64) (corootPrometheusHistory, error) {

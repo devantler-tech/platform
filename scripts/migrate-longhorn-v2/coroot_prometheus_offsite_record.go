@@ -16,13 +16,14 @@ type corootPrometheusReplayRecord struct {
 	Archive            corootPrometheusOffsiteArchive
 	Recovered          corootPrometheusOffsiteData
 	VerifiedAt         int64
+	Memory             corootPrometheusArchiveMemory `json:",omitzero"`
 }
 
 func (r corootPrometheusReplayRecord) valid() bool {
 	a, d := r.Archive, r.Recovered
 	ns := corootPrometheusReplayPrefix + r.Run
 	_, err := time.Parse(time.RFC3339Nano, r.Original.StartedAt)
-	if !validBenchmarkOwner(r.Run, r.Source) || err != nil ||
+	if !validBenchmarkOwner(r.Run, r.Source) || err != nil || !r.Memory.valid(r.Source, a.Started) ||
 		(r.Phase != "samples-matched" && r.Phase != "scratch-retired") ||
 		!stageResourceMatches(r.Original.Deployment, corootPrometheusDeployment, corootPrometheusNamespace) ||
 		!stageResourceMatches(r.Original.Owner, "coroot", corootPrometheusNamespace) ||

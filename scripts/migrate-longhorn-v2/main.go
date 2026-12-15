@@ -704,9 +704,10 @@ func main() {
 	}
 	if operation == corootPrometheusReplayOperation {
 		confirmation, _ := authorizeCorootPrometheusReplay(os.Getenv)
+		memoryWindow := strings.HasSuffix(os.Getenv("LONGHORN_V2_CONFIRM"), corootPrometheusMemoryWindowSuffix)
 		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
 		digest, err := runCorootPrometheusReplay(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"),
-			os.Getenv("LONGHORN_PROMETHEUS_REPLAY_ARTIFACT"), confirmation)
+			os.Getenv("LONGHORN_PROMETHEUS_REPLAY_ARTIFACT"), confirmation, memoryWindow)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

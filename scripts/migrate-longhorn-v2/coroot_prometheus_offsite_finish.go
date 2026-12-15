@@ -9,7 +9,7 @@ import (
 )
 
 func finishCorootPrometheusReplay(ctx context.Context, c client, j corootPrometheusReplayJournalState,
-	plan corootPrometheusReplayPlan, proof corootPrometheusOffsiteData,
+	plan corootPrometheusReplayPlan, proof corootPrometheusOffsiteData, memory corootPrometheusArchiveMemory,
 ) (string, error) {
 	run, source := j.Attempt.Run, j.Attempt.Source
 	if proof.Claim != j.Attempt.asset("claim") || proof.Restore != j.Attempt.asset("restore") ||
@@ -17,7 +17,7 @@ func finishCorootPrometheusReplay(ctx context.Context, c client, j corootPrometh
 		return "", errCorootPrometheusOffsiteArchive
 	}
 	record := corootPrometheusReplayRecord{Run: run, Source: source, Phase: "samples-matched", Original: plan.Source.Original,
-		Archive: plan.Source.Archive, Recovered: proof, VerifiedAt: time.Now().UTC().Unix()}
+		Archive: plan.Source.Archive, Recovered: proof, VerifiedAt: time.Now().UTC().Unix(), Memory: memory}
 	if _, err := j.readback(ctx, c); err != nil {
 		return "", err
 	}

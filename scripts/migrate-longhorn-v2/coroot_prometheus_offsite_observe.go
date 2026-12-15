@@ -22,6 +22,7 @@ func authorizeCorootPrometheusReplayObservation(getenv func(string) string) erro
 func authorizeCorootPrometheusReplay(getenv func(string) string) (string, error) {
 	raw := getenv("LONGHORN_V2_CONFIRM")
 	digest, exact := strings.CutPrefix(raw, corootPrometheusReplayOperation+":")
+	digest, _ = strings.CutSuffix(digest, corootPrometheusMemoryWindowSuffix)
 	if !exact || !retentionDigest.MatchString(digest) || getenv("LONGHORN_V2_OPERATION") != corootPrometheusReplayOperation ||
 		getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" {
 		return "", errCorootPrometheusOffsiteArchive
