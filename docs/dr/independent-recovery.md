@@ -258,13 +258,30 @@ four Flux controllers, and every digest-qualified image recorded for
 that registry must be in the archive. Include the root's key-signed
 Cosign bundle as an OCI referrer.
 
-While the source is available, copy the exact root digest and its
-referrers into an owner-only layout. Repeat for each digest-qualified
-image in the catalogue, using its digest hex as the layout tag. Use the
-digest-qualified references reviewed for this generation.
+While the source is available, verify the deployed root digest against the
+approved deployment receipt and its upstream signature. Copy that exact
+digest to the publisher's dedicated staging repository and attach the
+recovery signature there. Use Cosign v3.1.6 for this procedure. The recovery
+publisher uses its approved signing key through the custody service and
+supplies the matching public key when packaging the schema 2 Flux
+bootstrap. Use an empty service configuration for this key-based
+signature so it can be produced and verified without Sigstore services.
 
 ```sh
-oras cp --recursive --to-oci-layout "$ROOT_REFERENCE" "$LAYOUT:root"
+root_digest=${ROOT_REFERENCE##*@}
+staged_root="$STAGING_REPOSITORY@$root_digest"
+oras cp "$ROOT_REFERENCE" "$staged_root"
+cosign signing-config create --out "$SIGNING_CONFIG"
+COSIGN_EXPERIMENTAL=1 cosign sign --yes --signing-config "$SIGNING_CONFIG" \
+  --registry-referrers-mode=oci-1-1 --key "$RECOVERY_SIGNER" "$staged_root"
+cosign verify --insecure-ignore-tlog --key "$RECOVERY_PUBLIC_KEY" "$staged_root"
+oras cp --recursive --to-oci-layout "$staged_root" "$LAYOUT:root"
+```
+
+In the owner-only layout, add each digest-qualified image from the reviewed
+catalogue using its digest hex as the layout tag.
+
+```sh
 oras cp --recursive --to-oci-layout "$IMAGE_REFERENCE" "$LAYOUT:${IMAGE_REFERENCE##*:}"
 tar -cf "$ARCHIVE" -C "$LAYOUT" oci-layout index.json blobs
 ```
@@ -1732,6 +1749,16 @@ path. AWS attachment and replacement still require the provider rehearsal.
 An isolated Linux network namespace applied the metadata firewall rule.
 The trigger UID lost access to both addresses while the worker UID
 could still reach the synthetic endpoints.
+
+A loopback-only Linux rehearsal used Distribution 3, ORAS 1.4.0 and
+Cosign 3.1.6. It verified a previously deployed Platform root against
+its upstream signature, signed the same bytes with a synthetic recovery
+key, and exported the signature as an OCI referrer. With the source
+registry stopped, the runner restored the root and five synthetic OCI
+fixtures to an empty registry, verified all manifest digests, and
+replayed successfully. An archive missing the signature referrer was
+refused. The provider rehearsal still needs to demonstrate the full
+mirror and Flux pulls through the private TLS listener.
 
 The archive acquisition fixture started with no local candidate or media.
 It staged the approved native tools from the acquired generation on a runner

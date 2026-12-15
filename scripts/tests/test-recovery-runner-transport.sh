@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Linux socket-activation fixture using the real relay and request grammar.
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
-trap 'printf "Recovery transport fixture failed at line %s\n" "$LINENO" >&2' ERR
+stage=configuration
+fail() {
+  printf 'Recovery transport fixture failed during %s at line %s\n' "$stage" "$1" >&2
+  exit 1
+}
+trap 'fail "$LINENO"' ERR
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
 runtime=${RECOVERY_TEST_RUNTIME_ROOT:-$root}
 examples="$runtime/docs/dr/examples/independent-recovery"
@@ -52,10 +57,10 @@ issue_fixture_certificates() {
   SSH_AUTH_SOCK="$fixture/issuer.sock" ssh-add -q -k "$fixture/issuer"
   rm -- "$fixture/issuer"
   if result=$(SSH_AUTH_SOCK="$fixture/issuer.sock" bash "$helper" "$fixture/issuer.pub" "$fixture/issuer.pub" \
-    "$fixture/enrollment.json" "$fixture/issued/rejected.pub" 2>&1); then exit 1; fi
+    "$fixture/enrollment.json" "$fixture/issued/rejected.pub" 2>&1); then fail "$LINENO"; fi
   [[ "$result" == 'RECOVERY_TRIGGER_CERT=REFUSED reason=caller_key' && ! -e "$fixture/issued/rejected.pub" ]]
   if result=$(SSH_AUTH_SOCK="$fixture/absent.sock" bash "$helper" "$fixture/issuer.pub" "$fixture/caller.pub" \
-    "$fixture/enrollment.json" "$fixture/issued/rejected.pub" 2>&1); then exit 1; fi
+    "$fixture/enrollment.json" "$fixture/issued/rejected.pub" 2>&1); then fail "$LINENO"; fi
   [[ "$result" == 'RECOVERY_TRIGGER_CERT=REFUSED reason=signer' && ! -e "$fixture/issued/rejected.pub" ]]
   for enrollment in other-source enrollment; do
     result=$(SSH_AUTH_SOCK="$fixture/issuer.sock" bash "$helper" "$fixture/issuer.pub" "$fixture/caller.pub" \
@@ -162,6 +167,7 @@ else
   printf '{"status":"target_staged","generation_sha256":"%s"}\n' "$6"
 fi
 WORKER
+stage=socket_admission
 systemd-socket-activate --listen="$fixture/request.sock" --accept --inetd \
   /usr/bin/env -i PATH=/usr/bin:/bin HOME=/var/empty /bin/bash "$fixture/runner-session.sh" \
   >"$fixture/listener.log" 2>&1 &
@@ -182,29 +188,33 @@ printf '%s\n' "$generation" >"$fixture/request"
 relay=(bash "$fixture/agent-session.sh")
 disconnect=("$netcat" -N -U "$fixture/request.sock")
 if [[ "$wireguard" == yes ]]; then
+  stage=ssh_setup
   configure_ssh
+  stage=ssh_forwarding
   ssh_refuses -W 10.76.0.1:2222
   grep -Fq 'administratively prohibited' "$fixture/ssh.stderr"
   if ip netns exec target "$netcat" -z -w 2 10.76.0.1 2222 ||
-    ip netns exec caller "$netcat" -z -w 2 198.51.100.1 2222; then exit 1; fi
+    ip netns exec caller "$netcat" -z -w 2 198.51.100.1 2222; then fail "$LINENO"; fi
   relay=(ip netns exec caller ssh -F "$fixture/ssh_config" platform-recovery)
   disconnect=("${relay[@]}")
 fi
 request() { timeout 10s "${relay[@]}" <"$fixture/request"; }
-if result=$(printf 'invalid\n' | timeout 10s "${relay[@]}"); then exit 1; fi
+stage=request_admission
+if result=$(printf 'invalid\n' | timeout 10s "${relay[@]}"); then fail "$LINENO"; fi
 [[ "$result" == "$invalid" ]]
 # One byte beyond the valid frame exercises the size limit without leaving
 # unread input for the socket to discard when the worker closes.
 [[ $(printf '%s\nx' "$generation" | "$netcat" -N -U "$fixture/request.sock") == "$result" ]]
 [[ ! -e "$fixture/provider-writes" ]]
 
+stage=disconnect_replay
 "${disconnect[@]}" <"$fixture/request" >/dev/null &
 peer=$!
 wait_for -s "$fixture/provider-writes"
 kill "$peer"
 wait "$peer" 2>/dev/null || true
 peer=
-if result=$(request); then exit 1; fi
+if result=$(request); then fail "$LINENO"; fi
 [[ "$result" == '{"status":"in_progress","generation_sha256":"'"$generation"'"}' ]]
 touch "$fixture/resume"
 wait_for -f "$fixture/completed"
@@ -212,15 +222,17 @@ flock -w 5 "$fixture/worker.lock" true
 [[ $(request) == '{"status":"target_staged","generation_sha256":"'"$generation"'"}' ]]
 [[ $(<"$fixture/provider-writes") == create ]]
 touch "$fixture/unsafe-response"
-if result=$(request); then exit 1; fi
+if result=$(request); then fail "$LINENO"; fi
 [[ "$result" == '{"status":"refused","reason":"runner_receipt_unavailable"}' ]]
 printf 'Socket-activated recovery finished after disconnect and replayed the receipt without another write.\n'
 
 if [[ "$wireguard" == yes ]]; then
   # Finish authorized requests before successive denials trigger per-source SSH throttling.
+  stage=ssh_host_key
   ssh_refuses -o "UserKnownHostsFile=$fixture/wrong_known_hosts"
   grep -Fq 'Host key verification failed' "$fixture/ssh.stderr"
   for certificate in wrong expired wrong-source; do
+    stage="ssh_certificate_$certificate"
     # Use the same signer with only the candidate certificate available.
     mv "$fixture/caller-cert.pub" "$fixture/valid-cert.pub"
     cp "$fixture/$certificate-cert.pub" "$fixture/caller-cert.pub"
