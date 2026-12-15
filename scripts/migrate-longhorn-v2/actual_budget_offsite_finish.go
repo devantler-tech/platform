@@ -70,13 +70,8 @@ func (j actualBudgetOffsiteJournal) retireActualBudgetOffsiteStorage(ctx context
 		return readFilesystemReplayDetachedScratch(ctx, c, storage, actualBudgetReplayClaim, proof.Target.Claim.Namespace,
 			policy, match, errActualBudgetOffsiteSource)
 	}
-	if err := waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
-		_, _, err := read(ctx, "Retain")
-		return err
-	}); err != nil {
-		return err
-	}
-	return reclaimFilesystemReplayScratch(ctx, c, source, "Retain", storage, read, errActualBudgetOffsiteSource)
+	return reclaimActualBudgetOffsiteScratch(ctx, c, source, "Retain", storage, read,
+		func(ctx context.Context) (time.Time, error) { return j.readActualBudgetOffsiteArchiveExpiry(ctx, c) })
 }
 
 func (j actualBudgetOffsiteJournal) removeActualBudgetOffsiteControls(ctx context.Context, c client, plan actualBudgetOffsiteReplayPlan,

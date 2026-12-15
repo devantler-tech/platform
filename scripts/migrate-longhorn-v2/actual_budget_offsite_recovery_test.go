@@ -230,7 +230,88 @@ func TestActualBudgetOffsiteRecoveryDistinguishesExpirationFromEarlyLoss(t *test
 	}
 }
 
-func TestActualBudgetInterruptedReclaimPreservesTheClaimAfterArchiveExpiry(t *testing.T) {
+func TestActualBudgetOffsiteArchiveRechecksCustody(t *testing.T) {
+	for _, drift := range []string{"", "changed prefix", "replaced location", "unavailable location",
+		"changed repository", "replaced repository", "unready repository", "terminating repository", "missing repository"} {
+		t.Run(drift, func(t *testing.T) {
+			a := actualBudgetOffsiteRecoveryFixture(t)
+			now := time.Now().UTC().Truncate(time.Second)
+			expiry := now.Add(30 * time.Minute)
+			a.Observation.BackupExpiresAt = expiry.Format(time.RFC3339)
+			a.Observation.BackupSchedule = "daily"
+			backup := &a.Observation.Backup
+			location := rustFSObject("velero.io/v1", "BackupStorageLocation", "velero", "default", 44,
+				object{"default": true, "accessMode": "ReadWrite", "provider": "aws",
+					"objectStorage": object{"bucket": "fixture", "prefix": "velero"},
+					"config":        object{"s3Url": "https://" + strings.Repeat("a", 32) + ".r2.cloudflarestorage.com"}},
+				object{"phase": "Available", "lastValidationTime": now.Add(-time.Minute).Format(time.RFC3339)})
+			valueObject(location, "metadata")["annotations"] = object{"meta.helm.sh/release-name": "velero", "meta.helm.sh/release-namespace": "velero"}
+			repo := rustFSObject("velero.io/v1", "BackupRepository", "velero", "fixture-repo", 34,
+				object{"volumeNamespace": actualBudgetNamespace, "backupStorageLocation": "default", "repositoryType": "kopia"},
+				object{"phase": "Ready"})
+			valueObject(repo, "metadata")["labels"] = object{"velero.io/volume-namespace": actualBudgetNamespace,
+				"velero.io/storage-location": "default", "velero.io/repository-type": "kopia"}
+			var err error
+			backup.Location, backup.LocationSpec, err = verifySeedBackupLocation(location, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			backup.Repository = benchmarkIdentity(repo)
+			backup.RepositorySpec, err = seedSpecDigest(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parent := object{"metadata": object{"name": backup.Parent.Name, "namespace": "velero", "uid": backup.Parent.UID, "resourceVersion": "10",
+				"labels": object{"velero.io/schedule-name": a.Observation.BackupSchedule}},
+				"status": object{"expiration": a.Observation.BackupExpiresAt}}
+			transfer := object{"metadata": object{"name": backup.Transfer.Name, "namespace": "velero", "uid": backup.Transfer.UID, "resourceVersion": "11"},
+				"status": object{"phase": "Completed", "snapshotID": backup.Snapshot, "completionTimestamp": now.Add(-time.Hour).Format(time.RFC3339)}}
+			repos := []any{repo}
+			switch drift {
+			case "changed prefix":
+				valueObject(location, "spec", "objectStorage")["prefix"] = "elsewhere"
+			case "replaced location":
+				valueObject(location, "metadata")["uid"] = rustFSFixtureUID(45)
+			case "unavailable location":
+				valueObject(location, "status")["phase"] = "Unavailable"
+			case "changed repository":
+				valueObject(repo, "spec")["maintenanceFrequency"] = "168h0m0s"
+			case "replaced repository":
+				valueObject(repo, "metadata")["uid"] = rustFSFixtureUID(35)
+			case "unready repository":
+				valueObject(repo, "status")["phase"] = "NotReady"
+			case "terminating repository":
+				valueObject(repo, "metadata")["deletionTimestamp"] = now.Format(time.RFC3339)
+			case "missing repository":
+				repos = []any{}
+			}
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if data != nil || program != "kubectl" || len(args) < 4 || args[2] != "get" {
+					t.Fatalf("unexpected archive request %s %v", program, args)
+				}
+				switch args[3] {
+				case "backups.velero.io":
+					return json.Marshal(parent)
+				case "podvolumebackups.velero.io":
+					return json.Marshal(transfer)
+				case "backupstoragelocations.velero.io":
+					return json.Marshal(location)
+				case "backuprepositories.velero.io":
+					return json.Marshal(object{"items": repos})
+				default:
+					t.Fatalf("unexpected archive resource: %s", args[3])
+					return nil, nil
+				}
+			}}
+			got, err := (actualBudgetOffsiteJournal{Attempt: a}).readActualBudgetOffsiteArchiveExpiry(t.Context(), c)
+			if drift == "" && (err != nil || !got.Equal(expiry)) || drift != "" && (err == nil || !got.IsZero()) {
+				t.Fatalf("unexpected deletion permit: expiry=%v, error=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestActualBudgetOffsiteReclaimPreservesTheClaimAfterArchiveExpiry(t *testing.T) {
 	for _, trial := range []struct {
 		name        string
 		policy      string
@@ -307,7 +388,7 @@ func TestActualBudgetInterruptedReclaimPreservesTheClaimAfterArchiveExpiry(t *te
 				t.Fatalf("unexpected Kubernetes request %v", args)
 				return nil, nil
 			}}
-			err := reclaimActualBudgetInterruptedScratch(t.Context(), c, attempt.Source, trial.policy, storage,
+			err := reclaimActualBudgetOffsiteScratch(t.Context(), c, attempt.Source, trial.policy, storage,
 				func(_ context.Context, policy string) (object, object, error) {
 					if text(pv, "spec", "persistentVolumeReclaimPolicy") != policy {
 						return nil, nil, errors.New("unexpected reclaim policy")

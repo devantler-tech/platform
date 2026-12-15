@@ -207,17 +207,35 @@ func (j actualBudgetOffsiteJournal) reclaimInterruptedActualBudgetStorage(ctx co
 	if err != nil || benchmarkIdentity(pv) != r.PV {
 		return errors.Join(err, errActualBudgetOffsiteSource)
 	}
-	archiveExpiry := func(ctx context.Context) (time.Time, error) {
-		expiry, expired, err := j.readActualBudgetOffsiteRecoveryArchive(ctx, c)
-		if expired {
-			return time.Time{}, errors.New("the source archive expired and the replay claim may hold its only recoverable copy")
-		}
-		return expiry, err
-	}
-	return reclaimActualBudgetInterruptedScratch(ctx, c, source, text(pv, "spec", "persistentVolumeReclaimPolicy"), storage, read, archiveExpiry)
+	return reclaimActualBudgetOffsiteScratch(ctx, c, source, text(pv, "spec", "persistentVolumeReclaimPolicy"), storage, read,
+		func(ctx context.Context) (time.Time, error) { return j.readActualBudgetOffsiteArchiveExpiry(ctx, c) })
 }
 
-func reclaimActualBudgetInterruptedScratch(ctx context.Context, c client, source, reclaim string, storage filesystemReplayStorage,
+func (j actualBudgetOffsiteJournal) readActualBudgetOffsiteArchiveExpiry(ctx context.Context, c client) (time.Time, error) {
+	expiry, expired, err := j.readActualBudgetOffsiteRecoveryArchive(ctx, c)
+	if expired {
+		return time.Time{}, errors.New("the source archive expired and the replay claim may hold its only recoverable copy")
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	backup := j.Attempt.Observation.Backup
+	repo, err := c.readActualBudgetOffsiteRepository(ctx)
+	if err != nil || benchmarkIdentity(repo) != backup.Repository || !seedVeleroIdentity(repo) {
+		return time.Time{}, errors.Join(err, errActualBudgetOffsiteSource)
+	}
+	repoSpec, err := seedSpecDigest(repo)
+	if err != nil || repoSpec != backup.RepositorySpec {
+		return time.Time{}, errors.Join(err, errActualBudgetOffsiteSource)
+	}
+	location, locationSpec, err := c.readRustFSBackupLocation(ctx, time.Now())
+	if err != nil || location != backup.Location || locationSpec != backup.LocationSpec || !time.Now().Before(expiry) {
+		return time.Time{}, errors.Join(err, errActualBudgetOffsiteSource)
+	}
+	return expiry, nil
+}
+
+func reclaimActualBudgetOffsiteScratch(ctx context.Context, c client, source, reclaim string, storage filesystemReplayStorage,
 	read func(context.Context, string) (object, object, error), archiveExpiry func(context.Context) (time.Time, error),
 ) error {
 	err := waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
@@ -240,10 +258,10 @@ func reclaimActualBudgetInterruptedScratch(ctx context.Context, c client, source
 	if err == nil {
 		return nil
 	}
-	return errors.Join(err, retainActualBudgetInterruptedScratch(ctx, c, source, storage, read))
+	return errors.Join(err, retainActualBudgetOffsiteScratch(ctx, c, source, storage, read))
 }
 
-func retainActualBudgetInterruptedScratch(ctx context.Context, c client, source string, storage filesystemReplayStorage,
+func retainActualBudgetOffsiteScratch(ctx context.Context, c client, source string, storage filesystemReplayStorage,
 	read func(context.Context, string) (object, object, error),
 ) error {
 	claim, err := c.get(ctx, "persistentvolumeclaim", storage.Claim.Namespace, storage.Claim.Name, true)
