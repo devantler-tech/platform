@@ -19,8 +19,11 @@ import (
 const (
 	ociIndex       = "application/vnd.oci.image.index.v1+json"
 	ociManifest    = "application/vnd.oci.image.manifest.v1+json"
+	ociEmpty       = "application/vnd.oci.empty.v1+json"
 	dockerIndex    = "application/vnd.docker.distribution.manifest.list.v2+json"
 	dockerManifest = "application/vnd.docker.distribution.manifest.v2+json"
+	attestation    = "application/vnd.docker.attestation.manifest.v1+json"
+	inToto         = "application/vnd.in-toto+json"
 	maxMetadata    = 2 << 20
 	maxBlobs       = 4096
 	maxDepth       = 8
@@ -60,6 +63,7 @@ type descriptor struct {
 type imageDocument struct {
 	SchemaVersion int          `json:"schemaVersion"`
 	MediaType     string       `json:"mediaType"`
+	ArtifactType  string       `json:"artifactType,omitempty"`
 	Manifests     []descriptor `json:"manifests,omitempty"`
 	Config        *descriptor  `json:"config,omitempty"`
 	Layers        []descriptor `json:"layers,omitempty"`
@@ -67,12 +71,13 @@ type imageDocument struct {
 }
 
 type archive struct {
-	root      descriptor
-	ref       string
-	blobs     *os.Root
-	admitted  map[string]bool
-	entries   map[string]descriptor
-	platforms map[string]platform
+	root         descriptor
+	ref          string
+	blobs        *os.Root
+	admitted     map[string]bool
+	entries      map[string]descriptor
+	platforms    map[string]platform
+	attestations map[string]descriptor
 }
 
 func readJSON(r io.Reader, limit int64, destination any) error {
@@ -92,6 +97,7 @@ func newArchive(blobs *os.Root, data catalog, ref, architecture string) (*archiv
 	result := &archive{
 		blobs: blobs, ref: ref, admitted: map[string]bool{},
 		entries: map[string]descriptor{}, platforms: map[string]platform{},
+		attestations: map[string]descriptor{},
 	}
 	matches := 0
 	for _, entry := range data.Artifacts {
@@ -196,6 +202,79 @@ func (a *archive) remember(entry descriptor) (bool, error) {
 	return false, nil
 }
 
+func (a *archive) visitIndex(children []descriptor, depth int) error {
+	members := make(map[string]descriptor, len(children))
+	for _, child := range children {
+		if err := a.visit(child, depth+1); err != nil {
+			return err
+		}
+		if actual, ok := a.platforms[child.Digest]; ok && child.Platform != nil && actual != *child.Platform {
+			return errBundle
+		}
+		members[child.Digest] = child
+	}
+	for _, child := range children {
+		subject, isAttestation := a.attestations[child.Digest]
+		if !isAttestation {
+			continue
+		}
+		sibling, exists := members[subject.Digest]
+		actual, isImage := a.platforms[subject.Digest]
+		if child.Platform == nil || *child.Platform != (platform{OS: "unknown", Architecture: "unknown"}) ||
+			child.Annotations["vnd.docker.reference.type"] != "attestation-manifest" ||
+			child.Annotations["vnd.docker.reference.digest"] != subject.Digest ||
+			!exists || !isImage || actual.OS == "unknown" || actual.Architecture == "unknown" ||
+			sibling.MediaType != subject.MediaType || sibling.Size != subject.Size {
+			return errBundle
+		}
+	}
+	return nil
+}
+
+func (a *archive) visitAttestation(entry descriptor, doc imageDocument) error {
+	config := *doc.Config
+	// BuildKit embeds the canonical empty config in new OCI attestations. Keep
+	// and verify its catalogued blob just as for every other archive member.
+	if entry.MediaType != ociManifest || doc.Subject == nil || len(doc.Layers) == 0 ||
+		config.MediaType != ociEmpty || config.Size != 2 || config.Digest != "sha256:"+digestBytes([]byte("{}")) ||
+		len(config.Data) != 0 && string(config.Data) != "{}" {
+		return errBundle
+	}
+	config.Data = nil
+	known, err := a.remember(config)
+	if err != nil {
+		return err
+	}
+	if !known {
+		if err := a.verifyBlob(config, nil); err != nil {
+			return err
+		}
+	}
+	a.attestations[entry.Digest] = *doc.Subject
+	return nil
+}
+
+func (a *archive) visitImageConfig(digest string, config descriptor) error {
+	if config.MediaType != "application/vnd.oci.image.config.v1+json" &&
+		config.MediaType != "application/vnd.docker.container.image.v1+json" {
+		return errBundle
+	}
+	// Different manifests can share an image config. Decode it for each
+	// manifest so each platform assignment is always derived from its config.
+	if _, err := a.remember(config); err != nil {
+		return err
+	}
+	var actual platform
+	if err := a.verifyBlob(config, &actual); err != nil {
+		return err
+	}
+	if actual.OS == "" || actual.Architecture == "" {
+		return errBundle
+	}
+	a.platforms[digest] = actual
+	return nil
+}
+
 func (a *archive) visit(entry descriptor, depth int) error {
 	if depth > maxDepth {
 		return errBundle
@@ -219,34 +298,22 @@ func (a *archive) visit(entry descriptor, depth int) error {
 		if len(doc.Manifests) == 0 || doc.Config != nil || len(doc.Layers) != 0 {
 			return errBundle
 		}
-		for _, child := range doc.Manifests {
-			if err := a.visit(child, depth+1); err != nil {
+		return a.visitIndex(doc.Manifests, depth)
+	case ociManifest, dockerManifest:
+		if doc.Config == nil || len(doc.Manifests) != 0 {
+			return errBundle
+		}
+		if doc.ArtifactType == attestation {
+			if err := a.visitAttestation(entry, doc); err != nil {
 				return err
 			}
-			if actual, ok := a.platforms[child.Digest]; ok && child.Platform != nil && actual != *child.Platform {
+		} else if err := a.visitImageConfig(entry.Digest, *doc.Config); err != nil {
+			return err
+		}
+		for _, layer := range doc.Layers {
+			if doc.ArtifactType == attestation && layer.MediaType != inToto {
 				return errBundle
 			}
-		}
-	case ociManifest, dockerManifest:
-		if doc.Config == nil || doc.Config.MediaType != "application/vnd.oci.image.config.v1+json" &&
-			doc.Config.MediaType != "application/vnd.docker.container.image.v1+json" || len(doc.Manifests) != 0 {
-			return errBundle
-		}
-		config := *doc.Config
-		// Different manifests can share an image config. Decode it for each
-		// manifest so each platform assignment is always derived from its config.
-		if _, err := a.remember(config); err != nil {
-			return err
-		}
-		var actual platform
-		if err := a.verifyBlob(config, &actual); err != nil {
-			return err
-		}
-		if actual.OS == "" || actual.Architecture == "" {
-			return errBundle
-		}
-		a.platforms[entry.Digest] = actual
-		for _, layer := range doc.Layers {
 			switch layer.MediaType {
 			case ociIndex, dockerIndex, ociManifest, dockerManifest:
 				return errBundle

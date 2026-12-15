@@ -64,6 +64,109 @@ func imageFixture(t *testing.T, arch string) fixture {
 	return f
 }
 
+func TestBundleVerifiesBuildKitAttestations(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*descriptor, *imageDocument)
+	}{
+		{name: "attestation before its platform image"},
+		{name: "runnable platform", change: func(entry *descriptor, _ *imageDocument) {
+			entry.Platform = &platform{OS: "linux", Architecture: "amd64"}
+		}},
+		{name: "non-sibling subject", change: func(entry *descriptor, doc *imageDocument) {
+			subject := *doc.Config
+			subject.Data = nil
+			doc.Subject = &subject
+			entry.Annotations["vnd.docker.reference.digest"] = doc.Subject.Digest
+		}},
+		{name: "unbound annotation", change: func(entry *descriptor, doc *imageDocument) {
+			entry.Annotations["vnd.docker.reference.digest"] = doc.Config.Digest
+		}},
+		{name: "different inline config", change: func(_ *descriptor, doc *imageDocument) {
+			doc.Config.Data = []byte("[]")
+		}},
+		{name: "executable layer", change: func(_ *descriptor, doc *imageDocument) {
+			doc.Layers[0].MediaType = "application/vnd.oci.image.layer.v1.tar+gzip"
+		}},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			f := imageFixture(t, "amd64")
+			put := func(mediaType string, raw []byte) descriptor {
+				t.Helper()
+				digest := digestBytes(raw)
+				if err := f.blobs.WriteFile(digest, raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				f.data.Artifacts = append(f.data.Artifacts, asset{Kind: "oci", Name: "sha256:" + digest, SHA256: digest})
+				return descriptor{MediaType: mediaType, Digest: "sha256:" + digest, Size: int64(len(raw))}
+			}
+			putDocument := func(doc imageDocument) descriptor {
+				t.Helper()
+				raw, err := json.Marshal(doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return put(doc.MediaType, raw)
+			}
+			var index imageDocument
+			raw, err := f.blobs.ReadFile(strings.TrimPrefix(f.root.Digest, "sha256:"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(raw, &index); err != nil {
+				t.Fatal(err)
+			}
+			subject := index.Manifests[0]
+			subject.Platform = nil
+			config := put(ociEmpty, []byte("{}"))
+			config.Data = []byte("{}")
+			statement := put(inToto, []byte(`{"predicateType":"https://slsa.dev/provenance/v1"}`))
+			doc := imageDocument{
+				SchemaVersion: 2, MediaType: ociManifest, ArtifactType: attestation,
+				Subject: &subject, Config: &config, Layers: []descriptor{statement},
+			}
+			metadata := descriptor{
+				Platform: &platform{OS: "unknown", Architecture: "unknown"},
+				Annotations: map[string]string{
+					"vnd.docker.reference.type": "attestation-manifest", "vnd.docker.reference.digest": subject.Digest,
+				},
+			}
+			if test.change != nil {
+				test.change(&metadata, &doc)
+			}
+			entry := putDocument(doc)
+			entry.Platform, entry.Annotations = metadata.Platform, metadata.Annotations
+			index.Manifests = append([]descriptor{entry}, index.Manifests...)
+			root := putDocument(index)
+			repository, _, _ := strings.Cut(f.ref, "@")
+			for i := range f.data.Artifacts {
+				if f.data.Artifacts[i].Kind == "image" {
+					f.data.Artifacts[i].SHA256 = strings.TrimPrefix(root.Digest, "sha256:")
+				}
+			}
+			bundle, err := newArchive(f.blobs, f.data, repository+"@"+root.Digest, "amd64")
+			if test.change != nil {
+				if err == nil {
+					t.Fatal("accepted an invalid attestation")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, executable := bundle.platforms[entry.Digest]; executable {
+				t.Fatal("counted an attestation as an executable platform")
+			}
+			for _, retained := range []descriptor{entry, config, statement} {
+				if _, exists := bundle.entries[retained.Digest]; !exists {
+					t.Fatalf("dropped an attestation blob %s", retained.Digest)
+				}
+			}
+		})
+	}
+}
+
 func TestBundlePreservesSignedRootAndName(t *testing.T) {
 	f := imageFixture(t, "amd64")
 	bundle, err := newArchive(f.blobs, f.data, f.ref, "amd64")
