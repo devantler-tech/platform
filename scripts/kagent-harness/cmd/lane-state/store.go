@@ -140,7 +140,11 @@ func closeResponse(response *http.Response, expected ...int) error {
 }
 
 func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease, error) {
-	response, err := s.request(ctx, "PROPFIND", s.folder, nil, http.Header{"Depth": {"0"}})
+	// The folder check, each retry's preflight and LOCK, and the wait between
+	// retries share one deadline so a contended run gives its worker back.
+	waitCtx, cancelWait := context.WithTimeout(ctx, leaseWait)
+	defer cancelWait()
+	response, err := s.request(waitCtx, "PROPFIND", s.folder, nil, http.Header{"Depth": {"0"}})
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +153,7 @@ func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease
 		return nil, err
 	}
 	if missing {
-		response, err := s.request(ctx, "MKCOL", s.folder, nil, nil)
+		response, err := s.request(waitCtx, "MKCOL", s.folder, nil, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -163,33 +167,33 @@ func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease
 	}
 	lease := &stateLease{store: s, owner: "lane-" + hex.EncodeToString(nonce[:])}
 	body := `<lockinfo xmlns="DAV:"><lockscope><exclusive/></lockscope><locktype><write/></locktype><owner>` + lease.owner + `</owner></lockinfo>`
-	giveUp := time.Now().Add(leaseWait)
 	for waited := false; ; waited = true {
-		response, err = s.request(ctx, "LOCK", s.folder, strings.NewReader(body),
-			http.Header{"Timeout": {leaseTime}, "Content-Type": {"application/xml"}})
-		if err != nil {
-			return nil, err
-		}
-		if response.StatusCode != http.StatusLocked {
+		if err = waitCtx.Err(); err != nil {
 			break
 		}
-		if err := closeResponse(response, http.StatusLocked); err != nil {
-			return nil, err
+		response, err = s.request(waitCtx, "LOCK", s.folder, strings.NewReader(body),
+			http.Header{"Timeout": {leaseTime}, "Content-Type": {"application/xml"}})
+		if err != nil || response.StatusCode != http.StatusLocked {
+			break
 		}
-		left := time.Until(giveUp)
-		if left <= 0 {
-			return nil, fmt.Errorf("the store has been busy for %s", leaseWait)
+		if err = closeResponse(response, http.StatusLocked); err != nil {
+			break
 		}
 		if !waited {
 			_, _ = fmt.Fprintf(notice, "lane-state: another run holds %s; waiting up to %s for it\n", s.holds, leaseWait)
 		}
-		retry := time.NewTimer(min(leaseRetry, left))
+		retry := time.NewTimer(leaseRetry)
 		select {
-		case <-ctx.Done():
+		case <-waitCtx.Done():
 			retry.Stop()
-			return nil, ctx.Err()
 		case <-retry.C:
 		}
+	}
+	if err != nil {
+		if ctx.Err() == nil && errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("the store has been busy for %s", leaseWait)
+		}
+		return nil, err
 	}
 	lease.token = response.Header.Get("Lock-Token")
 	number, err := strconv.ParseInt(strings.Trim(lease.token, "<>"), 10, 64)

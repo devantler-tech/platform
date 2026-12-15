@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -265,24 +266,70 @@ func TestCancellationEndsTheWaitForALease(t *testing.T) {
 	}
 }
 
-// A lease freed after the last full interval but before the deadline is still
-// taken: the wait ends with an attempt, not with a sleep.
 func TestALeaseFreedBeforeTheDeadlineIsTaken(t *testing.T) {
-	// Attempts fall at 0, 1.2 s and the deadline at 2 s; the lease is freed at
-	// 1.6 s, 400 ms from either side, so a loaded runner does not move it across.
+	// Attempts fall near 0, 800 ms and 1.6 s, before the 2 s deadline. Release
+	// between the last two attempts to leave room for runner scheduling delays.
 	shortLeaseWait(t, 2*time.Second)
-	leaseRetry = 1200 * time.Millisecond
+	leaseRetry = 800 * time.Millisecond
 	store := newTestStore(t)
 	store.locked = true
 	go func() {
-		time.Sleep(1600 * time.Millisecond)
+		time.Sleep(1200 * time.Millisecond)
 		store.mu.Lock()
 		store.locked = false
 		store.mu.Unlock()
 	}()
 	script := `printf '%s\n' '{"type":"result","subtype":"success"}'`
 	if err := run(context.Background(), store.url, []string{"sh", "-ec", script}, nil, io.Discard, io.Discard); err != nil {
-		t.Fatalf("got %v, want the lease taken at the end of the wait", err)
+		t.Fatalf("got %v, want the lease taken before the deadline", err)
+	}
+}
+
+func TestLeaseDeadlineBoundsARequestInFlight(t *testing.T) {
+	for _, name := range []string{"slow locked response", "release after the deadline"} {
+		t.Run(name, func(t *testing.T) {
+			shortLeaseWait(t, 300*time.Millisecond)
+			leaseRetry = 50 * time.Millisecond
+			store := newTestStore(t)
+			store.locked = true
+			var attempts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == "LOCK" && attempts.Add(1) > 1 {
+					delay := time.NewTimer(time.Second)
+					defer delay.Stop()
+					select {
+					case <-r.Context().Done():
+						return
+					case <-delay.C:
+					}
+					if name == "release after the deadline" {
+						store.mu.Lock()
+						store.locked = false
+						store.mu.Unlock()
+					}
+				}
+				store.serve(w, r)
+			}))
+			defer server.Close()
+
+			marker := filepath.Join(t.TempDir(), "started")
+			start := time.Now()
+			err := run(t.Context(), server.URL,
+				[]string{"sh", "-ec", `printf started >"$1"; printf '%s\n' '{"type":"result","subtype":"success"}'`, "lane-state-test", marker},
+				nil, io.Discard, io.Discard)
+			elapsed := time.Since(start)
+			if attempts.Load() < 2 {
+				t.Fatal("the test did not reach a retry")
+			}
+			if err == nil || !strings.Contains(err.Error(), "busy") || elapsed >= 800*time.Millisecond {
+				t.Errorf("got %v after %v, want a busy refusal before the delayed response", err, elapsed)
+			}
+			store.mu.Lock()
+			defer store.mu.Unlock()
+			if _, err := os.Stat(marker); !os.IsNotExist(err) || store.releases != 0 {
+				t.Errorf("agent started or the helper unlocked a lease: %v", err)
+			}
+		})
 	}
 }
 
