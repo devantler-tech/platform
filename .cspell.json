@@ -12,7 +12,14 @@
   "language": "en,en-GB",
   "overrides": [
     {
-      "filename": [".cspell.json", "**/go.mod", "**/go.sum", "**/go.work.sum"],
+      "filename": [
+        ".cspell.json",
+        "**/go.mod",
+        "**/go.sum",
+        "**/go.work.sum",
+        "scripts/replace-wedding-standby/cas-test.{mod,sum}",
+        "scripts/tests/velero-transfer-admission/production.{mod,sum}"
+      ],
       "words": [
         "adal",
         "adrg",
@@ -64,6 +71,7 @@
         "dlclark",
         "dnsutils",
         "dylibso",
+        "easyjson",
         "ecrpublic",
         "essio",
         "eventstream",
@@ -127,6 +135,7 @@
         "jinzhu",
         "jmespath",
         "jmoiron",
+        "josharian",
         "jsimonetti",
         "jsonname",
         "jsonq",
@@ -141,6 +150,7 @@
         "locafero",
         "logex",
         "longrunning",
+        "mailru",
         "mdlayher",
         "mergo",
         "minisign",
@@ -210,6 +220,8 @@
         "stdoutlog",
         "stdoutmetric",
         "stdouttrace",
+        "stoewer",
+        "strcase",
         "strfmt",
         "strutil",
         "subosito",
@@ -252,8 +264,17 @@
       ]
     },
     {
-      "filename": ["**/go.sum", "**/go.work.sum"],
+      "filename": [
+        "**/go.sum",
+        "**/go.work.sum",
+        "scripts/replace-wedding-standby/cas-test.sum",
+        "scripts/tests/velero-transfer-admission/production.sum"
+      ],
       "ignoreRegExpList": ["/(?<=[\\t ])h1:[A-Za-z0-9+/]{43}=$/gm"]
+    },
+    {
+      "filename": "scripts/tests/test-coroot-application-health-reconciler.sh",
+      "ignoreRegExpList": ["/%3A/g"]
     },
     {
       "filename": ".sops.yaml",
