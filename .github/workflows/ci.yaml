@@ -1253,6 +1253,16 @@ jobs:
           shellcheck scripts/verify-wedding-shared-backup-coverage.sh scripts/verify-wedding-shared-backup-coverage-pod.sh scripts/tests/test-verify-wedding-shared-backup-coverage.sh
           bash scripts/tests/test-verify-wedding-shared-backup-coverage.sh
 
+      # The previous Velero location's data is removed on this workflow's word,
+      # and that cannot be undone. These cases keep a running backup, an
+      # unexpired record, a missing current backup, a refused removal or an
+      # object outside the two prefixes from passing, and pin the pod script to
+      # listing and to removing only listed objects.
+      - name: 🗑️ Validate the previous Velero location removal
+        run: |
+          shellcheck scripts/remove-previous-velero-location.sh scripts/remove-previous-velero-location-pod.sh scripts/tests/test-remove-previous-velero-location.sh
+          bash scripts/tests/test-remove-previous-velero-location.sh
+
       - name: 💾 Validate two-stage PVC retirement
         # A merge-group artifact is speculative, but a PVC deletion is not: its
         # deletionTimestamp survives queue eviction and main cannot undo it.
