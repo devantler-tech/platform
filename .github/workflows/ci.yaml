@@ -2297,6 +2297,7 @@ jobs:
         run: |
           bash -n scripts/update-vendored-operators.sh
           shellcheck scripts/update-vendored-operators.sh \
+            scripts/tests/lib/manifest-guard-assertions.shlib \
             scripts/guard-cert-approver-image-pin.sh \
             scripts/tests/test-guard-cert-approver-image-pin.sh
           go test ./scripts/annotate-vendored-checkov
@@ -4044,7 +4045,8 @@ jobs:
 
       - name: 🏷️ Validate no rendered workload runs a floating image tag
         run: |
-          shellcheck scripts/guard-floating-image-tags.sh scripts/tests/test-guard-floating-image-tags.sh
+          shellcheck scripts/tests/lib/manifest-guard-assertions.shlib \
+            scripts/guard-floating-image-tags.sh scripts/tests/test-guard-floating-image-tags.sh
           bash scripts/guard-floating-image-tags.sh k8s
           bash scripts/tests/test-guard-floating-image-tags.sh
 
