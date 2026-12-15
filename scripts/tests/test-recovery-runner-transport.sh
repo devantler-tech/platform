@@ -21,6 +21,7 @@ else
   [[ $# == 0 ]]
 fi
 fixture=$(mktemp -d "$fixture_root/recovery-transport.XXXXXXXX")
+socket_probe=("$netcat" -U "$fixture/request.sock")
 listener='' peer='' ssh_listener='' signer='' issuer_signer=''
 cleanup() {
   if [[ -n "$peer" ]]; then kill "$peer" 2>/dev/null || true; fi
@@ -84,6 +85,8 @@ configure_ssh() {
   chmod 0711 "$fixture"
   chown "$ssh_uid" "$fixture/request.sock"
   chmod 0600 "$fixture/request.sock"
+  # Connect as the relay account once the private socket belongs to it.
+  socket_probe=(ip netns exec runner runuser -u "$ssh_user" -- "${socket_probe[@]}")
   printf 'platform-recovery-trigger\n' >"$fixture/principals"
   chmod 0644 "$fixture/principals" "$fixture/agent-session.sh"
   for key in host issuer caller; do
@@ -206,7 +209,7 @@ stage=oversized_request
 # The extra byte completes the size check while the peer is still connected.
 # Leave the write side open and require a reply before the worker's read timeout.
 printf '%s\nx' "$generation" >"$fixture/oversize"
-oversized=$(timeout 4s "$netcat" -U "$fixture/request.sock" <"$fixture/oversize")
+oversized=$(timeout 4s "${socket_probe[@]}" <"$fixture/oversize")
 [[ "$oversized" == "$invalid" ]]
 [[ ! -e "$fixture/provider-writes" ]]
 
