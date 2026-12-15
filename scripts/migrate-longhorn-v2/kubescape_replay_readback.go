@@ -75,8 +75,6 @@ func kubescapeReplayVerifierCompleted(pod, node object, ids kubescapeReplayIdent
 	indexDigest, pinnedIndex := strings.CutPrefix(assets.verifier, kubescapeReplayImage)
 	if !pinnedManifest || !retentionDigest.MatchString(manifestDigest) || !pinnedIndex || !retentionDigest.MatchString(indexDigest) ||
 		benchmarkIdentity(pod) != ids.Pod || text(pod, "status", "phase") != "Succeeded" ||
-		text(pod, "spec", "serviceAccountName") != "default" ||
-		text(node, "status", "nodeInfo", "architecture") != "amd64" || text(node, "status", "nodeInfo", "operatingSystem") != "linux" ||
 		!filesystemReplayFinishedProcess(pod, "initContainerStatuses", "restore-wait", assets.helper) {
 		return false
 	}
@@ -86,10 +84,19 @@ func kubescapeReplayVerifierCompleted(pod, node object, ids kubescapeReplayIdent
 		!filesystemReplayFinishedProcess(pod, "containerStatuses", "verify", verifierManifestImage) {
 		return false
 	}
-	desired := assets.verifierPod(ids.Pod.Name, ids.Restore)
+	return kubescapeReplayPodMatches(pod, node, ids.Pod, ids.Restore, assets)
+}
+
+func kubescapeReplayPodMatches(pod, node object, id, restore benchmarkResource, assets kubescapeReplayAssets) bool {
+	if !recoveredNativeObject(pod, "v1", "Pod", id.Namespace) || benchmarkIdentity(pod) != id ||
+		text(pod, "spec", "serviceAccountName") != "default" ||
+		text(node, "status", "nodeInfo", "architecture") != "amd64" || text(node, "status", "nodeInfo", "operatingSystem") != "linux" {
+		return false
+	}
+	desired := assets.verifierPod(id.Name, restore)
 	hostname := text(pod, "spec", "nodeName")
 	expected, err := copyPodDesiredTopology(pod, desired, node, hostname)
 	return err == nil && hostname != "" &&
 		reflect.DeepEqual(value(pod, "spec", "nodeSelector"), value(desired, "spec", "nodeSelector")) &&
-		matchStorageCopyVolumePodShape(pod, expected, ids.Pod.Namespace, kubescapeReplayOwner)
+		matchStorageCopyVolumePodShape(pod, expected, id.Namespace, kubescapeReplayOwner)
 }

@@ -58,8 +58,28 @@ func (c client) readKubescapeQualifiedArchive(ctx context.Context, now time.Time
 		return zero, errKubescapeReplaySource
 	}
 	parent, transfer := latestKubescapeArchive(serving, parents, transfers, now)
-	if parent == nil || transfer == nil || !rustFSArchivePodMatches(transfer, serving.Pod) ||
-		text(transfer, "spec", "tags", "pvc-uid") != serving.Claim.UID {
+	archive, err := qualifyKubescapeArchive(serving, parent, transfer, repo, location, locationSpec, now)
+	if err != nil {
+		return zero, err
+	}
+	current, err := c.readKubescapeServingStorage(ctx)
+	if err != nil || current != serving {
+		return zero, errKubescapeReplaySource
+	}
+	currentLocation, currentSpec, err := c.readRustFSBackupLocation(ctx, time.Now())
+	if err != nil || currentLocation != location || currentSpec != locationSpec {
+		return zero, errKubescapeReplaySource
+	}
+	return archive, nil
+}
+
+func qualifyKubescapeArchive(serving kubescapeServingStorage, parent, transfer, repo object,
+	location benchmarkResource, locationSpec string, now time.Time,
+) (kubescapeQualifiedArchive, error) {
+	var zero kubescapeQualifiedArchive
+	issues := value(parent, "status", "errors")
+	if text(parent, "status", "phase") != "Completed" || (issues != nil && issues != float64(0)) ||
+		!rustFSArchivePodMatches(transfer, serving.Pod) || text(transfer, "spec", "tags", "pvc-uid") != serving.Claim.UID {
 		return zero, errKubescapeReplaySource
 	}
 	verified, err := qualifyFilesystemBackup(serving.Claim, "storage", transfer, parent, repo, location, locationSpec,
@@ -75,18 +95,50 @@ func (c client) readKubescapeQualifiedArchive(ctx context.Context, now time.Time
 	start, _ := time.Parse(time.RFC3339, text(parent, "status", "startTimestamp"))
 	completion, _ := time.Parse(time.RFC3339, text(parent, "status", "completionTimestamp"))
 	expiry, _ := time.Parse(time.RFC3339, text(parent, "status", "expiration"))
-	current, err := c.readKubescapeServingStorage(ctx)
-	if err != nil || current != serving {
-		return zero, errKubescapeReplaySource
-	}
-	currentLocation, currentSpec, err := c.readRustFSBackupLocation(ctx, time.Now())
-	if err != nil || currentLocation != location || currentSpec != locationSpec {
-		return zero, errKubescapeReplaySource
-	}
 	return kubescapeQualifiedArchive{
 		Storage: serving, Source: kubescapeReplaySource{Pod: serving.Pod, Claim: serving.Claim, Backup: verified, BackupSchedule: schedule},
 		Starts: start, Completes: completion, Expires: expiry,
 	}, nil
+}
+
+// Verify the archive selected by the request. A newer scheduled backup does
+// not change the snapshot associated with a restore that already started.
+func (c client) verifyKubescapeReplayArchive(ctx context.Context, expected kubescapeQualifiedArchive) error {
+	serving, err := c.readKubescapeServingStorage(ctx)
+	if err != nil || serving != expected.Storage {
+		return errKubescapeReplaySource
+	}
+	now := time.Now().UTC()
+	location, locationSpec, err := c.readRustFSBackupLocation(ctx, now)
+	if err != nil {
+		return errKubescapeReplaySource
+	}
+	backup := expected.Source.Backup
+	parent, err := c.get(ctx, "backups.velero.io", "velero", backup.Parent.Name, false)
+	if err != nil {
+		return errKubescapeReplaySource
+	}
+	transfer, err := c.get(ctx, "podvolumebackups.velero.io", "velero", backup.Transfer.Name, false)
+	if err != nil {
+		return errKubescapeReplaySource
+	}
+	repo, err := c.get(ctx, "backuprepositories.velero.io", "velero", backup.Repository.Name, false)
+	if err != nil {
+		return errKubescapeReplaySource
+	}
+	archive, err := qualifyKubescapeArchive(serving, parent, transfer, repo, location, locationSpec, now)
+	if err != nil || archive != expected {
+		return errKubescapeReplaySource
+	}
+	after, afterSpec, err := c.readRustFSBackupLocation(ctx, time.Now().UTC())
+	if err != nil || after != location || afterSpec != locationSpec {
+		return errKubescapeReplaySource
+	}
+	current, err := c.readKubescapeServingStorage(ctx)
+	if err != nil || current != serving {
+		return errKubescapeReplaySource
+	}
+	return nil
 }
 
 // Prefer the most recent complete parent that attempted the scoped payload.

@@ -23,13 +23,15 @@ type kubescapeReplayAsset struct {
 }
 
 type kubescapeReplayRecord struct {
-	Request  kubescapeReplayRequest
-	Archive  kubescapeQualifiedArchive
-	Runtime  nativeRestoreVeleroEpoch
-	Storage  cnpgStorageEnvironment
-	Executor string
-	Pending  string
-	Assets   []benchmarkResource
+	Request    kubescapeReplayRequest
+	Archive    kubescapeQualifiedArchive
+	Runtime    nativeRestoreVeleroEpoch
+	Storage    cnpgStorageEnvironment
+	Executor   string
+	Pending    string
+	Assets     []benchmarkResource
+	Attachment *kubescapeReplayAttachment `json:",omitempty"`
+	Result     *benchmarkResource         `json:",omitempty"`
 }
 
 type kubescapeReplayJournal struct {
@@ -58,6 +60,12 @@ func (r kubescapeReplayRecord) asset(role string) benchmarkResource {
 	return r.Assets[i]
 }
 
+func (r kubescapeReplayRecord) replayAssets() (kubescapeReplayAssets, error) {
+	req := r.Request
+	return prepareKubescapeArchiveReplay(req.Run, r.Archive, req.Before, req.After,
+		"docker.io/velero/velero@sha256:"+r.Runtime.Digest, kubescapeVerifierRepository+req.Verifier.Index, r.Executor)
+}
+
 func (r kubescapeReplayRecord) manifest() (object, error) {
 	req := r.Request
 	digest, err := req.verifiedConfirmation(r.Archive)
@@ -67,8 +75,7 @@ func (r kubescapeReplayRecord) manifest() (object, error) {
 		(len(r.Assets) == len(kubescapeReplayRoles) || kubescapeReplayRoles[len(r.Assets)] != r.Pending) {
 		return nil, errKubescapeReplayJournal
 	}
-	assets, err := prepareKubescapeArchiveReplay(req.Run, r.Archive, req.Before, req.After,
-		"docker.io/velero/velero@sha256:"+r.Runtime.Digest, kubescapeVerifierRepository+req.Verifier.Index, r.Executor)
+	assets, err := r.replayAssets()
 	if err != nil {
 		return nil, errKubescapeReplayJournal
 	}
@@ -80,6 +87,9 @@ func (r kubescapeReplayRecord) manifest() (object, error) {
 			return nil, errKubescapeReplayJournal
 		}
 		seen[id.UID] = true
+	}
+	if !r.validResult(seen) {
+		return nil, errKubescapeReplayJournal
 	}
 	payload, err := json.Marshal(r)
 	if err != nil || len(payload) > 48<<10 {
@@ -97,7 +107,8 @@ func (r kubescapeReplayRecord) manifest() (object, error) {
 
 func openKubescapeReplayJournal(ctx context.Context, c client, record kubescapeReplayRecord) (kubescapeReplayJournal, error) {
 	var zero kubescapeReplayJournal
-	if c.context != "admin@prod" || record.Pending != "" || len(record.Assets) != 0 {
+	if c.context != "admin@prod" || record.Pending != "" || len(record.Assets) != 0 ||
+		record.Attachment != nil || record.Result != nil {
 		return zero, errKubescapeReplayJournal
 	}
 	manifest, err := record.manifest()
@@ -150,6 +161,10 @@ func (j *kubescapeReplayJournal) advance(ctx context.Context, c client, role str
 	default:
 		return errKubescapeReplayJournal
 	}
+	return j.replace(ctx, c, next)
+}
+
+func (j *kubescapeReplayJournal) replace(ctx context.Context, c client, next kubescapeReplayRecord) error {
 	body, err := next.manifest()
 	if err != nil {
 		return err
@@ -158,7 +173,7 @@ func (j *kubescapeReplayJournal) advance(ctx context.Context, c client, role str
 	if err != nil {
 		return err
 	}
-	if err := sourceCurrent(ctx, c.run, current.Request.Source); err != nil {
+	if err := sourceCurrent(ctx, c.run, j.Record.Request.Source); err != nil {
 		return err
 	}
 	patchErr := c.patch(ctx, "configmap", j.ID.Namespace, cm,

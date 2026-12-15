@@ -9,7 +9,8 @@ import (
 	"testing"
 )
 
-func TestKubescapeReplayJournalLeavesAnUncertainCreateForRecovery(t *testing.T) {
+func kubescapeReplayJournalFixture(t *testing.T) (kubescapeReplayRecord, kubescapeReplayAssets) {
+	t.Helper()
 	archive, before, after := kubescapeReplayWitnessFixture()
 	_, _, helper, verifier, _ := kubescapeReplayAssetsFixture()
 	req := kubescapeReplayRequest{
@@ -32,6 +33,12 @@ func TestKubescapeReplayJournalLeavesAnUncertainCreateForRecovery(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	return record, assets
+}
+
+func TestKubescapeReplayJournalLeavesAnUncertainCreateForRecovery(t *testing.T) {
+	record, assets := kubescapeReplayJournalFixture(t)
+	req := record.Request
 	for _, test := range []struct {
 		name        string
 		role        string
@@ -113,6 +120,47 @@ func TestKubescapeReplayJournalLeavesAnUncertainCreateForRecovery(t *testing.T) 
 			}
 			if !slices.Equal(calls, want) {
 				t.Fatalf("writes = %v, want %v", calls, want)
+			}
+		})
+	}
+}
+
+func TestKubescapeReplayJournalRequiresTheRecordedV2AttachmentBeforeAResult(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		alter func(*kubescapeReplayRecord)
+		want  bool
+	}{
+		{name: "verified attachment and transfer", want: true},
+		{name: "attachment recorded while the transfer is running", want: true, alter: func(r *kubescapeReplayRecord) { r.Result = nil }},
+		{name: "result without native attachment", alter: func(r *kubescapeReplayRecord) { r.Attachment = nil }},
+		{name: "result before Restore exists", alter: func(r *kubescapeReplayRecord) { r.Assets = r.Assets[:len(r.Assets)-1] }},
+		{name: "reused serving PV", alter: func(r *kubescapeReplayRecord) { r.Attachment.PV.UID = r.Archive.Storage.PV.UID }},
+		{name: "unrelated claim backend", alter: func(r *kubescapeReplayRecord) { r.Attachment.PV.Name = "pvc-" + rustFSFixtureUID(150) }},
+		{name: "reused resource identity", alter: func(r *kubescapeReplayRecord) { r.Result.UID = r.asset("witness").UID }},
+		{name: "backup transfer used as restore result", alter: func(r *kubescapeReplayRecord) { r.Result.UID = r.Archive.Source.Backup.Transfer.UID }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r, a := kubescapeReplayJournalFixture(t)
+			for i, asset := range kubescapeReplayAssetList(a, rustFSFixtureUID(151)) {
+				r.Assets = append(r.Assets, benchmarkResource{
+					Name: text(asset.manifest, "metadata", "name"), Namespace: text(asset.manifest, "metadata", "namespace"), UID: rustFSFixtureUID(151 + i),
+				})
+			}
+			restore := r.asset("restore")
+			pvName := "pvc-" + r.asset("claim").UID
+			r.Attachment = &kubescapeReplayAttachment{
+				Pod:    benchmarkResource{Name: r.Archive.Source.Pod.Name, Namespace: restore.Name, UID: rustFSFixtureUID(171)},
+				Node:   benchmarkResource{Name: "worker-a", UID: rustFSFixtureUID(172)},
+				PV:     benchmarkResource{Name: pvName, UID: rustFSFixtureUID(173)},
+				Volume: benchmarkResource{Name: pvName, Namespace: "longhorn-system", UID: rustFSFixtureUID(174)},
+			}
+			r.Result = &benchmarkResource{Name: restore.Name + "-data", Namespace: "velero", UID: rustFSFixtureUID(175)}
+			if test.alter != nil {
+				test.alter(&r)
+			}
+			if _, err := r.manifest(); (err == nil) != test.want {
+				t.Fatalf("journal validation: %v, want accepted=%t", err, test.want)
 			}
 		})
 	}
