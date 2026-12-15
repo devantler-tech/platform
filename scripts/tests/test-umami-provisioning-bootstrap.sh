@@ -136,8 +136,17 @@ for stage in infrastructure apps; do
   [[ "${actual}" == "${expected}" ]] ||
     fail "production ${stage} must render ${expected} Umami bootstrap Jobs, got ${actual}"
 done
-grep -Fq -- '--for=condition=Ready --timeout=35m' "${dr_rebuild_workflow}" ||
+grep -Fq -- '--for=condition=Ready --timeout=35m' "${root_dir}/scripts/wait-for-dr-flux-ready.sh" ||
   fail 'DR must wait longer than the infrastructure Flux recovery window'
+yq -o=json '.jobs.rebuild.steps' "${dr_rebuild_workflow}" |
+  jq -e '
+    def position($step): [.[].id] | index($step);
+    def step($id): .[] | select(.id == $id);
+    position("reseed_recovery_credential") < position("restore_umami") and
+    position("restore_umami") < position("wait_restored_flux") and
+    (step("wait_flux").if | contains("!inputs.restore")) and
+    (step("wait_restored_flux").if | contains("steps.restore_umami.outcome == \u0027success\u0027"))
+  ' >/dev/null || fail 'a restoring rebuild must verify Umami after OpenBao and before full Flux readiness'
 
 jq -e '.spec | has("ttlSecondsAfterFinished") | not' <<<"${job_json}" >/dev/null ||
   fail 'bootstrap Job must remain completed so Flux cannot recreate it after TTL cleanup'

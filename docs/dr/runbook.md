@@ -161,11 +161,13 @@ Flux reconciliation.
 > **One-button path:** run the **`DR - Rebuild Prod`** workflow
 > (`.github/workflows/dr-rebuild.yaml`, `workflow_dispatch`, confirmation
 > phrase `REBUILD-PROD`). It executes every step below from the CI runner —
-> cluster create, Flux convergence, the OpenBao raft-snapshot recovery
-> ([openbao.md](openbao.md) scenario 3), and then the Velero resource restore,
-> whose backup location reads its credentials from the restored vault — and
-> needs none of the (stale-after-rebuild) `KUBE_CONFIG`/`TALOS_CONFIG`
-> secrets, because `ksail cluster create` writes fresh configs on the runner.
+> cluster creation, OpenBao raft-snapshot recovery ([openbao.md](openbao.md)
+> scenario 3), Umami recovery, final Flux readiness, and the Velero resource
+> restore. Before waiting for `apps`, the workflow restores Umami from an
+> eligible Barman backup, reads back both configured teams, and verifies a
+> new backup and its WAL in the rebuilt database's archive. Velero reads its
+> credentials from the restored vault. The workflow uses the fresh configs
+> that `ksail cluster create` writes on the runner.
 > The manual procedure below is the fallback when GitHub Actions itself is
 > unavailable.
 >
@@ -203,6 +205,8 @@ Flux reconciliation.
 > ./scripts/wait-for-platform-flux-revision.sh "${PLATFORM_MANIFEST_DIGEST}"
 >
 > # 5. Wait for Flux to settle
+> # For a restoring rebuild, complete OpenBao and database recovery before
+> # waiting for infrastructure-services and apps.
 > for k in bootstrap infrastructure-controllers infrastructure infrastructure-tenants infrastructure-services apps; do
 >   kubectl --context admin@prod -n flux-system wait "kustomization/${k}" \
 >     --for=condition=Ready --timeout=20m

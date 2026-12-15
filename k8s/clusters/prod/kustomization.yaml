@@ -72,6 +72,12 @@ patches:
           kind: Secret
           name: variables-gateway-receiver
           optional: false
+      - op: add
+        path: /spec/postBuild/substituteFrom/-
+        value:
+          kind: ConfigMap
+          name: umami-rebuild-archive
+          optional: true
 
 replacements:
   # Point apps / infrastructure / infrastructure-controllers Flux Kustomizations
