@@ -103,7 +103,7 @@ jq -e '
   fail 'bootstrap Job must keep controller-level startup failures retryable instead of retaining Failed'
 kubectl kustomize "${root_dir}/k8s/clusters/prod" |
   yq eval-all -o=json -I=0 'select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and .kind == "Kustomization")' - |
-  jq -se '
+  jq -se --arg ready "has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')" '
     def source: [.spec.sourceRef.kind, (.spec.sourceRef.namespace // .metadata.namespace), .spec.sourceRef.name];
     def waits_for($stages; $target; $seen):
       . as $current |
@@ -115,12 +115,16 @@ kubectl kustomize "${root_dir}/k8s/clusters/prod" |
         ($seen | index($dependency.name)) == null and
         ($dependency.name == $target or ($next | waits_for($stages; $target; $seen + [$dependency.name]))));
     INDEX(.[]; .metadata.name) as $stages |
+    [$stages.apps.spec.healthCheckExprs[] | select(.apiVersion == "umami.m.crossplane.io/v1alpha1")] as $checks |
     $stages.infrastructure.spec.timeout == "30m" and
     $stages.infrastructure.spec.wait == true and
     $stages.apps.spec.prune == true and
-    ($stages.apps | waits_for($stages; "infrastructure"; ["apps"]))
+    ($stages.apps | waits_for($stages; "infrastructure"; ["apps"])) and
+    $stages.apps.spec.wait == true and
+    ($checks | map(.kind) | sort) == ["Team", "TeamUser", "User", "Website"] and
+    all($checks[]; .current == $ready)
   ' >/dev/null ||
-  fail 'apps must wait for infrastructure on the same revision before pruning its Umami inventory'
+  fail 'apps must follow infrastructure on the same revision and require explicit Ready=True for Umami configuration'
 
 production_infrastructure="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure")" ||
   fail 'production infrastructure must render'

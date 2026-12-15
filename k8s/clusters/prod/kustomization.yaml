@@ -62,6 +62,32 @@ patches:
           apiVersion: vault.vault.m.upbound.io/v1alpha1
           kind: Policy
           current: *resourceReady
+      # On a fresh rebuild, Flux otherwise treats these as current before
+      # Crossplane has written the first Ready condition.
+      - op: add
+        path: /spec/healthCheckExprs/-
+        value:
+          apiVersion: umami.m.crossplane.io/v1alpha1
+          kind: Team
+          current: *resourceReady
+      - op: add
+        path: /spec/healthCheckExprs/-
+        value:
+          apiVersion: umami.m.crossplane.io/v1alpha1
+          kind: TeamUser
+          current: *resourceReady
+      - op: add
+        path: /spec/healthCheckExprs/-
+        value:
+          apiVersion: umami.m.crossplane.io/v1alpha1
+          kind: User
+          current: *resourceReady
+      - op: add
+        path: /spec/healthCheckExprs/-
+        value:
+          apiVersion: umami.m.crossplane.io/v1alpha1
+          kind: Website
+          current: *resourceReady
       # Serving claims must bind. The identified unused Stalwart claims
       # can remain Pending on a fresh cluster until storage is selected.
       - op: test
