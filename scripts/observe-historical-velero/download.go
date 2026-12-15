@@ -234,10 +234,15 @@ func matchEvidence(archive resources, infos []backedVolume, scope nativeScope) (
 			}
 			count++
 			move := info.SnapshotDataMovementInfo
-			if info.Skipped || info.BackupMethod != "CSISnapshot" || info.Result != "succeeded" ||
+			// Velero 1.18.4 can leave the result, handle, size and retained
+			// snapshot empty in this index. The matched archived DataUpload
+			// above must still prove the exact snapshot and all transferred bytes.
+			if info.Skipped || info.BackupMethod != "CSISnapshot" || (info.Result != "" && info.Result != "succeeded") ||
 				!info.SnapshotDataMoved || move.Phase != "Completed" || move.UploaderType != "kopia" ||
-				move.OperationID != current.OperationID || move.SnapshotHandle != current.MoverSnapshotID ||
-				move.RetainedSnapshot != current.Target.Snapshot || move.Size != current.TransferBytes {
+				move.OperationID != current.OperationID ||
+				(move.SnapshotHandle != "" && move.SnapshotHandle != current.MoverSnapshotID) ||
+				(move.RetainedSnapshot != "" && move.RetainedSnapshot != current.Target.Snapshot) ||
+				(move.Size != 0 && move.Size != current.TransferBytes) {
 				return nil, held
 			}
 			result = append(result, info)

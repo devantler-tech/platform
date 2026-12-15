@@ -206,6 +206,25 @@ func TestEvidenceChecksTheExactMover(t *testing.T) {
 	if _, err := matchEvidence(archive, []backedVolume{info}, scope); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("Velero 1.18.4 CSI mover index", func(t *testing.T) {
+		sparse := info
+		sparse.Result = ""
+		sparse.SnapshotDataMovementInfo.SnapshotHandle = ""
+		sparse.SnapshotDataMovementInfo.RetainedSnapshot = ""
+		sparse.SnapshotDataMovementInfo.Size = 0
+		if _, err := matchEvidence(archive, []backedVolume{sparse}, scope); err != nil {
+			t.Fatal("the completed native and archived transfer should qualify a sparse index", err)
+		}
+		sparse.Result = "failed"
+		if _, err := matchEvidence(archive, []backedVolume{sparse}, scope); err == nil {
+			t.Fatal("an explicit failure in the index was ignored")
+		}
+		sparse.Result = ""
+		sparse.SnapshotDataMovementInfo.Size = 511
+		if _, err := matchEvidence(archive, []backedVolume{sparse}, scope); err == nil {
+			t.Fatal("a conflicting transferred size in the index was ignored")
+		}
+	})
 	for _, variant := range []struct {
 		name   string
 		change func(*dataUpload)
