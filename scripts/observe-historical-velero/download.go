@@ -85,18 +85,23 @@ func openDownloadRequest(ctx context.Context, call kubeCall, name, run string, t
 		"spec":     map[string]any{"target": target},
 	}
 	raw, _ := json.Marshal(manifest)
-	// Recover an ambiguous create by reading the same run-owned object. Never issue a second create.
-	_, createErr := call(ctx, raw, "create", "--raw", downloads, "-f", "-")
-	// A cancellation can arrive after the API has stored the request. Obtain
-	// its identity under a bounded cleanup context so the caller can retire it.
+	created, createErr := call(ctx, raw, "create", "--raw", downloads, "-f", "-")
+	if createErr == nil {
+		request, err := decodeNativeEvidence[downloadRequest](created)
+		if err == nil {
+			if !ownedRequest(request, name, run, target) {
+				return downloadRequest{}, errors.New("download creation response belongs to a different invocation")
+			}
+			return request, nil
+		}
+	}
+	// A lost or unreadable create response can follow a persisted request.
+	// Recover its identity with the same run and target under a cleanup context.
 	lookup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 18*time.Second)
 	defer cancel()
 	request, err := kubeRead[downloadRequest](lookup, call, downloads+"/"+name)
 	if err != nil || !ownedRequest(request, name, run, target) {
-		if createErr != nil {
-			return downloadRequest{}, errors.New("download creation could not be verified")
-		}
-		return downloadRequest{}, errors.New("download request is not owned by this invocation")
+		return downloadRequest{}, errors.New("download creation could not be verified")
 	}
 	return request, nil
 }

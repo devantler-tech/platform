@@ -191,11 +191,16 @@ func (b *responseBuffer) Write(p []byte) (int, error) {
 }
 
 func kubeRead[T any](ctx context.Context, call kubeCall, path string) (T, error) {
-	var result T
 	raw, err := call(ctx, nil, "get", "--raw", path)
 	if err != nil {
-		return result, err
+		var zero T
+		return zero, err
 	}
+	return decodeNativeEvidence[T](raw)
+}
+
+func decodeNativeEvidence[T any](raw []byte) (T, error) {
+	var result T
 	if strictjson.Validate(raw, nil) != nil || json.Unmarshal(raw, &result) != nil {
 		return result, errors.New("native evidence is not an unambiguous JSON document")
 	}

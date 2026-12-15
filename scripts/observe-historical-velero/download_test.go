@@ -20,11 +20,17 @@ func TestProtectedDownloadLifecycle(t *testing.T) {
 		badObject      bool
 		cancelOnCreate bool
 		cleanupFailure bool
+		lookupFailure  bool
+		unclearCreate  bool
+		wrongOwner     bool
 	}{
 		{name: "scoped TLS fetch and exact UID retirement"},
 		{name: "blocks redirects", redirect: true},
 		{name: "blocks different object", badObject: true},
 		{name: "cancellation after create still retires the request", cancelOnCreate: true},
+		{name: "failed first status read still retires the created request", lookupFailure: true},
+		{name: "unreadable create response recovers the owned request", unclearCreate: true},
+		{name: "refuses a response for a different invocation", wrongOwner: true},
 		{name: "refuses unverified retirement", cleanupFailure: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -74,10 +80,22 @@ func TestProtectedDownloadLifecycle(t *testing.T) {
 						cancel()
 						return nil, ctx.Err()
 					}
-					return nil, nil
+					if test.unclearCreate {
+						return []byte("{"), nil
+					}
+					created := downloadRequest{
+						Kind: value.Kind, APIVersion: value.APIVersion, Metadata: value.Metadata, Spec: value.Spec,
+					}
+					if test.wrongOwner {
+						created.Metadata.Labels = map[string]string{runLabel: "123456788"}
+					}
+					return json.Marshal(created)
 				case "get":
 					if args[2] != downloads+"/"+value.Metadata.Name {
 						t.Fatal("wrong request lookup")
+					}
+					if test.lookupFailure && calls["get"] == 1 {
+						return nil, errors.New("transient Kubernetes lookup failure")
 					}
 					if err := callContext.Err(); err != nil {
 						return nil, err
@@ -133,10 +151,19 @@ func TestProtectedDownloadLifecycle(t *testing.T) {
 				}
 				return nil
 			})
-			if (err != nil) != (test.redirect || test.badObject || test.cleanupFailure || test.cancelOnCreate) {
+			if (err != nil) != (test.redirect || test.badObject || test.cleanupFailure || test.cancelOnCreate ||
+				test.lookupFailure || test.wrongOwner) {
 				t.Fatalf("unexpected result: %v", err)
 			}
-			if fetches > 1 || ((test.badObject || test.cancelOnCreate) && fetches != 0) || calls["create"] != 1 || calls["delete"] != 1 {
+			reads, deletes := 1, 1
+			if test.cancelOnCreate || test.unclearCreate {
+				reads++
+			}
+			if test.wrongOwner {
+				reads, deletes = 0, 0
+			}
+			if fetches > 1 || ((test.badObject || test.cancelOnCreate || test.lookupFailure || test.wrongOwner) && fetches != 0) ||
+				calls["create"] != 1 || calls["get"] != reads || calls["delete"] != deletes {
 				t.Fatalf("scope or cleanup not enforced: %v", calls)
 			}
 		})
