@@ -159,6 +159,29 @@ func mustDerivePosture(t *testing.T, items []item, exceptions []exception) []the
 	return got
 }
 
+func mustRunReport(t *testing.T, args ...string) string {
+	t.Helper()
+
+	var out bytes.Buffer
+	if err := run(args, &out); err != nil {
+		t.Fatalf("run(%q): %v", args, err)
+	}
+
+	return out.String()
+}
+
+func writePostureInputPair(t *testing.T) (string, string) {
+	t.Helper()
+
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.json")
+	b := filepath.Join(dir, "b.json")
+	writeBare(t, a, postureDoc("app", "Deployment", "api", map[string]string{"C-0016": "failed"}))
+	writeBare(t, b, postureDoc("data", "StatefulSet", "db", map[string]string{"C-0016": "failed"}))
+
+	return a, b
+}
+
 func TestOnlyFailedControlsBecomeThemes(t *testing.T) {
 	items := itemsOf(t, postureDoc("app", "Deployment", "api", map[string]string{
 		"C-0016": "failed",
@@ -499,13 +522,10 @@ func TestModeReportIsTheDefaultAndProducesOutput(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "posture.json")
 	writeDocs(t, path, postureDoc("app", "Deployment", "api", map[string]string{"C-0016": "failed"}))
 
-	var out bytes.Buffer
-	if err := run([]string{"-posture", path}, &out); err != nil {
-		t.Fatalf("report mode must succeed, got %v", err)
-	}
+	out := mustRunReport(t, "-posture", path)
 
-	if !strings.Contains(out.String(), "C-0016") {
-		t.Errorf("report must name the control, got %q", out.String())
+	if !strings.Contains(out, "C-0016") {
+		t.Errorf("report must name the control, got %q", out)
 	}
 }
 
@@ -588,20 +608,14 @@ func TestConsecutiveRunsOnUnchangedStateAreByteIdentical(t *testing.T) {
 		postureDoc("data", "StatefulSet", "db", map[string]string{"C-0087": "failed"}),
 	)
 
-	var first, second bytes.Buffer
-	if err := run([]string{"-posture", path}, &first); err != nil {
-		t.Fatalf("first run: %v", err)
+	first := mustRunReport(t, "-posture", path)
+	second := mustRunReport(t, "-posture", path)
+
+	if first != second {
+		t.Errorf("consecutive runs differ:\n1: %q\n2: %q", first, second)
 	}
 
-	if err := run([]string{"-posture", path}, &second); err != nil {
-		t.Fatalf("second run: %v", err)
-	}
-
-	if first.String() != second.String() {
-		t.Errorf("consecutive runs differ:\n1: %q\n2: %q", first.String(), second.String())
-	}
-
-	if first.Len() == 0 {
+	if first == "" {
 		t.Error("guard: the comparison above is vacuous if both runs are empty")
 	}
 }
@@ -655,17 +669,14 @@ func TestBareSingleObjectInputIsParsedNotSilentlyEmpty(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bare.json")
 	writeBare(t, path, cveDoc("app", "api", map[string]int{"critical": 18}))
 
-	var out bytes.Buffer
-	if err := run([]string{"-cve", path}, &out); err != nil {
-		t.Fatalf("a bare per-object document must be accepted, got %v", err)
+	out := mustRunReport(t, "-cve", path)
+
+	if strings.Contains(out, "nothing to file") {
+		t.Fatalf("bare object with critical=18 reported an all-clear: %q", out)
 	}
 
-	if strings.Contains(out.String(), "nothing to file") {
-		t.Fatalf("bare object with critical=18 reported an all-clear: %q", out.String())
-	}
-
-	if !strings.Contains(out.String(), "critical") {
-		t.Errorf("want the critical theme, got %q", out.String())
+	if !strings.Contains(out, "critical") {
+		t.Errorf("want the critical theme, got %q", out)
 	}
 }
 
@@ -790,25 +801,18 @@ func TestPostureDocumentPassedToCVEIsRejected(t *testing.T) {
 // flags must be repeatable. A single-valued flag made the promised cluster-wide
 // grouping unreachable: the second -posture silently replaced the first.
 func TestSurfaceFlagsAreRepeatableAndAllInputsAreRead(t *testing.T) {
-	dir := t.TempDir()
-	a := filepath.Join(dir, "a.json")
-	b := filepath.Join(dir, "b.json")
-	writeBare(t, a, postureDoc("app", "Deployment", "api", map[string]string{"C-0016": "failed"}))
-	writeBare(t, b, postureDoc("data", "StatefulSet", "db", map[string]string{"C-0016": "failed"}))
+	a, b := writePostureInputPair(t)
 
-	var out bytes.Buffer
-	if err := run([]string{"-posture", a, "-posture", b}, &out); err != nil {
-		t.Fatalf("repeated -posture must be accepted, got %v", err)
-	}
+	out := mustRunReport(t, "-posture", a, "-posture", b)
 
 	for _, want := range []string{"app/Deployment/api", "data/StatefulSet/db"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("every repeated input must be read; %q missing from %q", want, out.String())
+		if !strings.Contains(out, want) {
+			t.Errorf("every repeated input must be read; %q missing from %q", want, out)
 		}
 	}
 
-	if themeLines(out.String()) != 1 {
-		t.Errorf("both workloads failing one control must group into ONE theme, got %q", out.String())
+	if themeLines(out) != 1 {
+		t.Errorf("both workloads failing one control must group into ONE theme, got %q", out)
 	}
 }
 
@@ -819,13 +823,10 @@ func TestRepeatedCVEFlagsAreAllRead(t *testing.T) {
 	writeBare(t, a, cveDoc("app", "api", map[string]int{"critical": 2}))
 	writeBare(t, b, cveDoc("data", "db", map[string]int{"critical": 5}))
 
-	var out bytes.Buffer
-	if err := run([]string{"-cve", a, "-cve", b}, &out); err != nil {
-		t.Fatalf("repeated -cve must be accepted, got %v", err)
-	}
+	out := mustRunReport(t, "-cve", a, "-cve", b)
 
-	if !strings.Contains(out.String(), "total=7") {
-		t.Errorf("want the summed total across both inputs, got %q", out.String())
+	if !strings.Contains(out, "total=7") {
+		t.Errorf("want the summed total across both inputs, got %q", out)
 	}
 }
 
@@ -977,17 +978,14 @@ func TestAllClearNamesOnlyTheExaminedSurfaces(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "posture.json")
 	writeBare(t, path, postureDoc("app", "Deployment", "api", map[string]string{"C-0016": "passed"}))
 
-	var out bytes.Buffer
-	if err := run([]string{"-posture", path}, &out); err != nil {
-		t.Fatalf("run: %v", err)
+	out := mustRunReport(t, "-posture", path)
+
+	if !strings.Contains(out, "posture") {
+		t.Errorf("the all-clear must name the examined surface, got %q", out)
 	}
 
-	if !strings.Contains(out.String(), "posture") {
-		t.Errorf("the all-clear must name the examined surface, got %q", out.String())
-	}
-
-	if strings.Contains(out.String(), "cve") {
-		t.Errorf("must not claim anything about the unexamined cve surface, got %q", out.String())
+	if strings.Contains(out, "cve") {
+		t.Errorf("must not claim anything about the unexamined cve surface, got %q", out)
 	}
 }
 
@@ -1015,30 +1013,24 @@ func TestUnfilteredPostureReportSaysSo(t *testing.T) {
 	posture := filepath.Join(dir, "posture.json")
 	writeBare(t, posture, postureDoc("app", "Deployment", "api", map[string]string{"C-0036": "failed"}))
 
-	var without bytes.Buffer
-	if err := run([]string{"-posture", posture}, &without); err != nil {
-		t.Fatalf("run: %v", err)
-	}
+	without := mustRunReport(t, "-posture", posture)
 
-	if !strings.Contains(without.String(), "-exceptions") {
-		t.Errorf("an unfiltered posture report must say the exceptions were not applied, got %q", without.String())
+	if !strings.Contains(without, "-exceptions") {
+		t.Errorf("an unfiltered posture report must say the exceptions were not applied, got %q", without)
 	}
 
 	// Control: supplying exceptions removes the note.
 	exceptions := filepath.Join(dir, "exceptions.json")
 	writeRaw(t, exceptions, exceptionsDoc(policyDoc("other", []string{"C-0999"}, `{"kind":".*"}`)))
 
-	var with bytes.Buffer
-	if err := run([]string{"-posture", posture, "-exceptions", exceptions}, &with); err != nil {
-		t.Fatalf("run with exceptions: %v", err)
+	with := mustRunReport(t, "-posture", posture, "-exceptions", exceptions)
+
+	if strings.Contains(with, "were NOT applied") {
+		t.Errorf("a filtered report must not carry the note, got %q", with)
 	}
 
-	if strings.Contains(with.String(), "were NOT applied") {
-		t.Errorf("a filtered report must not carry the note, got %q", with.String())
-	}
-
-	if themeLines(with.String()) != 1 {
-		t.Errorf("control: the finding itself must still be reported, got %q", with.String())
+	if themeLines(with) != 1 {
+		t.Errorf("control: the finding itself must still be reported, got %q", with)
 	}
 }
 
@@ -1047,13 +1039,10 @@ func TestCVEOnlyRunHasNoExceptionsNote(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cve.json")
 	writeBare(t, path, cveDoc("app", "api", map[string]int{"critical": 3}))
 
-	var out bytes.Buffer
-	if err := run([]string{"-cve", path}, &out); err != nil {
-		t.Fatalf("run: %v", err)
-	}
+	out := mustRunReport(t, "-cve", path)
 
-	if strings.Contains(out.String(), "were NOT applied") {
-		t.Errorf("a cve-only run must not carry the posture-exceptions note, got %q", out.String())
+	if strings.Contains(out, "were NOT applied") {
+		t.Errorf("a cve-only run must not carry the posture-exceptions note, got %q", out)
 	}
 }
 
@@ -1235,11 +1224,7 @@ func TestPartialSeverityBucketSetIsRejected(t *testing.T) {
 // after it — reproduced on live data, where the whole -cve input vanished and
 // the command still exited 0.
 func TestLeftoverPositionalArgumentIsRejected(t *testing.T) {
-	dir := t.TempDir()
-	a := filepath.Join(dir, "a.json")
-	b := filepath.Join(dir, "b.json")
-	writeBare(t, a, postureDoc("app", "Deployment", "api", map[string]string{"C-0016": "failed"}))
-	writeBare(t, b, postureDoc("data", "StatefulSet", "db", map[string]string{"C-0016": "failed"}))
+	a, b := writePostureInputPair(t)
 
 	var out bytes.Buffer
 
@@ -1684,12 +1669,9 @@ func TestFilteredAllClearSaysTheFindingsWereExcepted(t *testing.T) {
 	in := filepath.Join(dir, "posture.json")
 	writeBare(t, in, postureDoc("app", "Deployment", "api", map[string]string{"C-0016": "failed"}))
 
-	var out bytes.Buffer
-	if err := run([]string{"-exceptions", exc, "-posture", in}, &out); err != nil {
-		t.Fatalf("run: %v", err)
-	}
+	out := mustRunReport(t, "-exceptions", exc, "-posture", in)
 
-	got := out.String()
+	got := out
 	if !strings.Contains(got, "nothing to file") {
 		t.Errorf("must still say nothing to file, got %q", got)
 	}
@@ -1708,13 +1690,10 @@ func TestGenuineAllClearDoesNotClaimExceptions(t *testing.T) {
 	in := filepath.Join(dir, "posture.json")
 	writeBare(t, in, postureDoc("app", "Deployment", "api", map[string]string{"C-0016": "passed"}))
 
-	var out bytes.Buffer
-	if err := run([]string{"-posture", in}, &out); err != nil {
-		t.Fatalf("run: %v", err)
-	}
+	out := mustRunReport(t, "-posture", in)
 
-	if strings.Contains(out.String(), "excepted by") {
-		t.Errorf("a genuinely clean input must not claim exceptions were applied, got %q", out.String())
+	if strings.Contains(out, "excepted by") {
+		t.Errorf("a genuinely clean input must not claim exceptions were applied, got %q", out)
 	}
 }
 
@@ -1773,12 +1752,9 @@ func TestFilteredReportThatSuppressedNothingMakesNoSuppressionClaim(t *testing.T
 	in := filepath.Join(dir, "posture.json")
 	writeBare(t, in, postureDoc("app", "Deployment", "api", map[string]string{"C-0017": "failed"}))
 
-	var out bytes.Buffer
-	if err := run([]string{"-exceptions", exc, "-posture", in}, &out); err != nil {
-		t.Fatalf("run: %v", err)
-	}
+	out := mustRunReport(t, "-exceptions", exc, "-posture", in)
 
-	got := out.String()
+	got := out
 	if !strings.Contains(got, "C-0017") {
 		t.Fatalf("the unexcepted finding must still be reported, got %q", got)
 	}
@@ -1852,12 +1828,9 @@ func TestUnfilteredNoteIsNotPrintedWhenNoPostureThemeFollows(t *testing.T) {
 	in := filepath.Join(dir, "posture.json")
 	writeBare(t, in, postureDoc("app", "Deployment", "api", map[string]string{"C-0016": "passed"}))
 
-	var out bytes.Buffer
-	if err := run([]string{"-posture", in}, &out); err != nil {
-		t.Fatalf("run: %v", err)
-	}
+	out := mustRunReport(t, "-posture", in)
 
-	got := out.String()
+	got := out
 	if strings.Contains(got, "included below") {
 		t.Errorf("nothing is included below a clean posture input, got %q", got)
 	}
