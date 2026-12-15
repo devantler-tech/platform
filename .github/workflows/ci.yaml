@@ -4778,7 +4778,8 @@ jobs:
 
   ci-required-checks:
     name: CI - Required Checks
-    runs-on: ubuntu-latest
+    # This job only evaluates results and Actions metadata, so it can use the hosted Arm runner.
+    runs-on: ubuntu-24.04-arm
     needs:
       [
         changes,
