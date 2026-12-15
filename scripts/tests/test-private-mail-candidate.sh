@@ -131,12 +131,46 @@ webui=$(jq -er .sha256 "$root/scripts/private-mail-config/webui-v1-pins.json")
 store=native-clients
 mkdir "$scratch/$store"
 native_args=(--web-hostname=stalwart.example.test --webmail-hostname=webmail.example.test)
-setup "${native_args[@]}" --portal-booking-account || fail 'local setup for native clients failed'
+setup "${native_args[@]}" --portal-booking-account --bookkeeper-sandbox-mailbox || fail 'local setup for native clients failed'
 serve
 accounts=$(jmap '[["x:Account/query",{},"ids"],["x:Account/get",{"#ids":{"resultOf":"ids","name":"x:Account/query","path":"/ids"},"properties":["name"]},"accounts"]]')
 agent_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "agents").id' <<<"$accounts")
 owner_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "maintainer").id' <<<"$accounts")
 booking_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "portal-booking").id' <<<"$accounts")
+sandbox_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "bookkeeper-sandbox").id' <<<"$accounts")
+sandbox_credential=$(jq -nc --arg id "$sandbox_id" '
+  [["x:AppPassword/set",{accountId:$id,create:{app:{description:"Bookkeeper fixture",permissions:{"@type":"Inherit"}}}},"app"]]')
+jmap "$sandbox_credential" |
+  jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/sandbox-app-password"
+sandbox_jmap() {
+  local body
+  body=$(jq -nc --argjson calls "$1" '
+    {using:["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:stalwart:jmap"],methodCalls:$calls}')
+  client_curl bookkeeper-sandbox "$scratch/tmp/sandbox-app-password" +    --fail --header 'Content-Type: application/json' --data "$body" http://127.0.0.1:8080/jmap
+}
+sandbox_boxes=$(jq -nc --arg sandbox "$sandbox_id" --arg owner "$owner_id" '
+  [["Mailbox/get",{accountId:$sandbox,properties:["id","role"]},"own"],
+   ["Mailbox/get",{accountId:$owner,properties:["id","role"]},"owner"],
+   ["x:Account/query",{},"admin"]]')
+sandbox_inbox=$(sandbox_jmap "$sandbox_boxes" | jq -er '
+  .methodResponses |
+  select(length==3 and .[0][0]=="Mailbox/get" and .[1][0]=="error" and
+    .[2][0]=="error" and .[2][1].type=="forbidden") | .[0][1].list[] | select(.role=="inbox").id')
+sandbox_seed=$(jq -nc --arg id "$sandbox_id" --arg inbox "$sandbox_inbox" '
+  [["Email/set",{accountId:$id,create:{fixture:{mailboxIds:{($inbox):true},subject:"Synthetic receipt fixture"}}},"seed"]]')
+sandbox_email=$(jmap "$sandbox_seed" | jq -er '.methodResponses[0][1].created.fixture.id')
+sandbox_access=$(jq -nc --arg id "$sandbox_id" --arg email "$sandbox_email" '
+  [["Email/get",{accountId:$id,ids:[$email],properties:["subject"]},"read"],
+   ["Email/set",{accountId:$id,update:{($email):{"keywords/$bk-sent-to-numina":true}}},"mark"],
+   ["Email/query",{accountId:$id,filter:{notKeyword:"$bk-sent-to-numina"}},"unmarked"],
+   ["Email/set",{accountId:$id,destroy:[$email]},"destroy"]]')
+sandbox_jmap "$sandbox_access" |
+  jq -e --arg email "$sandbox_email" '
+    .methodResponses | length==4 and .[0][1].list[0].subject=="Synthetic receipt fixture" and
+    (.[1][1].updated | has($email)) and .[2][1].ids==[] and
+    (.[3][1].destroyed // [])==[] and (.[3][0]=="error" or (.[3][1].notDestroyed | has($email)))
+  ' >/dev/null || fail 'the sandbox mailbox could not mark a synthetic receipt within its permissions'
+echo 'PASS: Bookkeeper marks synthetic mail and receives cross-account and deletion refusals'
 change Calendar '{"update":{"singleton":{"defaultHrefName":"stored-booking"}}}' ||
   fail 'fixture could not set the original calendar creation name'
 # Stalwart loads this setting at startup. Create the calendar with the old name
@@ -173,7 +207,7 @@ printf '%s' "$calendar_id" >"$scratch/inputs/portal-booking-source-calendar"
 printf '%s' 2026-01-19T02:00:00Z >"$scratch/inputs/portal-booking-proof-start"
 mkdir "$scratch/tmp/booking-enrollment"
 stop
-setup "${native_args[@]}" --portal-booking-account --oidc-issuer=https://dex.example.test \
+setup "${native_args[@]}" --portal-booking-account --bookkeeper-sandbox-mailbox --oidc-issuer=https://dex.example.test \
   --portal-booking-availability --portal-booking-enrollment-dir=/tmp/booking-enrollment ||
   fail 'OIDC cutover and calendar enrollment for native clients failed'
 grep -Fxq 'PORTAL_BOOKING_ENROLLMENT=STAGED' "$scratch/setup.log" || fail 'native booking enrollment did not stage a credential'
@@ -191,6 +225,7 @@ local_mail_session() {
 [ "$(local_mail_session maintainer "$scratch/tmp/maintainer-app-password")" = 200 ] || fail 'maintainer app password denied by JMAP'
 [ "$(local_mail_session maintainer "$scratch/tmp/agent-app-password")" = 401 ] || fail 'another account accepted the agent app password'
 [ "$(local_mail_session portal-booking "$scratch/tmp/booking-app-password")" = 200 ] || fail 'booking app password denied after OIDC replay'
+[ "$(local_mail_session bookkeeper-sandbox "$scratch/tmp/sandbox-app-password")" = 200 ] || fail 'sandbox app password denied after OIDC replay'
 booking_access=$(jq -nc --arg id "$booking_id" \
   '{using:["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:ietf:params:jmap:principals","urn:ietf:params:jmap:principals:availability"],methodCalls:[
     ["Principal/getAvailability",{accountId:$id,id:$id,utcStart:"2026-01-01T10:00:00Z",utcEnd:"2026-01-01T10:30:00Z",showDetails:false},"busy"],

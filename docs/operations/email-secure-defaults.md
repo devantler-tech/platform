@@ -441,6 +441,14 @@ For rollback, reactivate the previous personal script with a fresh state
 check before turning off receipt routing in the private settings. Keep the
 sender list and mailbox details in the approved private configuration.
 
+The initializer can declare an isolated Bookkeeper mailbox with
+`--bookkeeper-sandbox-mailbox`. Its permission set lets Bookkeeper list
+mailboxes, find and read messages, download attachments, and mark handled
+receipts. The candidate rehearsal checks that company-mailbox access and
+message deletion are refused. Enroll a dedicated app password and seed
+synthetic fixtures through the reviewed development procedure before
+connecting the collector.
+
 ## Recover portal booking enrollment
 
 The initializer uses the company mailbox’s Copenhagen working hours for
