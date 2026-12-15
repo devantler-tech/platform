@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,11 +53,13 @@ func TestVMPreflightReadsEveryPage(t *testing.T) {
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json")
-		if request.URL.Query().Get("continue") == "" {
-			fmt.Fprint(writer, `{"apiVersion":"kubevirt.io/v1","kind":"VirtualMachineList","metadata":{"continue":"next"},"items":[]}`)
-			return
+		reply := `{"apiVersion":"kubevirt.io/v1","kind":"VirtualMachineList","metadata":{"continue":"next"},"items":[]}`
+		if request.URL.Query().Get("continue") != "" {
+			reply = `{"apiVersion":"kubevirt.io/v1","kind":"VirtualMachineList","items":[{"metadata":{"namespace":"tenant","name":"vm"}}]}`
 		}
-		fmt.Fprint(writer, `{"apiVersion":"kubevirt.io/v1","kind":"VirtualMachineList","items":[{"metadata":{"namespace":"tenant","name":"vm"}}]}`)
+		if _, err := io.WriteString(writer, reply); err != nil {
+			t.Errorf("write virtual machine list response: %v", err)
+		}
 	}))
 	defer server.Close()
 	client, err := dynamic.NewForConfig(&rest.Config{Host: server.URL})

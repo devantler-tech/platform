@@ -256,7 +256,8 @@ func plan(ctx context.Context, client dynamic.Interface) ([]candidate, error) {
 			return nil, err
 		}
 		for _, item := range items {
-			if !marked(item) && !(layer.gvr == clusterRoleBindings && knownBinding(item)) {
+			related := marked(item) || (layer.gvr == clusterRoleBindings && knownBinding(item))
+			if !related {
 				continue
 			}
 			if !slices.Contains(layer.names, item.GetName()) || !operatorOwned(item) ||
