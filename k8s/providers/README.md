@@ -3,10 +3,10 @@
 One overlay per place the platform runs. Each takes the shared
 [bases](../bases) and adds what is specific to that place.
 
-| Provider               | Used by                                                      | What it changes                                                                                                   |
+| Provider | Used by | What it changes |
 | ---------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| [`docker/`](docker)    | The local test cluster ([`clusters/local`](../clusters/local)) | Core infrastructure only. Heavier components and all apps are opt-in.                                             |
-| [`hetzner/`](hetzner)  | Production ([`clusters/prod`](../clusters/prod))             | Everything the bases' `kustomization.yaml` files list, plus production-only resources such as external DNS, Crossplane and tenant deployments. |
+| [`docker/`](docker) | The local test cluster ([`clusters/local`](../clusters/local)) | Core infrastructure only. Heavier components and all apps are opt-in. |
+| [`hetzner/`](hetzner) | Production ([`clusters/prod`](../clusters/prod)) | Everything the bases' `kustomization.yaml` files list, plus production-only resources such as external DNS, Crossplane and tenant deployments. |
 
 Each provider has the same three layers as the bases: `bootstrap/`,
 `infrastructure/` (with `infrastructure/controllers/` applied first) and

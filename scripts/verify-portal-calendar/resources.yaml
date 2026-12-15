@@ -10,7 +10,7 @@ spec:
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: CALENDAR_VERIFIER
+        app.kubernetes.io/name: CHECK_VERIFIER
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
@@ -26,8 +26,8 @@ spec:
         - name: verify
           image: ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7
           args:
-            - --verify-CALENDAR_PROVIDER-calendar-projection
-            - /run/calendar-check/CALENDAR_PROVIDER-calendar.json
+            - --verify-CHECK_OPERATION-projection
+            - /run/provider-check/CHECK_OPERATION.json
           resources:
             requests:
               cpu: 10m
@@ -43,14 +43,14 @@ spec:
               drop:
                 - ALL
           volumeMounts:
-            - name: calendar-credential
-              mountPath: /run/calendar-check
+            - name: provider-credential
+              mountPath: /run/provider-check
               readOnly: true
       volumes:
-        - name: calendar-credential
+        - name: provider-credential
           secret:
             secretName: RUN_RESOURCE_NAME
             defaultMode: 0400
             items:
-              - key: CALENDAR_PROVIDER-calendar.json
-                path: CALENDAR_PROVIDER-calendar.json
+              - key: CHECK_OPERATION.json
+                path: CHECK_OPERATION.json

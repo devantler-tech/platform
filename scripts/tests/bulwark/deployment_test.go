@@ -442,11 +442,9 @@ func TestBulwarkSecretAndConfigAreReadOnlyFiles(t *testing.T) {
 	}
 }
 
-// The session limits the maintainer chose: signed out after 15 minutes
-// without activity and 12 hours after signing in. Bulwark reads them from
-// organisation.session in policy.json (lib/admin/organisation-policy.ts at
-// 1.22.1); a misspelled key is silently ignored there, so the keys are pinned.
-func TestBulwarkSessionLimits(t *testing.T) {
+// Bulwark ignores unknown policy keys. Pin the global session limits and the
+// unlocked signature for the exact company domain on the rendered policy.
+func TestBulwarkCompanyPolicy(t *testing.T) {
 	data := mapping(t, object(t, production(t), "ConfigMap", "bulwark-admin-config")["data"])
 	if len(data) != 2 {
 		t.Fatalf("the admin config must hold exactly config.json and policy.json, got %d keys", len(data))
@@ -458,9 +456,26 @@ func TestBulwarkSessionLimits(t *testing.T) {
 	if err := json.Unmarshal([]byte(data["config.json"].(string)), &config); err != nil {
 		t.Fatalf("config.json: %v", err)
 	}
-	want := map[string]any{"organisation": map[string]any{"session": map[string]any{"idleMinutes": 15.0, "maxHours": 12.0, "warnSeconds": 60.0}}}
+	signature := map[string]any{
+		"html":   `<p><strong>Devantler Tech</strong><br>Websites &amp; useful software<br><a href="mailto:{email}">{email}</a> · <a href="https://devantler.tech/">devantler.tech</a><br>CVR 46830385</p>`,
+		"text":   "Devantler Tech\nWebsites & useful software\n{email} · https://devantler.tech/\nCVR 46830385",
+		"fields": []any{},
+	}
+	want := map[string]any{
+		"organisation": map[string]any{
+			"session": map[string]any{"idleMinutes": 15.0, "maxHours": 12.0, "warnSeconds": 60.0},
+		},
+		"scopes": []any{map[string]any{
+			"id":    "devantler-tech",
+			"label": "Devantler Tech",
+			"match": map[string]any{"domains": []any{"devantler.tech"}},
+			"policy": map[string]any{
+				"organisation": map[string]any{"signature": signature},
+			},
+		}},
+	}
 	if !reflect.DeepEqual(policy, want) {
-		t.Fatalf("policy.json must set exactly the 15-minute idle and 12-hour maximum session, got %v", policy)
+		t.Fatalf("policy.json must match the reviewed session limits and company signature scope, got %v", policy)
 	}
 	if !reflect.DeepEqual(config, map[string]any{"setupComplete": true}) {
 		t.Fatalf("config.json must only close the setup wizard, got %v", config)

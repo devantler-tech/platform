@@ -37,8 +37,8 @@ die() {
   fail "$1"
 }
 
-# shellcheck source=scripts/flux-render.lib.sh
-source "${repo_root}/scripts/flux-render.lib.sh"
+# shellcheck source=scripts/flux-render.shlib
+source "${repo_root}/scripts/flux-render.shlib"
 
 # Every HTTPRoute that sends traffic to the oauth2-proxy Service. A backendRef
 # with no namespace means the route's own namespace, and one with no kind means

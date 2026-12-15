@@ -1,6 +1,7 @@
 ---
 name: Publish Kubescape Storage Hotfix
 
+# Platform CI validates deployment image assertions.
 "on":
   pull_request:
     branches: [main]
@@ -12,7 +13,6 @@ name: Publish Kubescape Storage Hotfix
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-native-codec.patch
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-sbom-forward-codec.patch
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-security-dependencies.patch
-      - scripts/tests/test-kubescape-storage-hotfix.sh
   push:
     branches: [main]
     paths:
@@ -23,7 +23,6 @@ name: Publish Kubescape Storage Hotfix
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-native-codec.patch
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-sbom-forward-codec.patch
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-security-dependencies.patch
-      - scripts/tests/test-kubescape-storage-hotfix.sh
   workflow_dispatch:
 
 permissions: {}

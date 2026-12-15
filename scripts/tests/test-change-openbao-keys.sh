@@ -106,8 +106,13 @@ apply() {
 case "$1 ${2:-}" in
   "get statefulset")
     [[ $* == "get statefulset openbao -o json" ]] || exit 3
-    jq -n --argjson ready "${FAKE_READY:-3}" --arg u "${FAKE_UPDATE_REVISION:-rev-1}" \
-      '{spec: {replicas: 3}, status: {readyReplicas: $ready, currentRevision: "rev-1", updateRevision: $u}}'
+    # OpenBao updates OnDelete, so after its servers are replaced currentRevision
+    # still names the revision they ran before, as on a real cluster.
+    jq -n --argjson ready "${FAKE_READY:-3}" --argjson updated "${FAKE_UPDATED:-3}" \
+      --argjson observed "${FAKE_OBSERVED_GENERATION:-4}" --arg u "${FAKE_UPDATE_REVISION-rev-2}" \
+      '{metadata: {generation: 4}, spec: {replicas: 3, updateStrategy: {type: "OnDelete"}},
+        status: {observedGeneration: $observed, readyReplicas: $ready, updatedReplicas: $updated,
+          currentRevision: "rev-1", updateRevision: $u}}'
     ;;
   "get jobs")
     [[ $* == "get jobs -o json" ]] || exit 3
@@ -470,7 +475,9 @@ run_case before-margin 0 "$changed" new new/new no "$all" FAKE_TIME=0059
 run_case after-window 0 "$changed" new new/new no "$all" FAKE_TIME=0546
 run_case margin-reached 2 "$(refused window)" old old/old yes 'old/old' FAKE_TIME=0059 FAKE_TIME_LATER=0100
 run_case not-ready 2 "$(refused preflight)" old old/old yes '' FAKE_READY=2
-run_case rolling 2 "$(refused preflight)" old old/old yes '' FAKE_UPDATE_REVISION=rev-2
+run_case rolling 2 "$(refused preflight)" old old/old yes '' FAKE_UPDATED=2
+run_case template-unobserved 2 "$(refused preflight)" old old/old yes '' FAKE_OBSERVED_GENERATION=3
+run_case no-update-revision 2 "$(refused preflight)" old old/old yes '' FAKE_UPDATE_REVISION=
 run_case sealed 2 "$(refused preflight)" old old/old yes '' FAKE_SEALED=openbao-2
 run_case two-active 2 "$(refused preflight)" old old/old yes '' FAKE_ALSO_ACTIVE=openbao-0
 run_case none-active 2 "$(refused preflight)" old old/old yes '' FAKE_ACTIVE=openbao-9

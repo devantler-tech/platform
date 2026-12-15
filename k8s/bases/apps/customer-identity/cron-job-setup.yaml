@@ -1530,8 +1530,11 @@ spec:
                     changes+=("allowed only English and kept public organization registration off")
                   fi
                   guidance=$(jq -cn '{
-                    selectAccountText: {description:
-                      "Choose an account or sign in with a different one. Vælg en konto, eller log ind med en anden."},
+                    selectAccountText: {
+                      otherUser: "Use another account / Brug en anden konto",
+                      description: ("For GitHub or another email address, choose Use another account. " +
+                        "Vælg Brug en anden konto for at bruge GitHub eller en anden e-mailadresse.")
+                    },
                     passwordText: {description:
                       "Enter your password or use the reset link. Indtast din adgangskode, eller brug linket til at nulstille den."},
                     initPasswordText: {description:

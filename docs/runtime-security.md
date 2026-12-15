@@ -137,7 +137,7 @@ would duplicate Kubescape). It enforces the rules *you write*.
 
 They sit at opposite ends of the detect → enforce spectrum:
 
-```
+```text
         Kubescape node-agent                         Tetragon
    ┌────────────────────────────┐        ┌────────────────────────────┐
    │ broad, learned, correlated │        │ narrow, declared, enforcing│

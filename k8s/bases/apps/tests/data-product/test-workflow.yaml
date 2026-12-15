@@ -72,9 +72,9 @@ spec:
       run:
         command: [bash, -e, -u, -o, pipefail, -c]
         args:
-          - bash /data/data-product-http.sh "$PLATFORM_DOMAIN" "$KSAIL_RELEASES" "$PUBLISHER_REVIEW" 2>&1 | tee /data/artifacts/data-product-http.log
+          - bash /data/data-product-http.sh "$PLATFORM_DOMAIN" "$KSAIL_RELEASES" "$PUBLISHER_REVIEW" /data/artifacts/public-result.json 2>&1 | tee /data/artifacts/data-product-http.log
     - name: Collect the revision and public HTTP evidence
       condition: always
       workingDir: /data/artifacts
       artifacts:
-        paths: [revision.txt, data-product-http.log]
+        paths: [revision.txt, data-product-http.log, public-result.json]

@@ -23,7 +23,7 @@ func verifyOpenBaoRaftMember(ctx context.Context, c client, expected benchmarkRe
 export OPENBAO_SERVERS=openbao-0,openbao-1,openbao-2
 export REPLACEMENT_SERVER="$2" OPENBAO_VERSION="$3" PREVIOUS_VERSION=""
 unset HCLOUD_TOKEN
-source scripts/judge-openbao-replacement.lib.sh
+source scripts/judge-openbao-replacement.shlib
 judge_openbao_replacement "$1" "" "$4" >/dev/null
 openbao_pod_uid "$1" "$2"
 `

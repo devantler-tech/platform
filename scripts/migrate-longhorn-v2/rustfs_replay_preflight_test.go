@@ -5,6 +5,64 @@ import (
 	"testing"
 )
 
+func TestRustFSReplayUsesTheSettledCapacityOfTheRecordedClaim(t *testing.T) {
+	stage := rustFSStageFixture()
+	stage.Claim = benchmarkResource{Name: rustFSTarget, Namespace: rustFSNamespace, UID: rustFSFixtureUID(11)}
+	stage.PV = benchmarkResource{Name: "pvc-" + stage.Claim.UID, UID: rustFSFixtureUID(12)}
+	for _, trial := range []struct {
+		name, request, capacity, wantBytes string
+		replaceClaim                       bool
+	}{
+		{name: "original capacity", request: "10Gi", capacity: "10Gi", wantBytes: "10737418240"},
+		{name: "approved expanded capacity", request: "20Gi", capacity: "20Gi", wantBytes: "21474836480"},
+		{name: "expansion still in progress", request: "20Gi", capacity: "10Gi"},
+		{name: "unreviewed capacity", request: "25Gi", capacity: "25Gi"},
+		{name: "replacement claim", request: "20Gi", capacity: "20Gi", replaceClaim: true},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			claim := rustFSStageClaim(stage)
+			metadata := valueObject(claim, "metadata")
+			metadata["uid"], metadata["resourceVersion"] = stage.Claim.UID, "35"
+			metadata["labels"] = object{"kustomize.toolkit.fluxcd.io/name": "infrastructure", "kustomize.toolkit.fluxcd.io/namespace": "flux-system"}
+			delete(valueObject(claim, "metadata", "annotations"), rustFSStageOwner)
+			if trial.replaceClaim {
+				metadata["uid"] = rustFSFixtureUID(13)
+			}
+			valueObject(claim, "spec")["volumeName"] = stage.PV.Name
+			valueObject(claim, "spec", "resources", "requests")["storage"] = trial.request
+			claim["status"] = object{"phase": "Bound", "capacity": object{"storage": trial.capacity}}
+
+			size, bytes, err := rustFSReplayClaimCapacity(claim, stage)
+			if trial.wantBytes == "" {
+				if err == nil {
+					t.Fatal("an unsettled or unreviewed serving claim was accepted")
+				}
+				return
+			}
+			if err != nil || size != trial.request || bytes != trial.wantBytes {
+				t.Fatalf("got capacity %q (%q bytes), err=%v", size, bytes, err)
+			}
+		})
+	}
+}
+
+func TestRustFSReplayConfirmationBindsTheExpandedCapacity(t *testing.T) {
+	var observation rustFSReplayObservation
+	baseline, err := observation.confirmation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	observation.Archive.ExpandedClaimCapacity = "20Gi"
+	expanded, err := observation.confirmation()
+	if err != nil || expanded == baseline {
+		t.Fatalf("expanded claim capacity did not change the confirmation: %v", err)
+	}
+	observation.Archive.ExpandedClaimCapacity = "25Gi"
+	if _, err := observation.confirmation(); err == nil {
+		t.Fatal("an unreviewed capacity was accepted in the replay confirmation")
+	}
+}
+
 func TestRustFSReplayScopeRefusesAnOutstandingAllocation(t *testing.T) {
 	namespace := rustFSReplayNamespacePrefix + "12345678901"
 	backupReceipt := object{"metadata": object{"name": namespace}, "status": object{"phase": "Completed"}}

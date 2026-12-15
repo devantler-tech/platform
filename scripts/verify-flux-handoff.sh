@@ -22,15 +22,11 @@ live_metadata() {
   kubectl --context admin@prod --request-timeout=10s "$@" -o "go-template=${metadata}"
 }
 
-# A live NotFound alone cannot distinguish a new object from one that has
-# disappeared. Use the complete inventories of the currently verified source.
-inventory_owners() {
-  local id="$1" allow_apps_health_failure="${2:-false}" revision inventories source_info verified_production_source
-  inventories="${work}/inventories-${allow_apps_health_failure}"
-  if [[ ! -s "${inventories}" ]]; then
-    source_info="$(kubectl --context admin@prod --request-timeout=10s -n flux-system \
-      get ocirepositories.source.toolkit.fluxcd.io flux-system -o json |
-      jq -er --argjson allow_apps_health_failure "${allow_apps_health_failure}" '
+capture_inventories() {
+  local allow_apps_health_failure="$1" revision source_info verified_production_source
+  source_info="$(kubectl --context admin@prod --request-timeout=10s -n flux-system \
+    get ocirepositories.source.toolkit.fluxcd.io flux-system -o json |
+    jq -er --argjson allow_apps_health_failure "${allow_apps_health_failure}" '
         .metadata.generation as $generation |
         select(any(.status.conditions[]; .type=="SourceVerified" and .status=="True" and
           (($allow_apps_health_failure|not) or ($generation != null and .observedGeneration == $generation)))) |
@@ -38,11 +34,11 @@ inventory_owners() {
         [$revision, (.spec.url == "oci://ghcr.io/devantler-tech/platform/manifests" and .spec.verify.provider == "cosign" and
           .status.observedGeneration == $generation and any(.status.conditions[]; .type == "Ready" and .status == "True" and
             .observedGeneration == $generation))] | @tsv')" || return 1
-    IFS=$'\t' read -r revision verified_production_source <<<"${source_info}"
-    kubectl --context admin@prod --request-timeout=10s -n flux-system \
-      get kustomizations.kustomize.toolkit.fluxcd.io -o json |
-      jq -e --arg revision "${revision}" --argjson allow_apps_health_failure "${allow_apps_health_failure}" \
-        --argjson verified_production_source "${verified_production_source}" '
+  IFS=$'\t' read -r revision verified_production_source <<<"${source_info}"
+  kubectl --context admin@prod --request-timeout=10s -n flux-system \
+    get kustomizations.kustomize.toolkit.fluxcd.io -o json |
+    jq -e --arg revision "${revision}" --argjson allow_apps_health_failure "${allow_apps_health_failure}" \
+      --argjson verified_production_source "${verified_production_source}" '
         def ready_inventory:
           .metadata.generation as $generation |
           .status.lastAppliedRevision == $revision and
@@ -242,8 +238,35 @@ inventory_owners() {
             prior_inventories_after_infrastructure_dry_run($bridges) or prior_apps_after_infrastructure_health_check($bridges) or
             prior_apps_after_substage_failure($bridges)) then
           (. + $bridges) | map({key:.metadata.name, value:[.status.inventory.entries[]?.id]}) | from_entries
+        elif $verified_production_source and any($roots[];
+          production_stage and .status.lastAppliedRevision == $revision and
+          .status.lastAttemptedRevision == $revision and
+          any(.status.conditions[]?; .type == "Ready" and .status == "Unknown" and .reason == "Progressing")) then
+          "agent handoff requires current Flux inventories (reconciliation in progress)\n" | halt_error(75)
         else error("agent handoff requires current Flux inventories") end
-      ' >"${inventories}" || return 1
+      '
+}
+
+# A live NotFound alone cannot distinguish a new object from one that has
+# disappeared. Use the complete inventories of the currently verified source.
+inventory_owners() {
+  local id="$1" allow_apps_health_failure="${2:-false}" inventories attempt status
+  inventories="${work}/inventories-${allow_apps_health_failure}"
+  if [[ ! -s "${inventories}" ]]; then
+    for attempt in 1 2 3 4; do
+      if capture_inventories "${allow_apps_health_failure}" >"${inventories}" 2>"${inventories}.error"; then
+        break
+      else
+        status=$?
+      fi
+      # A periodic reconciliation briefly reports Ready=Unknown on the same
+      # artifact. Re-read the source and inventories without using that snapshot.
+      if [[ "${status}" != 75 || "${attempt}" == 4 ]]; then
+        cat "${inventories}.error" >&2
+        return 1
+      fi
+      sleep 2
+    done
   fi
   jq -r --arg id "${id}" 'to_entries[] | select(.value | index($id)) | .key' "${inventories}"
 }
@@ -404,9 +427,10 @@ for cohort in "${cohorts[@]}"; do
     if [[ "${cohort}:${version}:${kind}:${namespace}:${name}" == agents:v1:PersistentVolumeClaim:codex-engineer:sign-in-v2 ]]; then
       copied_sign_in=true
     fi
+    # A newly registered tenant renders objects that no cluster holds yet.
+    # A missing object still fails below when any Flux inventory records it.
     may_be_new=false
-    if [[ "${cohort}" == agents && "${copied_sign_in}" == false ]] ||
-      [[ "${cohort}:${version}:${kind}:${namespace}:${name}" == infrastructure-tenants:vault.m.upbound.io/v1beta1:ProviderConfig:openbao:infrastructure-tenants ]]; then
+    if [[ "${cohort}" == agents && "${copied_sign_in}" == false ]] || [[ "${cohort}" == infrastructure-tenants ]]; then
       may_be_new=true
     fi
     if [[ "${phase}" == before-publish && "${may_be_new}" == true ]]; then

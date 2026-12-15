@@ -14,9 +14,8 @@
 # Why this matters (#3515). Upstream kubelet-serving-cert-approver v0.11.1 moved its
 # deployment image to `:main` with `imagePullPolicy: Always`. A moving tag lets an
 # upstream push change what production runs with no PR, no review and no digest, and
-# it makes image signature verification check whatever the tag points at today. The
-# Kyverno `disallow-latest-tag` policy does not cover this: it matches only `latest`
-# and missing tags, runs in Audit, and excludes most system namespaces.
+# it makes image signature verification check whatever the tag points at today.
+# Kyverno's floating-tag policy reports these references at admission in Audit mode.
 #
 # 🔴 WHY THE RENDER ROOTS ARE READ FROM THE CLUSTER OVERLAYS, NOT LISTED HERE.
 #

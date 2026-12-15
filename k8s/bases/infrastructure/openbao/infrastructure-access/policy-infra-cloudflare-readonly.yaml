@@ -1,0 +1,30 @@
+# Read access to the API token of the cloudflare ClusterProviderConfig, for the
+# `cloudflare` tenant's ExternalSecret (bases/infrastructure/tenants/cloudflare/), through its OpenBao
+# role `cloudflare`. Not bootstrap-critical: the Cloudflare objects keep working
+# while the reconcile waits.
+#
+# Created by Crossplane, never by the vault-config Job. Delete is left out of
+# the management policies, so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: infra-cloudflare-readonly
+  namespace: openbao
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+    crossplane.io/external-name: infra-cloudflare-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: infra-cloudflare-readonly
+    policy: |
+      path "secret/data/infrastructure/cloudflare/*" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: infrastructure-tenants
