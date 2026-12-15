@@ -56,6 +56,7 @@ canonical "$settings" || refuse runner_configuration
 target=$(jq -er 'select(.schema==1)|.target_id' "$settings") || refuse runner_configuration
 [[ "$target" =~ ^dr-[a-z0-9][a-z0-9-]{0,62}$ ]] || refuse runner_configuration
 volatile=$(jq -er '.volatile_parent' "$settings")
+scratch=${RECOVERY_REQUEST_WORK:-$volatile}
 state="$runner/state"
 source="$volatile/bootstrap-$target/private-api/$role"
 consume_identity() {
@@ -64,7 +65,8 @@ consume_identity() {
     [[ $(stat -f -c '%T' "$source") == tmpfs ]] || return 1
   rm -f -- "$source/client.crt" "$source/client.key" "$source/handoff.json" && rmdir -- "$source"
 }
-own_dir "$state" && own_dir "$volatile" && [[ ! "$state" -ef "$volatile" && $(stat -f -c '%T' "$volatile") == tmpfs ]] ||
+own_dir "$state" && own_dir "$volatile" && own_dir "$scratch" &&
+  [[ ! "$state" -ef "$volatile" && $(stat -f -c '%T' "$volatile") == tmpfs && $(stat -f -c '%T' "$scratch") == tmpfs ]] ||
   refuse runner_configuration
 case $(stat -f -c '%T' "$state") in tmpfs | ramfs) refuse runner_state ;; esac
 awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps || refuse volatile_storage
@@ -72,7 +74,7 @@ IFS= read -r core_pattern </proc/sys/kernel/core_pattern || refuse volatile_stor
 [[ "$core_pattern" != '|'* ]] || refuse volatile_storage
 ulimit -c 0 || refuse volatile_storage
 
-workspace=$(mktemp -d "$volatile/$phase.XXXXXXXX") || refuse volatile_storage
+workspace=$(mktemp -d "$scratch/$phase.XXXXXXXX") || refuse volatile_storage
 remove_workspace() { rm -rf -- "$workspace" && [[ ! -e "$workspace" ]]; }
 trap 'remove_workspace || :' EXIT
 trap 'exit 130' INT

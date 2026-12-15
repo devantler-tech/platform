@@ -53,6 +53,8 @@ elif [[ $# == 7 ]]; then
 else
   refuse
 fi
+scratch=${RECOVERY_REQUEST_WORK:-$scratch}
+private "$scratch" && [[ $(stat -f -c '%T' "$scratch") == tmpfs ]] || refuse
 awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps || refuse
 IFS= read -r core_pattern </proc/sys/kernel/core_pattern || refuse
 [[ "$core_pattern" != '|'* ]] || refuse

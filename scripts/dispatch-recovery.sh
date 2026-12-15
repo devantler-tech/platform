@@ -61,7 +61,8 @@ if ! exists "$candidate" && { exists "$archive" || exists "$trust/archive.json" 
   ! exists "$media" || refuse runner_configuration
   if ! exists "$archive"; then
     [[ ${RECOVERY_ARCHIVE_READ_APPROVED:-} == yes ]] || refuse archive_read_approval_required
-    result=$(bash "$root/acquire-recovery-archive.sh" "$trust" "$cutoff" "$runner" "$volatile" "$generation" \
+    result=$(bash "$root/acquire-recovery-archive.sh" "$trust" "$cutoff" "$runner" \
+      "${RECOVERY_REQUEST_WORK:-$volatile}" "$generation" \
       </dev/null 3>&- 4<&- 8>&-) || refuse archive_unavailable_or_unverified
     [[ "$result" == RECOVERY_ARCHIVE=VERIFIED ]] || refuse worker_receipt
   fi

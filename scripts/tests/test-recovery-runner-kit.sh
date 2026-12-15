@@ -86,6 +86,9 @@ done
 worker="$host/etc/systemd/system/platform-recovery@.service"
 grep -Fxq 'RequiresMountsFor=/var/lib/platform-recovery' "$worker"
 grep -Fxq 'AssertPathIsMountPoint=/var/lib/platform-recovery' "$worker"
+grep -Fxq 'RuntimeDirectory=platform-recovery/work/request-%i' "$worker"
+grep -Fxq 'RuntimeDirectoryMode=0700' "$worker"
+grep -Fq ' RECOVERY_REQUEST_WORK=/run/platform-recovery/work/request-%i ' "$worker"
 cmp -s -- "$examples/runner-sysusers.conf" "$host/etc/sysusers.d/platform-recovery.conf"
 cmp -s -- "$examples/runner-tmpfiles.conf" "$host/etc/tmpfiles.d/platform-recovery.conf"
 file_count=$(find "$destination/scripts" -type f | wc -l)

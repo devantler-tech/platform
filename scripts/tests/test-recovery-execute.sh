@@ -64,6 +64,9 @@ if ! awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps ||
   printf 'Recovery executor refused credential handling with swap or a piped core collector.\n'
   exit
 fi
+RECOVERY_REQUEST_WORK=$(mktemp -d "$volatile/request-work.XXXXXXXX")
+export RECOVERY_REQUEST_WORK
+printf '%s\n' "$RECOVERY_REQUEST_WORK" >"$temp/request-root"
 
 mkdir "$temp/bin"
 cp -- "$verifier" "$temp/bin/verify-recovery-target"
@@ -110,6 +113,7 @@ case "$*" in
     [[ "$AWS_EC2_METADATA_DISABLED" == false && "$AWS_EC2_METADATA_V1_DISABLED" == true &&
        "$AWS_SHARED_CREDENTIALS_FILE" == /dev/null && ! -v KUBECONFIG &&
        $(stat -f -c '%T' "$HOME") == tmpfs && -s "$fixture/target-reads" ]]
+    [[ "$HOME" == "$(<"$fixture/request-root")"/recovery-run.*/.recovery-capsule.*/aws-home ]]
     printf '%s\n' attempt >>"$fixture/kms-calls"
     [[ ! -e "$fixture/deny-kms" ]]
     [[ " $* " == *' --encryption-context environment=fixture,purpose=platform-dr,package=0123456789abcdef0123456789abcdef '* ]]
@@ -260,7 +264,7 @@ expect_failure "$authorization"
 [[ -e "$temp/expired-during-capsule" && ! -e "$temp/kms-calls" && ! -e "$runner/state/receipt.json" &&
   ! -e "$runner/state/restore-progress.json" &&
   -e "$staged/target-api/client.key" && -e "$staged/restore-api/client.key" ]]
-if compgen -G "$volatile/recovery-run.*" >/dev/null; then exit 1; fi
+if compgen -G "$RECOVERY_REQUEST_WORK/recovery-run.*" >/dev/null; then exit 1; fi
 rm "$temp/expire-during-capsule" "$temp/expired-during-capsule" "$temp/target-reads"
 
 exec 8>>"$runner/state/target.lock"

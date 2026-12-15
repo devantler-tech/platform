@@ -56,11 +56,14 @@ jq -e 'keys == ["aws_profile","schema","target_id","volatile_parent"] and .schem
     (.volatile_parent | type == "string" and startswith("/"))' "$settings" >/dev/null || refuse runner_configuration
 target=$(jq -er '.target_id' "$settings")
 volatile_parent=$(jq -er '.volatile_parent' "$settings")
+scratch=${RECOVERY_REQUEST_WORK:-$volatile_parent}
 profile=$(jq -er '.aws_profile' "$settings")
 state="$runner/state"
 private_dir "$state" || refuse runner_configuration
 private_dir "$volatile_parent" || refuse runner_configuration
-[[ ! "$state" -ef "$volatile_parent" && $(stat -f -c '%T' -- "$volatile_parent") == tmpfs ]] || refuse runner_configuration
+private_dir "$scratch" || refuse runner_configuration
+[[ ! "$state" -ef "$volatile_parent" && $(stat -f -c '%T' -- "$volatile_parent") == tmpfs &&
+$(stat -c '%d' -- "$scratch") == "$(stat -c '%d' -- "$volatile_parent")" ]] || refuse runner_configuration
 case $(stat -f -c '%T' -- "$state") in tmpfs | ramfs) refuse runner_state ;; esac
 # Anonymous process memory and tmpfs can both reach disk through swap.
 awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps || refuse volatile_storage
@@ -83,7 +86,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-workspace=$(mktemp -d "$volatile_parent/recovery-run.XXXXXXXX") || refuse volatile_storage
+workspace=$(mktemp -d "$scratch/recovery-run.XXXXXXXX") || refuse volatile_storage
 
 for entry in permit.json:2048 permit.sig:1024 approver.pem:8192; do
   regular "$runner/${entry%:*}" "${entry#*:}" || refuse authorization

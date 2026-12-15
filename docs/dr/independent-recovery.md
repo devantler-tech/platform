@@ -191,8 +191,11 @@ systemd-tmpfiles --create /etc/tmpfiles.d/platform-recovery.conf
 group and has no access to the worker's state or credential handoff.
 `platform-recovery-runner` owns the private runtime state and executes the
 operator-approved work. Use `/run/platform-recovery/work` for the
-`volatile_parent` and confirm that it is backed by tmpfs. For managed archive
-acquisition, keep the fixed candidate and media paths absent.
+`volatile_parent` and confirm that it is backed by tmpfs. systemd gives each
+socket request its own mode-`0700` directory on that filesystem and removes
+it when the request unit stops, including after a forced stop. The approved
+handoffs for later requests live beside those request directories. For
+managed archive acquisition, keep the fixed candidate and media paths absent.
 The host layout leaves services inactive. Install Bash, GNU core utilities,
 jq, OpenSSL, util-linux, AWS CLI v2, OpenSSH, OpenBSD netcat and systemd
 in the approved image. Install the approved `age` and `age-keygen`

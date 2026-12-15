@@ -39,14 +39,16 @@ case $(stat -f -c '%T' "$runner/state") in tmpfs | ramfs) refuse REFUSED ;; esac
 regular "$runner/settings.json" 2048 || refuse REFUSED
 canonical "$runner/settings.json" || refuse REFUSED
 parent=$(jq -er '.volatile_parent' "$runner/settings.json")
+scratch=${RECOVERY_REQUEST_WORK:-$parent}
 target=$(jq -er '.target_id' "$runner/settings.json")
 [[ "$target" =~ ^dr-[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$ ]] || refuse REFUSED
-private "$parent" && [[ $(stat -f -c '%T' "$parent") == tmpfs ]] || refuse REFUSED
+private "$parent" && private "$scratch" && [[ $(stat -f -c '%T' "$parent") == tmpfs &&
+$(stat -c '%d' "$scratch") == "$(stat -c '%d' "$parent")" ]] || refuse REFUSED
 awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps || refuse REFUSED
 IFS= read -r core_pattern </proc/sys/kernel/core_pattern || refuse REFUSED
 [[ "$core_pattern" != '|'* ]] || refuse REFUSED
 ulimit -c 0 || refuse REFUSED
-workspace=$(mktemp -d "$parent/.bootstrap.XXXXXXXX")
+workspace=$(mktemp -d "$scratch/.bootstrap.XXXXXXXX")
 trap 'rm -rf -- "$workspace"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
