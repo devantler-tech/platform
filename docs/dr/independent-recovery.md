@@ -831,9 +831,14 @@ Provide a canonical JSON storage plan with `schema: 1`, `target_id`,
 `disk_by_id`, whole-GiB `openbao_gib` and `mail_gib`, and the approved
 digest references `openbao_image` and `mail_image`. The worker and disk
 need separate provisioning or use approval. Measure the capacity for the
-Raft restore and for the encrypted Kopia archive, working repository and
-recovered store to coexist. Allow filesystem overhead. Use the private
-bootstrap's target descriptor and an approved worker on its private subnet.
+expanded Raft snapshot, restored database and audit log to coexist on the
+encrypted OpenBao volume. The restore Pod keeps its root filesystem read-only
+and mounts an audit subdirectory at the file-audit path used by the restored
+database. Size the mail volume for the encrypted Kopia archive, working
+repository and recovered store to coexist. Allow filesystem overhead. Use the
+private bootstrap's target descriptor and an approved worker on its private
+subnet.
+[OpenBao Raft snapshot temporary files](https://github.com/openbao/openbao/blob/v2.7.3/internal/physical/raft/snapshot/snapshot.go#L300).
 
 For the managed handoff, install the plan as `storage-plan.json` in the
 runner directory. Use `schema: 2` in the signed image permit and add

@@ -149,7 +149,7 @@ audit "file" {
   type = "file"
   path = "file/"
   options = {
-    file_path = "/openbao/data/audit.log"
+    file_path = "/openbao/audit/audit.log"
   }
 }
 HCL
@@ -164,9 +164,11 @@ jq -nc --arg image "$image" --arg gen "$generation" --arg pull_policy "$pull_pol
     securityContext:{runAsNonRoot:true,runAsUser:100,runAsGroup:1000,fsGroup:1000,seccompProfile:{type:"RuntimeDefault"}},
     containers:[{name:"openbao",image:$image,imagePullPolicy:$pull_policy,command:["/usr/bin/bao"],
       args:["server","-config=/recovery/server.hcl","-log-level=error"],
+      env:[{name:"TMPDIR",value:"/openbao/data"}],
       securityContext:{allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}},
       resources:{requests:{cpu:"100m",memory:"384Mi"},limits:{memory:"1Gi"}},
-      volumeMounts:[{name:"config",mountPath:"/recovery",readOnly:true},{name:"data",mountPath:"/openbao/data"}]}],
+      volumeMounts:[{name:"config",mountPath:"/recovery",readOnly:true},{name:"data",mountPath:"/openbao/data"},
+        {name:"data",mountPath:"/openbao/audit",subPath:"audit"}]}],
     volumes:[{name:"config",configMap:{name:"openbao-raft"}},
              {name:"data",persistentVolumeClaim:{claimName:"openbao-data"}}]}}
 ' >"$work/pod.json"
@@ -182,7 +184,7 @@ api -n "$ns" get pod openbao -o json | jq -e --arg uid "$pod_uid" --slurpfile wa
   .spec.enableServiceLinks==false and .spec.automountServiceAccountToken==false and (.spec.hostNetwork // false)==false and
   (.spec.initContainers // [])==[] and (.spec.ephemeralContainers // [])==[] and (.spec.containers|length)==1 and
   (.spec.containers[0] | .image==$p.spec.containers[0].image and .imagePullPolicy==$p.spec.containers[0].imagePullPolicy and
-    .command==$p.spec.containers[0].command and .args==$p.spec.containers[0].args and (.env // [])==[] and
+    .command==$p.spec.containers[0].command and .args==$p.spec.containers[0].args and .env==$p.spec.containers[0].env and
     (.envFrom // [])==[] and .volumeMounts==$p.spec.containers[0].volumeMounts) and
   ([.spec.volumes[]|select(.name=="data")|.persistentVolumeClaim.claimName]==["openbao-data"]) and
   ([.spec.volumes[]|select(.name=="config")|.configMap.name]==["openbao-raft"])

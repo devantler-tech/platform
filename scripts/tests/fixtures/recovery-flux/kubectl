@@ -281,8 +281,13 @@ case "$*" in
     ;;
   'create -f '*'/pod.json -o json')
     [[ -s "$fixture/openbao-config" && ! -e "$fixture/openbao" ]]
+    jq -e '.data["server.hcl"] | contains("file_path = \"/openbao/audit/audit.log\"")' "$fixture/openbao-config" >/dev/null
     jq -ce 'select(.kind=="Pod" and .metadata.namespace=="openbao-recovery" and
-      .spec.automountServiceAccountToken==false and .spec.securityContext.runAsUser==100) |
+      .spec.automountServiceAccountToken==false and .spec.securityContext.runAsUser==100 and
+      .spec.containers[0].securityContext.readOnlyRootFilesystem==true and
+      .spec.containers[0].env==[{name:"TMPDIR",value:"/openbao/data"}] and
+      any(.spec.containers[0].volumeMounts[]; .name=="data" and .mountPath=="/openbao/data") and
+      any(.spec.containers[0].volumeMounts[]; .name=="data" and .mountPath=="/openbao/audit" and .subPath=="audit")) |
       .metadata.uid="32345678-4321-4321-4321-1234567890ab" | .status.phase="Running"
     ' "$3" | tee "$fixture/openbao"
     ;;
