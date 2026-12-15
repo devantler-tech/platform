@@ -21,9 +21,12 @@ else
   [[ $# == 0 ]]
 fi
 fixture=$(mktemp -d "$fixture_root/recovery-transport.XXXXXXXX")
-runner_namespace=()
+runner_namespace=() caller_namespace=()
 if [[ "$wireguard" == yes ]]; then
-  runner_namespace=(ip netns exec runner)
+  # Join only the network namespaces. The socket listener and SSH relay use
+  # the same private runtime mount, as they do on the deployed runner.
+  runner_namespace=(nsenter --net=/run/netns/runner)
+  caller_namespace=(nsenter --net=/run/netns/caller)
 fi
 listener='' peer='' ssh_listener='' signer='' issuer_signer=''
 cleanup() {
@@ -117,12 +120,12 @@ configure_ssh() {
     -e "s|/run/platform-recovery-agent/|$fixture/|" \
     -e 's/trigger-cert.pub/caller-cert.pub/' "$examples/agent-ssh.conf" >"$fixture/ssh_config"
 
-  ip netns exec caller /usr/bin/ssh-agent -D -a "$fixture/identity.sock" >"$fixture/signer.log" 2>&1 &
+  "${caller_namespace[@]}" /usr/bin/ssh-agent -D -a "$fixture/identity.sock" >"$fixture/signer.log" 2>&1 &
   signer=$!
   wait_for -S "$fixture/identity.sock"
   SSH_AUTH_SOCK="$fixture/identity.sock" ssh-add -q -k "$fixture/caller"
   rm -- "$fixture/caller"
-  ip netns exec runner /usr/sbin/sshd -D -e -f "$fixture/sshd.conf" >"$fixture/sshd.log" 2>&1 &
+  "${runner_namespace[@]}" /usr/sbin/sshd -D -e -f "$fixture/sshd.conf" >"$fixture/sshd.log" 2>&1 &
   ssh_listener=$!
   wait_for -f "$fixture/sshd.pid"
 }
@@ -130,7 +133,7 @@ configure_ssh() {
 ssh_refuses() {
   local code=0 before=absent after=absent
   if [[ -e "$fixture/provider-writes" ]]; then before=$(sha256sum "$fixture/provider-writes"); fi
-  timeout 10s ip netns exec caller ssh -F "$fixture/ssh_config" "$@" platform-recovery \
+  timeout 10s "${caller_namespace[@]}" ssh -F "$fixture/ssh_config" "$@" platform-recovery \
     <"$fixture/request" >"$fixture/ssh.stdout" 2>"$fixture/ssh.stderr" || code=$?
   if [[ -e "$fixture/provider-writes" ]]; then after=$(sha256sum "$fixture/provider-writes"); fi
   [[ "$code" == 255 && ! -s "$fixture/ssh.stdout" && "$before" == "$after" ]]
@@ -183,12 +186,25 @@ invalid='{"status":"refused","reason":"invalid_request"}'
 probe=''
 for _ in {1..100}; do
   # A bound socket can exist before the activation process starts listening.
-  if probe=$(printf 'invalid\n' |
-    timeout 1s "${runner_namespace[@]}" "$netcat" -N -U "$fixture/request.sock" 2>/dev/null) &&
-    [[ "$probe" == "$invalid" ]]; then break; fi
+  probe_status=0
+  probe=$(printf 'invalid\n' |
+    timeout 1s "${runner_namespace[@]}" "$netcat" -N -U "$fixture/request.sock" 2>"$fixture/probe.stderr") || probe_status=$?
+  if [[ "$probe" == "$invalid" ]]; then break; fi
   sleep .05
 done
-[[ "$probe" == "$invalid" ]]
+if [[ "$probe" != "$invalid" ]]; then
+  printf 'Socket admission probe exit status %d\n' "$probe_status" >&2
+  if [[ -z "$probe" ]]; then
+    printf 'Socket admission probe received no receipt\n' >&2
+  elif [[ "$probe" == '{"status":"refused","reason":"runner_configuration"}' ]]; then
+    printf 'Socket admission probe rejected runner configuration\n' >&2
+  else
+    printf 'Socket admission probe received an unexpected receipt\n' >&2
+  fi
+  grep -Eioh 'permission denied|access denied|connection refused|no such file or directory|operation not permitted' \
+    "$fixture/probe.stderr" "$fixture/listener.log" | sort -u >&2 || :
+  fail "$LINENO"
+fi
 
 generation=$(printf '%064d' 1)
 printf '%s\n' "$generation" >"$fixture/request"
@@ -211,7 +227,7 @@ if [[ "$wireguard" == yes ]]; then
   grep -Fq 'administratively prohibited' "$fixture/ssh.stderr"
   if ip netns exec target "$netcat" -z -w 2 10.76.0.1 2222 ||
     ip netns exec caller "$netcat" -z -w 2 198.51.100.1 2222; then fail "$LINENO"; fi
-  relay=(ip netns exec caller ssh -F "$fixture/ssh_config" platform-recovery)
+  relay=("${caller_namespace[@]}" ssh -F "$fixture/ssh_config" platform-recovery)
   disconnect=("${relay[@]}")
 fi
 request() { timeout 10s "${relay[@]}" <"$fixture/request"; }
