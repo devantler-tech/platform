@@ -41,19 +41,37 @@ func TestAttachedDiskObservationBindsTheFinalNativeIdentity(t *testing.T) {
 	const source = "acef1536f21e1b8cf32d62c6045fc989fa8e55d6"
 	const boot = "b4a63013-08ed-4bbf-9954-760fd678ed3f"
 	const machine = "f1b3a5cc-85f6-4f2c-9e90-0c8b3ab3d2c1"
-	const node = "prod-worker-1"
 	const address = "10.0.99.4"
 	const token = "synthetic-provider-token"
 	for _, trial := range []struct {
 		name, finalBoot          string
 		changedDisk, changedMain bool
+		temporary, replacedNode  bool
 	}{
 		{name: "stable native identity", finalBoot: boot},
+		{name: "stable activated temporary worker", finalBoot: boot, temporary: true},
+		{name: "replacement node on the same temporary worker slot", finalBoot: boot, temporary: true, replacedNode: true},
 		{name: "new native boot before Kubernetes catches up", finalBoot: "303f5144-509c-4caf-bb76-7f6d63ade82a"},
 		{name: "same boot but changed native device", finalBoot: boot, changedDisk: true},
+		{name: "same boot but changed device on temporary worker", finalBoot: boot, changedDisk: true, temporary: true},
 		{name: "main advanced while reading the final native device", finalBoot: boot, changedMain: true},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
+			node := "prod-worker-1"
+			const nodeUID = "b286e4f7-51db-4bc1-aa4d-65dd9cf592cb"
+			metadata := object{"name": node, "uid": nodeUID, "resourceVersion": "10"}
+			plan := attachedRawDiskPlan{VolumeID: 121, SizeGB: 160, Run: "123", Source: source}
+			if trial.temporary {
+				node = "autoscale-longhorn-v1-abcdef1234567890"
+				metadata["name"] = node
+				metadata["labels"] = object{migrationPoolLabel: "v1"}
+				plan.Temporary = &temporaryV2Binding{
+					Selection: "temporary-v1-1", Name: node, NodeUID: nodeUID, ProviderID: "hcloud://321",
+					BootID: boot, MachineUUID: machine, LonghornUID: "0edc762c-3df0-406d-b2af-5c45b95adc1c",
+					EphemeralUUID: "9b9ba97c-fea6-4272-a3fd-68b74423c0f1", RawPartitionUUID: "de9db5d7-d860-4f15-9c46-9e4f57855847",
+					PreparationUID: "c3295d17-1287-4e90-844b-38d0124d1e34",
+				}
+			}
 			nodeReads, providerReads, sourceReads, closes := 0, 0, 0, 0
 			reader := &attachedObservationReader{t: t, boot: boot, final: trial.finalBoot, changedDisk: trial.changedDisk}
 			c := client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
@@ -72,8 +90,11 @@ func TestAttachedDiskObservationBindsTheFinalNativeIdentity(t *testing.T) {
 						"path": ".github/workflows/prepare-longhorn-v2-node.yaml"})
 				case program == "kubectl" && slices.Equal(args, []string{"--context=admin@prod", "--request-timeout=20s", "get", "node", node, "--output=json"}):
 					nodeReads++
+					if trial.replacedNode && nodeReads > 1 {
+						metadata["uid"] = "51cb7c9f-b2d0-4296-84ff-e2475dc60ade"
+					}
 					return json.Marshal(object{"apiVersion": "v1", "kind": "Node",
-						"metadata": object{"name": node, "uid": "b286e4f7-51db-4bc1-aa4d-65dd9cf592cb", "resourceVersion": "10"},
+						"metadata": metadata,
 						"spec":     object{"providerID": "hcloud://321"},
 						"status": object{"nodeInfo": object{"systemUUID": machine, "bootID": boot},
 							"conditions": []object{{"type": "Ready", "status": "True"}},
@@ -107,8 +128,14 @@ func TestAttachedDiskObservationBindsTheFinalNativeIdentity(t *testing.T) {
 					return nil
 				}, nil
 			}
-			report, err := observeOwnedAttachedRawDisk(t.Context(), c, factory, transport, token, source, node,
-				attachedRawDiskPlan{VolumeID: 121, SizeGB: 160, Run: "123", Source: source})
+			report, err := observeOwnedAttachedRawDisk(t.Context(), c, factory, transport, token, source, node, plan)
+			if trial.replacedNode {
+				if err == nil || report != (longhorninventory.AttachedDiskReport{}) ||
+					nodeReads != 2 || providerReads != 1 || sourceReads != 1 || reader.reads != 1 || closes != 1 {
+					t.Fatal("a replaced temporary worker reached a second provider read or returned a disk witness")
+				}
+				return
+			}
 			if nodeReads != 2 || providerReads != 2 || sourceReads != 2 || closes != 1 {
 				t.Fatalf("incomplete native read bracket: node=%d provider=%d sources=%d closes=%d, error=%v", nodeReads, providerReads, sourceReads, closes, err)
 			}

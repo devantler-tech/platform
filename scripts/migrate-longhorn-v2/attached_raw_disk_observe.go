@@ -15,10 +15,44 @@ type nativeAttachedDiskReader interface {
 	ListAttachedDisk(context.Context, string, []string, uint64) (longhorninventory.AttachedDiskReport, longhorninventory.AttachedDiskIdentity, error)
 }
 
+// observeTemporaryAttachedRawDisk derives the host from the accepted recovery
+// pool. Repeat the native pool verification before returning the disk receipt.
+func (a temporaryV2Activation) observeTemporaryAttachedRawDisk(ctx context.Context, transport http.RoundTripper,
+	token, selection string, plan attachedRawDiskPlan) (longhorninventory.AttachedDiskReport, error) {
+	var zero longhorninventory.AttachedDiskReport
+	if attachedTemporaryPoolRole(selection) == "" || plan.Temporary != nil ||
+		!validBenchmarkOwner(plan.Run, plan.Source) || !validBenchmarkOwner(a.owner, a.source) || plan.Run == a.owner {
+		return zero, errAttachedRawDisk
+	}
+	storage, err := a.observeRecoveryStorage(ctx, nil)
+	if err != nil {
+		return zero, err
+	}
+	binding, present := storage.Targets[selection]
+	if !present || binding.Selection != selection {
+		return zero, errAttachedRawDisk
+	}
+	plan.Temporary = &binding
+	report, err := observeOwnedAttachedRawDisk(ctx, a.c, a.reader, transport, token, a.source, binding.Name, plan)
+	if err != nil {
+		return zero, err
+	}
+	current, err := a.observeRecoveryStorage(ctx, nil)
+	if err != nil || !recoveryJSONEqual(storage, current) {
+		return zero, errAttachedRawDisk
+	}
+	return report, nil
+}
+
 func observeOwnedAttachedRawDisk(ctx context.Context, c client, factory inventoryReaderFactory, transport http.RoundTripper,
 	token, source, worker string, plan attachedRawDiskPlan) (report longhorninventory.AttachedDiskReport, err error) {
 	var zero longhorninventory.AttachedDiskReport
-	if c.context != "admin@prod" || !inventoryTarget.MatchString(worker) || plan.Temporary != nil ||
+	validWorker := inventoryTarget.MatchString(worker)
+	if plan.Temporary != nil {
+		validWorker = inventoryTemporaryNode.MatchString(worker) && plan.Temporary.Name == worker &&
+			attachedTemporaryPoolRole(plan.Temporary.Selection) != ""
+	}
+	if c.context != "admin@prod" || !validWorker ||
 		!validBenchmarkOwner(plan.Run, plan.Source) || sourceCurrent(ctx, c.run, source) != nil {
 		return zero, errAttachedRawDisk
 	}
@@ -29,14 +63,15 @@ func observeOwnedAttachedRawDisk(ctx context.Context, c client, factory inventor
 		return zero, errAttachedRawDisk
 	}
 	node, err := c.get(ctx, "node", "", worker, false)
-	if err != nil || text(node, "metadata", "name") != worker {
+	if err != nil || text(node, "metadata", "name") != worker || !recoveryAttachedNodeMatches(plan, node) {
 		return zero, errAttachedRawDisk
 	}
 	provider, _ := strings.CutPrefix(text(node, "spec", "providerID"), "hcloud://")
-	plan.ServerID, err = strconv.ParseInt(provider, 10, 64)
-	if err != nil || plan.ServerID < 1 {
+	serverID, err := strconv.ParseInt(provider, 10, 64)
+	if err != nil || serverID < 1 || plan.ServerID != 0 && plan.ServerID != serverID {
 		return zero, errAttachedRawDisk
 	}
+	plan.ServerID = serverID
 	binding := journal{Target: worker, NodeUID: text(node, "metadata", "uid"), ProviderID: text(node, "spec", "providerID"),
 		MachineUUID: text(node, "status", "nodeInfo", "systemUUID")}
 	address, err := verifyNode(node, binding, true)
