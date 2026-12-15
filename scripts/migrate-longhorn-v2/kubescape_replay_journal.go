@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+
+	"github.com/devantler-tech/platform/internal/namespaceinventory"
 )
 
 const (
 	kubescapeReplayJournalNamespace = "longhorn-system"
 	kubescapeReplayJournalPrefix    = "kubescape-replay-attempt-"
-	kubescapeReplayRestoreOperation = "replay-kubescape-offsite"
+	kubescapeReplayRestoreOperation = namespaceinventory.KubescapeReplayOperation
 )
 
 var errKubescapeReplayJournal = errors.New("the isolated Kubescape recovery journal is unverified")

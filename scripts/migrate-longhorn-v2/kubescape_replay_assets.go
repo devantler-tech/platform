@@ -5,12 +5,14 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+
+	"github.com/devantler-tech/platform/internal/namespaceinventory"
 )
 
 const (
 	kubescapeReplayNamespace = "kubescape"
 	kubescapeServingClaim    = "kubescape-storage-v2"
-	kubescapeReplayPrefix    = "lh-kubescape-replay-"
+	kubescapeReplayPrefix    = namespaceinventory.KubescapeReplayNamespacePrefix
 	kubescapeReplayOwner     = "storage.platform.devantler.tech/kubescape-replay"
 	kubescapeReplayClaim     = "restored-data"
 	kubescapeReplayImage     = "ghcr.io/devantler-tech/platform-kubescape-storage@sha256:"
