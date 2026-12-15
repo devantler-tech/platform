@@ -166,6 +166,11 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			if strings.TrimSpace(text(step, "run")) != migrationDispatchFreshness || text(step, "id") != "recovery-source" || text(step, "env", "GH_TOKEN") != "${{ github.token }}" {
 				return errors.New("the scoped operations must select a successor before the main freshness gate")
 			}
+		case "Verify the confirmed absent Hetzner storage metadata":
+			if !migrationDispatchMustSucceed(step) ||
+				text(step, "env", absentProviderObservationSource) != "${{ steps.recovery-source.outputs.sha }}" {
+				return errors.New("the absent-provider reader must use the source selected by the freshness gate")
+			}
 		case "Checkout reviewed source":
 			const history = "${{ (inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || " +
 				"inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'observe-absent-provider-metadata' || " +
@@ -206,10 +211,6 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 				if !strings.Contains(text(step, "if"), "inputs.operation != '"+replay.operation+"'") {
 					return errors.New("RustFS replay bypasses the dedicated artifact-bound step: " + replay.operation)
 				}
-			}
-		case "Verify the confirmed absent Hetzner storage metadata":
-			if text(step, "env", absentProviderObservationSource) != "${{ steps.recovery-source.outputs.sha }}" {
-				return errors.New("the absent-provider reader must use the source selected by the freshness gate")
 			}
 		case "Authenticate the active production artifact for the selected source":
 			if !migrationDispatchMustSucceed(step) || text(step, "id") != "recovery-release" ||
@@ -394,6 +395,7 @@ func TestMigrationDispatchRejectsUnboundReadersAndReboundWriters(t *testing.T) {
 		"inventory-v1-runtime":           "retain-provider-source",
 		"observe-fleetdm-mysql-v2":       "resume-fleetdm-mysql-v2",
 		"observe-cnpg-proof-retirement":  "retire-cnpg-proof",
+		observeAbsentProviderOperation:   retireAbsentProviderOperation,
 		"observe-retained-v2-capacity":   "register-retained-v2-capacity",
 		"stage-rustfs-v2":                "migrate-fleetdm-mysql-v2",
 		"observe-rustfs-v2":              "migrate-rustfs-v2",
@@ -406,6 +408,13 @@ func TestMigrationDispatchRejectsUnboundReadersAndReboundWriters(t *testing.T) {
 		}
 	}
 	gate["run"] = migrationDispatchFreshness
+	absentSource := valueObject(migrationDispatchStep(t, prepare, "Verify the confirmed absent Hetzner storage metadata"), "env")
+	bound := absentSource[absentProviderObservationSource]
+	absentSource[absentProviderObservationSource] = "${{ github.sha }}"
+	if validateMigrationDispatchSourceSteps(workflow) == nil {
+		t.Fatal("the absent-provider reader was allowed to ignore the selected source")
+	}
+	absentSource[absentProviderObservationSource] = bound
 	artifact := migrationDispatchStep(t, prepare, "Authenticate the active production artifact for the selected source")
 	condition := artifact["if"]
 	artifact["if"] = "${{ inputs.operation == 'resume-fleetdm-mysql-v2' }}"
