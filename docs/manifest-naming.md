@@ -36,7 +36,7 @@ offline and never contacts a cluster.
 - Under `k8s/clusters/`, name Flux Kustomization manifests `flux-kustomization-<layer>-<purpose>.yaml`. Use
   `deploy` for the layer's shared entry point and the substage's purpose for other files. For example,
   `flux-kustomization-infrastructure-controllers-deploy.yaml`,
-  `flux-kustomization-infrastructure-services.yaml`, and `flux-kustomization-apps-tests.yaml` group related
+  `flux-kustomization-infrastructure-operations.yaml`, and `flux-kustomization-apps-tests.yaml` group related
   files by layer. Name the four deployment resources after their layers and use `bootstrap-*`,
   `infrastructure-*`, or `apps-*` for substages. Use an explicit dependency when a later stage needs an earlier
   stage to be Ready. Keep independent operational checks outside the serving deployment chain. See the [Flux

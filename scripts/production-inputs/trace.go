@@ -40,6 +40,7 @@ var deployEntrypoints = []string{
 	"scripts/verify-longhorn-csi-registration.sh",
 	"scripts/verify-prod-recovery-source.sh",
 	"scripts/wait-for-dr-flux-ready.sh",
+	"scripts/check-platform-operations.sh",
 	"scripts/wait-for-platform-flux-revision.sh",
 }
 

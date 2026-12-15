@@ -206,8 +206,8 @@ Flux reconciliation.
 >
 > # 5. Wait for Flux to settle
 > # For a restoring rebuild, complete OpenBao and database recovery before
-> # waiting for infrastructure-services and apps.
-> for k in bootstrap infrastructure-controllers infrastructure infrastructure-tenants infrastructure-services apps; do
+> # waiting for apps.
+> for k in bootstrap infrastructure-controllers infrastructure infrastructure-tenants apps; do
 >   kubectl --context admin@prod -n flux-system wait "kustomization/${k}" \
 >     --for=condition=Ready --timeout=20m
 > done

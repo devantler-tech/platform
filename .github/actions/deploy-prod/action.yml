@@ -245,10 +245,9 @@ runs:
       shell: bash
       run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
 
-    - name: Verify Testkube handoff protection
-      if: hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != ''
+    - name: Capture the retiring services inventory
       shell: bash
-      run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/testkube-uids" testkube
+      run: bash scripts/check-platform-operations.sh before-publish "${RUNNER_TEMP}/service-handoff-uids"
 
     - name: 🛡️ Suspend autoscaling for gated Cilium rollout
       id: cilium_rollout_gate
@@ -371,12 +370,13 @@ runs:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
       run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
 
-    - name: Verify Testkube Flux ownership
-      if: hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != ''
+    - name: Verify the services ownership handoff
       shell: bash
-      env:
-        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
-      run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/testkube-uids" testkube
+      run: bash scripts/check-platform-operations.sh after-reconcile "${RUNNER_TEMP}/service-handoff-uids"
+
+    - name: Require the Testkube runtime and completed kagent schedules
+      shell: bash
+      run: bash scripts/check-platform-operations.sh wait
 
     - name: 🧪 Verify Longhorn CSI registration for the signed runtime
       # The CSI DaemonSet is created by the driver's deployment, outside the

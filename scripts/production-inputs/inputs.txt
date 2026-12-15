@@ -68,6 +68,7 @@ scripts/validate-eks-ci-role-policy/approved-surface.txt
 scripts/admit-coroot-baseline-context.sh
 scripts/check-flux-orphaned-objects.sh
 scripts/check-flux-prune-failures.sh
+scripts/check-platform-operations.sh
 scripts/cosign-failure-lib.shlib
 scripts/detach-flux-root-pull-secret.sh
 scripts/dr-restore-umami.sh

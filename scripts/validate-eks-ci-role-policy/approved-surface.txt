@@ -78,8 +78,6 @@ kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-controll
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-operations 456f18762fc2c261e2480fb7dda861a81325868d673304819cad0cb5469b1377
 
-kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-services 34f552b6bd582fe82f6b03d0e0f06a9b5a6e1a5cae241b1e9692be0b58ef9244
-
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-tenants 2d3c7eddbd6cee598675358b846ec06b09ba562e9054c3c9ada493a215667f7b
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 3a8fd7f2958d7f002cf566c616d54b21750f030a6c87f722733e5fd10f829331

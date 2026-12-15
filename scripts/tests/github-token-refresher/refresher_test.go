@@ -624,7 +624,9 @@ func reviewed(t *testing.T) map[string]any {
 	if len(layer) == 1 {
 		operations = build(t, k8s+at(t, layer[0], "spec", "path").(string))
 		for _, doc := range operations {
-			if at(t, doc, "metadata", "namespace") != "github-broker" {
+			// Snapshot the credential resources in the shared operations stage.
+			switch at(t, doc, "metadata", "namespace") {
+			case nil, "github-config", "kagent-credentials", "openbao":
 				refreshers = append(refreshers, doc)
 			}
 		}
@@ -726,8 +728,8 @@ func TestManifests(t *testing.T) {
 		}
 		t.Errorf("%d objects are applied, %d built alone", len(applied), len(alone))
 	}
-	// Credential recovery starts after infrastructure services. Serving stages
-	// cannot wait on the broker or refreshers during a rebuild or repair.
+	// Credential recovery starts after infrastructure. Serving stages can
+	// reconcile while the broker and refreshers recover.
 	identity := func(doc map[string]any) string {
 		meta := doc["metadata"].(map[string]any)
 		return fmt.Sprint(doc["apiVersion"], " ", doc["kind"], " ", meta["namespace"], "/", meta["name"])
@@ -754,9 +756,9 @@ func TestManifests(t *testing.T) {
 		if name == credentialStage {
 			if !reflect.DeepEqual(
 				doc["spec"].(map[string]any)["dependsOn"],
-				[]any{map[string]any{"name": "infrastructure-services"}},
+				[]any{map[string]any{"name": "infrastructure"}},
 			) || at(t, doc, "spec", "wait") != false {
-				t.Error("credential operations must wait for infrastructure-services independently of apps")
+				t.Error("credential operations must wait for infrastructure independently of apps")
 			}
 			continue
 		}

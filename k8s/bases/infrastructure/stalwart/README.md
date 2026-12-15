@@ -1,7 +1,7 @@
 # Stalwart
 
-Stalwart provides platform email. The [production Flux stage](../../../clusters/prod/flux-kustomization-infrastructure-services.yaml)
-reconciles the [Stalwart entry point](../../../providers/hetzner/infrastructure/stalwart).
+Stalwart provides platform email. The production apps stage reconciles the
+[Stalwart entry point](../../../providers/hetzner/apps/stalwart).
 The entry point combines these shared packages with production routing, DNS, and
 startup patches for the migrated store.
 

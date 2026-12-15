@@ -32,12 +32,12 @@ Use the provider overlay for a difference specific to that environment.
 
 | Service | Shared manifests | Production configuration | Flux stage and runbook |
 | --- | --- | --- | --- |
-| Stalwart | [Stalwart packages](../k8s/bases/infrastructure/stalwart) | [Stalwart entrypoint](../k8s/providers/hetzner/infrastructure/stalwart) | `infrastructure-services` waits for the AWS tenant to publish the SMTP credential and owns the mail-specific OpenBao grants. [Mail operations](../k8s/bases/infrastructure/stalwart/README.md#operations) |
+| Stalwart | [Stalwart packages](../k8s/bases/infrastructure/stalwart) | [Stalwart entrypoint](../k8s/providers/hetzner/apps/stalwart) | `apps` waits for the infrastructure tenant stage and owns the mail-specific OpenBao grants. [Mail operations](../k8s/bases/infrastructure/stalwart/README.md#operations) |
 | Webmail (Bulwark) | | [Bulwark](../k8s/providers/hetzner/apps/bulwark) | `apps`. [Company email](adr/email.md) |
 | OpenBao | [Release](../k8s/bases/infrastructure/controllers/openbao) · [Configuration and jobs](../k8s/bases/infrastructure/openbao) | [Release patches](../k8s/providers/hetzner/infrastructure/controllers/openbao) · [Backup and seed](../k8s/providers/hetzner/infrastructure/openbao) | Release in `infrastructure-controllers`. Configuration in `infrastructure`. [Secret rotation](secret-rotation.md) |
 | Coroot | [Operator](../k8s/bases/infrastructure/controllers/coroot) · [Instance](../k8s/bases/infrastructure/coroot) | [Add-ons and patches](../k8s/providers/hetzner/infrastructure/coroot) | Operator in `infrastructure-controllers`. Instance and add-ons in `infrastructure`. [Alerting](dr/alerting.md) |
-| Analytics (Umami) | [Umami and its database](../k8s/bases/infrastructure/umami) · [Teams, websites, and logins](../k8s/bases/infrastructure/umami/configuration) | [Production assembly and database patches](../k8s/providers/hetzner/infrastructure/umami) | `infrastructure` runs Umami. `infrastructure-services` applies the analytics configuration. [Umami operations](operations/umami.md) |
-| Testkube | [Runner and database](../k8s/bases/infrastructure/testkube) | [Storage and runner configuration](../k8s/providers/hetzner/infrastructure/testkube) | `infrastructure` readies the database and storage credentials. `infrastructure-services` starts the runner. [Production tests](../tests/testkube/README.md#production-tests) |
+| Analytics (Umami) | [Umami and its database](../k8s/bases/infrastructure/umami) · [Teams, websites, and logins](../k8s/bases/infrastructure/umami/configuration) | [Production assembly and database patches](../k8s/providers/hetzner/infrastructure/umami) | `infrastructure` runs Umami. `apps` applies the analytics configuration. [Umami operations](operations/umami.md) |
+| Testkube | [Runner and database](../k8s/bases/infrastructure/testkube) | [Storage and runner configuration](../k8s/providers/hetzner/infrastructure/testkube) | `infrastructure` readies the database and storage credentials. `infrastructure-operations` starts the runner. [Production tests](../tests/testkube/README.md#production-tests) |
 | KHoist | [Controller and data-product services](../k8s/bases/infrastructure/controllers/khoist) | [Production selection](../k8s/providers/hetzner/infrastructure/kustomization.yaml) | `infrastructure` provisions KHoist and the routes its workloads serve. |
 | Networking and ingress | [Cilium](../k8s/bases/infrastructure/controllers/cilium) · [Gateway](../k8s/bases/infrastructure/gateway) · [External DNS](../k8s/bases/infrastructure/external-dns) | [Cilium patches](../k8s/providers/hetzner/infrastructure/controllers/cilium) | Cilium in `infrastructure-controllers`. Gateway and external DNS in `infrastructure`. [Cilium notes](../k8s/bases/infrastructure/controllers/cilium) |
 | Sign-in (Dex) | [Dex](../k8s/bases/infrastructure/controllers/dex) | [Dex patches](../k8s/providers/hetzner/infrastructure/controllers/dex) | `infrastructure-controllers`. [Cluster access](oidc-kubectl.md) |
@@ -182,8 +182,8 @@ graph LR
 
 The [shared Flux definitions](../k8s/clusters/base) set the reconciliation
 order. The [production overlay](../k8s/clusters/prod/kustomization.yaml) adds
-infrastructure tenant and services stages, an application test stage, and an
-application operations stage.
+an infrastructure tenant stage, an infrastructure operations stage, and
+one test stage per layer.
 Cluster-level manifest filenames use the
 [`flux-kustomization-<layer>-<purpose>.yaml` convention](manifest-naming.md).
 The graph shows the production Flux resource names and dependencies.
@@ -199,7 +199,6 @@ graph TB
     controllersTests["infrastructure-controllers-tests"]
     infraTests["infrastructure-tests"]
     infraTenants["infrastructure-tenants"]
-    services["infrastructure-services"]
     appTests["apps-tests"]
     operations["infrastructure-operations"]
   end
@@ -210,10 +209,9 @@ graph TB
   controllersTests -- "depends on" --> controllers
   infraTests -- "depends on" --> infra
   infraTenants -- "depends on" --> infra
-  services -- "depends on" --> infraTenants
-  apps -- "depends on" --> services
+  apps -- "depends on" --> infraTenants
   appTests -- "depends on" --> apps
-  operations -- "depends on" --> services
+  operations -- "depends on" --> infra
 ```
 
 The controllers, infrastructure, and apps layers have matching folders under
@@ -229,13 +227,13 @@ to install its CRDs. [Shared FluxInstance](../k8s/bases/bootstrap/flux-instance/
 The cluster overlays fill in the shared definitions' cluster and provider path
 placeholders. Local apps depend directly on infrastructure. In production,
 the infrastructure tenant stage waits for the provider APIs and credential
-stores before it registers tenants and their access policies. The infrastructure
-services stage configures platform-owned services once their providers and
-tenant-supplied credentials are ready. That stage starts Testkube after
-`infrastructure` completes its authenticated database check. The `apps`
-stage deploys end-user services. Each production layer has a test stage that
-waits for its deployment. Only `apps-tests` currently applies a production
-TestWorkflow. [Production tests](../tests/testkube/README.md#production-tests)
+stores before it registers tenants and their access policies. The `apps` stage
+deploys end-user services and waits for Stalwart and Umami configuration.
+`infrastructure-operations` starts Testkube after the authenticated database
+check and reconciles kagent schedules. The protected deployment requires the
+schedule Job and one Testkube execution before success. Each production layer
+has a test stage that waits for its deployment. `apps-tests` applies the
+production TestWorkflow. [Production tests](../tests/testkube/README.md#production-tests)
 `infrastructure-operations` runs the GitHub broker and refreshers and reports platform
 health outside the deployment gate. Guarded storage operations read provider
 and database health directly on the authenticated revision.

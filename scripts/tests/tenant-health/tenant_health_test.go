@@ -112,7 +112,7 @@ func TestInfrastructureTenantCredentialsMustReconcile(t *testing.T) {
 }
 
 func TestPlatformServiceAccessMustReconcile(t *testing.T) {
-	testInfrastructureCredentials(t, "infrastructure-services", []infrastructureCredential{
+	testInfrastructureCredentials(t, "apps", []infrastructureCredential{
 		{"external-secrets.io", "ExternalSecret", "umami", "umami-provider-credentials"},
 		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "email-drift-check"},
 		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "email-storage"},

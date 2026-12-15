@@ -3,3 +3,5 @@ kind: Kustomization
 resources:
   - cron-job.yaml
   - cilium-network-policy.yaml
+components:
+  - ../../../components/flux-ownership-handoff/

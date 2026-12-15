@@ -1,0 +1,11 @@
+# Keep the live objects if a rollback restores their previous Flux owner.
+# Annotate the objects themselves so workload pod templates stay identical.
+apiVersion: builtin
+kind: AnnotationsTransformer
+metadata:
+  name: flux-ownership-handoff
+annotations:
+  kustomize.toolkit.fluxcd.io/prune: disabled
+fieldSpecs:
+  - path: metadata/annotations
+    create: true
