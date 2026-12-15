@@ -758,6 +758,7 @@ func main() {
 				mode = "prepare-paired-fixture-dex-client"
 			case "--prepare-paired-fixture-guard", "--plan-paired-fixture-guard-edge", "--plan-paired-fixture-guard-denylist",
 				"--prepare-paired-fixture-replay", "--prepare-paired-fixture-journal", "--verify-paired-fixture-journal-custody",
+				"--prepare-paired-fixture-issued-journal",
 				"--verify-paired-fixture-journal-reader",
 				"--verify-paired-fixture-removal", "--verify-paired-fixture-entry-hold",
 				"--verify-paired-fixture-post-replay-hold", "--replay-paired-fixture-removal", "--plan-paired-fixture-sign-in",
@@ -853,9 +854,18 @@ func main() {
 				return err
 			}
 			return probePairedFixtureJournalReader(ctx, journal, control)
-		case "prepare-paired-fixture-journal":
+		case "prepare-paired-fixture-journal", "prepare-paired-fixture-issued-journal":
 			var imported pairedFixtureImportReceipt
-			if !readPairedRestoreInput(os.Stdin, &imported) {
+			var custody pairedFixtureJournalCustody
+			var err error
+			journal := os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE")
+			control := os.Getenv("PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE")
+			if mode == "prepare-paired-fixture-issued-journal" {
+				imported, custody, err = readPairedFixtureIssuedJournal(os.Stdin, run, sha, journal, control, time.Now())
+				if err != nil {
+					return err
+				}
+			} else if !readPairedRestoreInput(os.Stdin, &imported) {
 				return errRefused
 			}
 			archives, runner, err := openBoundPairedFixtureReplayRoots(run, imported)
@@ -864,9 +874,11 @@ func main() {
 			}
 			defer func() { _ = archives.Close() }()
 			defer func() { _ = runner.Close() }()
-			custody, err := k.readPairedFixtureJournalCustody(run, os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE"), os.Getenv("PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE"))
-			if err != nil {
-				return err
+			if mode == "prepare-paired-fixture-journal" {
+				custody, err = k.readPairedFixtureJournalCustody(run, journal, control)
+				if err != nil {
+					return err
+				}
 			}
 			scope := pairedPolicyDigest([]byte(custody.Account + "/" + custody.Bucket + "/" + pairedRestoreNamespace + run))
 			if err := writePairedFixtureJournalInputs(archives, runner, imported.Source, custody, scope); err != nil {
