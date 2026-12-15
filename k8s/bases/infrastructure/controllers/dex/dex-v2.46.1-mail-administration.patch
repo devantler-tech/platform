@@ -1,5 +1,5 @@
 diff --git a/cmd/dex/config.go b/cmd/dex/config.go
-index 7b17a95c7ae8581b0399434cdfd6dd545e150162..2b71f907f64e6e5a1bd7f17a183ecebdd0e03b66 100644
+index 7b17a95..2b71f90 100644
 --- a/cmd/dex/config.go
 +++ b/cmd/dex/config.go
 @@ -21,0 +22 @@ import (
@@ -8,35 +8,40 @@ index 7b17a95c7ae8581b0399434cdfd6dd545e150162..2b71f907f64e6e5a1bd7f17a183ecebd
 +	// MailAdministration is the optional, single-mailbox WebUI token profile.
 +	MailAdministration *tokens.MailAdministration `json:"mailAdministration,omitempty"`
 diff --git a/cmd/dex/serve.go b/cmd/dex/serve.go
-index 271a90472e9d05ab01d44fb0bc71f891a7996112..1ba205767ccd3a1d9b2489c50e5763d0e83ba670 100644
+index 271a904..1ba2057 100644
 --- a/cmd/dex/serve.go
 +++ b/cmd/dex/serve.go
 @@ -378,0 +379 @@ func runServe(options serveOptions) error {
 +		MailAdministration:     c.OAuth2.MailAdministration,
 diff --git a/server/authflow/authorize.go b/server/authflow/authorize.go
-index 259e12516e3c0ea421f173ad84db1022f4be2e9e..6a3ba1b4893f6f380acaa437518b18f0c7ff13fa 100644
+index 259e125..6a3ba1b 100644
 --- a/server/authflow/authorize.go
 +++ b/server/authflow/authorize.go
 @@ -78 +78 @@ func (h *Handler) handleAuthorization(w http.ResponseWriter, r *http.Request) {
 -	connectors = conns.Filter(connectors, client.AllowedConnectors)
 +	connectors = conns.Filter(connectors, client)
 diff --git a/server/authflow/callback.go b/server/authflow/callback.go
-index bdc2ee6725e77ada7a705b391d87994c4907816e..2f08494cc674a97aec56d9ef5daf483959844509 100644
+index bdc2ee6..a142f35 100644
 --- a/server/authflow/callback.go
 +++ b/server/authflow/callback.go
 @@ -9,0 +10 @@ import (
 +	"slices"
-@@ -14 +14,0 @@ import (
--	"github.com/dexidp/dex/server/tokens"
-@@ -67,0 +68 @@ func (h *Handler) handleConnectorCallback(w http.ResponseWriter, r *http.Request
+@@ -67,0 +69 @@ func (h *Handler) handleConnectorCallback(w http.ResponseWriter, r *http.Request
 +	scopes := h.Issuer.LoginConnectorScopes(authReq.ClientID, authReq.Scopes)
-@@ -75 +76 @@ func (h *Handler) handleConnectorCallback(w http.ResponseWriter, r *http.Request
+@@ -75 +77 @@ func (h *Handler) handleConnectorCallback(w http.ResponseWriter, r *http.Request
 -		identity, err = conn.HandleCallback(tokens.ParseScopes(authReq.Scopes), authReq.ConnectorData, r)
 +		identity, err = conn.HandleCallback(scopes, authReq.ConnectorData, r)
-@@ -82 +83 @@ func (h *Handler) handleConnectorCallback(w http.ResponseWriter, r *http.Request
+@@ -82 +84 @@ func (h *Handler) handleConnectorCallback(w http.ResponseWriter, r *http.Request
 -		identity, err = conn.HandlePOST(tokens.ParseScopes(authReq.Scopes), r.PostFormValue("SAMLResponse"), authReq.ID)
 +		identity, err = conn.HandlePOST(scopes, r.PostFormValue("SAMLResponse"), authReq.ID)
-@@ -98,0 +100,8 @@ func (h *Handler) handleConnectorCallback(w http.ResponseWriter, r *http.Request
+@@ -98,0 +101,15 @@ func (h *Handler) handleConnectorCallback(w http.ResponseWriter, r *http.Request
++	if authReq.ClientID == tokens.MailBrowserClientID &&
++		!h.Issuer.MailBrowserIdentityAllowed(authReq.ConnectorID, storage.Claims{
++			UserID: identity.UserID, Email: identity.Email, EmailVerified: identity.EmailVerified, Groups: identity.Groups,
++		}) {
++		h.renderError(r, w, http.StatusForbidden, "The requested mail account is unavailable.")
++		return
++	}
 +	if profile := h.Issuer.MailAdministrationFor(authReq.ClientID); profile != nil {
 +		hasAdminGroup := profile.RequiresAdministratorGroup(authReq.ClientID, authReq.Scopes) &&
 +			slices.Contains(identity.Groups, profile.AdministratorGroup)
@@ -46,7 +51,7 @@ index bdc2ee6725e77ada7a705b391d87994c4907816e..2f08494cc674a97aec56d9ef5daf4839
 +		}
 +	}
 diff --git a/server/authflow/login.go b/server/authflow/login.go
-index e0584a7e5cd422f519c1c14a12b48fe0e3923ae1..ee7dc9758b8c9d1021e0029c165b54387ad81a26 100644
+index e0584a7..ee7dc97 100644
 --- a/server/authflow/login.go
 +++ b/server/authflow/login.go
 @@ -19 +18,0 @@ import (
@@ -59,7 +64,7 @@ index e0584a7e5cd422f519c1c14a12b48fe0e3923ae1..ee7dc9758b8c9d1021e0029c165b5438
 +	scopes := h.Issuer.LoginConnectorScopes(authReq.ClientID, authReq.Scopes)
 diff --git a/server/authflow/mail_administration_test.go b/server/authflow/mail_administration_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..a3d022656f36517260d18029f73ee2137b203451
+index 0000000..a3d0226
 --- /dev/null
 +++ b/server/authflow/mail_administration_test.go
 @@ -0,0 +1,132 @@
@@ -195,12 +200,97 @@ index 0000000000000000000000000000000000000000..a3d022656f36517260d18029f73ee213
 +		})
 +	}
 +}
+diff --git a/server/authflow/mail_browser_test.go b/server/authflow/mail_browser_test.go
+new file mode 100644
+index 0000000..59c849e
+--- /dev/null
++++ b/server/authflow/mail_browser_test.go
+@@ -0,0 +1,67 @@
++package authflow
++
++import (
++	"log/slog"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/dexidp/dex/server/oauth2"
++	"github.com/dexidp/dex/server/tokens"
++	"github.com/dexidp/dex/storage"
++)
++
++func TestMailBrowserRequiresFreshGitHubAuthorizationCodeWithPKCE(t *testing.T) {
++	_, handler := newTestHandler(t, nil)
++	issuerURL, err := url.Parse("https://dex.platform.example.test")
++	require.NoError(t, err)
++	handler.Issuer = tokens.NewIssuer(handler.Storage, nil, *issuerURL, time.Hour, time.Now, slog.Default())
++	handler.Issuer.MailAdministration = &tokens.MailAdministration{
++		ConnectorID: "mock", Subject: "registered", Mailbox: "member@example.test",
++	}
++	const callback = "https://mail.platform.example.test/oauth2/callback"
++	require.NoError(t, handler.Storage.CreateClient(t.Context(), storage.Client{
++		ID: tokens.MailBrowserClientID, Secret: "fixture-client-secret", AllowedConnectors: []string{"mock"},
++		RedirectURIs: []string{callback, "https://stalwart.platform.example.test/oauth2/callback"},
++	}))
++	const validScopes = "openid email groups profile"
++
++	for _, tc := range []struct {
++		name, param, value, errorType string
++	}{
++		{name: "fresh mail browser session"},
++		{name: "refuses plain PKCE", param: "code_challenge_method", value: "plain", errorType: oauth2.InvalidRequest},
++		{name: "refuses a missing challenge", param: "code_challenge", value: "", errorType: oauth2.InvalidRequest},
++		{name: "refuses implicit tokens", param: "response_type", value: "id_token", errorType: oauth2.InvalidRequest},
++		{name: "refuses a refresh grant scope", param: "scope", value: validScopes + " offline_access", errorType: oauth2.InvalidScope},
++		{name: "refuses a Stalwart scope", param: "scope", value: validScopes + " " + tokens.MailAdministrationScope, errorType: oauth2.InvalidScope},
++		{name: "refuses silent reuse", param: "prompt", value: "none", errorType: oauth2.LoginRequired},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			params := url.Values{
++				"client_id": {tokens.MailBrowserClientID}, "redirect_uri": {callback}, "response_type": {"code"},
++				"scope": {validScopes}, "connector_id": {"mock"}, "code_challenge": {strings.Repeat("a", 43)},
++				"code_challenge_method": {"S256"},
++			}
++			if tc.param != "" {
++				params.Set(tc.param, tc.value)
++			}
++			req := httptest.NewRequest(http.MethodGet, issuerURL.String()+"/auth?"+params.Encode(), nil)
++			auth, _, err := handler.parseAuthorizationRequest(req)
++			if tc.errorType == "" {
++				require.NoError(t, err)
++				require.Equal(t, "login", auth.Prompt)
++				require.Equal(t, strings.Fields(validScopes), auth.Scopes)
++			} else {
++				var rejected *redirectedAuthErr
++				require.ErrorAs(t, err, &rejected)
++				require.Equal(t, tc.errorType, rejected.Type)
++			}
++		})
++	}
++}
 diff --git a/server/authflow/request.go b/server/authflow/request.go
-index 4b47887e6fb15fe8adb7f3ed3eaea3ac4ee15c1e..0e6e4ce3b31bcca50e8f1b5213e9f9b6a8b48217 100644
+index 4b47887..783025f 100644
 --- a/server/authflow/request.go
 +++ b/server/authflow/request.go
-@@ -224,0 +225,12 @@ func (h *Handler) parseAuthorizationRequest(r *http.Request) (*storage.AuthReque
+@@ -224,0 +225,24 @@ func (h *Handler) parseAuthorizationRequest(r *http.Request) (*storage.AuthReque
 +	mailAdministration := h.Issuer.MailAdministrationFor(client.ID)
++	mailBrowser := client.ID == tokens.MailBrowserClientID
++	if mailBrowser {
++		if err := h.Issuer.ValidateMailBrowserClient(client); err != nil {
++			return nil, "", newredirectedAuthErr(oauth2.InvalidRequest, "%s", err)
++		}
++		if !slices.Equal(responseTypes, []string{"code"}) || codeChallenge == "" || codeChallengeMethod != oauth2.PKCEMethodS256 {
++			return nil, "", newredirectedAuthErr(oauth2.InvalidRequest, "Mail browser access requires an authorization code with S256 PKCE.")
++		}
++		if !tokens.ValidMailBrowserScopes(scopes) {
++			return nil, "", newredirectedAuthErr(oauth2.InvalidScope, "The requested scope set is not valid for mail browser access.")
++		}
++	}
 +	if mailAdministration != nil {
 +		if err := mailAdministration.ValidateClient(client); err != nil {
 +			return nil, "", newredirectedAuthErr(oauth2.InvalidRequest, "%s", err)
@@ -212,32 +302,32 @@ index 4b47887e6fb15fe8adb7f3ed3eaea3ac4ee15c1e..0e6e4ce3b31bcca50e8f1b5213e9f9b6
 +			return nil, "", newredirectedAuthErr(oauth2.InvalidScope, "The requested scope set is not valid for this mail client.")
 +		}
 +	}
-@@ -235 +247 @@ func (h *Handler) parseAuthorizationRequest(r *http.Request) (*storage.AuthReque
+@@ -235 +259 @@ func (h *Handler) parseAuthorizationRequest(r *http.Request) (*storage.AuthReque
 -		if !conns.ConnectorAllowed(client.AllowedConnectors, connectorID) {
 +		if !conns.ConnectorAllowed(client, connectorID) {
-@@ -265,0 +278,5 @@ func (h *Handler) parseAuthorizationRequest(r *http.Request) (*storage.AuthReque
+@@ -265,0 +290,5 @@ func (h *Handler) parseAuthorizationRequest(r *http.Request) (*storage.AuthReque
 +		case tokens.MailAdministrationScope, tokens.MailWebmailMailScope, tokens.MailWebmailContactsScope,
 +			tokens.MailWebmailCalendarsScope, tokens.MailWebmailFilesScope:
 +			if mailAdministration == nil {
 +				unrecognized = append(unrecognized, scope)
 +			}
-@@ -365,0 +383,14 @@ func (h *Handler) parseAuthorizationRequest(r *http.Request) (*storage.AuthReque
+@@ -365,0 +395,14 @@ func (h *Handler) parseAuthorizationRequest(r *http.Request) (*storage.AuthReque
 +	if mailAdministration != nil && client.ID == tokens.MailAdministrationClientID {
 +		scopes, err = mailAdministration.BindLoginHint(scopes, q["login_hint"])
 +		if err != nil {
 +			return nil, "", newredirectedAuthErr(oauth2.AccessDenied, "The requested mail account is unavailable.")
 +		}
-+		if mailAdministration.RequiresAdministratorGroup(client.ID, scopes) {
-+			if prompt.None() {
-+				return nil, "", newredirectedAuthErr(oauth2.LoginRequired, "Administrator sign-in requires a fresh GitHub login.")
-+			}
-+			// A browser session can contain a membership that GitHub has since removed.
-+			prompt, _ = oauth2.ParsePrompt(prompt.String() + " login")
++	}
++	if mailBrowser || (mailAdministration != nil && mailAdministration.RequiresAdministratorGroup(client.ID, scopes)) {
++		if prompt.None() {
++			return nil, "", newredirectedAuthErr(oauth2.LoginRequired, "This mail sign-in requires fresh GitHub authentication.")
 +		}
++		// A browser session can contain a membership that GitHub has since removed.
++		prompt, _ = oauth2.ParsePrompt(prompt.String() + " login")
 +	}
 +
 diff --git a/server/config.go b/server/config.go
-index 554d37ca07554f7f162d031186b18cc91b93670f..db96d7b7f07196fdd2e9c609d5437c2b35ecdb09 100644
+index 554d37c..db96d7b 100644
 --- a/server/config.go
 +++ b/server/config.go
 @@ -78,0 +79,3 @@ type Config struct {
@@ -245,7 +335,7 @@ index 554d37ca07554f7f162d031186b18cc91b93670f..db96d7b7f07196fdd2e9c609d5437c2b
 +	MailAdministration *tokens.MailAdministration
 +
 diff --git a/server/connectors/filter.go b/server/connectors/filter.go
-index df23341715711cb0e274b748dd9a097182acc75b..ca78cd3363e7f4eb0b969b0fa6b3ee627545dbe8 100644
+index df23341..ca78cd3 100644
 --- a/server/connectors/filter.go
 +++ b/server/connectors/filter.go
 @@ -5,13 +5,2 @@ import "github.com/dexidp/dex/storage"
@@ -268,14 +358,27 @@ index df23341715711cb0e274b748dd9a097182acc75b..ca78cd3363e7f4eb0b969b0fa6b3ee62
 -		if allowed[c.ID] {
 +		if ConnectorAllowed(client, c.ID) {
 diff --git a/server/connectors/filter_test.go b/server/connectors/filter_test.go
-index 0cc37950aa9eb6c1f0b6631ea2a6e23061227d6a..8a3dbd885232f0b4fdf093e4df108f496e1a8b14 100644
+index 0cc3795..03d614d 100644
 --- a/server/connectors/filter_test.go
 +++ b/server/connectors/filter_test.go
 @@ -15,0 +16 @@ func TestFilterConnectors(t *testing.T) {
 +		{ID: MailGitHubConnectorID, Type: "github", Name: "Mail GitHub"},
 @@ -19,0 +21 @@ func TestFilterConnectors(t *testing.T) {
 +		clientID          string
-@@ -32,0 +35,12 @@ func TestFilterConnectors(t *testing.T) {
+@@ -22,0 +25,12 @@ func TestFilterConnectors(t *testing.T) {
++		{
++			name:              "Mail browser sign-in uses its dedicated connector",
++			clientID:          MailBrowserClient,
++			allowedConnectors: []string{MailGitHubConnectorID},
++			wantIDs:           []string{MailGitHubConnectorID},
++		},
++		{
++			name:              "Mail browser sign-in requires the mail connector to be explicitly configured",
++			clientID:          MailBrowserClient,
++			allowedConnectors: []string{},
++			wantIDs:           []string{"github", "google", "ldap"},
++		},
+@@ -32,0 +47,12 @@ func TestFilterConnectors(t *testing.T) {
 +		{
 +			name:              "Mail sign-in uses its dedicated connector",
 +			clientID:          MailAdministrationClient,
@@ -288,18 +391,18 @@ index 0cc37950aa9eb6c1f0b6631ea2a6e23061227d6a..8a3dbd885232f0b4fdf093e4df108f49
 +			allowedConnectors: []string{"github", MailGitHubConnectorID},
 +			wantIDs:           []string{"github"},
 +		},
-@@ -57 +71,2 @@ func TestFilterConnectors(t *testing.T) {
+@@ -57 +83,2 @@ func TestFilterConnectors(t *testing.T) {
 -			result := Filter(connectors, tc.allowedConnectors)
 +			client := storage.Client{ID: tc.clientID, AllowedConnectors: tc.allowedConnectors}
 +			result := Filter(connectors, client)
-@@ -102 +117 @@ func TestIsConnectorAllowed(t *testing.T) {
+@@ -102 +129 @@ func TestIsConnectorAllowed(t *testing.T) {
 -			got := ConnectorAllowed(tc.allowedConnectors, tc.connectorID)
 +			got := ConnectorAllowed(storage.Client{AllowedConnectors: tc.allowedConnectors}, tc.connectorID)
 diff --git a/server/connectors/policy.go b/server/connectors/policy.go
-index e70fcb4c3226bdfc976f0e22d3e4effa17e0b539..79e431c2e4f2f79658cc7349872cb62ff9c44ebc 100644
+index e70fcb4..d81bfb5 100644
 --- a/server/connectors/policy.go
 +++ b/server/connectors/policy.go
-@@ -6,0 +7,7 @@ import (
+@@ -6,0 +7,8 @@ import (
 +	"github.com/dexidp/dex/storage"
 +)
 +
@@ -307,7 +410,8 @@ index e70fcb4c3226bdfc976f0e22d3e4effa17e0b539..79e431c2e4f2f79658cc7349872cb62f
 +	MailGitHubConnectorID    = "github-mail"
 +	MailAdministrationClient = "company-mail-admin"
 +	MailWebmailClient        = "company-mail-webmail"
-@@ -25,4 +32,8 @@ func GrantTypeAllowed(configuredTypes []string, grantType string) bool {
++	MailBrowserClient        = "company-mail-browser"
+@@ -25,4 +33,12 @@ func GrantTypeAllowed(configuredTypes []string, grantType string) bool {
 -// ConnectorAllowed reports whether connectorID is in a client's allowed
 -// connectors list. If the list is empty, all connectors are allowed.
 -func ConnectorAllowed(allowedConnectors []string, connectorID string) bool {
@@ -316,15 +420,19 @@ index e70fcb4c3226bdfc976f0e22d3e4effa17e0b539..79e431c2e4f2f79658cc7349872cb62f
 +// for the dedicated clients, including when a general client has no list.
 +func ConnectorAllowed(client storage.Client, connectorID string) bool {
 +	if connectorID == MailGitHubConnectorID {
-+		return (client.ID == MailAdministrationClient || client.ID == MailWebmailClient) &&
-+			slices.Contains(client.AllowedConnectors, connectorID)
++		switch client.ID {
++		case MailAdministrationClient, MailWebmailClient, MailBrowserClient:
++			return slices.Contains(client.AllowedConnectors, connectorID)
++		default:
++			return false
++		}
 +	}
 +	if len(client.AllowedConnectors) == 0 {
-@@ -31 +42 @@ func ConnectorAllowed(allowedConnectors []string, connectorID string) bool {
+@@ -31 +47 @@ func ConnectorAllowed(allowedConnectors []string, connectorID string) bool {
 -	return slices.Contains(allowedConnectors, connectorID)
 +	return slices.Contains(client.AllowedConnectors, connectorID)
 diff --git a/server/consent/consent.go b/server/consent/consent.go
-index e69d5da3ec350c854531371424f5016f20086571..1a962cb33946e43083b0a0f2039ed3ebf1495d58 100644
+index e69d5da..1a962cb 100644
 --- a/server/consent/consent.go
 +++ b/server/consent/consent.go
 @@ -60 +60,2 @@ func Satisfied(ctx context.Context, store storage.Storage, skipApproval bool, au
@@ -340,7 +448,7 @@ index e69d5da3ec350c854531371424f5016f20086571..1a962cb33946e43083b0a0f2039ed3eb
 -				old.Consents[authReq.ClientID] = authReq.Scopes
 +				old.Consents[authReq.ClientID] = scopes
 diff --git a/server/discovery/discovery.go b/server/discovery/discovery.go
-index d9119d4b68ecbde7c2e02e905051474ba7f6d27e..3197dc822143186451bc81c4ed1cf1152051e08a 100644
+index d9119d4..3197dc8 100644
 --- a/server/discovery/discovery.go
 +++ b/server/discovery/discovery.go
 @@ -33,0 +34 @@ type Handler struct {
@@ -352,7 +460,7 @@ index d9119d4b68ecbde7c2e02e905051474ba7f6d27e..3197dc822143186451bc81c4ed1cf115
 +		d.Revocation = h.IssuerURL.AbsURL("/revoke")
 +	}
 diff --git a/server/grants/grants.go b/server/grants/grants.go
-index 04eba65cf5d26c8f27a7d68e525508d608d4d484..e331b362ddebb077588ef243de2cc31680368ae4 100644
+index 04eba65..eb5a9c8 100644
 --- a/server/grants/grants.go
 +++ b/server/grants/grants.go
 @@ -189,0 +190,3 @@ func (h *Handler) Mount(m router.Mux) {
@@ -360,7 +468,7 @@ index 04eba65cf5d26c8f27a7d68e525508d608d4d484..e331b362ddebb077588ef243de2cc316
 +		m.HandleCORS("/revoke", h.revokeWebmailRefreshToken)
 +	}
 @@ -228,0 +232,8 @@ func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, grantType str
-+	if h.Issuer.MailAdministrationFor(req.ClientID) != nil {
++	if h.Issuer.MailAdministrationFor(req.ClientID) != nil || req.ClientID == tokens.MailBrowserClientID {
 +		codeExchange := grantType == oauth2.GrantTypeAuthorizationCode && req.CodeVerifier != ""
 +		webmailRefresh := req.ClientID == tokens.MailWebmailClientID && grantType == oauth2.GrantTypeRefreshToken
 +		if !codeExchange && !webmailRefresh {
@@ -377,7 +485,7 @@ index 04eba65cf5d26c8f27a7d68e525508d608d4d484..e331b362ddebb077588ef243de2cc316
 +		}
 diff --git a/server/grants/mail_revocation.go b/server/grants/mail_revocation.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..783f715f79e6c38eb99b28ab5d7c57d55c8bd06b
+index 0000000..783f715
 --- /dev/null
 +++ b/server/grants/mail_revocation.go
 @@ -0,0 +1,49 @@
@@ -432,7 +540,7 @@ index 0000000000000000000000000000000000000000..783f715f79e6c38eb99b28ab5d7c57d5
 +}
 diff --git a/server/grants/mail_revocation_test.go b/server/grants/mail_revocation_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..d88a1da503b9b94b621d3cd58ef770b4b1fb79e3
+index 0000000..d88a1da
 --- /dev/null
 +++ b/server/grants/mail_revocation_test.go
 @@ -0,0 +1,63 @@
@@ -500,7 +608,7 @@ index 0000000000000000000000000000000000000000..d88a1da503b9b94b621d3cd58ef770b4
 +	require.NoError(t, stored(other))
 +}
 diff --git a/server/grants/refresh.go b/server/grants/refresh.go
-index b07439097ed777e9cd1d60120a11f9736d5e6dec..bba8431b50cc411aa8067113b6ac94dd2242f76e 100644
+index b074390..bba8431 100644
 --- a/server/grants/refresh.go
 +++ b/server/grants/refresh.go
 @@ -78,0 +79,3 @@ func (g *refresh) Authorize(ctx context.Context, req *Request, client storage.Cl
@@ -516,7 +624,7 @@ index b07439097ed777e9cd1d60120a11f9736d5e6dec..bba8431b50cc411aa8067113b6ac94dd
 +		}
 diff --git a/server/mail_account_test.go b/server/mail_account_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..55027191b29ceb117fdc081ba3e272ec24552caf
+index 0000000..5502719
 --- /dev/null
 +++ b/server/mail_account_test.go
 @@ -0,0 +1,125 @@
@@ -645,8 +753,163 @@ index 0000000000000000000000000000000000000000..55027191b29ceb117fdc081ba3e272ec
 +		})
 +	}
 +}
+diff --git a/server/mail_browser_test.go b/server/mail_browser_test.go
+new file mode 100644
+index 0000000..4ef5df0
+--- /dev/null
++++ b/server/mail_browser_test.go
+@@ -0,0 +1,149 @@
++package server
++
++import (
++	"context"
++	"net/http"
++	"net/http/cookiejar"
++	"testing"
++	"time"
++
++	"github.com/go-jose/go-jose/v4"
++	"github.com/go-jose/go-jose/v4/jwt"
++	"github.com/stretchr/testify/require"
++	xoauth2 "golang.org/x/oauth2"
++
++	"github.com/dexidp/dex/connector/mock"
++	"github.com/dexidp/dex/server/connectors"
++	"github.com/dexidp/dex/server/signer"
++	"github.com/dexidp/dex/server/tokens"
++	"github.com/dexidp/dex/storage"
++)
++
++type mailProxyFixtureTransport struct {
++	issuerHost string
++	listener   string
++}
++
++func (transport mailProxyFixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
++	if req.URL.Host == transport.issuerHost {
++		// Model the gateway's TLS termination at the isolated test server.
++		req = req.Clone(req.Context())
++		req.Host = transport.issuerHost
++		req.URL.Scheme = "http"
++		req.URL.Host = transport.listener
++	}
++	return http.DefaultTransport.RoundTrip(req)
++}
++
++func TestConfidentialMailBrowserAuthorizationKeepsPlatformRolesSeparate(t *testing.T) {
++	const issuerHost = "dex.platform.example.test"
++	const issuerURL = "https://" + issuerHost
++	const mailCallback = "https://mail.platform.example.test/oauth2/callback"
++	const stalwartCallback = "https://stalwart.platform.example.test:443/oauth2/callback"
++	const registered = "0-385-28089-0"
++	const adminGroup = "fixture:admins"
++	const connectorID = connectors.MailGitHubConnectorID
++
++	for _, registeredSubject := range []string{registered, "other-registered-subject"} {
++		t.Run(registeredSubject, func(t *testing.T) {
++			ctx := t.Context()
++			var signing signer.Signer
++			httpServer, server := newTestServerWith(t, []storage.Connector{mockConnector(connectorID)}, func(c *Config) {
++				c.Issuer = issuerURL
++				c.SessionConfig = testSessionConfig()
++				c.MailAdministration = &tokens.MailAdministration{
++					ConnectorID: connectorID, Subject: registeredSubject, Mailbox: "member@example.test",
++					AdministratorMailbox: "admin@example.test", AdministratorGroup: adminGroup,
++				}
++				for _, client := range []storage.Client{
++					{ID: tokens.MailBrowserClientID, Secret: "fixture-client-secret", AllowedConnectors: []string{connectorID},
++						RedirectURIs: []string{mailCallback, stalwartCallback}},
++					{ID: tokens.MailAdministrationClientID, Public: true, AllowedConnectors: []string{connectorID},
++						RedirectURIs: []string{"https://stalwart.platform.example.test/admin/oauth/callback", "https://stalwart.platform.example.test/account/oauth/callback"}},
++					{ID: tokens.MailWebmailClientID, Public: true, AllowedConnectors: []string{connectorID},
++						RedirectURIs: []string{"https://mail.platform.example.test/en/auth/callback"}},
++				} {
++					require.NoError(t, c.Storage.CreateClient(ctx, client))
++				}
++				local := signer.LocalConfig{KeysRotationPeriod: "2h"}
++				var err error
++				signing, err = local.Open(ctx, c.Storage, time.Hour, time.Now, c.Logger)
++				require.NoError(t, err)
++				c.Signer = signing
++			})
++			defer httpServer.Close()
++
++			opened, err := server.Connectors().Get(ctx, connectorID)
++			require.NoError(t, err)
++			upstream := opened.Connector.(*mock.Callback)
++			keys, err := signing.ValidationKeys(ctx)
++			require.NoError(t, err)
++			jar, err := cookiejar.New(nil)
++			require.NoError(t, err)
++			logins := 0
++			browser := &http.Client{
++				Transport: mailProxyFixtureTransport{issuerHost: issuerHost, listener: httpServer.Listener.Addr().String()},
++				Jar:       jar,
++				CheckRedirect: func(req *http.Request, _ []*http.Request) error {
++					if req.URL.Hostname() != issuerHost {
++						return http.ErrUseLastResponse
++					}
++					if req.URL.Path == "/callback" {
++						logins++
++					}
++					return nil
++				},
++			}
++			for _, request := range []struct {
++				callback string
++				groups   []string
++			}{
++				{callback: mailCallback},
++				{callback: stalwartCallback, groups: []string{adminGroup}},
++				{callback: stalwartCallback, groups: []string{"fixture:maintainers"}},
++			} {
++				upstream.Identity.Groups = request.groups
++				config := xoauth2.Config{
++					ClientID: tokens.MailBrowserClientID, ClientSecret: "fixture-client-secret", RedirectURL: request.callback,
++					Scopes:   []string{tokens.ScopeOpenID, tokens.ScopeEmail, tokens.ScopeProfile, tokens.ScopeGroups},
++					Endpoint: xoauth2.Endpoint{AuthURL: issuerURL + "/auth", TokenURL: issuerURL + "/token", AuthStyle: xoauth2.AuthStyleInHeader},
++				}
++				verifier := xoauth2.GenerateVerifier()
++				authURL := config.AuthCodeURL("fixture-state", xoauth2.S256ChallengeOption(verifier), xoauth2.SetAuthURLParam("nonce", "fixture-nonce"))
++				response, err := browser.Get(authURL)
++				require.NoError(t, err)
++				response.Body.Close()
++				if registeredSubject != registered && (len(request.groups) == 0 || request.groups[0] != adminGroup) {
++					require.Equal(t, http.StatusForbidden, response.StatusCode)
++					require.Empty(t, response.Header.Get("Location"))
++					continue
++				}
++				callback, err := response.Location()
++				require.NoError(t, err)
++				require.Equal(t, "fixture-state", callback.Query().Get("state"))
++				code := callback.Query().Get("code")
++				require.NotEmpty(t, code)
++				session, err := config.Exchange(context.WithValue(ctx, xoauth2.HTTPClient, browser), code, xoauth2.VerifierOption(verifier))
++				require.NoError(t, err)
++				require.Empty(t, session.RefreshToken)
++				raw, ok := session.Extra("id_token").(string)
++				require.True(t, ok)
++				id, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256})
++				require.NoError(t, err)
++				var standard jwt.Claims
++				var extra struct {
++					Groups      []string `json:"groups"`
++					Nonce       string   `json:"nonce"`
++					MailAccount string   `json:"mail_account"`
++				}
++				require.NoError(t, id.Claims(keys[0], &standard, &extra))
++				require.Equal(t, jwt.Audience{tokens.MailBrowserClientID}, standard.Audience)
++				require.Equal(t, issuerURL, standard.Issuer)
++				require.Equal(t, []string{"company-mail-browser"}, extra.Groups)
++				require.Equal(t, "fixture-nonce", extra.Nonce)
++				require.Empty(t, extra.MailAccount)
++			}
++			require.Equal(t, 3, logins, "the mail proxy must see current GitHub membership at each new login")
++		})
++	}
++}
 diff --git a/server/server.go b/server/server.go
-index 6433b619c3168e2e85a1b5ef7102c2d140a90305..d29e76f1d6707356d7519ec5993c98c35562cedc 100644
+index 6433b61..d29e76f 100644
 --- a/server/server.go
 +++ b/server/server.go
 @@ -30,0 +31 @@ import (
@@ -671,7 +934,7 @@ index 6433b619c3168e2e85a1b5ef7102c2d140a90305..d29e76f1d6707356d7519ec5993c98c3
 @@ -117,0 +134 @@ func newServer(ctx context.Context, c Config) (*Server, error) {
 +		MailRevocation:  c.MailAdministration != nil,
 diff --git a/server/signer/local.go b/server/signer/local.go
-index 30fd37d31e1a5b94715360fbf33ad97ce3d8754c..5a93a3eb1e10e7e37b1444b6454b144d5e60ab33 100644
+index 30fd37d..5a93a3e 100644
 --- a/server/signer/local.go
 +++ b/server/signer/local.go
 @@ -100,0 +101,8 @@ func (l *localSigner) Sign(ctx context.Context, payload []byte) (string, error)
@@ -687,7 +950,7 @@ index 30fd37d31e1a5b94715360fbf33ad97ce3d8754c..5a93a3eb1e10e7e37b1444b6454b144d
 -	return signPayload(signingKey, signingAlg, payload)
 +	return signPayloadOfType(signingKey, signingAlg, payload, typ)
 diff --git a/server/signer/signer.go b/server/signer/signer.go
-index 1e15bbd196ccb0ee1b2a1cdba9ffd3e1879e7ffd..a2087b20ab409eba0c5f68795f43441062e2f07c 100644
+index 1e15bbd..a2087b2 100644
 --- a/server/signer/signer.go
 +++ b/server/signer/signer.go
 @@ -19,0 +20,5 @@ type Signer interface {
@@ -697,7 +960,7 @@ index 1e15bbd196ccb0ee1b2a1cdba9ffd3e1879e7ffd..a2087b20ab409eba0c5f68795f434410
 +	SignJWTAccessToken(ctx context.Context, payload []byte) (string, error)
 +}
 diff --git a/server/signer/utils.go b/server/signer/utils.go
-index 92926d5b571e2046cd30efe492ec429951ee1021..de338f5d80ece389581e33d911b8b4ebf6c9be33 100644
+index 92926d5..de338f5 100644
 --- a/server/signer/utils.go
 +++ b/server/signer/utils.go
 @@ -63 +63,2 @@ func signPayload(key *jose.JSONWebKey, alg jose.SignatureAlgorithm, payload []by
@@ -714,10 +977,12 @@ index 92926d5b571e2046cd30efe492ec429951ee1021..de338f5d80ece389581e33d911b8b4eb
 +	}
 +	signer, err := jose.NewSigner(signingKey, options)
 diff --git a/server/tokens/issuer.go b/server/tokens/issuer.go
-index bd212211bd3e963097445d668ad226a794d2132a..5cf2cd81aee9b87dc531bbc4630e19fc43f019c1 100644
+index bd21221..2cd1e18 100644
 --- a/server/tokens/issuer.go
 +++ b/server/tokens/issuer.go
-@@ -21,6 +21,7 @@ type Issuer struct {
+@@ -5,0 +6 @@ import (
++	"errors"
+@@ -21,6 +22,7 @@ type Issuer struct {
 -	storage          storage.Storage
 -	signer           signer.Signer
 -	issuerURL        url.URL
@@ -731,7 +996,7 @@ index bd212211bd3e963097445d668ad226a794d2132a..5cf2cd81aee9b87dc531bbc4630e19fc
 +	idTokensValidFor   time.Duration
 +	now                func() time.Time
 +	logger             *slog.Logger
-@@ -53 +54,13 @@ func (i *Issuer) Issue(ctx context.Context, auth Authorization, code string, wit
+@@ -53 +55,24 @@ func (i *Issuer) Issue(ctx context.Context, auth Authorization, code string, wit
 -	accessToken, expiry, err := i.SignAccessToken(ctx, auth)
 +	var accessToken string
 +	var expiry time.Time
@@ -743,10 +1008,21 @@ index bd212211bd3e963097445d668ad226a794d2132a..5cf2cd81aee9b87dc531bbc4630e19fc
 +		var mailAccount string
 +		auth.Scopes, mailAccount = SplitMailAccountBinding(auth.Client.ID, auth.Scopes)
 +		accessToken, expiry, err = i.signMailAdministrationAccessToken(ctx, profile, auth, mailAccount)
++	} else if auth.Client.ID == MailBrowserClientID {
++		if code == "" || withRefresh {
++			return TokenSet{}, errors.New("mail browser access requires an authorization code")
++		}
++		if err := i.authorizeMailBrowser(auth); err != nil {
++			return TokenSet{}, err
++		}
++		// OAuth2 Proxy accepts this capability only for its own audience.
++		// Leave the connector's groups and shared login session untouched.
++		auth.Claims.Groups = []string{mailBrowserGroup}
++		accessToken, expiry, err = i.SignIDToken(ctx, auth, storage.NewID(), "")
 +	} else {
 +		accessToken, expiry, err = i.SignAccessToken(ctx, auth)
 +	}
-@@ -85,0 +99,7 @@ func (i *Issuer) IssueResponse(ctx context.Context, auth Authorization, code str
+@@ -85,0 +111,7 @@ func (i *Issuer) IssueResponse(ctx context.Context, auth Authorization, code str
 +func (i *Issuer) SignRefreshedAccessToken(ctx context.Context, auth Authorization) (string, time.Time, error) {
 +	if profile := i.MailAdministrationFor(auth.Client.ID); profile != nil && auth.Client.ID == MailWebmailClientID {
 +		return i.signMailAdministrationAccessToken(ctx, profile, auth, "")
@@ -754,16 +1030,16 @@ index bd212211bd3e963097445d668ad226a794d2132a..5cf2cd81aee9b87dc531bbc4630e19fc
 +	return i.SignAccessToken(ctx, auth)
 +}
 +
-@@ -88,0 +109,3 @@ func (i *Issuer) SignAccessToken(ctx context.Context, auth Authorization) (strin
-+	if i.MailAdministrationFor(auth.Client.ID) != nil {
-+		return "", time.Time{}, fmt.Errorf("mail administration requires the dedicated authorization code flow")
+@@ -88,0 +121,3 @@ func (i *Issuer) SignAccessToken(ctx context.Context, auth Authorization) (strin
++	if i.MailAdministrationFor(auth.Client.ID) != nil || auth.Client.ID == MailBrowserClientID {
++		return "", time.Time{}, errors.New("mail clients require the dedicated authorization code flow")
 +	}
 diff --git a/server/tokens/mail_administration.go b/server/tokens/mail_administration.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..c49ad1ebfe9e5d96aa310f12d7613c7edd1710a3
+index 0000000..8923dc1
 --- /dev/null
 +++ b/server/tokens/mail_administration.go
-@@ -0,0 +1,283 @@
+@@ -0,0 +1,287 @@
 +package tokens
 +
 +import (
@@ -1011,14 +1287,18 @@ index 0000000000000000000000000000000000000000..c49ad1ebfe9e5d96aa310f12d7613c7e
 +		}
 +		return "", ErrMailAdministrationDenied
 +	}
-+	personal := m.PersonalAccounts[auth.Claims.UserID]
-+	if auth.Claims.UserID == m.Subject {
-+		personal = m.Mailbox
-+	}
++	personal := m.personalAccount(auth.Claims.UserID)
 +	if personal == "" || (auth.Client.ID != MailWebmailClientID && account != personalMailAccount && account != personal) {
 +		return "", ErrMailAdministrationDenied
 +	}
 +	return personal, nil
++}
++
++func (m MailAdministration) personalAccount(subject string) string {
++	if subject == m.Subject {
++		return m.Mailbox
++	}
++	return m.PersonalAccounts[subject]
 +}
 +
 +func (i *Issuer) signMailAdministrationAccessToken(ctx context.Context, profile *MailAdministration, auth Authorization, account string) (string, time.Time, error) {
@@ -1049,7 +1329,7 @@ index 0000000000000000000000000000000000000000..c49ad1ebfe9e5d96aa310f12d7613c7e
 +}
 diff --git a/server/tokens/mail_administration_test.go b/server/tokens/mail_administration_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..5d2d9db1e5ccb253103590cc925d892d4012f627
+index 0000000..5d2d9db
 --- /dev/null
 +++ b/server/tokens/mail_administration_test.go
 @@ -0,0 +1,233 @@
@@ -1286,8 +1566,212 @@ index 0000000000000000000000000000000000000000..5d2d9db1e5ccb253103590cc925d892d
 +	_, err = issuer.Issue(ctx, wrong, "authorized-code", true)
 +	require.ErrorIs(t, err, ErrMailAdministrationDenied)
 +}
+diff --git a/server/tokens/mail_browser.go b/server/tokens/mail_browser.go
+new file mode 100644
+index 0000000..1eff1a5
+--- /dev/null
++++ b/server/tokens/mail_browser.go
+@@ -0,0 +1,83 @@
++package tokens
++
++import (
++	"errors"
++	"net/url"
++	"slices"
++	"strings"
++
++	"github.com/dexidp/dex/server/connectors"
++	"github.com/dexidp/dex/storage"
++)
++
++const (
++	MailBrowserClientID = connectors.MailBrowserClient
++	mailBrowserGroup    = "company-mail-browser"
++)
++
++func (i *Issuer) ValidateMailBrowserClient(client storage.Client) error {
++	profile := i.MailAdministration
++	if profile == nil || client.ID != MailBrowserClientID || client.Public || client.Secret == "" ||
++		len(client.TrustedPeers) != 0 || !slices.Equal(client.AllowedConnectors, []string{profile.ConnectorID}) {
++		return errors.New("mail browser access requires a dedicated confidential client")
++	}
++	domain, ok := strings.CutPrefix(i.issuerURL.Hostname(), "dex.")
++	if !ok || domain == "" || i.issuerURL.Scheme != "https" {
++		return errors.New("mail browser access requires a local HTTPS Dex issuer")
++	}
++	expected := map[string]bool{"mail." + domain: false, "stalwart." + domain: false}
++	seen := map[string]bool{}
++	for _, redirect := range client.RedirectURIs {
++		u, err := url.Parse(redirect)
++		if err != nil || u.Scheme != "https" || u.User != nil ||
++			u.Path != "/oauth2/callback" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" {
++			return errors.New("mail browser access requires the two mail callbacks")
++		}
++		host := u.Hostname()
++		if _, ok := expected[host]; !ok || (u.Host != host && u.Host != host+":443") || seen[u.Host] {
++			return errors.New("mail browser access requires the two mail callbacks")
++		}
++		seen[u.Host] = true
++		expected[host] = true
++	}
++	if !expected["mail."+domain] || !expected["stalwart."+domain] {
++		return errors.New("mail browser access requires the two mail callbacks")
++	}
++	return nil
++}
++
++func ValidMailBrowserScopes(scopes []string) bool {
++	required := map[string]bool{ScopeOpenID: true, ScopeEmail: true, ScopeProfile: true, ScopeGroups: true}
++	for _, scope := range scopes {
++		if !required[scope] {
++			return false
++		}
++		delete(required, scope)
++	}
++	return len(required) == 0
++}
++
++func (i *Issuer) authorizeMailBrowser(auth Authorization) error {
++	if err := i.ValidateMailBrowserClient(auth.Client); err != nil {
++		return err
++	}
++	if !ValidMailBrowserScopes(auth.Scopes) || !i.MailBrowserIdentityAllowed(auth.ConnectorID, auth.Claims) {
++		return ErrMailAdministrationDenied
++	}
++	return nil
++}
++
++// MailBrowserIdentityAllowed checks the same account policy during sign-in
++// and when exchanging the resulting authorization code.
++func (i *Issuer) MailBrowserIdentityAllowed(connectorID string, claims storage.Claims) bool {
++	profile := i.MailAdministration
++	if profile == nil || connectorID != profile.ConnectorID || !validMailSubject(claims.UserID) ||
++		claims.Email == "" || !claims.EmailVerified {
++		return false
++	}
++	if profile.personalAccount(claims.UserID) != "" {
++		return true
++	}
++	return profile.AdministratorGroup != "" && (profile.AdministratorMailbox != "" || len(profile.AdministratorMailboxes) != 0) &&
++		slices.Contains(claims.Groups, profile.AdministratorGroup)
++}
+diff --git a/server/tokens/mail_browser_test.go b/server/tokens/mail_browser_test.go
+new file mode 100644
+index 0000000..579441f
+--- /dev/null
++++ b/server/tokens/mail_browser_test.go
+@@ -0,0 +1,109 @@
++package tokens
++
++import (
++	"log/slog"
++	"net/url"
++	"testing"
++	"time"
++
++	"github.com/go-jose/go-jose/v4"
++	"github.com/go-jose/go-jose/v4/jwt"
++	"github.com/stretchr/testify/require"
++
++	"github.com/dexidp/dex/server/signer"
++	"github.com/dexidp/dex/storage"
++	"github.com/dexidp/dex/storage/memory"
++)
++
++func TestMailBrowserIssuesItsOwnAudienceForEligibleGitHubIdentities(t *testing.T) {
++	ctx := t.Context()
++	logger := slog.New(slog.DiscardHandler)
++	store := memory.New(logger)
++	local := signer.LocalConfig{KeysRotationPeriod: "2h"}
++	signing, err := local.Open(ctx, store, time.Hour, time.Now, logger)
++	require.NoError(t, err)
++	signing.Start(ctx)
++	issuerURL, err := url.Parse("https://dex.platform.example.test")
++	require.NoError(t, err)
++	issuer := NewIssuer(store, signing, *issuerURL, time.Hour, time.Now, logger)
++	issuer.MailAdministration = &MailAdministration{
++		ConnectorID: "github-mail", Subject: "registered", Mailbox: "mailbox@example.test",
++		PersonalAccounts:     map[string]string{"colleague": "colleague@example.test"},
++		AdministratorMailbox: "admin@example.test", AdministratorGroup: "example:admins",
++	}
++	auth := testAuthorization()
++	auth.Client = storage.Client{
++		ID: MailBrowserClientID, Secret: "fixture-client-secret", AllowedConnectors: []string{"github-mail"},
++		RedirectURIs: []string{"https://mail.platform.example.test/oauth2/callback", "https://stalwart.platform.example.test/oauth2/callback"},
++	}
++	auth.ConnectorID = "github-mail"
++	auth.Scopes = []string{ScopeOpenID, ScopeEmail, ScopeProfile, ScopeGroups}
++	auth.Claims.Email = "verified@example.test"
++	auth.Claims.EmailVerified = true
++	keys, err := signing.ValidationKeys(ctx)
++	require.NoError(t, err)
++
++	for _, tc := range []struct {
++		name, subject string
++		groups        []string
++		allowed       bool
++	}{
++		{name: "personal account without teams", subject: "registered", allowed: true},
++		{name: "second registered account", subject: "colleague", allowed: true},
++		{name: "administrator without a personal mailbox", subject: "another-admin", groups: []string{"example:admins"}, allowed: true},
++		{name: "platform maintainer without a mailbox", subject: "maintainer", groups: []string{"example:maintainers"}},
++		{name: "admin of another organization", subject: "unregistered", groups: []string{"other:admins"}},
++		{name: "unregistered", subject: "unregistered"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			request := auth
++			request.Claims.UserID, request.Claims.Groups = tc.subject, tc.groups
++			tokens, err := issuer.Issue(ctx, request, "browser-code", false)
++			if !tc.allowed {
++				require.ErrorIs(t, err, ErrMailAdministrationDenied)
++				require.Empty(t, tokens)
++				return
++			}
++			require.NoError(t, err)
++			require.Empty(t, tokens.RefreshToken)
++			id, err := jwt.ParseSigned(tokens.IDToken, []jose.SignatureAlgorithm{jose.RS256})
++			require.NoError(t, err)
++			var standard jwt.Claims
++			var extra struct {
++				Groups      []string `json:"groups"`
++				MailAccount string   `json:"mail_account"`
++			}
++			require.NoError(t, id.Claims(keys[0], &standard, &extra))
++			require.Equal(t, jwt.Audience{MailBrowserClientID}, standard.Audience)
++			require.Equal(t, []string{mailBrowserGroup}, extra.Groups)
++			require.Empty(t, extra.MailAccount)
++			require.Equal(t, tc.groups, request.Claims.Groups)
++		})
++	}
++	auth.Claims.UserID = "registered"
++	_, err = issuer.Issue(ctx, auth, "", false)
++	require.Error(t, err)
++	_, err = issuer.Issue(ctx, auth, "browser-code", true)
++	require.Error(t, err)
++	_, _, err = issuer.SignAccessToken(ctx, auth)
++	require.Error(t, err)
++	unauthenticated := auth
++	unauthenticated.Claims.EmailVerified = false
++	_, err = issuer.Issue(ctx, unauthenticated, "browser-code", false)
++	require.ErrorIs(t, err, ErrMailAdministrationDenied)
++	wrongProvider := auth
++	wrongProvider.ConnectorID = "github"
++	_, err = issuer.Issue(ctx, wrongProvider, "browser-code", false)
++	require.ErrorIs(t, err, ErrMailAdministrationDenied)
++	wrongCallback := auth.Client
++	wrongCallback.RedirectURIs = []string{"https://mail.platform.example.test/oauth2/callback", "https://other.platform.example.test/oauth2/callback"}
++	require.Error(t, issuer.ValidateMailBrowserClient(wrongCallback))
++	wrongCallback.RedirectURIs = []string{"https://mail.platform.example.test:8443/oauth2/callback", "https://stalwart.platform.example.test/oauth2/callback"}
++	require.Error(t, issuer.ValidateMailBrowserClient(wrongCallback))
++	explicitTLS := auth.Client
++	explicitTLS.RedirectURIs = []string{"https://mail.platform.example.test:443/oauth2/callback", "https://stalwart.platform.example.test:443/oauth2/callback"}
++	require.NoError(t, issuer.ValidateMailBrowserClient(explicitTLS))
++	publicClient := auth.Client
++	publicClient.Public = true
++	require.Error(t, issuer.ValidateMailBrowserClient(publicClient))
++}
 diff --git a/server/tokens/refresh_store.go b/server/tokens/refresh_store.go
-index 0201e4ab1fc396716606d8ce428cc59b77a474b6..c70f0649cf283d07fd1de388f8f1490236cd8e94 100644
+index 0201e4a..c70f064 100644
 --- a/server/tokens/refresh_store.go
 +++ b/server/tokens/refresh_store.go
 @@ -252,0 +253,18 @@ func (rt *RefreshStore) updateOfflineSession(ctx context.Context, refresh *stora
