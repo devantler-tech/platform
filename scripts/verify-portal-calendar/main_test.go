@@ -82,16 +82,19 @@ func testProbeResources(t *testing.T, provider string) {
 	}
 	check.image = fixtureImage()
 	operation := provider + "-calendar"
-	diagnosticPrefix := "could not verify Google Calendar free/busy: "
+	diagnostic := "could not verify Google Calendar free/busy: availability query failed"
 	detail := "availability query failed"
 	switch provider {
 	case "icloud":
-		diagnosticPrefix = "could not verify iCloud Calendar free/busy: "
 		detail = "availability access refused"
+		diagnostic = "could not verify iCloud Calendar free/busy: " + detail
+	case "stalwart":
+		diagnostic = "could not confirm cleanup of the Stalwart test appointment"
+		detail = "Stalwart test appointment cleanup unconfirmed"
 	case "company-stripe-test":
 		operation = provider
-		diagnosticPrefix = "could not verify company Stripe Test mode: "
 		detail = "test tax rate unavailable or unsuitable"
+		diagnostic = "could not verify company Stripe Test mode: " + detail
 	}
 	fixtureName := operation + "-check-108"
 	policyName := "business-site-" + operation + "-verifier"
@@ -100,7 +103,7 @@ func testProbeResources(t *testing.T, provider string) {
 	podsURL := "/api/v1/namespaces/business-site/pods"
 	podName := fixtureName + "-abcde"
 	logURL := podsURL + "/" + podName + "/log"
-	diagnostic := diagnosticPrefix + detail + "\n"
+	diagnostic += "\n"
 	for _, trial := range []struct {
 		name           string
 		jobState       string
@@ -383,6 +386,28 @@ func TestICloudFailureReportsOnlyExactProviderVerdicts(t *testing.T) {
 		t.Run(trial.name, func(t *testing.T) {
 			if err := providerFailureMessage(trial.provider, trial.log); err != errProviderCheckFailed {
 				t.Fatal("unexpected output escaped the protected iCloud failure verdict")
+			}
+		})
+	}
+}
+
+func TestStalwartFailureDistinguishesUnconfirmedAppointmentCleanup(t *testing.T) {
+	const verify = "could not verify Stalwart booking calendar"
+	const cleanup = "could not confirm cleanup of the Stalwart test appointment"
+	const generic = "portal provider check failed"
+	for _, trial := range []struct {
+		name, provider, log, want string
+	}{
+		{"verification", "stalwart", verify + "\n", generic + ": Stalwart booking calendar verification failed"},
+		{"cleanup", "stalwart", cleanup + "\n", generic + ": Stalwart test appointment cleanup unconfirmed"},
+		{"private detail", "stalwart", cleanup + ": private fixture value\n", generic},
+		{"additional line", "stalwart", cleanup + "\nprivate fixture value\n", generic},
+		{"other provider", "icloud", cleanup + "\n", generic},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			got := providerFailureMessage(trial.provider, trial.log)
+			if !errors.Is(got, errProviderCheckFailed) || got.Error() != trial.want {
+				t.Fatal("wrong protected Stalwart failure verdict")
 			}
 		})
 	}
