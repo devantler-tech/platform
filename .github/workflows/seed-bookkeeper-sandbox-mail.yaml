@@ -1,0 +1,32 @@
+---
+name: Seed Bookkeeper Sandbox Mail
+
+"on":
+  # checkov:skip=CKV_GHA_7: The protected operation validates the typed confirmation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: seed-bookkeeper-sandbox-mail"
+        required: true
+        type: string
+      fixture-start:
+        description: UTC start date of the synthetic receipt fixture (YYYY-MM-DD)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  seed:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: seed-bookkeeper-sandbox-mail
+      confirm: ${{ inputs.confirm }}
+      program: scripts/seed-bookkeeper-sandbox-mail
+      args: ${{ inputs.fixture-start }}
+      timeout-minutes: 8

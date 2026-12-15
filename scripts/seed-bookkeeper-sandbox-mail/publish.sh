@@ -9,9 +9,10 @@ fail() {
   exit 2
 }
 
-# The protected caller supplies an OpenBao tunnel, a projected JWT copied to
-# a private file, and the verified receipt for its synthetic fixture.
-[[ $# == 5 && "$1" =~ ^http://127\.0\.0\.1:[0-9]{1,5}$ &&
+# The protected caller supplies either the exact in-cluster endpoint or a
+# loopback tunnel, a private JWT file, and its verified synthetic fixture receipt.
+[[ $# == 5 && ( "$1" == http://openbao-active.openbao.svc.cluster.local:8200 ||
+  "$1" =~ ^http://127\.0\.0\.1:[0-9]{1,5}$ ) &&
   -f "$2" && ! -L "$2" && -f "$3" && ! -L "$3" &&
   "$4" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && -d "$5" ]] || fail
 readonly origin=$1 jwt_file=$2 receipt=$3 fixture_start=$4

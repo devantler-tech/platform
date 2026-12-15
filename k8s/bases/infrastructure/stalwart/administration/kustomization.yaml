@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
   - ../server
   - service-account-bookkeeper-sandbox-mail-seed.yaml
+  - cilium-network-policy-bookkeeper-sandbox-mail-seed.yaml
   - password-maintainer.yaml
   - external-secret-generated-maintainer.yaml
   - push-secret-maintainer.yaml

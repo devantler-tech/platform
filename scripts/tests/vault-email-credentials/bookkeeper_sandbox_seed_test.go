@@ -211,7 +211,7 @@ func TestBookkeeperMailboxSeed(t *testing.T) {
 			if since == "" {
 				since = fixtureStart
 			}
-			output, err := exec.Command("bash", filepath.Join(repositoryRoot(), "scripts/seed-bookkeeper-sandbox-mail.sh"),
+			output, err := exec.Command("bash", filepath.Join(repositoryRoot(), "scripts/seed-bookkeeper-sandbox-mail/publish.sh"),
 				server.URL, jwt, receipt, since, dir).CombinedOutput()
 			if (err == nil) != tc.wantPass || writes.Load() != tc.wantWrites ||
 				strings.Contains(string(output), "app_fictional_secret") || strings.Contains(string(output), "fictional-token") {
