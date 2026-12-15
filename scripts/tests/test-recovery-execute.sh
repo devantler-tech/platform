@@ -648,11 +648,23 @@ for reason in flux_operator_rollout flux_controller_readiness; do
   sign "$start" "$end" "$target"
   record_bootstrap
   kms_before=$(wc -l <"$temp/kms-calls")
-  dispatch_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"$reason\"}"
+  phase_receipt="{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"$reason\"}"
+  dispatch_failure "$phase_receipt"
   [[ ! -e "$temp/flux-$target/openbao" && $(wc -l <"$temp/kms-calls") -eq $((kms_before + 1)) ]]
   assert_progress 1
   recorded_progress=$(digest "$runner/state/restore-progress.json")
+  receipt="$runner/state/receipt.json"
+  jq -e --arg reason "$reason" '.status=="running" and .reason==$reason' "$receipt" >/dev/null
+  recorded_receipt=$(digest "$receipt")
+  dispatch_failure "$phase_receipt"
+  expect_failure "$phase_receipt"
+  [[ $(digest "$receipt") == "$recorded_receipt" ]]
+
+  unexpected=$(mktemp "$runner/state/.unexpected-reason.XXXXXXXX")
+  jq -cjS '.reason="synthetic_private_value"' "$receipt" >"$unexpected"
+  mv -fT -- "$unexpected" "$receipt"
   dispatch_failure "$held"
+  expect_failure "$held"
   [[ $(digest "$runner/state/restore-progress.json") == "$recorded_progress" &&
   $(wc -l <"$temp/kms-calls") -eq $((kms_before + 1)) ]]
 done

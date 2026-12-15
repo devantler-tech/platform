@@ -11,6 +11,9 @@ refuse() {
   exit 1
 }
 report() { printf '{"status":"%s","generation_sha256":"%s"}\n' "$1" "$generation" >&3; }
+report_review_reason() {
+  printf '{"status":"operator_review_required","generation_sha256":"%s","reason":"%s"}\n' "$generation" "$1" >&3
+}
 trap 'refuse executor_error' ERR
 [[ $# == 6 ]] || refuse runner_configuration
 trust=$1 candidate=$2 cutoff=$3 media=$4 runner=$5 generation=$6
@@ -124,12 +127,20 @@ receipt="$state/receipt.json"
 progress="$state/restore-progress.json"
 if [[ -e "$receipt" || -L "$receipt" ]]; then
   if canonical_json "$receipt" 1024 &&
-    jq -e --arg generation "$generation" --arg target "$target" --arg permit "$permit_digest" '
-      .=={schema:2,generation_sha256:$generation,permit_sha256:$permit,target_id:$target,status:"restored_held",
-          platform:"workloads_held",sops:"source_verified",openbao:"restored",mail:"restored",cutover:"held"}
-    ' "$receipt" >/dev/null; then
-    report restored_held
-    exit 0
+    outcome=$(jq -er --arg generation "$generation" --arg target "$target" --arg permit "$permit_digest" '
+      {schema:2,generation_sha256:$generation,permit_sha256:$permit,target_id:$target} as $base |
+      if .==($base+{status:"restored_held",platform:"workloads_held",sops:"source_verified",
+          openbao:"restored",mail:"restored",cutover:"held"}) then "restored_held"
+      elif (.reason | IN("flux_operator_rollout","flux_controller_readiness")) and
+        .==($base+{status:"running",reason:.reason}) then .reason
+      else empty end
+    ' "$receipt"); then
+    if [[ "$outcome" == restored_held ]]; then
+      report restored_held
+      exit 0
+    fi
+    report_review_reason "$outcome"
+    exit 1
   fi
   report operator_review_required
   exit 1
@@ -142,12 +153,19 @@ fi
 record() {
   local next
   next=$(mktemp "$state/.receipt.XXXXXXXX") || return
-  jq -ncjS --arg generation "$generation" --arg permit "$permit_digest" --arg target "$target" --arg status "$1" '
+  if ! jq -ncjS --arg generation "$generation" --arg permit "$permit_digest" --arg target "$target" \
+    --arg status "$1" --arg reason "${2:-}" '
     {schema:2,generation_sha256:$generation,permit_sha256:$permit,target_id:$target,status:$status} +
     (if $status=="restored_held" then
       {platform:"workloads_held",sops:"source_verified",openbao:"restored",mail:"restored",cutover:"held"}
+     elif $status=="running" and ($reason | IN("flux_operator_rollout","flux_controller_readiness")) then
+      {reason:$reason}
      else {} end)
-  ' >"$next" && mv -fT -- "$next" "$receipt" && sync -f -- "$state"
+  ' >"$next" || ! mv -fT -- "$next" "$receipt"; then
+    rm -f -- "$next"
+    return 1
+  fi
+  sync -f -- "$state"
 }
 
 # The target lock stays with the parent while the timed worker records native
@@ -452,8 +470,16 @@ RESTORE_WORKER
   "$activation_boundary" "$script_dir/issue-recovery-target-credentials.sh" "$activation_kubectl" "$verifier" "$activation_workloads" \
   "$state" "$permit_digest" </dev/null 3>&- 9>&-); then
   remove_workspace || :
+  case "$worker_notice" in
+    flux_operator_rollout | flux_controller_readiness)
+      if ! record running "$worker_notice"; then
+        report operator_review_required
+        exit 1
+      fi
+      ;;
+  esac
   if [[ "$worker_notice" =~ ^(flux(_operator_rollout|_controller_readiness)?|openbao|platform_hold|activation_handoff|handoff_cleanup|checkpoint|mail_(inputs|media|image|storage|credential|workload|transfer|restore|finish|process))$ ]]; then
-    printf '{"status":"operator_review_required","generation_sha256":"%s","reason":"%s"}\n' "$generation" "$worker_notice" >&3
+    report_review_reason "$worker_notice"
   else
     report operator_review_required
   fi

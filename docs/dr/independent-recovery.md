@@ -52,7 +52,9 @@ The first held response from Flux can include `flux_operator_rollout` when
 the operator Deployment fails its rollout check, or `flux_controller_readiness`
 when the FluxInstance or its controller resources fail admission or readback.
 Inspect the matching resources through the approved operator session. A repeat
-digest request keeps the target held and returns the journal status.
+digest request keeps the target held and repeats the reason recorded in the
+journal. If only the running marker survives an interruption, the response
+indicates that operator review is required.
 
 The runner accepts only the digest, so an agent cannot choose a stage or
 set the provider approval flags. It uses the target lock for worker

@@ -12,7 +12,12 @@ refuse() {
 }
 report() { printf '{"status":"%s","generation_sha256":"%s"}\n' "$1" "$generation" >&3; }
 hold() {
-  report "$1"
+  local status=$1 reason=${2:-none}
+  if [[ "$status" == operator_review_required && "$reason" =~ ^(flux_operator_rollout|flux_controller_readiness)$ ]]; then
+    printf '{"status":"operator_review_required","generation_sha256":"%s","reason":"%s"}\n' "$generation" "$reason" >&3
+  else
+    report "$status"
+  fi
   exit 1
 }
 trap 'refuse runner_state' ERR
@@ -157,7 +162,12 @@ journal_status() {
     else
       select(.schema==1 and .cutover=="held" and (.deployments | type=="object") and
         (.status | IN("running","private_workloads_stopped")))
-    end | .status
+    end |
+    if $phase=="restore" and .status=="running" and
+      (.reason | IN("flux_operator_rollout","flux_controller_readiness")) and
+      keys==["generation_sha256","permit_sha256","reason","schema","status","target_id"]
+    then [.status,.reason] | join(" ")
+    else .status end
   ' "$file"
 }
 
@@ -190,11 +200,7 @@ run_worker() {
   if ((rc != 0)); then
     case "$status" in
       refused) refuse "$reason" ;;
-      operator_review_required)
-        if [[ "$reason" == none ]]; then hold "$status"; fi
-        printf '{"status":"operator_review_required","generation_sha256":"%s","reason":"%s"}\n' "$generation" "$reason" >&3
-        exit 1
-        ;;
+      operator_review_required) hold "$status" "$reason" ;;
       in_progress) hold "$status" ;;
     esac
   fi
@@ -212,7 +218,8 @@ if exists "$cold"; then
   bootstrap=target_staged
 fi
 
-restore=$(journal_status "$state/receipt.json" restore) || hold operator_review_required
+restore_entry=$(journal_status "$state/receipt.json" restore) || hold operator_review_required
+read -r restore restore_reason <<<"$restore_entry"
 if [[ "$restore" == absent ]] && exists "$state/restore-progress.json"; then hold operator_review_required; fi
 activation=$(journal_status "$state/activation-receipt.json" activation) || hold operator_review_required
 rollback=$(journal_status "$state/rollback-receipt.json" rollback) || hold operator_review_required
@@ -231,7 +238,8 @@ if approval rollback; then
   run_worker private_workloads_stopped "$root/run-private-recovery-workloads.sh" \
     "$trust" "$candidate" "$cutoff" "$media" "$runner" "$generation" --rollback-private
 fi
-[[ "$rollback" == absent && "$activation" != running && "$restore" != running ]] || hold operator_review_required
+[[ "$rollback" == absent && "$activation" != running && "$restore" != running ]] ||
+  hold operator_review_required "$restore_reason"
 if [[ "$activation" == private_workloads_ready ]]; then
   report "$activation"
   exit 0
