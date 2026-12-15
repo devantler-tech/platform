@@ -75,15 +75,14 @@ func recoverActualBudgetOffsite(ctx context.Context, c client, release string) (
 	if err != nil {
 		return "", err
 	}
-	expired, err := j.verifyActualBudgetOffsiteRecoverySource(ctx, c, source, release)
-	if err != nil {
+	if _, err := j.verifyActualBudgetOffsiteRecoverySource(ctx, c, source, release); err != nil {
 		return "", err
 	}
 	if !a.Retired && (a.Recovery == nil || !a.Recovery.Complete) {
 		if err := j.bindActualBudgetOffsiteRetirement(ctx, c, source, helper, assets); err != nil {
 			return "", err
 		}
-		expired, err = j.verifyActualBudgetOffsiteRecoverySource(ctx, c, source, release)
+		expired, err := j.verifyActualBudgetOffsiteRecoverySource(ctx, c, source, release)
 		if err != nil {
 			return "", err
 		}
