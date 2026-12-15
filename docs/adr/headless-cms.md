@@ -61,17 +61,33 @@ need to change.
 
 ✅ meets · ⚠️ partly, or with our own work · ❌ fails · — not assessed after a hard-filter failure.
 
-| Candidate | OSI licence | Popular and maintained | Simple to run and use | Cloud-native self-hosting | Fits our sites | Own logins, per-client isolation | Platform guardrails |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| **Payload** | ✅ MIT. SSO and some workflow features are a paid add-on we do not need | ✅ ~45k stars, ~1M npm downloads a week, weekly releases | ✅ one Next.js process plus Postgres; polished editor | ⚠️ no official image, so we build it; Postgres and S3 adapters | ✅ REST and GraphQL, framework-agnostic live preview, built-in localisation | ✅ built-in users and access control; one instance per client | ✅ our signed image; no exception expected |
-| **Strapi** | ⚠️ MIT except `ee/`; live preview, content history and SSO need paid plans | ✅ ~73k stars, weekly releases | ⚠️ documented host minimum of 2 GB, 4 GB recommended, which sizes a whole server with the build; Payload publishes no figure, so increment 2 measures both | ⚠️ no official image; Postgres; S3 provider | ✅ REST and GraphQL; free localisation | ✅ built-in users and roles; one instance per client | ✅ our signed image, as for Payload |
-| **Directus** | ❌ MSCL since v12 (June 2026), with enforced limits on the free tier | ✅ ~38k stars, monthly releases | ✅ | ✅ official amd64 and arm64 image | ✅ | ✅ | — |
-| **PocketBase** | ✅ MIT | ⚠️ ~61k stars, but pre-1.0 without a compatibility promise | ❌ its dashboard is for developers, not client editors | ❌ SQLite only, one instance, no official image | ⚠️ | ⚠️ | — |
-| **Pages CMS** | ✅ MIT | ❌ ~4k stars; no release since 2.1.8 (8 June 2026) | ✅ simple forms | ⚠️ Next.js plus Postgres; no official image | ✅ any framework; live after a rebuild | ✅ invited by email, sign in with a one-time code | ❌ its GitHub App needs repository Administration and Actions write; edits commit to protected branches |
-| **TinaCMS** (self-hosted) | ✅ Apache-2.0 | ✅ ~14k stars, several releases a month | ❌ a Node backend, MongoDB or Vercel KV, and a GitHub token | ❌ no Postgres adapter; media cannot stay in Git | ⚠️ Astro visual editing needs server rendering; SvelteKit not documented | ✅ username and password through Auth.js | ❌ commits with a personal access token to protected branches |
-| **Decap CMS** | ✅ MIT | ✅ ~19k stars, regular releases (3.17.1, 14 October 2026) | ✅ a static editor | ✅ static files plus an OAuth helper | ✅ any framework; live after a rebuild | ❌ Git accounts with push access, or Netlify Identity or paid Decap Turbo | ❌ edits commit to protected branches |
-| **Sveltia CMS** | ✅ MIT | ⚠️ ~3k stars; very frequent releases, but pre-1.0 with one maintainer | ✅ a static editor | ⚠️ static; its official OAuth helper runs only on Cloudflare Workers | ✅ any framework; live after a rebuild | ❌ Git accounts with write access | ❌ edits commit to protected branches |
-| **Keystatic** | ✅ MIT | ❌ ~2.5k stars; pre-1.0 and "experimental", months between releases | ⚠️ needs server routes in the site | ⚠️ | ⚠️ SvelteKit only through a community package | ❌ GitHub accounts, or the hosted Keystatic Cloud | ❌ edits commit to protected branches |
+### Licensing and operation
+
+| Candidate | OSI licence | Popular and maintained | Simple to run and use | Cloud-native self-hosting |
+| --- | --- | --- | --- | --- |
+| **Payload** | ✅ MIT. SSO and some workflow features are a paid add-on we do not need | ✅ ~45k stars, ~1M npm downloads a week, weekly releases | ✅ one Next.js process plus Postgres; polished editor | ⚠️ no official image, so we build it; Postgres and S3 adapters |
+| **Strapi** | ⚠️ MIT except `ee/`; live preview, content history and SSO need paid plans | ✅ ~73k stars, weekly releases | ⚠️ documented host minimum of 2 GB, 4 GB recommended, which sizes a whole server with the build; Payload publishes no figure, so increment 2 measures both | ⚠️ no official image; Postgres; S3 provider |
+| **Directus** | ❌ MSCL since v12 (June 2026), with enforced limits on the free tier | ✅ ~38k stars, monthly releases | ✅ | ✅ official amd64 and arm64 image |
+| **PocketBase** | ✅ MIT | ⚠️ ~61k stars, but pre-1.0 without a compatibility promise | ❌ its dashboard is for developers, not client editors | ❌ SQLite only, one instance, no official image |
+| **Pages CMS** | ✅ MIT | ❌ ~4k stars; no release since 2.1.8 (8 June 2026) | ✅ simple forms | ⚠️ Next.js plus Postgres; no official image |
+| **TinaCMS** (self-hosted) | ✅ Apache-2.0 | ✅ ~14k stars, several releases a month | ❌ a Node backend, MongoDB or Vercel KV, and a GitHub token | ❌ no Postgres adapter; media cannot stay in Git |
+| **Decap CMS** | ✅ MIT | ✅ ~19k stars, regular releases (3.17.1, 14 October 2026) | ✅ a static editor | ✅ static files plus an OAuth helper |
+| **Sveltia CMS** | ✅ MIT | ⚠️ ~3k stars; very frequent releases, but pre-1.0 with one maintainer | ✅ a static editor | ⚠️ static; its official OAuth helper runs only on Cloudflare Workers |
+| **Keystatic** | ✅ MIT | ❌ ~2.5k stars; pre-1.0 and "experimental", months between releases | ⚠️ needs server routes in the site | ⚠️ |
+
+### Integration and access
+
+| Candidate | Fits our sites | Own logins, per-client isolation | Platform guardrails |
+| --- | --- | --- | --- |
+| **Payload** | ✅ REST and GraphQL, framework-agnostic live preview, built-in localisation | ✅ built-in users and access control; one instance per client | ✅ our signed image; no exception expected |
+| **Strapi** | ✅ REST and GraphQL; free localisation | ✅ built-in users and roles; one instance per client | ✅ our signed image, as for Payload |
+| **Directus** | ✅ | ✅ | — |
+| **PocketBase** | ⚠️ | ⚠️ | — |
+| **Pages CMS** | ✅ any framework; live after a rebuild | ✅ invited by email, sign in with a one-time code | ❌ its GitHub App needs repository Administration and Actions write; edits commit to protected branches |
+| **TinaCMS** (self-hosted) | ⚠️ Astro visual editing needs server rendering; SvelteKit not documented | ✅ username and password through Auth.js | ❌ commits with a personal access token to protected branches |
+| **Decap CMS** | ✅ any framework; live after a rebuild | ❌ Git accounts with push access, or Netlify Identity or paid Decap Turbo | ❌ edits commit to protected branches |
+| **Sveltia CMS** | ✅ any framework; live after a rebuild | ❌ Git accounts with write access | ❌ edits commit to protected branches |
+| **Keystatic** | ⚠️ SvelteKit only through a community package | ❌ GitHub accounts, or the hosted Keystatic Cloud | ❌ edits commit to protected branches |
 
 ## Recommendation: Payload
 

@@ -69,6 +69,14 @@ object AgentTemplate openai-subscription | holds 'the template differs from the 
   .spec.modelConfig == {"name": "openai-subscription"} and (.spec | del(.modelConfig)) == ($api.spec | del(.modelConfig))
   and .spec.systemPromptFrom == {"name": "agent-context", "key": "system-prompt"}
 ' --argjson api "${api_template}"
+# Both templates use the same mounted OCI image. The Codex wrapper needs its
+# exact reference to locate and verify the installed role.
+plugin_oci="$(jq -er '.spec.plugins[0].source.oci' <<<"${api_template}")"
+# shellcheck disable=SC2016 # $plugin is a jq argument.
+shared Harness openai | holds 'the Codex harness must receive the shared OCI plugin reference' '
+  [.spec.env[] | select(.name == "LANE_PLUGIN_OCI")] ==
+    [{name: "LANE_PLUGIN_OCI", value: $plugin}]
+' --arg plugin "${plugin_oci}"
 # The plan's addresses, reached with the sign-in the run holds: the gateway adds nothing.
 # shellcheck disable=SC2016 # $store is a jq argument.
 object EgressPolicy openai-sign-in | holds 'the plan or its store is reached another way, or with a credential' \

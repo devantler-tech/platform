@@ -76,7 +76,7 @@ func TestPairedFixtureIdentityPlanUsesPrivateRouteAndRuntimeCredentials(t *testi
 		t.Fatal("expected a single unprivileged pod with the exact service selector")
 	}
 	app := containers[0].(object)
-	if str(app, "image") != "ghcr.io/zitadel/zitadel@sha256:1b30fea7ed88826dc0a98dacee4e2f2c8b05201fd26f5e4cb5386615b29f7638" ||
+	if str(app, "image") != "ghcr.io/zitadel/zitadel@sha256:0e7230f53b34ae65a846ab77eddf7c9ec804715de44076f133a09933b7b2659d" ||
 		value(app, "securityContext", "readOnlyRootFilesystem") != true ||
 		!reflect.DeepEqual(app["args"], []any{"start", "--tlsMode", "enabled", "--masterkeyFile", "/run/fixture-masterkey/masterkey"}) ||
 		value(app, "envFrom") != nil {

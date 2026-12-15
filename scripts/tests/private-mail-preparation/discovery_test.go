@@ -178,7 +178,7 @@ func TestMailDiscoveryCertificateIsTheOnlyOneTheGatewayReads(t *testing.T) {
 // the new id.
 func TestTheMTASTSRecordBelongsToTheDeclaredPolicy(t *testing.T) {
 	const (
-		id          = "2026112901"
+		id          = "2026121201"
 		policy      = `update("MtaSts", map[string]any{"mode": mtaStsMode, "maxAge": 7 * day, "mxHosts": map[string]bool{v.Hostname: true}}),`
 		host        = "--hostname=mail.devantler.tech"
 		enforceFlag = "--mta-sts-enforce"

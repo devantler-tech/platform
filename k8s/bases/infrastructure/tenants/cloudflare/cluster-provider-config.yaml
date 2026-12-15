@@ -1,0 +1,19 @@
+---
+# How provider-cloudflare signs in to the Cloudflare account: with the API token
+# in the cloudflare-provider-token Secret (external-secret.yaml). Whoever can
+# create the provider's managed resources can do whatever that token may do, so
+# only this tenant's namespace may use it: the provider refuses a managed
+# resource from any other namespace before it reads the token.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: ClusterProviderConfig
+metadata:
+  name: cloudflare
+spec:
+  allowedNamespaces:
+    - cloudflare
+  credentials:
+    source: Secret
+    secretRef:
+      namespace: cloudflare
+      name: cloudflare-provider-token
+      key: token

@@ -260,9 +260,6 @@ func released(volume object, oldClaim, oldVolume identity) bool {
 // quarantineCompletedJoin is a separate, non-resumable recovery. Its only
 // deletions are the bound completed Job and detached PVC, never any PV or peer.
 func quarantineCompletedJoin(ctx context.Context, c client, o options, g storageGuards, execute bool) error {
-	if o.diagnosePause && (execute || o.continuePause) {
-		return errors.New("pause diagnostic cannot share recovery execution")
-	}
 	if execute && o.continuePause && !observationID.MatchString(o.pauseObservation) {
 		return errors.New("owned-pause continuation requires a new first-run observation identity")
 	}
@@ -323,7 +320,7 @@ func quarantineCompletedJoin(ctx context.Context, c client, o options, g storage
 			previous[reconcile] = true
 		}
 	}
-	if !execute && !o.diagnosePause {
+	if !execute {
 		return nil
 	}
 	paused, marked := o.continuePause, false
@@ -385,13 +382,6 @@ func quarantineCompletedJoin(ctx context.Context, c client, o options, g storage
 	}
 	if _, err = completedJoinPlan(s, o, g); err != nil {
 		return err
-	}
-	ops := pausePatch(s.cluster, p.primary.name)
-	if o.diagnosePause {
-		// A dry-run response is an observation only. Return before setting pause
-		// ownership, waiting for acknowledgment or entering any cleanup path.
-		args := append(patchArgs("cluster", s.cluster), "--dry-run=server")
-		return c.write(ctx, args, ops)
 	}
 	pauseCtx, cancelPause := context.WithTimeout(ctx, clusterPatchDeadline)
 	defer cancelPause()

@@ -15,6 +15,15 @@ func TestFluxStagesWaitForEarlierPhases(t *testing.T) {
 					t.Errorf("missing required Flux stage flux-system/%s", name)
 				}
 			}
+			const operations = "flux-system/infrastructure-operations"
+			if direct, exists := dependencies[operations]; exists {
+				if fluxPrerequisites(dependencies, "flux-system/apps")[operations] {
+					t.Errorf("apps must reconcile while %s is unavailable", operations)
+				}
+				if len(direct) != 1 || direct[0] != "flux-system/infrastructure-services" {
+					t.Errorf("%s must wait for infrastructure-services", operations)
+				}
+			}
 
 			for stage, direct := range dependencies {
 				for _, dependency := range direct {
@@ -85,8 +94,8 @@ func renderedFluxStages(t *testing.T, cluster string) (map[string][]string, [4][
 
 		switch {
 		case name == "bootstrap-tests", name == "infrastructure-controllers-tests",
-			name == "infrastructure-tests", name == "apps-tests":
-			// Test stages have their own serving dependencies and gate no later phase.
+			name == "infrastructure-tests", name == "apps-tests", name == "infrastructure-operations":
+			// These stages depend on serving layers without gating later phases.
 		case name == "bootstrap" || strings.HasPrefix(name, "bootstrap-"):
 			phases[0] = append(phases[0], stage)
 		case name == "infrastructure-controllers":

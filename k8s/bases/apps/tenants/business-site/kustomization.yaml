@@ -10,6 +10,7 @@ resources:
   - certificate.yaml
   - reference-grant.yaml
   - service-account-stalwart-calendar.yaml
+  - service-account-stalwart-calendar-seed.yaml
   - secret-store-stalwart-calendar.yaml
   # The portal's database (business-site#302), platform-applied: CA and server
   # certificate, logins, the cluster, its backups, its CA in OpenBao and its

@@ -7,7 +7,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
-source "${root}/scripts/tests/lib/helm-pull.lib.sh"
+source "${root}/scripts/tests/lib/helm-pull.shlib"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/kubescape-placement.XXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
 

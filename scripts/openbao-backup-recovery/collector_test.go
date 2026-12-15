@@ -27,7 +27,12 @@ func TestIndependentSnapshotReadRequiresSignedFreshBoundedBytes(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	name := "openbao-" + now.Format("20060102-150405") + ".snap"
 	etag := `"` + strings.Repeat("a", 32) + `"`
-	base := fmt.Sprintf(`<ListBucketResult><Name>fixture-backups</Name><Prefix>openbao-snapshots/</Prefix><KeyCount>1</KeyCount><MaxKeys>256</MaxKeys><IsTruncated>false</IsTruncated><Contents><Key>openbao-snapshots/%s</Key><LastModified>%s</LastModified><ETag>%s</ETag><Size>8</Size></Contents></ListBucketResult>`, name, now.Format(time.RFC3339), etag)
+	oldest := now.Add(-14 * 24 * time.Hour)
+	object := `<Contents><Key>openbao-snapshots/openbao-%s.snap</Key><LastModified>%s</LastModified><ETag>%s</ETag><Size>8</Size></Contents>`
+	freshObject := fmt.Sprintf(object, now.Format("20060102-150405"), now.Format(time.RFC3339), etag)
+	// Copying an old backup today must not make its contents count as fresh.
+	copiedOldObject := fmt.Sprintf(object, oldest.Format("20060102-150405"), now.Format(time.RFC3339), etag)
+	base := "<ListBucketResult><Name>fixture-backups</Name><Prefix>openbao-snapshots/</Prefix><KeyCount>2</KeyCount><MaxKeys>256</MaxKeys><IsTruncated>false</IsTruncated>" + freshObject + copiedOldObject + "</ListBucketResult>"
 	for _, tc := range []string{"matching", "truncated", "wrong-prefix", "duplicate", "old", "wrong-size", "changed-object", "redirect", "oversized", "trailing-xml", "close-failure"} {
 		t.Run(tc, func(t *testing.T) {
 			listing := base
@@ -42,7 +47,8 @@ func TestIndependentSnapshotReadRequiresSignedFreshBoundedBytes(t *testing.T) {
 			case "wrong-prefix":
 				listing = strings.ReplaceAll(listing, "openbao-snapshots/", "other/")
 			case "duplicate":
-				listing = strings.Replace(listing, "</ListBucketResult>", listing[strings.Index(listing, "<Contents>"):strings.Index(listing, "</Contents>")+len("</Contents>")]+"</ListBucketResult>", 1)
+				listing = strings.Replace(listing, "<KeyCount>2", "<KeyCount>3", 1)
+				listing = strings.Replace(listing, "</ListBucketResult>", freshObject+"</ListBucketResult>", 1)
 			case "old":
 				listing = strings.ReplaceAll(listing, now.Format(time.RFC3339), now.Add(-48*time.Hour).Format(time.RFC3339))
 			case "wrong-size":
@@ -87,14 +93,14 @@ func TestIndependentSnapshotReadRequiresSignedFreshBoundedBytes(t *testing.T) {
 				return &http.Response{StatusCode: status, Header: h, Body: body, ContentLength: n, Request: r}, nil
 			})}
 			target := target{Endpoint: "https://" + strings.Repeat("c", 32) + ".r2.cloudflarestorage.com", Bucket: "fixture-backups", AccessKey: strings.Repeat("d", 32), SecretKey: strings.Repeat("e", 64)}
-			b, err := downloadSnapshot(context.Background(), client, target, now.Add(-time.Minute), now.Add(time.Minute))
+			b, inventory, err := downloadSnapshot(context.Background(), client, target, now.Add(-time.Minute), now.Add(time.Minute))
 			if (err == nil) != (tc == "matching") || (err == nil && !bytes.Equal(b, []byte("snapshot"))) {
 				t.Fatal("incorrect independent snapshot verdict")
 			}
-			if tc == "matching" && gets != 1 {
-				t.Fatal("did not download the actual object")
+			if tc == "matching" && (gets != 1 || inventory.count != 2 || !inventory.oldest.Equal(oldest)) {
+				t.Fatal("did not download the newest object and report the oldest backup time")
 			}
-			if tc != "matching" && len(b) != 0 {
+			if tc != "matching" && (len(b) != 0 || inventory != (snapshotInventory{})) {
 				t.Fatal("refused input exposed partial content")
 			}
 		})

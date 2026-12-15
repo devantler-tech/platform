@@ -23,7 +23,7 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
-source "${repo_root}/scripts/tests/lib/helm-pull.lib.sh"
+source "${repo_root}/scripts/tests/lib/helm-pull.shlib"
 policy="${repo_root}/k8s/bases/infrastructure/cluster-policies/best-practices/audit-privileged-rbac.yaml"
 overlays=(
   "${repo_root}/k8s/providers/hetzner/infrastructure/controllers"

@@ -1,0 +1,17 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-explicit-dns-records-cloudflare-zone-partial-apex
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-explicit-dns-records.yaml
+resources:
+  - resources.yaml
+variables: ../restrict-explicit-dns-records-create/values.yaml
+results:
+  # Only one apex record set dropped is neither approved list.
+  - policy: restrict-explicit-dns-records
+    resources:
+      - cloudflare/zone
+    kind: DNSEndpoint
+    result: fail

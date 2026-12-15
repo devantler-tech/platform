@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPairedFixtureJournalProjectionsBindArchivedCustomerAndSeparateCredentials(t *testing.T) {
@@ -78,6 +79,63 @@ func TestPairedFixtureJournalRefusesUnboundInputsWithoutWritingFiles(t *testing.
 	}
 }
 
+func TestPairedFixtureJournalProjectsTheMatchingRunSessions(t *testing.T) {
+	archives, runner, receipt, custody, scope := fixtureJournalProjectionInputs(t)
+	useFixtureJournalSessions(&custody, receipt.Run)
+	if err := writePairedFixtureJournalInputs(archives, runner, receipt, custody, scope); err != nil {
+		t.Fatal(err)
+	}
+	var writer pairedFixtureJournalWriteInput
+	var reader fixtureReplayJournal
+	readFixtureJournalProjection(t, runner, fixtureWriterJournalFile, &writer)
+	readFixtureJournalProjection(t, runner, fixtureReplayJournalFile, &reader)
+	if writer.Journal.SessionToken != custody.Writer.SessionToken || !writer.Journal.ExpiresAt.Equal(custody.Writer.ExpiresAt) ||
+		reader.SessionToken != custody.Reader.SessionToken || !reader.ExpiresAt.Equal(custody.Reader.ExpiresAt) {
+		t.Fatal("the session was omitted or passed to the wrong projection")
+	}
+}
+
+func TestPairedFixtureJournalRejectsIncompleteExpiredAndForeignSessions(t *testing.T) {
+	for _, trial := range []struct {
+		name   string
+		change func(*pairedFixtureJournalCustody)
+	}{
+		{"missing run", func(c *pairedFixtureJournalCustody) { c.Run = "" }},
+		{"foreign run", func(c *pairedFixtureJournalCustody) { c.Run = "7633" }},
+		{"missing expiry", func(c *pairedFixtureJournalCustody) { c.Writer.ExpiresAt = time.Time{} }},
+		{"missing token", func(c *pairedFixtureJournalCustody) { c.Reader.SessionToken = "" }},
+		{"mixed credentials", func(c *pairedFixtureJournalCustody) {
+			c.Writer.SessionToken = ""
+			c.Writer.ExpiresAt = time.Time{}
+		}},
+		{"expired", func(c *pairedFixtureJournalCustody) { c.Reader.ExpiresAt = time.Now().Add(-time.Minute) }},
+		{"unbounded lifetime", func(c *pairedFixtureJournalCustody) { c.Writer.ExpiresAt = time.Now().Add(2 * time.Hour) }},
+		{"shared session", func(c *pairedFixtureJournalCustody) { c.Reader.SessionToken = c.Writer.SessionToken }},
+		{"unsafe session", func(c *pairedFixtureJournalCustody) { c.Reader.SessionToken = "line\nbreak" }},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			archives, runner, receipt, custody, scope := fixtureJournalProjectionInputs(t)
+			useFixtureJournalSessions(&custody, receipt.Run)
+			trial.change(&custody)
+			if err := writePairedFixtureJournalInputs(archives, runner, receipt, custody, scope); err == nil {
+				t.Fatal("an invalid session was accepted")
+			}
+			for _, name := range []string{fixtureWriterJournalFile, fixtureReplayJournalFile, fixtureJournalControlFile} {
+				if _, err := runner.Stat(name); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("an invalid session changed the runner projection files")
+				}
+			}
+		})
+	}
+}
+
+func useFixtureJournalSessions(custody *pairedFixtureJournalCustody, run string) {
+	custody.Run = run
+	expiry := time.Now().UTC().Add(20 * time.Minute)
+	custody.Writer.SessionToken, custody.Writer.ExpiresAt = "fictional-writer-session", expiry
+	custody.Reader.SessionToken, custody.Reader.ExpiresAt = "fictional-reader-session", expiry
+}
+
 func TestPairedFixtureJournalDoesNotReplaceAnExistingReaderProjection(t *testing.T) {
 	archives, runner, receipt, custody, scope := fixtureJournalProjectionInputs(t)
 	if err := runner.WriteFile(fixtureReplayJournalFile, []byte(`"existing"`), 0600); err != nil {
@@ -132,7 +190,7 @@ func TestPairedFixtureJournalCustodyRequiresTheApprovedBucketAndNamedSecret(t *t
 				}
 				return returnedSecret, nil
 			}}
-			got, err := k.readPairedFixtureJournalCustody(trial.scope, trial.control)
+			got, err := k.readPairedFixtureJournalCustody("5678", trial.scope, trial.control)
 			if (err == nil) != trial.want || (trial.want && got != custody) {
 				t.Fatal("the credential was not confined to the registered journal")
 			}

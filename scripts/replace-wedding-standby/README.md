@@ -64,8 +64,8 @@ current main. Cluster patches re-read the exact Cluster after the other evidence
 is gathered and revalidate its recovery predicates before using that final UID
 and resource version. Concurrent status updates during earlier inventory reads
 do not weaken those conditional tests; a change after the final read still rejects
-that request without persisting it. The protected completed-join and diagnostic paths resolve
-their existing selected certificate context once, then use a persistent, fixed-path
+that request without persisting it. The protected completed-join path resolves
+its selected certificate context once, then uses a persistent, fixed-path
 Cluster connection for the final GET and PATCH. This removes subprocess discovery
 and kubectl patch's additional target GET without changing any precondition.
 Default OIDC planning and other resource operations still use kubectl. Unsupported
@@ -74,9 +74,9 @@ CA verification and any configured TLS server name remain required. Credential
 output is bounded in memory and is never printed or persisted.
 
 The Cluster connection uses HTTP/1 and a non-replayable PATCH body, refuses
-redirects, and retains the explicit repair field manager and server-side dry-run
-query. Throttling and lost responses grant no retry. A shorter request window
-does not guarantee acceptance during concurrent status updates or identify the
+redirects, and retains the explicit repair field manager. Throttling and lost
+responses grant no retry. A shorter request window does not guarantee
+acceptance during concurrent status updates or identify the
 cause of an earlier rejection. HTTP 422 responses are read only in bounded memory
 and classified by their verified Kubernetes Status envelope: `SERVER_INVALID_NO_CAUSES`
 or `SERVER_INVALID_WITH_CAUSES`. Neither category identifies a failed predicate.
@@ -111,7 +111,7 @@ The initial completed-join mode still rejects any existing pause. If an approved
 attempt stops after pausing but before storage cleanup, a **new** first-main
 dispatch may use `continue-owned-pause-retain-volume` only after fresh inspection
 and separate maintainer approval. This selects `--continue-owned-pause`; it cannot
-share the diagnostic or earlier fenced modes or reuse the initial confirmation.
+share earlier fenced modes or reuse the initial confirmation.
 The read-only OIDC plan can select that flag with the same five current identities.
 
 This mode requires the disabled pause to be exclusively owned by
@@ -139,27 +139,6 @@ that run's marker and its owned pause. All existing storage, consumer, peer,
 backup, request-bound and two-separated-healthy-sample checks remain in force.
 An existing marker, failed read or uncertain request outcome stops this new
 attempt. It does not grant a retry or automatic cleanup.
-
-## Non-persisting pause diagnostic
-
-A rejected first pause request can be examined only through the separately
-confirmed `Diagnose Wedding Pause` workflow. Its first current-main dispatch
-requires `dry-run-retained-wedding-pause`, the same five object identities, the
-`prod` environment and the existing deployment lock. It uses the same source,
-retained-storage, backup, healthy-peer and operator guards, then submits exactly
-the recovery's first conditional pause patch with `--dry-run=server`.
-
-[Server-side dry-run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run)
-runs request validation and compatible admission without persisting the request.
-The command returns immediately after that one request, even when it fails. It
-does not await a pause acknowledgment, fence an instance, delete a Job or claim,
-resume reconciliation or perform a cleanup write. It cannot combine with
-execution, proof or continuation flags and cannot reuse a recovery confirmation.
-
-A successful diagnostic proves only that its bound request was accepted at that
-observation. It does not prove that the failed recovery had the same cause, that
-a later write would pass, or that recovery is authorized. Publishing this
-workflow does not authorize dispatching it; obtain separate diagnostic approval.
 
 ## Initial failed-Pod procedure
 

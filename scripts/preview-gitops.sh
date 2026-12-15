@@ -33,8 +33,8 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 
-# shellcheck source=scripts/flux-render.lib.sh
-source "$script_dir/flux-render.lib.sh"
+# shellcheck source=scripts/flux-render.shlib
+source "$script_dir/flux-render.shlib"
 
 snapshot() {
   local tree=$1 output=$2 work=$3

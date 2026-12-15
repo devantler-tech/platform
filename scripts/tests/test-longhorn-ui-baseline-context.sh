@@ -5,7 +5,7 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
-source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
+source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
 scratch="$(mktemp -d)"
 trap 'rm -rf "${scratch}"' EXIT
 release_dir="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/longhorn"
