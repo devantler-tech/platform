@@ -308,23 +308,22 @@ jobs:
           ghcr-token: ${{ github.token }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
 
-      - name: 🔁 Trigger Flux reconciliation
-        id: reconcile
-        run: ./scripts/run-ksail-prod.sh workload reconcile
-        env:
-          GITHUB_ACTOR: ${{ github.actor }}
-          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+      - name: 🔁 Request the new Flux source artifact
+        # Flux applies the new revision through its dependency graph. The
+        # full KSail wait belongs after recovery, since app readiness can
+        # require the data restored below.
+        id: trigger_flux
+        run: |
+          kubectl --context admin@prod -n flux-system annotate \
+            ocirepository.source.toolkit.fluxcd.io/flux-system \
+            --overwrite --field-manager=flux-client-side-apply \
+            "reconcile.fluxcd.io/requestedAt=dr-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
       - name: ⏳ Wait for the newly published Flux revision
         id: wait_flux_revision
         env:
           PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
         run: ./scripts/wait-for-platform-flux-revision.sh "${PLATFORM_MANIFEST_DIGEST}"
-
-      - name: ⏳ Wait for Flux to settle on an empty rebuild
-        id: wait_flux
-        if: ${{ !inputs.restore }}
-        run: bash scripts/wait-for-dr-flux-ready.sh
 
       - name: ⏳ Wait for OpenBao bootstrap before restoring data
         if: ${{ inputs.restore }}
@@ -745,9 +744,15 @@ jobs:
         timeout-minutes: 90
         run: bash scripts/dr-restore-umami.sh restore
 
-      - name: ⏳ Wait for Flux after restoring Umami
-        id: wait_restored_flux
-        if: ${{ inputs.restore && steps.restore_umami.outcome == 'success' }}
+      - name: 🔁 Reconcile all Flux workloads
+        id: reconcile
+        run: ./scripts/run-ksail-prod.sh workload reconcile
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+
+      - name: ⏳ Verify final Flux readiness
+        id: wait_flux
         run: bash scripts/wait-for-dr-flux-ready.sh
 
       - name: 🧢 Cap the Talos-bootstrapped CoreDNS
@@ -771,7 +776,7 @@ jobs:
         run: kubectl --context admin@prod patch deployment longhorn-ui --namespace longhorn-system --type json --patch "${LONGHORN_UI_BASELINE_PROOF_PATCH}"
 
       - name: 🛡️ Reassert or release the Cilium rollout gate
-        if: always() && (steps.wait_flux.outcome == 'success' || steps.wait_restored_flux.outcome == 'success')
+        if: always() && steps.wait_flux.outcome == 'success'
         env:
           CILIUM_ROLLOUT_REVISION_READY: ${{ steps.wait_flux_revision.outcome == 'success' }}
         run: ./scripts/guard-cilium-homogeneous-device-rollout.sh --after-deploy
