@@ -330,9 +330,10 @@ func probeFailure(ctx context.Context, kube dynamic.Interface, job *unstructured
 }
 
 func providerFailureMessage(provider, output string) error {
+	message := strings.TrimSuffix(output, "\n")
 	if provider == companyStripeProvider {
 		const prefix = "could not verify company Stripe Test mode: "
-		switch strings.TrimSuffix(output, "\n") {
+		switch message {
 		case prefix + "credential projection unavailable":
 			return fmt.Errorf("%w: credential projection unavailable", errProviderCheckFailed)
 		case prefix + "restricted test key rejected":
@@ -346,9 +347,24 @@ func providerFailureMessage(provider, output string) error {
 	banner := google
 	if provider == "icloud" {
 		banner = "could not verify iCloud Calendar free/busy: "
+		// Only return fixed iCloud verifier verdicts. The underlying error may contain private data.
+		for _, verdict := range [...]string{
+			"availability endpoint resolution failed",
+			"availability connection failed",
+			"availability access refused",
+			"availability report unsupported",
+			"availability report rejected",
+			"availability response unreadable",
+			"availability response invalid",
+			"expected busy interval absent",
+		} {
+			if message == banner+verdict {
+				return fmt.Errorf("%w: %s", errProviderCheckFailed, verdict)
+			}
+		}
 	}
 	// Match the complete verifier verdict. Never forward log content verbatim.
-	switch strings.TrimSuffix(output, "\n") {
+	switch message {
 	case banner + "credential projection unavailable":
 		return fmt.Errorf("%w: credential projection unavailable", errProviderCheckFailed)
 	case banner + "calendar configuration rejected":
@@ -362,10 +378,6 @@ func providerFailureMessage(provider, output string) error {
 	case google + "service-account key rejected":
 		if provider == "google" {
 			return fmt.Errorf("%w: service-account key rejected", errProviderCheckFailed)
-		}
-	case "could not verify iCloud Calendar free/busy: expected busy interval absent":
-		if provider == "icloud" {
-			return fmt.Errorf("%w: expected busy interval absent", errProviderCheckFailed)
 		}
 	}
 	return errProviderCheckFailed

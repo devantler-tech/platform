@@ -87,6 +87,7 @@ func testProbeResources(t *testing.T, provider string) {
 	switch provider {
 	case "icloud":
 		diagnosticPrefix = "could not verify iCloud Calendar free/busy: "
+		detail = "availability access refused"
 	case "company-stripe-test":
 		operation = provider
 		diagnosticPrefix = "could not verify company Stripe Test mode: "
@@ -344,6 +345,44 @@ func TestGoogleCredentialFailureReportsOnlyAnExactFieldVerdict(t *testing.T) {
 			err := providerFailureMessage(trial.provider, trial.log)
 			if !errors.Is(err, errProviderCheckFailed) || err.Error() != trial.want {
 				t.Fatal("wrong protected calendar failure verdict")
+			}
+		})
+	}
+}
+
+func TestICloudFailureReportsOnlyExactProviderVerdicts(t *testing.T) {
+	const prefix = "could not verify iCloud Calendar free/busy: "
+	const generic = "portal provider check failed"
+	for _, verdict := range []string{
+		"availability endpoint resolution failed",
+		"availability connection failed",
+		"availability access refused",
+		"availability report unsupported",
+		"availability report rejected",
+		"availability response unreadable",
+		"availability response invalid",
+		"expected busy interval absent",
+		"availability query failed",
+	} {
+		t.Run(verdict, func(t *testing.T) {
+			err := providerFailureMessage("icloud", prefix+verdict+"\n")
+			if !errors.Is(err, errProviderCheckFailed) || err.Error() != generic+": "+verdict {
+				t.Fatal("wrong protected iCloud failure verdict")
+			}
+		})
+	}
+	for _, trial := range []struct {
+		name, provider, log string
+	}{
+		{"another provider", "google", prefix + "availability access refused\n"},
+		{"altered provider prefix", "icloud", "could not verify Google Calendar free/busy: availability access refused\n"},
+		{"extended verdict", "icloud", prefix + "availability access refused: private fixture value\n"},
+		{"additional line", "icloud", prefix + "availability access refused\nprivate fixture value\n"},
+		{"unknown verdict", "icloud", prefix + "private fixture value\n"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			if err := providerFailureMessage(trial.provider, trial.log); err != errProviderCheckFailed {
+				t.Fatal("unexpected output escaped the protected iCloud failure verdict")
 			}
 		})
 	}
