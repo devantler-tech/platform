@@ -180,6 +180,34 @@ export LONGHORN_V2_CONFIRM="backup-v2-database-stream:substrate-db:$rustfs_diges
 must_refuse "database backup on an unreviewed host"
 unset LONGHORN_V2_DATABASE
 
+export LONGHORN_V2_OPERATION=observe-retained-v2-capacity LONGHORN_V2_NODE=temporary-v2-1
+export LONGHORN_V2_CONFIRM=observe-retained-v2-capacity:temporary-v2-1
+[[ "$(select_source)" == "$current" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+printf 'PASS: retained disk observation follows an unrelated signed change\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+export LONGHORN_V2_NODE=temporary-v2-2
+must_refuse "retained disk observation for a different node binding"
+export LONGHORN_V2_NODE=temporary-v2-1 LONGHORN_V2_DATABASE=kagent-db
+must_refuse "retained disk observation with an unrelated database"
+unset LONGHORN_V2_DATABASE
+export LONGHORN_V2_CONFIRM=register-retained-v2-capacity:temporary-v2-1
+must_refuse "retained disk observation with the registration confirmation"
+export LONGHORN_V2_OPERATION=register-retained-v2-capacity
+must_refuse "retained disk registration rebinding"
+export LONGHORN_V2_OPERATION=inventory-v1-runtime LONGHORN_V2_CONFIRM=inventory-v1-runtime
+must_refuse "a V1 inventory with a retained disk node selector"
+export LONGHORN_V2_OPERATION=observe-retained-v2-capacity LONGHORN_V2_CONFIRM=observe-retained-v2-capacity:temporary-v2-1
+mkdir -p "$upstream/talos/workers"
+printf 'changed retained worker layout\n' >"$upstream/talos/workers/storage.yaml"
+git -C "$upstream" add -- talos/workers/storage.yaml
+git -C "$upstream" commit -qm change-retained-worker-layout
+must_refuse "retained disk observation after a Talos worker layout change"
+git -C "$upstream" rm -q -- talos/workers/storage.yaml
+git -C "$upstream" commit -qm restore-retained-worker-layout
+unset LONGHORN_V2_NODE
+current="$(git -C "$upstream" rev-parse HEAD)"
+
 export LONGHORN_V2_OPERATION=observe-cnpg-proof-retirement LONGHORN_V2_DATABASE=customer-identity-db
 export LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:customer-identity-db
 [[ "$(select_source)" == "$current" ]]
