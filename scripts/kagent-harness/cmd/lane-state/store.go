@@ -205,15 +205,26 @@ func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease
 	if err := lease.validate(response, leaseTime); err != nil {
 		return nil, err
 	}
-	// The store has confirmed the lease as this run's. A run that cannot use it
-	// gives it back, so it does not keep the role's later runs out for the
-	// lease's length.
+	// A run that cannot use the lease gives it back, so it does not keep the
+	// role's later runs out for the lease's length.
 	if err := lease.awaitSafeToken(ctx, number, clock); err != nil {
 		release, cancelRelease := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancelRelease()
-		return nil, errors.Join(err, lease.unlock(release))
+		return nil, errors.Join(err, lease.releaseIfStillOwned(release))
 	}
 	return lease, nil
+}
+
+// releaseIfStillOwned releases the lease only once the store has just confirmed
+// that this run still owns it. UNLOCK matches the token alone, and a restart
+// during the token-safety wait can issue the same token to another run, whose
+// lease an unconfirmed UNLOCK would end. A lease it cannot confirm is kept and
+// expires on its own.
+func (l *stateLease) releaseIfStillOwned(ctx context.Context) error {
+	if _, err := l.refresh(ctx, leaseTime); err != nil {
+		return fmt.Errorf("kept the lease, whose ownership the store did not confirm: %w", err)
+	}
+	return l.unlock(ctx)
 }
 
 // awaitSafeToken waits until the lease's numeric token cannot also name a lease

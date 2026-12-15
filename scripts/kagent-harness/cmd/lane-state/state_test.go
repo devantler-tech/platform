@@ -334,17 +334,31 @@ func TestLeaseDeadlineBoundsARequestInFlight(t *testing.T) {
 }
 
 // A run that holds a lease it cannot use gives the lease back, so the role's
-// next run does not wait out the lease's four hours.
+// next run does not wait out the lease's four hours. It releases only a lease
+// the store still confirms as its own: a token the store reissued to another
+// run during the wait is left alone.
 func TestALeaseThatCannotBeUsedIsReleased(t *testing.T) {
-	for name, ahead := range map[string]time.Duration{
-		"token too far ahead":         20 * time.Minute,
-		"cancelled while token waits": 2 * time.Minute,
+	for name, test := range map[string]struct {
+		ahead    time.Duration
+		reissued bool
+	}{
+		"token too far ahead":           {ahead: 20 * time.Minute},
+		"cancelled while token waits":   {ahead: 2 * time.Minute},
+		"token reissued while it waits": {ahead: 2 * time.Minute, reissued: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := newTestStore(t)
-			store.token = fmt.Sprintf("<%d>", time.Now().Add(ahead).Unix())
+			store.token = fmt.Sprintf("<%d>", time.Now().Add(test.ahead).Unix())
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			if test.reissued {
+				reissue := time.AfterFunc(100*time.Millisecond, func() {
+					store.mu.Lock()
+					defer store.mu.Unlock()
+					store.owner = "lane-another-run"
+				})
+				defer reissue.Stop()
+			}
 			stop := time.AfterFunc(200*time.Millisecond, cancel)
 			defer stop.Stop()
 
@@ -360,6 +374,12 @@ func TestALeaseThatCannotBeUsedIsReleased(t *testing.T) {
 			defer store.mu.Unlock()
 			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
 				t.Errorf("the agent started on a lease it could not use: %v", statErr)
+			}
+			if test.reissued {
+				if !store.locked || store.releases != 0 || store.owner != "lane-another-run" {
+					t.Errorf("locked=%t releases=%d owner=%s, want the other run's lease kept (%v)", store.locked, store.releases, store.owner, err)
+				}
+				return
 			}
 			if store.locked || store.releases != 1 {
 				t.Errorf("locked=%t releases=%d, want the lease released once (%v)", store.locked, store.releases, err)
