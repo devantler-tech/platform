@@ -132,21 +132,21 @@ func TestDriftCheckDeclaresWhatTheSetupDeclares(t *testing.T) {
 	service := object(t, objects, "Service", "private-mail-management")
 	if mapping(t, service["metadata"])["namespace"] != "private-mail" || !reflect.DeepEqual(service["spec"], map[string]any{
 		"type": "ClusterIP", "selector": map[string]any{"app": "private-mail"},
-		"ports": []any{map[string]any{"name": "management", "port": 8080, "targetPort": "management"}},
+		"ports": []any{map[string]any{"name": "management", "port": 8080, "targetPort": "drift-proxy"}},
 	}) {
-		t.Fatalf("the management Service must lead to the server's management port, and only there: %v", service["spec"])
+		t.Fatalf("the management Service must lead to the private drift proxy: %v", service["spec"])
 	}
 	if !reflect.DeepEqual(check["command"], []any{
 		"/usr/local/bin/private-mail-bootstrap", "check", "--url=http://$(PRIVATE_MAIL_MANAGEMENT_SERVICE_HOST):8080", "--api-key",
 	}) || pod["enableServiceLinks"] != true {
 		t.Fatalf("the check must run the read-only subcommand against the management Service, got %v", check["command"])
 	}
-	for _, port := range sequence(t, mailContainer(t, objects, "containers", "private-mail")["ports"]) {
-		if named := mapping(t, port); named["name"] == "management" && named["containerPort"] == 8080 {
+	for _, port := range sequence(t, mailContainer(t, objects, "containers", "client-proxy")["ports"]) {
+		if named := mapping(t, port); named["name"] == "drift-proxy" && named["containerPort"] == 8082 {
 			return
 		}
 	}
-	t.Fatal("the server's management port is not 8080, which the network policy admits")
+	t.Fatal("the drift proxy must listen on the port the network policy admits")
 }
 
 // Another image would compare the server with another version's plan.
@@ -247,7 +247,7 @@ func TestDriftCheckKeyUsesOneNamespacedStore(t *testing.T) {
 	}
 }
 
-// Only the check's pods may reach the management port, and they may reach nothing
+// Only the check's pods may reach the private proxy, and they may reach nothing
 // else. The expected rules are whole, so that an added peer, port or rule, or a
 // dropped deny, is a failure.
 func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
@@ -296,13 +296,13 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 
 	if want := map[string]any{
 		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": driftCheck}},
-		"egress":           []any{map[string]any{"toEndpoints": pods("private-mail"), "toPorts": tcp("8080")}},
+		"egress":           []any{map[string]any{"toEndpoints": pods("private-mail"), "toPorts": tcp("8082")}},
 		"egressDeny": []any{
 			map[string]any{"toEntities": notPods},
 			map[string]any{"toEndpoints": []any{otherNamespaces}},
 		},
 	}; !reflect.DeepEqual(policies[driftCheck], want) {
-		t.Fatalf("the check may reach the management port and nothing else, not even DNS\n got: %v\nwant: %v", policies[driftCheck], want)
+		t.Fatalf("the check may reach only the private proxy\n got: %v\nwant: %v", policies[driftCheck], want)
 	}
 
 	server := policies["private-mail"]
@@ -311,22 +311,22 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	}
 	if want := append(webIngress("8081"),
 		map[string]any{"fromCIDR": []any{"10.0.1.250/32"}, "toPorts": tcp("1025", "1587", "1465", "1993")},
-		map[string]any{"fromEndpoints": pods(driftCheck), "toPorts": tcp("8080")},
+		map[string]any{"fromEndpoints": pods(driftCheck), "toPorts": tcp("8082")},
 	); !reflect.DeepEqual(server["ingress"], want) {
-		t.Fatalf("only the check's pods may reach the management port, and nothing else may be admitted\n got: %v\nwant: %v", server["ingress"], want)
+		t.Fatalf("only check pods may reach the private proxy\n got: %v\nwant: %v", server["ingress"], want)
 	}
 	// Without its denies the port is open to the node's own processes, which
 	// Cilium always admits, and to whatever a namespace-wide policy grants.
 	if want := []any{
-		map[string]any{"fromEntities": []any{"all"}, "toPorts": tcp("18080", "18081")},
-		map[string]any{"fromEntities": notPods, "toPorts": tcp("8080")},
+		map[string]any{"fromEntities": []any{"all"}, "toPorts": tcp("8080", "18080", "18081")},
+		map[string]any{"fromEntities": notPods, "toPorts": tcp("8082")},
 		map[string]any{"fromEndpoints": []any{
 			otherNamespaces,
 			map[string]any{
 				"matchLabels":      map[string]any{"k8s:io.kubernetes.pod.namespace": "private-mail"},
 				"matchExpressions": notIn("k8s:app", driftCheck),
 			},
-		}, "toPorts": tcp("8080")},
+		}, "toPorts": tcp("8082")},
 	}; !reflect.DeepEqual(server["ingressDeny"], want) {
 		t.Fatalf("every source but the check's pods must stay denied\n got: %v\nwant: %v", server["ingressDeny"], want)
 	}

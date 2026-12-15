@@ -54,6 +54,27 @@ configMapGenerator:
             }
           }
         }
+        http://:8082 {
+          # Only the drift check's Cilium identity can reach this listener.
+          # Stalwart receives these calls on loopback and still verifies the API key.
+          @drift expression `
+            (method('POST') && path('/jmap') && {header.Authorization}.matches('^Bearer API_[A-Za-z0-9_-]+$')) ||
+            (method('GET') && path_regexp('^/api/discover/mail-sso-probe@[A-Za-z0-9.-]+$'))
+          `
+          route {
+            reverse_proxy @drift http://127.0.0.1:8080 {
+              header_up -Forwarded
+              header_up -X-Forwarded-For
+              header_up -X-Real-IP
+              transport http {
+                dial_timeout 1s
+                response_header_timeout 10s
+                network_proxy none
+              }
+            }
+            respond 404
+          }
+        }
 # The adapter uses the same signed bootstrap publication as the native process.
 # Inheriting a parent image transformer alone does not pin a newly added sidecar.
 replacements:
