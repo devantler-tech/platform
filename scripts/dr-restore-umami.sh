@@ -117,7 +117,7 @@ backup="$(jq -er .backup "$work/source")"
 jq -n --arg name "$recovered" --arg namespace "$namespace" '{
   apiVersion:"cilium.io/v2",kind:"CiliumNetworkPolicy",metadata:{name:$name,namespace:$namespace},
   spec:{endpointSelector:{matchLabels:{"cnpg.io/cluster":$name}},
-    ingressDeny:[{fromEndpoints:[{matchLabels:{"k8s:io.kubernetes.pod.namespace":$namespace}}]}],
+    ingressDeny:[{fromEntities:["all"],toPorts:[{ports:[{port:"5432",protocol:"TCP"}]}]}],
     egressDeny:[{toEndpoints:[{matchLabels:{"k8s:io.kubernetes.pod.namespace":$namespace}}]}]}
 }' | k create -f - -o jsonpath='{.metadata.uid}' >"$work/isolation-uid"
 "$work/restore" cluster "$DR_RECOVERY_CUTOFF" "$run_id" "$server" "$backup" <"$work/observation" |
