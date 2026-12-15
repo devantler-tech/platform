@@ -292,41 +292,41 @@ for event in pull_request merge_group; do
 done
 echo 'PASS: all eleven manifest regressions run once and selected non-success outcomes are refused'
 
-jq -e --arg selection "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository" '
-  .jobs["validate-go-project"] as $job |
-  ($job.if == $selection) and
-  ($job.uses | test("^devantler-tech/\\.github/\\.github/workflows/validate-go-project\\.yaml@[0-9a-f]{40}( |$)")) and
-  ($job.with == {"apply-signed-fixes": false, "enable-test-parallelism": true, "test-parallelism": 8}) and
-  ($job.permissions.contents == "read") and
-  (($job["continue-on-error"] // false) == false) and
-  (.jobs["ci-required-checks"].needs | index("validate-go-project") != null)
+jq -e '
+  all(.jobs[]; ((.uses // "") | contains("/validate-go-project.yaml@") | not)) and
+  (.jobs["ci-required-checks"].needs | index("validate-go-regressions") != null) and
+  (.jobs["deploy-prod"].needs | index("validate-go-regressions") != null)
 ' "${work}/workflow.json" >/dev/null
-go_step="$(jq -c '[.steps[] | select(.name == "🧪 Require the organization Go workflow on same-repository pull requests")]' <<<"${gate}")"
-jq -e 'length == 1 and .[0].env == {
-  EVENT_NAME: "${{ github.event_name }}",
-  HEAD_REPOSITORY: "${{ github.event.pull_request.head.repo.full_name }}",
-  REPOSITORY: "${{ github.repository }}",
-  GO_PROJECT_RESULT: "${{ needs.validate-go-project.result }}"
-} and (.[0] | has("if") | not)
-  and ((.[0]["continue-on-error"] // false) == false)
-  and (.[0].run | type == "string" and length > 0)' <<<"${go_step}" >/dev/null
+go_step="$(jq -c '[.steps[] | select(.name == "🧪 Verify active organization Go validation")]' <<<"${gate}")"
+jq -e --arg scope "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository" '
+  length == 1 and .[0].if == $scope and .[0].env.GH_TOKEN == "${{ github.token }}" and
+  ((.[0]["continue-on-error"] // false) == false)
+' <<<"${go_step}" >/dev/null
 jq -r '.[0].run' <<<"${go_step}" >"${work}/go-project-gate.sh"
-for event in pull_request merge_group push ''; do
-  for head in devantler-tech/platform someone/platform ''; do
-    for result in success failure cancelled skipped pending unknown ''; do
-      expected=1 actual=0
-      case "$event:$head:$result" in
-        pull_request:devantler-tech/platform:success | pull_request:someone/platform:skipped | \
-          pull_request::skipped | merge_group:*:skipped) expected=0 ;;
-      esac
-      EVENT_NAME="$event" HEAD_REPOSITORY="$head" REPOSITORY=devantler-tech/platform \
-        GO_PROJECT_RESULT="$result" bash -e "${work}/go-project-gate.sh" >"${work}/go-project-output" 2>&1 || actual=$?
-      if [ "$actual" -ne "$expected" ]; then
-        printf 'FAIL: Go workflow event=%s head=%s result=%s expected=%s actual=%s\n' \
-          "$event" "$head" "$result" "$expected" "$actual" >&2
-        exit 1
-      fi
-    done
-  done
+mkdir -p "${work}/go-rule-bin"
+cat >"${work}/go-rule-bin/gh" <<'STUB'
+#!/usr/bin/env bash
+[[ "$*" == "api --paginate --slurp repos/devantler-tech/platform/rules/branches/main?per_page=100" ]] || exit 2
+printf '%s\n' "$RULE_RESPONSE"
+exit "$RULE_API_STATUS"
+STUB
+chmod +x "${work}/go-rule-bin/gh"
+required_rule='{"type":"workflows","ruleset_source_type":"Organization","ruleset_source":"devantler-tech","parameters":{"workflows":[{"repository_id":933213756,"ref":"refs/heads/main","path":".github/workflows/validate-go-project.yaml"}]}}'
+run_go_rule() {
+  PATH="${work}/go-rule-bin:$PATH" RULE_RESPONSE="$1" RULE_API_STATUS="$2" \
+    bash -e "${work}/go-project-gate.sh" >"${work}/go-rule-output" 2>&1
+}
+run_go_rule "[[],[$required_rule]]" 0
+for rules in '[]' '[[]]' 'malformed' "[$required_rule]" \
+  "[[${required_rule/Organization/Repository}]]" \
+  "[[${required_rule/933213756/1}]]" "[[${required_rule/refs\/heads\/main/refs\/heads\/other}]]"; do
+  if run_go_rule "$rules" 0; then
+    echo 'FAIL: the Go workflow rule check accepted a missing or wrong rule' >&2
+    exit 1
+  fi
 done
-echo 'PASS: same-repository pull requests require the organization Go workflow; forks and merge groups require it skipped'
+if run_go_rule "[[$required_rule]]" 1; then
+  echo 'FAIL: the Go workflow rule check accepted an incomplete API read' >&2
+  exit 1
+fi
+echo 'PASS: Platform requires the active organization Go workflow and full local regressions'
