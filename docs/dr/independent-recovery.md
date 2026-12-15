@@ -1076,9 +1076,11 @@ Publish the closed generation and its media outside Cloudflare under
 `generations/<generation-sha256>/media/` in the approved versioned S3
 archive. Keep the existing R2 copy and recovery bucket available. Use a
 separately administered archive with COMPLIANCE retention on every
-approved version. Use bucket-managed SSE-S3 for this copy so the read role
-can fetch the already encrypted backup objects independently of the
-recovery KMS key. [S3 Object Lock and versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html)
+approved version. The AWS rehearsal archive uses a customer-managed S3
+storage key and a dedicated access-log destination. The storage key and
+the recovery capsule key have separate grants. Retain the independent
+encrypted copy outside AWS for a KMS or S3 outage.
+[S3 Object Lock and versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html) · [S3 KMS encryption](https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingKMSEncryption.html)
 
 Use the approved independent publisher host and temporary AWS role.
 Its administrator supplies an owner-only publication plan. The
@@ -1089,6 +1091,7 @@ nonsecret plan uses `schema: 1` and the following fields.
 | `generation_sha256`                     | Exact signed checkpoint digest to publish                         |
 | `bucket`, `bucket_owner`, `region`      | Approved dedicated archive location                               |
 | `publisher_role_arn`, `reader_role_arn` | Separate publication and recovery read roles                      |
+| `storage_key_arn`                       | Exact regional storage key ARN for an approved SSE-KMS archive    |
 | `approval_expires_utc`                  | Publication cutoff in UTC YYYY-MM-DDTHH:MM:SSZ form               |
 | `minimum_retention_utc`                 | Earliest acceptable expiration of every version, in the same form |
 | `max_total_bytes`                       | Approved bound on the generation's ciphertext and media bytes     |
@@ -1107,6 +1110,12 @@ directory needs enough disk space for the largest artifact and one
 multipart chunk. The publisher checks the inventory and the archive
 bucket's default COMPLIANCE retention before writing.
 [AWS STS source identity](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_monitor.html)
+
+For the AWS rehearsal archive, include `storage_key_arn`. The publisher
+requests that key for single and multipart uploads, disables S3 Bucket
+Keys, and checks the exact key ID and encryption mode on the pinned version
+before returning its receipt. An already authorized SSE-S3 archive uses the
+same publication plan without the storage key.
 
 ```sh
 RECOVERY_ARCHIVE_PUBLISH_APPROVED=yes bash scripts/publish-recovery-archive.sh \
@@ -1598,10 +1607,11 @@ and proves that a repeat leaves the committed volume in place.
   complete verified artifact mirror. The schema 2 Flux package uses the
   archived public key and signature already on that mirror. New GitHub
   publication and GitHub-backed mail sign-in wait for that service.
-- **AWS or KMS** · The managed restore needs EC2 machine credentials and
-  KMS. Use the existing independently authorized Age custody and direct
-  break-glass procedure from an available operator host. Prove access
-  to the complete backup bytes separately from access to custody.
+- **AWS or KMS** · The managed restore needs EC2 machine credentials,
+  the capsule key and, for the AWS rehearsal archive, its storage key.
+  Use the independently retained encrypted copy and the existing
+  independently authorized Age custody through direct break-glass.
+  Prove access to the complete backup bytes and custody before rollout.
 - **Cloudflare R2** · Use a complete encrypted copy held outside Cloudflare
   under separate administration. Public DNS and mail cutover require their
   own incident authority.
@@ -1757,8 +1767,12 @@ key, and exported the signature as an OCI referrer. With the source
 registry stopped, the runner restored the root and five synthetic OCI
 fixtures to an empty registry, verified all manifest digests, and
 replayed successfully. An archive missing the signature referrer was
-refused. The provider rehearsal still needs to demonstrate the full
-mirror and Flux pulls through the private TLS listener.
+refused. The Flux 2.9.6 source-controller verifier also authenticated
+that root through the private TLS reader from an isolated caller.
+The reader refused uploads, and verification refused an untrusted CA
+or a mismatched recovery signing key. The deployed runner still needs
+to demonstrate the full workload mirror and pulls from the isolated
+Talos target.
 
 The archive acquisition fixture started with no local candidate or media.
 It staged the approved native tools from the acquired generation on a runner

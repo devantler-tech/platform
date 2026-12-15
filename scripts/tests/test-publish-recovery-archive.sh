@@ -118,6 +118,22 @@ openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -si
   -sign "$signer" -out "$large_candidate/generation.sig" "$large_candidate/generation.json"
 
 write_plan "$large_generation" 1073741824
+provider_calls=$(wc -l <"$temp/provider/calls")
+for invalid_key in 'arn:aws:kms:eu-central-1:123456789012:key/22345678-1234-1234-1234-123456789012' \
+  'arn:aws:kms:eu-west-1:123456789012:alias/example-key'; do
+  jq -c --arg key "$invalid_key" '.storage_key_arn=$key' "$plan" >"$temp/updated-plan"
+  mv -- "$temp/updated-plan" "$plan"
+  refuses admission yes "$large_trust" "$large_candidate" "$large_media" "$temp/large-output"
+done
+[[ $(wc -l <"$temp/provider/calls") -eq $provider_calls ]]
+storage_key='arn:aws:kms:eu-west-1:123456789012:key/22345678-1234-1234-1234-123456789012'
+printf '%s\n' "$storage_key" >"$temp/provider/storage-key"
+jq -c --arg key "$storage_key" '.storage_key_arn=$key' "$plan" >"$temp/updated-plan"
+mv -- "$temp/updated-plan" "$plan"
+touch "$temp/provider/wrong-storage-key"
+refuses version-validation yes "$large_trust" "$large_candidate" "$large_media" "$temp/large-output"
+[[ ! -e "$temp/large-output/archive.json" ]]
+rm -- "$temp/provider/wrong-storage-key"
 touch "$temp/provider/interrupt-part"
 refuses conditional-upload yes "$large_trust" "$large_candidate" "$large_media" "$temp/large-output"
 large_key="generations/$large_generation/media/blobs/sha256/$blob"

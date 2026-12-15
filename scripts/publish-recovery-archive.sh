@@ -57,15 +57,19 @@ plan="$work/plan.json"
 jq -es -L "$root" '
   include "recovery-archive";
   def utc: archive_matches("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z") and (fromdateiso8601 | type=="number");
-  length==1 and (.[0] |
-    keys==["approval_expires_utc","bucket","bucket_owner","generation_sha256","max_total_bytes",
+  length==1 and (.[0] | . as $plan |
+    (del(.storage_key_arn)|keys)==["approval_expires_utc","bucket","bucket_owner","generation_sha256","max_total_bytes",
            "minimum_retention_utc","publisher_role_arn","reader_role_arn","region","schema"] and
     .schema==1 and (.bucket|archive_bucket) and (.bucket_owner|archive_owner) and (.region|archive_region) and
+    ((has("storage_key_arn")|not) or (.storage_key_arn |
+      archive_matches("\\Aarn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/([a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}|mrk-[a-f0-9]{32})\\z") and
+      (split(":")[3:5]==[$plan.region,$plan.bucket_owner]))) and
     (.generation_sha256|archive_digest) and (.publisher_role_arn|archive_role) and (.reader_role_arn|archive_role) and
     .publisher_role_arn!=.reader_role_arn and (.approval_expires_utc|utc) and (.minimum_retention_utc|utc) and
     (.max_total_bytes|type=="number" and .==floor and .>0 and .<=5629499534213120))
 ' "$plan" >/dev/null || fail
 generation=$(jq -er '.generation_sha256' "$plan")
+storage_key=$(jq -er '.storage_key_arn // ""' "$plan")
 if [[ -e "$output/archive.json" ]]; then
   [[ $(stat -c '%s' -- "$output/archive.json") -le 4194304 ]] || fail
   jq -es --slurpfile plan "$plan" '
@@ -83,6 +87,7 @@ approved_now || fail
 stage=generation
 bash "$root/recovery-capsule.sh" preflight "$trust" "$candidate" "$cutoff" "$generation" "$media" \
   </dev/null >/dev/null 3>&- || fail
+[[ -z "$storage_key" || "$storage_key" != "$(jq -er '.kms_key_arn' "$trust/settings.json")" ]] || fail
 local_artifact() {
   case "$1" in
     candidate/*) printf '%s/%s\n' "$candidate" "${1#candidate/}" ;;
@@ -114,6 +119,10 @@ bucket=$(jq -er '.bucket' "$plan")
 owner=$(jq -er '.bucket_owner' "$plan")
 region=$(jq -er '.region' "$plan")
 role=$(jq -er '.publisher_role_arn' "$plan")
+encryption=AES256
+if [[ -n "$storage_key" ]]; then encryption=aws:kms; fi
+encryption_args=(--server-side-encryption "$encryption")
+if [[ -n "$storage_key" ]]; then encryption_args+=(--ssekms-key-id "$storage_key" --no-bucket-key-enabled); fi
 recovery_archive_aws_init "$work" publisher "$region" "$role" "$generation" || fail
 s3() {
   local action=$1
@@ -149,13 +158,13 @@ upload_new() {
   local -a condition=(--if-none-match '*')
   if ((bytes <= 64 * 1024 * 1024)); then
     response=$(s3 put-object --key "$key" --body "$scratch/source" "${condition[@]}" \
-      --server-side-encryption AES256 --checksum-algorithm SHA256) || fail
+      "${encryption_args[@]}" --checksum-algorithm SHA256) || fail
   else
     # Keep one part on disk and stay below S3's 10,000-part limit.
     part_size=$((((bytes + 9999) / 10000 + 1048575) / 1048576 * 1048576))
     if ((part_size < 64 * 1024 * 1024)); then part_size=$((64 * 1024 * 1024)); fi
     upload_key=$key
-    upload_id=$(s3 create-multipart-upload --key "$key" --server-side-encryption AES256 --checksum-algorithm SHA256 |
+    upload_id=$(s3 create-multipart-upload --key "$key" "${encryption_args[@]}" --checksum-algorithm SHA256 |
       jq -er '.UploadId | select(type=="string" and length>0 and length<=2048 and (explode|all(.>=33 and .<=126)))') || fail
     : >"$work/parts"
     for ((offset = 0; offset < bytes; offset += part_size)); do
@@ -199,8 +208,10 @@ while IFS=$'\t' read -r path digest bytes; do
   (($(date -u -d "$retain_until" +%s) >= minimum_retention)) || fail
   body="$scratch/readback"
   s3 get-object --key "$key" --version-id="$version" --range "bytes=0-$((bytes - 1))" "$body" |
-    jq -e --arg version "$version" --argjson bytes "$bytes" --arg range "bytes 0-$((bytes - 1))/$bytes" '
-      .VersionId==$version and .ContentLength==$bytes and .ContentRange==$range and .ServerSideEncryption=="AES256"
+    jq -e --arg version "$version" --argjson bytes "$bytes" --arg range "bytes 0-$((bytes - 1))/$bytes" \
+      --arg encryption "$encryption" --arg key "$storage_key" '
+      .VersionId==$version and .ContentLength==$bytes and .ContentRange==$range and .ServerSideEncryption==$encryption and
+      (.SSEKMSKeyId // "")==$key and .BucketKeyEnabled!=true
     ' >/dev/null || fail
   regular "$body" && [[ $(stat -c '%s' -- "$body") == "$bytes" && $(hash "$body") == "$digest" ]] || fail
   rm -- "$body"
