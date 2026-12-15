@@ -22,9 +22,9 @@ type kubescapeReplayIdentity struct {
 // qualifyKubescapeReplayReadback binds the native transfer's snapshot and
 // scratch identities to a successful verification of the immutable witness.
 // The protected caller separately proves the scratch PV and V2 backend and
-// resolves the verifier's runtime digest from its signed release.
+// resolves the verifier's platform manifest from its signed release.
 func qualifyKubescapeReplayReadback(run string, source kubescapeReplaySource, ids kubescapeReplayIdentity,
-	assets kubescapeReplayAssets, verifierImageID string, restore, pod, node, witness object,
+	assets kubescapeReplayAssets, verifierManifestImage string, restore, pod, node, witness object,
 	transfers []object, log []byte,
 ) (benchmarkResource, error) {
 	var zero benchmarkResource
@@ -46,7 +46,7 @@ func qualifyKubescapeReplayReadback(run string, source kubescapeReplaySource, id
 		Snapshot: source.Backup.Snapshot, Bytes: source.Backup.Bytes, MaxBytes: scratchBytes,
 	}, transfers)
 	if transfer == zero || !kubescapeReplayWitnessMatches(witness, assets.Witness, ids.Witness, log) ||
-		!kubescapeReplayVerifierCompleted(pod, node, ids, assets, verifierImageID, run, source.Backup.Parent.Name) {
+		!kubescapeReplayVerifierCompleted(pod, node, ids, assets, verifierManifestImage, run, source.Backup.Parent.Name) {
 		return zero, errKubescapeReplayReadback
 	}
 	return transfer, nil
@@ -68,13 +68,20 @@ func kubescapeReplayWitnessMatches(witness, desired object, id benchmarkResource
 	return string(log) == want
 }
 
-func kubescapeReplayVerifierCompleted(pod, node object, ids kubescapeReplayIdentity, assets kubescapeReplayAssets, verifierImageID, run, backup string) bool {
-	runtimeDigest, pinnedRuntime := strings.CutPrefix(verifierImageID, kubescapeReplayImage)
-	if !pinnedRuntime || !retentionDigest.MatchString(runtimeDigest) ||
+func kubescapeReplayVerifierCompleted(pod, node object, ids kubescapeReplayIdentity, assets kubescapeReplayAssets, verifierManifestImage, run, backup string) bool {
+	manifestDigest, pinnedManifest := strings.CutPrefix(verifierManifestImage, kubescapeReplayImage)
+	indexDigest, pinnedIndex := strings.CutPrefix(assets.verifier, kubescapeReplayImage)
+	if !pinnedManifest || !retentionDigest.MatchString(manifestDigest) || !pinnedIndex || !retentionDigest.MatchString(indexDigest) ||
 		benchmarkIdentity(pod) != ids.Pod || text(pod, "status", "phase") != "Succeeded" ||
 		text(pod, "spec", "serviceAccountName") != "default" ||
-		!filesystemReplayFinishedProcess(pod, "initContainerStatuses", "restore-wait", assets.helper) ||
-		!filesystemReplayFinishedProcess(pod, "containerStatuses", "verify", verifierImageID) {
+		text(node, "status", "nodeInfo", "architecture") != "amd64" || text(node, "status", "nodeInfo", "operatingSystem") != "linux" ||
+		!filesystemReplayFinishedProcess(pod, "initContainerStatuses", "restore-wait", assets.helper) {
+		return false
+	}
+	// Containerd can report the signed index used to pull the Pod or its
+	// verified platform manifest. Either identity must match exactly.
+	if !filesystemReplayFinishedProcess(pod, "containerStatuses", "verify", assets.verifier) &&
+		!filesystemReplayFinishedProcess(pod, "containerStatuses", "verify", verifierManifestImage) {
 		return false
 	}
 	spec := kubescapeReplayPodSpec(assets.helper, assets.verifier, ids.Witness.Name)

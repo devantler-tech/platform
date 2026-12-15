@@ -27,6 +27,9 @@ func TestKubescapeReplayReadbackBindsTheCompletedVerifierToTheExactTransfer(t *t
 		want      bool
 	}{
 		{name: "exact completed snapshot and verifier", log: receipt, want: true},
+		{name: "the runtime reports the signed index", log: receipt, want: true, mutate: func(_, pod, _, _ object, _ *kubescapeReplayIdentity) {
+			value(pod, "status", "containerStatuses").([]any)[0].(object)["imageID"] = verifier
+		}},
 		{name: "one manifest was not verified", log: strings.Replace(receipt, "manifests=1", "manifests=0", 1)},
 		{name: "wrong Kopia snapshot", log: receipt, mutate: func(_, _, _, child object, _ *kubescapeReplayIdentity) {
 			valueObject(child, "spec")["snapshotID"] = strings.Repeat("e", 32)
@@ -46,7 +49,7 @@ func TestKubescapeReplayReadbackBindsTheCompletedVerifierToTheExactTransfer(t *t
 			witness["immutable"] = false
 		}},
 		{name: "different verifier executable", log: receipt, mutate: func(_, pod, _, _ object, _ *kubescapeReplayIdentity) {
-			value(pod, "status", "containerStatuses").([]any)[0].(object)["imageID"] = verifier
+			value(pod, "status", "containerStatuses").([]any)[0].(object)["imageID"] = kubescapeReplayImage + strings.Repeat("d", 64)
 		}},
 		{name: "restore changed scope", log: receipt, mutate: func(restore, _, _, _ object, _ *kubescapeReplayIdentity) {
 			valueObject(restore, "spec")["restorePVs"] = true
@@ -76,7 +79,8 @@ func TestKubescapeReplayReadbackBindsTheCompletedVerifierToTheExactTransfer(t *t
 					"containerStatuses": []any{process("verify", verifierImageID)}})
 			valueObject(pod, "metadata")["labels"] = object{kubescapeReplayOwner: kubescapeReplayTestRun,
 				"velero.io/backup-name": backup.Parent.Name, "velero.io/restore-name": scope, "velero.io/exclude-from-backup": "true"}
-			node := rustFSObject("v1", "Node", "", "worker-a", 74, nil, nil)
+			node := rustFSObject("v1", "Node", "", "worker-a", 74, nil,
+				object{"nodeInfo": object{"architecture": "amd64", "operatingSystem": "linux"}})
 			valueObject(node, "metadata")["labels"] = object{"kubernetes.io/hostname": "worker-a"}
 
 			ids := kubescapeReplayIdentity{Restore: benchmarkIdentity(restore), Pod: benchmarkIdentity(pod), Witness: benchmarkIdentity(witness),

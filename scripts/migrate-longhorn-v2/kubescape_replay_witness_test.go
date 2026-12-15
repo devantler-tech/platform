@@ -77,6 +77,24 @@ func TestPrepareKubescapeArchiveReplayRequiresTheWitnessToBracketTheExactBackup(
 				len(records) != 3 || records[0].Name != "scan-a" || records[1].Name != "scan-b" || records[2].Name != "scan-c" {
 				t.Fatalf("the exact backup did not produce the deterministic verifier input: %v", err)
 			}
+			request := kubescapeReplayRequest{
+				Run: kubescapeReplayTestRun, Source: strings.Repeat("a", 40), PlatformDigest: "sha256:" + strings.Repeat("b", 64),
+				Verifier: kubescapeVerifierRelease{Index: "sha256:" + strings.Repeat("c", 64), Manifest: "sha256:" + strings.Repeat("d", 64)},
+				Before:   before, After: after,
+			}
+			digest, err := request.verifiedConfirmation(source)
+			if err != nil || !retentionDigest.MatchString(digest) {
+				t.Fatalf("the complete replay plan has no confirmation: %v", err)
+			}
+			request.Verifier.Manifest = "sha256:" + strings.Repeat("e", 64)
+			changed, err := request.verifiedConfirmation(source)
+			if err != nil || changed == digest {
+				t.Fatal("confirmation did not bind the exact signed platform image")
+			}
+			request.PlatformDigest = "unverified"
+			if _, err := request.verifiedConfirmation(source); err == nil {
+				t.Fatal("an unverified platform digest passed confirmation")
+			}
 		})
 	}
 }
