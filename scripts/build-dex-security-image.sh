@@ -19,7 +19,8 @@ mail_profile_patch="$root/k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-m
 git -C "$source_dir" apply --index --check --unidiff-zero "$mail_profile_patch"
 git -C "$source_dir" apply --index --unidiff-zero "$mail_profile_patch"
 git -C "$source_dir" diff --cached --check
-[[ $(git -C "$source_dir" write-tree) == 973f819bb74992318863a42efee3802ba6c996f7 ]]
+patched_source_tree="$(git -C "$source_dir" write-tree)"
+[[ "$patched_source_tree" == 973f819bb74992318863a42efee3802ba6c996f7 ]]
 
 export GOTOOLCHAIN=local GOWORK=off
 export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOVCS='*:off'
@@ -104,3 +105,4 @@ docker save --output "$RUNNER_TEMP/dex-image.tar" "$image"
 sha256sum "$RUNNER_TEMP/dex-image.tar" | awk '{print "archive_sha=" $1}' >>"${GITHUB_OUTPUT:?}"
 docker image inspect --format 'image_id={{.Id}}' "$image" >>"$GITHUB_OUTPUT"
 sha256sum "$source_dir/dist/dex" | awk '{print "binary_sha=" $1}' >>"$GITHUB_OUTPUT"
+printf 'patched_source_tree=%s\n' "$patched_source_tree" >>"$GITHUB_OUTPUT"
