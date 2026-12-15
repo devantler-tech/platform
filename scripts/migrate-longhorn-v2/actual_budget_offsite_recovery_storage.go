@@ -41,6 +41,13 @@ func (r *actualBudgetOffsiteRetirement) completes(prior actualBudgetOffsiteRetir
 	return r != nil && *r == prior
 }
 
+func (r *actualBudgetOffsiteRetirement) advances(prior actualBudgetOffsiteRetirement) bool {
+	empty := benchmarkResource{}
+	return !prior.Complete && (r.completes(prior) ||
+		r != nil && !r.Complete && r.Pod == prior.Pod && prior.PV == empty && prior.Volume == empty &&
+			r.PV != empty && r.Volume != empty)
+}
+
 func (j actualBudgetOffsiteJournal) verifyActualBudgetOffsiteBackendAbsent(ctx context.Context, c client) error {
 	return verifyFilesystemReplayBackendAbsent(ctx, c, actualBudgetReplayNamespacePrefix+j.Attempt.Run,
 		j.Attempt.asset("claim"), errActualBudgetOffsiteSource)
@@ -118,8 +125,8 @@ func (j actualBudgetOffsiteJournal) readActualBudgetOffsiteRetirement(ctx contex
 	return r, nil
 }
 
-func (j actualBudgetOffsiteJournal) retireInterruptedActualBudgetStorage(ctx context.Context, c client, source, helper string,
-	assets filesystemReplayManifests,
+func (j *actualBudgetOffsiteJournal) retireInterruptedActualBudgetStorage(ctx context.Context, c client, source, helper string,
+	assets filesystemReplayManifests, archiveExpired bool,
 ) error {
 	if _, err := j.readStoppedActualBudgetOffsiteRestore(ctx, c, assets.restore); err != nil {
 		return err
@@ -150,6 +157,22 @@ func (j actualBudgetOffsiteJournal) retireInterruptedActualBudgetStorage(ctx con
 		return errors.Join(err, errActualBudgetOffsiteSource)
 	}
 	if claim != nil && value(claim, "metadata", "deletionTimestamp") == nil {
+		if archiveExpired && !prometheusPendingScratch(claim, assets.claim, claimID) {
+			return errors.New("the source archive expired and the replay claim may hold its only recoverable copy")
+		}
+		if r.PV == (benchmarkResource{}) && text(claim, "status", "phase") == "Bound" {
+			bound, err := j.readActualBudgetOffsiteRetirement(ctx, c, helper, assets)
+			if err != nil || bound.Pod != (benchmarkResource{}) || bound.PV == (benchmarkResource{}) {
+				return errors.Join(err, errActualBudgetOffsiteSource)
+			}
+			bound.Pod = r.Pod
+			next := j.Attempt
+			next.Recovery = &bound
+			if err := j.replace(ctx, c, source, next); err != nil {
+				return err
+			}
+			r = bound
+		}
 		if r.PV == (benchmarkResource{}) {
 			if !prometheusPendingScratch(claim, assets.claim, claimID) || j.verifyActualBudgetOffsiteBackendAbsent(ctx, c) != nil {
 				return errActualBudgetOffsiteSource

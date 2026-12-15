@@ -42,10 +42,15 @@ func actualBudgetOffsiteReplayAssets(run string, archived actualBudgetArchivedPo
 	}), nil
 }
 
+const actualBudgetOffsiteProofCode = actualBudgetProofCodeStart + "  setInterval(() => {}, 240000);\n" + actualBudgetProofCodeEnd
+
 func actualBudgetOffsiteReplayPodSpec(helper string) object {
 	pod := actualBudgetProofPod("", "")
 	spec := valueObject(pod, "spec")
 	verifier := spec["containers"].([]any)[0].(object)
+	// Keep the verified process available for identity readback and controlled
+	// detachment. Kubernetes enforces the replay Pod's active deadline.
+	verifier["command"] = []any{"node", "-e", actualBudgetOffsiteProofCode}
 	dataMount := verifier["volumeMounts"].([]any)[0].(object)
 	// Velero restores the original named volume. Only its helper can write to
 	// the isolated destination. The content verifier mounts it read-only.

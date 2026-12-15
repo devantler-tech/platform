@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,16 +14,16 @@ const actualBudgetReplayFixtureUID = "12345678-9abc-4def-8123-456789abcdef"
 
 func actualBudgetOffsiteFixture() (actualBudgetArchivedPod, rustFSBackupReceipt) {
 	const hash = "b9c9b9797f"
-	ref := func(name, namespace string) benchmarkResource {
-		return benchmarkResource{Name: name, Namespace: namespace, UID: actualBudgetReplayFixtureUID}
+	ref := func(name, namespace string, number int) benchmarkResource {
+		return benchmarkResource{Name: name, Namespace: namespace, UID: fmt.Sprintf("22345678-9abc-4def-8123-%012d", number)}
 	}
 	replicaSet := actualBudgetDeployment + "-" + hash
 	source := actualBudgetArchivedPod{
-		Pod: ref(replicaSet+"-4rxnd", actualBudgetNamespace), ReplicaSet: ref(replicaSet, actualBudgetNamespace), TemplateHash: hash,
+		Pod: ref(replicaSet+"-4rxnd", actualBudgetNamespace, 1), ReplicaSet: ref(replicaSet, actualBudgetNamespace, 2), TemplateHash: hash,
 	}
 	backup := rustFSBackupReceipt{
-		Parent: ref("daily-archive", "velero"), Transfer: ref("daily-transfer", "velero"),
-		Repository: ref("actual-budget-offsite", "velero"), Location: ref("default", "velero"),
+		Parent: ref("daily-archive", "velero", 3), Transfer: ref("daily-transfer", "velero", 4),
+		Repository: ref("actual-budget-offsite", "velero", 5), Location: ref("default", "velero", 6),
 		RepositorySpec: strings.Repeat("a", 64), LocationSpec: strings.Repeat("b", 64),
 		Snapshot: strings.Repeat("c", 32), Bytes: 43201850,
 	}
@@ -61,9 +62,10 @@ func TestActualBudgetOffsiteReplayDiscardsTheArchivedPodRuntime(t *testing.T) {
 		text(rule, "conditions", "labelSelector", "matchLabels", "pod-template-hash") != source.TemplateHash {
 		t.Fatal("archive transform is not bound to the exact archived Pod")
 	}
-	const archived = `{
+	archived := `{
 		"apiVersion":"v1","kind":"Pod","metadata":{
-			"labels":{"app.kubernetes.io/instance":"actual-budget"},
+			"name":"` + source.Pod.Name + `","namespace":"` + source.Pod.Namespace + `",
+			"labels":{"app.kubernetes.io/instance":"actual-budget","app.kubernetes.io/name":"actualbudget","pod-template-hash":"` + source.TemplateHash + `"},
 			"annotations":{"fixture.example/example":"value"},
 			"ownerReferences":[{"kind":"ReplicaSet","name":"archive-owner"}],"finalizers":["fixture.example/finalizer"]
 		},
@@ -74,6 +76,19 @@ func TestActualBudgetOffsiteReplayDiscardsTheArchivedPodRuntime(t *testing.T) {
 			"volumes":[{"name":"data","persistentVolumeClaim":{"claimName":"actual-budget-data-v2"}}]
 		}
 	}`
+	var archivedPod object
+	if err := json.Unmarshal([]byte(archived), &archivedPod); err != nil {
+		t.Fatal(err)
+	}
+	conditions := valueObject(rule, "conditions")
+	selector := valueObject(conditions, "labelSelector", "matchLabels")
+	if text(conditions, "groupResource") != "pods" ||
+		text(conditions, "resourceNameRegex") != "^"+text(archivedPod, "metadata", "name")+"$" ||
+		!reflect.DeepEqual(value(conditions, "namespaces"), []any{text(archivedPod, "metadata", "namespace")}) ||
+		!reflect.DeepEqual(selector, valueObject(archivedPod, "metadata", "labels")) ||
+		!reflect.DeepEqual(valueObject(assets.restore, "spec", "labelSelector"), valueObject(conditions, "labelSelector")) {
+		t.Fatal("the restore and modifier must agree on the archived Pod's original identity and full label selector")
+	}
 	patch := filesystemReplayFixturePatch(t, rule)
 	result, err := patch.Apply([]byte(archived))
 	if err != nil {

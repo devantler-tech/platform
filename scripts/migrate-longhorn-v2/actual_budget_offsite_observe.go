@@ -17,6 +17,7 @@ type actualBudgetOffsiteObservation struct {
 	Claim, PV, Volume, Deployment, Serving benchmarkResource
 	Archived                               actualBudgetArchivedPod
 	Backup                                 rustFSBackupReceipt
+	BackupExpiresAt                        string `json:",omitempty"`
 }
 
 func authorizeActualBudgetOffsiteObservation(getenv func(string) string) error {
@@ -109,6 +110,7 @@ func (c client) readActualBudgetOffsiteArchive(ctx context.Context) (actualBudge
 		return zero, errors.Join(err, errActualBudgetOffsiteSource)
 	}
 	serving.Deployment, serving.Archived, serving.Backup = benchmarkIdentity(deployment), archived, backup
+	serving.BackupExpiresAt = text(parent, "status", "expiration")
 	return serving, nil
 }
 

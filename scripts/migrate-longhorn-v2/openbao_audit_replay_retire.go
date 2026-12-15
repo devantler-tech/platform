@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"time"
 )
 
@@ -87,7 +86,7 @@ func reclaimFilesystemReplayScratch(ctx context.Context, c client, source, recla
 	return waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
 		graph, err := readNativeRestoreStorageGraph(ctx, c)
 		if err != nil {
-			return errors.Join(errReadinessTerminal, err)
+			return err
 		}
 		return verifyNativeRestoreStorageAbsent(resources, graph)
 	})

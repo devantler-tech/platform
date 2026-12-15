@@ -185,7 +185,7 @@ func (j *actualBudgetOffsiteJournal) replace(ctx context.Context, c client, sour
 	if next.Run != j.Attempt.Run || next.Source != j.Attempt.Source || next.Confirmation != j.Attempt.Confirmation ||
 		next.Executor != j.Attempt.Executor || next.HelperDigest != j.Attempt.HelperDigest || next.Observation != j.Attempt.Observation ||
 		j.Attempt.Retired || j.Attempt.Proof != nil && (next.Proof == nil || *next.Proof != *j.Attempt.Proof) ||
-		j.Attempt.Recovery != nil && (!next.Recovery.completes(*j.Attempt.Recovery) || !slices.Equal(next.Assets, j.Attempt.Assets)) {
+		j.Attempt.Recovery != nil && (!next.Recovery.advances(*j.Attempt.Recovery) || !slices.Equal(next.Assets, j.Attempt.Assets)) {
 		return errActualBudgetOffsiteSource
 	}
 	payload, err := next.payload()

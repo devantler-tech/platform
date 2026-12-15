@@ -118,8 +118,11 @@ func (j *actualBudgetOffsiteJournal) restoreActualBudgetOffsiteReplay(ctx contex
 	var replayed actualBudgetOffsiteData
 	err = waitReadyWithin(ctx, 75*time.Minute, func(ctx context.Context) error {
 		record, err := c.get(ctx, "restores.velero.io", "velero", target.Restore.Name, false)
-		if err != nil || !filesystemReplayRestoreMatches(record, plan.Assets.restore, target.Restore, actualBudgetReplayOwner, run) {
-			return errors.Join(errReadinessTerminal, err, errActualBudgetOffsiteSource)
+		if err != nil {
+			return err
+		}
+		if !filesystemReplayRestoreMatches(record, plan.Assets.restore, target.Restore, actualBudgetReplayOwner, run) {
+			return errors.Join(errReadinessTerminal, errActualBudgetOffsiteSource)
 		}
 		phase := text(record, "status", "phase")
 		if oldOpenBaoAuditRestoreFinished(phase) && cleanVeleroResult(record) != nil {
@@ -129,8 +132,11 @@ func (j *actualBudgetOffsiteJournal) restoreActualBudgetOffsiteReplay(ctx contex
 			return errActualBudgetOffsiteSource
 		}
 		pod, err := c.get(ctx, "pod", target.Restore.Name, plan.Source.Archived.Pod.Name, true)
-		if err != nil || text(pod, "status", "phase") == "Failed" || text(pod, "status", "phase") == "Succeeded" {
-			return errors.Join(errReadinessTerminal, err, errActualBudgetOffsiteSource)
+		if err != nil {
+			return err
+		}
+		if text(pod, "status", "phase") == "Failed" || text(pod, "status", "phase") == "Succeeded" {
+			return errors.Join(errReadinessTerminal, errActualBudgetOffsiteSource)
 		}
 		if !ready(valueObject(pod, "status")) {
 			return errActualBudgetOffsiteSource

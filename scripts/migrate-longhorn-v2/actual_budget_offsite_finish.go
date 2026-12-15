@@ -100,9 +100,12 @@ func (j actualBudgetOffsiteJournal) removeActualBudgetOffsiteControls(ctx contex
 		if err != nil || current != nil {
 			return errors.Join(err, errActualBudgetOffsiteSource)
 		}
-		transfer, err := c.get(ctx, "podvolumebackups.velero.io", "velero", plan.Source.Backup.Transfer.Name, false)
-		if err != nil || benchmarkIdentity(transfer) != plan.Source.Backup.Transfer || cleanVeleroResult(transfer) != nil {
-			return errors.Join(errReadinessTerminal, err, errActualBudgetOffsiteSource)
+		transfer, err := c.get(ctx, "podvolumebackups.velero.io", "velero", plan.Source.Backup.Transfer.Name, true)
+		if err != nil {
+			return err
+		}
+		if benchmarkIdentity(transfer) != plan.Source.Backup.Transfer || cleanVeleroResult(transfer) != nil {
+			return errors.Join(errReadinessTerminal, errActualBudgetOffsiteSource)
 		}
 		restoreTransfer, err := c.get(ctx, "podvolumerestores.velero.io", "velero", proof.Transfer.Name, true)
 		if err != nil || restoreTransfer != nil {

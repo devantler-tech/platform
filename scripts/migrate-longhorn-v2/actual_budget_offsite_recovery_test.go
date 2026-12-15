@@ -3,18 +3,22 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func actualBudgetOffsiteRecoveryFixture(t *testing.T) actualBudgetOffsiteAttempt {
 	t.Helper()
 	archived, backup := actualBudgetOffsiteFixture()
 	o := actualBudgetOffsiteObservation{Archived: archived, Backup: backup}
-	o.Claim.UID, o.PV.UID, o.Volume.UID = archived.Pod.UID, archived.Pod.UID, archived.Pod.UID
+	o.Claim.UID = "32345678-9abc-4def-8123-456789012301"
+	o.PV.UID = "32345678-9abc-4def-8123-456789012302"
+	o.Volume.UID = "32345678-9abc-4def-8123-456789012303"
 	digest, err := keeperTemplateSHA(o)
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +87,8 @@ func TestActualBudgetOffsiteRecoveryBindsExactFailedFirstAttempt(t *testing.T) {
 	check(request, 2, false)
 }
 
-func TestActualBudgetOffsiteRecoveryRequiresStoppedExactTransfer(t *testing.T) {
+func actualBudgetOffsiteTransferFixture(t *testing.T) (actualBudgetOffsiteAttempt, object, object, object) {
+	t.Helper()
 	a := actualBudgetOffsiteRecoveryFixture(t)
 	expected, err := a.expectedAssets()
 	if err != nil {
@@ -98,34 +103,101 @@ func TestActualBudgetOffsiteRecoveryRequiresStoppedExactTransfer(t *testing.T) {
 		"backups.velero.io", "restores.velero.io", "resticrepositories.velero.io", "csinodes.storage.k8s.io",
 		"volumeattachments.storage.k8s.io", "backuprepositories.velero.io")
 	restore["metadata"], restore["spec"], restore["status"] = meta, spec, object{"phase": "PartiallyFailed"}
+	podUID := "42345678-9abc-4def-8123-456789012301"
 	transfer := object{"apiVersion": "velero.io/v1", "kind": "PodVolumeRestore", "metadata": object{
 		"name": "download", "namespace": "velero", "resourceVersion": "2", "uid": "abcd5678-9abc-4def-8123-456789012345",
-		"labels":          object{"velero.io/restore-name": restoreID.Name, "velero.io/restore-uid": restoreID.UID, "velero.io/pvc-uid": claimID.UID},
+		"labels":          object{"velero.io/restore-name": restoreID.Name, "velero.io/restore-uid": restoreID.UID, "velero.io/pvc-uid": claimID.UID, "velero.io/pod-uid": podUID},
 		"ownerReferences": []any{object{"apiVersion": "velero.io/v1", "kind": "Restore", "controller": true, "name": restoreID.Name, "uid": restoreID.UID}},
-	}, "spec": object{"pod": object{"name": a.Observation.Archived.Pod.Name, "namespace": claimID.Namespace},
+	}, "spec": object{"pod": object{"kind": "Pod", "name": a.Observation.Archived.Pod.Name, "namespace": claimID.Namespace, "uid": podUID},
 		"sourceNamespace": actualBudgetNamespace, "uploaderType": "kopia", "volume": "data",
 		"snapshotID": a.Observation.Backup.Snapshot, "backupStorageLocation": a.Observation.Backup.Location.Name},
 		"status": object{"phase": "Failed"}}
-	if !actualBudgetOffsiteTransfersStopped(a, desired, restore, []object{transfer}) {
+	return a, desired, restore, transfer
+}
+
+func TestActualBudgetOffsiteRecoveryRequiresStoppedExactTransfer(t *testing.T) {
+	a, desired, restore, transfer := actualBudgetOffsiteTransferFixture(t)
+	stopped := func(restore object, transfers []object) bool {
+		current, ok := selectActualBudgetOffsiteTransfer(a, desired, restore, transfers)
+		return ok && actualBudgetOffsiteTransferStopped(current)
+	}
+	if !stopped(restore, []object{transfer}) {
 		t.Fatal("terminal transfer refused")
 	}
-	if actualBudgetOffsiteTransfersStopped(a, desired, restore, []object{transfer, transfer}) ||
-		actualBudgetOffsiteTransfersStopped(a, desired, nil, []object{}) {
+	if stopped(restore, []object{transfer, transfer}) || stopped(nil, []object{}) {
 		t.Fatal("duplicate transfer or missing Restore admitted before retirement intent")
 	}
 	valueObject(transfer, "status")["phase"] = "InProgress"
-	if actualBudgetOffsiteTransfersStopped(a, desired, restore, []object{transfer}) {
+	if stopped(restore, []object{transfer}) {
 		t.Fatal("an in-progress transfer was admitted")
 	}
 	valueObject(transfer, "status")["phase"] = "Failed"
 	valueObject(transfer, "spec")["snapshotID"] = strings.Repeat("d", 32)
-	if actualBudgetOffsiteTransfersStopped(a, desired, restore, []object{transfer}) {
+	if stopped(restore, []object{transfer}) {
 		t.Fatal("a foreign archive was admitted")
 	}
 	a.Recovery = &actualBudgetOffsiteRetirement{}
-	if !actualBudgetOffsiteTransfersStopped(a, desired, nil, []object{}) ||
-		actualBudgetOffsiteTransfersStopped(a, desired, nil, []object{transfer}) {
+	if !stopped(nil, []object{}) || stopped(nil, []object{transfer}) {
 		t.Fatal("retry must verify absence of the Restore and its transfer")
+	}
+}
+
+func TestActualBudgetOffsiteRecoveryCancelsOnlyTheExactUnstartedTransfer(t *testing.T) {
+	a, desired, restore, transfer := actualBudgetOffsiteTransferFixture(t)
+	j := actualBudgetOffsiteJournal{Attempt: a}
+	status := valueObject(transfer, "status")
+	status["phase"] = "New"
+	patches := 0
+	c := client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
+		if program == "git" {
+			return []byte(a.Source + "\trefs/heads/main\n"), nil
+		}
+		if program != "kubectl" {
+			t.Fatalf("unexpected command %s", program)
+		}
+		if slices.Contains(args, "get") && slices.Contains(args, "restores.velero.io") {
+			return json.Marshal(restore)
+		}
+		if slices.Contains(args, "get") && slices.Contains(args, "podvolumerestores.velero.io") {
+			return json.Marshal(object{"items": []object{transfer}})
+		}
+		if slices.Contains(args, "patch") && slices.Contains(args, "podvolumerestores.velero.io") {
+			patches++
+			var got []object
+			want := append(identityTests(transfer), object{"op": "add", "path": "/spec/cancel", "value": true})
+			if json.Unmarshal(input, &got) != nil || !recoveryJSONEqual(got, want) {
+				t.Fatalf("cancel request differs from the exact observed transfer")
+			}
+			valueObject(transfer, "spec")["cancel"] = true
+			status["phase"] = "Canceled"
+			return []byte("podvolumerestore.velero.io/download\n"), nil
+		}
+		return nil, errors.New("unexpected Kubernetes request")
+	}}
+	if err := j.cancelActualBudgetOffsiteTransfer(t.Context(), c, a.Source, desired); err != nil || patches != 1 {
+		t.Fatalf("exact transfer cancellation was not confirmed: %v", err)
+	}
+	status["phase"] = "New"
+	valueObject(transfer, "spec", "pod")["uid"] = a.Observation.Archived.Pod.UID
+	if err := j.cancelActualBudgetOffsiteTransfer(t.Context(), c, a.Source, desired); err == nil || patches != 1 {
+		t.Fatal("a foreign Pod transfer could be canceled")
+	}
+}
+
+func TestActualBudgetOffsiteRecoveryDistinguishesExpirationFromEarlyLoss(t *testing.T) {
+	a := actualBudgetOffsiteRecoveryFixture(t).Observation
+	expiry := time.Date(2026, 12, 27, 2, 0, 0, 0, time.UTC)
+	a.BackupExpiresAt = expiry.Format(time.RFC3339)
+	if expired, err := actualBudgetOffsiteArchiveExpired(a, nil, nil, expiry.Add(-time.Minute)); expired || err == nil {
+		t.Fatal("missing archive before verified expiry was accepted")
+	}
+	if expired, err := actualBudgetOffsiteArchiveExpired(a, nil, nil, expiry); !expired || err != nil {
+		t.Fatal("exact expired archive could not be retired")
+	}
+	extended := object{"metadata": object{"name": a.Backup.Parent.Name, "namespace": a.Backup.Parent.Namespace, "uid": a.Backup.Parent.UID},
+		"status": object{"expiration": expiry.Add(time.Hour).Format(time.RFC3339)}}
+	if expired, err := actualBudgetOffsiteArchiveExpired(a, extended, nil, expiry); expired || err == nil {
+		t.Fatal("a missing transfer for an extended backup was treated as expired")
 	}
 }
 
@@ -142,8 +214,12 @@ func TestActualBudgetOffsiteRecoveryCannotRecordTheServingBackend(t *testing.T) 
 	}
 	completed := receipt
 	completed.Complete = true
-	if !completed.completes(receipt) {
+	if !completed.advances(receipt) {
 		t.Fatal("exact receipt could not be completed")
+	}
+	unbound := actualBudgetOffsiteRetirement{Pod: receipt.Pod}
+	if !receipt.advances(unbound) || unbound.advances(receipt) || completed.advances(unbound) {
+		t.Fatal("journal must record the newly bound identities before completion without forgetting existing ones")
 	}
 	receipt.PV.UID = a.Observation.PV.UID
 	if _, err := a.payload(); err == nil || completed.completes(receipt) {

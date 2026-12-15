@@ -16,7 +16,7 @@ func actualBudgetOffsiteReplayFence(run string, archived actualBudgetArchivedPod
 		return nil, err
 	}
 	namespace := text(assets.namespace, "metadata", "name")
-	command, err := json.Marshal([]any{"node", "-e", actualBudgetProofCode})
+	command, err := json.Marshal([]any{"node", "-e", actualBudgetOffsiteProofCode})
 	if err != nil {
 		return nil, err
 	}

@@ -75,21 +75,26 @@ func recoverActualBudgetOffsite(ctx context.Context, c client, release string) (
 	if err != nil {
 		return "", err
 	}
-	if err := j.verifyActualBudgetOffsiteRecoverySource(ctx, c, source, release); err != nil {
+	expired, err := j.verifyActualBudgetOffsiteRecoverySource(ctx, c, source, release)
+	if err != nil {
 		return "", err
 	}
 	if !a.Retired && (a.Recovery == nil || !a.Recovery.Complete) {
 		if err := j.bindActualBudgetOffsiteRetirement(ctx, c, source, helper, assets); err != nil {
 			return "", err
 		}
-		if err := j.retireInterruptedActualBudgetStorage(ctx, c, source, helper, assets); err != nil {
+		expired, err = j.verifyActualBudgetOffsiteRecoverySource(ctx, c, source, release)
+		if err != nil {
+			return "", err
+		}
+		if err := j.retireInterruptedActualBudgetStorage(ctx, c, source, helper, assets, expired); err != nil {
 			return "", err
 		}
 		if err := j.retireInterruptedActualBudgetControls(ctx, c, source, helper, assets); err != nil {
 			return "", err
 		}
 	}
-	if err := j.verifyActualBudgetOffsiteRecoverySource(ctx, c, source, release); err != nil {
+	if _, err := j.verifyActualBudgetOffsiteRecoverySource(ctx, c, source, release); err != nil {
 		return "", err
 	}
 	if err := j.verifyActualBudgetOffsiteBackendAbsent(ctx, c); err != nil {
@@ -110,19 +115,51 @@ func recoverActualBudgetOffsite(ctx context.Context, c client, release string) (
 	return keeperTemplateSHA(j.Attempt)
 }
 
-func (j actualBudgetOffsiteJournal) verifyActualBudgetOffsiteRecoverySource(ctx context.Context, c client, source, release string) error {
+func (j actualBudgetOffsiteJournal) verifyActualBudgetOffsiteRecoverySource(ctx context.Context, c client, source, release string) (bool, error) {
 	_, current, err := c.readActualBudgetOffsiteStorage(ctx)
 	a := j.Attempt.Observation
 	if err != nil || current.Claim != a.Claim || current.PV != a.PV || current.Volume != a.Volume ||
 		sourceCurrent(ctx, c.run, source) != nil {
-		return errors.Join(err, errActualBudgetOffsiteSource)
+		return false, errors.Join(err, errActualBudgetOffsiteSource)
 	}
-	transfer, err := c.get(ctx, "podvolumebackups.velero.io", "velero", a.Backup.Transfer.Name, false)
-	if err != nil || benchmarkIdentity(transfer) != a.Backup.Transfer || cleanVeleroResult(transfer) != nil ||
-		text(transfer, "status", "snapshotID") != a.Backup.Snapshot {
-		return errors.Join(err, errActualBudgetOffsiteSource)
+	transfer, err := c.get(ctx, "podvolumebackups.velero.io", "velero", a.Backup.Transfer.Name, true)
+	if err != nil {
+		return false, err
 	}
-	return c.verifyStorageMigrationRelease(ctx, release)
+	parent, err := c.get(ctx, "backups.velero.io", "velero", a.Backup.Parent.Name, true)
+	if err != nil {
+		return false, err
+	}
+	expired, err := actualBudgetOffsiteArchiveExpired(a, parent, transfer, time.Now())
+	if err != nil {
+		return false, err
+	}
+	return expired, c.verifyStorageMigrationRelease(ctx, release)
+}
+
+func actualBudgetOffsiteArchiveExpired(a actualBudgetOffsiteObservation, parent, transfer object, now time.Time) (bool, error) {
+	if transfer != nil && (benchmarkIdentity(transfer) != a.Backup.Transfer || cleanVeleroResult(transfer) != nil ||
+		text(transfer, "status", "snapshotID") != a.Backup.Snapshot) {
+		return false, errActualBudgetOffsiteSource
+	}
+	recorded, recordedErr := time.Parse(time.RFC3339, a.BackupExpiresAt)
+	if parent != nil {
+		expires, err := time.Parse(time.RFC3339, text(parent, "status", "expiration"))
+		if benchmarkIdentity(parent) != a.Backup.Parent || err != nil || recordedErr == nil && expires.Before(recorded) {
+			return false, errActualBudgetOffsiteSource
+		}
+		if now.Before(expires) && transfer != nil && value(parent, "metadata", "deletionTimestamp") == nil {
+			return false, nil
+		}
+		if recordedErr == nil && !now.Before(expires) {
+			return true, nil
+		}
+		return false, errActualBudgetOffsiteSource
+	}
+	if recordedErr == nil && !now.Before(recorded) {
+		return true, nil
+	}
+	return false, errActualBudgetOffsiteSource
 }
 
 func (j *actualBudgetOffsiteJournal) bindActualBudgetOffsiteRetirement(ctx context.Context, c client, source, helper string,
@@ -153,7 +190,7 @@ func (j *actualBudgetOffsiteJournal) bindActualBudgetOffsiteRetirement(ctx conte
 		next.Pending = ""
 	}
 	candidate := actualBudgetOffsiteJournal{ID: j.ID, Attempt: next}
-	if _, err := candidate.readStoppedActualBudgetOffsiteRestore(ctx, c, assets.restore); err != nil {
+	if err := candidate.cancelActualBudgetOffsiteTransfer(ctx, c, source, assets.restore); err != nil {
 		return err
 	}
 	var retirement actualBudgetOffsiteRetirement
@@ -170,27 +207,83 @@ func (j *actualBudgetOffsiteJournal) bindActualBudgetOffsiteRetirement(ctx conte
 	return j.replace(ctx, c, source, next)
 }
 
-func (j actualBudgetOffsiteJournal) readStoppedActualBudgetOffsiteRestore(ctx context.Context, c client, desired object) (object, error) {
+func (j actualBudgetOffsiteJournal) readActualBudgetOffsiteTransfer(ctx context.Context, c client, desired object) (object, object, error) {
 	restore, err := c.get(ctx, "restores.velero.io", "velero", actualBudgetReplayNamespacePrefix+j.Attempt.Run, true)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	transfers, err := c.list(ctx, "podvolumerestores.velero.io", "velero")
-	if err != nil || !actualBudgetOffsiteTransfersStopped(j.Attempt, desired, restore, transfers) {
+	if err != nil {
+		return nil, nil, err
+	}
+	transfer, ok := selectActualBudgetOffsiteTransfer(j.Attempt, desired, restore, transfers)
+	if !ok {
+		return nil, nil, errActualBudgetOffsiteSource
+	}
+	return restore, transfer, nil
+}
+
+func (j actualBudgetOffsiteJournal) readStoppedActualBudgetOffsiteRestore(ctx context.Context, c client, desired object) (object, error) {
+	restore, transfer, err := j.readActualBudgetOffsiteTransfer(ctx, c, desired)
+	if err != nil || !actualBudgetOffsiteTransferStopped(transfer) {
 		return nil, errors.Join(err, errActualBudgetOffsiteSource)
 	}
 	return restore, nil
 }
 
-func actualBudgetOffsiteTransfersStopped(a actualBudgetOffsiteAttempt, desired, restore object, transfers []object) bool {
+func (j actualBudgetOffsiteJournal) cancelActualBudgetOffsiteTransfer(ctx context.Context, c client, source string, desired object) error {
+	_, transfer, err := j.readActualBudgetOffsiteTransfer(ctx, c, desired)
+	if err != nil || actualBudgetOffsiteTransferStopped(transfer) {
+		return err
+	}
+	switch text(transfer, "status", "phase") {
+	case "", "New", "Accepted", "InProgress":
+	default:
+		return errActualBudgetOffsiteSource
+	}
+	identity := benchmarkIdentity(transfer)
+	canceled, valid := value(transfer, "spec", "cancel").(bool)
+	if !valid && value(transfer, "spec", "cancel") != nil {
+		return errActualBudgetOffsiteSource
+	}
+	if !canceled {
+		if err := sourceCurrent(ctx, c.run, source); err != nil {
+			return err
+		}
+		if err := c.patch(ctx, "podvolumerestores.velero.io", "velero", transfer,
+			object{"op": "add", "path": "/spec/cancel", "value": true}); err != nil {
+			return err
+		}
+	}
+	return waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
+		_, current, err := j.readActualBudgetOffsiteTransfer(ctx, c, desired)
+		if err != nil {
+			return err
+		}
+		if benchmarkIdentity(current) != identity {
+			return errors.Join(errReadinessTerminal, errActualBudgetOffsiteSource)
+		}
+		if !actualBudgetOffsiteTransferStopped(current) {
+			return errActualBudgetOffsiteSource
+		}
+		return nil
+	})
+}
+
+func actualBudgetOffsiteTransferStopped(transfer object) bool {
+	phase := text(transfer, "status", "phase")
+	return transfer == nil || phase == "Completed" || phase == "Failed" || phase == "Canceled"
+}
+
+func selectActualBudgetOffsiteTransfer(a actualBudgetOffsiteAttempt, desired, restore object, transfers []object) (object, bool) {
 	namespace, claim, id := actualBudgetReplayNamespacePrefix+a.Run, a.asset("claim"), a.asset("restore")
 	if !recoveredStorageInventory(transfers, "velero.io/v1", "PodVolumeRestore", "velero") ||
 		restore == nil && id.UID != "" && a.Proof == nil && a.Recovery == nil ||
 		restore != nil && (!filesystemReplayRestoreMatches(restore, desired, id, actualBudgetReplayOwner, a.Run) ||
 			!oldOpenBaoAuditRestoreFinished(text(restore, "status", "phase"))) {
-		return false
+		return nil, false
 	}
-	related := 0
+	var selected object
 	for _, transfer := range transfers {
 		labels, spec := valueObject(transfer, "metadata", "labels"), valueObject(transfer, "spec")
 		if !controlledBy(transfer, restore) && text(spec, "pod", "namespace") != namespace && text(labels, "velero.io/restore-name") != namespace &&
@@ -198,18 +291,22 @@ func actualBudgetOffsiteTransfersStopped(a actualBudgetOffsiteAttempt, desired, 
 			(claim.UID == "" || text(labels, "velero.io/pvc-uid") != claim.UID) {
 			continue
 		}
-		related++
-		phase := text(transfer, "status", "phase")
-		if related != 1 || restore == nil || !controlledBy(transfer, restore) || phase != "Completed" && phase != "Failed" && phase != "Canceled" ||
+		podUID := text(spec, "pod", "uid")
+		if selected != nil || restore == nil || !controlledBy(transfer, restore) ||
 			claim.UID == "" || text(labels, "velero.io/restore-name") != namespace || text(labels, "velero.io/restore-uid") != id.UID ||
 			text(labels, "velero.io/pvc-uid") != claim.UID || text(spec, "pod", "namespace") != namespace ||
-			text(spec, "pod", "name") != a.Observation.Archived.Pod.Name || text(spec, "volume") != "data" ||
+			text(spec, "pod", "name") != a.Observation.Archived.Pod.Name || text(spec, "pod", "kind") != "Pod" ||
+			!nativeRestoreUID(podUID) || podUID == a.Observation.Archived.Pod.UID || text(labels, "velero.io/pod-uid") != podUID ||
+			a.Proof != nil && podUID != a.Proof.Target.Pod.UID ||
+			a.Recovery != nil && a.Recovery.Pod.UID != "" && podUID != a.Recovery.Pod.UID ||
+			text(spec, "volume") != "data" ||
 			text(spec, "sourceNamespace") != actualBudgetNamespace || text(spec, "uploaderType") != "kopia" ||
 			text(spec, "snapshotID") != a.Observation.Backup.Snapshot || text(spec, "backupStorageLocation") != a.Observation.Backup.Location.Name {
-			return false
+			return nil, false
 		}
+		selected = transfer
 	}
-	return true
+	return selected, true
 }
 
 func (j actualBudgetOffsiteJournal) retireInterruptedActualBudgetControls(ctx context.Context, c client, source, helper string,
