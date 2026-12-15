@@ -14,6 +14,18 @@ workflow=.github/workflows/publish-kagent-claude-harness.yaml
 sha_pattern='^[0-9a-f]{40}$'
 targets=""
 
+dockerfile_without_ksail_pin() {
+  local revision="$1" path="$context/Dockerfile" entry
+  entry=$(git ls-tree "$revision" -- "$path") || return 1
+  [[ "$entry" == "100644 blob "* ]] || return 1
+  git show "$revision:$path" | jq -ceRs '
+    "^FROM ghcr\\.io/devantler-tech/ksail:v[0-9]+\\.[0-9]+\\.[0-9]+@sha256:[0-9a-f]{64} AS ksail$" as $pin
+    | split("\n")
+    | select((map(select(test($pin))) | length) == 1)
+    | map(if test($pin) then null else . end)
+  '
+}
+
 # Manual rebuilds and comparisons without a known ancestor use all five targets.
 if [[ $# == 2 && "$1" =~ $sha_pattern && "$2" =~ $sha_pattern ]] &&
   git merge-base --is-ancestor "$1" "$2" 2>/dev/null &&
@@ -42,8 +54,19 @@ if [[ $# == 2 && "$1" =~ $sha_pattern && "$2" =~ $sha_pattern ]] &&
       "$context"/native-lane.patch | "$context"/lane/* | "$context"/NATIVE-HARNESS-NOTICE)
         targets+=" native"
         ;;
+      "$context"/Dockerfile)
+        # Only the three harnesses copy KSail through the tools stage.
+        if before=$(dockerfile_without_ksail_pin "$1") &&
+          after=$(dockerfile_without_ksail_pin "$2") &&
+          [[ "$before" == "$after" ]]; then
+          targets+=" native claude codex"
+        else
+          targets=""
+          break
+        fi
+        ;;
       *)
-        # Re-evaluate the whole matrix after a Dockerfile, workflow or unclassified input change.
+        # Re-evaluate the whole matrix after a workflow or unclassified input change.
         targets=""
         break
         ;;

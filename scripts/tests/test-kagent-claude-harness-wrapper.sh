@@ -168,6 +168,13 @@ harness_image="$(yq '.spec.workload.image' "${root}/k8s/bases/infrastructure/age
 image_pattern="$(printf 'ghcr.io/devantler-tech/platform-kagent-$%s' '{{ matrix.artifact }}')"
 target_expression="$(printf '$%s' '{{ matrix.target }}')"
 planner="${context}/publish-matrix.sh"
+ksail_consumers="$(awk '
+  /^FROM / { stage = $NF }
+  /^[[:space:]]*#/ { next }
+  /(^FROM |[-,]from=)(ksail|tools)([,[:space:]]|$)/ { print stage }
+' "${dockerfile}")"
+[[ "${ksail_consumers}" == $'tools\nnative\ncodex\nclaude' ]] ||
+  fail 'update the publish matrix when the Dockerfile changes which targets consume KSail'
 publish_matrix="$(bash "${planner}")"
 pr_targets="$(yq '.jobs.build.strategy.matrix.target[]' "${publisher}" | LC_ALL=C sort)"
 publish_targets="$(jq -r '.include[] | [.target, .artifact] | join(":")' <<<"${publish_matrix}")"
@@ -191,6 +198,15 @@ selected_targets() {
   (cd "${matrix_fixture}" && bash "${planner}" "$@") | jq -er '.include | map(.target) | join(",")'
 }
 
+check_publish_change() {
+  local expected="$1" previous="$2"
+  shift 2
+  git -C "${matrix_fixture}" add -- "$@"
+  git -C "${matrix_fixture}" -c commit.gpgsign=false commit -qm 'change inputs'
+  [[ "$(selected_targets "${previous}" "$(git -C "${matrix_fixture}" rev-parse HEAD)")" == "${expected}" ]] ||
+    fail "unexpected publish targets for $* (expected ${expected})"
+}
+
 check_publish_paths() {
   local expected="$1" previous file
   shift
@@ -199,10 +215,7 @@ check_publish_paths() {
     mkdir -p "${matrix_fixture}/$(dirname "$file")"
     printf 'changed\n' >>"${matrix_fixture}/${file}"
   done
-  git -C "${matrix_fixture}" add -- "$@"
-  git -C "${matrix_fixture}" -c commit.gpgsign=false commit -qm 'change inputs'
-  [[ "$(selected_targets "${previous}" "$(git -C "${matrix_fixture}" rev-parse HEAD)")" == "${expected}" ]] ||
-    fail "unexpected publish targets for $*"
+  check_publish_change "${expected}" "${previous}" "$@"
 }
 
 check_publish_paths native,claude,codex scripts/kagent-harness/kubeconfig
@@ -214,6 +227,22 @@ check_publish_paths native scripts/kagent-harness/lane/lane.go
 check_publish_paths portfolio-memory scripts/kagent-harness/runtime-services/cmd/portfolio-memory/main.go
 check_publish_paths codex,portfolio-memory scripts/kagent-harness/codex-system.toml scripts/kagent-harness/runtime-services/go.mod
 check_publish_paths "${all_targets}" scripts/kagent-harness/kubeconfig scripts/kagent-harness/unclassified-input
+dockerfile_path=scripts/kagent-harness/Dockerfile
+fixture_dockerfile="${matrix_fixture}/${dockerfile_path}"
+cp "${dockerfile}" "${fixture_dockerfile}"
+git -C "${matrix_fixture}" add -- "${dockerfile_path}"
+git -C "${matrix_fixture}" -c commit.gpgsign=false commit -qm 'add release Dockerfile'
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+sed -E 's#^FROM (ghcr\.io/devantler-tech/ksail):[^ ]+ AS ksail$#FROM \1:v123.456.789@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef AS ksail#' \
+  "${dockerfile}" >"${fixture_dockerfile}"
+check_publish_change native,claude,codex "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+cp "${dockerfile}" "${fixture_dockerfile}"
+printf '\nRUN true\n' >>"${fixture_dockerfile}"
+check_publish_change "${all_targets}" "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+chmod +x "${fixture_dockerfile}"
+check_publish_change "${all_targets}" "${previous}" "${dockerfile_path}"
 check_publish_paths "${all_targets}" scripts/kagent-harness/Dockerfile
 check_publish_paths "${all_targets}" .github/workflows/publish-kagent-claude-harness.yaml
 [[ "$(selected_targets 0000000000000000000000000000000000000000 "$(git -C "${matrix_fixture}" rev-parse HEAD)")" == "${all_targets}" ]] ||
