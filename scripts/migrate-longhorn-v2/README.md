@@ -556,12 +556,22 @@ reviewed storage and workflow inputs match. The workflow authenticates the
 active production artifact and records both revisions with the read result.
 Registration has its own confirmation, current-main gate and native checks.
 
-For an approved manually attached blank Hetzner disk, select
-`observe-attached-v2-capacity` and the enrolled `temporary-v1-1` or
-`temporary-v1-2` worker. Use
+After the paid reserve has been registered, the protected
+`attach-v2-capacity` operation can acquire one 56 GB blank Hetzner disk on an
+enrolled `temporary-v1-1` or `temporary-v1-2` worker in an approved temporary
+capacity window. Select the worker and confirm `attach-v2-capacity:<worker>:56`.
+The operation rechecks the approved monthly unit rate, the empty provider slot,
+the enrolled worker and the signed deployment. It records an immutable intent
+before its single provider request. An ambiguous response leaves the intent in
+place. Inspect that run and provider state before replacing the intent or
+attempting another allocation.
+
+To qualify the attached raw disk, select `observe-attached-v2-capacity` and
+the same worker. Use
 `observe-attached-v2-capacity:<worker>:<completed run>:<source SHA>:<provider GB>`.
 The provider volume's attachment-run and attachment-source labels must match
-that run and source. The observer resolves the handle from a complete provider
+that run and source. An interrupted acquisition requires its original exact
+immutable intent. The observer resolves the handle from a complete provider
 page and the accepted worker, excludes current CSI sources and provider volumes
 still bearing CSI custody labels, and checks the same native device before and
 after the provider and Kubernetes reads. Its report contains

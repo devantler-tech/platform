@@ -60,7 +60,9 @@ func attachedV2CapacityReadAllowed(program string, args []string) bool {
 	if slices.Equal(args[3:], []string{attachedV2SourceKind, "flux-system", "--output=json", "--namespace=flux-system"}) {
 		return true
 	}
-	return len(args) >= 7 && args[3] == "configmap" && args[4] == temporaryReserveJournal &&
+	return len(args) >= 7 && args[3] == "configmap" &&
+		(args[4] == temporaryReserveJournal || args[4] == attachedCapacityIntentName("temporary-v1-1") ||
+			args[4] == attachedCapacityIntentName("temporary-v1-2")) &&
 		(slices.Equal(args[5:], []string{"--output=json", "--namespace=longhorn-system"}) ||
 			slices.Equal(args[5:], []string{"--output=json", "--namespace=longhorn-system", "--ignore-not-found"}))
 }
@@ -100,6 +102,20 @@ func readOwnedAttachedVolume(ctx context.Context, transport http.RoundTripper, t
 	if token == "" || !validBenchmarkOwner(plan.Run, plan.Source) || plan.ServerID < 1 || plan.SizeGB < 10 || plan.SizeGB > 10000 {
 		return 0, errAttachedRawDisk
 	}
+	query := url.Values{
+		"label_selector": {attachedStorageOwnerLabel + "=" + plan.Run + "," + attachedStorageSourceLabel + "=" + plan.Source},
+	}
+	volumes, err := readAttachedVolumePage(ctx, transport, token, query)
+	if err != nil {
+		return 0, err
+	}
+	return matchOwnedAttachedVolume(volumes, plan)
+}
+
+func readAttachedVolumePage(ctx context.Context, transport http.RoundTripper, token string, query url.Values) ([]object, error) {
+	if token == "" || query == nil {
+		return nil, errAttachedRawDisk
+	}
 	if transport == nil {
 		direct := &http.Transport{DisableCompression: true}
 		defer direct.CloseIdleConnections()
@@ -107,29 +123,27 @@ func readOwnedAttachedVolume(ctx context.Context, transport http.RoundTripper, t
 	}
 	api := &http.Client{Transport: transport, Timeout: 15 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	query := url.Values{
-		"page": {"1"}, "per_page": {"50"},
-		"label_selector": {attachedStorageOwnerLabel + "=" + plan.Run + "," + attachedStorageSourceLabel + "=" + plan.Source},
-	}
+	query.Set("page", "1")
+	query.Set("per_page", "50")
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.hetzner.cloud/v1/volumes?"+query.Encode(), nil)
 	if err != nil {
-		return 0, errAttachedRawDisk
+		return nil, errAttachedRawDisk
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	response, err := api.Do(request)
 	if err != nil {
-		return 0, errAttachedRawDisk
+		return nil, errAttachedRawDisk
 	}
 	const limit = 1 << 20
 	data, readErr := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	closeErr := response.Body.Close()
 	if response.StatusCode != http.StatusOK || readErr != nil || closeErr != nil || len(data) > limit {
-		return 0, errAttachedRawDisk
+		return nil, errAttachedRawDisk
 	}
-	return matchOwnedAttachedVolume(data, plan)
+	return decodeAttachedVolumePage(data)
 }
 
-func matchOwnedAttachedVolume(data []byte, plan attachedRawDiskPlan) (int64, error) {
+func decodeAttachedVolumePage(data []byte) ([]object, error) {
 	var snapshot struct {
 		Volumes []object `json:"volumes"`
 		Meta    struct {
@@ -146,29 +160,38 @@ func matchOwnedAttachedVolume(data []byte, plan attachedRawDiskPlan) (int64, err
 	if strictjson.Validate(data, map[string][]string{
 		"": {"volumes", "meta"}, "meta.pagination": {"page", "per_page", "next_page", "previous_page", "last_page", "total_entries"},
 	}) != nil || json.Unmarshal(data, &snapshot) != nil {
-		return 0, errAttachedRawDisk
+		return nil, errAttachedRawDisk
 	}
 	page := snapshot.Meta.Pagination
-	if page.Page != 1 || page.PerPage != 50 || page.Last != 1 ||
+	if snapshot.Volumes == nil || page.Page != 1 || page.PerPage != 50 || page.Last != 1 ||
 		!bytes.Equal(bytes.TrimSpace(page.Previous), []byte("null")) ||
 		!bytes.Equal(bytes.TrimSpace(page.Next), []byte("null")) ||
 		page.Total == nil || *page.Total != len(snapshot.Volumes) || len(snapshot.Volumes) > 50 {
-		return 0, errAttachedRawDisk
+		return nil, errAttachedRawDisk
 	}
-	var selected int64
 	seen := map[uint64]bool{}
 	for _, row := range snapshot.Volumes {
 		id, known := nativeObservationUint(row["id"])
-		if !known || id == 0 || id >= 1<<53 || seen[id] ||
-			text(row, "labels", attachedStorageOwnerLabel) != plan.Run ||
+		if !known || id == 0 || id >= 1<<53 || seen[id] {
+			return nil, errAttachedRawDisk
+		}
+		seen[id] = true
+	}
+	return snapshot.Volumes, nil
+}
+
+func matchOwnedAttachedVolume(volumes []object, plan attachedRawDiskPlan) (int64, error) {
+	var selected int64
+	for _, row := range volumes {
+		if text(row, "labels", attachedStorageOwnerLabel) != plan.Run ||
 			text(row, "labels", attachedStorageSourceLabel) != plan.Source {
 			return 0, errAttachedRawDisk
 		}
-		seen[id] = true
 		if value(row, "assignee", "id") != float64(plan.ServerID) || text(row, "assignee", "type") != "server" {
 			continue
 		}
-		if selected != 0 || row["size"] != float64(plan.SizeGB) {
+		id, known := nativeObservationUint(row["id"])
+		if !known || id == 0 || id >= 1<<53 || selected != 0 || row["size"] != float64(plan.SizeGB) {
 			return 0, errAttachedRawDisk
 		}
 		selected = int64(id)

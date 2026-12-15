@@ -79,7 +79,7 @@ func observeOwnedAttachedRawDisk(ctx context.Context, c client, factory inventor
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	run, err := readFinishedMigrationRunAttempt(ctx, c, plan.Run, plan.Source, true)
-	if err != nil || run.Conclusion != "success" {
+	if err != nil || (run.Conclusion != "success" && !c.attachedCapacityInterruptedOwner(ctx, run, plan)) {
 		return zero, errAttachedRawDisk
 	}
 	node, err := c.get(ctx, "node", "", worker, false)

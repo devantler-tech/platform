@@ -113,6 +113,7 @@ name: Prepare Longhorn V2 Migration
             register-temporary-v2-storage,
             observe-retained-v2-capacity,
             observe-attached-v2-capacity,
+            attach-v2-capacity,
             register-retained-v2-capacity,
             repair-v1-reservation,
             reserve-v1-scratch,
@@ -672,6 +673,10 @@ jobs:
               [[ "${LONGHORN_V2_NODE}" =~ ^temporary-v1-[12]$ && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^observe-attached-v2-capacity:${LONGHORN_V2_NODE}:[1-9][0-9]{0,18}:[a-f0-9]{40}:[1-9][0-9]{1,4}$ ]]
               ;;
+            attach-v2-capacity)
+              [[ "${GITHUB_ACTOR}" == devantler && "${LONGHORN_V2_NODE}" =~ ^temporary-v1-[12]$ &&
+                 -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "attach-v2-capacity:${LONGHORN_V2_NODE}:56" ]]
+              ;;
             *) exit 1 ;;
           esac
       - name: Checkout reviewed source
@@ -685,7 +690,7 @@ jobs:
             inputs.operation == 'resume-fleetdm-mysql-v2' ||
             inputs.operation == 'observe-cnpg-proof-retirement' ||
             inputs.operation == 'observe-retained-v2-capacity' ||
-            inputs.operation == 'observe-attached-v2-capacity' ||
+            inputs.operation == 'observe-attached-v2-capacity' || inputs.operation == 'attach-v2-capacity' ||
             inputs.operation == 'release-fleetdm-mysql-v2-template' ||
             inputs.operation == 'stage-rustfs-v2' ||
             inputs.operation == 'observe-rustfs-v2' ||
@@ -745,6 +750,7 @@ jobs:
           else
             ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
             if [[ "${LONGHORN_V2_OPERATION}" == release-fleetdm-mysql-v2-template ||
+                  "${LONGHORN_V2_OPERATION}" == attach-v2-capacity ||
                   "${LONGHORN_V2_OPERATION}" == adopt-rustfs-v2 ||
                   "${LONGHORN_V2_OPERATION}" == replay-coroot-prometheus-offsite ||
                   "${LONGHORN_V2_OPERATION}" == recover-coroot-prometheus-offsite ||
@@ -795,7 +801,7 @@ jobs:
         if: >-
           ${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' ||
               inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'observe-retained-v2-capacity' ||
-              inputs.operation == 'observe-attached-v2-capacity' ||
+              inputs.operation == 'observe-attached-v2-capacity' || inputs.operation == 'attach-v2-capacity' ||
               inputs.operation == 'release-fleetdm-mysql-v2-template' ||
               inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' ||
               inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' ||
@@ -855,7 +861,7 @@ jobs:
               inputs.operation != 'recover-provider-cnpg-standby-name' && inputs.operation != 'switch-provider-cnpg-primary-to-v2' &&
               inputs.operation != 'migrate-openbao-v2-pair' && inputs.operation != 'resume-openbao-v2-pair' &&
               inputs.operation != 'retire-openbao-stage' && inputs.operation != 'retire-cnpg-proof' &&
-              inputs.operation != 'copy-codex-sign-in-v2' && inputs.operation != 'observe-attached-v2-capacity' &&
+              inputs.operation != 'copy-codex-sign-in-v2' && inputs.operation != 'observe-attached-v2-capacity' && inputs.operation != 'attach-v2-capacity' &&
               inputs.operation != 'migrate-fleetdm-mysql-v2' && inputs.operation != 'resume-fleetdm-mysql-v2' &&
               inputs.operation != 'restore-fleetdm-mysql-original' && inputs.operation != 'adopt-fleetdm-mysql-v2-template' &&
               inputs.operation != 'resume-fleetdm-mysql-v2-template' && inputs.operation != 'release-fleetdm-mysql-v2-template' &&
@@ -887,6 +893,13 @@ jobs:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           LONGHORN_ATTACHED_DEVICE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
           LONGHORN_ATTACHED_DEVICE_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Acquire the confirmed temporary V2 backing device
+        if: ${{ inputs.operation == 'attach-v2-capacity' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_ATTACHED_DEVICE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Observe the exact Coroot Prometheus archive
         if: ${{ inputs.operation == 'observe-coroot-prometheus-offsite-replay' }}
