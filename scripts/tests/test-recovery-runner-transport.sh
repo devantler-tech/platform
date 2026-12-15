@@ -202,9 +202,12 @@ request() { timeout 10s "${relay[@]}" <"$fixture/request"; }
 stage=request_admission
 if result=$(printf 'invalid\n' | timeout 10s "${relay[@]}"); then fail "$LINENO"; fi
 [[ "$result" == "$invalid" ]]
-# One byte beyond the valid frame exercises the size limit without leaving
-# unread input for the socket to discard when the worker closes.
-[[ $(printf '%s\nx' "$generation" | "$netcat" -N -U "$fixture/request.sock") == "$result" ]]
+stage=oversized_request
+# The extra byte completes the size check while the peer is still connected.
+# Leave the write side open and require a reply before the worker's read timeout.
+printf '%s\nx' "$generation" >"$fixture/oversize"
+oversized=$(timeout 4s "$netcat" -U "$fixture/request.sock" <"$fixture/oversize")
+[[ "$oversized" == "$invalid" ]]
 [[ ! -e "$fixture/provider-writes" ]]
 
 stage=disconnect_replay
