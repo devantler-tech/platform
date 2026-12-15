@@ -20,13 +20,14 @@ git -C "$source_dir" apply --index --check --unidiff-zero "$mail_profile_patch"
 git -C "$source_dir" apply --index --unidiff-zero "$mail_profile_patch"
 git -C "$source_dir" diff --cached --check
 patched_source_tree="$(git -C "$source_dir" write-tree)"
-[[ "$patched_source_tree" == 973f819bb74992318863a42efee3802ba6c996f7 ]]
+[[ "$patched_source_tree" == 2b9c57e3e6859a0f72139a122f059f5cedef53f4 ]]
 
 export GOTOOLCHAIN=local GOWORK=off
 export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOVCS='*:off'
 export GOPRIVATE='' GONOPROXY='' GONOSUMDB=''
 CGO_ENABLED=1 go -C "$source_dir" test -mod=readonly -timeout=5m \
-  ./cmd/dex ./server ./server/authflow ./server/consent ./server/grants ./server/signer ./server/tokens ./storage/memory ./connector/oidc
+  ./cmd/dex ./server ./server/authflow ./server/connectors ./server/consent ./server/grants ./server/signer \
+  ./server/tokens ./storage/memory ./connector/github ./connector/oidc
 git -C "$source_dir" diff --exit-code
 [[ -z $(git -C "$source_dir" ls-files --others --exclude-standard) ]]
 # A controlled non-shipping executable keeps serving its original certificate.

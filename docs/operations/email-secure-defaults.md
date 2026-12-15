@@ -304,11 +304,13 @@ client uses the `/admin/oauth/callback` and `/account/oauth/callback` URLs on th
 Stalwart host. The webmail client uses the locale-specific callback URLs on the
 Bulwark host. Dex keeps the verified GitHub email in both tokens and identifies
 the Stalwart account separately. Stalwart sends the entered address as the OIDC
-`login_hint`. The configured GitHub identity can select its personal account or
-the explicitly configured administrator account. Missing, repeated and
-unlisted addresses are denied. Bulwark selects the company mailbox and receives
-mail, calendar, contact and file access. Stalwart checks the configured issuer
-and audience before it maps the token to the account and applies its permissions.
+`login_hint`. Dex selects the GitHub identity's registered personal account
+when no address is supplied. An explicitly requested administrator account
+requires fresh membership in the configured GitHub team. Repeated, unlisted,
+and unauthorized selections are denied. Bulwark selects the registered personal
+account and receives mail, calendar, contact and file access. Stalwart checks the
+configured issuer and audience before it maps the token to the account and
+applies its permissions.
 Stalwart reaches the issuer through a private TLS relay that accepts only Dex's
 hostname. Stalwart verifies Dex's certificate directly.
 
