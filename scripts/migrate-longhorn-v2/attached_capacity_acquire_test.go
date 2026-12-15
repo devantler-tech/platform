@@ -191,7 +191,7 @@ func TestAttachedAcquisitionRequiresTheSelectedWorkerToLackCapacity(t *testing.T
 	status := object{"diskUUID": b.DiskUUID, "instanceManagerName": b.InstanceManager,
 		"diskPath": text(disks, "longhorn-v2", "path"), "diskType": "block", "diskDriver": "aio",
 		"conditions": readyConditions(), "storageMaximum": float64(143 * recoveryGiB),
-		"storageAvailable": float64(60 * recoveryGiB), "storageScheduled": float64(400 * recoveryGiB)}
+		"storageAvailable": float64(90 * recoveryGiB), "storageScheduled": float64(400 * recoveryGiB)}
 	node := object{"apiVersion": "longhorn.io/v1beta2", "kind": "Node",
 		"metadata": object{"name": name, "namespace": "longhorn-system", "uid": uid, "resourceVersion": "4"},
 		"spec":     object{"disks": disks}, "status": object{"diskStatus": object{"longhorn-v2": status}}}
