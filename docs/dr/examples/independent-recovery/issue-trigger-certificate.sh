@@ -17,7 +17,7 @@ issuer=$1 caller=$2 enrollment=$3 output=$4
 directory=${output%/*}
 [[ -d "$directory" && ! -L "$directory" && -O "$directory" &&
   $(stat -c %a -- "$directory") == 700 && (! -e "$output" || -f "$output") ]] || refuse destination
-[[ $(findmnt -no FSTYPE --target "$directory") == tmpfs ]] || refuse destination
+[[ $(stat -f -c %T -- "$directory" 2>/dev/null) == tmpfs ]] || refuse destination
 
 [[ -f "$enrollment" && ! -L "$enrollment" ]] || refuse enrollment
 approved=$(jq -ers '

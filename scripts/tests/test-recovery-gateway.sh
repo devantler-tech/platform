@@ -13,6 +13,10 @@ trap 'printf "Recovery gateway fixture failed at line %s\n" "$LINENO" >&2' ERR
 parent_net=$(readlink "/proc/$2/ns/net")
 parent_mount=$(readlink "/proc/$2/ns/mnt")
 [[ $(readlink /proc/self/ns/net) != "$parent_net" && $(readlink /proc/self/ns/mnt) != "$parent_mount" ]]
+# Model hosted Linux, where the private runtime mount overlays the system tmpfs.
+if [[ $(stat -f -c %T -- /run) != tmpfs ]]; then
+  mount -t tmpfs -o mode=755 tmpfs /run
+fi
 mount -t tmpfs -o mode=755 tmpfs /run
 fixture=$(mktemp -d /run/dr-wireguard.XXXXXXXX)
 # Ubuntu confines wg key-file access to /etc/wireguard. Hide the host's
