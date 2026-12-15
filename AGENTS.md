@@ -70,7 +70,7 @@ curl -fsSL https://get.docker.com -o get-docker.sh && sudo sh get-docker.sh
 sudo apt-get update && sudo apt-get install -y age
 
 # SOPS — secret management
-wget -O /tmp/sops_amd64.deb https://github.com/getsops/sops/releases/download/v3.8.1/sops_3.8.1_amd64.deb
+wget -O /tmp/sops_amd64.deb https://github.com/getsops/sops/releases/download/v3.13.3/sops_3.13.3_amd64.deb
 sudo dpkg -i /tmp/sops_amd64.deb
 
 # yq v4 — exact YAML field queries in production lifecycle/recovery scripts
@@ -216,8 +216,9 @@ sops unset <file>.enc.yaml '["stringData"]["obsolete-key"]'
 # Re-encrypt to new recipients after a .sops.yaml change
 sops updatekeys <file>.enc.yaml
 
-# Encrypt a new secret (then delete the plaintext source)
-sops -e --input-type yaml --output-type yaml secret.yaml > secret.enc.yaml
+# Use the destination path to select the environment's rule, then delete the plaintext source.
+sops encrypt --filename-override k8s/clusters/local/bootstrap/new-secret.enc.yaml \
+  < secret.yaml > k8s/clusters/local/bootstrap/new-secret.enc.yaml
 ```
 
 You **cannot** decrypt existing secrets without the proper Age keys. For local development on a fork:
