@@ -760,7 +760,7 @@ index bd212211bd3e963097445d668ad226a794d2132a..5cf2cd81aee9b87dc531bbc4630e19fc
 +	}
 diff --git a/server/tokens/mail_administration.go b/server/tokens/mail_administration.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..4831c17614c8979a30fc3ac253817a703fd8b2d2
+index 0000000000000000000000000000000000000000..c49ad1ebfe9e5d96aa310f12d7613c7edd1710a3
 --- /dev/null
 +++ b/server/tokens/mail_administration.go
 @@ -0,0 +1,283 @@
@@ -1012,7 +1012,7 @@ index 0000000000000000000000000000000000000000..4831c17614c8979a30fc3ac253817a70
 +		return "", ErrMailAdministrationDenied
 +	}
 +	personal := m.PersonalAccounts[auth.Claims.UserID]
-+	if auth.Claims.UserID == m.Subject && auth.Claims.Email == m.Mailbox {
++	if auth.Claims.UserID == m.Subject {
 +		personal = m.Mailbox
 +	}
 +	if personal == "" || (auth.Client.ID != MailWebmailClientID && account != personalMailAccount && account != personal) {
@@ -1049,10 +1049,10 @@ index 0000000000000000000000000000000000000000..4831c17614c8979a30fc3ac253817a70
 +}
 diff --git a/server/tokens/mail_administration_test.go b/server/tokens/mail_administration_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..87a27a30896835b977e16d3b60391c917ee117ec
+index 0000000000000000000000000000000000000000..5d2d9db1e5ccb253103590cc925d892d4012f627
 --- /dev/null
 +++ b/server/tokens/mail_administration_test.go
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,233 @@
 +package tokens
 +
 +import (
@@ -1124,6 +1124,14 @@ index 0000000000000000000000000000000000000000..87a27a30896835b977e16d3b60391c91
 +	require.NotContains(t, access, "nonce")
 +	require.NotContains(t, access, "at_hash")
 +
++	changedEmail := auth
++	changedEmail.Claims.Email = "updated@example.test"
++	updated, err := issuer.Issue(ctx, changedEmail, "authorized-code", false)
++	require.NoError(t, err)
++	_, updatedAccess := verify(updated.AccessToken)
++	require.Equal(t, "updated@example.test", updatedAccess["email"])
++	require.Equal(t, profile.Mailbox, updatedAccess["mail_account"])
++
 +	admin := auth
 +	admin.Scopes, err = profile.BindLoginHint(slices.Clone(scopes), []string{profile.AdministratorMailbox})
 +	require.NoError(t, err)
@@ -1181,7 +1189,7 @@ index 0000000000000000000000000000000000000000..87a27a30896835b977e16d3b60391c91
 +	for _, change := range []func(*Authorization){
 +		func(a *Authorization) { a.Claims.UserID = "other-subject" },
 +		func(a *Authorization) { a.Claims.EmailVerified = false },
-+		func(a *Authorization) { a.Claims.Email = "other@example.test" },
++		func(a *Authorization) { a.Claims.Email = "" },
 +		func(a *Authorization) { a.ConnectorID = "mock2" },
 +		func(a *Authorization) { a.Scopes = []string{ScopeOpenID, ScopeEmail} },
 +		func(a *Authorization) { a.Scopes = scopes },
