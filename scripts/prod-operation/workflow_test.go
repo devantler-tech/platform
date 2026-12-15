@@ -554,11 +554,15 @@ func TestCredentialStepIsolatesTheMailDriftWriter(t *testing.T) {
 	if err != nil || !strings.Contains(out, "PROD_OPERATION_EXIT=0") || strings.Contains(out, "synthetic-drift-writer") {
 		t.Fatal("the dedicated exercise did not receive its writer key privately")
 	}
+	out, _, err = runCredentialStep(t, 0, 0, "false", call, "", "age1recipient", drill...)
+	if err != nil || !strings.Contains(out, "PROD_OPERATION_EXIT=0") {
+		t.Fatal("the dedicated exercise could not check for a writer in the serving pod")
+	}
 	for _, trial := range []struct {
 		name, args string
 		env        []string
 	}{
-		{name: "missing writer", args: call, env: drill},
+		{name: "foreign workflow without a writer", args: call, env: drill[:2]},
 		{name: "foreign workflow given a writer", args: "", env: []string{writer}},
 		{name: "different arguments given a writer", args: "read-only", env: append(append([]string(nil), drill...), writer)},
 	} {

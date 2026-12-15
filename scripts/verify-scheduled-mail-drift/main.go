@@ -25,13 +25,17 @@ type container struct {
 	Name, Image   string
 	Command, Args []string
 	Env, EnvFrom  []json.RawMessage
+	VolumeMounts  []json.RawMessage
 }
 
 type pod struct {
 	Metadata metadata
 	Spec     struct {
 		ShareProcessNamespace bool
+		HostNetwork           bool
 		Containers            []container
+		InitContainers        []container
+		Volumes               []json.RawMessage
 	}
 	Status struct{ ContainerStatuses []containerStatus }
 }
