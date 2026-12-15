@@ -118,10 +118,12 @@ configure_ssh() {
 }
 
 ssh_refuses() {
-  local code=0
+  local code=0 before=absent after=absent
+  if [[ -e "$fixture/provider-writes" ]]; then before=$(sha256sum "$fixture/provider-writes"); fi
   timeout 10s ip netns exec caller ssh -F "$fixture/ssh_config" "$@" platform-recovery \
     <"$fixture/request" >"$fixture/ssh.stdout" 2>"$fixture/ssh.stderr" || code=$?
-  [[ "$code" == 255 && ! -s "$fixture/ssh.stdout" && ! -e "$fixture/provider-writes" ]]
+  if [[ -e "$fixture/provider-writes" ]]; then after=$(sha256sum "$fixture/provider-writes"); fi
+  [[ "$code" == 255 && ! -s "$fixture/ssh.stdout" && "$before" == "$after" ]]
 }
 
 mkdir -- "$fixture/install" "$fixture/install/scripts" "$fixture/config"
@@ -181,21 +183,10 @@ relay=(bash "$fixture/agent-session.sh")
 disconnect=("$netcat" -N -U "$fixture/request.sock")
 if [[ "$wireguard" == yes ]]; then
   configure_ssh
-  ssh_refuses -o "UserKnownHostsFile=$fixture/wrong_known_hosts"
-  grep -Fq 'Host key verification failed' "$fixture/ssh.stderr"
-  for certificate in wrong expired wrong-source; do
-    # Use the same signer with only the candidate certificate available.
-    mv "$fixture/caller-cert.pub" "$fixture/valid-cert.pub"
-    cp "$fixture/$certificate-cert.pub" "$fixture/caller-cert.pub"
-    ssh_refuses
-    grep -Fq 'Permission denied (publickey)' "$fixture/ssh.stderr"
-    mv "$fixture/valid-cert.pub" "$fixture/caller-cert.pub"
-  done
   ssh_refuses -W 10.76.0.1:2222
   grep -Fq 'administratively prohibited' "$fixture/ssh.stderr"
   if ip netns exec target "$netcat" -z -w 2 10.76.0.1 2222 ||
     ip netns exec caller "$netcat" -z -w 2 198.51.100.1 2222; then exit 1; fi
-  printf 'Private SSH rejected the wrong host key, invalid certificates, forwarding and direct access.\n'
   relay=(ip netns exec caller ssh -F "$fixture/ssh_config" platform-recovery)
   disconnect=("${relay[@]}")
 fi
@@ -224,3 +215,18 @@ touch "$fixture/unsafe-response"
 if result=$(request); then exit 1; fi
 [[ "$result" == '{"status":"refused","reason":"runner_receipt_unavailable"}' ]]
 printf 'Socket-activated recovery finished after disconnect and replayed the receipt without another write.\n'
+
+if [[ "$wireguard" == yes ]]; then
+  # Finish authorized requests before successive denials trigger per-source SSH throttling.
+  ssh_refuses -o "UserKnownHostsFile=$fixture/wrong_known_hosts"
+  grep -Fq 'Host key verification failed' "$fixture/ssh.stderr"
+  for certificate in wrong expired wrong-source; do
+    # Use the same signer with only the candidate certificate available.
+    mv "$fixture/caller-cert.pub" "$fixture/valid-cert.pub"
+    cp "$fixture/$certificate-cert.pub" "$fixture/caller-cert.pub"
+    ssh_refuses
+    grep -Fq 'Permission denied (publickey)' "$fixture/ssh.stderr"
+    mv "$fixture/valid-cert.pub" "$fixture/caller-cert.pub"
+  done
+  printf 'Private SSH rejected the wrong host key, invalid certificates, forwarding and direct access.\n'
+fi

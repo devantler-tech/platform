@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Linux gateway rehearsal. The outer process enters private mount and network
 # namespaces before the inner process creates interfaces or installs rules.
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
 root=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
 if (($# == 0)); then
@@ -15,6 +15,11 @@ parent_mount=$(readlink "/proc/$2/ns/mnt")
 [[ $(readlink /proc/self/ns/net) != "$parent_net" && $(readlink /proc/self/ns/mnt) != "$parent_mount" ]]
 mount -t tmpfs -o mode=755 tmpfs /run
 fixture=$(mktemp -d /run/dr-wireguard.XXXXXXXX)
+# Ubuntu confines wg key-file access to /etc/wireguard. Hide the host's
+# directory behind a private tmpfs before writing any synthetic key.
+keys=/etc/wireguard
+[[ -d "$keys" && ! -L "$keys" ]]
+mount -t tmpfs -o mode=0700,nosuid,nodev,noexec tmpfs "$keys"
 
 for host in runner gateway target caller; do
   ip netns add "$host"
@@ -52,20 +57,20 @@ ip -n runner address add 203.0.113.71/32 dev lo
 ip -n gateway route add 203.0.113.64/26 via 198.51.100.1 dev eth0
 in_host gateway sysctl -qw net.ipv4.ip_forward=1
 for host in runner gateway caller; do
-  wg genkey >"$fixture/$host.key"
+  wg genkey >"$keys/$host.key"
   ip -n "$host" link add wg-recovery type wireguard
 done
-runner_pub=$(wg pubkey <"$fixture/runner.key")
-gateway_pub=$(wg pubkey <"$fixture/gateway.key")
-caller_pub=$(wg pubkey <"$fixture/caller.key")
-in_host runner wg set wg-recovery private-key "$fixture/runner.key" peer "$gateway_pub" \
+runner_pub=$(wg pubkey <"$keys/runner.key")
+gateway_pub=$(wg pubkey <"$keys/gateway.key")
+caller_pub=$(wg pubkey <"$keys/caller.key")
+in_host runner wg set wg-recovery private-key "$keys/runner.key" peer "$gateway_pub" \
   allowed-ips 10.77.0.0/24,10.76.0.3/32 endpoint 198.51.100.2:51820 persistent-keepalive 25
-in_host gateway wg set wg-recovery listen-port 51820 private-key "$fixture/gateway.key" peer "$runner_pub" \
+in_host gateway wg set wg-recovery listen-port 51820 private-key "$keys/gateway.key" peer "$runner_pub" \
   allowed-ips 10.76.0.1/32 peer "$caller_pub" allowed-ips 10.76.0.3/32
 # Give the synthetic caller a wider route than production to exercise the gateway deny rule.
-in_host caller wg set wg-recovery private-key "$fixture/caller.key" peer "$gateway_pub" \
+in_host caller wg set wg-recovery private-key "$keys/caller.key" peer "$gateway_pub" \
   allowed-ips 10.76.0.1/32,10.77.0.0/24 endpoint 198.51.100.2:51820
-rm -- "$fixture/runner.key" "$fixture/gateway.key" "$fixture/caller.key"
+rm -- "$keys/runner.key" "$keys/gateway.key" "$keys/caller.key"
 ip -n runner address add 10.76.0.1/32 dev wg-recovery
 ip -n gateway address add 10.76.0.2/32 dev wg-recovery
 ip -n caller address add 10.76.0.3/32 dev wg-recovery
