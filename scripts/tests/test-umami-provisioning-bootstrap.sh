@@ -142,10 +142,16 @@ yq -o=json '.jobs.rebuild.steps' "${dr_rebuild_workflow}" |
   jq -e '
     def position($step): [.[].id] | index($step);
     def step($id): .[] | select(.id == $id);
+    def full_wait: "./scripts/run-ksail-prod.sh workload reconcile";
+    ([.[] | select((.run // "") | contains(full_wait)) | .id] == ["reconcile"]) and
+    (step("trigger_flux").run | contains("ocirepository.source.toolkit.fluxcd.io/flux-system")) and
+    position("trigger_flux") < position("wait_flux_revision") and
+    position("wait_flux_revision") < position("reseed_recovery_credential") and
     position("reseed_recovery_credential") < position("restore_umami") and
-    position("restore_umami") < position("wait_restored_flux") and
-    (step("wait_flux").if | contains("!inputs.restore")) and
-    (step("wait_restored_flux").if | contains("steps.restore_umami.outcome == \u0027success\u0027"))
+    position("restore_umami") < position("reconcile") and
+    position("reconcile") < position("wait_flux") and
+    (step("restore_umami").if | contains("inputs.restore")) and
+    (step("reconcile").if == null) and (step("wait_flux").if == null)
   ' >/dev/null || fail 'a restoring rebuild must verify Umami after OpenBao and before full Flux readiness'
 
 jq -e '.spec | has("ttlSecondsAfterFinished") | not' <<<"${job_json}" >/dev/null ||
