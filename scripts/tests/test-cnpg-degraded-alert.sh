@@ -531,6 +531,9 @@ grep -Fq "scripts/tests/test-cnpg-degraded-alert.sh" "${ci_workflow}" ||
   fail "this test is not referenced from ${ci_workflow}"
 grep -Fq "bash scripts/tests/test-cnpg-degraded-alert.sh" "${ci_workflow}" ||
   fail "this test is listed in the paths filter but never executed by a CI step"
+yq -r '.jobs.changes.steps[] | select(.id == "filter") | .with.filters' "${ci_workflow}" |
+  yq -e '.k8s[] | select(. == "scripts/tests/lib/alert-contract.shlib")' >/dev/null ||
+  fail "a change to the shared alert helper must run the alert contracts"
 pass "the contract is wired into CI and executed"
 
 printf '\nAll cnpg-degraded-alert contract assertions passed.\n'

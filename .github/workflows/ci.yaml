@@ -664,6 +664,7 @@ jobs:
               - 'scripts/tests/test-coroot-dns-resolution.sh'
               - 'scripts/tests/fixtures/coroot-dns-probe/**'
               - 'scripts/tests/test-coroot-final-remediation.sh'
+              - 'scripts/tests/lib/alert-contract.shlib'
               - 'scripts/tests/test-cnpg-degraded-alert.sh'
               - 'scripts/tests/test-stranded-volume-attach-alert.sh'
               - 'scripts/tests/test-crossplane-provider-unhealthy-alert.sh'
