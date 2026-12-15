@@ -102,7 +102,9 @@ cmp "$source_dir/dist/dex" "$RUNNER_TEMP/dex-packaged/dex"
 go -C "$root" run ./scripts/check-dex-binary --binary "$RUNNER_TEMP/dex-packaged/dex" \
   --scanner "$RUNNER_TEMP/dex-tools/govulncheck" --advisory "$RUNNER_TEMP/dex-advisory.json" --web "$RUNNER_TEMP/dex-packaged/web"
 docker save --output "$RUNNER_TEMP/dex-image.tar" "$image"
-sha256sum "$RUNNER_TEMP/dex-image.tar" | awk '{print "archive_sha=" $1}' >>"${GITHUB_OUTPUT:?}"
-docker image inspect --format 'image_id={{.Id}}' "$image" >>"$GITHUB_OUTPUT"
-sha256sum "$source_dir/dist/dex" | awk '{print "binary_sha=" $1}' >>"$GITHUB_OUTPUT"
-printf 'patched_source_tree=%s\n' "$patched_source_tree" >>"$GITHUB_OUTPUT"
+{
+  sha256sum "$RUNNER_TEMP/dex-image.tar" | awk '{print "archive_sha=" $1}'
+  docker image inspect --format 'image_id={{.Id}}' "$image"
+  sha256sum "$source_dir/dist/dex" | awk '{print "binary_sha=" $1}'
+  printf 'patched_source_tree=%s\n' "$patched_source_tree"
+} >>"${GITHUB_OUTPUT:?}"
