@@ -16,7 +16,8 @@ func TestAttachedRawDiskBindsTheExactProviderAliasAndAssignee(t *testing.T) {
 	for _, fault := range []string{
 		"", "temporary target", "unregistered autoscale", "changed temporary boot", "wrong temporary pool",
 		"wrong host", "missing native assignee", "wrong assignee type", "conflicting legacy projection",
-		"old allocation", "mismatched alias", "formatted device", "undersized backend", "boot identity missing",
+		"old allocation", "CSI manager", "retained CSI claim label", "mismatched alias", "formatted device",
+		"undersized backend", "boot identity missing",
 	} {
 		t.Run(fault, func(t *testing.T) {
 			plan := plan
@@ -61,6 +62,10 @@ func TestAttachedRawDiskBindsTheExactProviderAliasAndAssignee(t *testing.T) {
 				provider["server"] = float64(123)
 			case "old allocation":
 				valueObject(provider, "labels")[attachedStorageOwnerLabel] = "122"
+			case "CSI manager":
+				valueObject(provider, "labels")["managed-by"] = "csi-driver"
+			case "retained CSI claim label":
+				valueObject(provider, "labels")["pvc-name"] = "original-claim"
 			case "mismatched alias":
 				provider["linux_device"] = "/dev/disk/by-id/scsi-0HC_Volume_120"
 			case "formatted device":

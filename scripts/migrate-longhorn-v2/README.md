@@ -561,9 +561,10 @@ For an approved manually attached blank Hetzner disk, select
 `temporary-v1-2` worker. Use
 `observe-attached-v2-capacity:<worker>:<completed run>:<source SHA>:<provider GB>`.
 The provider volume's attachment-run and attachment-source labels must match
-that run and source. The observer resolves the handle from those labels and the
-accepted worker, excludes all source CSI volumes, and checks the same native
-device before and after the provider and Kubernetes reads. Its report contains
+that run and source. The observer resolves the handle from a complete provider
+page and the accepted worker, excludes current CSI sources and provider volumes
+still bearing CSI custody labels, and checks the same native device before and
+after the provider and Kubernetes reads. Its report contains
 geometry and a digest. The read does not purchase, attach, format or register
 any device. Capacity admission and application performance require their own
 protected checks.

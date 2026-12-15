@@ -50,7 +50,7 @@ func TestAttachedV2CapacityRequiresTheExactFirstAttemptScope(t *testing.T) {
 func TestAttachedV2LookupUsesOnlyTheOwnedVolumeOnTheBoundWorker(t *testing.T) {
 	const source = "0123456789abcdef0123456789abcdef01234567"
 	const volumes = `"volumes":[{"id":121,"assignee":{"type":"server","id":321},"size":49,"labels":{"longhorn-v2-attachment-run":"123","longhorn-v2-attachment-source":"` + source + `"}},{"id":122,"assignee":{"type":"server","id":322},"size":51,"labels":{"longhorn-v2-attachment-run":"123","longhorn-v2-attachment-source":"` + source + `"}}]`
-	const page = `"meta":{"pagination":{"page":1,"previous_page":null,"next_page":null,"last_page":1,"total_entries":2}}`
+	const page = `"meta":{"pagination":{"page":1,"per_page":50,"previous_page":null,"next_page":null,"last_page":1,"total_entries":2}}`
 	raw := "{" + volumes + "," + page + "}"
 	plan := attachedRawDiskPlan{Run: "123", Source: source, ServerID: 321, SizeGB: 49}
 
@@ -60,6 +60,9 @@ func TestAttachedV2LookupUsesOnlyTheOwnedVolumeOnTheBoundWorker(t *testing.T) {
 	}{
 		{name: "one match on the selected worker", input: raw, accepted: true},
 		{name: "incomplete pagination", input: strings.Replace(raw, `"next_page":null`, `"next_page":2`, 1)},
+		{name: "missing next page marker", input: strings.Replace(raw, `"next_page":null,`, "", 1)},
+		{name: "missing previous page marker", input: strings.Replace(raw, `"previous_page":null,`, "", 1)},
+		{name: "unconfirmed page bound", input: strings.Replace(raw, `"per_page":50`, `"per_page":1`, 1)},
 		{name: "unknown total", input: strings.Replace(raw, `"total_entries":2`, `"total_entries":null`, 1)},
 		{name: "two devices on selected worker", input: strings.Replace(raw, `"id":322`, `"id":321`, 1)},
 		{name: "wrong provisioned size", input: strings.Replace(raw, `"size":49`, `"size":48`, 1)},

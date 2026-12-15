@@ -41,6 +41,17 @@ func bindOwnedAttachedProviderVolume(plan attachedRawDiskPlan, node, provider ob
 		text(provider, "labels", attachedStorageSourceLabel) != plan.Source {
 		return "", "", errAttachedRawDisk
 	}
+	// Provider custody survives removal of the Kubernetes PV. A device
+	// bearing CSI ownership cannot qualify as a new raw disk.
+	labels := valueObject(provider, "labels")
+	for _, key := range []string{"pv-name", "pvc-name", "pvc-namespace"} {
+		if _, claimed := labels[key]; claimed {
+			return "", "", errAttachedRawDisk
+		}
+	}
+	if text(labels, "managed-by") == "csi-driver" {
+		return "", "", errAttachedRawDisk
+	}
 	return path, boot, nil
 }
 

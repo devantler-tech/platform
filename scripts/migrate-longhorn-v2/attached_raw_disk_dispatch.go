@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -119,13 +120,10 @@ func readOwnedAttachedVolume(ctx context.Context, transport http.RoundTripper, t
 	if err != nil {
 		return 0, errAttachedRawDisk
 	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return 0, errAttachedRawDisk
-	}
 	const limit = 1 << 20
-	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	if err != nil || len(data) > limit {
+	data, readErr := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	closeErr := response.Body.Close()
+	if response.StatusCode != http.StatusOK || readErr != nil || closeErr != nil || len(data) > limit {
 		return 0, errAttachedRawDisk
 	}
 	return matchOwnedAttachedVolume(data, plan)
@@ -136,21 +134,24 @@ func matchOwnedAttachedVolume(data []byte, plan attachedRawDiskPlan) (int64, err
 		Volumes []object `json:"volumes"`
 		Meta    struct {
 			Pagination struct {
-				Page     int  `json:"page"`
-				Next     *int `json:"next_page"`
-				Previous *int `json:"previous_page"`
-				Last     int  `json:"last_page"`
-				Total    *int `json:"total_entries"`
+				Page     int             `json:"page"`
+				PerPage  int             `json:"per_page"`
+				Next     json.RawMessage `json:"next_page"`
+				Previous json.RawMessage `json:"previous_page"`
+				Last     int             `json:"last_page"`
+				Total    *int            `json:"total_entries"`
 			} `json:"pagination"`
 		} `json:"meta"`
 	}
 	if strictjson.Validate(data, map[string][]string{
-		"": {"volumes", "meta"}, "meta.pagination": {"page", "next_page", "previous_page", "last_page", "total_entries"},
+		"": {"volumes", "meta"}, "meta.pagination": {"page", "per_page", "next_page", "previous_page", "last_page", "total_entries"},
 	}) != nil || json.Unmarshal(data, &snapshot) != nil {
 		return 0, errAttachedRawDisk
 	}
 	page := snapshot.Meta.Pagination
-	if page.Page != 1 || page.Last != 1 || page.Previous != nil || page.Next != nil ||
+	if page.Page != 1 || page.PerPage != 50 || page.Last != 1 ||
+		!bytes.Equal(bytes.TrimSpace(page.Previous), []byte("null")) ||
+		!bytes.Equal(bytes.TrimSpace(page.Next), []byte("null")) ||
 		page.Total == nil || *page.Total != len(snapshot.Volumes) || len(snapshot.Volumes) > 50 {
 		return 0, errAttachedRawDisk
 	}
