@@ -247,6 +247,31 @@ func TestDriftCheckKeyUsesOneNamespacedStore(t *testing.T) {
 	}
 }
 
+func TestBookkeeperSandboxMailboxPublisherCanReachOpenBao(t *testing.T) {
+	const publisher = "bookkeeper-sandbox-mail-seed"
+	controllers := render(t, "k8s/providers/hetzner/infrastructure/controllers")
+	policy := object(t, controllers, "CiliumNetworkPolicy", "allow-"+publisher)
+	want := map[string]any{
+		"endpointSelector": map[string]any{"matchLabels": map[string]any{
+			"app.kubernetes.io/name":     "openbao",
+			"app.kubernetes.io/instance": "openbao",
+		}},
+		"ingress": []any{map[string]any{
+			"fromEndpoints": []any{map[string]any{"matchLabels": map[string]any{
+				"k8s:io.kubernetes.pod.namespace":         "private-mail",
+				"k8s:io.cilium.k8s.policy.serviceaccount": publisher,
+				"app.kubernetes.io/name":                  publisher,
+			}}},
+			"toPorts": []any{map[string]any{
+				"ports": []any{map[string]any{"port": "8200", "protocol": "TCP"}},
+			}},
+		}},
+	}
+	if mapping(t, policy["metadata"])["namespace"] != "openbao" || !reflect.DeepEqual(policy["spec"], want) {
+		t.Fatal("OpenBao ingress must allow only its API port from the sandbox mailbox publisher identity")
+	}
+}
+
 // Only the check's pods may reach the management port, and they may reach nothing
 // else. The expected rules are whole, so that an added peer, port or rule, or a
 // dropped deny, is a failure.
