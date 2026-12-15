@@ -23,6 +23,11 @@ allows a completed backup to cover records created after the one-time copy's
 snapshot. Every selected canonical record must still survive the actual restore;
 a recent snapshot that lacks a copied record is not recovery evidence.
 
+After a successful restore, the workflow reports the retained snapshot count and
+the oldest backup time in UTC. The backup time comes from the UTC timestamp
+written when the snapshot was taken. Uploading an old snapshot again does not
+change its age for this inventory.
+
 The verifier starts the pinned server release in a fresh, network-disabled
 container. The container runs as the non-root runner user, with a read-only root
 filesystem, no capabilities, no privilege escalation and bounded memory-backed

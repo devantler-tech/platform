@@ -58,4 +58,18 @@ func TestRustFSReplayTransferBindsTheActualRestoredPayload(t *testing.T) {
 	if _, err := rustFSReplayTransfer(restore, pod, claim, scope, []object{good, duplicate}); err == nil {
 		t.Fatal("a second transfer was accepted for the same restore")
 	}
+	t.Run("expanded archive fits its scratch claim", func(t *testing.T) {
+		scope.ExpandedClaimCapacity = rustFSExpandedSize
+		scope.Backup.Bytes = 13 * recoveryGiB
+		transfer := build()
+		id, err := rustFSReplayTransfer(restore, pod, claim, scope, []object{transfer})
+		if err != nil || id != benchmarkIdentity(transfer) {
+			t.Fatalf("the completed 13 GiB restore should pass: %v", err)
+		}
+		progress := valueObject(transfer, "status", "progress")
+		progress["bytesDone"], progress["totalBytes"] = float64(15*recoveryGiB+1), float64(15*recoveryGiB+1)
+		if _, err := rustFSReplayTransfer(restore, pod, claim, scope, []object{transfer}); err == nil {
+			t.Fatal("a restore larger than its 15 GiB scratch claim was accepted")
+		}
+	})
 }

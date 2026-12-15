@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -30,20 +29,10 @@ func corootClickHouseFences(record corootClickHouseRebind, executor string) (obj
 	member := strings.TrimPrefix(claim, "data-")
 	owner := record.Run + ":" + record.Source
 	copyPod := corootClickHouseCopyPrefix + record.Run
-	stageVolume := "has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == " + strconv.Quote(stage)
-	originalVolume := "has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == " + strconv.Quote(claim)
-	stageMount := "has(object.spec.volumes) && object.spec.volumes.exists(v, " + stageVolume + ")"
-	copyMounts := "has(object.metadata.name) && object.metadata.name == " + strconv.Quote(copyPod) +
-		" && request.userInfo.username == " + strconv.Quote(executor) +
-		" && object.spec.volumes.exists_one(v, " + stageVolume + ") && object.spec.volumes.exists_one(v, " + originalVolume + ")"
-	podExpression := "(" + corootPodFenceExpression(member, claim, copyPod, executor) +
-		") && (!(" + stageMount + ") || (" + copyMounts + "))"
+	podExpression := corootStagedCopyPodExpression(member, claim, stage, copyPod, executor)
 	podFence := corootAdmissionFence("lh-clickhouse-pod-"+record.Run, corootClickHouseCopyOwner, owner, "pods",
 		podExpression, corootClickHousePodFenceMessage)
-	authorizedClaim := "request.userInfo.username == " + strconv.Quote(executor) + " && " +
-		corootClaimBindingExpression(record.DestinationPV.Name)
-	claimExpression := "(!has(object.metadata.name) || object.metadata.name != " + strconv.Quote(stage) +
-		") && (" + corootClaimFenceExpression(claim, authorizedClaim) + ")"
+	claimExpression := corootStagedCopyClaimExpression(claim, stage, record.DestinationPV.Name, executor)
 	claimFence := corootAdmissionFence("lh-clickhouse-pvc-"+record.Run, corootClickHouseCopyOwner, owner, "persistentvolumeclaims",
 		claimExpression, corootClickHouseClaimFenceMessage)
 	return podFence, claimFence, nil

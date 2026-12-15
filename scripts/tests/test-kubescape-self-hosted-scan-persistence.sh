@@ -4,7 +4,7 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
-source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
+source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
 readonly root_dir
 readonly helm_release="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/helm-release.yaml"
 readonly network_policy="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/cilium-network-policy.yaml"

@@ -104,7 +104,7 @@ readonly reviewed_pairs=(
   "KSV-0113:k8s/bases/infrastructure/substrate/role.yaml"
   "KSV-0113:k8s/bases/apps/customer-identity/role.yaml"
   "KSV-0113:k8s/providers/hetzner/infrastructure/agents/shared/github-token/role.yaml"
-  "KSV-0113:k8s/bases/apps/github-credentials/crossplane/role.yaml"
+  "KSV-0113:k8s/bases/infrastructure/github-credentials/crossplane/role.yaml"
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-csi-sidecars.yaml"
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-csi-plugin.yaml"
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-engine-image.yaml"
@@ -391,7 +391,7 @@ assert_single_rule_role KSV-0113 'k8s/bases/apps/customer-identity/role.yaml' cu
   'customer-dex-zitadel-client,business-portal-zitadel-token' 'get patch'
 assert_single_rule_role KSV-0113 'k8s/providers/hetzner/infrastructure/agents/shared/github-token/role.yaml' agentic-engineer '/secrets' \
   'brokered-github-token' 'patch'
-assert_single_rule_role KSV-0113 'k8s/bases/apps/github-credentials/crossplane/role.yaml' github-config '/secrets' \
+assert_single_rule_role KSV-0113 'k8s/bases/infrastructure/github-credentials/crossplane/role.yaml' github-config '/secrets' \
   'brokered-github-credentials' 'patch'
 readonly war_role='k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml'
 assert_single_rule_role KSV-0053 "$war_role" world-at-ruin '/pods/portforward,pods/exec' '' 'create'
@@ -400,7 +400,7 @@ assert_single_rule_role KSV-0053 "$war_role" world-at-ruin '/pods/portforward,po
 # the owner's OIDC user. A ServiceAccount or group subject would extend exec beyond the owner.
 # Read the rendered production layers, so a binding or a subject patch from any directory counts.
 war_subjects=''
-for layer in apps infrastructure infrastructure/controllers; do
+for layer in apps infrastructure infrastructure/controllers infrastructure/operations; do
   if ! rendered="$(kubectl kustomize "$repo_root/k8s/providers/hetzner/$layer")"; then
     printf 'PREMISE UNREAD: could not render k8s/providers/hetzner/%s\n' "$layer" >&2
     exit 1

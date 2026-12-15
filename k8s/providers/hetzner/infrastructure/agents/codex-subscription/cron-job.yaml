@@ -62,9 +62,9 @@ spec:
               command: ["sh", "/opt/lane/install.sh"]
               env:
                 - name: CODEX_RELEASE
-                  value: rust-v0.172.0
+                  value: rust-v0.174.0
                 - name: CODEX_SHA256
-                  value: 63e3b00065ed7f62166d0522e17f663cb866a31d80d03e63365482ed34a1d991
+                  value: c354d08714521549f1b7f68de00c1eceab1672ef621f421e803ba056a7a51013
               resources:
                 requests:
                   cpu: 250m

@@ -1,0 +1,21 @@
+---
+apiVersion: builtin
+kind: AnnotationsTransformer
+metadata:
+  name: protect-agent-schedules-during-flux-handoff
+annotations:
+  # Remove once infrastructure-services owns the reconciler (#7554).
+  kustomize.toolkit.fluxcd.io/prune: disabled
+fieldSpecs:
+  - kind: CiliumNetworkPolicy
+    path: metadata/annotations
+    create: true
+  - kind: ConfigMap
+    path: metadata/annotations
+    create: true
+  - kind: Job
+    path: metadata/annotations
+    create: true
+  - kind: ServiceAccount
+    path: metadata/annotations
+    create: true

@@ -6,7 +6,7 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
-source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
+source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
 readonly root_dir
 release="${UMAMI_RELEASE_FILE:-${root_dir}/k8s/bases/infrastructure/umami/helm-release.yaml}"
 readonly release
