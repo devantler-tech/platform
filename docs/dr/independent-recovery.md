@@ -180,10 +180,19 @@ operator-approved work. Use `/run/platform-recovery/work` for the
 `volatile_parent` and confirm that it is backed by tmpfs. For managed archive
 acquisition, keep the fixed candidate and media paths absent.
 The host layout leaves services inactive. Install Bash, GNU core utilities,
-jq, OpenSSL, util-linux, AWS CLI v2, age, OpenSSH, OpenBSD netcat and systemd
-in the approved image. Use Linux AMD64 for the current Hetzner recovery
-profile. The runner and the mail restore Pod use binaries from the same
-generation. Configure the runner's trusted caller, pinned provider inputs,
+jq, OpenSSL, util-linux, AWS CLI v2, OpenSSH, OpenBSD netcat and systemd
+in the approved image. Install the approved `age` and `age-keygen`
+binaries from the same release into `/opt/platform-recovery/bin` before
+admitting requests. Keep that release on the independent bootstrap media.
+Use at least Age v1.3.0 for the capsule's post-quantum SOPS identity.
+The [Platform operations workflow](../../.github/workflows/prod-operation.yaml)
+records the reviewed Linux AMD64 archive and checksum. On the prepared
+host, verify the archive checksum and both reported versions, then prove
+decryption with synthetic classic and post-quantum identities. The capsule
+refuses an older or mismatched installation before requesting KMS.
+Use Linux AMD64 for the current Hetzner recovery profile. The runner and
+the mail restore Pod use binaries from the same generation. Configure
+the runner's trusted caller, pinned provider inputs,
 independent approval files and incident cutoff through their authorized paths.
 [systemd system accounts](https://www.freedesktop.org/software/systemd/man/latest/sysusers.d.html) · [systemd managed directories](https://www.freedesktop.org/software/systemd/man/latest/tmpfiles.d.html)
 

@@ -88,12 +88,27 @@ max_age=$(jq -er '.max_age_seconds' "$settings")
 IFS=: read -r _ _ _ region _ _ <<<"$kms_key"
 key_args=(--key-id "$kms_key" --encryption-algorithm SYMMETRIC_DEFAULT)
 
+require_capsule_age() {
+  stage=age-toolchain
+  local keygen_version encryption_version
+  keygen_version=$(age-keygen --version 2>/dev/null) || fail
+  # Every capsule contains a post-quantum SOPS identity, even with an older OpenBao lock.
+  [[ "$keygen_version" =~ ^v?([1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.[0-9]{1,3}$ ]] || fail
+  ((BASH_REMATCH[1] > 1 || BASH_REMATCH[2] >= 3)) || fail
+  if [[ "$operation" == open ]]; then
+    encryption_version=$(age --version 2>/dev/null) || fail
+    [[ "${encryption_version#v}" == "${keygen_version#v}" ]] || fail
+  fi
+}
+
 prepare_kms() {
   stage=approved-aws-session
   [[ ${RECOVERY_AWS_CALLS_APPROVED:-} == yes &&
     ${RECOVERY_AWS_PROFILE:-} =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ &&
     ! "$RECOVERY_AWS_PROFILE" =~ ^[Tt][Vv]2([.-]|$) ]] || fail
-  for tool in aws age-keygen; do command -v "$tool" >/dev/null || fail; done
+  require_capsule_age
+  stage=approved-aws-session
+  command -v aws >/dev/null || fail
   case $(aws --version 2>/dev/null) in aws-cli/2.*) ;; *) fail ;; esac
   unset AWS_PROFILE AWS_DEFAULT_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN \
     AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_CREDENTIALS_RELATIVE_URI \
@@ -408,7 +423,6 @@ prepare_volatile "$5"
 output="$5/$6"
 [[ ! -e "$output" && ! -L "$output" ]] || fail
 prepare_kms
-command -v age >/dev/null || fail
 stage=kms-decrypt
 package=$(jq -er '.package.id' "$manifest")
 # Re-bind the small ciphertext after moving it into the private workspace.

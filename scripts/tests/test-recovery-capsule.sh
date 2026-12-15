@@ -411,8 +411,16 @@ case "$*" in
   *) exit 2 ;;
 esac
 BASH
-  printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$temp/bin/age"
-  cp "$temp/bin/age" "$temp/bin/age-keygen"
+  cat >"$temp/bin/age" <<'BASH'
+#!/usr/bin/env bash
+[[ "$*" == --version ]] || exit 1
+printf '%s\n' "${FIXTURE_AGE_VERSION:-v1.3.2}"
+BASH
+  cat >"$temp/bin/age-keygen" <<'BASH'
+#!/usr/bin/env bash
+[[ "$*" == --version ]] || exit 1
+printf '%s\n' "${FIXTURE_KEYGEN_VERSION:-v1.3.2}"
+BASH
   chmod 700 "$temp/bin/"*
   expected_stage='kms-decrypt'
   if ! awk 'NR > 1 {exit 1} END {if (NR == 0) exit 1}' /proc/swaps ||
@@ -432,6 +440,24 @@ BASH
       [[ ! -e "$temp/kms-receipt" ]]
     fi
   done
+  if [[ "$expected_stage" == kms-decrypt ]]; then
+    rm -f -- "$temp/kms-receipt"
+    for rejected_pair in '1.1.1 1.1.1' 'v1.3.2 1.1.1' 'v1.3.2 (devel)'; do
+      read -r keygen_version age_version <<<"$rejected_pair"
+      refuses age-toolchain env PATH="$temp/bin:$PATH" RECOVERY_AWS_CALLS_APPROVED=yes RECOVERY_AWS_PROFILE=fixture \
+        FIXTURE_KEYGEN_VERSION="$keygen_version" FIXTURE_AGE_VERSION="$age_version" \
+        FIXTURE_RECEIPT="$temp/kms-receipt" FIXTURE_CREDENTIAL_SOURCE= \
+        bash "$script" open "$trust" "$temp/first" "$cutoff" "$volatile" fixture-output
+      [[ ! -e "$temp/kms-receipt" && ! -e "$volatile/fixture-output" ]]
+    done
+    printf '%s\n' synthetic >"$volatile/fixture-sops"
+    printf '%s\n' synthetic >"$volatile/fixture-bao"
+    refuses age-toolchain env PATH="$temp/bin:$PATH" RECOVERY_AWS_CALLS_APPROVED=yes RECOVERY_AWS_PROFILE=fixture \
+      FIXTURE_KEYGEN_VERSION=1.1.1 FIXTURE_RECEIPT="$temp/kms-receipt" FIXTURE_CREDENTIAL_SOURCE= \
+      bash "$script" wrap "$trust" "$id" "$volatile" "$volatile/fixture-sops" "$volatile/fixture-bao" "$temp/capsule-ciphertext"
+    [[ ! -e "$temp/kms-receipt" && ! -e "$temp/capsule-ciphertext" ]]
+    rm -- "$volatile/fixture-sops" "$volatile/fixture-bao"
+  fi
   printf 'Isolated recovery credential handoff checks passed for %s.\n' "$expected_stage"
   bash "$root/scripts/tests/test-recovery-execute.sh" "$trust" "$temp/first" "$cutoff" "$media" "$generation" "$volatile" \
     "$temp/bin/verify-recovery-target" "$flux_kubectl" "$bao" "$bao_image_digest" "$temp/signer"

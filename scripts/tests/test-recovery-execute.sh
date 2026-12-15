@@ -117,6 +117,7 @@ BASH
 cat >"$temp/bin/age-keygen" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$*" == --version ]]; then printf '%s\n' v1.3.2; exit; fi
 [[ "$1" == -y ]]
 case $(cat "$2") in
   AGE-SECRET-KEY-1SYNTHETIC) printf 'age1%058d\n' 0 ;;
@@ -127,6 +128,7 @@ BASH
 cat >"$temp/bin/age" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$*" == --version ]]; then printf '%s\n' v1.3.2; exit; fi
 [[ "$1" == --decrypt && "$2" == --identity && "$4" == --output &&
    $(cat "$3") == AGE-SECRET-KEY-1SYNTHETIC && $(cat "$6") == 'synthetic current lock' ]]
 printf '%s' '{"root-token":"synthetic-private-token-marker","unseal-key":"ABCDEFGHIJKLMNOP"}' >"$5"
