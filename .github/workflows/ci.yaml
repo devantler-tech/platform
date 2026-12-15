@@ -2779,7 +2779,7 @@ jobs:
         # signals suppress, while active extra upstreams and message/label near
         # matches remain visible.
         run: |
-          shellcheck scripts/tests/test-coroot-alert-autosuppressor.sh
+          shellcheck -x scripts/tests/test-coroot-alert-autosuppressor.sh
           bash scripts/tests/test-coroot-alert-autosuppressor.sh
 
       - name: 📦 Validate Coroot helper image caching
