@@ -84,12 +84,16 @@ func classify(out io.Writer, data []byte, scanPassed bool) (int, error) {
 					blocking++
 				}
 				// Quote report data so a URL or error cannot add log lines.
-				fmt.Fprintf(out, "%s %q in %q: %q\n", label, link.URL, source, link.Status.Text)
+				if _, err := fmt.Fprintf(out, "%s %q in %q: %q\n", label, link.URL, source, link.Status.Text); err != nil {
+					return 0, fmt.Errorf("write link result: %w", err)
+				}
 			}
 		}
 	}
 
-	fmt.Fprintf(out, "Errors..........%d\n", blocking)
+	if _, err := fmt.Fprintf(out, "Errors..........%d\n", blocking); err != nil {
+		return 0, fmt.Errorf("write link summary: %w", err)
+	}
 	return blocking, nil
 }
 

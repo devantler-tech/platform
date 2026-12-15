@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -76,5 +77,36 @@ func TestClassifyRefusesIncompleteReport(t *testing.T) {
 		if _, err := classify(io.Discard, []byte(data), false); err == nil {
 			t.Errorf("accepted incomplete report %s", data)
 		}
+	}
+}
+
+func TestClassifyReturnsWriteFailure(t *testing.T) {
+	tests := []struct {
+		name       string
+		data       string
+		scanPassed bool
+	}{
+		{
+			name:       "summary",
+			data:       `{"errors":0,"timeouts":0,"error_map":{},"timeout_map":{}}`,
+			scanPassed: true,
+		},
+		{
+			name: "availability warning",
+			data: `{"errors":1,"timeouts":0,"error_map":{"README.md":[
+				{"url":"https://example.com/","status":{"text":"Service unavailable","code":503}}
+			]},"timeout_map":{}}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader, writer := io.Pipe()
+			if err := reader.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := classify(writer, []byte(tt.data), tt.scanPassed); !errors.Is(err, io.ErrClosedPipe) {
+				t.Fatalf("classify returned %v, want a closed-pipe error", err)
+			}
+		})
 	}
 }
