@@ -15,7 +15,7 @@ import (
 
 type driftPodBinding struct {
 	uid, containerID, imageID, startedAt string
-	stagedWriter                         bool
+	stagedWriterExpiry                   time.Time
 }
 
 func readDriftPod(ctx context.Context, run executor, image string) (driftPodBinding, error) {
@@ -53,7 +53,7 @@ func readDriftPod(ctx context.Context, run executor, image string) (driftPodBind
 			return driftPodBinding{}, bad
 		}
 		return driftPodBinding{observed.Metadata.UID, status.ContainerID, status.ImageID,
-			status.State.Running.StartedAt, hasStagedDriftWriter(observed.pod)}, nil
+			status.State.Running.StartedAt, stagedDriftWriterExpiry(observed.pod)}, nil
 	}
 	return driftPodBinding{}, bad
 }
@@ -105,6 +105,38 @@ func hasStagedDriftWriter(p pod) bool {
 	return foundVolume && foundMount
 }
 
+// Bootstrap verifies the key's server-side expiry against this immutable Pod
+// setting before writing the authorization file into the memory volume.
+func stagedDriftWriterExpiry(p pod) time.Time {
+	if !hasStagedDriftWriter(p) {
+		return time.Time{}
+	}
+	var expiry time.Time
+	for _, init := range p.Spec.InitContainers {
+		if init.Name != "configure" {
+			continue
+		}
+		for _, raw := range init.Env {
+			var setting struct{ Name, Value string }
+			if json.Unmarshal(raw, &setting) != nil {
+				return time.Time{}
+			}
+			if setting.Name != maildrift.WriterUntilEnv {
+				continue
+			}
+			if !expiry.IsZero() || strictJSON(raw, &setting) != nil {
+				return time.Time{}
+			}
+			parsed, err := time.Parse(time.RFC3339, setting.Value)
+			if err != nil || parsed.IsZero() || parsed.UTC().Format(time.RFC3339) != setting.Value {
+				return time.Time{}
+			}
+			expiry = parsed
+		}
+	}
+	return expiry
+}
+
 type driftJMAP struct {
 	run           executor
 	send          inputExecutor
@@ -132,7 +164,7 @@ func (client driftJMAP) request(ctx context.Context, calls [][]any) ([][]json.Ra
 	args := []string{"--context", "admin@prod", "--request-timeout=10s", "exec",
 		"-i", "-n", "private-mail", "private-mail-0", "-c", "private-mail", "--", "/usr/bin/curl", "--disable"}
 	if len(client.authorization) == 0 {
-		if !current.stagedWriter {
+		if current.stagedWriterExpiry.IsZero() {
 			return nil, bad
 		}
 		args = append(args, "--config", maildrift.WriterConfig)

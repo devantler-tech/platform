@@ -77,8 +77,9 @@ func collectScheduledMailDrift(ctx context.Context, clientID string, writer []by
 	if err != nil {
 		return err
 	}
-	if len(writer) == 0 && !binding.stagedWriter {
-		return errors.New("serving mail container has no verified exercise writer mount")
+	observationDeadline := target.Add(2 * time.Minute)
+	if len(writer) == 0 && !binding.stagedWriterExpiry.After(observationDeadline.Add(driftCleanupTimeout)) {
+		return errors.New("serving mail exercise writer is not verified through observation and cleanup")
 	}
 	client := driftJMAP{
 		run: run, send: send, image: image, binding: binding, authorization: writer,
@@ -94,7 +95,7 @@ func collectScheduledMailDrift(ctx context.Context, clientID string, writer []by
 		},
 		remove: client.remove,
 		observe: func(ctx context.Context) error {
-			ctx, cancel := context.WithDeadline(ctx, target.Add(2*time.Minute))
+			ctx, cancel := context.WithDeadline(ctx, observationDeadline)
 			defer cancel()
 			for ctx.Err() == nil {
 				_, state, err := readDriftJob(ctx, run, &cron, target)

@@ -34,6 +34,7 @@ type pod struct {
 		ShareProcessNamespace bool
 		HostNetwork           bool
 		Containers            []container
+		InitContainers        []container
 		Volumes               []json.RawMessage
 	}
 	Status struct{ ContainerStatuses []containerStatus }

@@ -7,12 +7,13 @@ import "regexp"
 // The registration prefix and check messages link a scheduled job to the
 // protected exercise without disclosing registration identifiers.
 const (
-	ClientPrefix  = "mail-drift-exercise-"
-	CapabilityLog = "The hourly mail check verified that no exercise registration is present."
-	DetectedLog   = "Email configuration drift: the disposable mail exercise registration is present."
-	WriterVolume  = "drift-exercise-writer"
-	WriterDir     = "/run/private-mail-drift"
-	WriterConfig  = WriterDir + "/writer.conf"
+	ClientPrefix   = "mail-drift-exercise-"
+	CapabilityLog  = "The hourly mail check verified that no exercise registration is present."
+	DetectedLog    = "Email configuration drift: the disposable mail exercise registration is present."
+	WriterVolume   = "drift-exercise-writer"
+	WriterDir      = "/run/private-mail-drift"
+	WriterConfig   = WriterDir + "/writer.conf"
+	WriterUntilEnv = "PLATFORM_MAIL_DRIFT_WRITER_UNTIL"
 )
 
 var clientIDPattern = regexp.MustCompile("^" + ClientPrefix + "[0-9]{5,20}-[0-9a-f]{16}$")

@@ -15,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/devantler-tech/platform/internal/maildrift"
 )
 
 // A normal administration Service must never select the recovery listener.
@@ -64,7 +66,7 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	}
 	var bookingEnrollmentWritten bool
 	var driftWriterStaged bool
-	driftWriterUntil := os.Getenv("PLATFORM_MAIL_DRIFT_WRITER_UNTIL")
+	driftWriterUntil := os.Getenv(maildrift.WriterUntilEnv)
 	runtime := bootstrapRuntime{
 		server: "/usr/local/bin/stalwart", cli: "/usr/local/bin/stalwart-cli", url: "http://127.0.0.1:" + bootstrapRecoveryPort,
 		dataDir: "/var/lib/stalwart", serverArgs: []string{"--config", "/etc/stalwart/config.json"},

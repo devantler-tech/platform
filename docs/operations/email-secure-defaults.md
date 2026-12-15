@@ -400,7 +400,8 @@ in UTC. Mount the dedicated memory volume in the bootstrap and mount it
 read-only in the mail server. Check that the bootstrap reported
 `MAIL_DRIFT_WRITER=STAGED` before dispatching. The hourly check keeps its
 read-only key. Plan for the operation to reach its exercise step 30 seconds to
-three minutes before the next scheduled check.
+three minutes before the next scheduled check. The staged credential must
+remain valid through the scheduled observation and the cleanup that follows.
 
 The preceding scheduled check must confirm it can detect an exercise
 registration. The exercise creates one randomly named, expiring OAuth
