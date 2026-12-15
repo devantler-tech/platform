@@ -14,7 +14,16 @@ import (
 )
 
 func TestDefaultProfileRequiresOperatorCatalogueProvenance(t *testing.T) {
-	profile := unstructured.Unstructured{Object: map[string]any{}}
+	profile := unstructured.Unstructured{Object: map[string]any{
+		"spec": map[string]any{
+			"annotations": map[string]any{"vm.kubevirt.io/os": "legacy"},
+			"devices": map[string]any{
+				"preferredDiskBus":        "sata",
+				"preferredInterfaceModel": "e1000",
+			},
+		},
+	}}
+	profile.SetName("legacy")
 	profile.SetLabels(map[string]string{
 		"app.kubernetes.io/managed-by":                          "virt-operator",
 		"app.kubernetes.io/component":                           "kubevirt",
@@ -26,6 +35,18 @@ func TestDefaultProfileRequiresOperatorCatalogueProvenance(t *testing.T) {
 	}
 	if defaultProfile("virtualmachines", profile) {
 		t.Fatal("virtual machine accepted as a catalogue profile")
+	}
+	renamed := profile.DeepCopy()
+	renamed.SetName("custom")
+	if defaultProfile("virtualmachineclusterpreferences", *renamed) {
+		t.Fatal("a profile with stock labels and an unreviewed name was accepted")
+	}
+	modified := profile.DeepCopy()
+	if err := unstructured.SetNestedField(modified.Object, "virtio", "spec", "devices", "preferredDiskBus"); err != nil {
+		t.Fatal(err)
+	}
+	if defaultProfile("virtualmachineclusterpreferences", *modified) {
+		t.Fatal("a stock profile with customized settings was accepted")
 	}
 	profile.SetFinalizers([]string{"example.com/retention"})
 	if defaultProfile("virtualmachineclusterpreferences", profile) {

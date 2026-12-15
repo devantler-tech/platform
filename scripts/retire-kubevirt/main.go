@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -159,13 +161,19 @@ func checkInstances(ctx context.Context, client dynamic.Interface, crd unstructu
 }
 
 func defaultProfile(plural string, item unstructured.Unstructured) bool {
+	expected, known := stockProfileSpecs[plural+"/"+item.GetName()]
+	if !known || item.GetNamespace() != "" || len(item.GetOwnerReferences()) != 0 || len(item.GetFinalizers()) != 0 {
+		return false
+	}
 	labels := item.GetLabels()
-	return (plural == "virtualmachineclusterinstancetypes" || plural == "virtualmachineclusterpreferences") &&
-		item.GetNamespace() == "" && len(item.GetOwnerReferences()) == 0 && len(item.GetFinalizers()) == 0 &&
-		labels["app.kubernetes.io/managed-by"] == "virt-operator" &&
-		labels["app.kubernetes.io/component"] == "kubevirt" &&
-		labels["instancetype.kubevirt.io/common-instancetypes-version"] == "v1.6.0" &&
-		labels["instancetype.kubevirt.io/vendor"] == "kubevirt.io"
+	if labels["app.kubernetes.io/managed-by"] != "virt-operator" ||
+		labels["app.kubernetes.io/component"] != "kubevirt" ||
+		labels["instancetype.kubevirt.io/common-instancetypes-version"] != "v1.6.0" ||
+		labels["instancetype.kubevirt.io/vendor"] != "kubevirt.io" {
+		return false
+	}
+	spec, err := json.Marshal(item.Object["spec"])
+	return err == nil && fmt.Sprintf("%x", sha256.Sum256(spec)) == expected
 }
 
 func knownBinding(object unstructured.Unstructured) bool {
