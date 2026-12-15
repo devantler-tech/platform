@@ -5,11 +5,7 @@ resources:
   # Install the API kinds before infrastructure applies the shared agents.
   - ../../../../bases/infrastructure/controllers/kagent/
   - ../../../../bases/infrastructure/controllers/substrate/
-  # Full base controller aggregate — prod tracks every base controller
-  # automatically. The VM stack (cdi + kubevirt) is the only base-level
-  # exclusion and is no longer in the aggregate (it lives in the docker provider,
-  # local/CI only): no VirtualMachines/DataVolumes exist on Hetzner and
-  # virt-handler crash-looped (1000+ restarts) with zero VMs.
+  # Full controller aggregate shared by all providers.
   - ../../../../bases/infrastructure/controllers/
   # Retain the protected ARC namespaces and release in Flux inventory while
   # registration is repaired. Flux reconciles the controller with its watch

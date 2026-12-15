@@ -144,8 +144,7 @@ validation job or the Kubescape floor.
 
 ### Updating Vendored Operator Bundles
 
-The CDI, KubeVirt and kubelet-serving-cert-approver operator resources are pinned upstream
-artifacts. Refresh them only through
+The kubelet-serving-cert-approver operator is pinned to upstream source. Refresh it only through
 [`scripts/update-vendored-operators.sh`](scripts/update-vendored-operators.sh), and read
 [docs/operator-bundles.md](docs/operator-bundles.md) before changing any of them.
 
@@ -379,7 +378,7 @@ add a row here.
 | [docs/ci-cd.md](docs/ci-cd.md) | changing a workflow, the deploy action, production inputs or required secrets |
 | [docs/production-lane.md](docs/production-lane.md) | queuing, re-queuing or cancelling a merge-group deploy, or retiring stateful resources or a Crossplane provider |
 | [docs/feature-flags.md](docs/feature-flags.md) | adding or changing a feature flag |
-| [docs/operator-bundles.md](docs/operator-bundles.md) | refreshing the CDI, KubeVirt or kubelet-serving-cert-approver bundles |
+| [docs/operator-bundles.md](docs/operator-bundles.md) | refreshing kubelet-serving-cert-approver |
 | [docs/local-development.md](docs/local-development.md) | running or changing the local test-bed |
 | [docs/manifest-naming.md](docs/manifest-naming.md) | adding, moving or renaming a manifest, or running the naming check locally |
 

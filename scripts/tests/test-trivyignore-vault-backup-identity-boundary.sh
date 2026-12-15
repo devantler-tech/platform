@@ -73,8 +73,6 @@ readonly EXPECTED_LOW_CONTAINER_NAME='snapshot'
 
 # Paths carrying their own reviewed KSV-0020 disposition, guarded by sibling tests.
 readonly REVIEWED_ELSEWHERE=(
-  'k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml'
-  'k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml'
   'k8s/bases/infrastructure/openbao/config/job.yaml'
   # Stalwart's image-baked identity, guarded by test-trivyignore-private-mail-identity-boundary.sh.
   'k8s/bases/infrastructure/stalwart/server/stateful-set.yaml'

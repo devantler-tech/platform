@@ -128,33 +128,6 @@ DISABLE_ERRORS_LINTERS:
   # JavaScript that reads an ESO-mounted Secret and the other exposes the public
   # `external_secrets_replicas` count. Trivy matched those identifier strings, not credential data.
   #
-  # It then went 109 -> 93 when the RBAC breadth in the vendored KubeVirt and CDI operator
-  # bundles was dispositioned as a class — 16 findings, and 16 of the 25 HIGH/CRITICAL on this
-  # tree. Both files are upstream release artifacts that update-vendored-operators.sh fetches at
-  # a pinned version and verifies against a recorded SHA-256 before adding this repository's
-  # resource-scoped Checkov annotations. The committed files are upstream plus those annotations;
-  # every finding sits on an upstream ClusterRole or Role named for the operator itself, and
-  # narrowing those grants would break the operator and alter the pinned upstream source.
-  # See .trivyignore.yaml for the
-  # reasoning and #2990 for the measurement. The five checks stay live on the cluster roles this
-  # repository does author, where the residual HIGH/CRITICAL was dispositioned per class by #2990
-  # (see the entry below), and
-  # scripts/tests/test-trivyignore-vendored-operator-boundary.sh fails the build if that boundary
-  # is ever lost. It then went 38 -> 36 when KSV-0014 on the two operator Deployments was
-  # dispositioned as well (#3228) — the last two HIGH findings on this tree. A kustomize patch
-  # cannot clear them: trivy reads the raw committed file, so patching moves the deployed posture
-  # while the count stands. Upstream omits readOnlyRootFilesystem deliberately while setting every
-  # other container control, and the two Deployments ship only to the docker (local/CI) provider —
-  # a premise the same boundary test asserts, so the exception fails the build if the VM stack ever
-  # reaches production.
-  # It then went 36 -> 32 TOTAL findings when KSV-0020 and KSV-0021 on those same two Deployments
-  # were dispositioned (#2787). Both are LOW: the HIGH/CRITICAL count was already 0 before this and
-  # stays 0 after, so this figure moves the total only. Both bundles set runAsNonRoot: true and omit
-  # runAsUser/runAsGroup, which is what those two checks read as UID/GID <= 10000 — an absent value
-  # rather than a low one. Note the two residuals differ: runAsNonRoot rejects UID 0 but constrains
-  # the UID only, so the primary GID may still be 0. Same three facts as KSV-0014 above, and the
-  # same boundary test asserts them: its checks array lists both ids.
-  #
   # It then went 15 -> 13 when KSV-0020 on the vault-config Job was dispositioned (#2787). Both
   # are LOW and both are the openbao containers: uid 100 is that image's own baked `openbao`
   # user (openbao:x:100:1000 in its /etc/passwd, verified against the pinned digest), which
@@ -162,7 +135,7 @@ DISABLE_ERRORS_LINTERS:
   # this Job through its resource-scoped checkov.io/skip2 annotation, so leaving it reported on
   # the trivy side was the two scanners disagreeing about one reviewed decision.
   #
-  # ⚠️ Unlike every entry above, this one does NOT rest on the local/CI-provider premise: the
+  # ⚠️ This
   # Job ships to production. It stands on the image-baked identity alone.
   #
   # ⚠️ And the two scanners scope differently — checkov.io/skipN is RESOURCE-scoped while a
@@ -306,10 +279,6 @@ DISABLE_ERRORS_LINTERS:
   # its image's baked `nextjs` user (`nextjs:x:1001:65533`), so it carries a scoped skip instead —
   # the one demonstrated constraint of the three. That asymmetry is the point: the image decides.
   #
-  # #2899 removed 16 findings from the two vendored CDI/KubeVirt release bundles without disabling
-  # a check or path globally. The bundles carry resource-scoped annotations, and
-  # scripts/update-vendored-operators.sh re-applies them and refuses any new finding before replacing
-  # the committed files, so a vendor bump cannot silently restore the backlog.
   #
   # CKV_K8S_40 is NOT disabled: a new workload running
   # below UID 10000 with no stated reason is still flagged. The `secrets`
@@ -368,7 +337,7 @@ HTML_HTMLHINT_FILTER_REGEX_EXCLUDE: scripts/check-hubble-ui-streaming/testdata/f
 
 # The generic YAML tooling is scoped off the manifest tree, and kubeconform is what governs it
 # instead. That tree is owned by kustomize, Flux and ksail and holds vendored upstream operator
-# manifests: prettier rewrote kubevirt-operator.yaml across 16,493 lines and CI committed it.
+# manifests that must remain byte-exact.
 #
 # yamllint has to follow prettier here, and the coupling is worth stating because it is not
 # obvious: prettier auto-fixes in place BEFORE yamllint reads the file, so while prettier was
