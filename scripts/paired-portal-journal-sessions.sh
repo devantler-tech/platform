@@ -36,7 +36,7 @@ issuer_repo_id=1367177154
 
 github_request() {
   local url=$1 file=$2 body=${3:-}
-  local -a arguments=()
+  local -a arguments=(--request GET)
   if [[ -n $body ]]; then arguments=(--request POST --header 'Content-Type: application/json' --data-binary "@$body"); fi
   printf 'header = "Authorization: Bearer %s"\n' "$github_token" |
     curl --disable --config - --fail --silent --proto '=https' --noproxy '*' --max-redirs 0 \
