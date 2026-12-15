@@ -1252,10 +1252,12 @@ remains available for generations prepared under that policy.
 The executor checks this media before calling KMS. Once it records the
 restore attempt, it rechecks the cluster UID and installs an admission
 policy that permits only the explicitly suspended root Kustomization.
-It installs the native Flux Operator with a FluxInstance lacking a
-source, waits for the CRDs, and verifies that the workload controllers
-have zero replicas. It checks the admission rule with server dry runs
-before adding the root source. The root references the approved digest.
+It installs the native Flux Operator and creates a controller-only
+FluxInstance with the signed source and suspension patches. It waits for the
+CRDs and verifies that the workload controllers have zero replicas. After
+server dry runs prove the admission hold, the runner adds the source sync
+only if the FluxInstance UID and spec still match the checked instance.
+The root references the approved digest.
 For key-based verification, the runner installs the archived public key
 as an immutable object in the recovery namespace. It checks the live key
 and the exact source reference on readback. The stage requires

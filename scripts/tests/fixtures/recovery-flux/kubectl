@@ -202,14 +202,24 @@ case "$*" in
     ;;
   'wait --for='*' --timeout=90s crd/fluxinstances.fluxcd.controlplane.io'|'-n flux-system rollout status deployment/flux-operator --timeout=180s')
     [[ -s "$fixture/operator" ]] ;;
-  'create --field-manager=platform-recovery -f '*'/controllers.json')
-    jq -ce 'select(.spec.sync==null and (.spec.distribution|has("artifact")|not))' "$4" >"$fixture/controllers"
+  'create --field-manager=platform-recovery -f '*'/controllers.json -o json')
+    jq -ce 'select(.spec.sync==null and (.spec.distribution|has("artifact")|not) and
+      (.spec.kustomize.patches[-1].patch|fromjson)==[{op:"add",path:"/spec/suspend",value:true}]) |
+      .metadata.uid="92345678-4321-4321-1234-1234567890ab"
+    ' "$4" | tee "$fixture/controllers"
     ;;
-  'wait --for='*' --timeout=180s crd/kustomizations.kustomize.toolkit.fluxcd.io crd/ocirepositories.source.toolkit.fluxcd.io'|'-n flux-system wait --for=create --timeout=180s deployment/source-controller deployment/kustomize-controller deployment/helm-controller deployment/notification-controller')
+  'wait --for=create --timeout='*' crd/kustomizations.kustomize.toolkit.fluxcd.io'|'wait --for=create --timeout='*' crd/ocirepositories.source.toolkit.fluxcd.io')
+    [[ $# == 4 && "$3" =~ ^--timeout=([1-9][0-9]{0,2})s$ && ${BASH_REMATCH[1]} -le 180 && -s "$fixture/controllers" ]]
+    ;;
+  '-n flux-system wait --for=create --timeout='*' deployment/source-controller'|'-n flux-system wait --for=create --timeout='*' deployment/kustomize-controller'|'-n flux-system wait --for=create --timeout='*' deployment/helm-controller'|'-n flux-system wait --for=create --timeout='*' deployment/notification-controller')
+    [[ $# == 6 && "$5" =~ ^--timeout=([1-9][0-9]{0,2})s$ && ${BASH_REMATCH[1]} -le 180 && -s "$fixture/controllers" ]]
+    ;;
+  'wait --for=condition=Established --timeout=180s crd/kustomizations.kustomize.toolkit.fluxcd.io crd/ocirepositories.source.toolkit.fluxcd.io')
     [[ -s "$fixture/controllers" ]] ;;
   '-n flux-system get deployments -o json')
     jq -nc --slurpfile instance "$fixture/controllers" --slurpfile operator "$fixture/operator" '
-      {items:($operator+[$instance[0].spec.kustomize.patches[] | .target.name as $name | (.patch|fromjson) as $patch |
+      {items:($operator+[$instance[0].spec.kustomize.patches[] | select(.target.kind=="Deployment") |
+          .target.name as $name | (.patch|fromjson) as $patch |
           {metadata:{name:$name},spec:{replicas:([$patch[]|select(.path=="/spec/replicas")|.value]|last // 1),
            template:{spec:{containers:[{image:([$patch[]|select(.path=="/spec/template/spec/containers/0/image")|.value]|last)}]}}}}])}
     '
@@ -224,20 +234,32 @@ case "$*" in
       *) exit 2 ;;
     esac
     ;;
-  'apply --server-side --field-manager=platform-recovery -f '*'/sync.json')
+  '-n flux-system get fluxinstances.fluxcd.controlplane.io/flux -o json')
+    if [[ "$target" == dr-flux-instance-replaced ]]; then
+      jq -c '.metadata.uid="02345678-4321-4321-1234-1234567890ab"' "$fixture/controllers"
+    else
+      cat "$fixture/controllers"
+    fi
+    ;;
+  '-n flux-system patch fluxinstances.fluxcd.controlplane.io/flux --type=json --patch-file '*'/enable-sync.json')
     [[ -e "$fixture/allowed" && -e "$fixture/held" && -e "$fixture/only-root" ]]
-    jq -ce 'select(.spec.sync.kind=="OCIRepository" and .spec.sync.path=="./clusters/prod") |
-      .spec.sync.url as $url | (.spec.kustomize.patches[-2].patch | fromjson) as $patch |
-      select((.spec.kustomize.patches[-1].patch|fromjson)==[{op:"add",path:"/spec/suspend",value:true}]) |
-      {url:$url,ref:$patch[0].value,verify:$patch[1].value}
-    ' "$5" >"$fixture/source"
+    jq -ce --slurpfile instance "$fixture/controllers" '
+      select(.==[{op:"test",path:"/metadata/uid",value:$instance[0].metadata.uid},
+        {op:"test",path:"/spec",value:$instance[0].spec},{op:"add",path:"/spec/sync",value:.[2].value}]) |
+      .[2].value as $sync | select($sync.kind=="OCIRepository" and $sync.path=="./clusters/prod") |
+      ($instance[0].spec.kustomize.patches[-2].patch | fromjson) as $patch |
+      {url:$sync.url,ref:$patch[0].value,verify:$patch[1].value}
+    ' "$7" >"$fixture/source"
     jq -e '
       .verify=={provider:"cosign",secretRef:{name:"platform-recovery-source-keys"}} and
       (.ref.digest|strings|startswith("sha256:"))
     ' "$fixture/source" >/dev/null
     [[ -s "$fixture/source-key" ]]
     ;;
-  '-n flux-system wait --for=create --timeout=180s ocirepositories.source.toolkit.fluxcd.io/flux-system kustomizations.kustomize.toolkit.fluxcd.io/flux-system'|'-n flux-system wait --for=condition=Ready --timeout=240s ocirepositories.source.toolkit.fluxcd.io/flux-system')
+  '-n flux-system wait --for=create --timeout='*' ocirepositories.source.toolkit.fluxcd.io/flux-system'|'-n flux-system wait --for=create --timeout='*' kustomizations.kustomize.toolkit.fluxcd.io/flux-system')
+    [[ $# == 6 && "$5" =~ ^--timeout=([1-9][0-9]{0,2})s$ && ${BASH_REMATCH[1]} -le 180 && -s "$fixture/source" ]]
+    ;;
+  '-n flux-system wait --for=condition=Ready --timeout=240s ocirepositories.source.toolkit.fluxcd.io/flux-system')
     [[ -s "$fixture/source" ]] ;;
   '-n flux-system get ocirepositories.source.toolkit.fluxcd.io/flux-system -o json')
     jq -ce --arg target "$target" '

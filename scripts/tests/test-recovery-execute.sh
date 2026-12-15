@@ -631,5 +631,12 @@ prepare
 sign "$start" "$end" "$target"
 expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"flux\"}"
 [[ -s "$temp/flux-$target/source-key" && ! -e "$temp/flux-$target/openbao" && $(wc -l <"$temp/kms-calls") -eq 12 ]]
+
+setup dr-flux-instance-replaced
+prepare
+sign "$start" "$end" "$target"
+expect_failure "{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\",\"reason\":\"flux\"}"
+[[ -s "$temp/flux-$target/controllers" && -e "$temp/flux-$target/only-root" &&
+  ! -e "$temp/flux-$target/source" && ! -e "$temp/flux-$target/openbao" && $(wc -l <"$temp/kms-calls") -eq 13 ]]
 [[ -z $(find "$volatile" -maxdepth 1 -name 'recovery-run.*' -print) ]]
 printf 'Recovery executor approvals, bound restores, scoped identities, private rollout and rollback checks passed.\n'

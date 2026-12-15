@@ -47,6 +47,19 @@ expected_kubectl=$(artifact tool kubectl)
 api() { "$kubectl" --kubeconfig "$kubeconfig" --request-timeout=12s "$@" 3>&-; }
 wait_api() { "$kubectl" --kubeconfig "$kubeconfig" --request-timeout=300s "$@" 3>&-; }
 
+wait_created() {
+  local namespace=$1 deadline=$((SECONDS + $2)) resource remaining
+  local -a scope=()
+  shift 2
+  [[ -z "$namespace" ]] || scope=(-n "$namespace")
+  # kubectl can return a combined NotFound error for multiple absent names.
+  for resource; do
+    remaining=$((deadline - SECONDS))
+    ((remaining > 0)) || return 1
+    wait_api "${scope[@]}" wait --for=create --timeout="${remaining}s" "$resource" || return 1
+  done
+}
+
 ref=$(jq -er '.platform.manifest_digest | select(test("\\Asha256:[a-f0-9]{64}\\z"))' "$manifest")
 mirror=$(jq -er '.mirror' "$asset")
 [[ "$mirror" =~ ^oci://[a-z0-9]+([.-][a-z0-9]+)*(:[0-9]{1,5})?(/[a-z0-9]+([._-][a-z0-9]+)*)+$ ]] || refuse
@@ -152,7 +165,6 @@ else
   verify=$(jq -ce '.verify' "$plan")
 fi
 jq -c '.operator' "$plan" >"$work/operator.json"
-jq -c '.instance' "$plan" >"$work/controllers.json"
 jq -c --arg mirror "$mirror" --arg ref "$ref" --argjson verify "$verify" --argjson cert "$cert_ref" '
   .instance
   | .spec.sync={kind:"OCIRepository",url:$mirror,ref:"recovery",path:"./clusters/prod"}
@@ -165,6 +177,7 @@ jq -c --arg mirror "$mirror" --arg ref "$ref" --argjson verify "$verify" --argjs
      patch:([{op:"add",path:"/spec/suspend",value:true}] | tojson)}
   ]
 ' "$plan" >"$work/sync.json"
+jq -c 'del(.spec.sync)' "$work/sync.json" >"$work/controllers.json"
 if [[ "$operation" == --check ]]; then
   printf '%s\n' RECOVERY_FLUX=MEDIA_VERIFIED >&3
   exit
@@ -172,6 +185,7 @@ fi
 
 source_resource=ocirepositories.source.toolkit.fluxcd.io/flux-system
 root_resource=kustomizations.kustomize.toolkit.fluxcd.io/flux-system
+instance_resource=fluxinstances.fluxcd.controlplane.io/flux
 verify_deployments() {
   api -n flux-system get deployments -o json | jq -e --slurpfile plan "$plan" '
   .items | (map(.metadata.name)|sort)==["flux-operator","helm-controller","kustomize-controller","notification-controller","source-controller"] and
@@ -271,12 +285,12 @@ api create -f "$work/operator.json" >/dev/null || refuse
 wait_api wait --for=create --timeout=90s crd/fluxinstances.fluxcd.controlplane.io >/dev/null || refuse
 wait_api wait --for=condition=Established --timeout=90s crd/fluxinstances.fluxcd.controlplane.io >/dev/null || refuse
 wait_api -n flux-system rollout status deployment/flux-operator --timeout=180s >/dev/null || refuse
-api create --field-manager=platform-recovery -f "$work/controllers.json" >/dev/null || refuse
-wait_api wait --for=create --timeout=180s \
+api create --field-manager=platform-recovery -f "$work/controllers.json" -o json >"$work/created-instance.json" || refuse
+wait_created "" 180 \
   crd/kustomizations.kustomize.toolkit.fluxcd.io crd/ocirepositories.source.toolkit.fluxcd.io >/dev/null || refuse
 wait_api wait --for=condition=Established --timeout=180s \
   crd/kustomizations.kustomize.toolkit.fluxcd.io crd/ocirepositories.source.toolkit.fluxcd.io >/dev/null || refuse
-wait_api -n flux-system wait --for=create --timeout=180s \
+wait_created flux-system 180 \
   deployment/source-controller deployment/kustomize-controller deployment/helm-controller deployment/notification-controller >/dev/null || refuse
 
 verify_deployments || refuse
@@ -298,10 +312,26 @@ for _ in {1..10}; do
   sleep 1
 done
 [[ "$active" == true ]] || refuse
-api apply --server-side --field-manager=platform-recovery -f "$work/sync.json" >/dev/null || refuse
+
+stage=sync
+# Install the hold patches at creation and add only sync once the API proves
+# the policy is active. The operator owns the live patch list after reconciliation.
+api -n flux-system get "$instance_resource" -o json | jq -ce --slurpfile created "$work/created-instance.json" \
+  --slurpfile desired "$work/sync.json" '
+  $desired[0].spec as $plan |
+  select(.kind=="FluxInstance" and .metadata.name=="flux" and .metadata.namespace=="flux-system" and
+    .metadata.deletionTimestamp==null and (.metadata.uid|type=="string" and length>0) and
+    .metadata.uid==$created[0].metadata.uid and .spec.sync==null and
+    .spec.kustomize.patches==$plan.kustomize.patches and .spec.distribution.registry==$plan.distribution.registry and
+    .spec.distribution.version==$plan.distribution.version and (.spec.distribution.artifact // "")=="") |
+  [{op:"test",path:"/metadata/uid",value:.metadata.uid},
+   {op:"test",path:"/spec",value:.spec},
+   {op:"add",path:"/spec/sync",value:$plan.sync}]
+' >"$work/enable-sync.json" || refuse
+api -n flux-system patch "$instance_resource" --type=json --patch-file "$work/enable-sync.json" >/dev/null || refuse
 
 stage=source
-wait_api -n flux-system wait --for=create --timeout=180s "$source_resource" "$root_resource" >/dev/null || refuse
+wait_created flux-system 180 "$source_resource" "$root_resource" >/dev/null || refuse
 wait_api -n flux-system wait --for=condition=Ready --timeout=240s "$source_resource" >/dev/null || refuse
 stage=held
 verify_held || refuse
