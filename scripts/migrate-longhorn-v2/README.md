@@ -549,6 +549,13 @@ registration recovery and acceptance compare its durable worker, partition and
 preparation identities, while each native read still requires an unchanged live
 boot bracket. A normal reboot does not adopt replacement hardware or storage.
 
+Use `observe-retained-v2-capacity:temporary-v2-1` to qualify the unused retained
+extent on the first temporary V2 worker. After the production queue grants a
+turn, this read can follow a signed descendant of the dispatch revision if the
+reviewed storage and workflow inputs match. The workflow authenticates the
+active production artifact and records both revisions with the read result.
+Registration has its own confirmation, current-main gate and native checks.
+
 Filesystem and CSI recovery probes follow separately under platform#5809.
 They must verify restored bytes, persistence after reattachment and owned scratch
 cleanup before any application cutover. This activation operation has no data
