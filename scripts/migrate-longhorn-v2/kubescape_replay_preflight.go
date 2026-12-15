@@ -7,22 +7,22 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 )
 
 var errKubescapeReplayPreflight = errors.New("Kubescape recovery inputs or protected storage admission are unverified")
 
-const kubescapeVerifierRepository = "ghcr.io/devantler-tech/platform-kubescape-storage@"
+const kubescapeVerifierRepository = "ghcr.io/" + kubescapeVerifierPackage + "@"
 
 // The protected runner verifies the published index's signature and resolves
 // its exact Linux amd64 child before supplying these two digests.
 type kubescapeVerifierRelease struct {
-	Index, Manifest string
+	Source, Index, Manifest string
 }
 
 type kubescapeReplayRequest struct {
 	Run, Source, PlatformDigest, Confirmation string
 	Verifier                                  kubescapeVerifierRelease
+	BeforeID, AfterID                         benchmarkResource
 	Before, After                             kubescapeWitnessCapture
 }
 
@@ -37,7 +37,9 @@ type kubescapeReplayPlan struct {
 
 func (r kubescapeReplayRequest) verifiedConfirmation(archive kubescapeQualifiedArchive) (string, error) {
 	if !validFleetDMAppliedDigest(r.PlatformDigest) || !validFleetDMAppliedDigest(r.Verifier.Index) ||
-		!validFleetDMAppliedDigest(r.Verifier.Manifest) || !benchmarkSourcePattern.MatchString(r.Source) {
+		!validFleetDMAppliedDigest(r.Verifier.Manifest) || !benchmarkSourcePattern.MatchString(r.Verifier.Source) ||
+		!benchmarkSourcePattern.MatchString(r.Source) || kubescapeWitnessRun(r.BeforeID) == "" ||
+		kubescapeWitnessRun(r.AfterID) == "" || r.BeforeID.Name == r.AfterID.Name || r.BeforeID.UID == r.AfterID.UID {
 		return "", errKubescapeReplayPreflight
 	}
 	if _, err := bindKubescapeArchiveWitness(archive, r.Before, r.After); err != nil {
@@ -47,8 +49,9 @@ func (r kubescapeReplayRequest) verifiedConfirmation(archive kubescapeQualifiedA
 		Source, PlatformDigest string
 		Verifier               kubescapeVerifierRelease
 		Archive                kubescapeQualifiedArchive
+		BeforeID, AfterID      benchmarkResource
 		Before, After          kubescapeWitnessCapture
-	}{r.Source, r.PlatformDigest, r.Verifier, archive, r.Before, r.After}
+	}{r.Source, r.PlatformDigest, r.Verifier, archive, r.BeforeID, r.AfterID, r.Before, r.After}
 	b, err := json.Marshal(bound)
 	if err != nil {
 		return "", errKubescapeReplayPreflight
@@ -67,10 +70,12 @@ func prepareKubescapeReplay(ctx context.Context, c client, request kubescapeRepl
 	if err := c.verifyStorageMigrationRelease(ctx, request.PlatformDigest); err != nil {
 		return zero, err
 	}
-	archive, err := c.readKubescapeQualifiedArchive(ctx, time.Now().UTC())
-	if err != nil {
-		return zero, err
+	pair, err := c.readKubescapeWitnessPair(ctx, kubescapeWitnessRun(request.AfterID))
+	if err != nil || pair.BeforeID != request.BeforeID || pair.AfterID != request.AfterID ||
+		!recoveryJSONEqual(pair.Before.Capture, request.Before) || !recoveryJSONEqual(pair.After.Capture, request.After) {
+		return zero, errKubescapeReplayPreflight
 	}
+	archive := pair.After.Archive
 	confirmation, err := request.verifiedConfirmation(archive)
 	if err != nil || confirmation != request.Confirmation {
 		return zero, errKubescapeReplayPreflight
@@ -100,8 +105,7 @@ func prepareKubescapeReplay(ctx context.Context, c client, request kubescapeRepl
 	if err != nil {
 		return zero, err
 	}
-	proof, err := c.readKubescapeQualifiedArchive(ctx, time.Now().UTC())
-	if err != nil || proof != archive || sourceCurrent(ctx, c.run, request.Source) != nil {
+	if err := c.verifyKubescapeReplayArchive(ctx, archive); err != nil || sourceCurrent(ctx, c.run, request.Source) != nil {
 		return zero, errKubescapeReplayPreflight
 	}
 	if err := c.verifyStorageMigrationRelease(ctx, request.PlatformDigest); err != nil {

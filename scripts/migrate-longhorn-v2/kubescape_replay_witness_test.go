@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+func kubescapeWitnessFixtureID(run string, uid int) benchmarkResource {
+	return benchmarkResource{Name: kubescapeWitnessReceiptPrefix + run, Namespace: kubescapeReplayJournalNamespace, UID: rustFSFixtureUID(uid)}
+}
+
 func kubescapeReplayWitnessFixture() (kubescapeQualifiedArchive, kubescapeWitnessCapture, kubescapeWitnessCapture) {
 	archived, backup, _, _, _ := kubescapeReplayAssetsFixture()
 	serving := kubescapeServingStorage{Pod: archived,
@@ -84,8 +88,9 @@ func TestPrepareKubescapeArchiveReplayRequiresTheWitnessToBracketTheExactBackup(
 			}
 			request := kubescapeReplayRequest{
 				Run: kubescapeReplayTestRun, Source: strings.Repeat("a", 40), PlatformDigest: "sha256:" + strings.Repeat("b", 64),
-				Verifier: kubescapeVerifierRelease{Index: "sha256:" + strings.Repeat("c", 64), Manifest: "sha256:" + strings.Repeat("d", 64)},
-				Before:   before, After: after,
+				Verifier: kubescapeVerifierRelease{Source: strings.Repeat("f", 40), Index: "sha256:" + strings.Repeat("c", 64), Manifest: "sha256:" + strings.Repeat("d", 64)},
+				BeforeID: kubescapeWitnessFixtureID("83881", 170), AfterID: kubescapeWitnessFixtureID("83882", 171),
+				Before: before, After: after,
 			}
 			digest, err := request.verifiedConfirmation(source)
 			if err != nil || !retentionDigest.MatchString(digest) {
@@ -95,6 +100,12 @@ func TestPrepareKubescapeArchiveReplayRequiresTheWitnessToBracketTheExactBackup(
 			changed, err := request.verifiedConfirmation(source)
 			if err != nil || changed == digest {
 				t.Fatal("confirmation did not bind the exact signed platform image")
+			}
+			request.Verifier.Manifest = "sha256:" + strings.Repeat("d", 64)
+			request.AfterID.UID = rustFSFixtureUID(172)
+			changed, err = request.verifiedConfirmation(source)
+			if err != nil || changed == digest {
+				t.Fatal("confirmation did not bind the native witness resource")
 			}
 			request.PlatformDigest = "unverified"
 			if _, err := request.verifiedConfirmation(source); err == nil {

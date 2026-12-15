@@ -15,7 +15,7 @@ const (
 	kubescapeReplayPrefix    = namespaceinventory.KubescapeReplayNamespacePrefix
 	kubescapeReplayOwner     = "storage.platform.devantler.tech/kubescape-replay"
 	kubescapeReplayClaim     = "restored-data"
-	kubescapeReplayImage     = "ghcr.io/devantler-tech/platform-kubescape-storage@sha256:"
+	kubescapeReplayImage     = kubescapeVerifierRepository + "sha256:"
 )
 
 var (

@@ -15,8 +15,9 @@ func kubescapeReplayJournalFixture(t *testing.T) (kubescapeReplayRecord, kubesca
 	_, _, helper, verifier, _ := kubescapeReplayAssetsFixture()
 	req := kubescapeReplayRequest{
 		Run: kubescapeReplayTestRun, Source: strings.Repeat("a", 40), PlatformDigest: "sha256:" + strings.Repeat("b", 64),
-		Verifier: kubescapeVerifierRelease{Index: strings.TrimPrefix(verifier, kubescapeVerifierRepository), Manifest: "sha256:" + strings.Repeat("c", 64)},
-		Before:   before, After: after,
+		Verifier: kubescapeVerifierRelease{Source: strings.Repeat("f", 40), Index: strings.TrimPrefix(verifier, kubescapeVerifierRepository), Manifest: "sha256:" + strings.Repeat("c", 64)},
+		BeforeID: kubescapeWitnessFixtureID("83881", 170), AfterID: kubescapeWitnessFixtureID("83882", 171),
+		Before: before, After: after,
 	}
 	var err error
 	req.Confirmation, err = req.verifiedConfirmation(archive)

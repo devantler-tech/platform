@@ -128,6 +128,8 @@ func main() {
 		_, authorization = authorizeOpenBaoAuditBackup(os.Getenv)
 	case recordKubescapeWitnessOperation:
 		_, authorization = authorizeKubescapeWitnessCapture(os.Getenv)
+	case observeKubescapeReplayOperation, kubescapeReplayRestoreOperation:
+		_, authorization = authorizeKubescapeReplayDispatch(os.Getenv)
 	case observeOpenBaoAuditReplayOperation:
 		_, _, authorization = authorizeOpenBaoAuditReplayObservation(os.Getenv)
 	case replayOpenBaoAuditOperation:
@@ -540,6 +542,13 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	if operation == observeKubescapeReplayOperation || operation == kubescapeReplayRestoreOperation {
+		if err := dispatchKubescapeReplay(ctx, os.Getenv, pools); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
 	if operation == observeCNPGStreamOperation {
 		c := client{run: execute, context: "admin@prod"}

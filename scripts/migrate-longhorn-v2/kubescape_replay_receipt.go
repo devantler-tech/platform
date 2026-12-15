@@ -19,6 +19,19 @@ type kubescapeWitnessReceipt struct {
 	Before *benchmarkResource `json:",omitempty"`
 }
 
+type kubescapeWitnessPair struct {
+	Before, After     kubescapeWitnessReceipt
+	BeforeID, AfterID benchmarkResource
+}
+
+func kubescapeWitnessRun(id benchmarkResource) string {
+	run, exact := strings.CutPrefix(id.Name, kubescapeWitnessReceiptPrefix)
+	if !exact || !validCanonicalRunID(run) || !stageResourceMatches(id, kubescapeWitnessReceiptPrefix+run, kubescapeReplayJournalNamespace) {
+		return ""
+	}
+	return run
+}
+
 func (r kubescapeWitnessReceipt) manifest() (object, error) {
 	capture, archive := r.Capture, r.Archive
 	if !validBenchmarkOwner(r.Run, r.Source) || capture.Storage != archive.Storage ||
@@ -44,9 +57,7 @@ func (r kubescapeWitnessReceipt) manifest() (object, error) {
 		seen[sample.UID] = true
 	}
 	if r.Before != nil {
-		run, exact := strings.CutPrefix(r.Before.Name, kubescapeWitnessReceiptPrefix)
-		if !exact || !validCanonicalRunID(run) || run == r.Run ||
-			!stageResourceMatches(*r.Before, kubescapeWitnessReceiptPrefix+run, kubescapeReplayJournalNamespace) {
+		if run := kubescapeWitnessRun(*r.Before); run == "" || run == r.Run {
 			return nil, errKubescapeArchiveWitness
 		}
 	}
@@ -116,19 +127,19 @@ func (c client) readKubescapeWitnessReceipt(ctx context.Context, run string) (ku
 	return r, id, nil
 }
 
-func (c client) readKubescapeWitnessPair(ctx context.Context, afterRun string) (kubescapeWitnessReceipt, kubescapeWitnessReceipt, error) {
-	var zero kubescapeWitnessReceipt
-	after, _, err := c.readKubescapeWitnessReceipt(ctx, afterRun)
+func (c client) readKubescapeWitnessPair(ctx context.Context, afterRun string) (kubescapeWitnessPair, error) {
+	var zero kubescapeWitnessPair
+	after, afterID, err := c.readKubescapeWitnessReceipt(ctx, afterRun)
 	if err != nil || after.Before == nil {
-		return zero, zero, errKubescapeArchiveWitness
+		return zero, errKubescapeArchiveWitness
 	}
-	run := strings.TrimPrefix(after.Before.Name, kubescapeWitnessReceiptPrefix)
+	run := kubescapeWitnessRun(*after.Before)
 	before, beforeID, err := c.readKubescapeWitnessReceipt(ctx, run)
-	if err != nil || before.Before != nil || beforeID != *after.Before {
-		return zero, zero, errKubescapeArchiveWitness
+	if err != nil || before.Before != nil || beforeID != *after.Before || beforeID.UID == afterID.UID {
+		return zero, errKubescapeArchiveWitness
 	}
 	if _, err := bindKubescapeArchiveWitness(after.Archive, before.Capture, after.Capture); err != nil {
-		return zero, zero, err
+		return zero, err
 	}
-	return before, after, nil
+	return kubescapeWitnessPair{Before: before, After: after, BeforeID: beforeID, AfterID: afterID}, nil
 }

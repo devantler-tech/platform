@@ -172,12 +172,18 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 				"inputs.operation == 'retire-unstarted-v2-database-stream' || inputs.operation == 'observe-v2-database-stream-recovery' || " +
 				"inputs.operation == 'backup-v2-database-stream' || " +
 				"inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' || " +
+				"inputs.operation == 'observe-kubescape-offsite-replay' || inputs.operation == 'replay-kubescape-offsite' || " +
 				"inputs.operation == 'resume-coroot-application-v2' || inputs.operation == 'rollback-coroot-application-v2') && 64 || 1 }}"
 			if text(step, "with", "ref") != "${{ github.sha }}" || value(step, "with", "persist-credentials") != false ||
 				strings.Join(strings.Fields(text(step, "with", "fetch-depth")), " ") != history {
 				return errors.New("the dispatch must check out its original reviewed source")
 			}
 		case "Run the confirmed migration preparation":
+			for _, operation := range []string{"observe-kubescape-offsite-replay", "replay-kubescape-offsite"} {
+				if !strings.Contains(text(step, "if"), "inputs.operation != '"+operation+"'") {
+					return errors.New("Kubescape replay can bypass its dedicated artifact-bound step")
+				}
+			}
 			if !strings.Contains(text(step, "if"), "inputs.operation != 'release-fleetdm-mysql-v2-template'") ||
 				!strings.Contains(text(step, "if"), "inputs.operation != 'adopt-rustfs-v2'") ||
 				!strings.Contains(text(step, "if"), "inputs.operation != 'replay-coroot-prometheus-offsite'") ||
@@ -205,10 +211,19 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			}
 		case "Authenticate the active production artifact for the selected source":
 			if !migrationDispatchMustSucceed(step) || text(step, "id") != "recovery-release" ||
-				strings.Join(strings.Fields(text(step, "if")), " ") != "${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'observe-retained-v2-capacity' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' || inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' || inputs.operation == 'recover-rustfs-v2-replay' || inputs.operation == 'retire-unstarted-v2-database-stream' || inputs.operation == 'observe-v2-database-stream-recovery' || inputs.operation == 'backup-v2-database-stream' || inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' }}" ||
+				strings.Join(strings.Fields(text(step, "if")), " ") != "${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'observe-retained-v2-capacity' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' || inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' || inputs.operation == 'recover-rustfs-v2-replay' || inputs.operation == 'retire-unstarted-v2-database-stream' || inputs.operation == 'observe-v2-database-stream-recovery' || inputs.operation == 'backup-v2-database-stream' || inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' || inputs.operation == 'observe-kubescape-offsite-replay' || inputs.operation == 'replay-kubescape-offsite' }}" ||
 				text(step, "env", "ARTIFACT_SOURCE") != "${{ steps.recovery-source.outputs.sha }}" ||
 				!strings.Contains(text(step, "run"), `go run ./scripts/resolve-prod-convergence --digest "${digest}" --main-ref "${ARTIFACT_SOURCE}"`) {
 				return errors.New("the queued operation must authenticate the selected production release")
+			}
+		case "Observe or restore the exact Kubescape archive":
+			if !migrationDispatchMustSucceed(step) ||
+				text(step, "if") != "${{ inputs.operation == 'observe-kubescape-offsite-replay' || inputs.operation == 'replay-kubescape-offsite' }}" ||
+				text(step, "env", "GH_TOKEN") != "${{ github.token }}" ||
+				text(step, "env", "LONGHORN_KUBESCAPE_PLATFORM_DIGEST") != "${{ steps.recovery-release.outputs.digest }}" ||
+				text(step, "env", "HCLOUD_TOKEN") != "${{ inputs.operation == 'replay-kubescape-offsite' && secrets.HCLOUD_TOKEN || '' }}" ||
+				!strings.Contains(text(step, "run"), "go run ./scripts/migrate-longhorn-v2") {
+				return errors.New("Kubescape replay must use the authenticated release and fixed confirmation")
 			}
 		case "Back up and replay the confirmed V2 database stream":
 			if !migrationDispatchMustSucceed(step) || text(step, "if") != "${{ inputs.operation == 'backup-v2-database-stream' }}" ||
@@ -310,6 +325,10 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 		if positions[replay.name] <= artifact {
 			return errors.New("RustFS recovery must follow live production artifact authentication: " + replay.operation)
 		}
+	}
+	tools := positions["Install verified tools for Kubescape recovery"]
+	if tools <= credentials || tools >= artifact || positions["Observe or restore the exact Kubescape archive"] <= artifact {
+		return errors.New("Kubescape recovery must follow verified tools and authenticated production artifact")
 	}
 	return nil
 }

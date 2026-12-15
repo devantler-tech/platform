@@ -70,8 +70,8 @@ func TestKubescapeReplayReceiptsBindAnExactCompletedProtectedCapturePair(t *test
 				}
 				return json.Marshal(runs[strings.TrimPrefix(args[1], "repos/devantler-tech/platform/actions/runs/")])
 			}}
-			b, a, err := c.readKubescapeWitnessPair(t.Context(), following.Run)
-			if (err == nil) != trial.shouldAdmit || err == nil && (b.Run != previous.Run || a.Run != following.Run) {
+			pair, err := c.readKubescapeWitnessPair(t.Context(), following.Run)
+			if (err == nil) != trial.shouldAdmit || err == nil && (pair.Before.Run != previous.Run || pair.After.Run != following.Run) {
 				t.Fatalf("receipt admission=%t want=%t err=%v", err == nil, trial.shouldAdmit, err)
 			}
 		})
