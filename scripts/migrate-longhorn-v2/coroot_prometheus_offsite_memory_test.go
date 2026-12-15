@@ -106,6 +106,17 @@ func TestCorootPrometheusReplayRecordPreservesExactMemoryWindowResult(t *testing
 			if (err == nil) != tt.valid || (tt.valid && !strings.Contains(raw, `"Memory"`)) {
 				t.Fatalf("unexpected archival proof disposition: %v", err)
 			}
+			if !tt.valid {
+				return
+			}
+			checkpoint := object{"apiVersion": "v1", "kind": "ConfigMap", "metadata": object{
+				"name": corootPrometheusReplayJournalPrefix + record.Run, "namespace": "longhorn-system", "resourceVersion": "3",
+				"uid": prometheusTestIdentity("", 82).UID, "annotations": object{corootPrometheusReplayOwner: record.Run + ":" + record.Source},
+			}, "data": object{"record": raw}}
+			got, digest, err := readCorootPrometheusReplayRecord(checkpoint)
+			if err != nil || got != record || !retentionDigest.MatchString(digest) {
+				t.Fatalf("archive result did not survive cleanup readback: %v", err)
+			}
 		})
 	}
 	record.Memory = corootPrometheusArchiveMemory{corootPrometheusMemoryVerified, report}
