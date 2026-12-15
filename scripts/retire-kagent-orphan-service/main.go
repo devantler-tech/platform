@@ -83,7 +83,7 @@ func native(ctx context.Context, body []byte, args ...string) ([]byte, error) {
 	}
 	output, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("Kubernetes %s %s: %w", args[0], args[1], err)
+		return nil, fmt.Errorf("kubectl %s %s: %w", args[0], args[1], err)
 	}
 	return output, nil
 }
@@ -130,7 +130,7 @@ func verifiedFlux(ctx context.Context, call kubectl) (string, error) {
 	source, found, err := get(ctx, call, "ocirepositories.source.toolkit.fluxcd.io", fluxNamespace, "-n", fluxNamespace)
 	if err != nil || !found || !current(source, "Ready") || !current(source, "SourceVerified") ||
 		!artifactRevision.MatchString(source.Status.Artifact.Revision) {
-		return "", errors.New("Flux source is not current and verified")
+		return "", errors.New("cannot verify the current Flux source")
 	}
 	revision := source.Status.Artifact.Revision
 	roots, err := list(ctx, call, "kustomizations.kustomize.toolkit.fluxcd.io", "-A")
@@ -143,7 +143,7 @@ func verifiedFlux(ctx context.Context, call kubectl) (string, error) {
 	for _, root := range roots {
 		for _, entry := range root.Status.Inventory.Entries {
 			if entry.ID == inventoryID {
-				return "", errors.New("Service is present in a Flux inventory")
+				return "", errors.New("target Service is present in a Flux inventory")
 			}
 		}
 		var spec struct {
@@ -164,7 +164,7 @@ func verifiedFlux(ctx context.Context, call kubectl) (string, error) {
 		infrastructure = infrastructure || root.Metadata.Name == "infrastructure"
 	}
 	if platformRoots < 12 || !infrastructure {
-		return "", errors.New("Platform Flux inventory is incomplete")
+		return "", errors.New("incomplete Platform Flux inventory")
 	}
 	return revision, nil
 }
@@ -176,14 +176,14 @@ func checkService(s resource, fingerprint string) error {
 		m.ResourceVersion == "" || m.DeletionTimestamp != nil || len(m.OwnerReferences) > 0 || len(m.Finalizers) > 0 ||
 		m.Annotations[pruneAnnotation] != "disabled" || m.Labels["kustomize.toolkit.fluxcd.io/name"] != "infrastructure" ||
 		m.Labels["kustomize.toolkit.fluxcd.io/namespace"] != fluxNamespace {
-		return errors.New("Service identity or ownership changed")
+		return errors.New("target Service identity or ownership changed")
 	}
 	var spec serviceSpec
 	expected := servicePort{Name: target, Protocol: "TCP", Port: 8082, TargetPort: target}
 	if json.Unmarshal(s.Spec, &spec) != nil || spec.Type != "ClusterIP" || spec.ClusterIP == "" || spec.ClusterIP == "None" ||
 		spec.ExternalName != "" || len(spec.ExternalIPs) != 0 || !slices.Equal(spec.Ports, []servicePort{expected}) ||
 		!maps.Equal(spec.Selector, map[string]string{"app.kubernetes.io/name": proxy}) {
-		return errors.New("Service exposure or selector changed")
+		return errors.New("target Service exposure or selector changed")
 	}
 	return nil
 }
@@ -297,7 +297,7 @@ func run(ctx context.Context, call kubectl, mode string) error {
 	}
 	_, found, err = markedService(ctx, call)
 	if err != nil || found {
-		return errors.New("Service retirement was not verified after deletion")
+		return errors.New("cannot verify that the Service was deleted")
 	}
 	fmt.Println("Service retired and verified absent.")
 	return nil
