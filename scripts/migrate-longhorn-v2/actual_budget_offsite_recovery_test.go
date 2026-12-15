@@ -176,9 +176,13 @@ func TestActualBudgetOffsiteRecoveryCancelsOnlyTheExactUnstartedTransfer(t *test
 	j := actualBudgetOffsiteJournal{Attempt: a}
 	status := valueObject(transfer, "status")
 	status["phase"] = "New"
-	patches := 0
+	patches, transferReads := 0, 0
+	foreign := false
 	c := client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
 		if program == "git" {
+			if foreign {
+				t.Fatal("foreign transfer escaped selection")
+			}
 			return []byte(a.Source + "\trefs/heads/main\n"), nil
 		}
 		if program != "kubectl" {
@@ -188,6 +192,10 @@ func TestActualBudgetOffsiteRecoveryCancelsOnlyTheExactUnstartedTransfer(t *test
 			return json.Marshal(restore)
 		}
 		if slices.Contains(args, "get") && slices.Contains(args, "podvolumerestores.velero.io") {
+			transferReads++
+			if foreign && transferReads > 1 {
+				t.Fatal("foreign transfer was polled")
+			}
 			return json.Marshal(object{"items": []object{transfer}})
 		}
 		if slices.Contains(args, "patch") && slices.Contains(args, "podvolumerestores.velero.io") {
@@ -206,10 +214,41 @@ func TestActualBudgetOffsiteRecoveryCancelsOnlyTheExactUnstartedTransfer(t *test
 	if err := j.cancelActualBudgetOffsiteTransfer(t.Context(), c, a.Source, desired); err != nil || patches != 1 {
 		t.Fatalf("exact transfer cancellation was not confirmed: %v", err)
 	}
-	status["phase"] = "New"
+	_, _, _, transfer = actualBudgetOffsiteTransferFixture(t)
+	valueObject(transfer, "status")["phase"] = "New"
 	valueObject(transfer, "spec", "pod")["uid"] = a.Observation.Archived.Pod.UID
-	if err := j.cancelActualBudgetOffsiteTransfer(t.Context(), c, a.Source, desired); err == nil || patches != 1 {
-		t.Fatal("a foreign Pod transfer could be canceled")
+	valueObject(transfer, "metadata", "labels")["velero.io/pod-uid"] = a.Observation.Archived.Pod.UID
+	transferReads, foreign = 0, true
+	if err := j.cancelActualBudgetOffsiteTransfer(t.Context(), c, a.Source, desired); err == nil || patches != 1 || transferReads != 1 {
+		t.Fatal("a foreign Pod transfer reached cancellation or polling")
+	}
+}
+
+func TestActualBudgetOffsiteRecoveryWaitsForAnExistingCancellation(t *testing.T) {
+	a, desired, restore, transfer := actualBudgetOffsiteTransferFixture(t)
+	j := actualBudgetOffsiteJournal{Attempt: a}
+	valueObject(transfer, "status")["phase"] = "Canceling"
+	valueObject(transfer, "spec")["cancel"] = true
+	reads := 0
+	c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+		if program != "kubectl" || len(args) < 4 || args[2] != "get" || len(data) != 0 {
+			t.Fatalf("resumed cancellation attempted a write: %s %v", program, args)
+		}
+		switch args[3] {
+		case "restores.velero.io":
+			return json.Marshal(restore)
+		case "podvolumerestores.velero.io":
+			reads++
+			if reads > 1 {
+				valueObject(transfer, "status")["phase"] = "Canceled"
+			}
+			return json.Marshal(object{"items": []object{transfer}})
+		default:
+			return nil, errors.New("unexpected Kubernetes read")
+		}
+	}}
+	if err := j.cancelActualBudgetOffsiteTransfer(t.Context(), c, a.Source, desired); err != nil || reads != 2 {
+		t.Fatalf("could not resume the exact pending cancellation: reads=%d err=%v", reads, err)
 	}
 }
 
@@ -231,7 +270,7 @@ func TestActualBudgetOffsiteRecoveryDistinguishesExpirationFromEarlyLoss(t *test
 }
 
 func TestActualBudgetOffsiteArchiveRechecksCustody(t *testing.T) {
-	for _, drift := range []string{"", "changed prefix", "replaced location", "unavailable location",
+	for _, drift := range []string{"", "deleting backup", "changed prefix", "replaced location", "unavailable location",
 		"changed repository", "replaced repository", "unready repository", "terminating repository", "missing repository"} {
 		t.Run(drift, func(t *testing.T) {
 			a := actualBudgetOffsiteRecoveryFixture(t)
@@ -263,11 +302,13 @@ func TestActualBudgetOffsiteArchiveRechecksCustody(t *testing.T) {
 			}
 			parent := object{"metadata": object{"name": backup.Parent.Name, "namespace": "velero", "uid": backup.Parent.UID, "resourceVersion": "10",
 				"labels": object{"velero.io/schedule-name": a.Observation.BackupSchedule}},
-				"status": object{"expiration": a.Observation.BackupExpiresAt}}
+				"status": object{"phase": "Completed", "expiration": a.Observation.BackupExpiresAt}}
 			transfer := object{"metadata": object{"name": backup.Transfer.Name, "namespace": "velero", "uid": backup.Transfer.UID, "resourceVersion": "11"},
 				"status": object{"phase": "Completed", "snapshotID": backup.Snapshot, "completionTimestamp": now.Add(-time.Hour).Format(time.RFC3339)}}
 			repos := []any{repo}
 			switch drift {
+			case "deleting backup":
+				valueObject(parent, "status")["phase"] = "Deleting"
 			case "changed prefix":
 				valueObject(location, "spec", "objectStorage")["prefix"] = "elsewhere"
 			case "replaced location":

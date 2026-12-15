@@ -157,7 +157,9 @@ func actualBudgetOffsiteArchiveExpired(a actualBudgetOffsiteObservation, parent,
 			text(parent, "metadata", "labels", "velero.io/schedule-name") != a.BackupSchedule {
 			return false, errActualBudgetOffsiteSource
 		}
-		if now.Before(expires) && transfer != nil && value(parent, "metadata", "deletionTimestamp") == nil {
+		phase := text(parent, "status", "phase")
+		if now.Before(expires) && transfer != nil && value(parent, "metadata", "deletionTimestamp") == nil &&
+			(phase == "Completed" || phase == "PartiallyFailed") {
 			return false, nil
 		}
 		if recordedErr == nil && !now.Before(expires) {
@@ -245,14 +247,18 @@ func (j actualBudgetOffsiteJournal) cancelActualBudgetOffsiteTransfer(ctx contex
 	if err != nil || actualBudgetOffsiteTransferStopped(transfer) {
 		return err
 	}
-	switch text(transfer, "status", "phase") {
-	case "", "New", "Accepted", "InProgress":
-	default:
-		return errActualBudgetOffsiteSource
-	}
 	identity := benchmarkIdentity(transfer)
 	canceled, valid := value(transfer, "spec", "cancel").(bool)
 	if !valid && value(transfer, "spec", "cancel") != nil {
+		return errActualBudgetOffsiteSource
+	}
+	switch text(transfer, "status", "phase") {
+	case "", "New", "Accepted", "InProgress":
+	case "Canceling":
+		if !canceled {
+			return errActualBudgetOffsiteSource
+		}
+	default:
 		return errActualBudgetOffsiteSource
 	}
 	if !canceled {
