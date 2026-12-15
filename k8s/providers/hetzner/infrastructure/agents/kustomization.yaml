@@ -40,6 +40,8 @@ replacements:
           create: true
 transformers:
   - annotations-transformer-flux-handoff.yaml
+  # Release the retired canary workloads after their Flux handoff settled.
+  - patch-transformer-release-codex-canary-prune.yaml
 patches:
   # Keep the protection metadata on the live placeholders while the token
   # refresher remains the only writer of their data.
