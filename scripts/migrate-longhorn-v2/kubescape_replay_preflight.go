@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-var errKubescapeReplayPreflight = errors.New("Kubescape recovery inputs or protected storage admission are unverified")
+var errKubescapeReplayPreflight = errors.New("the Kubescape recovery inputs or protected storage admission are unverified")
 
 const kubescapeVerifierRepository = "ghcr.io/" + kubescapeVerifierPackage + "@"
 

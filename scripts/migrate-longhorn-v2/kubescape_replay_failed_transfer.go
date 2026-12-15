@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-var errKubescapeReplayFailedTransferTerminal = errors.New("Kubescape recovery failed and its related Velero transfers reached a terminal state")
+var errKubescapeReplayFailedTransferTerminal = errors.New("the Kubescape recovery failed and its related Velero transfers reached a terminal state")
 
 // Verify the entire related transfer inventory after a failed Restore or a
 // failed verifier. The latter requires one successfully completed transfer.

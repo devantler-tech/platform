@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-var errKubescapeReplayReadback = errors.New("Kubescape recovery does not match the confirmed archive and verifier run")
+var errKubescapeReplayReadback = errors.New("the Kubescape recovery does not match the confirmed archive and verifier run")
 
 type kubescapeReplaySource struct {
 	Pod, Claim     benchmarkResource

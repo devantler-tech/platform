@@ -132,13 +132,13 @@ func TestKubescapeReplayReadbackBindsTheCompletedVerifierToTheExactTransfer(t *t
 }
 
 func cloneKubescapeReplayFixture(o object) object {
-	copy := make(object, len(o))
+	cloned := make(object, len(o))
 	for key, v := range o {
 		if child, ok := v.(object); ok {
-			copy[key] = cloneKubescapeReplayFixture(child)
+			cloned[key] = cloneKubescapeReplayFixture(child)
 		} else {
-			copy[key] = v
+			cloned[key] = v
 		}
 	}
-	return copy
+	return cloned
 }

@@ -19,7 +19,7 @@ const (
 )
 
 var (
-	errKubescapeReplayAssets = errors.New("Kubescape replay requires a scoped archive and a bounded witness")
+	errKubescapeReplayAssets = errors.New("the Kubescape replay requires a scoped archive and a bounded witness")
 	kubescapeArchivedPodName = regexp.MustCompile(`^storage-([a-z0-9]{1,10})-[a-z0-9]{5}$`)
 )
 
