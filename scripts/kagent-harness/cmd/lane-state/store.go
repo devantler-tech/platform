@@ -205,27 +205,43 @@ func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease
 	if err := lease.validate(response, leaseTime); err != nil {
 		return nil, err
 	}
+	// The store has confirmed the lease as this run's. A run that cannot use it
+	// gives it back, so it does not keep the role's later runs out for the
+	// lease's length.
+	if err := lease.awaitSafeToken(ctx, number, clock); err != nil {
+		release, cancelRelease := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancelRelease()
+		return nil, errors.Join(err, lease.unlock(release))
+	}
+	return lease, nil
+}
+
+// awaitSafeToken waits until the lease's numeric token cannot also name a lease
+// the store issued before a restart. The run already holds the lease while it
+// waits, so the wait is not bounded by leaseWait.
+func (l *stateLease) awaitSafeToken(ctx context.Context, number int64, clock time.Time) error {
 	// The server can reuse a numeric token after a restart. Follow its Date
 	// header and the existing lane's one-minute clock-skew guard before using it.
 	safeAt := time.Unix(number, 0).Add(61 * time.Second)
 	delay := safeAt.Sub(clock)
 	if delay > 10*time.Minute {
-		return nil, errors.New("the lease token is too far ahead of the store clock")
+		return errors.New("the lease token is too far ahead of the store clock")
 	}
-	if delay > 0 {
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-timer.C:
-		}
-		clock, err = lease.refresh(ctx, leaseTime)
-		if err != nil || clock.Before(safeAt) {
-			return nil, errors.Join(err, errors.New("the lease token did not become safe"))
-		}
+	if delay <= 0 {
+		return nil
 	}
-	return lease, nil
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+	}
+	clock, err := l.refresh(ctx, leaseTime)
+	if err != nil || clock.Before(safeAt) {
+		return errors.Join(err, errors.New("the lease token did not become safe"))
+	}
+	return nil
 }
 
 func (l *stateLease) validate(response *http.Response, timeout string) (err error) {

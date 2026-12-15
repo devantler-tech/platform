@@ -333,6 +333,41 @@ func TestLeaseDeadlineBoundsARequestInFlight(t *testing.T) {
 	}
 }
 
+// A run that holds a lease it cannot use gives the lease back, so the role's
+// next run does not wait out the lease's four hours.
+func TestALeaseThatCannotBeUsedIsReleased(t *testing.T) {
+	for name, ahead := range map[string]time.Duration{
+		"token too far ahead":         20 * time.Minute,
+		"cancelled while token waits": 2 * time.Minute,
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newTestStore(t)
+			store.token = fmt.Sprintf("<%d>", time.Now().Add(ahead).Unix())
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			stop := time.AfterFunc(200*time.Millisecond, cancel)
+			defer stop.Stop()
+
+			marker := filepath.Join(t.TempDir(), "started")
+			start := time.Now()
+			err := run(ctx, store.url,
+				[]string{"sh", "-ec", `printf started >"$1"`, "lane-state-test", marker},
+				nil, io.Discard, io.Discard)
+			if err == nil || time.Since(start) > 5*time.Second {
+				t.Fatalf("got %v after %v, want a prompt refusal", err, time.Since(start))
+			}
+			store.mu.Lock()
+			defer store.mu.Unlock()
+			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+				t.Errorf("the agent started on a lease it could not use: %v", statErr)
+			}
+			if store.locked || store.releases != 1 {
+				t.Errorf("locked=%t releases=%d, want the lease released once (%v)", store.locked, store.releases, err)
+			}
+		})
+	}
+}
+
 func shortLeaseWait(t *testing.T, limit time.Duration) {
 	t.Helper()
 	retry, wait := leaseRetry, leaseWait
