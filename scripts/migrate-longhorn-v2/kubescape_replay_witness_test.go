@@ -125,3 +125,23 @@ func TestPrepareKubescapeArchiveReplayRecordsScheduleWithoutSelectingIt(t *testi
 		t.Fatal("the pre-validation restore was rejected before Velero could write its schedule")
 	}
 }
+
+func TestKubescapeReplayWitnessUsesOnlyStableVersionsFromABoundedSample(t *testing.T) {
+	source, before, after := kubescapeReplayWitnessFixture()
+	refreshed := before.Records["scan-a"]
+	refreshed.Expected.Name = "refreshed"
+	refreshed.Expected.UID = rustFSFixtureUID(107)
+	before.Records[refreshed.Expected.Name] = refreshed
+	refreshed.ResourceVersion = "101"
+	refreshed.Expected.SpecHash = strings.Repeat("b", 64)
+	after.Records[refreshed.Expected.Name] = refreshed
+	samples, err := bindKubescapeArchiveWitness(source, before, after)
+	if err != nil || len(samples) != 3 || samples[0].Name != "scan-a" || samples[1].Name != "scan-b" || samples[2].Name != "scan-c" {
+		t.Fatalf("the independently verified records did not form the complete witness: %v", err)
+	}
+	refreshed.ResourceVersion = before.Records[refreshed.Expected.Name].ResourceVersion
+	after.Records[refreshed.Expected.Name] = refreshed
+	if _, err := bindKubescapeArchiveWitness(source, before, after); err == nil {
+		t.Fatal("a conflicting payload at the same native resource version entered the witness")
+	}
+}

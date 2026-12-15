@@ -59,15 +59,30 @@ func bindKubescapeArchiveWitness(source kubescapeQualifiedArchive, before, after
 	}
 
 	keys := make([]string, 0, len(before.Records))
+	seenUIDs := make(map[string]bool, len(before.Records))
 	for key, earlier := range before.Records {
-		later := after.Records[key]
-		if earlier.Expected.Name != key || earlier.Expected.Namespace != kubescapeReplayNamespace ||
+		later, ok := after.Records[key]
+		sample := earlier.Expected
+		if !ok || len(key) > 253 || !kubeName.MatchString(key) || sample.Name != key || sample.Namespace != kubescapeReplayNamespace ||
+			!isolationUID.MatchString(sample.UID) || seenUIDs[sample.UID] || !retentionDigest.MatchString(sample.SpecHash) ||
 			earlier.ResourceVersion == "" || earlier.Created.IsZero() || !earlier.Created.Before(before.Started) ||
-			earlier.Expected != later.Expected || !earlier.Created.Equal(later.Created) ||
-			earlier.ResourceVersion != later.ResourceVersion {
+			later.Expected.Namespace != sample.Namespace || later.Expected.Name != sample.Name || later.Expected.UID != sample.UID ||
+			!earlier.Created.Equal(later.Created) || later.ResourceVersion == "" || !retentionDigest.MatchString(later.Expected.SpecHash) {
+			return nil, errKubescapeArchiveWitness
+		}
+		seenUIDs[sample.UID] = true
+		// A scan refresh between captures can legitimately advance its
+		// version. It cannot witness the archived payload for this replay.
+		if earlier.ResourceVersion != later.ResourceVersion {
+			continue
+		}
+		if sample.SpecHash != later.Expected.SpecHash {
 			return nil, errKubescapeArchiveWitness
 		}
 		keys = append(keys, key)
+	}
+	if len(keys) < 3 {
+		return nil, errKubescapeArchiveWitness
 	}
 	slices.Sort(keys)
 	samples := make([]kubescapeReplaySample, 0, len(keys))
