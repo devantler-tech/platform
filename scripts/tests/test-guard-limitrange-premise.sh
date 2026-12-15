@@ -139,7 +139,7 @@ expect() { # <case> <expected-rc> <root> [<needle>] [<trivyignore>]
 
 # --- 1. THE DEFECT: premise invoked, overlay ships no LimitRange -------------
 missing="$scratch/missing"
-make_provider "$missing" dockerlike unshielded-dns kube-system \
+make_provider "$missing" local-without-range-provider unshielded-dns kube-system \
   "CKV_K8S_11=the kube-system default-limitrange supplies the CPU limit at admission" ""
 make_limitrange_base "$missing" kube-system # present in the tree, but NOT referenced
 expect 'premise-without-limitrange-fails' 1 "$missing" 'unshielded-dns'
@@ -148,7 +148,7 @@ expect 'premise-without-limitrange-fails' 1 "$missing" 'unshielded-dns'
 # lives in the kustomization, not in the annotated workload.
 run_guard "$missing"
 assertions=$((assertions + 1))
-if printf '%s' "$GUARD_OUT" | grep -qF 'dockerlike' && printf '%s' "$GUARD_OUT" | grep -qF 'kube-system'; then
+if printf '%s' "$GUARD_OUT" | grep -qF 'local-without-range-provider' && printf '%s' "$GUARD_OUT" | grep -qF 'kube-system'; then
   printf 'ok   failure-report-names-provider-and-namespace\n'
 else
   printf 'FAIL failure-report-names-provider-and-namespace\n%s\n' "$GUARD_OUT" >&2
@@ -157,7 +157,7 @@ fi
 
 # --- 2. THE FIX: same tree, overlay now references the base -----------------
 shipped="$scratch/shipped"
-make_provider "$shipped" hetznerlike shielded-dns kube-system \
+make_provider "$shipped" hosted-with-range-provider shielded-dns kube-system \
   "CKV_K8S_11=the kube-system default-limitrange supplies the CPU limit at admission" \
   "../../../bases/limit-ranges/"
 make_limitrange_base "$shipped" kube-system
@@ -167,7 +167,7 @@ expect 'premise-with-limitrange-passes' 0 "$shipped" 'shielded-dns'
 # The whole defect was an inference about reachability, so a guard that only
 # looked one level deep would reproduce it.
 nested="$scratch/nested"
-make_provider "$nested" nestedlike deep-dns kube-system \
+make_provider "$nested" nested-range-provider deep-dns kube-system \
   "CKV_K8S_11=the kube-system default-limitrange supplies the CPU limit at admission" \
   "../../../bases/aggregate/"
 make_limitrange_base "$nested" kube-system
@@ -183,24 +183,24 @@ expect 'limitrange-reached-through-nested-base' 0 "$nested" 'deep-dns'
 # --- 4. WRONG NAMESPACE: a LimitRange that does not cover this resource -----
 # Shipping *a* LimitRange is not the claim; shipping one into the annotated
 # resource's namespace is.
-wrongns="$scratch/wrongns"
-make_provider "$wrongns" otherns-like misplaced-dns kube-system \
+wrong_namespace_case="$scratch/wrong_namespace_case"
+make_provider "$wrong_namespace_case" different-namespace-provider misplaced-dns kube-system \
   "CKV_K8S_11=the kube-system default-limitrange supplies the CPU limit at admission" \
   "../../../bases/limit-ranges/"
-make_limitrange_base "$wrongns" some-other-namespace
-expect 'limitrange-in-another-namespace-fails' 1 "$wrongns" 'misplaced-dns'
+make_limitrange_base "$wrong_namespace_case" some-other-namespace
+expect 'limitrange-in-another-namespace-fails' 1 "$wrong_namespace_case" 'misplaced-dns'
 
 # --- 5. ANTI-VACUITY: a skip whose reason is about something else -----------
 unrelated="$scratch/unrelated"
-make_provider "$unrelated" unrelatedlike plain-dns kube-system \
+make_provider "$unrelated" unrelated-reason-provider plain-dns kube-system \
   "CKV_K8S_38=CoreDNS resolves cluster DNS by watching Services via the API server" ""
 expect 'unrelated-skip-is-not-matched' 0 "$unrelated" 'no suppression'
 
 # --- 6. ANTI-VACUITY: no suppression at all --------------------------------
 bare="$scratch/bare"
 make_layer_roots "$bare"
-mkdir -p "$bare/providers/barelike/infrastructure"
-cat >"$bare/providers/barelike/infrastructure/kustomization.yaml" <<'YAML'
+mkdir -p "$bare/providers/bare-workload-provider/infrastructure"
+cat >"$bare/providers/bare-workload-provider/infrastructure/kustomization.yaml" <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources: []
@@ -209,28 +209,28 @@ expect 'empty-tree-reports-nothing-checked' 0 "$bare" 'no suppression'
 
 # --- 7. COULD-NOT-CHECK: unparseable kustomization -------------------------
 broken="$scratch/broken"
-make_provider "$broken" brokenlike broken-dns kube-system \
+make_provider "$broken" invalid-kustomization-provider broken-dns kube-system \
   "CKV_K8S_11=the kube-system default-limitrange supplies the CPU limit at admission" ""
 printf 'resources: [ this is not\n  valid: yaml: at all\n' \
-  >"$broken/providers/brokenlike/infrastructure/kustomization.yaml"
-expect 'unparseable-kustomization-is-exit-2' 2 "$broken" 'brokenlike'
+  >"$broken/providers/invalid-kustomization-provider/infrastructure/kustomization.yaml"
+expect 'unparseable-kustomization-is-exit-2' 2 "$broken" 'invalid-kustomization-provider'
 
 # --- 8. COULD-NOT-CHECK: no providers directory ----------------------------
-noprov="$scratch/noprov"
-mkdir -p "$noprov/bases"
-expect 'missing-providers-dir-is-exit-2' 2 "$noprov" 'providers'
+missing_providers_case="$scratch/missing_providers_case"
+mkdir -p "$missing_providers_case/bases"
+expect 'missing-providers-dir-is-exit-2' 2 "$missing_providers_case" 'providers'
 
 # --- 9. COULD-NOT-CHECK: premised skip on a namespace-less resource --------
-nons="$scratch/nons"
-make_layer_roots "$nons"
-mkdir -p "$nons/providers/nonslike/infrastructure"
-cat >"$nons/providers/nonslike/infrastructure/kustomization.yaml" <<'YAML'
+missing_namespace_case="$scratch/missing_namespace_case"
+make_layer_roots "$missing_namespace_case"
+mkdir -p "$missing_namespace_case/providers/missing-namespace-provider/infrastructure"
+cat >"$missing_namespace_case/providers/missing-namespace-provider/infrastructure/kustomization.yaml" <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - namespaceless.yaml
 YAML
-cat >"$nons/providers/nonslike/infrastructure/namespaceless.yaml" <<'YAML'
+cat >"$missing_namespace_case/providers/missing-namespace-provider/infrastructure/namespaceless.yaml" <<'YAML'
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -240,30 +240,30 @@ metadata:
 spec:
   replicas: 1
 YAML
-expect 'premised-skip-without-namespace-is-exit-2' 2 "$nons" 'namespaceless'
+expect 'premised-skip-without-namespace-is-exit-2' 2 "$missing_namespace_case" 'namespaceless'
 
 # --- 10. COULD-NOT-CHECK: a reachable LimitRange candidate that will not parse ---
 # A parse failure is an inability to check. Skipping it would let the file contribute
 # no namespace, and the guard would then report a DEFINITE premise violation over input
 # it could not read — a wrong verdict, not a missing one.
-badrange="$scratch/badrange"
-make_provider "$badrange" badrangelike unparseable-dns kube-system \
+invalid_range_case="$scratch/invalid_range_case"
+make_provider "$invalid_range_case" invalid-range-provider unparseable-dns kube-system \
   "CKV_K8S_11=the kube-system default-limitrange supplies the CPU limit at admission" \
   "../../../bases/limit-ranges/"
-make_limitrange_base "$badrange" kube-system
-printf 'apiVersion: v1\nkind: [ LimitRange\n  bad: yaml: here\n' >"$badrange/bases/limit-ranges/range.yaml"
-expect 'unparseable-reachable-limitrange-is-exit-2' 2 "$badrange" 'range.yaml'
+make_limitrange_base "$invalid_range_case" kube-system
+printf 'apiVersion: v1\nkind: [ LimitRange\n  bad: yaml: here\n' >"$invalid_range_case/bases/limit-ranges/range.yaml"
+expect 'unparseable-reachable-limitrange-is-exit-2' 2 "$invalid_range_case" 'range.yaml'
 
 # --- 11. COULD-NOT-CHECK: a kustomize namespace transformer -----------------
 # `namespace:` rewrites every resource below it, so the namespace read from the file is
 # no longer the one that must match. The guard refuses rather than comparing the wrong one.
-nsxform="$scratch/nsxform"
-make_provider "$nsxform" nsxformlike transformed-dns kube-system \
+namespace_transformer_case="$scratch/namespace_transformer_case"
+make_provider "$namespace_transformer_case" namespace-transformer-provider transformed-dns kube-system \
   "CKV_K8S_11=the kube-system default-limitrange supplies the CPU limit at admission" \
   "../../../bases/limit-ranges/"
-make_limitrange_base "$nsxform" kube-system
-printf 'namespace: somewhere-else\n' >>"$nsxform/providers/nsxformlike/infrastructure/kustomization.yaml"
-expect 'namespace-transformer-is-exit-2' 2 "$nsxform" 'namespace transformer'
+make_limitrange_base "$namespace_transformer_case" kube-system
+printf 'namespace: somewhere-else\n' >>"$namespace_transformer_case/providers/namespace-transformer-provider/infrastructure/kustomization.yaml"
+expect 'namespace-transformer-is-exit-2' 2 "$namespace_transformer_case" 'namespace transformer'
 
 # --- 12. An ABSOLUTE resources entry still resolves to the file it names ------
 # `canonicalize` joins every entry onto the naming kustomization's directory. An entry
@@ -271,12 +271,12 @@ expect 'namespace-transformer-is-exit-2' 2 "$nsxform" 'namespace transformer'
 # walk misses the LimitRange it does reach, and the guard reports a premise violation that
 # is not there. That is a FALSE exit 1: the most expensive verdict this guard can give,
 # because it fails a build over a suppression that is in fact well-founded.
-absentry="$scratch/absentry"
-make_provider "$absentry" absentrylike absolute-dns kube-system \
+absolute_entry_case="$scratch/absolute_entry_case"
+make_provider "$absolute_entry_case" absolute-entry-provider absolute-dns kube-system \
   "CKV_K8S_11=the kube-system default-limitrange supplies the CPU limit at admission" \
-  "$scratch/absentry/bases/limit-ranges/"
-make_limitrange_base "$absentry" kube-system
-expect 'absolute-resources-entry-resolves' 0 "$absentry" 'absolute-dns'
+  "$scratch/absolute_entry_case/bases/limit-ranges/"
+make_limitrange_base "$absolute_entry_case" kube-system
+expect 'absolute-resources-entry-resolves' 0 "$absolute_entry_case" 'absolute-dns'
 
 # --- 13. A MULTI-DOCUMENT file resolves the namespace PER DOCUMENT -----------
 # `values` is read from every document in the file, but the namespace was taken from
@@ -291,13 +291,13 @@ expect 'absolute-resources-entry-resolves' 0 "$absentry" 'absolute-dns'
 # verdict is exit 0.
 multidoc="$scratch/multidoc"
 make_layer_roots "$multidoc"
-mkdir -p "$multidoc/providers/multidoclike/infrastructure"
+mkdir -p "$multidoc/providers/multi-document-provider/infrastructure"
 {
   printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n'
   printf '  - bundle-dns.yaml\n'
   printf '  - %s\n' "$multidoc/bases/limit-ranges/"
-} >"$multidoc/providers/multidoclike/infrastructure/kustomization.yaml"
-cat >"$multidoc/providers/multidoclike/infrastructure/bundle-dns.yaml" <<'YAML'
+} >"$multidoc/providers/multi-document-provider/infrastructure/kustomization.yaml"
+cat >"$multidoc/providers/multi-document-provider/infrastructure/bundle-dns.yaml" <<'YAML'
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -325,7 +325,7 @@ expect 'multidoc-namespace-resolves-per-document' 0 "$multidoc" 'bundle-dns'
 # while a namespace-only check still calls it satisfied. That is the fail-open this
 # guard exists to prevent, one field in.
 capless="$scratch/capless"
-make_provider "$capless" caplessprov capless-dns capless-ns \
+make_provider "$capless" missing-cpu-limit-provider capless-dns capless-ns \
   'CKV_K8S_11=the capless-ns default-limitrange supplies the CPU limit at admission' \
   '../../../bases/limit-ranges/'
 mkdir -p "$capless/bases/limit-ranges"
@@ -356,17 +356,17 @@ expect 'limitrange-without-default-cpu-fails' 1 "$capless" 'capless-dns'
 # Seeding from `find` therefore credited the provider with a LimitRange it never
 # deploys and PASSED — a fail-open suppression. Seeded from the layer root, the
 # subtree is correctly invisible and the premise is reported as unshielded.
-unref="$scratch/unref"
-make_provider "$unref" unreflike orphan-dns kube-system \
+unreferenced_subtree_case="$scratch/unreferenced_subtree_case"
+make_provider "$unreferenced_subtree_case" unreferenced-subtree-provider orphan-dns kube-system \
   "CKV_K8S_11=the kube-system default-limitrange supplies the CPU limit at admission" ""
-mkdir -p "$unref/providers/unreflike/infrastructure/opt-in"
-cat >"$unref/providers/unreflike/infrastructure/opt-in/kustomization.yaml" <<'YAML'
+mkdir -p "$unreferenced_subtree_case/providers/unreferenced-subtree-provider/infrastructure/opt-in"
+cat >"$unreferenced_subtree_case/providers/unreferenced-subtree-provider/infrastructure/opt-in/kustomization.yaml" <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - range.yaml
 YAML
-cat >"$unref/providers/unreflike/infrastructure/opt-in/range.yaml" <<'YAML'
+cat >"$unreferenced_subtree_case/providers/unreferenced-subtree-provider/infrastructure/opt-in/range.yaml" <<'YAML'
 apiVersion: v1
 kind: LimitRange
 metadata:
@@ -378,22 +378,22 @@ spec:
       default:
         cpu: "2"
 YAML
-expect 'unreferenced-subtree-limitrange-does-not-shield' 1 "$unref" 'orphan-dns'
+expect 'unreferenced-subtree-limitrange-does-not-shield' 1 "$unreferenced_subtree_case" 'orphan-dns'
 
 # --- 17. THE PAIRED CONTROL: the SAME subtree, now REFERENCED, does shield ----
 # Differs from case 16 in exactly one line — the overlay's `resources:` entry — so
 # a pass here can only be attributed to reachability, not to the fixture shape.
-refd="$scratch/refd"
-make_provider "$refd" refdlike adopted-dns kube-system \
+referenced_subtree_case="$scratch/referenced_subtree_case"
+make_provider "$referenced_subtree_case" referenced-subtree-provider adopted-dns kube-system \
   "CKV_K8S_11=the kube-system default-limitrange supplies the CPU limit at admission" "opt-in"
-mkdir -p "$refd/providers/refdlike/infrastructure/opt-in"
-cat >"$refd/providers/refdlike/infrastructure/opt-in/kustomization.yaml" <<'YAML'
+mkdir -p "$referenced_subtree_case/providers/referenced-subtree-provider/infrastructure/opt-in"
+cat >"$referenced_subtree_case/providers/referenced-subtree-provider/infrastructure/opt-in/kustomization.yaml" <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - range.yaml
 YAML
-cat >"$refd/providers/refdlike/infrastructure/opt-in/range.yaml" <<'YAML'
+cat >"$referenced_subtree_case/providers/referenced-subtree-provider/infrastructure/opt-in/range.yaml" <<'YAML'
 apiVersion: v1
 kind: LimitRange
 metadata:
@@ -405,18 +405,18 @@ spec:
       default:
         cpu: "2"
 YAML
-expect 'referenced-subtree-limitrange-does-shield' 0 "$refd" 'adopted-dns'
+expect 'referenced-subtree-limitrange-does-shield' 0 "$referenced_subtree_case" 'adopted-dns'
 
 # --- 18. COULD-NOT-CHECK: no Flux layer definitions to seed from -------------
 # Without clusters/base the guard cannot know which paths a provider deploys.
 # That must be exit 2, never a clean 0: an unknown deployment surface and a clean
 # tree would otherwise be indistinguishable — the property this guard's header
 # calls out explicitly.
-nolayer="$scratch/nolayer"
-make_provider "$nolayer" nolayerlike blind-dns kube-system \
+missing_layer_case="$scratch/missing_layer_case"
+make_provider "$missing_layer_case" missing-layer-provider blind-dns kube-system \
   "CKV_K8S_11=the kube-system default-limitrange supplies the CPU limit at admission" ""
-rm -rf "$nolayer/clusters"
-expect 'missing-layer-definitions-is-exit-2' 2 "$nolayer" 'flux-kustomization'
+rm -rf "$missing_layer_case/clusters"
+expect 'missing-layer-definitions-is-exit-2' 2 "$missing_layer_case" 'flux-kustomization'
 
 # --- 19. A CLUSTER-SCOPED layer (bootstrap) also shields ---------------------
 # The bootstrap layer root is `clusters/__CLUSTER__/bootstrap`, not
@@ -425,28 +425,28 @@ expect 'missing-layer-definitions-is-exit-2' 2 "$nolayer" 'flux-kustomization'
 # invisible and its premised suppression was reported as unshielded — a FALSE
 # violation that fails the build on correct work (#3271).
 boot="$scratch/boot"
-make_provider "$boot" bootlike boot-dns kube-system \
+make_provider "$boot" bootstrap-source-provider boot-dns kube-system \
   "CKV_K8S_11=the kube-system default-limitrange supplies the CPU limit at admission" ""
-mkdir -p "$boot/clusters/one/bootstrap" "$boot/providers/bootlike/bootstrap/limit-ranges"
+mkdir -p "$boot/clusters/one/bootstrap" "$boot/providers/bootstrap-source-provider/bootstrap/limit-ranges"
 cat >"$boot/clusters/one/bootstrap/kustomization.yaml" <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - ../../../providers/bootlike/bootstrap
+  - ../../../providers/bootstrap-source-provider/bootstrap
 YAML
-cat >"$boot/providers/bootlike/bootstrap/kustomization.yaml" <<'YAML'
+cat >"$boot/providers/bootstrap-source-provider/bootstrap/kustomization.yaml" <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - limit-ranges/
 YAML
-cat >"$boot/providers/bootlike/bootstrap/limit-ranges/kustomization.yaml" <<'YAML'
+cat >"$boot/providers/bootstrap-source-provider/bootstrap/limit-ranges/kustomization.yaml" <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - range.yaml
 YAML
-cat >"$boot/providers/bootlike/bootstrap/limit-ranges/range.yaml" <<'YAML'
+cat >"$boot/providers/bootstrap-source-provider/bootstrap/limit-ranges/range.yaml" <<'YAML'
 apiVersion: v1
 kind: LimitRange
 metadata:
@@ -465,30 +465,30 @@ expect 'bootstrap-layer-limitrange-does-shield' 0 "$boot" 'boot-dns'
 # provider its own graph reaches. Seeding every cluster into every provider would
 # let one provider's LimitRange satisfy another's suppression — fail-OPEN, the
 # direction this guard exists to avoid. Differs from case 19 in exactly one line:
-# the cluster tree points at `otherlike`, while the suppression is `bootlike`'s.
-xprov="$scratch/xprov"
-make_provider "$xprov" bootlike lonely-dns kube-system \
+# the cluster tree points at `separate-bootstrap-provider`, while the suppression is `bootstrap-source-provider`'s.
+other_provider_bootstrap_case="$scratch/other_provider_bootstrap_case"
+make_provider "$other_provider_bootstrap_case" bootstrap-source-provider lonely-dns kube-system \
   "CKV_K8S_11=the kube-system default-limitrange supplies the CPU limit at admission" ""
-mkdir -p "$xprov/clusters/one/bootstrap" "$xprov/providers/otherlike/bootstrap/limit-ranges"
-cat >"$xprov/clusters/one/bootstrap/kustomization.yaml" <<'YAML'
+mkdir -p "$other_provider_bootstrap_case/clusters/one/bootstrap" "$other_provider_bootstrap_case/providers/separate-bootstrap-provider/bootstrap/limit-ranges"
+cat >"$other_provider_bootstrap_case/clusters/one/bootstrap/kustomization.yaml" <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - ../../../providers/otherlike/bootstrap
+  - ../../../providers/separate-bootstrap-provider/bootstrap
 YAML
-cat >"$xprov/providers/otherlike/bootstrap/kustomization.yaml" <<'YAML'
+cat >"$other_provider_bootstrap_case/providers/separate-bootstrap-provider/bootstrap/kustomization.yaml" <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - limit-ranges/
 YAML
-cat >"$xprov/providers/otherlike/bootstrap/limit-ranges/kustomization.yaml" <<'YAML'
+cat >"$other_provider_bootstrap_case/providers/separate-bootstrap-provider/bootstrap/limit-ranges/kustomization.yaml" <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - range.yaml
 YAML
-cat >"$xprov/providers/otherlike/bootstrap/limit-ranges/range.yaml" <<'YAML'
+cat >"$other_provider_bootstrap_case/providers/separate-bootstrap-provider/bootstrap/limit-ranges/range.yaml" <<'YAML'
 apiVersion: v1
 kind: LimitRange
 metadata:
@@ -500,7 +500,7 @@ spec:
       default:
         cpu: "2"
 YAML
-expect 'other-providers-bootstrap-limitrange-does-not-shield' 1 "$xprov" 'lonely-dns'
+expect 'other-providers-bootstrap-limitrange-does-not-shield' 1 "$other_provider_bootstrap_case" 'lonely-dns'
 
 # --- 21-28. THE SAME PREMISE AS A TRIVY DISPOSITION (#3272) -------------------
 # A `.trivyignore.yaml` entry opts in with the `[limitrange-premise]` statement marker. Each
@@ -536,23 +536,23 @@ premised_entry() { # <paths-yaml-lines>
 # 21. THE DEFECT: a premised trivy entry in an overlay that ships no LimitRange. Before the
 # guard read .trivyignore.yaml this tree passed with nothing checked.
 t_missing="$scratch/t-missing"
-make_trivy_case "$t_missing" trivymiss trivy-unshielded kube-system "" \
-  "$(premised_entry '      - k8s/providers/trivymiss/infrastructure/trivy-unshielded.yaml')"
+make_trivy_case "$t_missing" trivy-without-range-provider trivy-unshielded kube-system "" \
+  "$(premised_entry '      - k8s/providers/trivy-without-range-provider/infrastructure/trivy-unshielded.yaml')"
 make_limitrange_base "$t_missing/k8s" kube-system # present in the tree, but NOT referenced
 expect 'trivy-premise-without-limitrange-fails' 1 "$t_missing/k8s" '(trivy KSV-0011)'
 
 # 22. THE FIX: the overlay references the LimitRange base.
 t_shipped="$scratch/t-shipped"
-make_trivy_case "$t_shipped" trivyship trivy-shielded kube-system "../../../bases/limit-ranges/" \
-  "$(premised_entry '      - k8s/providers/trivyship/infrastructure/trivy-shielded.yaml')"
+make_trivy_case "$t_shipped" trivy-with-range-provider trivy-shielded kube-system "../../../bases/limit-ranges/" \
+  "$(premised_entry '      - k8s/providers/trivy-with-range-provider/infrastructure/trivy-shielded.yaml')"
 make_limitrange_base "$t_shipped/k8s" kube-system
-expect 'trivy-premise-with-limitrange-passes' 0 "$t_shipped/k8s" 'trivy-shielded.yaml — provider trivyship'
+expect 'trivy-premise-with-limitrange-passes' 0 "$t_shipped/k8s" 'trivy-shielded.yaml — provider trivy-with-range-provider'
 
 # 23. NEGATIVE CONTROL: KSV-0039's statement discusses LimitRanges without resting on one,
 # and its paths are unscoped. Without the marker it is not premise-bearing, so the tree is
 # clean with nothing checked rather than demanding a LimitRange for every file.
 t_ksv0039="$scratch/t-ksv0039"
-make_trivy_case "$t_ksv0039" trivyprose trivy-prose kube-system "" "$(
+make_trivy_case "$t_ksv0039" trivy-prose-provider trivy-prose kube-system "" "$(
   printf '  - id: KSV-0039\n    statement: >-\n'
   printf '      LimitRange is namespace-scoped but this check evaluates each file independently, including\n'
   printf '      resources that cannot carry a LimitRange and the LimitRange manifests themselves.\n'
@@ -562,15 +562,15 @@ expect 'trivy-ksv0039-prose-is-not-premise-bearing' 0 "$t_ksv0039/k8s" 'no suppr
 # The marker only counts where it OPENS the statement: prose that names it, the way a
 # statement explaining the marker does, must not opt the entry in.
 t_named="$scratch/t-named"
-make_trivy_case "$t_named" trivynamed trivy-named kube-system "" "$(
-  printf '  - id: KSV-0011\n    paths:\n      - k8s/providers/trivynamed/infrastructure/trivy-named.yaml\n'
+make_trivy_case "$t_named" trivy-named-provider trivy-named kube-system "" "$(
+  printf '  - id: KSV-0011\n    paths:\n      - k8s/providers/trivy-named-provider/infrastructure/trivy-named.yaml\n'
   printf '    statement: >-\n      Accepted upstream default. The [limitrange-premise] marker is not used here.\n'
 )"
 expect 'trivy-marker-named-in-prose-is-not-premise-bearing' 0 "$t_named/k8s" 'no suppression'
 
 # 24. A GLOB is expanded the way trivy scopes the entry, not read as a literal path.
 t_glob="$scratch/t-glob"
-make_trivy_case "$t_glob" trivyglob trivy-globbed kube-system "" \
+make_trivy_case "$t_glob" trivy-glob-provider trivy-globbed kube-system "" \
   "$(premised_entry '      - k8s/providers/*/infrastructure/**/*.yaml')"
 expect 'trivy-glob-paths-are-expanded' 1 "$t_glob/k8s" 'trivy-globbed.yaml (trivy KSV-0011)'
 
@@ -587,21 +587,21 @@ unset -f shopt
 
 # 25. COULD-NOT-CHECK: a premised entry that names no paths covers every file, and a
 # premise holds per namespace.
-t_nopaths="$scratch/t-nopaths"
-make_trivy_case "$t_nopaths" trivynopaths trivy-everywhere kube-system "" "$(premised_entry '')"
-expect 'trivy-premise-without-paths-is-exit-2' 2 "$t_nopaths/k8s" 'no paths'
+trivy_without_paths_case="$scratch/t-no-path-list"
+make_trivy_case "$trivy_without_paths_case" trivy-without-paths-provider trivy-everywhere kube-system "" "$(premised_entry '')"
+expect 'trivy-premise-without-paths-is-exit-2' 2 "$trivy_without_paths_case/k8s" 'no paths'
 
 # 26. COULD-NOT-CHECK: a path that matches no file leaves the premise unchecked.
-t_nomatch="$scratch/t-nomatch"
-make_trivy_case "$t_nomatch" trivynomatch trivy-present kube-system "" \
-  "$(premised_entry '      - k8s/providers/trivynomatch/infrastructure/renamed.yaml')"
-expect 'trivy-premise-path-matching-nothing-is-exit-2' 2 "$t_nomatch/k8s" 'matches no file'
+trivy_without_matching_path_case="$scratch/t-without-matching-path"
+make_trivy_case "$trivy_without_matching_path_case" trivy-unused-path-provider trivy-present kube-system "" \
+  "$(premised_entry '      - k8s/providers/trivy-unused-path-provider/infrastructure/renamed.yaml')"
+expect 'trivy-premise-path-matching-nothing-is-exit-2' 2 "$trivy_without_matching_path_case/k8s" 'matches no file'
 
 # 27. COULD-NOT-CHECK: an entry whose paths reach no workload has no namespace to check.
-t_noworkload="$scratch/t-noworkload"
-make_trivy_case "$t_noworkload" trivynowl trivy-unused kube-system "" \
-  "$(premised_entry '      - k8s/providers/trivynowl/infrastructure/kustomization.yaml')"
-expect 'trivy-premise-reaching-no-workload-is-exit-2' 2 "$t_noworkload/k8s" 'matches no workload'
+trivy_without_workload_case="$scratch/t-without-workload"
+make_trivy_case "$trivy_without_workload_case" trivy-without-workload-provider trivy-unused kube-system "" \
+  "$(premised_entry '      - k8s/providers/trivy-without-workload-provider/infrastructure/kustomization.yaml')"
+expect 'trivy-premise-reaching-no-workload-is-exit-2' 2 "$trivy_without_workload_case/k8s" 'matches no workload'
 
 # 28. COULD-NOT-CHECK: an ignore file named explicitly must exist.
 expect 'named-trivyignore-missing-is-exit-2' 2 "$t_shipped/k8s" 'trivyignore not found' "$scratch/no-such.yaml"
