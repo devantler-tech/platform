@@ -19,13 +19,13 @@ mail_profile_patch="$root/k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-m
 git -C "$source_dir" apply --index --check --unidiff-zero "$mail_profile_patch"
 git -C "$source_dir" apply --index --unidiff-zero "$mail_profile_patch"
 git -C "$source_dir" diff --cached --check
-[[ $(git -C "$source_dir" write-tree) == 95a9e0845d8453c7a68fab12f94cf2d8bb6c7c1e ]]
+[[ $(git -C "$source_dir" write-tree) == 973f819bb74992318863a42efee3802ba6c996f7 ]]
 
 export GOTOOLCHAIN=local GOWORK=off
 export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOVCS='*:off'
 export GOPRIVATE='' GONOPROXY='' GONOSUMDB=''
 CGO_ENABLED=1 go -C "$source_dir" test -mod=readonly -timeout=5m \
-  ./cmd/dex ./server ./server/authflow ./server/grants ./server/signer ./server/tokens ./storage/memory ./connector/oidc
+  ./cmd/dex ./server ./server/authflow ./server/consent ./server/grants ./server/signer ./server/tokens ./storage/memory ./connector/oidc
 git -C "$source_dir" diff --exit-code
 [[ -z $(git -C "$source_dir" ls-files --others --exclude-standard) ]]
 # A controlled non-shipping executable keeps serving its original certificate.

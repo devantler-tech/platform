@@ -62,10 +62,15 @@ the administration and account callbacks on the same HTTPS Stalwart host and
 the locale-specific webmail callbacks on the HTTPS Bulwark host. Allow the
 Stalwart origin for its browser token requests.
 
-Each client receives an access token for its own audience. Administration
-receives Stalwart's full scope. With `administratorMailbox` configured, the
-administration token names the existing local administrator in its
-`mail_account` claim and keeps the verified GitHub mailbox in `email`.
+Each client receives an access token for its own audience. The native Stalwart
+client receives Stalwart's full scope and sends the entered address as
+`login_hint`. The bound GitHub identity may select `mailbox` or the explicitly
+configured `administratorMailbox` from either Stalwart callback. Dex rejects
+missing, repeated and unlisted addresses. It binds the requested account to the
+authorization code and rechecks the connector, stable subject, verified email and
+account at exchange. The signed `mail_account` claim names the selected
+Stalwart account, and `email` retains the verified GitHub mailbox. Stalwart
+applies the selected account's permissions.
 Webmail names the verified mailbox in both claims and receives only the
 standard mail, contact, calendar and file scopes. Refresh validates
 the webmail client's identity binding and allowed scopes again. Webmail sign-out
