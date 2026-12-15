@@ -77,7 +77,7 @@ func TestCustodyCopyRequiresRecoveryBeforeAnyCopy(t *testing.T) {
 	}
 	if step.Run == "" || len(step.Env) != 5 || step.Env["KUBE_CONFIG"] != "${{ secrets.KUBE_CONFIG }}" || step.Env["HCLOUD_TOKEN"] != "${{ secrets.HCLOUD_TOKEN }}" ||
 		step.Env["RECOVERY_R2_ACCESS_KEY_ID"] != "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}" || step.Env["RECOVERY_R2_SECRET_ACCESS_KEY"] != "${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}" ||
-		step.Env["OPENBAO_RECOVERY_AGE_KEY"] != "${{ secrets.OPENBAO_RECOVERY_AGE_KEY_PQ }}\n${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}" {
+		step.Env["OPENBAO_RECOVERY_AGE_KEY"] != "${{ secrets.OPENBAO_RECOVERY_AGE_KEY_PQ }}" {
 		t.Fatal("copy must use only its fixed existing deployment credentials")
 	}
 	if runtime.GOOS != "linux" {
