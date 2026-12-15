@@ -45,7 +45,7 @@ func TestStoragePreparationRequiresIndependentRestoreBeforeSeeding(t *testing.T)
 	}
 	if step.Run == "" || len(step.Env) != 6 || step.Env["KUBE_CONFIG"] != "${{ secrets.KUBE_CONFIG }}" || step.Env["HCLOUD_TOKEN"] != "${{ secrets.HCLOUD_TOKEN }}" || step.Env["EMAIL_STORAGE_CONFIRM"] != "${{ inputs.confirm }}" ||
 		step.Env["RECOVERY_R2_ACCESS_KEY_ID"] != "${{ secrets.RECOVERY_R2_ACCESS_KEY_ID }}" || step.Env["RECOVERY_R2_SECRET_ACCESS_KEY"] != "${{ secrets.RECOVERY_R2_SECRET_ACCESS_KEY }}" ||
-		step.Env["OPENBAO_RECOVERY_AGE_KEY"] != "${{ secrets.OPENBAO_RECOVERY_AGE_KEY_PQ }}\n${{ secrets.OPENBAO_RECOVERY_AGE_KEY }}" {
+		step.Env["OPENBAO_RECOVERY_AGE_KEY"] != "${{ secrets.OPENBAO_RECOVERY_AGE_KEY_PQ }}" {
 		t.Fatal("storage preparation admits an undeclared credential or confirmation")
 	}
 	for _, scenario := range []string{"create", "existing", "unseal-copy-failed", "unseal-copy-format", "collection-failed", "restore-failed", "restore-format", "seed-failed", "seed-format"} {
