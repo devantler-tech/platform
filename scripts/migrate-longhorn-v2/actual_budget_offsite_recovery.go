@@ -71,7 +71,7 @@ func recoverActualBudgetOffsite(ctx context.Context, c client, release string) (
 	}
 	a := j.Attempt
 	helper := "docker.io/velero/velero@sha256:" + a.HelperDigest
-	assets, err := actualBudgetOffsiteReplayAssets(a.Run, a.Observation.Archived, a.Observation.Backup, helper)
+	assets, err := a.Observation.replayAssets(a.Run, helper)
 	if err != nil {
 		return "", err
 	}
@@ -145,7 +145,8 @@ func actualBudgetOffsiteArchiveExpired(a actualBudgetOffsiteObservation, parent,
 	recorded, recordedErr := time.Parse(time.RFC3339, a.BackupExpiresAt)
 	if parent != nil {
 		expires, err := time.Parse(time.RFC3339, text(parent, "status", "expiration"))
-		if benchmarkIdentity(parent) != a.Backup.Parent || err != nil || recordedErr == nil && expires.Before(recorded) {
+		if benchmarkIdentity(parent) != a.Backup.Parent || err != nil || recordedErr == nil && expires.Before(recorded) ||
+			text(parent, "metadata", "labels", "velero.io/schedule-name") != a.BackupSchedule {
 			return false, errActualBudgetOffsiteSource
 		}
 		if now.Before(expires) && transfer != nil && value(parent, "metadata", "deletionTimestamp") == nil {

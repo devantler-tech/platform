@@ -18,6 +18,7 @@ type actualBudgetOffsiteObservation struct {
 	Archived                               actualBudgetArchivedPod
 	Backup                                 rustFSBackupReceipt
 	BackupExpiresAt                        string `json:",omitempty"`
+	BackupSchedule                         string `json:",omitempty"`
 }
 
 func authorizeActualBudgetOffsiteObservation(getenv func(string) string) error {
@@ -111,6 +112,7 @@ func (c client) readActualBudgetOffsiteArchive(ctx context.Context) (actualBudge
 	}
 	serving.Deployment, serving.Archived, serving.Backup = benchmarkIdentity(deployment), archived, backup
 	serving.BackupExpiresAt = text(parent, "status", "expiration")
+	serving.BackupSchedule = text(parent, "metadata", "labels", "velero.io/schedule-name")
 	return serving, nil
 }
 

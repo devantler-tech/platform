@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/devantler-tech/platform/internal/namespaceinventory"
@@ -54,9 +53,7 @@ func (j actualBudgetOffsiteJournal) retireActualBudgetOffsiteStorage(ctx context
 ) error {
 	podID := proof.Target.Pod
 	pod, err := c.get(ctx, "pod", podID.Namespace, podID.Name, false)
-	_, digest, _ := strings.Cut(actualBudgetProofImage, "@")
-	if err != nil || benchmarkIdentity(pod) != podID ||
-		filesystemReplayProcess(pod, helper, "verify", "docker.io/actualbudget/actual-server@"+digest) != proof.Process {
+	if err != nil || benchmarkIdentity(pod) != podID || actualBudgetOffsiteProcess(pod, helper) != proof.Process {
 		return errors.Join(err, errActualBudgetOffsiteSource)
 	}
 	source := j.Attempt.Source

@@ -203,3 +203,25 @@ func TestActualBudgetOffsiteReplayFenceRejectsUnmodifiedArchivePods(t *testing.T
 		})
 	}
 }
+
+func TestActualBudgetOffsiteProcessRequiresPinnedDigest(t *testing.T) {
+	helper := "docker.io/velero/velero@sha256:" + strings.Repeat("a", 64)
+	_, digest, _ := strings.Cut(actualBudgetProofImage, "@")
+	const started = "2026-12-15T00:00:00Z"
+	id := "containerd://" + strings.Repeat("b", 64)
+	verify := object{"name": "verify", "imageID": "actualbudget/actual-server@" + digest, "containerID": id,
+		"ready": true, "restartCount": float64(0), "state": object{"running": object{"startedAt": started}}}
+	pod := object{"spec": object{"serviceAccountName": "default"}, "status": object{
+		"phase": "Running", "conditions": []any{object{"type": "Ready", "status": "True"}},
+		"initContainerStatuses": []any{object{"name": "restore-wait", "imageID": helper, "restartCount": float64(0),
+			"state": object{"terminated": object{"finishedAt": started, "reason": "Completed", "exitCode": float64(0)}}}},
+		"containerStatuses": []any{verify},
+	}}
+	if actualBudgetOffsiteProcess(pod, helper) != id {
+		t.Fatal("the runtime's repository spelling hid the pinned image digest")
+	}
+	verify["imageID"] = "docker.io/actualbudget/actual-server@sha256:" + strings.Repeat("c", 64)
+	if actualBudgetOffsiteProcess(pod, helper) != "" {
+		t.Fatal("a different verifier image digest was accepted")
+	}
+}

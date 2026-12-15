@@ -142,6 +142,35 @@ func TestActualBudgetOffsiteRecoveryRequiresStoppedExactTransfer(t *testing.T) {
 	}
 }
 
+func TestActualBudgetOffsiteRestoreBindsTheControllerSchedule(t *testing.T) {
+	a, unscheduled, restore, _ := actualBudgetOffsiteTransferFixture(t)
+	id := a.asset("restore")
+	if !filesystemReplayRestoreMatches(restore, unscheduled, id, actualBudgetReplayOwner, a.Run) {
+		t.Fatal("the unscheduled restore was refused")
+	}
+	a.Observation.BackupSchedule = "daily-full"
+	assets, err := a.Observation.replayAssets(a.Run, "docker.io/velero/velero@sha256:"+a.HelperDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, meta := valueObject(restore, "spec"), valueObject(restore, "metadata")
+	meta["annotations"] = value(assets.restore, "metadata", "annotations")
+	spec["scheduleName"] = "daily-full"
+	if value(assets.restore, "spec", "scheduleName") != nil ||
+		!filesystemReplayRestoreMatches(restore, assets.restore, id, actualBudgetReplayOwner, a.Run) {
+		t.Fatal("the exact schedule added by Velero was refused")
+	}
+	spec["scheduleName"] = "different-schedule"
+	if filesystemReplayRestoreMatches(restore, assets.restore, id, actualBudgetReplayOwner, a.Run) {
+		t.Fatal("an unrelated schedule was admitted")
+	}
+	spec["scheduleName"] = "daily-full"
+	spec["backupName"] = "different-backup"
+	if filesystemReplayRestoreMatches(restore, assets.restore, id, actualBudgetReplayOwner, a.Run) {
+		t.Fatal("a different backup was admitted under the same schedule")
+	}
+}
+
 func TestActualBudgetOffsiteRecoveryCancelsOnlyTheExactUnstartedTransfer(t *testing.T) {
 	a, desired, restore, transfer := actualBudgetOffsiteTransferFixture(t)
 	j := actualBudgetOffsiteJournal{Attempt: a}

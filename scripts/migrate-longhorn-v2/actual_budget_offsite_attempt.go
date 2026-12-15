@@ -47,7 +47,7 @@ func (a actualBudgetOffsiteAttempt) expectedAssets() ([]actualBudgetOffsiteAsset
 	if err != nil {
 		return nil, err
 	}
-	assets, err := actualBudgetOffsiteReplayAssets(a.Run, a.Observation.Archived, a.Observation.Backup, helper)
+	assets, err := a.Observation.replayAssets(a.Run, helper)
 	if err != nil {
 		return nil, err
 	}

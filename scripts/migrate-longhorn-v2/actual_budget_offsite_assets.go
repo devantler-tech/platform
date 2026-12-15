@@ -12,6 +12,18 @@ const (
 	actualBudgetReplayOwner           = "storage.platform.devantler.tech/actual-budget-replay"
 )
 
+func (a actualBudgetOffsiteObservation) replayAssets(run, helper string) (filesystemReplayManifests, error) {
+	assets, err := actualBudgetOffsiteReplayAssets(run, a.Archived, a.Backup, helper)
+	if err != nil || a.BackupSchedule == "" {
+		return assets, err
+	}
+	if !kubeName.MatchString(a.BackupSchedule) || len(a.BackupSchedule) > 63 {
+		return filesystemReplayManifests{}, errActualBudgetOffsiteSource
+	}
+	valueObject(assets.restore, "metadata")["annotations"] = object{filesystemReplaySchedule: a.BackupSchedule}
+	return assets, nil
+}
+
 func actualBudgetOffsiteReplayAssets(run string, archived actualBudgetArchivedPod, backup rustFSBackupReceipt, helper string) (filesystemReplayManifests, error) {
 	var zero filesystemReplayManifests
 	parts := actualBudgetArchivedPodName.FindStringSubmatch(archived.Pod.Name)

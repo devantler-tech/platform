@@ -28,6 +28,20 @@ func actualBudgetOffsiteReplayPod(run, helper string, source actualBudgetOffsite
 		"spec": podSpec}
 }
 
+func actualBudgetOffsiteProcess(pod object, helper string) string {
+	containers, _ := value(pod, "status", "containerStatuses").([]any)
+	if len(containers) != 1 {
+		return ""
+	}
+	status, _ := containers[0].(object)
+	imageID := text(status, "imageID")
+	_, digest, _ := strings.Cut(actualBudgetProofImage, "@")
+	if !strings.HasSuffix(imageID, "@"+digest) {
+		return ""
+	}
+	return filesystemReplayProcess(pod, helper, "verify", imageID)
+}
+
 func (c client) verifyActualBudgetOffsitePayload(ctx context.Context, run, helper string, source actualBudgetOffsiteObservation,
 	assets filesystemReplayManifests, target actualBudgetOffsiteRecoveryTarget, disks []cnpgRecoveryDiskBinding,
 ) (actualBudgetOffsiteData, error) {
@@ -88,8 +102,7 @@ func (c client) readActualBudgetOffsiteReplay(ctx context.Context, run, helper s
 	}
 	desired := actualBudgetOffsiteReplayPod(run, helper, source, target.Restore)
 	expected, err := c.expectedCopyPodTopology(ctx, pod, desired, node)
-	_, digest, _ := strings.Cut(actualBudgetProofImage, "@")
-	process := filesystemReplayProcess(pod, helper, "verify", "docker.io/actualbudget/actual-server@"+digest)
+	process := actualBudgetOffsiteProcess(pod, helper)
 	containers, _ := value(pod, "spec", "containers").([]any)
 	if err != nil || process == "" || len(containers) != 1 {
 		return zero, errors.Join(err, errActualBudgetOffsiteSource)

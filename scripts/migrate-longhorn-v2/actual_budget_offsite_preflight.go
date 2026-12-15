@@ -39,7 +39,7 @@ func prepareActualBudgetOffsiteReplay(ctx context.Context, c client, run, source
 		return zero, err
 	}
 	helper := "docker.io/velero/velero@sha256:" + velero.Digest
-	assets, err := actualBudgetOffsiteReplayAssets(run, witness.Archived, witness.Backup, helper)
+	assets, err := witness.replayAssets(run, helper)
 	if err != nil {
 		return zero, err
 	}

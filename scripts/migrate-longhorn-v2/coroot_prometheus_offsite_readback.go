@@ -108,6 +108,8 @@ func corootPrometheusOffsiteRestoreMatches(restore, desired object, id benchmark
 	return filesystemReplayRestoreMatches(restore, desired, id, corootPrometheusReplayOwner, run)
 }
 
+const filesystemReplaySchedule = "storage.platform.devantler.tech/replay-source-schedule"
+
 func filesystemReplayRestoreMatches(restore, desired object, id benchmarkResource, owner, run string) bool {
 	if !recoveredNativeObject(restore, "velero.io/v1", "Restore", "velero") || benchmarkIdentity(restore) != id ||
 		text(restore, "metadata", "labels", owner) != run ||
@@ -116,7 +118,23 @@ func filesystemReplayRestoreMatches(restore, desired object, id benchmarkResourc
 		return false
 	}
 	actual, expected := valueObject(restore, "spec"), valueObject(desired, "spec")
-	if len(expected) == 0 || len(actual) != len(expected) {
+	schedule := text(desired, "metadata", "annotations", filesystemReplaySchedule)
+	if text(restore, "metadata", "annotations", filesystemReplaySchedule) != schedule {
+		return false
+	}
+	phase := text(restore, "status", "phase")
+	size := len(expected)
+	// Velero fills scheduleName from the selected Backup after validation.
+	// Keep backupName as the only source specified when creating the Restore.
+	if added, present := actual["scheduleName"]; present {
+		if schedule == "" || added != schedule {
+			return false
+		}
+		size++
+	} else if schedule != "" && phase != "" && phase != "New" && phase != "FailedValidation" {
+		return false
+	}
+	if len(expected) == 0 || len(actual) != size {
 		return false
 	}
 	for field, want := range expected {
@@ -126,7 +144,6 @@ func filesystemReplayRestoreMatches(restore, desired object, id benchmarkResourc
 			}
 			// A GET immediately after creation can precede Velero's defaults.
 			// A started transfer must already have the exact appended exclusions.
-			phase := text(restore, "status", "phase")
 			if phase != "" && phase != "New" && phase != "FailedValidation" {
 				return false
 			}
