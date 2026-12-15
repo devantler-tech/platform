@@ -115,6 +115,13 @@ func (j *kubescapeReplayJournal) readRestoreResult(ctx context.Context, c client
 		return zero, errors.Join(errReadinessTerminal, errKubescapeReplayReadback)
 	}
 	phase := text(restore, "status", "phase")
+	switch phase {
+	case "FailedValidation", "PartiallyFailed", "Failed":
+		if err := c.verifyKubescapeFailedTransferTerminal(ctx, r, assets, restore); err != nil {
+			return zero, errors.Join(errReadinessTerminal, err)
+		}
+		return zero, errors.Join(errReadinessTerminal, errKubescapeReplayFailedTransferTerminal)
+	}
 	if oldOpenBaoAuditRestoreFinished(phase) && cleanVeleroResult(restore) != nil {
 		return zero, errors.Join(errReadinessTerminal, errKubescapeReplayReadback)
 	}

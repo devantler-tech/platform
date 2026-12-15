@@ -204,7 +204,8 @@ func readKubescapeRelatedVeleroTransfers(ctx context.Context, c client, storage 
 func kubescapeReplayRelatedTransfer(item object, storage filesystemReplayStorage, transfer benchmarkResource) bool {
 	id := benchmarkIdentity(item)
 	labels, pod := valueObject(item, "metadata", "labels"), valueObject(item, "spec", "pod")
-	if id.UID == transfer.UID || id.Name == transfer.Name || text(pod, "uid") == storage.Pod.UID ||
+	if id.UID == transfer.UID || id.Name == transfer.Name ||
+		storage.Pod.UID != "" && text(pod, "uid") == storage.Pod.UID ||
 		text(pod, "namespace") == storage.Claim.Namespace || text(labels, "velero.io/pvc-uid") == storage.Claim.UID ||
 		text(labels, "velero.io/restore-name") == storage.Restore.Name || text(labels, "velero.io/restore-uid") == storage.Restore.UID {
 		return true
