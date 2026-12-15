@@ -21,7 +21,6 @@ else
   [[ $# == 0 ]]
 fi
 fixture=$(mktemp -d "$fixture_root/recovery-transport.XXXXXXXX")
-socket_probe=("$netcat" -U "$fixture/request.sock")
 listener='' peer='' ssh_listener='' signer='' issuer_signer=''
 cleanup() {
   if [[ -n "$peer" ]]; then kill "$peer" 2>/dev/null || true; fi
@@ -85,8 +84,6 @@ configure_ssh() {
   chmod 0711 "$fixture"
   chown "$ssh_uid" "$fixture/request.sock"
   chmod 0600 "$fixture/request.sock"
-  # Connect as the relay account once the private socket belongs to it.
-  socket_probe=(ip netns exec runner runuser -u "$ssh_user" -- "${socket_probe[@]}")
   printf 'platform-recovery-trigger\n' >"$fixture/principals"
   chmod 0644 "$fixture/principals" "$fixture/agent-session.sh"
   for key in host issuer caller; do
@@ -188,6 +185,15 @@ done
 
 generation=$(printf '%064d' 1)
 printf '%s\n' "$generation" >"$fixture/request"
+
+stage=oversized_request
+# Probe the worker with its original socket owner before handing the socket to SSH.
+# Leave the write side open and require a reply before the worker's read timeout.
+printf '%s\nx' "$generation" >"$fixture/oversize"
+oversized=$(timeout 4s "$netcat" -U "$fixture/request.sock" <"$fixture/oversize")
+[[ "$oversized" == "$invalid" ]]
+[[ ! -e "$fixture/provider-writes" ]]
+
 relay=(bash "$fixture/agent-session.sh")
 disconnect=("$netcat" -N -U "$fixture/request.sock")
 if [[ "$wireguard" == yes ]]; then
@@ -205,13 +211,6 @@ request() { timeout 10s "${relay[@]}" <"$fixture/request"; }
 stage=request_admission
 if result=$(printf 'invalid\n' | timeout 10s "${relay[@]}"); then fail "$LINENO"; fi
 [[ "$result" == "$invalid" ]]
-stage=oversized_request
-# The extra byte completes the size check while the peer is still connected.
-# Leave the write side open and require a reply before the worker's read timeout.
-printf '%s\nx' "$generation" >"$fixture/oversize"
-oversized=$(timeout 4s "${socket_probe[@]}" <"$fixture/oversize")
-[[ "$oversized" == "$invalid" ]]
-[[ ! -e "$fixture/provider-writes" ]]
 
 stage=disconnect_replay
 "${disconnect[@]}" <"$fixture/request" >/dev/null &
