@@ -4,6 +4,7 @@ kind: PatchTransformer
 metadata:
   name: release-codex-canary-prune
 target:
+  kind: (CiliumNetworkPolicy|ConfigMap|CronJob|Deployment|Service|ServiceAccount)
   namespace: codex-engineer
   name: codex-(egress|engineer)
 patch: |-
