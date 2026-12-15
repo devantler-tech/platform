@@ -18,7 +18,11 @@ export HANDOFF_HEAD=ffffffffffffffffffffffffffffffffffffffff
 export PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE
 export PATH="$base/bin:$PATH"
 mkdir -p "$base/bin" "$base/response" "$RUNNER_TEMP"
-digest() { local result; result=$(printf '%s' "$HANDOFF_ACCOUNT/$1" | sha256sum); printf '%s' "${result%% *}"; }
+digest() {
+  local result
+  result=$(printf '%s' "$HANDOFF_ACCOUNT/$1" | sha256sum)
+  printf '%s' "${result%% *}"
+}
 PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE=$(digest "$HANDOFF_BUCKET")
 PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE=$(digest portal-rehearsal-control)
 : >"$base/dispatches"

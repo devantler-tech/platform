@@ -3,11 +3,14 @@
 set +x
 set -euo pipefail
 umask 077
-fail() { printf 'PORTAL_REHEARSAL_HANDOFF=UNVERIFIED stage=%s\n' "$1" >&2; exit 2; }
+fail() {
+  printf 'PORTAL_REHEARSAL_HANDOFF=UNVERIFIED stage=%s\n' "$1" >&2
+  exit 2
+}
 
 github_token=${GH_TOKEN:-}
 unset GH_TOKEN CURL_HOME CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR
-[[ $# == 1 && ( $1 == request || $1 == receive ) ]] || fail command
+[[ $# == 1 && ($1 == request || $1 == receive) ]] || fail command
 mode=$1
 [[ ${GITHUB_REPOSITORY:-} == devantler-tech/platform && ${GITHUB_EVENT_NAME:-} == workflow_dispatch &&
   ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_REF_PROTECTED:-} == true &&
@@ -18,7 +21,7 @@ mode=$1
   ${PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE:-} =~ ^[a-f0-9]{64}$ &&
   $PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE != "$PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE" ]] || fail dispatch
 [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && ${RUNNER_TEMP:-} == /* &&
-  -d $RUNNER_TEMP && ! -L $RUNNER_TEMP ]] || fail source
+-d $RUNNER_TEMP && ! -L $RUNNER_TEMP ]] || fail source
 [[ ${#github_token} -ge 20 && ${#github_token} -le 1024 && $github_token =~ ^[A-Za-z0-9_]+$ ]] ||
   fail github-authorization
 scratch=$(mktemp -d "$RUNNER_TEMP/paired-session-handoff.XXXXXXXX")
@@ -59,13 +62,16 @@ if [[ $mode == request ]]; then
     (.workflow_run_id|tostring) as $run | select(($run|test("\\A[1-9][0-9]{6,15}\\z")) and
       .run_url==($api+"/actions/runs/"+$run)) | $run
   ' "$scratch/dispatch-result.json" 2>/dev/null) || fail issuer-dispatch-result
-  (set -o noclobber; jq -n --arg platform_run "$GITHUB_RUN_ID" --arg platform_head "$GITHUB_SHA" \
-    --arg issuer_run "$issuer_run" --arg recipient "$recipient" \
-    --arg journal "$PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE" --arg control "$PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE" '
+  (
+    set -o noclobber
+    jq -n --arg platform_run "$GITHUB_RUN_ID" --arg platform_head "$GITHUB_SHA" \
+      --arg issuer_run "$issuer_run" --arg recipient "$recipient" \
+      --arg journal "$PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE" --arg control "$PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE" '
     {schemaVersion:1,kind:"portal-rehearsal-authorization",platformRun:$platform_run,platformHead:$platform_head,
       issuerRun:$issuer_run,recipient:$recipient,journalScopeSha256:$journal,controlScopeSha256:$control,
       createdAt:(now|floor|todateiso8601)}
-  ' >"$authorization") || fail authorization
+  ' >"$authorization"
+  ) || fail authorization
   printf '%s\n' 'PORTAL_REHEARSAL_HANDOFF=REQUESTED'
   exit 0
 fi
@@ -79,7 +85,7 @@ issuer_run=$(jq -er --arg run "$GITHUB_RUN_ID" --arg head "$GITHUB_SHA" \
 ' "$authorization" 2>/dev/null) || fail authorization
 auth_sha=$(file_sha "$authorization") || fail authorization
 issuer_head=''
-for ((attempt=0; attempt<72; attempt++)); do
+for ((attempt = 0; attempt < 72; attempt++)); do
   github_request "$api/actions/runs/$issuer_run" "$scratch/issuer-run.json" || fail issuer-run
   status=$(jq -er --arg run "$issuer_run" --arg path ".github/workflows/$issuer_workflow" --argjson repo "$issuer_repo_id" '
     select((.id|tostring)==$run and .path==$path and .head_branch=="main" and .event=="workflow_dispatch" and .run_attempt==1 and
@@ -161,14 +167,20 @@ jq -se --arg run "$GITHUB_RUN_ID" --arg head "$GITHUB_SHA" --arg issuer "$issuer
 
 account=$(jq -er .account "$scratch/sessions.json")
 journal_bucket=$(jq -er .bucket "$scratch/sessions.json")
-scope() { local result; result=$(printf '%s' "$account/$1" | sha256sum) && printf '%s' "${result%% *}"; }
+scope() {
+  local result
+  result=$(printf '%s' "$account/$1" | sha256sum) && printf '%s' "${result%% *}"
+}
 [[ $(scope "$journal_bucket") == "$PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE" &&
-  $(scope portal-rehearsal-control) == "$PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE" ]] || fail journal-scope
+$(scope portal-rehearsal-control) == "$PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE" ]] || fail journal-scope
 
 openssl rand -hex 32 >"$scratch/index" || fail journal-key
 openssl rand -hex 32 >"$scratch/envelope" || fail journal-key
-(set -o noclobber; jq -e --rawfile index "$scratch/index" --rawfile envelope "$scratch/envelope" '
+(
+  set -o noclobber
+  jq -e --rawfile index "$scratch/index" --rawfile envelope "$scratch/envelope" '
   {run:.platformRun,account,bucket,controlBucket,writer,reader,
     indexKey:($index|rtrimstr("\n")),envelopeKey:($envelope|rtrimstr("\n"))}
-' "$scratch/sessions.json" >"$custody") || fail custody
+' "$scratch/sessions.json" >"$custody"
+) || fail custody
 printf '%s\n' 'PORTAL_REHEARSAL_HANDOFF=VERIFIED'
