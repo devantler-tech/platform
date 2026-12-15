@@ -1,6 +1,8 @@
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+components:
+  - ../../../../../bases/components/flux-ownership-handoff/
 configMapGenerator:
   - name: kagent-schedule-reconciler
     namespace: agentic-engineer

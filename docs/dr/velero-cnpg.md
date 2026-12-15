@@ -293,6 +293,10 @@ CSI snapshots need cluster-wide plumbing that the hetzner overlay adds:
   projects `umami-db-backup-r2`, which the `Cluster` in
   `k8s/bases/infrastructure/umami/cluster.yaml` references (with a
   `ScheduledBackup` in `scheduled-backup.yaml`).
+  The restoring rebuild records a server name for the new archive and
+  chooses a backup completed before the rebuild from the retained Umami
+  archives. It verifies both Umami teams, a completed backup and its WAL in the new
+  archive before it waits for `apps` to become Ready.
 - When the next CNPG-backed app lands, choose its isolation boundary explicitly.
   A shared platform consumer can copy the Umami projection and use a distinct
   `s3://${r2_bucket}/cnpg/<app>` prefix. A tenant-isolated database needs the

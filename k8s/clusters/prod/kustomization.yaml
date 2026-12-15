@@ -8,7 +8,6 @@ resources:
   - flux-kustomization-infrastructure-tests.yaml
   - flux-kustomization-infrastructure-tenants.yaml
   - flux-kustomization-apps-tests.yaml
-  - flux-kustomization-infrastructure-services.yaml
   # Independent production operations and alerting.
   - flux-kustomization-infrastructure-operations.yaml
 
@@ -32,7 +31,83 @@ patches:
         namespace: flux-system
       spec:
         dependsOn:
-          - name: infrastructure-services
+          - name: infrastructure-tenants
+        decryption:
+          provider: sops
+          secretRef:
+            name: sops-age
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      version: v1
+      kind: Kustomization
+      name: apps
+      namespace: flux-system
+    patch: |
+      - op: add
+        path: /spec/healthCheckExprs/-
+        value:
+          apiVersion: external-secrets.io/v1
+          kind: ExternalSecret
+          current: &resourceReady >-
+            has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+      - op: add
+        path: /spec/healthCheckExprs/-
+        value:
+          apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+          kind: AuthBackendRole
+          current: *resourceReady
+      - op: add
+        path: /spec/healthCheckExprs/-
+        value:
+          apiVersion: vault.vault.m.upbound.io/v1alpha1
+          kind: Policy
+          current: *resourceReady
+      # On a fresh rebuild, Flux otherwise treats these as current before
+      # Crossplane has written the first Ready condition.
+      - op: add
+        path: /spec/healthCheckExprs/-
+        value:
+          apiVersion: umami.m.crossplane.io/v1alpha1
+          kind: Team
+          current: *resourceReady
+      - op: add
+        path: /spec/healthCheckExprs/-
+        value:
+          apiVersion: umami.m.crossplane.io/v1alpha1
+          kind: TeamUser
+          current: *resourceReady
+      - op: add
+        path: /spec/healthCheckExprs/-
+        value:
+          apiVersion: umami.m.crossplane.io/v1alpha1
+          kind: User
+          current: *resourceReady
+      - op: add
+        path: /spec/healthCheckExprs/-
+        value:
+          apiVersion: umami.m.crossplane.io/v1alpha1
+          kind: Website
+          current: *resourceReady
+      # Serving claims must bind. The identified unused Stalwart claims
+      # can remain Pending on a fresh cluster until storage is selected.
+      - op: test
+        path: /spec/healthCheckExprs/0/kind
+        value: PersistentVolumeClaim
+      - op: replace
+        path: /spec/healthCheckExprs/0/current
+        value: >-
+          !has(metadata.deletionTimestamp) && has(status.phase) &&
+          (status.phase == 'Bound' ||
+            (status.phase == 'Pending' && metadata.namespace == 'private-mail' &&
+             has(metadata.labels) && 'platform.devantler.tech/storage-stage' in metadata.labels &&
+             metadata.labels['platform.devantler.tech/storage-stage'] == 'prepared' &&
+             has(spec.storageClassName) &&
+             ((metadata.name == 'private-mail-data' && spec.storageClassName == 'longhorn-wffc') ||
+              (metadata.name == 'email-data-encrypted' && spec.storageClassName == 'email-encrypted') ||
+              (metadata.name == 'email-data-encrypted-v2' && spec.storageClassName == 'email-encrypted-v2') ||
+              (metadata.name == 'email-data-encrypted-1x' && spec.storageClassName == 'email-encrypted-v2')) &&
+             !has(spec.volumeName) &&
+             (!has(metadata.annotations) || !('volume.kubernetes.io/selected-node' in metadata.annotations))))
   # Prod has heavier components (Longhorn, Coroot's operator + ClickHouse +
   # Prometheus, etc.) that need more time to reconcile than the 3m base
   # timeout allows; adding margin gives the full chain
@@ -72,6 +147,12 @@ patches:
           kind: Secret
           name: variables-gateway-receiver
           optional: false
+      - op: add
+        path: /spec/postBuild/substituteFrom/-
+        value:
+          kind: ConfigMap
+          name: umami-rebuild-archive
+          optional: true
 
 replacements:
   # Point apps / infrastructure / infrastructure-controllers Flux Kustomizations

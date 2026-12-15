@@ -21,7 +21,7 @@ var clientAddressFilter = map[string]any{
 
 func renderProductionMailInfrastructure(t *testing.T) []map[string]any {
 	t.Helper()
-	return append(render(t, "k8s/providers/hetzner/infrastructure"), render(t, productionInfrastructure)...)
+	return append(render(t, "k8s/providers/hetzner/infrastructure"), render(t, "k8s/providers/hetzner/apps")...)
 }
 
 // Every route to the mail server's client proxy must set the client address
@@ -29,7 +29,7 @@ func renderProductionMailInfrastructure(t *testing.T) []map[string]any {
 // has. A rule without a backend, such as a redirect, does not reach the proxy.
 func TestEveryMailRouteSetsTheClientAddress(t *testing.T) {
 	seen := map[string]bool{}
-	routes := append(renderProductionMailInfrastructure(t), render(t, "k8s/providers/hetzner/apps")...)
+	routes := renderProductionMailInfrastructure(t)
 	for _, item := range routes {
 		metadata, _ := item["metadata"].(map[string]any)
 		if item["kind"] != "HTTPRoute" {
@@ -134,7 +134,7 @@ func TestMailDiscoveryCertificateIsTheOnlyOneTheGatewayReads(t *testing.T) {
 	if !reflect.DeepEqual(grant, wantGrant) {
 		t.Fatalf("the Gateway may read the discovery Secret only, got %v", grant)
 	}
-	for _, item := range append(infrastructure, render(t, "k8s/providers/hetzner/apps")...) {
+	for _, item := range infrastructure {
 		metadata, _ := item["metadata"].(map[string]any)
 		if item["kind"] != "ReferenceGrant" || metadata["namespace"] != "private-mail" || metadata["name"] == "platform-gateway-mail-discovery-tls" {
 			continue
@@ -198,7 +198,7 @@ func TestTheMTASTSRecordBelongsToTheDeclaredPolicy(t *testing.T) {
 		t.Fatalf("the MTA-STS record must be exactly the reviewed one, got %v", endpoints)
 	}
 	records := 0
-	for _, item := range append(infrastructure, render(t, "k8s/providers/hetzner/apps")...) {
+	for _, item := range infrastructure {
 		if item["kind"] != "DNSEndpoint" {
 			continue
 		}
@@ -271,7 +271,7 @@ func TestTLSReportsGoToTheApprovedAddress(t *testing.T) {
 		t.Fatalf("TLS reporting record must use the approved address, got %v", endpoints)
 	}
 	records := 0
-	for _, item := range append(infrastructure, render(t, "k8s/providers/hetzner/apps")...) {
+	for _, item := range infrastructure {
 		if item["kind"] != "DNSEndpoint" {
 			continue
 		}

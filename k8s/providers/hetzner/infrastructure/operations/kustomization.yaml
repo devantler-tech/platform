@@ -3,3 +3,7 @@ kind: Kustomization
 resources:
   - ../github-credentials/
   - ../openbao/replacement-observer/
+  - ../testkube/runtime/
+  - agent-schedules/
+  - ../../../../bases/infrastructure/openbao/provider-config/
+  - ../../../../bases/infrastructure/healthchecks/heartbeat/

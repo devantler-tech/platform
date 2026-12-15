@@ -755,6 +755,29 @@
       }
     },
     {
+      "apiVersion": "vault.m.upbound.io/v1beta1",
+      "kind": "ProviderConfig",
+      "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "name": "default",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "address": "http://openbao-active.openbao.svc.cluster.local:8200",
+        "credentials": {
+          "secretRef": {
+            "key": "credentials",
+            "name": "crossplane-provider-vault",
+            "namespace": "openbao"
+          },
+          "source": "Secret"
+        },
+        "skip_child_token": true
+      }
+    },
+    {
       "apiVersion": "vault.vault.m.upbound.io/v1alpha1",
       "kind": "Policy",
       "metadata": {
@@ -983,7 +1006,7 @@
         "deletionPolicy": "Orphan",
         "dependsOn": [
           {
-            "name": "infrastructure-services"
+            "name": "infrastructure"
           }
         ],
         "force": false,

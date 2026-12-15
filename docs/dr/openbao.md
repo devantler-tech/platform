@@ -78,9 +78,8 @@ a snapshot and none is available, the restore guard refuses re-initialization.
 
 The `infrastructure` stage mints the shared Crossplane credentials.
 `infrastructure-tenants` configures access for its tenant registrations through
-its own ProviderConfig. `infrastructure-services` applies the platform
-ProviderConfig and Stalwart's access policies after the provider API is ready.
-The `apps` stage supplies the remaining configuration from
+its own ProviderConfig. `infrastructure-operations` applies the platform
+ProviderConfig. The `apps` stage owns Stalwart's access policies and the configuration in
 `k8s/providers/hetzner/apps/openbao/`. The bootstrap Job configures what the
 cluster needs before Crossplane can take over (monorepo#5328):
 
@@ -101,8 +100,8 @@ copy above, and the deletion of retired roles and policies. A managed resource
 would overwrite the real values with the placeholders.
 
 The replacement preflight uses the `openbao-replacement-observer` policy and
-role from `infrastructure-operations`. The stage applies them after
-`infrastructure-services` supplies the OpenBao ProviderConfig. A fresh rebuild
+role from `infrastructure-operations`. The stage also applies the platform
+OpenBao ProviderConfig. A fresh rebuild
 can run the preflight once those resources reconcile, even if `apps` is still
 pending. If the access is unavailable, the preflight stops with
 `OPENBAO_REPLACEMENT_EVIDENCE=UNVERIFIED`. A snapshot restore keeps the role.

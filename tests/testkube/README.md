@@ -48,12 +48,13 @@ CRDs and runner.
 
 The [production test Kustomization](../../k8s/clusters/prod/flux-kustomization-apps-tests.yaml)
 applies the [TestWorkflow](../../k8s/providers/hetzner/apps/tests)
-once `apps` is Ready. The `infrastructure-services` stage starts the
+once `apps` is Ready. The `infrastructure-operations` stage starts the
 [Testkube runner](../../k8s/providers/hetzner/infrastructure/testkube/runtime)
 after `infrastructure` completes an authenticated PostgreSQL query and
 readies the artifact storage credentials.
 
-The protected deployment waits for `apps-tests` to apply the verified OCI
+The protected deployment requires the Testkube HelmRelease and the kagent
+schedule Job, then waits for `apps-tests` to apply the verified OCI
 revision. It starts one Testkube execution and waits for its result between
 readiness observations. The observations must agree before the deployment
 can pass. The deployment receipt identifies the Testkube execution.
