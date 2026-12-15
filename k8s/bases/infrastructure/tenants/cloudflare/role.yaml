@@ -1,13 +1,15 @@
 ---
 # Least-privilege RBAC for the cloudflare tenant's ServiceAccount: apply verbs
-# over the provider's zone setting, bot management and DNS record kinds and
-# over DNSEndpoints, in this namespace only. The ClusterProviderConfig and its token
-# ExternalSecret are applied by the platform, not by this SA. The DNSEndpoint
-# can only hold the records restrict-explicit-dns-records admits for this
-# namespace. `delete` is the prune grant: a resource removed from
-# devantler-tech/cloudflare is deleted here. The managed resources never get the
-# Delete management policy (devantler-tech/cloudflare ADR 0003), so that leaves
-# the Cloudflare object in place.
+# over the provider kinds the tenant manages (devantler-tech/cloudflare ADR 0003,
+# decision 2) and over DNSEndpoints, in this namespace only. The kinds are the
+# zone, its settings, bot management and DNS records, and the account's R2
+# buckets, their locks, lifecycle rules and managed domains, and its API tokens.
+# The ClusterProviderConfig and its token ExternalSecret are applied by the
+# platform, not by this SA. The DNSEndpoint can only hold the records
+# restrict-explicit-dns-records admits for this namespace. `delete` is the prune
+# grant: a resource removed from devantler-tech/cloudflare is deleted here. The
+# managed resources never get the Delete management policy (devantler-tech/cloudflare
+# ADR 0003), so that leaves the Cloudflare object in place.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -19,9 +21,15 @@ rules:
   - apiGroups:
       - cloudflare.m.crossplane.io
     resources:
+      - zones
       - zonesettings
       - botmanagements
       - dnsrecords
+      - r2buckets
+      - r2bucketlocks
+      - r2bucketlifecycles
+      - r2manageddomains
+      - accounttokens
     verbs: [get, list, watch, create, update, patch, delete]
   - apiGroups:
       - externaldns.k8s.io
