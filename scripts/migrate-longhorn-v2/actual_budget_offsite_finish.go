@@ -70,7 +70,7 @@ func (j actualBudgetOffsiteJournal) retireActualBudgetOffsiteStorage(ctx context
 		return readFilesystemReplayDetachedScratch(ctx, c, storage, actualBudgetReplayClaim, proof.Target.Claim.Namespace,
 			policy, match, errActualBudgetOffsiteSource)
 	}
-	return reclaimActualBudgetOffsiteScratch(ctx, c, source, "Retain", storage, read,
+	return reclaimActualBudgetOffsiteScratch(ctx, c, source, storage, read,
 		func(ctx context.Context) (time.Time, error) { return j.readActualBudgetOffsiteArchiveExpiry(ctx, c) })
 }
 

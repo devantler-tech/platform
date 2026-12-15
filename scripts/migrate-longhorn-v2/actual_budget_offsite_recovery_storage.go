@@ -177,7 +177,10 @@ func (j *actualBudgetOffsiteJournal) retireInterruptedActualBudgetStorage(ctx co
 			if err := c.deleteObserved(ctx, source, "/api/v1/namespaces/"+ns+"/persistentvolumeclaims/"+claimID.Name, claim); err != nil {
 				return err
 			}
-		} else if err := j.reclaimInterruptedActualBudgetStorage(ctx, c, source, assets.claim); err != nil {
+		}
+	}
+	if r.PV != (benchmarkResource{}) {
+		if err := j.reclaimInterruptedActualBudgetStorage(ctx, c, source, assets.claim); err != nil {
 			return err
 		}
 	}
@@ -203,11 +206,7 @@ func (j actualBudgetOffsiteJournal) reclaimInterruptedActualBudgetStorage(ctx co
 		}
 		return readFilesystemReplayDetachedScratch(ctx, c, storage, claim.Name, claim.Namespace, policy, match, errActualBudgetOffsiteSource)
 	}
-	pv, err := c.get(ctx, "persistentvolume", "", r.PV.Name, false)
-	if err != nil || benchmarkIdentity(pv) != r.PV {
-		return errors.Join(err, errActualBudgetOffsiteSource)
-	}
-	return reclaimActualBudgetOffsiteScratch(ctx, c, source, text(pv, "spec", "persistentVolumeReclaimPolicy"), storage, read,
+	return reclaimActualBudgetOffsiteScratch(ctx, c, source, storage, read,
 		func(ctx context.Context) (time.Time, error) { return j.readActualBudgetOffsiteArchiveExpiry(ctx, c) })
 }
 
@@ -235,57 +234,128 @@ func (j actualBudgetOffsiteJournal) readActualBudgetOffsiteArchiveExpiry(ctx con
 	return expiry, nil
 }
 
-func reclaimActualBudgetOffsiteScratch(ctx context.Context, c client, source, reclaim string, storage filesystemReplayStorage,
+func reclaimActualBudgetOffsiteScratch(ctx context.Context, c client, source string, storage filesystemReplayStorage,
 	read func(context.Context, string) (object, object, error), archiveExpiry func(context.Context) (time.Time, error),
 ) error {
-	err := waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
-		_, _, err := read(ctx, reclaim)
-		return err
-	})
-	if err == nil {
-		permit := func(ctx context.Context) (context.Context, context.CancelFunc, error) {
-			expiry, err := archiveExpiry(ctx)
-			if err != nil {
-				return nil, nil, err
-			}
-			// Bind each write to the expiry just observed, including any
-			// source checks and API requests it performs.
-			deadline, cancel := context.WithDeadline(ctx, expiry)
-			return deadline, cancel, nil
+	if !stageResourceMatches(storage.Claim, actualBudgetReplayClaim, storage.Pod.Namespace) ||
+		!stageResourceMatches(storage.PV, "pvc-"+storage.Claim.UID, "") ||
+		!stageResourceMatches(storage.Volume, storage.PV.Name, "longhorn-system") {
+		return errActualBudgetOffsiteSource
+	}
+	permit := func(ctx context.Context) (context.Context, context.CancelFunc, error) {
+		expiry, err := archiveExpiry(ctx)
+		if err != nil {
+			return nil, nil, err
 		}
-		err = reclaimFilesystemReplayScratchWithPermit(ctx, c, source, reclaim, storage, read, errActualBudgetOffsiteSource, permit)
+		deadline, cancel := context.WithDeadline(ctx, expiry)
+		return deadline, cancel, nil
 	}
-	if err == nil {
-		return nil
-	}
-	return errors.Join(err, retainActualBudgetOffsiteScratch(ctx, c, source, storage, read))
-}
-
-func retainActualBudgetOffsiteScratch(ctx context.Context, c client, source string, storage filesystemReplayStorage,
-	read func(context.Context, string) (object, object, error),
-) error {
 	claim, err := c.get(ctx, "persistentvolumeclaim", storage.Claim.Namespace, storage.Claim.Name, true)
 	if err != nil || claim != nil && benchmarkIdentity(claim) != storage.Claim {
 		return errors.Join(err, errActualBudgetOffsiteSource)
 	}
-	if claim == nil || value(claim, "metadata", "deletionTimestamp") != nil {
-		// A deletion that already reached the API may still be settling.
+	// A failed, ambiguous or interrupted PVC deletion must leave a retained
+	// backing volume. Only release the exact bound claim at this stage.
+	if claim != nil && value(claim, "metadata", "deletionTimestamp") == nil {
+		if err := waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
+			_, current, err := read(ctx, "Retain")
+			if err == nil {
+				claim = current
+			}
+			return err
+		}); err != nil {
+			return err
+		}
+		path := "/api/v1/namespaces/" + storage.Claim.Namespace + "/persistentvolumeclaims/" + storage.Claim.Name
+		if err := writeFilesystemReplayScratch(ctx, permit, func(ctx context.Context) error {
+			return c.deleteObserved(ctx, source, path, claim)
+		}); err != nil {
+			return err
+		}
+	}
+	if err := waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
+		current, err := c.get(ctx, "persistentvolumeclaim", storage.Claim.Namespace, storage.Claim.Name, true)
+		if err != nil {
+			return err
+		}
+		if current != nil {
+			if benchmarkIdentity(current) != storage.Claim {
+				return errors.Join(errReadinessTerminal, errActualBudgetOffsiteSource)
+			}
+			return errActualBudgetOffsiteSource
+		}
 		return nil
+	}); err != nil {
+		return err
 	}
-	pv, err := c.get(ctx, "persistentvolume", "", storage.PV.Name, false)
-	if err != nil || benchmarkIdentity(pv) != storage.PV {
-		return errors.Join(err, errActualBudgetOffsiteSource)
+	var releasedPV object
+	if err := waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
+		var err error
+		releasedPV, err = readReleasedActualBudgetOffsiteScratch(ctx, c, storage)
+		return err
+	}); err != nil {
+		return err
 	}
-	if text(pv, "spec", "persistentVolumeReclaimPolicy") == "Retain" {
-		return nil
+	// The production retry may see a released PV that already has the
+	// previously authorized policy. That case needs only absence readback.
+	if releasedPV != nil && text(releasedPV, "spec", "persistentVolumeReclaimPolicy") == "Retain" {
+		if err := writeFilesystemReplayScratch(ctx, permit, func(ctx context.Context) error {
+			if err := sourceCurrent(ctx, c.run, source); err != nil {
+				return err
+			}
+			return patchFilesystemReplayReclaimPolicy(ctx, c, releasedPV, "Retain", "Delete")
+		}); err != nil {
+			return err
+		}
 	}
-	pv, _, err = read(ctx, "Delete")
-	if err != nil || sourceCurrent(ctx, c.run, source) != nil {
-		return errors.Join(err, errActualBudgetOffsiteSource)
+	resources := map[string]benchmarkResource{
+		"PersistentVolumeClaim": storage.Claim, "PersistentVolume": storage.PV, "LonghornVolume": storage.Volume,
 	}
-	patchErr := patchFilesystemReplayReclaimPolicy(ctx, c, pv, "Delete", "Retain")
-	if _, _, err := read(ctx, "Retain"); err != nil {
-		return errors.Join(patchErr, err, errActualBudgetOffsiteSource)
+	return waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
+		graph, err := readNativeRestoreStorageGraph(ctx, c)
+		if err != nil {
+			return err
+		}
+		return verifyNativeRestoreStorageAbsent(resources, graph)
+	})
+}
+
+func readReleasedActualBudgetOffsiteScratch(ctx context.Context, c client, storage filesystemReplayStorage) (object, error) {
+	claims, err := c.list(ctx, "persistentvolumeclaims", "*")
+	if err != nil || claims == nil {
+		return nil, errors.Join(err, errActualBudgetOffsiteSource)
 	}
-	return nil
+	for _, claim := range claims {
+		if text(claim, "spec", "volumeName") == storage.PV.Name ||
+			text(claim, "metadata", "name") == storage.Claim.Name && text(claim, "metadata", "namespace") == storage.Claim.Namespace {
+			return nil, errors.Join(errReadinessTerminal, errActualBudgetOffsiteSource)
+		}
+	}
+	pvs, err := c.list(ctx, "persistentvolumes", "")
+	if err != nil || !recoveredStorageInventory(pvs, "v1", "PersistentVolume", "") {
+		return nil, errors.Join(err, errActualBudgetOffsiteSource)
+	}
+	var selected object
+	for _, pv := range pvs {
+		id := benchmarkIdentity(pv)
+		if id.Name != storage.PV.Name && text(pv, "spec", "csi", "volumeHandle") != storage.Volume.Name {
+			continue
+		}
+		policy := text(pv, "spec", "persistentVolumeReclaimPolicy")
+		if selected != nil || id != storage.PV || text(pv, "spec", "storageClassName") != "longhorn-v2" ||
+			text(pv, "spec", "csi", "driver") != "driver.longhorn.io" || text(pv, "spec", "csi", "volumeHandle") != storage.Volume.Name ||
+			text(pv, "spec", "claimRef", "uid") != storage.Claim.UID || text(pv, "spec", "claimRef", "name") != storage.Claim.Name ||
+			text(pv, "spec", "claimRef", "namespace") != storage.Claim.Namespace || !providerRWOFilesystem(pv) ||
+			(policy != "Retain" && policy != "Delete") {
+			return nil, errors.Join(errReadinessTerminal, errActualBudgetOffsiteSource)
+		}
+		selected = pv
+	}
+	if selected != nil && (text(selected, "status", "phase") != "Released" ||
+		(text(selected, "spec", "persistentVolumeReclaimPolicy") == "Retain" &&
+			(value(selected, "metadata", "deletionTimestamp") != nil ||
+				verifyFilesystemReplayDetached(ctx, c, storage, errActualBudgetOffsiteSource) != nil))) {
+		return nil, errActualBudgetOffsiteSource
+	}
+	return selected, nil
 }
