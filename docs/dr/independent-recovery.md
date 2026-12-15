@@ -467,7 +467,7 @@ for each manifest with the recovered Age identity. Output goes to
 `/dev/null` and the executor removes its copy of the identity before any
 cluster write. The rehearsal therefore proves the source is decryptable
 while leaving the reusable SOPS identity outside the cluster.
-[Native SOPS decryption](https://github.com/getsops/sops#encrypting-using-age)
+[Native SOPS decryption](https://getsops.io/docs/usage/identities/age/)
 
 The built-in OpenBao stage uses the recovered token and unseal material
 from tmpfs. The executor removes them and the OpenBao Age identity after
