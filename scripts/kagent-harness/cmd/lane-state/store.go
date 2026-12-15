@@ -26,6 +26,17 @@ const (
 
 var leaseTime = fmt.Sprintf("Second-%d", leaseLength/time.Second)
 
+// A run takes the lease for only pendingTime until its token is safe (see
+// awaitSafeToken), and then for leaseTime. pendingTime outlasts the longest
+// wait for a safe token by two minutes, so the refresh that ends the wait
+// finds the lease still held. After a restart the store can hand
+// a token that is not yet safe to another run, and it matches a refresh or an
+// UNLOCK by the token alone, so a run sends nothing with such a token: one
+// that cannot use its lease leaves it to lapse within minutes.
+const tokenWaitLimit = 10 * time.Minute
+
+var pendingTime = fmt.Sprintf("Second-%d", (tokenWaitLimit+2*time.Minute)/time.Second)
+
 // Every provider's Agent of one role shares the role's store. A run that finds
 // another run's lease waits for it, checking every leaseRetry, for leaseWait,
 // and then fails without starting its agent. The store cannot say why it is
@@ -172,7 +183,7 @@ func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease
 			break
 		}
 		response, err = s.request(waitCtx, "LOCK", s.folder, strings.NewReader(body),
-			http.Header{"Timeout": {leaseTime}, "Content-Type": {"application/xml"}})
+			http.Header{"Timeout": {pendingTime}, "Content-Type": {"application/xml"}})
 		if err != nil || response.StatusCode != http.StatusLocked {
 			break
 		}
@@ -202,51 +213,35 @@ func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease
 		_ = response.Body.Close()
 		return nil, fmt.Errorf("cannot safely identify the lease (HTTP %d)", response.StatusCode)
 	}
-	if err := lease.validate(response, leaseTime); err != nil {
+	if err := lease.validate(response, pendingTime); err != nil {
 		return nil, err
 	}
-	// A run that cannot use the lease gives it back, so it does not keep the
-	// role's later runs out for the lease's length.
 	if err := lease.awaitSafeToken(ctx, number, clock); err != nil {
-		release, cancelRelease := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancelRelease()
-		return nil, errors.Join(err, lease.releaseIfStillOwned(release))
+		return nil, err
 	}
 	return lease, nil
 }
 
-// releaseIfStillOwned releases the lease only once the store has just confirmed
-// that this run still owns it. UNLOCK matches the token alone, and a restart
-// during the token-safety wait can issue the same token to another run, whose
-// lease an unconfirmed UNLOCK would end. A lease it cannot confirm is kept and
-// expires on its own.
-func (l *stateLease) releaseIfStillOwned(ctx context.Context) error {
-	if _, err := l.refresh(ctx, leaseTime); err != nil {
-		return fmt.Errorf("kept the lease, whose ownership the store did not confirm: %w", err)
-	}
-	return l.unlock(ctx)
-}
-
 // awaitSafeToken waits until the lease's numeric token cannot also name a lease
-// the store issued before a restart. The run already holds the lease while it
-// waits, so the wait is not bounded by leaseWait.
+// the store issued before a restart, then takes the lease for its full length.
+// The run already holds the lease while it waits, so the wait is not bounded
+// by leaseWait.
 func (l *stateLease) awaitSafeToken(ctx context.Context, number int64, clock time.Time) error {
 	// The server can reuse a numeric token after a restart. Follow its Date
 	// header and the existing lane's one-minute clock-skew guard before using it.
 	safeAt := time.Unix(number, 0).Add(61 * time.Second)
 	delay := safeAt.Sub(clock)
-	if delay > 10*time.Minute {
+	if delay > tokenWaitLimit {
 		return errors.New("the lease token is too far ahead of the store clock")
 	}
-	if delay <= 0 {
-		return nil
-	}
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
+	if delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
 	}
 	clock, err := l.refresh(ctx, leaseTime)
 	if err != nil || clock.Before(safeAt) {

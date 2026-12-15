@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -333,56 +334,66 @@ func TestLeaseDeadlineBoundsARequestInFlight(t *testing.T) {
 	}
 }
 
-// A run that holds a lease it cannot use gives the lease back, so the role's
-// next run does not wait out the lease's four hours. It releases only a lease
-// the store still confirms as its own: a token the store reissued to another
-// run during the wait is left alone.
-func TestALeaseThatCannotBeUsedIsReleased(t *testing.T) {
+// Until its token is safe, a run holds the lease for only a few minutes and
+// sends the store nothing with the token: after a restart the store can hand
+// the same token to another run, and it matches a refresh or an UNLOCK by the
+// token alone. A run that cannot use the lease leaves it to lapse; one that can
+// takes it for its full length.
+func TestALeaseIsShortUntilItsTokenIsSafe(t *testing.T) {
+	if pendingTime != "Second-720" {
+		t.Fatalf("pendingTime=%s, want twelve minutes", pendingTime)
+	}
 	for name, test := range map[string]struct {
-		ahead    time.Duration
-		reissued bool
+		ahead  time.Duration
+		cancel bool
 	}{
-		"token too far ahead":           {ahead: 20 * time.Minute},
-		"cancelled while token waits":   {ahead: 2 * time.Minute},
-		"token reissued while it waits": {ahead: 2 * time.Minute, reissued: true},
+		"safe token":                  {ahead: -2 * time.Minute},
+		"token too far ahead":         {ahead: 20 * time.Minute},
+		"cancelled while token waits": {ahead: 2 * time.Minute, cancel: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := newTestStore(t)
 			store.token = fmt.Sprintf("<%d>", time.Now().Add(test.ahead).Unix())
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			if test.reissued {
-				reissue := time.AfterFunc(100*time.Millisecond, func() {
-					store.mu.Lock()
-					defer store.mu.Unlock()
-					store.owner = "lane-another-run"
-				})
-				defer reissue.Stop()
+			if test.cancel {
+				// Cancel only once the store has granted the lease, so the
+				// cancellation lands in the token's wait.
+				granted := make(chan struct{})
+				store.onLock = func() { close(granted) }
+				go func() {
+					select {
+					case <-granted:
+						time.Sleep(100 * time.Millisecond)
+						cancel()
+					case <-ctx.Done():
+					}
+				}()
 			}
-			stop := time.AfterFunc(200*time.Millisecond, cancel)
-			defer stop.Stop()
 
 			marker := filepath.Join(t.TempDir(), "started")
 			start := time.Now()
 			err := run(ctx, store.url,
-				[]string{"sh", "-ec", `printf started >"$1"`, "lane-state-test", marker},
+				[]string{"sh", "-ec", `printf started >"$1"; printf '%s\n' '{"type":"result","subtype":"success"}'`, "lane-state-test", marker},
 				nil, io.Discard, io.Discard)
-			if err == nil || time.Since(start) > 5*time.Second {
-				t.Fatalf("got %v after %v, want a prompt refusal", err, time.Since(start))
-			}
 			store.mu.Lock()
 			defer store.mu.Unlock()
-			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
-				t.Errorf("the agent started on a lease it could not use: %v", statErr)
-			}
-			if test.reissued {
-				if !store.locked || store.releases != 0 || store.owner != "lane-another-run" {
-					t.Errorf("locked=%t releases=%d owner=%s, want the other run's lease kept (%v)", store.locked, store.releases, store.owner, err)
+			_, statErr := os.Stat(marker)
+			if test.ahead < 0 {
+				if err != nil || statErr != nil || len(store.timeouts) < 2 || !slices.Equal(store.timeouts[:2], []string{pendingTime, leaseTime}) {
+					t.Fatalf("err=%v started=%v timeouts=%q, want the lease taken short, then for its full length", err, statErr == nil, store.timeouts)
 				}
 				return
 			}
-			if store.locked || store.releases != 1 {
-				t.Errorf("locked=%t releases=%d, want the lease released once (%v)", store.locked, store.releases, err)
+			if err == nil || time.Since(start) > 5*time.Second {
+				t.Fatalf("got %v after %v, want a prompt refusal", err, time.Since(start))
+			}
+			if !os.IsNotExist(statErr) {
+				t.Errorf("the agent started on a lease it could not use: %v", statErr)
+			}
+			if !store.locked || store.releases != 0 || !slices.Equal(store.timeouts, []string{pendingTime}) {
+				t.Errorf("locked=%t releases=%d timeouts=%q, want the short lease left to lapse and nothing sent with its token (%v)",
+					store.locked, store.releases, store.timeouts, err)
 			}
 		})
 	}
@@ -494,8 +505,12 @@ type testStore struct {
 	endless                bool
 	failWrite              bool
 	afterSavedBeforeUnlock func()
-	writes                 int
-	releases               int
+	// onLock runs when the store grants a new lease; timeouts lists the
+	// Timeout of each LOCK it accepts, in order.
+	onLock   func()
+	timeouts []string
+	writes   int
+	releases int
 	// runs is the store's runs/ folder, served by a real WebDAV handler.
 	// recorded lists each file written there, in order. failRecord refuses those
 	// writes, and badListing answers a listing that does not name runs/.
@@ -612,8 +627,12 @@ func (s *testStore) lock(w http.ResponseWriter, r *http.Request) {
 		}
 		s.locked, s.owner = true, payload.Owner
 		s.record("lock")
+		if s.onLock != nil {
+			s.onLock()
+		}
 	}
 	timeout := r.Header.Get("Timeout")
+	s.timeouts = append(s.timeouts, timeout)
 	if r.Header.Get("If") != "" && timeout != "Infinite" {
 		s.record("renew")
 	}
