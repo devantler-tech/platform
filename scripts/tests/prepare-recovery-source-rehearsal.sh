@@ -56,7 +56,7 @@ age-keygen -pq=false -o "$handoff/openbao.age-identity" 2>"$work/keygen.log"
 age-keygen -o "$handoff/sops.age-identity" 2>>"$work/keygen.log"
 openbao_recipient=$(age-keygen -y "$handoff/openbao.age-identity")
 sops_recipient=$(age-keygen -y "$handoff/sops.age-identity")
-jq -nc --rawfile key "$work/vault/unseal-key" --rawfile token "$work/vault/root-token" \
+jq -ncjS --rawfile key "$work/vault/unseal-key" --rawfile token "$work/vault/root-token" \
   '{"unseal-key":($key|rtrimstr("\n")),"root-token":($token|rtrimstr("\n"))}' |
   age -r "$openbao_recipient" -o "$objects/$lock" 2>"$work/age.log"
 rm -rf -- "$work/vault"
