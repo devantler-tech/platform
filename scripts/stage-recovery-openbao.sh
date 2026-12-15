@@ -144,6 +144,7 @@ listener "tcp" {
 storage "raft" {
   path = "/openbao/data/raft"
   node_id = "isolated-restore-proof"
+  performance_multiplier = 1
 }
 audit "file" {
   type = "file"
