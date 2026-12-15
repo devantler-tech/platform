@@ -130,6 +130,10 @@ func (c client) verifyKubescapeReplayScopeClear(ctx context.Context) error {
 			return errKubescapeReplayPreflight
 		}
 		for _, item := range items {
+			if scope.namespace == kubescapeReplayJournalNamespace && strings.HasPrefix(text(item, "metadata", "name"), kubescapeReplayJournalPrefix) &&
+				isRetiredKubescapeReplayJournal(item) {
+				continue
+			}
 			if strings.HasPrefix(text(item, "metadata", "name"), kubescapeReplayPrefix) ||
 				strings.HasPrefix(text(item, "metadata", "name"), kubescapeReplayJournalPrefix) ||
 				text(item, "metadata", "labels", kubescapeReplayOwner) != "" ||

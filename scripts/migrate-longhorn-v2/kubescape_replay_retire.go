@@ -101,6 +101,12 @@ func (j *kubescapeReplayJournal) setKubescapeRetirement(ctx context.Context, c c
 		allowed = kubescapeReclaimScratch
 	case kubescapeReclaimScratch:
 		allowed = kubescapeScratchRetired
+	case kubescapeScratchRetired:
+		allowed = kubescapeRetireControls
+	case kubescapeRetireControls:
+		allowed = kubescapeRetireFence
+	case kubescapeRetireFence:
+		allowed = kubescapeReplayRetired
 	}
 	if allowed == "" || phase != allowed || j.Record.Result == nil {
 		return errKubescapeReplayJournal

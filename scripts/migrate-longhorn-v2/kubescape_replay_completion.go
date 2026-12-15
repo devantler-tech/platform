@@ -46,6 +46,9 @@ func runKubescapeReplay(ctx context.Context, c client, request kubescapeReplayRe
 	if err == nil {
 		err = j.retireKubescapeReplayStorage(ctx, c)
 	}
+	if err == nil {
+		err = j.retireKubescapeReplayControls(ctx, c)
+	}
 	return j, err
 }
 

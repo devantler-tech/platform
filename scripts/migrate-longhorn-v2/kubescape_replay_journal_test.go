@@ -36,6 +36,26 @@ func kubescapeReplayJournalFixture(t *testing.T) (kubescapeReplayRecord, kubesca
 	return record, assets
 }
 
+func kubescapeReplayCompletedFixture(t *testing.T) kubescapeReplayRecord {
+	t.Helper()
+	r, a := kubescapeReplayJournalFixture(t)
+	for i, asset := range kubescapeReplayAssetList(a, rustFSFixtureUID(151)) {
+		r.Assets = append(r.Assets, benchmarkResource{
+			Name: text(asset.manifest, "metadata", "name"), Namespace: text(asset.manifest, "metadata", "namespace"), UID: rustFSFixtureUID(151 + i),
+		})
+	}
+	restore := r.asset("restore")
+	pvName := "pvc-" + r.asset("claim").UID
+	r.Attachment = &kubescapeReplayAttachment{
+		Pod:    benchmarkResource{Name: r.Archive.Source.Pod.Name, Namespace: restore.Name, UID: rustFSFixtureUID(171)},
+		Node:   benchmarkResource{Name: "worker-a", UID: rustFSFixtureUID(172)},
+		PV:     benchmarkResource{Name: pvName, UID: rustFSFixtureUID(173)},
+		Volume: benchmarkResource{Name: pvName, Namespace: "longhorn-system", UID: rustFSFixtureUID(174)},
+	}
+	r.Result = &benchmarkResource{Name: restore.Name + "-data", Namespace: "velero", UID: rustFSFixtureUID(175)}
+	return r
+}
+
 func TestKubescapeReplayJournalLeavesAnUncertainCreateForRecovery(t *testing.T) {
 	record, assets := kubescapeReplayJournalFixture(t)
 	req := record.Request
@@ -141,21 +161,7 @@ func TestKubescapeReplayJournalRequiresTheRecordedV2AttachmentBeforeAResult(t *t
 		{name: "backup transfer used as restore result", alter: func(r *kubescapeReplayRecord) { r.Result.UID = r.Archive.Source.Backup.Transfer.UID }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			r, a := kubescapeReplayJournalFixture(t)
-			for i, asset := range kubescapeReplayAssetList(a, rustFSFixtureUID(151)) {
-				r.Assets = append(r.Assets, benchmarkResource{
-					Name: text(asset.manifest, "metadata", "name"), Namespace: text(asset.manifest, "metadata", "namespace"), UID: rustFSFixtureUID(151 + i),
-				})
-			}
-			restore := r.asset("restore")
-			pvName := "pvc-" + r.asset("claim").UID
-			r.Attachment = &kubescapeReplayAttachment{
-				Pod:    benchmarkResource{Name: r.Archive.Source.Pod.Name, Namespace: restore.Name, UID: rustFSFixtureUID(171)},
-				Node:   benchmarkResource{Name: "worker-a", UID: rustFSFixtureUID(172)},
-				PV:     benchmarkResource{Name: pvName, UID: rustFSFixtureUID(173)},
-				Volume: benchmarkResource{Name: pvName, Namespace: "longhorn-system", UID: rustFSFixtureUID(174)},
-			}
-			r.Result = &benchmarkResource{Name: restore.Name + "-data", Namespace: "velero", UID: rustFSFixtureUID(175)}
+			r := kubescapeReplayCompletedFixture(t)
 			if test.alter != nil {
 				test.alter(&r)
 			}

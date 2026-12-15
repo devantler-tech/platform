@@ -42,16 +42,21 @@ func qualifyKubescapeReplayReadback(run string, source kubescapeReplaySource, id
 		cleanVeleroResult(restore) != nil {
 		return zero, errKubescapeReplayReadback
 	}
-	scratchBytes := providerVolumeBytes(text(assets.Restore.claim, "spec", "resources", "requests", "storage"))
-	transfer, err := uniqueFilesystemRestoreTransfer(restore, ids.Pod, ids.Claim, filesystemRestorePayload{
-		Namespace: kubescapeReplayNamespace, Volume: "data", Location: source.Backup.Location.Name,
-		Snapshot: source.Backup.Snapshot, Bytes: source.Backup.Bytes, MaxBytes: scratchBytes,
-	}, transfers, errKubescapeReplayReadback)
+	transfer, err := uniqueFilesystemRestoreTransfer(restore, ids.Pod, ids.Claim, kubescapeRestorePayload(source, assets),
+		transfers, errKubescapeReplayReadback)
 	if err != nil || !kubescapeReplayWitnessMatches(witness, assets.Witness, ids.Witness, log) ||
 		!kubescapeReplayVerifierCompleted(pod, node, ids, assets, verifierManifestImage) {
 		return zero, errKubescapeReplayReadback
 	}
 	return transfer, nil
+}
+
+func kubescapeRestorePayload(source kubescapeReplaySource, assets kubescapeReplayAssets) filesystemRestorePayload {
+	return filesystemRestorePayload{
+		Namespace: kubescapeReplayNamespace, Volume: "data", Location: source.Backup.Location.Name,
+		Snapshot: source.Backup.Snapshot, Bytes: source.Backup.Bytes,
+		MaxBytes: providerVolumeBytes(text(assets.Restore.claim, "spec", "resources", "requests", "storage")),
+	}
 }
 
 func kubescapeReplayWitnessMatches(witness, desired object, id benchmarkResource, log []byte) bool {

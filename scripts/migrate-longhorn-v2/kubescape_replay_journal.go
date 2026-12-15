@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/devantler-tech/platform/internal/namespaceinventory"
+	"github.com/devantler-tech/platform/internal/strictjson"
 )
 
 const (
@@ -96,7 +97,8 @@ func (r kubescapeReplayRecord) manifest() (object, error) {
 	}
 	switch r.Retirement {
 	case "":
-	case kubescapeRetireVerifier, kubescapeReleaseScratch, kubescapeReclaimScratch, kubescapeScratchRetired:
+	case kubescapeRetireVerifier, kubescapeReleaseScratch, kubescapeReclaimScratch, kubescapeScratchRetired,
+		kubescapeRetireControls, kubescapeRetireFence, kubescapeReplayRetired:
 		if r.Result == nil {
 			return nil, errKubescapeReplayJournal
 		}
@@ -147,15 +149,34 @@ func (j kubescapeReplayJournal) readback(ctx context.Context, c client) (object,
 		return nil, errKubescapeReplayJournal
 	}
 	current, err := c.get(ctx, "configmap", j.ID.Namespace, j.ID.Name, false)
-	if err != nil || !recoveredNativeObject(current, "v1", "ConfigMap", j.ID.Namespace) || benchmarkIdentity(current) != j.ID ||
-		value(current, "metadata", "ownerReferences") != nil || value(current, "binaryData") != nil ||
-		text(current, "metadata", "annotations", kubescapeReplayOwner) != text(expected, "metadata", "annotations", kubescapeReplayOwner) ||
-		text(current, "metadata", "labels", kubescapeReplayOwner) != j.Record.Request.Run ||
-		text(current, "metadata", "labels", "velero.io/exclude-from-backup") != "true" || len(valueObject(current, "data")) != 1 ||
-		text(current, "data", "record") != text(expected, "data", "record") {
+	if err != nil || !matchesKubescapeReplayJournal(current, expected, j.ID, j.Record.Request.Run) {
 		return nil, errors.Join(err, errKubescapeReplayJournal)
 	}
 	return current, nil
+}
+
+func matchesKubescapeReplayJournal(current, expected object, id benchmarkResource, run string) bool {
+	if !recoveredNativeObject(current, "v1", "ConfigMap", kubescapeReplayJournalNamespace) || benchmarkIdentity(current) != id ||
+		id.Name != text(expected, "metadata", "name") ||
+		value(current, "metadata", "ownerReferences") != nil || value(current, "binaryData") != nil ||
+		text(current, "metadata", "annotations", kubescapeReplayOwner) != text(expected, "metadata", "annotations", kubescapeReplayOwner) ||
+		text(current, "metadata", "labels", kubescapeReplayOwner) != run ||
+		text(current, "metadata", "labels", "velero.io/exclude-from-backup") != "true" || len(valueObject(current, "data")) != 1 ||
+		text(current, "data", "record") != text(expected, "data", "record") {
+		return false
+	}
+	return true
+}
+
+func isRetiredKubescapeReplayJournal(current object) bool {
+	payload := []byte(text(current, "data", "record"))
+	var record kubescapeReplayRecord
+	if len(payload) > 48<<10 || strictjson.Validate(payload, nil) != nil ||
+		json.Unmarshal(payload, &record) != nil || record.Retirement != kubescapeReplayRetired {
+		return false
+	}
+	expected, err := record.manifest()
+	return err == nil && matchesKubescapeReplayJournal(current, expected, benchmarkIdentity(current), record.Request.Run)
 }
 
 func (j *kubescapeReplayJournal) advance(ctx context.Context, c client, role string, id benchmarkResource) error {
