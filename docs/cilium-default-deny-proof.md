@@ -26,7 +26,7 @@ the candidate's Flux copy.
 Cilium documents an empty ingress/egress rule as
 [default deny without an allowed peer][cilium-default-deny]. A wildcard peer
 selector under `fromEndpoints` or `toEndpoints` allows all peers. Runtime
-observations still remain required for this candidate.
+observations remain required for this candidate.
 The focused test applies those two generated CNPs, plus one narrow HTTP allow CNP.
 Each HTTP helper rule sets both `enableDefaultDeny` directions to `false`.
 [Cilium documents this opt-out][cilium-default-deny-opt-out]
@@ -99,5 +99,5 @@ companion. Unselected or non-enforcing floors, and a floor with no datapath effe
 must fail even when the other policies could impose a deny. They start no cluster
 and cannot replace the actual dispatched traffic proof.
 
-[cilium-default-deny]: https://github.com/cilium/cilium/blob/v1.20.2/Documentation/security/policy/layer3.rst?plain=1#L139-L151
-[cilium-default-deny-opt-out]: https://github.com/cilium/cilium/blob/v1.20.2/Documentation/security/policy/intro.rst?plain=1#L47-L63
+[cilium-default-deny]: https://github.com/cilium/cilium/blob/v1.20.5/Documentation/security/policy/layer3.rst?plain=1#L139-L150
+[cilium-default-deny-opt-out]: https://github.com/cilium/cilium/blob/v1.20.5/Documentation/security/policy/intro.rst?plain=1#L40-L63
