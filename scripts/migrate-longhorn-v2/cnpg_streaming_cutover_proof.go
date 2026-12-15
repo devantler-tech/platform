@@ -174,11 +174,11 @@ func verifyCNPGStreamingRecoveryLineage(ctx context.Context, c client, observed 
 	if primary.Timeline == standby.Timeline {
 		return nil
 	}
-	// WAL coordinates also advance on other forks. Bind the live writer's
-	// direct parent and fork point to the replayed recovery barrier.
+	// WAL coordinates also advance on other forks. Require the retained recovery
+	// timeline and its own fork point in the live writer's history.
 	writer := cnpgRecoveryPodByName(observed.Pods, name)
 	barrier := postgresState{SystemID: standby.SystemID, Timeline: standby.Timeline, FlushLSN: standby.ReplayLSN}
-	if err := verifyUmamiTimeline(ctx, c, observed.Cluster, writer, barrier, primary); err != nil {
+	if err := verifyCNPGTimeline(ctx, c, observed.Cluster, writer, barrier, primary, false); err != nil {
 		return errors.Join(err, errCNPGStreamingCutoverProof)
 	}
 	return nil

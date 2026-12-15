@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -227,6 +229,11 @@ func TestCNPGStreamingCutoverRequiresTheExactCompletedRecovery(t *testing.T) {
 					"status": object{"currentPrimary": name + "-1"}},
 				States: map[string]postgresState{name + "-1": primary}, streamingCutover: true,
 			}
+			if trial.change == nil {
+				t.Run("terminal promotion receipt", func(t *testing.T) {
+					testCNPGPromotionArchiveReceipt(t, database, r, bound, cm, observation)
+				})
+			}
 			if err := verifyRecordedCNPGStreamingRecovery(t.Context(), c, observation, database, &bound, nil); !errors.Is(err, missingBackup) || backupReads != 1 {
 				t.Fatalf("terminal proof must read and reject the missing retained backup, got %v after %d reads", err, backupReads)
 			}
@@ -260,6 +267,119 @@ func TestCNPGStreamingCutoverRequiresTheExactCompletedRecovery(t *testing.T) {
 				validCNPGRecordedStreamingRecovery(cnpgSource{Namespace: "kagent", Name: "kagent-db"}, &bound) ||
 				!validCNPGRecordedStreamingRecovery(cnpgSource{Namespace: "umami", Name: "umami-db"}, nil) {
 				t.Fatal("the recovery binding must be mandatory only for, and scoped to, the selected streaming database")
+			}
+		})
+	}
+}
+
+func testCNPGPromotionArchiveReceipt(t *testing.T, database cnpgSource, recovery cnpgStreamingRecoveryRecord,
+	bound cnpgRecordedStreamingRecovery, recoveryJournal object, observation cnpgObservation,
+) {
+	t.Helper()
+	const namespace = "longhorn-system"
+	native := func(id benchmarkResource, api, kind string) object {
+		return object{"apiVersion": api, "kind": kind, "metadata": object{
+			"name": id.Name, "namespace": id.Namespace, "uid": id.UID, "resourceVersion": "23",
+		}}
+	}
+	resident := map[string]object{"configmap/" + bound.Journal.Name: recoveryJournal}
+	var disks []cnpgRecoveryDiskBinding
+	for i := 1; i <= 3; i++ {
+		disks = append(disks, cnpgRecoveryDiskBinding{Node: fmt.Sprintf("worker-%d", i), DiskUUID: fmt.Sprintf("disk-%d", i)})
+	}
+	var replicas []object
+	for i, purpose := range []string{"backup", "replay"} {
+		cid, pid, vid := recovery.Resources[purpose], recovery.Resources[purpose+"-pv"], recovery.Resources[purpose+"-longhorn"]
+		claim := native(cid, "v1", "PersistentVolumeClaim")
+		valueObject(claim, "metadata")["annotations"] = object{cnpgStreamingRecoveryOwner: recovery.Run + ":" + recovery.Source}
+		claim["spec"] = object{"volumeName": pid.Name, "storageClassName": "longhorn-v2"}
+		claim["status"] = object{"phase": "Bound", "capacity": object{"storage": "5Gi"}}
+		pv := native(pid, "v1", "PersistentVolume")
+		pv["spec"] = object{"persistentVolumeReclaimPolicy": "Retain",
+			"claimRef": object{"name": cid.Name, "namespace": cid.Namespace, "uid": cid.UID},
+			"csi":      object{"driver": "driver.longhorn.io", "volumeHandle": vid.Name}}
+		pv["status"] = object{"phase": "Bound"}
+		vol := native(vid, "longhorn.io/v1beta2", "Volume")
+		vol["spec"] = object{"dataEngine": "v2", "size": "5368709120", "numberOfReplicas": float64(3)}
+		vol["status"] = object{"state": "detached"}
+		ref := []any{object{"apiVersion": "longhorn.io/v1beta2", "kind": "Volume", "name": vid.Name, "uid": vid.UID}}
+		attachment := native(benchmarkResource{vid.Name, namespace, fmt.Sprintf("55000000-0000-0000-0000-%012d", 20+i)},
+			"longhorn.io/v1beta2", "VolumeAttachment")
+		valueObject(attachment, "metadata")["ownerReferences"] = ref
+		attachment["spec"] = object{"volume": vid.Name}
+		resident["persistentvolumeclaim/"+cid.Name] = claim
+		resident["persistentvolume/"+pid.Name] = pv
+		resident["volumes.longhorn.io/"+vid.Name] = vol
+		resident["volumeattachments.longhorn.io/"+vid.Name] = attachment
+		for j, disk := range disks {
+			replica := native(benchmarkResource{fmt.Sprintf("%s-%d", purpose, j), namespace,
+				fmt.Sprintf("55000000-0000-0000-0001-%012d", 20+i*10+j)}, "longhorn.io/v1beta2", "Replica")
+			valueObject(replica, "metadata")["ownerReferences"] = ref
+			replica["spec"] = object{"volumeName": vid.Name, "volumeSize": "5368709120", "dataEngine": "v2",
+				"nodeID": disk.Node, "diskID": disk.DiskUUID, "active": true, "healthyAt": "2026-12-03T14:00:00Z"}
+			replica["status"] = object{"currentState": "stopped"}
+			replicas = append(replicas, replica)
+		}
+	}
+	journalName := cnpgSwitchoverJournalName(database)
+	witness := umamiV2Promotion{Database: recovery.Cluster, StreamingRecovery: &bound}
+	for _, missing := range []string{"", "backup", "replay"} {
+		name := missing
+		if missing == "" {
+			name = "both retained volumes present"
+		}
+		t.Run(name, func(t *testing.T) {
+			journal := native(benchmarkResource{journalName, namespace, "55000000-0000-0000-0000-000000000022"}, "v1", "ConfigMap")
+			journal["data"] = object{"record": "the existing promotion intent"}
+			absent := errors.New("retained Longhorn volume is absent")
+			writes := 0
+			c := client{context: "admin@prod", cnpgStreamingCutover: database,
+				run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+					switch {
+					case program == "gh" && data == nil && slices.Equal(args, []string{"api", "repos/devantler-tech/platform/actions/runs/" + recovery.Run + "/attempts/1"}):
+						return json.Marshal(object{"id": json.Number(recovery.Run), "status": "completed", "conclusion": "success",
+							"head_sha": recovery.workflowSource(), "head_branch": "main", "event": "workflow_dispatch",
+							"run_attempt": 1, "path": ".github/workflows/prepare-longhorn-v2-node.yaml"})
+					case program == "git" && data == nil && missing == "":
+						return []byte(recovery.Source + "\trefs/heads/main\n"), nil
+					case program == "kubectl" && len(args) >= 5:
+						key := args[3] + "/" + args[4]
+						if args[2] == "patch" && key == "configmap/"+journalName && missing == "" {
+							var changes []object
+							if err := json.Unmarshal(data, &changes); err != nil || len(changes) == 0 ||
+								!reflect.DeepEqual(changes[len(changes)-1], object{"op": "add", "path": "/data/verified", "value": "v2-primary"}) {
+								t.Fatalf("unexpected receipt patch: %s", data)
+							}
+							writes++
+							valueObject(journal, "data")["verified"] = "v2-primary"
+							return []byte("configmap/" + journalName), nil
+						}
+						if args[2] == "get" && data == nil {
+							switch key {
+							case "configmap/" + journalName:
+								return json.Marshal(journal)
+							case "replicas.longhorn.io/--output=json":
+								return json.Marshal(object{"kind": "List", "items": replicas})
+							case "pods/--output=json", "volumeattachments.storage.k8s.io/--output=json":
+								return []byte(`{"kind":"List","items":[]}`), nil
+							}
+							if missing != "" && key == "volumes.longhorn.io/"+recovery.Resources[missing+"-longhorn"].Name {
+								return nil, absent
+							}
+							if obj, ok := resident[key]; ok {
+								return json.Marshal(obj)
+							}
+						}
+					}
+					t.Fatalf("unexpected native command: %s %v", program, args)
+					return nil, nil
+				}}
+			err := recordCNPGV2Promotion(t.Context(), c, recovery.Source, journal, witness, observation, disks)
+			if missing == "" && (err != nil || writes != 1) {
+				t.Fatalf("expected one terminal receipt with both retained volumes, got %d writes and %v", writes, err)
+			}
+			if missing != "" && (!errors.Is(err, absent) || writes != 0) {
+				t.Fatalf("missing retained %s must block the receipt, got %d writes and %v", missing, writes, err)
 			}
 		})
 	}

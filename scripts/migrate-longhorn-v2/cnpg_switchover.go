@@ -245,13 +245,14 @@ func umamiOriginalWriterCurrent(cluster object, witness umamiV2Promotion) bool {
 		text(cluster, "status", "targetPrimaryTimestamp") == witness.PreviousTargetSince
 }
 
-func waitForUmamiV2Primary(ctx context.Context, c client, source, target string, witness umamiV2Promotion, disks []cnpgRecoveryDiskBinding) error {
+func waitForUmamiV2Primary(ctx context.Context, c client, source, target string, witness umamiV2Promotion, disks []cnpgRecoveryDiskBinding) (cnpgObservation, error) {
+	var verified cnpgObservation
 	database := cnpgPromotionSource(witness.Database)
 	profile, admitted := cnpgStandbyProfileForSource(database)
 	if !admitted {
-		return errors.New("the selected V2 writer profile is unverified")
+		return verified, errors.New("the selected V2 writer profile is unverified")
 	}
-	return waitReadyWithin(ctx, 10*time.Minute, func(ctx context.Context) error {
+	err := waitReadyWithin(ctx, 10*time.Minute, func(ctx context.Context) error {
 		current, err := observeCNPGMigration(ctx, c, database.Name, source)
 		if err != nil {
 			return err
@@ -317,11 +318,10 @@ func waitForUmamiV2Primary(ctx context.Context, c client, source, target string,
 		if err := verifyUmamiWriterService(ctx, c, current.Cluster, pods[target]); err != nil {
 			return err
 		}
-		if err := verifyRecordedCNPGStreamingRecovery(ctx, c, current, database, witness.StreamingRecovery, disks); err != nil {
-			return errors.Join(errReadinessTerminal, err)
-		}
+		verified = current
 		return nil
 	})
+	return verified, err
 }
 
 func runCNPGV2Switchover(ctx context.Context, c client, database cnpgSource, source, run, previous, target string) error {

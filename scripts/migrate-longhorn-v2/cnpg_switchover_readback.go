@@ -102,13 +102,24 @@ func writeUmamiPromotionIntent(ctx context.Context, c client, source string, jou
 }
 
 func verifyAndRecordUmamiV2Promotion(ctx context.Context, c client, source, target string, journal object, witness umamiV2Promotion, disks []cnpgRecoveryDiskBinding) error {
-	if err := waitForUmamiV2Primary(ctx, c, source, target, witness, disks); err != nil {
+	current, err := waitForUmamiV2Primary(ctx, c, source, target, witness, disks)
+	if err != nil {
+		return err
+	}
+	return recordCNPGV2Promotion(ctx, c, source, journal, witness, current, disks)
+}
+
+func recordCNPGV2Promotion(ctx context.Context, c client, source string, journal object, witness umamiV2Promotion,
+	current cnpgObservation, disks []cnpgRecoveryDiskBinding,
+) error {
+	database := cnpgPromotionSource(witness.Database)
+	if err := verifyRecordedCNPGStreamingRecovery(ctx, c, current, database, witness.StreamingRecovery, disks); err != nil {
 		return err
 	}
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
 		return err
 	}
-	journalName := cnpgSwitchoverJournalName(cnpgPromotionSource(witness.Database))
+	journalName := cnpgSwitchoverJournalName(database)
 	observed, err := c.get(ctx, "configmap", umamiV2SwitchoverNamespace, journalName, false)
 	if err != nil || benchmarkIdentity(observed) != benchmarkIdentity(journal) ||
 		text(observed, "data", "record") != text(journal, "data", "record") {
