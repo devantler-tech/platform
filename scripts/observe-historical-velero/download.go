@@ -148,7 +148,11 @@ func readArtifact(ctx context.Context, call kubeCall, client *http.Client, scope
 	if err != nil {
 		return errors.New("approved archive object could not be read")
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil && err == nil {
+			err = errors.New("approved archive response could not be closed")
+		}
+	}()
 	limit := int64(64 << 20)
 	if kind == "BackupVolumeInfos" {
 		limit = 8 << 20
@@ -196,7 +200,7 @@ func readVolumeInfo(input io.Reader) ([]backedVolume, error) {
 	if err != nil {
 		return nil, errors.New("volume information is not a valid gzip document")
 	}
-	defer gz.Close()
+	defer func() { _ = gz.Close() }() // Reads through EOF verify the checksum.
 	const limit = 16 << 20
 	raw, err := io.ReadAll(io.LimitReader(gz, limit+1))
 	var values []backedVolume

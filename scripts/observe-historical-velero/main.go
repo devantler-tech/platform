@@ -255,7 +255,7 @@ func selectParent(ctx context.Context, call kubeCall, digest string) (backup, er
 		Items []backup `json:"items"`
 	}](ctx, call, veleroAPI+"backups?limit=200")
 	if err != nil || list.Kind != "BackupList" || list.Metadata.Continue != "" || len(list.Items) > 200 {
-		return backup{}, errors.New("Velero backup inventory is incomplete")
+		return backup{}, errors.New("incomplete Velero backup inventory")
 	}
 	var selected []backup
 	for _, item := range list.Items {

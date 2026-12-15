@@ -142,7 +142,7 @@ func readSelected(input io.Reader, transfers []selected) (resources, error) {
 	if err != nil {
 		return result, errors.New("backup is not a readable gzip archive")
 	}
-	defer gz.Close()
+	defer func() { _ = gz.Close() }() // Reads through EOF verify the checksum.
 	gz.Multistream(false)
 	bounded := &io.LimitedReader{R: gz, N: maxInflated + 1}
 	tr := tar.NewReader(bounded)
