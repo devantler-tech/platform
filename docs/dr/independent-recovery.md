@@ -163,10 +163,16 @@ bash recovery-runner-kit.sh host-files "$KIT_TAR" "$KIT_SIG" "$SIGNER_PEM" \
   "$PINNED_SIGNER_SHA256" "$NEW_HOST_LAYOUT"
 ```
 
-Incorporate the layout into the approved Linux image as root-owned files.
-It places the fixed commands, socket and worker units and the declarative
-account and directory definitions at their installed paths. On the approved
-runner, apply these entries with systemd's standard host tooling.
+On the approved Linux image, install the layout as root and preserve its
+directory and file modes. The worker and trigger accounts must be able to
+traverse the installed command directories.
+
+```sh
+cp -a -- "$NEW_HOST_LAYOUT/etc/." /etc/
+cp -a -- "$NEW_HOST_LAYOUT/opt/." /opt/
+```
+
+Apply the installed account and directory definitions with systemd's host tooling.
 
 ```sh
 systemd-sysusers /etc/sysusers.d/platform-recovery.conf
