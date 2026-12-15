@@ -126,6 +126,8 @@ func main() {
 		_, authorization = authorizeOpenBaoAuditBackupObservation(os.Getenv)
 	case backupOpenBaoAuditOperation:
 		_, authorization = authorizeOpenBaoAuditBackup(os.Getenv)
+	case recordKubescapeWitnessOperation:
+		_, authorization = authorizeKubescapeWitnessCapture(os.Getenv)
 	case observeOpenBaoAuditReplayOperation:
 		_, _, authorization = authorizeOpenBaoAuditReplayObservation(os.Getenv)
 	case replayOpenBaoAuditOperation:
@@ -233,6 +235,13 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Minute)
 	defer cancel()
+	if operation == recordKubescapeWitnessOperation {
+		if err := dispatchKubescapeWitnessCapture(ctx, os.Getenv); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if operation == observeActualBudgetResidualOperation {
 		receipt, err := observeActualBudgetResidual(ctx, os.Getenv)
 		if err != nil {
