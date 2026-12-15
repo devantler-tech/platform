@@ -21,6 +21,10 @@ else
   [[ $# == 0 ]]
 fi
 fixture=$(mktemp -d "$fixture_root/recovery-transport.XXXXXXXX")
+runner_namespace=()
+if [[ "$wireguard" == yes ]]; then
+  runner_namespace=(ip netns exec runner)
+fi
 listener='' peer='' ssh_listener='' signer='' issuer_signer=''
 cleanup() {
   if [[ -n "$peer" ]]; then kill "$peer" 2>/dev/null || true; fi
@@ -77,13 +81,14 @@ issue_fixture_certificates() {
 }
 
 configure_ssh() {
-  local ssh_user ssh_uid ssh_shell key
-  IFS=: read -r ssh_user _ ssh_uid _ _ _ ssh_shell < <(getent passwd "${SUDO_USER:-1000}")
-  [[ "$ssh_user" =~ ^[a-z_][a-z0-9_-]*$ && $ssh_uid -gt 0 && -x "$ssh_shell" ]]
+  local ssh_user ssh_uid ssh_gid ssh_shell key
+  IFS=: read -r ssh_user _ ssh_uid ssh_gid _ _ ssh_shell < <(getent passwd "${SUDO_USER:-1000}")
+  [[ "$ssh_user" =~ ^[a-z_][a-z0-9_-]*$ && $ssh_uid -gt 0 && $ssh_gid -gt 0 && -x "$ssh_shell" ]]
   grep -Fxq -- "$ssh_shell" /etc/shells
   chmod 0711 "$fixture"
-  chown "$ssh_uid" "$fixture/request.sock"
-  chmod 0600 "$fixture/request.sock"
+  # Match the deployed socket's root owner and the SSH relay's group access.
+  chown "0:$ssh_gid" "$fixture/request.sock"
+  chmod 0660 "$fixture/request.sock"
   printf 'platform-recovery-trigger\n' >"$fixture/principals"
   chmod 0644 "$fixture/principals" "$fixture/agent-session.sh"
   for key in host issuer caller; do
@@ -168,7 +173,8 @@ else
 fi
 WORKER
 stage=socket_admission
-systemd-socket-activate --listen="$fixture/request.sock" --accept --inetd \
+# The socket listener and its SSH relay share the runner network namespace.
+"${runner_namespace[@]}" systemd-socket-activate --listen="$fixture/request.sock" --accept --inetd \
   /usr/bin/env -i PATH=/usr/bin:/bin HOME=/var/empty /bin/bash "$fixture/runner-session.sh" \
   >"$fixture/listener.log" 2>&1 &
 listener=$!
@@ -177,7 +183,8 @@ invalid='{"status":"refused","reason":"invalid_request"}'
 probe=''
 for _ in {1..100}; do
   # A bound socket can exist before the activation process starts listening.
-  if probe=$(printf 'invalid\n' | timeout 1s "$netcat" -N -U "$fixture/request.sock" 2>/dev/null) &&
+  if probe=$(printf 'invalid\n' |
+    timeout 1s "${runner_namespace[@]}" "$netcat" -N -U "$fixture/request.sock" 2>/dev/null) &&
     [[ "$probe" == "$invalid" ]]; then break; fi
   sleep .05
 done
@@ -190,7 +197,7 @@ stage=oversized_request
 # Probe the worker with its original socket owner before handing the socket to SSH.
 # Leave the write side open and require a reply before the worker's read timeout.
 printf '%s\nx' "$generation" >"$fixture/oversize"
-oversized=$(timeout 4s "$netcat" -U "$fixture/request.sock" <"$fixture/oversize")
+oversized=$(timeout 4s "${runner_namespace[@]}" "$netcat" -U "$fixture/request.sock" <"$fixture/oversize")
 [[ "$oversized" == "$invalid" ]]
 [[ ! -e "$fixture/provider-writes" ]]
 
@@ -213,9 +220,15 @@ if result=$(printf 'invalid\n' | timeout 10s "${relay[@]}"); then fail "$LINENO"
 [[ "$result" == "$invalid" ]]
 
 stage=disconnect_replay
-"${disconnect[@]}" <"$fixture/request" >/dev/null &
+"${disconnect[@]}" <"$fixture/request" >"$fixture/disconnect.stdout" 2>"$fixture/disconnect.stderr" &
 peer=$!
-wait_for -s "$fixture/provider-writes"
+if ! wait_for -s "$fixture/provider-writes"; then
+  grep -Eo '^(\{"status":"refused","reason":"(invalid_request|runner_unavailable|runner_receipt_unavailable)"\})$' \
+    "$fixture/disconnect.stdout" >&2 || :
+  grep -Eio 'permission denied|connection refused|connection timed out|host key verification failed' \
+    "$fixture/disconnect.stderr" | sort -u >&2 || :
+  fail "$LINENO"
+fi
 kill "$peer"
 wait "$peer" 2>/dev/null || true
 peer=
