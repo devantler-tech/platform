@@ -126,7 +126,7 @@ func (j actualBudgetOffsiteJournal) readActualBudgetOffsiteRetirement(ctx contex
 }
 
 func (j *actualBudgetOffsiteJournal) retireInterruptedActualBudgetStorage(ctx context.Context, c client, source, helper string,
-	assets filesystemReplayManifests, archiveExpired bool,
+	assets filesystemReplayManifests,
 ) error {
 	if _, err := j.readStoppedActualBudgetOffsiteRestore(ctx, c, assets.restore); err != nil {
 		return err
@@ -157,9 +157,6 @@ func (j *actualBudgetOffsiteJournal) retireInterruptedActualBudgetStorage(ctx co
 		return errors.Join(err, errActualBudgetOffsiteSource)
 	}
 	if claim != nil && value(claim, "metadata", "deletionTimestamp") == nil {
-		if archiveExpired && !prometheusPendingScratch(claim, assets.claim, claimID) {
-			return errors.New("the source archive expired and the replay claim may hold its only recoverable copy")
-		}
 		if r.PV == (benchmarkResource{}) && text(claim, "status", "phase") == "Bound" {
 			bound, err := j.readActualBudgetOffsiteRetirement(ctx, c, helper, assets)
 			if err != nil || bound.Pod != (benchmarkResource{}) || bound.PV == (benchmarkResource{}) {
@@ -210,12 +207,67 @@ func (j actualBudgetOffsiteJournal) reclaimInterruptedActualBudgetStorage(ctx co
 	if err != nil || benchmarkIdentity(pv) != r.PV {
 		return errors.Join(err, errActualBudgetOffsiteSource)
 	}
-	reclaim := text(pv, "spec", "persistentVolumeReclaimPolicy")
-	if err := waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
+	archiveExpiry := func(ctx context.Context) (time.Time, error) {
+		expiry, expired, err := j.readActualBudgetOffsiteRecoveryArchive(ctx, c)
+		if expired {
+			return time.Time{}, errors.New("the source archive expired and the replay claim may hold its only recoverable copy")
+		}
+		return expiry, err
+	}
+	return reclaimActualBudgetInterruptedScratch(ctx, c, source, text(pv, "spec", "persistentVolumeReclaimPolicy"), storage, read, archiveExpiry)
+}
+
+func reclaimActualBudgetInterruptedScratch(ctx context.Context, c client, source, reclaim string, storage filesystemReplayStorage,
+	read func(context.Context, string) (object, object, error), archiveExpiry func(context.Context) (time.Time, error),
+) error {
+	err := waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
 		_, _, err := read(ctx, reclaim)
 		return err
-	}); err != nil {
-		return err
+	})
+	if err == nil {
+		permit := func(ctx context.Context) (context.Context, context.CancelFunc, error) {
+			expiry, err := archiveExpiry(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			// Bind each write to the expiry just observed, including any
+			// source checks and API requests it performs.
+			deadline, cancel := context.WithDeadline(ctx, expiry)
+			return deadline, cancel, nil
+		}
+		err = reclaimFilesystemReplayScratchWithPermit(ctx, c, source, reclaim, storage, read, errActualBudgetOffsiteSource, permit)
 	}
-	return reclaimFilesystemReplayScratch(ctx, c, source, reclaim, storage, read, errActualBudgetOffsiteSource)
+	if err == nil {
+		return nil
+	}
+	return errors.Join(err, retainActualBudgetInterruptedScratch(ctx, c, source, storage, read))
+}
+
+func retainActualBudgetInterruptedScratch(ctx context.Context, c client, source string, storage filesystemReplayStorage,
+	read func(context.Context, string) (object, object, error),
+) error {
+	claim, err := c.get(ctx, "persistentvolumeclaim", storage.Claim.Namespace, storage.Claim.Name, true)
+	if err != nil || claim != nil && benchmarkIdentity(claim) != storage.Claim {
+		return errors.Join(err, errActualBudgetOffsiteSource)
+	}
+	if claim == nil || value(claim, "metadata", "deletionTimestamp") != nil {
+		// A deletion that already reached the API may still be settling.
+		return nil
+	}
+	pv, err := c.get(ctx, "persistentvolume", "", storage.PV.Name, false)
+	if err != nil || benchmarkIdentity(pv) != storage.PV {
+		return errors.Join(err, errActualBudgetOffsiteSource)
+	}
+	if text(pv, "spec", "persistentVolumeReclaimPolicy") == "Retain" {
+		return nil
+	}
+	pv, _, err = read(ctx, "Delete")
+	if err != nil || sourceCurrent(ctx, c.run, source) != nil {
+		return errors.Join(err, errActualBudgetOffsiteSource)
+	}
+	patchErr := patchFilesystemReplayReclaimPolicy(ctx, c, pv, "Delete", "Retain")
+	if _, _, err := read(ctx, "Retain"); err != nil {
+		return errors.Join(patchErr, err, errActualBudgetOffsiteSource)
+	}
+	return nil
 }

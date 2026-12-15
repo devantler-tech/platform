@@ -230,6 +230,114 @@ func TestActualBudgetOffsiteRecoveryDistinguishesExpirationFromEarlyLoss(t *test
 	}
 }
 
+func TestActualBudgetInterruptedReclaimPreservesTheClaimAfterArchiveExpiry(t *testing.T) {
+	for _, trial := range []struct {
+		name        string
+		policy      string
+		expireAt    int
+		wantPatches []string
+	}{
+		{name: "expiry before policy change", policy: "Retain", expireAt: 1},
+		{name: "expiry after waiting for CSI", policy: "Retain", expireAt: 2, wantPatches: []string{"Delete", "Retain"}},
+		{name: "expired retry with previous policy change", policy: "Delete", expireAt: 1, wantPatches: []string{"Retain"}},
+		{name: "live archive permits deletion", policy: "Retain", wantPatches: []string{"Delete"}},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			attempt := actualBudgetOffsiteRecoveryFixture(t)
+			claimID := attempt.asset("claim")
+			pvName := "pvc-" + claimID.UID
+			storage := filesystemReplayStorage{
+				Claim:  claimID,
+				PV:     benchmarkResource{Name: pvName, UID: "12345678-9abc-4def-8123-456789012340"},
+				Volume: benchmarkResource{Name: pvName, Namespace: "longhorn-system", UID: "12345678-9abc-4def-8123-456789012341"},
+			}
+			claim := object{"metadata": object{"name": claimID.Name, "namespace": claimID.Namespace, "uid": claimID.UID, "resourceVersion": "1"}}
+			claimRef := object{"name": claimID.Name, "namespace": claimID.Namespace, "uid": claimID.UID}
+			pv := object{
+				"metadata": object{"name": pvName, "uid": storage.PV.UID, "resourceVersion": "2", "finalizers": []any{csiReclaimFinalizer}},
+				"spec":     object{"claimRef": claimRef, "persistentVolumeReclaimPolicy": trial.policy},
+			}
+			expiry := time.Now().Add(time.Hour)
+			archiveExpired := errors.New("archive expired in test")
+			archiveReads, deletes := 0, 0
+			var patches []string
+			c := client{context: "admin@prod", run: func(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {
+				if program == "git" {
+					return []byte(attempt.Source + "\trefs/heads/main\n"), nil
+				}
+				if program != "kubectl" {
+					t.Fatalf("unexpected command %s", program)
+				}
+				switch {
+				case slices.Contains(args, "patch") && slices.Contains(args, "persistentvolume"):
+					var got []object
+					if json.Unmarshal(input, &got) != nil || len(got) != 5 {
+						t.Fatalf("invalid reclaim policy patch: %s", input)
+					}
+					next := text(got[4], "value")
+					want := append(identityTests(pv),
+						object{"op": "test", "path": "/spec/claimRef", "value": claimRef},
+						object{"op": "test", "path": "/spec/persistentVolumeReclaimPolicy", "value": text(pv, "spec", "persistentVolumeReclaimPolicy")},
+						object{"op": "replace", "path": "/spec/persistentVolumeReclaimPolicy", "value": next})
+					if !recoveryJSONEqual(got, want) || next != "Retain" && next != "Delete" {
+						t.Fatalf("reclaim policy patch did not bind the exact PV and claim")
+					}
+					patches = append(patches, next)
+					valueObject(pv, "spec")["persistentVolumeReclaimPolicy"] = next
+					return nil, nil
+				case slices.Contains(args, "delete"):
+					if deadline, ok := ctx.Deadline(); !ok || !deadline.Equal(expiry.Add(-time.Minute)) || archiveReads != 2 {
+						t.Fatal("PVC deletion was not bounded by the archive deadline and final observation")
+					}
+					path := "--raw=/api/v1/namespaces/" + claimID.Namespace + "/persistentvolumeclaims/" + claimID.Name
+					var got object
+					if !slices.Contains(args, path) || json.Unmarshal(input, &got) != nil ||
+						text(got, "preconditions", "uid") != claimID.UID || text(got, "preconditions", "resourceVersion") != "1" {
+						t.Fatal("delete did not target the exact observed PVC")
+					}
+					deletes++
+					return nil, nil
+				case slices.Contains(args, "get") && slices.Contains(args, "persistentvolumeclaim"):
+					return json.Marshal(claim)
+				case slices.Contains(args, "get") && slices.Contains(args, "persistentvolume"):
+					return json.Marshal(pv)
+				case slices.Contains(args, "get") && deletes == 1:
+					return []byte(`{"items":[]}`), nil
+				}
+				t.Fatalf("unexpected Kubernetes request %v", args)
+				return nil, nil
+			}}
+			err := reclaimActualBudgetInterruptedScratch(t.Context(), c, attempt.Source, trial.policy, storage,
+				func(_ context.Context, policy string) (object, object, error) {
+					if text(pv, "spec", "persistentVolumeReclaimPolicy") != policy {
+						return nil, nil, errors.New("unexpected reclaim policy")
+					}
+					return pv, claim, nil
+				},
+				func(context.Context) (time.Time, error) {
+					archiveReads++
+					if archiveReads == trial.expireAt {
+						return time.Time{}, archiveExpired
+					}
+					if archiveReads == 2 {
+						return expiry.Add(-time.Minute), nil
+					}
+					return expiry, nil
+				})
+			if !slices.Equal(patches, trial.wantPatches) {
+				t.Fatalf("reclaim policy changed to %v, want %v", patches, trial.wantPatches)
+			}
+			if trial.expireAt == 0 {
+				if err != nil || deletes != 1 {
+					t.Fatalf("valid archive could not retire its exact scratch claim: deletes=%d err=%v", deletes, err)
+				}
+			} else if !errors.Is(err, archiveExpired) || deletes != 0 || text(pv, "spec", "persistentVolumeReclaimPolicy") != "Retain" {
+				t.Fatalf("expired archive did not preserve the scratch claim: deletes=%d err=%v", deletes, err)
+			}
+		})
+	}
+}
+
 func TestActualBudgetOffsiteRecoveryCannotRecordTheServingBackend(t *testing.T) {
 	a := actualBudgetOffsiteRecoveryFixture(t)
 	name := "pvc-" + a.asset("claim").UID

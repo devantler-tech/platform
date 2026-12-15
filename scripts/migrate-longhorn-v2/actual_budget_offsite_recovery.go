@@ -82,11 +82,10 @@ func recoverActualBudgetOffsite(ctx context.Context, c client, release string) (
 		if err := j.bindActualBudgetOffsiteRetirement(ctx, c, source, helper, assets); err != nil {
 			return "", err
 		}
-		expired, err := j.verifyActualBudgetOffsiteRecoverySource(ctx, c, source, release)
-		if err != nil {
+		if _, err := j.verifyActualBudgetOffsiteRecoverySource(ctx, c, source, release); err != nil {
 			return "", err
 		}
-		if err := j.retireInterruptedActualBudgetStorage(ctx, c, source, helper, assets, expired); err != nil {
+		if err := j.retireInterruptedActualBudgetStorage(ctx, c, source, helper, assets); err != nil {
 			return "", err
 		}
 		if err := j.retireInterruptedActualBudgetControls(ctx, c, source, helper, assets); err != nil {
@@ -121,19 +120,29 @@ func (j actualBudgetOffsiteJournal) verifyActualBudgetOffsiteRecoverySource(ctx 
 		sourceCurrent(ctx, c.run, source) != nil {
 		return false, errors.Join(err, errActualBudgetOffsiteSource)
 	}
-	transfer, err := c.get(ctx, "podvolumebackups.velero.io", "velero", a.Backup.Transfer.Name, true)
-	if err != nil {
-		return false, err
-	}
-	parent, err := c.get(ctx, "backups.velero.io", "velero", a.Backup.Parent.Name, true)
-	if err != nil {
-		return false, err
-	}
-	expired, err := actualBudgetOffsiteArchiveExpired(a, parent, transfer, time.Now())
+	_, expired, err := j.readActualBudgetOffsiteRecoveryArchive(ctx, c)
 	if err != nil {
 		return false, err
 	}
 	return expired, c.verifyStorageMigrationRelease(ctx, release)
+}
+
+func (j actualBudgetOffsiteJournal) readActualBudgetOffsiteRecoveryArchive(ctx context.Context, c client) (time.Time, bool, error) {
+	a := j.Attempt.Observation
+	transfer, err := c.get(ctx, "podvolumebackups.velero.io", "velero", a.Backup.Transfer.Name, true)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	parent, err := c.get(ctx, "backups.velero.io", "velero", a.Backup.Parent.Name, true)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	expired, err := actualBudgetOffsiteArchiveExpired(a, parent, transfer, time.Now())
+	if expired || err != nil {
+		return time.Time{}, expired, err
+	}
+	expiry, err := time.Parse(time.RFC3339, text(parent, "status", "expiration"))
+	return expiry, false, err
 }
 
 func actualBudgetOffsiteArchiveExpired(a actualBudgetOffsiteObservation, parent, transfer object, now time.Time) (bool, error) {
