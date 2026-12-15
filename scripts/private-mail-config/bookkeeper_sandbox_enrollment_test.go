@@ -20,11 +20,13 @@ func TestBookkeeperSandboxEnrollmentReplay(t *testing.T) {
 		existing    bool
 		lostReply   bool
 		delayedRead bool
+		legacyMode  bool
 		wantWrites  int32
 		wantReplay  bool
 	}{
 		{name: "verified receipt is retained", wantWrites: 1, wantReplay: true},
 		{name: "readback resumes the issued credential", delayedRead: true, wantWrites: 1, wantReplay: true},
+		{name: "owner-only verified receipt is published on replay", legacyMode: true, wantWrites: 1, wantReplay: true},
 		{name: "unrelated existing credential is retained", existing: true},
 		{name: "lost one-time reply stops issuance", lostReply: true, wantWrites: 1},
 	} {
@@ -102,6 +104,21 @@ func TestBookkeeperSandboxEnrollmentReplay(t *testing.T) {
 			if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
 				t.Fatal("enrollment did not create the private staging directory")
 			}
+			if !tc.existing {
+				initialMode := os.FileMode(0600)
+				if tc.wantReplay && !tc.delayedRead {
+					initialMode = 0640
+				}
+				info, err := os.Lstat(path)
+				if err != nil || info.Mode().Perm() != initialMode {
+					t.Fatal("receipt permissions do not match its verification state")
+				}
+			}
+			if tc.legacyMode {
+				if err := os.Chmod(path, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			before, _ := os.ReadFile(path)
 			replay.Store(true)
 			if (enroll() == nil) != tc.wantReplay || writes.Load() != tc.wantWrites {
@@ -117,6 +134,14 @@ func TestBookkeeperSandboxEnrollmentReplay(t *testing.T) {
 			var receipt bookkeeperEnrollmentReceipt
 			if err != nil || json.Unmarshal(after, &receipt) != nil || receipt.Verified != tc.wantReplay {
 				t.Fatal("the private receipt did not record the correct verification state")
+			}
+			wantMode := os.FileMode(0600)
+			if receipt.Verified {
+				wantMode = 0640
+			}
+			info, err = os.Lstat(path)
+			if err != nil || info.Mode().Perm() != wantMode {
+				t.Fatal("replay did not preserve the expected receipt permissions")
 			}
 			if tc.wantReplay && (receipt.Username != "bookkeeper-sandbox@example.test" || receipt.AccountID != account ||
 				receipt.Origin != "https://stalwart.example.test" || receipt.Password != "app_synthetic_receipt") {

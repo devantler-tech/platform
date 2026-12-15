@@ -84,7 +84,7 @@ func (m management) enrollPortalBooking(ctx context.Context, dir, host, domain, 
 			attempt = bookingEnrollmentAttempt{
 				Description: bookingCredentialDescription + " " + rand.Text(), Projection: projection,
 			}
-			if err := writePrivateEnrollment(journal, attempt, false); err != nil {
+			if err := writePrivateEnrollment(journal, attempt, false, 0600); err != nil {
 				return err
 			}
 		}
@@ -95,7 +95,7 @@ func (m management) enrollPortalBooking(ctx context.Context, dir, host, domain, 
 		attempt.CredentialID, attempt.Projection.Password = id, secret
 		// Persist the one-time receipt before the readback so a transient
 		// provider or projection failure can resume the same issuance.
-		if err := writePrivateEnrollment(journal, attempt, true); err != nil {
+		if err := writePrivateEnrollment(journal, attempt, true, 0600); err != nil {
 			return err
 		}
 		credentials, err = m.managedAppPasswords(ctx, booking)
@@ -110,7 +110,7 @@ func (m management) enrollPortalBooking(ctx context.Context, dir, host, domain, 
 	if record["id"] != attempt.CredentialID || record["description"] != attempt.Description || record["secret"] != nil {
 		return errConfiguration
 	}
-	if err := writePrivateEnrollment(output, attempt.Projection, false); err != nil {
+	if err := writePrivateEnrollment(output, attempt.Projection, false, 0600); err != nil {
 		return err
 	}
 	_ = os.Remove(journal)
@@ -160,7 +160,7 @@ func readBookingEnrollment(dir string, projection bookingProjection) (bookingEnr
 	return attempt, nil
 }
 
-func writePrivateEnrollment(path string, value any, replace bool) error {
+func writePrivateEnrollment(path string, value any, replace bool, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	temp, err := os.CreateTemp(dir, ".managed-enrollment-")
 	if err != nil {
@@ -168,7 +168,7 @@ func writePrivateEnrollment(path string, value any, replace bool) error {
 	}
 	defer func() { _ = os.Remove(temp.Name()) }()
 	defer func() { _ = temp.Close() }()
-	if json.NewEncoder(temp).Encode(value) != nil || temp.Sync() != nil || temp.Close() != nil {
+	if json.NewEncoder(temp).Encode(value) != nil || temp.Chmod(mode) != nil || temp.Sync() != nil || temp.Close() != nil {
 		return errConfiguration
 	}
 	if replace {
