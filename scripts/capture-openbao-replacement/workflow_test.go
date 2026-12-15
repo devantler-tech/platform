@@ -122,7 +122,7 @@ func TestProcedureStaysManualProtectedAndGated(t *testing.T) {
 	if !source || !tested || !restored || !judged || !replaced || !confirmed || !proven {
 		t.Fatal("missing protected controls")
 	}
-	lib, err := os.ReadFile(filepath.Join("..", "judge-openbao-replacement.lib.sh"))
+	lib, err := os.ReadFile(filepath.Join("..", "judge-openbao-replacement.shlib"))
 	if err != nil {
 		t.Fatal(err)
 	}

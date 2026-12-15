@@ -108,7 +108,7 @@ grep -Fxq '  - ../../../bases/infrastructure/oidc-issuer/' "${root}/k8s/provider
 # with the same spelling to name Dex.
 # named_elsewhere <root>: the files outside the app, below <root>/k8s, that name the issuer.
 named_elsewhere() {
-  local broker="$1/k8s/bases/apps/github-credentials" file want
+  local broker="$1/k8s/bases/infrastructure/github-credentials" file want
   grep -rlE 'oidc-issuer|oidc\.(\$\{[A-Za-z_]+[}:]|platform\.devantler\.tech)' "$1/k8s" |
     while IFS= read -r file; do
       case "${file}" in
@@ -173,8 +173,8 @@ a: b\n---\nkind: TLSRoute\nmetadata: {name: x}\nspec: {hostnames: ["*"]}\n
 CASES
 # The broker's three files are excepted only as what they are.
 while IFS=$'\t' read -r name line; do
-  mkdir -p "${work}/elsewhere-${count}/k8s/bases/apps/github-credentials/runtime/broker"
-  printf '%b' "${line}" >"${work}/elsewhere-${count}/k8s/bases/apps/github-credentials/${name}"
+  mkdir -p "${work}/elsewhere-${count}/k8s/bases/infrastructure/github-credentials/runtime/broker"
+  printf '%b' "${line}" >"${work}/elsewhere-${count}/k8s/bases/infrastructure/github-credentials/${name}"
   [[ -n "$(named_elsewhere "${work}/elsewhere-${count}")" ]] || fail "a broker file may name the issuer: ${name} ${line}"
   count=$((count + 1))
 done <<'CASES'

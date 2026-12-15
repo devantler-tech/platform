@@ -61,6 +61,10 @@
 - op: add
   path: /spec/template/spec/initContainers/0/args/-
   value: --webmail-hostname=mail.${domain}
+# Declare the dedicated appointment identity for the portal.
+- op: add
+  path: /spec/template/spec/initContainers/0/args/-
+  value: --portal-booking-account
 - op: replace
   path: /spec/template/spec/containers/0/volumeMounts
   value:

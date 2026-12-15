@@ -367,6 +367,10 @@ printf '%s\n' "${rendered_apps}" |
       [.egress[]|select(any(.toFQDNs[]?;((.matchName // .matchPattern // "")|endswith("googleapis.com"))))]==[
         {toFQDNs:[{matchName:"oauth2.googleapis.com"},{matchName:"www.googleapis.com"}],
          toPorts:[{ports:[{port:"443",protocol:"TCP"}]}]}] and
+      [.egress[]|select(any(.toFQDNs[]?;
+        .matchName=="stalwart.${domain}" or ((.matchName // .matchPattern // "")|endswith("icloud.com"))))]==[
+        {toFQDNs:[{matchName:"stalwart.${domain}"},{matchName:"caldav.icloud.com"},{matchPattern:"p*-caldav.icloud.com"}],
+         toPorts:[{ports:[{port:"443",protocol:"TCP"}]}]}] and
       [.egress[]|select(any(.toEndpoints[]?;.matchLabels["k8s:io.kubernetes.pod.namespace"]=="business-site-dev"))]==[
         {toEndpoints:[{matchLabels:{"k8s:io.kubernetes.pod.namespace":"business-site-dev","cnpg.io/cluster":"portal-preview-db"}}],
          toPorts:[{ports:[{port:"5432",protocol:"TCP"}]}]}
@@ -382,7 +386,7 @@ printf '%s\n' "${rendered_apps}" |
       all(.envVars[]; .name!="CUSTOMER_PREVIEW_CLIENT_SECRET") and
       all(.config.staticClients[]; .id!="business-site-preview") and
       ([.config.staticClients[]|select(.id=="business-portal")|.redirectURIs]==[["https://portal.devantler.tech/callback"]]))
-  ' >/dev/null || fail 'the portal and practice migrator must use separate verified preview database projections'
+  ' >/dev/null || fail 'the portal and practice migrator must preserve scoped network and database access'
 
 grep -Fq "'scripts/tests/test-business-disclosure-reader.sh'" "${root_dir}/.github/workflows/ci.yaml" ||
   fail 'CI must select changes to this contract'

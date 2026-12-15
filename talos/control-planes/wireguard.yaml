@@ -45,8 +45,8 @@
 # The same identity is intentionally placed on all three control planes: if one
 # dies, repoint the gateway's peer endpoint to another and the tunnel just works.
 #
-# Reference:
-#   https://docs.siderolabs.com/talos/v1.13/reference/configuration/network/deviceconfig/
+# Legacy machine configuration reference:
+#   https://docs.siderolabs.com/talos/v1.11/networking/wireguard-network#setting-up-device
 machine:
   network:
     interfaces:

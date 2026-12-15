@@ -1,0 +1,25 @@
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: portal-stalwart-calendar-seed
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: portal-stalwart-calendar-seed
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: portal-stalwart-calendar-seed
+    policy: |
+      path "secret/data/apps/business-site/portal-calendar-stalwart" {
+        capabilities = ["create", "read"]
+      }
+      path "auth/token/revoke-self" {
+        capabilities = ["update"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

@@ -28,7 +28,7 @@
 #      both renders. Charts are pulled and rendered by the Helm command
 #      `scripts/build-controller-helm.sh` builds, the renderer the post-renderer guard audits;
 #      `CONTROLLER_HELM` names one already built, and its build metadata must be the audited SDK's.
-#      The overlays are rendered and the charts pulled by `scripts/flux-render.lib.sh`, the library
+#      The overlays are rendered and the charts pulled by `scripts/flux-render.shlib`, the library
 #      the post-renderer guard renders with.
 #   3. Flagger. A Canary is read from the manifests and from the install and the upgrade render
 #      of every chart rendered. Its target is not what serves: Flagger creates `<target>-primary`, whose pod
@@ -179,8 +179,8 @@ if [ -n "$base" ]; then
   command -v git >/dev/null 2>&1 || die "git is required for --base but not installed"
 fi
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || die "cannot resolve the script directory"
-# shellcheck source=scripts/flux-render.lib.sh
-source "$script_dir/flux-render.lib.sh"
+# shellcheck source=scripts/flux-render.shlib
+source "$script_dir/flux-render.shlib"
 
 exceptions_file="${PDB_SELECTOR_EXCEPTIONS:-$script_dir/pdb-selector-exceptions.tsv}"
 [ -f "$exceptions_file" ] ||
@@ -689,7 +689,7 @@ if [ -n "$base" ]; then
   full_reason=''
   # What decides how budgets are judged, rather than what they are: this guard, the library it
   # renders with, its exception rows and the renderer's sources.
-  for judge in "$script_dir/guard-pdb-selector-match.sh" "$script_dir/flux-render.lib.sh" "$exceptions_file" \
+  for judge in "$script_dir/guard-pdb-selector-match.sh" "$script_dir/flux-render.shlib" "$exceptions_file" \
     "$script_dir/build-controller-helm.sh" "$script_dir/guard-controller-helm-profile.sh" \
     "$script_dir/prepare-helm-render-input-capture.sh" "$script_dir/render-helm-chart"; do
     judge_path="$(in_repository "$judge")" || die "cannot resolve '$judge'"
