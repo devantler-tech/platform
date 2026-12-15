@@ -67,7 +67,7 @@ func TestKubescapeReplayRestoresOnlyIntoBlankArchiveAndRunsTheVerifier(t *testin
 		!reflect.DeepEqual(value(rule, "conditions", "labelSelector"), value(assets.Restore.restore, "spec", "labelSelector")) {
 		t.Fatal("archived Pod selector is not identical to the restore scope")
 	}
-	patch := rustFSReplayFixturePatch(t, rule)
+	patch := filesystemReplayFixturePatch(t, rule)
 	const restoreUID = "0171a201-a2ad-4447-8cb6-9aaacdb186be"
 	archived := `{"metadata":{"name":"` + pod.Name + `","ownerReferences":[{"name":"storage"}],
 		"labels":{"workload":"storage"},"annotations":{"sidecar-injection":"enabled"},"finalizers":["example.com/hold"]},
