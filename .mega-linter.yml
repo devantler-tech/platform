@@ -382,11 +382,14 @@ HTML_HTMLHINT_FILTER_REGEX_EXCLUDE: scripts/check-hubble-ui-streaming/testdata/f
 YAML_PRETTIER_FILTER_REGEX_EXCLUDE: k8s/.*
 YAML_YAMLLINT_FILTER_REGEX_EXCLUDE: k8s/.*
 
-# Report rate limits and gateway errors per host even when CI can proceed.
-# Broken links, permission failures and other errors still fail the check.
+# Report upstream availability failures while keeping broken links blocking.
+# The wrapper reads Lychee's JSON report and preserves unexpected failures.
 # The bare GitHub API origin in the broker fixture is a protocol identifier.
 # Check the published REST documentation for that exact origin. API paths
 # remain subject to the normal link check.
+SPELL_LYCHEE_CLI_EXECUTABLE:
+  - bash
+  - ./scripts/check-lychee-links.sh
 SPELL_LYCHEE_ARGUMENTS:
   - --exclude-loopback
   - --max-retries
@@ -395,11 +398,8 @@ SPELL_LYCHEE_ARGUMENTS:
   - "3"
   - --max-concurrency
   - "8"
-  - --accept
-  - "100..=103,200..=299,429,502,503,504"
   - --format
-  - detailed
-  - --host-stats
+  - json
   - --remap
   - '^https://api\.github\.com/?$ https://docs.github.com/en/rest'
 
