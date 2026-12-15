@@ -356,26 +356,18 @@ func TestALeaseIsShortUntilItsTokenIsSafe(t *testing.T) {
 			store.token = fmt.Sprintf("<%d>", time.Now().Add(test.ahead).Unix())
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			// The run announces the token's wait just before it starts; cancel
+			// it then, so the cancellation lands in that wait.
+			notice := io.Discard
 			if test.cancel {
-				// Cancel only once the store has granted the lease, so the
-				// cancellation lands in the token's wait.
-				granted := make(chan struct{})
-				store.onLock = func() { close(granted) }
-				go func() {
-					select {
-					case <-granted:
-						time.Sleep(100 * time.Millisecond)
-						cancel()
-					case <-ctx.Done():
-					}
-				}()
+				notice = cancelOnWrite(cancel)
 			}
 
 			marker := filepath.Join(t.TempDir(), "started")
 			start := time.Now()
 			err := run(ctx, store.url,
 				[]string{"sh", "-ec", `printf started >"$1"; printf '%s\n' '{"type":"result","subtype":"success"}'`, "lane-state-test", marker},
-				nil, io.Discard, io.Discard)
+				nil, io.Discard, notice)
 			store.mu.Lock()
 			defer store.mu.Unlock()
 			_, statErr := os.Stat(marker)
@@ -387,6 +379,9 @@ func TestALeaseIsShortUntilItsTokenIsSafe(t *testing.T) {
 			}
 			if err == nil || time.Since(start) > 5*time.Second {
 				t.Fatalf("got %v after %v, want a prompt refusal", err, time.Since(start))
+			}
+			if test.cancel != errors.Is(err, context.Canceled) {
+				t.Fatalf("got %v, want the cancellation only where the run was cancelled in the token's wait", err)
 			}
 			if !os.IsNotExist(statErr) {
 				t.Errorf("the agent started on a lease it could not use: %v", statErr)
@@ -505,9 +500,7 @@ type testStore struct {
 	endless                bool
 	failWrite              bool
 	afterSavedBeforeUnlock func()
-	// onLock runs when the store grants a new lease; timeouts lists the
-	// Timeout of each LOCK it accepts, in order.
-	onLock   func()
+	// timeouts lists the Timeout of each LOCK the store accepts, in order.
 	timeouts []string
 	writes   int
 	releases int
@@ -627,9 +620,6 @@ func (s *testStore) lock(w http.ResponseWriter, r *http.Request) {
 		}
 		s.locked, s.owner = true, payload.Owner
 		s.record("lock")
-		if s.onLock != nil {
-			s.onLock()
-		}
 	}
 	timeout := r.Header.Get("Timeout")
 	s.timeouts = append(s.timeouts, timeout)

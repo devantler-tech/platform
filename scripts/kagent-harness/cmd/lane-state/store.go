@@ -216,7 +216,7 @@ func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease
 	if err := lease.validate(response, pendingTime); err != nil {
 		return nil, err
 	}
-	if err := lease.awaitSafeToken(ctx, number, clock); err != nil {
+	if err := lease.awaitSafeToken(ctx, number, clock, notice); err != nil {
 		return nil, err
 	}
 	return lease, nil
@@ -226,7 +226,7 @@ func (s *stateStore) acquire(ctx context.Context, notice io.Writer) (*stateLease
 // the store issued before a restart, then takes the lease for its full length.
 // The run already holds the lease while it waits, so the wait is not bounded
 // by leaseWait.
-func (l *stateLease) awaitSafeToken(ctx context.Context, number int64, clock time.Time) error {
+func (l *stateLease) awaitSafeToken(ctx context.Context, number int64, clock time.Time, notice io.Writer) error {
 	// The server can reuse a numeric token after a restart. Follow its Date
 	// header and the existing lane's one-minute clock-skew guard before using it.
 	safeAt := time.Unix(number, 0).Add(61 * time.Second)
@@ -235,6 +235,7 @@ func (l *stateLease) awaitSafeToken(ctx context.Context, number int64, clock tim
 		return errors.New("the lease token is too far ahead of the store clock")
 	}
 	if delay > 0 {
+		_, _ = fmt.Fprintf(notice, "lane-state: waiting %s until the store's token for %s is safe to use\n", delay.Round(time.Second), l.store.holds)
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
 		select {
