@@ -19,11 +19,14 @@ import (
 )
 
 const (
-	ControlPlanePath       = "/api/v1/nodes?labelSelector=node-role.kubernetes.io%2Fcontrol-plane"
-	QueryPath              = "/api/v1/query"
-	apiServerMetric        = "container_resources_memory_rss_bytes"
-	availableMetric        = "node_resources_memory_available_bytes"
-	maximumGapSeconds      = 60
+	// ControlPlanePath identifies the control-plane members in the comparison.
+	ControlPlanePath = "/api/v1/nodes?labelSelector=node-role.kubernetes.io%2Fcontrol-plane"
+	// QueryPath is the Prometheus endpoint for the fixed historical query.
+	QueryPath         = "/api/v1/query"
+	apiServerMetric   = "container_resources_memory_rss_bytes"
+	availableMetric   = "node_resources_memory_available_bytes"
+	maximumGapSeconds = 60
+	// MaxResponseBytes caps each read from the observation transport.
 	MaxResponseBytes       = 8 * 1024 * 1024
 	apiServerContainerPath = "/k8s/kube-system/kube-apiserver-"
 )
@@ -36,6 +39,7 @@ var (
 
 type readAPI func(context.Context, string) ([]byte, error)
 
+// Observation contains the verified memory extrema and sample coverage for the fixed window.
 type Observation struct {
 	SourceSHA                 string    `json:"source_sha"`
 	WindowStart               time.Time `json:"window_start"`
