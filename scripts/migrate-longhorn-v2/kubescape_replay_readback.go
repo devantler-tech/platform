@@ -46,7 +46,7 @@ func qualifyKubescapeReplayReadback(run string, source kubescapeReplaySource, id
 		Snapshot: source.Backup.Snapshot, Bytes: source.Backup.Bytes, MaxBytes: scratchBytes,
 	}, transfers)
 	if transfer == zero || !kubescapeReplayWitnessMatches(witness, assets.Witness, ids.Witness, log) ||
-		!kubescapeReplayVerifierCompleted(pod, node, ids, assets, verifierManifestImage, run, source.Backup.Parent.Name) {
+		!kubescapeReplayVerifierCompleted(pod, node, ids, assets, verifierManifestImage) {
 		return zero, errKubescapeReplayReadback
 	}
 	return transfer, nil
@@ -68,7 +68,7 @@ func kubescapeReplayWitnessMatches(witness, desired object, id benchmarkResource
 	return string(log) == want
 }
 
-func kubescapeReplayVerifierCompleted(pod, node object, ids kubescapeReplayIdentity, assets kubescapeReplayAssets, verifierManifestImage, run, backup string) bool {
+func kubescapeReplayVerifierCompleted(pod, node object, ids kubescapeReplayIdentity, assets kubescapeReplayAssets, verifierManifestImage string) bool {
 	manifestDigest, pinnedManifest := strings.CutPrefix(verifierManifestImage, kubescapeReplayImage)
 	indexDigest, pinnedIndex := strings.CutPrefix(assets.verifier, kubescapeReplayImage)
 	if !pinnedManifest || !retentionDigest.MatchString(manifestDigest) || !pinnedIndex || !retentionDigest.MatchString(indexDigest) ||
@@ -84,14 +84,7 @@ func kubescapeReplayVerifierCompleted(pod, node object, ids kubescapeReplayIdent
 		!filesystemReplayFinishedProcess(pod, "containerStatuses", "verify", verifierManifestImage) {
 		return false
 	}
-	spec := kubescapeReplayPodSpec(assets.helper, assets.verifier, ids.Witness.Name)
-	value(spec, "initContainers").([]any)[0].(object)["args"] = []any{ids.Restore.UID}
-	desired := object{"apiVersion": "v1", "kind": "Pod",
-		"metadata": object{"name": ids.Pod.Name, "namespace": ids.Pod.Namespace, "labels": object{
-			kubescapeReplayOwner: run, "velero.io/exclude-from-backup": "true",
-			"velero.io/backup-name": backup, "velero.io/restore-name": ids.Restore.Name,
-		}},
-		"spec": spec}
+	desired := assets.verifierPod(ids.Pod.Name, ids.Restore)
 	hostname := text(pod, "spec", "nodeName")
 	expected, err := copyPodDesiredTopology(pod, desired, node, hostname)
 	return err == nil && hostname != "" &&

@@ -123,3 +123,16 @@ func kubescapeReplayPodSpec(helper, verifier, witness string) object {
 		},
 	}
 }
+
+func (a kubescapeReplayAssets) verifierPod(name string, restore benchmarkResource) object {
+	spec := kubescapeReplayPodSpec(a.helper, a.verifier, text(a.Witness, "metadata", "name"))
+	value(spec, "initContainers").([]any)[0].(object)["args"] = []any{restore.UID}
+	return object{"apiVersion": "v1", "kind": "Pod",
+		"metadata": object{"name": name, "namespace": restore.Name, "labels": object{
+			kubescapeReplayOwner:            text(a.Witness, "metadata", "labels", kubescapeReplayOwner),
+			"velero.io/exclude-from-backup": "true",
+			"velero.io/backup-name":         text(a.Restore.restore, "spec", "backupName"),
+			"velero.io/restore-name":        restore.Name,
+		}},
+		"spec": spec}
+}

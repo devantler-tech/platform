@@ -1,7 +1,13 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"reflect"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/cel-go/cel"
@@ -110,6 +116,97 @@ func TestKubescapeReplayAdmissionProtectsTheWitnessAndArchive(t *testing.T) {
 			}
 			if accepted != test.allowed {
 				t.Fatalf("admitted = %t, want %t", accepted, test.allowed)
+			}
+		})
+	}
+}
+
+func TestKubescapeReplayAdmissionRequiresTheExactDryRunAndDenial(t *testing.T) {
+	archived, backup, helper, verifier, samples := kubescapeReplayAssetsFixture()
+	assets, err := makeKubescapeReplayAssets(kubescapeReplayTestRun, archived, backup, helper, verifier, kubescapeReplayTestExecutor, samples)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := kubescapeReplayPrefix + kubescapeReplayTestRun
+	placeholder := benchmarkResource{Name: scope, Namespace: "velero", UID: backup.Parent.UID}
+	policyMetadata := valueObject(assets.Policy, "metadata")
+	policyMetadata["uid"], policyMetadata["resourceVersion"] = archived.UID, "10"
+	binding := assets.admissionBinding(archived.UID)
+	bindingMetadata := valueObject(binding, "metadata")
+	bindingMetadata["uid"], bindingMetadata["resourceVersion"] = backup.Parent.UID, "11"
+	receipt := benchmarkFenceReceipt{PolicyUID: archived.UID, BindingUID: backup.Parent.UID}
+	if !matchesOwnedBenchmarkFence(assets.Policy, binding, assets.Policy, receipt) ||
+		text(binding, "metadata", "labels", kubescapeReplayOwner) != kubescapeReplayTestRun {
+		t.Fatal("the Deny binding must carry this run's owner and exact Policy UID")
+	}
+	for _, test := range []struct {
+		name        string
+		rewrite     bool
+		allowWrite  bool
+		wrongPolicy bool
+		want        bool
+		requests    int32
+	}{
+		{name: "exact admitted shape and own Deny", want: true, requests: 2},
+		{name: "mutated node selection", rewrite: true, requests: 1},
+		{name: "unrelated webhook denial", wrongPolicy: true, requests: 2},
+		{name: "writable archive admitted", allowWrite: true, requests: 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var requests atomic.Int32
+			api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempt := requests.Add(1)
+				if r.Method != http.MethodPost || r.URL.Path != "/api/v1/namespaces/"+scope+"/pods" || r.URL.RawQuery != "dryRun=All" {
+					t.Errorf("unexpected admission request %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				var pod object
+				if err := json.NewDecoder(r.Body).Decode(&pod); err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				reader := value(pod, "spec", "containers").([]any)[0].(object)
+				mount := value(reader, "volumeMounts").([]any)[0].(object)
+				if value(mount, "readOnly") != (attempt == 1) {
+					t.Error("only the negative probe should request a writable archive")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if attempt == 1 || test.allowWrite {
+					valueObject(pod, "spec")["serviceAccountName"] = "default"
+					if test.rewrite {
+						valueObject(pod, "spec", "nodeSelector")["kubernetes.io/arch"] = "arm64"
+					}
+					w.WriteHeader(http.StatusCreated)
+					if err := json.NewEncoder(w).Encode(pod); err != nil {
+						t.Error(err)
+					}
+					return
+				}
+				policy := scope
+				if test.wrongPolicy {
+					policy = "unrelated-policy"
+				}
+				cause := fmt.Sprintf("ValidatingAdmissionPolicy '%s' with binding '%s' denied request: %s", policy, scope, kubescapeReplayDenied)
+				w.WriteHeader(http.StatusForbidden)
+				if err := json.NewEncoder(w).Encode(object{
+					"apiVersion": "v1", "kind": "Status", "status": "Failure", "reason": "Forbidden", "code": http.StatusForbidden,
+					"message": fmt.Sprintf("pods %q is forbidden: %s", archived.Name, cause),
+					"details": object{"name": archived.Name, "kind": "pods", "causes": []any{object{"message": cause}}},
+				}); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer api.Close()
+			endpoint, err := url.Parse(api.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = probeKubescapeReplayAdmission(t.Context(), api.Client(), endpoint, assets, archived.Name, placeholder)
+			if (err == nil) != test.want || requests.Load() != test.requests {
+				t.Fatalf("admission proof error = %v, requests = %d, want admitted = %t with %d requests", err, requests.Load(), test.want, test.requests)
 			}
 		})
 	}

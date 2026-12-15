@@ -1,6 +1,18 @@
 package main
 
-import "strconv"
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strconv"
+	"time"
+
+	"github.com/devantler-tech/platform/internal/strictjson"
+)
+
+const kubescapeReplayDenied = "Only the isolated Kubescape archive verifier may start."
 
 func kubescapeReplayAdmission(run, namespace, pod, backup, helper, verifier, executor, witness string) (object, object) {
 	quote := strconv.Quote
@@ -57,7 +69,7 @@ func kubescapeReplayAdmission(run, namespace, pod, backup, helper, verifier, exe
 	checks := make([]any, 0, 4)
 	for _, expression := range []string{identity, podSpec, transfer, reader} {
 		checks = append(checks, object{"expression": expression,
-			"message": "Only the isolated Kubescape archive verifier may start.", "reason": "Forbidden"})
+			"message": kubescapeReplayDenied, "reason": "Forbidden"})
 	}
 	metadata := func() object {
 		return object{"name": namespace, "labels": object{kubescapeReplayOwner: run}}
@@ -75,4 +87,57 @@ func kubescapeReplayAdmission(run, namespace, pod, backup, helper, verifier, exe
 	binding := object{"apiVersion": benchmarkAdmissionAPI, "kind": "ValidatingAdmissionPolicyBinding",
 		"metadata": metadata(), "spec": object{"policyName": namespace, "validationActions": []any{"Deny"}}}
 	return policy, binding
+}
+
+func (a kubescapeReplayAssets) admissionBinding(policyUID string) object {
+	binding := benchmarkDenyBinding(text(a.Policy, "metadata", "name"), policyUID)
+	valueObject(binding, "metadata")["labels"] = value(a.Binding, "metadata", "labels")
+	return binding
+}
+
+func proveKubescapeReplayAdmission(ctx context.Context, c client, run, source string, plan kubescapeReplayPlan, receipt benchmarkFenceReceipt) error {
+	namespace := kubescapeReplayPrefix + run
+	archive := plan.Archive.Source
+	assets := plan.Assets
+	if !validBenchmarkOwner(run, source) ||
+		text(assets.Policy, "metadata", "name") != namespace ||
+		text(assets.Witness, "metadata", "namespace") != namespace ||
+		text(assets.Witness, "metadata", "labels", kubescapeReplayOwner) != run ||
+		!kubescapeArchivedPodName.MatchString(archive.Pod.Name) ||
+		!isolationUID.MatchString(archive.Backup.Parent.UID) ||
+		text(assets.Restore.restore, "spec", "backupName") != archive.Backup.Parent.Name {
+		return errKubescapeReplayPreflight
+	}
+	// No Restore exists yet. The known archive UID supplies the dry-run
+	// argument shape. Live readback will require the actual Restore UID.
+	placeholder := benchmarkResource{Name: namespace, Namespace: "velero", UID: archive.Backup.Parent.UID}
+	probe := func(ctx context.Context, api *http.Client, endpoint *url.URL) error {
+		return probeKubescapeReplayAdmission(ctx, api, endpoint, assets, archive.Pod.Name, placeholder)
+	}
+	return waitReadyWithin(ctx, 75*time.Second, func(ctx context.Context) error {
+		return proveReferenceFenceOnServingAPIs(ctx, c, source, "", assets.Policy, receipt, probe)
+	})
+}
+
+func probeKubescapeReplayAdmission(ctx context.Context, api *http.Client, endpoint *url.URL,
+	assets kubescapeReplayAssets, name string, restore benchmarkResource,
+) error {
+	pod := assets.verifierPod(name, restore)
+	path := "/api/v1/namespaces/" + restore.Name + "/pods"
+	code, raw, err := benchmarkAdmissionRequest(ctx, api, endpoint, path, http.MethodPost, "application/json", pod)
+	var admitted object
+	if err != nil || code != http.StatusCreated || strictjson.Validate(raw, nil) != nil ||
+		json.Unmarshal(raw, &admitted) != nil || text(admitted, "spec", "serviceAccountName") != "default" ||
+		text(admitted, "spec", "nodeName") != "" ||
+		!reflect.DeepEqual(value(admitted, "spec", "nodeSelector"), value(pod, "spec", "nodeSelector")) ||
+		!matchStorageCopyVolumePodShape(admitted, pod, restore.Name, kubescapeReplayOwner) {
+		return errKubescapeReplayReadback
+	}
+	reader := value(pod, "spec", "containers").([]any)[0].(object)
+	value(reader, "volumeMounts").([]any)[0].(object)["readOnly"] = false
+	code, raw, err = benchmarkAdmissionRequest(ctx, api, endpoint, path, http.MethodPost, "application/json", pod)
+	if err != nil || !benchmarkDenialMatches(code, raw, "", "pods", name, restore.Name, restore.Name, kubescapeReplayDenied) {
+		return errKubescapeReplayReadback
+	}
+	return nil
 }
