@@ -382,10 +382,11 @@ HTML_HTMLHINT_FILTER_REGEX_EXCLUDE: scripts/check-hubble-ui-streaming/testdata/f
 YAML_PRETTIER_FILTER_REGEX_EXCLUDE: k8s/.*
 YAML_YAMLLINT_FILTER_REGEX_EXCLUDE: k8s/.*
 
-# A link checker talking to the public internet from a shared runner will occasionally lose a
-# connection to a site that is perfectly healthy — https://fluxcd.io/ reset once and reddened the
-# whole gate while answering 200 from here seconds later. Retry and slow down rather than adding a
-# live site to .lycheeignore, which would stop checking it for real.
+# Report rate limits and gateway errors per host even when CI can proceed.
+# Broken links, permission failures and other errors still fail the check.
+# The bare GitHub API origin in the broker fixture is a protocol identifier.
+# Check the published REST documentation for that exact origin. API paths
+# remain subject to the normal link check.
 SPELL_LYCHEE_ARGUMENTS:
   - --exclude-loopback
   - --max-retries
@@ -394,6 +395,13 @@ SPELL_LYCHEE_ARGUMENTS:
   - "3"
   - --max-concurrency
   - "8"
+  - --accept
+  - "100..=103,200..=299,429,502,503,504"
+  - --format
+  - detailed
+  - --host-stats
+  - --remap
+  - '^https://api\.github\.com/?$ https://docs.github.com/en/rest'
 
 # v8r resolves a schema by FILE NAME, so it matched the three CNPG `Cluster` custom resources named
 # cluster.yaml — and ksail.prod.yaml — against unrelated schemas that reject apiVersion, kind,
