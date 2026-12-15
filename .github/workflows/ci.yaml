@@ -760,6 +760,7 @@ jobs:
               - 'scripts/guard-controller-helm-profile.sh'
               - 'scripts/tests/test-controller-helm-profile.sh'
               - 'scripts/tests/test-guard-helm-post-renderers.sh'
+              - 'scripts/tests/lib/helm-guard-assertions.shlib'
               - 'scripts/tests/test-kubescape-storage-placement.sh'
               - 'scripts/tests/test-kubescape-runtime-rules-switch.sh'
               - 'scripts/generate-kubescape-rule-schema.sh'
