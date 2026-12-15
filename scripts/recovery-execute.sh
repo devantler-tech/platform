@@ -379,12 +379,15 @@ role=$("${aws_environment[@]}" aws --profile "$profile" configure get role_arn 3
   "$role" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$ ]] || refuse machine_identity
 now=$(date -u +%s)
 ((not_before <= now && now < deadline)) || refuse authorization
+capsule_status=0
 "${aws_environment[@]}" \
   RECOVERY_AWS_CALLS_APPROVED=yes "RECOVERY_AWS_PROFILE=$profile" \
+  "RECOVERY_DECRYPT_DEADLINE_EPOCH=$deadline" timeout --signal=KILL "$((deadline - now))s" \
   bash "$script_dir/recovery-capsule.sh" open "$trust" "$candidate" "$cutoff" "$workspace" handoff "$generation" \
-  </dev/null >/dev/null 3>&- 9>&- || refuse capsule_unavailable
+  </dev/null >/dev/null 3>&- 9>&- || capsule_status=$?
 now=$(date -u +%s)
 ((now < deadline)) || refuse authorization
+((capsule_status == 0)) || refuse capsule_unavailable
 
 identity="$workspace/handoff/sops-age"
 regular "$identity" 4096 && [[ -O "$identity" && $(stat -c '%a:%h' "$identity") == 600:1 &&

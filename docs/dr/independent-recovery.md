@@ -423,6 +423,10 @@ ownership, ingress and egress isolation, and the approved mirror.
 Keep GitOps disabled during native cluster preparation. Enable
 `RECOVERY_AWS_CALLS_APPROVED=yes` in the fixed service environment after
 authorizing provider access and charges.
+The earlier of the restore permit and worker credential expiries bounds
+capsule opening. The capsule rechecks that deadline before calling KMS.
+If the deadline elapses during verification, the runner refuses the request
+and removes the volatile workspace before any target write.
 
 The approved bootstrap requests two three-hour certificates through
 Kubernetes's client signer. It verifies the returned identities and each

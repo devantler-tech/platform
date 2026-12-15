@@ -428,6 +428,14 @@ package=$(jq -er '.package.id' "$manifest")
 # Re-bind the small ciphertext after moving it into the private workspace.
 cp -- "$candidate/capsule.kms" "$temp/capsule.kms"
 bind_digest "$temp/capsule.kms" "$(jq -er '.package.sha256' "$manifest")" || fail
+# The managed executor's authorization can expire while the payloads are rehashed.
+if [[ -v RECOVERY_DECRYPT_DEADLINE_EPOCH ]]; then
+  stage=decrypt-authorization
+  [[ "$RECOVERY_DECRYPT_DEADLINE_EPOCH" =~ ^[1-9][0-9]{0,10}$ ]] || fail
+  now=$(date -u +%s) || fail
+  ((now < RECOVERY_DECRYPT_DEADLINE_EPOCH)) || fail
+  stage=kms-decrypt
+fi
 aws_kms decrypt "${key_args[@]}" --encryption-context "$(context_for "$package")" \
   --ciphertext-blob "fileb://$temp/capsule.kms" >"$temp/decrypt.json" || fail
 jq -er --arg key "$kms_key" 'select(.KeyId == $key and .EncryptionAlgorithm == "SYMMETRIC_DEFAULT") | .Plaintext' "$temp/decrypt.json" |

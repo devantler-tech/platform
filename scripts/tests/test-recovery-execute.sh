@@ -88,6 +88,9 @@ fixture="${BASH_SOURCE[0]%/*}/.."
 if [[ "$*" == '-u +%s' && -e "$fixture/expire-on-target" && -s "$fixture/target-reads" ]]; then
   exec /bin/date -u -d '5 hours' +%s
 fi
+if [[ "$*" == '-u +%s' && -e "$fixture/expired-during-capsule" ]]; then
+  exec /bin/date -u -d '5 hours' +%s
+fi
 exec /bin/date "$@"
 BASH
 cat >"$temp/bin/aws" <<'BASH'
@@ -98,7 +101,10 @@ case "$*" in
   --version) printf '%s\n' aws-cli/2.fixture ;;
   '--profile fixture configure get credential_source') printf '%s\n' Ec2InstanceMetadata ;;
   '--profile fixture configure get role_arn') printf '%s\n' arn:aws:iam::111122223333:role/fixture ;;
-  '--profile fixture configure get cli_history') exit 1 ;;
+  '--profile fixture configure get cli_history')
+    if [[ -e "$fixture/expire-during-capsule" ]]; then touch "$fixture/expired-during-capsule"; fi
+    exit 1
+    ;;
   *' kms decrypt '*)
     if ( : <&4 ) 2>/dev/null; then exit 1; fi
     [[ "$AWS_EC2_METADATA_DISABLED" == false && "$AWS_EC2_METADATA_V1_DISABLED" == true &&
@@ -249,6 +255,13 @@ touch "$temp/expire-on-target"
 expect_failure "$authorization"
 [[ -s "$temp/target-reads" && ! -e "$temp/kms-calls" && ! -e "$runner/state/receipt.json" ]]
 rm "$temp/expire-on-target" "$temp/target-reads"
+touch "$temp/expire-during-capsule"
+expect_failure "$authorization"
+[[ -e "$temp/expired-during-capsule" && ! -e "$temp/kms-calls" && ! -e "$runner/state/receipt.json" &&
+  ! -e "$runner/state/restore-progress.json" &&
+  -e "$staged/target-api/client.key" && -e "$staged/restore-api/client.key" ]]
+if compgen -G "$volatile/recovery-run.*" >/dev/null; then exit 1; fi
+rm "$temp/expire-during-capsule" "$temp/expired-during-capsule" "$temp/target-reads"
 
 exec 8>>"$runner/state/target.lock"
 flock -n 8
