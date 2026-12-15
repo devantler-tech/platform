@@ -71,8 +71,10 @@ type storageLocation struct {
 }
 
 type dataUpload struct {
-	Metadata identity `json:"metadata"`
-	Spec     struct {
+	APIVersion string   `json:"apiVersion"`
+	Kind       string   `json:"kind"`
+	Metadata   identity `json:"metadata"`
+	Spec       struct {
 		SourceNamespace       string `json:"sourceNamespace"`
 		SourcePVC             string `json:"sourcePVC"`
 		BackupStorageLocation string `json:"backupStorageLocation"`
@@ -85,6 +87,10 @@ type dataUpload struct {
 		Phase               string     `json:"phase"`
 		SnapshotID          string     `json:"snapshotID"`
 		CompletionTimestamp *time.Time `json:"completionTimestamp"`
+		Progress            struct {
+			TotalBytes int64 `json:"totalBytes"`
+			BytesDone  int64 `json:"bytesDone"`
+		} `json:"progress"`
 	} `json:"status"`
 }
 
@@ -138,6 +144,7 @@ type selected struct {
 	UploadName      string
 	OperationID     string
 	MoverSnapshotID string
+	TransferBytes   int64
 }
 
 type nativeScope struct {
@@ -275,7 +282,9 @@ func verifyTransfer(ctx context.Context, call kubeCall, parent backup, upload da
 	if !dnsName.MatchString(upload.Metadata.Name) || !matchIdentity(upload.Metadata, upload.Metadata.Name, "velero") ||
 		labels["velero.io/backup-uid"] != parent.Metadata.UID || labels["velero.io/backup-name"] != parent.Metadata.Name ||
 		upload.Spec.BackupStorageLocation != parent.Spec.StorageLocation || upload.Status.Phase != "Completed" ||
-		upload.Status.CompletionTimestamp == nil || upload.Status.SnapshotID == "" || operation == "" || !uuid.MatchString(pvcUID) ||
+		upload.Status.CompletionTimestamp == nil || upload.Status.SnapshotID == "" ||
+		upload.Status.Progress.TotalBytes <= 0 || upload.Status.Progress.TotalBytes != upload.Status.Progress.BytesDone ||
+		operation == "" || !uuid.MatchString(pvcUID) ||
 		!dnsName.MatchString(selection.PVC) || !dnsName.MatchString(selection.Namespace) || !dnsName.MatchString(selection.Snapshot) ||
 		upload.Spec.CSISnapshot.Driver != longhornDriver {
 		return selected{}, held
@@ -294,7 +303,7 @@ func verifyTransfer(ctx context.Context, call kubeCall, parent backup, upload da
 	}
 	return selected{Target: selection, ClaimUID: pvcUID, Volume: volumeName, VolumeUID: pv.Metadata.UID,
 		LonghornUID: lh.Metadata.UID, UploadUID: upload.Metadata.UID, UploadName: upload.Metadata.Name,
-		OperationID: operation, MoverSnapshotID: upload.Status.SnapshotID}, nil
+		OperationID: operation, MoverSnapshotID: upload.Status.SnapshotID, TransferBytes: upload.Status.Progress.TotalBytes}, nil
 }
 
 func main() {

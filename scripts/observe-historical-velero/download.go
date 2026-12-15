@@ -46,24 +46,27 @@ type backedVolume struct {
 	Skipped                  bool   `json:"skipped"`
 	SnapshotDataMoved        bool   `json:"snapshotDataMoved"`
 	SnapshotDataMovementInfo struct {
-		Phase          string `json:"phase"`
-		UploaderType   string `json:"uploaderType"`
-		OperationID    string `json:"operationID"`
-		SnapshotHandle string `json:"snapshotHandle"`
+		Phase            string `json:"phase"`
+		UploaderType     string `json:"uploaderType"`
+		OperationID      string `json:"operationID"`
+		SnapshotHandle   string `json:"snapshotHandle"`
+		RetainedSnapshot string `json:"retainedSnapshot"`
+		Size             int64  `json:"size"`
 	} `json:"snapshotDataMovementInfo"`
 }
 
 type observation struct {
-	SourceSHA          string         `json:"sourceSHA"`
-	BackupName         string         `json:"backupName"`
-	BackupUID          string         `json:"backupUID"`
-	Expiration         time.Time      `json:"expiration"`
-	Archive            resources      `json:"archive"`
-	BackedVolumes      []backedVolume `json:"backedVolumes"`
-	NativeTransfers    []selected     `json:"nativeTransfers"`
-	ArchivedCSIHandles int            `json:"archivedCSIHandles"`
-	StorageWrites      int            `json:"storageWrites"`
-	RestoreVerified    bool           `json:"restoreVerified"`
+	SourceSHA               string         `json:"sourceSHA"`
+	BackupName              string         `json:"backupName"`
+	BackupUID               string         `json:"backupUID"`
+	Expiration              time.Time      `json:"expiration"`
+	Archive                 resources      `json:"archive"`
+	BackedVolumes           []backedVolume `json:"backedVolumes"`
+	NativeTransfers         []selected     `json:"nativeTransfers"`
+	ArchivedCSIHandles      int            `json:"archivedCSIHandles"`
+	VerifiedArchivedUploads int            `json:"verifiedArchivedUploads"`
+	StorageWrites           int            `json:"storageWrites"`
+	RestoreVerified         bool           `json:"restoreVerified"`
 }
 
 func ownedRequest(found downloadRequest, name, run string, requested downloadTarget) bool {
@@ -206,7 +209,7 @@ func readVolumeInfo(input io.Reader) ([]backedVolume, error) {
 func matchEvidence(archive resources, infos []backedVolume, scope nativeScope) ([]backedVolume, error) {
 	held := errors.New("archived CSI identity and completed mover receipt did not match the retained source")
 	if len(archive.Claims) != len(scope.Transfers) || len(archive.Snapshots) != len(scope.Transfers) ||
-		len(archive.Contents) != len(scope.Transfers) {
+		len(archive.Contents) != len(scope.Transfers) || len(archive.uploads) != len(scope.Transfers) {
 		return nil, held
 	}
 	result := make([]backedVolume, 0, len(scope.Transfers))
@@ -216,6 +219,7 @@ func matchEvidence(archive resources, infos []backedVolume, scope nativeScope) (
 			pvc.Metadata.Labels["velero.io/backup-name"] != scope.Backup.Metadata.Name ||
 			pvc.Metadata.Annotations[uploadNameAnnotation] != "velero/"+current.UploadName ||
 			pvc.Metadata.Annotations[snapshotNameAnnotation] != current.Target.Snapshot ||
+			!validArchivedUpload(archive.uploads[i], current, scope.Backup) ||
 			!validArchivedCSI(vs, vsc, current, scope.Backup.Metadata.Name) {
 			return nil, held
 		}
@@ -228,7 +232,8 @@ func matchEvidence(archive resources, infos []backedVolume, scope nativeScope) (
 			move := info.SnapshotDataMovementInfo
 			if info.Skipped || info.BackupMethod != "CSISnapshot" || info.Result != "succeeded" ||
 				!info.SnapshotDataMoved || move.Phase != "Completed" || move.UploaderType != "kopia" ||
-				move.OperationID != current.OperationID || move.SnapshotHandle != current.MoverSnapshotID {
+				move.OperationID != current.OperationID || move.SnapshotHandle != current.MoverSnapshotID ||
+				move.RetainedSnapshot != current.Target.Snapshot || move.Size != current.TransferBytes {
 				return nil, held
 			}
 			result = append(result, info)
@@ -238,6 +243,18 @@ func matchEvidence(archive resources, infos []backedVolume, scope nativeScope) (
 		}
 	}
 	return result, nil
+}
+
+func validArchivedUpload(upload dataUpload, current selected, parent backup) bool {
+	labels := upload.Metadata.Labels
+	return upload.Metadata.UID == current.UploadUID && labels["velero.io/backup-uid"] == parent.Metadata.UID &&
+		labels["velero.io/backup-name"] == parent.Metadata.Name && labels["velero.io/pvc-uid"] == current.ClaimUID &&
+		labels["velero.io/async-operation-id"] == current.OperationID && upload.Spec.SourcePVC == current.Target.PVC &&
+		upload.Spec.SourceNamespace == current.Target.Namespace && upload.Spec.BackupStorageLocation == parent.Spec.StorageLocation &&
+		upload.Spec.CSISnapshot.Driver == longhornDriver && upload.Spec.CSISnapshot.VolumeSnapshot == current.Target.Snapshot &&
+		upload.Status.Phase == "Completed" && upload.Status.CompletionTimestamp != nil &&
+		upload.Status.SnapshotID == current.MoverSnapshotID && upload.Status.Progress.TotalBytes == current.TransferBytes &&
+		upload.Status.Progress.BytesDone == current.TransferBytes
 }
 
 func validArchivedCSI(vs, vsc resource, current selected, backupName string) bool {
@@ -272,14 +289,10 @@ func observe(ctx context.Context, call kubeCall, request input, run string) (obs
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 90 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	targets := make([]target, 0, len(scope.Transfers))
-	for _, item := range scope.Transfers {
-		targets = append(targets, item.Target)
-	}
 	var archive resources
 	err = readArtifact(ctx, call, client, scope, run, "BackupContents", "archive", func(input io.Reader) error {
 		var readErr error
-		archive, readErr = readSelected(input, targets)
+		archive, readErr = readSelected(input, scope.Transfers)
 		return readErr
 	})
 	if err != nil {
@@ -314,5 +327,5 @@ func observe(ctx context.Context, call kubeCall, request input, run string) (obs
 	}
 	return observation{BackupName: scope.Backup.Metadata.Name, BackupUID: scope.Backup.Metadata.UID,
 		Expiration: scope.Backup.Status.Expiration, Archive: archive, BackedVolumes: qualified,
-		NativeTransfers: scope.Transfers, ArchivedCSIHandles: archivedHandles}, nil
+		NativeTransfers: scope.Transfers, ArchivedCSIHandles: archivedHandles, VerifiedArchivedUploads: len(archive.uploads)}, nil
 }

@@ -151,9 +151,11 @@ func TestEvidenceChecksTheExactMover(t *testing.T) {
 	scope := nativeScope{Transfers: []selected{{
 		Target:   target{PVC: "claim", Namespace: "fixture", Snapshot: "snapshot"},
 		ClaimUID: "original-claim", Volume: "pvc-original", OperationID: "operation", MoverSnapshotID: "original-copy",
-		UploadName: "upload",
+		UploadName: "upload", UploadUID: "original-upload", TransferBytes: 512,
 	}}}
 	scope.Backup.Metadata.Name = "backup"
+	scope.Backup.Metadata.UID = "backup-uid"
+	scope.Backup.Spec.StorageLocation = "default"
 	var pvc, vs, vsc resource
 	pvc.Metadata.UID = "original-claim"
 	pvc.Spec.VolumeName = "pvc-original"
@@ -175,16 +177,54 @@ func TestEvidenceChecksTheExactMover(t *testing.T) {
 	vsc.Spec.Driver = longhornDriver
 	vsc.Status.ReadyToUse = &ready
 	vsc.Status.SnapshotHandle = "snap://pvc-original/snapshot-11111111-2222-3333-4444-555555555555"
-	archive := resources{[]resource{pvc}, []resource{vs}, []resource{vsc}}
+	completed := time.Date(2026, 12, 13, 3, 0, 0, 0, time.UTC)
+	var upload dataUpload
+	upload.Metadata.UID = "original-upload"
+	upload.Metadata.Labels = map[string]string{
+		"velero.io/backup-name": "backup", "velero.io/backup-uid": "backup-uid",
+		"velero.io/pvc-uid": "original-claim", "velero.io/async-operation-id": "operation",
+	}
+	upload.Spec.SourcePVC = "claim"
+	upload.Spec.SourceNamespace = "fixture"
+	upload.Spec.BackupStorageLocation = "default"
+	upload.Spec.CSISnapshot.VolumeSnapshot = "snapshot"
+	upload.Spec.CSISnapshot.Driver = longhornDriver
+	upload.Status.Phase = "Completed"
+	upload.Status.SnapshotID = "original-copy"
+	upload.Status.CompletionTimestamp = &completed
+	upload.Status.Progress.TotalBytes = 512
+	upload.Status.Progress.BytesDone = 512
+	archive := resources{Claims: []resource{pvc}, Snapshots: []resource{vs}, Contents: []resource{vsc}, uploads: []dataUpload{upload}}
 	info := backedVolume{PVName: "pvc-original", PVCName: "claim", PVCNamespace: "fixture",
 		BackupMethod: "CSISnapshot", Result: "succeeded", SnapshotDataMoved: true}
 	info.SnapshotDataMovementInfo.Phase = "Completed"
 	info.SnapshotDataMovementInfo.UploaderType = "kopia"
 	info.SnapshotDataMovementInfo.OperationID = "operation"
 	info.SnapshotDataMovementInfo.SnapshotHandle = "original-copy"
+	info.SnapshotDataMovementInfo.RetainedSnapshot = "snapshot"
+	info.SnapshotDataMovementInfo.Size = 512
 	if _, err := matchEvidence(archive, []backedVolume{info}, scope); err != nil {
 		t.Fatal(err)
 	}
+	for _, variant := range []struct {
+		name   string
+		change func(*dataUpload)
+	}{
+		{name: "different archived upload identity", change: func(value *dataUpload) { value.Metadata.UID = "other-uid" }},
+		{name: "unfinalized archived upload", change: func(value *dataUpload) { value.Status.Phase = "InProgress" }},
+		{name: "different archived mover snapshot", change: func(value *dataUpload) { value.Status.SnapshotID = "other-copy" }},
+		{name: "partial archived transfer", change: func(value *dataUpload) { value.Status.Progress.BytesDone-- }},
+	} {
+		t.Run(variant.name, func(t *testing.T) {
+			changed := upload
+			variant.change(&changed)
+			archive.uploads[0] = changed
+			if _, err := matchEvidence(archive, []backedVolume{info}, scope); err == nil {
+				t.Fatal("invalid archived DataUpload was accepted")
+			}
+		})
+	}
+	archive.uploads[0] = upload
 	archive.Snapshots[0] = resource{}
 	if _, err := matchEvidence(archive, []backedVolume{info}, scope); err == nil {
 		t.Fatal("detached content without its snapshot was accepted")
