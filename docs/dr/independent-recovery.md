@@ -31,16 +31,16 @@ printf '%s\n' "$GENERATION_SHA256" |
 verifies that the inventory covers the complete artifact graph. The isolated
 rebuild tests whether the mirror can actually serve that graph.
 
-| Status | Runner state |
-| --- | --- |
-| `bootstrap_verified` | Offline admission passed. For a generation with a registry archive, the runner also populated and verified the approved local registry. With a signed bootstrap permit, provider approval and the private credential handoff, the next request can create the isolated target. |
-| `target_staged` | Native bootstrap finished and its target descriptor matches the durable journal. Publish the approved image permit for a managed image handoff. Targets with externally prepared images can proceed with the restore permit and AWS approval. |
-| `images_staged` | The exact restore images are recorded on the admitted worker and the short-lived Talos credential has been removed. With managed storage, the same receipt binds both verified encrypted claims. Publish the restore permit and AWS approval to proceed. |
-| `restored_held` | OpenBao and mail readbacks passed. The root is suspended. A separate activation permit is required to start a private batch. |
-| `private_workloads_ready` | The approved private batch is ready. A separate rollback permit can stop the batch. |
-| `private_workloads_stopped` | The approved batch is stopped. Matching requests return the recorded result. |
-| `in_progress` | A request holds the target lock. Repeat the digest request to observe the result. |
-| `operator_review_required` | An interrupted or inconsistent journal needs inspection. An admitted rollback can resume against its recorded Deployment UIDs. |
+| Status                      | Runner state                                                                                                                                                                                                                                                                   |
+|-----------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `bootstrap_verified`        | Offline admission passed. For a generation with a registry archive, the runner also populated and verified the approved local registry. With a signed bootstrap permit, provider approval and the private credential handoff, the next request can create the isolated target. |
+| `target_staged`             | Native bootstrap finished and its target descriptor matches the durable journal. Publish the approved image permit for a managed image handoff. Targets with externally prepared images can proceed with the restore permit and AWS approval.                                  |
+| `images_staged`             | The exact restore images are recorded on the admitted worker and the short-lived Talos credential has been removed. With managed storage, the same receipt binds both verified encrypted claims. Publish the restore permit and AWS approval to proceed.                       |
+| `restored_held`             | OpenBao and mail readbacks passed. The root is suspended. A separate activation permit is required to start a private batch.                                                                                                                                                   |
+| `private_workloads_ready`   | The approved private batch is ready. A separate rollback permit can stop the batch.                                                                                                                                                                                            |
+| `private_workloads_stopped` | The approved batch is stopped. Matching requests return the recorded result.                                                                                                                                                                                                   |
+| `in_progress`               | A request holds the target lock. Repeat the digest request to observe the result.                                                                                                                                                                                              |
+| `operator_review_required`  | An interrupted or inconsistent journal needs inspection. An admitted rollback can resume against its recorded Deployment UIDs.                                                                                                                                                 |
 
 If the transport reports `runner_unavailable` or
 `runner_receipt_unavailable`, check the runner and repeat the same digest
@@ -356,16 +356,16 @@ Have the service supervisor stop the entire recovery process group on abort.
 
 The operator fixes the following files and directory.
 
-| File | Purpose |
-| --- | --- |
-| `settings.json` | Canonical schema 1 with `schema`, `target_id`, `volatile_parent` and `aws_profile`. Use a separate `dr-…` target ID and a private tmpfs parent. |
-| `state/` | Durable, owner-only directory used by this target alone. Preserve the journal across runner restarts and replacements. |
-| `approver.pem` | Independently distributed incident approval public key. Use a distinct key from the backup-generation signer. |
-| `permit.json` and `permit.sig` | Owner-approved canonical JSON and detached RSA-PSS SHA-256 signature with MGF1 SHA-256 and a 32-byte salt. |
-| `aws.config` | Approved, nonsecret named AWS profile with a recovery role ARN and `credential_source = Ec2InstanceMetadata`. The current executor requires this machine identity. |
-| `target.json` | Canonical schema 1 with `schema`, `target_id`, `endpoint`, `kube_system_uid`, and `ca_pem`. Encode the target's single Kubernetes CA PEM as base64. Use the private API IP and explicit HTTPS port. |
-| `openbao-storage.json` | Canonical schema 1 with `schema`, `target_id`, `claim_uid`, `volume`, `volume_uid`, `storage_class` and the mirrored OpenBao `image` digest reference. It binds the approved private Raft volume to the restore permit. |
-| `mail-storage.json` | Canonical schema 2 with the storage fields above plus `architecture` (`amd64` or `arm64`). It binds the encrypted `mail-recovery/mail-data` claim, its retained volume and the mirrored Stalwart image to this restore permit. |
+| File                           | Purpose                                                                                                                                                                                                                        |
+|--------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `settings.json`                | Canonical schema 1 with `schema`, `target_id`, `volatile_parent` and `aws_profile`. Use a separate `dr-…` target ID and a private tmpfs parent.                                                                                |
+| `state/`                       | Durable, owner-only directory used by this target alone. Preserve the journal across runner restarts and replacements.                                                                                                         |
+| `approver.pem`                 | Independently distributed incident approval public key. Use a distinct key from the backup-generation signer.                                                                                                                  |
+| `permit.json` and `permit.sig` | Owner-approved canonical JSON and detached RSA-PSS SHA-256 signature with MGF1 SHA-256 and a 32-byte salt.                                                                                                                     |
+| `aws.config`                   | Approved, nonsecret named AWS profile with a recovery role ARN and `credential_source = Ec2InstanceMetadata`. The current executor requires this machine identity.                                                             |
+| `target.json`                  | Canonical schema 1 with `schema`, `target_id`, `endpoint`, `kube_system_uid`, and `ca_pem`. Encode the target's single Kubernetes CA PEM as base64. Use the private API IP and explicit HTTPS port.                            |
+| `openbao-storage.json`         | Canonical schema 1 with `schema`, `target_id`, `claim_uid`, `volume`, `volume_uid`, `storage_class` and the mirrored OpenBao `image` digest reference. It binds the approved private Raft volume to the restore permit.        |
+| `mail-storage.json`            | Canonical schema 2 with the storage fields above plus `architecture` (`amd64` or `arm64`). It binds the encrypted `mail-recovery/mail-data` claim, its retained volume and the mirrored Stalwart image to this restore permit. |
 
 Bindings produced by the [Talos local storage procedure](#prepare-encrypted-restore-storage)
 also include `node`. The two restore stages verify the exact local mount
@@ -526,10 +526,10 @@ controller Helm charts and the experimental Gateway API bundle at the versions
 expected by its pinned KSail binary. Store the files by digest in recovery
 media and add these entries to the signed catalogue.
 
-| Kind | Catalogue name |
-| --- | --- |
-| `chart` | `ksail-bootstrap-cilium.tgz` |
-| `chart` | `ksail-bootstrap-hcloud-ccm.tgz` |
+| Kind    | Catalogue name                     |
+|---------|------------------------------------|
+| `chart` | `ksail-bootstrap-cilium.tgz`       |
+| `chart` | `ksail-bootstrap-hcloud-ccm.tgz`   |
 | `trust` | `ksail-bootstrap-gateway-api.yaml` |
 
 The runner requires all three files if any entry is present. It copies and hashes
@@ -981,13 +981,13 @@ that inventory.
 
 The approved source plan uses `schema: 1` and the following fields.
 
-| Field | Value |
-| --- | --- |
-| `endpoint`, `bucket`, `velero_prefix` | Approved R2 endpoint, recovery bucket and Velero storage prefix ending in `/` |
-| `openbao_snapshot`, `mail_backup`, `mail_claim_uid` | Exact original snapshot object, completed native Velero backup name and expected serving claim UID |
-| `cutoff_utc`, `approval_expires_utc` | Nonsecret backup selection cutoff and collection approval expiration, in UTC YYYY-MM-DDTHH:MM:SSZ form |
-| `package_id`, `openbao_version`, `stalwart_version` | Existing capsule context identifier and compatible restore versions |
-| `max_snapshot_bytes`, `max_repository_bytes` | Approved maximum Raft snapshot size and local Kopia copy/archive size |
+| Field                                               | Value                                                                                                  |
+|-----------------------------------------------------|--------------------------------------------------------------------------------------------------------|
+| `endpoint`, `bucket`, `velero_prefix`               | Approved R2 endpoint, recovery bucket and Velero storage prefix ending in `/`                          |
+| `openbao_snapshot`, `mail_backup`, `mail_claim_uid` | Exact original snapshot object, completed native Velero backup name and expected serving claim UID     |
+| `cutoff_utc`, `approval_expires_utc`                | Nonsecret backup selection cutoff and collection approval expiration, in UTC YYYY-MM-DDTHH:MM:SSZ form |
+| `package_id`, `openbao_version`, `stalwart_version` | Existing capsule context identifier and compatible restore versions                                    |
+| `max_snapshot_bytes`, `max_repository_bytes`        | Approved maximum Raft snapshot size and local Kopia copy/archive size                                  |
 
 After provider and cost approval, let the approved credential broker deliver
 a temporary R2 read delegation and the existing Kopia password over descriptor
@@ -1067,14 +1067,14 @@ Use the approved independent publisher host and temporary AWS role.
 Its administrator supplies an owner-only publication plan. The
 nonsecret plan uses `schema: 1` and the following fields.
 
-| Field | Value |
-| --- | --- |
-| `generation_sha256` | Exact signed checkpoint digest to publish |
-| `bucket`, `bucket_owner`, `region` | Approved dedicated archive location |
-| `publisher_role_arn`, `reader_role_arn` | Separate publication and recovery read roles |
-| `approval_expires_utc` | Publication cutoff in UTC YYYY-MM-DDTHH:MM:SSZ form |
-| `minimum_retention_utc` | Earliest acceptable expiration of every version, in the same form |
-| `max_total_bytes` | Approved bound on the generation's ciphertext and media bytes |
+| Field                                   | Value                                                             |
+|-----------------------------------------|-------------------------------------------------------------------|
+| `generation_sha256`                     | Exact signed checkpoint digest to publish                         |
+| `bucket`, `bucket_owner`, `region`      | Approved dedicated archive location                               |
+| `publisher_role_arn`, `reader_role_arn` | Separate publication and recovery read roles                      |
+| `approval_expires_utc`                  | Publication cutoff in UTC YYYY-MM-DDTHH:MM:SSZ form               |
+| `minimum_retention_utc`                 | Earliest acceptable expiration of every version, in the same form |
+| `max_total_bytes`                       | Approved bound on the generation's ciphertext and media bytes     |
 
 After provider and cost approval, run the publisher with the already
 signed candidate, independently trusted checkpoint and complete media.
@@ -1118,12 +1118,12 @@ with the independently distributed trust directory.
 
 The signed index uses `schema: 1` and these fields.
 
-| Field | Value |
-| --- | --- |
-| `generation_sha256` | Exact digest in the independently distributed checkpoint |
-| `bucket`, `bucket_owner`, `region` | Approved S3 bucket, its expected owner account and region |
-| `reader_role_arn` | Role that reads specific versions in the prefix tied to its STS source identity |
-| `objects` | Map from each runner-relative file path to its `bytes`, `sha256` and opaque S3 `version_id` |
+| Field                              | Value                                                                                       |
+|------------------------------------|---------------------------------------------------------------------------------------------|
+| `generation_sha256`                | Exact digest in the independently distributed checkpoint                                    |
+| `bucket`, `bucket_owner`, `region` | Approved S3 bucket, its expected owner account and region                                   |
+| `reader_role_arn`                  | Role that reads specific versions in the prefix tied to its STS source identity             |
+| `objects`                          | Map from each runner-relative file path to its `bytes`, `sha256` and opaque S3 `version_id` |
 
 Include every candidate file, `media/platform-source.tar` and exactly
 the catalogued `media/blobs/sha256/<sha256>` objects. Publish no local
@@ -1357,14 +1357,14 @@ independent break-glass path.
 
 ## Candidate inputs
 
-| Source input | Required content |
-| --- | --- |
-| `capsule.kms` | KMS-encrypted package of the two existing Age identities |
-| `openbao-snapshots/` and `openbao-unseal/` | The selected original snapshot and the lock identified in the complete listing, kept under their original relative names |
-| `openbao-lock-list.json` | Complete S3 listing with `Contents[].Key` and no outstanding continuation token |
-| `mail-backup.json`, `mail-volume.json` | Native completed Velero Backup and matching PodVolumeBackup for the serving mail claim |
-| `kopia-repository.tar` | Stable, complete copy of the encrypted Kopia repository containing the selected snapshot |
-| `platform-artifacts.json` | Reviewed artifact inventory with `schema`, `git_commit`, `root_manifest_digest`, `source_bundle_sha256`, and `artifacts` entries of `{kind,name,sha256}`. Include the root OCI as an `oci` entry. Supported kinds are `oci`, `image`, `chart`, `tool`, and `trust`. |
+| Source input                               | Required content                                                                                                                                                                                                                                                    |
+|--------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `capsule.kms`                              | KMS-encrypted package of the two existing Age identities                                                                                                                                                                                                            |
+| `openbao-snapshots/` and `openbao-unseal/` | The selected original snapshot and the lock identified in the complete listing, kept under their original relative names                                                                                                                                            |
+| `openbao-lock-list.json`                   | Complete S3 listing with `Contents[].Key` and no outstanding continuation token                                                                                                                                                                                     |
+| `mail-backup.json`, `mail-volume.json`     | Native completed Velero Backup and matching PodVolumeBackup for the serving mail claim                                                                                                                                                                              |
+| `kopia-repository.tar`                     | Stable, complete copy of the encrypted Kopia repository containing the selected snapshot                                                                                                                                                                            |
+| `platform-artifacts.json`                  | Reviewed artifact inventory with `schema`, `git_commit`, `root_manifest_digest`, `source_bundle_sha256`, and `artifacts` entries of `{kind,name,sha256}`. Include the root OCI as an `oci` entry. Supported kinds are `oci`, `image`, `chart`, `tool`, and `trust`. |
 
 Use the [settings example](examples/independent-recovery/settings.example.json)
 and canonicalize real settings using `jq -cjS .`. The
@@ -1639,7 +1639,23 @@ bash scripts/tests/manage-recovery-source-rehearsal.sh seed "$NEW_SOURCE_FIXTURE
 The writer claims the outside-scope marker with a create-only upload. It
 matches existing object bytes and run ownership before retrying and verifies
 all seeded bytes before returning. Save its request counts in the receipt.
-The collector uses the marker for its denied-read proof.
+
+Use the approved source scope with a short lease of up to two minutes for
+the provider checks. Pass the lease on descriptor 4 and the fixture writer
+on descriptor 5 through approved custody. Supply only the S3 fields and
+expiry to the probe. Reserve one Class A and five Class B attempts.
+
+```sh
+bash scripts/tests/manage-recovery-source-rehearsal.sh probe "$NEW_SOURCE_FIXTURE" "$R2_ACCOUNT" \
+  "$APPROVED_FIXTURE_SHA256" "$VOLATILE_PARENT" "$CLASS_A_REMAINING" "$CLASS_B_REMAINING" \
+  4<&"$SOURCE_LEASE_FD" 5<&"$FIXTURE_WRITER_FD"
+```
+
+The probe verifies the marker with the writer before asking the source lease
+to read it. It also checks a create-only write to the existing control object,
+verifies that object's digest, and confirms that R2 rejects the same read
+after expiry. Use a separate lease for the collector and record the probe's
+request counts and verdict in the rehearsal receipt.
 
 Stop seed activity and settle uncertain writes before cleanup. Use the same
 inventory and digest with `clean` in place of `seed` and the updated request
@@ -1666,12 +1682,12 @@ record the required launch or attachment plan and the cleanup owner in
 the approval record.
 [AWS runner host plan](https://github.com/devantler-tech/aws/blob/ac923d23bc2235abf5b57255d74ffa8e8eed7f4d/docs/recovery/runner-host.md)
 
-| Phase | Approval and evidence |
-| --- | --- |
-| Clean runner and source | The operator verifies the offline kit, independent issuer, fresh machine principal and private provider access. Record the kit and generation digests, the authenticated digest-only request, and the scoped source and archive readbacks. |
-| Cold rebuild and restore | The incident owner approves the exact isolated target and restore permit. Record the native cluster and Flux readbacks, OpenBao snapshot and seal-cycle proof, and retrieval of the selected synthetic mail data under private routing. Capture the ordered restore checkpoints and final held receipt from the worker. |
-| Repeat and rollback | Disconnect the caller or interrupt a transfer. Resume with the same digest and verify that completed work is reused. Repeat admission and restore on a fresh isolated target under matching approvals. Record private rollback. Exercise direct break-glass with synthetic custody and data, and confirm the existing copy and custody by readback. |
-| Cleanup | The cleanup owner reconciles each run's private journal with fresh provider readback, approves exact resource IDs for removal, verifies absence and revokes that run's provider token. Keep the approved shared prerequisites available. Record retained test versions and their expiration so cleanup can resume after the lock expires. The public mail cutover decision stays separate. |
+| Phase                    | Approval and evidence                                                                                                                                                                                                                                                                                                                                            |
+|--------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Clean runner and source  | The operator verifies the offline kit, independent issuer, fresh machine principal and private provider access. Record the kit and generation digests, the authenticated digest-only request, and the scoped source and archive readbacks.                                                                                                                       |
+| Cold rebuild and restore | The incident owner approves the exact isolated target and restore permit. Record the native cluster and Flux readbacks, OpenBao snapshot and seal-cycle proof, and retrieval of the selected synthetic mail data under private routing. Capture the ordered restore checkpoints and final held receipt from the worker.                                          |
+| Repeat and rollback      | Disconnect the caller or interrupt a transfer. Resume with the same digest and verify that completed work is reused. Repeat admission and restore on a fresh isolated target under matching approvals. Record private rollback. Exercise direct break-glass with synthetic custody and data, and confirm the existing copy and custody by readback.              |
+| Cleanup                  | The cleanup owner reconciles each run's private journal with fresh provider readback, approves exact resource IDs for removal, verifies absence and revokes that run's provider token. Retain approved shared prerequisites. Record test versions and their expiry so cleanup can resume after the lock expires. Public mail cutover requires separate approval. |
 
 ## Evidence required before rollout
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Seed and clean the dedicated R2 rehearsal bucket with one scoped writer.
+# Seed, check the source lease, and clean the dedicated R2 rehearsal bucket.
 set +x
 set -Eeuo pipefail
 umask 077
@@ -7,6 +7,7 @@ export LC_ALL=C
 exec 3>&1 2>/dev/null
 bucket=platform-recovery-rehearsal
 marker=scope-control/outside-lease.txt
+read_control=velero-rehearsal/backups/synthetic-mail/velero-backup.json
 stage=admission
 class_a=0 class_b=0
 fail() {
@@ -15,7 +16,7 @@ fail() {
 }
 trap fail ERR
 case "$#:${1:-}" in
-  3:plan | 7:seed | 7:clean) ;;
+  3:plan | 7:seed | 7:probe | 7:clean) ;;
   *) fail ;;
 esac
 mode=$1 fixture=$2 account=$3
@@ -30,7 +31,7 @@ digest() {
 private "$fixture" || fail
 regular "$fixture/objects.json" 524288 || fail
 stage=inventory
-inventory=$(jq -cesS --arg marker "$marker" '
+inventory=$(jq -cesS --arg marker "$marker" --arg read_control "$read_control" '
   def matches($pattern): type=="string" and test($pattern);
   select(length==1) | .[0] | select(type=="array") | sort_by(.key) | length as $count
   | select($count>=6 and $count<1000 and (map(.key)|length==(unique|length))
@@ -40,7 +41,7 @@ inventory=$(jq -cesS --arg marker "$marker" '
     and ([.[].key | capture("\\Aopenbao-snapshots/openbao-(?<stamp>[0-9]{8}-[0-9]{6})\\.snap\\z").stamp] as $snapshots
       | ($snapshots|length)==1 and (map(.key)|index("openbao-unseal/"+$snapshots[0]+".age")!=null))
     and (map(.key) | index($marker)!=null
-      and index("velero-rehearsal/backups/synthetic-mail/velero-backup.json")!=null
+      and index($read_control)!=null
       and index("velero-rehearsal/backups/synthetic-mail/synthetic-mail-podvolumebackups.json.gz")!=null
       and index("velero-rehearsal/kopia/private-mail/kopia.repository")!=null)
     and ([.[].key | select(matches("\\Avelero-rehearsal/kopia/private-mail/[A-Za-z0-9_][A-Za-z0-9._-]*\\z")) | select(endswith(".f")|not)]
@@ -55,16 +56,20 @@ pin=${pin%% *}
 if [[ "$mode" == plan ]]; then
   jq -cn --arg hash "$pin" --argjson plan "$plan" \
     '{plan_sha256:$hash,objects:($plan.objects|length),bytes:($plan.objects|map(.bytes)|add),
-      max_class_a:(($plan.objects|length)+2),max_class_b:(2*($plan.objects|length))}' >&3
+      max_class_a:(($plan.objects|length)+2),max_class_b:(2*($plan.objects|length)),
+      probe_class_a:1,probe_class_b:5}' >&3
   exit 0
 fi
 
 stage=approval
 ram=$5 remaining_a=$6 remaining_b=$7
 [[ "$4" == "$pin" && "$remaining_a" =~ ^[1-9][0-9]{0,4}$ && "$remaining_b" =~ ^[1-9][0-9]{0,4}$ ]] || fail
-max_reads=$count
-if [[ "$mode" == seed ]]; then max_reads=$((2 * count)); fi
-((remaining_a >= count + 2 && remaining_b >= max_reads && remaining_a <= 10000 && remaining_b <= 10000)) || fail
+max_writes=$((count + 2)) max_reads=$count
+case "$mode" in
+  seed) max_reads=$((2 * count)) ;;
+  probe) max_writes=1 max_reads=5 ;;
+esac
+((remaining_a >= max_writes && remaining_b >= max_reads && remaining_a <= 10000 && remaining_b <= 10000)) || fail
 private "$ram" && [[ $(stat -f -c %T -- "$ram") == tmpfs ]] || fail
 [[ ! -L "$fixture/.r2-rehearsal-lock" ]] || fail
 exec 8>>"$fixture/.r2-rehearsal-lock"
@@ -78,20 +83,25 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir -- "$work/home"
 
 stage=credentials
-timeout 5s head -c 16385 <&4 >"$work/writer.json" || fail
+credential_file="$work/credentials.json"
+read_credentials() {
+  timeout 5s head -c 16385 <&"$1" 3>&- 4<&- 5<&- 8>&- >"$credential_file" || fail
+  regular "$credential_file" 16384 || fail
+  jq -es '
+    def token: type=="string" and length>=8 and length<=8192 and (explode|all(.>=33 and .!=127));
+    length==1 and (.[0] | keys==["access_key_id","expires_utc","secret_access_key","session_token"]
+      and all(.access_key_id,.secret_access_key; token) and (.session_token=="" or (.session_token|token))
+      and (.expires_utc|type=="string" and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z")))
+  ' "$credential_file" >/dev/null || fail
+  expires=$(jq -er '.expires_utc|fromdateiso8601' "$credential_file") || fail
+}
+read_credentials 4 5<&-
 exec 4<&-
-regular "$work/writer.json" 16384 || fail
-jq -es '
-  def token: type=="string" and length>=8 and length<=8192 and (explode|all(.>=33 and .!=127));
-  length==1 and (.[0] | keys==["access_key_id","expires_utc","secret_access_key","session_token"]
-    and all(.access_key_id,.secret_access_key; token) and (.session_token=="" or (.session_token|token))
-    and (.expires_utc|type=="string" and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z")))
-' "$work/writer.json" >/dev/null || fail
-expires=$(jq -er '.expires_utc|fromdateiso8601' "$work/writer.json")
 s3() {
   local operation=$1 seconds
   shift
   seconds=$((expires - $(date -u +%s)))
+  if [[ "$mode:$stage" == probe:expired ]]; then seconds=15; fi
   ((seconds > 0)) || return 1
   if [[ "$operation" == get-object ]]; then
     class_b=$((class_b + 1))
@@ -101,7 +111,7 @@ s3() {
   env -i "PATH=$PATH" LC_ALL=C "HOME=$work/home" "TMPDIR=$work" AWS_CONFIG_FILE=/dev/null \
     AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true \
     AWS_CLI_AUTO_PROMPT=off AWS_MAX_ATTEMPTS=1 AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
-    timeout --kill-after=5s "${seconds}s" bash -s -- "$work/writer.json" "$endpoint" "$operation" "$bucket" "$@" 3>&- 8>&- <<'CLIENT'
+    timeout --kill-after=5s "${seconds}s" bash -s -- "$credential_file" "$endpoint" "$operation" "$bucket" "$@" 3>&- 5<&- 8>&- <<'CLIENT'
 set -euo pipefail
 export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
 AWS_ACCESS_KEY_ID=$(jq -er '.access_key_id' "$1")
@@ -113,6 +123,65 @@ exec aws --endpoint-url "$1" --no-cli-pager --no-cli-auto-prompt --output json \
   --cli-connect-timeout 8 --cli-read-timeout 30 s3api "$2" --bucket "$3" "${@:4}" </dev/null
 CLIENT
 }
+
+if [[ "$mode" == probe ]]; then
+  stage=probe_admission
+  jq -e '.session_token!=""' "$credential_file" >/dev/null || fail
+  remaining=$((expires - $(date -u +%s)))
+  ((remaining > 0 && remaining <= 120)) || fail
+  read -r control_bytes control_sha < <(jq -er --arg key "$read_control" '.[]|select(.key==$key and .bytes<=65536)|[.bytes,.sha256]|@tsv' <<<"$inventory") || fail
+  read -r marker_bytes marker_sha < <(jq -er --arg key "$marker" '.[]|select(.key==$key and .bytes<=4096)|[.bytes,.sha256]|@tsv' <<<"$inventory") || fail
+
+  verify_probe_object() {
+    local key=$1 bytes=$2 sha=$3 end
+    end=$((bytes - 1))
+    s3 get-object --key "$key" --range "bytes=0-$end" "$work/control" >"$work/read" || fail
+    jq -e --arg owner "$pin" --arg range "bytes 0-$end/$bytes" --argjson bytes "$bytes" \
+      '.Metadata["rehearsal-id"]==$owner and .ContentRange==$range and .ContentLength==$bytes' "$work/read" >/dev/null || fail
+    regular "$work/control" "$bytes" && [[ $(digest "$work/control") == "$sha" ]] || fail
+    rm -- "$work/control"
+  }
+  denied() {
+    local api=$1 codes=$2
+    shift 2
+    if s3 "$@" >"$work/response" 2>"$work/provider-error"; then fail; fi
+    # Require a service error from this operation. Timeouts and precondition failures cannot prove a denial.
+    grep -Eq "^(aws: \\[ERROR\\]: )?An error occurred \\(($codes)\\) when calling the $api operation:" "$work/provider-error" || fail
+  }
+
+  stage=verify_marker
+  lease_file=$credential_file lease_expiry=$expires
+  credential_file="$work/marker-reader.json"
+  read_credentials 5
+  exec 5<&-
+  verify_probe_object "$marker" "$marker_bytes" "$marker_sha"
+  rm -- "$credential_file"
+  credential_file=$lease_file expires=$lease_expiry
+
+  stage=read_control
+  verify_probe_object "$read_control" "$control_bytes" "$control_sha"
+  stage=denied_read
+  denied GetObject AccessDenied get-object --key "$marker" --range "bytes=0-$((marker_bytes - 1))" "$work/outside"
+  stage=denied_write
+  printf 'synthetic permission probe\n' >"$work/payload"
+  content_md5=$(openssl dgst -md5 -binary <"$work/payload" | openssl base64 -A) || fail
+  denied PutObject AccessDenied put-object --key "$read_control" --if-none-match '*' --body "$work/payload" \
+    --content-length "$(stat -c %s -- "$work/payload")" --content-md5 "$content_md5" --metadata "rehearsal-id=$pin"
+  stage=readback
+  verify_probe_object "$read_control" "$control_bytes" "$control_sha"
+  stage=expired
+  remaining=$((expires + 1 - $(date -u +%s)))
+  ((remaining <= 121)) || fail
+  if ((remaining > 0)); then sleep "$remaining"; fi
+  (($(date -u +%s) > expires)) || fail
+  denied GetObject 'Unauthorized|AccessDenied|ExpiredRequest|ExpiredToken' get-object --key "$read_control" \
+    --range "bytes=0-$((control_bytes - 1))" "$work/expired"
+  jq -cn --arg hash "$pin" --argjson a "$class_a" --argjson b "$class_b" --argjson expiry "$expires" \
+    '{stage:"probe",plan_sha256:$hash,lease_expires_utc:($expiry|todateiso8601),
+      control_read:true,outside_read_denied:true,in_scope_write_denied:true,expired_read_denied:true,
+      class_a_attempts:$a,class_b_attempts:$b}' >&3
+  exit 0
+fi
 
 # The fixed marker doubles as the create-only run claim. Remove it last.
 jq -r --arg marker "$marker" 'sort_by(.key!=$marker,.key)[] | [.key,.bytes,.sha256] | @tsv' <<<"$inventory" >"$work/ordered"
