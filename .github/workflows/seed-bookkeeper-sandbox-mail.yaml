@@ -9,10 +9,6 @@ name: Seed Bookkeeper Sandbox Mail
         description: "Type exactly: seed-bookkeeper-sandbox-mail"
         required: true
         type: string
-      fixture-start:
-        description: UTC start date of the synthetic receipt fixture (YYYY-MM-DD)
-        required: true
-        type: string
 
 permissions: {}
 
@@ -28,5 +24,6 @@ jobs:
       operation: seed-bookkeeper-sandbox-mail
       confirm: ${{ inputs.confirm }}
       program: scripts/seed-bookkeeper-sandbox-mail
-      args: ${{ inputs.fixture-start }}
+      # Use the same reviewed UTC fixture start for every attempt.
+      args: "2026-12-13"
       timeout-minutes: 8
