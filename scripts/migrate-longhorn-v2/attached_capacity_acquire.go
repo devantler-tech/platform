@@ -174,7 +174,7 @@ func (a temporaryV2Activation) acquireAttachedCapacity(ctx context.Context, tran
 }
 
 func verifyAttachedCapacityOffer(ctx context.Context, transport http.RoundTripper, token, name, worker string, server int64) error {
-	raw, err := attachedCapacityAPI(ctx, transport, token, http.MethodGet, "/servers/"+strconv.FormatInt(server, 10), nil, http.StatusOK)
+	raw, err := attachedCapacityAPI(ctx, transport, token, http.MethodGet, "/servers/"+strconv.FormatInt(server, 10), nil, nil, http.StatusOK)
 	if err != nil {
 		return err
 	}
@@ -184,7 +184,7 @@ func verifyAttachedCapacityOffer(ctx context.Context, transport http.RoundTrippe
 		!inventoryTemporaryNode.MatchString(worker) || text(response, "server", "status") != "running" {
 		return errAttachedCapacityAcquisition
 	}
-	raw, err = attachedCapacityAPI(ctx, transport, token, http.MethodGet, "/pricing", nil, http.StatusOK)
+	raw, err = attachedCapacityAPI(ctx, transport, token, http.MethodGet, "/pricing", nil, nil, http.StatusOK)
 	if err != nil {
 		return err
 	}
@@ -232,7 +232,7 @@ func createAttachedProviderVolume(ctx context.Context, transport http.RoundTripp
 	if err != nil {
 		return 0, errAttachedCapacityAcquisition
 	}
-	raw, err := attachedCapacityAPI(ctx, transport, token, http.MethodPost, "/volumes", body, http.StatusCreated)
+	raw, err := attachedCapacityAPI(ctx, transport, token, http.MethodPost, "/volumes", nil, body, http.StatusCreated)
 	if err != nil {
 		return 0, err
 	}
@@ -268,11 +268,13 @@ func waitForAttachedProviderVolume(ctx context.Context, transport http.RoundTrip
 	}
 }
 
-func attachedCapacityAPI(ctx context.Context, transport http.RoundTripper, token, method, path string, body []byte, expected int) ([]byte, error) {
+func attachedCapacityAPI(ctx context.Context, transport http.RoundTripper, token, method, path string, query url.Values, body []byte, expected int) ([]byte, error) {
 	server, serverPath := strings.CutPrefix(path, "/servers/")
 	_, serverID := parseProviderVolumeHandle(server)
-	providerRead := method == http.MethodGet && (path == "/pricing" || serverPath && serverID) && body == nil
-	providerWrite := method == http.MethodPost && path == "/volumes" && len(body) > 0
+	providerRead := method == http.MethodGet && body == nil &&
+		((path == "/volumes" && query.Get("page") == "1" && query.Get("per_page") == "50") ||
+			(len(query) == 0 && (path == "/pricing" || serverPath && serverID)))
+	providerWrite := method == http.MethodPost && path == "/volumes" && len(body) > 0 && len(query) == 0
 	if token == "" || !providerRead && !providerWrite {
 		return nil, errAttachedCapacityAcquisition
 	}
@@ -283,7 +285,12 @@ func attachedCapacityAPI(ctx context.Context, transport http.RoundTripper, token
 	}
 	api := &http.Client{Transport: transport, Timeout: 15 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequestWithContext(ctx, method, "https://api.hetzner.cloud/v1"+path, bytes.NewReader(body))
+	var content io.Reader
+	if providerWrite {
+		content = bytes.NewReader(body)
+	}
+	endpoint := url.URL{Scheme: "https", Host: "api.hetzner.cloud", Path: "/v1" + path, RawQuery: query.Encode()}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint.String(), content)
 	if err != nil {
 		return nil, errAttachedCapacityAcquisition
 	}
@@ -295,7 +302,7 @@ func attachedCapacityAPI(ctx context.Context, transport http.RoundTripper, token
 	if err != nil {
 		return nil, errAttachedCapacityAcquisition
 	}
-	const limit = 2 << 20
+	const limit = 1 << 20
 	raw, readErr := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	closeErr := response.Body.Close()
 	if response.StatusCode != expected || readErr != nil || closeErr != nil || len(raw) > limit {

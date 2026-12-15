@@ -5,12 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/devantler-tech/platform/internal/strictjson"
 )
@@ -113,32 +111,14 @@ func readOwnedAttachedVolume(ctx context.Context, transport http.RoundTripper, t
 }
 
 func readAttachedVolumePage(ctx context.Context, transport http.RoundTripper, token string, query url.Values) ([]object, error) {
-	if token == "" || query == nil {
+	if query == nil {
 		return nil, errAttachedRawDisk
 	}
-	if transport == nil {
-		direct := &http.Transport{DisableCompression: true}
-		defer direct.CloseIdleConnections()
-		transport = direct
-	}
-	api := &http.Client{Transport: transport, Timeout: 15 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	query.Set("page", "1")
 	query.Set("per_page", "50")
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.hetzner.cloud/v1/volumes?"+query.Encode(), nil)
+	data, err := attachedCapacityAPI(ctx, transport, token, http.MethodGet, "/volumes", query, nil, http.StatusOK)
 	if err != nil {
-		return nil, errAttachedRawDisk
-	}
-	request.Header.Set("Authorization", "Bearer "+token)
-	response, err := api.Do(request)
-	if err != nil {
-		return nil, errAttachedRawDisk
-	}
-	const limit = 1 << 20
-	data, readErr := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	closeErr := response.Body.Close()
-	if response.StatusCode != http.StatusOK || readErr != nil || closeErr != nil || len(data) > limit {
-		return nil, errAttachedRawDisk
+		return nil, err
 	}
 	return decodeAttachedVolumePage(data)
 }
