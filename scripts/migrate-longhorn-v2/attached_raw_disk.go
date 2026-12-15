@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 )
@@ -18,49 +17,6 @@ type attachedRawDiskPlan struct {
 	VolumeID, ServerID, SizeGB int64
 	Run, Source                string
 	Temporary                  *temporaryV2Binding
-}
-
-type attachedRawDiskProof struct {
-	Node               benchmarkResource
-	BootID             string
-	Path, Device       string
-	Size               int64
-	TemporarySelection string
-}
-
-// Bind a new, workflow-owned provider volume to a blank Talos block device.
-// The caller authenticates the Talos reading against this Node and boot.
-func qualifyAttachedRawDisk(plan attachedRawDiskPlan, node, provider object, disks, discovered []object) (attachedRawDiskProof, error) {
-	var zero attachedRawDiskProof
-	path, boot, err := bindOwnedAttachedProviderVolume(plan, node, provider)
-	if err != nil {
-		return zero, err
-	}
-	var selected object
-	for _, disk := range disks {
-		links, _ := value(disk, "spec", "symlinks").([]any)
-		for _, link := range links {
-			if link == path {
-				if selected != nil {
-					return zero, errAttachedRawDisk
-				}
-				selected = disk
-			}
-		}
-	}
-	device := text(selected, "spec", "dev_path")
-	bytes, sizeKnown := v1CapacityBytes(value(selected, "spec", "size"))
-	if text(selected, "metadata", "type") != "Disks.block.talos.dev" || text(selected, "spec", "model") != "Volume" ||
-		!strings.HasPrefix(device, "/dev/") || value(selected, "spec", "readonly") == true ||
-		value(selected, "spec", "cdrom") == true || !sizeKnown || bytes < plan.SizeGB*1_000_000_000 ||
-		bytes > plan.SizeGB<<30 || !blankAttachedDevice(device, discovered) {
-		return zero, errAttachedRawDisk
-	}
-	proof := attachedRawDiskProof{Node: benchmarkIdentity(node), BootID: boot, Path: path, Device: device, Size: bytes}
-	if plan.Temporary != nil {
-		proof.TemporarySelection = plan.Temporary.Selection
-	}
-	return proof, nil
 }
 
 func bindOwnedAttachedProviderVolume(plan attachedRawDiskPlan, node, provider object) (path, boot string, err error) {
@@ -117,49 +73,4 @@ func attachedTemporaryPoolRole(selection string) string {
 	default:
 		return ""
 	}
-}
-
-func blankAttachedDevice(device string, discovered []object) bool {
-	initial := 0
-	for _, volume := range discovered {
-		parent := text(volume, "spec", "parent_dev_path")
-		if parent == device || text(volume, "spec", "parent") == strings.TrimPrefix(device, "/dev/") {
-			return false
-		}
-		if text(volume, "spec", "dev_path") != device {
-			continue
-		}
-		if text(volume, "metadata", "type") != "DiscoveredVolumes.block.talos.dev" ||
-			text(volume, "spec", "type") != "disk" || !absentOrEmptyString(value(volume, "spec", "uuid")) ||
-			!absentOrEmptyString(value(volume, "spec", "label")) || value(volume, "spec", "filesystem_block_size") != nil ||
-			!absentOrEmptyString(value(volume, "spec", "partition_uuid")) {
-			return false
-		}
-		initial++
-	}
-	return initial == 1
-}
-
-func attachedRawVolumeConfig(proof attachedRawDiskProof) (object, error) {
-	rawID, validPrefix := strings.CutPrefix(proof.Path, providerDeviceLink)
-	id, parseErr := strconv.ParseInt(rawID, 10, 64)
-	sizeGiB := (proof.Size >> 30) - 2
-	validNode := inventoryTarget.MatchString(proof.Node.Name)
-	if proof.TemporarySelection != "" {
-		role := attachedTemporaryPoolRole(proof.TemporarySelection)
-		validNode = role != "" && kubeName.MatchString(proof.Node.Name) &&
-			strings.HasPrefix(proof.Node.Name, "autoscale-longhorn-"+role+"-")
-	}
-	if !validPrefix || parseErr != nil || id < 1 || strconv.FormatInt(id, 10) != rawID ||
-		!validNode || proof.Node.Namespace != "" || !isolationUID.MatchString(proof.Node.UID) ||
-		!isolationUID.MatchString(proof.BootID) || sizeGiB < 7 {
-		return nil, errAttachedRawDisk
-	}
-	match := fmt.Sprintf("!system_disk && %q in disk.symlinks", proof.Path)
-	size := strconv.FormatInt(sizeGiB, 10) + "GiB"
-	return object{
-		"apiVersion": "v1alpha1", "kind": "RawVolumeConfig", "name": "lh-attached-" + rawID,
-		"provisioning": object{"diskSelector": object{"match": match}, "minSize": size, "maxSize": size, "grow": false},
-		"encryption":   object{"provider": "luks2", "keys": []any{object{"slot": 0, "nodeID": object{}, "lockToState": true}}},
-	}, nil
 }

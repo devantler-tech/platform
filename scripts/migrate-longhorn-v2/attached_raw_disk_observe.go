@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/devantler-tech/platform/internal/longhorninventory"
@@ -18,11 +17,15 @@ type nativeAttachedDiskReader interface {
 // observeTemporaryAttachedRawDisk derives the host from the accepted recovery
 // pool. Repeat the native pool verification before returning the disk receipt.
 func (a temporaryV2Activation) observeTemporaryAttachedRawDisk(ctx context.Context, transport http.RoundTripper,
-	token, selection string, plan attachedRawDiskPlan) (longhorninventory.AttachedDiskReport, error) {
+	token, selection, digest string, plan attachedRawDiskPlan) (longhorninventory.AttachedDiskReport, error) {
 	var zero longhorninventory.AttachedDiskReport
-	if attachedTemporaryPoolRole(selection) == "" || plan.Temporary != nil ||
+	if attachedTemporaryPoolRole(selection) != "v1" || plan.Temporary != nil || plan.ServerID != 0 || plan.VolumeID != 0 ||
 		!validBenchmarkOwner(plan.Run, plan.Source) || !validBenchmarkOwner(a.owner, a.source) || plan.Run == a.owner {
 		return zero, errAttachedRawDisk
+	}
+	release, err := a.c.confirmAttachedV2Release(ctx, digest)
+	if err != nil {
+		return zero, err
 	}
 	storage, err := a.observeRecoveryStorage(ctx, nil)
 	if err != nil {
@@ -32,6 +35,15 @@ func (a temporaryV2Activation) observeTemporaryAttachedRawDisk(ctx context.Conte
 	if !present || binding.Selection != selection {
 		return zero, errAttachedRawDisk
 	}
+	server, valid := attachedVolumeProviderID(binding.ProviderID)
+	if !valid {
+		return zero, errAttachedRawDisk
+	}
+	plan.ServerID = server
+	plan.VolumeID, err = readOwnedAttachedVolume(ctx, transport, token, plan)
+	if err != nil {
+		return zero, err
+	}
 	plan.Temporary = &binding
 	report, err := observeOwnedAttachedRawDisk(ctx, a.c, a.reader, transport, token, a.source, binding.Name, plan)
 	if err != nil {
@@ -39,6 +51,14 @@ func (a temporaryV2Activation) observeTemporaryAttachedRawDisk(ctx context.Conte
 	}
 	current, err := a.observeRecoveryStorage(ctx, nil)
 	if err != nil || !recoveryJSONEqual(storage, current) {
+		return zero, errAttachedRawDisk
+	}
+	after, err := readOwnedAttachedVolume(ctx, transport, token, plan)
+	if err != nil || after != plan.VolumeID || sourceCurrent(ctx, a.c.run, a.source) != nil {
+		return zero, errAttachedRawDisk
+	}
+	latest, err := a.c.confirmAttachedV2Release(ctx, digest)
+	if err != nil || release != latest {
 		return zero, errAttachedRawDisk
 	}
 	return report, nil
@@ -66,9 +86,8 @@ func observeOwnedAttachedRawDisk(ctx context.Context, c client, factory inventor
 	if err != nil || text(node, "metadata", "name") != worker || !recoveryAttachedNodeMatches(plan, node) {
 		return zero, errAttachedRawDisk
 	}
-	provider, _ := strings.CutPrefix(text(node, "spec", "providerID"), "hcloud://")
-	serverID, err := strconv.ParseInt(provider, 10, 64)
-	if err != nil || serverID < 1 || plan.ServerID != 0 && plan.ServerID != serverID {
+	serverID, valid := attachedVolumeProviderID(text(node, "spec", "providerID"))
+	if !valid || plan.ServerID != 0 && plan.ServerID != serverID {
 		return zero, errAttachedRawDisk
 	}
 	plan.ServerID = serverID

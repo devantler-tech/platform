@@ -46,6 +46,8 @@ func main() {
 		authorization = authorizeTemporaryRecoveryObservation(os.Getenv, target)
 	case temporaryReserveObservation:
 		authorization = authorizeTemporaryReserveObservation(os.Getenv)
+	case observeAttachedV2Capacity:
+		_, authorization = authorizeAttachedV2Capacity(os.Getenv)
 	case temporaryReserveRegistrationOperation:
 		authorization = authorizeTemporaryReserveRegistration(os.Getenv)
 	case "benchmark-v1", "benchmark-v2":
@@ -1162,6 +1164,28 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("LONGHORN_V2_RETAINED_CAPACITY=VERIFIED usableExtentGiB=96 additionalFailureDomains=0 writes=0")
+		return
+	}
+	if operation == observeAttachedV2Capacity {
+		plan, err := authorizeAttachedV2Capacity(os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		observing, stop := context.WithTimeout(ctx, 20*time.Minute)
+		defer stop()
+		activation := temporaryV2Activation{
+			c:      client{run: attachedV2CapacityReadCommand, context: "admin@prod", inventoryPools: pools},
+			source: os.Getenv("LONGHORN_ATTACHED_DEVICE_SOURCE"), owner: os.Getenv("GITHUB_RUN_ID"), pools: pools,
+		}
+		report, err := activation.observeTemporaryAttachedRawDisk(observing, nil, os.Getenv("HCLOUD_TOKEN"), target,
+			os.Getenv("LONGHORN_ATTACHED_DEVICE_DIGEST"), plan)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Attached V2 capacity observation held:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("LONGHORN_V2_ATTACHED_DEVICE=OBSERVED bytes=%d sectorBytes=%d digest=%s writes=0\n",
+			report.SizeBytes, report.SectorSize, report.Digest)
 		return
 	}
 	if operation == temporaryReserveRegistrationOperation {

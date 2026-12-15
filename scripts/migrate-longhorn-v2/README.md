@@ -556,6 +556,18 @@ reviewed storage and workflow inputs match. The workflow authenticates the
 active production artifact and records both revisions with the read result.
 Registration has its own confirmation, current-main gate and native checks.
 
+For an approved manually attached blank Hetzner disk, select
+`observe-attached-v2-capacity` and the enrolled `temporary-v1-1` or
+`temporary-v1-2` worker. Use
+`observe-attached-v2-capacity:<worker>:<completed run>:<source SHA>:<provider GB>`.
+The provider volume's attachment-run and attachment-source labels must match
+that run and source. The observer resolves the handle from those labels and the
+accepted worker, excludes all source CSI volumes, and checks the same native
+device before and after the provider and Kubernetes reads. Its report contains
+geometry and a digest. The read does not purchase, attach, format or register
+any device. Capacity admission and application performance require their own
+protected checks.
+
 Filesystem and CSI recovery probes follow separately under platform#5809.
 They must verify restored bytes, persistence after reattachment and owned scratch
 cleanup before any application cutover. This activation operation has no data
