@@ -16,32 +16,49 @@ type cnpgStorageEnvironment struct {
 }
 
 // Confirm the archived identity against an already qualified live environment.
-// The original pool bindings stay in place when the proven reserve is added.
+// The original pool bindings stay in place when proven capacity is added.
 func recoveryStoragePreservesArchive(qualified, archived cnpgStorageEnvironment) bool {
 	if recoveryJSONEqual(qualified, archived) {
 		return true
 	}
 	if qualified.Activation != archived.Activation || !recoveryJSONEqual(qualified.Targets, archived.Targets) ||
-		len(archived.Disks) != 3 || len(qualified.Disks) != 4 {
+		len(archived.Disks) < len(temporaryV2Selections) || len(qualified.Disks) < len(archived.Disks) ||
+		len(qualified.Disks) > 2*len(temporaryV2Selections) {
 		return false
 	}
 	for _, disk := range archived.Disks {
-		if disk.DiskName != "" || !slices.Contains(qualified.Disks, disk) {
+		if !slices.Contains(qualified.Disks, disk) {
 			return false
 		}
 	}
-	for _, reserve := range qualified.Disks {
-		if reserve.DiskName != "longhorn-v2-retained" {
+	primaries := make(map[string]cnpgRecoveryDiskBinding)
+	seenUUID := make(map[string]bool)
+	seenLayout := make(map[[2]string]bool)
+	for _, disk := range qualified.Disks {
+		layout := [2]string{disk.Selection, disk.DiskName}
+		if disk.DiskUUID == "" || seenUUID[disk.DiskUUID] || seenLayout[layout] {
+			return false
+		}
+		seenUUID[disk.DiskUUID], seenLayout[layout] = true, true
+		if disk.DiskName == "" {
+			if !slices.Contains(temporaryV2Selections[:], disk.Selection) || !slices.Contains(archived.Disks, disk) {
+				return false
+			}
+			primaries[disk.Selection] = disk
+		}
+	}
+	if len(primaries) != len(temporaryV2Selections) {
+		return false
+	}
+	for _, disk := range qualified.Disks {
+		if disk.DiskName == "" {
 			continue
 		}
-		return reserve.Selection == temporaryReserveSelection && reserve.DiskUUID != "" &&
-			!slices.ContainsFunc(archived.Disks, func(disk cnpgRecoveryDiskBinding) bool { return disk.DiskUUID == reserve.DiskUUID }) &&
-			slices.ContainsFunc(archived.Disks, func(disk cnpgRecoveryDiskBinding) bool {
-				return disk.Selection == reserve.Selection && disk.Node == reserve.Node &&
-					disk.NodeUID == reserve.NodeUID && disk.InstanceManager == reserve.InstanceManager
-			})
+		if _, _, valid := recoveryAdditionalDiskLayout(disk); !valid || !recoveryDiskSharesDomain(disk, primaries[disk.Selection]) {
+			return false
+		}
 	}
-	return false
+	return true
 }
 
 // recoveryStorage qualifies registered disks while healthy V2 volumes coexist with retained V1 data.
