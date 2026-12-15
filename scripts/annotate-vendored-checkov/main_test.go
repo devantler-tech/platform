@@ -91,13 +91,21 @@ func checkovFindingsFixture(t *testing.T, bundle, omittedCheck string) string {
 		})
 	}
 
+	return reportFixture(t, "kubernetes", 0, failedChecks)
+}
+
+func reportFixture(t *testing.T, framework string, parsingErrors int, failedChecks []map[string]any) string {
+	t.Helper()
+	if failedChecks == nil {
+		failedChecks = []map[string]any{}
+	}
 	report := map[string]any{
-		"check_type": "kubernetes",
+		"check_type": framework,
 		"results": map[string]any{
 			"failed_checks": failedChecks,
 		},
 		"summary": map[string]any{
-			"parsing_errors": 0,
+			"parsing_errors": parsingErrors,
 			"failed":         len(failedChecks),
 		},
 	}
@@ -428,123 +436,54 @@ func TestFindingsValidationRejectsChangedResourceFingerprint(t *testing.T) {
 	}
 }
 
+func requireReportRejection(t *testing.T, report, framework, diagnostic string) {
+	t.Helper()
+	_, stderr, err := runAnnotator(t, "cdi", report, "--validate-report", "--framework", framework)
+	if err == nil {
+		t.Fatalf("validator accepted the report, want %q", diagnostic)
+	}
+	if !strings.Contains(stderr, diagnostic) {
+		t.Fatalf("stderr = %q, want %q", stderr, diagnostic)
+	}
+}
+
 func TestCheckovReportValidationRejectsParsingErrors(t *testing.T) {
 	t.Parallel()
 
-	report := map[string]any{
-		"check_type": "kubernetes",
-		"results": map[string]any{
-			"failed_checks": []any{},
-		},
-		"summary": map[string]any{
-			"parsing_errors": 1,
-			"failed":         0,
-		},
-	}
-	encoded, err := json.Marshal(report)
-	if err != nil {
-		t.Fatalf("encode Checkov fixture: %v", err)
-	}
-
-	_, stderr, err := runAnnotator(
-		t,
-		"cdi",
-		string(encoded),
-		"--validate-report",
-		"--framework",
-		"kubernetes",
-	)
-	if err == nil {
-		t.Fatal("validator accepted a Checkov report with parsing errors")
-	}
-	if !strings.Contains(stderr, "reported 1 parsing error") {
-		t.Fatalf("stderr did not name the parsing error count: %q", stderr)
-	}
+	report := reportFixture(t, "kubernetes", 1, nil)
+	requireReportRejection(t, report, "kubernetes", "reported 1 parsing error")
 }
 
 func TestCheckovReportValidationRequiresExpectedFramework(t *testing.T) {
 	t.Parallel()
 
-	report := map[string]any{
-		"check_type": "kubernetes",
-		"results": map[string]any{
-			"failed_checks": []any{},
-		},
-		"summary": map[string]any{
-			"parsing_errors": 0,
-			"failed":         0,
-		},
-	}
-	encoded, err := json.Marshal(report)
-	if err != nil {
-		t.Fatalf("encode Checkov fixture: %v", err)
-	}
-
-	_, stderr, err := runAnnotator(
-		t,
-		"cdi",
-		string(encoded),
-		"--validate-report",
-		"--framework",
-		"secrets",
-	)
-	if err == nil {
-		t.Fatal("validator accepted a report from the wrong Checkov framework")
-	}
-	if !strings.Contains(stderr, "expected exactly one secrets report") {
-		t.Fatalf("stderr did not name the missing framework: %q", stderr)
-	}
+	report := reportFixture(t, "kubernetes", 0, nil)
+	requireReportRejection(t, report, "secrets", "expected exactly one secrets report")
 }
 
 func TestCheckovReportValidationRejectsEmptySecretsSummary(t *testing.T) {
 	t.Parallel()
 
 	report := `{"passed":0,"failed":0,"skipped":0,"parsing_errors":0,"resource_count":0,"checkov_version":"3.3.2"}`
-	_, stderr, err := runAnnotator(
-		t,
-		"cdi",
-		report,
-		"--validate-report",
-		"--framework",
-		"secrets",
-	)
-	if err == nil {
-		t.Fatal("validator accepted a framework-less empty secrets summary")
-	}
-	if !strings.Contains(stderr, "expected exactly one secrets report") {
-		t.Fatalf("stderr did not require explicit secrets report identity: %q", stderr)
-	}
+	requireReportRejection(t, report, "secrets", "expected exactly one secrets report")
 }
 
 func TestCheckovReportValidationAcceptsExactSecretsCanary(t *testing.T) {
 	t.Parallel()
 
-	report := map[string]any{
-		"check_type": "secrets",
-		"results": map[string]any{
-			"failed_checks": []map[string]any{{
-				"check_id":  "CKV_SECRET_2",
-				"file_path": "/tmp/checkov-secrets-canary.txt",
-				"code_block": [][]any{{
-					1,
-					"aws_access_key_id: AKIAQ**********\n",
-				}},
-			}},
-		},
-		"summary": map[string]any{
-			"parsing_errors": 0,
-			"failed":         1,
-		},
-	}
-	encoded, err := json.Marshal(report)
-	if err != nil {
-		t.Fatalf("encode Checkov fixture: %v", err)
-	}
+	report := reportFixture(t, "secrets", 0, []map[string]any{{
+		"check_id":  "CKV_SECRET_2",
+		"file_path": "/tmp/checkov-secrets-canary.txt",
+		"code_block": [][]any{{
+			1,
+			"aws_access_key_id: AKIAQ**********\n",
+		}},
+	}})
 
 	_, stderr, err := runAnnotator(
 		t,
 		"cdi",
-		string(encoded),
+		report,
 		"--validate-report",
 		"--framework",
 		"secrets",
@@ -576,57 +515,17 @@ func TestCheckovReportValidationRejectsFrameworklessKubernetesSummary(t *testing
 	t.Parallel()
 
 	report := `{"passed":0,"failed":0,"skipped":0,"parsing_errors":0,"resource_count":0,"checkov_version":"3.3.2"}`
-	_, stderr, err := runAnnotator(
-		t,
-		"cdi",
-		report,
-		"--validate-report",
-		"--framework",
-		"kubernetes",
-	)
-	if err == nil {
-		t.Fatal("validator treated a framework-less summary as proof of a Kubernetes scan")
-	}
-	if !strings.Contains(stderr, "expected exactly one kubernetes report") {
-		t.Fatalf("stderr did not require explicit Kubernetes report identity: %q", stderr)
-	}
+	requireReportRejection(t, report, "kubernetes", "expected exactly one kubernetes report")
 }
 
 func TestCheckovReportValidationRejectsSoftFailedFindings(t *testing.T) {
 	t.Parallel()
 
-	report := map[string]any{
-		"check_type": "kubernetes",
-		"results": map[string]any{
-			"failed_checks": []map[string]string{{
-				"check_id": "CKV_K8S_99",
-				"resource": "Deployment.default.new-upstream-risk",
-			}},
-		},
-		"summary": map[string]any{
-			"parsing_errors": 0,
-			"failed":         1,
-		},
-	}
-	encoded, err := json.Marshal(report)
-	if err != nil {
-		t.Fatalf("encode Checkov fixture: %v", err)
-	}
-
-	_, stderr, err := runAnnotator(
-		t,
-		"cdi",
-		string(encoded),
-		"--validate-report",
-		"--framework",
-		"kubernetes",
-	)
-	if err == nil {
-		t.Fatal("validator accepted undispositioned findings from a soft-failed Checkov run")
-	}
-	if !strings.Contains(stderr, "reported 1 failed check") {
-		t.Fatalf("stderr did not name the failed-check count: %q", stderr)
-	}
+	report := reportFixture(t, "kubernetes", 0, []map[string]any{{
+		"check_id": "CKV_K8S_99",
+		"resource": "Deployment.default.new-upstream-risk",
+	}})
+	requireReportRejection(t, report, "kubernetes", "reported 1 failed check")
 }
 
 func TestSourceValidationRejectsUpstreamCheckovSuppressions(t *testing.T) {
@@ -831,15 +730,20 @@ func TestAnnotatedValidationAcceptsOnlyConfiguredDispositions(t *testing.T) {
 	}
 }
 
-func TestPinnedSourceValidationAcceptsAnnotatedExactSource(t *testing.T) {
-	t.Parallel()
-
+func annotatedCDIFixture(t *testing.T) (string, string) {
+	t.Helper()
 	input := cdiOperatorBundleFixture()
 	annotated, err := annotateBundle(input, bundleTargets["cdi"])
 	if err != nil {
 		t.Fatalf("annotate fixture: %v", err)
 	}
-	expectedSHA256 := fmt.Sprintf("%x", sha256.Sum256([]byte(input)))
+	return annotated, fmt.Sprintf("%x", sha256.Sum256([]byte(input)))
+}
+
+func TestPinnedSourceValidationAcceptsAnnotatedExactSource(t *testing.T) {
+	t.Parallel()
+
+	annotated, expectedSHA256 := annotatedCDIFixture(t)
 	if err := validatePinnedSource(
 		[]byte(annotated),
 		bundleTargets["cdi"],
@@ -969,12 +873,7 @@ items:
 func TestPinnedSourceValidationRejectsNonAnnotationChange(t *testing.T) {
 	t.Parallel()
 
-	input := cdiOperatorBundleFixture()
-	annotated, err := annotateBundle(input, bundleTargets["cdi"])
-	if err != nil {
-		t.Fatalf("annotate fixture: %v", err)
-	}
-	expectedSHA256 := fmt.Sprintf("%x", sha256.Sum256([]byte(input)))
+	annotated, expectedSHA256 := annotatedCDIFixture(t)
 	annotated = strings.Replace(
 		annotated,
 		"quay.io/kubevirt/cdi-operator:v1.65.0",

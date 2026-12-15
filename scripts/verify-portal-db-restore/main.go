@@ -20,6 +20,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/devantler-tech/platform/internal/restoreproof"
 )
 
 type object = map[string]any
@@ -81,29 +83,10 @@ const (
 	liveService      = "business-site-portal-db-rw.business-site.svc.cluster.local"
 )
 
-func value(o object, path ...string) any {
-	var v any = o
-	for _, key := range path {
-		m, ok := v.(map[string]any)
-		if !ok {
-			return nil
-		}
-		v = m[key]
-	}
-	return v
-}
-func str(o object, path ...string) string { v, _ := value(o, path...).(string); return v }
-func number(o object, path ...string) int { v, _ := value(o, path...).(float64); return int(v) }
-func ready(o object, kind string) bool {
-	conditions, _ := value(o, "status", "conditions").([]any)
-	for _, item := range conditions {
-		c, _ := item.(map[string]any)
-		if c["type"] == kind && c["status"] == "True" {
-			return true
-		}
-	}
-	return false
-}
+func value(o object, path ...string) any  { return restoreproof.Value(o, path...) }
+func str(o object, path ...string) string { return restoreproof.String(o, path...) }
+func number(o object, path ...string) int { return restoreproof.Number(o, path...) }
+func ready(o object, kind string) bool    { return restoreproof.Ready(o, kind) }
 func credentialRefs(name string) object {
 	refs := object{}
 	for field, key := range map[string]string{"accessKeyId": "ACCESS_KEY_ID", "secretAccessKey": "SECRET_ACCESS_KEY", "region": "REGION"} {
