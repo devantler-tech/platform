@@ -431,7 +431,8 @@ done
 [[ "$(upstream_post /repos/devantler-tech/platform/forks '{"organization":"devantler-tech"}')" == 403 ]] ||
   fail 'the route forks a devantler-tech repository'
 # A pull request's head is exactly one devantler-tech branch, spelled without escapes, as the body's
-# first and so top-level key. Most refused bodies lead with head to test its value; the last two test its place.
+# first and so top-level key, and the body converts no existing issue. Most refused bodies lead with
+# head to test its value; the last two test its place.
 for body in '{"head":"devantler:fix-1","title":"Fix","base":"main"}' '{"head":"other:fix-1","title":"Fix","base":"main"}' \
   '{"head":"fix-1","title":"Fix","base":"main"}' '{"title":"Fix","base":"main"}' \
   '{"head":"devantler-tech:fix-1","head":"other:fix-1","base":"main"}' \
@@ -444,13 +445,16 @@ for body in '{"head":"devantler:fix-1","title":"Fix","base":"main"}' '{"head":"o
   '{"head":"devantler-tech:fix-1","extra":{"head":"devantler-tech:fix-2"},"base":"main"}' \
   '{"head":"devantler-tech:fix\/1","base":"main"}' \
   '{"head":["devantler-tech:fix-1"],"base":"main"}' \
+  '{"head":"devantler-tech:fix-1","base":"main","issue":1}' \
   '{"title":"Fix","extra":{"head":"devantler-tech:fix-1"},"base":"main"}' \
   '{"title":"Fix","head":"devantler-tech:fix-1","base":"main"}'; do
   status="$(upstream_post /repos/kagent-dev/kagent/pulls "${body}")"
   [[ "${status}" == 403 ]] || fail "a pull request from outside devantler-tech got ${status}, not a refusal: ${body}"
 done
-# An issue decides nothing: labels, assignees, a milestone and a type are refused, however spelled.
+# An issue decides nothing: labels, assignees, a milestone, a type and a parent issue are refused,
+# however spelled.
 for body in '{"title":"Bug","labels":["bug"]}' '{"title":"Bug","assignees":["someone"]}' \
+  '{"title":"Bug","parent_issue_id":1}' \
   '{"title":"Bug","assignee":"someone"}' '{"title":"Bug","milestone":1}' '{"title":"Bug","type":"Bug"}' \
   '{"title":"Bug", "labels" : ["bug"]}' '{"title":"Bug","l\u0061bels":["bug"]}'; do
   status="$(upstream_post /repos/kagent-dev/kagent/issues "${body}")"

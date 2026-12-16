@@ -122,10 +122,16 @@ The flow keeps the PAT off every Git write:
    plain string without escapes, so the checked `head` is the top-level one GitHub
    reads. With jq, write it as `{head: $h, base: $b, title: $t, body: $d}`. Any
    other `head` key, nested or not, is refused, as are
-   `head_repo` and any `\u` escape in the body.
+   `head_repo`, an `issue` number (GitHub would turn that existing issue into the
+   pull request) and any `\u` escape in the body.
    Build bodies with `jq`, which writes ordinary text as it is, without `\u` escapes.
-   An issue's body may not set `labels`, `assignees`, `assignee`, `milestone` or
-   `type`, which GitHub would otherwise apply as the maintainer when it creates the issue.
+   An issue's body may not set `labels`, `assignees`, `assignee`, `milestone`,
+   `type` or `parent_issue_id`, which GitHub would otherwise apply as the maintainer
+   when it creates the issue.
+
+The route does not check attribution. Each upstream project's own policy on AI
+assistance decides how a contribution is attributed, so that is the Agent's job,
+not a property of this proxy.
 
 Reviews, merges, edits, labels and every other call on an upstream repository are
 refused, so the route can propose a change but never decide one.

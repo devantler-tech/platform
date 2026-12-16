@@ -42,9 +42,10 @@ data:
     create your branch on the devantler-tech fork and commit to it with
     createCommitOnBranch as Botantler, like every other commit, then
     `POST /repos/<upstream>/pulls` with a body whose first key is `head`, set to
-    `devantler-tech:<branch>` (jq: `{head: $h, base: $b, title: $t, body: $d}`).
-    `POST /repos/<upstream>/issues` (without labels, assignees, a milestone or a
-    type), `.../issues/<number>/comments` and
+    `devantler-tech:<branch>` (jq: `{head: $h, base: $b, title: $t, body: $d}`)
+    and no `issue` number.
+    `POST /repos/<upstream>/issues` (without labels, assignees, a milestone, a
+    type or a parent issue), `.../issues/<number>/comments` and
     `.../pulls/<number>/comments/<id>/replies` also pass. Build every body with jq.
     Reviews, merges, edits and other calls are refused. To reach another
     repository, open a platform pull request that adds it to the allowlist

@@ -386,10 +386,13 @@ data:
                               -- nested or with an escaped value, is refused rather than
                               -- skipped. A key spelled with a \u escape would be a `head` this
                               -- count cannot see, so no \u escape is accepted at all, and the
-                              -- head must be a plain string with no escape in it.
+                              -- head must be a plain string with no escape in it. The body
+                              -- names no `issue`: GitHub would turn that existing issue,
+                              -- someone else's, into the pull request.
                               local function upstream_pull(payload)
                                 if string.find(payload, "\\u", 1, true) or
-                                  string.find(payload, '"head_repo"', 1, true) then
+                                  string.find(payload, '"head_repo"', 1, true) or
+                                  string.find(payload, '"issue"%s*:') then
                                   return false
                                 end
                                 local heads = 0
@@ -402,14 +405,15 @@ data:
                               end
 
                               -- An issue proposes a change and decides nothing, so its body
-                              -- sets no labels, assignees, milestone or type, which GitHub
-                              -- would apply as the maintainer. No \u escape is accepted, so
-                              -- none of those keys can be spelled in a way this cannot see.
+                              -- sets no labels, assignees, milestone, type or parent issue,
+                              -- which GitHub would apply as the maintainer. No \u escape is
+                              -- accepted, so none of those keys can be spelled in a way this
+                              -- cannot see.
                               local function upstream_issue(payload)
                                 if string.find(payload, "\\u", 1, true) then
                                   return false
                                 end
-                                for _, key in ipairs({"labels", "assignees", "assignee", "milestone", "type"}) do
+                                for _, key in ipairs({"labels", "assignees", "assignee", "milestone", "type", "parent_issue_id"}) do
                                   if string.find(payload, '"' .. key .. '"%s*:') then
                                     return false
                                   end
