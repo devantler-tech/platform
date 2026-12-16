@@ -10,7 +10,7 @@ variable or a file, and the output holds verdicts only. The maintainer stores
 the credential in this item using the hidden password prompt:
 
 ```sh
-security add-generic-password -U -s devantler-tech-agent-mail -a <the agents' address> -w
+security add-generic-password -U -s devantler-tech-agent-mail -a agents@devantler.tech -w
 ```
 
 With GitHub sign-in activated, use an app password issued for the agent account.
