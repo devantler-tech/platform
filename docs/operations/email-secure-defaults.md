@@ -338,6 +338,17 @@ SMTP recipient restrictions still apply. The maintainer saves the generated
 secret in the [agent mail Keychain item](../../scripts/verify-agent-mail/README.md).
 The ordinary directory password stays in OpenBao for recovery of the local setup.
 
+For a managed rotation, the protected staging runner can call
+`scripts/stage-agent-mail-custody.sh` with its approved loopback OpenBao tunnel,
+the projected staging identity token, and the private memory-backed directory.
+The directory holds `agent-rotation-approval.json` from the verified host
+request and `agent-rotation-receipt.json` from Stalwart. The approval binds
+the rotation, native account and predecessor IDs, current custody version,
+and SHA-256 digest of the host's public recipient. The staging identity can
+create a pending record and confirm the exact readback. The enrolled host and
+the separately approved promotion must verify the same pending generation
+before the predecessor can retire.
+
 Require a pass from `go run ./scripts/verify-agent-mail -require-app-password`
 before and after activating GitHub sign-in. It checks allowed authenticated
 submission and rejected recipients and senders without sending a message. After
