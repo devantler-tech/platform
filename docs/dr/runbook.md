@@ -605,6 +605,40 @@ kubectl -n openbao exec openbao-0 -- \
 
 ---
 
+## Replace the Hetzner Cloud token
+
+Two sources write the `kube-system/hcloud` Secret: KSail from `HCLOUD_TOKEN`
+when it installs the cloud controller and the CSI driver, and Flux from
+`hcloud_token` in `k8s/clusters/prod/bootstrap/secret.enc.yaml`. The
+`seed-hcloud` PushSecret copies the SOPS value to OpenBao every hour. The cloud
+controller, the CSI controller and the cluster autoscaler read the token when
+their containers start, so they keep the previous token until they restart.
+
+1. In the Hetzner Cloud console, create a Read & Write API token for the
+   project. Keep the previous token until step 5.
+2. With the new token on the clipboard, set both sources without putting it on
+   a command line, then open the SOPS change as a pull request:
+
+   ```bash
+   pbpaste | tr -d '\n' | gh secret set HCLOUD_TOKEN --env prod --repo devantler-tech/platform
+   pbpaste | tr -d '\n' | jq -Rs . |
+     sops set --value-stdin k8s/clusters/prod/bootstrap/secret.enc.yaml '["stringData"]["hcloud_token"]'
+   ```
+
+3. Merge it. Its deploy writes the new token to the Secret.
+4. Outside 01:30–05:45 UTC, dispatch **Restart Hetzner Token Users** with
+   `observe-hetzner-token-users`. It refuses with `stage=token` until the
+   in-cluster token equals `HCLOUD_TOKEN`; it compares them without printing
+   either. Then dispatch `restart-hetzner-token-users`. It restarts the three
+   Deployments one at a time, proves the Secret still held `HCLOUD_TOKEN`, and
+   reports `HETZNER_TOKEN_USERS=RESTARTED` once no restarted pod logs an
+   authentication failure.
+5. Delete the previous token in the console. A few minutes later, dispatch
+   `observe-hetzner-token-users` again: `HETZNER_TOKEN_USERS=OBSERVED` shows
+   that no current pod has logged an authentication failure since it started.
+
+---
+
 ## Encryption-at-rest verification
 
 Run after any node replacement to confirm secrets are still ciphertext on
@@ -664,7 +698,7 @@ kubectl -n kube-system get cm cluster-autoscaler-status -o yaml
 Common causes:
 - Pool `maxSize` reached — increase `max` under the relevant pool in `ksail.prod.yaml`, then run
   `./scripts/run-ksail-prod.sh cluster update`
-- `HCLOUD_TOKEN` expired — rotate in SOPS secrets and GitHub environment secrets
+- `HCLOUD_TOKEN` expired — see [Replace the Hetzner Cloud token](#replace-the-hetzner-cloud-token)
 
 ### Orphaned autoscaler nodes after cluster delete
 
