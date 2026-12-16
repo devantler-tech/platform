@@ -25,14 +25,36 @@ go run ./scripts/verify-agent-mail -require-app-password
 Omit that flag when verifying an installation still using the local directory
 and its ordinary password.
 
-For a protected rotation, pipe the handoff directly into
-`go run ./scripts/verify-agent-mail -install-app-password` on the agent host.
-The handoff has three lines in order. Supply the fresh random rotation ID as
-32 lowercase hex digits, the preceding credential verifier, and the replacement
-app password. Prepare the verifier with `-fingerprint-predecessor <rotation>`
-on the agent host. It derives a rotation-specific PBKDF2 verifier from the
-existing Keychain credential. Keep the handoff out of terminal output,
-command arguments, environment variables and files.
+Use `-fingerprint-predecessor <rotation>` with the fresh random rotation ID
+to prepare the rotation-specific PBKDF2 verifier from the existing Keychain
+credential. Include it only in the private approval on the Mac.
+
+For a protected rotation, run `go run ./scripts/verify-agent-mail
+-install-signed-handoff <handoff-directory> -rotation-approval <local-approval>`
+on the agent host. Pass the ephemeral post-quantum Age private identity on
+standard input, followed on the next line by a temporary Ed25519 signing seed
+as 64 lowercase hex digits. The private handoff directory contains `handoff.age` and
+`handoff.sigstore.json`. Keep the local approval from the authorized request
+and dispatch as a separate input. Use `-print-receipt-key-fingerprint` with
+only the seed on standard input to derive the public fingerprint for approval.
+
+The host verifies the exact GitHub Actions workflow and source revision before
+opening the handoff. It requires the approval to match the host recipient, the
+approved producer run and the pending record. The installer uses the locally
+approved verifier to check the previous credential. Capture the signed JSON receipt
+through the protected handoff channel. The host emits it after successful
+SMTP checks and Keychain readback. The promotion workflow calls
+`-verify-install-receipt <approved-pending-record>` with the receipt on
+standard input. Build that private expectation from the approved host and
+the exact pending record, including its replacement password, before the
+version-guarded promotion. The receipt carries only a rotation-bound
+credential verifier.
+
+The direct `-install-app-password` operator path accepts three lines on
+standard input. Supply the 32-digit lowercase hexadecimal rotation ID, the
+preceding credential verifier, and the replacement app password. Keep
+plaintext credentials out of terminal output, command arguments, environment
+variables and files.
 
 The command tests all six submission controls before changing the existing
 agent item in the default macOS Keychain. It prints a receipt for the rotation
