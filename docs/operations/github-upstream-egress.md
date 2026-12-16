@@ -117,11 +117,15 @@ The flow keeps the PAT off every Git write:
 2. As Botantler, create the branch on `devantler-tech/<fork>` and add its commits
    with GraphQL `createCommitOnBranch`, like every other commit, so GitHub signs
    them. Never push commits with Git.
-3. Open the issue or pull request through the route. A pull request's `head` must
-   be exactly one `devantler-tech:<branch>`, as a plain string without escapes.
-   Every `head` key counts, nested or not, so a second one is refused, as are
+3. Open the issue or pull request through the route. A pull request's body must
+   start with its `head` key, set to exactly one `devantler-tech:<branch>` as a
+   plain string without escapes, so the checked `head` is the top-level one GitHub
+   reads. With jq, write it as `{head: $h, base: $b, title: $t, body: $d}`. Any
+   other `head` key, nested or not, is refused, as are
    `head_repo` and any `\u` escape in the body.
    Build bodies with `jq`, which writes ordinary text as it is, without `\u` escapes.
+   An issue's body may not set `labels`, `assignees`, `assignee`, `milestone` or
+   `type`, which GitHub would otherwise apply as the maintainer when it creates the issue.
 
 Reviews, merges, edits, labels and every other call on an upstream repository are
 refused, so the route can propose a change but never decide one.
