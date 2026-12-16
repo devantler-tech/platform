@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 )
 
-const installReceiptFormat = "agent-mail-install-receipt-v1"
+const (
+	installReceiptFormat      = "agent-mail-install-receipt-v1"
+	replacementReceiptPurpose = "agent-mail-replacement-receipt-v1"
+)
 
 type installReceiptFacts struct {
 	Rotation        string `json:"rotation"`
@@ -27,11 +31,18 @@ type installReceiptFacts struct {
 type installReceiptExpectation struct {
 	installReceiptFacts
 	ReceiptKeySHA256 string `json:"receiptKeySha256"`
+	replacementProof string
 }
 
 type installReceiptPayload struct {
 	installReceiptFacts
-	Format string `json:"format"`
+	Format           string `json:"format"`
+	ReplacementProof string `json:"replacementProof"`
+}
+
+type installReceiptVerificationInput struct {
+	installReceiptExpectation
+	ReplacementPassword string `json:"replacementPassword"`
 }
 
 type signedInstallReceipt struct {
@@ -81,7 +92,11 @@ func emitInstallReceipt(out io.Writer, staged signedAgentCredential, key ed25519
 		Replacement: staged.Replacement, CurrentVersion: staged.CurrentVersion, PendingVersion: staged.PendingVersion,
 		RecipientSHA256: staged.RecipientSHA256, ProducerSHA: staged.ProducerSHA, ProducerRun: staged.ProducerRun,
 	}
-	payload, err := json.Marshal(installReceiptPayload{installReceiptFacts: facts, Format: installReceiptFormat})
+	proof, err := rotationCredentialFingerprint(staged.Rotation, staged.Password, replacementReceiptPurpose)
+	if err != nil {
+		return errHandoff
+	}
+	payload, err := json.Marshal(installReceiptPayload{installReceiptFacts: facts, Format: installReceiptFormat, ReplacementProof: proof})
 	if err != nil {
 		return errHandoff
 	}
@@ -92,7 +107,7 @@ func emitInstallReceipt(out io.Writer, staged signedAgentCredential, key ed25519
 
 func verifyInstallReceipt(expected installReceiptExpectation, raw []byte) error {
 	var receipt signedInstallReceipt
-	if !expected.valid() || decodeHandoff(raw, &receipt) != nil ||
+	if !expected.valid() || !fingerprintPattern.MatchString(expected.replacementProof) || decodeHandoff(raw, &receipt) != nil ||
 		len(receipt.PublicKey) != ed25519.PublicKeySize || len(receipt.Signature) != ed25519.SignatureSize ||
 		receiptKeyFingerprint(receipt.PublicKey) != expected.ReceiptKeySHA256 ||
 		!ed25519.Verify(receipt.PublicKey, receipt.Payload, receipt.Signature) {
@@ -100,7 +115,8 @@ func verifyInstallReceipt(expected installReceiptExpectation, raw []byte) error 
 	}
 	payload := installReceiptPayload{installReceiptFacts: installReceiptFacts{CurrentVersion: -1}}
 	if decodeHandoff(receipt.Payload, &payload) != nil || payload.Format != installReceiptFormat ||
-		payload.installReceiptFacts != expected.installReceiptFacts {
+		payload.installReceiptFacts != expected.installReceiptFacts ||
+		subtle.ConstantTimeCompare([]byte(payload.ReplacementProof), []byte(expected.replacementProof)) != 1 {
 		return errHandoff
 	}
 	return nil
@@ -115,14 +131,22 @@ func (e installReceiptExpectation) valid() bool {
 }
 
 func verifyInstallReceiptCommand(expectedFile string, in io.Reader, out io.Writer) int {
-	expected := installReceiptExpectation{installReceiptFacts: installReceiptFacts{CurrentVersion: -1}}
+	input := installReceiptVerificationInput{
+		installReceiptExpectation: installReceiptExpectation{installReceiptFacts: installReceiptFacts{CurrentVersion: -1}},
+	}
 	raw, err := readHandoffFile(expectedFile, 4096)
-	if err != nil || decodeHandoff(raw, &expected) != nil || !expected.valid() {
+	defer clear(raw)
+	if err != nil || decodeHandoff(raw, &input) != nil || !input.valid() || !appPasswordPattern.MatchString(input.ReplacementPassword) {
 		_, _ = fmt.Fprintln(out, "AGENT_MAIL_RECEIPT=UNVERIFIED stage=expectation")
 		return 2
 	}
-	raw, err = readHandoff(in, 8192)
-	if err != nil || verifyInstallReceipt(expected, raw) != nil {
+	input.replacementProof, err = rotationCredentialFingerprint(input.Rotation, input.ReplacementPassword, replacementReceiptPurpose)
+	if err != nil {
+		_, _ = fmt.Fprintln(out, "AGENT_MAIL_RECEIPT=UNVERIFIED stage=expectation")
+		return 2
+	}
+	receipt, err := readHandoff(in, 8192)
+	if err != nil || verifyInstallReceipt(input.installReceiptExpectation, receipt) != nil {
 		_, _ = fmt.Fprintln(out, "AGENT_MAIL_RECEIPT=UNVERIFIED stage=signature-or-binding")
 		return 2
 	}

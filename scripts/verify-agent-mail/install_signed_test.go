@@ -209,6 +209,10 @@ func TestSignedHandoffIsBoundBeforeInstalling(t *testing.T) {
 				t.Fatal("the refusal did not identify the failing stage")
 			}
 			if tt.refusal == "" {
+				replacementProof, err := rotationCredentialFingerprint(approval.Rotation, staged.Password, replacementReceiptPurpose)
+				if err != nil {
+					t.Fatal(err)
+				}
 				expectation := installReceiptExpectation{
 					installReceiptFacts: installReceiptFacts{
 						Rotation: approval.Rotation, Account: "agent", Predecessor: "old1", Replacement: "new1",
@@ -216,6 +220,7 @@ func TestSignedHandoffIsBoundBeforeInstalling(t *testing.T) {
 						ProducerSHA: approval.ProducerSHA, ProducerRun: approval.ProducerRun,
 					},
 					ReceiptKeySHA256: approval.ReceiptKeySHA256,
+					replacementProof: replacementProof,
 				}
 				if verifyInstallReceipt(expectation, result.Bytes()) != nil {
 					t.Fatal("the installer did not produce an authenticated receipt for the exact pending record")

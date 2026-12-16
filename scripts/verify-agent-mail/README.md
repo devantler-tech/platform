@@ -45,8 +45,10 @@ then does it invoke the normal installer. Capture the signed JSON receipt
 through the protected handoff channel. The host emits it after successful
 SMTP checks and Keychain readback. The promotion workflow calls
 `-verify-install-receipt <approved-pending-record>` with the receipt on
-standard input. Build that expectation from the approved host and active
-pending record before the version-guarded promotion.
+standard input. Build that private expectation from the approved host and
+the exact pending record, including its replacement password, before the
+version-guarded promotion. The receipt carries only a rotation-bound
+credential verifier.
 
 The direct `-install-app-password` operator path accepts three lines on
 standard input. Supply the 32-digit lowercase hexadecimal rotation ID, the

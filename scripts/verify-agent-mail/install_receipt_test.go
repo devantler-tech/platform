@@ -37,6 +37,10 @@ func TestProtectedReceiptVerifierPinsHostAndPendingRecord(t *testing.T) {
 		},
 		ReceiptKeySHA256: receiptKeyFingerprint(key.Public().(ed25519.PublicKey)),
 	}
+	expected.replacementProof, err = rotationCredentialFingerprint(staged.Rotation, staged.Password, replacementReceiptPurpose)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var fingerprint bytes.Buffer
 	if printReceiptKeyFingerprint(strings.NewReader(seed+"\n"), &fingerprint) != 0 ||
 		fingerprint.String() != expected.ReceiptKeySHA256+"\n" {
@@ -52,7 +56,8 @@ func TestProtectedReceiptVerifierPinsHostAndPendingRecord(t *testing.T) {
 		strings.Contains(valid.String(), staged.Password) || strings.Contains(valid.String(), seed) {
 		t.Fatal("a receipt must contain no app password or private signing key")
 	}
-	expectedJSON, err := json.Marshal(expected)
+	expectedInput := installReceiptVerificationInput{installReceiptExpectation: expected, ReplacementPassword: staged.Password}
+	expectedJSON, err := json.Marshal(expectedInput)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +69,16 @@ func TestProtectedReceiptVerifierPinsHostAndPendingRecord(t *testing.T) {
 	if verifyInstallReceiptCommand(path, bytes.NewReader(valid.Bytes()), &verdict) != 0 ||
 		verdict.String() != "AGENT_MAIL_RECEIPT=PASS\n" {
 		t.Fatal("the protected command did not recognize the authenticated proof")
+	}
+	expectedInput.ReplacementPassword = "app_fixture_different_credential"
+	otherJSON, err := json.Marshal(expectedInput)
+	if err != nil || os.WriteFile(path, otherJSON, 0600) != nil {
+		t.Fatal("write a disposable expectation for a different password")
+	}
+	verdict.Reset()
+	if verifyInstallReceiptCommand(path, bytes.NewReader(valid.Bytes()), &verdict) != 2 ||
+		verdict.String() != "AGENT_MAIL_RECEIPT=UNVERIFIED stage=signature-or-binding\n" {
+		t.Fatal("the protected verifier accepted a receipt for a different password with the same IDs")
 	}
 
 	for _, tt := range []struct {
