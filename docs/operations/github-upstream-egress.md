@@ -125,6 +125,10 @@ The flow keeps the PAT off every Git write:
    `head_repo`, an `issue` number (GitHub would turn that existing issue into the
    pull request) and any `\u` escape in the body.
    Build bodies with `jq`, which writes ordinary text as it is, without `\u` escapes.
+   The check also refuses a literal backslash followed by `u` quoted from code,
+   which jq writes as `\\u`, so write such text another way, such as `U+0041`.
+   A refused call changes nothing: the fork and branch stay, and the reworded body
+   can be sent again.
    An issue's body may not set `labels`, `assignees`, `assignee`, `milestone`,
    `type` or `parent_issue_id`, which GitHub would otherwise apply as the maintainer
    when it creates the issue.
