@@ -25,12 +25,23 @@ go run ./scripts/verify-agent-mail -require-app-password
 Omit that flag when verifying an installation still using the local directory
 and its ordinary password.
 
-For a protected rotation, pipe the handoff directly into
-`go run ./scripts/verify-agent-mail -install-app-password` on the agent host.
-The handoff has three lines in order. Supply the rotation ID as 32 lowercase hex
-digits, the SHA-256 fingerprint of the preceding credential as 64 lowercase
-hex digits, and the replacement app password. Keep the handoff out of terminal
-output, command arguments, environment variables, and files.
+For a protected rotation, run `go run ./scripts/verify-agent-mail
+-install-signed-handoff <handoff-directory> -rotation-approval <local-approval>`
+on the agent host. Pass the ephemeral post-quantum Age private identity on
+standard input. The private handoff directory contains `handoff.age` and
+`handoff.sigstore.json`. Keep the local approval from the authorized request
+and dispatch as a separate input.
+
+The host verifies the exact GitHub Actions workflow and source revision before
+opening the handoff. It requires the approval to match the host recipient, the
+previous credential, the approved producer run and the pending record. Only
+then does it invoke the normal installer.
+
+The direct `-install-app-password` operator path accepts three lines on
+standard input. Supply the rotation ID as 32 lowercase hex digits, the
+SHA-256 fingerprint of the preceding credential as 64 lowercase hex digits,
+and the replacement app password. Keep plaintext credentials out of terminal
+output, command arguments, environment variables and files.
 
 The command tests all six submission controls before changing the existing
 agent item in the default macOS Keychain. It prints a receipt for the rotation
