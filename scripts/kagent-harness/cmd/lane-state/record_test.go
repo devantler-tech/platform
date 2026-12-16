@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -455,6 +456,95 @@ func TestACodexRunNotesTheSubagentsItLeftOut(t *testing.T) {
 	_, _, problems := record.locate()
 	if !slices.Contains(problems, fmt.Sprintf("2 subagent threads past the first %d were left out.", maxChildThreads)) {
 		t.Fatalf("the report would not say threads were left out: %v", problems)
+	}
+}
+
+// The provider's text for a refused turn: a link and a reset time, none of
+// which the report repeats.
+const refusalText = `Usage limit hit. Visit https://chatgpt.com/settings/usage or try again at Dec 11th, 2026 4:33 PM.`
+
+// A subscription run the provider refused says why in its report, by Codex's
+// class for the refusal and never in the provider's words.
+func TestARefusedCodexRunSaysWhyInItsReport(t *testing.T) {
+	recording(t)
+	f := newSignInFixture(t, storedSignIn)
+	script := `
+		IFS= read -r request
+		printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"turn":{"id":"main"}}}' \
+		  '{"jsonrpc":"2.0","method":"error","params":{"threadId":"root","turnId":"main","willRetry":false,"error":{"message":"` + refusalText + `","codexErrorInfo":"usageLimitExceeded"}}}' \
+		  '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"root","turn":{"id":"main","status":"failed","error":{"message":"` + refusalText + `","codexErrorInfo":"usageLimitExceeded","additionalDetails":null}}}}'
+	`
+	output, err := f.run(t.Context(), script, io.Discard)
+	if err != nil {
+		t.Fatalf("a refused turn whose result was passed on is no lane-state error: %v", err)
+	}
+	if !strings.Contains(output, `"status":"failed"`) {
+		t.Fatalf("the refused turn's result was not passed on: %q", output)
+	}
+	_, report := f.memory.recordFile(t, runsFolder+today()+"/report-")
+	for _, want := range []string{"- Outcome: failed\n", "- Codex turn status: failed\n", "- Codex error: usage_limit_exceeded\n"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("the report lacks %q:\n%s", want, report)
+		}
+	}
+	for _, text := range []string{"chatgpt.com", "try again", "Usage limit hit"} {
+		if strings.Contains(report, text) {
+			t.Errorf("the report repeats the provider's text %q:\n%s", text, report)
+		}
+	}
+	f.assertCleaned(t)
+}
+
+// Only a turn that did not complete names an error class, and only the class
+// Codex gave it.
+func TestOnlyATurnThatDidNotCompleteNamesItsCodexError(t *testing.T) {
+	for _, tc := range []struct{ name, turn, want string }{
+		{"refused", `"status":"failed","error":{"message":"x","codexErrorInfo":"usageLimitExceeded"}`, "usage_limit_exceeded"},
+		{"interrupted", `"status":"interrupted","error":{"message":"x","codexErrorInfo":"serverOverloaded"}`, "server_overloaded"},
+		{"variant with fields", `"status":"failed","error":{"message":"x","codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":502}}}`, "http_connection_failed"},
+		{"failed without an error", `"status":"failed"`, ""},
+		{"failed without a class", `"status":"failed","error":{"message":"x","codexErrorInfo":null}`, ""},
+		{"completed", `"status":"completed","error":{"message":"x","codexErrorInfo":"usageLimitExceeded"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frames := `{"jsonrpc":"2.0","id":3,"result":{"turn":{"id":"main"}}}` + "\n" +
+				`{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"root","turn":{"id":"main",` + tc.turn + `}}}` + "\n"
+			record := &runRecord{}
+			invocation := &codexInvocation{threadID: "root", startID: "3"}
+			if _, _, err := readCodex(strings.NewReader(frames), io.Discard, invocation, func() {}, record); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, fact := range record.Facts {
+				if class, ok := strings.CutPrefix(fact, "Codex error: "); ok {
+					got = append(got, class)
+				}
+			}
+			if want := []string{tc.want}; (tc.want == "" && len(got) != 0) || (tc.want != "" && !slices.Equal(got, want)) {
+				t.Fatalf("got the Codex error lines %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTheCodexErrorClassIsNeverTheErrorsText(t *testing.T) {
+	for info, want := range map[string]string{
+		``:                     "",
+		`null`:                 "",
+		`"usageLimitExceeded"`: "usage_limit_exceeded",
+		`"other"`:              "other",
+		`{"responseStreamDisconnected":{"httpStatusCode":null}}`: "response_stream_disconnected",
+		`"` + refusalText + `"`:                                  "other",
+		`"UsageLimitExceeded"`:                                   "other",
+		`"` + strings.Repeat("a", 65) + `"`:                      "other",
+		`{"a":1,"b":2}`:                                          "other",
+		`{}`:                                                     "other",
+		`42`:                                                     "other",
+		`""`:                                                     "other",
+	} {
+		if got := codexErrorClass(json.RawMessage(info)); got != want {
+			t.Errorf("codexErrorClass(%s) = %q, want %q", info, got, want)
+		}
 	}
 }
 

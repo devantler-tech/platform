@@ -963,6 +963,9 @@
           },
           {
             "origin": "https://release-assets.githubusercontent.com"
+          },
+          {
+            "origin": "https://results-receiver.actions.githubusercontent.com"
           }
         ]
       }

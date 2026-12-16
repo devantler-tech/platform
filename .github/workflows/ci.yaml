@@ -170,30 +170,6 @@ jobs:
       - name: 🧪 Validate the complete Go regression suite
         run: go test -parallel 8 -timeout 20m ./...
 
-  # The organization's required Go workflow only applies while GitHub detects this
-  # repository's language as Go, and Go and Shell are within a few kilobytes of each
-  # other. Call the same workflow here so every same-repository pull request runs it
-  # whichever language is detected, and a regression cannot merge while the rule is
-  # not selecting this repository (#5852). While the language is Go both runs happen;
-  # this call stays read-only so the required run remains the only signed-fix writer.
-  validate-go-project:
-    if: >-
-      github.event_name == 'pull_request'
-      && github.event.pull_request.head.repo.full_name == github.repository
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@3584c9fc7bcc8e16ee9127a336a25789e53c1f3e # v26.12.11
-    with:
-      apply-signed-fixes: false
-      # Same measured eight-slot bound as the helper regression job above;
-      # input-free required runs read it from .go-test-execution.json (#5862).
-      enable-test-parallelism: true
-      test-parallelism: 8
-    permissions:
-      contents: read
-      issues: write
-      pull-requests: write
-      code-quality: write
-      id-token: write # lets the shared Go validation (its signed-fix jobs) prove its identity to the GitHub token broker (ADR 0020)
-
   changes:
     name: 🔍 Detect Changes
     runs-on: ubuntu-latest
@@ -1527,6 +1503,11 @@ jobs:
         run: |
           shellcheck scripts/guard-kustomize-published-sources.sh
           bash scripts/guard-kustomize-published-sources.sh
+
+      - name: 🧪 Verify coverage by the native Go workflow rule
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check-native-go-workflow.sh
 
   # Run the independent guards and the native receiver proof in their own checkout.
   # They consume source, not outputs of the complete Go regression suite.
@@ -3862,7 +3843,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@3584c9fc7bcc8e16ee9127a336a25789e53c1f3e # v26.12.11
+        uses: devantler-tech/.github/actions/validate-naming@b155208c9ede77fc0da9d390c30cdf8a18c9f5f6 # v26.12.20
 
       - name: Confirm naming validation completed
         env:
@@ -4796,7 +4777,8 @@ jobs:
 
   ci-required-checks:
     name: CI - Required Checks
-    runs-on: ubuntu-latest
+    # This job only evaluates results and Actions metadata, so it can use the hosted Arm runner.
+    runs-on: ubuntu-24.04-arm
     needs:
       [
         changes,
@@ -4806,7 +4788,6 @@ jobs:
         test-publish-release-recovery-disabled,
         validate-manifest-regressions,
         validate-go-regressions,
-        validate-go-project,
         validate-webapp-compiler,
         validate-publication-contract,
         validate-flux-bridge,
@@ -4829,29 +4810,6 @@ jobs:
     permissions:
       actions: read
     steps:
-      - name: 🧪 Require the organization Go workflow on same-repository pull requests
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
-          REPOSITORY: ${{ github.repository }}
-          GO_PROJECT_RESULT: ${{ needs.validate-go-project.result }}
-        run: |
-          case "$EVENT_NAME" in
-            pull_request)
-              if [ "$HEAD_REPOSITORY" = "$REPOSITORY" ]; then
-                expected=success
-              else
-                expected=skipped
-              fi
-              ;;
-            merge_group) expected=skipped ;;
-            *) echo '::error::Unknown Go workflow event'; exit 1 ;;
-          esac
-          if [ "$GO_PROJECT_RESULT" != "$expected" ]; then
-            echo "::error::Organization Go workflow result was $GO_PROJECT_RESULT; expected $expected"
-            exit 1
-          fi
-
       - name: 🧩 Require complete selected WebApp compilation
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -4923,7 +4881,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@3584c9fc7bcc8e16ee9127a336a25789e53c1f3e # v26.12.11
+        uses: devantler-tech/.github/actions/aggregate-job-checks@b155208c9ede77fc0da9d390c30cdf8a18c9f5f6 # v26.12.20
         with:
           check-workflow-startup: "true"
           job-results: >-
@@ -4934,7 +4892,6 @@ jobs:
             ${{ needs.test-publish-release-recovery-disabled.result }}
             ${{ needs.validate-manifest-regressions.result }}
             ${{ needs.validate-go-regressions.result }}
-            ${{ needs.validate-go-project.result }}
             ${{ needs.validate-webapp-compiler.result }}
             ${{ needs.validate-publication-contract.result }}
             ${{ needs.validate-flux-bridge.result }}
