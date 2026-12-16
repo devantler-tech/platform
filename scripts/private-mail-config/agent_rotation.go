@@ -35,10 +35,7 @@ type agentRotationReceipt struct {
 // stageAgentRotation runs under the volume lock on the private recovery
 // listener. Only a separate, verified handoff can retire the predecessor.
 func (m management) stageAgentRotation(ctx context.Context, inputDir, stagingDir, address, account string) error {
-	var filesystem syscall.Statfs_t
-	info, err := os.Lstat(stagingDir)
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 ||
-		syscall.Statfs(stagingDir, &filesystem) != nil || filesystem.Type != tmpfsMagic {
+	if !privateAgentRotationDirectory(stagingDir) {
 		return errConfiguration
 	}
 	raw, err := privateInput(inputDir, agentRotationRequestFile, 1024)
@@ -47,6 +44,13 @@ func (m management) stageAgentRotation(ctx context.Context, inputDir, stagingDir
 		return errConfiguration
 	}
 	return m.enrollAgentRotation(ctx, stagingDir, address, account, request)
+}
+
+func privateAgentRotationDirectory(dir string) bool {
+	var filesystem syscall.Statfs_t
+	info, err := os.Lstat(dir)
+	return err == nil && info.IsDir() && info.Mode().Perm() == 0700 &&
+		syscall.Statfs(dir, &filesystem) == nil && filesystem.Type == tmpfsMagic
 }
 
 func (m management) enrollAgentRotation(ctx context.Context, dir, address, account string, request agentRotationRequest) error {
@@ -162,11 +166,18 @@ func (m management) agentPasswordInventory(ctx context.Context, account string) 
 
 func validateAgentRotationInventory(credentials map[string]string, receipt agentRotationReceipt, description string) error {
 	_, predecessorExists := credentials[receipt.Predecessor]
-	if !predecessorExists || receipt.Predecessor == receipt.Replacement || credentials[receipt.Replacement] != description {
+	if !predecessorExists || receipt.Predecessor == receipt.Replacement {
+		return errConfiguration
+	}
+	return verifyAgentRotationReplacement(credentials, receipt.Replacement, description)
+}
+
+func verifyAgentRotationReplacement(credentials map[string]string, replacement, description string) error {
+	if credentials[replacement] != description {
 		return errConfiguration
 	}
 	for id, present := range credentials {
-		if present == description && id != receipt.Replacement {
+		if present == description && id != replacement {
 			return errConfiguration
 		}
 	}
