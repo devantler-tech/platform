@@ -282,8 +282,9 @@ upstream_routes="$(yq '.data["envoy.yaml"]' "${config_map}" | yq -o=json -I=0 '[
   {"regex": .match.safe_regex.regex, "methods": [.match.headers[].string_match.exact]}]')"
 jq -e 'length >= 1 and all(.[]; .methods == ["POST"] and
   # capture emits nothing for a regex it cannot parse, which all() would read as true, so default it.
+  # GitHub reads owner names case-insensitively, so compare them in lower case.
   ((.regex | capture("^/repos/(?<owner>[A-Za-z0-9-]+)/(?<repo>[A-Za-z0-9_-]+)/(?<endpoints>.*)$")) // {} |
-    .owner != null and .owner != "devantler-tech" and .owner != "devantler" and
+    .owner != null and (.owner | ascii_downcase) != "devantler-tech" and (.owner | ascii_downcase) != "devantler" and
     .endpoints == "(forks|issues|pulls|issues/[0-9]+/comments|pulls/[0-9]+/comments/[0-9]+/replies)"))' \
   <<<"${upstream_routes}" >/dev/null ||
   fail "an upstream allowlist route names a pattern, an own account or other endpoints: ${upstream_routes}"
@@ -435,7 +436,11 @@ for body in '{"title":"Fix","head":"devantler:fix-1","base":"main"}' '{"title":"
   '{"title":"Fix","head":"devantler-tech:fix-1","h\u0065ad":"other:fix-1","base":"main"}' \
   '{"title":"Fix","head":"devantler-tech:fix-1","head_repo":"other","base":"main"}' \
   '{"title":"Fix","head":"devantler-tech:fix-1\"x","base":"main"}' \
-  '{"title":"Fix","head":"devantler-tech:a:b","base":"main"}'; do
+  '{"title":"Fix","head":"devantler-tech:a:b","base":"main"}' \
+  '{"title":"Fix","head":"devantler-tech:fix-1","head":"devantler:fix\/branch","base":"main"}' \
+  '{"title":"Fix","head":"devantler:fix\/branch","extra":{"head":"devantler-tech:fix-1"},"base":"main"}' \
+  '{"title":"Fix","head":"devantler-tech:fix\/1","base":"main"}' \
+  '{"title":"Fix","head":["devantler-tech:fix-1"],"base":"main"}'; do
   status="$(upstream_post /repos/kagent-dev/kagent/pulls "${body}")"
   [[ "${status}" == 403 ]] || fail "a pull request from outside devantler-tech got ${status}, not a refusal: ${body}"
 done

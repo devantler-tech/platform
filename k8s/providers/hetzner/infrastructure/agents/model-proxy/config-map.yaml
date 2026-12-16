@@ -380,20 +380,24 @@ data:
                                 return value == "true" or value == "false"
                               end
 
-                              -- A pull request's head is one devantler-tech branch. A key
-                              -- spelled with a \u escape would decode to a second `head`
-                              -- this count cannot see, so no escape is accepted at all.
+                              -- A pull request's head is one devantler-tech branch. Count
+                              -- every `head` key whatever its value, so a second one, nested
+                              -- or with an escaped value, is refused rather than skipped. A
+                              -- key spelled with a \u escape would be a `head` this count
+                              -- cannot see, so no \u escape is accepted at all, and the one
+                              -- head must be a plain string with no escape in it.
                               local function upstream_pull(payload)
                                 if string.find(payload, "\\u", 1, true) or
                                   string.find(payload, '"head_repo"', 1, true) then
                                   return false
                                 end
-                                local heads, branch = 0, nil
-                                for value in string.gmatch(payload, '"head"%s*:%s*"([^"\\]*)"') do
+                                local heads = 0
+                                for _ in string.gmatch(payload, '"head"%s*:') do
                                   heads = heads + 1
-                                  branch = value
                                 end
-                                return heads == 1 and string.match(branch, "^devantler%-tech:[^:]+$") ~= nil
+                                local branch = string.match(payload, '"head"%s*:%s*"([^"\\]*)"')
+                                return heads == 1 and branch ~= nil and
+                                  string.match(branch, "^devantler%-tech:[^:]+$") ~= nil
                               end
 
                               function envoy_on_request(handle)

@@ -22,11 +22,13 @@ these calls through, and refuses everything else with `403`:
 | `POST /repos/<upstream>/issues/<number>/comments` | Comment on an upstream issue or pull request. |
 | `POST /repos/<upstream>/pulls/<number>/comments/<id>/replies` | Reply to a review comment on an upstream pull request. |
 
-The request body must be exactly `{"body": "<text>"}`. Generate `<text>` with the
+On a devantler-tech comment, the request body must be exactly `{"body": "<text>"}`.
+Generate `<text>` with the
 monorepo's `.claude/scripts/review-request-comment.sh`, using the current full
 head SHA and no `--focus` suffix. The route checks the canonical disclosure,
 the head marker and its matching standard trigger. It refuses free-form
-comments and additional prose. Reviews, approvals,
+comments and additional prose there. Upstream calls have their own body rules,
+under [Upstream contributions](#upstream-contributions). Reviews, approvals,
 merges, GraphQL, reads of repository content, edits and deletes are all refused,
 so the route cannot approve or merge the lane's own work. Cursor Bugbot's bare
 trigger is refused too, because it carries no disclosure line. Envoy resolves dot
@@ -97,11 +99,14 @@ route per repository in
 The maintainer decided on 14 December 2026 that forks live in devantler-tech
 and that only reviewed repositories are reachable. Add a repository with a
 reviewed pull request that copies an existing route and changes only the
-repository name; `scripts/tests/test-model-proxy-envoy-config.sh` refuses any
-other change to a route's endpoints, and any route for devantler-tech or the
-maintainer's own account. A contribution still needs the conditions in the
-monorepo's egress guide: its necessity recorded, the employment boundary
-cleared and the target project's contribution and AI policies met.
+repository name. In the same pull request, update
+`scripts/tests/test-model-proxy-envoy-config.sh`: raise its count of proxied
+routes by one and add the repository to the upstream contribution cases. The test
+refuses any other change to a route's endpoints, and any route for devantler-tech
+or the maintainer's own account in any letter case. A contribution still needs
+the conditions in the monorepo's egress guide: its necessity recorded, the
+employment boundary cleared and the target project's contribution and AI
+policies met.
 
 The flow keeps the PAT off every Git write:
 
@@ -109,10 +114,13 @@ The flow keeps the PAT off every Git write:
    `{"organization": "devantler-tech"}`, optionally with `"default_branch_only"`.
    GitHub Apps can fork only from accounts where they are installed, so Botantler
    cannot do this step. Any other body, such as a new fork name, is refused.
-2. Push the branch to `devantler-tech/<fork>` with normal Git, which uses Botantler.
+2. As Botantler, create the branch on `devantler-tech/<fork>` and add its commits
+   with GraphQL `createCommitOnBranch`, like every other commit, so GitHub signs
+   them. Never push commits with Git.
 3. Open the issue or pull request through the route. A pull request's `head` must
-   be exactly one `devantler-tech:<branch>`; `head_repo` and any `\u` escape in the
-   body are refused, so a second, escaped `head` key cannot replace the checked one.
+   be exactly one `devantler-tech:<branch>`, as a plain string without escapes.
+   Every `head` key counts, nested or not, so a second one is refused, as are
+   `head_repo` and any `\u` escape in the body.
    Build bodies with `jq`, which writes ordinary text as it is, without `\u` escapes.
 
 Reviews, merges, edits, labels and every other call on an upstream repository are

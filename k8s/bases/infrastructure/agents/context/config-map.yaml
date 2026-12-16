@@ -39,7 +39,8 @@ data:
     allow-listed repositories only (`kagent-dev/kagent`, `kagent-dev/substrate`),
     once the monorepo egress guide's conditions hold. Fork once with
     `POST /repos/<upstream>/forks` and exactly `{"organization": "devantler-tech"}`,
-    push your branch to the devantler-tech fork with normal Git (Botantler), then
+    create your branch on the devantler-tech fork and commit to it with
+    createCommitOnBranch as Botantler, like every other commit, then
     `POST /repos/<upstream>/pulls` with `head` set to `devantler-tech:<branch>`.
     `POST /repos/<upstream>/issues`, `.../issues/<number>/comments` and
     `.../pulls/<number>/comments/<id>/replies` also pass. Build every body with jq.
