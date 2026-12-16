@@ -191,7 +191,7 @@ patches:
       - op: replace
         path: /spec/rules/0/mutate/patchStrategicMerge/spec/template/spec/+(affinity)/+(podAntiAffinity)/+(preferredDuringSchedulingIgnoredDuringExecution)/0/podAffinityTerm/labelSelector/matchExpressions/0/values/0
         value: "{{request.object.spec.template.metadata.labels.\"app.kubernetes.io/name\"}}"
-  # --- Topology spread: remove label gate, add StatefulSet, hostname key, DoNotSchedule, exclude kube-system ---
+  # --- Topology spread: remove label gate, add StatefulSet, hostname key, DoNotSchedule, exclude kube-system and the agent worker pool ---
   - target:
       kind: ClusterPolicy
       name: spread-pods
@@ -206,9 +206,23 @@ patches:
       - op: add
         path: /spec/rules/0/exclude
         value:
-          resources:
-            namespaces:
-              - kube-system
+          any:
+            - resources:
+                namespaces:
+                  - kube-system
+            # The agent worker pool is capacity, not replicas of one service:
+            # each worker holds one run and drains it before it moves, so a
+            # lost node costs only the runs on it. One worker per node capped
+            # the pool at the nodes with room left and kept its fifth worker
+            # Pending while three nodes could hold it (platform#6903). The
+            # scheduler's default spread still prefers empty nodes.
+            - resources:
+                kinds:
+                  - Deployment
+                namespaces:
+                  - agentic-engineer
+                names:
+                  - agent-workers
       - op: add
         path: /spec/rules/0/preconditions
         value:
