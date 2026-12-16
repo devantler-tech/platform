@@ -19,6 +19,23 @@ agent_custody_private_file() {
     $(stat -c '%s' "$1" 2>/dev/null) -le "$2" ]]
 }
 
+agent_custody_read_approval() {
+  agent_custody_private_file "$1" 4096 || fail
+  jq -cesS '
+    def matches($pattern): type == "string" and test("\\A" + $pattern + "\\z");
+    def native_id: matches("[a-z012379]{1,13}");
+    select(length == 1) | first |
+    select(keys == ["account","currentVersion","predecessor","producerRun","producerSha","receiptKeySha256","recipientSha256","rotation"]
+      and (.rotation | matches("[a-f0-9]{32}"))
+      and (.account | native_id) and (.predecessor | native_id)
+      and (.currentVersion | type == "number" and . == floor and . >= 0 and . < 4294967295)
+      and (.recipientSha256 | matches("[a-f0-9]{64}"))
+      and (.receiptKeySha256 | matches("[a-f0-9]{64}"))
+      and (.producerSha | matches("[a-f0-9]{40}"))
+      and (.producerRun | matches("[1-9][0-9]{0,20}")))
+  ' "$1" >"$work/approval.json" 2>/dev/null || fail
+}
+
 agent_custody_cleanup() {
   if [[ -s "$work/headers" ]]; then
     curl --disable --silent --noproxy '*' --connect-timeout 2 --max-time 4 \

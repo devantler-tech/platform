@@ -12,6 +12,7 @@ resources:
   - push-secret-agent.yaml
   - external-secret-agent.yaml
   - service-account-agent-rotation-promote.yaml
+  - service-account-agent-rotation-retire-read.yaml
   - service-account-agent-rotation-stage.yaml
   - external-secret-relay.yaml
   # The receiving aliases, from their single OpenBao source (#5481).

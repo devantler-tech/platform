@@ -18,22 +18,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/agent-mail-custody-common.sh"
 agent_custody_start "$1" "$2" "$3"
 readonly approval="$input/agent-rotation-promotion.json" receipt="$input/agent-rotation-install-receipt.json"
 readonly current="secret/data/infrastructure/email/agent-rotation/current"
-agent_custody_private_file "$approval" 4096 || fail
 agent_custody_private_file "$receipt" 8192 || fail
-
-jq -cesS '
-  def matches($pattern): type == "string" and test("\\A" + $pattern + "\\z");
-  def native_id: matches("[a-z012379]{1,13}");
-  select(length == 1) | first |
-  select(keys == ["account","currentVersion","predecessor","producerRun","producerSha","receiptKeySha256","recipientSha256","rotation"]
-    and (.rotation | matches("[a-f0-9]{32}"))
-    and (.account | native_id) and (.predecessor | native_id)
-    and (.currentVersion | type == "number" and . == floor and . >= 0 and . < 4294967295)
-    and (.recipientSha256 | matches("[a-f0-9]{64}"))
-    and (.receiptKeySha256 | matches("[a-f0-9]{64}"))
-    and (.producerSha | matches("[a-f0-9]{40}"))
-    and (.producerRun | matches("[1-9][0-9]{0,20}")))
-' "$approval" >"$work/approval.json" 2>/dev/null || fail
+agent_custody_read_approval "$approval"
 jq -cesS 'select(length == 1) | first |
   select(keys == ["payload","publicKey","signature"] and all(.[]; type == "string"))' \
   "$receipt" >"$work/receipt.json" 2>/dev/null || fail

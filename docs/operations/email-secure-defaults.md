@@ -356,6 +356,14 @@ the exact pending credential. It uses the approved prior version for the
 conditional write and confirms the successor in OpenBao. The active record
 retains the verified receipt for subsequent retirement.
 
+A protected retirement workflow must hold the production deployment lock while
+using `scripts/read-agent-mail-retirement.sh` to read the current generation.
+The script uses a dedicated read-only identity, rechecks the signed host receipt,
+and writes a password-free ticket to the private memory-backed directory.
+Pass the directory to Stalwart bootstrap to verify the replacement and remove
+the single predecessor. Require `AGENT_MAIL_RETIREMENT=VERIFIED` and live
+authentication readback before recording retirement as complete.
+
 Require a pass from `go run ./scripts/verify-agent-mail -require-app-password`
 before and after activating GitHub sign-in. It checks allowed authenticated
 submission and rejected recipients and senders without sending a message. After
