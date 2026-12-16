@@ -252,6 +252,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "${DISPATCH_REF}" == refs/heads/main && "${GITHUB_RUN_ATTEMPT}" == 1 ]] || exit 1
+          uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
           case "${LONGHORN_V2_OPERATION}" in
             prepare-native-v1-seed)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == prepare-longhorn-native-v1-seed ]]
@@ -284,7 +285,6 @@ jobs:
                  "${LONGHORN_V2_CONFIRM}" == "observe-v2-database-stream:${LONGHORN_V2_DATABASE}" ]]
               ;;
             retire-unstarted-v2-database-stream)
-              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
               run_re='[1-9][0-9]{0,18}'
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^retire-unstarted-v2-database-stream:${LONGHORN_V2_DATABASE}:${run_re}:[0-9a-f]{40}:${uid_re}$ ]]
@@ -452,7 +452,6 @@ jobs:
               ;;
             resume-retained-provider-cnpg-v2-standby|recover-provider-cnpg-standby-name)
               run_re='[1-9][0-9]{0,18}'
-              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
               standby_ref="${LONGHORN_V2_DATABASE}-[1-9][0-9]*:${run_re}:[0-9a-f]{40}:${uid_re}"
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(customer-identity-db|business-site-portal-db)$ ]]
               if [[ "${LONGHORN_V2_OPERATION}" == resume-retained-provider-cnpg-v2-standby ]]; then
@@ -479,7 +478,6 @@ jobs:
               ;;
             recover-umami-standby-name)
               run_re='[1-9][0-9]{0,18}'
-              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" == umami-db &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^recover-umami-standby-name:umami-db-[1-9][0-9]*:${run_re}:[0-9a-f]{40}:${uid_re}:${run_re}:[0-9a-f]{40}:${uid_re}(:${run_re})?$ ]]
               ;;
@@ -493,7 +491,6 @@ jobs:
               ;;
             recover-wedding-standby-name)
               run_re='[1-9][0-9]{0,18}'
-              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" == wedding-db &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^recover-wedding-standby-name:wedding-db-[1-9][0-9]*:${run_re}:[0-9a-f]{40}:${uid_re}:${run_re}:[0-9a-f]{40}:${uid_re}(:${run_re})?$ ]]
               ;;
@@ -547,33 +544,27 @@ jobs:
             resume-unstarted-actual-budget-v2)
               run_re='[1-9][0-9]{0,18}'
               sha_re='[0-9a-f]{40}'
-              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^resume-unstarted-actual-budget-v2:${run_re}:${sha_re}:[0-9a-f]{64}:${run_re}:${sha_re}:${uid_re}(:${run_re}:${sha_re}:${uid_re}:${uid_re})?$ ]]
               ;;
             retry-rejected-actual-budget-v2)
               run_re='[1-9][0-9]{0,18}'
-              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^retry-rejected-actual-budget-v2:${run_re}:[0-9a-f]{40}:[0-9a-f]{64}:${run_re}:[0-9a-f]{40}:${uid_re}:${uid_re}$ ]]
               ;;
             observe-detached-v1-source)
-              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^observe-detached-v1-source:pvc-${uid_re}$ ]]
               ;;
             observe-detached-v1-snapshot|observe-detached-v1-replica-snapshot)
-              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:pvc-${uid_re}:snapshot-${uid_re}$ ]]
               ;;
             archive-released-wedding-v1|archive-released-database-v1)
-              uid_re='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:pvc-${uid_re}:[0-9a-f]{64}:prod-worker-[123]$ ]]
               ;;
             observe-elastic-v2-evacuation|observe-elastic-v2-enrollment|record-elastic-v2-service-baseline)
-              uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
               run_re='[1-9][0-9]{0,18}'
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:autoscale-(cx43|cx53)-[0-9a-f]{1,16}:${uid_re}:${uid_re}:[1-9][0-9]{0,18}:${uid_re}:${run_re}:[0-9a-f]{40}$ ]]
