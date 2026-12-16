@@ -78,9 +78,17 @@ func main() {
 	send := flag.Bool("send", false, "also submit one marked test message to the maintainer")
 	requireAppPassword := flag.Bool("require-app-password", false, "require a Stalwart app password in the Keychain")
 	install := flag.Bool("install-app-password", false, "verify and install a staged agent app password from stdin")
+	fingerprint := flag.String("fingerprint-predecessor", "", "derive the current Keychain credential verifier for a fresh rotation ID")
 	flag.Parse()
 	ctx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer stop()
+	if *fingerprint != "" {
+		if *install || *send || *requireAppPassword || flag.NArg() != 0 {
+			fmt.Println("AGENT_MAIL_PREDECESSOR=UNVERIFIED stage=arguments")
+			os.Exit(2)
+		}
+		os.Exit(writePredecessorFingerprint(ctx, *fingerprint, os.Stdout, keychain))
+	}
 	if *install {
 		if *send || flag.NArg() != 0 {
 			fmt.Println("AGENT_MAIL_INSTALL=UNVERIFIED stage=arguments")
