@@ -29,6 +29,16 @@ const validConfig = `data:
     - search: {}
 `
 
+func writeHomepageConfig(t *testing.T, content string) (path, root string) {
+	t.Helper()
+	root = t.TempDir()
+	path = filepath.Join(root, "config.yaml")
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path, root
+}
+
 func TestEveryHomepageConfigFileIsRequired(t *testing.T) {
 	for _, tc := range []struct {
 		name, config, diagnostic string
@@ -39,11 +49,7 @@ func TestEveryHomepageConfigFileIsRequired(t *testing.T) {
 		{"malformed widgets", strings.Replace(validConfig, "    - search: {}", "    - search: [", 1), "cannot parse widgets.yaml", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			path := filepath.Join(root, "config.yaml")
-			if err := os.WriteFile(path, []byte(tc.config), 0600); err != nil {
-				t.Fatal(err)
-			}
+			path, root := writeHomepageConfig(t, tc.config)
 			var out bytes.Buffer
 			if status := run([]string{path, root}, &out); status != tc.status || !strings.Contains(out.String(), tc.diagnostic) {
 				t.Fatalf("status=%d output=%s", status, out.String())
@@ -53,11 +59,7 @@ func TestEveryHomepageConfigFileIsRequired(t *testing.T) {
 }
 
 func TestPartialAnnotationReadNeverPasses(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "config.yaml")
-	if err := os.WriteFile(path, []byte(validConfig), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path, root := writeHomepageConfig(t, validConfig)
 	if err := os.WriteFile(filepath.Join(root, "a.yaml"), []byte("gethomepage.dev/group: Other\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -73,11 +75,7 @@ func TestPartialAnnotationReadNeverPasses(t *testing.T) {
 func TestAmbiguousYAMLIsUnknown(t *testing.T) {
 	for _, suffix := range []string{"---\ndata: {}\n", "  bookmarks.yaml: '[]'\n"} {
 		t.Run(suffix, func(t *testing.T) {
-			root := t.TempDir()
-			path := filepath.Join(root, "config.yaml")
-			if err := os.WriteFile(path, []byte(validConfig+suffix), 0600); err != nil {
-				t.Fatal(err)
-			}
+			path, root := writeHomepageConfig(t, validConfig+suffix)
 			var out bytes.Buffer
 			if status := run([]string{path, root}, &out); status != 2 || strings.Contains(out.String(), " valid.") {
 				t.Fatalf("ambiguous input must be unknown: status=%d output=%s", status, out.String())
@@ -87,11 +85,7 @@ func TestAmbiguousYAMLIsUnknown(t *testing.T) {
 }
 
 func TestAnnotationCollisionIsIndependentOfServicesYAML(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "config.yaml")
-	if err := os.WriteFile(path, []byte(validConfig), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path, root := writeHomepageConfig(t, validConfig)
 	if err := os.WriteFile(filepath.Join(root, "service.yaml"), []byte("metadata:\n  annotations:\n    gethomepage.dev/group: \"Links\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -104,11 +98,7 @@ func TestAnnotationCollisionIsIndependentOfServicesYAML(t *testing.T) {
 func TestMalformedManifestShapeIsUnknown(t *testing.T) {
 	for _, input := range []string{"null\n", "{}\n", "data: []\n", "data: false\n"} {
 		t.Run(input, func(t *testing.T) {
-			root := t.TempDir()
-			path := filepath.Join(root, "config.yaml")
-			if err := os.WriteFile(path, []byte(input), 0600); err != nil {
-				t.Fatal(err)
-			}
+			path, root := writeHomepageConfig(t, input)
 			var out bytes.Buffer
 			if status := run([]string{path, root}, &out); status != 2 {
 				t.Fatalf("malformed manifest must be unknown: status=%d output=%s", status, out.String())
@@ -122,11 +112,7 @@ type failedWriter struct{}
 func (failedWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
 
 func TestFailedOutputIsUnknown(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "config.yaml")
-	if err := os.WriteFile(path, []byte(validConfig), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path, root := writeHomepageConfig(t, validConfig)
 	if status := run([]string{path, root}, failedWriter{}); status != 2 {
 		t.Fatalf("unpublished verdict must be unknown: status=%d", status)
 	}
@@ -146,11 +132,7 @@ func TestDiscoveryCannotMissSupportedGroups(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			path := filepath.Join(root, "config.yaml")
-			if err := os.WriteFile(path, []byte(tc.config), 0600); err != nil {
-				t.Fatal(err)
-			}
+			path, root := writeHomepageConfig(t, tc.config)
 			if err := os.WriteFile(filepath.Join(root, "annotation.yaml"), []byte(tc.annotation), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -164,11 +146,7 @@ func TestDiscoveryCannotMissSupportedGroups(t *testing.T) {
 
 func TestDuplicateBookmarkGroupsAreRejected(t *testing.T) {
 	config := strings.Replace(validConfig, "  settings.yaml:", "    - Links:\n      - Docs:\n        - icon: mdi-book\n          href: https://example.com\n  settings.yaml:", 1)
-	root := t.TempDir()
-	path := filepath.Join(root, "config.yaml")
-	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path, root := writeHomepageConfig(t, config)
 	var out bytes.Buffer
 	if status := run([]string{path, root}, &out); status != 1 || !strings.Contains(out.String(), "duplicate bookmark group") {
 		t.Fatalf("status=%d output=%s", status, out.String())
@@ -178,11 +156,7 @@ func TestDuplicateBookmarkGroupsAreRejected(t *testing.T) {
 func TestScalarMappingKeysPreserveAcceptedYAML(t *testing.T) {
 	config := strings.ReplaceAll(validConfig, "Links:", "2026:")
 	config = strings.Replace(config, "      - Docs:", "      - 123:", 1)
-	root := t.TempDir()
-	path := filepath.Join(root, "config.yaml")
-	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path, root := writeHomepageConfig(t, config)
 	var out bytes.Buffer
 	if status := run([]string{path, root}, &out); status != 0 {
 		t.Fatalf("scalar mapping keys must remain accepted: status=%d output=%s", status, out.String())
