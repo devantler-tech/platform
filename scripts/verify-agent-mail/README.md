@@ -28,14 +28,21 @@ and its ordinary password.
 For a protected rotation, run `go run ./scripts/verify-agent-mail
 -install-signed-handoff <handoff-directory> -rotation-approval <local-approval>`
 on the agent host. Pass the ephemeral post-quantum Age private identity on
-standard input. The private handoff directory contains `handoff.age` and
+standard input, followed on the next line by a temporary Ed25519 signing seed
+as 64 lowercase hex digits. The private handoff directory contains `handoff.age` and
 `handoff.sigstore.json`. Keep the local approval from the authorized request
-and dispatch as a separate input.
+and dispatch as a separate input. Use `-print-receipt-key-fingerprint` with
+only the seed on standard input to derive the public fingerprint for approval.
 
 The host verifies the exact GitHub Actions workflow and source revision before
 opening the handoff. It requires the approval to match the host recipient, the
 previous credential, the approved producer run and the pending record. Only
-then does it invoke the normal installer.
+then does it invoke the normal installer. Capture the signed JSON receipt
+through the protected handoff channel. The host emits it after successful
+SMTP checks and Keychain readback. The promotion workflow calls
+`-verify-install-receipt <approved-pending-record>` with the receipt on
+standard input. Build that expectation from the approved host and active
+pending record before the version-guarded promotion.
 
 The direct `-install-app-password` operator path accepts three lines on
 standard input. Supply the rotation ID as 32 lowercase hex digits, the

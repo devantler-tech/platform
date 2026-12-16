@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -27,18 +28,26 @@ func (r *handoffIdentityReader) Read(buffer []byte) (int, error) {
 
 func TestSignedHandoffIsBoundBeforeInstalling(t *testing.T) {
 	const identity = "AGE-SECRET-KEY-PQ-1FXTURE9\n"
+	seed := strings.Repeat("7", 64)
+	privateKey, err := installReceiptKey([]byte(seed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(privateKey)
 	public := "age1pq1" + strings.Repeat("a", 1952)
 	fingerprint := sha256.Sum256([]byte(public))
 	approval := handoffApproval{
 		Rotation: strings.Repeat("a", 32), Account: "agent", Predecessor: "old1", CurrentVersion: 0,
 		RecipientSHA256: hex.EncodeToString(fingerprint[:]), PredecessorFingerprint: strings.Repeat("b", 64),
-		ProducerSHA: strings.Repeat("c", 40), ProducerRun: "49124556",
+		ReceiptKeySHA256: receiptKeyFingerprint(privateKey.Public().(ed25519.PublicKey)),
+		ProducerSHA:      strings.Repeat("c", 40), ProducerRun: "49124556",
 	}
 	for _, tt := range []struct {
 		name, refusal                                string
 		change                                       func(*signedAgentCredential)
 		approvalInvalid, verifyFails, wrongRecipient bool
-		decryptFails, replaceCipherFile              bool
+		decryptFails, replaceCipherFile, wrongKey    bool
+		refuseInstall, unprovenInstall               bool
 		steps                                        []string
 	}{
 		{
@@ -53,6 +62,10 @@ func TestSignedHandoffIsBoundBeforeInstalling(t *testing.T) {
 		{
 			name: "different private identity stops before decrypting", refusal: "recipient",
 			wrongRecipient: true, steps: []string{"verify", "recipient"},
+		},
+		{
+			name: "different host receipt key stops before decrypting", refusal: "receipt-key",
+			wrongKey: true, steps: []string{"verify"},
 		},
 		{
 			name: "failed decryption stops before the installer", refusal: "decryption",
@@ -85,6 +98,14 @@ func TestSignedHandoffIsBoundBeforeInstalling(t *testing.T) {
 		{
 			name: "replacement and predecessor match", refusal: "binding",
 			change: func(s *signedAgentCredential) { s.Replacement = s.Predecessor },
+		},
+		{
+			name: "installer failure produces no receipt", refusal: "submission", refuseInstall: true,
+			steps: []string{"verify", "recipient", "decrypt", "install"},
+		},
+		{
+			name: "installer must positively report the exact rotation", refusal: "install-receipt", unprovenInstall: true,
+			steps: []string{"verify", "recipient", "decrypt", "install"},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -134,7 +155,7 @@ func TestSignedHandoffIsBoundBeforeInstalling(t *testing.T) {
 				},
 				recipient: func(_ context.Context, received []byte) ([]byte, error) {
 					visited = append(visited, "recipient")
-					if string(received) != identity {
+					if string(received)+"\n" != identity {
 						t.Error("recipient derivation changed the identity")
 					}
 					if tt.wrongRecipient {
@@ -144,7 +165,7 @@ func TestSignedHandoffIsBoundBeforeInstalling(t *testing.T) {
 				},
 				decrypt: func(_ context.Context, received, cipher []byte) ([]byte, error) {
 					visited = append(visited, "decrypt")
-					if string(received) != identity || string(cipher) != "signed ciphertext" {
+					if string(received)+"\n" != identity || string(cipher) != "signed ciphertext" {
 						t.Error("decryption must use the verified bytes and approved identity")
 					}
 					if tt.decryptFails {
@@ -152,18 +173,29 @@ func TestSignedHandoffIsBoundBeforeInstalling(t *testing.T) {
 					}
 					return json.Marshal(staged)
 				},
-				install: func(_ context.Context, in io.Reader, _ io.Writer) int {
+				install: func(_ context.Context, in io.Reader, out io.Writer) int {
 					visited = append(visited, "install")
 					raw, err := io.ReadAll(in)
 					want := approval.Rotation + "\n" + approval.PredecessorFingerprint + "\napp_fixture_replacement\n"
 					if err != nil || string(raw) != want {
 						t.Error("the installer must receive only the approved replacement")
 					}
+					if tt.refuseInstall {
+						_, _ = io.WriteString(out, "AGENT_MAIL_INSTALL=UNVERIFIED stage=submission\n")
+						return 2
+					}
+					if !tt.unprovenInstall {
+						_, _ = io.WriteString(out, "AGENT_MAIL_INSTALL=PASS rotation="+approval.Rotation+" sent=false\n")
+					}
 					return 0
 				},
 			}
 			var result bytes.Buffer
-			input := &handoffIdentityReader{reader: strings.NewReader(identity)}
+			privateInput := identity + seed + "\n"
+			if tt.wrongKey {
+				privateInput = identity + strings.Repeat("8", 64) + "\n"
+			}
+			input := &handoffIdentityReader{reader: strings.NewReader(privateInput)}
 			code := installSignedHandoff(t.Context(), approvalPath, dir, input, &result, tools)
 			wantSteps := tt.steps
 			if tt.change != nil {
@@ -175,6 +207,19 @@ func TestSignedHandoffIsBoundBeforeInstalling(t *testing.T) {
 			}
 			if tt.refusal != "" && result.String() != "AGENT_MAIL_INSTALL=UNVERIFIED stage="+tt.refusal+"\n" {
 				t.Fatal("the refusal did not identify the failing stage")
+			}
+			if tt.refusal == "" {
+				expectation := installReceiptExpectation{
+					installReceiptFacts: installReceiptFacts{
+						Rotation: approval.Rotation, Account: "agent", Predecessor: "old1", Replacement: "new1",
+						CurrentVersion: 0, PendingVersion: 1, RecipientSHA256: approval.RecipientSHA256,
+						ProducerSHA: approval.ProducerSHA, ProducerRun: approval.ProducerRun,
+					},
+					ReceiptKeySHA256: approval.ReceiptKeySHA256,
+				}
+				if verifyInstallReceipt(expectation, result.Bytes()) != nil {
+					t.Fatal("the installer did not produce an authenticated receipt for the exact pending record")
+				}
 			}
 			if (tt.approvalInvalid || tt.verifyFails) && input.read {
 				t.Fatal("an unauthenticated handoff read the ephemeral private identity")

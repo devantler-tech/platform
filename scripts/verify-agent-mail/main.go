@@ -80,9 +80,22 @@ func main() {
 	install := flag.Bool("install-app-password", false, "verify and install a staged agent app password from stdin")
 	signedHandoff := flag.String("install-signed-handoff", "", "private directory holding the signed and encrypted agent handoff")
 	approval := flag.String("rotation-approval", "", "locally retained approved rotation and protected producer")
+	receiptExpectation := flag.String("verify-install-receipt", "", "approved host and pending record expected in a receipt on stdin")
+	printReceiptKey := flag.Bool("print-receipt-key-fingerprint", false, "derive the public fingerprint of a temporary receipt seed from stdin")
 	flag.Parse()
 	ctx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer stop()
+	if *receiptExpectation != "" || *printReceiptKey {
+		if (*receiptExpectation != "" && *printReceiptKey) || *signedHandoff != "" || *approval != "" || *install || *send ||
+			*requireAppPassword || flag.NArg() != 0 {
+			fmt.Println("AGENT_MAIL_RECEIPT=UNVERIFIED stage=arguments")
+			os.Exit(2)
+		}
+		if *printReceiptKey {
+			os.Exit(printReceiptKeyFingerprint(os.Stdin, os.Stdout))
+		}
+		os.Exit(verifyInstallReceiptCommand(*receiptExpectation, os.Stdin, os.Stdout))
+	}
 	if *signedHandoff != "" || *approval != "" {
 		if *signedHandoff == "" || *approval == "" || *install || *send || *requireAppPassword || flag.NArg() != 0 {
 			fmt.Println("AGENT_MAIL_INSTALL=UNVERIFIED stage=arguments")

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -36,6 +37,7 @@ type handoffApproval struct {
 	Predecessor            string `json:"predecessor"`
 	CurrentVersion         int64  `json:"currentVersion"`
 	RecipientSHA256        string `json:"recipientSha256"`
+	ReceiptKeySHA256       string `json:"receiptKeySha256"`
 	PredecessorFingerprint string `json:"predecessorFingerprint"`
 	ProducerSHA            string `json:"producerSha"`
 	ProducerRun            string `json:"producerRun"`
@@ -87,13 +89,22 @@ func installSignedHandoff(ctx context.Context, approval, dir string, in io.Reade
 		return refuse("signature")
 	}
 
-	identity, err := readHandoff(in, 256)
+	privateInput, err := readHandoff(in, 320)
 	if err != nil {
 		return refuse("recipient")
 	}
-	defer clear(identity)
-	if !handoffPQIdentity.Match(bytes.TrimSuffix(identity, []byte("\n"))) {
+	defer clear(privateInput)
+	identity, seed, separated := bytes.Cut(bytes.TrimSuffix(privateInput, []byte("\n")), []byte("\n"))
+	if !separated || !handoffPQIdentity.Match(identity) {
 		return refuse("recipient")
+	}
+	receiptKey, err := installReceiptKey(seed)
+	if err != nil {
+		return refuse("receipt-key")
+	}
+	defer clear(receiptKey)
+	if receiptKeyFingerprint(receiptKey.Public().(ed25519.PublicKey)) != expected.ReceiptKeySHA256 {
+		return refuse("receipt-key")
 	}
 	public, err := tools.recipient(ctx, identity)
 	public = bytes.TrimSuffix(public, []byte("\n"))
@@ -116,13 +127,23 @@ func installSignedHandoff(ctx context.Context, approval, dir string, in io.Reade
 	}
 	installerInput := fmt.Appendf(nil, "%s\n%s\n%s\n", staged.Rotation, staged.PredecessorFingerprint, staged.Password)
 	defer clear(installerInput)
-	return tools.install(ctx, bytes.NewReader(installerInput), out)
+	var installerVerdict bytes.Buffer
+	if code := tools.install(ctx, bytes.NewReader(installerInput), &installerVerdict); code != 0 {
+		_, _ = installerVerdict.WriteTo(out)
+		return code
+	}
+	want := fmt.Sprintf("AGENT_MAIL_INSTALL=PASS rotation=%s sent=false\n", staged.Rotation)
+	if installerVerdict.String() != want || emitInstallReceipt(out, staged, receiptKey) != nil {
+		return refuse("install-receipt")
+	}
+	return 0
 }
 
 func (a handoffApproval) valid() bool {
 	return rotationIDPattern.MatchString(a.Rotation) && handoffIDPattern.MatchString(a.Account) &&
 		handoffIDPattern.MatchString(a.Predecessor) && a.CurrentVersion >= 0 && a.CurrentVersion <= 4294967295 &&
 		fingerprintPattern.MatchString(a.RecipientSHA256) && fingerprintPattern.MatchString(a.PredecessorFingerprint) &&
+		fingerprintPattern.MatchString(a.ReceiptKeySHA256) &&
 		handoffCommitPattern.MatchString(a.ProducerSHA) && handoffRunPattern.MatchString(a.ProducerRun)
 }
 
