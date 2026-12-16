@@ -460,6 +460,17 @@ for body in '{"title":"Bug","labels":["bug"]}' '{"title":"Bug","assignees":["som
   status="$(upstream_post /repos/kagent-dev/kagent/issues "${body}")"
   [[ "${status}" == 403 ]] || fail "an issue that sets metadata got ${status}, not a refusal: ${body}"
 done
+# The checks above read the JSON body. A query string could carry the same fields past them, and no
+# request through the route needs one, so every POST with a query string is refused, however valid
+# its body.
+for call in "/repos/kagent-dev/kagent/pulls?issue=1|${pull}" \
+  '/repos/kagent-dev/kagent/issues?parent_issue_id=1|{"title":"Bug","body":"Details"}' \
+  '/repos/kagent-dev/kagent/issues?labels=bug|{"title":"Bug","body":"Details"}' \
+  '/repos/kagent-dev/kagent/forks?organization=other|{"organization":"devantler-tech"}' \
+  '/repos/kagent-dev/kagent/issues/1/comments?x=1|{"body":"Thanks"}' "${comments}?x=1|${disclosed}"; do
+  status="$(upstream_post "${call%%|*}" "${call#*|}")"
+  [[ "${status}" == 403 ]] || fail "a POST with a query string got ${status}, not a refusal: ${call%%|*}"
+done
 printf 'model-proxy routes: OK\n'
 
 grep -Fq 'bash scripts/tests/test-model-proxy-envoy-config.sh' "${root}/.github/workflows/ci.yaml" ||

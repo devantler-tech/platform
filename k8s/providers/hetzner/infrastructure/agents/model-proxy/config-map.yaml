@@ -425,7 +425,14 @@ data:
                                 if handle:headers():get(":method") ~= "POST" then
                                   return
                                 end
-                                local path = string.match(handle:headers():get(":path") or "", "^[^?]*")
+                                -- The checks below read the JSON body. A query string could
+                                -- carry the same fields past them, and no request through this
+                                -- route needs one, so a POST with a query string is refused.
+                                local path = handle:headers():get(":path") or ""
+                                if string.find(path, "?", 1, true) then
+                                  handle:respond({[":status"] = "403"}, "a POST through this route takes no query string\n")
+                                  return
+                                end
                                 local buffer = handle:body()
                                 local payload = ""
                                 if buffer ~= nil then

@@ -129,6 +129,13 @@ The flow keeps the PAT off every Git write:
    `type` or `parent_issue_id`, which GitHub would otherwise apply as the maintainer
    when it creates the issue.
 
+Every `POST` through the route goes without a query string. The checks read only
+the JSON body, so a query string, which could carry the same fields, is refused.
+
+The route checks that a pull request's head is a devantler-tech branch, not
+which run made it. Only devantler-tech's own members and installed apps can write
+to its forks, so every such branch is the portfolio's own work.
+
 The route does not check attribution. Each upstream project's own policy on AI
 assistance decides how a contribution is attributed, so that is the Agent's job,
 not a property of this proxy.
