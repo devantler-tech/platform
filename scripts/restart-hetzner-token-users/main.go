@@ -297,8 +297,11 @@ func run(ctx context.Context, call kubectl, out io.Writer, mode, want string, no
 		}
 		p.printf("OK restarted %s; %d/%d ready\n", name, d.Status.ReadyReplicas, d.Status.Replicas)
 	}
-	// The new containers read the Secret when they started; prove it still
-	// held HCLOUD_TOKEN, so every restarted container runs with it.
+	// The new containers took the token from their node's watch-fed copy of
+	// the Secret when they started. Re-check that the Secret still holds
+	// HCLOUD_TOKEN; a container's environment is not readable here, so a
+	// stale node copy shows up only as a refused token once the previous one
+	// is deleted (the runbook's last step).
 	if err := checkTokens(ctx, call, want); err != nil {
 		return fmt.Errorf("%w (changed during the restart)", err)
 	}

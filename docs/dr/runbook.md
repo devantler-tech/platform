@@ -634,18 +634,21 @@ start, so they keep the previous token until they restart.
    `flux-system/variables-cluster` hold `HCLOUD_TOKEN`; it compares them
    without printing any of them. Then dispatch `restart-hetzner-token-users`.
    It restarts the three Deployments one at a time and stops if 01:30 UTC
-   arrives. It then proves both copies still held `HCLOUD_TOKEN`, so every
-   restarted container started with it. It reports
-   `HETZNER_TOKEN_USERS=RESTARTED` once no token-reading container has logged a
-   refused or read-only token since the restart.
+   arrives. It then re-checks that both copies still hold `HCLOUD_TOKEN`, and
+   reports `HETZNER_TOKEN_USERS=RESTARTED` once no token-reading container has
+   logged a refused or read-only token since the restart. It cannot read a
+   container's environment: a container takes the token from its node's cached
+   copy of the Secret, which a watch keeps current, so in rare cases it can
+   still start with the previous token. Step 5 catches that.
 5. Delete the previous token in the console, and replace any other copy you
    keep, such as the one exported for `run-ksail-prod.sh` in a manual rebuild.
    After at least 15 minutes, dispatch `observe-hetzner-token-users` again.
    `HETZNER_TOKEN_USERS=OBSERVED` shows that both copies still hold
    `HCLOUD_TOKEN` and that no token-reading container logged a refused token in
-   the last hour. The log scan sees only the Hetzner calls the controllers
-   happened to make, so it cannot prove the token may write; the comparison and
-   the restart are the proof.
+   the last hour. If it refuses with `stage=auth`, a container still holds the
+   previous token: dispatch `restart-hetzner-token-users` again. The log scan
+   sees only the Hetzner calls the controllers happened to make, so it cannot
+   prove the token may write.
 
 ---
 
