@@ -33,19 +33,9 @@ agent_custody_login email-agent-rotation-promote
 stage=pending
 agent_custody_request GET "$pending" || fail
 [[ "$status" == 200 ]] || fail
-jq -cesS --slurpfile approved "$work/approval.json" '
-  def matches($pattern): type == "string" and test("\\A" + $pattern + "\\z");
-  select(length == 1) | first | .data |
-  select(.metadata.version == 1 and .metadata.destroyed == false and .metadata.deletion_time == "") |
-  .data | $approved[0] as $request |
-  select(keys == ["account","address","currentVersion","password","predecessor","recipientSha256","replacement","rotation"]
-    and .address == "agents@devantler.tech"
-    and .account == $request.account and .rotation == $request.rotation and .predecessor == $request.predecessor
-    and .recipientSha256 == $request.recipientSha256 and .currentVersion == $request.currentVersion
-    and (.replacement | matches("[a-z012379]{1,13}")) and .replacement != .predecessor
-    and (.password | matches("app_[A-Za-z0-9_-]{16,120}"))) |
-  $request + {pendingVersion:1, replacement:.replacement, replacementPassword:.password}
-' "$work/response.json" >"$work/expected.json" 2>/dev/null || fail
+agent_custody_read_pending
+jq -ce 'del(.address,.password) + {replacementPassword:.password}' \
+  "$work/verified-pending.json" >"$work/expected.json" 2>/dev/null || fail
 
 stage=host-receipt
 "$verifier" -verify-install-receipt "$work/expected.json" <"$work/receipt.json" >"$work/verdict" 2>/dev/null || fail
