@@ -349,6 +349,16 @@ create a pending record and confirm the exact readback. The enrolled host and
 the separately approved promotion must verify the same pending generation
 before the predecessor can retire.
 
+Run the protected Rotate Agent Mail Credential workflow after Stalwart has
+staged the replacement and custody has verified the pending record. Supply the
+approved rotation, native account and predecessor, prior custody version,
+temporary public Age recipient, and host receipt key fingerprint. The workflow
+checks the current custody version and confirms the immutable pending record
+matches those inputs before sealing the replacement. Its one-day artifact
+contains the ciphertext and Sigstore bundle. Match the GitHub run ID and signed
+revision to the local approval before installing the handoff. The local
+approval holds the predecessor verifier on the Mac.
+
 The protected promotion runner uses `scripts/promote-agent-mail-custody.sh`
 with its own projected identity and the verifier built from the reviewed
 revision. It checks the signed host receipt against the approved request and

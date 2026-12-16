@@ -36,6 +36,22 @@ agent_custody_read_approval() {
   ' "$1" >"$work/approval.json" 2>/dev/null || fail
 }
 
+agent_custody_read_pending() {
+  jq -cesS --slurpfile approved "$work/approval.json" '
+    def matches($pattern): type == "string" and test("\\A" + $pattern + "\\z");
+    select(length == 1) | first | .data |
+    select(.metadata.version == 1 and .metadata.destroyed == false and .metadata.deletion_time == "") |
+    .data | $approved[0] as $request |
+    select(keys == ["account","address","currentVersion","password","predecessor","recipientSha256","replacement","rotation"]
+      and .address == "agents@devantler.tech"
+      and {rotation,account,predecessor,currentVersion,recipientSha256}
+        == ($request | {rotation,account,predecessor,currentVersion,recipientSha256})
+      and (.replacement | matches("[a-z012379]{1,13}")) and .replacement != .predecessor
+      and (.password | matches("app_[A-Za-z0-9_-]{16,120}"))) |
+    $request + {pendingVersion:1,address,replacement,password}
+  ' "$work/response.json" >"$work/verified-pending.json" 2>/dev/null || fail
+}
+
 agent_custody_cleanup() {
   if [[ -s "$work/headers" ]]; then
     curl --disable --silent --noproxy '*' --connect-timeout 2 --max-time 4 \

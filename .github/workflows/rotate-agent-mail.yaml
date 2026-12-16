@@ -1,0 +1,208 @@
+---
+name: Rotate Agent Mail Credential
+
+"on":
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type exactly seal-agent-mail-handoff
+        required: true
+        type: string
+      rotation:
+        description: Approved rotation ID
+        required: true
+        type: string
+      account:
+        description: Approved native agent account ID
+        required: true
+        type: string
+      predecessor:
+        description: Approved native predecessor ID
+        required: true
+        type: string
+      currentVersion:
+        description: Approved prior custody version
+        required: true
+        type: string
+      recipient:
+        description: Approved ephemeral post-quantum public Age recipient
+        required: true
+        type: string
+      receiptKeySha256:
+        description: Fingerprint of the approved host receipt public key
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: prod-deploy
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  handoff:
+    name: Seal and sign the staged agent mail handoff
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Require the authorized first-attempt main dispatch
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
+                "$GITHUB_REPOSITORY" != devantler-tech/platform ||
+                "$GITHUB_WORKFLOW_REF" != devantler-tech/platform/.github/workflows/rotate-agent-mail.yaml@refs/heads/main ||
+                "$GITHUB_ACTOR" != devantler || "$GITHUB_RUN_ATTEMPT" != 1 ||
+                "$RUNNER_ENVIRONMENT" != github-hosted || "$CONFIRM" != seal-agent-mail-handoff ]]; then
+            printf '%s\n' 'AGENT_MAIL_HANDOFF=UNVERIFIED stage=dispatch' >&2
+            exit 2
+          fi
+
+      - name: Check out the approved workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Bind the signed current main revision
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          latest=$(timeout 20s git ls-remote --exit-code origin refs/heads/main)
+          [[ "$latest" == "$GITHUB_SHA"$'\trefs/heads/main' && $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" |
+            jq -e --arg sha "$GITHUB_SHA" '.sha == $sha and .commit.verification.verified == true' >/dev/null
+
+      - name: Install checksum-verified signature tools
+        run: bash .github/scripts/setup-supply-chain-tools.sh
+
+      - name: Install the pinned Kubernetes and Age clients
+        shell: bash
+        env:
+          KUBECTL_VERSION: v1.36.2
+          KUBECTL_SHA256: 1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82
+          AGE_VERSION: v1.4.0
+          AGE_SHA256: 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/agent-mail-tools"
+          mkdir -m 0700 "$tools"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 \
+            --connect-timeout 10 --max-time 60 --retry 3 --retry-max-time 120 \
+            "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl" -o "$tools/kubectl"
+          printf '%s  %s\n' "$KUBECTL_SHA256" "$tools/kubectl" | sha256sum --check
+          chmod 0755 "$tools/kubectl"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 \
+            --connect-timeout 10 --max-time 60 --retry 3 --retry-max-time 120 \
+            "https://github.com/FiloSottile/age/releases/download/$AGE_VERSION/age-$AGE_VERSION-linux-amd64.tar.gz" -o "$tools/age.tar.gz"
+          printf '%s  %s\n' "$AGE_SHA256" "$tools/age.tar.gz" | sha256sum --check
+          tar -xzf "$tools/age.tar.gz" -C "$tools" --strip-components=1 age/age
+          printf '%s\n' "$tools" >>"$GITHUB_PATH"
+
+      - name: Seal the exact approved pending credential
+        shell: bash
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          APPROVED_ROTATION: ${{ inputs.rotation }}
+          APPROVED_ACCOUNT: ${{ inputs.account }}
+          APPROVED_PREDECESSOR: ${{ inputs.predecessor }}
+          APPROVED_CURRENT_VERSION: ${{ inputs.currentVersion }}
+          APPROVED_RECIPIENT: ${{ inputs.recipient }}
+          APPROVED_RECEIPT_KEY: ${{ inputs.receiptKeySha256 }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          stage=approval
+          fail() { printf 'AGENT_MAIL_HANDOFF=UNVERIFIED stage=%s\n' "$stage" >&2; exit 2; }
+          [[ "$APPROVED_ROTATION" =~ ^[a-f0-9]{32}$ && "$APPROVED_ACCOUNT" =~ ^[a-z012379]{1,13}$ &&
+             "$APPROVED_PREDECESSOR" =~ ^[a-z012379]{1,13}$ && "$APPROVED_CURRENT_VERSION" =~ ^(0|[1-9][0-9]{0,9})$ &&
+             ${#APPROVED_RECIPIENT} == 1959 && "$APPROVED_RECIPIENT" =~ ^age1pq1[02-9ac-hj-np-z]+$ &&
+             "$APPROVED_RECEIPT_KEY" =~ ^[a-f0-9]{64}$ && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,20}$ ]] || fail
+          [[ "$APPROVED_CURRENT_VERSION" -lt 4294967295 ]] || fail
+          [[ $(findmnt -n -o FSTYPE --target /dev/shm) == tmpfs ]] || fail
+          private=$(mktemp -d /dev/shm/agent-mail-handoff.XXXXXXXX)
+          forward=''
+          cleanup() {
+            if [[ -n "$forward" ]]; then
+              kill "$forward" 2>/dev/null || true
+              wait "$forward" 2>/dev/null || true
+            fi
+            rm -r -- "$private"
+          }
+          trap cleanup EXIT
+          trap 'exit 2' HUP INT TERM
+          printf '%s' "$APPROVED_RECIPIENT" >"$private/agent-rotation-recipient"
+          sha=$(sha256sum -- "$private/agent-rotation-recipient")
+          jq -cn --arg rotation "$APPROVED_ROTATION" --arg account "$APPROVED_ACCOUNT" \
+            --arg predecessor "$APPROVED_PREDECESSOR" --argjson currentVersion "$APPROVED_CURRENT_VERSION" \
+            --arg recipientSha256 "${sha%% *}" --arg receiptKeySha256 "$APPROVED_RECEIPT_KEY" \
+            --arg producerSha "$GITHUB_SHA" --arg producerRun "$GITHUB_RUN_ID" \
+            '{rotation:$rotation,account:$account,predecessor:$predecessor,currentVersion:$currentVersion,
+              recipientSha256:$recipientSha256,receiptKeySha256:$receiptKeySha256,producerSha:$producerSha,producerRun:$producerRun}' \
+            >"$private/agent-rotation-promotion.json"
+
+          stage=stable-api
+          [[ -n "$KUBE_CONFIG" && ${#KUBE_CONFIG} -le 1048576 ]] || fail
+          export KUBECONFIG="$private/kubeconfig"
+          printf '%s' "$KUBE_CONFIG" >"$KUBECONFIG"
+          unset KUBE_CONFIG
+          ./scripts/use-prod-stable-api-endpoint.sh >"$private/stable-api.log" 2>&1 || fail
+          unset HCLOUD_TOKEN
+          stage=reader-identity
+          kubectl --context=admin@prod -n private-mail create token email-agent-rotation-handoff-read \
+            --audience=vault --duration=10m --request-timeout=15s >"$private/jwt" 2>"$private/identity.log" || fail
+          kubectl --context=admin@prod -n openbao port-forward --address=127.0.0.1 service/openbao-active 38200:8200 \
+            >"$private/forward.log" 2>&1 &
+          forward=$!
+          stage=reader-connection
+          ready=false
+          for ((attempt=0; attempt<12; attempt++)); do
+            kill -0 "$forward" 2>/dev/null || fail
+            if curl --disable --silent --fail --noproxy '*' --connect-timeout 1 --max-time 2 \
+              http://127.0.0.1:38200/v1/sys/health >/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          [[ "$ready" == true ]] || fail
+          stage=seal
+          mkdir -m 0700 "$RUNNER_TEMP/agent-mail-handoff"
+          env -u KUBECONFIG -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            bash scripts/seal-agent-mail-handoff.sh http://127.0.0.1:38200 "$private/jwt" "$private" \
+              "$RUNNER_TEMP/agent-mail-handoff/handoff.age"
+
+      - name: Sign and verify the exact ciphertext from this dispatch
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest=$(timeout 20s git ls-remote --exit-code origin refs/heads/main)
+          [[ "$latest" == "$GITHUB_SHA"$'\trefs/heads/main' ]]
+          dir="$RUNNER_TEMP/agent-mail-handoff"
+          cosign sign-blob --yes --bundle "$dir/handoff.sigstore.json" "$dir/handoff.age"
+          cosign verify-blob --bundle "$dir/handoff.sigstore.json" \
+            --certificate-identity https://github.com/devantler-tech/platform/.github/workflows/rotate-agent-mail.yaml@refs/heads/main \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-github-workflow-repository devantler-tech/platform \
+            --certificate-github-workflow-ref refs/heads/main \
+            --certificate-github-workflow-trigger workflow_dispatch \
+            --certificate-github-workflow-sha "$GITHUB_SHA" "$dir/handoff.age"
+
+      - name: Upload the signed encrypted handoff
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-mail-handoff
+          path: |
+            ${{ runner.temp }}/agent-mail-handoff/handoff.age
+            ${{ runner.temp }}/agent-mail-handoff/handoff.sigstore.json
+          if-no-files-found: error
+          retention-days: 1
