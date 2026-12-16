@@ -40,6 +40,10 @@ resources:
   - best-practices/restrict-unifi-apply-management-policies.yaml
   - best-practices/restrict-unifi-observe-only.yaml
   - best-practices/restrict-unifi-prune-management-policies.yaml
+  # Both guards hold devantler-tech/cloudflare ADR 0003: Crossplane never deletes a
+  # Cloudflare object.
+  - best-practices/restrict-cloudflare-apply-management-policies.yaml
+  - best-practices/restrict-cloudflare-prune-management-policies.yaml
   - best-practices/set-observability-dns-ndots.yaml
   - best-practices/validate-host-restrictions.yaml
   - best-practices/validate-pdb-drain-safe.yaml
