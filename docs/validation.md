@@ -301,11 +301,8 @@ CRs — the RBAC controls those CRs exist to govern were outside the gate entire
   scan time into Kubescape's native exceptions format by
   [`scripts/generate-kubescape-exceptions`](../scripts/generate-kubescape-exceptions) (fail-closed: an
   unrecognised CR shape aborts the scan step rather than silently dropping or widening an exception; Go unit
-  tests alongside it), so runtime-enforced (Kyverno mutation, `CiliumNetworkPolicy`) and except-only findings
-  (e.g. **C-0002**, the KubeVirt operator's `pods/exec` RBAC) no longer depress the score and the floor gates
-  the residual REAL posture (#2264). The score has historically been **environment-dependent** (Linux CI runner
-  vs macOS — a gap that is *not* the render mode, the framework cache, or PR-merge content, all ruled out) and
-  shifts with the ksail render, so **CI is the source of truth** (re-baseline the floor after a ksail bump, from
+  tests alongside it). Runtime protections and scoped exceptions both enter the scored scan.
+  The score varies by runner and KSail render. Use CI to re-baseline the floor after a KSail bump, using
   the combined and per-framework scores the scan step prints in its log and job summary); the observed CI
   reference with exceptions applied is **≈98.9%** (2026-07-11, ksail 7.165.2), with the floor a few points
   under it. Only this scan applies these exceptions. The kubescape-operator's stored scan resources

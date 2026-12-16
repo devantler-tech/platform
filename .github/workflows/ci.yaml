@@ -552,8 +552,10 @@ jobs:
               - '.github/workflows/publish-kubescape-node-agent-hotfix.yaml'
               - 'scripts/kubescape-backlog-bridge/**'
               # The updater and its annotation helper are one fail-closed
-              # contract for the vendored CDI/KubeVirt manifests.
+              # contract for the vendored certificate approver.
               - 'scripts/annotate-vendored-checkov/**'
+              - 'scripts/retire-kubevirt/**'
+              - '.github/workflows/retire-kubevirt.yaml'
               - 'scripts/update-vendored-operators.sh'
               # The cert-approver image-pin guard reads the updater's constants,
               # so both halves re-run when either changes.
@@ -566,7 +568,7 @@ jobs:
               - '.trivyignore.yaml'
               - 'scripts/megalinter-scan-counts.sh'
               - 'scripts/tests/test-megalinter-scan-counts-ignorefile.sh'
-              - 'scripts/tests/test-trivyignore-vendored-operator-boundary.sh'
+              - 'scripts/tests/test-trivyignore-scoped-boundary.sh'
               # The vault-config KSV-0020 disposition is path-scoped but the identity it rests
               # on is PER CONTAINER, so the entry and its premises test move together.
               - 'scripts/tests/test-trivyignore-vault-config-identity-boundary.sh'
@@ -2314,6 +2316,10 @@ jobs:
           bash scripts/tests/test-guard-cert-approver-image-pin.sh
           scripts/update-vendored-operators.sh --validate-committed
 
+      - name: Validate KubeVirt retirement safeguards
+        if: needs.changes.outputs.k8s == 'true'
+        run: go test ./scripts/retire-kubevirt
+
       - name: 🔎 Validate Trivy ignore-file wiring
         if: needs.changes.outputs.k8s == 'true'
         # The path-scoped YAML format is not auto-loaded. Exercise the real
@@ -2328,17 +2334,13 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: bash .github/scripts/setup-supply-chain-tools.sh trivy-boundary
 
-      - name: 🧱 Validate vendored-operator disposition boundary
+      - name: 🧱 Validate scoped Trivy disposition boundary
         if: needs.changes.outputs.k8s == 'true'
-        # The KubeVirt/CDI RBAC dispositions are path-scoped to those two
-        # vendored bundles. If one ever loses its paths key or widens, the
-        # same checks go quiet on the first-party cluster roles this
-        # repository authors, where they are still open findings — and the
-        # count would drop, which reads exactly like progress. CI requires both
-        # the structural checks and the Trivy paired control.
+        # Check the reviewed paths and prove that the controls still report
+        # findings on an unreviewed file.
         run: |
-          shellcheck scripts/tests/test-trivyignore-vendored-operator-boundary.sh
-          bash scripts/tests/test-trivyignore-vendored-operator-boundary.sh
+          shellcheck scripts/tests/test-trivyignore-scoped-boundary.sh
+          bash scripts/tests/test-trivyignore-scoped-boundary.sh
 
       - name: 🧱 Validate vault-config identity disposition boundary
         if: needs.changes.outputs.k8s == 'true'
