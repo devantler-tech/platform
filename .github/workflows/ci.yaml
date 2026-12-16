@@ -180,7 +180,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@01d98db3fa3bb8fe1a3bfb7fc5426270d5ff9987 # v26.11.4
+    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@3584c9fc7bcc8e16ee9127a336a25789e53c1f3e # v26.12.11
     with:
       apply-signed-fixes: false
       # Same measured eight-slot bound as the helper regression job above;
@@ -462,6 +462,7 @@ jobs:
               # fixtures and its own pinned grant (#3918).
               - 'tests/longhorn-engine-image-baseline-context/**'
               - 'scripts/tests/test-longhorn-engine-image-baseline-context.sh'
+              - 'scripts/tests/lib/longhorn-retrofit.shlib'
               # The hcloud consumers that require that label (#3287).
               - 'scripts/tests/test-hcloud-baseline-worker-affinity.sh'
               # The admission guard for every hcloud consumer, and its fixtures.
@@ -492,6 +493,7 @@ jobs:
               - 'scripts/tests/test-validate-homepage-bookmarks.sh'
               - 'scripts/tests/homepage-bookmarks/**'
               - 'scripts/tests/test-kyverno-umami-mutation-rbac.sh'
+              - 'scripts/tests/lib/rendered-resource.shlib'
               - 'scripts/tests/test-kyverno-github-team-report-rbac.sh'
               - 'scripts/tests/test-tenant-route-hostname-boundary.sh'
               - 'scripts/tests/test-umami-provisioning-bootstrap.sh'
@@ -607,6 +609,7 @@ jobs:
               - 'go.mod'
               - 'go.sum'
               - 'scripts/tests/test-cilium-bandwidth-manager-component.sh'
+              - 'scripts/tests/lib/cilium-render.shlib'
               - 'scripts/tests/test-cilium-metadata-egress-policy.sh'
               # Both halves, so editing the guard alone — or its test alone —
               # still runs the check that covers it.
@@ -656,6 +659,7 @@ jobs:
               - 'scripts/tests/test-kube-system-addon-cpu-limits.sh'
               - 'scripts/tests/test-coroot-cost-convergence.sh'
               - 'scripts/tests/test-crossplane-sync-exporter.sh'
+              - 'scripts/tests/lib/rendered-resource.shlib'
               - 'scripts/tests/test-crossplane-sync-alerter.sh'
               - 'scripts/tests/test-stranded-autoscaler-node-alerter.sh'
               - 'scripts/tests/test-crossplane-egress-policy.sh'
@@ -2061,9 +2065,9 @@ jobs:
           bash scripts/tests/test-verify-longhorn-csi-registration.sh
           shellcheck scripts/tests/test-csi-sidecar-baseline-context.sh
           bash scripts/tests/test-csi-sidecar-baseline-context.sh
-          shellcheck scripts/tests/test-longhorn-csi-plugin-baseline-context.sh
+          shellcheck -x scripts/tests/test-longhorn-csi-plugin-baseline-context.sh
           bash scripts/tests/test-longhorn-csi-plugin-baseline-context.sh
-          shellcheck scripts/tests/test-longhorn-engine-image-baseline-context.sh
+          shellcheck -x scripts/tests/test-longhorn-engine-image-baseline-context.sh
           bash scripts/tests/test-longhorn-engine-image-baseline-context.sh
           shellcheck scripts/tests/test-longhorn-elastic-eviction-guard.sh
           bash scripts/tests/test-longhorn-elastic-eviction-guard.sh
@@ -2076,7 +2080,7 @@ jobs:
         run: |
           shellcheck scripts/tests/test-audit-privileged-rbac.sh
           bash scripts/tests/test-audit-privileged-rbac.sh
-          shellcheck scripts/tests/test-kyverno-umami-mutation-rbac.sh
+          shellcheck -x scripts/tests/test-kyverno-umami-mutation-rbac.sh scripts/tests/lib/rendered-resource.shlib
           bash scripts/tests/test-kyverno-umami-mutation-rbac.sh
           shellcheck scripts/tests/test-kyverno-github-team-report-rbac.sh
           bash scripts/tests/test-kyverno-github-team-report-rbac.sh
@@ -3844,7 +3848,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
+        uses: devantler-tech/.github/actions/validate-naming@3584c9fc7bcc8e16ee9127a336a25789e53c1f3e # v26.12.11
 
       - name: Confirm naming validation completed
         env:
@@ -4905,7 +4909,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@c397bbc3bee9ec3fc5c87570ec957664f2a39df9 # v26.10.3
+        uses: devantler-tech/.github/actions/aggregate-job-checks@3584c9fc7bcc8e16ee9127a336a25789e53c1f3e # v26.12.11
         with:
           check-workflow-startup: "true"
           job-results: >-

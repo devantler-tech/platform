@@ -8,7 +8,47 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/devantler-tech/platform/internal/maildrift"
 )
+
+func TestDriftWriterRequiresServingOnlyMemoryMount(t *testing.T) {
+	mount := fmt.Appendf(nil, "{\"name\":%q,\"mountPath\":%q,\"readOnly\":true}",
+		maildrift.WriterVolume, maildrift.WriterDir)
+	memory := fmt.Appendf(nil, "{\"name\":%q,\"emptyDir\":{\"medium\":\"Memory\",\"sizeLimit\":\"1Mi\"}}",
+		maildrift.WriterVolume)
+	for _, trial := range []struct {
+		name        string
+		mount       json.RawMessage
+		volume      json.RawMessage
+		sidecarUses bool
+		hostNetwork bool
+		want        bool
+	}{
+		{name: "serving only", mount: mount, volume: memory, want: true},
+		{name: "persistent volume", mount: mount, volume: fmt.Appendf(nil, "{\"name\":%q,\"emptyDir\":{}}", maildrift.WriterVolume)},
+		{name: "sidecar", mount: mount, volume: memory, sidecarUses: true},
+		{name: "host network", mount: mount, volume: memory, hostNetwork: true},
+		{name: "writable serving mount", mount: fmt.Appendf(nil, "{\"name\":%q,\"mountPath\":%q}",
+			maildrift.WriterVolume, maildrift.WriterDir), volume: memory},
+		{name: "subpath", mount: fmt.Appendf(nil, "{\"name\":%q,\"mountPath\":%q,\"readOnly\":true,\"subPath\":\"other\"}",
+			maildrift.WriterVolume, maildrift.WriterDir), volume: memory},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			var observed pod
+			observed.Spec.HostNetwork = trial.hostNetwork
+			observed.Spec.Volumes = []json.RawMessage{trial.volume}
+			observed.Spec.Containers = []container{{Name: "private-mail", VolumeMounts: []json.RawMessage{trial.mount}}}
+			if trial.sidecarUses {
+				observed.Spec.Containers = append(observed.Spec.Containers,
+					container{Name: "other", VolumeMounts: []json.RawMessage{trial.mount}})
+			}
+			if hasStagedDriftWriter(observed) != trial.want {
+				t.Fatal("unexpected serving writer binding")
+			}
+		})
+	}
+}
 
 func TestDriftLookupReadsOnlyTheExerciseRegistration(t *testing.T) {
 	const exercise = "mail-drift-exercise-12345-12abcd3456abcd78"
@@ -55,7 +95,8 @@ func TestDriftLookupReadsOnlyTheExerciseRegistration(t *testing.T) {
 			list: "[" + strings.TrimSuffix(matching, "}") + `,"secret":"synthetic"}]`, wantErr: true},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
-			client := driftJMAP{run: run, image: image, binding: binding, clientID: exercise, expiresAt: expiresAt}
+			client := driftJMAP{run: run, image: image, binding: binding, clientID: exercise, expiresAt: expiresAt,
+				authorization: []byte("API_test_writer_fixture_only")}
 			client.send = func(_ context.Context, input []byte, _ ...string) ([]byte, error) {
 				_, curlData, found := strings.Cut(strings.TrimSpace(string(input)), "\ndata = ")
 				data, err := strconv.Unquote(curlData)
