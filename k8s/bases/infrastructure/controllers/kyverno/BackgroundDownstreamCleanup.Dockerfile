@@ -14,7 +14,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath \
     -ldflags="-X github.com/kyverno/kyverno/pkg/version.BuildVersion=${VERSION}" \
     -o /out/background-controller ./cmd/background-controller \
     && go version /out/background-controller \
-    && test "$(go version /out/background-controller)" = "/out/background-controller: go1.26.11" \
+    && test "$(go version /out/background-controller)" = "/out/background-controller: go1.26.12" \
     && go version -m /out/background-controller > /tmp/build-info \
     && grep -Eq '^[[:space:]]+mod[[:space:]]+github\.com/kyverno/kyverno[[:space:]]+v1\.19\.2[[:space:]]' /tmp/build-info \
     && grep -Eq '^[[:space:]]+build[[:space:]]+vcs\.modified=false$' /tmp/build-info \

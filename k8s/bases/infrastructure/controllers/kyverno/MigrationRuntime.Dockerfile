@@ -15,7 +15,7 @@ ARG VERSION=development
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath \
     -ldflags="-X main.buildVersion=${VERSION}" \
     -o /out/kubectl-kyverno ./cmd/platform-migrate \
-    && test "$(go version /out/kubectl-kyverno)" = "/out/kubectl-kyverno: go1.26.11" \
+    && test "$(go version /out/kubectl-kyverno)" = "/out/kubectl-kyverno: go1.26.12" \
     && go version -m /out/kubectl-kyverno > /tmp/build-info \
     && grep -Eq '^[[:space:]]+mod[[:space:]]+github\.com/kyverno/kyverno[[:space:]]+v1\.19\.2[[:space:]]' /tmp/build-info \
     && grep -Eq '^[[:space:]]+build[[:space:]]+vcs\.modified=false$' /tmp/build-info \
