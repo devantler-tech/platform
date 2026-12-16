@@ -175,13 +175,15 @@ harness_image="$(yq '.spec.workload.image' "${root}/k8s/bases/infrastructure/age
 image_pattern="$(printf 'ghcr.io/devantler-tech/platform-kagent-$%s' '{{ matrix.artifact }}')"
 target_expression="$(printf '$%s' '{{ matrix.target }}')"
 planner="${context}/publish-matrix.sh"
-ksail_consumers="$(awk '
+pin_consumers="$(awk '
   /^FROM / { stage = $NF }
   /^[[:space:]]*#/ { next }
-  /(^FROM |[-,]from=)(ksail|tools)([,[:space:]]|$)/ { print stage }
+  /^ARG AGENT_PLUGINS_COMMIT=/ { print "plugin pin: " stage }
+  /(^FROM |[-,]from=)(ksail|tools)([,[:space:]]|$)/ { print "KSail: " stage }
+  /(^FROM |[-,]from=)(plugin|agent-plugin)([,[:space:]]|$)/ { print "plugin: " stage }
 ' "${dockerfile}")"
-[[ "${ksail_consumers}" == $'tools\nnative\ncodex\nclaude' ]] ||
-  fail 'update the publish matrix when the Dockerfile changes which targets consume KSail'
+[[ "${pin_consumers}" == $'plugin pin: plugin\nplugin: agent-plugin\nKSail: tools\nKSail: native\nKSail: codex\nKSail: claude\nplugin: claude' ]] ||
+  fail 'update the publish matrix when the Dockerfile changes which targets consume the pins'
 publish_matrix="$(bash "${planner}")"
 pr_targets="$(yq '.jobs.build.strategy.matrix.target[]' "${publisher}" | LC_ALL=C sort)"
 publish_targets="$(jq -r '.include[] | [.target, .artifact] | join(":")' <<<"${publish_matrix}")"
@@ -245,7 +247,14 @@ sed -E 's#^FROM (ghcr\.io/devantler-tech/ksail):[^ ]+ AS ksail$#FROM \1:v123.456
   "${dockerfile}" >"${fixture_dockerfile}"
 check_publish_change native,claude,codex "${previous}" "${dockerfile_path}"
 previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+sed -E 's/^ARG AGENT_PLUGINS_COMMIT=[0-9a-f]{40}$/ARG AGENT_PLUGINS_COMMIT=0123456789abcdef0123456789abcdef01234567/' \
+  "${fixture_dockerfile}" >"${fixture_dockerfile}.new"
+mv "${fixture_dockerfile}.new" "${fixture_dockerfile}"
+check_publish_change claude,agent-plugin "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
 cp "${dockerfile}" "${fixture_dockerfile}"
+check_publish_change native,claude,codex,agent-plugin "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
 printf '\nRUN true\n' >>"${fixture_dockerfile}"
 check_publish_change "${all_targets}" "${previous}" "${dockerfile_path}"
 previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"

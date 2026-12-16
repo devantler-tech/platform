@@ -14,15 +14,32 @@ workflow=.github/workflows/publish-kagent-claude-harness.yaml
 sha_pattern='^[0-9a-f]{40}$'
 targets=""
 
-dockerfile_without_ksail_pin() {
+dockerfile_pin_state() {
   local revision="$1" path="$context/Dockerfile" entry
   entry=$(git ls-tree "$revision" -- "$path") || return 1
   [[ "$entry" == "100644 blob "* ]] || return 1
   git show "$revision:$path" | jq -ceRs '
-    "^FROM ghcr\\.io/devantler-tech/ksail:v[0-9]+\\.[0-9]+\\.[0-9]+@sha256:[0-9a-f]{64} AS ksail$" as $pin
-    | split("\n")
-    | select((map(select(test($pin))) | length) == 1)
-    | map(if test($pin) then null else . end)
+    def ksail_pin: test("^FROM ghcr\\.io/devantler-tech/ksail:v[0-9]+\\.[0-9]+\\.[0-9]+@sha256:[0-9a-f]{64} AS ksail$");
+    def plugin_pin: test("^ARG AGENT_PLUGINS_COMMIT=[0-9a-f]{40}$");
+    split("\n")
+    | map(select(ksail_pin)) as $ksail
+    | map(select(plugin_pin)) as $plugin
+    | select(($ksail | length) <= 1 and ($plugin | length) <= 1)
+    | {ksail: $ksail[0], plugin: $plugin[0],
+       source: map(if ksail_pin then ["ksail"] elif plugin_pin then ["plugin"] else . end)}
+  '
+}
+
+dockerfile_pin_targets() {
+  local before after
+  before=$(dockerfile_pin_state "$1") && after=$(dockerfile_pin_state "$2") || return 1
+  jq -ner --argjson before "$before" --argjson after "$after" '
+    select($before.source == $after.source)
+    | [
+        (select($before.ksail != $after.ksail) | ("native", "claude", "codex")),
+        (select($before.plugin != $after.plugin) | ("claude", "agent-plugin"))
+      ]
+    | select(length > 0) | join(" ")
   '
 }
 
@@ -55,11 +72,8 @@ if [[ $# == 2 && "$1" =~ $sha_pattern && "$2" =~ $sha_pattern ]] &&
         targets+=" native"
         ;;
       "$context"/Dockerfile)
-        # Only the three harnesses copy KSail through the tools stage.
-        if before=$(dockerfile_without_ksail_pin "$1") &&
-          after=$(dockerfile_without_ksail_pin "$2") &&
-          [[ "$before" == "$after" ]]; then
-          targets+=" native claude codex"
+        if pin_targets=$(dockerfile_pin_targets "$1" "$2"); then
+          targets+=" $pin_targets"
         else
           targets=""
           break
