@@ -25,6 +25,7 @@ const (
 	// The Keychain item the maintainer creates once; its account is the agents'
 	// address and its password the account's.
 	keychainService = "devantler-tech-agent-mail"
+	agentMailbox    = "agents@devantler.tech"
 	maintainer      = "ned@devantler.tech"
 	// example.com publishes a null MX, so nothing could be delivered there even
 	// if the server wrongly accepted it.
@@ -38,23 +39,41 @@ type credential struct{ address, password string }
 // keychain reads the item through the system's own tool, which is the only
 // program its access list names.
 func keychain(ctx context.Context) (credential, error) {
+	return readKeychainCredential(ctx, "")
+}
+
+func readKeychainCredential(ctx context.Context, requiredPath string) (credential, error) {
 	refused := errors.New("keychain")
 	attributes, err := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", keychainService).Output()
 	if err != nil {
 		return credential{}, refused
 	}
-	address := ""
+	var address, selectedPath string
 	for _, line := range strings.Split(string(attributes), "\n") {
-		if value, found := strings.CutPrefix(strings.TrimSpace(line), `"acct"<blob>="`); found {
+		line = strings.TrimSpace(line)
+		if value, found := strings.CutPrefix(line, `"acct"<blob>="`); found {
 			address = strings.TrimSuffix(value, `"`)
 		}
+		if value, found := strings.CutPrefix(line, `keychain: "`); found {
+			selectedPath = strings.TrimSuffix(value, `"`)
+		}
 	}
-	password, err := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", keychainService, "-w").Output()
+	if !addressPattern.MatchString(address) || address == maintainer {
+		return credential{}, refused
+	}
+	args := []string{"find-generic-password", "-s", keychainService, "-a", address, "-w"}
+	if requiredPath != "" {
+		if selectedPath != requiredPath || address != agentMailbox {
+			return credential{}, refused
+		}
+		args = append(args, requiredPath)
+	}
+	password, err := exec.CommandContext(ctx, "/usr/bin/security", args...).Output()
 	if err != nil {
 		return credential{}, refused
 	}
 	found := credential{address, strings.TrimRight(string(password), "\r\n")}
-	if !addressPattern.MatchString(found.address) || found.address == maintainer || len(found.password) < 16 {
+	if len(found.password) < 16 {
 		return credential{}, refused
 	}
 	return found, nil
@@ -71,9 +90,17 @@ func submissionServer(ctx context.Context) (net.Conn, error) {
 func main() {
 	send := flag.Bool("send", false, "also submit one marked test message to the maintainer")
 	requireAppPassword := flag.Bool("require-app-password", false, "require a Stalwart app password in the Keychain")
+	install := flag.Bool("install-app-password", false, "verify and install a staged agent app password from stdin")
 	flag.Parse()
 	ctx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer stop()
+	if *install {
+		if *send || flag.NArg() != 0 {
+			fmt.Println("AGENT_MAIL_INSTALL=UNVERIFIED stage=arguments")
+			os.Exit(2)
+		}
+		os.Exit(installOnHost(ctx, os.Stdin, os.Stdout))
+	}
 	account, err := keychain(ctx)
 	if err != nil {
 		fmt.Println("AGENT_MAIL=UNVERIFIED stage=keychain")

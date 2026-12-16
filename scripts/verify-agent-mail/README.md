@@ -25,6 +25,19 @@ go run ./scripts/verify-agent-mail -require-app-password
 Omit that flag when verifying an installation still using the local directory
 and its ordinary password.
 
+For a protected rotation, pipe the handoff directly into
+`go run ./scripts/verify-agent-mail -install-app-password` on the agent host.
+The handoff has three lines in order. Supply the rotation ID as 32 lowercase hex
+digits, the SHA-256 fingerprint of the preceding credential as 64 lowercase
+hex digits, and the replacement app password. Keep the handoff out of terminal
+output, command arguments, environment variables, and files.
+
+The command tests all six submission controls before changing the existing
+agent item in the default macOS Keychain. It prints a receipt for the rotation
+only after reading back the replacement. An exact retry verifies the installed
+credential without rewriting it. The protected rotation can retire the
+preceding password after accepting the matching receipt.
+
 | Check | Passes when the server |
 | --- | --- |
 | `anonymous-relay` | refuses a client that did not sign in |
