@@ -153,8 +153,8 @@ patches:
       # so add-default-limitrange adopts them with no gap.
       - op: remove
         path: /spec/rules/1
-      # Skip namespaces that are being deleted. A terminating namespace (e.g.
-      # cdi/kubevirt after the prod disable) rejects new ResourceQuota/LimitRange
+      # Skip namespaces that are being deleted. A terminating namespace
+      # rejects new ResourceQuota/LimitRange
       # with "forbidden: namespace is being terminated", which Kyverno surfaces
       # as PolicyError Warning events that trip the merge-queue event gate.
       - op: add

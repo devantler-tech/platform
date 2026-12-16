@@ -914,9 +914,14 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 	for n, pod := range steps {
 		step := items(child(pod, "spec"), "containers")[0]
 		command, _ := step["command"].([]any)
-		want := []any{"/usr/local/bin/private-mail-bootstrap", "bootstrap"}
-		if declared, ok := overlay[n]["command"].([]any); ok {
-			want = declared
+		const bootstrap = "/usr/local/bin/private-mail-bootstrap"
+		declared, _ := overlay[n]["command"].([]any)
+		// Production may enroll the booking credential after reading its private
+		// selectors. Recovery calls the same bootstrap directly on the restored copy.
+		if len(declared) != 5 || !slices.Equal(declared[:3], []any{"/usr/bin/sh", "-eu", "-c"}) ||
+			declared[4] != "configure-private-mail" ||
+			!strings.HasSuffix(strings.TrimSpace(fmt.Sprint(declared[3])), `exec `+bootstrap+` bootstrap "$@"`) {
+			t.Fatal("the serving overlay must forward its arguments to the reviewed mail bootstrap")
 		}
 		arguments, _ := overlay[n]["args"].([]any)
 		// The independent rehearsal uses local authentication without Dex.
@@ -925,8 +930,14 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 			t.Fatal("the serving overlay must declare the reviewed Dex issuer")
 		}
 		localArgs := slices.Delete(slices.Clone(arguments), issuer, issuer+1)
-		if expected := append(slices.Clone(want), localArgs...); !reflect.DeepEqual(command, expected) {
-			t.Errorf("the rehearsal runs %q, want %q", command, expected)
+		if slices.ContainsFunc(localArgs, func(argument any) bool {
+			value, _ := argument.(string)
+			return value == "--portal-booking-availability" || strings.HasPrefix(value, "--portal-booking-enrollment-dir")
+		}) {
+			t.Fatal("the recovery rehearsal must not enroll a production booking credential")
+		}
+		if expected := append([]any{bootstrap, "bootstrap"}, localArgs...); !slices.Equal(command, expected) {
+			t.Error("the rehearsal must run the same mail bootstrap with the shared server arguments and local authentication")
 		}
 		if got, want := volumes(step), volumes(overlay[n]); !reflect.DeepEqual(got, want) {
 			t.Errorf("step %d sees %v, and production %v", n, got, want)
@@ -975,6 +986,49 @@ func TestRehearsalTakesTheDeclaredNamesFromTheCopy(t *testing.T) {
 	}
 	if _, err := declaredAccounts(accounts(), []object{{"id": "b", "name": "example.test"}}); err == nil {
 		t.Error("another domain was accepted")
+	}
+}
+
+func TestRehearsalAcceptsOnlyTheManagedBookingAccount(t *testing.T) {
+	domains := []object{{"id": "b", "name": "devantler.tech"}}
+	accounts := func() []object { return items(object{"list": copiedAccountsFixture()}, "list") }
+	booking := func() object {
+		return object{
+			"id": "e", "name": "portal-booking", "@type": "User", "domainId": "b",
+			"description": "Managed portal appointment calendar service", "roles": object{"@type": "User"},
+			"aliases": object{},
+		}
+	}
+	want, err := declaredAccounts(accounts(), domains)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := declaredAccounts(append(accounts(), booking()), domains)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("the managed booking account changed the recovered mailbox identities: %v", err)
+	}
+
+	for name, changed := range map[string]func(object){
+		"unmanaged lookalike": func(entry object) { entry["description"] = "Other account" },
+		"case variant":        func(entry object) { entry["name"] = "PORTAL-BOOKING" },
+		"different domain":    func(entry object) { entry["domainId"] = "foreign" },
+		"administrator":       func(entry object) { entry["roles"] = object{"@type": "Admin"} },
+		"unrecognized type":   func(entry object) { entry["@type"] = "Group" },
+		"receiving alias":     func(entry object) { entry["aliases"] = object{"0": object{"name": "unexpected"}} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			entry := booking()
+			changed(entry)
+			if _, err := declaredAccounts(append(accounts(), entry), domains); err == nil {
+				t.Fatal("an unexpected account was accepted")
+			}
+		})
+	}
+	if _, err := declaredAccounts(append(accounts()[:2], booking()), domains); err == nil {
+		t.Fatal("the booking account replaced a required mailbox identity")
+	}
+	if _, err := declaredAccounts(append(accounts(), booking(), booking()), domains); err == nil {
+		t.Fatal("duplicate booking accounts were accepted")
 	}
 }
 

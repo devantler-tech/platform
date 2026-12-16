@@ -110,7 +110,7 @@ func TestSignInRunRestoresSelectsAndSavesTheRefreshedSignIn(t *testing.T) {
 	}
 	f.assertSignIn(t, refreshedSignIn, 1, 1)
 	f.assertCleaned(t)
-	want := []string{"sign-in lock", "memory lock", "memory release", "sign-in save", "sign-in release"}
+	want := []string{"sign-in lock", "sign-in renew", "memory lock", "memory renew", "memory release", "sign-in save", "sign-in release"}
 	if got := f.log.list(); !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -373,7 +373,7 @@ func TestTheSignInIsTakenBeforeTheRoleMemory(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "state lease") {
 			t.Fatalf("got %v, want the memory lease refusal", err)
 		}
-		if got, want := f.log.list(), []string{"sign-in lock", "sign-in release"}; !slices.Equal(got, want) {
+		if got, want := f.log.list(), []string{"sign-in lock", "sign-in renew", "sign-in release"}; !slices.Equal(got, want) {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 		f.assertSignIn(t, storedSignIn, 0, 1)
@@ -397,7 +397,7 @@ func TestASignInRunNeedsAStoredSignIn(t *testing.T) {
 			if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("Codex started without a sign-in")
 			}
-			if got, want := f.log.list(), []string{"sign-in lock", "sign-in release"}; !slices.Equal(got, want) {
+			if got, want := f.log.list(), []string{"sign-in lock", "sign-in renew", "sign-in release"}; !slices.Equal(got, want) {
 				t.Fatalf("got %q, want %q", got, want)
 			}
 			f.assertCleaned(t)
@@ -479,7 +479,7 @@ func TestACodexRunWithoutASignInRemovesTheRequirements(t *testing.T) {
 		t.Fatal("the API run's success was lost")
 	}
 	f.assertCleaned(t)
-	if got, want := f.log.list(), []string{"memory lock", "memory release"}; !slices.Equal(got, want) {
+	if got, want := f.log.list(), []string{"memory lock", "memory renew", "memory release"}; !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
@@ -502,7 +502,7 @@ func TestAClaudeRunLeavesCodexFilesAlone(t *testing.T) {
 			t.Fatalf("%s changed: %v", filepath.Base(path), err)
 		}
 	}
-	if got, want := f.log.list(), []string{"memory lock", "memory release"}; !slices.Equal(got, want) {
+	if got, want := f.log.list(), []string{"memory lock", "memory renew", "memory release"}; !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }

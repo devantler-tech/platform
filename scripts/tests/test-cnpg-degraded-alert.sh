@@ -41,21 +41,9 @@ readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
 readonly REAL_WEBHOOK='https://hooks.test.invalid/delivery-target'
 readonly PLACEHOLDER_WEBHOOK='https://example.invalid/no-slack-configured'
 
-fail() {
-  printf 'FAIL: %s\n' "$1" >&2
-  exit 1
-}
-
-pass() {
-  printf 'ok — %s\n' "$1"
-}
-
-for tool in yq jq; do
-  command -v "${tool}" >/dev/null 2>&1 || {
-    printf '::error::%s is required to run this contract test.\n' "${tool}" >&2
-    exit 64
-  }
-done
+# shellcheck source=scripts/tests/lib/alert-contract.shlib
+. "${root_dir}/scripts/tests/lib/alert-contract.shlib"
+require_alert_contract_tools
 [ -f "${manifest}" ] || fail "manifest not found: ${manifest} (run from the repository root)"
 
 # ---------------------------------------------------------------------------
@@ -543,6 +531,9 @@ grep -Fq "scripts/tests/test-cnpg-degraded-alert.sh" "${ci_workflow}" ||
   fail "this test is not referenced from ${ci_workflow}"
 grep -Fq "bash scripts/tests/test-cnpg-degraded-alert.sh" "${ci_workflow}" ||
   fail "this test is listed in the paths filter but never executed by a CI step"
+yq -r '.jobs.changes.steps[] | select(.id == "filter") | .with.filters' "${ci_workflow}" |
+  yq -e '.k8s[] | select(. == "scripts/tests/lib/alert-contract.shlib")' >/dev/null ||
+  fail "a change to the shared alert helper must run the alert contracts"
 pass "the contract is wired into CI and executed"
 
 printf '\nAll cnpg-degraded-alert contract assertions passed.\n'

@@ -1,6 +1,5 @@
-# The mail server's management port, for the drift check only (#6802). The
-# private-mail Service leads to the client proxy instead, which accepts requests
-# from the gateway only. The network policy admits no other pod on this port.
+# The drift check uses the private adapter. Stalwart receives authenticated
+# inventory requests on loopback even when the check's pod IP is blocked.
 apiVersion: v1
 kind: Service
 metadata:
@@ -13,4 +12,4 @@ spec:
   ports:
     - name: management
       port: 8080
-      targetPort: management
+      targetPort: drift-proxy

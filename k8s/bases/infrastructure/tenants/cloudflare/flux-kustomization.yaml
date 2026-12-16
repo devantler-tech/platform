@@ -24,3 +24,11 @@ spec:
     kind: OCIRepository
     name: cloudflare
   targetNamespace: cloudflare
+  # The source's private values, such as a bucket name it must not publish,
+  # come from OpenBao (external-secret-tenant-variables.yaml).
+  # Not optional: without them a reconcile fails instead of applying an empty
+  # name.
+  postBuild:
+    substituteFrom:
+      - kind: Secret
+        name: cloudflare-tenant-variables

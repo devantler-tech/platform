@@ -22,7 +22,7 @@ import (
 
 const (
 	bookkeeperRepo = "devantler-tech/bookkeeper"
-	candidate      = "ba435e1d0f5a88d5f132ab53e95ee011571fa0d5"
+	candidate      = "2788c9398bb19638a1d648e89015559e75e702ed"
 	workflowRef    = "devantler-tech/platform/.github/workflows/verify-bookkeeper-stripe-sandbox.yaml@refs/heads/main"
 	projection     = "bookkeeper-stripe-sandbox"
 	keyName        = "stripe-sandbox-api-key"
@@ -65,16 +65,20 @@ func verify(ctx context.Context) error {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	image := "bookkeeper-stripe-verification:" + runID
-	if err := buildImage(ctx, dir, image); err != nil {
-		return err
-	}
 	container := "bookkeeper-stripe-verification-" + runID
+	probe := container + "-probe"
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, _ = command(cleanup, "", nil, "docker", "container", "rm", "--force", container)
+		_, _ = command(cleanup, "", nil, "docker", "container", "rm", "--force", container, probe)
 		_, _ = command(cleanup, "", nil, "docker", "image", "rm", image)
 	}()
+	if err := buildImage(ctx, dir, image); err != nil {
+		return err
+	}
+	if _, err := runScanner(ctx, nil, image, probe, true, "sync-stripe-fees", "--help"); err != nil {
+		return errors.New("could not launch the sandbox scanner before credential access")
+	}
 
 	if err := verifyCandidate(ctx); err != nil {
 		return err
@@ -84,19 +88,55 @@ func verify(ctx context.Context) error {
 		return err
 	}
 	defer clear(key)
-	output, err := command(ctx, "", bytes.NewReader(key),
-		"docker", "run", "--rm", "--interactive", "--name", container, "--log-driver", "none",
-		"--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--user", "65532:65532", image, "sync-stripe-fees", "--stripe-key-file", "/dev/stdin",
+	output, err := runScanner(ctx, bytes.NewReader(key), image, container, false,
+		"sync-stripe-fees", "--stripe-key-file", "/dev/stdin",
 		"--since", since, "--until", until,
 	)
 	if err != nil {
-		return errors.New("sandbox scanner exited unsuccessfully")
+		return scannerFailure(output, err)
 	}
 	if err := verifySummary(output); err != nil {
 		return err
 	}
 	return verifyCandidate(ctx)
+}
+
+// Report only fixed diagnostics. Scanner output may contain private provider details.
+func scannerFailure(output []byte, runErr error) error {
+	var exitErr *exec.ExitError
+	if errors.As(runErr, &exitErr) {
+		switch exitErr.ExitCode() {
+		case 125, 126, 127:
+			return errors.New("could not start the sandbox scanner container")
+		}
+	}
+
+	const fallback = "sandbox scanner exited unsuccessfully"
+	var entry struct {
+		Level, Msg, Error string
+	}
+	if len(output) > 1024 || json.Unmarshal(output, &entry) != nil || entry.Level != "ERROR" {
+		return errors.New(fallback)
+	}
+	switch entry.Msg {
+	case "stripe sync refused: use a restricted Stripe key for the selected mode":
+		return errors.New("sandbox scanner could not use the projected test key")
+	case "stripe sync stopped":
+		switch entry.Error {
+		case "could not read the Stripe balance ledger: HTTP 401",
+			"could not read the Stripe balance ledger: HTTP 403":
+			return errors.New("sandbox balance ledger request received a Stripe refusal")
+		case "could not read the Stripe balance ledger: HTTP 429":
+			return errors.New("sandbox balance ledger request reached the Stripe rate limit")
+		case "could not read the Stripe balance ledger":
+			return errors.New("sandbox scanner could not reach the Stripe balance ledger")
+		case "invalid page from the Stripe balance ledger":
+			return errors.New("sandbox balance ledger page from Stripe was invalid")
+		case "too many stripe transactions; use a shorter reporting window":
+			return errors.New("sandbox balance ledger exceeded the verifier's limit")
+		}
+	}
+	return errors.New(fallback)
 }
 
 func verifyCandidate(ctx context.Context) error {
@@ -176,18 +216,44 @@ func buildImage(ctx context.Context, dir, image string) error {
 	if err != nil {
 		return errors.New("runner CA bundle unavailable")
 	}
-	if err := os.WriteFile(filepath.Join(build, "ca-certificates.crt"), ca, 0o644); err != nil {
-		return err
-	}
-	const dockerfile = "FROM scratch\nCOPY bookkeeper /bookkeeper\n" +
-		"COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt\nENTRYPOINT [\"/bookkeeper\"]\n"
-	if err := os.WriteFile(filepath.Join(build, "Dockerfile"), []byte(dockerfile), 0o600); err != nil {
+	if err := writeScannerContext(build, ca); err != nil {
 		return err
 	}
 	if _, err := command(ctx, "", nil, "docker", "build", "--network", "none", "--tag", image, build); err != nil {
 		return errors.New("could not build the disposable scanner image")
 	}
 	return nil
+}
+
+func writeScannerContext(build string, ca []byte) error {
+	// The production workflow has umask 077. Docker COPY preserves the
+	// source modes, and the scratch image runs as a different, non-root UID.
+	if err := os.Chmod(filepath.Join(build, "bookkeeper"), 0o555); err != nil {
+		return errors.New("could not set the scanner executable permissions")
+	}
+	certificates := filepath.Join(build, "ca-certificates.crt")
+	if err := os.WriteFile(certificates, ca, 0o600); err != nil {
+		return errors.New("could not prepare the scanner CA bundle")
+	}
+	if err := os.Chmod(certificates, 0o444); err != nil {
+		return errors.New("could not set the scanner CA bundle permissions")
+	}
+	const dockerfile = "FROM scratch\nCOPY bookkeeper /bookkeeper\n" +
+		"COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt\nENTRYPOINT [\"/bookkeeper\"]\n"
+	if err := os.WriteFile(filepath.Join(build, "Dockerfile"), []byte(dockerfile), 0o600); err != nil {
+		return err
+	}
+	return nil
+}
+
+func runScanner(ctx context.Context, stdin io.Reader, image, name string, offline bool, args ...string) ([]byte, error) {
+	options := []string{"run", "--rm", "--interactive", "--name", name, "--log-driver", "none",
+		"--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65532:65532"}
+	if offline {
+		options = append(options, "--network", "none")
+	}
+	options = append(options, image)
+	return command(ctx, "", stdin, "docker", append(options, args...)...)
 }
 
 func command(ctx context.Context, dir string, stdin io.Reader, executable string, args ...string) ([]byte, error) {
