@@ -253,3 +253,30 @@ patches:
               operator: In
               values:
                 - "{{request.object.spec.template.metadata.labels.\"app.kubernetes.io/name\"}}"
+      # The exclusion above keeps the spread off a new worker Deployment but
+      # cannot take back the one the live Deployment already has. No field
+      # manager owns that constraint, since Kyverno added it to the operator's
+      # server-side apply, so the operator's applies never drop it. This rule
+      # drops it on the operator's next apply and does nothing once it is gone.
+      - op: add
+        path: /spec/rules/-
+        value:
+          name: drop-agent-worker-spread
+          match:
+            any:
+              - resources:
+                  kinds:
+                    - Deployment
+                  namespaces:
+                    - agentic-engineer
+                  names:
+                    - agent-workers
+          preconditions:
+            all:
+              - key: "{{ length(request.object.spec.template.spec.topologySpreadConstraints || `[]`) }}"
+                operator: GreaterThan
+                value: 0
+          mutate:
+            patchesJson6902: |-
+              - op: remove
+                path: /spec/template/spec/topologySpreadConstraints
