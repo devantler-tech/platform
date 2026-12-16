@@ -319,7 +319,14 @@ spec:
       # reservation is load-bearing (platform#2419). If this cap is ever raised,
       # keep maxNodesTotal strictly below it.
       serverLimit: 10
-      controlPlaneServerType: cx33
+      # Control planes on cx43 (8c/16G). On cx33 (4c/8G) the API server
+      # (~4.2-4.7 GB), etcd (~1 GB), controller manager, Talos services and the
+      # per-node agents peaked at 7.5-8.3 GB, so a deploy's load ran the nodes
+      # out of memory and every leader-elected controller lost its lease
+      # (platform#7896). A server-type change is a KSail rolling replace, which
+      # needs `cluster update --yes`: run it once by hand with the merge queue
+      # empty, before this value reaches main, as #7896 describes.
+      controlPlaneServerType: cx43
       # Baseline workers on cx43 (8c/16G) rather than cx33 (4c/8G). These 3
       # static workers carry the platform's full memory footprint plus the
       # ~2 GB/node fixed per-node agent tax (Cilium, Longhorn, coroot/kubescape
@@ -328,8 +335,7 @@ spec:
       # usage sat ~50%, leaving no reschedule headroom and forcing ~2-3m
       # autoscaler cold-boots on every reschedule (the page-timeout flap). 16 GB
       # workers amortize the fixed tax over more capacity and let VPA apply its
-      # requests without eviction churn. Control planes stay cx33 (their load
-      # is steady and well within 8 GB).
+      # requests without eviction churn.
       workerServerType: cx43
       location: fsn1
       # Stable API endpoint (#2120): provision a Hetzner floating IP and render
