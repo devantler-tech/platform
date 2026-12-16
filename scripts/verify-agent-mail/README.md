@@ -27,7 +27,7 @@ and its ordinary password.
 
 Use `-fingerprint-predecessor <rotation>` with the fresh random rotation ID
 to prepare the rotation-specific PBKDF2 verifier from the existing Keychain
-credential. Include it in the private approval.
+credential. Include it only in the private approval on the Mac.
 
 For a protected rotation, run `go run ./scripts/verify-agent-mail
 -install-signed-handoff <handoff-directory> -rotation-approval <local-approval>`
@@ -40,8 +40,8 @@ only the seed on standard input to derive the public fingerprint for approval.
 
 The host verifies the exact GitHub Actions workflow and source revision before
 opening the handoff. It requires the approval to match the host recipient, the
-previous credential, the approved producer run and the pending record. Only
-then does it invoke the normal installer. Capture the signed JSON receipt
+approved producer run and the pending record. The installer uses the locally
+approved verifier to check the previous credential. Capture the signed JSON receipt
 through the protected handoff channel. The host emits it after successful
 SMTP checks and Keychain readback. The promotion workflow calls
 `-verify-install-receipt <approved-pending-record>` with the receipt on

@@ -31,20 +31,24 @@ var (
 	errHandoff           = errors.New("agent mail handoff refused")
 )
 
+type handoffBinding struct {
+	Rotation         string `json:"rotation"`
+	Account          string `json:"account"`
+	Predecessor      string `json:"predecessor"`
+	CurrentVersion   int64  `json:"currentVersion"`
+	RecipientSHA256  string `json:"recipientSha256"`
+	ReceiptKeySHA256 string `json:"receiptKeySha256"`
+	ProducerSHA      string `json:"producerSha"`
+	ProducerRun      string `json:"producerRun"`
+}
+
 type handoffApproval struct {
-	Rotation               string `json:"rotation"`
-	Account                string `json:"account"`
-	Predecessor            string `json:"predecessor"`
-	CurrentVersion         int64  `json:"currentVersion"`
-	RecipientSHA256        string `json:"recipientSha256"`
-	ReceiptKeySHA256       string `json:"receiptKeySha256"`
+	handoffBinding
 	PredecessorFingerprint string `json:"predecessorFingerprint"`
-	ProducerSHA            string `json:"producerSha"`
-	ProducerRun            string `json:"producerRun"`
 }
 
 type signedAgentCredential struct {
-	handoffApproval
+	handoffBinding
 	Format         string `json:"format"`
 	PendingVersion int    `json:"pendingVersion"`
 	Address        string `json:"address"`
@@ -70,7 +74,7 @@ func installSignedHandoff(ctx context.Context, approval, dir string, in io.Reade
 		return 2
 	}
 
-	expected := handoffApproval{CurrentVersion: -1}
+	expected := handoffApproval{handoffBinding: handoffBinding{CurrentVersion: -1}}
 	raw, err := readHandoffFile(approval, 4096)
 	if err != nil || decodeHandoff(raw, &expected) != nil || !expected.valid() {
 		return refuse("approval")
@@ -118,14 +122,14 @@ func installSignedHandoff(ctx context.Context, approval, dir string, in io.Reade
 		return refuse("decryption")
 	}
 	defer clear(plaintext)
-	staged := signedAgentCredential{handoffApproval: handoffApproval{CurrentVersion: -1}}
-	if decodeHandoff(plaintext, &staged) != nil || staged.Format != handoffFormat || staged.handoffApproval != expected ||
+	staged := signedAgentCredential{handoffBinding: handoffBinding{CurrentVersion: -1}}
+	if decodeHandoff(plaintext, &staged) != nil || staged.Format != handoffFormat || staged.handoffBinding != expected.handoffBinding ||
 		staged.PendingVersion != 1 || staged.Address != agentMailbox ||
 		!handoffIDPattern.MatchString(staged.Replacement) || staged.Replacement == staged.Predecessor ||
 		!appPasswordPattern.MatchString(staged.Password) {
 		return refuse("binding")
 	}
-	installerInput := fmt.Appendf(nil, "%s\n%s\n%s\n", staged.Rotation, staged.PredecessorFingerprint, staged.Password)
+	installerInput := fmt.Appendf(nil, "%s\n%s\n%s\n", staged.Rotation, expected.PredecessorFingerprint, staged.Password)
 	defer clear(installerInput)
 	var installerVerdict bytes.Buffer
 	if code := tools.install(ctx, bytes.NewReader(installerInput), &installerVerdict); code != 0 {

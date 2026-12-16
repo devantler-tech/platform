@@ -37,16 +37,20 @@ func TestSignedHandoffIsBoundBeforeInstalling(t *testing.T) {
 	public := "age1pq1" + strings.Repeat("a", 1952)
 	fingerprint := sha256.Sum256([]byte(public))
 	approval := handoffApproval{
-		Rotation: strings.Repeat("a", 32), Account: "agent", Predecessor: "old1", CurrentVersion: 0,
-		RecipientSHA256: hex.EncodeToString(fingerprint[:]), PredecessorFingerprint: strings.Repeat("b", 64),
-		ReceiptKeySHA256: receiptKeyFingerprint(privateKey.Public().(ed25519.PublicKey)),
-		ProducerSHA:      strings.Repeat("c", 40), ProducerRun: "49124556",
+		handoffBinding: handoffBinding{
+			Rotation: strings.Repeat("a", 32), Account: "agent", Predecessor: "old1", CurrentVersion: 0,
+			RecipientSHA256:  hex.EncodeToString(fingerprint[:]),
+			ReceiptKeySHA256: receiptKeyFingerprint(privateKey.Public().(ed25519.PublicKey)),
+			ProducerSHA:      strings.Repeat("c", 40), ProducerRun: "49124556",
+		},
+		PredecessorFingerprint: strings.Repeat("b", 64),
 	}
 	for _, tt := range []struct {
 		name, refusal                                string
 		change                                       func(*signedAgentCredential)
 		approvalInvalid, verifyFails, wrongRecipient bool
 		decryptFails, replaceCipherFile, wrongKey    bool
+		producerSuppliedPredecessorProof             bool
 		refuseInstall, unprovenInstall               bool
 		steps                                        []string
 	}{
@@ -100,6 +104,10 @@ func TestSignedHandoffIsBoundBeforeInstalling(t *testing.T) {
 			change: func(s *signedAgentCredential) { s.Replacement = s.Predecessor },
 		},
 		{
+			name: "producer cannot supply the predecessor proof", refusal: "binding", producerSuppliedPredecessorProof: true,
+			steps: []string{"verify", "recipient", "decrypt"},
+		},
+		{
 			name: "installer failure produces no receipt", refusal: "submission", refuseInstall: true,
 			steps: []string{"verify", "recipient", "decrypt", "install"},
 		},
@@ -130,7 +138,7 @@ func TestSignedHandoffIsBoundBeforeInstalling(t *testing.T) {
 			cipherPath := write("handoff.age", []byte("signed ciphertext"))
 			bundlePath := write("handoff.sigstore.json", []byte("fixture bundle"))
 			staged := signedAgentCredential{
-				handoffApproval: approval, Format: handoffFormat, PendingVersion: 1,
+				handoffBinding: approval.handoffBinding, Format: handoffFormat, PendingVersion: 1,
 				Address: agentMailbox, Replacement: "new1", Password: "app_fixture_replacement",
 			}
 			if tt.change != nil {
@@ -170,6 +178,12 @@ func TestSignedHandoffIsBoundBeforeInstalling(t *testing.T) {
 					}
 					if tt.decryptFails {
 						return nil, errHandoff
+					}
+					if tt.producerSuppliedPredecessorProof {
+						return json.Marshal(struct {
+							signedAgentCredential
+							PredecessorFingerprint string `json:"predecessorFingerprint"`
+						}{staged, approval.PredecessorFingerprint})
 					}
 					return json.Marshal(staged)
 				},

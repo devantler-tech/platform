@@ -23,7 +23,7 @@ func TestProtectedReceiptVerifierPinsHostAndPendingRecord(t *testing.T) {
 	}
 	defer clear(other)
 	staged := signedAgentCredential{
-		handoffApproval: handoffApproval{
+		handoffBinding: handoffBinding{
 			Rotation: strings.Repeat("a", 32), Account: "agent", Predecessor: "old1", CurrentVersion: 4,
 			RecipientSHA256: strings.Repeat("b", 64), ProducerSHA: strings.Repeat("c", 40), ProducerRun: "49124556",
 		},
