@@ -45,9 +45,18 @@ func (j *openBaoAuditReplayJournal) retireAuditScratch(ctx context.Context, c cl
 }
 
 func reclaimOpenBaoAuditScratch(ctx context.Context, c client, plan openBaoAuditReplayPlan, restored openBaoAuditRestoration, source, reclaim string) error {
-	pv, _, err := readOpenBaoAuditDetachedScratch(ctx, c, plan, restored, reclaim)
+	read := func(ctx context.Context, policy string) (object, object, error) {
+		return readOpenBaoAuditDetachedScratch(ctx, c, plan, restored, policy)
+	}
+	return reclaimFilesystemReplayScratch(ctx, c, source, reclaim, restored, read, errOpenBaoAuditArchive)
+}
+
+func reclaimFilesystemReplayScratch(ctx context.Context, c client, source, reclaim string, restored filesystemReplayStorage,
+	read func(context.Context, string) (object, object, error), refused error,
+) error {
+	pv, _, err := read(ctx, reclaim)
 	if err != nil || sourceCurrent(ctx, c.run, source) != nil {
-		return errOpenBaoAuditArchive
+		return refused
 	}
 	if reclaim == "Retain" {
 		if err := c.patch(ctx, "persistentvolume", "", pv,
@@ -59,9 +68,9 @@ func reclaimOpenBaoAuditScratch(ctx context.Context, c client, plan openBaoAudit
 	}
 	var claim object
 	if err := waitReadyWithin(ctx, time.Minute, func(ctx context.Context) error {
-		currentPV, currentClaim, err := readOpenBaoAuditDetachedScratch(ctx, c, plan, restored, "Delete")
+		currentPV, currentClaim, err := read(ctx, "Delete")
 		if err != nil || !openBaoStagingCSIReady(currentPV) {
-			return errOpenBaoAuditArchive
+			return refused
 		}
 		claim = currentClaim
 		return nil
@@ -86,19 +95,29 @@ func reclaimOpenBaoAuditScratch(ctx context.Context, c client, plan openBaoAudit
 
 func readOpenBaoAuditDetachedScratch(ctx context.Context, c client, plan openBaoAuditReplayPlan,
 	restored openBaoAuditRestoration, policy string) (object, object, error) {
-	if !stageResourceMatches(restored.Claim, openBaoAuditRestoreClaim, text(plan.Assets.claim, "metadata", "namespace")) ||
+	match := func(claim object) bool {
+		return openBaoAuditRestoredClaimMatches(claim, plan.Assets.claim, plan.Source.Snapshot)
+	}
+	return readFilesystemReplayDetachedScratch(ctx, c, restored, openBaoAuditRestoreClaim,
+		text(plan.Assets.claim, "metadata", "namespace"), policy, match, errOpenBaoAuditArchive)
+}
+
+func readFilesystemReplayDetachedScratch(ctx context.Context, c client, restored filesystemReplayStorage,
+	claimName, namespace, policy string, matchClaim func(object) bool, refused error,
+) (object, object, error) {
+	if !stageResourceMatches(restored.Claim, claimName, namespace) ||
 		!stageResourceMatches(restored.PV, "pvc-"+restored.Claim.UID, "") ||
 		!stageResourceMatches(restored.Volume, restored.PV.Name, "longhorn-system") ||
-		(policy != "Retain" && policy != "Delete") || verifyOpenBaoAuditRestoredDetached(ctx, c, restored) != nil {
-		return nil, nil, errOpenBaoAuditArchive
+		(policy != "Retain" && policy != "Delete") || verifyFilesystemReplayDetached(ctx, c, restored, refused) != nil {
+		return nil, nil, refused
 	}
 	claim, err := c.get(ctx, "persistentvolumeclaim", restored.Claim.Namespace, restored.Claim.Name, false)
-	if err != nil || benchmarkIdentity(claim) != restored.Claim || !openBaoAuditRestoredClaimMatches(claim, plan.Assets.claim, plan.Source.Snapshot) {
-		return nil, nil, errOpenBaoAuditArchive
+	if err != nil || benchmarkIdentity(claim) != restored.Claim || !matchClaim(claim) {
+		return nil, nil, refused
 	}
 	claims, err := c.list(ctx, "persistentvolumeclaims", "*")
 	if err != nil || claims == nil {
-		return nil, nil, errOpenBaoAuditArchive
+		return nil, nil, refused
 	}
 	references := 0
 	for _, candidate := range claims {
@@ -106,16 +125,16 @@ func readOpenBaoAuditDetachedScratch(ctx context.Context, c client, plan openBao
 			continue
 		}
 		if benchmarkIdentity(candidate) != restored.Claim || text(candidate, "metadata", "resourceVersion") != text(claim, "metadata", "resourceVersion") {
-			return nil, nil, errOpenBaoAuditArchive
+			return nil, nil, refused
 		}
 		references++
 	}
 	if references != 1 {
-		return nil, nil, errOpenBaoAuditArchive
+		return nil, nil, refused
 	}
 	pvs, err := c.list(ctx, "persistentvolumes", "")
 	if err != nil || !recoveredStorageInventory(pvs, "v1", "PersistentVolume", "") {
-		return nil, nil, errOpenBaoAuditArchive
+		return nil, nil, refused
 	}
 	var pv object
 	for _, candidate := range pvs {
@@ -129,12 +148,12 @@ func readOpenBaoAuditDetachedScratch(ctx context.Context, c client, plan openBao
 			text(candidate, "spec", "claimRef", "namespace") != restored.Claim.Namespace ||
 			text(candidate, "spec", "storageClassName") != "longhorn-v2" || text(candidate, "spec", "persistentVolumeReclaimPolicy") != policy ||
 			text(candidate, "status", "phase") != "Bound" || !providerRWOFilesystem(candidate) {
-			return nil, nil, errOpenBaoAuditArchive
+			return nil, nil, refused
 		}
 		pv = candidate
 	}
 	if pv == nil {
-		return nil, nil, errOpenBaoAuditArchive
+		return nil, nil, refused
 	}
 	return pv, claim, nil
 }

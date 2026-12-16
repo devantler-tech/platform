@@ -94,8 +94,9 @@ func webPagesFault(rules []any) string {
 // the listed paths, whichever bundle renders the route.
 func TestWebPagesAreBehindTheSignOn(t *testing.T) {
 	for _, path := range []string{
-		"k8s/bases/infrastructure/stalwart/administration", "k8s/bases/infrastructure/stalwart/client-identity/direct",
-		"k8s/bases/infrastructure/stalwart/client-identity/proxy", productionInfrastructure,
+		"k8s/bases/infrastructure/stalwart/administration",
+		"k8s/bases/infrastructure/stalwart/client-identity/proxy",
+		productionInfrastructure,
 	} {
 		spec := mapping(t, object(t, render(t, path), "HTTPRoute", "private-mail")["spec"])
 		if fault := webPagesFault(sequence(t, spec["rules"])); fault != "" {

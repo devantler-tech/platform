@@ -43,27 +43,16 @@ func openBaoAuditRestoreFence(run string, source openBaoAuditSnapshot, helper, e
 		object.spec.securityContext.fsGroupChangePolicy == "OnRootMismatch" &&
 		size(object.spec.volumes) == 1 && object.spec.volumes[0].name == "audit" &&
 		object.spec.volumes[0].persistentVolumeClaim.claimName == "` + openBaoAuditRestoreClaim + `"`
-	const container = `has(c.securityContext) && c.securityContext.allowPrivilegeEscalation == false &&
-		c.securityContext.readOnlyRootFilesystem && c.securityContext.runAsNonRoot &&
-		(!has(c.securityContext.privileged) || !c.securityContext.privileged) &&
-		!has(c.securityContext.runAsUser) && !has(c.securityContext.runAsGroup) &&
-		c.securityContext.capabilities.drop == ["ALL"] &&
-		(!has(c.securityContext.capabilities.add) || size(c.securityContext.capabilities.add) == 0) &&
-		!has(c.securityContext.procMount) && !has(c.restartPolicy) &&
-		!has(c.env) && !has(c.envFrom) && !has(c.lifecycle) && !has(c.volumeDevices) &&
-		!has(c.livenessProbe) && !has(c.readinessProbe) && !has(c.startupProbe) &&
-		!has(c.ports) && (!has(c.stdin) || !c.stdin) && (!has(c.tty) || !c.tty) &&
-		c.volumeMounts.all(m, !has(m.subPath) && !has(m.subPathExpr) && !has(m.mountPropagation))`
 	const auditMount = `size(c.volumeMounts) == 1 && c.volumeMounts[0].name == "audit"`
 	reader := `size(object.spec.containers) == 1 && object.spec.containers.all(c,
 		c.name == "verify" && c.image == ` + strconv.Quote(openBaoCopyImage) + ` && c.command == ` + string(command) + ` &&
 		(!has(c.args) || size(c.args) == 0) && ` + auditMount + ` && c.volumeMounts[0].mountPath == "/audit-restored" &&
-		has(c.volumeMounts[0].readOnly) && c.volumeMounts[0].readOnly && (` + container + `))`
+		has(c.volumeMounts[0].readOnly) && c.volumeMounts[0].readOnly && (` + filesystemReplayRestrictedContainer + `))`
 	init := `size(object.spec.initContainers) == 1 && object.spec.initContainers.all(c,
 		c.name == "restore-wait" && c.image == ` + strconv.Quote(helper) + ` && c.command == ["/velero-restore-helper"] &&
 		size(c.args) == 1 && c.args[0].matches("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$") &&
-		` + auditMount + ` && c.volumeMounts[0].mountPath == "/restores/audit" && (` + container + `))`
-	comparator, err := openBaoAuditComparatorFence(executor, container)
+		` + auditMount + ` && c.volumeMounts[0].mountPath == "/restores/audit" && (` + filesystemReplayRestrictedContainer + `))`
+	comparator, err := openBaoAuditComparatorFence(executor, filesystemReplayRestrictedContainer)
 	if err != nil {
 		return nil, nil, err
 	}

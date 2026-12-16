@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// judgeLibrary runs scripts/judge-openbao-replacement.lib.sh with stand-ins for
+// judgeLibrary runs scripts/judge-openbao-replacement.shlib with stand-ins for
 // the collector and both judges. Each stand-in records its arguments and
 // exits with the code given for it; the collector writes a capture only when
 // it succeeds, as the real one does.
@@ -34,7 +34,7 @@ func judgeLibrary(t *testing.T, env map[string]string, script string) (string, s
 printf '%s' "$CAPTURE_HEALTH" > "$4/health.json"; echo '{}' > "$4/quorum.json"`)
 	stub("judge-openbao-health", `exit "$HEALTH_CODE"`)
 	stub("judge-openbao-quorum", `exit "$QUORUM_CODE"`)
-	cmd := exec.Command("bash", "-c", "set -euo pipefail; source ../judge-openbao-replacement.lib.sh; "+script)
+	cmd := exec.Command("bash", "-c", "set -euo pipefail; source ../judge-openbao-replacement.shlib; "+script)
 	cmd.Env = append(os.Environ(),
 		"OPENBAO_BIN="+bin, "PRIVATE="+private, "CALLS="+calls,
 		"OPENBAO_SERVERS=openbao-0,openbao-1,openbao-2", "OPENBAO_VERSION=2.7.2",

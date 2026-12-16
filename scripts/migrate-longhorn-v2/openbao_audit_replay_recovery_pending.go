@@ -104,7 +104,7 @@ func retireInterruptedOpenBaoAuditEmptyScope(ctx context.Context, c client, reco
 	return c.verifyOpenBaoAuditReplayScopeClear(ctx)
 }
 
-func verifyInterruptedOpenBaoAuditTransferFinished(ctx context.Context, c client, record openBaoAuditReplayRecord, plan openBaoAuditRecoveryAssets) error {
+func verifyInterruptedOpenBaoAuditTransferFinished(ctx context.Context, c client, record openBaoAuditReplayRecord, plan filesystemReplayManifests) error {
 	ns := openBaoAuditRestoreNamespacePrefix + record.Run
 	parent, err := c.get(ctx, "restores.velero.io", "velero", ns, true)
 	if err != nil || parent != nil && (!openBaoAuditRestoreMatches(parent, plan.restore, record.Assets["restore"]) ||

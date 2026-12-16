@@ -35,7 +35,7 @@ headers and contents are never logged. Negative probes name an impossible resour
 action, so a missing filter cannot change real data. This network proof is
 separate from observing sign-in and the dashboard in a browser.
 
-```
+```text
 Worker root filesystem: /var/lib/longhorn (bind-mounted into the kubelet by Talos)
   └── Longhorn engine
         ├── longhorn-wffc StorageClass (default — RWO + RWX, WaitForFirstConsumer)
@@ -164,7 +164,7 @@ When upgrading Talos nodes, **always use `--preserve`** to avoid wiping `/var/li
 talosctl upgrade --nodes <IP> --image <IMAGE> --preserve
 ```
 
-See [Longhorn Talos Linux Support](https://longhorn.io/docs/advanced-resources/os-distro-specific/talos-linux-support/#talos-linux-upgrades) for recovery steps if data is accidentally wiped.
+See [Longhorn Talos Linux Support](https://longhorn.io/docs/1.13.0/advanced-resources/os-distro-specific/talos-linux-support/#recovering-from-an-upgraded-node-without-preserving-data) for recovery steps if data is accidentally wiped.
 
 ## Scaling
 

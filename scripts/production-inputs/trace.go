@@ -36,6 +36,7 @@ var deployEntrypoints = []string{
 	"scripts/run-ksail-prod.sh",
 	"scripts/seed-openbao-recovery-credential.sh",
 	"scripts/select-velero-rebuild-backups.jq",
+	"scripts/verify-longhorn-csi-registration.sh",
 	"scripts/verify-prod-recovery-source.sh",
 	"scripts/wait-for-platform-flux-revision.sh",
 }

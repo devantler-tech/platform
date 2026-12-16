@@ -27,6 +27,18 @@ func verifyOpenBaoAuditRestoreTransfer(restore object, pod, claim benchmarkResou
 }
 
 func openBaoAuditRestoredPayload(transfer, restore object, pod, claim benchmarkResource, source openBaoAuditSnapshot) bool {
+	return filesystemRestoredPayload(transfer, restore, pod, claim, filesystemRestorePayload{
+		Namespace: openBaoNamespace, Volume: "audit", Location: "default",
+		Snapshot: source.Snapshot, Bytes: source.Bytes, MaxBytes: 40 * recoveryGiB,
+	})
+}
+
+type filesystemRestorePayload struct {
+	Namespace, Volume, Location, Snapshot string
+	Bytes, MaxBytes                       uint64
+}
+
+func filesystemRestoredPayload(transfer, restore object, pod, claim benchmarkResource, source filesystemRestorePayload) bool {
 	parent := benchmarkIdentity(restore)
 	owners, _ := value(transfer, "metadata", "ownerReferences").([]any)
 	if !recoveredNativeObject(transfer, "velero.io/v1", "PodVolumeRestore", "velero") ||
@@ -41,9 +53,9 @@ func openBaoAuditRestoredPayload(transfer, restore object, pod, claim benchmarkR
 		text(labels, "velero.io/pod-uid") == pod.UID && text(labels, "velero.io/pvc-uid") == claim.UID &&
 		text(spec, "pod", "kind") == "Pod" && text(spec, "pod", "name") == pod.Name &&
 		text(spec, "pod", "namespace") == pod.Namespace && text(spec, "pod", "uid") == pod.UID &&
-		text(spec, "sourceNamespace") == openBaoNamespace && text(spec, "volume") == "audit" &&
-		text(spec, "backupStorageLocation") == "default" && text(spec, "uploaderType") == "kopia" &&
+		text(spec, "sourceNamespace") == source.Namespace && text(spec, "volume") == source.Volume &&
+		text(spec, "backupStorageLocation") == source.Location && text(spec, "uploaderType") == "kopia" &&
 		absentOrEmptyString(value(spec, "repoIdentifier")) && text(spec, "snapshotID") == source.Snapshot &&
-		sizeOK && size == source.Bytes && size > 0 && size <= 40*recoveryGiB &&
-		doneOK && totalOK && done == total && done > 0 && done <= 40*recoveryGiB
+		sizeOK && size == source.Bytes && size > 0 && size <= source.MaxBytes &&
+		doneOK && totalOK && done == total && done > 0 && done <= source.MaxBytes
 }

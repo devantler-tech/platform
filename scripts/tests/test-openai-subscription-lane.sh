@@ -60,7 +60,7 @@ object ModelConfig openai-subscription | holds 'the model has an address or a ke
   .metadata.namespace == "agentic-engineer" and .spec == {"provider": "OpenAI", "model": "gpt-6.2-sol",
     "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key",
     "openAI": {"apiFormat": "responses"}}'
-placeholder="$(yq -o=json -I=0 '.spec' "${agents}/claude-api/external-secret-model-placeholder.yaml")"
+placeholder="$(yq -o=json -I=0 '.spec' "${agents}/shared/external-secret-model-placeholder.yaml")"
 holds 'the key kagent requires is not a random one' '.dataFrom[0].sourceRef.generatorRef.kind == "Password" and (has("data") | not) and (has("secretStoreRef") | not)' <<<"${placeholder}"
 # The template is the OpenAI API's with the subscription's model: the same context and native package.
 api_template="$(shared AgentTemplate openai-api)"
@@ -69,6 +69,14 @@ object AgentTemplate openai-subscription | holds 'the template differs from the 
   .spec.modelConfig == {"name": "openai-subscription"} and (.spec | del(.modelConfig)) == ($api.spec | del(.modelConfig))
   and .spec.systemPromptFrom == {"name": "agent-context", "key": "system-prompt"}
 ' --argjson api "${api_template}"
+# Both templates use the same mounted OCI image. The Codex wrapper needs its
+# exact reference to locate and verify the installed role.
+plugin_oci="$(jq -er '.spec.plugins[0].source.oci' <<<"${api_template}")"
+# shellcheck disable=SC2016 # $plugin is a jq argument.
+shared Harness openai | holds 'the Codex harness must receive the shared OCI plugin reference' '
+  [.spec.env[] | select(.name == "LANE_PLUGIN_OCI")] ==
+    [{name: "LANE_PLUGIN_OCI", value: $plugin}]
+' --arg plugin "${plugin_oci}"
 # The plan's addresses, reached with the sign-in the run holds: the gateway adds nothing.
 # shellcheck disable=SC2016 # $store is a jq argument.
 object EgressPolicy openai-sign-in | holds 'the plan or its store is reached another way, or with a credential' \

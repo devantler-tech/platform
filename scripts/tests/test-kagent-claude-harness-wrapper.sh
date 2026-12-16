@@ -53,7 +53,7 @@ grep -Fq "test -f ${plugin}/.claude-plugin/plugin.json" "${dockerfile}" ||
   fail "the image build does not verify the Claude plugin at ${plugin}"
 grep -Fq '/opt/agent-plugins/agentic-engineering-native/plugin.json' "${dockerfile}" ||
   fail 'the image build does not verify the Agent Plugins manifest'
-# External stages are digest-pinned. Both rebuilt harnesses come from one kagent source, fetched
+# External stages are digest-pinned. The rebuilt harnesses come from one kagent source, fetched
 # on the pinned Go stage.
 froms="$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "${dockerfile}")"
 while IFS= read -r from; do
@@ -64,7 +64,7 @@ while IFS= read -r from; do
 done <<<"${froms}"
 grep -Fxq 'FROM go AS kagent-source' "${dockerfile}" ||
   fail 'the kagent source is not fetched on the pinned Go stage'
-for build in native-claude native-lane; do
+for build in native-claude native-codex native-lane; do
   grep -Fxq "FROM kagent-source AS ${build}" "${dockerfile}" ||
     fail "${build} is not built from the shared kagent source"
 done
@@ -98,7 +98,8 @@ done
 # the change made to it.
 revision="$(sed -n 's/^ARG KAGENT_SOURCE_REVISION=\([0-9a-f]\{40\}\)$/\1/p' "${dockerfile}")"
 [[ -n "${revision}" ]] || fail 'the kagent source is not pinned by a full commit'
-for notice in CLAUDE-HARNESS-NOTICE:scheduled-invocation.patch NATIVE-HARNESS-NOTICE:native-lane.patch; do
+for notice in CLAUDE-HARNESS-NOTICE:scheduled-invocation.patch \
+  CODEX-HARNESS-NOTICE:codex-terminal-frame.patch NATIVE-HARNESS-NOTICE:native-lane.patch; do
   for named in "https://github.com/kagent-dev/kagent/tree/${revision}." "scripts/kagent-harness/${notice#*:}"; do
     grep -Fq "${named}" "${context}/${notice%%:*}" ||
       fail "${notice%%:*} does not name the kagent source and the patch the image is built with"
@@ -117,6 +118,12 @@ grep -Fxq 'COPY --from=native-claude /kagent-claude /usr/local/bin/kagent-claude
   fail 'the image does not install the rebuilt native Claude harness'
 grep -Eq '^FROM ghcr\.io/kagent-dev/kagent/codex-harness:[^@]+@sha256:[0-9a-f]{64} AS codex$' "${dockerfile}" ||
   fail 'the Codex target is not built on the pinned native Codex harness'
+codex_source="$(awk '/^FROM / { active = ($NF == "codex") } active' "${dockerfile}")"
+for install in 'COPY --from=native-codex /kagent-codex /usr/local/bin/kagent-codex' \
+  'COPY --from=native-codex /upstream/LICENSE /usr/share/licenses/kagent/LICENSE' \
+  'COPY --chmod=0644 CODEX-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE'; do
+  grep -Fxq "${install}" <<<"${codex_source}" || fail "the Codex image lacks: ${install}"
+done
 grep -Eq '^FROM ghcr\.io/kagent-dev/kagent/golang-adk@sha256:[0-9a-f]{64} AS native$' "${dockerfile}" ||
   fail 'the native target is not built on the pinned kagent runtime'
 for target in codex claude native; do
@@ -167,15 +174,59 @@ harness_image="$(yq '.spec.workload.image' "${root}/k8s/bases/infrastructure/age
   fail "the lane's Harness does not run this image by digest: ${harness_image}"
 image_pattern="$(printf 'ghcr.io/devantler-tech/platform-kagent-$%s' '{{ matrix.artifact }}')"
 target_expression="$(printf '$%s' '{{ matrix.target }}')"
-native_builds="$(yq '[.jobs.build.strategy.matrix.target[] | select(. == "native")] | length' "${publisher}")"
-native_artifacts="$(yq '.jobs.publish.strategy.matrix.include[] | select(.target == "native") | .artifact' "${publisher}")"
-[[ "${native_builds}" == 1 && "${native_artifacts}" == "native-harness" ]] ||
-  fail 'the shared native harness must build in PRs and publish under its own artifact'
-publish_targets="$(yq '.jobs.publish.strategy.matrix.include[] | select(.target != "native") | [.target, .artifact] | join(":")' "${publisher}")"
-[[ "$(yq '.jobs.publish.env.IMAGE' "${publisher}")" == "${image_pattern}" &&
-"${publish_targets}" == $'claude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin\nportfolio-memory:portfolio-memory' &&
-"$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
+planner="${context}/publish-matrix.sh"
+publish_matrix="$(bash "${planner}")"
+pr_targets="$(yq '.jobs.build.strategy.matrix.target[]' "${publisher}" | LC_ALL=C sort)"
+publish_targets="$(jq -r '.include[] | [.target, .artifact] | join(":")' <<<"${publish_matrix}")"
+published_targets="$(jq -r '.include[].target' <<<"${publish_matrix}" | LC_ALL=C sort)"
+matrix_expression="$(printf '$%s' '{{ fromJSON(needs.plan-publication.outputs.matrix) }}')"
+[[ "${pr_targets}" == "${published_targets}" &&
+  $(yq '.jobs.publish.strategy.matrix' "${publisher}") == "${matrix_expression}" &&
+  $(yq '.jobs.publish.env.IMAGE' "${publisher}") == "${image_pattern}" &&
+  "${publish_targets}" == $'native:native-harness\nclaude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin\nportfolio-memory:portfolio-memory' &&
+  "$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
   fail 'the signed publisher does not match the harness, plugin and shared memory images to their build targets'
+
+matrix_fixture="${work}/publication-git"
+git init -q "${matrix_fixture}"
+git -C "${matrix_fixture}" config user.name Fixture
+git -C "${matrix_fixture}" config user.email fixture@example.invalid
+git -C "${matrix_fixture}" -c commit.gpgsign=false commit -qm base --allow-empty
+all_targets=native,claude,codex,agent-plugin,portfolio-memory
+
+selected_targets() {
+  (cd "${matrix_fixture}" && bash "${planner}" "$@") | jq -er '.include | map(.target) | join(",")'
+}
+
+check_publish_paths() {
+  local expected="$1" previous file
+  shift
+  previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+  for file in "$@"; do
+    mkdir -p "${matrix_fixture}/$(dirname "$file")"
+    printf 'changed\n' >>"${matrix_fixture}/${file}"
+  done
+  git -C "${matrix_fixture}" add -- "$@"
+  git -C "${matrix_fixture}" -c commit.gpgsign=false commit -qm 'change inputs'
+  [[ "$(selected_targets "${previous}" "$(git -C "${matrix_fixture}" rev-parse HEAD)")" == "${expected}" ]] ||
+    fail "unexpected publish targets for $*"
+}
+
+check_publish_paths native,claude,codex scripts/kagent-harness/kubeconfig
+check_publish_paths native,claude,codex scripts/kagent-harness/install-tools.sh scripts/kagent-harness/cmd/lane-state/main.go
+check_publish_paths claude,agent-plugin scripts/kagent-harness/agent-plugin.json
+check_publish_paths claude,codex scripts/kagent-harness/lane-bootstrap
+check_publish_paths claude scripts/kagent-harness/scheduled-invocation.patch
+check_publish_paths codex scripts/kagent-harness/codex-terminal-frame.patch scripts/kagent-harness/CODEX-HARNESS-NOTICE
+check_publish_paths native scripts/kagent-harness/lane/lane.go
+check_publish_paths portfolio-memory scripts/kagent-harness/runtime-services/cmd/portfolio-memory/main.go
+check_publish_paths codex,portfolio-memory scripts/kagent-harness/codex-system.toml scripts/kagent-harness/runtime-services/go.mod
+check_publish_paths "${all_targets}" scripts/kagent-harness/kubeconfig scripts/kagent-harness/unclassified-input
+check_publish_paths "${all_targets}" scripts/kagent-harness/Dockerfile
+check_publish_paths "${all_targets}" .github/workflows/publish-kagent-claude-harness.yaml
+[[ "$(selected_targets 0000000000000000000000000000000000000000 "$(git -C "${matrix_fixture}" rev-parse HEAD)")" == "${all_targets}" ]] ||
+  fail 'publisher must rebuild all targets when the previous commit is unavailable'
+[[ "$(selected_targets)" == "${all_targets}" ]] || fail 'manual publication must rebuild all targets'
 
 # The stub Claude Code records its arguments one per line, then its input, the folder it runs in and
 # GH_TELEMETRY, and exits with $STUB_EXIT.

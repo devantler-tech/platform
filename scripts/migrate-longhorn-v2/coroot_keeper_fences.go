@@ -48,6 +48,24 @@ func corootPodFenceExpression(pod, claim, copyPod, executor string) string {
 	return "!(" + blocked + ") || (" + copyMatches + ")"
 }
 
+func corootStagedCopyPodExpression(member, claim, stage, copyPod, executor string) string {
+	stageVolume := "has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == " + strconv.Quote(stage)
+	originalVolume := "has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == " + strconv.Quote(claim)
+	stageMount := "has(object.spec.volumes) && object.spec.volumes.exists(v, " + stageVolume + ")"
+	copyMounts := "has(object.metadata.name) && object.metadata.name == " + strconv.Quote(copyPod) +
+		" && request.userInfo.username == " + strconv.Quote(executor) +
+		" && object.spec.volumes.exists_one(v, " + stageVolume + ") && object.spec.volumes.exists_one(v, " + originalVolume + ")"
+	return "(" + corootPodFenceExpression(member, claim, copyPod, executor) +
+		") && (!(" + stageMount + ") || (" + copyMounts + "))"
+}
+
+func corootStagedCopyClaimExpression(claim, stage, targetPV, executor string) string {
+	authorizedClaim := "request.userInfo.username == " + strconv.Quote(executor) + " && " +
+		corootClaimBindingExpression(targetPV)
+	return "(!has(object.metadata.name) || object.metadata.name != " + strconv.Quote(stage) +
+		") && (" + corootClaimFenceExpression(claim, authorizedClaim) + ")"
+}
+
 func corootKeeperClaimFence(name, owner, claim, targetPV string) object {
 	return corootKeeperAdmissionFence(name, owner, "persistentvolumeclaims",
 		corootClaimFenceExpression(claim, corootClaimBindingExpression(targetPV)), corootKeeperClaimFenceMessage)

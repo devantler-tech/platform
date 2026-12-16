@@ -48,6 +48,49 @@ func TestCorootApplicationEndpointsAllowBothAddressFamilies(t *testing.T) {
 	}
 }
 
+func TestCorootApplicationPeerStaysRoutableWhileOriginalDrains(t *testing.T) {
+	const ns = corootApplicationNamespace
+	service := benchmarkResource{Namespace: ns, Name: corootApplication, UID: "a0000000-0000-0000-0000-000000000001"}
+	peer := benchmarkResource{Namespace: ns, Name: "coroot-coroot-0", UID: "a0000000-0000-0000-0000-000000000002"}
+	draining := benchmarkResource{Namespace: ns, Name: "coroot-coroot-1", UID: "a0000000-0000-0000-0000-000000000003"}
+	endpoint := func(pod benchmarkResource, isReady, isServing, isTerminating bool) object {
+		return object{
+			"addresses":  []any{"192.0.2.10"},
+			"targetRef":  object{"kind": "Pod", "namespace": ns, "name": pod.Name, "uid": pod.UID},
+			"conditions": object{"ready": isReady, "serving": isServing, "terminating": isTerminating},
+		}
+	}
+	for _, trial := range []struct {
+		name        string
+		endpoints   []any
+		wantServing bool
+	}{
+		{name: "both members registered, one draining", endpoints: []any{endpoint(peer, true, true, false), endpoint(draining, false, true, true)}, wantServing: true},
+		{name: "only peer remains registered", endpoints: []any{endpoint(peer, true, true, false)}, wantServing: true},
+		{name: "local stop has fully drained", endpoints: []any{endpoint(peer, true, true, false), endpoint(draining, false, false, true)}, wantServing: true},
+		{name: "selected writer may still accept new traffic", endpoints: []any{endpoint(peer, true, true, false), endpoint(draining, true, true, false)}},
+		{name: "peer unavailable", endpoints: []any{endpoint(peer, false, false, false), endpoint(draining, false, true, true)}},
+		{name: "different Pod at the original name", endpoints: []any{endpoint(peer, true, true, false),
+			endpoint(benchmarkResource{Namespace: ns, Name: draining.Name, UID: service.UID}, false, true, true)}},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			serviceSlice := object{"apiVersion": "discovery.k8s.io/v1", "kind": "EndpointSlice",
+				"metadata": object{"name": "coroot-ipv4", "namespace": ns, "uid": service.UID, "resourceVersion": "1",
+					"labels": object{"kubernetes.io/service-name": corootApplication},
+					"ownerReferences": []any{object{
+						"apiVersion": "v1", "kind": "Service", "name": service.Name, "uid": service.UID, "controller": true,
+					}}},
+				"endpoints": trial.endpoints}
+			c := client{context: "admin@prod", run: func(_ context.Context, _ []byte, _ string, _ ...string) ([]byte, error) {
+				return json.Marshal(object{"items": []object{serviceSlice}})
+			}}
+			if verifyCorootApplicationPeerEndpoint(t.Context(), c, service, peer, draining) != trial.wantServing {
+				t.Fatal("unexpected serving endpoint qualification")
+			}
+		})
+	}
+}
+
 func TestCorootApplicationStorageRequiresActualTenGiBProviderCapacity(t *testing.T) {
 	const pvcUID = "a0000000-0000-0000-0000-000000000001"
 	const pvUID = "a0000000-0000-0000-0000-000000000002"

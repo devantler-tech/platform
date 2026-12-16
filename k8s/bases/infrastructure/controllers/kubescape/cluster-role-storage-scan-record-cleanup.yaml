@@ -7,7 +7,8 @@
 #
 # `get` only: nothing is listed, watched or changed. Secrets and ConfigMaps are
 # deliberately absent, because RBAC cannot grant an existence check on either
-# without also granting its contents. Their scan records are kept.
+# without also granting its contents. Storage only prunes their records when
+# its existing namespace metadata lookup confirms the namespace is absent.
 #
 # The resources are the kinds found in production scan records on 2026-10-05
 # that the chart's own storage role does not already cover. Adding one widens

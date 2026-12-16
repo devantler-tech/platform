@@ -28,50 +28,59 @@ func corootClickHouseEviction(pod object, member corootClickHouseSource) (object
 		len(finalizers) != 1 || finalizers[0] != corootClickHouseCopyFinalizer {
 		return nil, errCorootClickHouseShutdown
 	}
+	return corootPodEviction(member.Pod, version, corootClickHouseGraceSeconds), nil
+}
+
+func corootPodEviction(pod benchmarkResource, version string, grace int64) object {
 	return object{
 		"apiVersion": "policy/v1", "kind": "Eviction",
-		"metadata": object{"name": member.Pod.Name, "namespace": member.Pod.Namespace},
+		"metadata": object{"name": pod.Name, "namespace": pod.Namespace},
 		"deleteOptions": object{
-			"gracePeriodSeconds": corootClickHouseGraceSeconds,
-			"preconditions":      object{"uid": member.Pod.UID, "resourceVersion": version},
+			"gracePeriodSeconds": grace,
+			"preconditions":      object{"uid": pod.UID, "resourceVersion": version},
 		},
-	}, nil
+	}
 }
 
 // Prove termination before permitting the offline reader. Pod deletion or a
 // detached CSI volume alone does not distinguish a clean stop from a forced kill.
 func proveCorootClickHouseCleanShutdown(pod object, member corootClickHouseSource, requestedAt, observedAt time.Time) error {
-	if requestedAt.IsZero() || !observedAt.After(requestedAt) || !corootClickHousePodMatchesMember(pod, member) ||
-		!postgresContainerID.MatchString(member.Process.Container) {
-		return errCorootClickHouseShutdown
-	}
-	if _, err := time.Parse(time.RFC3339Nano, text(pod, "metadata", "deletionTimestamp")); err != nil {
-		return errCorootClickHouseShutdown
-	}
-	statuses, _ := value(pod, "status", "containerStatuses").([]any)
-	if len(statuses) != 1 {
-		return errCorootClickHouseShutdown
-	}
-	status, _ := statuses[0].(object)
-	restarts, known := nativeObservationUint(value(status, "restartCount"))
-	if text(status, "name") != corootClickHouseContainer || text(status, "imageID") != corootClickHouseImage ||
-		text(status, "containerID") != member.Process.Container || !known || restarts != member.Process.Restarts {
-		return errCorootClickHouseShutdown
-	}
-	result := valueObject(status, "state", "terminated")
-	if text(result, "containerID") != member.Process.Container ||
-		text(result, "startedAt") != member.Process.StartedAt ||
-		value(result, "exitCode") != float64(0) || text(result, "reason") != "Completed" {
-		return errCorootClickHouseShutdown
-	}
-	if signal := value(result, "signal"); signal != nil && signal != float64(0) {
-		return errCorootClickHouseShutdown
-	}
-	started, startErr := time.Parse(time.RFC3339Nano, member.Process.StartedAt)
-	finished, finishErr := time.Parse(time.RFC3339Nano, text(result, "finishedAt"))
-	if startErr != nil || finishErr != nil || !started.Before(requestedAt) ||
-		finished.Before(requestedAt.Truncate(time.Second)) || finished.After(observedAt) {
+	if !corootClickHousePodMatchesMember(pod, member) ||
+		!corootContainerStoppedCleanly(pod, member.Process, corootClickHouseContainer, corootClickHouseImage, requestedAt, observedAt) {
 		return errCorootClickHouseShutdown
 	}
 	return nil
+}
+
+func corootContainerStoppedCleanly(pod object, process corootClickHouseProcess, name, imageID string,
+	requestedAt, observedAt time.Time) bool {
+	if requestedAt.IsZero() || !observedAt.After(requestedAt) || !postgresContainerID.MatchString(process.Container) {
+		return false
+	}
+	if _, err := time.Parse(time.RFC3339Nano, text(pod, "metadata", "deletionTimestamp")); err != nil {
+		return false
+	}
+	statuses, _ := value(pod, "status", "containerStatuses").([]any)
+	if len(statuses) != 1 {
+		return false
+	}
+	status, _ := statuses[0].(object)
+	restarts, known := nativeObservationUint(value(status, "restartCount"))
+	if text(status, "name") != name || text(status, "imageID") != imageID ||
+		text(status, "containerID") != process.Container || !known || restarts != process.Restarts {
+		return false
+	}
+	result := valueObject(status, "state", "terminated")
+	if text(result, "containerID") != process.Container ||
+		text(result, "startedAt") != process.StartedAt ||
+		value(result, "exitCode") != float64(0) || text(result, "reason") != "Completed" {
+		return false
+	}
+	if signal := value(result, "signal"); signal != nil && signal != float64(0) {
+		return false
+	}
+	started, startErr := time.Parse(time.RFC3339Nano, process.StartedAt)
+	finished, finishErr := time.Parse(time.RFC3339Nano, text(result, "finishedAt"))
+	return startErr == nil && finishErr == nil && started.Before(requestedAt) &&
+		!finished.Before(requestedAt.Truncate(time.Second)) && !finished.After(observedAt)
 }

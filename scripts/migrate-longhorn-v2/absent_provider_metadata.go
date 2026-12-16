@@ -31,11 +31,15 @@ func absentProviderMetadataTarget(target string) (namespace, claim string) {
 }
 
 func bindAbsentProviderMetadata(target string, g absentProviderMetadataGraph) (absentProviderMetadataBinding, object, error) {
-	var zero absentProviderMetadataBinding
 	namespace, name := absentProviderMetadataTarget(target)
 	if namespace == "" {
-		return zero, nil, errAbsentProviderMetadata
+		return absentProviderMetadataBinding{}, nil, errAbsentProviderMetadata
 	}
+	return bindProviderMetadata(namespace, name, g)
+}
+
+func bindProviderMetadata(namespace, name string, g absentProviderMetadataGraph) (absentProviderMetadataBinding, object, error) {
+	var zero absentProviderMetadataBinding
 	var pv object
 	for _, current := range g.pvs {
 		if text(current, "spec", "claimRef", "namespace") != namespace ||

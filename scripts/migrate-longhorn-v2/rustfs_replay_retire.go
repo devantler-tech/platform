@@ -81,7 +81,7 @@ func (j rustFSReplayJournal) retireStorage(ctx context.Context, c client, curren
 	}
 	if present != nil {
 		if err := waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
-			return verifyReplayVolumeDetached(ctx, c, pvID, volumeID)
+			return verifyReplayVolumeDetached(ctx, c, pvID, volumeID, errRustFSReplayScope)
 		}); err != nil {
 			return err
 		}
@@ -129,7 +129,7 @@ func (j rustFSReplayJournal) retireStorage(ctx context.Context, c client, curren
 func (j rustFSReplayJournal) readRetiringStorage(ctx context.Context, c client, plan rustFSReplayPlan) (object, object, error) {
 	record := j.record
 	claimID, pvID, volumeID := record.resource("claim"), record.resource("pv"), record.resource("volume")
-	if !record.Retiring || verifyReplayVolumeDetached(ctx, c, pvID, volumeID) != nil {
+	if !record.Retiring || verifyReplayVolumeDetached(ctx, c, pvID, volumeID, errRustFSReplayScope) != nil {
 		return nil, nil, errRustFSReplayScope
 	}
 	pods, err := c.list(ctx, "pods", claimID.Namespace)
@@ -213,8 +213,8 @@ func (j *rustFSReplayJournal) finalize(ctx context.Context, c client, currentSou
 		return errRustFSReplayScope
 	}
 	if current != nil {
-		empty, err := readEmptyReplayNamespace(ctx, c, record.Run, earlierRun, namespace, record.resource("network"), plan.Assets.namespace,
-			namespaceinventory.ObserveRustFSReplay)
+		empty, err := readEmptyFilesystemReplayNamespace(ctx, c, record.Run, earlierRun, namespace, record.resource("network"), plan.Assets.namespace,
+			namespaceinventory.ObserveRustFSReplay, errRustFSReplayScope)
 		if err != nil {
 			return err
 		}
