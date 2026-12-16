@@ -44,12 +44,15 @@ type fakeHold struct {
 
 func (h *fakeHold) folder() string        { return h.workspace }
 func (h *fakeHold) lost() <-chan struct{} { return h.gone }
-func (h *fakeHold) end(save bool) error {
+func (h *fakeHold) end(save bool, refusal string) error {
+	entry := "release"
 	if save {
-		h.journal.add("save")
-	} else {
-		h.journal.add("release")
+		entry = "save"
 	}
+	if refusal != "" {
+		entry += " " + refusal
+	}
+	h.journal.add(entry)
 	return h.endErr
 }
 
@@ -366,5 +369,57 @@ func TestAnUnboundAgentKeepsItsHarness(t *testing.T) {
 	}
 	if got := role.Instruct("be helpful"); got != "be helpful" {
 		t.Fatalf("an Agent without a role got instructions: %q", got)
+	}
+}
+
+// creditRefusal is how ADK ends a turn the Anthropic API refused for credit: a
+// failed status whose message is the model call's error.
+const creditRefusal = `llm error response (code 400): "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."`
+
+func failedWith(text string) *a2a.TaskStatusUpdateEvent {
+	return a2a.NewStatusUpdateEvent(request(), a2a.TaskStateFailed,
+		a2a.NewMessageForTask(a2a.MessageRoleAgent, request(), a2a.NewTextPart(text)))
+}
+
+// A turn the model provider refused releases the memory with the refusal's
+// class, never its words; any other turn that did not complete releases it
+// plainly.
+func TestARefusedTurnNamesItsRefusalWhenItReleases(t *testing.T) {
+	refusedTask := &a2a.Task{ID: "task", ContextID: "context", Status: a2a.TaskStatus{State: a2a.TaskStateFailed,
+		Message: a2a.NewMessageForTask(a2a.MessageRoleAgent, request(), a2a.NewTextPart(creditRefusal))}}
+	for name, c := range map[string]struct {
+		turn func(context.Context, *a2asrv.ExecutorContext, func(a2a.Event, error) bool)
+		want string
+	}{
+		"credit, in a failed status": {scripted(failedWith(creditRefusal)), "release credit-or-spend-limit"},
+		"credit, in a failed task":   {scripted(refusedTask), "release credit-or-spend-limit"},
+		"a spend limit": {scripted(failedWith(`llm error response (code 400): "You have reached your specified API usage limits. Raise your spend limit to continue."`)),
+			"release credit-or-spend-limit"},
+		"credit, in an error": {func(_ context.Context, _ *a2asrv.ExecutorContext, yield func(a2a.Event, error) bool) {
+			yield(nil, errors.New(creditRefusal))
+		}, "release credit-or-spend-limit"},
+		"an overloaded model": {scripted(failedWith(`llm error response (code 529): "Overloaded"`)), "release"},
+		"no message":          {scripted(status(a2a.TaskStateFailed)), "release"},
+		"a cancelled turn that mentions credit": {scripted(a2a.NewStatusUpdateEvent(request(), a2a.TaskStateCanceled,
+			a2a.NewMessageForTask(a2a.MessageRoleAgent, request(), a2a.NewTextPart("cancelled")))), "release"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			j, h, harness := newTurn(t, c.turn)
+			drain(j, laneFor(j, h, harness))
+			if got := j.list(); len(got) != 4 || got[2] != c.want {
+				t.Fatalf("got %q, want the memory ended with %q", got, c.want)
+			}
+		})
+	}
+}
+
+// A completed turn is saved, whatever its last words say.
+func TestACompletedTurnNamesNoRefusal(t *testing.T) {
+	completed := a2a.NewStatusUpdateEvent(request(), a2a.TaskStateCompleted,
+		a2a.NewMessageForTask(a2a.MessageRoleAgent, request(), a2a.NewTextPart("Checked the credit balance is too low alert.")))
+	j, h, harness := newTurn(t, scripted(completed))
+	drain(j, laneFor(j, h, harness))
+	if got := j.list(); len(got) != 4 || got[2] != "save" {
+		t.Fatalf("got %q, want the memory saved", got)
 	}
 }
