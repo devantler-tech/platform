@@ -324,8 +324,8 @@ spec:
       # per-node agents peaked at 7.5-8.3 GB, so a deploy's load ran the nodes
       # out of memory and every leader-elected controller lost its lease
       # (platform#7896). A server-type change is a KSail rolling replace, which
-      # needs `cluster update --yes`: run it once by hand with the merge queue
-      # empty, before this value reaches main, as #7896 describes.
+      # needs `cluster update --yes`: dispatch resize-control-planes.yaml with
+      # this type while the merge queue is empty, before this value reaches main.
       controlPlaneServerType: cx43
       # Baseline workers on cx43 (8c/16G) rather than cx33 (4c/8G). These 3
       # static workers carry the platform's full memory footprint plus the
