@@ -25,6 +25,10 @@ go run ./scripts/verify-agent-mail -require-app-password
 Omit that flag when verifying an installation still using the local directory
 and its ordinary password.
 
+Use `-fingerprint-predecessor <rotation>` with the fresh random rotation ID
+to prepare the rotation-specific PBKDF2 verifier from the existing Keychain
+credential. Include it in the private approval.
+
 For a protected rotation, run `go run ./scripts/verify-agent-mail
 -install-signed-handoff <handoff-directory> -rotation-approval <local-approval>`
 on the agent host. Pass the ephemeral post-quantum Age private identity on
@@ -45,10 +49,10 @@ standard input. Build that expectation from the approved host and active
 pending record before the version-guarded promotion.
 
 The direct `-install-app-password` operator path accepts three lines on
-standard input. Supply the rotation ID as 32 lowercase hex digits, the
-SHA-256 fingerprint of the preceding credential as 64 lowercase hex digits,
-and the replacement app password. Keep plaintext credentials out of terminal
-output, command arguments, environment variables and files.
+standard input. Supply the 32-digit lowercase hexadecimal rotation ID, the
+preceding credential verifier, and the replacement app password. Keep
+plaintext credentials out of terminal output, command arguments, environment
+variables and files.
 
 The command tests all six submission controls before changing the existing
 agent item in the default macOS Keychain. It prints a receipt for the rotation

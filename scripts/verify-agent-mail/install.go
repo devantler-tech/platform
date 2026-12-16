@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/pbkdf2"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -19,6 +22,47 @@ var (
 type agentPasswordStore struct {
 	read   func(context.Context) (credential, error)
 	update func(context.Context, string) error
+}
+
+// Derive a password verifier for this rotation only. The rotation ID supplies
+// the fresh random salt, while the verifier travels in the private handoff.
+func predecessorFingerprint(rotation, password string) (string, error) {
+	if !rotationIDPattern.MatchString(rotation) {
+		return "", errors.New("invalid rotation")
+	}
+	salt, err := hex.DecodeString(rotation)
+	if err != nil {
+		return "", err
+	}
+	const iterations = 600_000
+	proof, err := pbkdf2.Key(sha256.New, password, salt, iterations, sha256.Size)
+	if err != nil {
+		return "", err
+	}
+	defer clear(proof)
+	return hex.EncodeToString(proof), nil
+}
+
+func writePredecessorFingerprint(ctx context.Context, rotation string, out io.Writer, read func(context.Context) (credential, error)) int {
+	refuse := func(stage string) int {
+		_, _ = fmt.Fprintf(out, "AGENT_MAIL_PREDECESSOR=UNVERIFIED stage=%s\n", stage)
+		return 2
+	}
+	if !rotationIDPattern.MatchString(rotation) {
+		return refuse("rotation")
+	}
+	current, err := read(ctx)
+	if err != nil || current.address != agentMailbox {
+		return refuse("keychain")
+	}
+	proof, err := predecessorFingerprint(rotation, current.password)
+	if err != nil {
+		return refuse("derivation")
+	}
+	if _, err := fmt.Fprintln(out, proof); err != nil {
+		return 2
+	}
+	return 0
 }
 
 // installAgentPassword keeps both Stalwart credentials intact. The protected
@@ -46,8 +90,8 @@ func installAgentPassword(ctx context.Context, in io.Reader, out io.Writer, stor
 	}
 	next := credential{address: agentMailbox, password: fields[2]}
 	if current != next {
-		fingerprint := sha256.Sum256([]byte(current.password))
-		if hex.EncodeToString(fingerprint[:]) != fields[1] {
+		fingerprint, err := predecessorFingerprint(fields[0], current.password)
+		if err != nil || subtle.ConstantTimeCompare([]byte(fingerprint), []byte(fields[1])) != 1 {
 			return refuse("stale-handoff")
 		}
 	}

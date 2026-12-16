@@ -14,7 +14,13 @@ func TestAgentPasswordInstallation(t *testing.T) {
 	const next = "app_fixture_new_credential"
 	const other = "app_fixture_other_credential"
 	const rotation = "13c3fd4d48bd4a8f81b71008b986fdb1"
-	handoff := fmt.Sprintf("%s\n%x\n%s\n", rotation, sha256.Sum256([]byte(old)), next)
+	const otherRotation = "23c3fd4d48bd4a8f81b71008b986fdb1"
+	fingerprint, err := predecessorFingerprint(rotation, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handoff := fmt.Sprintf("%s\n%s\n%s\n", rotation, fingerprint, next)
+	oldFormat := fmt.Sprintf("%s\n%x\n%s\n", rotation, sha256.Sum256([]byte(old)), next)
 
 	for _, tt := range []struct {
 		name        string
@@ -30,6 +36,9 @@ func TestAgentPasswordInstallation(t *testing.T) {
 		{name: "verified", input: handoff, initial: credential{agentMailbox, old}, wantWrites: 1, wantStored: next},
 		{name: "retry does not write again", input: handoff, initial: credential{agentMailbox, next}, wantStored: next},
 		{name: "stale predecessor", input: handoff, initial: credential{agentMailbox, other}, wantStage: "stale-handoff", wantStored: other},
+		{name: "previous fast hash format refused", input: oldFormat, initial: credential{agentMailbox, old}, wantStage: "stale-handoff", wantStored: old},
+		{name: "verifier is bound to the exact rotation", input: strings.Replace(handoff, rotation, otherRotation, 1),
+			initial: credential{agentMailbox, old}, wantStage: "stale-handoff", wantStored: old},
 		{name: "different account", input: handoff, initial: credential{maintainer, old}, wantStage: "keychain", wantStored: old},
 		{name: "submission refused", input: handoff, initial: credential{agentMailbox, old}, rejectSMTP: true, wantStage: "submission", wantStored: old},
 		{name: "changed during verification", input: handoff, initial: credential{agentMailbox, old}, concurrent: true, wantStage: "keychain-changed", wantStored: other},
@@ -72,5 +81,26 @@ func TestAgentPasswordInstallation(t *testing.T) {
 				t.Fatal("failed install did not return only its refusal stage")
 			}
 		})
+	}
+}
+
+func TestPredecessorFingerprintReadsOnlyTheAgentCredential(t *testing.T) {
+	const old = "app_fixture_old_credential"
+	const rotation = "13c3fd4d48bd4a8f81b71008b986fdb1"
+	want, err := predecessorFingerprint(rotation, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var verdict bytes.Buffer
+	if writePredecessorFingerprint(t.Context(), rotation, &verdict, func(context.Context) (credential, error) {
+		return credential{agentMailbox, old}, nil
+	}) != 0 || verdict.String() != want+"\n" {
+		t.Fatal("the preparation command must return only the rotation's credential verifier")
+	}
+	verdict.Reset()
+	if writePredecessorFingerprint(t.Context(), rotation, &verdict, func(context.Context) (credential, error) {
+		return credential{maintainer, old}, nil
+	}) != 2 || verdict.String() != "AGENT_MAIL_PREDECESSOR=UNVERIFIED stage=keychain\n" {
+		t.Fatal("the preparation command touched the verifier of another mailbox")
 	}
 }
