@@ -326,10 +326,10 @@ func TestAFailedSignInSaveKeepsItsLease(t *testing.T) {
 // next run finds the sign-in free instead of waiting for an endless lease.
 func TestASlowSignInSaveStillReleasesItsLease(t *testing.T) {
 	saveTime := signInSaveTime
-	signInSaveTime = 500 * time.Millisecond
+	signInSaveTime = 2 * time.Second
 	t.Cleanup(func() { signInSaveTime = saveTime })
 	f := newSignInFixture(t, storedSignIn)
-	f.signIn.delay = map[string]time.Duration{http.MethodPut: 350 * time.Millisecond, "UNLOCK": 300 * time.Millisecond}
+	f.signIn.delay = map[string]time.Duration{http.MethodPut: 1400 * time.Millisecond, "UNLOCK": 1200 * time.Millisecond}
 	output, err := f.run(t.Context(), refreshSignIn+emitNativeCompletion, io.Discard)
 	if err != nil || !strings.Contains(output, rootCompleted) {
 		t.Fatalf("err=%v completion reported=%v, want the run to succeed", err, strings.Contains(output, rootCompleted))
