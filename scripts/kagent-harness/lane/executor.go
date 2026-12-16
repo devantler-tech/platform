@@ -44,21 +44,23 @@ var refusals = []struct {
 
 // refusalOf is the class of the provider's refusal that ended a turn, or ""
 // when the turn ended any other way. ADK ends a turn the model call failed
-// with a failed status whose message is the call's error.
+// with a failed status whose message is the call's error. Any other ending's
+// message is the model's own text, such as a question for the user, so only an
+// error or a failed status can name a refusal.
 func refusalOf(event a2a.Event, err error) string {
 	var text strings.Builder
 	if err != nil {
 		text.WriteString(err.Error())
 	}
-	var message *a2a.Message
+	var status *a2a.TaskStatus
 	switch event := event.(type) {
 	case *a2a.TaskStatusUpdateEvent:
-		message = event.Status.Message
+		status = &event.Status
 	case *a2a.Task:
-		message = event.Status.Message
+		status = &event.Status
 	}
-	if message != nil {
-		for _, part := range message.Parts {
+	if status != nil && status.State == a2a.TaskStateFailed && status.Message != nil {
+		for _, part := range status.Message.Parts {
 			text.WriteString("\n" + part.Text())
 		}
 	}

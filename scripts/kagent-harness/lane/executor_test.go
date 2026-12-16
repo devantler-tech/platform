@@ -383,7 +383,7 @@ func failedWith(text string) *a2a.TaskStatusUpdateEvent {
 
 // A turn the model provider refused releases the memory with the refusal's
 // class, never its words; any other turn that did not complete releases it
-// plainly.
+// plainly, whatever its message says.
 func TestARefusedTurnNamesItsRefusalWhenItReleases(t *testing.T) {
 	refusedTask := &a2a.Task{ID: "task", ContextID: "context", Status: a2a.TaskStatus{State: a2a.TaskStateFailed,
 		Message: a2a.NewMessageForTask(a2a.MessageRoleAgent, request(), a2a.NewTextPart(creditRefusal))}}
@@ -401,7 +401,9 @@ func TestARefusedTurnNamesItsRefusalWhenItReleases(t *testing.T) {
 		"an overloaded model": {scripted(failedWith(`llm error response (code 529): "Overloaded"`)), "release"},
 		"no message":          {scripted(status(a2a.TaskStateFailed)), "release"},
 		"a cancelled turn that mentions credit": {scripted(a2a.NewStatusUpdateEvent(request(), a2a.TaskStateCanceled,
-			a2a.NewMessageForTask(a2a.MessageRoleAgent, request(), a2a.NewTextPart("cancelled")))), "release"},
+			a2a.NewMessageForTask(a2a.MessageRoleAgent, request(), a2a.NewTextPart(creditRefusal)))), "release"},
+		"a question about the spend limit": {scripted(a2a.NewStatusUpdateEvent(request(), a2a.TaskStateInputRequired,
+			a2a.NewMessageForTask(a2a.MessageRoleAgent, request(), a2a.NewTextPart("Should I raise the spend limit?")))), "release"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			j, h, harness := newTurn(t, c.turn)

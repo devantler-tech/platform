@@ -6,14 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
+	"slices"
 	"strings"
 )
 
-// refusalClass is the class of a provider's refusal the native harness may name
-// when it releases: a fixed name such as credit-or-spend-limit, never the
-// provider's own words.
-var refusalClass = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+// refusalClasses are the classes of a provider's refusal the native harness
+// may name when it releases: the classes of its own table (lane/executor.go),
+// never the provider's words or any other name.
+var refusalClasses = []string{"credit-or-spend-limit"}
 
 // runSession is the turn of kagent's native ADK harness, which runs the model in
 // its own process and starts lane-state as `lane-state <origin> --session` for
@@ -58,7 +58,7 @@ func runSession(ctx context.Context, _ []string, stdin io.Reader, stdout, _ io.W
 			return []byte("released\n"), false, nil
 		}
 		if rest, ok := strings.CutPrefix(command, "release "); ok {
-			if class := strings.TrimSuffix(rest, "\n"); refusalClass.MatchString(class) {
+			if class := strings.TrimSuffix(rest, "\n"); slices.Contains(refusalClasses, class) {
 				record.Facts = append(record.Facts, "Refusal: "+class)
 				return []byte("released\n"), false, nil
 			}

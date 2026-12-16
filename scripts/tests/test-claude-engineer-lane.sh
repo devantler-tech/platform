@@ -437,6 +437,13 @@ grep -Fq "{\"credit-or-spend-limit\", regexp.MustCompile(\`(?i)${words}\`)}," "$
 grep -Fq "elif test(\"${words}\"; \"i\") then \"credit-or-spend-limit\"" \
   "${root}/k8s/providers/hetzner/infrastructure/services/agent-schedules/kustomization.yaml" ||
   fail 'the schedule no longer knows a credit or spend limit by the words the native harness uses'
+# lane-state takes exactly the classes of the harness's table, and no other name.
+harness_classes="$(grep -oE '^	\{"[a-z-]+", regexp\.MustCompile' "${root}/scripts/kagent-harness/lane/executor.go" |
+  cut -d'"' -f2 | paste -sd, -)"
+state_classes="$(sed -nE 's/^var refusalClasses = \[\]string\{(.*)\}$/\1/p' \
+  "${root}/scripts/kagent-harness/cmd/lane-state/session.go" | tr -d ' "')"
+[[ -n "${harness_classes}" && "${harness_classes}" == "${state_classes}" ]] ||
+  fail "lane-state takes the classes '${state_classes}', the harness names '${harness_classes}'"
 # lane-state against the role store's own pinned image, minus the credential the egress gateway adds.
 store_image="$(yq '.spec.template.spec.containers[] | select(.name == "webdav") | .image' \
   "${root}/k8s/bases/infrastructure/lane-store/deployment-lane-store.yaml")"

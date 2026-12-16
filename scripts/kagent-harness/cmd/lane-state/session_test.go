@@ -278,6 +278,8 @@ func TestANativeSessionTakesOnlyARefusalClass(t *testing.T) {
 		"release ",
 		"release credit-or-spend-limit now",
 		"release " + strings.Repeat("a", 65),
+		"release 0123456789abcdef0123456789abcdef01234567",
+		"release rate-limit",
 		"save credit-or-spend-limit",
 	} {
 		t.Run(command, func(t *testing.T) {
@@ -297,7 +299,7 @@ func TestANativeSessionTakesOnlyARefusalClass(t *testing.T) {
 			if !strings.Contains(report, "- Outcome: failed\n") {
 				t.Errorf("the report does not say the run failed:\n%s", report)
 			}
-			for _, kept := range []string{"Refusal", "credit balance", "anthropic.com", "aaaaaaaa", " now"} {
+			for _, kept := range []string{"Refusal", "credit balance", "anthropic.com", "aaaaaaaa", " now", "0123456789", "rate-limit"} {
 				if strings.Contains(report, kept) {
 					t.Errorf("the report keeps %q:\n%s", kept, report)
 				}
