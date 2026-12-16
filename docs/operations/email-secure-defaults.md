@@ -369,6 +369,17 @@ bootstrap shutdown. Retirement uses the verified promotion ticket and fails
 the Job if bootstrap cannot confirm retirement. Remove the maintenance Job and
 confirm that the store is released before resuming the serving workload.
 
+The protected launcher uses `scripts/fence-agent-mail-rotation.sh` with the
+recorded run, source revision, workload and storage UIDs, and suspended Job UID.
+Install the admission policy and binding produced by `render` before `pause`.
+The fence checks rejection of an unrelated Pod and admission of the exact
+Job-owned Pod on every serving API instance. Wait for `detached` before
+starting the worker. After removing the Job, wait for `released` while the
+admission fence is still in place. Remove the run-owned policy, binding, and
+input Secret, then call `resume` and check `ready`. The StatefulSet annotation
+preserves the approved owner and workload spec digest if an API response is
+interrupted.
+
 ## Drift check
 
 `private-mail-bootstrap check --api-key --url http://<host>:8080` reads the serving
