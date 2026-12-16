@@ -1287,7 +1287,13 @@ spec:
               path "sys/policy/email-agent-rotation-stage" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/email-agent-rotation-promote" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policies/acl/email-agent-rotation-stage" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/email-agent-rotation-promote" {
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policy/infra-anthropic-readonly" {
@@ -1399,6 +1405,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/email-agent-rotation-stage" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/email-agent-rotation-promote" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/cloudflare" {

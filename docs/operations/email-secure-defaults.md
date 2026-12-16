@@ -349,6 +349,13 @@ create a pending record and confirm the exact readback. The enrolled host and
 the separately approved promotion must verify the same pending generation
 before the predecessor can retire.
 
+The protected promotion runner uses `scripts/promote-agent-mail-custody.sh`
+with its own projected identity and the verifier built from the reviewed
+revision. It checks the signed host receipt against the approved request and
+the exact pending credential. It uses the approved prior version for the
+conditional write and confirms the successor in OpenBao. The active record
+retains the verified receipt for subsequent retirement.
+
 Require a pass from `go run ./scripts/verify-agent-mail -require-app-password`
 before and after activating GitHub sign-in. It checks allowed authenticated
 submission and rejected recipients and senders without sending a message. After

@@ -11,38 +11,13 @@ fail() {
 
 # The protected caller passes the private memory-backed directory containing
 # the native bootstrap receipt and an approval from the verified host request.
-[[ $# == 3 && "$1" =~ ^http://127\.0\.0\.1:[0-9]{1,5}$ && -f "$2" &&
-  -d "$3" && ! -L "$3" ]] || fail
-readonly origin=$1 jwt_file=$2 input=$3
-readonly role=email-agent-rotation-stage
+[[ $# == 3 ]] || fail
+# shellcheck source=scripts/agent-mail-custody-common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/agent-mail-custody-common.sh"
+agent_custody_start "$1" "$2" "$3"
 readonly approval="$input/agent-rotation-approval.json" staged="$input/agent-rotation-receipt.json"
-[[ $(stat -c '%a' "$input" 2>/dev/null) == 700 &&
-  $(stat -f -c '%T' "$input" 2>/dev/null) == tmpfs ]] || fail
-for private_file in "$approval" "$staged"; do
-  [[ -f "$private_file" && ! -L "$private_file" &&
-    $(stat -c '%a' "$private_file" 2>/dev/null) == 600 &&
-    $(stat -c '%s' "$private_file" 2>/dev/null) -le 4096 ]] || fail
-done
-[[ $(stat -Lc '%s' "$jwt_file" 2>/dev/null) -le 16384 ]] || fail
-work=$(mktemp -d "$input/agent-custody.XXXXXXXX") || fail
-: >"$work/headers"
-cleanup() {
-  if [[ -s "$work/headers" ]]; then
-    curl --disable --silent --noproxy '*' --connect-timeout 2 --max-time 4 \
-      --header "@$work/headers" --request POST "$origin/v1/auth/token/revoke-self" >/dev/null 2>&1 || true
-  fi
-  rm -r -- "$work"
-}
-trap cleanup EXIT
-trap 'exit 2' HUP INT TERM
-
-request() {
-  local method=$1 path=$2
-  shift 2
-  status=$(curl --disable --silent --noproxy '*' --connect-timeout 5 --max-time 20 --max-filesize 65536 \
-    --header "@$work/headers" --header 'Content-Type: application/json' --request "$method" \
-    --output "$work/response.json" --write-out '%{http_code}' "$@" "$origin/v1/$path" 2>/dev/null)
-}
+agent_custody_private_file "$approval" 4096 || fail
+agent_custody_private_file "$staged" 4096 || fail
 
 jq -cesS --slurpfile approved "$approval" '
   def matches($pattern): type == "string" and test("\\A" + $pattern + "\\z");
@@ -65,14 +40,7 @@ rotation=$(jq -er '.rotation' "$work/pending.json" 2>/dev/null) || fail
 readonly record="secret/data/infrastructure/email/agent-rotation/pending/$rotation"
 
 stage=authentication
-jq -cn --arg role "$role" --rawfile jwt "$jwt_file" \
-  '{role:$role,jwt:($jwt | sub("\n$"; ""))}' >"$work/login.json" 2>/dev/null || fail
-request POST auth/kubernetes/login --data-binary "@$work/login.json" || fail
-[[ "$status" == 200 ]] || fail
-token=$(jq -er '.auth.client_token | select(test("\\A[A-Za-z0-9._-]{1,512}\\z"))' "$work/response.json" 2>/dev/null) || fail
-printf 'X-Vault-Token: %s\n' "$token" >"$work/headers"
-unset token
-jq -e --arg role "$role" '.auth.policies == [$role]' "$work/response.json" >/dev/null 2>&1 || fail
+agent_custody_login email-agent-rotation-stage
 
 verify_record() {
   jq -cesS 'select(length == 1) | first | .data |
@@ -82,7 +50,7 @@ verify_record() {
 }
 
 stage=existing-record
-request GET "$record" || fail
+agent_custody_request GET "$record" || fail
 case "$status" in
   200)
     verify_record || fail
@@ -96,9 +64,9 @@ esac
 stage=creation
 jq -ce '{options:{cas:0},data:.}' "$work/pending.json" >"$work/write.json" 2>/dev/null || fail
 # Confirm the stored version even when the create response was interrupted.
-request POST "$record" --data-binary "@$work/write.json" || true
+agent_custody_request POST "$record" --data-binary "@$work/write.json" || true
 stage=readback
-request GET "$record" || fail
+agent_custody_request GET "$record" || fail
 [[ "$status" == 200 ]] || fail
 verify_record || fail
 printf '%s\n' 'AGENT_MAIL_CUSTODY=PASS state=MATCHED'
