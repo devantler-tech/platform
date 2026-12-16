@@ -34,8 +34,9 @@ type fake struct {
 	restarted    map[string]bool
 	logs         string
 	fail         string
-	// secret is the in-cluster token; secretAfterRestart replaces it once a restart ran.
-	secret, secretAfterRestart string
+	// secret is kube-system/hcloud's token; secretAfterRestart replaces it once a
+	// restart ran. fluxSecret is flux-system/variables-cluster's hcloud_token.
+	secret, secretAfterRestart, fluxSecret string
 }
 
 const testToken = "replacement-token"
@@ -52,7 +53,9 @@ func (f *fake) call(_ context.Context, args ...string) ([]byte, error) {
 			f.restarted = map[string]bool{}
 		}
 		f.restarted[strings.TrimPrefix(args[2], "deployment/")] = true
-	case args[0] == "get" && args[1] == "secret":
+	case args[0] == "get" && args[1] == "secret" && args[2] == "variables-cluster":
+		return []byte(base64.StdEncoding.EncodeToString([]byte(f.fluxSecret))), nil
+	case args[0] == "get" && args[1] == "secret" && args[2] == "hcloud":
 		token := f.secret
 		if len(f.restarted) > 0 && f.secretAfterRestart != "" {
 			token = f.secretAfterRestart
@@ -78,7 +81,7 @@ func healthy() *fake {
 	for _, name := range targets {
 		docs[name] = strings.ReplaceAll(tokenUser, "%s", name)
 	}
-	return &fake{documents: docs, secret: testToken, logs: "[pod/a/main] started\n[pod/a/main] synced nodes\n"}
+	return &fake{documents: docs, secret: testToken, fluxSecret: testToken, logs: "[pod/a/main] started\n[pod/a/main] synced nodes\n"}
 }
 
 var afternoon = func() time.Time { return time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC) }
@@ -94,8 +97,13 @@ func TestObserveOnlyReads(t *testing.T) {
 	logReads := 0
 	for _, c := range f.calls {
 		switch {
-		case strings.HasPrefix(c, "get deployment "), c == "get secret hcloud -n kube-system -o jsonpath={.data.token}":
+		case strings.HasPrefix(c, "get deployment "),
+			c == "get secret hcloud -n kube-system -o jsonpath={.data.token}",
+			c == "get secret variables-cluster -n flux-system -o jsonpath={.data.hcloud_token}":
 		case strings.HasPrefix(c, "logs "):
+			if !strings.HasSuffix(c, " -c main --prefix --tail=-1 --since=1h") {
+				t.Fatalf("observe must read the token container's last hour: %s", c)
+			}
 			logReads++
 		default:
 			t.Fatalf("observe made a non-read call: %s", c)
@@ -126,8 +134,9 @@ func TestRestartRollsEachUserInOrderThenChecksLogs(t *testing.T) {
 			}
 			statuses = append(statuses, c)
 		case strings.HasPrefix(c, "logs "):
-			if !strings.Contains(c, "--tail=-1") || !strings.Contains(c, "app.kubernetes.io/instance=x,app.kubernetes.io/name=") {
-				t.Fatalf("logs must read every line of the selected pods: %s", c)
+			if !strings.HasSuffix(c, " -c main --prefix --tail=-1 --since-time=2026-12-16T17:59:00Z") ||
+				!strings.Contains(c, "app.kubernetes.io/instance=x,app.kubernetes.io/name=") {
+				t.Fatalf("logs must read the token container since the restart: %s", c)
 			}
 			logs = append(logs, c)
 		}
@@ -169,6 +178,8 @@ func TestRestartRefusals(t *testing.T) {
 		}, stage: "stage=precheck"},
 		{name: "previous token in cluster", edit: func(f *fake) { f.secret = "previous-token" }, stage: "stage=token"},
 		{name: "token changed during restart", edit: func(f *fake) { f.secretAfterRestart = "previous-token" }, stage: "stage=token"},
+		{name: "flux copy is the previous token", edit: func(f *fake) { f.fluxSecret = "previous-token" }, stage: "stage=token"},
+		{name: "flux copy unreadable", edit: func(f *fake) { f.fail = "get secret variables-cluster" }, stage: "stage=token"},
 		{name: "secret unreadable", edit: func(f *fake) { f.fail = "get secret" }, stage: "stage=token"},
 		{name: "secret empty", edit: func(f *fake) { f.secret = "" }, stage: "stage=token"},
 		{name: "restart refused", edit: func(f *fake) { f.fail = "rollout restart deployment/" + targets[1] }, stage: "stage=restart"},
@@ -178,6 +189,9 @@ func TestRestartRefusals(t *testing.T) {
 		{name: "rollout timed out", edit: func(f *fake) { f.fail = "rollout status deployment/" + targets[2] }, stage: "stage=rollout"},
 		{name: "authentication failure", edit: func(f *fake) {
 			f.logs += "[pod/a/main] hcloud: unable to authenticate (unauthorized)\n"
+		}, stage: "stage=auth"},
+		{name: "read-only token", edit: func(f *fake) {
+			f.logs += "[pod/a/main] route sync: the token is read-only (forbidden, 3f2a)\n"
 		}, stage: "stage=auth"},
 		{name: "invalid token", edit: func(f *fake) { f.logs += "E1216 error: Invalid Token\n" }, stage: "stage=auth"},
 		{name: "empty logs", edit: func(f *fake) { f.logs = " \n" }, stage: "stage=logs"},
@@ -279,13 +293,82 @@ func TestNoValueIsPrinted(t *testing.T) {
 	if err := run(context.Background(), f.call, &out, "restart", testToken, afternoon, noSleep); err != nil {
 		t.Fatal(err)
 	}
-	f2 := healthy()
-	f2.secret = "previous-token"
-	err := run(context.Background(), f2.call, &out, "restart", testToken, afternoon, noSleep)
-	text := out.String() + err.Error()
+	text := out.String()
+	for _, edit := range []func(*fake){
+		func(f *fake) { f.secret = "previous-token" },
+		func(f *fake) { f.fluxSecret = "previous-token" },
+	} {
+		f2 := healthy()
+		edit(f2)
+		err := run(context.Background(), f2.call, &out, "restart", testToken, afternoon, noSleep)
+		text += out.String() + err.Error()
+	}
 	for _, v := range []string{testToken, "previous-token", base64.StdEncoding.EncodeToString([]byte(testToken))} {
 		if strings.Contains(text, v) {
 			t.Fatalf("output contains a token value %q:\n%s", v, text)
+		}
+	}
+}
+
+func TestQuietWindowReachedMidRun(t *testing.T) {
+	f := healthy()
+	now := func() time.Time {
+		if len(f.restarted) > 0 {
+			return time.Date(2026, 12, 16, 1, 30, 0, 0, time.UTC)
+		}
+		return time.Date(2026, 12, 16, 1, 29, 0, 0, time.UTC)
+	}
+	err := run(context.Background(), f.call, &bytes.Buffer{}, "restart", testToken, now, noSleep)
+	if err == nil || !strings.Contains(err.Error(), "stage=quiet-window") || len(f.restarted) != 1 {
+		t.Fatalf("want a stop after the first restart once 01:30 is reached: err=%v restarted=%v", err, f.restarted)
+	}
+}
+
+func TestObserveAcceptsAQuietContainer(t *testing.T) {
+	f := healthy()
+	f.logs = " \n"
+	var out bytes.Buffer
+	if err := run(context.Background(), f.call, &out, "observe", testToken, afternoon, noSleep); err != nil {
+		t.Fatalf("an hour without log lines is not a failure: %v", err)
+	}
+}
+
+func TestObserveRefusesAFluxCopyMismatch(t *testing.T) {
+	f := healthy()
+	f.fluxSecret = "previous-token"
+	err := run(context.Background(), f.call, &bytes.Buffer{}, "observe", testToken, afternoon, noSleep)
+	if err == nil || !strings.Contains(err.Error(), "flux-system/variables-cluster") {
+		t.Fatalf("observe must name the Flux copy that differs: %v", err)
+	}
+}
+
+func TestAuthFailurePattern(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want bool
+	}{
+		{"hcloud: unable to authenticate your request (unauthorized, 9c1)", true},
+		{"the token is read-only (forbidden)", true},
+		{"read-only token (token_readonly, 1)", true},
+		{"Invalid API token", true},
+		{`pods is forbidden: User "system:serviceaccount:kube-system:x" cannot list resource`, false},
+		{"synced 3 routes", false},
+	} {
+		if got := authFailure.MatchString(tc.line); got != tc.want {
+			t.Fatalf("%q matched=%v, want %v", tc.line, got, tc.want)
+		}
+	}
+}
+
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("closed") }
+
+func TestLostOutputFailsTheRun(t *testing.T) {
+	for _, mode := range []string{"observe", "restart"} {
+		err := run(context.Background(), healthy().call, brokenWriter{}, mode, testToken, afternoon, noSleep)
+		if err == nil || !strings.Contains(err.Error(), "stage=output") {
+			t.Fatalf("%s with a broken output: %v", mode, err)
 		}
 	}
 }

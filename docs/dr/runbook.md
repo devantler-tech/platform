@@ -608,11 +608,12 @@ kubectl -n openbao exec openbao-0 -- \
 ## Replace the Hetzner Cloud token
 
 Two sources write the `kube-system/hcloud` Secret: KSail from `HCLOUD_TOKEN`
-when it installs the cloud controller and the CSI driver, and Flux from
-`hcloud_token` in `k8s/clusters/prod/bootstrap/secret.enc.yaml`. The
-`seed-hcloud` PushSecret copies the SOPS value to OpenBao every hour. The cloud
-controller, the CSI controller and the cluster autoscaler read the token when
-their containers start, so they keep the previous token until they restart.
+when a deploy installs or updates the cloud controller and the CSI driver, and
+Flux from `hcloud_token` in `flux-system/variables-cluster`, which comes from
+`k8s/clusters/prod/bootstrap/secret.enc.yaml`. The `seed-hcloud` PushSecret
+copies the SOPS value to OpenBao every hour. The cloud controller, the CSI
+controller and the cluster autoscaler read the token when their containers
+start, so they keep the previous token until they restart.
 
 1. In the Hetzner Cloud console, create a Read & Write API token for the
    project. Keep the previous token until step 5.
@@ -625,17 +626,26 @@ their containers start, so they keep the previous token until they restart.
      sops set --value-stdin k8s/clusters/prod/bootstrap/secret.enc.yaml '["stringData"]["hcloud_token"]'
    ```
 
-3. Merge it. Its deploy writes the new token to the Secret.
+3. Merge it. Its deploy writes the new token to both in-cluster copies.
 4. Outside 01:30–05:45 UTC, dispatch **Restart Hetzner Token Users** with
-   `observe-hetzner-token-users`. It refuses with `stage=token` until the
-   in-cluster token equals `HCLOUD_TOKEN`; it compares them without printing
-   either. Then dispatch `restart-hetzner-token-users`. It restarts the three
-   Deployments one at a time, proves the Secret still held `HCLOUD_TOKEN`, and
-   reports `HETZNER_TOKEN_USERS=RESTARTED` once no restarted pod logs an
-   authentication failure.
-5. Delete the previous token in the console. A few minutes later, dispatch
-   `observe-hetzner-token-users` again: `HETZNER_TOKEN_USERS=OBSERVED` shows
-   that no current pod has logged an authentication failure since it started.
+   `observe-hetzner-token-users`. The run log shows only the exit status; read
+   the result lines with `go run ./scripts/read-prod-operation-output <run-id>`.
+   It refuses with `stage=token` until both `kube-system/hcloud` and
+   `flux-system/variables-cluster` hold `HCLOUD_TOKEN`; it compares them
+   without printing any of them. Then dispatch `restart-hetzner-token-users`.
+   It restarts the three Deployments one at a time and stops if 01:30 UTC
+   arrives. It then proves both copies still held `HCLOUD_TOKEN`, so every
+   restarted container started with it. It reports
+   `HETZNER_TOKEN_USERS=RESTARTED` once no token-reading container has logged a
+   refused or read-only token since the restart.
+5. Delete the previous token in the console, and replace any other copy you
+   keep, such as the one exported for `run-ksail-prod.sh` in a manual rebuild.
+   After at least 15 minutes, dispatch `observe-hetzner-token-users` again.
+   `HETZNER_TOKEN_USERS=OBSERVED` shows that both copies still hold
+   `HCLOUD_TOKEN` and that no token-reading container logged a refused token in
+   the last hour. The log scan sees only the Hetzner calls the controllers
+   happened to make, so it cannot prove the token may write; the comparison and
+   the restart are the proof.
 
 ---
 

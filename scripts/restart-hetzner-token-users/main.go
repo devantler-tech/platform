@@ -1,12 +1,16 @@
 // restart-hetzner-token-users restarts the Deployments that read the Hetzner
 // Cloud token from the kube-system/hcloud Secret, so they pick up a replaced
 // token. Each reads the token from an environment variable, which a container
-// resolves only when it starts. Run it after both writers of that Secret (KSail
-// from HCLOUD_TOKEN, Flux from the SOPS source) carry the new token, and before
-// the previous token is deleted.
+// resolves only when it starts.
+//
+// Two writers set that Secret: KSail from HCLOUD_TOKEN on every deploy, and
+// Flux from hcloud_token in flux-system/variables-cluster (the SOPS source).
+// Both must hold HCLOUD_TOKEN before a restart, or Flux would later put the
+// previous token back. The program compares them without printing either.
 //
 // observe reads only; restart restarts one Deployment at a time, waits for its
-// rollout and then refuses a pod log that reports an authentication failure.
+// rollout, proves the Secret still held HCLOUD_TOKEN and then refuses a log
+// line from a token-reading container that reports an authentication failure.
 package main
 
 import (
@@ -40,12 +44,44 @@ var targets = []string{
 	"cluster-autoscaler-hetzner-cluster-autoscaler",
 }
 
-// authFailure matches the Hetzner API's answer to a token it does not accept.
-var authFailure = regexp.MustCompile(`(?i)unauthorized|unable to authenticate|invalid (api )?token|token is invalid`)
+// tokenSources are every in-cluster copy of the token that must equal HCLOUD_TOKEN.
+var tokenSources = []struct{ namespace, name, key string }{
+	{namespace, secretName, secretKey},
+	{"flux-system", "variables-cluster", "hcloud_token"},
+}
+
+// authFailure matches a token the Hetzner API refuses or that may only read.
+// The Hetzner Go client renders its error codes as "message (code[, id])".
+var authFailure = regexp.MustCompile(`(?i)unauthorized|unable to authenticate|invalid (api )?token|token is invalid|\((forbidden|token_readonly)[,)]`)
 
 // logSettle is how long a restarted pod runs before its log is read; long
 // enough for each controller's first Hetzner API call.
 var logSettle = 90 * time.Second
+
+// observeWindow is how far back observe reads the token containers' logs.
+const observeWindow = "1h"
+
+// printer writes result lines and keeps the first write error, so a lost line
+// fails the run instead of passing unnoticed.
+type printer struct {
+	w   io.Writer
+	err error
+}
+
+func (p *printer) printf(format string, a ...any) {
+	if p.err == nil {
+		_, p.err = fmt.Fprintf(p.w, format, a...)
+	}
+}
+
+// result writes the final line and reports any write that failed.
+func (p *printer) result(line string) error {
+	p.printf("%s\n", line)
+	if p.err != nil {
+		return fmt.Errorf("stage=output: %w", p.err)
+	}
+	return nil
+}
 
 type kubectl func(context.Context, ...string) ([]byte, error)
 
@@ -93,17 +129,18 @@ type deployment struct {
 	}
 }
 
-// readsToken reports whether a container takes its environment from the token.
-func (d deployment) readsToken() bool {
+// tokenContainer names the container that takes its environment from the
+// token, or returns "" when none does.
+func (d deployment) tokenContainer() string {
 	for _, c := range d.Spec.Template.Spec.Containers {
 		for _, e := range c.Env {
 			if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil &&
 				e.ValueFrom.SecretKeyRef.Name == secretName && e.ValueFrom.SecretKeyRef.Key == secretKey {
-				return true
+				return c.Name
 			}
 		}
 	}
-	return false
+	return ""
 }
 
 // settled reports whether every desired replica runs the current template.
@@ -152,39 +189,47 @@ func inQuietWindow(t time.Time) bool {
 	return minute >= 90 && minute < 345
 }
 
-// tokenMatches reports whether the in-cluster Secret holds the same token as
-// HCLOUD_TOKEN. Neither value is printed; only the comparison leaves.
-func tokenMatches(ctx context.Context, call kubectl, want string) (bool, error) {
-	raw, err := call(ctx, "get", "secret", secretName, "-n", namespace, "-o", "jsonpath={.data."+secretKey+"}")
-	if err != nil {
-		return false, err
+// checkTokens refuses unless every in-cluster copy of the token equals want.
+// Neither value is printed; only the copy's name leaves.
+func checkTokens(ctx context.Context, call kubectl, want string) error {
+	for _, s := range tokenSources {
+		raw, err := call(ctx, "get", "secret", s.name, "-n", s.namespace, "-o", "jsonpath={.data."+s.key+"}")
+		if err != nil {
+			return fmt.Errorf("stage=token: read %s/%s: %w", s.namespace, s.name, err)
+		}
+		got, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
+		if err != nil {
+			return fmt.Errorf("stage=token: %s/%s %s is not base64", s.namespace, s.name, s.key)
+		}
+		if subtle.ConstantTimeCompare(got, []byte(want)) != 1 {
+			return fmt.Errorf("stage=token: %s/%s %s is not HCLOUD_TOKEN; finish the SOPS change and its deploy first",
+				s.namespace, s.name, s.key)
+		}
 	}
-	got, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
-	if err != nil {
-		return false, errors.New("the Secret token is not base64")
-	}
-	return subtle.ConstantTimeCompare(got, []byte(want)) == 1, nil
+	return nil
 }
 
-// scanLogs refuses a target whose current pods log an authentication failure.
-func scanLogs(ctx context.Context, call kubectl, out io.Writer, found map[string]deployment) error {
+// scanLogs refuses a target whose token container logs an authentication
+// failure within the window the since argument selects. With requireLines, a
+// target whose container wrote nothing in that window is refused as well.
+func scanLogs(ctx context.Context, call kubectl, p *printer, found map[string]deployment, since string, requireLines bool) error {
 	for _, name := range targets {
 		selector, err := found[name].selector()
 		if err != nil {
 			return fmt.Errorf("stage=logs: %w", err)
 		}
-		// Every line the current pods have written since they started.
-		logs, err := call(ctx, "logs", "-n", namespace, "-l", selector, "--all-containers", "--prefix", "--tail=-1")
+		container := found[name].tokenContainer()
+		logs, err := call(ctx, "logs", "-n", namespace, "-l", selector, "-c", container, "--prefix", "--tail=-1", since)
 		if err != nil {
 			return fmt.Errorf("stage=logs %s: %w", name, err)
 		}
-		if len(bytes.TrimSpace(logs)) == 0 {
-			return fmt.Errorf("stage=logs %s: the current pods have written no log lines", name)
+		if requireLines && len(bytes.TrimSpace(logs)) == 0 {
+			return fmt.Errorf("stage=logs %s: container %s wrote no log lines since the restart", name, container)
 		}
 		if match := authFailure.Find(logs); match != nil {
-			return fmt.Errorf("stage=auth %s: a pod log reports an authentication failure (%q)", name, match)
+			return fmt.Errorf("stage=auth %s: container %s logs an authentication failure (%q)", name, container, match)
 		}
-		fmt.Fprintf(out, "OK %s logs report no authentication failure\n", name)
+		p.printf("OK %s container %s logs no authentication failure (%s)\n", name, container, since)
 	}
 	return nil
 }
@@ -196,6 +241,7 @@ func run(ctx context.Context, call kubectl, out io.Writer, mode, want string, no
 	if want == "" {
 		return errors.New("stage=token: HCLOUD_TOKEN is not set")
 	}
+	p := &printer{w: out}
 	if mode == "restart" && inQuietWindow(now()) {
 		return errors.New("stage=quiet-window: restart only outside 01:30-05:45 UTC")
 	}
@@ -205,7 +251,7 @@ func run(ctx context.Context, call kubectl, out io.Writer, mode, want string, no
 		if err != nil {
 			return fmt.Errorf("stage=read %s: %w", name, err)
 		}
-		if !d.readsToken() {
+		if d.tokenContainer() == "" {
 			return fmt.Errorf("stage=identity: %s does not read %s/%s/%s", name, namespace, secretName, secretKey)
 		}
 		if !d.settled() {
@@ -215,26 +261,27 @@ func run(ctx context.Context, call kubectl, out io.Writer, mode, want string, no
 		if started == "" {
 			started = "never"
 		}
-		fmt.Fprintf(out, "OK %s reads the token; %d/%d ready; last restarted %s\n",
+		p.printf("OK %s reads the token; %d/%d ready; last restarted %s\n",
 			name, d.Status.ReadyReplicas, d.Status.Replicas, started)
 		found[name] = d
 	}
-	match, err := tokenMatches(ctx, call, want)
-	if err != nil {
-		return fmt.Errorf("stage=token: %w", err)
+	if err := checkTokens(ctx, call, want); err != nil {
+		return err
 	}
-	if !match {
-		return errors.New("stage=token: the in-cluster token is not HCLOUD_TOKEN; finish the SOPS change and its deploy first")
-	}
-	fmt.Fprintln(out, "OK the in-cluster token is HCLOUD_TOKEN")
+	p.printf("OK both in-cluster copies of the token are HCLOUD_TOKEN\n")
 	if mode == "observe" {
-		if err := scanLogs(ctx, call, out, found); err != nil {
+		if err := scanLogs(ctx, call, p, found, "--since="+observeWindow, false); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "HETZNER_TOKEN_USERS=OBSERVED")
-		return nil
+		return p.result("HETZNER_TOKEN_USERS=OBSERVED")
 	}
+	// A minute of margin covers clock skew between this runner and the nodes;
+	// lines from before the restart came from pods that held a valid token too.
+	since := "--since-time=" + now().UTC().Add(-time.Minute).Format(time.RFC3339)
 	for _, name := range targets {
+		if inQuietWindow(now()) {
+			return fmt.Errorf("stage=quiet-window: reached 01:30 UTC before restarting %s", name)
+		}
 		if _, err := call(ctx, "rollout", "restart", "deployment/"+name, "-n", namespace); err != nil {
 			return fmt.Errorf("stage=restart %s: %w", name, err)
 		}
@@ -248,30 +295,30 @@ func run(ctx context.Context, call kubectl, out io.Writer, mode, want string, no
 		if !d.settled() {
 			return fmt.Errorf("stage=rollout %s: not fully rolled out after the restart", name)
 		}
-		fmt.Fprintf(out, "OK restarted %s; %d/%d ready\n", name, d.Status.ReadyReplicas, d.Status.Replicas)
+		p.printf("OK restarted %s; %d/%d ready\n", name, d.Status.ReadyReplicas, d.Status.Replicas)
 	}
-	// The restart read the Secret at pod start; prove it still held HCLOUD_TOKEN.
-	if match, err := tokenMatches(ctx, call, want); err != nil || !match {
-		return errors.New("stage=token: the in-cluster token changed during the restart")
+	// The new containers read the Secret when they started; prove it still
+	// held HCLOUD_TOKEN, so every restarted container runs with it.
+	if err := checkTokens(ctx, call, want); err != nil {
+		return fmt.Errorf("%w (changed during the restart)", err)
 	}
 	sleep(logSettle)
-	if err := scanLogs(ctx, call, out, found); err != nil {
+	if err := scanLogs(ctx, call, p, found, since, true); err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "HETZNER_TOKEN_USERS=RESTARTED")
-	return nil
+	return p.result("HETZNER_TOKEN_USERS=RESTARTED")
 }
 
 func main() {
 	if len(os.Args) != 2 || !slices.Contains([]string{"observe", "restart"}, os.Args[1]) {
-		fmt.Fprintln(os.Stderr, "expected observe or restart")
+		_, _ = fmt.Fprintln(os.Stderr, "expected observe or restart")
 		os.Exit(2)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 	if err := run(ctx, native, os.Stdout, os.Args[1], os.Getenv("HCLOUD_TOKEN"), time.Now, time.Sleep); err != nil {
-		fmt.Fprintln(os.Stdout, "HETZNER_TOKEN_USERS=UNVERIFIED")
-		fmt.Fprintln(os.Stderr, err)
+		_, _ = fmt.Fprintln(os.Stdout, "HETZNER_TOKEN_USERS=UNVERIFIED")
+		_, _ = fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
