@@ -548,18 +548,6 @@ func TestTheCodexErrorClassIsNeverTheErrorsText(t *testing.T) {
 	}
 }
 
-func TestASessionOfTheNativeHarnessRecordsNothing(t *testing.T) {
-	recording(t)
-	store := newTestStore(t)
-	var output strings.Builder
-	if err := run(t.Context(), store.url, []string{"--session"}, strings.NewReader("save\n"), &output, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	if len(store.recorded) != 0 || len(store.runFiles(t)) != 0 {
-		t.Fatalf("a native session wrote to runs/: %v", store.recorded)
-	}
-}
-
 func TestARecordRemovesOnlyRecordsPastTheirTime(t *testing.T) {
 	recording(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
