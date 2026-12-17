@@ -44,6 +44,10 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
 
 - **`ci.yaml`** — runs on `pull_request` (static manifest validation + Kubescape scan, no cluster) and `merge_group` (deploys prod via the Hetzner provider). Concurrency is shared with `cd.yaml` so a manual deploy and a merge-queue deploy can never run against the prod cluster at the same time.
 - **`cd.yaml`** — runs on `workflow_dispatch` (manual). Deploys to the production Hetzner cluster using `ksail --config ksail.prod.yaml`. Covers direct pushes to `main`, which bypass the merge queue and so are not deployed by `ci.yaml`.
+- **`resize-control-planes.yaml`** — runs on `workflow_dispatch` with a Hetzner server type. It replaces the
+  control planes one at a time on that type (`cluster update --yes`, which the deploy never passes), after a
+  plan check that allows no other change needing consent. Dispatch it with the merge queue empty, then enqueue
+  the pull request that writes the same type to `ksail.prod.yaml`. The steps are in the workflow's header.
 - **`validate-main.yaml`** — runs on every push to `main` and repeats the gates a direct push would otherwise
   skip. Its `Observe Production Convergence` job takes the `prod-deploy` lock, reads whether production runs
   what `main` says, and redeploys `main` when production is behind. A job takes its lock before it gets a
