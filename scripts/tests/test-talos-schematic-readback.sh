@@ -154,6 +154,17 @@ jq '(.items[] | select(.metadata.name == "autoscale-longhorn-v1-0123456789abcdef
   "$tmp_dir/nodes.json" >"$tmp_dir/changed.json"
 assert_rejected 'an unready migration node'
 
+# The autoscaler's node suffix is unpadded hexadecimal of 1 to 16 digits.
+jq '(.items[] | select(.metadata.name == "autoscale-longhorn-v1-0123456789abcdef")).metadata.name = "autoscale-longhorn-v1-fe83f9b4f6e73d6"' \
+  "$tmp_dir/nodes.json" >"$tmp_dir/changed.json"
+run_readback "$tmp_dir/changed.json" >/dev/null || {
+  printf 'readback refused a migration node with an unpadded name suffix\n' >&2
+  exit 1
+}
+jq '(.items[] | select(.metadata.name == "autoscale-longhorn-v1-0123456789abcdef")).metadata.name = "autoscale-longhorn-v1-10123456789abcdef"' \
+  "$tmp_dir/nodes.json" >"$tmp_dir/changed.json"
+assert_rejected 'a migration node name suffix beyond 16 hexadecimal digits'
+
 journal_for() {
   jq -n --arg phase "$1" --arg uid "$2" '{data: {record: ({schema: 1, target: "prod-worker-1", phase: $phase, nodeUID: $uid} | tojson)}}'
 }
@@ -277,6 +288,29 @@ for profile in host-v1 host-v2 temporary; do
       .metadata.name = $journal | .data.record |= (fromjson | .target = $worker | .temporarySelection = "temporary-v1-2" | tojson)
     ' <<<"$base_record" >"$tmp_dir/journal.json"
     MOCK_JOURNAL_NAME="$second_journal" run_readback "$tmp_dir/changed.json" >"$tmp_dir/held.out"
+    # A replacement for a lost member keeps the lost member's selection in its
+    # own receipt name, whatever its name's sort order, and must supersede.
+    replacement_worker=autoscale-longhorn-v1-ffff0000000000a
+    replacement_journal=longhorn-v2-prepare-temporary-v1-1-ffff0000000000a
+    jq --arg first "$worker" --arg replacement "$replacement_worker" --arg journal "$replacement_journal" '
+      (.items[] | select(.metadata.name == $first)) |= (.metadata.name = $replacement |
+        .metadata.annotations["storage.platform.devantler.tech/longhorn-v2-preparation"] = $journal)
+    ' <<<"$base_nodes" >"$tmp_dir/changed.json"
+    jq --arg worker "$replacement_worker" --arg journal "$replacement_journal" '
+      .metadata.name = $journal |
+      .data.record |= (fromjson | .target = $worker | .supersedes = "12345678-1234-4234-8234-000000000077" | tojson)
+    ' <<<"$base_record" >"$tmp_dir/journal.json"
+    export MOCK_JOURNAL_NAME="$replacement_journal"
+    run_readback "$tmp_dir/changed.json" >"$tmp_dir/held.out"
+    grep -Fq "HELD: $replacement_worker" "$tmp_dir/held.out"
+    jq --arg worker "$replacement_worker" --arg journal "$replacement_journal" '
+      .metadata.name = $journal | .data.record |= (fromjson | .target = $worker | tojson)
+    ' <<<"$base_record" >"$tmp_dir/journal.json"
+    assert_rejected 'a replacement receipt that supersedes nothing'
+    export MOCK_JOURNAL_NAME="$journal_name"
+    jq '.data.record |= (fromjson | .supersedes = "12345678-1234-4234-8234-000000000077" | tojson)' <<<"$base_record" >"$tmp_dir/journal.json"
+    printf '%s\n' "$base_nodes" >"$tmp_dir/changed.json"
+    assert_rejected 'an original temporary receipt that claims to supersede another'
   fi
   printf '%s\n' "$base_record" >"$tmp_dir/journal.json"
   jq --arg worker "$worker" '(.items[] | select(.metadata.name == $worker)).status.conditions[0].status = "False"' \

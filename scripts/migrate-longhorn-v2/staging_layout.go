@@ -93,10 +93,10 @@ func (p temporaryPreparation) restoreRebuiltStagingLayout(ctx context.Context, r
 		return errInventory
 	}
 	s, err := p.c.snapshot(ctx)
-	if err != nil || verifyStagingBudget(s) != nil || verifyEvacuated(p.target, s) != nil {
+	if err != nil || verifyStagingBudget(s) != nil || verifyEvacuatedWith(p.target, s, p.storageRedundancy) != nil {
 		return temporaryRecoveryGate("owned capacity and storage evacuation before restoring the layout")
 	}
-	if _, err = resolveTemporaryResetRecovery(p.temporarySelection, s.nodes, p.pools, p.j); err != nil {
+	if _, err = resolveAssignedResetRecovery(p.temporarySelection, s.nodes, p.pools, p.j, p.c.inventoryAssignment); err != nil {
 		return temporaryRecoveryGate("the original migration pool member before restoring the layout")
 	}
 	previousAddress, err := workerPrivateAddress(recovered)

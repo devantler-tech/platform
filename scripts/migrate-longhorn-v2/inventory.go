@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/devantler-tech/platform/internal/longhorninventory"
+	"github.com/devantler-tech/platform/internal/longhornmigration"
 	"github.com/devantler-tech/platform/internal/strictjson"
 )
 
@@ -22,7 +23,7 @@ type inventoryProjection struct {
 var errInventory = errors.New("replica inventory identity, placement or completeness is unproven")
 var inventoryBoot = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 var inventoryTarget = regexp.MustCompile(`^prod-worker-[123]$`)
-var inventoryTemporaryNode = regexp.MustCompile(`^autoscale-longhorn-(v[12])-[0-9a-f]{16}$`)
+var inventoryTemporaryNode = regexp.MustCompile(`^autoscale-longhorn-(v[12])-` + longhornmigration.NodeSuffix + `$`)
 var inventoryTemporarySelection = regexp.MustCompile(`^temporary-(v1-[12]|v2-1)$`)
 
 type inventoryStage uint8

@@ -63,7 +63,7 @@ jq -e 'all(.[]; (.name | test("^autoscale-longhorn-v[12]$")) and
 # explicit recovery. Accept exactly that cordon, so a deploy that may carry the
 # recovery fix is not evicted by it. Any other cordon still fails this gate.
 journal_held_worker() {
-  local nodes_json=$1 candidates worker journal_name record annotation profile selection='' members
+  local nodes_json=$1 candidates worker journal_name record annotation profile selection='' members replacement=false
   candidates=$(jq -c '[.items[] | select(.spec.unschedulable == true)]' <<<"$nodes_json") || return 0
   [[ $(jq 'length' <<<"$candidates") == 1 ]] || return 0
   worker=$(jq -r '.[0].metadata.name' <<<"$candidates")
@@ -74,10 +74,15 @@ journal_held_worker() {
   elif [[ "$worker" =~ ^prod-worker-[123]$ && "$annotation" == "longhorn-v2-host-memory-$worker" ]]; then
     profile=host
     journal_name="longhorn-v2-host-memory-$worker"
-  elif [[ "$worker" =~ ^autoscale-longhorn-v1-[0-9a-f]{16}$ ]]; then
-    members=$(jq -c '[.items[] | select(.metadata.name | test("^autoscale-longhorn-v1-[0-9a-f]{16}$")) | .metadata.name] | sort' <<<"$nodes_json") || return 0
+  elif [[ "$worker" =~ ^autoscale-longhorn-v1-[0-9a-f]{1,16}$ ]]; then
+    # The autoscaler names nodes with an unpadded hexadecimal suffix.
+    members=$(jq -c '[.items[] | select(.metadata.name | test("^autoscale-longhorn-v1-[0-9a-f]{1,16}$")) | .metadata.name] | sort' <<<"$nodes_json") || return 0
     [[ $(jq 'length' <<<"$members") == 2 ]] || return 0
-    if [[ $(jq -r '.[0]' <<<"$members") == "$worker" ]]; then
+    if [[ "$annotation" =~ ^longhorn-v2-prepare-(temporary-v1-[12])-([0-9a-f]{1,16})$ && "$worker" == "autoscale-longhorn-v1-${BASH_REMATCH[2]}" ]]; then
+      # A member replacing a lost one keeps its selection in its own receipt.
+      selection=${BASH_REMATCH[1]}
+      replacement=true
+    elif [[ $(jq -r '.[0]' <<<"$members") == "$worker" ]]; then
       selection=temporary-v1-1
     elif [[ $(jq -r '.[1]' <<<"$members") == "$worker" ]]; then
       selection=temporary-v1-2
@@ -86,6 +91,9 @@ journal_held_worker() {
     fi
     profile=temporary
     journal_name="longhorn-v2-prepare-$selection"
+    if [[ "$replacement" == true ]]; then
+      journal_name=$annotation
+    fi
     [[ "$annotation" == "$journal_name" ]] || return 0
   else
     return 0
@@ -93,7 +101,7 @@ journal_held_worker() {
   record=$("$kubectl_bin" --context "$kube_context" --request-timeout=15s \
     get configmap "$journal_name" --namespace=longhorn-system -o json 2>/dev/null) || return 0
   jq -e --arg worker "$worker" --arg profile "$profile" --arg selection "$selection" \
-    --arg journal_name "$journal_name" --argjson candidates "$candidates" '
+    --arg journal_name "$journal_name" --argjson replacement "$replacement" --argjson candidates "$candidates" '
     (.data.record | fromjson) as $journal |
     $journal.target == $worker and
     $journal.nodeUID == $candidates[0].metadata.uid and
@@ -121,6 +129,8 @@ journal_held_worker() {
          ($journal.phase == "returning" and $journal.recoveredBootID == $candidates[0].status.nodeInfo.bootID and $journal.recoveredBootID != $journal.originalBootID))
       else
         $journal.schema == 2 and $journal.version == null and $journal.temporarySelection == $selection and
+        # Only a replacement receipt supersedes the receipt of a lost member.
+        (($journal.supersedes // "") != "") == $replacement and
         $journal.rawVolumeAbsent == true and ($journal.nativeEmptyDigest | test("^[0-9a-f]{64}$")) and
         ($journal.originalDisks | type == "object" and length == 0) and ($journal.ephemeralUUID | type == "string" and length > 0) and
         (($journal.phase == "evacuating" or $journal.phase == "draining") and $journal.originalBootID == $candidates[0].status.nodeInfo.bootID or $journal.phase == "reset-requested")
@@ -155,7 +165,7 @@ for ((attempt = 1; attempt <= max_attempts; attempt++)); do
           [$nodes[] | select(.metadata.name | startswith($pool.name + "-"))] as $members |
           ($members | length) >= $pool.min and ($members | length) <= $pool.max and
           all($members[];
-            (.metadata.name | test("^" + $pool.name + "-[0-9a-f]{16}$")) and
+            (.metadata.name | test("^" + $pool.name + "-[0-9a-f]{1,16}$")) and
             .metadata.labels["storage.platform.devantler.tech/migration-pool"] == $pool.role and
             .metadata.labels["node.kubernetes.io/instance-type"] == $pool.serverType
           )
