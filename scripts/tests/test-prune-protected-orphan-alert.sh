@@ -53,19 +53,9 @@ readonly HR_ID='tofu-system_tofu-controller_helm.toolkit.fluxcd.io_HelmRelease'
 readonly NS_ID='_tofu-system__Namespace'
 readonly PVC_ID='actual-budget_data__PersistentVolumeClaim'
 readonly CLUSTER_ID='umami_umami-db_postgresql.cnpg.io_Cluster'
-fail() {
-  printf 'FAIL: %s\n' "$1" >&2
-  exit 1
-}
-pass() {
-  printf 'ok — %s\n' "$1"
-}
-for tool in yq jq; do
-  command -v "${tool}" >/dev/null 2>&1 || {
-    printf '::error::%s is required to run this contract test.\n' "${tool}" >&2
-    exit 64
-  }
-done
+# shellcheck source=scripts/tests/lib/alert-contract.shlib
+. "${root_dir}/scripts/tests/lib/alert-contract.shlib"
+require_alert_contract_tools
 for file in "${manifest}" "${cluster_role}" "${role}" "${config_map}" "${network_policy}" "${kustomization}"; do
   [ -f "${file}" ] || fail "not found: ${file}"
 done
@@ -131,9 +121,11 @@ fi
 pod_label="$(yq eval '.spec.jobTemplate.spec.template.metadata.labels.app' "${manifest}")"
 [ "$(yq eval '.spec.endpointSelector.matchLabels.app' "${network_policy}")" = "${pod_label}" ] ||
   fail "the CiliumNetworkPolicy does not select the CronJob's pods (app: ${pod_label})"
-yq eval '.spec.egress[].toEntities[]' "${network_policy}" | grep -qx 'kube-apiserver' ||
+egress_entities="$(yq eval '.spec.egress[].toEntities[]' "${network_policy}")"
+grep -qx 'kube-apiserver' <<<"${egress_entities}" ||
   fail "the CiliumNetworkPolicy does not allow egress to the kube API"
-yq eval '.spec.egress[].toFQDNs[].matchName' "${network_policy}" | grep -qx 'hooks.slack.com' ||
+egress_hosts="$(yq eval '.spec.egress[].toFQDNs[].matchName' "${network_policy}")"
+grep -qx 'hooks.slack.com' <<<"${egress_hosts}" ||
   fail "the CiliumNetworkPolicy does not allow egress to the Slack webhook host"
 pass "the check is its own aggregate entry with its own egress, so retiring Coroot cannot prune or isolate it"
 

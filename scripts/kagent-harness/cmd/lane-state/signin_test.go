@@ -110,7 +110,7 @@ func TestSignInRunRestoresSelectsAndSavesTheRefreshedSignIn(t *testing.T) {
 	}
 	f.assertSignIn(t, refreshedSignIn, 1, 1)
 	f.assertCleaned(t)
-	want := []string{"sign-in lock", "memory lock", "memory release", "sign-in save", "sign-in release"}
+	want := []string{"sign-in lock", "sign-in renew", "memory lock", "memory renew", "memory release", "sign-in save", "sign-in release"}
 	if got := f.log.list(); !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -326,10 +326,10 @@ func TestAFailedSignInSaveKeepsItsLease(t *testing.T) {
 // next run finds the sign-in free instead of waiting for an endless lease.
 func TestASlowSignInSaveStillReleasesItsLease(t *testing.T) {
 	saveTime := signInSaveTime
-	signInSaveTime = 500 * time.Millisecond
+	signInSaveTime = 2 * time.Second
 	t.Cleanup(func() { signInSaveTime = saveTime })
 	f := newSignInFixture(t, storedSignIn)
-	f.signIn.delay = map[string]time.Duration{http.MethodPut: 350 * time.Millisecond, "UNLOCK": 300 * time.Millisecond}
+	f.signIn.delay = map[string]time.Duration{http.MethodPut: 1400 * time.Millisecond, "UNLOCK": 1200 * time.Millisecond}
 	output, err := f.run(t.Context(), refreshSignIn+emitNativeCompletion, io.Discard)
 	if err != nil || !strings.Contains(output, rootCompleted) {
 		t.Fatalf("err=%v completion reported=%v, want the run to succeed", err, strings.Contains(output, rootCompleted))
@@ -373,7 +373,7 @@ func TestTheSignInIsTakenBeforeTheRoleMemory(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "state lease") {
 			t.Fatalf("got %v, want the memory lease refusal", err)
 		}
-		if got, want := f.log.list(), []string{"sign-in lock", "sign-in release"}; !slices.Equal(got, want) {
+		if got, want := f.log.list(), []string{"sign-in lock", "sign-in renew", "sign-in release"}; !slices.Equal(got, want) {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 		f.assertSignIn(t, storedSignIn, 0, 1)
@@ -397,7 +397,7 @@ func TestASignInRunNeedsAStoredSignIn(t *testing.T) {
 			if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("Codex started without a sign-in")
 			}
-			if got, want := f.log.list(), []string{"sign-in lock", "sign-in release"}; !slices.Equal(got, want) {
+			if got, want := f.log.list(), []string{"sign-in lock", "sign-in renew", "sign-in release"}; !slices.Equal(got, want) {
 				t.Fatalf("got %q, want %q", got, want)
 			}
 			f.assertCleaned(t)
@@ -479,7 +479,7 @@ func TestACodexRunWithoutASignInRemovesTheRequirements(t *testing.T) {
 		t.Fatal("the API run's success was lost")
 	}
 	f.assertCleaned(t)
-	if got, want := f.log.list(), []string{"memory lock", "memory release"}; !slices.Equal(got, want) {
+	if got, want := f.log.list(), []string{"memory lock", "memory renew", "memory release"}; !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
@@ -502,7 +502,7 @@ func TestAClaudeRunLeavesCodexFilesAlone(t *testing.T) {
 			t.Fatalf("%s changed: %v", filepath.Base(path), err)
 		}
 	}
-	if got, want := f.log.list(), []string{"memory lock", "memory release"}; !slices.Equal(got, want) {
+	if got, want := f.log.list(), []string{"memory lock", "memory renew", "memory release"}; !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }

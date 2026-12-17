@@ -10,6 +10,9 @@
 # grant: a resource removed from devantler-tech/cloudflare is deleted here. The
 # managed resources never get the Delete management policy (devantler-tech/cloudflare
 # ADR 0003), so that leaves the Cloudflare object in place.
+# restrict-cloudflare-apply-management-policies and
+# restrict-cloudflare-prune-management-policies enforce that for this SA and
+# must list exactly the kinds below.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
