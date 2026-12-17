@@ -95,8 +95,7 @@ ships only core controllers by default and makes additional components opt-in.
   [`docs/dr/alerting.md`](dr/alerting.md)
 - **Analytics** — Umami and its CloudNativePG database (prod only)
 - **Backup / DR** — Velero with CloudNativePG backups; see [`docs/dr/`](dr)
-- **Virtualization** — KubeVirt + CDI _(opt-in locally; disabled on the
-  Hetzner/prod overlay)_
+- **Future virtual machines** — Use [Talos Hypervisor](https://www.siderolabs.com/talos-hypervisor) when VM workloads are needed.
 
 ### Apps
 
