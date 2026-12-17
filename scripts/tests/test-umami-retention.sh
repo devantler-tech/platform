@@ -189,14 +189,15 @@ not_null_tables=' heatmap_event error_event '
 
 # Rows a run deletes from a table: the 13-month-old one, plus the untimed one
 # where the column is nullable.
-old_rows() { case "$not_null_tables" in *" $1 "*) echo 1 ;; *) echo 2 ;; esac; }
+old_rows() { case "$not_null_tables" in *" $1 "*) echo 1 ;; *) echo 2 ;; esac }
 seed() { # reseed: a 13-month-old and an 11-month-old row everywhere, an untimed one where allowed
   {
     for t in "${visitor_tables[@]}"; do
       printf "TRUNCATE %s;\n" "$t"
       printf "INSERT INTO %s (marker, website_id, created_at) VALUES ('fictional-old-visitor', '%s', now() - interval '13 months'), ('fictional-new-visitor', '%s', now() - interval '11 months');\n" "$t" "$site_a" "$site_a"
       case "$not_null_tables" in *" ${t} "*) ;; *)
-        printf "INSERT INTO %s (marker, website_id, created_at) VALUES ('fictional-untimed-visitor', '%s', NULL);\n" "$t" "$site_a" ;;
+        printf "INSERT INTO %s (marker, website_id, created_at) VALUES ('fictional-untimed-visitor', '%s', NULL);\n" "$t" "$site_a"
+        ;;
       esac
     done
     for t in "${definition_tables[@]}"; do
