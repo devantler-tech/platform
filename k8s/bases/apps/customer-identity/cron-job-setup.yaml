@@ -1921,13 +1921,22 @@ spec:
                       crossplane_reissue="expiry of the stored token unknown"
                     elif ((crossplane_token_days < 30)); then
                       crossplane_reissue="expires in $crossplane_token_days days"
+                    else
+                      # The stored token is proved and has time left, so any other token is either
+                      # the one a renewal replaced, kept for one run while the provider switches, or
+                      # one a run issued but never published or never cleaned up after. None serves.
+                      for crossplane_token_id in $(jq -r --arg id "$stored_crossplane_token_id" \
+                        '.[].id | select(. != $id)' <<<"$crossplane_pats"); do
+                        mgmt DELETE "/management/v1/users/$crossplane_account_id/pats/$crossplane_token_id" >/dev/null
+                        changes+=("revoked a superseded $crossplane_account token")
+                      done
                     fi
                   fi
                   unset stored_crossplane_token
                   if [[ -n $crossplane_reissue ]]; then
                     # A missing or refused token serves no one, so the account's tokens go first, and
                     # none may be left before a new one is issued. A renewal keeps the stored one until
-                    # it expires, so the provider keeps working.
+                    # the next run, so the provider keeps working while it switches.
                     if [[ -n $crossplane_clear ]]; then
                       for crossplane_token_id in $(crossplane_pat_list | jq -r '.[].id'); do
                         mgmt DELETE "/management/v1/users/$crossplane_account_id/pats/$crossplane_token_id" >/dev/null
