@@ -27,7 +27,7 @@
 #
 #   STRUCTURE (always) — the entry exists, keeps its `paths:` key, and is scoped to exactly this one
 #   Job. Also reciprocal: any OTHER non-vendored KSV-0020 path must be listed here, so this file and
-#   test-trivyignore-vendored-operator-boundary.sh cannot drift apart.
+#   test-trivyignore-scoped-boundary.sh cannot drift apart.
 #
 #   PREMISE (always) — per container: the pod default is high, and the only containers at or below 10000
 #   are the two openbao ones. This is the layer the ignorefile cannot express.
@@ -60,8 +60,6 @@ readonly EXPECTED_LOW_GID=1000
 readonly EXPECTED_LOW_CONTAINERS=2
 
 # Vendored bundles carry their own reviewed KSV-0020 disposition, guarded elsewhere.
-readonly VENDORED_CDI='k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml'
-readonly VENDORED_KUBEVIRT='k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml'
 
 # The vault-backup Job and CronJob carry their own reviewed KSV-0020 disposition on the same
 # image-defined identity, guarded by test-trivyignore-vault-backup-identity-boundary.sh.
@@ -132,7 +130,7 @@ for CHECK_ID in "${CHECK_IDS[@]}"; do
     while IFS= read -r path; do
       [ -n "$path" ] || continue
       case "$path" in
-        "$VENDORED_CDI" | "$VENDORED_KUBEVIRT" | "$JOB_PATH" | "$VAULT_BACKUP_JOB" | "$VAULT_BACKUP_CRON") ;;
+        "$JOB_PATH" | "$VAULT_BACKUP_JOB" | "$VAULT_BACKUP_CRON") ;;
         "$PRIVATE_MAIL_SET" | "$PRIVATE_MAIL_SERVE" | "$PRIVATE_MAIL_PROXY") ;;
         *) fail "UNREVIEWED DISPOSITION: $CHECK_ID is scoped to $path, which no premises test guards" ;;
       esac
