@@ -273,13 +273,28 @@ removed="$(yq '.data["envoy.yaml"]' "${config_map}" |
   yq -o=json -I=0 '[.static_resources.listeners[] | {"listener": .name, "removed": [.. | select(tag == "!!map" and has("request_headers_to_remove")) | .request_headers_to_remove]}]')"
 [[ "${removed}" == '[{"listener":"openai","removed":[["openai-organization","openai-project","x-http-method-override","x-http-method","x-method-override"]]},{"listener":"anthropic","removed":[["x-api-key"]]},{"listener":"github-upstream","removed":[["x-http-method-override","x-http-method","x-method-override"]]}]' ]] ||
   fail "a header that chooses another project or method, or the placeholder key, reaches a provider: ${removed}"
+# Every upstream allowlist route (#7703) names one literal third-party repository and exactly the same
+# endpoints, by POST only. A regex character in the name, the maintainer's own account or devantler-tech,
+# or a widened endpoint list would carry the token further than the reviewed allowlist.
+upstream_routes="$(yq '.data["envoy.yaml"]' "${config_map}" | yq -o=json -I=0 '[.static_resources.listeners[] |
+  select(.name == "github-upstream") | .. | select(tag == "!!map" and has("match")) | select(.match.safe_regex != null) |
+  select(.match.safe_regex.regex | test("^/repos/devantler-tech/") | not) |
+  {"regex": .match.safe_regex.regex, "methods": [.match.headers[].string_match.exact]}]')"
+jq -e 'length >= 1 and all(.[]; .methods == ["POST"] and
+  # capture emits nothing for a regex it cannot parse, which all() would read as true, so default it.
+  # GitHub reads owner names case-insensitively, so compare them in lower case.
+  ((.regex | capture("^/repos/(?<owner>[A-Za-z0-9-]+)/(?<repo>[A-Za-z0-9_-]+)/(?<endpoints>.*)$")) // {} |
+    .owner != null and (.owner | ascii_downcase) != "devantler-tech" and (.owner | ascii_downcase) != "devantler" and
+    .endpoints == "(forks|issues|pulls|issues/[0-9]+/comments|pulls/[0-9]+/comments/[0-9]+/replies)"))' \
+  <<<"${upstream_routes}" >/dev/null ||
+  fail "an upstream allowlist route names a pattern, an own account or other endpoints: ${upstream_routes}"
 routes="${work}/routes"
 mkdir -p "${routes}"
 yq '.data["envoy.yaml"]' "${config_map}" |
   yq '(.. | select(tag == "!!map" and has("route"))) |=
     (del(.route) | .direct_response = {"status": 200, "body": {"inline_string": "upstream"}})' >"${routes}/envoy.yaml"
 [[ "$(yq '[.. | select(tag == "!!map" and has("direct_response")) | select(.direct_response.status == 200)] | length' \
-  "${routes}/envoy.yaml")" == 9 ]] || fail 'the proxied routes are not the nine this check expects'
+  "${routes}/envoy.yaml")" == 11 ]] || fail 'the proxied routes are not the eleven this check expects'
 chmod -R a+rX "${routes}"
 proxy="$(docker run -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
   --mount "type=bind,src=${routes},dst=/etc/model-proxy,readonly" \
@@ -374,6 +389,87 @@ for request in "GET ${comments}" 'GET /repos/devantler-tech/platform' 'PUT /repo
   # shellcheck disable=SC2086 # the words are the method and the path
   status="$(upstream ${request})"
   [[ "${status}" =~ ^4[0-9][0-9]$ ]] || fail "${request} got ${status}, not a refusal"
+done
+# Upstream contributions (#7703): each allow-listed repository takes a fork into devantler-tech, an
+# issue, a pull request from a devantler-tech branch, and comments and replies on them. A call is
+# "<endpoint under the repository>|<body>".
+pull='{"head":"devantler-tech:fix-1","title":"Fix","base":"main","body":"Details","draft":true}'
+for repo in kagent-dev/kagent kagent-dev/substrate; do
+  for call in 'issues|{"title":"Bug","body":"Details"}' 'issues|{"title":"Bug","body":"Says \"labels\": in prose"}' \
+    'issues/1/comments|{"body":"Thanks"}' 'pulls/1/comments/2/replies|{"body":"Fixed"}' "pulls|${pull}" \
+    'pulls|{ "head" : "devantler-tech:fix-1" , "base" : "main" , "title" : "Fix" }' 'forks|{"organization":"devantler-tech"}' \
+    'forks|{"organization":"devantler-tech","default_branch_only":true}' \
+    'forks|{ "default_branch_only" : false , "organization" : "devantler-tech" }'; do
+    [[ "$(upstream_post "/repos/${repo}/${call%%|*}" "${call#*|}")" == 200 ]] ||
+      fail "an upstream contribution to ${repo} does not reach GitHub: ${call}"
+  done
+done
+# Only the allow-listed repositories and endpoints, and never a merge, review, edit or label.
+issue='{"title":"Bug","body":"Details"}'
+for path in /repos/kagent-dev/other/issues /repos/kagent-dev/kagent-x/issues /repos/Kagent-Dev/kagent/issues \
+  /repos/devantler/kagent/issues /repos/devantler/kagent/pulls /repos/other-org/kagent/issues \
+  /repos/devantler-tech/platform/issues /repos/kagent-dev/kagent/pulls/1/reviews /repos/kagent-dev/kagent/pulls/1/comments \
+  /repos/kagent-dev/kagent/issues/1/labels /repos/kagent-dev/kagent/issues/1/assignees /repos/kagent-dev/kagent/git/refs \
+  /repos/kagent-dev/kagent/issues/1/comments/../../../pulls/1/reviews /repos/kagent-dev/kagent/issues/1/comments/x; do
+  status="$(upstream_post "${path}" "${issue}")"
+  [[ "${status}" =~ ^4[0-9][0-9]$ ]] || fail "POST ${path} got ${status}, not a refusal"
+done
+for request in 'GET /repos/kagent-dev/kagent/issues' 'PUT /repos/kagent-dev/kagent/pulls/1/merge' \
+  'PATCH /repos/kagent-dev/kagent/issues/1' 'PATCH /repos/kagent-dev/kagent/pulls/1' \
+  'PATCH /repos/kagent-dev/kagent/issues/comments/1' 'DELETE /repos/kagent-dev/kagent/issues/comments/1'; do
+  # shellcheck disable=SC2086 # the words are the method and the path
+  status="$(upstream ${request})"
+  [[ "${status}" =~ ^4[0-9][0-9]$ ]] || fail "${request} got ${status}, not a refusal"
+done
+# A fork goes only to devantler-tech, under its own name, and onto no other path.
+for body in '{}' '' '{"organization":"other"}' '{"organization":"devantler-tech","name":"x"}' \
+  '{"name":"x","organization":"devantler-tech"}' '{"organization":"devantler-tech","organization":"other"}' \
+  '{"organization":"devantler-tech","default_branch_only":"yes"}' '{"organization":"devantler\u002dtech"}'; do
+  status="$(upstream_post /repos/kagent-dev/kagent/forks "${body}")"
+  [[ "${status}" == 403 ]] || fail "a fork outside devantler-tech got ${status}, not a refusal: ${body}"
+done
+[[ "$(upstream_post /repos/devantler-tech/platform/forks '{"organization":"devantler-tech"}')" == 403 ]] ||
+  fail 'the route forks a devantler-tech repository'
+# A pull request's head is exactly one devantler-tech branch, spelled without escapes, as the body's
+# first and so top-level key, and the body converts no existing issue. Most refused bodies lead with
+# head to test its value; the last two test its place.
+for body in '{"head":"devantler:fix-1","title":"Fix","base":"main"}' '{"head":"other:fix-1","title":"Fix","base":"main"}' \
+  '{"head":"fix-1","title":"Fix","base":"main"}' '{"title":"Fix","base":"main"}' \
+  '{"head":"devantler-tech:fix-1","head":"other:fix-1","base":"main"}' \
+  '{"head":"devantler-tech:fix-1","h\u0065ad":"other:fix-1","base":"main"}' \
+  '{"head":"devantler-tech:fix-1","head_repo":"other","base":"main"}' \
+  '{"head":"devantler-tech:fix-1\"x","base":"main"}' \
+  '{"head":"devantler-tech:a:b","base":"main"}' \
+  '{"head":"devantler-tech:fix-1","head":"devantler:fix\/branch","base":"main"}' \
+  '{"head":"devantler:fix\/branch","extra":{"head":"devantler-tech:fix-1"},"base":"main"}' \
+  '{"head":"devantler-tech:fix-1","extra":{"head":"devantler-tech:fix-2"},"base":"main"}' \
+  '{"head":"devantler-tech:fix\/1","base":"main"}' \
+  '{"head":["devantler-tech:fix-1"],"base":"main"}' \
+  '{"head":"devantler-tech:fix-1","base":"main","issue":1}' \
+  '{"title":"Fix","extra":{"head":"devantler-tech:fix-1"},"base":"main"}' \
+  '{"title":"Fix","head":"devantler-tech:fix-1","base":"main"}'; do
+  status="$(upstream_post /repos/kagent-dev/kagent/pulls "${body}")"
+  [[ "${status}" == 403 ]] || fail "a pull request from outside devantler-tech got ${status}, not a refusal: ${body}"
+done
+# An issue decides nothing: labels, assignees, a milestone, a type and a parent issue are refused,
+# however spelled.
+for body in '{"title":"Bug","labels":["bug"]}' '{"title":"Bug","assignees":["someone"]}' \
+  '{"title":"Bug","parent_issue_id":1}' \
+  '{"title":"Bug","assignee":"someone"}' '{"title":"Bug","milestone":1}' '{"title":"Bug","type":"Bug"}' \
+  '{"title":"Bug", "labels" : ["bug"]}' '{"title":"Bug","l\u0061bels":["bug"]}'; do
+  status="$(upstream_post /repos/kagent-dev/kagent/issues "${body}")"
+  [[ "${status}" == 403 ]] || fail "an issue that sets metadata got ${status}, not a refusal: ${body}"
+done
+# The checks above read the JSON body. A query string could carry the same fields past them, and no
+# request through the route needs one, so every POST with a query string is refused, however valid
+# its body.
+for call in "/repos/kagent-dev/kagent/pulls?issue=1|${pull}" \
+  '/repos/kagent-dev/kagent/issues?parent_issue_id=1|{"title":"Bug","body":"Details"}' \
+  '/repos/kagent-dev/kagent/issues?labels=bug|{"title":"Bug","body":"Details"}' \
+  '/repos/kagent-dev/kagent/forks?organization=other|{"organization":"devantler-tech"}' \
+  '/repos/kagent-dev/kagent/issues/1/comments?x=1|{"body":"Thanks"}' "${comments}?x=1|${disclosed}"; do
+  status="$(upstream_post "${call%%|*}" "${call#*|}")"
+  [[ "${status}" == 403 ]] || fail "a POST with a query string got ${status}, not a refusal: ${call%%|*}"
 done
 printf 'model-proxy routes: OK\n'
 
