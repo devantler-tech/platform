@@ -7,6 +7,7 @@ var platformStorageProviders = []string{
 	"devantler-tech-provider-cloudflare",
 	"devantler-tech-provider-healthchecks",
 	"devantler-tech-provider-umami",
+	"loafoe-provider-zitadel",
 	"provider-aws-iam",
 	"provider-upjet-github",
 	"provider-upjet-unifi",
