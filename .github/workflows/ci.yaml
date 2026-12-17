@@ -681,6 +681,7 @@ jobs:
               - 'scripts/tests/test-coroot-reservation-refresh.sh'
               - 'scripts/tests/test-velero-maintenance-oom-alert.sh'
               - 'scripts/tests/test-velero-backup-result-alert.sh'
+              - 'scripts/tests/test-cnpg-backup-alert.sh'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               # That test also asserts the alerting runbook points at the alert's
               # manifest, so a runbook-only edit must still run it.
@@ -2919,6 +2920,14 @@ jobs:
         run: |
           shellcheck scripts/tests/test-velero-backup-result-alert.sh
           bash scripts/tests/test-velero-backup-result-alert.sh
+
+      - name: 🗄️ Validate the CNPG daily base-backup alert
+        if: needs.changes.outputs.k8s == 'true'
+        # Replays missing, stale, failed, new and healthy databases against the
+        # manifest's real script, under bash and POSIX sh (#7925).
+        run: |
+          shellcheck scripts/tests/test-cnpg-backup-alert.sh
+          bash scripts/tests/test-cnpg-backup-alert.sh
 
       - name: 🔁 Validate the reconcile-CronJob failure alert
         if: needs.changes.outputs.k8s == 'true'

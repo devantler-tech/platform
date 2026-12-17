@@ -57,8 +57,8 @@ env_value() { yq eval "${container_path}.env[] | select(.name == \"$1\") | .valu
   fail 'binding must grant only the detector ServiceAccount'
 pass 'RBAC is get on the one watched CronJob and list on Jobs in umami'
 
-[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 observability/velero-backup-result-alert:1:93600 customer-identity/customer-identity-setup:2:3600' ] ||
-  fail 'watch list must include the Umami and Kubescape reconcile loops, the stranded-node sensor, the mail drift check, the Velero backup result check and the ZITADEL setup'
+[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 observability/velero-backup-result-alert:1:93600 observability/cnpg-backup-alert:1:93600 customer-identity/customer-identity-setup:2:3600' ] ||
+  fail 'watch list must include the Umami and Kubescape reconcile loops, the stranded-node sensor, the mail drift check, the Velero backup result check, the CNPG base-backup check and the ZITADEL setup'
 [ "$(yq eval '.metadata.namespace' "$kubescape_role")" = kubescape ] || fail 'Kubescape Role must be namespaced to kubescape'
 [ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$kubescape_role")" = kubescape-hostdata-cleanup ] ||
   fail 'the Kubescape CronJob grant must name only the host-data cleanup'
@@ -74,8 +74,8 @@ observability_role="${bundle_dir}/role-cronjob-failure-alert-observability.yaml"
 observability_binding="${bundle_dir}/role-binding-cronjob-failure-alert-observability.yaml"
 [ "$(yq eval '.metadata.namespace' "$observability_role")" = observability ] ||
   fail 'observability Role must be namespaced to observability'
-[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$observability_role")" = stranded-autoscaler-node-alerter,velero-backup-result-alert ] ||
-  fail 'the observability CronJob grant must name only the stranded-node sensor and the Velero backup result check'
+[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$observability_role")" = stranded-autoscaler-node-alerter,velero-backup-result-alert,cnpg-backup-alert ] ||
+  fail 'the observability CronJob grant must name only the stranded-node sensor, the Velero backup result check and the CNPG base-backup check'
 [ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .verbs[]] | join(",")' "$observability_role")" = get ] ||
   fail 'the observability CronJob grant must be get only'
 [ "$(yq eval '[.rules[] | select(.resources[] == "jobs") | .verbs[]] | join(",")' "$observability_role")" = list ] ||
