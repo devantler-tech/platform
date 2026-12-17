@@ -43,7 +43,7 @@ spec:
                     initContainers:
                       # Run migrations after Helm has created the database.
                       - name: fleet-db-init
-                        image: fleetdm/fleet:v4.96.0
+                        image: fleetdm/fleet:v5.0.0
                         command: ["fleet", "prepare", "db"]
                         securityContext:
                           allowPrivilegeEscalation: false
