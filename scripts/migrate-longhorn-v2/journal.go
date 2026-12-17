@@ -61,7 +61,7 @@ func validateJournal(j journal, target string) error {
 		return errors.New("retained extent proof belongs to a different preparation profile")
 	}
 	if j.Schema == 2 {
-		if !regexp.MustCompile(`^autoscale-longhorn-v1-`+longhornmigration.NodeSuffix+`$`).MatchString(target) ||
+		if !regexp.MustCompile(`^autoscale-longhorn-v1-[0-9a-f]{1,16}$`).MatchString(target) ||
 			(j.TemporarySelection != "temporary-v1-1" && j.TemporarySelection != "temporary-v1-2") ||
 			!regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(j.NativeEmptyDigest) || !inventoryBoot.MatchString(j.OriginalBootID) ||
 			j.PreparedRawUUID != "" && (!j.StagingLayout || j.Phase != "prepared" || !inventoryBoot.MatchString(strings.ToLower(j.PreparedRawUUID))) ||
@@ -87,7 +87,7 @@ func validateJournal(j journal, target string) error {
 
 func validateRetainedPreparation(j journal) error {
 	preparedUUID := strings.ToLower(j.PreparedRawUUID)
-	if !regexp.MustCompile(`^autoscale-longhorn-v2-`+longhornmigration.NodeSuffix+`$`).MatchString(j.Target) ||
+	if !regexp.MustCompile(`^autoscale-longhorn-v2-[0-9a-f]{1,16}$`).MatchString(j.Target) ||
 		j.TemporarySelection != "temporary-v2-1" || !j.StagingLayout || j.RawVolumeAbsent ||
 		j.OriginalDisks == nil || len(j.OriginalDisks) != 0 || !inventoryBoot.MatchString(j.OriginalBootID) ||
 		!regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(j.NativeEmptyDigest) ||

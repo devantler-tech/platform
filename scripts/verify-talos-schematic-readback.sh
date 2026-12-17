@@ -75,7 +75,6 @@ journal_held_worker() {
     profile=host
     journal_name="longhorn-v2-host-memory-$worker"
   elif [[ "$worker" =~ ^autoscale-longhorn-v1-[0-9a-f]{1,16}$ ]]; then
-    # The autoscaler names nodes with an unpadded hexadecimal suffix.
     members=$(jq -c '[.items[] | select(.metadata.name | test("^autoscale-longhorn-v1-[0-9a-f]{1,16}$")) | .metadata.name] | sort' <<<"$nodes_json") || return 0
     [[ $(jq 'length' <<<"$members") == 2 ]] || return 0
     if [[ "$annotation" =~ ^longhorn-v2-prepare-(temporary-v1-[12])-([0-9a-f]{1,16})$ && "$worker" == "autoscale-longhorn-v1-${BASH_REMATCH[2]}" ]]; then
