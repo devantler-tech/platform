@@ -25,7 +25,7 @@ spec:
     # Stable releases only (`X.Y.Z`).
     semverFilter: '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
   # No secretRef: the package is public and holds no secrets (the provider's
-  # API token comes from OpenBao, see external-secret.yaml, and no Cloudflare
+  # API token comes from OpenBao, see external-secret-provider-token.yaml, and no Cloudflare
   # ID is in it), so it is pulled anonymously.
   url: oci://ghcr.io/devantler-tech/cloudflare/manifests
   verify:

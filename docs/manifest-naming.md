@@ -24,7 +24,7 @@ offline and never contacts a cluster.
   Convention](../AGENTS.md#infrastructure-file-structure-convention)). `‹kind-plural›` is the **kebab-cased
   plural of the Kind** (`VerticalPodAutoscaler → vertical-pod-autoscalers/`, `LimitRange → limit-ranges/`)
   — a folder that groups ≥2 instances of one non-workload Kind under any other name is flagged.
-- **One Kubernetes resource per file** — patch fragments included. The only exception is a vendored upstream operator bundle, listed in the configuration's `multi-resource-files` (today `k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml` and `k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml`).
+- **One Kubernetes resource per file**. This includes patch fragments.
 - **Component-folder files are named after their resource Kind, kebab-cased**: `‹kind›.yaml` (e.g.
   `helm-release.yaml`, `http-route.yaml`, `cilium-network-policy.yaml`, `service-account.yaml`). When a folder
   holds more than one of a Kind, qualify each with a purpose: `‹kind›-‹purpose›.yaml` (e.g.

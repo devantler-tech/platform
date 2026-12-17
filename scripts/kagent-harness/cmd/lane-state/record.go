@@ -31,6 +31,8 @@ import (
 // and report-<HHMMSS>.md). The Agent Improver reads them through the store's
 // read-only reader (devantler-tech/monorepo#5335), which serves runs/ and
 // nothing else. A run that cannot leave its record does not report success.
+// A turn of kagent's native harness leaves only its report: kagent keeps the
+// native harness's turns itself.
 //
 // The record is saved last, once the run has saved its memory, released the
 // role's lease and saved its sign-in, so a slow or interrupted upload holds
@@ -69,11 +71,11 @@ var (
 const (
 	harnessClaude = "claude-code"
 	harnessCodex  = "codex"
+	harnessNative = "kagent-native"
 )
 
-// runRecord is what a turn tells about itself for its record. A turn that
-// leaves no Harness, such as a session of kagent's native harness, records
-// nothing.
+// runRecord is what a turn tells about itself for its record. A run that ends
+// before its turn starts leaves no Harness and records nothing.
 type runRecord struct {
 	Harness string
 	// Session is the Claude Code session or the Codex root thread.
@@ -121,6 +123,9 @@ type transcriptFile struct{ path, name string }
 // locate finds the run's transcript and its subagents' transcripts. What it
 // cannot find goes into the report instead.
 func (r *runRecord) locate() (main string, subagents []transcriptFile, problems []string) {
+	if r.Harness == harnessNative {
+		return "", nil, []string{"kagent keeps the turns of its native harness itself, so the run left no transcript here."}
+	}
 	if !uuidShape.MatchString(r.Session) {
 		return "", nil, []string{"The run's stream named no session, so its transcript was not found."}
 	}

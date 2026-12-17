@@ -264,6 +264,197 @@ data:
                       - name: envoy.filters.http.router
                         typed_config:
                           "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+        - name: github-upstream
+          address:
+            socket_address: {address: 0.0.0.0, port_value: 8082}
+          filter_chains:
+            - filters:
+                - name: envoy.filters.network.http_connection_manager
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                    stat_prefix: github_upstream
+                    # Routes match the path as GitHub resolves it: dot segments and
+                    # doubled slashes are resolved first, and an encoded slash is
+                    # refused, so no path reaches another endpoint with the token.
+                    normalize_path: true
+                    merge_slashes: true
+                    path_with_escaped_slashes_action: REJECT_REQUEST
+                    route_config:
+                      name: github_upstream
+                      virtual_hosts:
+                        - name: github-upstream
+                          domains:
+                            - github-upstream.kagent-credentials.svc.cluster.local
+                            - "github-upstream.kagent-credentials.svc.cluster.local:8082"
+                          # No header may turn an allowed call into another method.
+                          request_headers_to_remove:
+                            - x-http-method-override
+                            - x-http-method
+                            - x-method-override
+                          # The maintainer's token only reads its own login, posts a
+                          # review request on a devantler-tech issue or pull request
+                          # (devantler-tech/monorepo#5418), and contributes to the
+                          # allow-listed upstream repositories below (#7703). No review,
+                          # approval, merge, edit, GraphQL call or other write leaves
+                          # with it.
+                          routes:
+                            - match:
+                                path: /user
+                                headers: [{name: ":method", string_match: {exact: GET}}]
+                              route:
+                                cluster: github-upstream
+                                host_rewrite_literal: api.github.com
+                            - match:
+                                safe_regex: {regex: "/repos/devantler-tech/[A-Za-z0-9._-]+/issues/[0-9]+/comments"}
+                                headers: [{name: ":method", string_match: {exact: POST}}]
+                              route:
+                                cluster: github-upstream
+                                host_rewrite_literal: api.github.com
+                            # Upstream allowlist, one route per repository: add one only
+                            # in a reviewed pull request, with exactly the same endpoints.
+                            # The token forks it into devantler-tech, opens issues and pull
+                            # requests, and comments or replies on them; Botantler pushes
+                            # the branch to the fork. (One regex per repository keeps each
+                            # under RE2's default program-size limit.)
+                            - match:
+                                safe_regex:
+                                  regex: "/repos/kagent-dev/kagent/(forks|issues|pulls|issues/[0-9]+/comments|pulls/[0-9]+/comments/[0-9]+/replies)"
+                                headers: [{name: ":method", string_match: {exact: POST}}]
+                              route:
+                                cluster: github-upstream
+                                host_rewrite_literal: api.github.com
+                            - match:
+                                safe_regex:
+                                  regex: "/repos/kagent-dev/substrate/(forks|issues|pulls|issues/[0-9]+/comments|pulls/[0-9]+/comments/[0-9]+/replies)"
+                                headers: [{name: ":method", string_match: {exact: POST}}]
+                              route:
+                                cluster: github-upstream
+                                host_rewrite_literal: api.github.com
+                            - match: {prefix: /}
+                              direct_response:
+                                status: 403
+                                body: {inline_string: "only the login check, review requests and allow-listed upstream contributions are proxied\n"}
+                    http_filters:
+                      # On devantler-tech, match the review-request envelope, not a
+                      # general-purpose comment; both disclosure characters may be
+                      # JSON escapes. Upstream, a fork goes only to devantler-tech and
+                      # a pull request's head is only a devantler-tech branch. Issues,
+                      # comments and replies follow the target project's own policy.
+                      # The routes above still decide which paths pass at all.
+                      - name: envoy.filters.http.lua
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+                          default_source_code:
+                            inline_string: |
+                              local function review_request(payload)
+                                local value = string.match(payload, '^%s*{%s*"body"%s*:%s*"(.*)"%s*}%s*$')
+                                if value == nil then
+                                  return false
+                                end
+                                value = string.gsub(value, "\\u003[eE]", ">")
+                                value = string.gsub(value, "\\u[dD]83[eE]\\u[dD][dD]16", "🤖")
+                                local disclosure, head, provider, trigger = string.match(value,
+                                  "^(.-)\\n<!%-%- review%-request%-head: ([0-9a-f]+) provider=([a-z]+) %-%->\\n\\n(.+)$")
+                                if disclosure ~= "> 🤖 Generated by the Agentic Engineer" and
+                                  disclosure ~= "> 🤖 Generated by the Agent Improver" then
+                                  return false
+                                end
+                                if #head ~= 40 then
+                                  return false
+                                end
+                                return (provider == "codex" and trigger == "@codex review") or
+                                  (provider == "cr" and (trigger == "@coderabbitai review" or
+                                    trigger == "@coderabbitai full review"))
+                              end
+
+                              -- A fork goes only to devantler-tech, optionally with its
+                              -- default branch alone. No other field, such as a new name.
+                              local function upstream_fork(payload)
+                                local org = '"organization"%s*:%s*"devantler%-tech"'
+                                local only = '"default_branch_only"%s*:%s*(%a+)'
+                                if string.match(payload, '^%s*{%s*' .. org .. '%s*}%s*$') then
+                                  return true
+                                end
+                                local value = string.match(payload, '^%s*{%s*' .. org .. '%s*,%s*' .. only .. '%s*}%s*$') or
+                                  string.match(payload, '^%s*{%s*' .. only .. '%s*,%s*' .. org .. '%s*}%s*$')
+                                return value == "true" or value == "false"
+                              end
+
+                              -- A pull request's head is one devantler-tech branch, written as
+                              -- the body's first key, so it is the top-level field GitHub reads.
+                              -- Count every `head` key whatever its value, so a second one,
+                              -- nested or with an escaped value, is refused rather than
+                              -- skipped. A key spelled with a \u escape would be a `head` this
+                              -- count cannot see, so no \u escape is accepted at all, and the
+                              -- head must be a plain string with no escape in it. The body
+                              -- names no `issue`: GitHub would turn that existing issue,
+                              -- someone else's, into the pull request.
+                              local function upstream_pull(payload)
+                                if string.find(payload, "\\u", 1, true) or
+                                  string.find(payload, '"head_repo"', 1, true) or
+                                  string.find(payload, '"issue"%s*:') then
+                                  return false
+                                end
+                                local heads = 0
+                                for _ in string.gmatch(payload, '"head"%s*:') do
+                                  heads = heads + 1
+                                end
+                                local branch = string.match(payload, '^%s*{%s*"head"%s*:%s*"([^"\\]*)"%s*[,}]')
+                                return heads == 1 and branch ~= nil and
+                                  string.match(branch, "^devantler%-tech:[^:]+$") ~= nil
+                              end
+
+                              -- An issue proposes a change and decides nothing, so its body
+                              -- sets no labels, assignees, milestone, type or parent issue,
+                              -- which GitHub would apply as the maintainer. No \u escape is
+                              -- accepted, so none of those keys can be spelled in a way this
+                              -- cannot see.
+                              local function upstream_issue(payload)
+                                if string.find(payload, "\\u", 1, true) then
+                                  return false
+                                end
+                                for _, key in ipairs({"labels", "assignees", "assignee", "milestone", "type", "parent_issue_id"}) do
+                                  if string.find(payload, '"' .. key .. '"%s*:') then
+                                    return false
+                                  end
+                                end
+                                return true
+                              end
+
+                              function envoy_on_request(handle)
+                                if handle:headers():get(":method") ~= "POST" then
+                                  return
+                                end
+                                -- The checks below read the JSON body. A query string could
+                                -- carry the same fields past them, and no request through this
+                                -- route needs one, so a POST with a query string is refused.
+                                local path = handle:headers():get(":path") or ""
+                                if string.find(path, "?", 1, true) then
+                                  handle:respond({[":status"] = "403"}, "a POST through this route takes no query string\n")
+                                  return
+                                end
+                                local buffer = handle:body()
+                                local payload = ""
+                                if buffer ~= nil then
+                                  payload = buffer:getBytes(0, buffer:length())
+                                end
+                                local allowed = true
+                                if string.match(path, "^/repos/devantler%-tech/") then
+                                  allowed = review_request(payload)
+                                elseif string.match(path, "/forks$") then
+                                  allowed = upstream_fork(payload)
+                                elseif string.match(path, "/pulls$") then
+                                  allowed = upstream_pull(payload)
+                                elseif string.match(path, "/issues$") then
+                                  allowed = upstream_issue(payload)
+                                end
+                                if not allowed then
+                                  handle:respond({[":status"] = "403"}, "only disclosed review requests and devantler-tech forks and branches are proxied\n")
+                                end
+                              end
+                      - name: envoy.filters.http.router
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
       clusters:
         - name: openai
           type: LOGICAL_DNS
@@ -309,3 +500,25 @@ data:
                   match_typed_subject_alt_names:
                     - san_type: DNS
                       matcher: {exact: api.anthropic.com}
+        - name: github-upstream
+          type: LOGICAL_DNS
+          dns_lookup_family: V4_ONLY
+          connect_timeout: 10s
+          load_assignment:
+            cluster_name: github-upstream
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address: {address: api.github.com, port_value: 443}
+          transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+              sni: api.github.com
+              common_tls_context:
+                validation_context:
+                  trusted_ca: {filename: /etc/ssl/certs/ca-certificates.crt}
+                  match_typed_subject_alt_names:
+                    - san_type: DNS
+                      matcher: {exact: api.github.com}
