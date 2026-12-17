@@ -211,11 +211,20 @@ run_script() { # kind(grant|retention) shell outfile [VAR=value ...]
 assert_retention() { # label: every old row gone, every new and definition row kept
   local t
   for t in "${visitor_tables[@]}"; do
-    [ "$(count "$t" "created_at < now() - interval '12 months'")" = 0 ] || { echo "${1}: an old row survived in ${t}"; return 1; }
-    [ "$(count "$t" "created_at >= now() - interval '12 months'")" = 1 ] || { echo "${1}: the 11-month-old row is gone from ${t}"; return 1; }
+    [ "$(count "$t" "created_at < now() - interval '12 months'")" = 0 ] || {
+      echo "${1}: an old row survived in ${t}"
+      return 1
+    }
+    [ "$(count "$t" "created_at >= now() - interval '12 months'")" = 1 ] || {
+      echo "${1}: the 11-month-old row is gone from ${t}"
+      return 1
+    }
   done
   for t in "${definition_tables[@]}"; do
-    [ "$(count "$t")" = 2 ] || { echo "${1}: a definition table lost rows: ${t}"; return 1; }
+    [ "$(count "$t")" = 2 ] || {
+      echo "${1}: a definition table lost rows: ${t}"
+      return 1
+    }
   done
 }
 
