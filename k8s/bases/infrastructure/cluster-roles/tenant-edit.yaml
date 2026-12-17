@@ -22,7 +22,7 @@
 # ("Prevent containers from allowing command execution"). Dropping the exec
 # subresources here removes that finding at the ROOT for every tenant rather than
 # suppressing it. `edit` also dynamically aggregates unrelated operator CRDs
-# (KubeVirt, CDI, Kyverno, Flux, …) that tenants have no reason to manage; this
+# (Kyverno, Flux, …) that tenants have no reason to manage; this
 # role grants only the pieces above.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

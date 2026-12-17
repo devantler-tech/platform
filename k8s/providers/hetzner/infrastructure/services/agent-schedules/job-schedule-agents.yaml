@@ -75,8 +75,9 @@ spec:
             # (maintainer decision, 2026-12-06). It moves to the Claude row of
             # the cadence table once a run skips itself when ahead of the week.
             # The OpenAI API runs more often to use the included credit. The
-            # providers' Agents of a role share its memory, and a run waits
-            # while another holds it. The Claude API's credit ran out early in December
+            # providers' Agents of a role share its memory, and a run waits up
+            # to ten minutes while another holds it, then ends without running
+            # (platform#6903). The Claude API's credit ran out early in December
             # at two runs a day, so its Engineer runs once a day, a quarter of the
             # cycle before the subscription's, and its Improver once a week,
             # halfway between the subscription's. The OpenAI subscription's

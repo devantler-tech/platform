@@ -188,7 +188,6 @@ readonly kagent_memory_pattern='ghcr.io/devantler-tech/platform-kagent-portfolio
 readonly longhorn_retirement_pattern='ghcr.io/devantler-tech/platform-longhorn-instance-manager'
 readonly longhorn_v2_pattern='ghcr.io/devantler-tech/platform-longhorn-manager'
 readonly longhorn_fio_pattern='ghcr.io/devantler-tech/platform-longhorn-fio'
-readonly mail_submission_pattern='ghcr.io/devantler-tech/platform-mail-submission'
 readonly alert_publisher_pattern='ghcr.io/devantler-tech/platform-alert-publisher'
 readonly umami_provider_pattern='ghcr.io/devantler-tech/provider-umami'
 readonly healthchecks_provider_pattern='ghcr.io/devantler-tech/provider-healthchecks'
@@ -264,7 +263,6 @@ write_healthy_rules() {
     resource_obj 0018 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_retirement_pattern}"
     resource_obj 0019 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_v2_pattern}"
     resource_obj 0020 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_fio_pattern}"
-    resource_obj 0021 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${mail_submission_pattern}"
     resource_obj 0022 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${alert_publisher_pattern}"
     resource_obj 0023 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${umami_provider_pattern}"
     resource_obj 0024 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${healthchecks_provider_pattern}"
