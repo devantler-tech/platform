@@ -12,7 +12,7 @@
 # above; `serviceaccounts/token` (TokenRequest), `serviceaccounts` impersonation
 # and `*/proxy` (privilege-escalation surface a manifest-reconciler does not
 # need — Flux impersonates via headers, it never mints SA tokens); and the operator-CRD rules `edit`
-# dynamically aggregates (KubeVirt, CDI, cert-manager, Flux, Kyverno, …) — tenant
+# dynamically aggregates (cert-manager, Flux, Kyverno, …) — tenant
 # CRD access is granted explicitly via the sibling `*-tenant-edit` pieces.
 #
 # On a major Kubernetes upgrade, re-check this against `kubectl get clusterrole

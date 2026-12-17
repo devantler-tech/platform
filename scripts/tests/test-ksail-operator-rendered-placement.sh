@@ -4,22 +4,12 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
 source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
-script_dir="${root_dir}/scripts"
-die() {
-  printf 'UNKNOWN: %s\n' "$1" >&2
-  exit 2
-}
-fail() {
-  printf 'FAIL: %s\n' "$1" >&2
-  exit 1
-}
 # shellcheck source=scripts/flux-render.shlib
-source "${script_dir}/flux-render.shlib"
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/ksail-operator-placement.XXXXXX")"
-trap 'rm -rf -- "$scratch"' EXIT
-flux_render_init "$scratch"
+source "${root_dir}/scripts/flux-render.shlib"
+# shellcheck source=scripts/tests/lib/operator-placement.shlib
+source "${root_dir}/scripts/tests/lib/operator-placement.shlib"
 controller_helm="${CONTROLLER_HELM:-}"
-flux_render_ensure_renderer
+operator_placement_init ksail-operator
 
 placement_is_scoped() {
   jq -e --slurpfile baseline "$2" '
@@ -237,27 +227,13 @@ for profile in prod local prod-enabled prod-disabled; do
   if [[ ! -f "$chart" ]]; then
     helm_pull oci://ghcr.io/devantler-tech/charts/ksail-operator --version "$version" --destination "$scratch" >/dev/null
   fi
-  jq '.spec.values // {}' "$work/release.json" >"$work/values.json"
-  jq '{release:.}' "$work/release.json" >"$work/record.json"
-  if [[ "$enabled" == true ]]; then
-    jq 'del(.release.spec.postRenderers[0].kustomize.patches[-1])' "$work/record.json" >"$work/baseline.json"
-  else
-    cp "$work/record.json" "$work/baseline.json"
-  fi
+  operator_placement_prepare_release "$work" "$enabled"
   for mode in install upgrade; do
     set --
     [[ "$mode" != upgrade ]] || set -- --is-upgrade
     HELM_GUARD_CAPTURE="$work/$mode.wire.yaml" "$controller_helm" template ksail-operator "$chart" --namespace ksail-operator \
       --kube-version "$kube_version" --values "$work/values.json" "$@" --post-renderer guard-input-capture >"$work/$mode.yaml"
-    for variant in actual baseline; do
-      render_dir="$work/$mode.$variant"
-      mkdir -p "$render_dir"
-      yq 'select(tag == "!!map") | select(.metadata.annotations["helm.sh/hook"] == null)' "$work/$mode.wire.yaml" >"$render_dir/resources.yaml"
-      record="$work/record.json"
-      [[ "$variant" != baseline ]] || record="$work/baseline.json"
-      flux_render_apply_post_renderers "$record" "$render_dir" 'KSail operator placement' || fail 'a native post-renderer did not apply'
-      yq ea -o=json -I=0 '[.] | map(select(. != null))' "$render_dir/resources.yaml" >"$render_dir.json"
-    done
+    operator_placement_render_variants "$work" "$mode" 'KSail operator placement' 'a native post-renderer did not apply'
     actual="$work/$mode.actual.json"
     baseline="$work/$mode.baseline.json"
     if [[ "$enabled" == true ]]; then

@@ -1,14 +1,55 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
+
+func TestOpenBaoAuditBackupBindsLocationSpecAcrossHealthChecks(t *testing.T) {
+	location, _, _ := seedBackupInputFixture()
+	metadata, status := valueObject(location, "metadata"), valueObject(location, "status")
+	metadata["generation"] = float64(8)
+	now := time.Now().UTC()
+	status["lastValidationTime"] = now.Add(-time.Minute).Format(time.RFC3339)
+	c := client{
+		context: "admin@prod",
+		run: func(_ context.Context, _ []byte, _ string, _ ...string) ([]byte, error) {
+			return json.Marshal(location)
+		},
+	}
+	identity, spec, err := c.readOpenBaoAuditBackupLocation(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata["generation"], metadata["resourceVersion"] = float64(9), "18"
+	status["lastValidationTime"] = now.Add(-time.Second).Format(time.RFC3339Nano)
+	current, digest, err := c.readOpenBaoAuditBackupLocation(t.Context())
+	if err != nil || current != identity || digest != spec {
+		t.Fatal("a status-only update changed the verified location binding")
+	}
+	valueObject(location, "spec", "objectStorage")["prefix"] = "replacement"
+	current, digest, err = c.readOpenBaoAuditBackupLocation(t.Context())
+	if err != nil || current != identity || digest == spec {
+		t.Fatal("an in-place change of the storage prefix did not change the binding")
+	}
+	metadata["uid"] = "recreated-location"
+	current, _, err = c.readOpenBaoAuditBackupLocation(t.Context())
+	if err != nil || current == identity {
+		t.Fatal("a replacement location did not change the binding")
+	}
+	status["phase"] = "Unavailable"
+	if _, _, err := c.readOpenBaoAuditBackupLocation(t.Context()); err == nil {
+		t.Fatal("accepted an unavailable location")
+	}
+}
 
 func TestOpenBaoAuditBackupWorkflowOffersMemberScopedRead(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/workflows/prepare-longhorn-v2-node.yaml")

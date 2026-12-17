@@ -57,9 +57,6 @@ resources:
   #   - minio/
   # CloudNativePG cloud backups (Barman plugin):
   #   - ../../../../bases/infrastructure/controllers/plugin-barman-cloud/
-  # VM stack (local/CI-only; add the kubevirt CR patch below):
-  #   - ../../../../bases/infrastructure/controllers/cdi/
-  #   - ../../../../bases/infrastructure/controllers/kubevirt/
   # Utilities:
   #   - ../../../../bases/infrastructure/controllers/reloader/
   # KSail prerequisites (pair with infrastructure/ksail-operator release):
@@ -89,4 +86,3 @@ patches:
   # Opt-in patches — uncomment alongside the matching controller above:
   #   - path: kubescape/patches/disable-heavy-capabilities.yaml
   #   - path: tetragon/patches/disable-helm-wait.yaml
-  #   - path: kubevirt/patches/enable-software-emulation.yaml
