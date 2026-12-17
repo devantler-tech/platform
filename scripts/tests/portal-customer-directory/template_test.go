@@ -3,6 +3,7 @@ package portaldirectory
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"maps"
 	"net/url"
 	"os"
@@ -48,18 +49,6 @@ func render(t *testing.T, source string) string {
 
 func renderWithInputs(t *testing.T, source string, overrides map[string]string) string {
 	t.Helper()
-	funcs := template.FuncMap{
-		"b64enc": func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) },
-		"regexMatch": func(pattern, value string) bool {
-			matched, _ := regexp.MatchString(pattern, value)
-			return matched
-		},
-	}
-	tpl, err := template.New("runtime").Funcs(funcs).Option("missingkey=error").Parse(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var output bytes.Buffer
 	inputs := map[string]string{
 		"portal_web_password":           "synthetic-password",
 		"portal_zitadel_org_id":         "123456789",
@@ -71,10 +60,32 @@ func renderWithInputs(t *testing.T, source string, overrides map[string]string) 
 		"company_stripe_tax_rate":       "txr_fixture",
 	}
 	maps.Copy(inputs, overrides)
-	if err := tpl.Execute(&output, inputs); err != nil {
+	output, err := execute(source, inputs)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return output.String()
+	return output
+}
+
+// execute renders like External Secrets' v2 engine: string values, a missing
+// field reference is an error, and index returns "" for a missing key.
+func execute(source string, inputs map[string]string) (string, error) {
+	funcs := template.FuncMap{
+		"b64enc": func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) },
+		"regexMatch": func(pattern, value string) bool {
+			matched, _ := regexp.MatchString(pattern, value)
+			return matched
+		},
+	}
+	tpl, err := template.New("runtime").Funcs(funcs).Option("missingkey=error").Parse(source)
+	if err != nil {
+		return "", err
+	}
+	var output bytes.Buffer
+	if err := tpl.Execute(&output, inputs); err != nil {
+		return "", err
+	}
+	return output.String(), nil
 }
 
 const (
@@ -267,5 +278,97 @@ func TestIdentityPushPublishesTheMatchingOrganization(t *testing.T) {
 			t.Fatalf("unexpected push mapping: %v", key)
 		}
 		delete(want, key)
+	}
+}
+
+// The portal's Numina invoice key (business-site server/BILLING.md) is read
+// from its owner-maintained record through the tenant's namespaced store. The
+// record may be absent: the projected file is then empty, and the runtime
+// Secret, every other file and the pods are unaffected.
+func TestInvoiceKeyReadsOnlyItsRecordAndMayBeAbsent(t *testing.T) {
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
+	if field(t, doc, "spec", "target", "deletionPolicy") != "Merge" {
+		t.Fatal("an absent invoice key record would fail the whole runtime Secret")
+	}
+	items, ok := field(t, doc, "spec", "data").([]any)
+	if !ok {
+		t.Fatal("missing ExternalSecret data")
+	}
+	readers := 0
+	for _, item := range items {
+		entry := item.(map[string]any)
+		key, _ := entry["secretKey"].(string)
+		if key != "numina_api_key" && field(t, entry, "remoteRef", "key") != "apps/business-site/numina" {
+			continue
+		}
+		readers++
+		if key != "numina_api_key" || field(t, entry, "remoteRef", "key") != "apps/business-site/numina" ||
+			field(t, entry, "remoteRef", "property") != "api-key" ||
+			field(t, entry, "sourceRef", "storeRef", "name") != "openbao" ||
+			field(t, entry, "sourceRef", "storeRef", "kind") != "SecretStore" {
+			t.Errorf("%s does not read the invoice key record through the tenant's namespaced store", key)
+		}
+	}
+	if readers != 1 {
+		t.Fatalf("want exactly one reader of the invoice key record, got %d", readers)
+	}
+	source, ok := field(t, doc, "spec", "target", "template", "data", "numina-api-key").(string)
+	if !ok {
+		t.Fatal("the invoice key file is not reserved")
+	}
+	if got := render(t, source); got != "" {
+		t.Errorf("an absent record must leave the invoice key file empty, got %d bytes", len(got))
+	}
+	if got := renderWithInputs(t, source, map[string]string{"numina_api_key": "numi_fixture"}); got != "numi_fixture" {
+		t.Error("the invoice key file does not carry the stored key")
+	}
+}
+
+// Merge skips any absent record, so every input except the invoice key keeps a
+// plain reference: its absence still fails the render, and External Secrets
+// keeps the last good Secret instead of writing an incomplete one.
+func TestOnlyTheInvoiceKeyMayBeAbsent(t *testing.T) {
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
+	templates, ok := field(t, doc, "spec", "target", "template", "data").(map[string]any)
+	if !ok {
+		t.Fatal("missing runtime template")
+	}
+	inputs := map[string]string{}
+	for _, item := range field(t, doc, "spec", "data").([]any) {
+		key, _ := item.(map[string]any)["secretKey"].(string)
+		inputs[key] = "fixture"
+	}
+	inputs["company_stripe_key"], inputs["company_stripe_webhook_secret"], inputs["company_stripe_tax_rate"] = "rk_test_fixture", "whsec_fixture", "txr_fixture"
+	renderAll := func(inputs map[string]string) error {
+		for file, source := range templates {
+			if _, err := execute(source.(string), inputs); err != nil {
+				return fmt.Errorf("%s: %w", file, err)
+			}
+		}
+		return nil
+	}
+	if err := renderAll(inputs); err != nil {
+		t.Fatalf("complete inputs must render: %v", err)
+	}
+	for key := range inputs {
+		without := maps.Clone(inputs)
+		delete(without, key)
+		err := renderAll(without)
+		if key == "numina_api_key" && err != nil {
+			t.Errorf("an absent invoice key must not fail the runtime Secret: %v", err)
+		}
+		if key != "numina_api_key" && err == nil {
+			t.Errorf("an absent %s would silently publish an incomplete runtime Secret", key)
+		}
+	}
+}
+
+// Storing the key alone switches nothing on: invoice billing has its own
+// reviewed activation (business-site#21).
+func TestInvoiceKeyAloneChangesNoSetting(t *testing.T) {
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
+	source := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
+	if render(t, source) != renderWithInputs(t, source, map[string]string{"numina_api_key": "numi_fixture"}) {
+		t.Fatal("the invoice key changed the portal settings without an activation")
 	}
 }
