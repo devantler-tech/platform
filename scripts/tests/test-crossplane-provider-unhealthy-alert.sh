@@ -30,21 +30,9 @@ readonly mount_path='/etc/crossplane-provider-unhealthy-alert'
 readonly REAL_WEBHOOK='https://hooks.test.invalid/delivery-target'
 readonly PLACEHOLDER_WEBHOOK='https://example.invalid/no-slack-configured'
 
-fail() {
-  printf 'FAIL: %s\n' "$1" >&2
-  exit 1
-}
-
-pass() {
-  printf 'ok — %s\n' "$1"
-}
-
-for tool in yq jq; do
-  command -v "${tool}" >/dev/null 2>&1 || {
-    printf '::error::%s is required to run this contract test.\n' "${tool}" >&2
-    exit 64
-  }
-done
+# shellcheck source=scripts/tests/lib/alert-contract.shlib
+. "${root_dir}/scripts/tests/lib/alert-contract.shlib"
+require_alert_contract_tools
 [ -f "${manifest}" ] || fail "manifest not found: ${manifest}"
 
 # ---------------------------------------------------------------------------
@@ -58,7 +46,8 @@ script_body="$(yq eval "${container_path}.command[2]" "${manifest}")"
 [ -n "${script_body}" ] && [ "${script_body}" != "null" ] ||
   fail "could not extract the container script from ${manifest}"
 
-if yq eval "${container_path}.env" "${manifest}" | grep -q 'secretKeyRef'; then
+container_env="$(yq eval "${container_path}.env" "${manifest}")"
+if grep -q 'secretKeyRef' <<<"${container_env}"; then
   fail "CKV_K8S_35: the webhook must arrive as a mounted file, not a secretKeyRef"
 fi
 [ "$(yq eval "${container_path}.volumeMounts[] | select(.name == \"webhook\") | .mountPath" "${manifest}")" = "${mount_path}" ] ||

@@ -111,13 +111,8 @@ readonly reviewed_pairs=(
   "KSV-0049:k8s/bases/infrastructure/controllers/prune-protected-orphan-alert/role.yaml"
   "KSV-0053:k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml"
 )
-readonly vendored_cdi='k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml'
-readonly vendored_kubevirt='k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml'
 while IFS= read -r pair; do
   [ -n "$pair" ] || continue
-  pair_path="${pair#*:}"
-  [ "$pair_path" = "$vendored_cdi" ] && continue
-  [ "$pair_path" = "$vendored_kubevirt" ] && continue
   known=0
   for rp in "${reviewed_pairs[@]}"; do
     if [ "$pair" = "$rp" ]; then

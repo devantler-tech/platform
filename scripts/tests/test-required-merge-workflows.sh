@@ -12,6 +12,7 @@ set -euo pipefail
 [[ "${FAIL_READ:-0}" == 0 ]] || exit 47
 case "$*" in
   'api repos/devantler-tech/platform/rules/branches/main --paginate --slurp') cat "$RULES" ;;
+  'api repos/devantler-tech/platform/rulesets/12?includes_parents=true') cat "$RULE" ;;
   "api --paginate --slurp repos/devantler-tech/platform/actions/runs?head_sha=${TEST_HEAD}&per_page=100")
     cat "$RUNS"
     [[ "${PARTIAL_READ:-0}" == 0 ]] || exit 47
@@ -107,3 +108,65 @@ printf '[{"workflow_runs":[]}]\n' >"$RUNS"
 [[ "$(bash "$work/poll.sh")" == '|' ]] || fail 'actual runbook poll inferred failure or satisfaction from absence'
 if FAIL_READ=1 bash "$work/count.sh" >/dev/null 2>&1; then fail 'actual runbook query accepted a failed API read'; fi
 printf 'Required merge-workflow source consumer passed.\n'
+
+# The CI guard checks coverage by the opted-in organization rule. Its API
+# fixture provides no Actions run endpoint, so it cannot depend on run timing.
+export RULE="$work/rule.json"
+native="$root/scripts/check-native-go-workflow.sh"
+workflow=.github/workflows/validate-go-project.yaml
+fixture "$workflow"
+jq '.[1][0].parameters.workflows[0].repository_id = 933213756' "$RULES" >"$work/native-rules.json"
+cp "$work/native-rules.json" "$RULES"
+jq -n '{id:12,name:"Require workflows to pass before merging for opted-in Go projects",enforcement:"active",source:"devantler-tech",source_type:"Organization",target:"branch"}' >"$work/native-rule.json"
+cp "$work/native-rule.json" "$RULE"
+bash "$native"
+
+jq --arg sha "$TEST_HEAD" '.[1][0].parameters.workflows += [
+  {path:".github/workflows/dependency-review.yaml",repository_id:948529001,sha:$sha}
+]' "$work/native-rules.json" >"$RULES"
+output="$(bash "$root/scripts/required-merge-workflows.sh")"
+jq -e --arg sha "$TEST_HEAD" '
+  length == 2 and
+  any(.[]; .path == ".github/workflows/dependency-review.yaml" and .ref == null and .sha == $sha) and
+  any(.[]; .path == ".github/workflows/validate-go-project.yaml" and .ref == "refs/heads/main")
+' <<<"$output" >/dev/null || fail 'mixed workflow sources lost the pinned dependency or the shared Go ref'
+bash "$native"
+
+native_refuses() {
+  if bash "$native" >"$work/output" 2>"$work/error"; then
+    fail "native Go rule guard accepted $1"
+  fi
+}
+for mutation in '.name = "Require workflows to pass before merging for Go"' '.enforcement = "evaluate"' '.id = 41'; do
+  jq "$mutation" "$work/native-rule.json" >"$RULE"
+  native_refuses "$mutation"
+  grep -q 'missing the active opt-in Go rule' "$work/error"
+done
+cp "$work/native-rule.json" "$RULE"
+
+jq '.[1][0].parameters.workflows[0].sha = "short-sha"' "$work/native-rules.json" >"$RULES"
+native_refuses 'a malformed workflow revision'
+grep -q 'could not read effective branch protection' "$work/error"
+jq '.[1][0].parameters.workflows[0].repository_id = 948529001' "$work/native-rules.json" >"$RULES"
+native_refuses 'the wrong workflow source'
+grep -q 'expected one active organization rule' "$work/error"
+jq '.[1] += [.[1][0] | .ruleset_id=13]' "$work/native-rules.json" >"$RULES"
+native_refuses 'overlapping Go rules'
+grep -q 'expected one active organization rule' "$work/error"
+jq '.[1] += [.[1][0] | .ruleset_id=13 | .parameters.workflows[0].ref="refs/heads/release"]' "$work/native-rules.json" >"$RULES"
+native_refuses 'overlapping Go rules at different workflow refs'
+grep -q 'expected one active organization rule' "$work/error"
+jq --arg sha "$TEST_HEAD" '.[1][0].parameters.workflows += [
+  .[1][0].parameters.workflows[0] | .sha = $sha
+]' "$work/native-rules.json" >"$RULES"
+native_refuses 'overlapping Go requirements for the same ref at different source revisions'
+grep -q 'expected one active organization rule' "$work/error"
+jq --arg sha "$TEST_HEAD" '.[1][0].parameters.workflows[0].sha = $sha' "$work/native-rules.json" >"$RULES"
+native_refuses 'a pinned Go workflow in place of the shared main ref'
+grep -q 'expected one active organization rule' "$work/error"
+fixture .github/workflows/replacement.yaml
+native_refuses 'a missing Go workflow'
+grep -q 'expected one active organization rule' "$work/error"
+FAIL_READ=1 native_refuses 'a failed branch rules read'
+grep -q 'could not read effective branch protection' "$work/error"
+printf 'Native Go rule coverage controls passed.\n'

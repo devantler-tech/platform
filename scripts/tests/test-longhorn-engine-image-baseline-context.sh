@@ -7,6 +7,8 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${script_dir}/../.." && pwd)"
 readonly script_dir repo_root
+# shellcheck source=scripts/tests/lib/longhorn-retrofit.shlib
+source "${script_dir}/lib/longhorn-retrofit.shlib"
 readonly policy="${repo_root}/k8s/providers/hetzner/infrastructure/cluster-policies/add-existing-longhorn-engine-image-baseline-context.yaml"
 readonly infrastructure_kustomization="${repo_root}/k8s/providers/hetzner/infrastructure/kustomization.yaml"
 readonly longhorn_dir="${repo_root}/k8s/providers/hetzner/infrastructure/controllers/longhorn"
@@ -59,10 +61,7 @@ grep -Fq 'cluster-policies/add-existing-longhorn-engine-image-baseline-context.y
 # --- Shape: only the two non-privilege fields, and never a privilege one ----
 [[ "$(yq -r '.spec.rules[0].mutate | keys | sort | join(",")' "${policy}")" == 'foreach,targets' ]] ||
   fail 'the serialized rule must carry only a static target and JSON Patch foreach entries'
-if yq -o=json -I=0 '[.spec.rules[].mutate]' "${policy}" |
-  grep -Eq 'runAsUser|runAsGroup|"fsGroup"|privileged|allowPrivilegeEscalation|capabilities'; then
-  fail 'the retrofit must never supply a privilege, user or group field'
-fi
+longhorn_assert_no_privilege_fields "${policy}"
 [[ "$(yq -r '.spec.rules[0].mutate.foreach | length' "${policy}")" == '6' ]] ||
   fail 'one rule must cover absent and present pod, container, and initContainer securityContext objects'
 # Parse every operation rather than matching text, so a quoted "replace" cannot slip past.
@@ -70,69 +69,38 @@ fi
   fail 'the retrofit must only add fields, never remove or replace one'
 
 # --- Behaviour: RED/GREEN against the measured live shape ------------------
-# The policy has one target, and Kyverno's CLI fake client rejects an object
-# that is both trigger and target, so evaluate a copy whose match name alone
-# points at a fixture trigger. Everything that mutates is evaluated as shipped.
 work_dir="$(mktemp -d)"
-trigger_name="$(yq -r '.metadata.name' "${fixtures_dir}/trigger.yaml")"
-TRIGGER_NAME="${trigger_name}" yq '.spec.rules[0].match.any[0].resources.names = [strenv(TRIGGER_NAME)]' \
-  "${policy}" >"${work_dir}/policy.yaml"
-cmp -s <(yq 'del(.spec.rules[0].match)' "${policy}") <(yq 'del(.spec.rules[0].match)' "${work_dir}/policy.yaml") ||
-  fail 'the evaluated copy may differ from the shipped policy in its match block only'
-
-apply() {
-  local targets="$1" out="$2"
-  mkdir -p "${out}"
-  if ! kyverno apply "${work_dir}/policy.yaml" \
-    --resource "${fixtures_dir}/trigger.yaml" \
-    --target-resource "${targets}" \
-    --output "${out}" --remove-color >"${out}.log" 2>&1; then
-    sed -n '1,80p' "${out}.log" >&2
-    fail 'kyverno apply must evaluate the retrofit policy'
-  fi
-}
-docs() {
-  yq -r ea "[select(.kind == \"DaemonSet\" and .metadata.namespace == \"$2\" and .metadata.name == \"$3\")] | length" "$1"/*.yaml
-}
-any() {
-  yq -r ea "[select(.kind == \"DaemonSet\" and .metadata.namespace == \"longhorn-system\" and .metadata.name == \"${target}\") | $2] | any" "$1"/*.yaml
-}
-
-{
-  cat "${fixtures_dir}/resources.yaml"
-  printf -- '---\n'
-  cat "${fixtures_dir}/near-misses.yaml"
-} >"${work_dir}/targets.yaml"
-apply "${work_dir}/targets.yaml" "${work_dir}/live"
+longhorn_prepare_fixture "${policy}" "${fixtures_dir}" "${work_dir}"
 live="${work_dir}/live"
+longhorn_apply "${work_dir}/policy.yaml" "${fixtures_dir}/trigger.yaml" "${work_dir}/targets.yaml" "${live}"
 
 # `kyverno apply` emits one document per target it actually changed, plus the
 # trigger; the positive assertions keep the absence checks from being vacuous.
-[[ "$(docs "${live}" longhorn-system "${target}")" == '1' ]] ||
+[[ "$(longhorn_docs "${live}" longhorn-system "${target}")" == '1' ]] ||
   fail 'the live shape must produce exactly one combined mutation'
-[[ "$(any "${live}" '.spec.template.spec.securityContext.fsGroupChangePolicy == "OnRootMismatch"')" == 'true' ]] ||
+[[ "$(longhorn_any "${live}" "${target}" '.spec.template.spec.securityContext.fsGroupChangePolicy == "OnRootMismatch"')" == 'true' ]] ||
   fail 'the empty pod securityContext must receive fsGroupChangePolicy'
-[[ "$(any "${live}" '(.spec.template.spec.containers[0].securityContext // {} | has("seLinuxOptions"))')" == 'true' ]] ||
+[[ "$(longhorn_any "${live}" "${target}" '(.spec.template.spec.containers[0].securityContext // {} | has("seLinuxOptions"))')" == 'true' ]] ||
   fail 'the engine-image container must receive seLinuxOptions'
-[[ "$(any "${live}" '((.spec.template.spec.containers[0].securityContext.seLinuxOptions // {"x":1}) | length) == 0')" == 'true' ]] ||
+[[ "$(longhorn_any "${live}" "${target}" '((.spec.template.spec.containers[0].securityContext.seLinuxOptions // {"x":1}) | length) == 0')" == 'true' ]] ||
   fail "the engine-image container's seLinuxOptions must stay empty — never pin a level or type"
-[[ "$(any "${live}" '(.spec.template.spec.containers[0].securityContext | keys | sort | join(",")) == "privileged,seLinuxOptions"')" == 'true' ]] ||
+[[ "$(longhorn_any "${live}" "${target}" '(.spec.template.spec.containers[0].securityContext | keys | sort | join(",")) == "privileged,seLinuxOptions"')" == 'true' ]] ||
   fail 'the privileged container must keep its existing securityContext — the object must never be replaced'
-[[ "$(any "${live}" '(.spec.updateStrategy.rollingUpdate.maxUnavailable == "100%") and (.spec.selector.matchLabels["longhorn.io/engine-image"] == "ei-493e04e7")')" == 'true' ]] ||
+[[ "$(longhorn_any "${live}" "${target}" '(.spec.updateStrategy.rollingUpdate.maxUnavailable == "100%") and (.spec.selector.matchLabels["longhorn.io/engine-image"] == "ei-493e04e7")')" == 'true' ]] ||
   fail 'the retrofit must leave the manager-owned strategy and selector alone'
 
 # Near misses stay untouched — another namespace, another engine version, and
 # the csi-plugin DaemonSet that carries its own retrofit.
-[[ "$(docs "${live}" tenant-control "${target}")" == '0' ]] ||
+[[ "$(longhorn_docs "${live}" tenant-control "${target}")" == '0' ]] ||
   fail 'the same DaemonSet name in another namespace must stay unchanged'
-[[ "$(docs "${live}" longhorn-system engine-image-ei-a4d05f02)" == '0' ]] ||
+[[ "$(longhorn_docs "${live}" longhorn-system engine-image-ei-a4d05f02)" == '0' ]] ||
   fail 'another engine version must stay unchanged — the CREATE-time rules own it'
-[[ "$(docs "${live}" longhorn-system longhorn-csi-plugin)" == '0' ]] ||
+[[ "$(longhorn_docs "${live}" longhorn-system longhorn-csi-plugin)" == '0' ]] ||
   fail 'the csi-plugin DaemonSet must stay with its own retrofit'
 
 # Convergence: once applied, a second pass patches nothing.
-apply "${fixtures_dir}/already-clean.yaml" "${work_dir}/clean"
-[[ "$(docs "${work_dir}/clean" longhorn-system "${target}")" == '0' ]] ||
+longhorn_apply "${work_dir}/policy.yaml" "${fixtures_dir}/trigger.yaml" "${fixtures_dir}/already-clean.yaml" "${work_dir}/clean"
+[[ "$(longhorn_docs "${work_dir}/clean" longhorn-system "${target}")" == '0' ]] ||
   fail 'an already-retrofitted DaemonSet must not be patched again'
 
 # --- Grant: the Role stays exactly as narrow -----------------------------

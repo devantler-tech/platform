@@ -66,7 +66,6 @@ ghcr.io/devantler-tech/platform-kagent-portfolio-memory|publishkagentmemory|publ
 ghcr.io/devantler-tech/platform-longhorn-instance-manager|publishlonghornretirement|publish-longhorn-v1-retirement
 ghcr.io/devantler-tech/platform-longhorn-manager|publishlonghornv2|publish-longhorn-v2-only
 ghcr.io/devantler-tech/platform-longhorn-fio|publishlonghornfio|publish-longhorn-fio
-ghcr.io/devantler-tech/platform-mail-submission|publishmailsubmission|publish-mail-submission
 ghcr.io/devantler-tech/platform-alert-publisher|publishalertpublisher|publish-alert-publisher
 ROUTES
 

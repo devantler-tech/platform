@@ -20,6 +20,7 @@ readonly root_dir
 readonly unifi_kustomization="${root_dir}/k8s/bases/infrastructure/tenants/unifi/flux-kustomization.yaml"
 readonly unifi_role="${root_dir}/k8s/bases/infrastructure/tenants/unifi/role.yaml"
 readonly unifi_policy_dir="${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices"
+readonly cloudflare_role="${root_dir}/k8s/bases/infrastructure/tenants/cloudflare/role.yaml"
 readonly tenant_rgd="${root_dir}/k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml"
 readonly retained_policies='Observe,Create,Update,LateInitialize'
 readonly observe_annotation="platform.devantler.tech/unifi-management"
@@ -356,6 +357,28 @@ for policy in restrict-unifi-apply-management-policies restrict-unifi-observe-on
     mutant_pairs="$(policy_scope "${temp_dir}/scope-mutant.json" "${policy}")"
     [[ "${mutant_pairs}" != "${role_pairs}" ]] || fail "${policy} scope drift was accepted"
   done
+done
+
+# --- cloudflare guards cover every kind its source may apply -----------------
+
+# The cloudflare tenant prunes with no patch; its admission guards keep Delete
+# off every Cloudflare managed resource (devantler-tech/cloudflare ADR 0003). A
+# kind the Role grants but a guard does not list would escape them.
+cloudflare_pairs="$(yq -o=json '.' "${cloudflare_role}" | jq -er '
+  [.rules[] | .apiGroups[] as $group |
+    select($group == "cloudflare.m.crossplane.io") |
+    .resources[] | $group + "/" + .] | unique | .[]
+' | sort -u)"
+[[ -n "${cloudflare_pairs}" ]] || fail 'the cloudflare Role has no managed-resource pairs'
+for policy in restrict-cloudflare-apply-management-policies restrict-cloudflare-prune-management-policies; do
+  scope_json="${temp_dir}/${policy}-scope.json"
+  yq -o=json '.' "${unifi_policy_dir}/${policy}.yaml" >"${scope_json}"
+  policy_pairs="$(policy_scope "${scope_json}" "${policy}")"
+  [[ -n "${policy_pairs}" && "${policy_pairs}" == "${cloudflare_pairs}" ]] ||
+    fail "${policy} scope does not equal the cloudflare Role group/resource pairs"
+  jq '.spec.matchConstraints.resourceRules[0].resources |= .[1:]' "${scope_json}" >"${temp_dir}/scope-mutant.json"
+  [[ "$(policy_scope "${temp_dir}/scope-mutant.json" "${policy}")" != "${cloudflare_pairs}" ]] ||
+    fail "${policy} scope drift was accepted"
 done
 
 printf 'flux kustomization prune: %s pruning, unifi retention holds on %s fixture resources\n' \

@@ -731,8 +731,7 @@
       "kind": "AuthBackendRole",
       "metadata": {
         "annotations": {
-          "crossplane.io/external-name": "auth/kubernetes/role/openbao-replacement-observer",
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+          "crossplane.io/external-name": "auth/kubernetes/role/openbao-replacement-observer"
         },
         "name": "openbao-replacement-observer",
         "namespace": "openbao"
@@ -782,8 +781,7 @@
       "kind": "Policy",
       "metadata": {
         "annotations": {
-          "crossplane.io/external-name": "openbao-replacement-observer",
-          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+          "crossplane.io/external-name": "openbao-replacement-observer"
         },
         "name": "openbao-replacement-observer",
         "namespace": "openbao"
@@ -965,6 +963,9 @@
           },
           {
             "origin": "https://release-assets.githubusercontent.com"
+          },
+          {
+            "origin": "https://results-receiver.actions.githubusercontent.com"
           }
         ]
       }
@@ -1039,6 +1040,11 @@
             "apiVersion": "pkg.crossplane.io/v1",
             "kind": "Provider",
             "name": "devantler-tech-provider-umami"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "loafoe-provider-zitadel"
           },
           {
             "apiVersion": "pkg.crossplane.io/v1",
