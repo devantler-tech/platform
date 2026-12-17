@@ -14,6 +14,9 @@
 # The daily Velero backup result check (coroot-velero-backup-result-alert,
 # hetzner composition) is a sensor too: it alerts on its first failed run and
 # allows 26 hours, like the Kubescape cleanup.
+# The 15-minute ZITADEL setup (customer-identity-setup) uses Umami's thresholds:
+# it keeps customer sign-in configured and renews the portal's and Crossplane's
+# ZITADEL tokens, so a run of failures must not go unnoticed (platform#7306).
 #
 # FAILURE THRESHOLDS ARE PER TARGET. Umami absorbs a single failed tick (the
 # weekly database-credential rotation produces exactly that); the daily
@@ -91,7 +94,7 @@ spec:
                 # Space-separated namespace/name:failure-threshold:stale-seconds
                 # entries. Each namespace needs its own Role and RoleBinding.
                 - name: WATCH
-                  value: "umami/umami-provision-tenants:2:3600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 observability/velero-backup-result-alert:1:93600"
+                  value: "umami/umami-provision-tenants:2:3600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 observability/velero-backup-result-alert:1:93600 customer-identity/customer-identity-setup:2:3600"
                 - name: FAILURE_THRESHOLD
                   # Default for a WATCH entry without target-specific tuning.
                   value: "2"
