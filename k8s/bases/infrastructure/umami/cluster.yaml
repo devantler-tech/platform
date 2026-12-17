@@ -146,6 +146,17 @@ spec:
           - umami
         passwordSecret:
           name: umami-db-green
+      # Visitor-data retention login (cron-job-retention.yaml, platform#7915).
+      # Its own role, not a member of `umami`: it may only SELECT and DELETE the
+      # visitor-data tables, which the CronJob's init container grants (a managed
+      # role cannot carry table grants). Its password is generated once
+      # (external-secret-db-retention.yaml).
+      - name: umami_retention
+        ensure: present
+        login: true
+        connectionLimit: 2
+        passwordSecret:
+          name: umami-db-retention
   resources:
     requests:
       cpu: 50m

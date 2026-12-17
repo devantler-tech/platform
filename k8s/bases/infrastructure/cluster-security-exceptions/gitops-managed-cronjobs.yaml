@@ -50,6 +50,8 @@
 #                                                   the declared one (platform)
 #   * umami/umami-provision-tenants               — rotates Umami's default admin password to the managed
 #                                                   value (platform)
+#   * umami/umami-retention                       — deletes Umami visitor statistics older than 12 months
+#                                                   (platform)
 #
 # SCOPE — deliberately namespace-scoped, NOT cluster-wide. C-0026 is a "watch for
 # unexpected CronJobs" control, so it is exempted ONLY in the platform-infrastructure

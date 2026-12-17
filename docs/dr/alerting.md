@@ -152,6 +152,9 @@ stays quiet by design, exactly as the old Alertmanager did.
   to `list` on `backups.velero.io` in `velero`, and `cronjob-failure-alert`
   reports a run of it that fails or stops finishing.
 - **A reconcile CronJob that keeps failing, or stops finishing, alerts.**
+  The daily `umami/umami-retention` job, which deletes Umami visitor statistics older than 12
+  months ([the job](../operations/umami.md#data-retention-visitor-statistics-older-than-12-months)),
+  alerts on its first failed run and after 26 hours without a finished one.
   `umami/umami-provision-tenants`, which rotates Umami's default admin password
   to the managed one, retries on its own 15-minute schedule, so one
   failed run is expected and absorbed, while the daily

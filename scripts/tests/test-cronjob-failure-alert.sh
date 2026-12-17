@@ -44,8 +44,8 @@ env_value() { yq eval "${container_path}.env[] | select(.name == \"$1\") | .valu
 [ "$(yq eval '.metadata.namespace' "$role")" = umami ] || fail 'Role must be namespaced to umami'
 [ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .verbs[]] | join(",")' "$role")" = get ] ||
   fail 'the CronJob grant must be get only'
-[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$role")" = umami-provision-tenants ] ||
-  fail 'the CronJob grant must name only the watched CronJob'
+[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$role")" = umami-provision-tenants,umami-retention ] ||
+  fail 'the CronJob grant must name only the watched CronJobs'
 [ "$(yq eval '[.rules[] | select(.resources[] == "jobs") | .verbs[]] | join(",")' "$role")" = list ] ||
   fail 'the Job grant must be list only'
 [ "$(yq eval '[.rules[].resources[]] | sort | join(",")' "$role")" = cronjobs,jobs ] ||
@@ -57,8 +57,8 @@ env_value() { yq eval "${container_path}.env[] | select(.name == \"$1\") | .valu
   fail 'binding must grant only the detector ServiceAccount'
 pass 'RBAC is get on the one watched CronJob and list on Jobs in umami'
 
-[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 observability/velero-backup-result-alert:1:93600' ] ||
-  fail 'watch list must include the Umami and Kubescape reconcile loops, the stranded-node sensor, the mail drift check and the Velero backup result check'
+[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 umami/umami-retention:1:93600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 observability/velero-backup-result-alert:1:93600' ] ||
+  fail 'watch list must include the Umami reconcile and retention loops, the Kubescape loop, the stranded-node sensor, the mail drift check and the Velero backup result check'
 [ "$(yq eval '.metadata.namespace' "$kubescape_role")" = kubescape ] || fail 'Kubescape Role must be namespaced to kubescape'
 [ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$kubescape_role")" = kubescape-hostdata-cleanup ] ||
   fail 'the Kubescape CronJob grant must name only the host-data cleanup'
