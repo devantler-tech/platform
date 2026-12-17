@@ -12,14 +12,14 @@ Compute sizing follows [`ksail.prod.yaml`](../ksail.prod.yaml); networking
 assumes one Primary IPv4 per node, one Floating IPv4 for the API endpoint, and
 the configured LB11 load balancer.
 
-| Resource                 | Count | Unit/month |   Subtotal |
-| ------------------------ | ----: | ---------: | ---------: |
-| CX33 control plane       |     3 |      €8.49 |     €25.47 |
-| CX43 worker              |     3 |     €15.99 |     €47.97 |
-| LB11                     |     1 |      €7.49 |      €7.49 |
-| Primary IPv4             |     6 |      €0.50 |      €3.00 |
-| Floating IPv4            |     1 |      €3.00 |      €3.00 |
-| **Compute + networking** |       |            | **€86.93** |
+| Resource                 | Count | Unit/month |    Subtotal |
+| ------------------------ | ----: | ---------: | ----------: |
+| CX43 control plane       |     3 |     €15.99 |      €47.97 |
+| CX43 worker              |     3 |     €15.99 |      €47.97 |
+| LB11                     |     1 |      €7.49 |       €7.49 |
+| Primary IPv4             |     6 |      €0.50 |       €3.00 |
+| Floating IPv4            |     1 |      €3.00 |       €3.00 |
+| **Compute + networking** |       |            | **€109.43** |
 
 Rates come from Hetzner's [server price list][servers],
 [load-balancer pricing][load-balancers], and [IPv4 pricing][ipv4]. Servers and
@@ -31,7 +31,7 @@ workloads can start without waiting for a server to boot. One spare fits a
 single server of either autoscaled size, so the autoscaler's least-waste
 tiebreak picks the smaller CX43; the maintained instance ran a CX43 spare when
 checked on 11 October 2026. That is **€16.49/month** with its Primary IPv4, or
-**€103.42/month** for compute and networking as deployed. A CX53 spare would
+**€125.92/month** for compute and networking as deployed. A CX53 spare would
 cost €29.99 instead.
 Remove the [capacity buffer](../k8s/providers/hetzner/infrastructure/overprovisioning/capacity-buffer.yaml)
 to run at the six-node figure, at the cost of slower scale-up.
