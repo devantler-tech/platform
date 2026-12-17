@@ -51,6 +51,3 @@ resources:
   - push-secret-portal-zitadel-token.yaml
   - cron-job-setup.yaml
   - provider-config-zitadel.yaml
-  - organization-devantler-tech.yaml
-  - project-customer-sign-in.yaml
-  - oidc-application-customer-dex.yaml

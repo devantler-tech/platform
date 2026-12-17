@@ -1939,11 +1939,15 @@ spec:
                     # A missing or refused token serves no one, so the account's tokens go first, and
                     # none may be left before a new one is issued. A renewal keeps the stored one until
                     # the next successful run, so the provider keeps working while it switches.
+                    # Each list is read into a variable first: under set -e a failed read then stops
+                    # the run, where inside $(...) of a loop it would read as an empty list.
                     if [[ -n $crossplane_clear ]]; then
-                      for crossplane_token_id in $(crossplane_pat_list | jq -r '.[].id'); do
+                      crossplane_pats=$(crossplane_pat_list)
+                      for crossplane_token_id in $(jq -r '.[].id' <<<"$crossplane_pats"); do
                         mgmt DELETE "/management/v1/users/$crossplane_account_id/pats/$crossplane_token_id" >/dev/null
                       done
-                      [[ $(crossplane_pat_list) == '[]' ]] || fail "the $crossplane_account tokens were not all revoked"
+                      crossplane_pats=$(crossplane_pat_list)
+                      [[ $crossplane_pats == '[]' ]] || fail "the $crossplane_account tokens were not all revoked"
                     fi
                     mgmt POST "/management/v1/users/$crossplane_account_id/pats" \
                       "$(jq -nc '{expirationDate: (now + 90 * 86400 | floor | todate)}')" > "$work/crossplane-pat"
@@ -1964,8 +1968,9 @@ spec:
                       fail "Secret $crossplane_token_secret did not keep the complete Crossplane credential"
                     # Only the published token and, after a renewal, the one it replaces may stay. Any
                     # other was issued by a run that stopped before publishing it, and serves no one.
-                    for crossplane_token_id in $(crossplane_pat_list | jq -r --arg new "$CROSSPLANE_TOKEN_ID" \
-                      --arg old "$stored_crossplane_token_id" '.[].id | select(. != $new and . != $old)'); do
+                    crossplane_pats=$(crossplane_pat_list)
+                    for crossplane_token_id in $(jq -r --arg new "$CROSSPLANE_TOKEN_ID" \
+                      --arg old "$stored_crossplane_token_id" '.[].id | select(. != $new and . != $old)' <<<"$crossplane_pats"); do
                       mgmt DELETE "/management/v1/users/$crossplane_account_id/pats/$crossplane_token_id" >/dev/null
                       changes+=("revoked an unpublished $crossplane_account token")
                     done
