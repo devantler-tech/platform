@@ -91,12 +91,12 @@ deliberate deletion of what production protects from pruning.
 
    **Know which kind of tenant it is, because the two behave differently.**
 
-   - **A kro `Tenant`** (has `tenant.yaml`). Removing it makes kro delete the namespace it
+- **A kro `Tenant`** (has `tenant.yaml`). Removing it makes kro delete the namespace it
      generated, and everything in it, **when the merge-queue candidate deploys**. The two-stage
      protection against pruning does not apply, because this is a cascade delete and not a prune,
      and an evicted candidate has still deleted the data. Treat the queue as the point of no
      return and make sure step 1 is done.
-   - **A hand-copied tenant** (no `tenant.yaml`). Production does not prune its namespace, claims,
+- **A hand-copied tenant** (no `tenant.yaml`). Production does not prune its namespace, claims,
      releases or databases (item 5), so they keep running after the merge until you delete them.
 
 1. Delete `k8s/bases/apps/tenants/<tenant>/` and its line in
