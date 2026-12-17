@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+
+# The fake client cannot use one object as both trigger and target. Change
+# the trigger match alone; Kyverno must evaluate the shipped mutation.
+longhorn_prepare_fixture() {
+  local input_policy="$1" fixtures="$2" work="$3" trigger_name
+
+  trigger_name="$(yq -r '.metadata.name' "${fixtures}/trigger.yaml")"
+  TRIGGER_NAME="${trigger_name}" yq '.spec.rules[0].match.any[0].resources.names = [strenv(TRIGGER_NAME)]' \
+    "${input_policy}" >"${work}/policy.yaml"
+  if ! cmp -s <(yq 'del(.spec.rules[0].match)' "${input_policy}") <(yq 'del(.spec.rules[0].match)' "${work}/policy.yaml"); then
+    printf 'FAIL: the evaluated copy may differ from the shipped policy in its match block only\n' >&2
+    return 1
+  fi
+
+  {
+    cat "${fixtures}/resources.yaml"
+    printf -- '---\n'
+    cat "${fixtures}/near-misses.yaml"
+  } >"${work}/targets.yaml"
+}
+
+longhorn_apply() {
+  local input_policy="$1" trigger="$2" targets="$3" out="$4"
+
+  mkdir -p "${out}"
+  if ! kyverno apply "${input_policy}" \
+    --resource "${trigger}" \
+    --target-resource "${targets}" \
+    --output "${out}" --remove-color >"${out}.log" 2>&1; then
+    sed -n '1,80p' "${out}.log" >&2
+    printf 'FAIL: kyverno apply must evaluate the retrofit policy\n' >&2
+    return 1
+  fi
+}
+
+longhorn_assert_no_privilege_fields() {
+  local mutation
+  mutation="$(yq -o=json -I=0 '[.spec.rules[].mutate]' "$1")"
+  if grep -Eq 'runAsUser|runAsGroup|"fsGroup"|privileged|allowPrivilegeEscalation|capabilities' <<<"${mutation}"; then
+    printf 'FAIL: the retrofit must never supply a privilege, user or group field\n' >&2
+    return 1
+  fi
+}
+
+longhorn_docs() {
+  yq -r ea "[select(.kind == \"DaemonSet\" and .metadata.namespace == \"$2\" and .metadata.name == \"$3\")] | length" "$1"/*.yaml
+}
+
+longhorn_any() {
+  yq -r ea "[select(.kind == \"DaemonSet\" and .metadata.namespace == \"longhorn-system\" and .metadata.name == \"$2\") | $3] | any" "$1"/*.yaml
+}

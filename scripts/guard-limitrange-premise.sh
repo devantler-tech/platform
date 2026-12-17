@@ -347,8 +347,7 @@ while IFS= read -r file; do
   # taking the namespace from only the first checks a later document against the wrong
   # namespace — or, when document 0 is a namespaceless cluster-scoped object, against no
   # namespace at all, which aborts the build on a well-formed file. That is the ordinary
-  # shape of an operator bundle and already the shape of cdi-operator.yaml and
-  # kubevirt-operator.yaml here.
+  # shape of an upstream multi-document operator bundle.
   # `@tsv` escapes any tab or newline inside a value, so one document is always one line.
   records=$(yq -r '[(.metadata.namespace // ""), ((.metadata.annotations // {}) | to_entries | map(select(.key | test("^checkov\\.io/skip[0-9]+$")) | .value) | join(" "))] | @tsv' \
     "$file" 2>/dev/null) || die "could not read annotations from $file"

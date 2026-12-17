@@ -4,9 +4,30 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestScannerImageFilesAreUsableByNonRoot(t *testing.T) {
+	build := t.TempDir()
+	if err := os.WriteFile(filepath.Join(build, "bookkeeper"), []byte("fixture binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeScannerContext(build, []byte("fixture CA")); err != nil {
+		t.Fatal(err)
+	}
+	for file, mode := range map[string]os.FileMode{"bookkeeper": 0o555, "ca-certificates.crt": 0o444} {
+		info, err := os.Stat(filepath.Join(build, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != mode {
+			t.Fatalf("%s permissions = %o, want %o", file, got, mode)
+		}
+	}
+}
 
 func TestVerifySummary(t *testing.T) {
 	tests := map[string]string{
