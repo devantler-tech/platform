@@ -44,7 +44,7 @@ func observeNativeRestorePreparedTarget(ctx context.Context, a temporaryV2Activa
 	if activation.Targets[binding.Selection] != binding || binding.PreparationUID == "" {
 		return nativeRestoreTarget{}, hostMemoryReport{}, hold
 	}
-	name := binding.PreparationJournal()
+	name := "longhorn-v2-prepare-" + binding.Selection
 	cm, err := a.c.get(ctx, "configmap", "longhorn-system", name, false)
 	if err != nil || text(cm, "metadata", "uid") != binding.PreparationUID {
 		return nativeRestoreTarget{}, hostMemoryReport{}, hold

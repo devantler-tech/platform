@@ -129,7 +129,7 @@ journal_held_worker() {
       else
         $journal.schema == 2 and $journal.version == null and $journal.temporarySelection == $selection and
         # Only a replacement receipt supersedes the receipt of a lost member.
-        (($journal.supersedes // "") != "") == $replacement and
+        (if $replacement then ($journal.supersedes | type == "string" and test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")) else $journal.supersedes == null end) and
         $journal.rawVolumeAbsent == true and ($journal.nativeEmptyDigest | test("^[0-9a-f]{64}$")) and
         ($journal.originalDisks | type == "object" and length == 0) and ($journal.ephemeralUUID | type == "string" and length > 0) and
         (($journal.phase == "evacuating" or $journal.phase == "draining") and $journal.originalBootID == $candidates[0].status.nodeInfo.bootID or $journal.phase == "reset-requested")

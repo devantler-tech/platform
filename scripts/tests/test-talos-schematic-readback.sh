@@ -314,6 +314,10 @@ for profile in host-v1 host-v2 temporary; do
       .metadata.name = $journal | .data.record |= (fromjson | .target = $worker | tojson)
     ' <<<"$base_record" >"$tmp_dir/journal.json"
     assert_rejected 'a replacement receipt that supersedes nothing'
+    jq --arg worker "$replacement_worker" --arg journal "$replacement_journal" '
+      .metadata.name = $journal | .data.record |= (fromjson | .target = $worker | .supersedes = 1 | tojson)
+    ' <<<"$base_record" >"$tmp_dir/journal.json"
+    assert_rejected 'a replacement receipt whose supersedes value is not a UID'
     export MOCK_JOURNAL_NAME="$journal_name"
     jq '.data.record |= (fromjson | .supersedes = "12345678-1234-4234-8234-000000000077" | tojson)' <<<"$base_record" >"$tmp_dir/journal.json"
     printf '%s\n' "$base_nodes" >"$tmp_dir/changed.json"

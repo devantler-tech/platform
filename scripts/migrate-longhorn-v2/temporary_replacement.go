@@ -54,6 +54,8 @@ type temporaryReplacement struct {
 	lost, replacement string
 	token             string
 	transport         http.RoundTripper
+	// rebind reads the recorded replacement again; nil uses replacementBinding.
+	rebind func(context.Context, replacementPlan, temporaryV2Binding) (temporaryV2Binding, error)
 }
 
 // replacementPlan is the intent read from the activation receipt: the lost
@@ -233,6 +235,15 @@ func (r temporaryReplacement) replacementRegistered(ctx context.Context, plan re
 func (r temporaryReplacement) claim(ctx context.Context, plan replacementPlan) (object, temporaryActivationRecord, error) {
 	record := plan.record
 	if plan.recorded {
+		// The recorded replacement must still be the same disk before any lost
+		// member's record is removed.
+		rebind := r.rebind
+		if rebind == nil {
+			rebind = r.replacementBinding
+		}
+		if _, err := rebind(ctx, plan, record.Targets[plan.selection]); err != nil {
+			return nil, temporaryActivationRecord{}, err
+		}
 		if record.OwnerRun == r.a.owner && record.Source == r.a.source {
 			return plan.activation, record, nil
 		}
@@ -402,7 +413,10 @@ func (r temporaryReplacement) awaitRedundancy(ctx context.Context, plan replacem
 		if err != nil {
 			return err
 		}
-		return verifyRedundancy(s)
+		if err = verifyRedundancy(s); err != nil {
+			return err
+		}
+		return verifyMembersHoldCopies(s, append(plan.survivorNames(), r.replacement))
 	})
 	if err != nil {
 		return fmt.Errorf("the replacement is registered and recorded, but not every volume has three healthy copies yet; "+

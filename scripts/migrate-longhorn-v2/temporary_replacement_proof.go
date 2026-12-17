@@ -23,6 +23,7 @@ func (r temporaryReplacement) verify(ctx context.Context, plan replacementPlan, 
 	if err != nil {
 		return inventory{}, err
 	}
+	s = withoutTerminatingLostRecords(s, r.lost)
 	if s.reserve, err = observedTemporaryReserve(ctx, r.a.c, &s); err != nil {
 		return inventory{}, err
 	}
@@ -40,6 +41,18 @@ func (r temporaryReplacement) verify(ctx context.Context, plan replacementPlan, 
 		return inventory{}, err
 	}
 	return s, nil
+}
+
+// withoutTerminatingLostRecords leaves out the lost member's own Longhorn node
+// and replicas once their deletion has begun, so a later dispatch can resume
+// the cleanup wait. Any other terminating record is still refused.
+func withoutTerminatingLostRecords(s inventory, lost string) inventory {
+	removed := func(o object, name string) bool {
+		return name == lost && value(o, "metadata", "deletionTimestamp") != nil
+	}
+	s.replicas = slices.DeleteFunc(slices.Clone(s.replicas), func(o object) bool { return removed(o, text(o, "spec", "nodeID")) })
+	s.storageNodes = slices.DeleteFunc(slices.Clone(s.storageNodes), func(o object) bool { return removed(o, text(o, "metadata", "name")) })
+	return s
 }
 
 // proveLoss requires the Kubernetes node to be gone under its name and its
@@ -66,9 +79,11 @@ func (r temporaryReplacement) proveLoss(ctx context.Context, plan replacementPla
 			return refused("its Longhorn node is ready or was replaced")
 		}
 	}
+	// Engines are never deleted, so any engine that still names the lost member,
+	// even a stopped one, stops the operation before its first write.
 	for _, e := range s.engines {
-		if text(e, "spec", "nodeID") == lost.Name && text(e, "status", "currentState") == "running" {
-			return refused("a Longhorn engine still runs there")
+		if text(e, "spec", "nodeID") == lost.Name {
+			return refused("a Longhorn engine still references it; its volume must be served elsewhere first")
 		}
 	}
 	for _, replica := range s.replicas {
@@ -213,6 +228,42 @@ func verifyExplainedDegradation(s inventory, lost string, survivors []string, re
 	return nil
 }
 
+// verifyMembersHoldCopies requires every V2 volume to keep a healthy copy on each
+// recorded member, so a third copy that Longhorn rebuilt on any other worker is
+// never reported as the replacement's.
+func verifyMembersHoldCopies(s inventory, members []string) error {
+	nodes, err := indexed(s.nodes)
+	if err != nil {
+		return err
+	}
+	storage, err := indexed(s.storageNodes)
+	if err != nil {
+		return err
+	}
+	for _, v := range s.volumes {
+		if text(v, "spec", "dataEngine") != "v2" {
+			continue
+		}
+		name, state := text(v, "metadata", "name"), text(v, "status", "state")
+		engine, modes, err := currentVolumeEngine(s, v, state, false)
+		if err != nil {
+			return err
+		}
+		held := map[string]bool{}
+		for _, replica := range s.replicas {
+			if text(replica, "spec", "volumeName") == name && healthyCopy(replica, v, engine, state, false, modes, nodes, storage) {
+				held[text(replica, "spec", "nodeID")] = true
+			}
+		}
+		for _, member := range members {
+			if !held[member] {
+				return errors.New("V2 volume " + name + " has no healthy copy on recorded member " + member)
+			}
+		}
+	}
+	return nil
+}
+
 // readProviderServerAbsent accepts only the provider's own not-found answer
 // for the recorded server. Any other or uncertain reply refuses.
 func readProviderServerAbsent(ctx context.Context, transport http.RoundTripper, token, providerID string) error {
@@ -265,14 +316,12 @@ func (r temporaryReplacement) removeLostMember(ctx context.Context, plan replace
 	if err != nil {
 		return err
 	}
-	for _, e := range s.engines {
-		if text(e, "spec", "nodeID") == r.lost {
-			return errors.New("a Longhorn engine still references the lost member; its volume must be served elsewhere first")
-		}
-	}
-	remove := func(plural string, o object) error {
+	remove := func(plural string, o object, terminal ...string) error {
 		if value(o, "metadata", "deletionTimestamp") != nil {
 			return nil
+		}
+		if terminal != nil && !slices.Contains(terminal, text(o, "status", "currentState")) {
+			return errors.New("a Longhorn " + plural + " record of the lost member has not stopped yet; the same confirmation resumes")
 		}
 		name := text(o, "metadata", "name")
 		if !kubeName.MatchString(name) || text(o, "metadata", "namespace") != "longhorn-system" {
@@ -287,7 +336,7 @@ func (r temporaryReplacement) removeLostMember(ctx context.Context, plan replace
 		if text(replica, "spec", "nodeID") != r.lost {
 			continue
 		}
-		if err = remove("replicas", replica); err != nil {
+		if err = remove("replicas", replica, "stopped", "error"); err != nil {
 			return err
 		}
 	}
@@ -311,10 +360,7 @@ func (r temporaryReplacement) removeLostMember(ctx context.Context, plan replace
 		if text(manager, "spec", "nodeID") != r.lost {
 			continue
 		}
-		if text(manager, "status", "currentState") == "running" {
-			return errors.New("an instance manager still reports running on the lost member")
-		}
-		if err = remove("instancemanagers", manager); err != nil {
+		if err = remove("instancemanagers", manager, "error", "stopped", "unknown"); err != nil {
 			return err
 		}
 	}

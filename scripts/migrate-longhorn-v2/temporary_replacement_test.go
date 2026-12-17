@@ -301,6 +301,52 @@ func TestExplainedDegradationAcceptsExactlyTheLostMembersCopies(t *testing.T) {
 	}
 }
 
+// A third copy counts only on the replacement, never on another worker.
+func TestRestoredCopiesMustSitOnTheRecordedMembers(t *testing.T) {
+	s := evacuatedFixture()
+	for _, objects := range [][]object{s.volumes, s.replicas, s.engines} {
+		for _, o := range objects {
+			valueObject(o, "spec")["dataEngine"] = "v2"
+		}
+	}
+	if err := verifyRedundancy(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyMembersHoldCopies(s, []string{"storage-1", "storage-2", "storage-3"}); err != nil {
+		t.Fatal(err)
+	}
+	if verifyMembersHoldCopies(s, []string{"replacement", "storage-2", "storage-3"}) == nil {
+		t.Fatal("three healthy copies were accepted without one on the replacement")
+	}
+}
+
+// Only the lost member's own records that are already being deleted are left
+// out, so a resumed run can wait for their removal.
+func TestTerminatingLostRecordsDoNotBlockAResumedCleanup(t *testing.T) {
+	s := degradedFixture()
+	deleting := func(o object) { o["metadata"].(object)["deletionTimestamp"] = "2026-12-17T23:00:00Z" }
+	for _, r := range s.replicas {
+		if text(r, "spec", "nodeID") == "storage-1" {
+			deleting(r)
+		}
+	}
+	for _, lh := range s.storageNodes {
+		if text(lh, "metadata", "name") == "storage-1" {
+			deleting(lh)
+		}
+	}
+	if verifyExplainedDegradation(s, "storage-1", degradedSurvivors, "") == nil {
+		t.Fatal("the fixture no longer exercises terminating records")
+	}
+	if err := verifyExplainedDegradation(withoutTerminatingLostRecords(s, "storage-1"), "storage-1", degradedSurvivors, ""); err != nil {
+		t.Fatal("terminating lost-member records blocked a resumed cleanup:", err)
+	}
+	deleting(s.replicas[slices.IndexFunc(s.replicas, func(r object) bool { return text(r, "spec", "nodeID") == "storage-2" })])
+	if verifyExplainedDegradation(withoutTerminatingLostRecords(s, "storage-1"), "storage-1", degradedSurvivors, "") == nil {
+		t.Fatal("a terminating survivor copy was accepted")
+	}
+}
+
 func TestExplainedDegradationRefusesAnyOtherLoss(t *testing.T) {
 	cases := map[string]func(*inventory){
 		"faulted volume": func(s *inventory) { valueObject(s.volumes[0], "status")["robustness"] = "faulted" },
@@ -407,10 +453,10 @@ func lossFixture() (temporaryActivationRecord, inventory) {
 	failed := resource("failed-replica")
 	failed["spec"] = object{"nodeID": lost.Name}
 	failed["status"] = object{"currentState": "error"}
-	stopped := resource("lost-engine")
-	stopped["spec"] = object{"nodeID": lost.Name}
-	stopped["status"] = object{"currentState": "stopped"}
-	s.replicas, s.engines = []object{failed}, []object{stopped}
+	served := resource("served-engine")
+	served["spec"] = object{"nodeID": record.Targets["temporary-v1-2"].Name}
+	served["status"] = object{"currentState": "running"}
+	s.replicas, s.engines = []object{failed}, []object{served}
 	return record, s
 }
 
@@ -458,8 +504,13 @@ func TestLossProofRequiresAbsenceEverywhereBeforeAnyWrite(t *testing.T) {
 			s.storageNodes[0]["metadata"].(object)["uid"] = "another-longhorn-node"
 			return r
 		},
-		"engine running": func(r temporaryReplacement, _ replacementKube, s *inventory) temporaryReplacement {
-			s.engines[0]["status"] = object{"currentState": "running"}
+		"engine running there": func(r temporaryReplacement, _ replacementKube, s *inventory) temporaryReplacement {
+			s.engines[0]["spec"] = object{"nodeID": replacementLost}
+			return r
+		},
+		"stopped engine still names it": func(r temporaryReplacement, _ replacementKube, s *inventory) temporaryReplacement {
+			s.engines[0]["spec"] = object{"nodeID": replacementLost}
+			s.engines[0]["status"] = object{"currentState": "stopped"}
 			return r
 		},
 		"replica running": func(r temporaryReplacement, _ replacementKube, s *inventory) temporaryReplacement {
@@ -571,6 +622,18 @@ func TestReplacementResumeAdoptsOnlyItsOwnOrAnEndedRecord(t *testing.T) {
 	plan, err := r.plan(t.Context())
 	if err != nil {
 		t.Fatal(err)
+	}
+	r.rebind = func(context.Context, replacementPlan, temporaryV2Binding) (temporaryV2Binding, error) {
+		return temporaryV2Binding{}, errTemporaryReplacement
+	}
+	if _, _, err = r.claim(t.Context(), plan); err == nil {
+		t.Fatal("a recorded replacement whose disk changed was resumed")
+	}
+	r.rebind = func(_ context.Context, _ replacementPlan, expected temporaryV2Binding) (temporaryV2Binding, error) {
+		if expected != record.Targets["temporary-v1-1"] {
+			return temporaryV2Binding{}, errTemporaryReplacement
+		}
+		return expected, nil
 	}
 	if _, resumed, err := r.claim(t.Context(), plan); err != nil || resumed.Version != 2 || resumed.Targets["temporary-v1-1"].Name != replacementNew {
 		t.Fatal("a run did not continue its own recorded replacement:", err)
