@@ -25,13 +25,13 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath \
        else test "$?" -eq 1; fi
 # The findings pipeline below must fail when any of its stages fails, not only the last one.
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-# Only these exact module records are accepted. GO-2025-3615 is the Kyverno v1.19.2 record with
+# Only this exact module record is accepted. GO-2025-3615 is the Kyverno v1.19.2 record with
 # the same adjudication and removal as scripts/tests/tenant-webapp-admission/.govulncheck-allow.txt
 # (platform#5154); Go corrected the ranges of GO-2026-5337 and GO-2026-5594 on 2026-11-23.
-# GO-2026-5932 names x/crypto/openpgp and has no fixed version; the symbol check above fails
-# the build if that package is ever compiled in. The list must match exactly: another
-# advisory fails the build, and so does an empty list, because that means the report was not read
-# or a record needs removing here.
+# The patch moves golang.org/x/crypto past the fix for GO-2026-5932 (x/crypto/openpgp), and the
+# symbol check above still fails the build if that package is ever compiled in. The list must
+# match exactly: another advisory fails the build, and so does an empty list, because that means
+# the report was not read or a record needs removing here.
 RUN GOBIN=/usr/local/bin go install golang.org/x/vuln/cmd/govulncheck@v1.8.0 \
     && timeout 600s govulncheck ./cmd/background-controller \
     && timeout 300s govulncheck -mode=binary -format json /out/background-controller > /tmp/binary-scan.json \
@@ -40,7 +40,7 @@ RUN GOBIN=/usr/local/bin go install golang.org/x/vuln/cmd/govulncheck@v1.8.0 \
     && grep -Eq '"pkgSymbols": *\[[^]]+\]' /tmp/binary-extract.json \
     && grep -Eo '"osv": *"[^"]+"' /tmp/binary-scan.json | grep -Eo 'GO-[0-9]+-[0-9]+' | sort -u > /tmp/binary-findings \
     && cat /tmp/binary-findings \
-    && test "$(tr '\n' ' ' < /tmp/binary-findings)" = 'GO-2025-3615 GO-2026-5932 '
+    && test "$(tr '\n' ' ' < /tmp/binary-findings)" = 'GO-2025-3615 '
 
 FROM reg.kyverno.io/kyverno/background-controller:v1.19.2@sha256:c46e124f21ef8a6bb4b48de57106808b1007edcd5ddd4ff7df5d23b9efa60ce2
 COPY --from=builder --chmod=0755 /out/background-controller /ko-app/background-controller

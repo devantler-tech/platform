@@ -24,7 +24,7 @@ concurrency:
 
 env:
   SOURCE_COMMIT: e63308f1e16c05cd009ac4864be6ec25c66b49be
-  PATCHED_SOURCE_TREE: 1dec8e0a41489602908cbd9dcb30fb384f572c62
+  PATCHED_SOURCE_TREE: 1cdd81f6b07450c0e7993bd98a41ea878ec9fd21
   IMAGE: ghcr.io/devantler-tech/platform-kyverno-background
   IMAGE_TAG: v1.19.2-downstream-cleanup.1-${{ github.sha }}
 
