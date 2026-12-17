@@ -159,7 +159,10 @@ assert_rejected 'an unready migration node'
 jq '(.items[] | select(.metadata.name == "autoscale-longhorn-v1-0123456789abcdef") | .metadata.name) = "autoscale-longhorn-v1-123456789abcdef"' \
   "$tmp_dir/nodes.json" >"$tmp_dir/changed.json"
 run_readback "$tmp_dir/changed.json" >/dev/null ||
-  { printf 'readback rejected a migration node with a 15-digit suffix\n' >&2; exit 1; }
+  {
+    printf 'readback rejected a migration node with a 15-digit suffix\n' >&2
+    exit 1
+  }
 
 jq '(.items[] | select(.metadata.name == "autoscale-longhorn-v1-0123456789abcdef") | .metadata.name) = "autoscale-longhorn-v1-0123456789abcdef0"' \
   "$tmp_dir/nodes.json" >"$tmp_dir/changed.json"
