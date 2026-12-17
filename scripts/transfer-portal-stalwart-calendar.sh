@@ -39,13 +39,11 @@ mail_identity() {
         and .metadata.labels["controller-revision-hash"] == $revision) |
       select([.metadata.ownerReferences[] | select(.controller == true) | [.kind, .name, .uid]]
         == [["StatefulSet", "private-mail", $owner]]) |
-      select([.spec.containers[] | select(.name == "private-mail") | .image] == [$image]) |
       select(any(.status.conditions[]; .type == "Ready" and .status == "True") and
         any(.status.initContainerStatuses[]; .name == "configure" and .state.terminated.exitCode == 0)) |
-      ([.status.containerStatuses[] | select(.name == "private-mail" and .ready and .state.running != null) |
-        select((.imageID // "" | ltrimstr("docker-pullable://")) == $image) | .containerID] |
-        select(length == 1) | first) as $container |
-      [.metadata.uid, $container] |
+      [.metadata.uid, ([.status.containerStatuses[] |
+        select(.name == "private-mail" and .ready and .state.running != null and .image == $image) | .containerID] |
+        select(length == 1) | first)] |
       select(all(.[]; type == "string" and length > 0)) | @tsv
     ' 2>/dev/null) || return 1
   printf '%s\t%s\n' "$controller" "$pod"
