@@ -280,9 +280,8 @@ expect 'absolute-resources-entry-resolves' 0 "$absentry" 'absolute-dns'
 
 # --- 13. A MULTI-DOCUMENT file resolves the namespace PER DOCUMENT -----------
 # `values` is read from every document in the file, but the namespace was taken from
-# the FIRST one. A file whose annotated document is not document 0 — the ordinary shape
-# of an operator bundle, and already the shape of cdi-operator.yaml and
-# kubevirt-operator.yaml in this repo — is then checked against the wrong namespace, or
+# the FIRST one. A file whose annotated document is not document 0, as in a multi-document
+# operator bundle, is then checked against the wrong namespace, or
 # against no namespace at all when document 0 states none. Both readings are wrong about
 # a file the guard reports as checked.
 #
