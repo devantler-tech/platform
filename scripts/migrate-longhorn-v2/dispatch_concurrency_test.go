@@ -140,6 +140,7 @@ const migrationDispatchFreshness = `set -euo pipefail
 if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ||
       "${LONGHORN_V2_OPERATION}" == observe-fleetdm-mysql-v2 ||
       "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ||
+      "${LONGHORN_V2_OPERATION}" == observe-absent-provider-metadata ||
       "${LONGHORN_V2_OPERATION}" == observe-retained-v2-capacity ||
       "${LONGHORN_V2_OPERATION}" =~ ^(retire-unstarted-v2-database-stream|observe-v2-database-stream-recovery|backup-v2-database-stream)$ ||
       "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ||
@@ -153,6 +154,8 @@ if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ||
     printf 'LONGHORN_RUNTIME_INVENTORY_SOURCE=BOUND sha=%s\n' "${source_sha}"
   elif [[ "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ]]; then
     printf 'LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+  elif [[ "${LONGHORN_V2_OPERATION}" == observe-absent-provider-metadata ]]; then
+    printf 'LONGHORN_ABSENT_PROVIDER_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
   elif [[ "${LONGHORN_V2_OPERATION}" == observe-retained-v2-capacity ]]; then
     printf 'LONGHORN_RETAINED_CAPACITY_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
   elif [[ "${LONGHORN_V2_OPERATION}" =~ ^(retire-unstarted-v2-database-stream|observe-v2-database-stream-recovery|backup-v2-database-stream)$ ]]; then
@@ -204,9 +207,15 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			if strings.TrimSpace(text(step, "run")) != migrationDispatchFreshness || text(step, "id") != "recovery-source" || text(step, "env", "GH_TOKEN") != "${{ github.token }}" {
 				return errors.New("the scoped operations must select a successor before the main freshness gate")
 			}
+		case "Verify the confirmed absent Hetzner storage metadata":
+			if !migrationDispatchMustSucceed(step) ||
+				text(step, "env", absentProviderObservationSource) != "${{ steps.recovery-source.outputs.sha }}" {
+				return errors.New("the absent-provider reader must use the source selected by the freshness gate")
+			}
 		case "Checkout reviewed source":
 			const history = "${{ (inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || " +
-				"inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'observe-retained-v2-capacity' || inputs.operation == 'release-fleetdm-mysql-v2-template' || " +
+				"inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'observe-absent-provider-metadata' || " +
+				"inputs.operation == 'observe-retained-v2-capacity' || inputs.operation == 'release-fleetdm-mysql-v2-template' || " +
 				"inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || " +
 				"inputs.operation == 'adopt-rustfs-v2' || inputs.operation == 'observe-rustfs-v2-replay' || " +
 				"inputs.operation == 'replay-rustfs-v2' || inputs.operation == 'recover-rustfs-v2-replay' || " +
@@ -427,6 +436,7 @@ func TestMigrationDispatchRejectsUnboundReadersAndReboundWriters(t *testing.T) {
 		"inventory-v1-runtime":           "retain-provider-source",
 		"observe-fleetdm-mysql-v2":       "resume-fleetdm-mysql-v2",
 		"observe-cnpg-proof-retirement":  "retire-cnpg-proof",
+		observeAbsentProviderOperation:   retireAbsentProviderOperation,
 		"observe-retained-v2-capacity":   "register-retained-v2-capacity",
 		"stage-rustfs-v2":                "migrate-fleetdm-mysql-v2",
 		"observe-rustfs-v2":              "migrate-rustfs-v2",
@@ -439,6 +449,13 @@ func TestMigrationDispatchRejectsUnboundReadersAndReboundWriters(t *testing.T) {
 		}
 	}
 	gate["run"] = migrationDispatchFreshness
+	absentSource := valueObject(migrationDispatchStep(t, prepare, "Verify the confirmed absent Hetzner storage metadata"), "env")
+	bound := absentSource[absentProviderObservationSource]
+	absentSource[absentProviderObservationSource] = "${{ github.sha }}"
+	if validateMigrationDispatchSourceSteps(workflow) == nil {
+		t.Fatal("the absent-provider reader was allowed to ignore the selected source")
+	}
+	absentSource[absentProviderObservationSource] = bound
 	artifact := migrationDispatchStep(t, prepare, "Authenticate the active production artifact for the selected source")
 	condition := artifact["if"]
 	artifact["if"] = "${{ inputs.operation == 'resume-fleetdm-mysql-v2' }}"

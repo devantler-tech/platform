@@ -4,6 +4,12 @@ kind: Kustomization
 # documents the storage transition and recovery procedure.
 resources:
   - server/
+  - secret-portal-booking-selection.enc.yaml
+configMapGenerator:
+  - name: private-mail-portal-booking-proof
+    namespace: private-mail
+    literals:
+      - portal-booking-proof-start=2026-01-19T02:00:00Z
 patches:
   - target:
       group: apps

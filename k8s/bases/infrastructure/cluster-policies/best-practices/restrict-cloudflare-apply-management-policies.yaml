@@ -1,0 +1,60 @@
+---
+# devantler-tech/cloudflare ADR 0003, decision 4: nothing in the Cloudflare
+# account is deleted by Crossplane. This guard holds that at admission before
+# the provider's token can write, so a source change cannot give a managed
+# resource the Delete management policy.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-cloudflare-apply-management-policies
+  annotations:
+    policies.kyverno.io/title: Restrict Cloudflare Management Policies
+    policies.kyverno.io/category: Crossplane
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Zone, DNSRecord, R2Bucket, AccountToken
+    policies.kyverno.io/minversion: 1.17.0
+    policies.kyverno.io/description: >-
+      Refuses source-applied Cloudflare resources whose management policies can
+      delete the Cloudflare object. Controller and operator identities remain
+      outside this admission-only guard.
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [cloudflare.m.crossplane.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources:
+          - zones
+          - zonesettings
+          - botmanagements
+          - dnsrecords
+          - r2buckets
+          - r2bucketlocks
+          - r2bucketlifecycles
+          - r2manageddomains
+          - accounttokens
+  matchConditions:
+    - name: cloudflare-source
+      expression: >-
+        request.namespace == 'cloudflare' &&
+        request.userInfo.username == 'system:serviceaccount:cloudflare:cloudflare'
+  variables:
+    # A missing, null or empty list is the CRD's "*" default, so it is refused.
+    - name: managementPolicies
+      expression: >-
+        has(object.spec) && has(object.spec.managementPolicies) &&
+        object.spec.managementPolicies != null && object.spec.managementPolicies.size() > 0
+        ? object.spec.managementPolicies : ['*']
+  validations:
+    # CEL membership compares literal strings; '*' is not a pattern here.
+    - expression: >-
+        !('*' in variables.managementPolicies) && !('Delete' in variables.managementPolicies)
+      message: >-
+        Cloudflare managed resources applied from devantler-tech/cloudflare may
+        not use Delete or "*" management policies (its ADR 0003); a missing,
+        null or empty list keeps the "*" default.
