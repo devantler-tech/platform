@@ -1,0 +1,16 @@
+# The administrator's organization, which FirstInstance names Devantler Tech
+# (helm-release-zitadel.yaml). Observed only: found by name, so no ZITADEL ID is
+# kept in Git, and referenced by the customer sign-in project (platform#7306).
+apiVersion: zitadel.m.crossplane.io/v1alpha1
+kind: Organization
+metadata:
+  name: devantler-tech
+  namespace: customer-identity
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ProviderConfig
+    name: zitadel
+  forProvider:
+    name: Devantler Tech

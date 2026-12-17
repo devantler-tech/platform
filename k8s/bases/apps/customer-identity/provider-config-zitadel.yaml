@@ -1,0 +1,25 @@
+# How Crossplane's ZITADEL provider (loafoe-provider-zitadel) reaches this
+# instance for the managed resources in this namespace (platform#7306).
+#
+# It signs in as the crossplane service account, whose token the setup CronJob
+# keeps in secret-crossplane-zitadel-token.yaml. That account holds only
+# IAM_OWNER_VIEWER while the resources here only observe.
+#
+# The provider derives its gRPC endpoint from the issuer (<host>:443), and
+# ZITADEL picks the instance by host, so it uses the public issuer through the
+# platform Gateway, which reaches ZITADEL over h2c. Crossplane's egress policy
+# admits that host.
+apiVersion: zitadel.crossplane.io/v1alpha1
+kind: ProviderConfig
+metadata:
+  name: zitadel
+  namespace: customer-identity
+spec:
+  url: https://accounts.devantler.tech
+  credentials:
+    source: Secret
+    authType: Token
+    token:
+      tokenSecretRef:
+        name: crossplane-zitadel-token
+        key: token

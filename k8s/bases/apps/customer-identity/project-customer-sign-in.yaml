@@ -1,0 +1,18 @@
+# The customer sign-in project that the setup CronJob reconciles
+# (cron-job-setup.yaml, project_name). Observed only, so Crossplane can be
+# compared with the CronJob before this duty moves over (platform#7306).
+apiVersion: zitadel.m.crossplane.io/v1alpha1
+kind: Project
+metadata:
+  name: customer-sign-in
+  namespace: customer-identity
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ProviderConfig
+    name: zitadel
+  forProvider:
+    name: Customer sign-in
+    organizationRef:
+      name: devantler-tech
