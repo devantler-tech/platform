@@ -80,7 +80,7 @@ spec:
 apiVersion: longhorn.io/v1beta2
 kind: Node
 metadata:
-  name: autoscale-longhorn-v1-fe83f9b4f6e73d6
+  name: autoscale-longhorn-v1-f00000000000004
   namespace: longhorn-system
   labels:
     storage.platform.devantler.tech/migration-enabled: "true"

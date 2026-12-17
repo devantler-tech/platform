@@ -19,9 +19,9 @@ func activationBindingFixture(selection, name string, ordinal int) ActivationBin
 func activationRecordFixture() ActivationRecord {
 	return ActivationRecord{Version: 1, Source: "1111111111111111111111111111111111111111", OwnerRun: "100", Completed: true,
 		Targets: map[string]ActivationBinding{
-			"temporary-v1-1": activationBindingFixture("temporary-v1-1", "autoscale-longhorn-v1-48cc0248100315b5", 1),
-			"temporary-v1-2": activationBindingFixture("temporary-v1-2", "autoscale-longhorn-v1-593d9e9b9f04c557", 2),
-			"temporary-v2-1": activationBindingFixture("temporary-v2-1", "autoscale-longhorn-v2-13a45a5e556b2239", 3),
+			"temporary-v1-1": activationBindingFixture("temporary-v1-1", "autoscale-longhorn-v1-4000000000000001", 1),
+			"temporary-v1-2": activationBindingFixture("temporary-v1-2", "autoscale-longhorn-v1-5000000000000002", 2),
+			"temporary-v2-1": activationBindingFixture("temporary-v2-1", "autoscale-longhorn-v2-1000000000000003", 3),
 		}}
 }
 
@@ -30,8 +30,8 @@ func activationRecordFixture() ActivationRecord {
 func replacedRecordFixture() ActivationRecord {
 	r := activationRecordFixture()
 	lost := r.Targets["temporary-v1-1"]
-	replacement := activationBindingFixture("temporary-v1-1", "autoscale-longhorn-v1-fe83f9b4f6e73d6", 4)
-	replacement.Preparation = "longhorn-v2-prepare-temporary-v1-1-fe83f9b4f6e73d6"
+	replacement := activationBindingFixture("temporary-v1-1", "autoscale-longhorn-v1-f00000000000004", 4)
+	replacement.Preparation = "longhorn-v2-prepare-temporary-v1-1-f00000000000004"
 	r.Targets = maps.Clone(r.Targets)
 	r.Targets["temporary-v1-1"] = replacement
 	r.Replaced = []ActivationReplacement{{Lost: lost, Replacement: replacement.Name, Source: r.Source, OwnerRun: r.OwnerRun}}
@@ -47,7 +47,7 @@ func TestVerifyNodeAcceptsTheAutoscalersUnpaddedSuffix(t *testing.T) {
 			"spec":   Object{"providerID": "hcloud://123"},
 			"status": Object{"nodeInfo": Object{"systemUUID": "hardware"}, "conditions": []any{Object{"type": "Ready", "status": "True"}}}}
 	}
-	for _, name := range []string{"autoscale-longhorn-v1-fe83f9b4f6e73d6", "autoscale-longhorn-v1-48cc0248100315b5", "autoscale-longhorn-v1-1"} {
+	for _, name := range []string{"autoscale-longhorn-v1-f00000000000004", "autoscale-longhorn-v1-4000000000000001", "autoscale-longhorn-v1-1"} {
 		if err := VerifyNode(node(name), pool); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -60,10 +60,10 @@ func TestVerifyNodeAcceptsTheAutoscalersUnpaddedSuffix(t *testing.T) {
 }
 
 func TestPreparationJournalNamesAReplacementReceiptBesideTheOriginal(t *testing.T) {
-	if got := PreparationJournal("temporary-v1-1", "autoscale-longhorn-v1-fe83f9b4f6e73d6", true); got != "longhorn-v2-prepare-temporary-v1-1-fe83f9b4f6e73d6" {
+	if got := PreparationJournal("temporary-v1-1", "autoscale-longhorn-v1-f00000000000004", true); got != "longhorn-v2-prepare-temporary-v1-1-f00000000000004" {
 		t.Fatal(got)
 	}
-	if got := PreparationJournal("temporary-v1-1", "autoscale-longhorn-v1-fe83f9b4f6e73d6", false); got != "longhorn-v2-prepare-temporary-v1-1" {
+	if got := PreparationJournal("temporary-v1-1", "autoscale-longhorn-v1-f00000000000004", false); got != "longhorn-v2-prepare-temporary-v1-1" {
 		t.Fatal(got)
 	}
 	b := replacedRecordFixture().Targets["temporary-v1-1"]
@@ -108,7 +108,7 @@ func TestActivationRecordRefusesAnUnchainedOrAmbiguousReplacement(t *testing.T) 
 		"unknown version":                 func(r *ActivationRecord) { r.Version = 3 },
 		"retained V2 slot replaced":       func(r *ActivationRecord) { r.Replaced[0].Lost.Selection = "temporary-v2-1" },
 		"replacement names the lost node": func(r *ActivationRecord) { r.Replaced[0].Replacement = r.Replaced[0].Lost.Name },
-		"replacement in the V2 pool":      func(r *ActivationRecord) { r.Replaced[0].Replacement = "autoscale-longhorn-v2-fe83f9b4f6e73d6" },
+		"replacement in the V2 pool":      func(r *ActivationRecord) { r.Replaced[0].Replacement = "autoscale-longhorn-v2-f00000000000004" },
 		"history names another member": func(r *ActivationRecord) {
 			r.Replaced[0].Replacement = "autoscale-longhorn-v1-abc"
 		},
@@ -124,11 +124,11 @@ func TestActivationRecordRefusesAnUnchainedOrAmbiguousReplacement(t *testing.T) 
 		},
 		"untouched member claims a receipt": func(r *ActivationRecord) {
 			b := r.Targets["temporary-v1-2"]
-			b.Preparation = "longhorn-v2-prepare-temporary-v1-2-593d9e9b9f04c557"
+			b.Preparation = "longhorn-v2-prepare-temporary-v1-2-5000000000000002"
 			r.Targets["temporary-v1-2"] = b
 		},
 		"first lost member claims a replacement receipt": func(r *ActivationRecord) {
-			r.Replaced[0].Lost.Preparation = "longhorn-v2-prepare-temporary-v1-1-48cc0248100315b5"
+			r.Replaced[0].Lost.Preparation = "longhorn-v2-prepare-temporary-v1-1-4000000000000001"
 		},
 		"replacement reuses the lost raw partition": func(r *ActivationRecord) {
 			b := r.Targets["temporary-v1-1"]
@@ -185,7 +185,7 @@ func TestRecordedAssignmentOnlyFollowsAReplacedRoster(t *testing.T) {
 		t.Fatal("an original roster stopped resolving by sorted name")
 	}
 	assignment := RecordedAssignment(replacedRecordFixture().Targets)
-	if len(assignment) != 3 || assignment["temporary-v1-1"] != "autoscale-longhorn-v1-fe83f9b4f6e73d6" || assignment["temporary-v1-2"] != "autoscale-longhorn-v1-593d9e9b9f04c557" {
+	if len(assignment) != 3 || assignment["temporary-v1-1"] != "autoscale-longhorn-v1-f00000000000004" || assignment["temporary-v1-2"] != "autoscale-longhorn-v1-5000000000000002" {
 		t.Fatalf("a replaced roster was not followed: %v", assignment)
 	}
 }

@@ -65,9 +65,9 @@ prefix='.policies[0].rules[0].values'
 run_case empty-owned-v2 pass '.'
 run_case permanent-worker skip "${prefix}.targetNode.metadata.labels[\"ksail.io/autoscaled\"]=\"false\""
 run_case fixed-migration-worker skip "${prefix}.targetNode.metadata.name=\"autoscale-longhorn-v2-0123456789abcdef\" | ${prefix}.storageNode.metadata.labels={\"storage.platform.devantler.tech/migration-enabled\":\"true\"}"
-run_case unpadded-migration-worker skip "${prefix}.targetNode.metadata.name=\"autoscale-longhorn-v1-fe83f9b4f6e73d6\" | ${prefix}.storageNode.metadata.labels={\"storage.platform.devantler.tech/migration-enabled\":\"true\"}"
+run_case unpadded-migration-worker skip "${prefix}.targetNode.metadata.name=\"autoscale-longhorn-v1-f00000000000004\" | ${prefix}.storageNode.metadata.labels={\"storage.platform.devantler.tech/migration-enabled\":\"true\"}"
 run_case overlong-migration-name fail "${prefix}.targetNode.metadata.name=\"autoscale-longhorn-v1-10123456789abcdef\" | ${prefix}.storageNode.metadata.labels={\"storage.platform.devantler.tech/migration-enabled\":\"true\"} | ${prefix}.replicas.resident=[{metadata:{uid:\"resident\"}}]"
-run_case unqualified-migration-name fail"${prefix}.targetNode.metadata.name=\"autoscale-longhorn-v2-0123456789abcdef\" | ${prefix}.replicas.resident=[{metadata:{uid:\"resident\"}}]"
+run_case unqualified-migration-name fail "${prefix}.targetNode.metadata.name=\"autoscale-longhorn-v2-0123456789abcdef\" | ${prefix}.replicas.resident=[{metadata:{uid:\"resident\"}}]"
 run_case unrelated-pod skip '.' '.metadata.name="csi-attacher-example"'
 run_case unrelated-namespace skip '.' '.metadata.namespace="other-namespace"'
 run_case uid-injected pass '.' 'del(.deleteOptions)' mutation

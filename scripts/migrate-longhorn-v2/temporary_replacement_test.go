@@ -19,10 +19,10 @@ import (
 )
 
 const (
-	replacementLost     = "autoscale-longhorn-v1-48cc0248100315b5"
-	replacementSurvivor = "autoscale-longhorn-v1-593d9e9b9f04c557"
-	replacementRetained = "autoscale-longhorn-v2-13a45a5e556b2239"
-	replacementNew      = "autoscale-longhorn-v1-fe83f9b4f6e73d6"
+	replacementLost     = "autoscale-longhorn-v1-4000000000000001"
+	replacementSurvivor = "autoscale-longhorn-v1-5000000000000002"
+	replacementRetained = "autoscale-longhorn-v2-1000000000000003"
+	replacementNew      = "autoscale-longhorn-v1-f00000000000004"
 	replacementConfirm  = "replace-lost-longhorn-v2-member:" + replacementLost + ":" + replacementNew
 )
 
@@ -50,7 +50,7 @@ func recordedReplacementFixture() temporaryActivationRecord {
 	r := replacementRecordFixture()
 	lost := r.Targets["temporary-v1-1"]
 	next := replacementBindingFixture("temporary-v1-1", replacementNew, 4)
-	next.Preparation = "longhorn-v2-prepare-temporary-v1-1-fe83f9b4f6e73d6"
+	next.Preparation = "longhorn-v2-prepare-temporary-v1-1-f00000000000004"
 	r.Targets = maps.Clone(r.Targets)
 	r.Targets["temporary-v1-1"] = next
 	r.Replaced = []temporaryActivationReplacement{{Lost: lost, Replacement: replacementNew, Source: r.Source, OwnerRun: r.OwnerRun}}
@@ -210,7 +210,7 @@ func TestTemporaryReplacementPlansOnlyARecordedMemberOrItsOwnRecordedReplacement
 	plan, err := r.plan(t.Context())
 	if err != nil || plan.recorded || plan.selection != "temporary-v1-1" || plan.lost.Name != replacementLost ||
 		!slices.Equal(plan.survivorNames(), []string{replacementSurvivor, replacementRetained}) ||
-		plan.journal != "longhorn-v2-prepare-temporary-v1-1-fe83f9b4f6e73d6" {
+		plan.journal != "longhorn-v2-prepare-temporary-v1-1-f00000000000004" {
 		t.Fatalf("a recorded loss was not planned: %+v %v", plan, err)
 	}
 	if got := plan.assignment(replacementNew); got["temporary-v1-1"] != replacementNew || got["temporary-v1-2"] != replacementSurvivor || got["temporary-v2-1"] != replacementRetained {
@@ -528,7 +528,7 @@ func TestAssignedSelectionFollowsTheRecordedReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	nodes := temporaryInventoryRoster()
-	replacement := migrationNodeFixture("v1", "fe83f9b4f6e73d6")
+	replacement := migrationNodeFixture("v1", "f00000000000004")
 	replacement["metadata"].(object)["uid"] = "node-replacement"
 	replacement["spec"].(object)["providerID"] = "hcloud://999"
 	replacement["status"].(object)["nodeInfo"].(object)["systemUUID"] = "hardware-replacement"

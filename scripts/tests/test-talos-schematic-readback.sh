@@ -155,7 +155,7 @@ jq '(.items[] | select(.metadata.name == "autoscale-longhorn-v1-0123456789abcdef
 assert_rejected 'an unready migration node'
 
 # The autoscaler's node suffix is unpadded hexadecimal of 1 to 16 digits.
-jq '(.items[] | select(.metadata.name == "autoscale-longhorn-v1-0123456789abcdef")).metadata.name = "autoscale-longhorn-v1-fe83f9b4f6e73d6"' \
+jq '(.items[] | select(.metadata.name == "autoscale-longhorn-v1-0123456789abcdef")).metadata.name = "autoscale-longhorn-v1-f00000000000004"' \
   "$tmp_dir/nodes.json" >"$tmp_dir/changed.json"
 run_readback "$tmp_dir/changed.json" >/dev/null || {
   printf 'readback refused a migration node with an unpadded name suffix\n' >&2

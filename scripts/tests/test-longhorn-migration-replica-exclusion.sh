@@ -29,7 +29,7 @@ jq -s -e '
   fenced("autoscale-longhorn-v1-10123456789abcdef") and
   allowed("autoscale-longhorn-v1-1123456789abcdef") and
   allowed("autoscale-longhorn-v2-2123456789abcdef") and
-  allowed("autoscale-longhorn-v1-fe83f9b4f6e73d6") and
+  allowed("autoscale-longhorn-v1-f00000000000004") and
   allowed("prod-worker-1")
 ' "$work/nodes.jsonl" >/dev/null || {
   echo 'replica exclusion did not distinguish protected migration capacity from ordinary compute' >&2
