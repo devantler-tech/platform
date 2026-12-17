@@ -3,6 +3,7 @@ package preparation_test
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -122,31 +123,69 @@ func TestDriftCheckDeclaresWhatTheSetupDeclares(t *testing.T) {
 	objects := render(t, productionInfrastructure)
 	pod, check := driftCheckPod(t, objects)
 	setup := mailContainer(t, objects, "initContainers", "configure")
-	if setup["command"] != nil {
-		t.Fatal("the setup's flags must all be arguments, where the check takes them from")
-	}
 	if args := sequence(t, setup["args"]); !reflect.DeepEqual(check["args"], args) {
 		t.Fatalf("the check must run with the setup's flags\n check: %v\n setup: %v", check["args"], args)
+	}
+	// Execute the initializer's wrapper against synthetic inputs and a recorder
+	// so it can only add the two bootstrap-only flags under the intended condition.
+	work := t.TempDir()
+	record := filepath.Join(work, "record")
+	if err := os.WriteFile(record, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(work, ".portal-booking-enrollment")
+	cmd := sequence(t, setup["command"])
+	if len(cmd) != 5 || cmd[0] != "/usr/bin/sh" || cmd[1] != "-eu" || cmd[2] != "-c" ||
+		cmd[4] != "configure-private-mail" {
+		t.Fatalf("the setup must run the booking enrollment wrapper: %v", cmd)
+	}
+	wrapper := strings.NewReplacer("/usr/local/bin/private-mail-bootstrap", record,
+		"/etc/private-mail/", work+"/", "/var/lib/stalwart/.portal-booking-enrollment", stage).Replace(cmd[3].(string))
+	want := "bootstrap\n"
+	args := []string{"-eu", "-c", wrapper, "configure-private-mail"}
+	for _, value := range sequence(t, setup["args"]) {
+		arg := value.(string)
+		want += arg + "\n"
+		args = append(args, arg)
+	}
+	// Missing inputs and a partial declaration must leave the shared flags alone.
+	run := func(expected string) {
+		t.Helper()
+		if output, err := exec.Command("/bin/sh", args...).CombinedOutput(); err != nil || string(output) != expected {
+			t.Fatalf("the wrapper ran with %q, want %q (%v)", output, expected, err)
+		}
+	}
+	run(want)
+	if err := os.WriteFile(filepath.Join(work, "portal-booking-source-calendar"), []byte("calendar"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(want)
+	if err := os.WriteFile(filepath.Join(work, "portal-booking-proof-start"), []byte("2026-01-02T15:04:05Z"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(want + "--portal-booking-availability\n--portal-booking-enrollment-dir=" + stage + "\n")
+	if staging, err := os.Lstat(stage); err != nil || !staging.IsDir() || staging.Mode().Perm() != 0o700 {
+		t.Fatal("the initializer must stage credentials in an owner-only directory")
 	}
 	// The server is found through its Service's environment variable: no DNS.
 	service := object(t, objects, "Service", "private-mail-management")
 	if mapping(t, service["metadata"])["namespace"] != "private-mail" || !reflect.DeepEqual(service["spec"], map[string]any{
 		"type": "ClusterIP", "selector": map[string]any{"app": "private-mail"},
-		"ports": []any{map[string]any{"name": "management", "port": 8080, "targetPort": "management"}},
+		"ports": []any{map[string]any{"name": "management", "port": 8080, "targetPort": "drift-proxy"}},
 	}) {
-		t.Fatalf("the management Service must lead to the server's management port, and only there: %v", service["spec"])
+		t.Fatalf("the management Service must lead to the private drift proxy: %v", service["spec"])
 	}
 	if !reflect.DeepEqual(check["command"], []any{
 		"/usr/local/bin/private-mail-bootstrap", "check", "--url=http://$(PRIVATE_MAIL_MANAGEMENT_SERVICE_HOST):8080", "--api-key",
 	}) || pod["enableServiceLinks"] != true {
 		t.Fatalf("the check must run the read-only subcommand against the management Service, got %v", check["command"])
 	}
-	for _, port := range sequence(t, mailContainer(t, objects, "containers", "private-mail")["ports"]) {
-		if named := mapping(t, port); named["name"] == "management" && named["containerPort"] == 8080 {
+	for _, port := range sequence(t, mailContainer(t, objects, "containers", "client-proxy")["ports"]) {
+		if named := mapping(t, port); named["name"] == "drift-proxy" && named["containerPort"] == 8082 {
 			return
 		}
 	}
-	t.Fatal("the server's management port is not 8080, which the network policy admits")
+	t.Fatal("the drift proxy must listen on the port the network policy admits")
 }
 
 // Another image would compare the server with another version's plan.
@@ -191,6 +230,7 @@ func TestDriftCheckHoldsOnlyItsFourInputs(t *testing.T) {
 
 	// Both commands read the same Secret entries for the inputs they compare.
 	setup := map[string]string{}
+	var proofName string
 	server := mapping(t, mapping(t, mapping(t, object(t, objects, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
 	for _, item := range sequence(t, server["volumes"]) {
 		volume := mapping(t, item)
@@ -198,16 +238,36 @@ func TestDriftCheckHoldsOnlyItsFourInputs(t *testing.T) {
 			continue
 		}
 		for _, source := range sequence(t, mapping(t, volume["projected"])["sources"]) {
-			secret := mapping(t, mapping(t, source)["secret"])
+			projection := mapping(t, source)
+			if configMap := projection["configMap"]; configMap != nil {
+				proof := mapping(t, configMap)
+				proofName = stringField(t, proof, "name")
+				items := []any{map[string]any{"key": "portal-booking-proof-start", "path": "portal-booking-proof-start"}}
+				if !strings.HasPrefix(proofName, "private-mail-portal-booking-proof-") || !reflect.DeepEqual(proof["items"], items) {
+					t.Fatal("setup must project only the fixed working-hours proof from its generated ConfigMap")
+				}
+				continue
+			}
+			secret := mapping(t, projection["secret"])
 			for _, value := range sequence(t, secret["items"]) {
 				entry := mapping(t, value)
 				setup[stringField(t, entry, "path")] = stringField(t, secret, "name") + "/" + stringField(t, entry, "key")
 			}
 		}
 	}
+	if proofName == "" {
+		t.Fatal("setup did not project the working-hours proof")
+	}
+	proof := object(t, objects, "ConfigMap", proofName)
+	if mapping(t, proof["metadata"])["namespace"] != "private-mail" ||
+		!reflect.DeepEqual(proof["data"], map[string]any{"portal-booking-proof-start": "2026-01-19T02:00:00Z"}) ||
+		setup["portal-booking-proof-start"] != "" {
+		t.Fatal("the proof must come from the dedicated mail ConfigMap")
+	}
 	for path, want := range map[string]string{
 		"settings.json":  "private-mail-settings/settings.json",
 		"relay-username": "private-mail-relay/username", "maintainer-aliases": "private-mail-aliases/aliases",
+		"portal-booking-source-calendar": "private-mail-portal-booking-selection/portal-booking-source-calendar",
 	} {
 		if setup[path] != want {
 			t.Fatalf("the setup reads %s from %q and the check from %q", path, setup[path], want)
@@ -247,38 +307,11 @@ func TestDriftCheckKeyUsesOneNamespacedStore(t *testing.T) {
 	}
 }
 
-func TestBookkeeperSandboxMailboxPublisherCanReachOpenBao(t *testing.T) {
-	const publisher = "bookkeeper-sandbox-mail-seed"
-	controllers := render(t, "k8s/providers/hetzner/infrastructure/controllers")
-	policy := object(t, controllers, "CiliumNetworkPolicy", "allow-"+publisher)
-	want := map[string]any{
-		"endpointSelector": map[string]any{"matchLabels": map[string]any{
-			"app.kubernetes.io/name":     "openbao",
-			"app.kubernetes.io/instance": "openbao",
-		}},
-		"ingress": []any{map[string]any{
-			"fromEndpoints": []any{map[string]any{"matchLabels": map[string]any{
-				"k8s:io.kubernetes.pod.namespace":         "private-mail",
-				"k8s:io.cilium.k8s.policy.serviceaccount": publisher,
-				"app.kubernetes.io/name":                  publisher,
-			}}},
-			"toPorts": []any{map[string]any{
-				"ports": []any{map[string]any{"port": "8200", "protocol": "TCP"}},
-			}},
-		}},
-	}
-	if mapping(t, policy["metadata"])["namespace"] != "openbao" || !reflect.DeepEqual(policy["spec"], want) {
-		t.Fatal("OpenBao ingress must allow only its API port from the sandbox mailbox publisher identity")
-	}
-}
-
-// Only the check's pods may reach the management port, and they may reach nothing
+// Only the check's pods may reach the private proxy, and they may reach nothing
 // else. The expected rules are whole, so that an added peer, port or rule, or a
 // dropped deny, is a failure.
 func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	const oidcEgress = "private-mail-oidc-egress"
-	const mailboxPublisher = "bookkeeper-sandbox-mail-seed"
-	const mailboxPublisherPolicy = "allow-" + mailboxPublisher
 	objects := render(t, productionInfrastructure)
 	policies := map[string]map[string]any{}
 	for _, item := range objects {
@@ -287,9 +320,9 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 			policies[stringField(t, metadata, "name")] = mapping(t, item["spec"])
 		}
 	}
-	if len(policies) != 5 || policies["private-mail"] == nil || policies[driftCheck] == nil ||
-		policies[oidcEgress] == nil || policies["private-mail-dex-relay"] == nil || policies[mailboxPublisherPolicy] == nil {
-		t.Fatalf("the mail namespace needs the server, drift check, Dex egress, Dex relay and sandbox publisher policies, got %d", len(policies))
+	if len(policies) != 4 || policies["private-mail"] == nil || policies[driftCheck] == nil ||
+		policies[oidcEgress] == nil || policies["private-mail-dex-relay"] == nil {
+		t.Fatalf("the mail namespace needs the server, drift check, Dex egress and Dex relay policies, got %d", len(policies))
 	}
 
 	tcp := func(ports ...string) any {
@@ -308,38 +341,6 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	notPods := []any{"world", "host", "remote-node", "kube-apiserver", "ingress", "health", "init", "unmanaged"}
 	otherNamespaces := map[string]any{"matchExpressions": notIn("k8s:io.kubernetes.pod.namespace", "private-mail")}
 	if want := map[string]any{
-		"endpointSelector": map[string]any{"matchLabels": map[string]any{
-			"app.kubernetes.io/name":                  mailboxPublisher,
-			"k8s:io.cilium.k8s.policy.serviceaccount": mailboxPublisher,
-		}},
-		"egress": []any{
-			map[string]any{
-				"toEndpoints": []any{map[string]any{"matchLabels": map[string]any{
-					"k8s:io.kubernetes.pod.namespace": "openbao",
-					"app.kubernetes.io/name":          "openbao",
-				}}},
-				"toPorts": tcp("8200"),
-			},
-			map[string]any{
-				"toEndpoints": []any{map[string]any{"matchLabels": map[string]any{
-					"k8s:io.kubernetes.pod.namespace": "kube-system",
-					"k8s-app":                         "kube-dns",
-				}}},
-				"toPorts": []any{map[string]any{
-					"ports": []any{
-						map[string]any{"port": "53", "protocol": "UDP"},
-						map[string]any{"port": "53", "protocol": "TCP"},
-					},
-					"rules": map[string]any{"dns": []any{map[string]any{
-						"matchName": "openbao-active.openbao.svc.cluster.local",
-					}}},
-				}},
-			},
-		},
-	}; !reflect.DeepEqual(policies[mailboxPublisherPolicy], want) {
-		t.Fatalf("the sandbox publisher policy must select only its identity and admit only its OpenBao connection and DNS lookup\n got: %v\nwant: %v", policies[mailboxPublisherPolicy], want)
-	}
-	if want := map[string]any{
 		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": "private-mail"}},
 		"egress": []any{
 			map[string]any{
@@ -355,13 +356,13 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 
 	if want := map[string]any{
 		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": driftCheck}},
-		"egress":           []any{map[string]any{"toEndpoints": pods("private-mail"), "toPorts": tcp("8080")}},
+		"egress":           []any{map[string]any{"toEndpoints": pods("private-mail"), "toPorts": tcp("8082")}},
 		"egressDeny": []any{
 			map[string]any{"toEntities": notPods},
 			map[string]any{"toEndpoints": []any{otherNamespaces}},
 		},
 	}; !reflect.DeepEqual(policies[driftCheck], want) {
-		t.Fatalf("the check may reach the management port and nothing else, not even DNS\n got: %v\nwant: %v", policies[driftCheck], want)
+		t.Fatalf("the check may reach only the private proxy\n got: %v\nwant: %v", policies[driftCheck], want)
 	}
 
 	server := policies["private-mail"]
@@ -370,22 +371,22 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	}
 	if want := append(webIngress("8081"),
 		map[string]any{"fromCIDR": []any{"10.0.1.250/32"}, "toPorts": tcp("1025", "1587", "1465", "1993")},
-		map[string]any{"fromEndpoints": pods(driftCheck), "toPorts": tcp("8080")},
+		map[string]any{"fromEndpoints": pods(driftCheck), "toPorts": tcp("8082")},
 	); !reflect.DeepEqual(server["ingress"], want) {
-		t.Fatalf("only the check's pods may reach the management port, and nothing else may be admitted\n got: %v\nwant: %v", server["ingress"], want)
+		t.Fatalf("only check pods may reach the private proxy\n got: %v\nwant: %v", server["ingress"], want)
 	}
 	// Without its denies the port is open to the node's own processes, which
 	// Cilium always admits, and to whatever a namespace-wide policy grants.
 	if want := []any{
-		map[string]any{"fromEntities": []any{"all"}, "toPorts": tcp("18080", "18081")},
-		map[string]any{"fromEntities": notPods, "toPorts": tcp("8080")},
+		map[string]any{"fromEntities": []any{"all"}, "toPorts": tcp("8080", "18080", "18081")},
+		map[string]any{"fromEntities": notPods, "toPorts": tcp("8082")},
 		map[string]any{"fromEndpoints": []any{
 			otherNamespaces,
 			map[string]any{
 				"matchLabels":      map[string]any{"k8s:io.kubernetes.pod.namespace": "private-mail"},
 				"matchExpressions": notIn("k8s:app", driftCheck),
 			},
-		}, "toPorts": tcp("8080")},
+		}, "toPorts": tcp("8082")},
 	}; !reflect.DeepEqual(server["ingressDeny"], want) {
 		t.Fatalf("every source but the check's pods must stay denied\n got: %v\nwant: %v", server["ingressDeny"], want)
 	}
