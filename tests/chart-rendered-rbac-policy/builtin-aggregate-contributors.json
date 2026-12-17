@@ -71,32 +71,6 @@
           ]
         }
       ]
-    },
-    "ClusterRole||kubevirt.io:operator": {
-      "aggregationRule": null,
-      "labels": [
-        "rbac.authorization.k8s.io/aggregate-to-admin=true"
-      ],
-      "rules": [
-        {
-          "apiGroups": [
-            "kubevirt.io"
-          ],
-          "resources": [
-            "kubevirts"
-          ],
-          "verbs": [
-            "create",
-            "delete",
-            "deletecollection",
-            "get",
-            "list",
-            "patch",
-            "update",
-            "watch"
-          ]
-        }
-      ]
     }
   },
   "ClusterRole||edit": {

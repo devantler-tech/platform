@@ -59,15 +59,17 @@ func TestAbsentProviderMetadataRequiresOneRetainedUnusedBinding(t *testing.T) {
 func TestAbsentProviderMetadataOnlyAuthorizesTheTwoFixedScopes(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	for _, tt := range []struct {
-		name, operation, confirmation, ref string
-		want                               bool
+		name, operation, confirmation, ref, verifiedSource string
+		want                                               bool
 	}{
-		{"fixed SPIRE reader", observeAbsentProviderOperation, observeAbsentProviderOperation + ":spire", "refs/heads/main", true},
-		{"fixed OpenBao writer", retireAbsentProviderOperation, retireAbsentProviderOperation + ":openbao:" + digest, "refs/heads/main", true},
-		{"unrelated archive", retireAbsentProviderOperation, retireAbsentProviderOperation + ":vault-snapshots-recovery:" + digest, "refs/heads/main", false},
-		{"observer cannot retire", retireAbsentProviderOperation, observeAbsentProviderOperation + ":spire", "refs/heads/main", false},
-		{"writer requires an exact digest", retireAbsentProviderOperation, retireAbsentProviderOperation + ":spire", "refs/heads/main", false},
-		{"branch workflow cannot authenticate", observeAbsentProviderOperation, observeAbsentProviderOperation + ":spire", "refs/heads/feature", false},
+		{"fixed SPIRE reader", observeAbsentProviderOperation, observeAbsentProviderOperation + ":spire", "refs/heads/main", strings.Repeat("c", 40), true},
+		{"reader without verified source", observeAbsentProviderOperation, observeAbsentProviderOperation + ":spire", "refs/heads/main", "", false},
+		{"fixed OpenBao writer", retireAbsentProviderOperation, retireAbsentProviderOperation + ":openbao:" + digest, "refs/heads/main", "", true},
+		{"writer cannot use the observer source", retireAbsentProviderOperation, retireAbsentProviderOperation + ":openbao:" + digest, "refs/heads/main", strings.Repeat("c", 40), false},
+		{"unrelated archive", retireAbsentProviderOperation, retireAbsentProviderOperation + ":vault-snapshots-recovery:" + digest, "refs/heads/main", "", false},
+		{"observer cannot retire", retireAbsentProviderOperation, observeAbsentProviderOperation + ":spire", "refs/heads/main", "", false},
+		{"writer requires an exact digest", retireAbsentProviderOperation, retireAbsentProviderOperation + ":spire", "refs/heads/main", "", false},
+		{"branch workflow cannot authenticate", observeAbsentProviderOperation, observeAbsentProviderOperation + ":spire", "refs/heads/feature", strings.Repeat("c", 40), false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			env := map[string]string{
@@ -76,6 +78,7 @@ func TestAbsentProviderMetadataOnlyAuthorizesTheTwoFixedScopes(t *testing.T) {
 				"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "devantler-tech/platform", "RUNNER_ENVIRONMENT": "github-hosted",
 				"GITHUB_WORKFLOW_REF": "devantler-tech/platform/.github/workflows/prepare-longhorn-v2-node.yaml@refs/heads/main",
 				"GITHUB_SHA":          strings.Repeat("b", 40), "GITHUB_RUN_ID": "12345678901",
+				absentProviderObservationSource: tt.verifiedSource,
 			}
 			_, got, err := authorizeAbsentProviderMetadata(func(key string) string { return env[key] }, tt.operation)
 			if (err == nil) != tt.want || tt.want && tt.operation == retireAbsentProviderOperation && got != digest {
