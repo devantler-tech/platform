@@ -85,9 +85,7 @@ stays quiet by design, exactly as the old Alertmanager did.
   archival failure is covered by the degraded-cluster check below, and the
   nightly Velero backup result and each database's daily base backup by their
   own daily checks, also below. The remaining **cert-expiry** check is not a Flux
-  resource, so it needs a scan-safe synthetic check (e.g. per-CronJob dead-man
-  pings like the heartbeat below, tied to the silent vault snapshot in #1970)
-  and is still TODO.
+  resource, so it needs a scan-safe synthetic check of its own and is still TODO.
 - **Degraded CNPG clusters alert on their own, not via the merge-queue gate.**
   A database losing a replica used to reach Slack only through the gate
   described above — as a *Flux* error naming a Kustomization, 20 minutes late,
@@ -158,18 +156,28 @@ stays quiet by design, exactly as the old Alertmanager did.
   processing agreement promises a daily check that each backup completed.
   `bases/infrastructure/controllers/coroot/cron-job-cnpg-backup-alert.yaml`
   runs daily at 08:00 UTC, after the 03:00-03:45 base backups, and reads every
-  CNPG `Cluster` that is configured to be backed up (a WAL-archiving plugin or a
-  Barman object store) together with its `Backup` objects. It alerts when the
+  CNPG `Cluster` that is backed up together with its `Backup` objects. A Cluster
+  counts as backed up when it has the Barman Cloud plugin (with or without
+  `isWALArchiver`), a Barman object store or a volume snapshot configured, a
+  `ScheduledBackup`, or any `Backup`. A **hibernated** database
+  (`cnpg.io/hibernation=on`) and a **replica** database without a
+  `ScheduledBackup` of its own are not judged, so neither alerts for as long as
+  it sits idle. It alerts when the
   newest completed backup is 26 hours old or older, when no backup has completed
   and the database is itself 26 hours old or older, and when the newest failed
   backup is newer than the newest completed one. A database younger than 26
   hours is left alone so that a new tenant is not reported before its first
   scheduled backup has had a day to run. No per-database configuration exists:
-  a new `Cluster` is covered as soon as it is configured to be backed up. It
+  a new `Cluster` is covered as soon as it is backed up in any of those ways. It
   posts to the same webhook as the other checks and repeats daily until a backup
-  completes. Its ClusterRole is limited to `list` on `clusters` and `backups` in
+  completes. Its ClusterRole is limited to `list` on `clusters`, `backups` and `scheduledbackups` in
   `postgresql.cnpg.io`, and `cronjob-failure-alert` reports a run of it that fails
   or stops finishing.
+  **Tenant repositories must schedule their database base backups before 06:00
+  UTC.** The check runs at 08:00 UTC and judges the newest backup then; a backup
+  still running or not yet taken is not seen, so the previous day's result
+  decides and a late schedule reads as a missed night. The test checks only the
+  ScheduledBackups in this repository.
 - **A reconcile CronJob that keeps failing, or stops finishing, alerts.**
   `umami/umami-provision-tenants`, which rotates Umami's default admin password
   to the managed one, retries on its own 15-minute schedule, so one

@@ -50,12 +50,12 @@ script_body="$(yq eval "${container_path}.command[2]" "$manifest")"
 [ -n "$script_body" ] && [ "$script_body" != null ] || fail 'could not extract the check script'
 env_value() { yq eval "${container_path}.env[] | select(.name == \"$1\") | .value" "$manifest"; }
 
-[ "$(yq eval -o=json -I=0 '.rules' "$cluster_role")" = '[{"apiGroups":["postgresql.cnpg.io"],"resources":["clusters","backups"],"verbs":["list"]}]' ] ||
-  fail 'the ClusterRole may only list CNPG clusters and backups'
+[ "$(yq eval -o=json -I=0 '.rules' "$cluster_role")" = '[{"apiGroups":["postgresql.cnpg.io"],"resources":["clusters","backups","scheduledbackups"],"verbs":["list"]}]' ] ||
+  fail 'the ClusterRole may only list CNPG clusters, backups and scheduled backups'
 [ "$(yq eval '.roleRef.kind' "$binding")" = ClusterRole ] || fail 'binding must reference the ClusterRole'
 [ "$(yq eval '.subjects | length' "$binding")" = 1 ] || fail 'binding must have exactly one subject'
 [ "$(yq eval '.subjects[0].name' "$binding")" = cnpg-backup-alert ] || fail 'binding must grant only the alert ServiceAccount'
-pass 'RBAC is list-only on CNPG clusters and backups'
+pass 'RBAC is list-only on CNPG clusters, backups and scheduled backups'
 
 for resource in service-account secret cluster-role cluster-role-binding cron-job; do
   grep -Fq -- "- ${resource}-cnpg-backup-alert.yaml" "$kustomization" ||
@@ -82,8 +82,11 @@ pass 'cronjob-failure-alert reports a failed or stalled check'
 [ "$(yq eval '.spec.timeZone' "$manifest")" = Etc/UTC ] || fail 'the check schedule must be in UTC, like the backup schedules'
 [ "$(env_value STALE_SECONDS)" = "$stale_seconds" ] || fail 'a missing daily backup must alert after 26 hours'
 # The check must run after every daily base backup has had time to finish. The
-# backups start 03:00-03:45 UTC; a ScheduledBackup that moves past 07:00 needs
-# the check to move with it.
+# backups start 03:00-03:45 UTC; a ScheduledBackup that moves past 06:00 needs
+# the check to move with it. This sees only the ScheduledBackups of this
+# repository: tenant repositories must schedule their base backups before 06:00
+# UTC too, or a backup still running at 08:00 is judged before it completes and
+# the previous day's result decides (the runbook says the same).
 schedules=0
 while IFS= read -r file; do
   while IFS= read -r cron; do
@@ -92,7 +95,7 @@ while IFS= read -r file; do
     case "$hour" in
       '' | *[!0-9]*) fail "ScheduledBackup in ${file#"${root_dir}"/} has a non-numeric hour: $cron" ;;
     esac
-    [ "$hour" -le 6 ] || fail "ScheduledBackup in ${file#"${root_dir}"/} runs at hour ${hour}: move the 08:00 check after it"
+    [ "$hour" -le 5 ] || fail "ScheduledBackup in ${file#"${root_dir}"/} runs at hour ${hour}, not before 06:00 UTC: move the 08:00 check after it"
   done < <(yq eval 'select(.kind == "ScheduledBackup") | .spec.schedule' "$file" | grep -v -e '^---$' -e '^$' || true)
 done < <(grep -rl 'kind: ScheduledBackup' "${root_dir}/k8s" --include='*.yaml' | sort)
 [ "$schedules" -ge 4 ] || fail 'found too few ScheduledBackups to check the 08:00 time against'
@@ -119,15 +122,21 @@ readonly day=86400
 iso() { jq -rn --argjson t "$1" '$t | todateiso8601'; }
 
 # cluster namespace name seconds-old [archiver: plugin|store|none|disabled]
-cluster() {
-  local ns=$1 name=$2 age=$3 kind=${4-plugin}
+cluster() { # ns name age [kind] [jq-filter applied to the Cluster]
+  local ns=$1 name=$2 age=$3 kind=${4-plugin} extra=${5-.}
   jq -cn --arg ns "$ns" --arg name "$name" --arg created "$(iso "$((now_epoch - age))")" --arg kind "$kind" '
     {metadata: {namespace: $ns, name: $name, creationTimestamp: $created},
      spec: ({instances: 3}
        + (if $kind == "plugin" then {plugins: [{name: "barman-cloud.cloudnative-pg.io", isWALArchiver: true}]}
           elif $kind == "disabled" then {plugins: [{name: "barman-cloud.cloudnative-pg.io", isWALArchiver: true, enabled: false}]}
+          elif $kind == "plugin-no-archiver" then {plugins: [{name: "barman-cloud.cloudnative-pg.io"}]}
           elif $kind == "store" then {backup: {barmanObjectStore: {destinationPath: "s3://example"}}}
-          else {} end))}'
+          elif $kind == "snapshot" then {backup: {volumeSnapshot: {className: "example"}}}
+          else {} end))}' | jq -c "$extra"
+}
+
+sched() { # ns cluster name
+  jq -cn --arg ns "$1" --arg cl "$2" --arg name "$3" '{metadata: {namespace: $ns, name: $name}, spec: {cluster: {name: $cl}, schedule: "0 0 3 * * *"}}'
 }
 
 # backup namespace cluster name phase seconds-ago-it-stopped
@@ -152,8 +161,10 @@ setup_scenario() {
   printf '%s' "$webhook" >"${dir}/webhook/url"
   printf 200 >"${dir}/clusters.code"
   printf 200 >"${dir}/backups.code"
+  printf 200 >"${dir}/scheduledbackups.code"
   printf '%s' '{"items":[]}' >"${dir}/clusters.body"
   printf '%s' '{"items":[]}' >"${dir}/backups.body"
+  printf '%s' '{"items":[]}' >"${dir}/scheduledbackups.body"
   cat >"${dir}/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 set -uo pipefail
@@ -169,6 +180,7 @@ for arg in "$@"; do
 done
 if [ -n "$out" ]; then
   case "$url" in
+    */scheduledbackups) which=scheduledbackups ;;
     */clusters) which=clusters ;;
     */backups) which=backups ;;
     *) exit 7 ;;
@@ -267,8 +279,8 @@ for shell in bash sh; do
   cluster umami umami-db "$old" | list >"${dir}/clusters.body"
   backup umami umami-db umami-db-daily-0 completed "$(hours 29)" | list >"${dir}/backups.body"
   expect_alert "$dir" "$shell" 'a database with no backup for 29 hours alerts' \
-    '*CloudNativePG daily base backup not confirmed*' '`umami/umami-db` has no completed base backup in the last 29 hours' \
-    '`umami-db-daily-0`'
+    '*CloudNativePG daily base backup not confirmed*' '`umami/umami-db` has no completed base backup in the last 26 hours' \
+    '`umami-db-daily-0`, finished 29 hours ago'
 
   # The boundary is inclusive: exactly 26 hours alerts, one second younger does not.
   dir="$(setup_scenario "boundary-${shell}" "$real_webhook")"
@@ -360,6 +372,45 @@ for shell in bash sh; do
   } | list >"${dir}/clusters.body"
   expect_quiet "$dir" "$shell" 'a database that is not configured to be backed up stays quiet'
   grep -Fq 'Checked 0 backed-up CNPG cluster(s)' "${dir}/stdout" || fail "an unconfigured cluster was counted (${shell})"
+
+  # A database is judged however its backups are declared. Each of these has no
+  # completed backup and is old enough to alert.
+  for shape in plugin-no-archiver snapshot; do
+    dir="$(setup_scenario "shape-${shape}-${shell}" "$real_webhook")"
+    cluster tenant tenant-db "$((3 * day))" "$shape" | list >"${dir}/clusters.body"
+    expect_alert "$dir" "$shell" "a database with ${shape} backups is judged" '`tenant/tenant-db` has no completed base backup'
+  done
+  dir="$(setup_scenario "shape-scheduled-${shell}" "$real_webhook")"
+  cluster tenant tenant-db "$((3 * day))" none | list >"${dir}/clusters.body"
+  sched tenant tenant-db tenant-db-daily | list >"${dir}/scheduledbackups.body"
+  expect_alert "$dir" "$shell" 'a database with only a ScheduledBackup is judged' '`tenant/tenant-db` has no completed base backup'
+  dir="$(setup_scenario "shape-backup-object-${shell}" "$real_webhook")"
+  cluster tenant tenant-db "$((3 * day))" none | list >"${dir}/clusters.body"
+  backup tenant tenant-db tenant-db-manual failed 600 | list >"${dir}/backups.body"
+  expect_alert "$dir" "$shell" 'a database with only a Backup object is judged' '`tenant/tenant-db` base backup `tenant-db-manual` failed'
+  dir="$(setup_scenario "schedule-other-${shell}" "$real_webhook")"
+  cluster tenant tenant-db "$((3 * day))" none | list >"${dir}/clusters.body"
+  sched other tenant-db tenant-db-daily | list >"${dir}/scheduledbackups.body"
+  expect_quiet "$dir" "$shell" "another namespace's ScheduledBackup does not make a database judged"
+
+  # Nothing to back up: a hibernated database, and a replica backed up at its
+  # source. Each would alert forever otherwise.
+  dir="$(setup_scenario "hibernated-${shell}" "$real_webhook")"
+  cluster tenant tenant-db "$((3 * day))" plugin '.metadata.annotations = {"cnpg.io/hibernation": "on"}' | list >"${dir}/clusters.body"
+  expect_quiet "$dir" "$shell" 'a hibernated database is not judged'
+  dir="$(setup_scenario "hibernation-off-${shell}" "$real_webhook")"
+  cluster tenant tenant-db "$((3 * day))" plugin '.metadata.annotations = {"cnpg.io/hibernation": "off"}' | list >"${dir}/clusters.body"
+  expect_alert "$dir" "$shell" 'a database with hibernation off is judged' '`tenant/tenant-db` has no completed base backup'
+  dir="$(setup_scenario "replica-${shell}" "$real_webhook")"
+  cluster tenant tenant-db "$((3 * day))" plugin '.spec.replica = {enabled: true}' | list >"${dir}/clusters.body"
+  expect_quiet "$dir" "$shell" 'a replica database without its own ScheduledBackup is not judged'
+  dir="$(setup_scenario "replica-scheduled-${shell}" "$real_webhook")"
+  cluster tenant tenant-db "$((3 * day))" plugin '.spec.replica = {enabled: true}' | list >"${dir}/clusters.body"
+  sched tenant tenant-db tenant-db-daily | list >"${dir}/scheduledbackups.body"
+  expect_alert "$dir" "$shell" 'a replica database with its own ScheduledBackup is judged' '`tenant/tenant-db` has no completed base backup'
+  dir="$(setup_scenario "replica-off-${shell}" "$real_webhook")"
+  cluster tenant tenant-db "$((3 * day))" plugin '.spec.replica = {enabled: false}' | list >"${dir}/clusters.body"
+  expect_alert "$dir" "$shell" 'a database with replica mode off is judged' '`tenant/tenant-db` has no completed base backup'
 
   # Several databases: only the broken one is named.
   dir="$(setup_scenario "mixed-${shell}" "$real_webhook")"
