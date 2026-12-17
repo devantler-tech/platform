@@ -1,0 +1,40 @@
+# Example for a dedicated recovery gateway. Replace the sample interfaces,
+# addresses and provider API allowlist with the approved incident values.
+define wireguard_interface = "wg-recovery"
+define private = "ens10"
+define uplink = "eth0"
+define runner = 10.76.0.1
+define caller = 10.76.0.3
+define runner_egress = 198.51.100.1
+define caller_egress = 198.51.100.3
+define wireguard_port = 51820
+define gateway = 10.77.0.5
+define nodes = 10.77.0.0/24
+define provider_api = 203.0.113.70
+
+table inet platform_recovery_gateway {
+  counter denied_wireguard {}
+
+  chain input {
+    type filter hook input priority filter; policy accept;
+    iifname $uplink ip saddr { $runner_egress, $caller_egress } udp dport $wireguard_port accept
+    udp dport $wireguard_port counter name denied_wireguard drop
+  }
+
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+    ct state invalid drop
+    ct state established,related accept
+    iifname $wireguard_interface oifname $wireguard_interface ip saddr $caller ip daddr $runner tcp dport 2222 accept
+    iifname $wireguard_interface oifname $private ip saddr $runner ip daddr $nodes tcp dport { 50000, 6443 } accept
+    iifname $private oifname $wireguard_interface ip saddr $nodes ip daddr $runner tcp dport { 53, 443 } accept
+    iifname $private oifname $wireguard_interface ip saddr $nodes ip daddr $runner udp dport { 53, 123 } accept
+    iifname $private oifname $uplink ip saddr $nodes ip daddr $provider_api tcp dport 443 accept
+  }
+
+  chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+    iifname $wireguard_interface oifname $private ip saddr $runner ip daddr $nodes tcp dport { 50000, 6443 } snat ip to $gateway
+    iifname $private oifname $uplink ip saddr $nodes ip daddr $provider_api tcp dport 443 masquerade
+  }
+}

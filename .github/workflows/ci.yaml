@@ -178,6 +178,7 @@ jobs:
       pull-requests: read # detect changed files
     outputs:
       k8s: ${{ steps.filter.outputs.k8s }}
+      recovery_transport: ${{ steps.filter.outputs.recovery_transport }}
       bridge_validation: ${{ steps.filter.outputs.bridge_validation }}
       talos: ${{ steps.filter.outputs.talos }}
       queue_receipt: ${{ steps.queue-receipt.outputs.receipt }}
@@ -681,6 +682,61 @@ jobs:
               - 'scripts/tests/test-coroot-reservation-refresh.sh'
               - 'scripts/tests/test-velero-maintenance-oom-alert.sh'
               - 'scripts/tests/test-velero-backup-result-alert.sh'
+              - 'scripts/recovery-capsule.sh'
+              - 'scripts/collect-recovery-source.sh'
+              - 'scripts/recovery-source.jq'
+              - 'scripts/tests/test-collect-recovery-source.sh'
+              - 'scripts/tests/prepare-recovery-source-rehearsal.sh'
+              - 'scripts/tests/manage-recovery-source-rehearsal.sh'
+              - 'scripts/tests/test-manage-recovery-source-rehearsal.sh'
+              - 'scripts/tests/fixtures/recovery-source/**'
+              - 'scripts/acquire-recovery-archive.sh'
+              - 'scripts/publish-recovery-archive.sh'
+              - 'scripts/recovery-archive-aws.shlib'
+              - 'scripts/recovery-archive.jq'
+              - 'scripts/tests/test-acquire-recovery-archive.sh'
+              - 'scripts/tests/test-publish-recovery-archive.sh'
+              - 'scripts/tests/fixtures/recovery-archive/**'
+              - 'scripts/recovery-request.sh'
+              - 'scripts/recovery-runner-kit.sh'
+              - 'scripts/dispatch-recovery.sh'
+              - 'docs/dr/examples/independent-recovery/**'
+              - 'scripts/tests/test-recovery-runner-transport.sh'
+              - 'scripts/tests/test-recovery-runner-kit.sh'
+              - 'scripts/tests/test-recovery-gateway.sh'
+              - 'scripts/recovery-execute.sh'
+              - 'scripts/run-private-recovery-workloads.sh'
+              - 'scripts/render-private-recovery-rbac.sh'
+              - 'scripts/private-recovery-boundary.json'
+              - 'scripts/validate-private-recovery-workloads.jq'
+              - 'scripts/bootstrap-recovery-target.sh'
+              - 'scripts/verify-recovery-seed-disk.sh'
+              - 'scripts/issue-recovery-target-credentials.sh'
+              - 'scripts/recovery-kubeconfig.sh'
+              - 'scripts/render-recovery-ksail.sh'
+              - 'scripts/recovery-local-storage.sh'
+              - 'scripts/recovery-local-storage.jq'
+              - 'scripts/stage-recovery-images.sh'
+              - 'scripts/recovery-image-import/**'
+              - 'scripts/restore-recovery-mail.sh'
+              - 'scripts/verify-staged-recovery-mail.sh'
+              - 'scripts/render-recovery-flux.sh'
+              - 'scripts/stage-recovery-flux.sh'
+              - 'scripts/stage-recovery-mirror.sh'
+              - 'scripts/recovery-boot-mirror.sh'
+              - 'scripts/tests/test-recovery-boot-mirror.sh'
+              - 'scripts/stage-recovery-openbao.sh'
+              - 'scripts/stage-recovery-mail.sh'
+              - 'scripts/package-recovery-flux.sh'
+              - 'scripts/tests/test-openbao-staged-snapshot.sh'
+              - 'scripts/tests/test-recovery-capsule.sh'
+              - 'scripts/tests/test-recovery-execute.sh'
+              - 'scripts/tests/test-bootstrap-recovery-target.sh'
+              - 'scripts/tests/test-recovery-local-storage.sh'
+              - 'scripts/tests/fixtures/recovery-target/**'
+              - 'scripts/tests/fixtures/recovery-flux/**'
+              - 'scripts/tests/test-restore-recovery-mail.sh'
+              - 'scripts/tests/seed-synthetic-recovery-mail.sh'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               # That test also asserts the alerting runbook points at the alert's
               # manifest, so a runbook-only edit must still run it.
@@ -815,6 +871,14 @@ jobs:
               # push-to-main gate: TestAuthorizationGateRunsOnPushToMain guards it,
               # and that test only runs when this filter matches.
               - '.github/workflows/validate-main.yaml'
+            recovery_transport:
+              - '.github/workflows/ci.yaml'
+              - 'docs/dr/examples/independent-recovery/**'
+              - 'scripts/recovery-request.sh'
+              - 'scripts/recovery-runner-kit.sh'
+              - 'scripts/tests/test-recovery-runner-kit.sh'
+              - 'scripts/tests/test-recovery-runner-transport.sh'
+              - 'scripts/tests/test-recovery-gateway.sh'
             bridge_validation:
               - 'scripts/run-ksail-prod.sh'
               - 'scripts/use-prod-stable-api-endpoint.sh'
@@ -2225,6 +2289,67 @@ jobs:
         run: |
           shellcheck -x scripts/open-openbao-unseal-copy.sh scripts/tests/test-open-openbao-unseal-copy.sh
           bash scripts/tests/test-open-openbao-unseal-copy.sh
+
+      - name: 🔐 Validate independent recovery generation
+        if: needs.changes.outputs.k8s == 'true'
+        env:
+          RECOVERY_TRANSPORT_CHANGED: ${{ needs.changes.outputs.recovery_transport }}
+        run: |
+          shellcheck scripts/recovery-capsule.sh scripts/recovery-request.sh scripts/dispatch-recovery.sh \
+            scripts/collect-recovery-source.sh scripts/tests/test-collect-recovery-source.sh \
+            scripts/tests/prepare-recovery-source-rehearsal.sh scripts/tests/fixtures/recovery-source/{aws,kopia} \
+            scripts/tests/manage-recovery-source-rehearsal.sh scripts/tests/test-manage-recovery-source-rehearsal.sh \
+            scripts/acquire-recovery-archive.sh scripts/publish-recovery-archive.sh scripts/recovery-archive-aws.shlib \
+            scripts/tests/test-acquire-recovery-archive.sh scripts/tests/test-publish-recovery-archive.sh \
+            scripts/tests/fixtures/recovery-archive/{aws,reader-aws,session.shlib} \
+            docs/dr/examples/independent-recovery/{agent-session,issue-trigger-certificate,runner-session}.sh \
+            scripts/tests/test-recovery-runner-transport.sh scripts/tests/test-recovery-gateway.sh \
+            scripts/recovery-runner-kit.sh scripts/tests/test-recovery-runner-kit.sh \
+            scripts/recovery-execute.sh scripts/render-recovery-flux.sh \
+            scripts/run-private-recovery-workloads.sh scripts/render-private-recovery-rbac.sh \
+            scripts/stage-recovery-images.sh scripts/stage-recovery-mirror.sh scripts/recovery-boot-mirror.sh scripts/tests/test-recovery-boot-mirror.sh \
+            scripts/stage-recovery-flux.sh scripts/stage-recovery-openbao.sh scripts/stage-recovery-mail.sh scripts/package-recovery-flux.sh \
+            scripts/tests/fixtures/recovery-flux/{kubectl,openbao-backup-recovery} \
+            scripts/bootstrap-recovery-target.sh scripts/verify-recovery-seed-disk.sh \
+            scripts/render-recovery-ksail.sh scripts/tests/test-bootstrap-recovery-target.sh \
+            scripts/recovery-local-storage.sh scripts/tests/test-recovery-local-storage.sh \
+            scripts/issue-recovery-target-credentials.sh scripts/recovery-kubeconfig.sh \
+            scripts/tests/fixtures/recovery-target/{hcloud,ksail,kubectl,verify-recovery-target} \
+            scripts/restore-recovery-mail.sh scripts/verify-staged-recovery-mail.sh scripts/tests/test-restore-recovery-mail.sh \
+            scripts/tests/seed-synthetic-recovery-mail.sh \
+            scripts/tests/test-recovery-capsule.sh scripts/tests/test-recovery-execute.sh scripts/tests/test-openbao-staged-snapshot.sh
+          bash scripts/tests/test-recovery-boot-mirror.sh
+          # This suite uses synthetic credentials and mocked provider commands.
+          # Exercise both kernel guard outcomes in a private mount namespace.
+          fixture=$(mktemp -d)
+          trap 'rm -rf -- "$fixture"' EXIT
+          bash scripts/tests/test-recovery-runner-kit.sh "$fixture/runner-kit"
+          if [[ "$RECOVERY_TRANSPORT_CHANGED" != false ]]; then
+            sudo -n apt-get update -qq
+            sudo -n apt-get install -y --no-install-recommends wireguard-tools nftables openssh-server netcat-openbsd
+            sudo -n env "RECOVERY_TEST_RUNTIME_ROOT=$fixture/runner-kit" RECOVERY_TEST_NETCAT=/usr/bin/nc.openbsd \
+              bash scripts/tests/test-recovery-gateway.sh
+          else
+            RECOVERY_TEST_RUNTIME_ROOT="$fixture/runner-kit" bash scripts/tests/test-recovery-runner-transport.sh
+          fi
+          printf 'Filename Type Size Used Priority\n' >"$fixture/swaps"
+          printf '|/synthetic-recovery-collector\n' >"$fixture/core-pattern"
+          sudo -n unshare --mount --propagation private /bin/bash -s -- "$fixture" "$(id -un)" "$PATH" <<'LINUX_FIXTURE'
+          set -euo pipefail
+          mount --bind "$1/swaps" /proc/swaps
+          mount --bind "$1/core-pattern" /proc/sys/kernel/core_pattern
+          rehearsal() {
+            runuser --user "$2" -- env "PATH=$3" "RECOVERY_TEST_RUNTIME_ROOT=$1/runner-kit" \
+              RECOVERY_RENDER_TEST=1 RECOVERY_BOOTSTRAP_TEST=1 \
+              bash scripts/tests/test-recovery-capsule.sh
+          }
+          rehearsal "$@"
+          printf 'core.%%p\n' >"$1/core-pattern"
+          rehearsal "$@"
+          runuser --user "$2" -- env "PATH=$3" bash scripts/tests/test-collect-recovery-source.sh
+          runuser --user "$2" -- env "PATH=$3" bash scripts/tests/test-manage-recovery-source-rehearsal.sh
+          LINUX_FIXTURE
+          bash scripts/tests/test-openbao-staged-snapshot.sh
 
       - name: 🔐 Validate the rebuild's snapshot bucket credential seed
         if: needs.changes.outputs.k8s == 'true'

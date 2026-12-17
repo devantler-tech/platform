@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/../provider"
+[[ "$HCLOUD_TOKEN" == "$(printf '%064d' 0)" && ! -v KUBECONFIG && ! -v TALOSCONFIG ]]
+printf '%s\n' call >>"$fixture/reads"
+case "$*" in
+  *' network describe 12344 --output json')
+    id=12344
+    [[ ! -e "$fixture/wrong-network" ]] || id=100
+    jq -nc --argjson id "$id" '{
+      id:$id,name:"dr-fixture-network",ip_range:"10.77.0.0/24",load_balancers:[],expose_routes_to_vswitch:false,
+      subnets:[{ip_range:"10.77.0.0/24",type:"cloud",network_zone:"eu-central"}],
+      routes:[{destination:"0.0.0.0/0",gateway:"10.77.0.5"}]}'
+    ;;
+  *' image describe 15780 --output json')
+    protected=true
+    [[ ! -e "$fixture/unprotected-image" ]] || protected=false
+    version=$(jq -er '.spec.cluster.talos.version' ksail.yaml)
+    schematic=$(jq -er '.spec.cluster.talos.schematicId[0:63]' ksail.yaml)
+    jq -nc --argjson protected "$protected" --arg version "$version" --arg schematic "$schematic" '
+      {id:15780,type:"snapshot",status:"available",architecture:"x86",protection:{delete:$protected},
+       labels:{"ksail.io/talos-version":$version,"ksail.io/talos-schematic":$schematic,"ksail.io/cluster":"dr-fixture"}}'
+    ;;
+  *' server list --selector ksail.owned=true,ksail.cluster.name=dr-fixture --output json')
+    if [[ -e "$fixture/created" ]]; then
+      public=false wrong_endpoint=false wrong_label=false duplicate_id=false
+      control_plane_type=$(jq -er '.spec.provider.hetzner.controlPlaneServerType' ksail.yaml)
+      worker_type=$(jq -er '.spec.provider.hetzner.workerServerType' ksail.yaml)
+      [[ ! -e "$fixture/wrong-shape" ]] || worker_type=cpx52
+      count=6
+      [[ ! -e "$fixture/public-attachment" ]] || public=true
+      [[ ! -e "$fixture/wrong-endpoint" ]] || wrong_endpoint=true
+      [[ ! -e "$fixture/wrong-label" ]] || wrong_label=true
+      [[ ! -e "$fixture/duplicate-id" ]] || duplicate_id=true
+      [[ ! -e "$fixture/partial-create" ]] || count=2
+      jq -nc --argjson public "$public" --argjson wrong "$wrong_endpoint" \
+        --arg cp "$control_plane_type" --arg worker "$worker_type" \
+        --argjson wrong_label "$wrong_label" --argjson duplicate_id "$duplicate_id" --argjson count "$count" '
+      [range($count) | {
+        id:(if $duplicate_id then 16000 else 16000+. end),status:"running",image:{id:15780},
+        server_type:{name:(if .<3 then $cp else $worker end)},
+        private_net:(if $count==2 and .==1 then [] else
+          [{network:12344,ip:("10.77.0."+((if .<3 then (if $wrong then 12 else 9 end)+. else 17+. end)|tostring))}] end),
+        public_net:{ipv4:(if .==0 and $public then {ip:"203.0.113.12"} else null end),ipv6:null,floating_ips:[]},
+        labels:{"ksail.owned":"true","ksail.cluster.name":(if $wrong_label then "dr-other" else "dr-fixture" end),
+                "ksail.node.type":(if . < 3 then "controlplane" else "worker" end)}}]'
+    else
+      printf '%s\n' '[]'
+    fi
+    ;;
+  *) exit 2 ;;
+esac

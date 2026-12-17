@@ -13,14 +13,23 @@ import (
 	"time"
 )
 
-// main runs the recovery proof; any argument fails closed.
+// main keeps the existing workflow dispatch separate from isolated readback.
 func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if len(os.Args) == 3 && os.Args[1] == "read-restored-mailbox" {
+		os.Exit(readRestoredMailbox(ctx, os.Args[2], os.Stdin, os.Stdout))
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "restore-mailbox-volume" {
+		handshake := len(os.Args) == 8 && os.Args[7] == "--handshake"
+		if len(os.Args) == 7 || handshake {
+			os.Exit(restoreMailboxVolume(ctx, os.Args[2], os.Args[3], os.Args[4], os.Args[5], os.Args[6], handshake, os.Stdin, os.Stdout))
+		}
+	}
 	if len(os.Args) != 1 {
 		_, _ = fmt.Fprintln(os.Stdout, "EMAIL_DATA_RECOVERY=UNVERIFIED stage=dispatch cleanup=NOT_STARTED")
 		os.Exit(2)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	os.Exit(runRecovery(ctx, os.Getenv, kubectl{}, os.Stdout))
 }
 func runRecovery(ctx context.Context, env func(string) string, k kubernetes, output io.Writer) int {

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# == 1 && "$1" == image ]]; then
+  digest=$(printf '%s' 'synthetic openbao image' | sha256sum)
+  printf 'quay.io/openbao/openbao:2.7.3@sha256:%s\n' "${digest%% *}"
+  exit
+fi
+[[ $# == 7 && "$1" == recover-target-kopia-password && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE ]]
+target=$(jq -er '.target_id' "$2")
+fixture="${BASH_SOURCE[0]%/*}/../flux-$target"
+[[ -s "$fixture/openbao" && -e "$fixture/post-held" && "$4" == 32345678-4321-4321-4321-1234567890ab &&
+   $(stat -f -c '%T' "$5") == tmpfs && $(stat -f -c '%T' "${7%/*}") == tmpfs &&
+   $(cat "$5/root-token") == synthetic-private-token-marker && $(cat "$5/unseal-key") == ABCDEFGHIJKLMNOP &&
+   $(sha256sum <"$6") == "$(<"$5/snapshot.sha256")  -" && ! -e "$7" ]]
+printf '%s' 'synthetic password from restored OpenBao' >"$7"
+printf 'OPENBAO_TARGET=RESTORED_KOPIA_CREDENTIAL\n'

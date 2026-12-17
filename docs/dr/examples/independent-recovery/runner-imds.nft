@@ -1,0 +1,7 @@
+table inet platform_recovery_identity {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    ip daddr 169.254.169.254 meta skuid "platform-recovery-agent" reject
+    ip6 daddr fd00:ec2::254 meta skuid "platform-recovery-agent" reject
+  }
+}
