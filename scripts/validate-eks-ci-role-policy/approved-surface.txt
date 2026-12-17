@@ -208,6 +208,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|aws|aws-managed-resources 796a59a9435a2
 
 rbac.authorization.k8s.io/v1|RoleBinding|cloudflare|cloudflare-managed-resources f95fb0dad4286e939fb9db8557f0f164ff5ca7ac5b779c8a07dc135400ddd944
 
+rbac.authorization.k8s.io/v1|RoleBinding|customer-identity|cronjob-failure-alert 14d1b104cdeff46681b3cb8cddf7091e45f6c3d0b4989939cda5333e5e2188e6
+
 rbac.authorization.k8s.io/v1|RoleBinding|customer-identity|customer-identity-setup cdb74be765b0e860090ec7944c455cccc020ba24ff40be66bf60d9a4d770e7fe
 
 rbac.authorization.k8s.io/v1|RoleBinding|data-product-controller|data-product-readiness-observer 8e38d2c37d82c5a104de264719f135c7003425dd8816c546dc6f30de9530ab04
@@ -285,6 +287,8 @@ rbac.authorization.k8s.io/v1|Role|ate-system|substrate-ca-reader 0657a89b6fd41de
 rbac.authorization.k8s.io/v1|Role|aws|aws-managed-resources b74f7e1cb0c59aeb25fcf7a322973a62cec4805aa612a42afbd4b6a31b5d59f6
 
 rbac.authorization.k8s.io/v1|Role|cloudflare|cloudflare-managed-resources fe4f7aa810e193fa4ba6a390c1207c557530dd1ef786447553ed00adfd49334b
+
+rbac.authorization.k8s.io/v1|Role|customer-identity|cronjob-failure-alert 29b4a32b1f3ef56e8192d40682e45156d7d0eee49716146eee4df9edda44ef39
 
 rbac.authorization.k8s.io/v1|Role|customer-identity|customer-identity-setup 26915cece21664a663d0229de9d641d8eaaed02c1d6449e7d9cf0e9beb1a1da4
 
