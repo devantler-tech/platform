@@ -145,8 +145,6 @@ results:
       - exempt-longhorn-system
       - exempt-local-path-storage
       - exempt-kubescape
-      - exempt-kubevirt
-      - exempt-cdi
       - exempt-observability
       - exempt-velero
       - exempt-ate-system

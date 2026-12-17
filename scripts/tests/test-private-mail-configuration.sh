@@ -1594,6 +1594,24 @@ for proxy_enabled in true false; do
   protocol_curl --fail --silent --show-error --max-time 5 --config /proof/administrator.curl \
     --header 'X-Forwarded-For: 198.51.100.10' "http://$name:8081/jmap/session" >"$scratch/proxy-administrator-session.json"
   jq -e '.accounts|type=="object" and length>0' "$scratch/proxy-administrator-session.json" >/dev/null
+
+  # Stalwart authenticates the requests the private proxy forwards to loopback.
+  invalid_key_status=$(protocol_curl --silent --show-error --max-time 5 \
+    --header 'Authorization: Bearer API_fixture_key_never_issued' \
+    --header 'Content-Type: application/json' --data-binary '{"using":["urn:ietf:params:jmap:core"],"methodCalls":[]}' \
+    --output /dev/null --write-out '%{http_code}' "http://$name:8082/jmap")
+  [ "$invalid_key_status" = 401 ] || {
+    echo 'FAIL: Stalwart did not refuse the private proxy request with an invalid API key' >&2
+    exit 1
+  }
+  blocked_status=$(protocol_curl --silent --show-error --max-time 5 --config /proof/administrator.curl \
+    --header 'Content-Type: application/json' --data-binary '{"using":["urn:ietf:params:jmap:core"],"methodCalls":[]}' \
+    --output /dev/null --write-out '%{http_code}' "http://$name:8082/jmap")
+  [ "$blocked_status" = 404 ] || {
+    echo 'FAIL: private drift proxy accepted a password-authenticated request' >&2
+    exit 1
+  }
+
   docker logs "$proxy_name" >"$scratch/proxy-runtime.log" 2>&1
   if grep -Fq 'email-proxy-private-canary' "$scratch/proxy-runtime.log"; then
     echo 'FAIL: private request metadata reached the proxy log' >&2
