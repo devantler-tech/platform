@@ -6,14 +6,17 @@ import (
 	"iter"
 	"log/slog"
 	"os"
+	"regexp"
+	"strings"
 	"sync"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 )
 
-// unsaved is the reason a completed turn whose memory was not saved fails.
-const unsaved = "the turn completed, but the role's memory could not be saved"
+// unsaved is the reason a completed turn fails when lane-state could not save
+// the role's memory or the run's report.
+const unsaved = "the turn completed, but the role's memory or the run's report could not be saved"
 
 // hold is one turn's hold on the role's memory.
 type hold interface {
@@ -21,9 +24,52 @@ type hold interface {
 	folder() string
 	// lost is closed when the hold ends without the turn asking: its lease is lost.
 	lost() <-chan struct{}
-	// end saves the memory when save is set, then releases it. A nil error is
-	// the only proof that both happened.
-	end(save bool) error
+	// end saves the memory when save is set, then releases it, naming the
+	// class of the provider's refusal that ended the turn, if one did. A nil
+	// error is the only proof that both happened.
+	end(save bool, refusal string) error
+}
+
+// refusals are the model provider's refusals a turn can end with, known by the
+// provider's words in the error that ended it. They are the schedule Job's
+// classes for the same words (agent-schedules in the platform's services), so a
+// run's report and the scheduler's log name a refusal alike. Only the class
+// leaves the harness, never the words.
+var refusals = []struct {
+	class string
+	words *regexp.Regexp
+}{
+	{"credit-or-spend-limit", regexp.MustCompile(`(?i)credit balance is too low|spend limit|spending limit`)},
+}
+
+// refusalOf is the class of the provider's refusal that ended a turn, or ""
+// when the turn ended any other way. ADK ends a turn the model call failed
+// with a failed status whose message is the call's error. Any other ending's
+// message is the model's own text, such as a question for the user, so only an
+// error or a failed status can name a refusal.
+func refusalOf(event a2a.Event, err error) string {
+	var text strings.Builder
+	if err != nil {
+		text.WriteString(err.Error())
+	}
+	var status *a2a.TaskStatus
+	switch event := event.(type) {
+	case *a2a.TaskStatusUpdateEvent:
+		status = &event.Status
+	case *a2a.Task:
+		status = &event.Status
+	}
+	if status != nil && status.State == a2a.TaskStateFailed && status.Message != nil {
+		for _, part := range status.Message.Parts {
+			text.WriteString("\n" + part.Text())
+		}
+	}
+	for _, refusal := range refusals {
+		if refusal.words.MatchString(text.String()) {
+			return refusal.class
+		}
+	}
+	return ""
 }
 
 // executor runs each turn of the harness's executor with the memory held.
@@ -71,15 +117,15 @@ func (e *executor) Execute(ctx context.Context, execCtx *a2asrv.ExecutorContext)
 			}
 		}()
 		ended := false
-		finish := func(save bool) error {
+		finish := func(save bool, refusal string) error {
 			ended = true
 			stopWatching()
 			_ = os.Unsetenv(memoryVariable)
-			return held.end(save)
+			return held.end(save, refusal)
 		}
 		defer func() {
 			if !ended {
-				if err := finish(false); err != nil {
+				if err := finish(false, ""); err != nil {
 					e.logger.ErrorContext(ctx, "release the role's memory", "task_id", execCtx.TaskID, "error", err)
 				}
 			}
@@ -95,7 +141,11 @@ func (e *executor) Execute(ctx context.Context, execCtx *a2asrv.ExecutorContext)
 			if !ended && endsTurn(event, err) {
 				state, _ := stateOf(event)
 				completed := err == nil && state == a2a.TaskStateCompleted
-				if endErr := finish(completed); endErr != nil {
+				refusal := ""
+				if !completed {
+					refusal = refusalOf(event, err)
+				}
+				if endErr := finish(completed, refusal); endErr != nil {
 					e.logger.ErrorContext(ctx, "end the turn's hold on the role's memory",
 						"task_id", execCtx.TaskID, "saved", completed, "error", endErr)
 					if completed {
