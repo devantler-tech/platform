@@ -106,7 +106,7 @@ func ConfiguredPools(data []byte) (map[string]Pool, error) {
 // VerifyNode requires a ready, schedulable, autoscaled node whose name, labels,
 // instance type and provider identity belong to pool.
 func VerifyNode(n Object, pool Pool) error {
-	if !regexp.MustCompile("^"+regexp.QuoteMeta(pool.Name)+"-[0-9a-f]{16}$").MatchString(text(n, "metadata", "name")) ||
+	if !regexp.MustCompile("^"+regexp.QuoteMeta(pool.Name)+"-[0-9a-f]{1,16}$").MatchString(text(n, "metadata", "name")) ||
 		text(n, "metadata", "labels", PoolLabel) != pool.Role || text(n, "metadata", "labels", "ksail.io/autoscaled") != "true" ||
 		text(n, "metadata", "labels", "node.kubernetes.io/instance-type") != pool.ServerType || !ready(n) ||
 		text(n, "metadata", "uid") == "" || text(n, "metadata", "resourceVersion") == "" || value(n, "metadata", "deletionTimestamp") != nil ||
