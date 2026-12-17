@@ -172,7 +172,9 @@ stays quiet by design, exactly as the old Alertmanager did.
   sign-in configured in ZITADEL and renews the portal's and Crossplane's ZITADEL
   tokens, uses Umami's thresholds: one failed run is absorbed, two in a row or an
   hour without a finished run alert. Its grant is applied with its app, like the
-  mail one.
+  mail one. A watched CronJob the detector cannot read, for example while its
+  app's grant lags a rollout, is reported in the digest with the HTTP code. The
+  other watches' findings are still delivered, and the detector's run then fails.
 - **A stranded volume attach alerts within about fifteen minutes.** On
   2026-07-01 one hcloud volume that stayed attached to a departed node took all
   prod delivery down for nine hours: the rescheduled `openbao-0` logged

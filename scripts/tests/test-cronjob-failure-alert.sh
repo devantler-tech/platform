@@ -214,8 +214,14 @@ if [ -n "$out" ]; then
   case "$url" in
     */apis/batch/v1/namespaces/umami/cronjobs/umami-provision-tenants) key=cronjob ;;
     */apis/batch/v1/namespaces/umami/jobs) key=jobs ;;
-    */apis/batch/v1/namespaces/kubescape/cronjobs/kubescape-hostdata-cleanup) key=cronjob ;;
-    */apis/batch/v1/namespaces/kubescape/jobs) key=jobs ;;
+    */apis/batch/v1/namespaces/kubescape/cronjobs/kubescape-hostdata-cleanup)
+      key=cronjob
+      [ -f "${dir}/ks-cronjob.code" ] && key=ks-cronjob
+      ;;
+    */apis/batch/v1/namespaces/kubescape/jobs)
+      key=jobs
+      [ -f "${dir}/ks-jobs.code" ] && key=ks-jobs
+      ;;
     *) printf '%s\n' "unexpected URL $url" >>"${dir}/unexpected.log"; exit 93 ;;
   esac
   cp "${dir}/${key}.body" "$out"
@@ -282,6 +288,21 @@ expect_error() { # dir label stderr-needle
     if run_scenario "$dir" "$shell"; then fail "${label} [${shell}] reported success"; fi
     [ ! -f "${dir}/delivered" ] || fail "${label} [${shell}] alerted instead of failing"
     grep -Fq -- "$needle" "${dir}/stderr" || fail "${label} [${shell}] did not report '${needle}': $(cat "${dir}/stderr")"
+  done
+  pass "$label"
+}
+expect_alert_and_error() { # dir label stderr-needle payload-needle...
+  local dir=$1 label=$2 err=$3 shell
+  shift 3
+  for shell in "${shells[@]}"; do
+    if run_scenario "$dir" "$shell"; then fail "${label} [${shell}] reported success"; fi
+    [ -f "${dir}/delivered" ] || fail "${label} [${shell}] delivered no digest: $(cat "${dir}/stderr")"
+    grep -Fq -- "$err" "${dir}/stderr" || fail "${label} [${shell}] did not report '${err}': $(cat "${dir}/stderr")"
+    local payload needle
+    payload="$(jq -r .text "${dir}/tmp/payload.json")"
+    for needle in "$@"; do
+      grep -Fq -- "$needle" <<<"$payload" || fail "${label} [${shell}] digest does not name '${needle}'"
+    done
   done
   pass "$label"
 }
@@ -383,10 +404,22 @@ expect_alert "$dir" 'a suspended CronJob with no recent run alerts like any stal
 # Silent-zero guards: a broken read fails the Job instead of reporting health.
 dir="$(setup_scenario cronjob-403)"
 printf 403 >"${dir}/cronjob.code"
-expect_error "$dir" 'a forbidden CronJob read fails loudly' 'HTTP 403 reading CronJob'
+expect_alert_and_error "$dir" 'a forbidden CronJob read is alerted, then fails the run' 'HTTP 403 reading CronJob' \
+  'umami/umami-provision-tenants' 'cannot read this CronJob (HTTP 403)'
 dir="$(setup_scenario jobs-403)"
 printf 403 >"${dir}/jobs.code"
-expect_error "$dir" 'a forbidden Job list fails loudly' 'HTTP 403 listing Jobs'
+expect_alert_and_error "$dir" 'a forbidden Job list is alerted, then fails the run' 'HTTP 403 listing Jobs' \
+  'umami/umami-provision-tenants' 'cannot list its Jobs (HTTP 403)'
+# One unreadable target must not drop another target's finding from the digest.
+dir="$(setup_scenario one-forbidden-one-failing)"
+printf 403 >"${dir}/cronjob.code"
+printf 200 >"${dir}/ks-cronjob.code"
+cronjob 8640000 >"${dir}/ks-cronjob.body"
+printf 200 >"${dir}/ks-jobs.code"
+job cleanup-failed Failed 60 kubescape-hostdata-cleanup | job_list >"${dir}/ks-jobs.body"
+WATCH_OVERRIDE='umami/umami-provision-tenants kubescape/kubescape-hostdata-cleanup:1:93600' \
+  expect_alert_and_error "$dir" "an unreadable target keeps another target's finding in the digest" 'HTTP 403 reading CronJob' \
+  'cannot read this CronJob (HTTP 403)' 'kubescape/kubescape-hostdata-cleanup' 'the last 1 runs all failed' cleanup-failed
 dir="$(setup_scenario jobs-shape)"
 printf '{"kind":"JobList","items":{}}' >"${dir}/jobs.body"
 expect_error "$dir" 'a malformed Job list fails loudly' 'unexpected Job-list response shape'
