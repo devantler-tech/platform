@@ -18,10 +18,12 @@ resources:
   - worker-pool.yaml
   # The Codex harness every OpenAI provider's Agents share.
   - harness-openai.yaml
+  # Retain the former canary's namespace and sign-in claim.
   - codex-subscription/
   - model-proxy/
   - openai-api/
   - openai-subscription/
+  - github-upstream/
 replacements:
   # Both OpenAI templates use this OCI image. The Codex wrapper verifies the mount.
   - source:
@@ -40,3 +42,29 @@ replacements:
           create: true
 transformers:
   - annotations-transformer-flux-handoff.yaml
+  # Release the retired canary workloads after their Flux handoff settled.
+  - patch-transformer-release-codex-canary-prune.yaml
+patches:
+  - target:
+      group: api.kagent.dev
+      version: v1alpha3
+      kind: Agent
+      namespace: agentic-engineer
+    patch: |-
+      - op: add
+        path: /spec/egressPolicyRefs/-
+        value:
+          name: github-upstream
+  # Keep the protection metadata on the live placeholders while the token
+  # refresher remains the only writer of their data.
+  - target:
+      kind: Secret
+      namespace: agentic-engineer
+      name: brokered-(claude-)?github-token
+    patch: |-
+      - op: test
+        path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1ssa
+        value: IfNotPresent
+      - op: replace
+        path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1ssa
+        value: Merge
