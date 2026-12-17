@@ -53,6 +53,3 @@ resources:
   - role-cronjob-failure-alert.yaml
   - role-binding-cronjob-failure-alert.yaml
   - provider-config-zitadel.yaml
-  - organization-devantler-tech.yaml
-  - project-customer-sign-in.yaml
-  - oidc-application-customer-dex.yaml

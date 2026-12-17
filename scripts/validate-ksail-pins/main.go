@@ -29,6 +29,7 @@ func deploymentVersion() (string, error) {
 	for _, path := range []string{
 		".github/workflows/ci.yaml", ".github/workflows/cd.yaml", ".github/actions/deploy-prod/action.yml",
 		".github/workflows/validate-main.yaml", ".github/workflows/dr-rebuild.yaml",
+		".github/workflows/resize-control-planes.yaml",
 	} {
 		data, err := os.ReadFile(path)
 		if err != nil {

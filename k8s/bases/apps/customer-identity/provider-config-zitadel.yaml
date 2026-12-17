@@ -5,6 +5,10 @@
 # keeps in secret-crossplane-zitadel-token.yaml. That account holds only
 # IAM_OWNER_VIEWER while the resources here only observe.
 #
+# No managed resource uses it yet. The first ones observe the administrator's
+# organization, the sign-in project and its client by name, which needs the
+# provider to look an object up by name on its first reconcile (platform#7306).
+#
 # The provider derives its gRPC endpoint from the issuer (<host>:443), and
 # ZITADEL picks the instance by host, so it uses the public issuer through the
 # platform Gateway, which reaches ZITADEL over h2c. Crossplane's egress policy
