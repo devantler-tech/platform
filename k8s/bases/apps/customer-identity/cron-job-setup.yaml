@@ -1946,7 +1946,13 @@ spec:
                       for crossplane_token_id in $(jq -r '.[].id' <<<"$crossplane_pats"); do
                         mgmt DELETE "/management/v1/users/$crossplane_account_id/pats/$crossplane_token_id" >/dev/null
                       done
-                      crossplane_pats=$(crossplane_pat_list)
+                      # ZITADEL's token list catches up with a revocation a moment later, so a list
+                      # read straight after the deletes can still show them. Wait up to 20 seconds.
+                      for attempt in 1 2 3 4 5 6 7 8 9 10; do
+                        crossplane_pats=$(crossplane_pat_list)
+                        [[ $crossplane_pats == '[]' ]] && break
+                        sleep 2
+                      done
                       [[ $crossplane_pats == '[]' ]] || fail "the $crossplane_account tokens were not all revoked"
                     fi
                     mgmt POST "/management/v1/users/$crossplane_account_id/pats" \
