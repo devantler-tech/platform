@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devantler-tech/platform/internal/strictjson"
 	"gopkg.in/yaml.v3"
 )
 
@@ -110,82 +111,17 @@ func metadataClient() *http.Client {
 	}
 }
 
-// encoding/json accepts duplicate object keys and case-insensitive struct field
-// aliases. Neither can establish absence or an effective controller scope.
-// Check the complete bounded document before any typed decoding; unrelated
-// Deployment fields remain readable without making their spelling a proof gate.
-func requireUnambiguousJSON(data []byte) error {
-	fields := map[string][]string{
-		"":                                {"apiVersion", "kind", "metadata", "items", "spec", "status"},
-		"metadata":                        {"name", "namespace", "uid", "generation", "deletionTimestamp", "resourceVersion", "continue", "remainingItemCount"},
-		"items[]":                         {"apiVersion", "kind", "metadata"},
-		"items[].metadata":                {"name", "namespace", "uid", "resourceVersion", "deletionTimestamp"},
-		"spec":                            {"replicas", "template"},
-		"spec.template":                   {"spec"},
-		"spec.template.spec":              {"containers"},
-		"spec.template.spec.containers[]": {"name", "command", "args"},
-		"status":                          {"observedGeneration", "replicas", "updatedReplicas", "readyReplicas", "availableReplicas", "unavailableReplicas"},
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var walk func(string, int) error
-	walk = func(path string, depth int) error {
-		if depth > 64 {
-			return errors.New("JSON nesting exceeds the proof bound")
-		}
-		token, err := decoder.Token()
-		if err != nil {
-			return errors.New("JSON proof is incomplete")
-		}
-		delimiter, composite := token.(json.Delim)
-		if !composite {
-			return nil
-		}
-		switch delimiter {
-		case '{':
-			seen := map[string]bool{}
-			for decoder.More() {
-				token, err := decoder.Token()
-				key, ok := token.(string)
-				if err != nil || !ok || seen[key] {
-					return errors.New("JSON proof contains ambiguous object fields")
-				}
-				seen[key] = true
-				for _, canonical := range fields[path] {
-					if key != canonical && strings.EqualFold(key, canonical) {
-						return errors.New("JSON proof contains a case-aliased field")
-					}
-				}
-				child := key
-				if path != "" {
-					child = path + "." + key
-				}
-				if err := walk(child, depth+1); err != nil {
-					return err
-				}
-			}
-		case '[':
-			for decoder.More() {
-				if err := walk(path+"[]", depth+1); err != nil {
-					return err
-				}
-			}
-		default:
-			return errors.New("JSON proof contains an unexpected delimiter")
-		}
-		end, err := decoder.Token()
-		if err != nil || (delimiter == '{' && end != json.Delim('}')) || (delimiter == '[' && end != json.Delim(']')) {
-			return errors.New("JSON proof is incomplete")
-		}
-		return nil
-	}
-	if err := walk("", 0); err != nil {
-		return err
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return errors.New("JSON proof has trailing data")
-	}
-	return nil
+// Only fields read by the recovery proof require canonical spelling.
+var recoveryEvidenceFields = map[string][]string{
+	"":                                {"apiVersion", "kind", "metadata", "items", "spec", "status"},
+	"metadata":                        {"name", "namespace", "uid", "generation", "deletionTimestamp", "resourceVersion", "continue", "remainingItemCount"},
+	"items[]":                         {"apiVersion", "kind", "metadata"},
+	"items[].metadata":                {"name", "namespace", "uid", "resourceVersion", "deletionTimestamp"},
+	"spec":                            {"replicas", "template"},
+	"spec.template":                   {"spec"},
+	"spec.template.spec":              {"containers"},
+	"spec.template.spec.containers[]": {"name", "command", "args"},
+	"status":                          {"observedGeneration", "replicas", "updatedReplicas", "readyReplicas", "availableReplicas", "unavailableReplicas"},
 }
 
 func readMetadata(ctx context.Context, client *http.Client, endpoint string) ([]json.RawMessage, error) {
@@ -212,7 +148,7 @@ func readMetadata(ctx context.Context, client *http.Client, endpoint string) ([]
 	if err != nil || len(data) > 1<<20 {
 		return nil, errors.New("metadata response incomplete or oversized")
 	}
-	if err := requireUnambiguousJSON(data); err != nil {
+	if err := strictjson.Validate(data, recoveryEvidenceFields); err != nil {
 		return nil, err
 	}
 	var list struct {
@@ -363,7 +299,7 @@ func requireControllerScope(ctx context.Context, client *http.Client, endpoint s
 	if err != nil || len(data) > 1<<20 {
 		return errors.New("controller scope response incomplete or oversized")
 	}
-	if err := requireUnambiguousJSON(data); err != nil {
+	if err := strictjson.Validate(data, recoveryEvidenceFields); err != nil {
 		return err
 	}
 	var deployment struct {
