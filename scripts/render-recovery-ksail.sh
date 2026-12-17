@@ -55,7 +55,6 @@ patches=(
   cluster/use-platform-hostname.yaml
   workers/enable-longhorn-v2.yaml
   workers/label-nodes.yaml
-  workers/load-kvm-modules.yaml
   workers/mount-longhorn-data.yaml
   workers/reserve-ephemeral-space.yaml
   workers/reserve-longhorn-data.yaml
