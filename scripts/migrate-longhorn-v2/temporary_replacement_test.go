@@ -483,6 +483,13 @@ func TestLossProofRequiresAbsenceEverywhereBeforeAnyWrite(t *testing.T) {
 	}); err != nil {
 		t.Fatal("a removed Longhorn node blocked a resumed proof:", err)
 	}
+	if err := prove(func(r temporaryReplacement, _ replacementKube, s *inventory) temporaryReplacement {
+		s.storageNodes[0]["metadata"].(object)["deletionTimestamp"] = "2026-12-17T23:00:00Z"
+		s.replicas[0]["metadata"].(object)["deletionTimestamp"] = "2026-12-17T23:00:00Z"
+		return r
+	}); err != nil {
+		t.Fatal("a stopped cleanup in progress blocked a resumed proof:", err)
+	}
 	cases := map[string]func(temporaryReplacement, replacementKube, *inventory) temporaryReplacement{
 		"Kubernetes node present": func(r temporaryReplacement, kube replacementKube, _ *inventory) temporaryReplacement {
 			kube["node/"+replacementLost] = resource(replacementLost)
@@ -515,6 +522,22 @@ func TestLossProofRequiresAbsenceEverywhereBeforeAnyWrite(t *testing.T) {
 		},
 		"replica running": func(r temporaryReplacement, _ replacementKube, s *inventory) temporaryReplacement {
 			s.replicas[0]["status"] = object{"currentState": "running"}
+			return r
+		},
+		// A deletion in progress hides nothing from the loss proof.
+		"terminating replica still running": func(r temporaryReplacement, _ replacementKube, s *inventory) temporaryReplacement {
+			s.replicas[0]["metadata"].(object)["deletionTimestamp"] = "2026-12-17T23:00:00Z"
+			s.replicas[0]["status"] = object{"currentState": "running"}
+			return r
+		},
+		"terminating Longhorn node ready": func(r temporaryReplacement, _ replacementKube, s *inventory) temporaryReplacement {
+			s.storageNodes[0]["metadata"].(object)["deletionTimestamp"] = "2026-12-17T23:00:00Z"
+			s.storageNodes[0]["status"] = object{"conditions": readyConditions()}
+			return r
+		},
+		"terminating Longhorn node replaced": func(r temporaryReplacement, _ replacementKube, s *inventory) temporaryReplacement {
+			s.storageNodes[0]["metadata"].(object)["deletionTimestamp"] = "2026-12-17T23:00:00Z"
+			s.storageNodes[0]["metadata"].(object)["uid"] = "another-longhorn-node"
 			return r
 		},
 	}

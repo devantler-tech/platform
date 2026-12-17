@@ -426,6 +426,9 @@ func (r temporaryReplacement) awaitRedundancy(ctx context.Context, plan replacem
 	if err != nil {
 		return err
 	}
+	if err = verifyMembersHoldCopies(s, append(plan.survivorNames(), r.replacement)); err != nil {
+		return err
+	}
 	for _, binding := range record.Targets {
 		name, _, err := resolveTemporaryAssignedTarget(binding.Selection, s.nodes, r.a.pools, recordedAssignment(record.Targets))
 		if err != nil || name != binding.Name {

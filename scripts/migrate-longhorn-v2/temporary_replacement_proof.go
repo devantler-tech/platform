@@ -23,11 +23,13 @@ func (r temporaryReplacement) verify(ctx context.Context, plan replacementPlan, 
 	if err != nil {
 		return inventory{}, err
 	}
-	s = withoutTerminatingLostRecords(s, r.lost)
-	if s.reserve, err = observedTemporaryReserve(ctx, r.a.c, &s); err != nil {
+	if err = r.proveLoss(ctx, plan, s); err != nil {
 		return inventory{}, err
 	}
-	if err = r.proveLoss(ctx, plan, s); err != nil {
+	// The loss proof reads every record, terminating ones included; only the
+	// strict checks that follow leave out the lost member's own deletions.
+	s = withoutTerminatingLostRecords(s, r.lost)
+	if s.reserve, err = observedTemporaryReserve(ctx, r.a.c, &s); err != nil {
 		return inventory{}, err
 	}
 	if err = r.proveSurvivors(ctx, plan, s); err != nil {
@@ -83,7 +85,7 @@ func (r temporaryReplacement) proveLoss(ctx context.Context, plan replacementPla
 	// even a stopped one, stops the operation before its first write.
 	for _, e := range s.engines {
 		if text(e, "spec", "nodeID") == lost.Name {
-			return refused("a Longhorn engine still references it; its volume must be served elsewhere first")
+			return refused("a Longhorn engine still references it")
 		}
 	}
 	for _, replica := range s.replicas {
