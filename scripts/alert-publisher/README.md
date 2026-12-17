@@ -32,13 +32,15 @@ body, repository, resource identity, diagnostic, URL or destination.
 An init container can write the same observation to a regular file. Give the
 publisher the absolute path with `--observation-file` and mount it read-only.
 
-To observe several routes in one run, init containers write one `*.json` file per
-route into a directory and the publisher reads it with `--observation-dir`. The
-directory may hold at most 32 regular files and one observation per route. Any
-subdirectory, link, pipe, other file name, duplicate route or invalid
-observation refuses the whole set before credentials are read, and the journal
-records all of the observations in one commit or none of them. An empty
-directory only processes persisted work.
+To observe several routes in one run, init containers write one `<route>.json`
+file per route into a directory and the publisher reads it with
+`--observation-dir`. A subdirectory, link, pipe, other file name, file whose
+observation names another route, invalid observation, or one outside the time
+window refuses only its own slot. The run still records the other routes in one
+journal commit and still publishes pending work. The log names each refused slot
+by file name or route, never by its contents, and the run then fails. A
+directory that is not one, or that holds more than 32 entries, refuses every
+slot in the same way. An empty directory only processes persisted work.
 
 ## Publication boundary
 
@@ -83,9 +85,19 @@ for cross-run state.
 
 The journal bounds pending work at 64 operations and 128 KiB, write attempts at
 32 per UTC day across all routes and six per operation, and uncertainty at seven
-days. Confirmed operation receipts are retained for eight days, up to 256
-records. Capacity
-failure refuses the observation rather than acknowledging work it did not save.
+days. Each route also has its own share: three pending operations and eight
+write attempts per UTC day. Confirmed operation receipts are retained for a
+rolling eight days, which touch nine UTC days of the write budget, so the journal
+keeps up to 305 receipts: nine days of 32 writes, plus one earlier write per
+route. A full share or outbox refuses that route's observation rather than
+acknowledging work it did not save.
+
+Each route keeps its own order. When a route's next operation cannot proceed,
+because it is deferred, unconfirmed, quarantined or out of its daily share,
+publication skips that route for the run and continues with the others. A run
+starts an operation only while 30 of its 45 seconds remain, so it never runs
+out of time between saving an intent and its write. Work it does not start waits
+for the next run.
 
 A POST timeout or server error leaves an unconfirmed operation. Later runs read
 bounded, paginated history for its exact marker and verified bot actor. They
@@ -104,7 +116,9 @@ issue.
 Exit 0 means processing completed, including an initial healthy or duplicate
 observation that required no publication. Exit 2 means invalid input, deployment
 facts or storage; exit 3 retains deferred or unconfirmed work; exit 4 requires
-operator reconciliation. Only journaled object receipts prove GitHub delivery.
+operator reconciliation. A refused observation still fails the run after the
+other routes are recorded and published. Only journaled object receipts prove
+GitHub delivery.
 
 Keep existing alert routes, Alertmanager and external heartbeat coverage until
 their replacements are reviewed and pass the inbox, mobile and same-thread

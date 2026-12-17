@@ -97,49 +97,61 @@ func TestObservationDirectoryRecordsEveryRouteInOneInvocation(t *testing.T) {
 	}
 }
 
-func TestObservationDirectoryRefusesUnsafeEntriesBeforeCredentials(t *testing.T) {
+func TestObservationDirectoryRefusesOnlyTheBadSlot(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	valid := observation{Route: "cnpg-degraded", State: "firing", ObservedAt: now, Complete: true}
+	valid := observation{Route: "cnpg-backup", State: "firing", ObservedAt: now, Complete: true}
+	degraded := observation{Route: "cnpg-degraded", State: "firing", ObservedAt: now, Complete: true}
+	raw := func(name, body string) func(*testing.T, string) {
+		return func(t *testing.T, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0400); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	at := func(e observation, observedAt time.Time) observation {
+		e.ObservedAt = observedAt
+		return e
+	}
 	for _, test := range []struct {
 		name  string
-		setup func(t *testing.T, dir string)
-		extra []string
+		slot  string // what the log must name instead of the contents
+		setup func(*testing.T, string)
 	}{
-		{name: "subdirectory", setup: func(t *testing.T, dir string) {
-			if err := os.Mkdir(filepath.Join(dir, "private-canary.json"), 0700); err != nil {
+		{name: "subdirectory", slot: "cnpg-degraded.json", setup: func(t *testing.T, dir string) {
+			if err := os.Mkdir(filepath.Join(dir, "cnpg-degraded.json"), 0700); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{name: "symlink", setup: func(t *testing.T, dir string) {
-			writeObservationFile(t, filepath.Dir(dir), "outside.json", valid)
+		{name: "symlink", slot: "cnpg-degraded.json", setup: func(t *testing.T, dir string) {
+			writeObservationFile(t, filepath.Dir(dir), "outside.json", degraded)
 			if err := os.Symlink(filepath.Join(filepath.Dir(dir), "outside.json"), filepath.Join(dir, "cnpg-degraded.json")); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{name: "named pipe", setup: func(t *testing.T, dir string) {
+		{name: "named pipe", slot: "cnpg-degraded.json", setup: func(t *testing.T, dir string) {
 			if err := syscall.Mkfifo(filepath.Join(dir, "cnpg-degraded.json"), 0600); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{name: "unexpected name", setup: func(t *testing.T, dir string) {
-			writeObservationFile(t, dir, "private-canary.txt", valid)
+		{name: "unexpected name", slot: "notes.txt", setup: raw("notes.txt", "content-canary")},
+		{name: "temporary file", slot: ".cnpg-degraded.json.tmp", setup: raw(".cnpg-degraded.json.tmp", "content-canary")},
+		{name: "unknown route", slot: "unknown-route.json", setup: func(t *testing.T, dir string) {
+			writeObservationFile(t, dir, "unknown-route.json", observation{Route: "content-canary", State: "firing", ObservedAt: now})
 		}},
-		{name: "duplicate route", setup: func(t *testing.T, dir string) {
-			writeObservationFile(t, dir, "a.json", valid)
-			writeObservationFile(t, dir, "b.json", valid)
+		{name: "unprintable name", slot: "an entry with an unprintable name", setup: raw("cnpg\ndegraded.json", "content-canary")},
+		{name: "invalid contents", slot: "cnpg-degraded.json", setup: raw("cnpg-degraded.json", `{"route":"cnpg-degraded","state":"content-canary"}`)},
+		{name: "duplicate route", slot: "cnpg-degraded.json", setup: func(t *testing.T, dir string) {
+			writeObservationFile(t, dir, "cnpg-degraded.json", at(valid, now.Add(-time.Minute)))
 		}},
-		{name: "unknown route", setup: func(t *testing.T, dir string) {
-			writeObservationFile(t, dir, "a.json", observation{Route: "private-canary", State: "firing", ObservedAt: now})
+		{name: "healthy without complete", slot: "cnpg-degraded.json", setup: func(t *testing.T, dir string) {
+			writeObservationFile(t, dir, "cnpg-degraded.json", observation{Route: "cnpg-degraded", State: "healthy", ObservedAt: now})
 		}},
-		{name: "too many", setup: func(t *testing.T, dir string) {
-			for i := range maxObservations + 1 {
-				if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%02d.json", i)), []byte("{}"), 0400); err != nil {
-					t.Fatal(err)
-				}
-			}
+		{name: "stale", slot: "cnpg-degraded", setup: func(t *testing.T, dir string) {
+			writeObservationFile(t, dir, "cnpg-degraded.json", at(degraded, now.Add(-8*24*time.Hour)))
 		}},
-		{name: "with observation file", extra: []string{"--observation-file", "/private-canary.json"}},
-		{name: "with drain", extra: []string{"--drain"}},
+		{name: "future", slot: "cnpg-degraded", setup: func(t *testing.T, dir string) {
+			writeObservationFile(t, dir, "cnpg-degraded.json", at(degraded, now.Add(time.Hour)))
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -147,21 +159,82 @@ func TestObservationDirectoryRefusesUnsafeEntriesBeforeCredentials(t *testing.T)
 			if err := os.Mkdir(dir, 0700); err != nil {
 				t.Fatal(err)
 			}
-			if test.setup != nil {
-				test.setup(t, dir)
+			writeObservationFile(t, dir, "cnpg-backup.json", valid)
+			test.setup(t, dir)
+			api := &fakeGitHub{}
+			code, output, called := directoryCommand(t, root, dir, api)
+			if code != 2 || !called || !strings.Contains(output, test.slot) || strings.Contains(output, "content-canary") {
+				t.Fatalf("code=%d called=%v output=%q", code, called, output)
 			}
-			code, output, called := directoryCommand(t, root, dir, &fakeGitHub{}, test.extra...)
+			if len(api.issues) != 1 || !strings.Contains(api.issues[0].Body, routes["cnpg-backup"]) {
+				t.Fatal("a refused slot held back the valid firing route")
+			}
+			s, err := readJournal(filepath.Join(root, "state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := s.Routes["cnpg-degraded"]; ok || s.Routes["cnpg-backup"].State != "firing" || len(s.Pending) != 0 {
+				t.Fatal("the refused slot was recorded or the valid route was not")
+			}
+		})
+	}
+}
+
+func TestRefusedObservationDirectoryStillDrainsPersistedWork(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "ready")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	writeObservationFile(t, dir, "cnpg-backup.json", observation{Route: "cnpg-backup", State: "firing", ObservedAt: now, Complete: true})
+	api := &fakeGitHub{fail: &retryError{after: now.Add(-time.Minute)}}
+	if code, output, _ := directoryCommand(t, root, dir, api); code != 3 || len(api.issues) != 0 {
+		t.Fatalf("the deferred write was not left pending: code=%d output=%q", code, output)
+	}
+	for i := range maxObservations + 1 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%02d.json", i)), []byte("content-canary"), 0400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	api.fail = nil
+	code, output, called := directoryCommand(t, root, dir, api)
+	if code != 2 || !called || !strings.Contains(output, "directory was refused") || strings.Contains(output, "content-canary") {
+		t.Fatalf("code=%d called=%v output=%q", code, called, output)
+	}
+	s, err := readJournal(filepath.Join(root, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(api.issues) != 1 || len(s.Pending) != 0 {
+		t.Fatal("a refused directory held back persisted work")
+	}
+}
+
+func TestInvalidObservationDirectoryInvocationReadsNoCredential(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		dir  func(root string) string
+		args []string
+	}{
+		{name: "with observation file", args: []string{"--observation-file", "/private-canary.json"}},
+		{name: "with drain", args: []string{"--drain"}},
+		{name: "relative", dir: func(string) string { return "relative" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "ready")
+			if test.dir != nil {
+				dir = test.dir(root)
+			}
+			code, output, called := directoryCommand(t, root, dir, &fakeGitHub{}, test.args...)
 			if code != 2 || called || strings.Contains(output, "private-canary") {
 				t.Fatalf("code=%d called=%v output=%q", code, called, output)
 			}
 			if _, err := os.Stat(filepath.Join(root, "state")); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("a refused observation set reached the journal")
+				t.Fatal("an invalid invocation reached the journal")
 			}
 		})
-	}
-	root := t.TempDir()
-	if code, _, called := directoryCommand(t, root, "relative", &fakeGitHub{}); code != 2 || called {
-		t.Fatal("a relative observation directory was accepted")
 	}
 }
 
@@ -177,7 +250,7 @@ func TestEmptyObservationDirectoryOnlyDrainsPersistedWork(t *testing.T) {
 	}
 }
 
-func TestBatchRefusalAcknowledgesNoObservation(t *testing.T) {
+func TestBatchRefusesOnlyTheInvalidRoutes(t *testing.T) {
 	dir := t.TempDir()
 	api := &fakeGitHub{}
 	p := engine(t, dir, api)
@@ -186,17 +259,21 @@ func TestBatchRefusalAcknowledgesNoObservation(t *testing.T) {
 	second.Route = "flux-reconciliation"
 	future := eventAt("firing", 60)
 	future.Route = "kubescape-runtime"
-	if err := p.runAll(context.Background(), []observation{first, second, future}); !errors.Is(err, errInput) {
-		t.Fatal("an out-of-range observation was accepted", err)
+	twice := eventAt("firing", 2)
+	twice.Route = "crossplane-sync"
+	again := eventAt("healthy", 3)
+	again.Route = "crossplane-sync"
+	err := p.runAll(context.Background(), []observation{first, second, future, twice, again})
+	var refused *refusal
+	if !errors.Is(err, errInput) || !errors.As(err, &refused) || strings.Join(refused.routes, " ") != "crossplane-sync kubescape-runtime" {
+		t.Fatal("out-of-range and duplicated observations were not refused by route", err)
 	}
-	if _, err := os.Stat(filepath.Join(p.dir, "state.json")); !errors.Is(err, os.ErrNotExist) || api.writes != 0 {
-		t.Fatal("a refused batch acknowledged part of its observations")
-	}
-	if err := p.runAll(context.Background(), []observation{first, second}); err != nil {
+	s, err := readJournal(p.dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(api.issues) != 2 {
-		t.Fatal("independent routes did not get independent incidents")
+	if len(api.issues) != 2 || len(s.Routes) != 2 || s.Routes["cnpg-degraded"].State != "firing" || s.Routes["flux-reconciliation"].State != "firing" {
+		t.Fatal("independent routes did not get independent incidents beside the refused ones")
 	}
 }
 
@@ -215,6 +292,9 @@ func TestRouteVocabularyIsFixedAndPublic(t *testing.T) {
 	if len(routes) > maxObservations {
 		t.Fatal("one invocation cannot observe every route")
 	}
+	if len(routes) != maxRoutes || maxRoutes*maxRoutePending > maxPending || maxRouteAttempts >= maxDailyAttempts {
+		t.Fatal("route shares do not fit the journal bounds")
+	}
 }
 
 func TestFullJournalFitsTheStorageBound(t *testing.T) {
@@ -222,11 +302,19 @@ func TestFullJournalFitsTheStorageBound(t *testing.T) {
 	id := strings.Repeat("f", 32)
 	s := journal{Version: 1, Routes: map[string]routeState{}, AttemptDay: "2026-12-31", AttemptCount: maxDailyAttempts}
 	longest := ""
+	budget := maxDailyAttempts
 	for route := range routes {
-		s.Routes[route] = routeState{ObservedAt: stamp, State: "unknown", Episode: id, Issue: 999999999}
+		attempts := min(budget, maxRouteAttempts)
+		budget -= attempts
+		s.Routes[route] = routeState{ObservedAt: stamp, State: "unknown", Episode: id, Issue: 999999999, Attempts: attempts}
 		if len(route) > len(longest) {
 			longest = route
 		}
+	}
+	// Nine UTC days of writes plus one earlier write per route: see
+	// TestNineUTCDaysOfWritesNeverOverflowReceipts for the schedule.
+	if maxReceipts < 9*maxDailyAttempts+len(routes) {
+		t.Fatal("the receipt bound is below its rolling window")
 	}
 	for i := range maxPending {
 		s.Pending = append(s.Pending, operation{ID: fmt.Sprintf("%032x", maxReceipts+i), Episode: id, Route: longest, State: "unknown", CreatedAt: stamp, Issue: 999999999, Sent: true, Attempts: 6, RetryAt: stamp})

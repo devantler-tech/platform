@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -39,13 +41,23 @@ var routes = map[string]string{
 	"velero-maintenance-oom":        "Backup repository maintenance requires investigation",
 }
 
-// Bounds shared by every route. Confirmed receipts are kept for eight days, so
-// the receipt bound holds eight full days of the daily write budget.
+// Bounds of the journal. Each route also has its own share of the outbox and
+// of the daily write budget, so one blocked or flapping route cannot use up
+// what the other routes need.
 const (
+	maxRoutes        = 17
 	maxDailyAttempts = 32
-	maxReceipts      = 8 * maxDailyAttempts
+	maxRouteAttempts = maxDailyAttempts / 4
 	maxPending       = 64
-	maxObservations  = 32
+	maxRoutePending  = maxPending / maxRoutes
+	// Receipts are kept for a rolling eight days, which touch nine UTC days of
+	// the write budget. Each route can also confirm one write it sent before
+	// that window began.
+	maxReceipts     = 9*maxDailyAttempts + maxRoutes
+	maxObservations = 32
+	// An operation starts only while this much of the run remains: enough to
+	// save its intent and finish its write before the deadline.
+	operationReserve = 30 * time.Second
 )
 
 var (
@@ -61,6 +73,18 @@ type retryError struct{ after time.Time }
 func (e *retryError) Error() string {
 	return "alert publication deferred by authentication or rate limit"
 }
+
+// refusal names the routes whose observations an invocation did not record.
+// The names come from the fixed vocabulary, never from input text.
+type refusal struct {
+	cause  error
+	routes []string
+}
+
+func (e *refusal) Error() string {
+	return e.cause.Error() + "; not recorded: " + strings.Join(e.routes, ", ")
+}
+func (e *refusal) Unwrap() error { return e.cause }
 
 type observation struct {
 	Route      string    `json:"route"`
@@ -127,6 +151,8 @@ type routeState struct {
 	State      string    `json:"state"`
 	Episode    string    `json:"episode"`
 	Issue      int       `json:"issue"`
+	// Attempts counts this route's writes on the journal's AttemptDay.
+	Attempts int `json:"attempts"`
 }
 type operation struct {
 	ID        string    `json:"id"`
@@ -209,34 +235,50 @@ func (p *publisher) run(ctx context.Context, e *observation) error {
 	return p.runAll(ctx, []observation{*e})
 }
 
-// runAll records every observation of one invocation in a single journal
-// commit, then publishes pending work. One invalid, conflicting or
-// over-capacity observation refuses the whole set, so no observation is
-// acknowledged unless all of them were saved.
+// admit checks one observation as strictly as JSON input, and against the clock.
+func admit(e observation, now time.Time) error {
+	b, err := json.Marshal(e)
+	if err != nil {
+		return errInput
+	}
+	if _, err = decodeObservation(strings.NewReader(string(b))); err != nil {
+		return err
+	}
+	if e.ObservedAt.After(now.Add(5*time.Minute)) || e.ObservedAt.Before(now.Add(-7*24*time.Hour)) {
+		return errInput
+	}
+	return nil
+}
+
+// runAll records the observations of one invocation in a single journal
+// commit, then publishes pending work. An invalid, duplicated, conflicting or
+// over-capacity observation refuses only its own route: the other routes are
+// still recorded and pending work still drains. The result then names every
+// refused route, so the invocation still fails visibly.
 func (p *publisher) runAll(ctx context.Context, events []observation) error {
 	now := p.now().UTC()
 	if len(events) > maxObservations {
 		return errInput
 	}
-	seen := map[string]bool{}
-	for i := range events {
-		e := &events[i]
-		// Validate programmatic callers just as strictly as JSON callers.
-		b, err := json.Marshal(e)
-		if err != nil {
-			return errInput
+	refused := map[error]map[string]bool{errInput: {}, errFull: {}}
+	refuse := func(cause error, route string) {
+		if _, ok := routes[route]; !ok {
+			route = "an unrecognized route"
 		}
-		if _, err = decodeObservation(strings.NewReader(string(b))); err != nil {
-			return err
-		}
-		if e.ObservedAt.After(now.Add(5*time.Minute)) || e.ObservedAt.Before(now.Add(-7*24*time.Hour)) {
-			return errInput
-		}
+		refused[cause][route] = true
+	}
+	count := map[string]int{}
+	for _, e := range events {
+		count[e.Route]++
+	}
+	admitted := make([]observation, 0, len(events))
+	for _, e := range events {
 		// One observation per route and invocation: two could disagree.
-		if seen[e.Route] {
-			return errInput
+		if admit(e, now) != nil || count[e.Route] > 1 {
+			refuse(errInput, e.Route)
+			continue
 		}
-		seen[e.Route] = true
+		admitted = append(admitted, e)
 	}
 	store := p.store
 	if store == nil {
@@ -252,10 +294,11 @@ func (p *publisher) runAll(ctx context.Context, events []observation) error {
 		return err
 	}
 	recorded := false
-	for _, e := range events {
+	for _, e := range admitted {
 		old := s.Routes[e.Route]
 		if e.ObservedAt.Equal(old.ObservedAt) && e.State != old.State {
-			return errInput
+			refuse(errInput, e.Route)
+			continue
 		}
 		if !e.ObservedAt.After(old.ObservedAt) {
 			continue
@@ -264,8 +307,9 @@ func (p *publisher) runAll(ctx context.Context, events []observation) error {
 		old.State = e.State
 		old.ObservedAt = e.ObservedAt
 		if changed && (e.State == "firing" || old.Episode != "") {
-			if len(s.Pending) >= maxPending {
-				return errFull
+			if len(s.Pending) >= maxPending || pendingFor(s.Pending, e.Route) >= maxRoutePending {
+				refuse(errFull, e.Route)
+				continue
 			}
 			if old.Episode == "" {
 				old.Episode, err = opaqueID()
@@ -287,31 +331,121 @@ func (p *publisher) runAll(ctx context.Context, events []observation) error {
 			return err
 		}
 	}
-	if len(s.Pending) == 0 {
-		return nil
+	err = p.drain(ctx, session, &s)
+	var all []error
+	for _, cause := range []error{errInput, errFull} {
+		if len(refused[cause]) > 0 {
+			all = append(all, &refusal{cause: cause, routes: slices.Sorted(maps.Keys(refused[cause]))})
+		}
 	}
-	if now.Sub(s.Pending[0].CreatedAt) > 7*24*time.Hour {
-		return errQuarantined
+	if len(all) == 0 {
+		return err
 	}
-	for len(s.Pending) > 0 {
-		now = p.now().UTC()
-		op := s.Pending[0]
+	return errors.Join(append(all, err)...)
+}
+
+func pendingFor(pending []operation, route string) int {
+	n := 0
+	for _, op := range pending {
+		if op.Route == route {
+			n++
+		}
+	}
+	return n
+}
+
+// nextOperation returns the index of the first operation that heads its route
+// and whose route is not blocked in this run, or -1. Each route keeps its order.
+func nextOperation(pending []operation, blocked map[string]bool) int {
+	seen := map[string]bool{}
+	for i, op := range pending {
+		if seen[op.Route] {
+			continue
+		}
+		seen[op.Route] = true
+		if !blocked[op.Route] {
+			return i
+		}
+	}
+	return -1
+}
+
+// hasTime reports whether enough of the run remains to start an operation.
+func hasTime(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) >= operationReserve
+}
+
+// worse keeps the outcome an operator most needs to see.
+func worse(current, next error) error {
+	rank := func(err error) int {
+		switch {
+		case err == nil:
+			return 0
+		case errors.Is(err, errStore) || errors.Is(err, errFull):
+			return 4
+		case errors.Is(err, errQuarantined):
+			return 3
+		case errors.Is(err, errAmbiguous):
+			return 2
+		default:
+			return 1
+		}
+	}
+	if rank(next) > rank(current) {
+		return next
+	}
+	return current
+}
+
+// drain publishes pending work route by route. A route whose next operation
+// cannot proceed now (deferred, unconfirmed, quarantined or out of its daily
+// share) is skipped for the rest of the run, so it never holds back another
+// route. A failure that is not specific to one operation stops the run, as
+// does a run too close to its deadline: the next run continues.
+func (p *publisher) drain(ctx context.Context, session journalSession, s *journal) error {
+	var outcome error
+	blocked := map[string]bool{}
+	for {
+		i := nextOperation(s.Pending, blocked)
+		if i < 0 {
+			return outcome
+		}
+		now := p.now().UTC()
+		if !hasTime(ctx) {
+			return worse(outcome, &retryError{after: now})
+		}
+		op := s.Pending[i]
+		skip := func(err error) {
+			blocked[op.Route] = true
+			outcome = worse(outcome, err)
+		}
 		if now.Sub(op.CreatedAt) > 7*24*time.Hour {
-			return errQuarantined
+			skip(errQuarantined)
+			continue
 		}
 		if now.Before(op.RetryAt) {
-			return &retryError{after: op.RetryAt}
+			skip(&retryError{after: op.RetryAt})
+			continue
 		}
 		if op.Sent {
-			if err = p.api.verify(ctx); err != nil {
-				return p.deferRead(ctx, session, err, &s, op)
+			if err := p.api.verify(ctx); err != nil {
+				return worse(outcome, p.deferRead(ctx, session, err, s, i))
 			}
-			r, findErr := p.api.find(ctx, op)
-			if findErr != nil {
-				return p.deferRead(ctx, session, findErr, &s, op)
+			r, err := p.api.find(ctx, op)
+			if errors.Is(err, errQuarantined) {
+				skip(errQuarantined)
+				continue
+			}
+			if err != nil {
+				return worse(outcome, p.deferRead(ctx, session, err, s, i))
 			}
 			if r.Issue == 0 {
-				return errAmbiguous
+				skip(errAmbiguous)
+				continue
 			}
 			now = p.now().UTC()
 			retained := s.Receipts[:0]
@@ -324,91 +458,112 @@ func (p *publisher) runAll(ctx context.Context, events []observation) error {
 			if len(s.Receipts) >= maxReceipts {
 				return errFull
 			}
+			if ctx.Err() != nil {
+				// The next run reads the confirmed write again.
+				return worse(outcome, &retryError{after: now})
+			}
 			s.Receipts = append(s.Receipts, deliveryReceipt{Operation: op.ID, Issue: r.Issue, Comment: r.Comment, VerifiedAt: now})
 			state := s.Routes[op.Route]
 			state.Issue = r.Issue
 			s.Routes[op.Route] = state
-			s.Pending = s.Pending[1:]
-			if err = session.Save(ctx, s); err != nil {
+			s.Pending = slices.Delete(s.Pending, i, i+1)
+			if err = session.Save(ctx, *s); err != nil {
 				return err
 			}
 			continue
 		}
 		if op.Attempts >= 6 {
-			return errQuarantined
+			skip(errQuarantined)
+			continue
 		}
 		// Issue binding comes only from a prior verified receipt in this journal.
 		op.Issue = s.Routes[op.Route].Issue
 		if op.Issue > 0 && op.State == "firing" {
-			open, openErr := p.api.isOpen(ctx, op.Issue)
-			if openErr != nil {
-				return p.deferRead(ctx, session, openErr, &s, op)
+			open, err := p.api.isOpen(ctx, op.Issue)
+			if errors.Is(err, errQuarantined) {
+				skip(errQuarantined)
+				continue
+			}
+			if err != nil {
+				return worse(outcome, p.deferRead(ctx, session, err, s, i))
 			}
 			if !open {
 				op.Issue = 0
 			}
 		}
 		if op.Issue == 0 && op.State != "firing" {
-			return errQuarantined
+			skip(errQuarantined)
+			continue
 		}
-		if err = p.api.verify(ctx); err != nil {
-			return p.deferRead(ctx, session, err, &s, op)
+		if err := p.api.verify(ctx); err != nil {
+			return worse(outcome, p.deferRead(ctx, session, err, s, i))
 		}
 		now = p.now().UTC()
 		day := now.Format("2006-01-02")
 		if s.AttemptDay != day {
 			s.AttemptDay = day
 			s.AttemptCount = 0
+			for name, state := range s.Routes {
+				state.Attempts = 0
+				s.Routes[name] = state
+			}
 		}
-		if s.AttemptCount >= maxDailyAttempts {
-			return &retryError{after: now.Truncate(24 * time.Hour).Add(24 * time.Hour)}
+		route := s.Routes[op.Route]
+		if s.AttemptCount >= maxDailyAttempts || route.Attempts >= maxRouteAttempts {
+			skip(&retryError{after: now.Truncate(24 * time.Hour).Add(24 * time.Hour)})
+			continue
+		}
+		if !hasTime(ctx) {
+			return worse(outcome, &retryError{after: now})
 		}
 		op.Sent = true
 		op.Attempts++
-		s.Pending[0] = op
+		route.Attempts++
+		s.Pending[i] = op
+		s.Routes[op.Route] = route
 		s.AttemptCount++
 		// A crash at any point after this commit is an ambiguous write, never
 		// permission to repeat a POST. The next run reconciles its exact marker.
-		if err = session.Save(ctx, s); err != nil {
+		if err := session.Save(ctx, *s); err != nil {
 			return err
 		}
 		// Remote persistence may wait across midnight, uncertainty expiry or
 		// cancellation. A saved intent never authorizes crossing those bounds.
 		now = p.now().UTC()
 		if ctx.Err() != nil {
-			return errStore
+			// Not reached at the deadline: the reserve outlasts the save. A
+			// cancelled run leaves an intent the next run must reconcile.
+			return worse(outcome, errAmbiguous)
 		}
 		if now.Sub(op.CreatedAt) > 7*24*time.Hour {
-			return errQuarantined
+			return worse(outcome, errQuarantined)
 		}
 		if now.Format("2006-01-02") != day {
 			op.Sent = false
 			op.RetryAt = now.Add(time.Minute)
-			s.Pending[0] = op
-			if session.Save(ctx, s) != nil {
+			s.Pending[i] = op
+			if session.Save(ctx, *s) != nil {
 				return errStore
 			}
-			return &retryError{after: op.RetryAt}
+			return worse(outcome, &retryError{after: op.RetryAt})
 		}
-		err = p.api.write(ctx, op)
-		if err != nil {
+		if err := p.api.write(ctx, op); err != nil {
 			var retry *retryError
 			if errors.As(err, &retry) {
 				op.Sent = false
 				op.RetryAt = retry.after
-				s.Pending[0] = op
-				if session.Save(ctx, s) != nil {
+				s.Pending[i] = op
+				if session.Save(ctx, *s) != nil {
 					return errStore
 				}
 			}
-			return err
+			return worse(outcome, err)
 		}
 		// Even an HTTP201 is not a receipt until the bot-authored object is read.
 	}
-	return nil
 }
 
-func (p *publisher) deferRead(ctx context.Context, session journalSession, err error, s *journal, op operation) error {
+func (p *publisher) deferRead(ctx context.Context, session journalSession, err error, s *journal, i int) error {
 	if errors.Is(err, errQuarantined) {
 		return err
 	}
@@ -416,8 +571,11 @@ func (p *publisher) deferRead(ctx context.Context, session journalSession, err e
 	if !errors.As(err, &retry) {
 		retry = &retryError{after: p.now().UTC().Add(5 * time.Minute)}
 	}
-	op.RetryAt = retry.after
-	s.Pending[0] = op
+	if ctx.Err() != nil {
+		// The run ended mid-read. Nothing changed, so the next run retries.
+		return retry
+	}
+	s.Pending[i].RetryAt = retry.after
 	if session.Save(ctx, *s) != nil {
 		return errStore
 	}
@@ -499,13 +657,20 @@ func decodeJournal(b []byte) (journal, error) {
 	} else if s.AttemptCount != 0 {
 		return journal{}, errStore
 	}
+	// A journal written before routes had their own share has no route
+	// attempts; it stays readable.
+	routeAttempts := 0
 	for name, r := range s.Routes {
-		if _, ok := routes[name]; !ok || r.Issue < 0 || !validState(r.State) || r.ObservedAt.IsZero() {
+		if _, ok := routes[name]; !ok || r.Issue < 0 || !validState(r.State) || r.ObservedAt.IsZero() || r.Attempts < 0 || r.Attempts > maxRouteAttempts {
 			return journal{}, errStore
 		}
 		if r.Episode != "" && !validID(r.Episode) || r.Issue > 0 && r.Episode == "" || r.State == "firing" && r.Episode == "" {
 			return journal{}, errStore
 		}
+		routeAttempts += r.Attempts
+	}
+	if routeAttempts > s.AttemptCount {
+		return journal{}, errStore
 	}
 	ids := map[string]bool{}
 	for _, r := range s.Receipts {
