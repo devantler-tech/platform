@@ -349,6 +349,16 @@ create a pending record and confirm the exact readback. The enrolled host and
 the separately approved promotion must verify the same pending generation
 before the predecessor can retire.
 
+The protected staging workflow records the admitted staging Job UID, Pod
+name and UID, and signed image digest in `agent-rotation-source.json`. It
+uses `scripts/capture-agent-mail-staging.sh` while it holds the production
+deployment lock and the staging Job is still running. Authenticate the
+runner's private memory-backed Docker configuration to the image registry
+with the protected workflow's package reader. The capture checks the running
+container before and after the read and sends the receipt through memory
+to the custody writer. Continue only after
+`AGENT_MAIL_STAGE_TRANSFER=PASS` confirms the immutable pending record.
+
 The protected promotion runner uses `scripts/promote-agent-mail-custody.sh`
 with its own projected identity and the verifier built from the reviewed
 revision. It checks the signed host receipt against the approved request and
