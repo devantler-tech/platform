@@ -5,9 +5,11 @@ mail check result, obtains a short-lived GitHub token from the token broker and
 stores its incident journal on a persistent volume.
 [CronJob configuration](../../k8s/providers/hetzner/infrastructure/controllers/mail-alert-publisher/cron-job.yaml)
 
-The command accepts aggregate CNPG health and company mail check observations
-owned by the public Platform repository. Further detector routes require explicit
-ownership and public-message review (#4683).
+The command accepts observations for a fixed list of platform routes, all owned
+by the public Platform repository. Each route has one reviewed issue title in
+`publisher.go`; `platform-alert` is the fallback for a signal the deployment
+cannot attribute to a narrower route. A new route needs public-message review
+(#4683).
 
 The caller supplies one JSON observation on standard input:
 
@@ -29,7 +31,14 @@ body, repository, resource identity, diagnostic, URL or destination.
 
 An init container can write the same observation to a regular file. Give the
 publisher the absolute path with `--observation-file` and mount it read-only.
-Each invocation reads at most one observation.
+
+To observe several routes in one run, init containers write one `*.json` file per
+route into a directory and the publisher reads it with `--observation-dir`. The
+directory may hold at most 32 regular files and one observation per route. Any
+subdirectory, link, pipe, other file name, duplicate route or invalid
+observation refuses the whole set before credentials are read, and the journal
+records all of the observations in one commit or none of them. An empty
+directory only processes persisted work.
 
 ## Publication boundary
 
@@ -73,8 +82,9 @@ operation before network access. Runner-local temporary storage is unsuitable
 for cross-run state.
 
 The journal bounds pending work at 64 operations and 128 KiB, write attempts at
-12 per UTC day and six per operation, and uncertainty at seven days. Confirmed
-operation receipts are retained for eight days, up to 128 records. Capacity
+32 per UTC day across all routes and six per operation, and uncertainty at seven
+days. Confirmed operation receipts are retained for eight days, up to 256
+records. Capacity
 failure refuses the observation rather than acknowledging work it did not save.
 
 A POST timeout or server error leaves an unconfirmed operation. Later runs read

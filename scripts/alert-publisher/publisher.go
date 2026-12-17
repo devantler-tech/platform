@@ -16,10 +16,37 @@ import (
 
 // Only fixed, reviewed public vocabulary crosses the publisher boundary.
 // Source labels, resource identities, diagnostics and URLs are never inputs.
+// Every route is owned by the public Platform repository. The deployment maps
+// a signal it cannot attribute to platform-alert; it never drops the signal and
+// never derives a route from the signal's own text.
 var routes = map[string]string{
-	"cnpg-degraded":    "Database health requires investigation",
-	"mail-drift-check": "Company mail configuration check requires attention",
+	"cnpg-degraded":                 "Database health requires investigation",
+	"mail-drift-check":              "Company mail configuration check requires attention",
+	"cnpg-backup":                   "Database base backup requires investigation",
+	"coroot-incident":               "Application service level requires investigation",
+	"cronjob-failure":               "Scheduled platform job requires attention",
+	"crossplane-provider-unhealthy": "Crossplane provider health requires investigation",
+	"crossplane-sync":               "Crossplane resource sync requires investigation",
+	"flux-reconciliation":           "Flux reconciliation requires investigation",
+	"kubescape-runtime":             "Runtime threat detection requires investigation",
+	"longhorn-disk-space":           "Storage disk space requires attention",
+	"platform-alert":                "Platform alert requires investigation",
+	"posture-staleness":             "Security posture scan freshness requires attention",
+	"prune-protected-orphan":        "Prune-protected resource cleanup requires attention",
+	"stranded-autoscaler-node":      "Autoscaler node registration requires investigation",
+	"stranded-volume-attach":        "Volume attachment requires investigation",
+	"velero-backup-result":          "Nightly backup result requires investigation",
+	"velero-maintenance-oom":        "Backup repository maintenance requires investigation",
 }
+
+// Bounds shared by every route. Confirmed receipts are kept for eight days, so
+// the receipt bound holds eight full days of the daily write budget.
+const (
+	maxDailyAttempts = 32
+	maxReceipts      = 8 * maxDailyAttempts
+	maxPending       = 64
+	maxObservations  = 32
+)
 
 var (
 	errInput       = errors.New("invalid alert observation")
@@ -176,8 +203,24 @@ func (o operation) body() string {
 }
 
 func (p *publisher) run(ctx context.Context, e *observation) error {
+	if e == nil {
+		return p.runAll(ctx, nil)
+	}
+	return p.runAll(ctx, []observation{*e})
+}
+
+// runAll records every observation of one invocation in a single journal
+// commit, then publishes pending work. One invalid, conflicting or
+// over-capacity observation refuses the whole set, so no observation is
+// acknowledged unless all of them were saved.
+func (p *publisher) runAll(ctx context.Context, events []observation) error {
 	now := p.now().UTC()
-	if e != nil {
+	if len(events) > maxObservations {
+		return errInput
+	}
+	seen := map[string]bool{}
+	for i := range events {
+		e := &events[i]
 		// Validate programmatic callers just as strictly as JSON callers.
 		b, err := json.Marshal(e)
 		if err != nil {
@@ -189,6 +232,11 @@ func (p *publisher) run(ctx context.Context, e *observation) error {
 		if e.ObservedAt.After(now.Add(5*time.Minute)) || e.ObservedAt.Before(now.Add(-7*24*time.Hour)) {
 			return errInput
 		}
+		// One observation per route and invocation: two could disagree.
+		if seen[e.Route] {
+			return errInput
+		}
+		seen[e.Route] = true
 	}
 	store := p.store
 	if store == nil {
@@ -203,35 +251,40 @@ func (p *publisher) run(ctx context.Context, e *observation) error {
 	if err != nil {
 		return err
 	}
-	if e != nil {
+	recorded := false
+	for _, e := range events {
 		old := s.Routes[e.Route]
 		if e.ObservedAt.Equal(old.ObservedAt) && e.State != old.State {
 			return errInput
 		}
-		if e.ObservedAt.After(old.ObservedAt) {
-			changed := old.State != e.State
-			old.State = e.State
-			old.ObservedAt = e.ObservedAt
-			if changed && (e.State == "firing" || old.Episode != "") {
-				if len(s.Pending) >= 64 {
-					return errFull
-				}
-				if old.Episode == "" {
-					old.Episode, err = opaqueID()
-					if err != nil {
-						return err
-					}
-				}
-				id, idErr := opaqueID()
-				if idErr != nil {
-					return idErr
-				}
-				s.Pending = append(s.Pending, operation{ID: id, Episode: old.Episode, Route: e.Route, State: e.State, CreatedAt: now})
+		if !e.ObservedAt.After(old.ObservedAt) {
+			continue
+		}
+		changed := old.State != e.State
+		old.State = e.State
+		old.ObservedAt = e.ObservedAt
+		if changed && (e.State == "firing" || old.Episode != "") {
+			if len(s.Pending) >= maxPending {
+				return errFull
 			}
-			s.Routes[e.Route] = old
-			if err = session.Save(ctx, s); err != nil {
-				return err
+			if old.Episode == "" {
+				old.Episode, err = opaqueID()
+				if err != nil {
+					return err
+				}
 			}
+			id, idErr := opaqueID()
+			if idErr != nil {
+				return idErr
+			}
+			s.Pending = append(s.Pending, operation{ID: id, Episode: old.Episode, Route: e.Route, State: e.State, CreatedAt: now})
+		}
+		s.Routes[e.Route] = old
+		recorded = true
+	}
+	if recorded {
+		if err = session.Save(ctx, s); err != nil {
+			return err
 		}
 	}
 	if len(s.Pending) == 0 {
@@ -268,7 +321,7 @@ func (p *publisher) run(ctx context.Context, e *observation) error {
 				}
 			}
 			s.Receipts = retained
-			if len(s.Receipts) >= 128 {
+			if len(s.Receipts) >= maxReceipts {
 				return errFull
 			}
 			s.Receipts = append(s.Receipts, deliveryReceipt{Operation: op.ID, Issue: r.Issue, Comment: r.Comment, VerifiedAt: now})
@@ -307,7 +360,7 @@ func (p *publisher) run(ctx context.Context, e *observation) error {
 			s.AttemptDay = day
 			s.AttemptCount = 0
 		}
-		if s.AttemptCount >= 12 {
+		if s.AttemptCount >= maxDailyAttempts {
 			return &retryError{after: now.Truncate(24 * time.Hour).Add(24 * time.Hour)}
 		}
 		op.Sent = true
@@ -436,7 +489,7 @@ func decodeJournal(b []byte) (journal, error) {
 	}
 	d := json.NewDecoder(strings.NewReader(string(b)))
 	d.DisallowUnknownFields()
-	if d.Decode(&s) != nil || !errors.Is(d.Decode(new(any)), io.EOF) || s.Version != 1 || s.Routes == nil || len(s.Routes) > len(routes) || len(s.Pending) > 64 || len(s.Receipts) > 128 || s.AttemptCount < 0 || s.AttemptCount > 12 {
+	if d.Decode(&s) != nil || !errors.Is(d.Decode(new(any)), io.EOF) || s.Version != 1 || s.Routes == nil || len(s.Routes) > len(routes) || len(s.Pending) > maxPending || len(s.Receipts) > maxReceipts || s.AttemptCount < 0 || s.AttemptCount > maxDailyAttempts {
 		return journal{}, errStore
 	}
 	if s.AttemptDay != "" {
