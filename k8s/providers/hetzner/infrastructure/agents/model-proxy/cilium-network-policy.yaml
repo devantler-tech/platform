@@ -1,7 +1,6 @@
 ---
 # Only Substrate's egress gateway, which carries the agents' model calls, may
-# reach the proxy, on either provider's port, and the proxy may reach only the
-# providers' token exchange and model APIs.
+# reach the proxy. The proxy may reach only the provider and GitHub APIs.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -22,11 +21,14 @@ spec:
               protocol: TCP
             - port: "8081"
               protocol: TCP
+            - port: "8082"
+              protocol: TCP
   egress:
     - toFQDNs:
         - matchName: auth.openai.com
         - matchName: api.openai.com
         - matchName: api.anthropic.com
+        - matchName: api.github.com
       toPorts:
         - ports:
             - port: "443"

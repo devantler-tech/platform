@@ -24,12 +24,12 @@ The main proof runner generates the candidate CNP and DNS policy with the pinned
 Kyverno CLI and compares the complete default-deny `spec`/`specs` rule body with
 the candidate's Flux copy.
 Cilium documents an empty ingress/egress rule as
-[default deny without an allowed peer](https://docs.cilium.io/en/stable/security/policy/layer3/#ingress-egress-default-deny);
+[default deny without an allowed peer](https://github.com/cilium/cilium/blob/v1.20.5/Documentation/security/policy/layer3.rst?plain=1#L139-L150);
 the wildcard peer selector nested under `fromEndpoints`/`toEndpoints` is a different
 allow-all shape. Runtime observations still remain required for this candidate.
 The focused test applies those two generated CNPs, plus one narrow HTTP allow CNP.
 Each HTTP helper rule sets both `enableDefaultDeny` directions to `false`.
-[Cilium documents this opt-out](https://docs.cilium.io/en/stable/security/policy/intro/)
+[Cilium documents this opt-out](https://github.com/cilium/cilium/blob/v1.20.5/Documentation/security/policy/intro.rst?plain=1#L40-L63)
 because selecting allow rules otherwise activate directional default deny and
 could make a broken candidate floor appear to block traffic. The runner first
 proves all HTTP pairs remain reachable with only the helper installed. It then
