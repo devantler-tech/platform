@@ -34,6 +34,7 @@ func commandWithJournal(args []string, input io.Reader, output io.Writer, factor
 	enabled := flags.Bool("enabled", false, "enable the prepared publisher")
 	drain := flags.Bool("drain", false, "process pending journal entries only")
 	observationPath := flags.String("observation-file", "", "read one observation from an absolute file path")
+	observationDir := flags.String("observation-dir", "", "read one observation per route from an absolute directory")
 	dir := flags.String("state-dir", "", "private durable state directory")
 	backend := flags.String("journal-backend", "local", "explicit journal backend")
 	r2Config := flags.String("r2-config-file", "", "private R2 journal configuration file")
@@ -47,6 +48,9 @@ func commandWithJournal(args []string, input io.Reader, output io.Writer, factor
 		return report(0, "Publisher is disabled.")
 	}
 	if *observationPath != "" && (*drain || *initialize || !filepath.IsAbs(*observationPath)) {
+		return report(2, "Publisher deployment facts are incomplete.")
+	}
+	if *observationDir != "" && (*drain || *initialize || *observationPath != "" || !filepath.IsAbs(*observationDir)) {
 		return report(2, "Publisher deployment facts are incomplete.")
 	}
 	switch *backend {
@@ -80,13 +84,21 @@ func commandWithJournal(args []string, input io.Reader, output io.Writer, factor
 		}
 		return report(0, "Remote journal was initialized and read back.")
 	}
-	var event *observation
-	if !*drain {
+	var events []observation
+	switch {
+	case *drain:
+	case *observationDir != "":
+		values, err := readObservationDir(*observationDir)
+		if err != nil {
+			return report(2, errInput)
+		}
+		events = values
+	default:
 		value, err := readObservation(input, *observationPath)
 		if err != nil {
 			return report(2, errInput)
 		}
-		event = &value
+		events = []observation{value}
 	}
 	var store journalStore
 	if *backend == "r2" {
@@ -108,7 +120,7 @@ func commandWithJournal(args []string, input io.Reader, output io.Writer, factor
 		return report(2, "Publisher App identity is unverified.")
 	}
 	p := publisher{dir: *dir, api: api, now: time.Now, store: store}
-	if err = p.run(ctx, event); err != nil {
+	if err = p.runAll(ctx, events); err != nil {
 		if errors.Is(err, errQuarantined) {
 			return report(4, err)
 		}
@@ -135,6 +147,39 @@ func readObservation(input io.Reader, path string) (observation, error) {
 		return observation{}, errInput
 	}
 	return decodeObservation(file)
+}
+
+// readObservationDir reads the directory init containers fill with one
+// observation per route. Every entry must be a regular *.json file; anything
+// else refuses the whole set rather than being skipped. An empty directory is
+// valid and only processes persisted work.
+func readObservationDir(dir string) ([]observation, error) {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return nil, errInput
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) > maxObservations {
+		return nil, errInput
+	}
+	events := make([]observation, 0, len(entries))
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
+			return nil, errInput
+		}
+		value, err := readObservation(nil, filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return nil, errInput
+		}
+		// Two observations of one route could disagree; refuse both.
+		if seen[value.Route] {
+			return nil, errInput
+		}
+		seen[value.Route] = true
+		events = append(events, value)
+	}
+	return events, nil
 }
 
 func loadPublisherToken(path string) (string, error) {
