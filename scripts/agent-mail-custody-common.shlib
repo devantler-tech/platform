@@ -5,7 +5,7 @@ agent_custody_start() {
     -d "$3" && ! -L "$3" ]] || fail
   readonly origin=$1 jwt_file=$2 input=$3
   [[ $(stat -c '%a' "$input" 2>/dev/null) == 700 &&
-    $(stat -f -c '%T' "$input" 2>/dev/null) == tmpfs ]] || fail
+  $(stat -f -c '%T' "$input" 2>/dev/null) == tmpfs ]] || fail
   [[ $(stat -Lc '%s' "$jwt_file" 2>/dev/null) -le 16384 ]] || fail
   work=$(mktemp -d "$input/agent-custody.XXXXXXXX") || fail
   : >"$work/headers"
