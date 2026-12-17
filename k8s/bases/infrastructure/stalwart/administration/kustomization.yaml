@@ -24,6 +24,6 @@ patches:
   - path: patches/isolate-administration.yaml
 images:
   - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
-    # Stalwart 1.2.1 bootstrap signed from 6ea286f3 in publication run 49157495000.
+    # Stalwart 1.2.1 bootstrap signed from 62238ca7 in publication run 49483246805.
     newName: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate
-    digest: sha256:032a20388ac6e7d5696b7e4379eea4fbb8557379194324b33da70d04f241c368
+    digest: sha256:b7b9aea3ec81bfcd6d3a6b12ae6fbc4fe10c072de21cf91415e34655ff94e9f7
