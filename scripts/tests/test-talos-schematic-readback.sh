@@ -154,6 +154,17 @@ jq '(.items[] | select(.metadata.name == "autoscale-longhorn-v1-0123456789abcdef
   "$tmp_dir/nodes.json" >"$tmp_dir/changed.json"
 assert_rejected 'an unready migration node'
 
+# The autoscaler's node suffix is unpadded hexadecimal of 1 to 16 digits.
+jq '(.items[] | select(.metadata.name == "autoscale-longhorn-v1-0123456789abcdef")).metadata.name = "autoscale-longhorn-v1-f00000000000004"' \
+  "$tmp_dir/nodes.json" >"$tmp_dir/changed.json"
+run_readback "$tmp_dir/changed.json" >/dev/null || {
+  printf 'readback refused a migration node with an unpadded name suffix\n' >&2
+  exit 1
+}
+jq '(.items[] | select(.metadata.name == "autoscale-longhorn-v1-0123456789abcdef")).metadata.name = "autoscale-longhorn-v1-10123456789abcdef"' \
+  "$tmp_dir/nodes.json" >"$tmp_dir/changed.json"
+assert_rejected 'a migration node name suffix beyond 16 hexadecimal digits'
+
 journal_for() {
   jq -n --arg phase "$1" --arg uid "$2" '{data: {record: ({schema: 1, target: "prod-worker-1", phase: $phase, nodeUID: $uid} | tojson)}}'
 }

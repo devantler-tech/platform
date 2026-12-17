@@ -74,8 +74,9 @@ journal_held_worker() {
   elif [[ "$worker" =~ ^prod-worker-[123]$ && "$annotation" == "longhorn-v2-host-memory-$worker" ]]; then
     profile=host
     journal_name="longhorn-v2-host-memory-$worker"
-  elif [[ "$worker" =~ ^autoscale-longhorn-v1-[0-9a-f]{16}$ ]]; then
-    members=$(jq -c '[.items[] | select(.metadata.name | test("^autoscale-longhorn-v1-[0-9a-f]{16}$")) | .metadata.name] | sort' <<<"$nodes_json") || return 0
+  elif [[ "$worker" =~ ^autoscale-longhorn-v1-[0-9a-f]{1,16}$ ]]; then
+    # The autoscaler names nodes with an unpadded hexadecimal suffix.
+    members=$(jq -c '[.items[] | select(.metadata.name | test("^autoscale-longhorn-v1-[0-9a-f]{1,16}$")) | .metadata.name] | sort' <<<"$nodes_json") || return 0
     [[ $(jq 'length' <<<"$members") == 2 ]] || return 0
     if [[ $(jq -r '.[0]' <<<"$members") == "$worker" ]]; then
       selection=temporary-v1-1
@@ -155,7 +156,7 @@ for ((attempt = 1; attempt <= max_attempts; attempt++)); do
           [$nodes[] | select(.metadata.name | startswith($pool.name + "-"))] as $members |
           ($members | length) >= $pool.min and ($members | length) <= $pool.max and
           all($members[];
-            (.metadata.name | test("^" + $pool.name + "-[0-9a-f]{16}$")) and
+            (.metadata.name | test("^" + $pool.name + "-[0-9a-f]{1,16}$")) and
             .metadata.labels["storage.platform.devantler.tech/migration-pool"] == $pool.role and
             .metadata.labels["node.kubernetes.io/instance-type"] == $pool.serverType
           )
