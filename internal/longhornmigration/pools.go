@@ -103,6 +103,10 @@ func ConfiguredPools(data []byte) (map[string]Pool, error) {
 	return result, nil
 }
 
+// NodeSuffix is the autoscaler's name suffix: the hexadecimal form of a random
+// positive 63-bit number, without zero padding, so it has 1 to 16 digits.
+const NodeSuffix = "[0-9a-f]{1,16}"
+
 // VerifyNode requires a ready, schedulable, autoscaled node whose name, labels,
 // instance type and provider identity belong to pool.
 func VerifyNode(n Object, pool Pool) error {

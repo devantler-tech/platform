@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/devantler-tech/platform/internal/longhornmigration"
 	"github.com/devantler-tech/platform/internal/strictjson"
 )
 
@@ -31,6 +32,9 @@ type journal struct {
 	RetainedRawUUID      string `json:"retainedRawUUID,omitempty"`
 	RetainedExtentDigest string `json:"retainedExtentDigest,omitempty"`
 	PreparedRawUUID      string `json:"preparedRawUUID,omitempty"`
+	// Supersedes is the UID of the lost member's preparation receipt that a
+	// replacement member's receipt succeeds. That receipt is never changed.
+	Supersedes string `json:"supersedes,omitempty"`
 }
 
 // validateJournal requires complete original identities and a known procedure
@@ -46,6 +50,9 @@ func validateJournal(j journal, target string) error {
 	case "evacuating", "draining", "reset-requested", "prepared":
 	default:
 		return errors.New("journal phase is outside the node-preparation procedure")
+	}
+	if j.Supersedes != "" && (j.Schema != 2 || !inventoryBoot.MatchString(j.Supersedes)) {
+		return errors.New("only a temporary V1-slot receipt can supersede a lost member's receipt")
 	}
 	if j.Schema == 3 {
 		return validateRetainedPreparation(j)
@@ -100,6 +107,15 @@ type preparation struct {
 	j                  journal
 	pools              map[string]migrationPool
 	temporarySelection string
+	// supersedes is the lost member's receipt UID a replacement must record.
+	supersedes string
+}
+
+// preparationJournalName is the fixed receipt name of a temporary member. A
+// replacement member's receipt is named after the member, beside the one it
+// supersedes.
+func preparationJournalName(j journal) string {
+	return longhornmigration.PreparationJournal(j.TemporarySelection, j.Target, j.Supersedes != "")
 }
 
 // validateRecord binds a structurally valid journal to the explicitly selected
@@ -108,7 +124,7 @@ func (p preparation) validateRecord(j journal) error {
 	if err := validateJournal(j, p.target); err != nil {
 		return err
 	}
-	if p.temporarySelection != j.TemporarySelection || (j.TemporarySelection != "" && p.name != "longhorn-v2-prepare-"+j.TemporarySelection) {
+	if p.temporarySelection != j.TemporarySelection || p.supersedes != j.Supersedes || (j.TemporarySelection != "" && p.name != preparationJournalName(j)) {
 		return errors.New("journal does not match the explicitly selected preparation profile")
 	}
 	return nil
@@ -129,7 +145,7 @@ func (p preparation) readRecord(ctx context.Context) (object, journal, error) {
 }
 
 func decodePreparationJournal(data []byte) (journal, error) {
-	fields := map[string][]string{"": {"schema", "target", "source", "ownerRun", "phase", "nodeUID", "providerID", "machineUUID", "longhornUID", "ephemeralUUID", "originalDisks", "temporarySelection", "nativeEmptyDigest", "originalBootID", "rawVolumeAbsent", "stagingLayout", "retainedRawUUID", "retainedExtentDigest", "preparedRawUUID"}}
+	fields := map[string][]string{"": {"schema", "target", "source", "ownerRun", "phase", "nodeUID", "providerID", "machineUUID", "longhornUID", "ephemeralUUID", "originalDisks", "temporarySelection", "nativeEmptyDigest", "originalBootID", "rawVolumeAbsent", "stagingLayout", "retainedRawUUID", "retainedExtentDigest", "preparedRawUUID", "supersedes"}}
 	refused := errors.New("node-preparation journal cannot be decoded")
 	if len(data) == 0 || len(data) > 32<<10 || strictjson.Validate(data, fields) != nil {
 		return journal{}, refused

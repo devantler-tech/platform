@@ -16,6 +16,16 @@ type temporaryPreparation struct {
 	preparation
 	reader  inventoryReaderFactory
 	staging bool
+	// redundancy replaces the three-copy rule only while replacing a lost
+	// member, whose missing copies are exactly explained by that loss.
+	redundancy func(inventory) error
+}
+
+func (p temporaryPreparation) storageRedundancy(s inventory) error {
+	if p.redundancy != nil {
+		return p.redundancy(s)
+	}
+	return verifyRedundancy(s)
 }
 
 // temporaryRecoveryGate carries only source-defined descriptions, so the
@@ -124,7 +134,7 @@ func (p *temporaryPreparation) prepare(ctx context.Context) error {
 	if err = p.unusedCapacity(s, true); err != nil {
 		return err
 	}
-	if err = verifyRedundancy(s); err != nil {
+	if err = p.storageRedundancy(s); err != nil {
 		return err
 	}
 	fmt.Println("Unused temporary worker recovered with encrypted raw storage; Longhorn storage remains fenced and unregistered.")
@@ -206,7 +216,7 @@ func (p *temporaryPreparation) beginUnused(ctx context.Context) error {
 	if err = p.unusedCapacity(s, false); err != nil {
 		return err
 	}
-	if err = verifyRedundancy(s); err != nil {
+	if err = p.storageRedundancy(s); err != nil {
 		return err
 	}
 	if err = requireBenchmarkBaseline(ctx, p.c, s.nodes); err != nil {
@@ -222,7 +232,7 @@ func (p *temporaryPreparation) beginUnused(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	p.j = journal{Schema: 2, Target: p.target, Source: p.source, OwnerRun: p.owner, Phase: "evacuating", NodeUID: text(n, "metadata", "uid"), ProviderID: text(n, "spec", "providerID"), MachineUUID: text(n, "status", "nodeInfo", "systemUUID"), LonghornUID: text(lh, "metadata", "uid"), OriginalDisks: object{}, TemporarySelection: p.temporarySelection, OriginalBootID: text(n, "status", "nodeInfo", "bootID"), StagingLayout: p.staging}
+	p.j = journal{Schema: 2, Target: p.target, Source: p.source, OwnerRun: p.owner, Phase: "evacuating", NodeUID: text(n, "metadata", "uid"), ProviderID: text(n, "spec", "providerID"), MachineUUID: text(n, "status", "nodeInfo", "systemUUID"), LonghornUID: text(lh, "metadata", "uid"), OriginalDisks: object{}, TemporarySelection: p.temporarySelection, OriginalBootID: text(n, "status", "nodeInfo", "bootID"), StagingLayout: p.staging, Supersedes: p.supersedes}
 	_, address, err := p.node(ctx, true)
 	if err != nil {
 		return err
@@ -412,7 +422,7 @@ func (p *temporaryPreparation) resetUnused(ctx context.Context) error {
 		if err = p.unusedCapacity(s, true); err != nil {
 			return err
 		}
-		if err = verifyEvacuated(p.target, s); err != nil {
+		if err = verifyEvacuatedWith(p.target, s, p.storageRedundancy); err != nil {
 			return err
 		}
 		if err = requireBenchmarkBaseline(ctx, p.c, s.nodes); err != nil {
