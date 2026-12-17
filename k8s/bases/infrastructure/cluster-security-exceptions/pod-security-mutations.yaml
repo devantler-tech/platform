@@ -16,14 +16,10 @@
 # blocks, not only its exclusions.
 #
 # Narrowing these three controls surfaces nothing, re-measured 2026-09-09 rather
-# than reasoned. The thirteen excluded namespaces split four ways:
-#   - Six carry scanned workloads. longhorn-system, observability, velero, kubevirt
-#     and cdi are separately excepted for C-0013, C-0016 and C-0055 in
-#     infrastructure-privileged.yaml. flux-system is the only one no other exception
-#     covers, and its Flux controllers read C-0013, C-0016 and C-0055 `passed` on
-#     the pre-exception scan surface, so all three controls hold without this
-#     exception. (kubevirt and cdi have no live namespace in prod — their scan
-#     objects are residual — but they are excepted either way.)
+# Four excluded namespaces carry scanned workloads. C-0013, C-0016 and C-0055 are
+# separately excepted for longhorn-system, observability and velero in
+# infrastructure-privileged.yaml. The Flux controllers passed all three controls
+# in the pre-exception scan.
 #   - Four are not scanned at all: kube-system, kube-public, kube-node-lease and
 #     kubescape are excluded by the kubescape-operator's own `excludeNamespaces`
 #     config. Being unscanned is not the same as passing — it means narrowing
@@ -85,8 +81,6 @@ spec:
             - longhorn-system
             - local-path-storage
             - kubescape
-            - kubevirt
-            - cdi
             - observability
             - velero
             - ate-system
