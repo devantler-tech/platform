@@ -1,0 +1,15 @@
+---
+apiVersion: builtin
+kind: PatchTransformer
+metadata:
+  name: release-codex-canary-prune
+target:
+  kind: (CiliumNetworkPolicy|ConfigMap|CronJob|Deployment|Service|ServiceAccount)
+  namespace: codex-engineer
+  name: codex-(egress|engineer)
+patch: |-
+  - op: test
+    path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1prune
+    value: disabled
+  - op: remove
+    path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1prune

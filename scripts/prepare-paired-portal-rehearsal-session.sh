@@ -20,7 +20,9 @@ mode=$1
 [[ ${PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE:-} =~ ^[a-f0-9]{64}$ &&
   ${PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE:-} =~ ^[a-f0-9]{64}$ &&
   $PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE != "$PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE" ]] || fail scope
-[[ ${GH_TOKEN:-} =~ ^[A-Za-z0-9_]+$ && ${#GH_TOKEN} -ge 20 && ${#GH_TOKEN} -le 1024 ]] || fail broker-token
+# GitHub App installation tokens can be opaque or use the stateless format.
+# REST authenticates the unchanged value. Refuse non-token header characters.
+[[ ${GH_TOKEN:-} =~ ^ghs_[A-Za-z0-9._-]{36,}$ && ${#GH_TOKEN} -le 1024 ]] || fail broker-token
 unset GH_DEBUG GH_HOST GH_ENTERPRISE_HOST GH_ENTERPRISE_TOKEN CURL_HOME CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR
 export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_PAGER=cat
 

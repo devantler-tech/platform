@@ -170,30 +170,6 @@ jobs:
       - name: 🧪 Validate the complete Go regression suite
         run: go test -parallel 8 -timeout 20m ./...
 
-  # The organization's required Go workflow only applies while GitHub detects this
-  # repository's language as Go, and Go and Shell are within a few kilobytes of each
-  # other. Call the same workflow here so every same-repository pull request runs it
-  # whichever language is detected, and a regression cannot merge while the rule is
-  # not selecting this repository (#5852). While the language is Go both runs happen;
-  # this call stays read-only so the required run remains the only signed-fix writer.
-  validate-go-project:
-    if: >-
-      github.event_name == 'pull_request'
-      && github.event.pull_request.head.repo.full_name == github.repository
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@3584c9fc7bcc8e16ee9127a336a25789e53c1f3e # v26.12.11
-    with:
-      apply-signed-fixes: false
-      # Same measured eight-slot bound as the helper regression job above;
-      # input-free required runs read it from .go-test-execution.json (#5862).
-      enable-test-parallelism: true
-      test-parallelism: 8
-    permissions:
-      contents: read
-      issues: write
-      pull-requests: write
-      code-quality: write
-      id-token: write # lets the shared Go validation (its signed-fix jobs) prove its identity to the GitHub token broker (ADR 0020)
-
   changes:
     name: 🔍 Detect Changes
     runs-on: ubuntu-latest
@@ -361,6 +337,7 @@ jobs:
               - 'scripts/tests/test-reloader-rendered-placement.sh'
               - 'scripts/tests/test-flux-operator-rendered-placement.sh'
               - 'scripts/tests/test-ksail-operator-rendered-placement.sh'
+              - 'scripts/tests/lib/operator-placement.shlib'
               - 'scripts/tests/test-reloader-placement-selection.sh'
               - 'scripts/tests/test-hubble-ui-streaming.sh'
               - 'scripts/check-hubble-ui-streaming/**'
@@ -551,8 +528,10 @@ jobs:
               - '.github/workflows/publish-kubescape-node-agent-hotfix.yaml'
               - 'scripts/kubescape-backlog-bridge/**'
               # The updater and its annotation helper are one fail-closed
-              # contract for the vendored CDI/KubeVirt manifests.
+              # contract for the vendored certificate approver.
               - 'scripts/annotate-vendored-checkov/**'
+              - 'scripts/retire-kubevirt/**'
+              - '.github/workflows/retire-kubevirt.yaml'
               - 'scripts/update-vendored-operators.sh'
               # The cert-approver image-pin guard reads the updater's constants,
               # so both halves re-run when either changes.
@@ -565,7 +544,7 @@ jobs:
               - '.trivyignore.yaml'
               - 'scripts/megalinter-scan-counts.sh'
               - 'scripts/tests/test-megalinter-scan-counts-ignorefile.sh'
-              - 'scripts/tests/test-trivyignore-vendored-operator-boundary.sh'
+              - 'scripts/tests/test-trivyignore-scoped-boundary.sh'
               # The vault-config KSV-0020 disposition is path-scoped but the identity it rests
               # on is PER CONTAINER, so the entry and its premises test move together.
               - 'scripts/tests/test-trivyignore-vault-config-identity-boundary.sh'
@@ -668,6 +647,7 @@ jobs:
               - 'scripts/tests/test-coroot-dns-resolution.sh'
               - 'scripts/tests/fixtures/coroot-dns-probe/**'
               - 'scripts/tests/test-coroot-final-remediation.sh'
+              - 'scripts/tests/lib/alert-contract.shlib'
               - 'scripts/tests/test-cnpg-degraded-alert.sh'
               - 'scripts/tests/test-stranded-volume-attach-alert.sh'
               - 'scripts/tests/test-crossplane-provider-unhealthy-alert.sh'
@@ -684,10 +664,8 @@ jobs:
               - 'scripts/tests/test-claude-engineer-lane.sh'
               - 'scripts/tests/test-openai-subscription-lane.sh'
               - 'scripts/tests/test-flux-strict-substitution.sh'
-              - 'scripts/tests/test-codex-engineer-lane.sh'
               - 'scripts/tests/test-verify-agent-flux-handoff.sh'
               - 'scripts/verify-flux-handoff.sh'
-              - 'scripts/tests/test-codex-egress-proxy.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/kagent-harness/**'
@@ -1253,6 +1231,16 @@ jobs:
           shellcheck scripts/verify-wedding-shared-backup-coverage.sh scripts/verify-wedding-shared-backup-coverage-pod.sh scripts/tests/test-verify-wedding-shared-backup-coverage.sh
           bash scripts/tests/test-verify-wedding-shared-backup-coverage.sh
 
+      # The previous Velero location's data is removed on this workflow's word,
+      # and that cannot be undone. These cases keep a running backup, an
+      # unexpired record, a missing current backup, a refused removal or an
+      # object outside the two prefixes from passing, and pin the pod script to
+      # listing and to removing only listed objects.
+      - name: 🗑️ Validate the previous Velero location removal
+        run: |
+          shellcheck scripts/remove-previous-velero-location.sh scripts/remove-previous-velero-location-pod.sh scripts/tests/test-remove-previous-velero-location.sh
+          bash scripts/tests/test-remove-previous-velero-location.sh
+
       - name: 💾 Validate two-stage PVC retirement
         # A merge-group artifact is speculative, but a PVC deletion is not: its
         # deletionTimestamp survives queue eviction and main cannot undo it.
@@ -1513,6 +1501,11 @@ jobs:
         run: |
           shellcheck scripts/guard-kustomize-published-sources.sh
           bash scripts/guard-kustomize-published-sources.sh
+
+      - name: 🧪 Verify coverage by the native Go workflow rule
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check-native-go-workflow.sh
 
   # Run the independent guards and the native receiver proof in their own checkout.
   # They consume source, not outputs of the complete Go regression suite.
@@ -2302,6 +2295,10 @@ jobs:
           bash scripts/tests/test-guard-cert-approver-image-pin.sh
           scripts/update-vendored-operators.sh --validate-committed
 
+      - name: Validate KubeVirt retirement safeguards
+        if: needs.changes.outputs.k8s == 'true'
+        run: go test ./scripts/retire-kubevirt
+
       - name: 🔎 Validate Trivy ignore-file wiring
         if: needs.changes.outputs.k8s == 'true'
         # The path-scoped YAML format is not auto-loaded. Exercise the real
@@ -2316,17 +2313,13 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: bash .github/scripts/setup-supply-chain-tools.sh trivy-boundary
 
-      - name: 🧱 Validate vendored-operator disposition boundary
+      - name: 🧱 Validate scoped Trivy disposition boundary
         if: needs.changes.outputs.k8s == 'true'
-        # The KubeVirt/CDI RBAC dispositions are path-scoped to those two
-        # vendored bundles. If one ever loses its paths key or widens, the
-        # same checks go quiet on the first-party cluster roles this
-        # repository authors, where they are still open findings — and the
-        # count would drop, which reads exactly like progress. CI requires both
-        # the structural checks and the Trivy paired control.
+        # Check the reviewed paths and prove that the controls still report
+        # findings on an unreviewed file.
         run: |
-          shellcheck scripts/tests/test-trivyignore-vendored-operator-boundary.sh
-          bash scripts/tests/test-trivyignore-vendored-operator-boundary.sh
+          shellcheck scripts/tests/test-trivyignore-scoped-boundary.sh
+          bash scripts/tests/test-trivyignore-scoped-boundary.sh
 
       - name: 🧱 Validate vault-config identity disposition boundary
         if: needs.changes.outputs.k8s == 'true'
@@ -2774,7 +2767,7 @@ jobs:
         # Kustomization, every quiet shape and every silent-zero guard against
         # a stubbed API, state record and delivery.
         run: |
-          shellcheck scripts/tests/test-prune-protected-orphan-alert.sh
+          shellcheck -x scripts/tests/test-prune-protected-orphan-alert.sh
           bash scripts/tests/test-prune-protected-orphan-alert.sh
 
       - name: 🔕 Validate narrow Coroot alert suppressions
@@ -2783,7 +2776,7 @@ jobs:
         # signals suppress, while active extra upstreams and message/label near
         # matches remain visible.
         run: |
-          shellcheck scripts/tests/test-coroot-alert-autosuppressor.sh
+          shellcheck -x scripts/tests/test-coroot-alert-autosuppressor.sh
           bash scripts/tests/test-coroot-alert-autosuppressor.sh
 
       - name: 📦 Validate Coroot helper image caching
@@ -2881,17 +2874,11 @@ jobs:
           shellcheck -x scripts/tests/test-flux-strict-substitution.sh
           bash scripts/tests/test-flux-strict-substitution.sh
 
-      - name: 🤖 Validate the Codex engineer lane
+      - name: 🤖 Validate agent Flux ownership handoff
         if: needs.changes.outputs.k8s == 'true'
-        # Runs the lane's real scripts in its own image against a stub Codex, and
-        # checks its rendered limits: suspended, one run at a time, the sign-in out
-        # of logs and transcripts, the named hosts only, and no per-token route.
         run: |
-          shellcheck scripts/tests/test-codex-engineer-lane.sh scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-flux-handoff.sh
-          bash scripts/tests/test-codex-engineer-lane.sh
+          shellcheck scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-flux-handoff.sh
           bash scripts/tests/test-verify-agent-flux-handoff.sh
-          shellcheck scripts/tests/test-codex-egress-proxy.sh
-          bash scripts/tests/test-codex-egress-proxy.sh
 
       - name: 🔑 Validate the model proxies' Envoy bootstraps
         if: needs.changes.outputs.k8s == 'true'
@@ -3848,7 +3835,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@3584c9fc7bcc8e16ee9127a336a25789e53c1f3e # v26.12.11
+        uses: devantler-tech/.github/actions/validate-naming@b155208c9ede77fc0da9d390c30cdf8a18c9f5f6 # v26.12.20
 
       - name: Confirm naming validation completed
         env:
@@ -4145,7 +4132,7 @@ jobs:
             ${{ github.event.pull_request.base.sha ||
             github.event.merge_group.base_sha }}
         run: |
-          shellcheck -x scripts/tests/test-flux-operator-rendered-placement.sh
+          shellcheck -x scripts/tests/test-flux-operator-rendered-placement.sh scripts/tests/lib/operator-placement.shlib
           changed_inputs="$(git diff --name-only "$BASE_SHA" HEAD -- \
             .github/workflows/ci.yaml \
             k8s/bases/infrastructure/controllers/flux-operator \
@@ -4156,7 +4143,7 @@ jobs:
             k8s/bases/components \
             k8s/clusters/local/kustomization.yaml \
             k8s/clusters/prod/bootstrap/config-map.yaml ksail.prod.yaml \
-            scripts/tests/test-flux-operator-rendered-placement.sh \
+            scripts/tests/test-flux-operator-rendered-placement.sh scripts/tests/lib/operator-placement.shlib \
             scripts/flux-render.shlib scripts/build-controller-helm.sh \
             scripts/prepare-helm-render-input-capture.sh \
             scripts/render-helm-chart/go.mod scripts/render-helm-chart/go.sum)"
@@ -4170,7 +4157,7 @@ jobs:
             ${{ github.event.pull_request.base.sha ||
             github.event.merge_group.base_sha }}
         run: |
-          shellcheck -x scripts/tests/test-ksail-operator-rendered-placement.sh
+          shellcheck -x scripts/tests/test-ksail-operator-rendered-placement.sh scripts/tests/lib/operator-placement.shlib
           changed_inputs="$(git diff --name-only "$BASE_SHA" HEAD -- \
             .github/workflows/ci.yaml \
             k8s/bases/infrastructure/ksail-operator \
@@ -4184,7 +4171,7 @@ jobs:
             k8s/providers/hetzner/infrastructure/ksail-operator \
             k8s/bases/components \
             k8s/clusters ksail.prod.yaml \
-            scripts/tests/test-ksail-operator-rendered-placement.sh \
+            scripts/tests/test-ksail-operator-rendered-placement.sh scripts/tests/lib/operator-placement.shlib \
             scripts/flux-render.shlib scripts/build-controller-helm.sh \
             scripts/prepare-helm-render-input-capture.sh \
             scripts/render-helm-chart/go.mod scripts/render-helm-chart/go.sum)"
@@ -4782,7 +4769,8 @@ jobs:
 
   ci-required-checks:
     name: CI - Required Checks
-    runs-on: ubuntu-latest
+    # This job only evaluates results and Actions metadata, so it can use the hosted Arm runner.
+    runs-on: ubuntu-24.04-arm
     needs:
       [
         changes,
@@ -4792,7 +4780,6 @@ jobs:
         test-publish-release-recovery-disabled,
         validate-manifest-regressions,
         validate-go-regressions,
-        validate-go-project,
         validate-webapp-compiler,
         validate-publication-contract,
         validate-flux-bridge,
@@ -4815,29 +4802,6 @@ jobs:
     permissions:
       actions: read
     steps:
-      - name: 🧪 Require the organization Go workflow on same-repository pull requests
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
-          REPOSITORY: ${{ github.repository }}
-          GO_PROJECT_RESULT: ${{ needs.validate-go-project.result }}
-        run: |
-          case "$EVENT_NAME" in
-            pull_request)
-              if [ "$HEAD_REPOSITORY" = "$REPOSITORY" ]; then
-                expected=success
-              else
-                expected=skipped
-              fi
-              ;;
-            merge_group) expected=skipped ;;
-            *) echo '::error::Unknown Go workflow event'; exit 1 ;;
-          esac
-          if [ "$GO_PROJECT_RESULT" != "$expected" ]; then
-            echo "::error::Organization Go workflow result was $GO_PROJECT_RESULT; expected $expected"
-            exit 1
-          fi
-
       - name: 🧩 Require complete selected WebApp compilation
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -4909,7 +4873,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@3584c9fc7bcc8e16ee9127a336a25789e53c1f3e # v26.12.11
+        uses: devantler-tech/.github/actions/aggregate-job-checks@b155208c9ede77fc0da9d390c30cdf8a18c9f5f6 # v26.12.20
         with:
           check-workflow-startup: "true"
           job-results: >-
@@ -4920,7 +4884,6 @@ jobs:
             ${{ needs.test-publish-release-recovery-disabled.result }}
             ${{ needs.validate-manifest-regressions.result }}
             ${{ needs.validate-go-regressions.result }}
-            ${{ needs.validate-go-project.result }}
             ${{ needs.validate-webapp-compiler.result }}
             ${{ needs.validate-publication-contract.result }}
             ${{ needs.validate-flux-bridge.result }}
