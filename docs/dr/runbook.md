@@ -605,6 +605,53 @@ kubectl -n openbao exec openbao-0 -- \
 
 ---
 
+## Replace the Hetzner Cloud token
+
+Two sources write the `kube-system/hcloud` Secret: KSail from `HCLOUD_TOKEN`
+when a deploy installs or updates the cloud controller and the CSI driver, and
+Flux from `hcloud_token` in `flux-system/variables-cluster`, which comes from
+`k8s/clusters/prod/bootstrap/secret.enc.yaml`. The `seed-hcloud` PushSecret
+copies the SOPS value to OpenBao every hour. The cloud controller, the CSI
+controller and the cluster autoscaler read the token when their containers
+start, so they keep the previous token until they restart.
+
+1. In the Hetzner Cloud console, create a Read & Write API token for the
+   project. Keep the previous token until step 5.
+2. With the new token on the clipboard, set both sources without putting it on
+   a command line, then open the SOPS change as a pull request:
+
+   ```bash
+   pbpaste | tr -d '\n' | gh secret set HCLOUD_TOKEN --env prod --repo devantler-tech/platform
+   pbpaste | tr -d '\n' | jq -Rs . |
+     sops set --value-stdin k8s/clusters/prod/bootstrap/secret.enc.yaml '["stringData"]["hcloud_token"]'
+   ```
+
+3. Merge it. Its deploy writes the new token to both in-cluster copies.
+4. Outside 01:30–05:45 UTC, dispatch **Restart Hetzner Token Users** with
+   `observe-hetzner-token-users`. The run log shows only the exit status; read
+   the result lines with `go run ./scripts/read-prod-operation-output <run-id>`.
+   It refuses with `stage=token` until both `kube-system/hcloud` and
+   `flux-system/variables-cluster` hold `HCLOUD_TOKEN`; it compares them
+   without printing any of them. Then dispatch `restart-hetzner-token-users`.
+   It restarts the three Deployments one at a time and stops if 01:30 UTC
+   arrives. It then re-checks that both copies still hold `HCLOUD_TOKEN`, and
+   reports `HETZNER_TOKEN_USERS=RESTARTED` once no token-reading container has
+   logged a refused or read-only token since the restart. It cannot read a
+   container's environment: a container takes the token from its node's cached
+   copy of the Secret, which a watch keeps current, so in rare cases it can
+   still start with the previous token. Step 5 catches that.
+5. Delete the previous token in the console, and replace any other copy you
+   keep, such as the one exported for `run-ksail-prod.sh` in a manual rebuild.
+   After at least 15 minutes, dispatch `observe-hetzner-token-users` again.
+   `HETZNER_TOKEN_USERS=OBSERVED` shows that both copies still hold
+   `HCLOUD_TOKEN` and that no token-reading container logged a refused token in
+   the last hour. If it refuses with `stage=auth`, a container still holds the
+   previous token: dispatch `restart-hetzner-token-users` again. The log scan
+   sees only the Hetzner calls the controllers happened to make, so it cannot
+   prove the token may write.
+
+---
+
 ## Encryption-at-rest verification
 
 Run after any node replacement to confirm secrets are still ciphertext on
@@ -664,7 +711,7 @@ kubectl -n kube-system get cm cluster-autoscaler-status -o yaml
 Common causes:
 - Pool `maxSize` reached — increase `max` under the relevant pool in `ksail.prod.yaml`, then run
   `./scripts/run-ksail-prod.sh cluster update`
-- `HCLOUD_TOKEN` expired — rotate in SOPS secrets and GitHub environment secrets
+- `HCLOUD_TOKEN` expired — see [Replace the Hetzner Cloud token](#replace-the-hetzner-cloud-token)
 
 ### Orphaned autoscaler nodes after cluster delete
 
