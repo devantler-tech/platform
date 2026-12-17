@@ -13,8 +13,8 @@ fail() {
 # supplies the authorized host request, dispatch identity and signed receipt.
 [[ $# == 4 && "$4" == /* && -f "$4" && -x "$4" && ! -L "$4" ]] || fail
 readonly verifier=$4
-# shellcheck source=scripts/agent-mail-custody-common.sh
-source "$(dirname "${BASH_SOURCE[0]}")/agent-mail-custody-common.sh"
+# shellcheck source=scripts/agent-mail-custody-common.shlib
+source "$(dirname "${BASH_SOURCE[0]}")/agent-mail-custody-common.shlib"
 agent_custody_start "$1" "$2" "$3"
 readonly approval="$input/agent-rotation-promotion.json" receipt="$input/agent-rotation-install-receipt.json"
 readonly current="secret/data/infrastructure/email/agent-rotation/current"
