@@ -39,9 +39,10 @@ The rest of this document walks each row in detail.
 per-file data key in every `*.enc.yaml` matching the corresponding
 `creation_rules` entry in [`.sops.yaml`](../../.sops.yaml).
 
-The local cluster uses its own recipient. Production and Hetzner provider
-manifests share a post-quantum hybrid recipient. The fallback rule includes both
-recipients for encrypted YAML outside those areas.
+The local cluster uses its own recipient under `k8s/clusters/local/`. Production
+and Hetzner provider manifests share a post-quantum hybrid recipient under
+`k8s/clusters/prod/` and `k8s/providers/hetzner/`. Any additional encrypted path
+requires an explicit creation rule.
 
 ### Custody recommendations
 

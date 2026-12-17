@@ -1,0 +1,180 @@
+---
+name: Publish Inference Gateway
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/publish-inference-gateway.yaml
+      - .github/scripts/setup-supply-chain-tools.sh
+      - .github/scripts/release-asset-download.shlib
+      - scripts/inference-gateway/**
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/publish-inference-gateway.yaml
+      - .github/scripts/setup-supply-chain-tools.sh
+      - .github/scripts/release-asset-download.shlib
+      - scripts/inference-gateway/**
+
+permissions: {}
+defaults:
+  run:
+    shell: bash
+env:
+  GATEWAY_SOURCE: bd4f28a3bd8fe647bea20f10e047ce61f53ec019
+  GATEWAY_VERSION: v0.71.3
+  IMAGE: ghcr.io/devantler-tech/platform-inference-gateway
+
+jobs:
+  verify:
+    name: Verify the pinned gateway source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.package.outputs.artifact-id }}
+      archive_sha: ${{ steps.archive.outputs.sha }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Check out platform build inputs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Test and build both Linux architectures
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --proto '=https' --retry 3 --max-time 60 \
+            --output "${RUNNER_TEMP}/upstream.tgz" \
+            "https://codeload.github.com/inference-gateway/inference-gateway/tar.gz/${GATEWAY_SOURCE}"
+          stage="${RUNNER_TEMP}/gateway"
+          bash scripts/inference-gateway/build.sh "${RUNNER_TEMP}/upstream.tgz" "$stage"
+          "$stage/linux-amd64/inference-gateway" --version | grep -Fx "${GATEWAY_VERSION}-devantler"
+
+      - name: Record the verified archive
+        if: github.event_name == 'push'
+        id: archive
+        run: |
+          set -euo pipefail
+          archive="${RUNNER_TEMP}/gateway.tar.gz"
+          tar -czf "$archive" -C "${RUNNER_TEMP}/gateway" \
+            linux-amd64/inference-gateway linux-arm64/inference-gateway LICENSE.upstream
+          sha="$(sha256sum "$archive" | cut -d ' ' -f 1)"
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the verified archive
+        if: github.event_name == 'push'
+        id: package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: inference-gateway-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gateway.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  publish:
+    name: Sign the tested image on main
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'devantler-tech/platform'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Check out platform packaging inputs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the verified archive from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact_id }}
+          path: ${{ runner.temp }}/verified
+
+      - name: Verify the archive and prepare the build context
+        env:
+          ARCHIVE_SHA: ${{ needs.verify.outputs.archive_sha }}
+        run: |
+          set -euo pipefail
+          [[ "${ARCHIVE_SHA}" =~ ^[a-f0-9]{64}$ ]]
+          archive="${RUNNER_TEMP}/verified/gateway.tar.gz"
+          printf '%s  %s\n' "$ARCHIVE_SHA" "$archive" | sha256sum -c -
+          mkdir "${RUNNER_TEMP}/context"
+          tar -xzf "$archive" -C "${RUNNER_TEMP}/context" --no-same-owner \
+            linux-amd64/inference-gateway linux-arm64/inference-gateway LICENSE.upstream
+
+      - name: Install checksum-verified supply-chain tools
+        run: bash .github/scripts/setup-supply-chain-tools.sh
+
+      - name: Verify the Distroless base image signature
+        run: |
+          set -euo pipefail
+          base="$(awk '/^FROM / { print $2 }' scripts/inference-gateway/Dockerfile)"
+          [[ "$base" =~ ^gcr\.io/distroless/static-debian13@sha256:[a-f0-9]{64}$ ]]
+          cosign verify \
+            --certificate-identity 'keyless@distroless.iam.gserviceaccount.com' \
+            --certificate-oidc-issuer 'https://accounts.google.com' "$base"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
+        with:
+          driver: docker-container
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Package the verified binaries
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ runner.temp }}/context
+          file: scripts/inference-gateway/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: ${{ env.IMAGE }}:${{ env.GATEWAY_VERSION }}-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.GATEWAY_VERSION }}
+            io.devantler.inference-gateway.upstream-revision=${{ env.GATEWAY_SOURCE }}
+
+      - name: Sign and verify the image index
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "${DIGEST}" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "${GITHUB_SERVER_URL}" == "https://github.com" ]]
+          [[ "${GITHUB_WORKFLOW_REF}" == "devantler-tech/platform/.github/workflows/publish-inference-gateway.yaml@refs/heads/main" ]]
+          cosign sign --yes "${IMAGE}@${DIGEST}"
+          cosign verify \
+            --certificate-identity "${GITHUB_SERVER_URL}/${GITHUB_WORKFLOW_REF}" \
+            --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+            "${IMAGE}@${DIGEST}"
+          printf 'Published signed image %s@%s\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"

@@ -86,7 +86,7 @@ runs:
       shell: bash
       env:
         # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-        KSAIL_VERSION: "7.216.59"
+        KSAIL_VERSION: "7.218.15"
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         .github/scripts/setup-ksail.sh
@@ -413,7 +413,7 @@ runs:
         WEDDING_BACKUP_WAIT_RESULT: ${{ steps.wait_flux_revision.outcome }}
         WEDDING_BACKUP_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
         # Approved encrypted input and its bootstrap resource membership.
-        WEDDING_BACKUP_CIPHER_SHA256: 07b418866d66fb0e37d2c70f0d821e06dcb406e1b52d5e0fb002d3e6e76e2141
+        WEDDING_BACKUP_CIPHER_SHA256: 2a2f3e4268b358f892e964fc8d9e175ac3841bb6328db013fda34ae8346a83d3
         WEDDING_BACKUP_BOOTSTRAP_SHA256: abee61b314b650f4f23e7d3182872d424f20f2fb678ce8251b26d003d8363f0a
       run: |
         if [[ "${WEDDING_BACKUP_VERIFY}" == "false" || -z "${WEDDING_BACKUP_VERIFY}" ]]; then
