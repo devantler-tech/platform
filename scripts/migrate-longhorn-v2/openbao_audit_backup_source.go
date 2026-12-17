@@ -1,12 +1,25 @@
 package main
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 const openBaoAuditPodLabel = "statefulset.kubernetes.io/pod-name"
 
 type openBaoAuditBackupSource struct {
 	Audit                              openBaoAuditSource
 	Pod, Controller, RaftClaim, RaftPV benchmarkResource
+}
+
+func (c client) readOpenBaoAuditBackupLocation(ctx context.Context) (benchmarkResource, string, error) {
+	location, err := c.get(ctx, "backupstoragelocations.velero.io", "velero", "default", false)
+	if err != nil {
+		return benchmarkResource{}, "", err
+	}
+	// Velero health updates also advance generation. Bind the available
+	// destination by its identity and full spec instead.
+	return verifySeedBackupLocation(location, time.Now())
 }
 
 func openBaoAuditBackupPodMatches(pod, sts object, member string) bool {
