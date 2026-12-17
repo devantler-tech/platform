@@ -6,8 +6,7 @@
 # first, but BELOW the built-in system-* classes (2000000000) so true cluster
 # and node infrastructure — CNI (Cilium), CSI (hcloud-csi/Longhorn), DNS
 # (CoreDNS), cloud-controller-manager, and the control plane — always outrank
-# it. Value matches kubevirt-cluster-critical (1000000000): both are the
-# "important platform add-on" tier.
+# it. This priority is for important platform add-ons.
 #
 # Deliberately a custom class rather than system-cluster-critical: putting the
 # observability stack at the very top would rank it alongside core infra, so a

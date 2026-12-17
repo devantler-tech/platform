@@ -703,6 +703,7 @@ jobs:
             ${{ (inputs.operation == 'resume-coroot-clickhouse-v2' ||
             inputs.operation == 'resume-fleetdm-mysql-v2' ||
             inputs.operation == 'observe-cnpg-proof-retirement' ||
+            inputs.operation == 'observe-absent-provider-metadata' ||
             inputs.operation == 'observe-retained-v2-capacity' ||
             inputs.operation == 'observe-attached-v2-capacity' || inputs.operation == 'attach-v2-capacity' ||
             inputs.operation == 'prepare-attached-v2-capacity' || inputs.operation == 'register-attached-v2-capacity' ||
@@ -733,6 +734,7 @@ jobs:
           if [[ "${LONGHORN_V2_OPERATION}" == inventory-v1-runtime ||
                 "${LONGHORN_V2_OPERATION}" == observe-fleetdm-mysql-v2 ||
                 "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ||
+                "${LONGHORN_V2_OPERATION}" == observe-absent-provider-metadata ||
                 "${LONGHORN_V2_OPERATION}" == observe-retained-v2-capacity ||
                 "${LONGHORN_V2_OPERATION}" == observe-attached-v2-capacity ||
                 "${LONGHORN_V2_OPERATION}" =~ ^(retire-unstarted-v2-database-stream|observe-v2-database-stream-recovery|backup-v2-database-stream)$ ||
@@ -747,6 +749,8 @@ jobs:
               printf 'LONGHORN_RUNTIME_INVENTORY_SOURCE=BOUND sha=%s\n' "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ]]; then
               printf 'LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+            elif [[ "${LONGHORN_V2_OPERATION}" == observe-absent-provider-metadata ]]; then
+              printf 'LONGHORN_ABSENT_PROVIDER_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" == observe-retained-v2-capacity ]]; then
               printf 'LONGHORN_RETAINED_CAPACITY_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" == observe-attached-v2-capacity ]]; then
@@ -1018,6 +1022,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_ABSENT_PROVIDER_OBSERVATION_SOURCE: ${{ steps.recovery-source.outputs.sha }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Verify the detached OpenBao snapshot source and independent recovery
         if: ${{ inputs.operation == 'observe-retained-openbao-snapshot-metadata' }}

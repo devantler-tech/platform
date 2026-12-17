@@ -85,14 +85,14 @@ RUN git -C /upstream apply --whitespace=error-all /tmp/native-lane.patch && \
 
 # ksail and the Flux CLI from their own release images, pinned by digest;
 # Renovate moves them. Both binaries are static, so they run on Alpine.
-FROM ghcr.io/devantler-tech/ksail:v7.218.2@sha256:6b76eb1f7094027374d38c467508e9328f16ad805125eb1bb0975f4aff99d1b5 AS ksail
+FROM ghcr.io/devantler-tech/ksail:v7.218.11@sha256:2a0de4f2b7a36c6b83bdebffff19b4a4fd747788601bf6e159f27c2fe203e5e8 AS ksail
 FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74ae28c2866f8a1c8dfb39d0466122f AS flux
 
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS plugin
-ARG AGENT_PLUGINS_COMMIT=95f42b06dee7da400c416e4419a2080b70f27e28
+ARG AGENT_PLUGINS_COMMIT=a1a2b66cf1e1827bb69b8fa2dac6483fa604617f
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 USER 0
 # hadolint ignore=DL3018

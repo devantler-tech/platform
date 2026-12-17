@@ -70,6 +70,30 @@ current="$(git -C "$upstream" rev-parse HEAD)"
 printf 'PASS: current reviewed source selected when all inventory inputs match\n'
 git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
 
+export LONGHORN_V2_OPERATION=observe-absent-provider-metadata
+for target in spire openbao; do
+  export LONGHORN_V2_CONFIRM=observe-absent-provider-metadata:$target
+  [[ "$(select_source)" == "$current" ]]
+  [[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+  git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+done
+printf 'PASS: both absent-provider reads follow unrelated reviewed changes\n'
+export LONGHORN_V2_CONFIRM=observe-absent-provider-metadata:other
+must_refuse "an absent-provider observation outside both reviewed scopes"
+export LONGHORN_V2_CONFIRM=observe-absent-provider-metadata:spire
+mkdir -p "$upstream/k8s/bases/infrastructure/openbao"
+printf 'changed archive placement\n' >"$upstream/k8s/bases/infrastructure/openbao/storage.yaml"
+git -C "$upstream" add -- k8s/bases/infrastructure/openbao/storage.yaml
+git -C "$upstream" commit -qm change-archive-placement
+must_refuse "an absent-provider observation after a storage manifest change"
+git -C "$upstream" rm -q -- k8s/bases/infrastructure/openbao/storage.yaml
+git -C "$upstream" commit -qm restore-archive-placement
+current="$(git -C "$upstream" rev-parse HEAD)"
+export LONGHORN_V2_OPERATION=retire-absent-provider-metadata
+retirement_digest=$(printf 'a%.0s' {1..64})
+export LONGHORN_V2_CONFIRM=retire-absent-provider-metadata:openbao:$retirement_digest
+must_refuse "an absent-provider retirement following a successor"
+
 export LONGHORN_V2_OPERATION=observe-fleetdm-mysql-v2 LONGHORN_V2_CONFIRM=observe-fleetdm-mysql-v2
 [[ "$(select_source)" == "$current" ]]
 [[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]

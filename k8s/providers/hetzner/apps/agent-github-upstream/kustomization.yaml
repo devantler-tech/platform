@@ -1,0 +1,12 @@
+---
+# Syncs the `devantler` PAT that the infrastructure layer's `github-upstream`
+# EgressPolicy (infrastructure/agents/github-upstream/) injects. It lives in
+# the apps layer with its OpenBao role and policy (apps/openbao/), so the
+# store can sign in as soon as Crossplane has created the role. The
+# infrastructure layer waits on none of these objects.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - service-account.yaml
+  - secret-store.yaml
+  - external-secret.yaml
