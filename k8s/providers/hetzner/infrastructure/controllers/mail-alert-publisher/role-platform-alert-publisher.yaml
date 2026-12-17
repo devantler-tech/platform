@@ -1,0 +1,21 @@
+# Lets the alert publisher read the last result of each detector CronJob that
+# reports a finding by failing its Job (#4683). Read-only and limited to those
+# CronJobs by name; it reads no Job, Pod or log.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: platform-alert-publisher
+  namespace: observability
+rules:
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    resourceNames:
+      - cnpg-degraded-alert
+      - cronjob-failure-alert
+      - crossplane-provider-unhealthy-alert
+      - posture-staleness-alert
+      - prune-protected-orphan-alert
+      - stranded-volume-attach-alert
+      - velero-backup-result-alert
+      - velero-maintenance-oom-alert
+    verbs: ["get"]

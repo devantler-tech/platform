@@ -3,6 +3,8 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - service-account.yaml
+  - role-platform-alert-publisher.yaml
+  - role-binding-platform-alert-publisher.yaml
   - persistent-volume-claim-journal.yaml
   - job-journal-preflight.yaml
   - cron-job.yaml
@@ -161,8 +163,191 @@ configMapGenerator:
             printf '{}\n' >"$work/envelope"
           fi
           jq -ce --arg observed_at "$observed_at" -f "$MAIL_OBSERVATION_RULES" "$work/envelope" >"$work/observation" 2>"$work/error"
-          mv -f "$work/observation" "$OBSERVATION_WORK/observation.json"
-          jq -er '"MAIL_ALERT_OBSERVATION=" + .state' "$OBSERVATION_WORK/observation.json"
+          mv -f "$work/observation" "$OBSERVATION_WORK/mail-drift-check.json"
+          jq -er '"MAIL_ALERT_OBSERVATION=" + .state' "$OBSERVATION_WORK/mail-drift-check.json"
+      - |
+          observe-platform-alerts.jq=# Input is one bounded envelope from read-platform-alert-observations.sh.
+          # Output is one publisher observation per line. Only fixed route names and
+          # states leave this program: no label, resource name, message or address does.
+          def instant:
+            if type == "string" then try (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch null
+            else null end;
+          def signal($route; $state):
+            {route:$route,state:$state,observedAt:$observed_at,complete:($state == "healthy")};
+          # A detector CronJob reports a finding by failing its Job. Its status says
+          # whether the latest finished run succeeded; a detector that stopped running
+          # for two of its periods is itself a finding, as for the mail check.
+          def detector($now):
+            .route as $route | .name as $name | .stale as $stale
+            | if .http == 404 then signal($route; "firing")
+              elif .http != 200 or (.cron | type) != "object"
+                or (.cron | .apiVersion != "batch/v1" or .kind != "CronJob"
+                    or .metadata.namespace != "observability" or .metadata.name != $name)
+                or ($stale | type) != "number"
+              then signal($route; "unknown")
+              else
+                (.cron.metadata.creationTimestamp | instant) as $created
+                | (.cron.status.lastScheduleTime | instant) as $scheduled
+                | (.cron.status.lastSuccessfulTime | instant) as $succeeded
+                | (.cron.status.active | type == "array" and length > 0) as $running
+                | if $created == null or $created > $now + 300 or ($scheduled // $created) > $now + 300
+                  then signal($route; "unknown")
+                  elif $now - ($scheduled // $created) >= $stale then signal($route; "firing")
+                  elif $running then empty
+                  elif $scheduled == null then signal($route; "unknown")
+                  elif $succeeded != null and $succeeded >= $scheduled then signal($route; "healthy")
+                  else signal($route; "firing")
+                  end
+              end;
+          # Alertmanager holds pushed alerts. The route is chosen from the alert name by
+          # this fixed table; an unlisted name falls back to platform-alert.
+          def alertmanager_routes:
+            ["crossplane-sync", "flux-reconciliation", "kubescape-runtime",
+             "longhorn-disk-space", "platform-alert", "stranded-autoscaler-node"];
+          def alertmanager_route:
+            (.labels.alertname // "") as $name
+            | if ($name | type) != "string" then "platform-alert"
+              elif ($name | startswith("Kubescape")) then "kubescape-runtime"
+              elif ($name | startswith("Flux")) then "flux-reconciliation"
+              elif ($name | startswith("Crossplane")) then "crossplane-sync"
+              elif $name == "StrandedAutoscalerNode" then "stranded-autoscaler-node"
+              elif $name == "LonghornDiskSpaceLow" then "longhorn-disk-space"
+              else "platform-alert"
+              end;
+          # Peers do not share pushed alerts, so a firing alert on either peer counts and
+          # a route is healthy only when both peers were read.
+          def alertmanager:
+            (.peers | if type == "array" then . else [] end) as $peers
+            | [$peers[] | select(.http == 200 and (.alerts | type) == "array")] as $read
+            | ([$read[].alerts[] | select(type == "object") | alertmanager_route] | unique) as $firing
+            | (($peers | length) == 2 and ($read | length) == 2) as $complete
+            | alertmanager_routes[] as $route
+            | if any($firing[]; . == $route) then signal($route; "firing")
+              elif $complete then signal($route; "healthy")
+              else signal($route; "unknown")
+              end;
+          # Coroot lists open incidents first. Host pseudo-applications stay muted, as
+          # the project's host-runtime category already mutes their notifications.
+          def coroot:
+            if .http != 200 or (.incidents | type) != "object" or (.incidents.data | type) != "array"
+            then signal("coroot-incident"; "unknown")
+            elif any(.incidents.data[]; type == "object" and (.opened_at | type) == "number"
+                     and .resolved_at == null and .application_category != "host-runtime")
+            then signal("coroot-incident"; "firing")
+            else signal("coroot-incident"; "healthy")
+            end;
+          ($observed_at | instant) as $now
+          | if $now == null then error("invalid observation time")
+            elif .source == "detector" then .route as $route | try detector($now) catch signal($route; "unknown")
+            elif .source == "alertmanager" then try alertmanager catch (alertmanager_routes[] | signal(.; "unknown"))
+            elif .source == "coroot" then try coroot catch signal("coroot-incident"; "unknown")
+            else error("unknown observation source")
+            end
+      - |
+          read-platform-alert-observations.sh=#!/bin/sh
+          set +x
+          set -eu
+          umask 077
+
+          : "$OBSERVATION_WORK" "$API_IDENTITY" "$PLATFORM_OBSERVATION_RULES"
+          : "$DETECTORS" "$ALERTMANAGER_PEERS" "$COROOT_URL"
+          work=$(mktemp -d "$OBSERVATION_WORK/platform.XXXXXXXX")
+          trap 'rm -r -- "$work"' EXIT
+          trap 'exit 2' HUP INT TERM
+          mkdir "$work/ready"
+
+          token=$(head -c 8193 "$API_IDENTITY/token" 2>/dev/null)
+          case "$token" in '' | *[!A-Za-z0-9._-]*) exit 2 ;; esac
+          [ "${#token}" -le 8192 ] || exit 2
+          printf 'oauth2-bearer = "%s"\n' "$token" >"$work/curl"
+          unset token
+
+          # Prints 200 with a JSON body in the target, 404, or 0 for anything else.
+          # Only a 200 body is kept.
+          settle() {
+            status=$1
+            target=$2
+            if [ "$status" = 200 ] && ! jq empty "$target" 2>/dev/null; then status=0; fi
+            [ "$status" = 200 ] || printf 'null\n' >"$target"
+            case "$status" in 200 | 404) printf '%s\n' "$status" ;; *) printf '0\n' ;; esac
+          }
+          read_cronjob() {
+            status=$(curl --disable --silent --noproxy '*' --proto '=https' \
+              --connect-timeout 3 --max-time 8 --max-filesize 1048576 \
+              --cacert "$API_IDENTITY/ca.crt" --config "$work/curl" \
+              --output "$2" --write-out '%{http_code}' \
+              "https://kubernetes.default.svc/apis/batch/v1/namespaces/observability/cronjobs/$1" 2>/dev/null) || status=0
+            settle "$status" "$2"
+          }
+          # In-cluster reads that need no credential.
+          read_service() {
+            status=$(curl --disable --silent --noproxy '*' --proto '=http' \
+              --connect-timeout 3 --max-time 8 --max-filesize 4194304 \
+              --output "$2" --write-out '%{http_code}' "$1" 2>/dev/null) || status=0
+            settle "$status" "$2"
+          }
+
+          observed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          classify() {
+            jq -c --arg observed_at "$observed_at" -f "$PLATFORM_OBSERVATION_RULES" "$work/envelope" >"$work/out"
+            while IFS= read -r line; do
+              route=$(printf '%s\n' "$line" | jq -r .route)
+              case "$route" in '' | *[!a-z-]*) exit 2 ;; esac
+              # Every route has exactly one source.
+              [ ! -e "$work/ready/$route.json" ] || exit 2
+              printf '%s\n' "$line" >"$work/ready/$route.json"
+            done <"$work/out"
+          }
+
+          # Detector CronJobs: <cronjob>:<route>:<seconds after which a silent detector is a finding>.
+          for entry in $DETECTORS; do
+            name=${entry%%:*}
+            rest=${entry#*:}
+            route=${rest%%:*}
+            stale=${rest#*:}
+            case "$name:$route:$stale" in *[!a-z0-9:-]* | :* | *::* | *:) exit 2 ;; esac
+            case "$stale" in '' | *[!0-9]*) exit 2 ;; esac
+            status=$(read_cronjob "$name" "$work/cron")
+            jq -cn --arg name "$name" --arg route "$route" --argjson stale "$stale" \
+              --argjson http "$status" --slurpfile cron "$work/cron" \
+              '{source:"detector",name:$name,route:$route,stale:$stale,http:$http,cron:$cron[0]}' >"$work/envelope"
+            classify
+          done
+
+          # Alertmanager peers do not replicate pushed alerts: read both.
+          peers=0
+          for peer in $ALERTMANAGER_PEERS; do
+            peers=$((peers + 1))
+            [ "$peers" -le 2 ] || exit 2
+            read_service "$peer/api/v2/alerts?active=true&silenced=false&inhibited=false" "$work/peer-$peers" >"$work/peer-$peers.http"
+          done
+          [ "$peers" -eq 2 ] || exit 2
+          first=$(cat "$work/peer-1.http")
+          second=$(cat "$work/peer-2.http")
+          jq -cn --argjson first "$first" --argjson second "$second" \
+            --slurpfile a "$work/peer-1" --slurpfile b "$work/peer-2" \
+            '{source:"alertmanager",peers:[{http:$first,alerts:$a[0]},{http:$second,alerts:$b[0]}]}' >"$work/envelope"
+          classify
+
+          # Coroot's open incidents. The project id is random, so match its name.
+          incidents=0
+          printf 'null\n' >"$work/incidents"
+          if [ "$(read_service "$COROOT_URL/api/user" "$work/user")" = 200 ]; then
+            project=$(jq -r '[.. | objects | select(.name == "platform" and has("id")) | .id] | first // empty' "$work/user")
+            case "$project" in
+              '' | *[!A-Za-z0-9_-]*) ;;
+              *) incidents=$(read_service "$COROOT_URL/api/project/$project/incidents?limit=20" "$work/incidents") ;;
+            esac
+          fi
+          jq -cn --argjson http "$incidents" --slurpfile incidents "$work/incidents" \
+            '{source:"coroot",http:$http,incidents:$incidents[0]}' >"$work/envelope"
+          classify
+
+          for observation in "$work"/ready/*.json; do
+            [ -e "$observation" ] || continue
+            jq -r '"PLATFORM_ALERT_OBSERVATION route=" + .route + " state=" + .state' "$observation"
+            mv -f "$observation" "$OBSERVATION_WORK/"
+          done
 generatorOptions:
   annotations:
     kustomize.toolkit.fluxcd.io/substitute: disabled

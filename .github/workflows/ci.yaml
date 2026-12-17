@@ -650,6 +650,11 @@ jobs:
               - 'scripts/tests/lib/alert-contract.shlib'
               - 'scripts/tests/test-cnpg-degraded-alert.sh'
               - 'scripts/tests/test-stranded-volume-attach-alert.sh'
+              - 'scripts/tests/test-posture-staleness-alert.sh'
+              # It reads the publisher's route vocabulary, so a route edit alone
+              # still runs the check that every source maps to a known route.
+              - 'scripts/tests/test-platform-alert-observations.sh'
+              - 'scripts/alert-publisher/publisher.go'
               - 'scripts/tests/test-crossplane-provider-unhealthy-alert.sh'
               - 'scripts/tests/fixtures/crossplane-provider-list/**'
               - 'scripts/tests/test-prune-protected-orphan-alert.sh'
@@ -2749,6 +2754,26 @@ jobs:
         # shape against a stubbed API and delivery, so the fire, each quiet
         # verdict and both silent-zero guards are pinned by behaviour.
         run: bash scripts/tests/test-stranded-volume-attach-alert.sh
+
+      - name: 🩺 Validate the posture-staleness alert
+        if: needs.changes.outputs.k8s == 'true'
+        # A posture scan that stops refreshing leaves the last result looking
+        # current. Runs the real script against a stubbed API, so a stale or
+        # missing scan fails the Job and a fresh one passes (#4683).
+        run: |
+          shellcheck -x scripts/tests/test-posture-staleness-alert.sh
+          bash scripts/tests/test-posture-staleness-alert.sh
+
+      - name: 🩺 Validate the platform alert routes
+        if: needs.changes.outputs.k8s == 'true'
+        # Every platform alert reaches a GitHub issue through the alert
+        # publisher and none reaches Slack (#4683). Runs the publisher's real
+        # reader against stubbed CronJobs, Alertmanager peers and Coroot, so each
+        # route's firing, healthy and unknown verdicts, the no-copied-text
+        # boundary and the absence of every Slack route are pinned by behaviour.
+        run: |
+          shellcheck -x scripts/tests/test-platform-alert-observations.sh
+          bash scripts/tests/test-platform-alert-observations.sh
 
       - name: 🩺 Validate the unhealthy Crossplane provider alert
         if: needs.changes.outputs.k8s == 'true'

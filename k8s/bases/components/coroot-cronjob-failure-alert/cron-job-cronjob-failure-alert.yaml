@@ -11,9 +11,10 @@
 # healthy one. The hourly mail server drift check (hetzner overlay) alerts on its
 # first failed run, because that run is either a drift or a check that could not
 # run, and allows two and a half hours before a missing completion is stale.
-# The daily Velero backup result check (coroot-velero-backup-result-alert,
-# hetzner composition) is a sensor too: it alerts on its first failed run and
-# allows 26 hours, like the Kubescape cleanup.
+# The daily Velero backup result check (coroot-velero-backup-result-alert) is
+# not watched: it now fails its own Job on a finding, and the platform alert
+# publisher already reads that CronJob's last run and staleness directly, so
+# watching it here would open a second issue for the same incident (#4683).
 #
 # FAILURE THRESHOLDS ARE PER TARGET. Umami absorbs a single failed tick (the
 # weekly database-credential rotation produces exactly that); the daily
@@ -31,16 +32,15 @@
 # get on the watched CronJob by name and list on Jobs, nothing else. Any API
 # error fails this Job loudly instead of reporting a silent zero.
 #
-# REPEATS ARE DELIBERATE, as for the other webhook alerts: a loop still failing
-# on the next check alerts again until it recovers.
+# REPEATS ARE DELIBERATE: a loop still failing on the next check fails this Job
+# again until it recovers.
 #
 # ACTIVE: the detector was validated read-only against prod before activation
 # (platform#4035). Set `suspend: true` to switch it off again.
 #
 # Runs in observability to reuse the allow-coroot CiliumNetworkPolicy
-# (endpointSelector: {}), which already permits kube-apiserver,
-# hooks.slack.com:443 and DNS egress. Delivery and secret handling follow
-# cron-job-velero-maintenance-oom-alert.yaml.
+# (endpointSelector: {}), which already permits kube-apiserver and DNS egress.
+# A finding fails the Job, as in cron-job-velero-maintenance-oom-alert.yaml.
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -91,7 +91,7 @@ spec:
                 # Space-separated namespace/name:failure-threshold:stale-seconds
                 # entries. Each namespace needs its own Role and RoleBinding.
                 - name: WATCH
-                  value: "umami/umami-provision-tenants:2:3600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 observability/velero-backup-result-alert:1:93600"
+                  value: "umami/umami-provision-tenants:2:3600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000"
                 - name: FAILURE_THRESHOLD
                   # Default for a WATCH entry without target-specific tuning.
                   value: "2"
@@ -106,18 +106,6 @@ spec:
                   API=https://kubernetes.default.svc
                   SA=/var/run/secrets/kubernetes.io/serviceaccount
 
-                  WEBHOOK_URL=$(cat /etc/cronjob-failure-alert/url)
-                  if [ "$(printf '%s' "$WEBHOOK_URL" | tr -d '[:cntrl:]')" != "$WEBHOOK_URL" ]; then
-                    echo "ERROR: webhook URL contains control characters" >&2
-                    exit 1
-                  fi
-                  case "$WEBHOOK_URL" in
-                    https://*) ;;
-                    *)
-                      echo "ERROR: webhook URL must use https://" >&2
-                      exit 1
-                      ;;
-                  esac
                   # A tuning value is a positive decimal integer with no leading
                   # zero (so `00` is not read as zero) and at most $2 digits, which
                   # keeps every comparison inside shell and jq integer range.
@@ -271,23 +259,12 @@ spec:
 
                   echo "Failing or stalled reconcile CronJob(s) detected:"
                   echo "$findings"
-                  text=$(printf '*Reconcile CronJob failing*\n\n%s\n\n_Each loop has target-specific failure and completion-age limits. A finding means that limit was crossed; read the retained Job logs before they rotate away._' "$findings")
-                  jq -n --arg t "$text" '{text: $t}' >/tmp/payload.json
-
-                  case "$WEBHOOK_URL" in
-                    https://example.invalid/*)
-                      echo "No Slack webhook configured; alert not delivered."
-                      exit 0
-                      ;;
-                  esac
-
-                  # Keep the webhook token out of argv.
-                  printf 'url = %s\n' "$WEBHOOK_URL" |
-                    curl -sf --max-time 15 \
-                      --retry 3 --retry-delay 2 --retry-all-errors --retry-connrefused \
-                      -H 'Content-Type: application/json' \
-                      --data @/tmp/payload.json \
-                      --config -
+                  # A finding fails the Job (#4683). The platform alert publisher
+                  # reads this CronJob's last run and opens or updates one GitHub
+                  # issue with a fixed public message. The details above stay in
+                  # this in-cluster Job log.
+                  echo "ALERT_STATE=firing"
+                  exit 1
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -306,15 +283,8 @@ spec:
                   cpu: 100m
                   memory: 64Mi
               volumeMounts:
-                - name: webhook
-                  mountPath: /etc/cronjob-failure-alert
-                  readOnly: true
                 - name: tmp
                   mountPath: /tmp
           volumes:
-            - name: webhook
-              secret:
-                secretName: cronjob-failure-alert-webhook
-                defaultMode: 288
             - name: tmp
               emptyDir: {}
