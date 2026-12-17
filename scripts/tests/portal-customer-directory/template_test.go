@@ -134,8 +134,9 @@ func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
 }
 
 // The maintainer switched on requests and quotes for test customers, request
-// cancellation before ordering, and company-funded orders in the fixed company
-// workspace. Invoice and card billing still require separate decisions.
+// cancellation before ordering, company-funded orders in the fixed company
+// workspace and, with a stored key, customer orders paid by Numina invoice.
+// Card billing still requires a separate decision.
 func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	source, ok := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
@@ -143,7 +144,7 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 		t.Fatal("missing runtime settings template")
 	}
 	got := map[string]string{}
-	for _, line := range strings.Split(render(t, source), "\n") {
+	for _, line := range strings.Split(renderWithInputs(t, source, map[string]string{"numina_api_key": "numi_fixture"}), "\n") {
 		name, value, _ := strings.Cut(line, "=")
 		if !strings.HasPrefix(name, "PORTAL_") || !strings.HasSuffix(name, "_FLAG") {
 			continue
@@ -158,7 +159,7 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 		"PORTAL_IDENTITY_FLAG", "PORTAL_SUPPORT_FLAG", "PORTAL_ISSUE_REPORTS_FLAG", "PORTAL_REQUESTS_FLAG", "PORTAL_TRIAGE_FLAG",
 		"PORTAL_PROPOSALS_FLAG", "PORTAL_PROPOSAL_SHARING_FLAG", "PORTAL_PROPOSAL_ACCEPTANCE_FLAG",
 		"PORTAL_REQUEST_CANCELLATION_FLAG", "PORTAL_INTERNAL_ORDERING_FLAG",
-		"PORTAL_COMPANY_STRIPE_TEST_FLAG", "PORTAL_REVIEW_PREFERENCES_FLAG",
+		"PORTAL_COMPANY_STRIPE_TEST_FLAG", "PORTAL_REVIEW_PREFERENCES_FLAG", "PORTAL_INVOICE_BILLING_FLAG",
 	}
 	for _, name := range want {
 		if got[name] != on {
@@ -363,12 +364,52 @@ func TestOnlyTheInvoiceKeyMayBeAbsent(t *testing.T) {
 	}
 }
 
-// Storing the key alone switches nothing on: invoice billing has its own
-// reviewed activation (business-site#21).
-func TestInvoiceKeyAloneChangesNoSetting(t *testing.T) {
+// The portal refuses to start when a named key file is empty, so only a
+// well-formed key names it, sets the sales account and switches invoice
+// billing on. Anything else leaves the settings exactly as without a key.
+func TestInvoiceBillingStartsOnlyWithAWellFormedKey(t *testing.T) {
 	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	source := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
-	if render(t, source) != renderWithInputs(t, source, map[string]string{"numina_api_key": "numi_fixture"}) {
-		t.Fatal("the invoice key changed the portal settings without an activation")
+	const on = `{"defaultVariant":"on","variants":[{"name":"on","value":true}]}`
+	for name, key := range map[string]string{
+		"key":               "numi_fixture",
+		"key with LF":       "numi_fixture\n",
+		"key with CRLF":     "numi_fixture\r\n",
+		"underscore suffix": "numi_Fixture-key_2",
+	} {
+		t.Run(name, func(t *testing.T) {
+			settings := renderWithInputs(t, source, map[string]string{"numina_api_key": key})
+			for _, expected := range []string{
+				"PORTAL_NUMINA_TOKEN_FILE=/run/webapp-inputs/numina-api-key\n",
+				"PORTAL_NUMINA_SALES_ACCOUNT=1010\n",
+				"PORTAL_INVOICE_BILLING_FLAG=" + on + "\n",
+			} {
+				if !strings.Contains(settings, expected) {
+					t.Errorf("invoice settings omitted %q", expected)
+				}
+			}
+			if strings.Contains(settings, key) {
+				t.Error("the settings file must name the key file, never carry the key")
+			}
+		})
+	}
+	without := render(t, source)
+	if strings.Contains(without, "NUMINA") || strings.Contains(without, "PORTAL_INVOICE_BILLING_FLAG") {
+		t.Fatal("invoice billing is on without a stored key")
+	}
+	for name, key := range map[string]string{
+		"empty":             "",
+		"prefix only":       "numi_",
+		"another provider":  "sk_live_fixture",
+		"leading space":     " numi_fixture",
+		"two line endings":  "numi_fixture\n\n",
+		"injected setting":  "numi_fixture\nPORTAL_CARD_BILLING_FLAG=" + on,
+		"injected after LF": "numi_fixture\n#",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if renderWithInputs(t, source, map[string]string{"numina_api_key": key}) != without {
+				t.Fatal("a malformed key changed the portal settings")
+			}
+		})
 	}
 }
