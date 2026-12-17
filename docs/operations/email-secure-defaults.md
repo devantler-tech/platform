@@ -303,10 +303,14 @@ host and `--webmail-hostname` to the separate Bulwark host. The administration
 client uses the `/admin/oauth/callback` and `/account/oauth/callback` URLs on the
 Stalwart host. The webmail client uses the locale-specific callback URLs on the
 Bulwark host. Dex keeps the verified GitHub email in both tokens and identifies
-the Stalwart account separately. The administration client selects the existing
-administrator. Bulwark selects the company mailbox and receives mail, calendar,
-contact and file access. Stalwart checks the configured issuer and audience
-before it maps the token to the account.
+the Stalwart account separately. Stalwart sends the entered address as the OIDC
+`login_hint`. Dex selects the GitHub identity's registered personal account
+when no address is supplied. An explicitly requested administrator account
+requires fresh membership in the configured GitHub team. Repeated, unlisted,
+and unauthorized selections are denied. Bulwark selects the registered personal
+account and receives mail, calendar, contact and file access. Stalwart checks the
+configured issuer and audience before it maps the token to the account and
+applies its permissions.
 Stalwart reaches the issuer through a private TLS relay that accepts only Dex's
 hostname. Stalwart verifies Dex's certificate directly.
 
@@ -445,24 +449,18 @@ For rollback, reactivate the previous personal script with a fresh state
 check before turning off receipt routing in the private settings. Keep the
 sender list and mailbox details in the approved private configuration.
 
-The initializer can declare an isolated Bookkeeper mailbox with
-`--bookkeeper-sandbox-mailbox`. Its permission set lets Bookkeeper list
-mailboxes, find and read messages, download attachments, and mark handled
-receipts. The candidate rehearsal checks that company-mailbox access and
-message deletion are refused.
+## Enroll the portal booking credential
 
-Use a protected fixture import to seed fictional receipts for the development
-collector. The account disables SMTP delivery and the candidate rehearsal
-reads back that policy before importing a fictional message through JMAP.
+The encrypted booking selection records the approved owner calendar ID under
+`portal-booking-source-calendar`. The mail overlay projects the bootstrap's
+fixed past working-hours proof under `portal-booking-proof-start`. With both
+inputs, the initializer grants free/busy access and stages the dedicated
+portal credential on the encrypted mail volume.
 
-The optional `--bookkeeper-sandbox-enrollment-dir` writes a private receipt
-for one app password while the initializer owns the recovery process. The
-initializer creates the private staging directory under its existing parent
-on the mail volume when needed. Reuse the enrollment directory until the
-verified receipt has been stored in
-OpenBao. If the one-time response is lost, reconcile the uniquely labeled
-attempt through the protected recovery procedure before retrying. Connect the
-collector after custody and synthetic fixture delivery have been verified.
+Run **Seed Website Mail or Booking Credential** with `seed-portal-stalwart-calendar`
+after the mail rollout is Ready. The protected workflow moves the staged record
+into OpenBao and removes the staging file after matching the stored record. Run
+the protected Stalwart calendar verification separately before enabling booking.
 
 ## Recover portal booking enrollment
 
