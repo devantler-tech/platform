@@ -100,6 +100,8 @@ rbac.authorization.k8s.io/v1|ClusterRoleBinding||agentic-engineer-cluster-reader
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||ascoachingogvaner-external-dns f29012a32779d48988af254b9cb0e54b0c2cf765ab56163dd7cdd4adb095ae3c
 
+rbac.authorization.k8s.io/v1|ClusterRoleBinding||cnpg-backup-alert 362584e6f021a46fa513093a64e79dcaba8eea3847340455097ac1d6467eb8bd
+
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||cnpg-degraded-alert 1f9607fb4516ce0f2baae19fcccecfbc3f2883496b52cbb421a04955f59053f2
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||coroot-security-progress 04212765fab671fae75bba7779349791b573c1c83f782baf2e04c80dbffc5e03
@@ -143,6 +145,8 @@ rbac.authorization.k8s.io/v1|ClusterRole||certificates:kubelet-serving-cert-appr
 rbac.authorization.k8s.io/v1|ClusterRole||cilium-tenant-edit f2dd30a9fd208a46a7aaf7b25aa5237af582e3e40e112a943f9ad90e371d6200
 
 rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader 6f3a67acf7a006b9d7009542edfab2c74bd1ceb63526f4c05704051eab917b21
+
+rbac.authorization.k8s.io/v1|ClusterRole||cnpg-backup-alert e8c38864130f12590ea5348c126243dc60a5b078e5f52fca359b92aeaa30b527
 
 rbac.authorization.k8s.io/v1|ClusterRole||cnpg-degraded-alert 4beeb78556593c6f9f065d5b45d62ac16a25162223010013435a88b5dff485cf
 
@@ -316,7 +320,7 @@ rbac.authorization.k8s.io/v1|Role|longhorn-system|kyverno:background-controller:
 
 rbac.authorization.k8s.io/v1|Role|longhorn-system|longhorn-stale-node-cleanup 2ae219faa19d19f529df6ca93c2d3e1d84c4e2ac0f96f432d3184fa3a077aa7f
 
-rbac.authorization.k8s.io/v1|Role|observability|cronjob-failure-alert 4d5c14f2264c5e78dd0dd2617777bef25f12a624cbb2e89cb725c46168c185ad
+rbac.authorization.k8s.io/v1|Role|observability|cronjob-failure-alert a1e7e74c2456bb2accd8d431bba7d1a423dd22bade61715413346958479d6815
 
 rbac.authorization.k8s.io/v1|Role|observability|prune-protected-orphan-alert eb058ca5848d40ebfceb2d4394c412cbfd40565b02497701045ddd830cc8f169
 

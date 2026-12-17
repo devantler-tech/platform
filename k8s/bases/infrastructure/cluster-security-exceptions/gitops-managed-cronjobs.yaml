@@ -20,6 +20,8 @@
 #                                                   autoscaled nodes (platform)
 #   * observability/cnpg-degraded-alert           — alerts on a CNPG cluster degraded past its
 #                                                   grace period (platform)
+#   * observability/cnpg-backup-alert             — alerts when a CNPG database has no completed daily base
+#                                                   backup in 26 hours, or a newer one failed (platform)
 #   * observability/coroot-alert-autosuppressor   — re-asserts by-design Coroot alert suppressions (platform)
 #   * observability/coroot-application-health-reconciler — re-applies the reviewed Coroot per-application
 #                                                   health thresholds (platform)
