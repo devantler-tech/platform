@@ -1,11 +1,11 @@
 ---
-name: Seed Website Mail Credential
+name: Seed Website Mail or Booking Credential
 
 "on":
   workflow_dispatch:
     inputs:
       confirm:
-        description: Type seed-business-site-smtp, verify-business-site-smtp, or verify-business-site-smtp-policy
+        description: Type seed-business-site-smtp, verify-business-site-smtp, verify-business-site-smtp-policy, or seed-portal-stalwart-calendar
         required: true
         type: string
 
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   seed:
-    name: Seed or verify the website sender
+    name: Seed or verify the website sender, or seed the booking credential
     environment: prod
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -34,7 +34,7 @@ jobs:
                 "$GITHUB_WORKFLOW_REF" != devantler-tech/platform/.github/workflows/seed-business-site-smtp.yaml@refs/heads/main ||
                 "$GITHUB_RUN_ATTEMPT" != 1 || "$RUNNER_ENVIRONMENT" != github-hosted ||
                 ( "$CONFIRM" != seed-business-site-smtp && "$CONFIRM" != verify-business-site-smtp &&
-                  "$CONFIRM" != verify-business-site-smtp-policy ) ]]; then
+                  "$CONFIRM" != verify-business-site-smtp-policy && "$CONFIRM" != seed-portal-stalwart-calendar ) ]]; then
             printf '%s\n' 'WEBSITE_SMTP_SEED=UNVERIFIED stage=dispatch' >&2
             exit 2
           fi
@@ -49,6 +49,19 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+
+      - name: Verify the signed booking transfer revision
+        if: inputs.confirm == 'seed-portal-stalwart-calendar'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" |
+              jq -e --arg sha "$GITHUB_SHA" '.sha == $sha and .commit.verification.verified and .commit.verification.reason == "valid"' >/dev/null; then
+            printf '%s\n' 'PORTAL_STALWART_TRANSFER=UNVERIFIED stage=signed-source' >&2
+            exit 2
+          fi
 
       - name: Install the repository-approved Kubernetes client
         shell: bash
@@ -67,7 +80,7 @@ jobs:
           install -m 0700 "$kubectl_path" "$tools_dir/kubectl"
           printf '%s\n' "$tools_dir" >>"$GITHUB_PATH"
 
-      - name: Preserve or seed the credential, or verify the sender
+      - name: Seed the selected credential or verify the website sender
         shell: bash
         env:
           CONFIRM: ${{ inputs.confirm }}
@@ -79,6 +92,8 @@ jobs:
           umask 077
           operation=WEBSITE_SMTP_SEED
           args=()
+          namespace=aws
+          account=business-site-smtp-seed
           case "$CONFIRM" in
             verify-business-site-smtp)
               operation=WEBSITE_SMTP_VERIFY
@@ -87,6 +102,11 @@ jobs:
             verify-business-site-smtp-policy)
               operation=WEBSITE_SMTP_POLICY
               args=(--verify-simulator-policy)
+              ;;
+            seed-portal-stalwart-calendar)
+              operation=PORTAL_STALWART_TRANSFER
+              namespace=business-site
+              account=portal-stalwart-calendar-seed
               ;;
           esac
           stage=private-workspace
@@ -129,6 +149,10 @@ jobs:
           [[ "$ready" == true ]] || fail
 
           stage=scoped-identity
-          kubectl --context=admin@prod -n aws create token business-site-smtp-seed --audience=vault --duration=10m \
+          kubectl --context=admin@prod -n "$namespace" create token "$account" --audience=vault --duration=10m \
             >"$private_dir/seed-jwt" 2>"$private_dir/token.log" || fail
-          bash scripts/seed-business-site-smtp.sh "${args[@]}" http://127.0.0.1:38200 "$private_dir/seed-jwt" "$private_dir"
+          if [[ "$CONFIRM" == seed-portal-stalwart-calendar ]]; then
+            bash scripts/transfer-portal-stalwart-calendar.sh http://127.0.0.1:38200 "$private_dir/seed-jwt" "$private_dir"
+          else
+            bash scripts/seed-business-site-smtp.sh "${args[@]}" http://127.0.0.1:38200 "$private_dir/seed-jwt" "$private_dir"
+          fi
