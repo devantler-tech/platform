@@ -316,7 +316,7 @@ checked **before** changes reach `prod`.
 > the drill needs no extra tool install and can never drift from the deployed
 > Velero version (the in-CI variant used this; the manual run below uses the
 > `velero` CLI for brevity).
-
+>
 > **Why namespace deletion instead of full cluster rebuild?** MinIO runs
 > in-cluster with ephemeral storage, so destroying the cluster would also
 > destroy the backup target. Namespace deletion simulates data loss while

@@ -4,7 +4,7 @@
 # (infrastructure/crossplane/provider-umami.yaml). They took over this work from
 # the script of the umami-provision-tenants CronJob, which now only rotates
 # Umami's default admin password to the one the provider logs in with
-# (monorepo#5328). The infrastructure tenant stage applies this package after
+# (monorepo#5328). The infrastructure services stage applies this package after
 # the infrastructure stage installs Umami and the provider's CRDs.
 #
 # Every object is found by the id Umami already gave it: each website by the id
@@ -12,7 +12,7 @@
 # customer login by the id the CronJob logged. No object includes Delete, and the
 # teams do not include Create either.
 #
-# The infrastructure tenant stage waits for every object here to become Ready
+# The infrastructure services stage waits for every object here to become Ready
 # before apps can start (platform#7346).
 #
 # How to add a website, team or customer login, and how to offboard one:
@@ -30,7 +30,3 @@ resources:
   - website-ksail-docs.yaml
   - website-wedding.yaml
   - website-ascoachingogvaner.yaml
-
-# Keep the live identities while infrastructure adopts this configuration.
-commonAnnotations:
-  kustomize.toolkit.fluxcd.io/prune: disabled

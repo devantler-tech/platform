@@ -38,8 +38,8 @@ trap 'rm -f "${target}"' EXIT
 # (#4549). With GITHUB_TOKEN set it uses the authenticated asset API first and falls
 # back to the public URL (#5942). The bytes are still checked against the pin above,
 # and a persistent failure still stops here.
-# shellcheck source=.github/scripts/release-asset-download.sh
-source "$(dirname "${BASH_SOURCE[0]}")/release-asset-download.sh"
+# shellcheck source=.github/scripts/release-asset-download.shlib
+source "$(dirname "${BASH_SOURCE[0]}")/release-asset-download.shlib"
 release_asset_download siderolabs/talos "v${TALOS_VERSION}" "${asset_name}" "${target}"
 
 actual_digest=$(sha256sum "${target}" | cut -d' ' -f1)

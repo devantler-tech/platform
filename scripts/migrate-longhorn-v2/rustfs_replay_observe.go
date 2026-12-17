@@ -5,8 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strconv"
 	"time"
 )
+
+const rustFSExpandedSize = "20Gi"
 
 type rustFSReplayObservation struct {
 	CopyJournal, Claim, Pod benchmarkResource
@@ -14,7 +17,18 @@ type rustFSReplayObservation struct {
 	ObjectWitness           string
 }
 
+func rustFSReplayClaimCapacity(claim object, stage rustFSStageRecord) (string, string, error) {
+	size := text(claim, "status", "capacity", "storage")
+	if (size != rustFSSize && size != rustFSExpandedSize) || !rustFSAdoptedClaimAtCapacity(claim, stage, size) {
+		return "", "", errRustFSReplayScope
+	}
+	return size, strconv.FormatUint(providerVolumeBytes(size), 10), nil
+}
+
 func (o rustFSReplayObservation) confirmation() (string, error) {
+	if o.Archive.capacityBytes() == 0 {
+		return "", errRustFSReplayScope
+	}
 	raw, err := json.Marshal(o)
 	if err != nil {
 		return "", err
@@ -87,17 +101,21 @@ func (c client) readRustFSV2Replay(ctx context.Context, copyRun string, expected
 		return zero, errRustFSReplayScope
 	}
 	claim, err := c.get(ctx, "persistentvolumeclaim", rustFSNamespace, rustFSTarget, false)
-	if err != nil || !rustFSAdoptedClaim(claim, record.Stage) || value(claim, "metadata", "labels", rustFSBackupExclude) != nil {
+	if err != nil || value(claim, "metadata", "labels", rustFSBackupExclude) != nil {
+		return zero, errRustFSReplayScope
+	}
+	size, bytes, err := rustFSReplayClaimCapacity(claim, record.Stage)
+	if err != nil {
 		return zero, errRustFSReplayScope
 	}
 	pv, vol, err := readQualifiedV2Attachment(ctx, c, claim, text(pod, "spec", "nodeName"), rustFSNamespace,
-		rustFSSize, rustFSBytes, disks, errRustFSReplayScope)
+		size, bytes, disks, errRustFSReplayScope)
 	if err != nil || pv != record.Stage.PV || vol != record.Stage.Volume ||
 		c.verifyRustFSOriginalDetached(ctx, record.Stage) != nil || c.verifyRustFSClientRoutes(ctx, pod, true) != nil {
 		return zero, errRustFSReplayScope
 	}
 	podID := benchmarkIdentity(pod)
-	archive, err := c.rustFSReadReplayScope(ctx, podID, record.Stage.Claim, expected, time.Now())
+	archive, err := c.rustFSReadReplayScope(ctx, podID, record.Stage.Claim, expected, size, time.Now())
 	if err != nil || text(pod, "metadata", "labels", "app") != rustFSWorkload ||
 		text(pod, "metadata", "labels", "pod-template-hash") != archive.TemplateHash {
 		return zero, errRustFSReplayScope

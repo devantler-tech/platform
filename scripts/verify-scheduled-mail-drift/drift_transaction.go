@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const driftCleanupTimeout = 6 * time.Second
+
 type driftControl struct {
 	load    func(context.Context) (string, error)
 	create  func(context.Context) (string, error)
@@ -25,7 +27,7 @@ func exerciseMailDrift(ctx context.Context, control driftControl) (result error)
 	defer func() {
 		// Actions signals the Bash entry process first and escalates after 7.5
 		// seconds. Leave time for the wrapper to encrypt the restoration result.
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Second)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), driftCleanupTimeout)
 		defer cancel()
 		if err := removeExerciseRegistration(cleanup, createdID, control); err != nil {
 			result = errors.Join(result, err)

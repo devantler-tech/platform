@@ -6,7 +6,8 @@
 #    credential, each role's own store, and a sign-in store kagent cannot read.
 # 2. The sign-in store, in its own images: the seed step takes a new sign-in once and never puts back
 #    one it took before, and lane-state's sign-in client restores, refreshes and saves the sign-in
-#    against the store as it runs, with no credential.
+#    against the store as it runs, with no credential. Each run's report in the role store says how
+#    it ended: a run the plan refused names Codex's class for the refusal, never the provider's text.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -60,7 +61,7 @@ object ModelConfig openai-subscription | holds 'the model has an address or a ke
   .metadata.namespace == "agentic-engineer" and .spec == {"provider": "OpenAI", "model": "gpt-6.2-sol",
     "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key",
     "openAI": {"apiFormat": "responses"}}'
-placeholder="$(yq -o=json -I=0 '.spec' "${agents}/claude-api/external-secret-model-placeholder.yaml")"
+placeholder="$(yq -o=json -I=0 '.spec' "${agents}/shared/external-secret-model-placeholder.yaml")"
 holds 'the key kagent requires is not a random one' '.dataFrom[0].sourceRef.generatorRef.kind == "Password" and (has("data") | not) and (has("secretStoreRef") | not)' <<<"${placeholder}"
 # The template is the OpenAI API's with the subscription's model: the same context and native package.
 api_template="$(shared AgentTemplate openai-api)"
@@ -69,6 +70,14 @@ object AgentTemplate openai-subscription | holds 'the template differs from the 
   .spec.modelConfig == {"name": "openai-subscription"} and (.spec | del(.modelConfig)) == ($api.spec | del(.modelConfig))
   and .spec.systemPromptFrom == {"name": "agent-context", "key": "system-prompt"}
 ' --argjson api "${api_template}"
+# Both templates use the same mounted OCI image. The Codex wrapper needs its
+# exact reference to locate and verify the installed role.
+plugin_oci="$(jq -er '.spec.plugins[0].source.oci' <<<"${api_template}")"
+# shellcheck disable=SC2016 # $plugin is a jq argument.
+shared Harness openai | holds 'the Codex harness must receive the shared OCI plugin reference' '
+  [.spec.env[] | select(.name == "LANE_PLUGIN_OCI")] ==
+    [{name: "LANE_PLUGIN_OCI", value: $plugin}]
+' --arg plugin "${plugin_oci}"
 # The plan's addresses, reached with the sign-in the run holds: the gateway adds nothing.
 # shellcheck disable=SC2016 # $store is a jq argument.
 object EgressPolicy openai-sign-in | holds 'the plan or its store is reached another way, or with a credential' \
@@ -208,6 +217,46 @@ output="$(CODEX_HOME="${work}/codex-home" "${work}/lane-state" "${memory_url}" -
 [[ "${output}" == *'"status":"completed"'* ]] || fail 'the sign-in run did not report its completed turn'
 [[ "$(cat "${work}/data/store/sign-in/auth.json")" == "${refreshed}" ]] || fail 'the refreshed sign-in was not saved to the store'
 [[ ! -e "${work}/codex-home/auth.json" ]] || fail 'the run left the sign-in in its files'
+
+# Each run leaves its report in the role's store. Print the one report there.
+run_report() {
+  local reports=("${work}"/memory/runs/*/report-*.md)
+  [[ "${#reports[@]}" == 1 && -f "${reports[0]}" ]] || fail "want one run report in the role store, found: ${reports[*]}"
+  cat "${reports[0]}"
+}
+# A completed run's report names no Codex error; a refused run's names Codex's class for the
+# refusal, and none of the provider's own words.
+refusal_text='Usage limit hit. Visit https://chatgpt.com/settings/usage or try again at Dec 11th.'
+completion_reported() { grep -Fxq -- '- Outcome: completed' <<<"$1" && ! grep -q '^- Codex error:' <<<"$1"; }
+refusal_reported() {
+  grep -Fxq -- '- Outcome: failed' <<<"$1" && grep -Fxq -- '- Codex error: usage_limit_exceeded' <<<"$1" &&
+    ! grep -Eq 'chatgpt\.com|try again|Usage limit hit' <<<"$1"
+}
+completed_report="$(run_report)"
+completion_reported "${completed_report}" || fail "the completed run's report names an error, or no completion: ${completed_report}"
+rm -rf "${work}/memory/runs"
+# A stand-in for Codex past the plan's usage limit: the provider refuses the turn before any work.
+cat >"${work}/codex-refused.sh" <<CODEX
+IFS= read -r request
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"turn":{"id":"main"}}}' \
+  '{"jsonrpc":"2.0","method":"error","params":{"threadId":"root","turnId":"main","willRetry":false,"error":{"message":"${refusal_text}","codexErrorInfo":"usageLimitExceeded"}}}' \
+  '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"root","turn":{"id":"main","status":"failed","error":{"message":"${refusal_text}","codexErrorInfo":"usageLimitExceeded","additionalDetails":null}}}}'
+CODEX
+output="$(CODEX_HOME="${work}/codex-home" "${work}/lane-state" "${memory_url}" --codex-stdio --sign-in "${sign_in_url}" \
+  /bin/sh -e "${work}/codex-refused.sh" <<<"${start}")" || fail 'the refused run did not pass its failed turn on'
+[[ "${output}" == *'"status":"failed"'* ]] || fail 'the refused run did not report its failed turn'
+refused_report="$(run_report)"
+refusal_reported "${refused_report}" || fail "the refused run's report does not say why, or repeats the provider's text: ${refused_report}"
+# Mutation controls: each check must reject a report that says the wrong thing.
+without_line="$(grep -Fvx -- '- Codex error: usage_limit_exceeded' <<<"${refused_report}" || true)"
+for mutant in "${without_line}" "${refused_report//usage_limit_exceeded/server_overloaded}" \
+  "${refused_report}"$'\n'"${refusal_text}"; do
+  if refusal_reported "${mutant}"; then fail 'test control: the refusal check accepts a report that does not say why'; fi
+done
+if completion_reported "${completed_report}"$'\n- Codex error: usage_limit_exceeded'; then
+  fail 'test control: the completion check accepts a completed run that names an error'
+fi
+[[ "$(cat "${work}/data/store/sign-in/auth.json")" == "${refreshed}" ]] || fail 'the refused run changed the stored sign-in'
 
 # A restart with the same seed keeps the sign-in the run refreshed; a new login replaces it.
 seed "${first}"

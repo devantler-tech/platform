@@ -1,6 +1,5 @@
 // Command replace-wedding-standby provides a narrowly scoped, volume-preserving
-// repair for the failed Wedding replica. Its default mode only reads; a separate
-// protected diagnostic submits one non-persisting server-side dry-run request.
+// repair for the failed Wedding replica. Its default mode only reads.
 package main
 
 import (
@@ -36,11 +35,11 @@ type plan struct {
 }
 
 type options struct {
-	clusterUID, podUID              string
-	now                             time.Time
-	fenced, detached, diagnosePause bool
-	continuePause                   bool
-	pauseObservation                string
+	clusterUID, podUID string
+	now                time.Time
+	fenced, detached   bool
+	continuePause      bool
+	pauseObservation   string
 }
 
 type client struct {
@@ -244,7 +243,7 @@ func (c client) patch(ctx context.Context, kind string, o object, ops []object) 
 	return c.write(ctx, patchArgs(kind, o), ops)
 }
 
-// patchArgs keeps repair and diagnostic resource targeting identical.
+// patchArgs defines the request shape shared by kubectl and the protected transport.
 func patchArgs(kind string, o object) []string {
 	if kind == "cluster" {
 		kind = "cluster.postgresql.cnpg.io"
@@ -915,7 +914,6 @@ func run() error {
 	resumeFenced := flag.Bool("resume-fenced", false, "continue this repair's retained, attached fenced HOLD")
 	quarantine := flag.Bool("quarantine-completed-join", false, "retain the old backing volume and replace the completed-join claim through a separately approved workflow")
 	continuePause := flag.Bool("continue-owned-pause", false, "continue only this repair's existing pause through a new, separately approved first-main dispatch")
-	diagnose := flag.Bool("diagnose-pause", false, "submit only the guarded pause patch as a separately approved server-side dry-run")
 	clusterUID := flag.String("cluster-uid", "", "expected current Cluster UID")
 	podUID := flag.String("pod-uid", "", "expected failed Pod or completed join Pod UID")
 	jobUID := flag.String("job-uid", "", "expected completed join Job UID")
@@ -925,11 +923,8 @@ func run() error {
 	if flag.NArg() != 0 {
 		return errors.New("unexpected argument")
 	}
-	if *continuePause && (!*quarantine || *diagnose || *proveFenced || *resumeFenced) {
-		return errors.New("owned-pause continuation requires completed-join guards and cannot share other continuation or diagnostic modes")
-	}
-	if *diagnose && (!*quarantine || *execute || *proveFenced || *resumeFenced) {
-		return errors.New("pause diagnostic cannot share execution, proof or continuation modes and requires completed-join guards")
+	if *continuePause && (!*quarantine || *proveFenced || *resumeFenced) {
+		return errors.New("owned-pause continuation requires completed-join guards and cannot share earlier fenced modes")
 	}
 	uuid := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	if !uuid.MatchString(*clusterUID) || !uuid.MatchString(*podUID) {
@@ -949,12 +944,7 @@ func run() error {
 		return errors.New("storage identity guards require the completed-join mode")
 	}
 	contextName := "oidc@prod"
-	if *diagnose {
-		if !pauseDiagnosticDispatchAllowed(os.Getenv) {
-			return errors.New("pause diagnostic requires the separately confirmed first protected main diagnostic dispatch")
-		}
-		contextName = "admin@prod"
-	} else if *execute && *quarantine {
+	if *execute && *quarantine {
 		allowed := storageDispatchAllowed(os.Getenv)
 		if *continuePause {
 			allowed = ownedPauseDispatchAllowed(os.Getenv)
@@ -982,7 +972,7 @@ func run() error {
 	defer cancel()
 	c := client{now: time.Now}
 	c.command = kubectlCommand(contextName)
-	if *quarantine && (*execute || *diagnose) {
+	if *quarantine && *execute {
 		command, closeTransport, err := protectedClusterCommand(ctx, c.command)
 		if err != nil {
 			return err
@@ -1001,7 +991,7 @@ func run() error {
 		return nil
 	}
 	result := "PLAN=PASS no writes"
-	o := options{clusterUID: *clusterUID, podUID: *podUID, now: time.Now(), fenced: *resumeFenced, diagnosePause: *diagnose, continuePause: *continuePause}
+	o := options{clusterUID: *clusterUID, podUID: *podUID, now: time.Now(), fenced: *resumeFenced, continuePause: *continuePause}
 	if *continuePause && *execute {
 		o.pauseObservation = os.Getenv("GITHUB_RUN_ID") + ".1"
 	}
@@ -1010,9 +1000,6 @@ func run() error {
 			return err
 		}
 		result = quarantineResult(*execute)
-		if *diagnose {
-			result = "PAUSE_DIAGNOSTIC=PASS requestAccepted=1 persistedMutations=0"
-		}
 	} else {
 		if err := repair(ctx, c, o, *execute); err != nil {
 			return err

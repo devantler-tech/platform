@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -48,7 +49,7 @@ func (c client) verifyReleasedArchiveV2BackendIdle(ctx context.Context, r releas
 	b, err := c.readReleasedArchiveBackend(ctx, r.Volume.Name)
 	if err != nil || !recoveredNativeObject(b.volume, "longhorn.io/v1beta2", "Volume", "longhorn-system") ||
 		benchmarkIdentity(b.volume) != r.Volume || text(b.volume, "spec", "dataEngine") != "v2" ||
-		text(b.volume, "spec", "size") != "2147483648" || verifyBenchmarkDetachedBackendState(b.volume) != nil ||
+		text(b.volume, "spec", "size") != strconv.FormatInt(r.SourceVolume.Bytes, 10) || verifyBenchmarkDetachedBackendState(b.volume) != nil ||
 		!recoveredNativeObject(b.tickets, "longhorn.io/v1beta2", "VolumeAttachment", "longhorn-system") ||
 		text(b.tickets, "metadata", "name") != r.Volume.Name || text(b.tickets, "spec", "volume") != r.Volume.Name ||
 		!emptyDetachedV1Tickets(value(b.tickets, "spec", "attachmentTickets")) ||
@@ -111,5 +112,6 @@ func (c client) readReleasedV1ArchiveStaging(ctx context.Context, r releasedV1Ar
 	if err != nil || benchmarkIdentity(claim) != claimID || !matchesReleasedV1ArchiveDestination(claim, a.destination()) {
 		return zero, zero, errors.Join(err, errReleasedV1Archive)
 	}
-	return readQualifiedV2Attachment(ctx, c, claim, a.node, a.scope(), a.capacity, "2147483648", disks, errReleasedV1Archive)
+	return readQualifiedV2Attachment(ctx, c, claim, a.node, a.scope(), a.capacity,
+		strconv.FormatInt(r.SourceVolume.Bytes, 10), disks, errReleasedV1Archive)
 }

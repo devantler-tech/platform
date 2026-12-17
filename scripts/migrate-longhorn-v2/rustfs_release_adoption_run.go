@@ -118,8 +118,12 @@ func rustFSAdoptedRelease(live object, r rustFSCopyRecord, renderers, original [
 }
 
 func rustFSAdoptedClaim(claim object, stage rustFSStageRecord) bool {
+	return rustFSAdoptedClaimAtCapacity(claim, stage, rustFSSize)
+}
+
+func rustFSAdoptedClaimAtCapacity(claim object, stage rustFSStageRecord, size string) bool {
 	labels := valueObject(claim, "metadata", "labels")
-	if !matchesRustFSClaimShape(claim) || benchmarkIdentity(claim) != stage.Claim ||
+	if !matchesRustFSClaimShape(claim, size) || benchmarkIdentity(claim) != stage.Claim ||
 		text(claim, "spec", "volumeName") != stage.PV.Name || text(claim, "status", "phase") != "Bound" ||
 		text(labels, "kustomize.toolkit.fluxcd.io/name") != "infrastructure" ||
 		text(labels, "kustomize.toolkit.fluxcd.io/namespace") != "flux-system" {

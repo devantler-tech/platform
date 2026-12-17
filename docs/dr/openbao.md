@@ -35,10 +35,11 @@ recoverable:
 2. **`openbao-unseal` Secret** — unseal key + root token. The **Lock OpenBao
    Unseal Key** workflow (`scripts/lock-openbao-unseal-key.sh`) keeps a locked
    copy of both beside the snapshots, under `openbao-unseal/` in the recovery
-   bucket. Each copy is encrypted to the recovery key that
-   `openbao_recovery_recipient` names. Workflows read that key only from the
-   GitHub `prod` environment (`OPENBAO_RECOVERY_AGE_KEY`); the operator keeps
-   a second copy in the operator vault ([runbook.md](runbook.md)) for a
+   bucket. Each copy is encrypted to the post-quantum recovery key that
+   `openbao_recovery_recipient` names ([Replace the recovery
+   key](#replace-the-recovery-key)). The GitHub `prod` environment holds the
+   post-quantum identity and can hold two during rotation. The operator keeps an
+   independent identity in the operator vault ([runbook.md](runbook.md)) for
    recovery without Actions. Copies are never replaced, and
    a new one is stored whenever the keys change, under a name that sorts after
    the newest copy (a second lock in the same second waits for the next
@@ -99,12 +100,12 @@ placeholders it writes only where a key is missing, the recovery credential
 copy above, and the deletion of retired roles and policies. A managed resource
 would overwrite the real values with the placeholders.
 
-The replacement preflight's policy and role, `openbao-replacement-observer`,
-are in `apps`, because no layer waits for them. After a rebuild from an empty
-OpenBao, `Replace OpenBao Server` therefore cannot read the Raft membership
-until Flux has applied `apps`. Until then it stops at the preflight with
-`OPENBAO_REPLACEMENT_EVIDENCE=UNVERIFIED` and replaces nothing. A restore from
-a snapshot keeps the role.
+The replacement preflight uses the `openbao-replacement-observer` policy and
+role from `infrastructure-operations`. The stage applies them after
+`infrastructure-services` supplies the OpenBao ProviderConfig. A fresh rebuild
+can run the preflight once those resources reconcile, even if `apps` is still
+pending. If the access is unavailable, the preflight stops with
+`OPENBAO_REPLACEMENT_EVIDENCE=UNVERIFIED`. A snapshot restore keeps the role.
 
 Four policies that nothing read were removed rather than moved
 (monorepo#5328): `infra-monitoring-readonly`, `infra-tls-readonly`,
@@ -287,7 +288,7 @@ No manual steps required, except in one case.
 > token (`bao auth disable oidc`). The provider then creates it again with its
 > config, and the `admin` role after it. #7359 tracks a fix that needs no
 > manual step.
-
+>
 > **Note**: The Docker provider's platform CA key pair is not stored in
 > OpenBao. cert-manager auto-generates it via a self-signed CA Certificate
 > resource, so PushSecrets are not involved for that secret.
@@ -382,22 +383,121 @@ succeeded, an earlier one still in flight can no longer land:
 `OPENBAO_KEYS=CHANGED term=<n>` is the only success. On failure the line names
 the stage and what had changed by then:
 
-| `changed=` | State |
-| --- | --- |
-| `none` | This run recorded no change to the current unseal key or root token. That alone does not show that OpenBao, the Secret and the newest locked copy agree. At stage `previous-token` the Secret still keeps an earlier run's old token: rerun the workflow, and if it stops there again, revoke that token as for `…stray-token`. |
-| `rotation-open` | A rotation could not be cancelled. OpenBao still uses the old key. Cancel it before a rerun. |
-| `secret-unconfirmed` | The run could not confirm that the Secret holds the old pair again. OpenBao still uses the old key, which the newest locked copy holds; the Secret may hold the new key, which OpenBao does not use. The Secret is marked `platform.devantler.tech/openbao-unseal-key: unconfirmed`, so no lock stores what it holds. Put the pair from the newest locked copy back in the Secret, remove the mark and run **Lock OpenBao Unseal Key**. With `,unmarked` the mark could not be written either: add it before anything else, as for `unseal-key-unconfirmed`. |
-| `unseal-key` | The new key is in use and stored, and the old token still works. The newest locked copy may still hold the old key: run **Lock OpenBao Unseal Key** at once, then rerun the workflow. |
-| `unseal-key,keyring-unconfirmed`, `unseal-key,keyring` | The new key is in use, stored and locked, and the old token still works. The keyring may have started a new term, or has. Rerun the workflow. |
-| `unseal-key-unconfirmed` | OpenBao answered for neither key. The Secret and the newest pending copy hold the new key, and the newest locked copy holds the old one: one of them unseals OpenBao. The Secret is marked `platform.devantler.tech/openbao-unseal-key: unconfirmed`, which **Lock OpenBao Unseal Key** and this workflow refuse, so no snapshot is paired with a key nobody confirmed. Once you know which key OpenBao uses, put that pair in the Secret, remove the mark and run **Lock OpenBao Unseal Key**. With `,unmarked` the mark could not be written: add it before anything else (`kubectl -n openbao annotate secret openbao-unseal platform.devantler.tech/openbao-unseal-key=unconfirmed`). |
-| `…root-token` | Both are new and stored. Before stage `pods` the Secret still keeps the old token to revoke: rerun the workflow, which revokes it first. At stage `pods` the old token is revoked, and a server was sealed or did not see the new key in time. |
-| `…root-token-unconfirmed` | The run could not settle whether the Secret holds the new token, so it kept that token. Compare the Secret with the newest locked copies before anything else, and revoke a root token the Secret does not hold by its accessor (`bao list auth/token/accessors`). |
-| `…stray-token` | A root token this run created could not be revoked. Revoke it by its accessor (`bao list auth/token/accessors`). |
+- `none`
+
+  This run recorded no change to the current unseal key or root token. That alone does not show that OpenBao,
+  the Secret and the newest locked copy agree. At stage `previous-token` the Secret still keeps an earlier run's
+  old token: rerun the workflow, and if it stops there again, revoke that token as for `…stray-token`.
+
+- `rotation-open`
+
+  A rotation could not be cancelled. OpenBao still uses the old key. Cancel it before a rerun.
+
+- `secret-unconfirmed`
+
+  The run could not confirm that the Secret holds the old pair again. OpenBao still uses the old key, which the
+  newest locked copy holds; the Secret may hold the new key, which OpenBao does not use. The Secret is marked
+  `platform.devantler.tech/openbao-unseal-key: unconfirmed`, so no lock stores what it holds. Put the pair from
+  the newest locked copy back in the Secret, remove the mark and run **Lock OpenBao Unseal Key**. With
+  `,unmarked` the mark could not be written either: add it before anything else, as for
+  `unseal-key-unconfirmed`.
+
+- `unseal-key`
+
+  The new key is in use and stored, and the old token still works. The newest locked copy may still hold the old
+  key: run **Lock OpenBao Unseal Key** at once, then rerun the workflow.
+
+- `unseal-key,keyring-unconfirmed`, `unseal-key,keyring`
+
+  The new key is in use, stored and locked, and the old token still works. The keyring may have started a new
+  term, or has. Rerun the workflow.
+
+- `unseal-key-unconfirmed`
+
+  OpenBao answered for neither key. The Secret and the newest pending copy hold the new key, and the newest
+  locked copy holds the old one: one of them unseals OpenBao. The Secret is marked
+  `platform.devantler.tech/openbao-unseal-key: unconfirmed`, which **Lock OpenBao Unseal Key** and this workflow
+  refuse, so no snapshot is paired with a key nobody confirmed. Once you know which key OpenBao uses, put that
+  pair in the Secret, remove the mark and run **Lock OpenBao Unseal Key**. With `,unmarked` the mark could not
+  be written: add it before anything else (`kubectl -n openbao annotate secret openbao-unseal
+  platform.devantler.tech/openbao-unseal-key=unconfirmed`).
+
+- `…root-token`
+
+  Both are new and stored. Before stage `pods` the Secret still keeps the old token to revoke: rerun the
+  workflow, which revokes it first. At stage `pods` the old token is revoked, and a server was sealed or did not
+  see the new key in time.
+
+- `…root-token-unconfirmed`
+
+  The run could not settle whether the Secret holds the new token, so it kept that token. Compare the Secret
+  with the newest locked copies before anything else, and revoke a root token the Secret does not hold by its
+  accessor (`bao list auth/token/accessors`).
+
+- `…stray-token`
+
+  A root token this run created could not be revoked. Revoke it by its accessor (`bao list
+  auth/token/accessors`).
 
 Earlier locked copies stay in the bucket: a snapshot taken before the change
 still needs the key that was current then. Pending copies stay as well; only
 the `unseal-key-unconfirmed` case above needs one. Values already stored in
 OpenBao are unchanged.
+
+## Replace the recovery key
+
+The lock and open scripts require a 1959-character post-quantum `age1pq1…`
+recipient in `openbao_recovery_recipient`.
+`devantler-tech/cloudflare` declares its recovery recipient in its own
+repository. When that recipient is this key, its recovery files have to move to
+the new key too, before step 5 retires the previous identity.
+
+1. Generate the key on your own machine with age 1.3 or later and keep the
+   whole file in your password manager.
+
+   ```bash
+   umask 077
+   age-keygen -pq -o ~/openbao-recovery.agekey
+   ```
+
+2. Set `OPENBAO_RECOVERY_AGE_KEY_PQ` in the protected `prod` environment to
+   both post-quantum identities, with the current one first. The lock and
+   recovery jobs still need the current identity until the recipient in step 3
+   deploys. After it deploys, the current identity can still open older copies.
+   Keep both identities in this secret until step 5.
+
+   ```bash
+   (
+     current=$(awk '/^AGE-SECRET-KEY-PQ-1/ { print }' ~/openbao-recovery-current.agekey) || exit 1
+     replacement=$(awk '/^AGE-SECRET-KEY-PQ-1/ { print }' ~/openbao-recovery.agekey) || exit 1
+     [[ $current =~ ^AGE-SECRET-KEY-PQ-1[0-9A-Z]+$ && $replacement =~ ^AGE-SECRET-KEY-PQ-1[0-9A-Z]+$ &&
+        $current != "$replacement" ]] || exit 1
+     printf '%s\n' "$current" "$replacement" |
+       gh secret set OPENBAO_RECOVERY_AGE_KEY_PQ --env prod --repo devantler-tech/platform
+   )
+   ```
+
+3. In one PR, set `openbao_recovery_recipient` in
+   `k8s/clusters/prod/bootstrap/config-map.yaml` to the new public key
+   (`age-keygen -y ~/openbao-recovery.agekey`). The protected workflows read
+   the identity from `OPENBAO_RECOVERY_AGE_KEY_PQ`.
+
+4. Dispatch **Lock OpenBao Unseal Key** outside 01:30–05:45 UTC. Only the key
+   the recipient names judges the newest copy. That copy is locked to the
+   previous key, so the run stores a new copy locked to the new key and reports
+   `state=stored`.
+5. A snapshot pairs with the newest locked copy created at or before it.
+   Run the protected verification after a completed snapshot pairs with the
+   new locked copy. Prove an independent restore with the replacement identity
+   alone. If `devantler-tech/cloudflare`'s `.github/dns-recovery-recipient.txt`
+   names the previous key, first move its recovery files to the new key, as its
+   runbook's *Repository recovery custody* section describes. When you are ready
+   to give up access to snapshots that still depend on the previous identity,
+   set the secret to the replacement identity alone.
+
+   ```bash
+   gh secret set OPENBAO_RECOVERY_AGE_KEY_PQ --env prod --repo devantler-tech/platform < ~/openbao-recovery.agekey
+   ```
 
 ## Prove recovery before moving Email credentials
 

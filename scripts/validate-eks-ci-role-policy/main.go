@@ -48,7 +48,7 @@ const (
 	infrastructureTenantPath  = "k8s/providers/hetzner/infrastructure/tenants"
 	stalwartOverlayPath       = "k8s/providers/hetzner/infrastructure/stalwart"
 	controllerOverlayPath     = "k8s/providers/hetzner/infrastructure/controllers"
-	githubTokensOverlayPath   = "k8s/bases/apps/github-credentials/runtime/tokens"
+	operationsOverlayPath     = "k8s/providers/hetzner/infrastructure/operations"
 	bootstrapOverlayPath      = "k8s/clusters/prod/bootstrap"
 	rootProductionOverlayPath = "k8s/clusters/prod"
 	rendererCommandTimeout    = 2 * time.Minute
@@ -83,7 +83,7 @@ var authorizationOverlayPaths = []string{
 	infrastructureTenantPath,
 	stalwartOverlayPath,
 	controllerOverlayPath,
-	githubTokensOverlayPath,
+	operationsOverlayPath,
 	bootstrapOverlayPath,
 	rootProductionOverlayPath,
 }
@@ -293,7 +293,7 @@ var expectedRenderedHashes = map[resourceIdentity]string{
 	{apiVersion: "iam.aws.m.upbound.io/v1beta1", kind: "Policy", namespace: "aws", name: "eks-ci-smoke-boundary"}:      "b4f7938fe62491ef307666e9abb3a416e80f50563b9e40b489fff7c36fa78a6a",
 	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "Role", namespace: "aws", name: "aws-managed-resources"}:        "f1f8804fe42270951fb08e62910731ff7d42b564d0053b7fead24d44d52d6eb4",
 	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "RoleBinding", namespace: "aws", name: "aws-managed-resources"}: "3a785bdc0e618ae6475ff9060c8427cc98a32f470ab01e3e43b9aa936911b95f",
-	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRole", name: "kro-tenant-rgd"}:                          "63e57d91d99abd5502413cbd9f3daff6de117265c611f523afda232d56e52ef3",
+	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRole", name: "kro-tenant-rgd"}:                          "a15e9abd1023e11564a3b329c64b216a299a2e70c24b92d8c3af237c985b565c",
 	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRoleBinding", name: "oidc-cluster-reader"}:              "7d896404f02d6418c289065d73f9ad79345217d76c8d89eadca2c06e6066b487",
 	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRoleBinding", name: "oidc-view"}:                        "4d07ba3a995cfc139351b4227739efeba9348777f7fe47ac69b87d08e70bd45f",
 	{apiVersion: "kro.run/v1alpha1", kind: "ResourceGraphDefinition", name: "tenant.kro.run"}:                          "605ae7ab2e5291fe4a52d1627bfa62f0cf113f47b4164b9657702ba5f603f77a",

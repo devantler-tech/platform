@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -202,7 +203,8 @@ func (c client) verifyReleasedV1ArchiveCopyStorage(ctx context.Context, a releas
 	if err != nil || benchmarkIdentity(target) != r.Destination || !matchesReleasedV1ArchiveDestination(target, a.destination()) {
 		return errors.Join(err, errReleasedV1Archive)
 	}
-	pv, v2, err := readQualifiedV2Attachment(ctx, c, target, a.node, a.scope(), a.capacity, "2147483648", disks, errReleasedV1Archive)
+	pv, v2, err := readQualifiedV2Attachment(ctx, c, target, a.node, a.scope(), a.capacity,
+		strconv.FormatInt(r.SourceVolume.Bytes, 10), disks, errReleasedV1Archive)
 	if err != nil || pv != r.PV || v2 != r.Volume {
 		return errors.Join(err, errReleasedV1Archive)
 	}

@@ -46,11 +46,14 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["pods"]
   variables:
+    # Helm can render an absent optional container list as an explicit null.
     - name: images
       expression: >-
         object.spec.containers.map(c, c.image) +
-        object.spec.?initContainers.orValue([]).map(c, c.image) +
-        object.spec.?ephemeralContainers.orValue([]).map(c, c.image)
+        (has(object.spec.initContainers) && object.spec.initContainers != null
+          ? object.spec.initContainers.map(c, c.image) : []) +
+        (has(object.spec.ephemeralContainers) && object.spec.ephemeralContainers != null
+          ? object.spec.ephemeralContainers.map(c, c.image) : [])
     # A digest must be a full SHA-256. Otherwise the tag is everything after
     # the first colon of the last path segment (a registry port such as
     # host:5000/app is not a tag) and must be version-shaped; a missing tag is
