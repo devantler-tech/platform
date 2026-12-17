@@ -217,3 +217,93 @@ func TestSessionRunsNoHarnessCommand(t *testing.T) {
 		t.Fatalf("err=%v releases=%d, want a refusal before the lease", err, store.releases)
 	}
 }
+
+// A native session's record is its report alone: kagent keeps the turn itself.
+func TestANativeSessionLeavesItsReport(t *testing.T) {
+	recording(t)
+	store := newTestStore(t)
+	var output strings.Builder
+	if err := run(t.Context(), store.url, []string{"--session"}, strings.NewReader("save\n"), &output, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(output.String(), "\nsaved\n") {
+		t.Fatalf("the session was not acknowledged as saved: %q", output.String())
+	}
+	if len(store.recorded) != 1 {
+		t.Fatalf("want only the report, got %v", store.recorded)
+	}
+	_, report := store.recordFile(t, runsFolder+today()+"/report-")
+	for _, want := range []string{"- Agent: " + recordAgent + "\n", "- Harness: kagent-native\n", "- Outcome: completed\n",
+		"- Transcript: none\n", "- Subagent transcripts: 0\n", "kagent keeps the turns of its native harness itself"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("the report lacks %q:\n%s", want, report)
+		}
+	}
+	if strings.Contains(report, "Refusal") {
+		t.Fatalf("a completed turn names a refusal:\n%s", report)
+	}
+}
+
+// A turn the provider refused is released with the refusal's class, which its
+// report names.
+func TestARefusedNativeSessionNamesTheRefusalInItsReport(t *testing.T) {
+	recording(t)
+	store := newTestStore(t)
+	session := startSession(t.Context(), t, store)
+	acknowledgment, err := session.end(t, "release credit-or-spend-limit")
+	if err != nil || acknowledgment != "released\n" {
+		t.Fatalf("acknowledgment=%q err=%v, want a released session", acknowledgment, err)
+	}
+	store.mu.Lock()
+	if store.writes != 0 || store.releases != 1 || store.locked {
+		t.Errorf("writes=%d releases=%d locked=%v, want no save and a released lease", store.writes, store.releases, store.locked)
+	}
+	store.mu.Unlock()
+	_, report := store.recordFile(t, runsFolder+today()+"/report-")
+	for _, want := range []string{"- Harness: kagent-native\n", "- Outcome: failed\n", "- Refusal: credit-or-spend-limit\n"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("the report lacks %q:\n%s", want, report)
+		}
+	}
+}
+
+// Only a class reaches the report. A release that names anything else is no
+// release: the session fails, the lease is still given up, and none of its
+// words are kept.
+func TestANativeSessionTakesOnlyARefusalClass(t *testing.T) {
+	for _, command := range []string{
+		"release Your credit balance is too low",
+		"release https://console.anthropic.com/settings/billing",
+		"release Credit-or-spend-limit",
+		"release ",
+		"release credit-or-spend-limit now",
+		"release " + strings.Repeat("a", 65),
+		"release 0123456789abcdef0123456789abcdef01234567",
+		"release rate-limit",
+		"save credit-or-spend-limit",
+	} {
+		t.Run(command, func(t *testing.T) {
+			recording(t)
+			store := newTestStore(t)
+			session := startSession(t.Context(), t, store)
+			acknowledgment, err := session.end(t, command)
+			if err == nil || acknowledgment != "" {
+				t.Fatalf("acknowledgment=%q err=%v, want a failed session", acknowledgment, err)
+			}
+			store.mu.Lock()
+			if store.writes != 0 || store.releases != 1 || store.locked {
+				t.Errorf("writes=%d releases=%d locked=%v, want no save and a released lease", store.writes, store.releases, store.locked)
+			}
+			store.mu.Unlock()
+			_, report := store.recordFile(t, runsFolder+today()+"/report-")
+			if !strings.Contains(report, "- Outcome: failed\n") {
+				t.Errorf("the report does not say the run failed:\n%s", report)
+			}
+			for _, kept := range []string{"Refusal", "credit balance", "anthropic.com", "aaaaaaaa", " now", "0123456789", "rate-limit"} {
+				if strings.Contains(report, kept) {
+					t.Errorf("the report keeps %q:\n%s", kept, report)
+				}
+			}
+		})
+	}
+}

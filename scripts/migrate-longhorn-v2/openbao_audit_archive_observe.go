@@ -71,9 +71,8 @@ func observeOpenBaoAuditArchives(ctx context.Context, c client, source string, n
 		}
 		evidence[i].Source = current
 	}
-	location, err := c.get(ctx, "backupstoragelocations.velero.io", "velero", "default", false)
-	generation, hasGeneration := nativeObservationUint(value(location, "metadata", "generation"))
-	if err != nil || !seedVeleroIdentity(location) || !hasGeneration || generation == 0 || text(location, "status", "phase") != "Available" {
+	location, locationSpec, err := c.readOpenBaoAuditBackupLocation(ctx)
+	if err != nil {
 		return nil, errOpenBaoAuditArchive
 	}
 	parents, err := c.list(ctx, "backups.velero.io", "velero")
@@ -95,11 +94,8 @@ func observeOpenBaoAuditArchives(ctx context.Context, c client, source string, n
 		}
 		evidence[i].Snapshot = archive
 	}
-	currentLocation, err := c.get(ctx, "backupstoragelocations.velero.io", "velero", "default", false)
-	currentGeneration, hasCurrentGeneration := nativeObservationUint(value(currentLocation, "metadata", "generation"))
-	if err != nil || !seedVeleroIdentity(currentLocation) || benchmarkIdentity(currentLocation) != benchmarkIdentity(location) ||
-		!hasCurrentGeneration || currentGeneration != generation ||
-		text(currentLocation, "status", "phase") != "Available" || sourceCurrent(ctx, c.run, source) != nil {
+	currentLocation, currentSpec, err := c.readOpenBaoAuditBackupLocation(ctx)
+	if err != nil || currentLocation != location || currentSpec != locationSpec || sourceCurrent(ctx, c.run, source) != nil {
 		return nil, errOpenBaoAuditArchive
 	}
 	return evidence, nil

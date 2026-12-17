@@ -34,19 +34,9 @@ readonly cluster_role="${root_dir}/k8s/bases/infrastructure/controllers/coroot/c
 # shape. `.invalid` is RFC 2606 reserved, so this can never resolve.
 readonly REAL_WEBHOOK='https://hooks.test.invalid/delivery-target'
 readonly PLACEHOLDER_WEBHOOK='https://example.invalid/no-slack-configured'
-fail() {
-  printf 'FAIL: %s\n' "$1" >&2
-  exit 1
-}
-pass() {
-  printf 'ok — %s\n' "$1"
-}
-for tool in yq jq; do
-  command -v "${tool}" >/dev/null 2>&1 || {
-    printf '::error::%s is required to run this contract test.\n' "${tool}" >&2
-    exit 64
-  }
-done
+# shellcheck source=scripts/tests/lib/alert-contract.shlib
+. "${root_dir}/scripts/tests/lib/alert-contract.shlib"
+require_alert_contract_tools
 [ -f "${manifest}" ] || fail "manifest not found: ${manifest} (run from the repository root)"
 [ -f "${cluster_role}" ] || fail "cluster role not found: ${cluster_role}"
 
