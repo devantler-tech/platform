@@ -8,8 +8,9 @@ processing agreement:
 - Copies in backups are deleted at the latest 30 days after that.
 - The deletion is confirmed to the customer by email.
 
-The simplest way to keep the last promise is to delete the backups **in the same sitting** as the
-platform data. Then no backup outlives the platform deletion, and the 30-day backup window is spare.
+The simplest way to keep the last promise is to delete the database archives **in the same
+sitting** as the platform data. Then the only copies left are Velero's daily backups, which expire
+14 days later, well inside the 30-day backup window (step 5 covers the places where they do not).
 
 Why a runbook and no automation: removing a tenant is rare, runs once per customer and needs
 judgement at each step. The two things that go wrong silently are a prune opt-out that keeps the
@@ -18,12 +19,13 @@ ObjectStore `retentionPolicy: 30d` only trims backups while a Cluster is archivi
 deleted Cluster's prefix). Both are covered below. [#7926](https://github.com/devantler-tech/platform/issues/7926)
 tracks this procedure.
 
-**Dates.** Write the end date `E` in the ticket. Everything below happens on or before `E + 30
-days`, backups included. Velero's backups of the namespace at the `default` location keep 14 days
+**Dates.** Write the end date `E` in the ticket. Every step below happens on or before `E + 30
+days`, the database archives included; only Velero's copies expire later. Velero's backups of the namespace at the `default` location keep 14 days
 and expire by themselves. That is **not** true everywhere: Velero deletes nothing in the read-only
 `previous` location, and the namespace's Kopia repository stays until repository maintenance clears
 it. Step 5 checks both and says what to do. Write `D` for the day the platform data is deleted and
-`V` for the day the last Velero copy is gone; `V` must be no later than `E + 60 days`.
+`V` for the day the last Velero copy is gone; `V` must be no later than `D + 30 days` (section 9
+counts the backup period from the platform deletion, not from the end).
 
 **Do not use the shared in-cluster backup credential for any step here.** It can read every shared
 consumer's backups ([Velero and CloudNativePG](../dr/velero-cnpg.md)). Do not copy it out of the
@@ -74,7 +76,7 @@ bring the data back.
    the data):
 
    ```sh
-   pod=$(kubectl -n <tenant> get pod -l cnpg.io/cluster=<database> -l cnpg.io/instanceRole=primary -o name)
+   pod=$(kubectl -n <tenant> get pod -l cnpg.io/cluster=<database>,cnpg.io/instanceRole=primary -o name)
    kubectl -n <tenant> exec "$pod" -c postgres -- pg_dump -U <user> --format=custom <db> > <db>.dump
    ```
 
@@ -256,7 +258,7 @@ included (file-system backup and the data mover), so a copy of the database outl
    For each record at `previous`, check whether it included the tenant's namespace (its
    `spec.includedNamespaces` is the tenant or `*`). If none does, there is nothing to do. If one
    does, the tenant's data is still in it. Note in the ticket which cleanup run will remove it. If
-   that run cannot happen before `E + 60 days`, ask the maintainer on the ticket to approve and
+   that run cannot happen before `D + 30 days`, ask the maintainer on the ticket to approve and
    dispatch the cleanup, or to approve deleting the tenant's data in that location by hand. Do not
    delete in `previous` yourself: the removal cannot be undone.
 2. **The namespace's Kopia repository.** The volume data of a namespace lives under
@@ -274,7 +276,7 @@ included (file-system backup and the data mover), so a copy of the database outl
    that listing is empty.
 
 Set `V` to the later of `D + 14 days`, the cleanup run of item 1 and the empty listing of item 2.
-If it is later than `E + 60 days`, the agreement's backup period is missed: tell the maintainer on
+If it is later than `D + 30 days`, the agreement's backup period is missed: tell the maintainer on
 the ticket and do not send the email in step 7 as written.
 
 ## 6. Final check
