@@ -1805,7 +1805,9 @@ spec:
                   # reviewed change here, made with the first resource that leaves Observe. Its 90-day
                   # personal access token is proved and renewed like the portal's and written to
                   # secret-crossplane-zitadel-token.yaml, which provider-config-zitadel.yaml reads.
-                  # It comes last, so a failure here stops none of the duties above.
+                  # It comes last, so a failure here stops none of the duties above. Removing this
+                  # section revokes nothing in ZITADEL, so retire the account first: change this section
+                  # to delete the crossplane user, which revokes its tokens, and remove it once that ran.
                   crossplane_token_secret=crossplane-zitadel-token
                   secret_json "$crossplane_token_secret" >/dev/null
                   may_patch=$(kubectl -n "$namespace" auth can-i patch "secrets/$crossplane_token_secret" 2>/dev/null || true)
@@ -1887,6 +1889,18 @@ spec:
                       *) fail "auth API: unexpected answer to the $crossplane_account token (HTTP $status)" ;;
                     esac
                   }
+                  # crossplane_pat_list: prints [{id, expires}] for every token of the account. It stops
+                  # the run unless ZITADEL returns all of them in one page of 100: this section issues
+                  # at most one at a time, so more means someone else issues them.
+                  crossplane_pat_list() {
+                    local response
+                    response=$(mgmt POST "/management/v1/users/$crossplane_account_id/pats/_search" '{"query":{"limit":100}}') ||
+                      fail "cannot list the $crossplane_account tokens"
+                    jq -ce '(.result // []) as $rows |
+                      if ((.details.totalResult // "0") | tonumber) != ($rows | length) then error("incomplete token list") else . end |
+                      [$rows[] | {id, expires: (.expirationDate // "9999-12-31T23:59:59Z" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)}]
+                    ' <<<"$response" || fail "cannot prove the list of $crossplane_account tokens is complete"
+                  }
                   stored_crossplane_token=$(secret_json "$crossplane_token_secret" | jq -r '.data.token // "" | @base64d')
                   stored_crossplane_token_id=$(secret_json "$crossplane_token_secret" | jq -r '.data["token-id"] // "" | @base64d')
                   crossplane_reissue=
@@ -1898,8 +1912,7 @@ spec:
                     crossplane_reissue="stored one refused"
                     crossplane_clear=1
                   else
-                    crossplane_pats=$(mgmt POST "/management/v1/users/$crossplane_account_id/pats/_search" '{}' |
-                      jq -c '[.result // [] | .[] | {id, expires: (.expirationDate // "9999-12-31T23:59:59Z" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)}]')
+                    crossplane_pats=$(crossplane_pat_list)
                     crossplane_longest=$(jq -r 'if length == 0 then 0 else (map(.expires) | max) - now | . / 86400 | floor end' <<<"$crossplane_pats")
                     ((crossplane_longest <= 90)) || fail "$crossplane_account has a token valid for more than 90 days; remove it on purpose"
                     crossplane_token_days=$(jq -r --arg id "$stored_crossplane_token_id" \
@@ -1912,14 +1925,14 @@ spec:
                   fi
                   unset stored_crossplane_token
                   if [[ -n $crossplane_reissue ]]; then
-                    # A missing or refused token serves no one, so the account's tokens go first.
-                    # A renewal keeps them until they expire, so the provider keeps working.
+                    # A missing or refused token serves no one, so the account's tokens go first, and
+                    # none may be left before a new one is issued. A renewal keeps the stored one until
+                    # it expires, so the provider keeps working.
                     if [[ -n $crossplane_clear ]]; then
-                      crossplane_tokens=$(mgmt POST "/management/v1/users/$crossplane_account_id/pats/_search" '{}' |
-                        jq -r '.result // [] | .[].id')
-                      for crossplane_token_id in $crossplane_tokens; do
+                      for crossplane_token_id in $(crossplane_pat_list | jq -r '.[].id'); do
                         mgmt DELETE "/management/v1/users/$crossplane_account_id/pats/$crossplane_token_id" >/dev/null
                       done
+                      [[ $(crossplane_pat_list) == '[]' ]] || fail "the $crossplane_account tokens were not all revoked"
                     fi
                     mgmt POST "/management/v1/users/$crossplane_account_id/pats" \
                       "$(jq -nc '{expirationDate: (now + 90 * 86400 | floor | todate)}')" > "$work/crossplane-pat"
@@ -1938,6 +1951,13 @@ spec:
                     secret_json "$crossplane_token_secret" | jq -e '
                       .data.token == (env.CROSSPLANE_TOKEN | @base64) and .data["token-id"] == (env.CROSSPLANE_TOKEN_ID | @base64)' >/dev/null ||
                       fail "Secret $crossplane_token_secret did not keep the complete Crossplane credential"
+                    # Only the published token and, after a renewal, the one it replaces may stay. Any
+                    # other was issued by a run that stopped before publishing it, and serves no one.
+                    for crossplane_token_id in $(crossplane_pat_list | jq -r --arg new "$CROSSPLANE_TOKEN_ID" \
+                      --arg old "$stored_crossplane_token_id" '.[].id | select(. != $new and . != $old)'); do
+                      mgmt DELETE "/management/v1/users/$crossplane_account_id/pats/$crossplane_token_id" >/dev/null
+                      changes+=("revoked an unpublished $crossplane_account token")
+                    done
                     unset CROSSPLANE_TOKEN CROSSPLANE_TOKEN_ID
                     changes+=("issued the $crossplane_account token ($crossplane_reissue)")
                   fi
