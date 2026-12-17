@@ -50,4 +50,6 @@ resources:
   - push-secret-dex-zitadel-client.yaml
   - push-secret-portal-zitadel-token.yaml
   - cron-job-setup.yaml
+  - role-cronjob-failure-alert.yaml
+  - role-binding-cronjob-failure-alert.yaml
   - provider-config-zitadel.yaml
