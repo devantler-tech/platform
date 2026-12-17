@@ -39,7 +39,7 @@ readonly retired_secret="${coroot_dir}/secret-posture-staleness-alert.yaml"
 readonly SCANS_URL='https://kubernetes.default.svc/apis/spdx.softwarecomposition.kubescape.io/v1beta1/workloadconfigurationscans'
 # An opaque continuation token carrying the characters a query string would
 # corrupt (`+` decodes as a space), as the real aggregated API's tokens do.
-readonly TOKEN='eyJ2IjoibWV0YS5rOHMuaW8vdjEiLCJydiI6MTIzfQ+/=='
+readonly TOKEN='next+page/two=='
 # shellcheck source=scripts/tests/lib/alert-contract.shlib
 . "${root_dir}/scripts/tests/lib/alert-contract.shlib"
 require_alert_contract_tools

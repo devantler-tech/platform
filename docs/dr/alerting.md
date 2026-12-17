@@ -324,10 +324,10 @@ comes from the existing token broker, and it reads Alertmanager and Coroot
 inside the cluster.
 
 The per-cluster `secret.enc.yaml` files (under `bootstrap/`) still hold
-`alertmanager_webhook_url`, the Slack incoming-webhook every route used before
-#4683. Nothing reads it any more. Removing it from the SOPS files and any copy
-in OpenBao is a separate, deliberate step, because deleting a secret cannot be
-undone; disable the webhook in Slack at the same time.
+`alertmanager_webhook_url`, the Slack incoming-webhook every route used until
+this change (#4683). Nothing reads it any more. Removing it from the SOPS files
+and any copy in OpenBao is a separate, deliberate step, because deleting a
+secret cannot be undone; disable the webhook in Slack at the same time.
 
 The heartbeat needs no SOPS value: its ping URL comes from the Healthchecks
 provider (see [Dead-man's-switch](#dead-mans-switch-off-cluster-heartbeat)).
