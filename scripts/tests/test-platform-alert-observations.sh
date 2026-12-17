@@ -160,11 +160,26 @@ cron() {
   case "$shape" in
     healthy) ;;
     failed) succeeded=$((now - 4000)) ;;
-    running) succeeded=$((now - 4000)); active='[{"name":"run"}]' ;;
-    stale) scheduled=$((now - 200000)); succeeded=$((now - 199900)) ;;
-    never) scheduled=''; succeeded='' ;;
-    missing) printf 404 >"${dir}/fixtures/cron-${name}.code"; return ;;
-    error) printf 500 >"${dir}/fixtures/cron-${name}.code"; return ;;
+    running)
+      succeeded=$((now - 4000))
+      active='[{"name":"run"}]'
+      ;;
+    stale)
+      scheduled=$((now - 200000))
+      succeeded=$((now - 199900))
+      ;;
+    never)
+      scheduled=''
+      succeeded=''
+      ;;
+    missing)
+      printf 404 >"${dir}/fixtures/cron-${name}.code"
+      return
+      ;;
+    error)
+      printf 500 >"${dir}/fixtures/cron-${name}.code"
+      return
+      ;;
   esac
   jq -n --arg name "$name" --arg created "$(iso $((now - 600)))" \
     --arg scheduled "${scheduled:+$(iso "$scheduled")}" --arg succeeded "${succeeded:+$(iso "$succeeded")}" \

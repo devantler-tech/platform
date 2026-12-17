@@ -259,8 +259,14 @@ expect_error() {
 #    would fire. Quiet, both pages read, the token passed through verbatim.
 dir="$(setup_scenario current)"
 printf 'first\tpage1\n%s\tpage2\n' "${TOKEN}" >"${dir}/api/pages.tsv"
-{ scan 864000 api; scan 860000 worker; } | page "${TOKEN}" >"${dir}/api/page1.body"
-{ scan 3600 web; scan 7200 cron; } | page '' >"${dir}/api/page2.body"
+{
+  scan 864000 api
+  scan 860000 worker
+} | page "${TOKEN}" >"${dir}/api/page1.body"
+{
+  scan 3600 web
+  scan 7200 cron
+} | page '' >"${dir}/api/page2.body"
 printf '200' >"${dir}/api/page2.code"
 expect_quiet "${dir}" "current: fresh scan data on a later page"
 [ "$(reads "${dir}")" = 2 ] || fail "current: expected two page reads, got $(reads "${dir}")"
@@ -283,7 +289,10 @@ pass "the threshold is honoured on both sides"
 #    its timestamp, its age and the collection size.
 dir="$(setup_scenario frozen)"
 stale_ts="$(ts $((53 * 86400 + 3600)))"
-{ scan $((53 * 86400 + 3600)) web; scan $((60 * 86400)) api; } | page '' >"${dir}/api/page1.body"
+{
+  scan $((53 * 86400 + 3600)) web
+  scan $((60 * 86400)) api
+} | page '' >"${dir}/api/page1.body"
 expect_firing "${dir}" "frozen: fifty-three-day-old posture data (the RED nothing caught)"
 for needle in 'Posture scan data is stale' "${stale_ts}" '53 day(s) old' 'across 2 object(s)'; do
   grep -Fq -- "${needle}" "${dir}/stdout.log" || fail "frozen: the Job log does not say '${needle}': $(cat "${dir}/stdout.log")"
