@@ -101,6 +101,8 @@ pass 'the superuser credential reaches only the grant init container; no passwor
   fail 'umami_retention must not be a member of any other role'
 [ "$(yq eval '.spec.target.template.type' "$secret_manifest")" = kubernetes.io/basic-auth ] ||
   fail 'the managed role Secret must be kubernetes.io/basic-auth'
+[ "$(yq eval '.spec.target.template.metadata.labels["cnpg.io/reload"]' "$secret_manifest")" = true ] ||
+  fail 'the managed role Secret must carry cnpg.io/reload so CNPG reacts to it'
 for resource in password-db-retention external-secret-db-retention service-account-retention cron-job-retention; do
   grep -Fqx "  - ${resource}.yaml" "$umami_kustomization" || fail "${resource}.yaml is not in the Umami kustomization"
 done
@@ -165,20 +167,41 @@ definition_tables=(website '"user"' team team_user report segment annotation)
 [ "${visitor_tables[*]}" = "$tables" ] || fail "the test's visitor table list differs from the manifest: ${tables}"
 
 # Fictional stand-ins for Umami 3.5.x: the real tables have more columns, but
-# the job reads and deletes by `created_at` alone. The owner is `umami`, like the
-# real tables, and `marker` carries a fictional value that must never be logged.
+# the job reads and deletes by `website_id` and `created_at` alone. The owner is
+# `umami`, like the real tables, and `marker` carries a fictional value that must
+# never be logged. Umami declares created_at nullable (`DateTime?`) on every
+# visitor table except heatmap_event and error_event, and the test models that.
+site_a=11111111-1111-1111-1111-111111111111
+site_b=22222222-2222-2222-2222-222222222222
+not_null_tables=' heatmap_event error_event '
 {
   printf 'SET ROLE umami;\n'
-  for t in "${visitor_tables[@]}" "${definition_tables[@]}"; do
+  for t in "${visitor_tables[@]}"; do
+    nullability=''
+    case "$not_null_tables" in *" ${t} "*) nullability=' NOT NULL' ;; esac
+    printf 'CREATE TABLE %s (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), marker text NOT NULL, website_id uuid NOT NULL, created_at timestamptz%s);\n' "$t" "$nullability"
+    printf 'CREATE INDEX ON %s (website_id, created_at);\n' "$t"
+  done
+  for t in "${definition_tables[@]}"; do
     printf 'CREATE TABLE %s (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), marker text NOT NULL, created_at timestamptz NOT NULL);\n' "$t"
   done
 } | admin_psql -q
 
-seed() { # reseed every table with one 13-month-old and one 11-month-old row
+# Rows a run deletes from a table: the 13-month-old one, plus the untimed one
+# where the column is nullable.
+old_rows() { case "$not_null_tables" in *" $1 "*) echo 1 ;; *) echo 2 ;; esac; }
+seed() { # reseed: a 13-month-old and an 11-month-old row everywhere, an untimed one where allowed
   {
-    for t in "${visitor_tables[@]}" "${definition_tables[@]}"; do
+    for t in "${visitor_tables[@]}"; do
       printf "TRUNCATE %s;\n" "$t"
-      printf "INSERT INTO %s (marker, created_at) VALUES ('fictional-old-visitor', now() - interval '13 months'), ('fictional-new-visitor', now() - interval '11 months');\n" "$t"
+      printf "INSERT INTO %s (marker, website_id, created_at) VALUES ('fictional-old-visitor', '%s', now() - interval '13 months'), ('fictional-new-visitor', '%s', now() - interval '11 months');\n" "$t" "$site_a" "$site_a"
+      case "$not_null_tables" in *" ${t} "*) ;; *)
+        printf "INSERT INTO %s (marker, website_id, created_at) VALUES ('fictional-untimed-visitor', '%s', NULL);\n" "$t" "$site_a" ;;
+      esac
+    done
+    for t in "${definition_tables[@]}"; do
+      printf "TRUNCATE %s;\n" "$t"
+      printf "INSERT INTO %s (marker, created_at) VALUES ('fictional-old-definition', now() - interval '13 months'), ('fictional-new-definition', now() - interval '11 months');\n" "$t"
     done
   } | admin_psql -q
 }
@@ -208,14 +231,14 @@ run_script() { # kind(grant|retention) shell outfile [VAR=value ...]
   env -i "${env_args[@]}" "$@" "$shell" "${work_root}/script.sh" >"$out" 2>"${out}.err"
 }
 
-assert_retention() { # label: every old row gone, every new and definition row kept
+assert_retention() { # label: every old and untimed row gone, every new and definition row kept
   local t
   for t in "${visitor_tables[@]}"; do
-    [ "$(count "$t" "created_at < now() - interval '12 months'")" = 0 ] || {
-      echo "${1}: an old row survived in ${t}"
+    [ "$(count "$t" "created_at IS NULL OR created_at < now() - interval '12 months'")" = 0 ] || {
+      echo "${1}: an old or untimed row survived in ${t}"
       return 1
     }
-    [ "$(count "$t" "created_at >= now() - interval '12 months'")" = 1 ] || {
+    [ "$(count "$t" "marker = 'fictional-new-visitor'")" = 1 ] || {
       echo "${1}: the 11-month-old row is gone from ${t}"
       return 1
     }
@@ -260,18 +283,18 @@ for shell in "${shells[@]}"; do
   seed
   run_script retention "$shell" "${work_root}/dry.out" DRY_RUN=true || fail "dry run [${shell}] failed: $(cat "${work_root}/dry.out.err")"
   for t in "${visitor_tables[@]}"; do
-    [ "$(count "$t")" = 2 ] || fail "dry run [${shell}] deleted from ${t}"
-    grep -Fqx "table=${t} would_delete=1" "${work_root}/dry.out" || fail "dry run [${shell}] did not report ${t}: $(cat "${work_root}/dry.out")"
+    [ "$(count "$t")" = "$(($(old_rows "$t") + 1))" ] || fail "dry run [${shell}] deleted from ${t}"
+    grep -Fqx "table=${t} would_delete=$(old_rows "$t")" "${work_root}/dry.out" || fail "dry run [${shell}] did not report ${t}: $(cat "${work_root}/dry.out")"
   done
   grep -Fq 'mode=dry-run' "${work_root}/dry.out" || fail "dry run [${shell}] did not say it was a dry run"
-  grep -Fq 'retention done mode=dry-run total=10' "${work_root}/dry.out" || fail "dry run [${shell}] total is wrong: $(cat "${work_root}/dry.out")"
+  grep -Fq 'retention done mode=dry-run total=18' "${work_root}/dry.out" || fail "dry run [${shell}] total is wrong: $(cat "${work_root}/dry.out")"
   pass "the dry run reports every table's old rows and deletes nothing [${shell}]"
 
   run_script retention "$shell" "${work_root}/run.out" || fail "run [${shell}] failed: $(cat "${work_root}/run.out.err")"
   problem="$(assert_retention "run [${shell}]" || true)"
   [ -z "$problem" ] || fail "$problem"
   for t in "${visitor_tables[@]}"; do
-    grep -Fqx "table=${t} deleted=1 batches=1" "${work_root}/run.out" || fail "run [${shell}] did not report ${t}: $(cat "${work_root}/run.out")"
+    grep -Fqx "table=${t} deleted=$(old_rows "$t") batches=1" "${work_root}/run.out" || fail "run [${shell}] did not report ${t}: $(cat "${work_root}/run.out")"
   done
   if grep -Fq fictional "${work_root}/run.out" "${work_root}/run.out.err" "${work_root}/dry.out"; then fail "run [${shell}] logged row contents"; fi
   pass "rows older than 12 months are gone, newer rows and every definition table are kept [${shell}]"
@@ -283,31 +306,43 @@ for shell in "${shells[@]}"; do
 done
 pass 'a second run deletes nothing more'
 
-# Bounded batches: six old rows with a batch size of three take two batches.
+# Bounded batches, per website: website A has an old and an untimed row, website
+# B gets five old ones. At batch size 3, A takes one batch and B two.
 seed
-admin_psql -q -c "INSERT INTO website_event (marker, created_at) SELECT 'fictional-old-visitor', now() - interval '14 months' FROM generate_series(1, 5)"
+admin_psql -q -c "INSERT INTO website_event (marker, website_id, created_at) SELECT 'fictional-old-visitor', '${site_b}', now() - interval '14 months' FROM generate_series(1, 5)"
 run_script retention sh "${work_root}/batch.out" BATCH_SIZE=3 || fail "batched run failed: $(cat "${work_root}/batch.out.err")"
-grep -Fqx 'table=website_event deleted=6 batches=2' "${work_root}/batch.out" || fail "six old rows at batch size 3 must take 2 batches: $(cat "${work_root}/batch.out")"
+grep -Fqx 'table=website_event deleted=7 batches=3' "${work_root}/batch.out" || fail "seven rows over two websites at batch size 3 must take 3 batches: $(cat "${work_root}/batch.out")"
 problem="$(assert_retention 'batched run' || true)"
 [ -z "$problem" ] || fail "$problem"
-pass 'a large backlog is deleted in bounded batches'
+pass 'a large backlog is deleted per website in bounded batches'
 
-# One cutoff per run, from the database clock: a row 11 months old is kept even
-# when the run is repeated with a bigger window, and a window of 11 months keeps
-# nothing newer than the cutoff.
+# A larger window keeps the 13-month-old row; only untimed rows go regardless.
 seed
 run_script retention sh "${work_root}/window.out" RETENTION_MONTHS=14 || fail 'a 14-month run failed'
 for t in "${visitor_tables[@]}"; do
-  [ "$(count "$t")" = 2 ] || fail "a 14-month window deleted a 13-month-old row from ${t}"
+  [ "$(count "$t" "marker = 'fictional-old-visitor'")" = 1 ] || fail "a 14-month window deleted a 13-month-old row from ${t}"
+  [ "$(count "$t" "created_at IS NULL")" = 0 ] || fail "an untimed row survived in ${t}"
 done
-pass 'the window is the configured number of months'
+pass 'the window is the configured number of months; untimed rows are deleted'
+
+# The cutoff is 12 months, not 11 or 13: a row a day past it goes, a row a day
+# inside it stays, and an 11-month window takes the 11-month-old row too.
+seed
+admin_psql -q -c "INSERT INTO website_event (marker, website_id, created_at) VALUES ('fictional-boundary-past', '${site_a}', now() - interval '12 months' - interval '1 day'), ('fictional-boundary-inside', '${site_a}', now() - interval '12 months' + interval '1 day')"
+run_script retention sh "${work_root}/boundary.out" || fail 'the boundary run failed'
+[ "$(count website_event "marker = 'fictional-boundary-past'")" = 0 ] || fail 'a row 12 months and a day old survived'
+[ "$(count website_event "marker = 'fictional-boundary-inside'")" = 1 ] || fail 'a row a day inside 12 months was deleted'
+seed
+run_script retention sh "${work_root}/eleven.out" RETENTION_MONTHS=11 || fail 'the 11-month run failed'
+[ "$(count website_event "marker = 'fictional-new-visitor'")" = 0 ] || fail 'an 11-month window kept a row 11 months old'
+pass 'the cutoff sits at exactly 12 months (a day either side, and an 11-month window differs)'
 
 # Silent-zero guards: bad settings and broken reads fail the run, delete nothing.
 seed
 for bad in RETENTION_MONTHS=0 RETENTION_MONTHS=abc RETENTION_MONTHS= BATCH_SIZE=0 BATCH_SIZE=-1 DRY_RUN=maybe DRY_RUN=; do
   if run_script retention sh "${work_root}/bad.out" "$bad"; then fail "a bad setting was accepted: ${bad}"; fi
 done
-for t in "${visitor_tables[@]}"; do [ "$(count "$t")" = 2 ] || fail "a refused run deleted from ${t}"; done
+for t in "${visitor_tables[@]}"; do [ "$(count "$t")" = "$(($(old_rows "$t") + 1))" ] || fail "a refused run deleted from ${t}"; done
 if PGPASS_OVERRIDE=wrong.pgpass run_script retention sh "${work_root}/bad.out"; then fail 'a wrong password was accepted'; fi
 admin_psql -q -c 'ALTER TABLE heatmap_event RENAME TO heatmap_event_gone'
 if run_script retention sh "${work_root}/bad.out"; then fail 'a missing table did not fail the run'; fi

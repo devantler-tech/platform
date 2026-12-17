@@ -2,7 +2,8 @@
 # devantler.tech privacy notice promises that statistics are deleted after 12
 # months, and Umami itself keeps events until something deletes them.
 #
-# What it deletes: rows whose `created_at` is older than `now() - 12 months`,
+# What it deletes: rows whose `created_at` is older than `now() - 12 months` (or
+# missing: it is nullable in Umami and an untimed row cannot be kept under the promise),
 # computed once per run, from the tables in TABLES below (the visitor-data
 # tables of Umami 3.5.x, children before parents). It never touches `website`,
 # `user`, `team`, `team_user`, `report`, `segment`, `annotation` or any other
@@ -15,7 +16,7 @@
 # the grants right after a restore or after Umami adds a table, and the retention
 # container never sees the superuser password: only the init container mounts it.
 #
-# Deletes run in bounded batches (BATCH_SIZE rows, one transaction each) so a
+# Deletes run per website in bounded batches (BATCH_SIZE rows, one transaction each) so a
 # first run over a large backlog never holds long locks; lock_timeout and
 # statement_timeout bound a stuck batch. Logs carry table names and counts only.
 #
@@ -220,17 +221,30 @@ spec:
                   SQL
                   )
                   [ -n "$cutoff" ] || { echo "ERROR: no cutoff computed" >&2; exit 1; }
+                  # A row with no timestamp cannot be shown to be younger than the
+                  # cutoff, so it is deleted too (Umami's created_at is nullable).
                   count_old() {
                     psql_run -v "cutoff=${cutoff}" -v "tbl=$1" <<'SQL'
-                  SELECT count(*) FROM :"tbl" WHERE created_at < :'cutoff'::timestamptz;
+                  SELECT count(*) FROM :"tbl" WHERE created_at IS NULL OR created_at < :'cutoff'::timestamptz;
+                  SQL
+                  }
+                  # Every table but session_link has an index on (website_id,
+                  # created_at), so each batch walks one website's old rows by that
+                  # index instead of scanning the table once per batch.
+                  websites_of() {
+                    psql_run -v "tbl=$1" <<'SQL'
+                  SELECT DISTINCT website_id FROM :"tbl" ORDER BY 1;
                   SQL
                   }
                   delete_batch() {
-                    psql_run -v "cutoff=${cutoff}" -v "tbl=$1" -v "batch=${BATCH_SIZE}" <<'SQL'
+                    psql_run -v "cutoff=${cutoff}" -v "tbl=$1" -v "site=$2" -v "batch=${BATCH_SIZE}" <<'SQL'
                   WITH gone AS (
                     DELETE FROM :"tbl"
                     WHERE ctid = ANY (ARRAY(
-                      SELECT ctid FROM :"tbl" WHERE created_at < :'cutoff'::timestamptz LIMIT :batch))
+                      SELECT ctid FROM :"tbl"
+                      WHERE website_id = :'site'::uuid
+                        AND (created_at IS NULL OR created_at < :'cutoff'::timestamptz)
+                      LIMIT :batch))
                     RETURNING 1)
                   SELECT count(*) FROM gone;
                   SQL
@@ -246,16 +260,20 @@ spec:
                       total=$((total + n))
                       continue
                     fi
+                    # Assigned first: a failure inside a for-list would be ignored.
+                    websites=$(websites_of "$tbl")
                     deleted=0
                     batches=0
-                    while :; do
-                      n=$(delete_batch "$tbl")
-                      case "$n" in ''|*[!0-9]*)
-                        echo "ERROR: table ${tbl}: unexpected batch result" >&2; exit 1 ;;
-                      esac
-                      [ "$n" -gt 0 ] || break
-                      deleted=$((deleted + n))
-                      batches=$((batches + 1))
+                    for site in $websites; do
+                      while :; do
+                        n=$(delete_batch "$tbl" "$site")
+                        case "$n" in ''|*[!0-9]*)
+                          echo "ERROR: table ${tbl}: unexpected batch result" >&2; exit 1 ;;
+                        esac
+                        [ "$n" -gt 0 ] || break
+                        deleted=$((deleted + n))
+                        batches=$((batches + 1))
+                      done
                     done
                     printf 'table=%s deleted=%s batches=%s\n' "$tbl" "$deleted" "$batches"
                     total=$((total + deleted))

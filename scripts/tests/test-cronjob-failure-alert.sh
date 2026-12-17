@@ -55,7 +55,7 @@ env_value() { yq eval "${container_path}.env[] | select(.name == \"$1\") | .valu
 [ "$(yq eval '.subjects | length' "$binding")" = 1 ] || fail 'binding must have exactly one subject'
 [ "$(yq eval '.subjects[0].namespace + "/" + .subjects[0].name' "$binding")" = observability/cronjob-failure-alert ] ||
   fail 'binding must grant only the detector ServiceAccount'
-pass 'RBAC is get on the one watched CronJob and list on Jobs in umami'
+pass 'RBAC is get on the watched CronJobs and list on Jobs in umami'
 
 [ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 umami/umami-retention:1:93600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 observability/velero-backup-result-alert:1:93600' ] ||
   fail 'watch list must include the Umami reconcile and retention loops, the Kubescape loop, the stranded-node sensor, the mail drift check and the Velero backup result check'
