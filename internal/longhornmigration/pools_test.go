@@ -63,12 +63,12 @@ func TestVerifyNodeAcceptsAnUnpaddedAutoscalerSuffix(t *testing.T) {
 		}
 		return n
 	}
-	for _, name := range []string{"autoscale-longhorn-v1-593d9e9b9f04c557", "autoscale-longhorn-v1-fe83f9b4f6e73d6", "autoscale-longhorn-v1-7"} {
+	for _, name := range []string{"autoscale-longhorn-v1-7fedcba987654321", "autoscale-longhorn-v1-123456789abcdef", "autoscale-longhorn-v1-7"} {
 		if err := VerifyNode(node(name), pool); err != nil {
 			t.Errorf("%s was refused: %v", name, err)
 		}
 	}
-	for _, name := range []string{"autoscale-longhorn-v1-", "autoscale-longhorn-v1-0123456789abcdef0", "autoscale-longhorn-v1-FE83F9B4F6E73D6", "autoscale-longhorn-v2-593d9e9b9f04c557"} {
+	for _, name := range []string{"autoscale-longhorn-v1-", "autoscale-longhorn-v1-0123456789abcdef0", "autoscale-longhorn-v1-123456789ABCDEF", "autoscale-longhorn-v2-7fedcba987654321"} {
 		if VerifyNode(node(name), pool) == nil {
 			t.Errorf("%s was accepted", name)
 		}
