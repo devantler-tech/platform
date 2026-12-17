@@ -5,9 +5,6 @@ kind: Kustomization
 # here ships it to all providers, with no per-provider allowlist to keep in sync.
 # Provider-/cluster-local controllers are intentionally NOT listed here; the
 # provider overlay that needs them references them directly:
-#   - cdi/ + kubevirt/ : VM stack, local/CI only (docker provider). No
-#       VirtualMachines/DataVolumes run on Hetzner and virt-handler crash-loops
-#       with zero VMs, so prod opts out by simply not referencing them.
 resources:
   - auth-proxy/
   - cert-manager/

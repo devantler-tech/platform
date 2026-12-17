@@ -1,0 +1,14 @@
+# Activates only the loafoe-provider-zitadel kinds the platform manages, and
+# only their namespaced (`*.zitadel.m.crossplane.io`) variants. The first are
+# the administrator's organization, the customer sign-in project and its OIDC
+# client (platform#7306). Extend this list as each of the setup CronJob's
+# duties moves to a managed resource.
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: zitadel
+spec:
+  activate:
+    - organizations.zitadel.m.crossplane.io
+    - projects.zitadel.m.crossplane.io
+    - oidcapplications.zitadel.m.crossplane.io
