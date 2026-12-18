@@ -197,7 +197,7 @@ func (r temporaryReplacement) preparation(plan replacementPlan) temporaryPrepara
 	return temporaryPreparation{
 		preparation: preparation{c: c, target: r.replacement, name: plan.journal, temporarySelection: plan.selection,
 			source: r.a.source, owner: r.a.owner, pools: r.a.pools, supersedes: plan.lost.PreparationUID},
-		reader: r.a.reader, staging: true,
+		reader: r.a.reader, staging: true, budget: verifyReplacementBudget,
 		redundancy: func(s inventory) error { return verifyExplainedDegradation(s, r.lost, survivors, "") },
 	}
 }
@@ -368,7 +368,7 @@ func (r temporaryReplacement) environment(ctx context.Context, plan replacementP
 	if err = verifyMigrationCapacity(s.nodes, r.a.pools); err != nil {
 		return inventory{}, err
 	}
-	if err = verifyStagingBudget(s); err != nil {
+	if err = verifyReplacementBudget(s); err != nil {
 		return inventory{}, err
 	}
 	managers, err := r.a.c.list(ctx, "instancemanagers.longhorn.io", "longhorn-system")

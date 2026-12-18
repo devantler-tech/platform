@@ -19,6 +19,19 @@ type temporaryPreparation struct {
 	// redundancy replaces the three-copy rule only while replacing a lost
 	// member, whose missing copies are exactly explained by that loss.
 	redundancy func(inventory) error
+	// budget replaces the capacity budget only while replacing a lost
+	// member, which receives the V2 copies each survivor already holds.
+	budget func(inventory) error
+}
+
+func (p temporaryPreparation) capacityBudget(s inventory) error {
+	if p.budget != nil {
+		return p.budget(s)
+	}
+	if p.staging {
+		return verifyStagingBudget(s)
+	}
+	return verifyRebuildBudget(p.target, s)
 }
 
 func (p temporaryPreparation) storageRedundancy(s inventory) error {
@@ -145,12 +158,8 @@ func (p *temporaryPreparation) prepare(ctx context.Context) error {
 // hugepage capacity, tolerating only this journal's own cordon during preparation.
 // Once pinned, every temporary pool member must retain the migration-owned pin.
 func (p temporaryPreparation) unusedCapacity(s inventory, pinned bool) error {
-	checkBudget := verifyRebuildBudget(p.target, s)
-	if p.staging {
-		checkBudget = verifyStagingBudget(s)
-	}
-	if checkBudget != nil {
-		return checkBudget
+	if err := p.capacityBudget(s); err != nil {
+		return err
 	}
 	nodes := s.nodes
 	for _, n := range nodes {

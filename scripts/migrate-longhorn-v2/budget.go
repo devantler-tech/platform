@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 )
 
@@ -20,7 +21,22 @@ func verifyRebuildBudget(target string, s inventory) error {
 	return verifyRawDiskBudget(target, s, permanentRawDiskGiB)
 }
 
+// A replacement member receives one copy of every V2 volume, as each
+// surviving member already holds. V1 volumes live on the permanent workers'
+// disks and are not counted. Logical sizes may use Longhorn's reviewed
+// over-provisioning; written data keeps the 25% free-space floor. The
+// migration budgets above stay at one disk's worth of logical size.
+func verifyReplacementBudget(s inventory) error {
+	v2 := s
+	v2.volumes = slices.DeleteFunc(slices.Clone(s.volumes), func(v object) bool { return text(v, "spec", "dataEngine") != "v2" })
+	return verifyRawDiskBudgetAt("", v2, stagingRawDiskGiB, longhornOverProvisioningPercent)
+}
+
 func verifyRawDiskBudget(target string, s inventory, rawGiB uint64) error {
+	return verifyRawDiskBudgetAt(target, s, rawGiB, 100)
+}
+
+func verifyRawDiskBudgetAt(target string, s inventory, rawGiB, logicalPercent uint64) error {
 	const gib = uint64(1024 * 1024 * 1024)
 	var logical, actual uint64
 	if len(s.volumes) == 0 {
@@ -45,7 +61,7 @@ func verifyRawDiskBudget(target string, s inventory, rawGiB uint64) error {
 		// 4 GiB disk reserve, 2 GiB metadata margin,
 		// and one 4 GiB disposable canary or benchmark at a time. Actual data
 		// must additionally leave the current 25% minimum free-space margin.
-		if logical > (rawGiB-4-2-4)*gib || actual > (rawGiB*75/100-4-2-4)*gib {
+		if logical > (rawGiB-4-2-4)*gib*logicalPercent/100 || actual > (rawGiB*75/100-4-2-4)*gib {
 			return errors.New("current volumes leave insufficient raw-disk and canary headroom")
 		}
 	}
