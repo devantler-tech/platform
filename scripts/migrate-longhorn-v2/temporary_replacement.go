@@ -197,7 +197,7 @@ func (r temporaryReplacement) preparation(plan replacementPlan) temporaryPrepara
 	return temporaryPreparation{
 		preparation: preparation{c: c, target: r.replacement, name: plan.journal, temporarySelection: plan.selection,
 			source: r.a.source, owner: r.a.owner, pools: r.a.pools, supersedes: plan.lost.PreparationUID},
-		reader: r.a.reader, staging: true, budget: verifyReplacementBudget,
+		reader: r.a.reader, staging: true, preStaged: true, budget: verifyReplacementBudget,
 		redundancy: func(s inventory) error { return verifyExplainedDegradation(s, r.lost, survivors, "") },
 	}
 }
