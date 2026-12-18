@@ -20,20 +20,28 @@ type StorageRootReport struct {
 	ReplicaEntryPresent, ReplicaDirectoryPresent                                                      bool
 	EngineBinariesPresent, MetadataPresent, LogsPresent, BackingImagesPresent, SocketDirectoryPresent bool
 	Digest                                                                                            string
-	// Unexpected names the children that are not a known cache directory, for a
-	// refusal message only: it is never serialized or digested.
+	// Unexpected classifies the children that are not a known cache directory,
+	// for a refusal message only: it is never serialized or digested.
 	Unexpected []string `json:"-"`
 }
 
-// printableEntryName keeps a short, plain child name and withholds any other.
-func printableEntryName(name string) string {
-	if len(name) == 0 || len(name) > 64 {
-		return "<withheld>"
+// longhornRootNames are the Longhorn-defined storage-root children a refusal
+// may name verbatim. Any other child is named only by its kind and a short
+// digest, so no other node-derived name reaches a log.
+var longhornRootNames = []string{".lock", "backing-images", "engine-binaries", "logs", "longhorn-disk.cfg", "metadata", "replicas", "unix-domain-socket"}
+
+// classifiedEntryName names a child by kind and either its Longhorn-defined
+// name or the first four bytes of its name's SHA-256 digest.
+func classifiedEntryName(entry Entry) string {
+	kind := "file"
+	if entry.IsDir {
+		kind = "dir"
 	}
-	if strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != "" {
-		return "<withheld>"
+	if slices.Contains(longhornRootNames, entry.Name) {
+		return kind + ":" + entry.Name
 	}
-	return name
+	digest := sha256.Sum256([]byte(entry.Name))
+	return kind + ":#" + hex.EncodeToString(digest[:4])
 }
 
 // ListStorageRoot lists the immediate children of StorageRoot.
@@ -60,7 +68,7 @@ func AnalyzeStorageRoot(listing Listing) (StorageRootReport, error) {
 			report.Files++
 		}
 		if !entry.IsDir || !slices.Contains([]string{"engine-binaries", "metadata", "logs", "unix-domain-socket"}, entry.Name) {
-			report.Unexpected = append(report.Unexpected, printableEntryName(entry.Name))
+			report.Unexpected = append(report.Unexpected, classifiedEntryName(entry))
 		}
 		switch entry.Name {
 		case "replicas":

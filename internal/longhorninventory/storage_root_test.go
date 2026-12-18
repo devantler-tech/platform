@@ -2,6 +2,8 @@ package longhorninventory
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -91,9 +93,16 @@ func TestStorageRootNamesUnexpectedChildrenOnlyOutsideItsSerializedForm(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{".lock", "<withheld>", "logs", "longhorn-disk.cfg", "<withheld>"}
+	digest := func(name string) string {
+		sum := sha256.Sum256([]byte(name))
+		return "#" + hex.EncodeToString(sum[:4])
+	}
+	want := []string{"dir:.lock", "file:" + digest("a b"), "file:logs", "file:longhorn-disk.cfg", "dir:" + digest(long)}
 	if strings.Join(report.Unexpected, "|") != strings.Join(want, "|") {
 		t.Fatalf("unexpected children were %q, want %q", report.Unexpected, want)
+	}
+	if strings.Contains(strings.Join(report.Unexpected, "|"), "a b") || strings.Contains(strings.Join(report.Unexpected, "|"), long) {
+		t.Fatal("a name Longhorn does not define reached the refusal")
 	}
 	encoded, err := json.Marshal(report)
 	if err != nil || strings.Contains(string(encoded), "longhorn-disk.cfg") || strings.Contains(string(encoded), ".lock") ||

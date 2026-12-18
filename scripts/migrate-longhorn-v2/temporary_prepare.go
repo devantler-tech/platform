@@ -389,7 +389,7 @@ func (p temporaryPreparation) observeTemporaryStorage(ctx context.Context, owned
 // unregistered temporary worker. The native wrapper separately binds the
 // original encrypted partition and rejects any allocated raw or user volume.
 // unusedParentHeld names what the storage root holds beyond its unused cache
-// directories: counts, flags and at most eight plain child names.
+// directories: counts, flags and at most eight classified children.
 func unusedParentHeld(report longhorninventory.StorageRootReport) string {
 	names := report.Unexpected
 	if len(names) > 8 {

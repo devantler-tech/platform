@@ -660,10 +660,10 @@ func TestUnusedPreparationQualifiesStableParentAbsenceWithoutAReplicaPath(t *tes
 			} else if err == nil || f.base.resets != 0 || strings.Contains(err.Error(), "private-parent-error") {
 				t.Fatal("unqualified parent inventory allowed reset or exposed provider details")
 			}
-			named := map[string]string{"replicas": "unexpected=replicas]", "backing-images": "unexpected=backing-images]",
-				"foreign directory": "unexpected=<withheld>]", "file": "files=1 other=1 replicas=false backing-images=false unexpected=unexpected]"}
-			if want, ok := named[mode]; ok && (!strings.Contains(err.Error(), "the storage root holds more than its unused cache directories") || !strings.HasSuffix(err.Error(), want)) {
-				t.Fatalf("hold did not name what the storage root holds: %v", err)
+			named := map[string]string{"replicas": "unexpected=dir:replicas]", "backing-images": "unexpected=dir:backing-images]",
+				"foreign directory": "unexpected=dir:#", "file": "files=1 other=1 replicas=false backing-images=false unexpected=file:#"}
+			if want, ok := named[mode]; ok && (!strings.Contains(err.Error(), "the storage root holds more than its unused cache directories") || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "foreign") || strings.Contains(err.Error(), "=unexpected")) {
+				t.Fatalf("hold did not classify what the storage root holds: %v", err)
 			}
 		})
 	}
