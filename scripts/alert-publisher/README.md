@@ -129,8 +129,8 @@ The platform alert routes moved here from Slack in #4683: detector CronJobs
 report through their Job result, and the in-cluster Alertmanager and Coroot are
 read, never written. Alertmanager stays as the receiver for pushed alerts, and
 the external heartbeat stays. The inbox, mobile and same-thread delivery checks
-in #2755 remain open. Retire the shared Slack credential after every consumer
-has migrated.
+in #2755 remain open. The shared Slack credential is retired (see
+`docs/dr/alerting.md`).
 
 ## Cluster-independent journal
 
