@@ -40,6 +40,7 @@ schemas/
 # below import.
 go.mod
 go.sum
+internal/apiservermemory/observer.go
 internal/hubblepolicy/
 internal/longhornmigration/
 internal/longhorninventory/
