@@ -19,11 +19,9 @@ metadata:
 spec:
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
-  # One member until the second can be rebuilt: its first copy on Longhorn V2 went
-  # its own way on the writer's timeline, and synchronous writes waited for it.
-  # Back to two, with synchronous replication, after that (#5842).
-  instances: 1
-  enablePDB: false
+  # Verify that the new standby streams WAL before enabling synchronous writes (#5842).
+  instances: 2
+  enablePDB: true
   priorityClassName: hcloud-volume-workload
   env:
     - name: PLATFORM_DATABASE_PRIORITY_CLASS
