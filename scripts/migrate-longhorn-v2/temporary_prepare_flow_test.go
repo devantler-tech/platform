@@ -581,6 +581,15 @@ type unusedParentReaderFixture struct {
 	mode          string
 	ephemeralSize uint64
 	rawSize       uint64
+	// rebuilt answers the native LUKS identity read; nil refuses it.
+	rebuilt func(partitionUUID string) (string, error)
+}
+
+func (r *unusedParentReaderFixture) RebuiltEphemeralUUID(_ context.Context, partitionUUID string) (string, error) {
+	if r.rebuilt == nil {
+		return "", errors.New("no native EPHEMERAL identity read was expected")
+	}
+	return r.rebuilt(partitionUUID)
 }
 
 func (*unusedParentReaderFixture) ListReplicas(context.Context) (longhorninventory.Listing, error) {
@@ -770,5 +779,70 @@ func TestTemporaryCordonRequiresObservedPoolProtection(t *testing.T) {
 	f.dropPinWrites = true
 	if p.prepare(context.Background()) == nil || f.base.resets != 0 || value(f.base.node, "spec", "unschedulable") == true {
 		t.Fatal("an acknowledgement without live scale-down protection reached the worker cordon")
+	}
+}
+
+// Talos records a volume's UUID only when it finds the volume at boot, so a
+// replacement still on the boot that created EPHEMERAL reports none. Only the
+// pre-staged replacement binds the LUKS UUID it reads from the partition.
+func TestPreStagedReplacementBindsTheLuksIdentityOfAnUnlocatedEphemeral(t *testing.T) {
+	const partition, located = "12345678-1234-4234-8234-000000000045", "12345678-1234-4234-8234-000000000046"
+	for _, mode := range []string{"first boot", "located", "ordinary preparation", "wrong partition", "missing"} {
+		t.Run(mode, func(t *testing.T) {
+			f, p := preStagedPreparationAPI(t, 144<<30)
+			if mode == "ordinary preparation" {
+				f, p = unusedPreparationAPI(t)
+				p.staging = true
+			}
+			run := p.c.run
+			p.c.run = func(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {
+				data, err := run(ctx, input, program, args...)
+				if err != nil || mode == "located" || f.base.postReset || program != "talosctl" || len(args) != 5 ||
+					args[2] != "volumestatus" || args[3] != "EPHEMERAL" {
+					return data, err
+				}
+				var volume object
+				if err := json.Unmarshal(data, &volume); err != nil {
+					t.Fatal(err)
+				}
+				spec := valueObject(volume, "spec")
+				delete(spec, "uuid")
+				spec["partitionUUID"] = partition
+				return json.Marshal(volume)
+			}
+			open := p.reader
+			reads := 0
+			p.reader = func(ctx context.Context, address string) (nativeReplicaReader, func() error, error) {
+				reader, closeReader, err := open(ctx, address)
+				if parent, ok := reader.(*unusedParentReaderFixture); ok {
+					parent.rebuilt = func(partitionUUID string) (string, error) {
+						reads++
+						switch {
+						case mode == "located" || partitionUUID != partition || mode == "wrong partition":
+							return "", errors.New("native partition mismatch")
+						case mode == "missing":
+							return "", nil
+						}
+						return located, nil
+					}
+				}
+				return reader, closeReader, err
+			}
+			err := p.prepare(context.Background())
+			switch mode {
+			case "first boot":
+				if err != nil || p.j.Phase != "prepared" || p.j.EphemeralUUID != located || reads != 1 || f.base.resets != 1 {
+					t.Fatalf("an unlocated EPHEMERAL was not bound by its LUKS identity: phase=%s uuid=%s reads=%d err=%v", p.j.Phase, p.j.EphemeralUUID, reads, err)
+				}
+			case "located":
+				if err != nil || p.j.Phase != "prepared" || p.j.EphemeralUUID == "" || reads != 0 {
+					t.Fatalf("a located EPHEMERAL read its identity natively: reads=%d err=%v", reads, err)
+				}
+			default:
+				if err == nil || f.base.cm != nil || f.layoutWrites != 0 || f.base.resets != 0 || value(f.base.node, "spec", "unschedulable") == true {
+					t.Fatalf("an EPHEMERAL without a proven identity was written: err=%v", err)
+				}
+			}
+		})
 	}
 }

@@ -259,6 +259,18 @@ func (p *temporaryPreparation) beginUnused(ctx context.Context) error {
 		return errInventory
 	}
 	p.j.EphemeralUUID = text(eph, "spec", "uuid")
+	if p.j.EphemeralUUID == "" && p.staging && p.preStaged {
+		// Talos records a volume's UUID only when it finds the volume at boot,
+		// so a replacement still on the boot that created EPHEMERAL has none.
+		// Bind the LUKS container's own UUID from its discovered partition.
+		factory := p.reader
+		if factory == nil {
+			factory = newInventoryReader
+		}
+		if p.j.EphemeralUUID, err = recoveredEphemeralUUID(ctx, address, eph, factory); err != nil {
+			return err
+		}
+	}
 	if p.retainsRaw() {
 		receipt, err := p.observeRetainedPreparation(ctx, false, false)
 		if err != nil {
