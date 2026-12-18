@@ -1,15 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
+	yamlstream "gopkg.in/yaml.v3"
 	"sigs.k8s.io/yaml"
 )
 
@@ -17,7 +19,29 @@ import (
 // their tenant repositories, outside this repository's k8s tree.
 var tenantDeclaredDatabases = map[string]bool{"wedding-app/wedding-db": true}
 
-var yamlDocumentSeparator = regexp.MustCompile(`(?m)^---[ \t]*$`)
+// yamlDocuments decodes every document of a YAML stream, including one after a
+// commented separator, into the same JSON-typed objects the gate reads.
+func yamlDocuments(data []byte) ([]object, error) {
+	decoder := yamlstream.NewDecoder(bytes.NewReader(data))
+	var documents []object
+	for {
+		var node yamlstream.Node
+		if err := decoder.Decode(&node); errors.Is(err, io.EOF) {
+			return documents, nil
+		} else if err != nil {
+			return nil, err
+		}
+		raw, err := yamlstream.Marshal(&node)
+		if err != nil {
+			return nil, err
+		}
+		var document object
+		if err = yaml.Unmarshal(raw, &document); err != nil {
+			return nil, err
+		}
+		documents = append(documents, document)
+	}
+}
 
 // declaredDatabases reads every CloudNativePG Cluster this repository declares,
 // keyed by namespace/name, with an overlay's member count applied.
@@ -32,11 +56,11 @@ func declaredDatabases(t *testing.T, root string) map[string]object {
 		if err != nil || !strings.Contains(string(data), "postgresql.cnpg.io/") {
 			return err
 		}
-		for _, document := range yamlDocumentSeparator.Split(string(data), -1) {
-			var manifest object
-			if err := yaml.Unmarshal([]byte(document), &manifest); err != nil {
-				t.Fatalf("%s: %v", path, err)
-			}
+		documents, err := yamlDocuments(data)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		for _, manifest := range documents {
 			if text(manifest, "kind") != "Cluster" || !strings.HasPrefix(text(manifest, "apiVersion"), "postgresql.cnpg.io/") {
 				continue
 			}
@@ -136,5 +160,20 @@ func TestDatabaseGateAcceptsOnlyReviewedMemberStates(t *testing.T) {
 		if _, err := h.databases(context.Background(), nil); !errors.Is(err, errHostDatabaseRoster) {
 			t.Fatal("the gate admitted a lookalike:", name, err)
 		}
+	}
+}
+
+// TestDeclaredDatabasesReadEveryDocumentOfAStream checks that a Cluster after a
+// commented separator still reaches the roster check.
+func TestDeclaredDatabasesReadEveryDocumentOfAStream(t *testing.T) {
+	root := t.TempDir()
+	manifest := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n" +
+		"--- # database\napiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nmetadata:\n  name: hidden-db\n  namespace: hidden\nspec:\n  instances: 2\n"
+	if err := os.WriteFile(filepath.Join(root, "cluster.yaml"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	declared := declaredDatabases(t, root)
+	if value(declared["hidden/hidden-db"], "spec", "instances") != float64(2) || len(declared) != 1 {
+		t.Fatal("a Cluster after a commented separator was not read", declared)
 	}
 }

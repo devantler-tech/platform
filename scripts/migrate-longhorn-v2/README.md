@@ -460,7 +460,9 @@ must recover before a reboot. Version-1 to version-4 journals remain readable
 with their original scopes.
 A record that has yet to request a reboot must freshly bind the current roster
 before moving the worker, preserving each original identity. Post-request
-recovery retains the original receipt's scope.
+recovery retains the original receipt's identities, but every read still requires
+the complete current roster: an older record cannot recover while a reviewed
+database is missing.
 
 Recovery never repeats an uncertain reboot. It requires a changed boot with the
 same node, hardware, OS, encrypted partition, registered disks and database system
