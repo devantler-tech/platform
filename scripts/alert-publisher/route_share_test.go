@@ -175,3 +175,111 @@ func TestRunNearItsDeadlineLeavesWorkForTheNextRun(t *testing.T) {
 		t.Fatal("the next run did not continue the left work", err)
 	}
 }
+
+// slowSetup delays opening the journal, as a contended lock or slow storage
+// read would.
+type slowSetup struct {
+	journalStore
+	delay time.Duration
+}
+
+func (s slowSetup) Open(ctx context.Context) (journalSession, error) {
+	time.Sleep(s.delay)
+	return s.journalStore.Open(ctx)
+}
+
+type slowWriter struct {
+	*fakeGitHub
+	delay time.Duration
+}
+
+func (w slowWriter) write(ctx context.Context, op operation) error {
+	time.Sleep(w.delay)
+	return w.fakeGitHub.write(ctx, op)
+}
+
+// The reviewed timings, scaled down 20 times: 12 seconds of setup and a write
+// that lands at 16 seconds, setup longer than the 15 seconds a shared budget
+// would leave for starting a write, and a write that lands inside the reserve.
+func TestLateWriteIsConfirmedInTheSameRun(t *testing.T) {
+	const scale = 20
+	for _, test := range []struct {
+		name         string
+		setup, write time.Duration
+	}{
+		{name: "slow setup", setup: 12 * time.Second / scale, write: 4 * time.Second / scale},
+		{name: "setup past 15 seconds", setup: 16 * time.Second / scale, write: 4 * time.Second / scale},
+		{name: "write lands inside the reserve", write: 20 * time.Second / scale},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fake := &fakeGitHub{}
+			p := engine(t, t.TempDir(), fake)
+			p.api = slowWriter{fakeGitHub: fake, delay: test.write}
+			p.store = slowSetup{journalStore: localJournalStore{dir: p.dir}, delay: test.setup}
+			p.setup, p.publish, p.reserve = setupTimeout/scale, publishTimeout/scale, operationReserve/scale
+			if err := p.run(context.Background(), ptr(eventAt("firing", 0))); err != nil {
+				t.Fatal("a landed write was left unconfirmed", err)
+			}
+			s, err := readJournal(p.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fake.writes != 1 || len(s.Pending) != 0 || len(s.Receipts) != 1 {
+				t.Fatalf("writes=%d pending=%d receipts=%d", fake.writes, len(s.Pending), len(s.Receipts))
+			}
+		})
+	}
+}
+
+type failingFind struct {
+	*fakeGitHub
+	route string
+	err   error
+}
+
+func (f failingFind) find(ctx context.Context, op operation) (receipt, error) {
+	if op.Route == f.route {
+		return receipt{}, f.err
+	}
+	return f.fakeGitHub.find(ctx, op)
+}
+
+func TestOneRoutesReadFailureDoesNotHoldBackAnother(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		err    error
+		global bool
+	}{
+		// What a 502 or a lost connection becomes for a read.
+		{name: "server error", err: errors.New("alert GitHub read is unavailable")},
+		{name: "rate limit", err: &retryError{after: fixtureTime.Add(2 * time.Hour)}, global: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fake := &fakeGitHub{}
+			p := engine(t, t.TempDir(), fake)
+			p.api = failingFind{fakeGitHub: fake, route: "cnpg-degraded", err: test.err}
+			other := eventAt("firing", 1)
+			other.Route = "flux-reconciliation"
+			err := p.runAll(context.Background(), []observation{eventAt("firing", 0), other})
+			if !errors.As(err, new(*retryError)) || errors.Is(err, errStore) {
+				t.Fatal("the read failure was not a deferral", err)
+			}
+			s, err := readJournal(p.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(s.Pending) == 0 || s.Pending[0].Route != "cnpg-degraded" || !s.Pending[0].Sent || !s.Pending[0].RetryAt.After(p.now()) {
+				t.Fatal("the failed read did not defer its own operation")
+			}
+			if test.global {
+				if fake.writes != 1 || len(s.Pending) != 2 || s.Pending[1].Sent {
+					t.Fatal("a failure that applies to every request did not stop the run")
+				}
+				return
+			}
+			if fake.writes != 2 || len(s.Pending) != 1 || len(s.Receipts) != 1 || !strings.Contains(fake.issues[1].Body, routes["flux-reconciliation"]) {
+				t.Fatal("one route's read failure held back another route")
+			}
+		})
+	}
+}

@@ -55,8 +55,13 @@ const (
 	// that window began.
 	maxReceipts     = 9*maxDailyAttempts + maxRoutes
 	maxObservations = 32
-	// An operation starts only while this much of the run remains: enough to
-	// save its intent and finish its write before the deadline.
+	// A run bounds its setup (opening storage, reading the journal and
+	// recording observations) and its publication separately, so slow setup
+	// never takes time from publication.
+	setupTimeout   = 45 * time.Second
+	publishTimeout = 45 * time.Second
+	// A new write starts only while this much of publication remains: enough
+	// to save its intent and finish the write before the deadline.
 	operationReserve = 30 * time.Second
 )
 
@@ -203,6 +208,15 @@ type publisher struct {
 	api   githubAPI
 	now   func() time.Time
 	store journalStore
+	// Zero values use setupTimeout, publishTimeout and operationReserve.
+	setup, publish, reserve time.Duration
+}
+
+func orDefault(value, fallback time.Duration) time.Duration {
+	if value > 0 {
+		return value
+	}
+	return fallback
 }
 
 func opaqueID() (string, error) {
@@ -284,12 +298,14 @@ func (p *publisher) runAll(ctx context.Context, events []observation) error {
 	if store == nil {
 		store = localJournalStore{dir: p.dir}
 	}
-	session, err := store.Open(ctx)
+	setup, cancelSetup := context.WithTimeout(ctx, orDefault(p.setup, setupTimeout))
+	defer cancelSetup()
+	session, err := store.Open(setup)
 	if err != nil {
 		return err
 	}
 	defer session.Close()
-	s, err := session.Read(ctx)
+	s, err := session.Read(setup)
 	if err != nil {
 		return err
 	}
@@ -327,11 +343,14 @@ func (p *publisher) runAll(ctx context.Context, events []observation) error {
 		recorded = true
 	}
 	if recorded {
-		if err = session.Save(ctx, s); err != nil {
+		if err = session.Save(setup, s); err != nil {
 			return err
 		}
 	}
-	err = p.drain(ctx, session, &s)
+	// Publication's budget starts only now, after setup.
+	publish, cancelPublish := context.WithTimeout(ctx, orDefault(p.publish, publishTimeout))
+	defer cancelPublish()
+	err = p.drain(publish, session, &s)
 	var all []error
 	for _, cause := range []error{errInput, errFull} {
 		if len(refused[cause]) > 0 {
@@ -370,13 +389,23 @@ func nextOperation(pending []operation, blocked map[string]bool) int {
 	return -1
 }
 
-// hasTime reports whether enough of the run remains to start an operation.
-func hasTime(ctx context.Context) bool {
+// canStartWrite reports whether enough of publication remains to save a new
+// write's intent and finish the write. Confirming a sent write needs no reserve.
+func (p *publisher) canStartWrite(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false
 	}
 	deadline, ok := ctx.Deadline()
-	return !ok || time.Until(deadline) >= operationReserve
+	return !ok || time.Until(deadline) >= orDefault(p.reserve, operationReserve)
+}
+
+// deferOperation defers the operation at i after a read failed. It reports
+// whether the failure applies to every request (authentication, a rate limit,
+// or the journal itself), which stops the run. Any other read failure is the
+// operation's own and defers only its route.
+func (p *publisher) deferOperation(ctx context.Context, session journalSession, err error, s *journal, i int) (error, bool) {
+	deferred := p.deferRead(ctx, session, err, s, i)
+	return deferred, errors.As(err, new(*retryError)) || !errors.As(deferred, new(*retryError))
 }
 
 // worse keeps the outcome an operator most needs to see.
@@ -403,9 +432,10 @@ func worse(current, next error) error {
 
 // drain publishes pending work route by route. A route whose next operation
 // cannot proceed now (deferred, unconfirmed, quarantined or out of its daily
-// share) is skipped for the rest of the run, so it never holds back another
-// route. A failure that is not specific to one operation stops the run, as
-// does a run too close to its deadline: the next run continues.
+// share, or failed a read of its own) is skipped for the rest of the run, so it
+// never holds back another route. A failure that applies to every request stops
+// the run. A new write starts only within the reserve; confirming a sent write
+// always proceeds. The next run continues whatever this one leaves.
 func (p *publisher) drain(ctx context.Context, session journalSession, s *journal) error {
 	var outcome error
 	blocked := map[string]bool{}
@@ -415,7 +445,7 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			return outcome
 		}
 		now := p.now().UTC()
-		if !hasTime(ctx) {
+		if ctx.Err() != nil {
 			return worse(outcome, &retryError{after: now})
 		}
 		op := s.Pending[i]
@@ -441,7 +471,12 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 				continue
 			}
 			if err != nil {
-				return worse(outcome, p.deferRead(ctx, session, err, s, i))
+				deferred, global := p.deferOperation(ctx, session, err, s, i)
+				if global {
+					return worse(outcome, deferred)
+				}
+				skip(deferred)
+				continue
 			}
 			if r.Issue == 0 {
 				skip(errAmbiguous)
@@ -476,6 +511,12 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			skip(errQuarantined)
 			continue
 		}
+		// Leave new writes to the next run; sent writes of other routes are
+		// still confirmed.
+		if !p.canStartWrite(ctx) {
+			skip(&retryError{after: now})
+			continue
+		}
 		// Issue binding comes only from a prior verified receipt in this journal.
 		op.Issue = s.Routes[op.Route].Issue
 		if op.Issue > 0 && op.State == "firing" {
@@ -485,7 +526,12 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 				continue
 			}
 			if err != nil {
-				return worse(outcome, p.deferRead(ctx, session, err, s, i))
+				deferred, global := p.deferOperation(ctx, session, err, s, i)
+				if global {
+					return worse(outcome, deferred)
+				}
+				skip(deferred)
+				continue
 			}
 			if !open {
 				op.Issue = 0
@@ -513,8 +559,9 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			skip(&retryError{after: now.Truncate(24 * time.Hour).Add(24 * time.Hour)})
 			continue
 		}
-		if !hasTime(ctx) {
-			return worse(outcome, &retryError{after: now})
+		if !p.canStartWrite(ctx) {
+			skip(&retryError{after: now})
+			continue
 		}
 		op.Sent = true
 		op.Attempts++

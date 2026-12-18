@@ -71,9 +71,9 @@ func commandWithJournal(args []string, input io.Reader, output io.Writer, factor
 	if !*initialize && !filepath.IsAbs(*tokenPath) {
 		return report(2, "Publisher deployment facts are incomplete.")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
 	if *initialize {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
 		facts, credential, err := loadR2Facts(*r2Config, *r2Credential)
 		if err != nil {
 			return report(2, "Publisher storage configuration is unavailable or invalid.")
@@ -127,7 +127,8 @@ func commandWithJournal(args []string, input io.Reader, output io.Writer, factor
 		return report(2, "Publisher App identity is unverified.")
 	}
 	p := publisher{dir: *dir, api: api, now: time.Now, store: store}
-	err = p.runAll(ctx, events)
+	// The run bounds its setup and its publication separately.
+	err = p.runAll(context.Background(), events)
 	if refusedInput && !errors.Is(err, errInput) {
 		err = errors.Join(err, errInput)
 	}

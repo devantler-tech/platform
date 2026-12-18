@@ -292,7 +292,12 @@ func TestRouteVocabularyIsFixedAndPublic(t *testing.T) {
 	if len(routes) > maxObservations {
 		t.Fatal("one invocation cannot observe every route")
 	}
-	if len(routes) != maxRoutes || maxRoutes*maxRoutePending > maxPending || maxRouteAttempts >= maxDailyAttempts {
+	// The receipt and pending bounds are sized from maxRoutes, a constant that
+	// a map length cannot be. Adding a route must update it.
+	if len(routes) != maxRoutes {
+		t.Fatalf("maxRoutes is %d but there are %d routes", maxRoutes, len(routes))
+	}
+	if maxRoutes*maxRoutePending > maxPending || maxRouteAttempts >= maxDailyAttempts {
 		t.Fatal("route shares do not fit the journal bounds")
 	}
 }

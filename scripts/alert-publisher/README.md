@@ -83,21 +83,26 @@ serializes writers. An atomic, synchronized journal records the intended
 operation before network access. Runner-local temporary storage is unsuitable
 for cross-run state.
 
-The journal bounds pending work at 64 operations and 128 KiB, write attempts at
-32 per UTC day across all routes and six per operation, and uncertainty at seven
-days. Each route also has its own share: three pending operations and eight
-write attempts per UTC day. Confirmed operation receipts are retained for a
-rolling eight days, which touch nine UTC days of the write budget, so the journal
-keeps up to 305 receipts: nine days of 32 writes, plus one earlier write per
-route. A full share or outbox refuses that route's observation rather than
-acknowledging work it did not save.
+Each route holds at most three pending operations, so new work never takes the
+journal past 51. The journal still reads up to 64, the bound before routes had
+their own share, so an older journal stays readable; no observation adds work
+while the journal holds 64. The journal is also bounded at 128 KiB, write
+attempts at 32 per UTC day across all routes, eight per route and six per
+operation, and uncertainty at seven days. Confirmed operation receipts are
+retained for a rolling eight days, which touch nine UTC days of the write
+budget, so the journal keeps up to 305 receipts: nine days of 32 writes, plus
+one earlier write per route. A full share or outbox refuses that route's
+observation rather than acknowledging work it did not save.
 
 Each route keeps its own order. When a route's next operation cannot proceed,
-because it is deferred, unconfirmed, quarantined or out of its daily share,
-publication skips that route for the run and continues with the others. A run
-starts an operation only while 30 of its 45 seconds remain, so it never runs
-out of time between saving an intent and its write. Work it does not start waits
-for the next run.
+because it is deferred, unconfirmed, quarantined, out of its daily share or its
+own read failed, publication skips that route for the run and continues with the
+others. An authentication or rate-limit refusal applies to every request and
+stops the run. Setup (opening storage, reading the journal and recording
+observations) and publication each get 45 seconds. A new write starts only while
+30 seconds of publication remain, so a run never runs out of time between saving
+an intent and its write. Confirming a write already sent always proceeds. Work a
+run does not start waits for the next run.
 
 A POST timeout or server error leaves an unconfirmed operation. Later runs read
 bounded, paginated history for its exact marker and verified bot actor. They
