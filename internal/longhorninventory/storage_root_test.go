@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -117,5 +118,31 @@ func TestStorageRootNamesUnexpectedChildrenOnlyOutsideItsSerializedForm(t *testi
 	listing.Entries = []Entry{{Name: ".", Mode: dir, IsDir: true}, {Name: "engine-binaries", Mode: dir, IsDir: true}, {Name: "logs", Mode: dir, IsDir: true}}
 	if report, err = AnalyzeStorageRoot(listing); err != nil || len(report.Unexpected) != 0 {
 		t.Fatal("known cache directories were named as unexpected:", report.Unexpected, err)
+	}
+}
+
+func TestStorageRootRecognizesInstanceManagerStateOnlyAsADirectory(t *testing.T) {
+	dir := uint32(os.ModeDir | 0o755)
+	cache := []Entry{{Name: ".", Mode: dir, IsDir: true}}
+	for _, name := range []string{"engine-binaries", "logs", "metadata", "unix-domain-socket"} {
+		cache = append(cache, Entry{Name: name, Mode: dir, IsDir: true})
+	}
+	before, err := AnalyzeStorageRoot(Listing{Complete: true, Entries: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(before)
+	if err != nil || before.InstanceManagerStatePresent || strings.Contains(string(encoded), "InstanceManager") {
+		t.Fatalf("a root without instance manager state changed its serialized form: %s %v", encoded, err)
+	}
+
+	report, err := AnalyzeStorageRoot(Listing{Complete: true, Entries: append(slices.Clone(cache), Entry{Name: "instance-manager", Mode: dir, IsDir: true})})
+	if err != nil || !report.InstanceManagerStatePresent || report.Directories != 5 || report.OtherEntries != 0 || report.Files != 0 || len(report.Unexpected) != 0 {
+		t.Fatalf("instance manager state directory was not recognized: %+v %v", report, err)
+	}
+
+	report, err = AnalyzeStorageRoot(Listing{Complete: true, Entries: append(slices.Clone(cache), Entry{Name: "instance-manager", Mode: 0o600})})
+	if err != nil || report.InstanceManagerStatePresent || report.Files != 1 || strings.Join(report.Unexpected, "|") != "file:instance-manager" {
+		t.Fatalf("a file named instance-manager was recognized as state: %+v %v", report, err)
 	}
 }

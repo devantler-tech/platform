@@ -607,6 +607,10 @@ func (r *unusedParentReaderFixture) ListStorageRoot(context.Context) (longhornin
 		entries = append(entries, longhorninventory.Entry{Name: r.mode, Mode: uint32(os.ModeDir), IsDir: true})
 	case "file":
 		entries = append(entries, longhorninventory.Entry{Name: "unexpected", Mode: 0o600})
+	case "instance manager state":
+		entries = append(entries, longhorninventory.Entry{Name: "instance-manager", Mode: uint32(os.ModeDir), IsDir: true})
+	case "instance manager file":
+		entries = append(entries, longhorninventory.Entry{Name: "instance-manager", Mode: 0o600})
 	case "changed":
 		if r.rootCalls > 1 {
 			entries = append(entries, longhorninventory.Entry{Name: "changed", Mode: uint32(os.ModeDir), IsDir: true})
@@ -630,7 +634,7 @@ func (r *unusedParentReaderFixture) ListBlockLayout(context.Context) (longhornin
 }
 
 func TestUnusedPreparationQualifiesStableParentAbsenceWithoutAReplicaPath(t *testing.T) {
-	for _, mode := range []string{"cache directories only", "replicas", "backing-images", "foreign directory", "file", "partial", "changed", "error"} {
+	for _, mode := range []string{"cache directories only", "instance manager state", "replicas", "backing-images", "foreign directory", "file", "instance manager file", "partial", "changed", "error"} {
 		t.Run(mode, func(t *testing.T) {
 			f, p := unusedPreparationAPI(t)
 			var readers []*unusedParentReaderFixture
@@ -641,7 +645,7 @@ func TestUnusedPreparationQualifiesStableParentAbsenceWithoutAReplicaPath(t *tes
 				return r, func() error { return nil }, nil
 			}
 			err := p.prepare(context.Background())
-			if mode == "cache directories only" {
+			if mode == "cache directories only" || mode == "instance manager state" {
 				if err != nil || f.base.resets != 1 || len(readers) < 3 {
 					t.Fatalf("positive stable parent absence did not reach the guarded reset: err=%v resets=%d observations=%d", err, f.base.resets, len(readers))
 				}
@@ -661,7 +665,8 @@ func TestUnusedPreparationQualifiesStableParentAbsenceWithoutAReplicaPath(t *tes
 				t.Fatal("unqualified parent inventory allowed reset or exposed provider details")
 			}
 			named := map[string]string{"replicas": "unexpected=dir:replicas]", "backing-images": "unexpected=dir:backing-images]",
-				"foreign directory": "unexpected=dir:#", "file": "files=1 other=1 replicas=false backing-images=false unexpected=file:#"}
+				"foreign directory": "unexpected=dir:#", "file": "files=1 other=1 replicas=false backing-images=false unexpected=file:#",
+				"instance manager file": "directories=4 files=1 other=0 replicas=false backing-images=false unexpected=file:instance-manager]"}
 			if want, ok := named[mode]; ok && (!strings.Contains(err.Error(), "the storage root holds more than its unused cache directories") || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "foreign") || strings.Contains(err.Error(), "=unexpected")) {
 				t.Fatalf("hold did not classify what the storage root holds: %v", err)
 			}

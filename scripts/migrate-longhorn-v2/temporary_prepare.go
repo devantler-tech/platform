@@ -396,12 +396,12 @@ func unusedParentHeld(report longhorninventory.StorageRootReport) string {
 		report.Directories, report.Files, report.OtherEntries, report.ReplicaEntryPresent, report.BackingImagesPresent, strings.Join(names, ","))
 }
 
-// Only recognized non-volume cache directories may remain on this fixed,
-// unregistered temporary worker. The native wrapper separately binds the
+// Only recognized non-volume cache directories, and the V2 instance manager's
+// state directory, may remain on this fixed, unregistered temporary worker. The native wrapper separately binds the
 // original encrypted partition and rejects any allocated raw or user volume.
 func unusedParentAbsent(report longhorninventory.StorageRootReport) bool {
 	known := 0
-	for _, present := range []bool{report.EngineBinariesPresent, report.MetadataPresent, report.LogsPresent, report.SocketDirectoryPresent} {
+	for _, present := range []bool{report.EngineBinariesPresent, report.MetadataPresent, report.LogsPresent, report.SocketDirectoryPresent, report.InstanceManagerStatePresent} {
 		if present {
 			known++
 		}
