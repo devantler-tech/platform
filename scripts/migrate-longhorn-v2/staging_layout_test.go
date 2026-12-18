@@ -84,8 +84,12 @@ func TestReplacementBudgetCountsTheV2CopiesEachSurvivorHolds(t *testing.T) {
 	if err := verifyReplacementBudget(v1); err != nil {
 		t.Fatalf("V1 data counted against the replacement's disk: %v", err)
 	}
-	if err := verifyReplacementBudget(inventory{volumes: []object{volume("v1", 10, 1)}}); err == nil {
-		t.Fatal("replacement budget passed without any V2 capacity evidence")
+	// Activation can leave every volume on V1: nothing to rebuild yet.
+	if err := verifyReplacementBudget(inventory{volumes: []object{volume("v1", 10, 1)}}); err != nil {
+		t.Fatalf("a V1-only pool was refused a replacement: %v", err)
+	}
+	if err := verifyReplacementBudget(inventory{}); err == nil {
+		t.Fatal("replacement budget passed without capacity evidence")
 	}
 }
 

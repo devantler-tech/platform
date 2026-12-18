@@ -25,10 +25,18 @@ func verifyRebuildBudget(target string, s inventory) error {
 // surviving member already holds. V1 volumes live on the permanent workers'
 // disks and are not counted. Logical sizes may use Longhorn's reviewed
 // over-provisioning; written data keeps the 25% free-space floor. The
-// migration budgets above stay at one disk's worth of logical size.
+// migration budgets above stay at one disk's worth of logical size. An
+// inventory with no V2 volume yet leaves nothing to rebuild; only an empty
+// inventory is missing evidence.
 func verifyReplacementBudget(s inventory) error {
+	if len(s.volumes) == 0 {
+		return errors.New("complete storage capacity evidence is required")
+	}
 	v2 := s
 	v2.volumes = slices.DeleteFunc(slices.Clone(s.volumes), func(v object) bool { return text(v, "spec", "dataEngine") != "v2" })
+	if len(v2.volumes) == 0 {
+		return nil
+	}
 	return verifyRawDiskBudgetAt("", v2, stagingRawDiskGiB, longhornOverProvisioningPercent)
 }
 
