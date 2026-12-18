@@ -319,14 +319,16 @@ spec:
       # reservation is load-bearing (platform#2419). If this cap is ever raised,
       # keep maxNodesTotal strictly below it.
       serverLimit: 10
-      # Control planes on cx43 (8c/16G). On cx33 (4c/8G) the API server
+      # Control planes on cpx42 (8c/16G). On cx33 (4c/8G) the API server
       # (~4.2-4.7 GB), etcd (~1 GB), controller manager, Talos services and the
       # per-node agents peaked at 7.5-8.3 GB, so a deploy's load ran the nodes
       # out of memory and every leader-elected controller lost its lease
-      # (platform#7896). A server-type change is a KSail rolling replace, which
-      # needs `cluster update --yes`: dispatch resize-control-planes.yaml with
-      # this type while the merge queue is empty, before this value reaches main.
-      controlPlaneServerType: cx43
+      # (platform#7896). cx43 costs less but had no capacity in fsn1, nbg1 or
+      # hel1 on 2026-12-18; move back once it has (platform#7976). A server-type
+      # change is a KSail rolling replace, which needs `cluster update --yes`:
+      # dispatch resize-control-planes.yaml with this type while the merge queue
+      # is empty, before this value reaches main.
+      controlPlaneServerType: cpx42
       # Baseline workers on cx43 (8c/16G) rather than cx33 (4c/8G). These 3
       # static workers carry the platform's full memory footprint plus the
       # ~2 GB/node fixed per-node agent tax (Cilium, Longhorn, coroot/kubescape
