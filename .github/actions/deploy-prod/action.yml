@@ -36,13 +36,6 @@ inputs:
   hcloud-token:
     description: Hetzner Cloud API token (secrets.HCLOUD_TOKEN) used by the KSail Hetzner provider and CCM/CSI.
     required: true
-  wg-server-private-key:
-    description: >-
-      Transitional and unused. The heal job re-deploys main with main's own copy
-      of this action, which still needs the retired WireGuard key until the
-      listener removal is on main. Remove this input and the heal's argument
-      once it is.
-    required: false
   production-inputs-only:
     description: >-
       Remove every tracked file that scripts/production-inputs/inputs.txt does
