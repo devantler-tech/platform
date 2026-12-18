@@ -2772,7 +2772,9 @@ jobs:
         # publisher and none reaches Slack (#4683). Runs the publisher's real
         # reader against stubbed CronJobs, Alertmanager peers and Coroot, so each
         # route's firing, healthy and unknown verdicts, the no-copied-text
-        # boundary and the absence of every Slack route are pinned by behaviour.
+        # boundary, the fail-soft reader and the absence of every Slack route are
+        # pinned by behaviour, with the publisher's schedule and its Healthchecks
+        # heartbeat.
         run: |
           shellcheck -x scripts/tests/test-platform-alert-observations.sh
           bash scripts/tests/test-platform-alert-observations.sh

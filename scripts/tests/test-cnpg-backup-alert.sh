@@ -73,11 +73,11 @@ grep -Fq 'bases/infrastructure/controllers/coroot/cron-job-cnpg-backup-alert.yam
 pass 'the alerting runbook points at the CronJob manifest'
 
 # A finding, and a check that cannot run, fail this Job. The platform alert
-# publisher reads this CronJob's last run and treats it as firing after two
-# daily periods plus 15 minutes without one (#4683).
+# publisher reads this CronJob's last run and treats it as firing when it has not
+# been scheduled for 27 hours, like the other daily detectors (#4683).
 detectors="$(yq eval '.spec.jobTemplate.spec.template.spec.initContainers[] | select(.name == "observe-platform") | .env[] | select(.name == "DETECTORS") | .value' "$publisher")"
-grep -Eq "(^| )cnpg-backup-alert:cnpg-backup:$((2 * 86400 + 900))( |$)" <<<"$detectors" ||
-  fail 'the publisher must read this check for the cnpg-backup route, stale after two days and 15 minutes'
+grep -Eq "(^| )cnpg-backup-alert:cnpg-backup:$((27 * 3600))( |$)" <<<"$detectors" ||
+  fail 'the publisher must read this check for the cnpg-backup route, stale after 27 hours'
 grep -Fxq cnpg-backup-alert <<<"$(yq eval '.rules[].resourceNames[]' "$publisher_role")" ||
   fail 'the publisher cannot read this CronJob by name'
 # cronjob-failure-alert must not also watch it, or one incident would open a

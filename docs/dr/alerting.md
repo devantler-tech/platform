@@ -58,7 +58,8 @@ carry a hosted project's log lines, addresses or request URLs. Every route now
 ends in **one GitHub issue per fixed route in `devantler-tech/platform`**, opened
 or updated by the **platform alert publisher**
 (`providers/hetzner/infrastructure/controllers/mail-alert-publisher/`, the
-company-mail publisher extended to every route). Every 15 minutes its CronJob:
+company-mail publisher extended to every route). Every 15 minutes (at :14, :29,
+:44 and :59, when no detector run can still be in progress) its CronJob:
 
 1. reads the result of the mail drift check, as before;
 2. reads the platform sources, read-only, with no credential beyond its own
@@ -98,9 +99,10 @@ How each source is judged:
 
 - **Detector CronJobs** print their findings to the Job log and fail the Job.
   The last finished run decides: succeeded is `healthy`, failed is `firing`.
-  A failed run is read the same way whether it found something or could not
-  check, so the log says which. A missing CronJob, or one that has not run for
-  two of its periods plus 15 minutes, is `firing`; an unreadable one is
+  While a run is in progress, the run before it decides. A failed run is read
+  the same way whether it found something or could not check, so the log says
+  which. A missing CronJob, or one not scheduled for two of its periods plus
+  15 minutes (27 hours for a daily detector), is `firing`; an unreadable one is
   `unknown`. The `DETECTORS` table in the publisher CronJob names each
   CronJob, its route and that staleness bound, and its Role may `get` only
   those CronJobs.
@@ -110,9 +112,39 @@ How each source is judged:
   not share pushed alerts, so a route is `firing` when either peer holds a
   matching alert and `healthy` only when both peers were read. Flux events
   carry no end time, so `resolve_timeout: 1h` ends them.
+  The Kubescape node-agent and the two alerters push to both peers, but Flux
+  posts through the `alertmanager` Service, which delivers each event to one
+  peer. While that peer is down, an alert that landed only on it is hidden:
+  its route reads `unknown`, never `healthy`, so no recovery is recorded, but
+  no issue opens for it either. The Service sends Flux's next event for a
+  failure that persists to the peer that is up, so the alert surfaces then.
 - **Coroot** sends no notification (its webhook integration is off). Any open
   incident is `firing`, except for the `host-runtime` category, whose incidents
-  were already muted. An unreadable incident list is `unknown`.
+  were already muted. An unreadable incident list is `unknown`. The publisher
+  reads one page of 20; Coroot lists open incidents first, so a page that is
+  not full, or that reaches a resolved incident, holds them all. A full page of
+  open, muted incidents is `unknown`, because more could follow.
+
+The platform reader fails soft: if it breaks, it writes `unknown` for every
+platform route it did not read and lets the publisher run, so the mail route
+and queued work are still published. It then leaves a marker slot
+(`platform-sources-unread`) that the publisher refuses after publishing
+everything else, so the Job still fails. The reader's raw source bodies stay
+in a memory-backed scratch volume, capped at 4 MiB each by curl and reduced
+before the next read (the arithmetic is in the CronJob).
+
+**The publisher has its own dead-man switch.** It cannot report its own
+failure, so `alert-publisher-heartbeat` in the `healthchecks` namespace
+(`providers/hetzner/infrastructure/services/alert-publisher-heartbeat/`) runs
+every 5 minutes and pings the `alert-publisher` Healthchecks check only while
+the publisher's last successful run is under 25 minutes old. If the publisher
+stops succeeding (a crash, a refused slot, a broken reader or a lost
+credential), the pings stop and Healthchecks opens an issue in
+`devantler-tech/platform` out-of-band, as for the
+[cluster heartbeat](#dead-mans-switch-off-cluster-heartbeat). Its Role may `get`
+only the publisher CronJob. The check and its ping URL come from the
+`devantler-tech/healthchecks` tenant; until that tenant declares the check, the
+Job finds no ping URL and pings nothing.
 
 Routing is fixed: a destination is never chosen from alert text, and every
 route lands in `devantler-tech/platform`, the only repository the token broker
@@ -208,7 +240,7 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   Its `velero-backup-result` issue stays firing until a daily run succeeds. Its
   cross-namespace Role is limited to `list` on `backups.velero.io` in `velero`.
   A run that cannot check also fails its Job, and the publisher treats the check
-  as firing when it has not run for two days.
+  as firing when it has not been scheduled for 27 hours.
 - **A CloudNativePG database whose daily base backup did not complete alerts.**
   `cnpg-degraded-alert` sees only continuous WAL archiving, which stays healthy
   while base backups fail; the umami and coroot databases each have a failed
@@ -232,8 +264,8 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   finding fails its Job, and the `cnpg-backup` issue stays firing until a daily
   run succeeds. Its ClusterRole is limited to `list` on `clusters`, `backups` and
   `scheduledbackups` in `postgresql.cnpg.io`. A run that cannot check also fails
-  its Job, and the publisher treats the check as firing when it has not run for
-  two days.
+  its Job, and the publisher treats the check as firing when it has not been
+  scheduled for 27 hours.
   **Tenant repositories must schedule their database base backups before 06:00
   UTC.** The check runs at 08:00 UTC and judges the newest backup then; a backup
   still running or not yet taken is not seen, so the previous day's result
@@ -342,6 +374,11 @@ clusters do not deploy the tenant, so they never heartbeat.
 
 To change the check, change the tenant's `Check` and release it. Never edit the
 check in the Healthchecks UI: the provider puts the declared settings back.
+
+A second check, `alert-publisher`, follows the same pattern for the platform
+alert publisher: its ping URL arrives in the `alert-publisher-heartbeat-ping`
+Secret, and `alert-publisher-heartbeat` pings it only while the publisher keeps
+succeeding (see [Alerting → GitHub issues](#alerting--github-issues)).
 
 ## Off-cluster backup
 

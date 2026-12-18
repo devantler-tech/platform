@@ -4,7 +4,12 @@ metadata:
   name: mail-alert-publisher
   namespace: observability
 spec:
-  schedule: "*/15 * * * *"
+  # Every 15 minutes, on minutes no detector run can still be in progress: the
+  # 5-, 15- and 30-minute detectors start on multiples of 5 and stop within 180
+  # seconds, the daily ones start on :00 (300 s) and :17 (180 s), and the 6-hour
+  # posture check on :17 (300 s). The test checks this against every detector
+  # in DETECTORS. A run in progress is still read correctly, as the run before it.
+  schedule: "14,29,44,59 * * * *"
   timeZone: Etc/UTC
   suspend: false
   concurrencyPolicy: Forbid
@@ -80,22 +85,27 @@ spec:
               env:
                 - name: OBSERVATION_WORK
                   value: /observation
+                - name: PLATFORM_SCRATCH
+                  value: /scratch
                 - name: API_IDENTITY
                   value: /identity
                 - name: PLATFORM_OBSERVATION_RULES
                   value: /scripts/observe-platform-alerts.jq
-                # <CronJob>:<route>:<seconds>. A detector that has not run for
-                # two of its periods plus 15 minutes is itself a finding.
+                # <CronJob>:<route>:<seconds>. A detector not scheduled for that
+                # long is itself a finding: two of its periods plus 15 minutes, or
+                # for a daily detector 27 hours (a day, up to an hour for a run that
+                # starts late within its startingDeadlineSeconds, and two hours of
+                # margin, as the 26-hour cronjob-failure watches allowed).
                 - name: DETECTORS
                   value: >-
-                    cnpg-backup-alert:cnpg-backup:173700
+                    cnpg-backup-alert:cnpg-backup:97200
                     cnpg-degraded-alert:cnpg-degraded:4500
                     cronjob-failure-alert:cronjob-failure:2700
                     crossplane-provider-unhealthy-alert:crossplane-provider-unhealthy:4500
                     posture-staleness-alert:posture-staleness:44100
-                    prune-protected-orphan-alert:prune-protected-orphan:173700
+                    prune-protected-orphan-alert:prune-protected-orphan:97200
                     stranded-volume-attach-alert:stranded-volume-attach:1500
-                    velero-backup-result-alert:velero-backup-result:173700
+                    velero-backup-result-alert:velero-backup-result:97200
                     velero-maintenance-oom-alert:velero-maintenance-oom:4500
                 - name: ALERTMANAGER_PEERS
                   value: >-
@@ -104,7 +114,23 @@ spec:
                 - name: COROOT_URL
                   value: http://coroot-coroot.observability.svc.cluster.local.:8080
               securityContext: *locked
-              resources: *small
+              # curl caps each body at 4 MiB (1 MiB for a CronJob), and the reader
+              # reduces it before reading the next, so jq parses one body at a
+              # time. jq 1.8.2 from this image peaks at 67 MiB on a 4 MiB body of
+              # the smallest valid Alertmanager alerts (about 15,000 of 280 bytes;
+              # larger alerts cost less per byte), and at 29 MiB on the envelope of
+              # two reduced peer lists with every alert name distinct (1.5 MiB).
+              # The memory-backed scratch volume is capped at 16 MiB and holds at
+              # most about 8 MiB: one raw body, the two reduced lists and the
+              # envelope. 67 + 16 + a few MiB for the shell and curl stays under
+              # 128 MiB.
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
               volumeMounts:
                 - name: scripts
                   mountPath: /scripts
@@ -114,6 +140,8 @@ spec:
                   readOnly: true
                 - name: observation
                   mountPath: /observation
+                - name: scratch
+                  mountPath: /scratch
             - name: exchange
               image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
               imagePullPolicy: IfNotPresent
@@ -182,6 +210,12 @@ spec:
               emptyDir:
                 medium: Memory
                 sizeLimit: 8Mi
+            # The platform reader's raw source bodies, kept apart from the
+            # observations so a large body cannot crowd out the mail route.
+            - name: scratch
+              emptyDir:
+                medium: Memory
+                sizeLimit: 16Mi
             - name: credentials
               emptyDir:
                 medium: Memory

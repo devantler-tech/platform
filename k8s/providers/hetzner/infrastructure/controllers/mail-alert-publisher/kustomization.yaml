@@ -5,6 +5,10 @@ resources:
   - service-account.yaml
   - role-platform-alert-publisher.yaml
   - role-binding-platform-alert-publisher.yaml
+  # The publisher heartbeat (services/alert-publisher-heartbeat/) reads when the
+  # publisher last succeeded; its grant stays here with the publisher's own.
+  - role-alert-publisher-heartbeat.yaml
+  - role-binding-alert-publisher-heartbeat.yaml
   - persistent-volume-claim-journal.yaml
   - job-journal-preflight.yaml
   - cron-job.yaml
@@ -174,9 +178,29 @@ configMapGenerator:
             else null end;
           def signal($route; $state):
             {route:$route,state:$state,observedAt:$observed_at,complete:($state == "healthy")};
+          # The seconds between two runs of a CronJob, for the schedule shapes the
+          # detectors use: every N minutes or hours (N dividing the hour or the day),
+          # or once a day, in UTC. Anything else is null.
+          def period:
+            (.spec.schedule // "") as $schedule
+            | if ((.spec.timeZone // "Etc/UTC") | IN("Etc/UTC", "UTC") | not) then null
+              elif ($schedule | test("^\\*/[0-9]{1,2} \\* \\* \\* \\*$")) then
+                ($schedule | capture("^\\*/(?<n>[0-9]+)").n | tonumber) as $n
+                | if $n > 0 and 60 % $n == 0 then $n * 60 else null end
+              elif ($schedule | test("^[0-9]{1,2} \\*/[0-9]{1,2} \\* \\* \\*$")) then
+                ($schedule | capture("^[0-9]+ \\*/(?<n>[0-9]+)").n | tonumber) as $n
+                | if $n > 0 and 24 % $n == 0 then $n * 3600 else null end
+              elif ($schedule | test("^[0-9]{1,2} [0-9]{1,2} \\* \\* \\*$")) then 86400
+              else null
+              end;
           # A detector CronJob reports a finding by failing its Job. Its status says
-          # whether the latest finished run succeeded; a detector that stopped running
-          # for two of its periods is itself a finding, as for the mail check.
+          # whether the latest finished run succeeded; a detector that has not been
+          # scheduled within its staleness bound is itself a finding, as for the mail
+          # check. While a run is in progress the status names only that run, so the
+          # run before it is judged instead. With concurrencyPolicy Forbid that run
+          # was scheduled one period earlier and finished before this one started,
+          # and it succeeded exactly when lastSuccessfulTime (a completion time) is
+          # later than its schedule. Without Forbid a run in progress is unknown.
           def detector($now):
             .route as $route | .name as $name | .stale as $stale
             | if .http == 404 then signal($route; "firing")
@@ -193,8 +217,15 @@ configMapGenerator:
                 | if $created == null or $created > $now + 300 or ($scheduled // $created) > $now + 300
                   then signal($route; "unknown")
                   elif $now - ($scheduled // $created) >= $stale then signal($route; "firing")
-                  elif $running then empty
                   elif $scheduled == null then signal($route; "unknown")
+                  elif $running then
+                    (.cron | period) as $period
+                    | if $period == null or .cron.spec.concurrencyPolicy != "Forbid" then signal($route; "unknown")
+                      elif $succeeded != null and $succeeded > $scheduled - $period then signal($route; "healthy")
+                      # No earlier run can exist: the first run is still in progress.
+                      elif $created > $scheduled - $period then signal($route; "unknown")
+                      else signal($route; "firing")
+                      end
                   elif $succeeded != null and $succeeded >= $scheduled then signal($route; "healthy")
                   else signal($route; "firing")
                   end
@@ -226,15 +257,26 @@ configMapGenerator:
               elif $complete then signal($route; "healthy")
               else signal($route; "unknown")
               end;
-          # Coroot lists open incidents first. Host pseudo-applications stay muted, as
-          # the project's host-runtime category already mutes their notifications.
+          # Coroot lists a project's incidents open first, newest first, with no time
+          # window (GetIncidentsForList, coroot v1.28.1). So a page that is not full,
+          # or that reaches a resolved incident, holds every open incident; a full
+          # page of open incidents may hide more, so it can fire but never read as
+          # healthy. Host pseudo-applications stay muted, as the project's
+          # host-runtime category already mutes their notifications.
           def coroot:
-            if .http != 200 or (.incidents | type) != "object" or (.incidents.data | type) != "array"
+            if .http != 200 or (.limit | type) != "number" or (.incidents | type) != "object"
+               or (.incidents.data | type) != "array"
             then signal("coroot-incident"; "unknown")
-            elif any(.incidents.data[]; type == "object" and (.opened_at | type) == "number"
-                     and .resolved_at == null and .application_category != "host-runtime")
-            then signal("coroot-incident"; "firing")
-            else signal("coroot-incident"; "healthy")
+            else
+              .incidents.data as $page
+              | if any($page[]; type == "object" and (.opened_at | type) == "number"
+                       and .resolved_at == null and .application_category != "host-runtime")
+                then signal("coroot-incident"; "firing")
+                elif ($page | length) >= .limit
+                     and (any($page[]; type == "object" and (.resolved_at | type) == "number") | not)
+                then signal("coroot-incident"; "unknown")
+                else signal("coroot-incident"; "healthy")
+                end
             end;
           ($observed_at | instant) as $now
           | if $now == null then error("invalid observation time")
@@ -249,11 +291,53 @@ configMapGenerator:
           set -eu
           umask 077
 
-          : "$OBSERVATION_WORK" "$API_IDENTITY" "$PLATFORM_OBSERVATION_RULES"
-          : "$DETECTORS" "$ALERTMANAGER_PEERS" "$COROOT_URL"
-          work=$(mktemp -d "$OBSERVATION_WORK/platform.XXXXXXXX")
-          trap 'rm -r -- "$work"' EXIT
+          # Fails soft, so this reader never holds back the mail route or the
+          # publisher's pending work. Whatever stops it, every route it owns that it
+          # did not classify is written as unknown, which never records a recovery,
+          # and it exits 0. A stop is a fault in the reader itself, not a source
+          # that answers badly (that source's routes read as unknown on their own),
+          # so it also leaves the slot platform-sources-unread. The publisher refuses
+          # that slot after it has published everything else, so the Job still fails
+          # and the publisher's out-of-band heartbeat stops.
+          observed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          owned='crossplane-sync flux-reconciliation kubescape-runtime longhorn-disk-space platform-alert stranded-autoscaler-node coroot-incident'
+          for entry in ${DETECTORS-}; do
+            route=${entry#*:}
+            route=${route%%:*}
+            case "$route" in '' | *[!a-z-]*) ;; *) owned="$owned $route" ;; esac
+          done
+          work=''
+          complete=0
+          finish() {
+            status=$?
+            trap - EXIT HUP INT TERM
+            set +eu
+            [ -n "$OBSERVATION_WORK" ] || exit 2
+            if [ -n "$work" ]; then
+              for observation in "$work"/ready/*.json; do
+                [ -e "$observation" ] || continue
+                jq -r '"PLATFORM_ALERT_OBSERVATION route=" + .route + " state=" + .state' "$observation"
+                mv -f "$observation" "$OBSERVATION_WORK/" || exit 2
+              done
+              rm -r -- "$work"
+            fi
+            [ "$status" -ne 0 ] || [ "$complete" -ne 1 ] || exit 0
+            for route in $owned; do
+              [ ! -e "$OBSERVATION_WORK/$route.json" ] || continue
+              printf '{"route":"%s","state":"unknown","observedAt":"%s","complete":false}\n' \
+                "$route" "$observed_at" >"$OBSERVATION_WORK/$route.json" || exit 2
+              printf 'PLATFORM_ALERT_OBSERVATION route=%s state=unknown\n' "$route"
+            done
+            : >"$OBSERVATION_WORK/platform-sources-unread" || exit 2
+            printf 'PLATFORM_ALERT_OBSERVATION=UNREAD\n' >&2
+            exit 0
+          }
+          trap finish EXIT
           trap 'exit 2' HUP INT TERM
+
+          : "$OBSERVATION_WORK" "$PLATFORM_SCRATCH" "$API_IDENTITY" "$PLATFORM_OBSERVATION_RULES"
+          : "$DETECTORS" "$ALERTMANAGER_PEERS" "$COROOT_URL"
+          work=$(mktemp -d "$PLATFORM_SCRATCH/platform.XXXXXXXX")
           mkdir "$work/ready"
 
           token=$(head -c 8193 "$API_IDENTITY/token" 2>/dev/null)
@@ -262,32 +346,37 @@ configMapGenerator:
           printf 'oauth2-bearer = "%s"\n' "$token" >"$work/curl"
           unset token
 
-          # Prints 200 with a JSON body in the target, 404, or 0 for anything else.
-          # Only a 200 body is kept.
-          settle() {
-            status=$1
-            target=$2
-            if [ "$status" = 200 ] && ! jq empty "$target" 2>/dev/null; then status=0; fi
-            [ "$status" = 200 ] || printf 'null\n' >"$target"
-            case "$status" in 200 | 404) printf '%s\n' "$status" ;; *) printf '0\n' ;; esac
+          # Each body is read into scratch and reduced at once to the fields the
+          # rules read, so jq parses one body of at most 4 MiB at a time and no
+          # envelope carries a raw body. Prints 200 with the reduced JSON in the
+          # target, 404, or 0 for anything else, including a body the reducer
+          # refuses.
+          settle() { # status raw target reducer
+            if [ "$1" = 200 ] && jq -ce "$4" "$2" >"$3" 2>/dev/null; then
+              rm -f -- "$2"
+              printf '200\n'
+              return
+            fi
+            rm -f -- "$2"
+            printf 'null\n' >"$3"
+            case "$1" in 404) printf '404\n' ;; *) printf '0\n' ;; esac
           }
-          read_cronjob() {
+          read_cronjob() { # name target
             status=$(curl --disable --silent --noproxy '*' --proto '=https' \
               --connect-timeout 3 --max-time 8 --max-filesize 1048576 \
               --cacert "$API_IDENTITY/ca.crt" --config "$work/curl" \
-              --output "$2" --write-out '%{http_code}' \
+              --output "$work/raw" --write-out '%{http_code}' \
               "https://kubernetes.default.svc/apis/batch/v1/namespaces/observability/cronjobs/$1" 2>/dev/null) || status=0
-            settle "$status" "$2"
+            settle "$status" "$work/raw" "$2" .
           }
           # In-cluster reads that need no credential.
-          read_service() {
+          read_service() { # url target reducer
             status=$(curl --disable --silent --noproxy '*' --proto '=http' \
               --connect-timeout 3 --max-time 8 --max-filesize 4194304 \
-              --output "$2" --write-out '%{http_code}' "$1" 2>/dev/null) || status=0
-            settle "$status" "$2"
+              --output "$work/raw" --write-out '%{http_code}' "$1" 2>/dev/null) || status=0
+            settle "$status" "$work/raw" "$2" "$3"
           }
 
-          observed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           classify() {
             jq -c --arg observed_at "$observed_at" -f "$PLATFORM_OBSERVATION_RULES" "$work/envelope" >"$work/out"
             while IFS= read -r line; do
@@ -314,12 +403,15 @@ configMapGenerator:
             classify
           done
 
-          # Alertmanager peers do not replicate pushed alerts: read both.
+          # Alertmanager peers do not replicate pushed alerts: read both. Each list is
+          # reduced to its distinct alert names, which are all the rules route on.
           peers=0
           for peer in $ALERTMANAGER_PEERS; do
             peers=$((peers + 1))
             [ "$peers" -le 2 ] || exit 2
-            read_service "$peer/api/v2/alerts?active=true&silenced=false&inhibited=false" "$work/peer-$peers" >"$work/peer-$peers.http"
+            read_service "$peer/api/v2/alerts?active=true&silenced=false&inhibited=false" "$work/peer-$peers" \
+              'if type == "array" then map(select(type == "object") | {labels: {alertname: .labels.alertname}}) | unique
+               else error("not a list") end' >"$work/peer-$peers.http"
           done
           [ "$peers" -eq 2 ] || exit 2
           first=$(cat "$work/peer-1.http")
@@ -330,24 +422,26 @@ configMapGenerator:
           classify
 
           # Coroot's open incidents. The project id is random, so match its name.
+          # The rules judge whether one page holds every open incident.
+          page=20
           incidents=0
           printf 'null\n' >"$work/incidents"
-          if [ "$(read_service "$COROOT_URL/api/user" "$work/user")" = 200 ]; then
+          if [ "$(read_service "$COROOT_URL/api/user" "$work/user" .)" = 200 ]; then
             project=$(jq -r '[.. | objects | select(.name == "platform" and has("id")) | .id] | first // empty' "$work/user")
             case "$project" in
               '' | *[!A-Za-z0-9_-]*) ;;
-              *) incidents=$(read_service "$COROOT_URL/api/project/$project/incidents?limit=20" "$work/incidents") ;;
+              *)
+                incidents=$(read_service "$COROOT_URL/api/project/$project/incidents?limit=$page" "$work/incidents" \
+                  'if type == "object" and (.data | type) == "array"
+                   then {data: [.data[] | if type == "object" then {opened_at, resolved_at, application_category} else null end]}
+                   else error("not a page") end')
+                ;;
             esac
           fi
-          jq -cn --argjson http "$incidents" --slurpfile incidents "$work/incidents" \
-            '{source:"coroot",http:$http,incidents:$incidents[0]}' >"$work/envelope"
+          jq -cn --argjson http "$incidents" --argjson limit "$page" --slurpfile incidents "$work/incidents" \
+            '{source:"coroot",http:$http,limit:$limit,incidents:$incidents[0]}' >"$work/envelope"
           classify
-
-          for observation in "$work"/ready/*.json; do
-            [ -e "$observation" ] || continue
-            jq -r '"PLATFORM_ALERT_OBSERVATION route=" + .route + " state=" + .state' "$observation"
-            mv -f "$observation" "$OBSERVATION_WORK/"
-          done
+          complete=1
 generatorOptions:
   annotations:
     kustomize.toolkit.fluxcd.io/substitute: disabled
