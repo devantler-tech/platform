@@ -249,9 +249,11 @@ jobs:
               - 'scripts/tests/private-mail-preparation/**'
               - 'scripts/tests/ingress-client-address/**'
               - 'scripts/tests/vault-email-credentials/**'
+              - 'scripts/seed-bookkeeper-sandbox-mail/**'
               - 'scripts/prepare-email-credentials.sh'
               - '.github/workflows/verify-email-credential-custody.yaml'
               - '.github/workflows/copy-email-credential-custody.yaml'
+              - '.github/workflows/seed-bookkeeper-sandbox-mail.yaml'
               - 'scripts/tests/test-private-mail-server.sh'
               - 'scripts/tests/test-private-mail-configuration.sh'
               - 'scripts/private-mail-config/**'
@@ -3769,7 +3771,9 @@ jobs:
         timeout-minutes: 5
         env:
           EMAIL_CREDENTIAL_NATIVE_TEST: "1"
-        run: go test -count=1 -v ./scripts/tests/vault-email-credentials
+        run: |
+          shellcheck scripts/seed-bookkeeper-sandbox-mail/publish.sh
+          go test -count=1 -v ./scripts/tests/vault-email-credentials
       - name: ✉️ Prove native mail accounts and recipient restrictions
         if: matrix.suite == 'native'
         timeout-minutes: 10

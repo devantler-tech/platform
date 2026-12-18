@@ -68,6 +68,7 @@ resources:
   - velero/
   - openbao/transport/
   - openbao/config-map-v2-template-adoption.yaml
+  - openbao/cilium-network-policy-bookkeeper-sandbox-mail-seed.yaml
   - mail-alert-publisher/
 components:
   - ../../../../bases/components/annotations-transformers
