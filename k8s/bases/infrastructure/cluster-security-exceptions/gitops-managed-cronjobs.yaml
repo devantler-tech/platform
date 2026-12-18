@@ -10,6 +10,8 @@
 # Helm chart it deploys) and reaches the cluster only through Flux after pull-request
 # review — so the PR review IS the C-0026 "approve" step. The current CronJobs and
 # why each is legitimate:
+#   * healthchecks/alert-publisher-heartbeat      — pings Healthchecks while the platform alert
+#                                                   publisher keeps succeeding (platform)
 #   * healthchecks/cluster-heartbeat              — external-uptime heartbeat ping (platform)
 #   * kube-system/hubble-generate-certs           — Cilium Hubble mTLS cert rotation (Cilium chart)
 #   * kubescape/kubescape-scheduler               — Kubescape posture-scan scheduler (Kubescape chart)

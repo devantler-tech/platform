@@ -753,9 +753,12 @@ Any `autoscale-<type>-*` node whose `<type>` has no matching `--nodes=` group is
 stranded.
 
 You should not have to find one by hand. The `observability/stranded-autoscaler-node-alerter`
-CronJob checks every 15 minutes and raises a `StrandedAutoscalerNode` alert in Slack, naming the
-node and its pool, for as long as such a node exists. It compares node names with its own copy of
-the pool list, and CI fails when that copy differs from the `pools` in `ksail.prod.yaml`, so adding
+CronJob checks every 15 minutes and raises a `StrandedAutoscalerNode` alert in the in-cluster
+Alertmanager, naming the node and its pool, for as long as such a node exists. The platform alert
+publisher turns it into one GitHub issue with a fixed message; the node name stays in the alert,
+which `kubectl -n kubescape exec alertmanager-0 -- amtool alert query --alertmanager.url
+http://localhost:9093 alertname=StrandedAutoscalerNode` prints. It compares node names with its own
+copy of the pool list, and CI fails when that copy differs from the `pools` in `ksail.prod.yaml`, so adding
 or removing a pool means updating `DECLARED_POOLS` in
 `k8s/providers/hetzner/infrastructure/coroot/cron-job-stranded-autoscaler-node-alerter.yaml` in the
 same change.

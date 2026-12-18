@@ -248,7 +248,11 @@ rbac.authorization.k8s.io/v1|RoleBinding|longhorn-system|kyverno:background-cont
 
 rbac.authorization.k8s.io/v1|RoleBinding|longhorn-system|longhorn-stale-node-cleanup 6d6ad82930cb721509e0037351170ef336a48e69d0ff906a46acb20c57d38cc4
 
+rbac.authorization.k8s.io/v1|RoleBinding|observability|alert-publisher-heartbeat 5bb7d04d38950f8263ec9010c2f954d06848d956daf44c17f922df995646131c
+
 rbac.authorization.k8s.io/v1|RoleBinding|observability|cronjob-failure-alert 96db22fd68a4e28daf018177361861b54b35407179195c8a918c1e53cbb42d5f
+
+rbac.authorization.k8s.io/v1|RoleBinding|observability|platform-alert-publisher 72392dbfdeea4aca38c6d741ab202b31f97b5d8e55f9b58e9982ab48f339ca51
 
 rbac.authorization.k8s.io/v1|RoleBinding|observability|prune-protected-orphan-alert ffe5499e4c0d59e861f243fa0925585b6039585610218936aad92bb2085f47f0
 
@@ -324,7 +328,11 @@ rbac.authorization.k8s.io/v1|Role|longhorn-system|kyverno:background-controller:
 
 rbac.authorization.k8s.io/v1|Role|longhorn-system|longhorn-stale-node-cleanup 2ae219faa19d19f529df6ca93c2d3e1d84c4e2ac0f96f432d3184fa3a077aa7f
 
-rbac.authorization.k8s.io/v1|Role|observability|cronjob-failure-alert a1e7e74c2456bb2accd8d431bba7d1a423dd22bade61715413346958479d6815
+rbac.authorization.k8s.io/v1|Role|observability|alert-publisher-heartbeat 56a5bea293955be2352f2b2a3d9b48e2fe97443993bef88e223e926c8daeadf1
+
+rbac.authorization.k8s.io/v1|Role|observability|cronjob-failure-alert 91708549be030b87b96699657f57e8fecf360a2e2e2ec12c9b522d1e4c3a3d5b
+
+rbac.authorization.k8s.io/v1|Role|observability|platform-alert-publisher 02fc46bce11ac7ad9cb33cedad904537df3d238cfb7f44b2d83cce0cf7196d9c
 
 rbac.authorization.k8s.io/v1|Role|observability|prune-protected-orphan-alert eb058ca5848d40ebfceb2d4394c412cbfd40565b02497701045ddd830cc8f169
 

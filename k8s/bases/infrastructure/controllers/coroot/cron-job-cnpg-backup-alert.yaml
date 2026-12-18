@@ -33,12 +33,13 @@
 # The base backups start at 03:00-03:45 UTC and take seconds to minutes, so the
 # check runs at 08:00 UTC. A healthy database's newest backup is then about five
 # hours old; one missed night makes it 29 hours old and alerts the same morning.
-# A finding repeats daily until a backup completes, like the other webhook alerts.
+# A finding fails that day's run until a backup completes.
 #
 # Runs in observability to reuse the allow-coroot CiliumNetworkPolicy, which
-# permits kube-apiserver, the Slack webhook and DNS. cronjob-failure-alert
-# watches this CronJob, so a check that cannot run is reported too. Delivery and
-# secret handling follow cron-job-velero-backup-result-alert.yaml. Off a cluster
+# permits kube-apiserver and DNS. A finding fails the Job, as in
+# cron-job-velero-backup-result-alert.yaml. The platform alert publisher reads
+# this CronJob's last run and staleness directly, so a check that cannot run is
+# reported too, and cronjob-failure-alert does not also watch it. Off a cluster
 # without the CNPG CRDs (local, CI) the check logs that and succeeds.
 ---
 apiVersion: batch/v1
@@ -96,18 +97,6 @@ spec:
                   SA=/var/run/secrets/kubernetes.io/serviceaccount
                   CNPG="$API/apis/postgresql.cnpg.io/v1"
 
-                  WEBHOOK_URL=$(cat /etc/cnpg-backup-alert/url)
-                  if [ "$(printf '%s' "$WEBHOOK_URL" | tr -d '[:cntrl:]')" != "$WEBHOOK_URL" ]; then
-                    echo "ERROR: webhook URL contains control characters" >&2
-                    exit 1
-                  fi
-                  case "$WEBHOOK_URL" in
-                    https://*) ;;
-                    *)
-                      echo "ERROR: webhook URL must use https://" >&2
-                      exit 1
-                      ;;
-                  esac
                   case "${STALE_SECONDS}" in
                     ''|*[!0-9]*)
                       echo "ERROR: STALE_SECONDS must be a positive integer" >&2
@@ -227,24 +216,13 @@ spec:
 
                   echo "CNPG base backup(s) not confirmed:"
                   echo "$findings"
-                  text=$(printf '*CloudNativePG daily base backup not confirmed*\n\n%s\n\n_The database may be serving normally, but its daily base backup did not complete. See why with `kubectl get backups.postgresql.cnpg.io -n NAMESPACE` and `kubectl describe backup NAME`; the restore runbook is docs/dr/velero-cnpg.md. This repeats daily until a backup completes._' "$findings")
-                  jq -n --arg t "$text" '{text: $t}' >/tmp/payload.json
-
-                  case "$WEBHOOK_URL" in
-                    https://example.invalid/*)
-                      echo "No Slack webhook configured; alert not delivered."
-                      exit 0
-                      ;;
-                  esac
-
-                  # Keep the webhook token out of argv. The control-character
-                  # check above makes the one-line curl config total.
-                  printf 'url = %s\n' "$WEBHOOK_URL" |
-                    curl -sf --max-time 15 \
-                      --retry 3 --retry-delay 2 --retry-all-errors --retry-connrefused \
-                      -H 'Content-Type: application/json' \
-                      --data @/tmp/payload.json \
-                      --config -
+                  echo "See why with kubectl get backups.postgresql.cnpg.io -n NAMESPACE and kubectl describe backup NAME; the restore runbook is docs/dr/velero-cnpg.md."
+                  # A finding fails the Job (#4683). The platform alert publisher
+                  # reads this CronJob's last run and opens or updates one GitHub
+                  # issue with a fixed public message. The details above stay in
+                  # this in-cluster Job log.
+                  echo "ALERT_STATE=firing"
+                  exit 1
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -263,15 +241,8 @@ spec:
                   cpu: 100m
                   memory: 64Mi
               volumeMounts:
-                - name: webhook
-                  mountPath: /etc/cnpg-backup-alert
-                  readOnly: true
                 - name: tmp
                   mountPath: /tmp
           volumes:
-            - name: webhook
-              secret:
-                secretName: cnpg-backup-alert-webhook
-                defaultMode: 288
             - name: tmp
               emptyDir: {}

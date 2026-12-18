@@ -16,37 +16,32 @@ resources:
   - cilium-network-policy-allow-gateway-to-coroot-mcp.yaml
   # Degraded-CNPG-cluster alert (one resource per file, per the naming convention):
   - service-account-cnpg-degraded-alert.yaml
-  - secret-cnpg-degraded-alert.yaml
   - cluster-role-cnpg-degraded-alert.yaml
   - cluster-role-binding-cnpg-degraded-alert.yaml
   - cron-job-cnpg-degraded-alert.yaml
   # Daily CNPG base-backup completion check (#7925), the databases' counterpart
   # to the nightly Velero backup check:
   - service-account-cnpg-backup-alert.yaml
-  - secret-cnpg-backup-alert.yaml
   - cluster-role-cnpg-backup-alert.yaml
   - cluster-role-binding-cnpg-backup-alert.yaml
   - cron-job-cnpg-backup-alert.yaml
   # Kubescape posture-staleness alert (one resource per file, per the naming
   # convention). Lives here rather than under controllers/kubescape/ to reuse the
-  # allow-coroot CiliumNetworkPolicy's kube-apiserver + Slack egress, same as the
+  # allow-coroot CiliumNetworkPolicy's kube-apiserver egress, same as the
   # CNPG alert above:
   - service-account-posture-staleness-alert.yaml
-  - secret-posture-staleness-alert.yaml
   - cluster-role-posture-staleness-alert.yaml
   - cluster-role-binding-posture-staleness-alert.yaml
   - cron-job-posture-staleness-alert.yaml
   # Stranded-volume-attach alert (#2754): the direct symptom of the 2026-07-01
   # nine-hour delivery wedge, read from FailedAttachVolume/FailedMount events.
   - service-account-stranded-volume-attach-alert.yaml
-  - secret-stranded-volume-attach-alert.yaml
   - cluster-role-stranded-volume-attach-alert.yaml
   - cluster-role-binding-stranded-volume-attach-alert.yaml
   - cron-job-stranded-volume-attach-alert.yaml
   # Unhealthy-Crossplane-Provider alert (#3457): Flux does not gate on Provider
   # health, so a provider fleet outage otherwise reads green. 404 off-Crossplane.
   - service-account-crossplane-provider-unhealthy-alert.yaml
-  - secret-crossplane-provider-unhealthy-alert.yaml
   - cluster-role-crossplane-provider-unhealthy-alert.yaml
   - cluster-role-binding-crossplane-provider-unhealthy-alert.yaml
   - cron-job-crossplane-provider-unhealthy-alert.yaml

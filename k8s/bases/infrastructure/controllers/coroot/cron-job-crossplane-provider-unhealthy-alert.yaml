@@ -11,8 +11,8 @@
 # is no pod at all. This check reads Provider health directly through the API
 # server and is independent of every Flux health gate (#3457).
 #
-# It follows cron-job-cnpg-degraded-alert.yaml exactly — same hardening, webhook
-# handling, silent-zero guards, delivery and repeat-every-tick behaviour. Read
+# It follows cron-job-cnpg-degraded-alert.yaml exactly — same hardening,
+# silent-zero guards, failed-Job reporting and repeat-every-tick behaviour. Read
 # that file for the rationale behind each guard; it is not repeated here.
 #
 # GRACE PERIOD — `Healthy`'s `lastTransitionTime` IS A REAL TRANSITION TIME
@@ -42,9 +42,9 @@
 #
 # On a cluster without Crossplane the Provider API returns 404 and the check
 # exits 0. Lives in the observability namespace to reuse the allow-coroot
-# CiliumNetworkPolicy's kube-apiserver, hooks.slack.com:443 and DNS egress.
-# Unset (local/CI) the webhook defaults to the reserved example.invalid host,
-# which the script skips; every other delivery failure fails the Job.
+# CiliumNetworkPolicy's kube-apiserver and DNS egress. A finding fails the Job
+# (#4683); the platform alert publisher reads this CronJob's status and opens or
+# updates one GitHub issue, and the details stay in the in-cluster Job log.
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -79,8 +79,7 @@ spec:
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
-            # fsGroup makes the mode-0440 webhook file readable by this
-            # non-root container (see the CNPG CronJob).
+            # fsGroup stays for the cluster's security-context baseline.
             fsGroup: 65532
             fsGroupChangePolicy: OnRootMismatch
             seccompProfile:
@@ -99,26 +98,6 @@ spec:
                   set -eu
                   API=https://kubernetes.default.svc
                   SA=/var/run/secrets/kubernetes.io/serviceaccount
-
-                  # Read once from the mounted Secret, never from env
-                  # (checkov CKV_K8S_35).
-                  WEBHOOK_URL=$(cat /etc/crossplane-provider-unhealthy-alert/url)
-
-                  # The value becomes a curl config directive, where a newline
-                  # would start a second directive: reject control characters.
-                  if [ "$(printf '%s' "$WEBHOOK_URL" | tr -d '[:cntrl:]')" != "$WEBHOOK_URL" ]; then
-                    echo "ERROR: webhook URL contains control characters" >&2
-                    exit 1
-                  fi
-                  # The token travels in the URL path and egress is allowed by
-                  # port, not scheme: deliver only to https://.
-                  case "$WEBHOOK_URL" in
-                    https://*) ;;
-                    *)
-                      echo "ERROR: webhook URL must use https://" >&2
-                      exit 1
-                      ;;
-                  esac
 
                   # A failed or malformed API read must fail the Job, never
                   # read as "every provider healthy".
@@ -170,28 +149,12 @@ spec:
 
                   echo "Unhealthy Crossplane provider(s) detected:"
                   echo "$unhealthy"
-
-                  text=$(printf '*Unhealthy Crossplane provider(s)*\n\n%s\n\n_A Provider has not been Healthy for longer than %ss. Its managed resources are not being reconciled; Flux does not gate on Provider health, so nothing else reports this. Inspect `kubectl get providers.pkg.crossplane.io` and the crossplane-system pods._' \
-                    "$unhealthy" "${GRACE_SECONDS}")
-                  jq -n --arg t "$text" '{text: $t}' > /tmp/payload.json
-
-                  # Only the RFC 2606 placeholder host may skip delivery.
-                  case "$WEBHOOK_URL" in
-                    https://example.invalid/*)
-                      echo "No Slack webhook configured; alert not delivered."
-                      exit 0
-                      ;;
-                  esac
-
-                  # No `|| true`: a failed POST must fail the Job. The URL
-                  # reaches curl on stdin as an unquoted config value, never in
-                  # argv (see the CNPG CronJob for both rationales).
-                  printf 'url = %s\n' "$WEBHOOK_URL" |
-                    curl -sf --max-time 15 \
-                      --retry 3 --retry-delay 2 --retry-all-errors --retry-connrefused \
-                      -H 'Content-Type: application/json' \
-                      --data @/tmp/payload.json \
-                      --config -
+                  # A finding fails the Job (#4683). The platform alert publisher
+                  # reads this CronJob's last run and opens or updates one GitHub
+                  # issue with a fixed public message. The details above stay in
+                  # this in-cluster Job log.
+                  echo "ALERT_STATE=firing"
+                  exit 1
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -204,12 +167,9 @@ spec:
                   drop:
                     - ALL
               volumeMounts:
-                # Writable scratch for the API response and the payload.
+                # Writable scratch for the API response.
                 - name: tmp
                   mountPath: /tmp
-                - name: webhook
-                  mountPath: /etc/crossplane-provider-unhealthy-alert
-                  readOnly: true
               resources:
                 requests:
                   cpu: 5m
@@ -221,9 +181,3 @@ spec:
           volumes:
             - name: tmp
               emptyDir: {}
-            # 288 is 0440, written in decimal so YAML 1.1 and 1.2 readers agree
-            # (see the CNPG CronJob).
-            - name: webhook
-              secret:
-                secretName: crossplane-provider-unhealthy-alert-webhook
-                defaultMode: 288
