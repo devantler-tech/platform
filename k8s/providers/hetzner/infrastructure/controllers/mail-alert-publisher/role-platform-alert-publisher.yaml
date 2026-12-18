@@ -10,6 +10,7 @@ rules:
   - apiGroups: ["batch"]
     resources: ["cronjobs"]
     resourceNames:
+      - cnpg-backup-alert
       - cnpg-degraded-alert
       - cronjob-failure-alert
       - crossplane-provider-unhealthy-alert

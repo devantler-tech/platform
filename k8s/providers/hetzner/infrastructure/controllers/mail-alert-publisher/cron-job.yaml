@@ -88,6 +88,7 @@ spec:
                 # two of its periods plus 15 minutes is itself a finding.
                 - name: DETECTORS
                   value: >-
+                    cnpg-backup-alert:cnpg-backup:173700
                     cnpg-degraded-alert:cnpg-degraded:4500
                     cronjob-failure-alert:cronjob-failure:2700
                     crossplane-provider-unhealthy-alert:crossplane-provider-unhealthy:4500

@@ -77,6 +77,7 @@ never closes an issue. Its README describes the journal and delivery guarantees.
 | Source | Route | Issue title |
 | --- | --- | --- |
 | `cnpg-degraded-alert` CronJob | `cnpg-degraded` | Database health requires investigation |
+| `cnpg-backup-alert` CronJob | `cnpg-backup` | Database base backup requires investigation |
 | `crossplane-provider-unhealthy-alert` CronJob | `crossplane-provider-unhealthy` | Crossplane provider health requires investigation |
 | `posture-staleness-alert` CronJob | `posture-staleness` | Security posture scan freshness requires attention |
 | `stranded-volume-attach-alert` CronJob | `stranded-volume-attach` | Volume attachment requires investigation |
@@ -141,11 +142,9 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   apps`) wait on their children, so a failed controller / app / HelmRelease
   surfaces here as its parent going NotReady. Sustained CNPG continuous-WAL
   archival failure is covered by the degraded-cluster check below, and the
-  nightly Velero backup result by its own daily check, also below. The
-  remaining **scheduled base-backup success/staleness** and **cert-expiry**
-  checks are not Flux resources, so they need a scan-safe synthetic check (e.g.
-  per-CronJob dead-man pings like the heartbeat below, tied to the silent vault
-  snapshot in #1970) and are still TODO.
+  nightly Velero backup result and each database's daily base backup by their
+  own daily checks, also below. The remaining **cert-expiry** check is not a Flux
+  resource, so it needs a scan-safe synthetic check of its own and is still TODO.
 - **Degraded CNPG clusters alert on their own, not via the merge-queue gate.**
   A database losing a replica used to be reported only through the gate
   described above — as a *Flux* error naming a Kustomization, 20 minutes late,
@@ -210,6 +209,36 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   cross-namespace Role is limited to `list` on `backups.velero.io` in `velero`.
   A run that cannot check also fails its Job, and the publisher treats the check
   as firing when it has not run for two days.
+- **A CloudNativePG database whose daily base backup did not complete alerts.**
+  `cnpg-degraded-alert` sees only continuous WAL archiving, which stays healthy
+  while base backups fail; the umami and coroot databases each have a failed
+  base backup on record that nothing reported (#7925). The hosting data
+  processing agreement promises a daily check that each backup completed.
+  `bases/infrastructure/controllers/coroot/cron-job-cnpg-backup-alert.yaml`
+  runs daily at 08:00 UTC, after the 03:00-03:45 base backups, and reads every
+  CNPG `Cluster` that is backed up together with its `Backup` objects. A Cluster
+  counts as backed up when it has the Barman Cloud plugin (with or without
+  `isWALArchiver`), a Barman object store or a volume snapshot configured, a
+  `ScheduledBackup`, or any `Backup`. A **hibernated** database
+  (`cnpg.io/hibernation=on`) and a **replica** database without a
+  `ScheduledBackup` of its own are not judged, so neither alerts for as long as
+  it sits idle. It alerts when the
+  newest completed backup is 26 hours old or older, when no backup has completed
+  and the database is itself 26 hours old or older, and when the newest failed
+  backup is newer than the newest completed one. A database younger than 26
+  hours is left alone so that a new tenant is not reported before its first
+  scheduled backup has had a day to run. No per-database configuration exists:
+  a new `Cluster` is covered as soon as it is backed up in any of those ways. A
+  finding fails its Job, and the `cnpg-backup` issue stays firing until a daily
+  run succeeds. Its ClusterRole is limited to `list` on `clusters`, `backups` and
+  `scheduledbackups` in `postgresql.cnpg.io`. A run that cannot check also fails
+  its Job, and the publisher treats the check as firing when it has not run for
+  two days.
+  **Tenant repositories must schedule their database base backups before 06:00
+  UTC.** The check runs at 08:00 UTC and judges the newest backup then; a backup
+  still running or not yet taken is not seen, so the previous day's result
+  decides and a late schedule reads as a missed night. The test checks only the
+  ScheduledBackups in this repository.
 - **A reconcile CronJob that keeps failing, or stops finishing, alerts.**
   `umami/umami-provision-tenants`, which rotates Umami's default admin password
   to the managed one, retries on its own 15-minute schedule, so one
@@ -227,6 +256,13 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   finished run ([the check](../operations/email-secure-defaults.md#drift-check)).
   Its grant is applied with the mail app, a layer later than the detector, so on a
   rebuild the detector's own runs fail until that app is applied (#6802).
+  The 15-minute `customer-identity/customer-identity-setup`, which keeps customer
+  sign-in configured in ZITADEL and renews the portal's and Crossplane's ZITADEL
+  tokens, uses Umami's thresholds: one failed run is absorbed, two in a row or an
+  hour without a finished run alert. Its grant is applied with its app, like the
+  mail one. A watched CronJob the detector cannot read, for example while its
+  app's grant lags a rollout, is reported in the Job log with the HTTP code,
+  next to the other watches' findings, and the run fails like any finding.
 - **A stranded volume attach alerts within about fifteen minutes.** On
   2026-07-01 one hcloud volume that stayed attached to a departed node took all
   prod delivery down for nine hours: the rescheduled `openbao-0` logged

@@ -13,7 +13,7 @@
 #
 # WHAT IT CHECKS
 #
-# KSail names every autoscaler node `<pool>-<16 hex>`, and every pool name
+# The autoscaler names every node `<pool>-<1 to 16 hex>`, and every pool name
 # starts with `autoscale-`. A node whose name starts with `autoscale-` but whose
 # `<pool>` is not in DECLARED_POOLS is stranded. DECLARED_POOLS mirrors the
 # `pools` list in `ksail.prod.yaml`; scripts/tests/test-stranded-autoscaler-node-alerter.sh

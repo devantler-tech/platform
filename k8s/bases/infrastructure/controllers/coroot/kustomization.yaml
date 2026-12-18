@@ -19,6 +19,12 @@ resources:
   - cluster-role-cnpg-degraded-alert.yaml
   - cluster-role-binding-cnpg-degraded-alert.yaml
   - cron-job-cnpg-degraded-alert.yaml
+  # Daily CNPG base-backup completion check (#7925), the databases' counterpart
+  # to the nightly Velero backup check:
+  - service-account-cnpg-backup-alert.yaml
+  - cluster-role-cnpg-backup-alert.yaml
+  - cluster-role-binding-cnpg-backup-alert.yaml
+  - cron-job-cnpg-backup-alert.yaml
   # Kubescape posture-staleness alert (one resource per file, per the naming
   # convention). Lives here rather than under controllers/kubescape/ to reuse the
   # allow-coroot CiliumNetworkPolicy's kube-apiserver egress, same as the

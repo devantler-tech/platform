@@ -1677,6 +1677,18 @@ spec:
                       *) fail "auth API: unexpected answer to the $portal_account token (HTTP $status)" ;;
                     esac
                   }
+                  # portal_pat_list: prints [{id, expires}] for every token of the account. It stops
+                  # the run unless ZITADEL returns all of them in one page of 100: this section keeps
+                  # at most a few, so more means someone else issues them.
+                  portal_pat_list() {
+                    local response
+                    response=$(api_org=$customers_org_id api POST "/management/v1/users/$portal_account_id/pats/_search" '{"query":{"limit":100}}') ||
+                      fail "cannot list the $portal_account tokens"
+                    jq -ce '(.result // []) as $rows |
+                      if ((.details.totalResult // "0") | tonumber) != ($rows | length) then error("incomplete token list") else . end |
+                      [$rows[] | {id, expires: (.expirationDate // "9999-12-31T23:59:59Z" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)}]
+                    ' <<<"$response" || fail "cannot prove the list of $portal_account tokens is complete"
+                  }
                   stored_portal_token=$(secret_json "$portal_token_secret" | jq -r '.data.token // "" | @base64d')
                   stored_portal_token_id=$(secret_json "$portal_token_secret" | jq -r '.data["token-id"] // "" | @base64d')
                   portal_reissue=
@@ -1693,8 +1705,7 @@ spec:
                     # is unknown). The token it replaces stays valid until it expires on its own,
                     # so the portal keeps working while the new one reaches OpenBao. A token that
                     # outlives 90 days was not issued here and stops the run.
-                    portal_pats=$(api_org=$customers_org_id api POST "/management/v1/users/$portal_account_id/pats/_search" '{}' |
-                      jq -c '[.result // [] | .[] | {id, expires: (.expirationDate // "9999-12-31T23:59:59Z" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)}]')
+                    portal_pats=$(portal_pat_list)
                     portal_longest=$(jq -r 'if length == 0 then 0 else (map(.expires) | max) - now | . / 86400 | floor end' <<<"$portal_pats")
                     ((portal_longest <= 90)) || fail "$portal_account has a token valid for more than 90 days; remove it on purpose"
                     portal_token_days=$(jq -r --arg id "$stored_portal_token_id" \
@@ -1710,9 +1721,8 @@ spec:
                     # A missing or refused token serves no one, so the account's tokens go first.
                     # A renewal keeps them until they expire.
                     if [[ -n $portal_clear ]]; then
-                      portal_tokens=$(api_org=$customers_org_id api POST "/management/v1/users/$portal_account_id/pats/_search" '{}' |
-                        jq -r '.result // [] | .[].id')
-                      for portal_token_id in $portal_tokens; do
+                      portal_pats=$(portal_pat_list)
+                      for portal_token_id in $(jq -r '.[].id' <<<"$portal_pats"); do
                         api_org=$customers_org_id api DELETE "/management/v1/users/$portal_account_id/pats/$portal_token_id" >/dev/null
                       done
                     fi
@@ -1946,7 +1956,13 @@ spec:
                       for crossplane_token_id in $(jq -r '.[].id' <<<"$crossplane_pats"); do
                         mgmt DELETE "/management/v1/users/$crossplane_account_id/pats/$crossplane_token_id" >/dev/null
                       done
-                      crossplane_pats=$(crossplane_pat_list)
+                      # ZITADEL's token list catches up with a revocation a moment later, so a list
+                      # read straight after the deletes can still show them. Wait up to 20 seconds.
+                      for attempt in 1 2 3 4 5 6 7 8 9 10; do
+                        crossplane_pats=$(crossplane_pat_list)
+                        [[ $crossplane_pats == '[]' ]] && break
+                        sleep 2
+                      done
                       [[ $crossplane_pats == '[]' ]] || fail "the $crossplane_account tokens were not all revoked"
                     fi
                     mgmt POST "/management/v1/users/$crossplane_account_id/pats" \

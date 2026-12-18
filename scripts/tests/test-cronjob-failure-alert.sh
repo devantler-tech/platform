@@ -56,11 +56,12 @@ env_value() { yq eval "${container_path}.env[] | select(.name == \"$1\") | .valu
   fail 'binding must grant only the detector ServiceAccount'
 pass 'RBAC is get on the one watched CronJob and list on Jobs in umami'
 
-# velero-backup-result-alert fails its own Job on a finding, and the platform
-# alert publisher reads that CronJob's last run and staleness directly, so a
-# watch here would open a second issue for the same incident (#4683).
-[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000' ] ||
-  fail 'watch list must be the Umami and Kubescape reconcile loops, the stranded-node sensor and the mail drift check, and not the Velero backup result check'
+# velero-backup-result-alert and cnpg-backup-alert fail their own Job on a
+# finding, and the platform alert publisher reads those CronJobs' last run and
+# staleness directly, so a watch here would open a second issue for the same
+# incident (#4683).
+[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 customer-identity/customer-identity-setup:2:3600' ] ||
+  fail 'watch list must be the Umami and Kubescape reconcile loops, the stranded-node sensor, the mail drift check and the ZITADEL setup, and not the Velero or CNPG backup checks'
 [ "$(yq eval '.metadata.namespace' "$kubescape_role")" = kubescape ] || fail 'Kubescape Role must be namespaced to kubescape'
 [ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$kubescape_role")" = kubescape-hostdata-cleanup ] ||
   fail 'the Kubescape CronJob grant must name only the host-data cleanup'
@@ -104,13 +105,32 @@ mail_binding="${mail_dir}/role-binding-cronjob-failure-alert.yaml"
   fail 'mail binding must grant only the detector ServiceAccount'
 pass 'the mail drift check has the same narrow read-only alert grant'
 
+# The ZITADEL setup grant is owned by its app, like the mail one.
+identity_dir="${root_dir}/k8s/bases/apps/customer-identity"
+identity_role="${identity_dir}/role-cronjob-failure-alert.yaml"
+identity_binding="${identity_dir}/role-binding-cronjob-failure-alert.yaml"
+[ "$(yq eval '.metadata.namespace + "/" + .metadata.name' "$identity_role")" = customer-identity/cronjob-failure-alert ] ||
+  fail 'ZITADEL setup Role must be namespaced to customer-identity'
+[ "$(yq eval -o=json -I=0 '.rules' "$identity_role")" = '[{"apiGroups":["batch"],"resources":["cronjobs"],"resourceNames":["customer-identity-setup"],"verbs":["get"]},{"apiGroups":["batch"],"resources":["jobs"],"verbs":["list"]}]' ] ||
+  fail 'the ZITADEL setup grant must be get on the setup CronJob and list on Jobs'
+[ "$(yq eval '.metadata.namespace + "/" + .roleRef.kind + "/" + .roleRef.name' "$identity_binding")" = customer-identity/Role/cronjob-failure-alert ] ||
+  fail 'ZITADEL setup binding must reference the namespaced Role'
+[ "$(yq eval '[.subjects[] | .kind + "/" + .namespace + "/" + .name] | join(",")' "$identity_binding")" = ServiceAccount/observability/cronjob-failure-alert ] ||
+  fail 'ZITADEL setup binding must grant only the detector ServiceAccount'
+pass 'the ZITADEL setup has the same narrow read-only alert grant'
+
 # Every watched namespace must carry its own grant, or the check fails at 403.
 for target in $(env_value WATCH); do
   target=${target%%:*}
   ns=${target%%/*}
-  if [ "$ns" = private-mail ]; then
+  app_dir=
+  case "$ns" in
+    private-mail) app_dir=$mail_dir ;;
+    customer-identity) app_dir=$identity_dir ;;
+  esac
+  if [ -n "$app_dir" ]; then
     for resource in role role-binding; do
-      grep -Fqx "  - ${resource}-cronjob-failure-alert.yaml" "${mail_dir}/kustomization.yaml" ||
+      grep -Fqx "  - ${resource}-cronjob-failure-alert.yaml" "${app_dir}/kustomization.yaml" ||
         fail "watched namespace ${ns} has no ${resource} in its app"
     done
     continue
@@ -202,8 +222,14 @@ if [ -n "$out" ] && [ -n "$url" ]; then
   case "$url" in
     */apis/batch/v1/namespaces/umami/cronjobs/umami-provision-tenants) key=cronjob ;;
     */apis/batch/v1/namespaces/umami/jobs) key=jobs ;;
-    */apis/batch/v1/namespaces/kubescape/cronjobs/kubescape-hostdata-cleanup) key=cronjob ;;
-    */apis/batch/v1/namespaces/kubescape/jobs) key=jobs ;;
+    */apis/batch/v1/namespaces/kubescape/cronjobs/kubescape-hostdata-cleanup)
+      key=cronjob
+      [ -f "${dir}/ks-cronjob.code" ] && key=ks-cronjob
+      ;;
+    */apis/batch/v1/namespaces/kubescape/jobs)
+      key=jobs
+      [ -f "${dir}/ks-jobs.code" ] && key=ks-jobs
+      ;;
     *) printf '%s\n' "unexpected URL $url" >>"${dir}/unexpected.log"; exit 93 ;;
   esac
   cp "${dir}/${key}.body" "$out"
@@ -275,6 +301,24 @@ expect_error() { # dir label stderr-needle
     if grep -Fq 'ALERT_STATE=' "${dir}/stdout"; then fail "${label} [${shell}] reported a finding instead of failing"; fi
     [ ! -f "${dir}/delivered" ] || fail "${label} [${shell}] attempted a webhook delivery"
     grep -Fq -- "$needle" "${dir}/stderr" || fail "${label} [${shell}] did not report '${needle}': $(cat "${dir}/stderr")"
+  done
+  pass "$label"
+}
+# An unreadable target is a finding like any other, so the run fails with the
+# firing line; its read error is also written to stderr.
+expect_alert_and_error() { # dir label stderr-needle log-needle...
+  local dir=$1 label=$2 err=$3 shell
+  shift 3
+  for shell in "${shells[@]}"; do
+    if run_scenario "$dir" "$shell"; then fail "${label} [${shell}] reported success"; fi
+    grep -Fxq 'ALERT_STATE=firing' "${dir}/stdout" ||
+      fail "${label} [${shell}] did not print ALERT_STATE=firing: $(cat "${dir}/stderr")"
+    [ ! -f "${dir}/delivered" ] || fail "${label} [${shell}] attempted a webhook delivery"
+    grep -Fq -- "$err" "${dir}/stderr" || fail "${label} [${shell}] did not report '${err}': $(cat "${dir}/stderr")"
+    local needle
+    for needle in "$@"; do
+      grep -Fq -- "$needle" "${dir}/stdout" || fail "${label} [${shell}] the Job log does not name '${needle}'"
+    done
   done
   pass "$label"
 }
@@ -376,10 +420,22 @@ expect_firing "$dir" 'a suspended CronJob with no recent run alerts like any sta
 # Silent-zero guards: a broken read fails the Job instead of reporting health.
 dir="$(setup_scenario cronjob-403)"
 printf 403 >"${dir}/cronjob.code"
-expect_error "$dir" 'a forbidden CronJob read fails loudly' 'HTTP 403 reading CronJob'
+expect_alert_and_error "$dir" 'a forbidden CronJob read is alerted, then fails the run' 'HTTP 403 reading CronJob' \
+  'umami/umami-provision-tenants' 'cannot read this CronJob (HTTP 403)'
 dir="$(setup_scenario jobs-403)"
 printf 403 >"${dir}/jobs.code"
-expect_error "$dir" 'a forbidden Job list fails loudly' 'HTTP 403 listing Jobs'
+expect_alert_and_error "$dir" 'a forbidden Job list is alerted, then fails the run' 'HTTP 403 listing Jobs' \
+  'umami/umami-provision-tenants' 'cannot list its Jobs (HTTP 403)'
+# One unreadable target must not drop another target's finding from the digest.
+dir="$(setup_scenario one-forbidden-one-failing)"
+printf 403 >"${dir}/cronjob.code"
+printf 200 >"${dir}/ks-cronjob.code"
+cronjob 8640000 >"${dir}/ks-cronjob.body"
+printf 200 >"${dir}/ks-jobs.code"
+job cleanup-failed Failed 60 kubescape-hostdata-cleanup | job_list >"${dir}/ks-jobs.body"
+WATCH_OVERRIDE='umami/umami-provision-tenants kubescape/kubescape-hostdata-cleanup:1:93600' \
+  expect_alert_and_error "$dir" "an unreadable target keeps another target's finding in the digest" 'HTTP 403 reading CronJob' \
+  'cannot read this CronJob (HTTP 403)' 'kubescape/kubescape-hostdata-cleanup' 'the last 1 runs all failed' cleanup-failed
 dir="$(setup_scenario jobs-shape)"
 printf '{"kind":"JobList","items":{}}' >"${dir}/jobs.body"
 expect_error "$dir" 'a malformed Job list fails loudly' 'unexpected Job-list response shape'
