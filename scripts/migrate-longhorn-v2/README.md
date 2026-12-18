@@ -607,8 +607,9 @@ it. Its separate journal binds the original node UID, provider and hardware iden
 encrypted partition UUID, and native storage commitments. It requires unregistered, fenced
 Longhorn storage with no placed replicas, complete native parent-directory and block-resource
 inventories, and no allocated raw partition. Only the recognized engine, metadata, log and
-socket cache directories may remain; a replica entry, backing images, any file, unknown entry,
-incomplete read or changed identity holds the run. The original encrypted partition is checked
+socket cache directories, and the V2 instance manager's `instance-manager` state directory
+(its SPDK CPU-isolation mask), may remain; a replica entry, backing images, any file, unknown
+entry, incomplete read or changed identity holds the run. The original encrypted partition is checked
 before each parent listing. A missing replica-path error is never interpreted as empty storage.
 An allocation in `failed` state qualifies only when its previous phase was `waiting` or
 `missing`, its type is a partition, every allocation size, location and identity field is
