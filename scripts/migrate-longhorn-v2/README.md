@@ -432,7 +432,7 @@ requires two intact peer copies before scheduling and full redundancy afterward.
 For a confirmed allocation shortfall, `reboot-host-for-hugepages` selects exactly one
 permanent worker with `reboot-longhorn-v2-host-<worker>`. It requires the loaded
 reservation, unused native huge pages, disabled V2, the complete fixed migration roster, all V1
-volumes fully redundant, and all seven database clusters healthy. It records the
+volumes fully redundant, and every reviewed database cluster healthy. It records the
 original node, hardware, boot, encrypted EPHEMERAL partition, storage disks and
 database identities before an owned cordon and an eviction-based application drain.
 The live `block-if-contains-last-replica` policy and target V1 instance-manager
@@ -450,13 +450,19 @@ reboot intent. The single reboot request has no reset or disk-wipe selector.
 An unfinished or unreadable peer journal, another worker's cordon, or lost proof
 of a peer's recorded recovery prevents starting the next worker.
 
-New version-3 journals bind all seven production PostgreSQL clusters and their
-full declared replica counts, including the two-instance identity and portal
-databases. Every cluster must recover before a reboot. Version-1 and version-2
-journals remain readable with their original three-owner and five-owner scopes.
+New version-5 journals bind all nine production PostgreSQL clusters, including the
+Testkube database. Each must run the member count of a reviewed state: its steady
+profile, its V2 standby transition, the Substrate and KAgent streaming standby
+stage, or the portal database's documented one-member reduction. A test binds
+that roster to the declared manifests, so a change that adds a database or moves
+its member count updates this profile in the same pull request. Every cluster
+must recover before a reboot. Version-1 to version-4 journals remain readable
+with their original scopes.
 A record that has yet to request a reboot must freshly bind the current roster
 before moving the worker, preserving each original identity. Post-request
-recovery retains the original receipt's scope.
+recovery retains the original receipt's identities, but every read still requires
+the complete current roster: an older record cannot recover while a reviewed
+database is missing.
 
 Recovery never repeats an uncertain reboot. It requires a changed boot with the
 same node, hardware, OS, encrypted partition, registered disks and database system
