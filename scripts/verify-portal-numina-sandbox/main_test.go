@@ -8,7 +8,10 @@ import (
 	"testing"
 )
 
-const fixtureKey = "sandbox-fixture-key-0123456789"
+const (
+	fixtureKey     = "sandbox-fixture-key-0123456789"
+	fixtureCompany = "00000000-0000-4000-8000-000000000000"
+)
 
 func secretJSON(owner, apiVersion string, data map[string]string) []byte {
 	var fields []string
@@ -20,20 +23,22 @@ func secretJSON(owner, apiVersion string, data map[string]string) []byte {
 }
 
 func TestDecodeKeyAcceptsOnlyTheOwnedSingleKey(t *testing.T) {
-	key, err := decodeKey(secretJSON("uid-1", "external-secrets.io/v1", map[string]string{"api-key": fixtureKey}), "uid-1")
-	if err != nil || string(key) != fixtureKey {
+	key, company, err := decodeKey(secretJSON("uid-1", "external-secrets.io/v1", map[string]string{"api-key": fixtureKey, "company-id": fixtureCompany}), "uid-1")
+	if err != nil || string(key) != fixtureKey || company != fixtureCompany {
 		t.Fatalf("owned single key refused: %v", err)
 	}
 	for name, data := range map[string][]byte{
-		"other owner": secretJSON("uid-2", "external-secrets.io/v1", map[string]string{"api-key": fixtureKey}),
-		"other api":   secretJSON("uid-1", "external-secrets.io/v1beta1", map[string]string{"api-key": fixtureKey}),
-		"extra key":   secretJSON("uid-1", "external-secrets.io/v1", map[string]string{"api-key": fixtureKey, "other": "x"}),
-		"short key":   secretJSON("uid-1", "external-secrets.io/v1", map[string]string{"api-key": "short"}),
-		"whitespace":  secretJSON("uid-1", "external-secrets.io/v1", map[string]string{"api-key": fixtureKey + "\n"}),
-		"wrong name":  secretJSON("uid-1", "external-secrets.io/v1", map[string]string{"token": fixtureKey}),
+		"other owner": secretJSON("uid-2", "external-secrets.io/v1", map[string]string{"api-key": fixtureKey, "company-id": fixtureCompany}),
+		"other api":   secretJSON("uid-1", "external-secrets.io/v1beta1", map[string]string{"api-key": fixtureKey, "company-id": fixtureCompany}),
+		"extra key":   secretJSON("uid-1", "external-secrets.io/v1", map[string]string{"api-key": fixtureKey, "company-id": fixtureCompany, "other": "x"}),
+		"short key":   secretJSON("uid-1", "external-secrets.io/v1", map[string]string{"api-key": "short", "company-id": fixtureCompany}),
+		"whitespace":  secretJSON("uid-1", "external-secrets.io/v1", map[string]string{"api-key": fixtureKey + "\n", "company-id": fixtureCompany}),
+		"wrong name":  secretJSON("uid-1", "external-secrets.io/v1", map[string]string{"token": fixtureKey, "company-id": fixtureCompany}),
+		"no company":  secretJSON("uid-1", "external-secrets.io/v1", map[string]string{"api-key": fixtureKey}),
+		"bad company": secretJSON("uid-1", "external-secrets.io/v1", map[string]string{"api-key": fixtureKey, "company-id": "not-a-uuid"}),
 		"not json":    []byte("{"),
 	} {
-		if _, err := decodeKey(data, "uid-1"); err == nil {
+		if _, _, err := decodeKey(data, "uid-1"); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

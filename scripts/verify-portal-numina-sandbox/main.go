@@ -35,6 +35,7 @@ const (
 	workflowRef = "devantler-tech/platform/.github/workflows/verify-portal-numina-sandbox.yaml@refs/heads/main"
 	projection  = "portal-numina-sandbox"
 	keyName     = "api-key"
+	companyName = "company-id"
 	namespace   = "business-site-dev"
 	testName    = "TestSandboxInvoicePath"
 	binary      = "numina-sandbox.test"
@@ -51,7 +52,7 @@ func main() {
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 	defer cancel()
-	note, err := verify(ctx, os.Args[1:])
+	note, err := verify(ctx)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -60,7 +61,7 @@ func main() {
 	fmt.Println(note)
 }
 
-func verify(ctx context.Context, args []string) (string, error) {
+func verify(ctx context.Context) (string, error) {
 	runID := os.Getenv("GITHUB_RUN_ID")
 	kubeconfig := os.Getenv("KUBECONFIG")
 	if os.Getenv("GITHUB_WORKFLOW_REF") != workflowRef || os.Getenv("GITHUB_RUN_ATTEMPT") != "1" ||
@@ -68,10 +69,6 @@ func verify(ctx context.Context, args []string) (string, error) {
 		kubeconfig == "" || !runIDPattern.MatchString(runID) {
 		return "", errors.New("requires the protected first-attempt sandbox workflow")
 	}
-	if len(args) != 1 || !companyPattern.MatchString(args[0]) {
-		return "", errors.New("requires the sandbox company ID from the NUMINA_SANDBOX_COMPANY_ID repository variable")
-	}
-	company := args[0]
 	if err := verifyCandidate(ctx); err != nil {
 		return "", err
 	}
@@ -100,7 +97,7 @@ func verify(ctx context.Context, args []string) (string, error) {
 	if err := verifyCandidate(ctx); err != nil {
 		return "", err
 	}
-	key, err := projectedKey(ctx, kubeconfig)
+	key, company, err := projectedKey(ctx, kubeconfig)
 	if err != nil {
 		return "", err
 	}
@@ -307,7 +304,7 @@ func command(ctx context.Context, dir string, stdin io.Reader, executable string
 	return cmd.Output()
 }
 
-func projectedKey(ctx context.Context, kubeconfig string) ([]byte, error) {
+func projectedKey(ctx context.Context, kubeconfig string) ([]byte, string, error) {
 	read := func(kind, name string) ([]byte, error) {
 		return command(ctx, "", nil, "kubectl", "--kubeconfig", kubeconfig, "--context", "admin@prod",
 			"--request-timeout", "12s", "--namespace", namespace, "get", kind, name, "--output", "json")
@@ -327,7 +324,7 @@ func projectedKey(ctx context.Context, kubeconfig string) ([]byte, error) {
 	if err != nil || json.Unmarshal(result, &external) != nil || external.Metadata.UID == "" ||
 		external.Metadata.Generation < 1 || external.Status.Binding.Name != projection ||
 		!strings.HasPrefix(external.Status.SyncedResourceVersion, strconv.FormatInt(external.Metadata.Generation, 10)+"-") {
-		return nil, errors.New("expected Numina sandbox projection is unavailable")
+		return nil, "", errors.New("expected Numina sandbox projection is unavailable")
 	}
 	ready := false
 	for _, status := range external.Status.Conditions {
@@ -336,17 +333,17 @@ func projectedKey(ctx context.Context, kubeconfig string) ([]byte, error) {
 		}
 	}
 	if !ready {
-		return nil, errors.New("sandbox credential is waiting for synchronization")
+		return nil, "", errors.New("sandbox credential is waiting for synchronization")
 	}
 	result, err = read("secret", projection)
 	defer clear(result)
 	if err != nil {
-		return nil, errors.New("sandbox projection cannot be read")
+		return nil, "", errors.New("sandbox projection cannot be read")
 	}
 	return decodeKey(result, external.Metadata.UID)
 }
 
-func decodeKey(data []byte, owner string) ([]byte, error) {
+func decodeKey(data []byte, owner string) ([]byte, string, error) {
 	var secret struct {
 		Metadata struct {
 			OwnerReferences []struct {
@@ -357,17 +354,18 @@ func decodeKey(data []byte, owner string) ([]byte, error) {
 		Data map[string][]byte
 	}
 	if json.Unmarshal(data, &secret) != nil {
-		return nil, errors.New("sandbox projection could not be decoded")
+		return nil, "", errors.New("sandbox projection could not be decoded")
 	}
 	key := secret.Data[keyName]
+	company := string(secret.Data[companyName])
 	references := secret.Metadata.OwnerReferences
 	if len(references) != 1 || references[0].APIVersion != "external-secrets.io/v1" ||
 		references[0].Kind != "ExternalSecret" || references[0].Name != projection ||
-		!references[0].Controller || references[0].UID != owner || len(secret.Data) != 1 || !keyPattern.Match(key) {
+		!references[0].Controller || references[0].UID != owner || len(secret.Data) != 2 || !keyPattern.Match(key) || !companyPattern.MatchString(company) {
 		for _, value := range secret.Data {
 			clear(value)
 		}
-		return nil, errors.New("sandbox projection did not match its owner and single API key")
+		return nil, "", errors.New("sandbox projection did not match its owner, API key and sandbox company ID")
 	}
-	return key, nil
+	return key, company, nil
 }

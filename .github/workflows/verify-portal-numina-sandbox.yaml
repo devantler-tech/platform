@@ -24,6 +24,4 @@ jobs:
       operation: verify-portal-numina-sandbox
       confirm: ${{ inputs.confirm }}
       program: scripts/verify-portal-numina-sandbox
-      # The sandbox company's ID, kept out of the public source.
-      args: ${{ vars.NUMINA_SANDBOX_COMPANY_ID }}
       timeout-minutes: 12
