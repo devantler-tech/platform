@@ -401,10 +401,8 @@ inside the cluster.
 
 The Slack incoming-webhook every route used until #4683 is retired: the Slack
 subscription is gone and nothing reads `alertmanager_webhook_url`. It is removed
-from the local `bootstrap/secret.enc.yaml`. The prod file is encrypted only to the
-maintainer's key, so its copy is removed with
-`sops unset k8s/clusters/prod/bootstrap/secret.enc.yaml '["stringData"]["alertmanager_webhook_url"]'`.
-No OpenBao path in this repository references it.
+from both the local and the prod `bootstrap/secret.enc.yaml`, and no OpenBao path
+in this repository references it.
 
 The heartbeat needs no SOPS value: its ping URL comes from the Healthchecks
 provider (see [Dead-man's-switch](#dead-mans-switch-off-cluster-heartbeat)).
