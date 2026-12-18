@@ -20,6 +20,20 @@ type StorageRootReport struct {
 	ReplicaEntryPresent, ReplicaDirectoryPresent                                                      bool
 	EngineBinariesPresent, MetadataPresent, LogsPresent, BackingImagesPresent, SocketDirectoryPresent bool
 	Digest                                                                                            string
+	// Unexpected names the children that are not a known cache directory, for a
+	// refusal message only: it is never serialized or digested.
+	Unexpected []string `json:"-"`
+}
+
+// printableEntryName keeps a short, plain child name and withholds any other.
+func printableEntryName(name string) string {
+	if len(name) == 0 || len(name) > 64 {
+		return "<withheld>"
+	}
+	if strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != "" {
+		return "<withheld>"
+	}
+	return name
 }
 
 // ListStorageRoot lists the immediate children of StorageRoot.
@@ -44,6 +58,9 @@ func AnalyzeStorageRoot(listing Listing) (StorageRootReport, error) {
 			report.Directories++
 		} else {
 			report.Files++
+		}
+		if !entry.IsDir || !slices.Contains([]string{"engine-binaries", "metadata", "logs", "unix-domain-socket"}, entry.Name) {
+			report.Unexpected = append(report.Unexpected, printableEntryName(entry.Name))
 		}
 		switch entry.Name {
 		case "replicas":

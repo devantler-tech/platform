@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
 
@@ -75,5 +76,37 @@ func TestNativeFailureCodesRemainClosedAndNeverExposeProviderText(t *testing.T) 
 	}
 	if FailureCode(errors.New("not-found private-path")) != "unknown" {
 		t.Fatal("provider-controlled error text selected a diagnostic class")
+	}
+}
+
+// A refusal must name what the storage root holds besides its unused cache
+// directories, yet the report's serialized and digested form must not change.
+func TestStorageRootNamesUnexpectedChildrenOnlyOutsideItsSerializedForm(t *testing.T) {
+	long := strings.Repeat("x", 65)
+	dir := uint32(os.ModeDir | 0o755)
+	listing := Listing{Complete: true, Entries: []Entry{{Name: ".", Mode: dir, IsDir: true}, {Name: "engine-binaries", Mode: dir, IsDir: true},
+		{Name: "metadata", Mode: dir, IsDir: true}, {Name: "unix-domain-socket", Mode: dir, IsDir: true}, {Name: "logs", Mode: 0o600},
+		{Name: ".lock", Mode: dir, IsDir: true}, {Name: "longhorn-disk.cfg", Mode: 0o600}, {Name: "a b", Mode: 0o600}, {Name: long, Mode: dir, IsDir: true}}}
+	report, err := AnalyzeStorageRoot(listing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".lock", "<withheld>", "logs", "longhorn-disk.cfg", "<withheld>"}
+	if strings.Join(report.Unexpected, "|") != strings.Join(want, "|") {
+		t.Fatalf("unexpected children were %q, want %q", report.Unexpected, want)
+	}
+	encoded, err := json.Marshal(report)
+	if err != nil || strings.Contains(string(encoded), "longhorn-disk.cfg") || strings.Contains(string(encoded), ".lock") ||
+		strings.Contains(string(encoded), "Unexpected") {
+		t.Fatal("the refusal names reached the serialized report")
+	}
+	plain := report
+	plain.Unexpected = nil
+	if again, _ := json.Marshal(plain); string(again) != string(encoded) {
+		t.Fatal("the names changed the serialized report")
+	}
+	listing.Entries = []Entry{{Name: ".", Mode: dir, IsDir: true}, {Name: "engine-binaries", Mode: dir, IsDir: true}, {Name: "logs", Mode: dir, IsDir: true}}
+	if report, err = AnalyzeStorageRoot(listing); err != nil || len(report.Unexpected) != 0 {
+		t.Fatal("known cache directories were named as unexpected:", report.Unexpected, err)
 	}
 }
