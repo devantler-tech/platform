@@ -22,6 +22,9 @@ kind: CronJob
 metadata:
   name: alert-publisher-heartbeat
   namespace: healthchecks
+  annotations:
+    # The script is shell, not a Flux template: this layer substitutes ${…}.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
 spec:
   schedule: "*/5 * * * *"
   timeZone: Etc/UTC
@@ -98,8 +101,13 @@ spec:
                       | select(.kind == "CronJob" and .metadata.name == "mail-alert-publisher" and $t != null)
                       | ($now - $t | floor) | select(. >= -300) | if . < 0 then 0 else . end') || age=''
                   case "$age" in '' | *[!0-9]*) age='' ;; esac
-                  if [ -z "$age" ] || [ "$age" -gt 1500 ]; then
-                    echo "The publisher has not succeeded in the last 25 minutes (${age:-status unread}): no ping."
+                  # Flux substitutes braced variables in this layer, so none is braced.
+                  if [ -z "$age" ]; then
+                    echo "The publisher's last success could not be read: no ping."
+                    exit 0
+                  fi
+                  if [ "$age" -gt 1500 ]; then
+                    echo "The publisher last succeeded $age seconds ago, over 25 minutes: no ping."
                     exit 0
                   fi
                   # The URL goes in on stdin, never in /proc/<pid>/cmdline.
@@ -107,7 +115,7 @@ spec:
                     curl --silent --fail --max-time 10 --output /dev/null \
                       --retry 3 --retry-delay 2 --retry-all-errors --retry-connrefused \
                       --config - || true
-                  echo "The publisher succeeded ${age}s ago: pinged."
+                  echo "The publisher succeeded $age seconds ago: pinged."
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
