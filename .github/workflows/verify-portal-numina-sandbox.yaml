@@ -1,0 +1,29 @@
+---
+name: Verify Portal Numina Sandbox
+
+"on":
+  # checkov:skip=CKV_GHA_7: The existing production interlock checks the typed confirmation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: verify-portal-numina-sandbox"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  exercise:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: verify-portal-numina-sandbox
+      confirm: ${{ inputs.confirm }}
+      program: scripts/verify-portal-numina-sandbox
+      # The sandbox company's ID, kept out of the public source.
+      args: ${{ vars.NUMINA_SANDBOX_COMPANY_ID }}
+      timeout-minutes: 12
