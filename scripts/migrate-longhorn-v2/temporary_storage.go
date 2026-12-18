@@ -112,7 +112,10 @@ func verifyTemporaryPartition(statuses, discovered cosiresource.List, ephemeralU
 			}
 		}
 	}
-	if original == nil || original.Phase != block.VolumePhaseReady || original.Type != block.VolumeTypePartition || original.UUID != ephemeralUUID ||
+	// A staged replacement may still be on the boot that created EPHEMERAL, so
+	// Talos has not recorded its UUID; its discovered partition must carry it.
+	if original == nil || original.Phase != block.VolumePhaseReady || original.Type != block.VolumeTypePartition ||
+		original.UUID != ephemeralUUID && (!stagedRaw || original.UUID != "") ||
 		original.Location == "" || original.ParentLocation == "" || !strings.HasPrefix(original.MountLocation, "/dev/dm-") ||
 		original.EncryptionProvider != block.EncryptionProviderLUKS2 || !original.EncryptionLockedToState ||
 		len(original.ConfiguredEncryptionKeys) != 1 || original.ConfiguredEncryptionKeys[0] != "nodeID" || original.Size < 136<<30 {
@@ -142,7 +145,8 @@ func verifyTemporaryPartition(statuses, discovered cosiresource.List, ephemeralU
 			return errInventory
 		}
 		if spec.PartitionLabel == "EPHEMERAL" {
-			if found || spec.DevPath != original.Location || spec.ParentDevPath != original.ParentLocation || spec.Size != original.Size || spec.PartitionUUID == "" {
+			if found || spec.DevPath != original.Location || spec.ParentDevPath != original.ParentLocation || spec.Size != original.Size || spec.PartitionUUID == "" ||
+				original.UUID == "" && (spec.UUID == "" || !strings.EqualFold(spec.UUID, ephemeralUUID)) {
 				return errInventory
 			}
 			found = true

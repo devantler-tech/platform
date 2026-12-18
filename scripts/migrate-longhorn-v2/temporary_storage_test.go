@@ -348,3 +348,40 @@ func TestStagedTemporaryReaderReadsFilesOnlyAfterTheStagedProof(t *testing.T) {
 		}
 	}
 }
+
+func TestStagedTemporaryPartitionBindsAnUnlocatedEphemeralByItsLuksIdentity(t *testing.T) {
+	unlocated := func() (cosiresource.List, cosiresource.List, string) {
+		s, d, uuid := stagedPartitionFixture()
+		s.Items[0].(*block.VolumeStatus).TypedSpec().UUID = ""
+		d.Items[0].(*block.DiscoveredVolume).TypedSpec().UUID = strings.ToUpper(uuid)
+		return s, d, uuid
+	}
+	s, d, uuid := unlocated()
+	if err := verifyTemporaryPartition(s, d, uuid, true); err != nil {
+		t.Fatal("the staged replacement's unlocated EPHEMERAL was rejected:", err)
+	}
+	ordinary, ordinaryDiscovered, ordinaryUUID := temporaryPartitionFixture()
+	if verifyTemporaryPartition(ordinary, ordinaryDiscovered, ordinaryUUID, false) != nil {
+		t.Fatal("the ordinary fixture no longer passes the ordinary proof")
+	}
+	ordinary.Items[0].(*block.VolumeStatus).TypedSpec().UUID = ""
+	ordinaryDiscovered.Items[0].(*block.DiscoveredVolume).TypedSpec().UUID = ordinaryUUID
+	if verifyTemporaryPartition(ordinary, ordinaryDiscovered, ordinaryUUID, false) == nil {
+		t.Fatal("an ordinary preparation accepted an EPHEMERAL without a recorded UUID")
+	}
+	for name, mutate := range map[string]func(*cosiresource.List){
+		"another LUKS identity": func(d *cosiresource.List) {
+			d.Items[0].(*block.DiscoveredVolume).TypedSpec().UUID = "another-container"
+		},
+		"no discovered identity": func(d *cosiresource.List) { d.Items[0].(*block.DiscoveredVolume).TypedSpec().UUID = "" },
+	} {
+		s, d, uuid := unlocated()
+		mutate(&d)
+		if verifyTemporaryPartition(s, d, uuid, true) == nil {
+			t.Fatalf("%s: an unlocated EPHEMERAL was accepted without its recorded identity", name)
+		}
+	}
+	if s, d, _ := unlocated(); verifyTemporaryPartition(s, d, "", true) == nil {
+		t.Fatal("a staged preparation accepted a journal without an EPHEMERAL identity")
+	}
+}
