@@ -688,6 +688,7 @@ jobs:
               - 'scripts/tests/test-velero-backup-result-alert.sh'
               - 'scripts/tests/test-cnpg-backup-alert.sh'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
+              - 'scripts/tests/test-umami-retention.sh'
               # That test also asserts the alerting runbook points at the alert's
               # manifest, so a runbook-only edit must still run it.
               - 'docs/dr/alerting.md'
@@ -2963,6 +2964,17 @@ jobs:
         run: |
           shellcheck scripts/tests/test-cronjob-failure-alert.sh
           bash scripts/tests/test-cronjob-failure-alert.sh
+
+      - name: 🧹 Validate the Umami visitor-statistics retention job
+        if: needs.changes.outputs.k8s == 'true'
+        # Starts a disposable PostgreSQL (preinstalled on the runner), seeds
+        # fictional visitor rows 13 and 11 months old, and runs the manifest's
+        # real grant and retention scripts: old rows gone, new rows and definition
+        # tables kept, dry run deletes nothing, least-privilege login, plus a
+        # negative control (a cutoff of 0 months) that must fail (#7915).
+        run: |
+          shellcheck scripts/tests/test-umami-retention.sh
+          bash scripts/tests/test-umami-retention.sh
 
       - name: 💾 Validate Velero data-mover resources
         if: needs.changes.outputs.k8s == 'true'

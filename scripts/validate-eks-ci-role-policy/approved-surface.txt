@@ -336,7 +336,7 @@ rbac.authorization.k8s.io/v1|Role|openbao|vault-config 37b5f51d7b93004e260491347
 
 rbac.authorization.k8s.io/v1|Role|private-mail|cronjob-failure-alert b3aec38eeea39bda0907a6f9e8e94443594bc0cb812bb9ea975721e3f5c7aeed
 
-rbac.authorization.k8s.io/v1|Role|umami|cronjob-failure-alert 8215bddf80a876380901d2d6f53302dbe0145072c7839cd0cfd86be60d27367d
+rbac.authorization.k8s.io/v1|Role|umami|cronjob-failure-alert bcdd744e7eaa85fbb7f5fad4e6485ec50ec38b8a143884c58c19ba67880bc96e
 
 rbac.authorization.k8s.io/v1|Role|umami|kyverno:background-controller:mutate-umami-primary 08600aa53b2a698a338e08f94b937d4ce04e76ad2991d897410f6cbc4bd7179d
 
