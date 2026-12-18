@@ -93,7 +93,7 @@ func (p temporaryPreparation) restoreRebuiltStagingLayout(ctx context.Context, r
 		return errInventory
 	}
 	s, err := p.c.snapshot(ctx)
-	if err != nil || verifyStagingBudget(s) != nil || verifyEvacuatedWith(p.target, s, p.storageRedundancy) != nil {
+	if err != nil || p.capacityBudget(s) != nil || verifyEvacuatedWith(p.target, s, p.storageRedundancy) != nil {
 		return temporaryRecoveryGate("owned capacity and storage evacuation before restoring the layout")
 	}
 	if _, err = resolveAssignedResetRecovery(p.temporarySelection, s.nodes, p.pools, p.j, p.c.inventoryAssignment); err != nil {
