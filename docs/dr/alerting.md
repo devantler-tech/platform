@@ -399,11 +399,12 @@ No alert route needs a per-environment value. The publisher's GitHub access
 comes from the existing token broker, and it reads Alertmanager and Coroot
 inside the cluster.
 
-The per-cluster `secret.enc.yaml` files (under `bootstrap/`) still hold
-`alertmanager_webhook_url`, the Slack incoming-webhook every route used until
-this change (#4683). Nothing reads it any more. Removing it from the SOPS files
-and any copy in OpenBao is a separate, deliberate step, because deleting a
-secret cannot be undone; disable the webhook in Slack at the same time.
+The Slack incoming-webhook every route used until #4683 is retired: the Slack
+subscription is gone and nothing reads `alertmanager_webhook_url`. It is removed
+from the local `bootstrap/secret.enc.yaml`. The prod file is encrypted only to the
+maintainer's key, so its copy is removed with
+`sops unset k8s/clusters/prod/bootstrap/secret.enc.yaml '["stringData"]["alertmanager_webhook_url"]'`.
+No OpenBao path in this repository references it.
 
 The heartbeat needs no SOPS value: its ping URL comes from the Healthchecks
 provider (see [Dead-man's-switch](#dead-mans-switch-off-cluster-heartbeat)).
