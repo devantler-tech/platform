@@ -385,9 +385,6 @@ func (p temporaryPreparation) observeTemporaryStorage(ctx context.Context, owned
 	return receipt, nil
 }
 
-// Only recognized non-volume cache directories may remain on this fixed,
-// unregistered temporary worker. The native wrapper separately binds the
-// original encrypted partition and rejects any allocated raw or user volume.
 // unusedParentHeld names what the storage root holds beyond its unused cache
 // directories: counts, flags and at most eight classified children.
 func unusedParentHeld(report longhorninventory.StorageRootReport) string {
@@ -399,6 +396,9 @@ func unusedParentHeld(report longhorninventory.StorageRootReport) string {
 		report.Directories, report.Files, report.OtherEntries, report.ReplicaEntryPresent, report.BackingImagesPresent, strings.Join(names, ","))
 }
 
+// Only recognized non-volume cache directories may remain on this fixed,
+// unregistered temporary worker. The native wrapper separately binds the
+// original encrypted partition and rejects any allocated raw or user volume.
 func unusedParentAbsent(report longhorninventory.StorageRootReport) bool {
 	known := 0
 	for _, present := range []bool{report.EngineBinariesPresent, report.MetadataPresent, report.LogsPresent, report.SocketDirectoryPresent} {
