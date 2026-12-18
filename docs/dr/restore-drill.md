@@ -250,6 +250,13 @@ Rehearsal Journal Presence** on protected main with the confirmation
 distinguish a missing record from an unverified response. This preflight reads
 only metadata. The replay still verifies the credentials and bucket scope.
 
+The rehearsal's dedicated [ExternalSecret](../../k8s/bases/apps/tenants/business-site/external-secret-portal-removal-rehearsal.yaml)
+projects the OpenBao `custody` field as `custody.json`. Store the complete
+registration in that field as a JSON string. It includes the account, journal
+and control buckets, separate writer and reader credentials, and separate
+index and envelope keys. Confirm the projection with the protected presence
+workflow before dispatching the paired restore.
+
 The protected paired restore workflow can include removal replay when supplied
 with a signed portal release containing the fixture seeder and both approved
 bucket digests. Each digest is the SHA-256 of the account ID, a slash, and the

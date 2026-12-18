@@ -1,0 +1,26 @@
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: portal-removal-rehearsal-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: portal-removal-rehearsal-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: portal-removal-rehearsal-readonly
+    policy: |
+      {
+        "path": {
+          "secret/data/apps/business-site/portal-removal-rehearsal-journal": {"capabilities": ["read"]},
+          "auth/token/lookup-self": {"capabilities": ["read"]},
+          "auth/token/revoke-self": {"capabilities": ["update"]}
+        }
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
