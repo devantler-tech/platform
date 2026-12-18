@@ -3896,10 +3896,9 @@ jobs:
     # Renders the Talos machine config with every talos/ (prod) and talos-local/
     # patch applied and runs `talosctl validate` on the result — on the PR for
     # fast feedback and on the merge-group revision that production deploys.
-    # A broken patch (or an env expansion that would render empty, like #2462's
-    # ${WG_SERVER_PRIVATE_KEY}) is therefore caught before deploy. Placeholder
-    # key material stands in for the env-expanded secrets, so this needs no
-    # real secrets and runs on fork PRs too (issue #2477).
+    # A broken patch (or an env expansion that would render empty) is therefore
+    # caught before deploy. It needs no real secrets and runs on fork PRs too
+    # (issue #2477).
     if: (github.event_name == 'pull_request' && needs.changes.outputs.talos == 'true') || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     permissions:
@@ -4513,7 +4512,6 @@ jobs:
           talos-config: ${{ secrets.TALOS_CONFIG }}
           ghcr-token: ${{ github.token }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
-          wg-server-private-key: ${{ secrets.WG_SERVER_PRIVATE_KEY }}
           # Run from the declared production inputs alone, so a file outside
           # scripts/production-inputs/inputs.txt cannot influence this deploy.
           production-inputs-only: "true"
@@ -4788,7 +4786,6 @@ jobs:
           talos-config: ${{ secrets.TALOS_CONFIG }}
           ghcr-token: ${{ github.token }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
-          wg-server-private-key: ${{ secrets.WG_SERVER_PRIVATE_KEY }}
 
       - name: 🧹 Verify nothing the failed deploy applied outlived the heal
         # Re-deploying main restores what main declares. An object the failed
