@@ -5,9 +5,11 @@ mail check result, obtains a short-lived GitHub token from the token broker and
 stores its incident journal on a persistent volume.
 [CronJob configuration](../../k8s/providers/hetzner/infrastructure/controllers/mail-alert-publisher/cron-job.yaml)
 
-The command accepts aggregate CNPG health and company mail check observations
-owned by the public Platform repository. Further detector routes require explicit
-ownership and public-message review (#4683).
+The command accepts observations for a fixed list of platform routes, all owned
+by the public Platform repository. Each route has one reviewed issue title in
+`publisher.go`; `platform-alert` is the fallback for a signal the deployment
+cannot attribute to a narrower route. A new route needs public-message review
+(#4683).
 
 The caller supplies one JSON observation on standard input:
 
@@ -29,7 +31,16 @@ body, repository, resource identity, diagnostic, URL or destination.
 
 An init container can write the same observation to a regular file. Give the
 publisher the absolute path with `--observation-file` and mount it read-only.
-Each invocation reads at most one observation.
+
+To observe several routes in one run, init containers write one `<route>.json`
+file per route into a directory and the publisher reads it with
+`--observation-dir`. A subdirectory, link, pipe, other file name, file whose
+observation names another route, invalid observation, or one outside the time
+window refuses only its own slot. The run still records the other routes in one
+journal commit and still publishes pending work. The log names each refused slot
+by file name or route, never by its contents, and the run then fails. A
+directory that is not one, or that holds more than 32 entries, refuses every
+slot in the same way. An empty directory only processes persisted work.
 
 ## Publication boundary
 
@@ -72,10 +83,26 @@ serializes writers. An atomic, synchronized journal records the intended
 operation before network access. Runner-local temporary storage is unsuitable
 for cross-run state.
 
-The journal bounds pending work at 64 operations and 128 KiB, write attempts at
-12 per UTC day and six per operation, and uncertainty at seven days. Confirmed
-operation receipts are retained for eight days, up to 128 records. Capacity
-failure refuses the observation rather than acknowledging work it did not save.
+Each route holds at most three pending operations, so new work never takes the
+journal past 51. The journal still reads up to 64, the bound before routes had
+their own share, so an older journal stays readable; no observation adds work
+while the journal holds 64. The journal is also bounded at 128 KiB, write
+attempts at 32 per UTC day across all routes, eight per route and six per
+operation, and uncertainty at seven days. Confirmed operation receipts are
+retained for a rolling eight days, which touch nine UTC days of the write
+budget, so the journal keeps up to 305 receipts: nine days of 32 writes, plus
+one earlier write per route. A full share or outbox refuses that route's
+observation rather than acknowledging work it did not save.
+
+Each route keeps its own order. When a route's next operation cannot proceed,
+because it is deferred, unconfirmed, quarantined, out of its daily share or its
+own read failed, publication skips that route for the run and continues with the
+others. An authentication or rate-limit refusal applies to every request and
+stops the run. Setup (opening storage, reading the journal and recording
+observations) and publication each get 45 seconds. A new write starts only while
+30 seconds of publication remain, so a run never runs out of time between saving
+an intent and its write. Confirming a write already sent always proceeds. Work a
+run does not start waits for the next run.
 
 A POST timeout or server error leaves an unconfirmed operation. Later runs read
 bounded, paginated history for its exact marker and verified bot actor. They
@@ -94,7 +121,9 @@ issue.
 Exit 0 means processing completed, including an initial healthy or duplicate
 observation that required no publication. Exit 2 means invalid input, deployment
 facts or storage; exit 3 retains deferred or unconfirmed work; exit 4 requires
-operator reconciliation. Only journaled object receipts prove GitHub delivery.
+operator reconciliation. A refused observation still fails the run after the
+other routes are recorded and published. Only journaled object receipts prove
+GitHub delivery.
 
 Keep existing alert routes, Alertmanager and external heartbeat coverage until
 their replacements are reviewed and pass the inbox, mobile and same-thread
