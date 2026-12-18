@@ -180,15 +180,14 @@ func TestCurrentWorkflowPinInventoryIsComplete(t *testing.T) {
 		}
 		delete(seen, testkubeRunner)
 	}
-	const storagePreview = ".github/workflows/observe-talos-storage-pool-layout.yaml"
-	data, err = os.ReadFile(filepath.Join(root, storagePreview))
+	data, err = os.ReadFile(filepath.Join(root, storagePoolPreviewWorkflow))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := verifyPins(data); err != nil || !seen[storagePreview] {
+	if _, err := verifyPins(data); err != nil || !seen[storagePoolPreviewWorkflow] {
 		t.Fatalf("read-only storage preview profile is unqualified: %v", err)
 	}
-	delete(seen, storagePreview)
+	delete(seen, storagePoolPreviewWorkflow)
 	if len(seen) != len(workflowPinFixtures) {
 		t.Fatalf("actual caller inventory differs from exercised fixtures: %v", seen)
 	}
@@ -200,6 +199,19 @@ func TestCurrentWorkflowPinInventoryIsComplete(t *testing.T) {
 }
 func pin(version string) []byte {
 	return []byte("env:\n  KSAIL_VERSION: '" + version + "'\n")
+}
+
+func TestWorkloadValidationUsesAnIndependentReleasePin(t *testing.T) {
+	workflow := []byte("env:\n  KSAIL_VERSION: '7.216.59'\n  KSAIL_WORKLOAD_VALIDATION_VERSION: '7.218.0'\n")
+	if version, err := verifyPins(workflow); err != nil || version != "7.216.59" {
+		t.Fatalf("deployment version = %q, error = %v", version, err)
+	}
+	if version, err := verifyVersionPins(workloadValidationPin, workflow); err != nil || version != "7.218.0" {
+		t.Fatalf("workload validation version = %q, error = %v", version, err)
+	}
+	if _, err := verifyVersionPins(workloadValidationPin, pin("7.216.59")); err == nil {
+		t.Fatal("deployment pin passed as the workload validation pin")
+	}
 }
 
 func TestPinsMustBeUniformExplicitReleaseVersions(t *testing.T) {
