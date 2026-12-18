@@ -350,6 +350,9 @@ func (r temporaryReplacement) removeLostMember(ctx context.Context, plan replace
 		if text(storage, "metadata", "uid") != plan.lost.LonghornUID || ready(valueObject(storage, "status")) {
 			return errTemporaryReplacement
 		}
+		if storage, err = r.unscheduleLostNode(ctx, plan, uid, record, storage); err != nil {
+			return err
+		}
 		if err = remove("nodes", storage); err != nil {
 			return err
 		}
@@ -384,4 +387,29 @@ func (r temporaryReplacement) removeLostMember(ctx context.Context, plan replace
 		return fmt.Errorf("the lost member's Longhorn records were not removed in time; the same confirmation resumes: %w", err)
 	}
 	return nil
+}
+
+// unscheduleLostNode switches scheduling off on the lost member's Longhorn
+// node before its record is removed: Longhorn refuses to delete a node record
+// that still allows scheduling, even once its Kubernetes node is gone. The
+// change is bound to the observed record. Afterwards the record must still be
+// the lost member's, not ready and no longer schedulable.
+func (r temporaryReplacement) unscheduleLostNode(ctx context.Context, plan replacementPlan, uid string, record temporaryActivationRecord, storage object) (object, error) {
+	if value(storage, "metadata", "deletionTimestamp") != nil || value(storage, "spec", "allowScheduling") != true {
+		return storage, nil
+	}
+	if _, err := r.a.owned(ctx, uid, record); err != nil {
+		return nil, err
+	}
+	if err := r.a.c.patch(ctx, "nodes.longhorn.io", "longhorn-system", storage, object{"op": "replace", "path": "/spec/allowScheduling", "value": false}); err != nil {
+		return nil, err
+	}
+	current, err := r.a.c.get(ctx, "nodes.longhorn.io", "longhorn-system", r.lost, false)
+	if err != nil {
+		return nil, err
+	}
+	if text(current, "metadata", "uid") != plan.lost.LonghornUID || ready(valueObject(current, "status")) || value(current, "spec", "allowScheduling") == true {
+		return nil, errTemporaryReplacement
+	}
+	return current, nil
 }

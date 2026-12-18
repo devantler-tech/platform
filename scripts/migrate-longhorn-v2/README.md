@@ -573,7 +573,9 @@ receipt UID as superseded; the old receipt is kept. The run then ends. Dispatch 
 same confirmation again after it succeeds. The second run records the replacement in
 the activation journal as version 2 and keeps the lost binding as history. It then
 removes only the lost node's stopped replica records, its Longhorn node and its
-stopped instance managers, each bound to its observed identity. An engine still on the
+stopped instance managers, each bound to its observed identity. Longhorn refuses to
+delete a node record that still allows scheduling, so the run first switches the lost
+node's scheduling off, bound to the same identity. An engine still on the
 lost node holds the run. It registers the new raw disk with the activation UID, like
 the original registration, and waits up to 60 minutes for every volume to have three
 healthy copies. A timeout deletes nothing, and the same confirmation resumes from the
