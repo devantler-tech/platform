@@ -666,3 +666,113 @@ func TestReplacementResumeAdoptsOnlyItsOwnOrAnEndedRecord(t *testing.T) {
 		t.Fatal("another run's record was adopted without proof that run ended")
 	}
 }
+
+// lostNodeKube answers replacementKube's reads, the current-main check and
+// JSON patches of the lost member's Longhorn node, which apply changes.
+type lostNodeKube struct {
+	replacementKube
+	source  string
+	patches []string
+	apply   func(object)
+}
+
+func (k *lostNodeKube) run(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {
+	if program == "git" {
+		return []byte(k.source + "\trefs/heads/main\n"), nil
+	}
+	if program == "kubectl" && len(args) > 4 && args[2] == "patch" {
+		if k.apply == nil || args[3] != "nodes.longhorn.io" || args[4] != replacementLost {
+			return nil, fmt.Errorf("unexpected patch %v", args)
+		}
+		k.patches = append(k.patches, string(input))
+		k.apply(k.replacementKube["nodes.longhorn.io/"+replacementLost])
+		return nil, nil
+	}
+	return k.replacementKube.run(ctx, input, program, args...)
+}
+
+// Longhorn refuses to delete a node record that still allows scheduling, even
+// once its Kubernetes node is gone. Cleanup switches scheduling off first,
+// bound to the observed record, and only while it is still on.
+func TestLostNodeSchedulingIsSwitchedOffBeforeItsRecordIsRemoved(t *testing.T) {
+	recorded := recordedReplacementFixture()
+	recorded.OwnerRun = "456"
+	plan := replacementPlan{lost: recorded.Replaced[0].Lost}
+	switchOff := func(n object) {
+		n["spec"].(object)["allowScheduling"] = false
+		n["metadata"].(object)["resourceVersion"] = "8"
+	}
+	for name, tc := range map[string]struct {
+		node    func(object)
+		apply   func(object)
+		patched bool
+		refused bool
+	}{
+		"scheduling on":       {apply: switchOff, patched: true},
+		"scheduling off":      {node: func(n object) { n["spec"].(object)["allowScheduling"] = false }},
+		"already terminating": {node: func(n object) { n["metadata"].(object)["deletionTimestamp"] = "2026-12-18T13:24:42Z" }},
+		"still scheduling":    {apply: func(n object) { n["metadata"].(object)["resourceVersion"] = "8" }, patched: true, refused: true},
+		"replaced under its name": {apply: func(n object) {
+			switchOff(n)
+			n["metadata"].(object)["uid"] = "another-longhorn-uid"
+		}, patched: true, refused: true},
+		"ready again": {apply: func(n object) {
+			switchOff(n)
+			n["status"] = object{"conditions": readyConditions()}
+		}, patched: true, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, kube := replacementFixture(t, recorded, replacementLost, replacementNew)
+			node := resource(replacementLost)
+			meta := node["metadata"].(object)
+			meta["namespace"], meta["uid"], meta["resourceVersion"] = "longhorn-system", plan.lost.LonghornUID, "7"
+			node["spec"] = object{"allowScheduling": true}
+			node["status"] = object{"conditions": []any{object{"type": "Ready", "status": "False", "reason": "KubernetesNodeGone"}}}
+			if tc.node != nil {
+				tc.node(node)
+			}
+			kube["nodes.longhorn.io/"+replacementLost] = node
+			k := &lostNodeKube{replacementKube: kube, source: r.a.source, apply: tc.apply}
+			r.a.c.run = k.run
+			cm, record, err := r.a.read(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			observed, err := json.Marshal(node)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var storage object
+			if err = json.Unmarshal(observed, &storage); err != nil {
+				t.Fatal(err)
+			}
+			got, err := r.unscheduleLostNode(context.Background(), plan, text(cm, "metadata", "uid"), record, storage)
+			if tc.patched != (len(k.patches) == 1) || len(k.patches) > 1 {
+				t.Fatalf("patches = %v, want patched %v", k.patches, tc.patched)
+			}
+			if tc.patched {
+				want := `[{"op":"test","path":"/metadata/uid","value":"` + plan.lost.LonghornUID + `"},` +
+					`{"op":"test","path":"/metadata/resourceVersion","value":"7"},` +
+					`{"op":"replace","path":"/spec/allowScheduling","value":false}]`
+				if k.patches[0] != want {
+					t.Fatalf("patch = %s, want %s", k.patches[0], want)
+				}
+			}
+			if tc.refused {
+				if err == nil {
+					t.Fatalf("accepted %v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if value(got, "spec", "allowScheduling") == true && value(got, "metadata", "deletionTimestamp") == nil {
+				t.Fatalf("still schedulable: %v", got)
+			}
+			if tc.patched && text(got, "metadata", "resourceVersion") != "8" {
+				t.Fatalf("returned the stale record %v", got)
+			}
+		})
+	}
+}
