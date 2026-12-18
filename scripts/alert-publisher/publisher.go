@@ -403,9 +403,9 @@ func (p *publisher) canStartWrite(ctx context.Context) bool {
 // whether the failure applies to every request (authentication, a rate limit,
 // or the journal itself), which stops the run. Any other read failure is the
 // operation's own and defers only its route.
-func (p *publisher) deferOperation(ctx context.Context, session journalSession, err error, s *journal, i int) (error, bool) {
+func (p *publisher) deferOperation(ctx context.Context, session journalSession, err error, s *journal, i int) (bool, error) {
 	deferred := p.deferRead(ctx, session, err, s, i)
-	return deferred, errors.As(err, new(*retryError)) || !errors.As(deferred, new(*retryError))
+	return errors.As(err, new(*retryError)) || !errors.As(deferred, new(*retryError)), deferred
 }
 
 // worse keeps the outcome an operator most needs to see.
@@ -471,7 +471,7 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 				continue
 			}
 			if err != nil {
-				deferred, global := p.deferOperation(ctx, session, err, s, i)
+				global, deferred := p.deferOperation(ctx, session, err, s, i)
 				if global {
 					return worse(outcome, deferred)
 				}
@@ -526,7 +526,7 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 				continue
 			}
 			if err != nil {
-				deferred, global := p.deferOperation(ctx, session, err, s, i)
+				global, deferred := p.deferOperation(ctx, session, err, s, i)
 				if global {
 					return worse(outcome, deferred)
 				}
