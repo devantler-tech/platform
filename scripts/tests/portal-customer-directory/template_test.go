@@ -3,6 +3,8 @@ package portaldirectory
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"maps"
 	"net/url"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"text/template"
+	"text/template/parse"
 
 	"gopkg.in/yaml.v3"
 )
@@ -48,18 +51,6 @@ func render(t *testing.T, source string) string {
 
 func renderWithInputs(t *testing.T, source string, overrides map[string]string) string {
 	t.Helper()
-	funcs := template.FuncMap{
-		"b64enc": func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) },
-		"regexMatch": func(pattern, value string) bool {
-			matched, _ := regexp.MatchString(pattern, value)
-			return matched
-		},
-	}
-	tpl, err := template.New("runtime").Funcs(funcs).Option("missingkey=error").Parse(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var output bytes.Buffer
 	inputs := map[string]string{
 		"portal_web_password":           "synthetic-password",
 		"portal_zitadel_org_id":         "123456789",
@@ -71,10 +62,49 @@ func renderWithInputs(t *testing.T, source string, overrides map[string]string) 
 		"company_stripe_tax_rate":       "txr_fixture",
 	}
 	maps.Copy(inputs, overrides)
-	if err := tpl.Execute(&output, inputs); err != nil {
+	output, err := execute(source, inputs)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return output.String()
+	return output
+}
+
+// templateFuncs are the External Secrets v2 (sprig) functions the templates
+// use, with sprig's semantics: fromJson yields nil for input that is not JSON,
+// and get yields "" for a missing key, also on a nil map.
+var templateFuncs = template.FuncMap{
+	"b64enc": func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) },
+	"regexMatch": func(pattern, value string) bool {
+		matched, _ := regexp.MatchString(pattern, value)
+		return matched
+	},
+	"fromJson": func(value string) any {
+		var output any
+		if err := json.Unmarshal([]byte(value), &output); err != nil {
+			return nil
+		}
+		return output
+	},
+	"get": func(values map[string]any, key string) any {
+		if value, ok := values[key]; ok {
+			return value
+		}
+		return ""
+	},
+}
+
+// execute renders like External Secrets' v2 engine: string values, a missing
+// field reference is an error, and index returns "" for a missing key.
+func execute(source string, inputs map[string]string) (string, error) {
+	tpl, err := template.New("runtime").Funcs(templateFuncs).Option("missingkey=error").Parse(source)
+	if err != nil {
+		return "", err
+	}
+	var output bytes.Buffer
+	if err := tpl.Execute(&output, inputs); err != nil {
+		return "", err
+	}
+	return output.String(), nil
 }
 
 const (
@@ -267,5 +297,192 @@ func TestIdentityPushPublishesTheMatchingOrganization(t *testing.T) {
 			t.Fatalf("unexpected push mapping: %v", key)
 		}
 		delete(want, key)
+	}
+}
+
+// The portal's Numina invoice key (business-site server/BILLING.md) is read
+// from its owner-maintained record through the tenant's namespaced store. The
+// whole record is read and its api-key property picked out in the template, so
+// an absent record, or one without that exact property, leaves the projected
+// file empty, and the runtime Secret, every other file and the pods are
+// unaffected. Only api-key reaches the file.
+func TestInvoiceKeyReadsOnlyItsRecordAndMayBeAbsent(t *testing.T) {
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
+	if field(t, doc, "spec", "target", "deletionPolicy") != "Merge" {
+		t.Fatal("an absent invoice key record would fail the whole runtime Secret")
+	}
+	items, ok := field(t, doc, "spec", "data").([]any)
+	if !ok {
+		t.Fatal("missing ExternalSecret data")
+	}
+	readers := 0
+	for _, item := range items {
+		entry := item.(map[string]any)
+		key, _ := entry["secretKey"].(string)
+		if key != "numina_record" && field(t, entry, "remoteRef", "key") != "apps/business-site/numina" {
+			continue
+		}
+		readers++
+		remoteRef, _ := entry["remoteRef"].(map[string]any)
+		_, namesProperty := remoteRef["property"]
+		if key != "numina_record" || field(t, entry, "remoteRef", "key") != "apps/business-site/numina" ||
+			namesProperty ||
+			field(t, entry, "sourceRef", "storeRef", "name") != "openbao" ||
+			field(t, entry, "sourceRef", "storeRef", "kind") != "SecretStore" {
+			t.Errorf("%s does not read the whole invoice key record through the tenant's namespaced store", key)
+		}
+	}
+	if readers != 1 {
+		t.Fatalf("want exactly one reader of the invoice key record, got %d", readers)
+	}
+	source, ok := field(t, doc, "spec", "target", "template", "data", "numina-api-key").(string)
+	if !ok {
+		t.Fatal("the invoice key file is not reserved")
+	}
+	for _, tc := range []struct{ name, record, want string }{
+		{"the stored key", `{"api-key":"numi_fixture"}`, "numi_fixture"},
+		{"only the key of a record with other properties", `{"api-key":"numi_fixture","note":"other"}`, "numi_fixture"},
+		{"one line ending as stored", `{"api-key":"numi_fixture\n"}`, "numi_fixture\n"},
+		{"a misnamed property", `{"api_key":"numi_fixture"}`, ""},
+		{"an empty record", `{}`, ""},
+	} {
+		got, err := execute(source, map[string]string{"numina_record": tc.record})
+		if err != nil || got != tc.want {
+			t.Errorf("%s: the invoice key file rendered %d bytes (%v), want %d", tc.name, len(got), err, len(tc.want))
+		}
+	}
+	if got, err := execute(source, map[string]string{}); err != nil || got != "" {
+		t.Errorf("an absent record must leave the invoice key file empty, got %d bytes (%v)", len(got), err)
+	}
+}
+
+// Merge skips any absent record, so every input except the invoice key keeps a
+// plain reference: its absence still fails the render, and External Secrets
+// keeps the last good Secret instead of writing an incomplete one.
+func TestOnlyTheInvoiceKeyMayBeAbsent(t *testing.T) {
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
+	templates, ok := field(t, doc, "spec", "target", "template", "data").(map[string]any)
+	if !ok {
+		t.Fatal("missing runtime template")
+	}
+	inputs := map[string]string{}
+	for _, item := range field(t, doc, "spec", "data").([]any) {
+		key, _ := item.(map[string]any)["secretKey"].(string)
+		inputs[key] = "fixture"
+	}
+	inputs["company_stripe_key"], inputs["company_stripe_webhook_secret"], inputs["company_stripe_tax_rate"] = "rk_test_fixture", "whsec_fixture", "txr_fixture"
+	inputs["numina_record"] = `{"api-key":"numi_fixture"}`
+	renderAll := func(inputs map[string]string) error {
+		for file, source := range templates {
+			if _, err := execute(source.(string), inputs); err != nil {
+				return fmt.Errorf("%s: %w", file, err)
+			}
+		}
+		return nil
+	}
+	if err := renderAll(inputs); err != nil {
+		t.Fatalf("complete inputs must render: %v", err)
+	}
+	for key := range inputs {
+		without := maps.Clone(inputs)
+		delete(without, key)
+		err := renderAll(without)
+		if key == "numina_record" && err != nil {
+			t.Errorf("an absent invoice key must not fail the runtime Secret: %v", err)
+		}
+		if key != "numina_record" && err == nil {
+			t.Errorf("an absent %s would silently publish an incomplete runtime Secret", key)
+		}
+	}
+	for _, record := range []string{`{}`, `{"api_key":"numi_fixture"}`, "not json"} {
+		withRecord := maps.Clone(inputs)
+		withRecord["numina_record"] = record
+		if err := renderAll(withRecord); err != nil {
+			t.Errorf("an invoice key record without api-key must not fail the runtime Secret: %v", err)
+		}
+	}
+}
+
+// index returns "" for a name nothing declares, so a template reading a
+// renamed or misspelled input would render empty without any error. Every
+// name a template reads must be a declared input.
+func TestTemplatesReadOnlyDeclaredInputs(t *testing.T) {
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
+	declared := map[string]bool{}
+	for _, item := range field(t, doc, "spec", "data").([]any) {
+		key, _ := item.(map[string]any)["secretKey"].(string)
+		declared[key] = true
+	}
+	templates, ok := field(t, doc, "spec", "target", "template", "data").(map[string]any)
+	if !ok {
+		t.Fatal("missing runtime template")
+	}
+	read := 0
+	for file, source := range templates {
+		tpl, err := template.New(file).Funcs(templateFuncs).Parse(source.(string))
+		if err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		for _, name := range templateInputs(tpl.Root) {
+			read++
+			if !declared[name] {
+				t.Errorf("%s reads %q, which no data entry declares", file, name)
+			}
+		}
+	}
+	if read == 0 {
+		t.Fatal("found no template inputs: the walk examined nothing")
+	}
+}
+
+// templateInputs lists the names a template reads as .name or index . "name".
+func templateInputs(node parse.Node) []string {
+	var names []string
+	switch n := node.(type) {
+	case *parse.ListNode:
+		if n != nil {
+			for _, child := range n.Nodes {
+				names = append(names, templateInputs(child)...)
+			}
+		}
+	case *parse.ActionNode:
+		names = templateInputs(n.Pipe)
+	case *parse.IfNode:
+		names = append(append(templateInputs(n.Pipe), templateInputs(n.List)...), templateInputs(n.ElseList)...)
+	case *parse.RangeNode:
+		names = append(append(templateInputs(n.Pipe), templateInputs(n.List)...), templateInputs(n.ElseList)...)
+	case *parse.WithNode:
+		names = append(append(templateInputs(n.Pipe), templateInputs(n.List)...), templateInputs(n.ElseList)...)
+	case *parse.PipeNode:
+		if n != nil {
+			for _, cmd := range n.Cmds {
+				names = append(names, templateInputs(cmd)...)
+			}
+		}
+	case *parse.CommandNode:
+		if len(n.Args) == 3 {
+			fn, isIdent := n.Args[0].(*parse.IdentifierNode)
+			_, isDot := n.Args[1].(*parse.DotNode)
+			key, isString := n.Args[2].(*parse.StringNode)
+			if isIdent && fn.Ident == "index" && isDot && isString {
+				return []string{key.Text}
+			}
+		}
+		for _, arg := range n.Args {
+			names = append(names, templateInputs(arg)...)
+		}
+	case *parse.FieldNode:
+		names = []string{n.Ident[0]}
+	}
+	return names
+}
+
+// Storing the key alone switches nothing on: invoice billing has its own
+// reviewed activation (business-site#21).
+func TestInvoiceKeyAloneChangesNoSetting(t *testing.T) {
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
+	source := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
+	if render(t, source) != renderWithInputs(t, source, map[string]string{"numina_record": `{"api-key":"numi_fixture"}`}) {
+		t.Fatal("the invoice key changed the portal settings without an activation")
 	}
 }

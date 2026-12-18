@@ -1,7 +1,7 @@
 # Lets the detector read the stranded-autoscaler-node-alerter CronJob (hetzner
-# overlay), the velero-backup-result-alert CronJob (hetzner composition) and the
-# Jobs they created, so a sensor that keeps failing is reported instead of
-# reading as a clean cluster. Read-only and resource-name scoped where Kubernetes supports it; Jobs
+# overlay), the velero-backup-result-alert CronJob (hetzner composition), the
+# cnpg-backup-alert CronJob and the Jobs they created, so a sensor that keeps
+# failing is reported instead of reading as a clean cluster. Read-only and resource-name scoped where Kubernetes supports it; Jobs
 # require namespace-wide list for owner-reference filtering.
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -17,6 +17,7 @@ rules:
     resourceNames:
       - stranded-autoscaler-node-alerter
       - velero-backup-result-alert
+      - cnpg-backup-alert
     verbs:
       - get
   - apiGroups:

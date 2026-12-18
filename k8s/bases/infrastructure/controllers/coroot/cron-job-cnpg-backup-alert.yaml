@@ -1,0 +1,277 @@
+# Alerts when a CloudNativePG database's daily base backup did not complete.
+#
+# The hosting data processing agreement promises hosted customers that their data
+# is backed up every day and that the completion is checked every day (#7925).
+# The nightly Velero backup has such a check (velero-backup-result-alert); the
+# databases' own base backups, taken by each ScheduledBackup to the R2 bucket
+# through the Barman Cloud plugin, had none. cnpg-degraded-alert only sees
+# continuous WAL archiving, which stays healthy while base backups fail: umami-db
+# and coroot-db each have a failed base backup on record that nothing reported.
+#
+# WHAT IT CHECKS, for every CNPG Cluster that is backed up: one with the Barman
+# Cloud plugin (with or without isWALArchiver), a Barman object store or a volume
+# snapshot configured, a ScheduledBackup, or any Backup object. Clusters with
+# none of these are not backed up by design and are skipped, and so are two
+# kinds that have nothing to back up: a hibernated Cluster (annotation
+# cnpg.io/hibernation=on) and a replica Cluster (spec.replica.enabled) without a
+# ScheduledBackup of its own, whose data is backed up at its source. It reads the Backup objects, not the
+# Cluster's status.lastSuccessfulBackup, which the plugin method never sets. A
+# finding is raised when:
+#   * the newest completed Backup is STALE_SECONDS (26 hours) old or older: the
+#     daily schedule did not run, or its backups keep failing;
+#   * no completed Backup exists and the Cluster is itself STALE_SECONDS old or
+#     older. A newer Cluster is left alone: its first scheduled backup has not had
+#     a full day to run, so a freshly created tenant database does not alert;
+#   * the newest failed Backup (failed or walArchivingFailed) is newer than the
+#     newest completed one, even inside the 26 hours.
+# Nothing is configured per database: a new Cluster, a tenant's included, is
+# covered as soon as it is backed up in any of the ways above. A backed-up Cluster
+# with no ScheduledBackup at all alerts once it is a day old. Every tenant's
+# ScheduledBackup must run before 06:00 UTC, so that its backup has finished when
+# this check runs at 08:00 (the test checks only this repository's schedules).
+#
+# The base backups start at 03:00-03:45 UTC and take seconds to minutes, so the
+# check runs at 08:00 UTC. A healthy database's newest backup is then about five
+# hours old; one missed night makes it 29 hours old and alerts the same morning.
+# A finding repeats daily until a backup completes, like the other webhook alerts.
+#
+# Runs in observability to reuse the allow-coroot CiliumNetworkPolicy, which
+# permits kube-apiserver, the Slack webhook and DNS. cronjob-failure-alert
+# watches this CronJob, so a check that cannot run is reported too. Delivery and
+# secret handling follow cron-job-velero-backup-result-alert.yaml. Off a cluster
+# without the CNPG CRDs (local, CI) the check logs that and succeeds.
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cnpg-backup-alert
+  namespace: observability
+  annotations:
+    checkov.io/skip1: "CKV_K8S_38=the check reads its SA token to list CNPG Cluster and Backup objects"
+    # `${STALE_SECONDS}` below is a container variable. The parent Kustomization
+    # runs Flux substitution, which would blank it.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+spec:
+  schedule: "0 8 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  # A daily check: still run it if the controller was briefly unavailable at
+  # 08:00, instead of skipping that day.
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app: cnpg-backup-alert
+        spec:
+          restartPolicy: Never
+          serviceAccountName: cnpg-backup-alert
+          automountServiceAccountToken: true
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+              imagePullPolicy: IfNotPresent
+              env:
+                - name: STALE_SECONDS
+                  value: "93600"
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  API=https://kubernetes.default.svc
+                  SA=/var/run/secrets/kubernetes.io/serviceaccount
+                  CNPG="$API/apis/postgresql.cnpg.io/v1"
+
+                  WEBHOOK_URL=$(cat /etc/cnpg-backup-alert/url)
+                  if [ "$(printf '%s' "$WEBHOOK_URL" | tr -d '[:cntrl:]')" != "$WEBHOOK_URL" ]; then
+                    echo "ERROR: webhook URL contains control characters" >&2
+                    exit 1
+                  fi
+                  case "$WEBHOOK_URL" in
+                    https://*) ;;
+                    *)
+                      echo "ERROR: webhook URL must use https://" >&2
+                      exit 1
+                      ;;
+                  esac
+                  case "${STALE_SECONDS}" in
+                    ''|*[!0-9]*)
+                      echo "ERROR: STALE_SECONDS must be a positive integer" >&2
+                      exit 1
+                      ;;
+                  esac
+                  if [ "${STALE_SECONDS}" -le 0 ]; then
+                    echo "ERROR: STALE_SECONDS must be a positive integer" >&2
+                    exit 1
+                  fi
+                  NOW_EPOCH=${NOW_EPOCH:-$(date -u +%s)}
+                  case "$NOW_EPOCH" in
+                    ''|*[!0-9]*)
+                      echo "ERROR: NOW_EPOCH must be a positive integer" >&2
+                      exit 1
+                      ;;
+                  esac
+
+                  # A non-200 or unparseable response must NOT read as "no
+                  # backups are missing": that is the silent zero this check
+                  # exists to stop. Retry transient failures only; a 403 fails at
+                  # once.
+                  list() { # resource output-file
+                    curl -sS --max-time 20 --retry 3 --retry-delay 2 --retry-max-time 70 \
+                      --retry-connrefused --retry-all-errors \
+                      -o "$2" -w '%{http_code}' \
+                      --cacert "$SA/ca.crt" \
+                      -H "Authorization: Bearer $(cat "$SA/token")" \
+                      "$CNPG/$1"
+                  }
+                  code=$(list clusters /tmp/clusters.json)
+                  if [ "$code" = "404" ]; then
+                    echo "CNPG CRD not installed on this cluster; nothing to check."
+                    exit 0
+                  fi
+                  if [ "$code" != "200" ]; then
+                    echo "ERROR: kube API returned HTTP $code listing CNPG clusters" >&2
+                    exit 1
+                  fi
+                  code=$(list backups /tmp/backups.json)
+                  if [ "$code" != "200" ]; then
+                    echo "ERROR: kube API returned HTTP $code listing CNPG backups" >&2
+                    exit 1
+                  fi
+                  code=$(list scheduledbackups /tmp/scheduledbackups.json)
+                  if [ "$code" != "200" ]; then
+                    echo "ERROR: kube API returned HTTP $code listing CNPG scheduled backups" >&2
+                    exit 1
+                  fi
+                  for f in clusters backups scheduledbackups; do
+                    if ! jq -e '(.items | type) == "array"' "/tmp/$f.json" >/dev/null; then
+                      echo "ERROR: unexpected $f-list response shape" >&2
+                      exit 1
+                    fi
+                  done
+
+                  jq --slurpfile backups /tmp/backups.json --slurpfile scheduled /tmp/scheduledbackups.json --argjson now "$NOW_EPOCH" --argjson stale "$STALE_SECONDS" '
+                    def epoch: if type == "string" then (try (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch null) else null end;
+                    def hours($t): (($now - $t) / 3600 | floor);
+                    def has_plugin: [(.spec.plugins // [])[] | select(.enabled != false and (.isWALArchiver == true or .name == "barman-cloud.cloudnative-pg.io"))] | length > 0;
+                    def has_store: (.spec.backup.barmanObjectStore? != null) or (.spec.backup.volumeSnapshot? != null);
+                    def owned($list): . as $c | [$list[] | select(.metadata.namespace == $c.metadata.namespace and .spec.cluster.name == $c.metadata.name)] | length > 0;
+                    # A Cluster is judged when anything says it is backed up: the plugin
+                    # (with or without isWALArchiver), an object store or volume snapshot,
+                    # a ScheduledBackup, or a Backup that already exists. A hibernated
+                    # Cluster has no running instance to back up, and a replica Cluster
+                    # without a ScheduledBackup of its own is backed up at its source.
+                    def judged($sched; $bk):
+                      (.metadata.annotations["cnpg.io/hibernation"] // "") != "on"
+                      and ((((.spec.replica.enabled? // false) | not)) or owned($sched))
+                      and (has_plugin or has_store or owned($sched) or owned($bk));
+                    [ .items[] | select(judged($scheduled[0].items; $backups[0].items)) ] as $clusters
+                    | [ $clusters[]
+                        | . as $c
+                        | "`\($c.metadata.namespace)/\($c.metadata.name)`" as $label
+                        | ($c.metadata.creationTimestamp | epoch) as $created
+                        | [ $backups[0].items[]
+                            | select(.metadata.namespace == $c.metadata.namespace and .spec.cluster.name == $c.metadata.name) ] as $mine
+                        | [ $mine[] | select(.status.phase == "completed")
+                            | {name: .metadata.name, t: (.status.stoppedAt | epoch)} ] as $done
+                        | [ $mine[] | select(.status.phase == "failed" or .status.phase == "walArchivingFailed")
+                            | {name: .metadata.name,
+                               t: ((.status.stoppedAt // .status.startedAt // .metadata.creationTimestamp) | epoch)} ] as $bad
+                        | {label: $label, created: $created,
+                           unreadable: ([$done[], $bad[] | select(.t == null) | .name] + (if $created == null then ["cluster " + $c.metadata.name] else [] end)),
+                           done: ($done | map(select(.t != null)) | sort_by([.t, .name]) | last),
+                           bad: ($bad | map(select(.t != null)) | sort_by([.t, .name]) | last)} ] as $rows
+                    | { checked: ($rows | length),
+                        unreadable: [$rows[].unreadable[]],
+                        findings: [ $rows[] | . as $r
+                          | ( if $r.done == null then
+                                (if $r.created != null and ($now - $r.created) >= $stale
+                                 then "\($r.label) has no completed base backup (the database is \(hours($r.created)) hours old)."
+                                 else empty end)
+                              elif ($now - $r.done.t) >= $stale then
+                                "\($r.label) has no completed base backup in the last \($stale / 3600 | floor) hours. The newest, `\($r.done.name)`, finished \(hours($r.done.t)) hours ago."
+                              else empty end),
+                            ( if $r.bad != null and ($r.done == null or $r.bad.t > $r.done.t)
+                              then "\($r.label) base backup `\($r.bad.name)` failed, and no backup has completed since."
+                              else empty end) ] }
+                  ' /tmp/clusters.json >/tmp/result.json
+
+                  # A backup whose time cannot be read is not judged at all, so
+                  # it fails the check instead of letting an older one decide.
+                  unreadable=$(jq -r '.unreadable | join(", ")' /tmp/result.json)
+                  if [ -n "$unreadable" ]; then
+                    echo "ERROR: cannot read the creation or end time of: $unreadable" >&2
+                    exit 1
+                  fi
+                  checked=$(jq -r '.checked' /tmp/result.json)
+                  findings=$(jq -r '.findings[] | "• " + .' /tmp/result.json)
+
+                  if [ -z "$findings" ]; then
+                    echo "Checked $checked backed-up CNPG cluster(s); each has a completed base backup in the last ${STALE_SECONDS}s and none newer failed."
+                    exit 0
+                  fi
+
+                  echo "CNPG base backup(s) not confirmed:"
+                  echo "$findings"
+                  text=$(printf '*CloudNativePG daily base backup not confirmed*\n\n%s\n\n_The database may be serving normally, but its daily base backup did not complete. See why with `kubectl get backups.postgresql.cnpg.io -n NAMESPACE` and `kubectl describe backup NAME`; the restore runbook is docs/dr/velero-cnpg.md. This repeats daily until a backup completes._' "$findings")
+                  jq -n --arg t "$text" '{text: $t}' >/tmp/payload.json
+
+                  case "$WEBHOOK_URL" in
+                    https://example.invalid/*)
+                      echo "No Slack webhook configured; alert not delivered."
+                      exit 0
+                      ;;
+                  esac
+
+                  # Keep the webhook token out of argv. The control-character
+                  # check above makes the one-line curl config total.
+                  printf 'url = %s\n' "$WEBHOOK_URL" |
+                    curl -sf --max-time 15 \
+                      --retry 3 --retry-delay 2 --retry-all-errors --retry-connrefused \
+                      -H 'Content-Type: application/json' \
+                      --data @/tmp/payload.json \
+                      --config -
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 65532
+                runAsGroup: 65532
+                seLinuxOptions: {}
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 5m
+                  memory: 16Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
+              volumeMounts:
+                - name: webhook
+                  mountPath: /etc/cnpg-backup-alert
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: webhook
+              secret:
+                secretName: cnpg-backup-alert-webhook
+                defaultMode: 288
+            - name: tmp
+              emptyDir: {}
