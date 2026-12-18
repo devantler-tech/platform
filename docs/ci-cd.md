@@ -112,7 +112,6 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
 - `HCLOUD_TOKEN` — Hetzner Cloud API token (read/write), used by the KSail Hetzner provider and by the Hetzner CCM / CSI at runtime.
 - `KUBE_CONFIG` — kubeconfig for the prod cluster (must contain the `admin@prod` context).
 - `TALOS_CONFIG` — talosconfig for the prod cluster, used by `ksail cluster update`.
-- `WG_SERVER_PRIVATE_KEY` — WireGuard private key for the control-plane `wg0` listener, expanded into `talos/control-planes/wireguard.yaml` when KSail renders machine config.
 - `DR_GH_ADMIN_TOKEN` — optional, DR only: lets `dr-rebuild.yaml` refresh the `KUBE_CONFIG` / `TALOS_CONFIG` environment secrets after a rebuild.
 - `RECOVERY_R2_ACCESS_KEY_ID` / `RECOVERY_R2_SECRET_ACCESS_KEY` — the recovery bucket's credential, which
   OpenBao also holds at its own key, `recovery/r2-credential` (the `vault-config` Job copies it there

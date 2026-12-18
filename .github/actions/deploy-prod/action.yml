@@ -38,10 +38,11 @@ inputs:
     required: true
   wg-server-private-key:
     description: >-
-      WireGuard private key for the control-plane wg0 listener
-      (secrets.WG_SERVER_PRIVATE_KEY); env-expanded by ksail into
-      talos/control-planes/wireguard.yaml when rendering machine config.
-    required: true
+      Transitional and unused. The heal job re-deploys main with main's own copy
+      of this action, which still needs the retired WireGuard key until the
+      listener removal is on main. Remove this input and the heal's argument
+      once it is.
+    required: false
   production-inputs-only:
     description: >-
       Remove every tracked file that scripts/production-inputs/inputs.txt does
@@ -499,10 +500,6 @@ runs:
       shell: bash
       env:
         HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
-        # ksail env-expands ${WG_SERVER_PRIVATE_KEY} in the talos patches at
-        # load time; an unset var renders an empty key and Talos rejects the
-        # whole machine config ('private key is invalid: wrong key "" length: 0').
-        WG_SERVER_PRIVATE_KEY: ${{ inputs.wg-server-private-key }}
       run: ./scripts/run-ksail-prod.sh cluster update
 
     - name: ⏳ Wait for the production Kubernetes API to stabilize
