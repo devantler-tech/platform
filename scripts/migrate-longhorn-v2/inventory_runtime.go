@@ -142,8 +142,10 @@ func recoveredEphemeralUUID(ctx context.Context, address string, ephemeral objec
 		return "", inventoryHeld("EPHEMERAL container identity held: no node-bound native reader")
 	}
 	defer func() {
-		if closeReader() != nil || !commandContextActive(ctx) {
+		if closeReader() != nil {
 			uuid, err = "", inventoryHeld("EPHEMERAL container identity held: the native reader did not close cleanly")
+		} else if !commandContextActive(ctx) {
+			uuid, err = "", inventoryHeld("EPHEMERAL container identity held: the command deadline passed")
 		}
 	}()
 	native, ok := reader.(interface {

@@ -78,6 +78,12 @@ func TestRecoveredEphemeralUUIDNamesTheCheckThatHeld(t *testing.T) {
 			}
 		})
 	}
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	if uuid, err := recoveredEphemeralUUID(expired, "10.0.0.8", object{"spec": object{"partitionUUID": partition}}, native(container, nil)); err == nil || uuid != "" ||
+		!strings.HasSuffix(err.Error(), "EPHEMERAL container identity held: the command deadline passed") {
+		t.Fatalf("an expired deadline was not named apart from a close failure: %q %v", uuid, err)
+	}
 	if uuid, err := recoveredEphemeralUUID(context.Background(), "10.0.0.8", object{"spec": object{"uuid": container}}, nil); err != nil || uuid != container {
 		t.Fatal("a located EPHEMERAL must use its recorded identity without a native read")
 	}
