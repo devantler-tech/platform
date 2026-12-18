@@ -9,7 +9,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"text/template"
@@ -71,10 +73,12 @@ func renderWithInputs(t *testing.T, source string, overrides map[string]string) 
 
 // templateFuncs are the External Secrets v2 (sprig) functions the templates
 // use, with sprig's semantics: fromJson yields nil for input that is not JSON,
-// get yields "" for a missing key, also on a nil map, and toString formats any
-// other value with %v.
+// get yields "" for a missing key, also on a nil map, and fails on anything but
+// a map, toString formats any other value with %v, and kindIs compares the
+// reflect kind ("invalid" for nil).
 var templateFuncs = template.FuncMap{
 	"b64enc": func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) },
+	"kindIs": func(kind string, value any) bool { return reflect.ValueOf(value).Kind().String() == kind },
 	"regexMatch": func(pattern, value string) bool {
 		matched, _ := regexp.MatchString(pattern, value)
 		return matched
@@ -174,41 +178,61 @@ func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
 }
 
 // The maintainer switched on requests and quotes for test customers, request
-// cancellation before ordering, company-funded orders in the fixed company
-// workspace and, with a stored key, customer orders paid by Numina invoice.
-// Card billing still requires a separate decision.
+// cancellation before ordering and company-funded orders in the fixed company
+// workspace. Customer orders paid by Numina invoice, bound to the live company,
+// come only with a stored key. Card billing still requires a separate decision.
 func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	source, ok := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
 	if !ok {
 		t.Fatal("missing runtime settings template")
 	}
-	got := map[string]string{}
-	for _, line := range strings.Split(renderWithInputs(t, source, map[string]string{"numina_record": numinaRecord("numi_fixture")}), "\n") {
-		name, value, _ := strings.Cut(line, "=")
-		if !strings.HasPrefix(name, "PORTAL_") || !strings.HasSuffix(name, "_FLAG") {
-			continue
-		}
-		if _, repeated := got[name]; repeated {
-			t.Errorf("%s is set twice", name)
-		}
-		got[name] = value
-	}
 	const on = `{"defaultVariant":"on","variants":[{"name":"on","value":true}]}`
-	want := []string{
+	const liveCompany = "8c0b3f83-3fcd-4e09-9601-f87c34f565ad"
+	decided := []string{
 		"PORTAL_IDENTITY_FLAG", "PORTAL_SUPPORT_FLAG", "PORTAL_ISSUE_REPORTS_FLAG", "PORTAL_REQUESTS_FLAG", "PORTAL_TRIAGE_FLAG",
 		"PORTAL_PROPOSALS_FLAG", "PORTAL_PROPOSAL_SHARING_FLAG", "PORTAL_PROPOSAL_ACCEPTANCE_FLAG",
 		"PORTAL_REQUEST_CANCELLATION_FLAG", "PORTAL_INTERNAL_ORDERING_FLAG",
-		"PORTAL_COMPANY_STRIPE_TEST_FLAG", "PORTAL_REVIEW_PREFERENCES_FLAG", "PORTAL_INVOICE_BILLING_FLAG",
+		"PORTAL_COMPANY_STRIPE_TEST_FLAG", "PORTAL_REVIEW_PREFERENCES_FLAG",
 	}
-	for _, name := range want {
-		if got[name] != on {
-			t.Errorf("%s is %q, want it on", name, got[name])
-		}
-		delete(got, name)
-	}
-	for name := range got {
-		t.Errorf("%s is set without a decision", name)
+	for _, tc := range []struct {
+		name    string
+		inputs  map[string]string
+		want    []string
+		company string
+	}{
+		{"without a stored key", nil, decided, ""},
+		{"with a stored key", map[string]string{"numina_record": numinaRecord("numi_fixture")}, append(slices.Clone(decided), "PORTAL_INVOICE_BILLING_FLAG"), liveCompany},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := map[string]string{}
+			company := ""
+			for _, line := range strings.Split(renderWithInputs(t, source, tc.inputs), "\n") {
+				name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+				if name == "PORTAL_NUMINA_COMPANY_ID" {
+					company = value
+				}
+				if !strings.HasPrefix(name, "PORTAL_") || !strings.HasSuffix(name, "_FLAG") {
+					continue
+				}
+				if _, repeated := got[name]; repeated {
+					t.Errorf("%s is set twice", name)
+				}
+				got[name] = value
+			}
+			for _, name := range tc.want {
+				if got[name] != on {
+					t.Errorf("%s is %q, want it on", name, got[name])
+				}
+				delete(got, name)
+			}
+			for name := range got {
+				t.Errorf("%s is set without a decision", name)
+			}
+			if company != tc.company {
+				t.Errorf("PORTAL_NUMINA_COMPANY_ID is %q, want %q", company, tc.company)
+			}
+		})
 	}
 }
 
@@ -367,6 +391,10 @@ func TestInvoiceKeyReadsOnlyItsRecordAndMayBeAbsent(t *testing.T) {
 		{"one line ending as stored", `{"api-key":"numi_fixture\n"}`, "numi_fixture\n"},
 		{"a misnamed property", `{"api_key":"numi_fixture"}`, ""},
 		{"an empty record", `{}`, ""},
+		{"a bare JSON string", `"numi_fixture"`, ""},
+		{"a JSON list", `["numi_fixture"]`, ""},
+		{"JSON null", `null`, ""},
+		{"not JSON", `numi_fixture`, ""},
 	} {
 		got, err := execute(source, map[string]string{"numina_record": tc.record})
 		if err != nil || got != tc.want {
@@ -416,7 +444,7 @@ func TestOnlyTheInvoiceKeyMayBeAbsent(t *testing.T) {
 			t.Errorf("an absent %s would silently publish an incomplete runtime Secret", key)
 		}
 	}
-	for _, record := range []string{`{}`, `{"api_key":"numi_fixture"}`, "not json"} {
+	for _, record := range []string{`{}`, `{"api_key":"numi_fixture"}`, "not json", `"numi_fixture"`, `["numi_fixture"]`, `null`} {
 		withRecord := maps.Clone(inputs)
 		withRecord["numina_record"] = record
 		if err := renderAll(withRecord); err != nil {
@@ -500,8 +528,10 @@ func templateInputs(node parse.Node) []string {
 }
 
 // The portal refuses to start when a named key file is empty, so only a
-// well-formed key names it, sets the sales account and switches invoice
-// billing on. Anything else leaves the settings exactly as without a key.
+// well-formed key names it, binds it to the live company, sets the sales
+// account and switches invoice billing on. Anything else leaves the settings
+// exactly as without a key. The shape check is loose: Numina documents only the
+// numi_ prefix, and the portal checks the key's company and scopes at startup.
 func TestInvoiceBillingStartsOnlyWithAWellFormedKey(t *testing.T) {
 	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	source := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
@@ -511,11 +541,13 @@ func TestInvoiceBillingStartsOnlyWithAWellFormedKey(t *testing.T) {
 		"key with LF":       "numi_fixture\n",
 		"key with CRLF":     "numi_fixture\r\n",
 		"underscore suffix": "numi_Fixture-key_2",
+		"other visible":     "numi_fixture.key+2/3=",
 	} {
 		t.Run(name, func(t *testing.T) {
 			settings := renderWithInputs(t, source, map[string]string{"numina_record": numinaRecord(key)})
 			for _, expected := range []string{
 				"PORTAL_NUMINA_TOKEN_FILE=/run/webapp-inputs/numina-api-key\n",
+				"PORTAL_NUMINA_COMPANY_ID=8c0b3f83-3fcd-4e09-9601-f87c34f565ad\n",
 				"PORTAL_NUMINA_SALES_ACCOUNT=1010\n",
 				"PORTAL_INVOICE_BILLING_FLAG=" + on + "\n",
 			} {
@@ -539,12 +571,18 @@ func TestInvoiceBillingStartsOnlyWithAWellFormedKey(t *testing.T) {
 		"nested value":      `{"api-key":{"value":"numi_fixture"}}`,
 		"list value":        `{"api-key":["numi_fixture"]}`,
 		"not a JSON record": "numi_fixture",
+		"bare JSON string":  `"numi_fixture"`,
+		"JSON list":         `["numi_fixture"]`,
+		"JSON null":         `null`,
 	}
 	for name, key := range map[string]string{
 		"empty":             "",
 		"prefix only":       "numi_",
 		"another provider":  "sk_live_fixture",
 		"leading space":     " numi_fixture",
+		"inner space":       "numi_fixture key",
+		"tab":               "numi_fixture\tkey",
+		"non-ASCII":         "numi_fixtüre",
 		"two line endings":  "numi_fixture\n\n",
 		"injected setting":  "numi_fixture\nPORTAL_CARD_BILLING_FLAG=" + on,
 		"injected after LF": "numi_fixture\n#",
