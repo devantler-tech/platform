@@ -4786,6 +4786,10 @@ jobs:
           talos-config: ${{ secrets.TALOS_CONFIG }}
           ghcr-token: ${{ github.token }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
+          # Transitional: until the WireGuard listener removal is on main, main's
+          # own copy of the deploy action still renders the listener with this
+          # key. Remove it, and the action's matching input, once it is.
+          wg-server-private-key: ${{ secrets.WG_SERVER_PRIVATE_KEY }}
 
       - name: 🧹 Verify nothing the failed deploy applied outlived the heal
         # Re-deploying main restores what main declares. An object the failed
