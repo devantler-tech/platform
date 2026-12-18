@@ -349,7 +349,7 @@ func (p temporaryPreparation) observeTemporaryStorage(ctx context.Context, owned
 			factory = newInventoryReader
 		} else {
 			factory = func(ctx context.Context, address string) (nativeReplicaReader, func() error, error) {
-				return openInventoryReader(ctx, address, p.j.EphemeralUUID)
+				return openInventoryReader(ctx, address, p.j.EphemeralUUID, p.preStaged)
 			}
 		}
 	}

@@ -266,3 +266,85 @@ func TestTemporaryNativeProofStopsBeforeFilesOnPartialOrChangedStorage(t *testin
 		})
 	}
 }
+
+// stagedPartitionFixture adds the pool's staged raw volume beside EPHEMERAL.
+func stagedPartitionFixture() (cosiresource.List, cosiresource.List, string) {
+	s, d, uuid := temporaryPartitionFixture()
+	*s.Items[1].(*block.VolumeStatus).TypedSpec() = block.VolumeStatusSpec{Phase: block.VolumePhaseReady, Type: block.VolumeTypePartition,
+		UUID: "raw-container", PartitionUUID: "partition-raw", Location: "/dev/sda7", ParentLocation: "/dev/sda", MountLocation: "/dev/dm-1",
+		Size: 144 << 30, EncryptionProvider: block.EncryptionProviderLUKS2, EncryptionLockedToState: true, ConfiguredEncryptionKeys: []string{"nodeID"}}
+	physical := block.NewDiscoveredVolume(block.NamespaceName, "sda7")
+	*physical.TypedSpec() = block.DiscoveredVolumeSpec{DevPath: "/dev/sda7", ParentDevPath: "/dev/sda", PartitionLabel: "r-longhorn", PartitionUUID: "PARTITION-RAW", Size: 144 << 30}
+	d.Items = append(d.Items, physical)
+	return s, d, uuid
+}
+
+func TestStagedTemporaryPartitionAdmitsOnlyThePoolsOwnRawVolume(t *testing.T) {
+	s, d, uuid := stagedPartitionFixture()
+	if err := verifyTemporaryPartition(s, d, uuid, true); err != nil {
+		t.Fatal("the pool's staged raw volume was rejected:", err)
+	}
+	if verifyUnusedTemporaryPartition(s, d, uuid) == nil {
+		t.Fatal("an ordinary preparation accepted allocated raw storage")
+	}
+	if s, d, uuid := temporaryPartitionFixture(); verifyTemporaryPartition(s, d, uuid, true) == nil {
+		t.Fatal("a staged preparation accepted a node without its staged raw volume")
+	}
+	rawStatus := func(s *cosiresource.List) *block.VolumeStatusSpec {
+		return s.Items[1].(*block.VolumeStatus).TypedSpec()
+	}
+	rawDisk := func(d *cosiresource.List) *block.DiscoveredVolumeSpec {
+		return d.Items[1].(*block.DiscoveredVolume).TypedSpec()
+	}
+	for name, mutate := range map[string]func(*cosiresource.List, *cosiresource.List){
+		"standard size":         func(s, _ *cosiresource.List) { rawStatus(s).Size = 96 << 30 },
+		"not ready":             func(s, _ *cosiresource.List) { rawStatus(s).Phase = block.VolumePhaseProvisioned },
+		"whole disk":            func(s, _ *cosiresource.List) { rawStatus(s).Type = block.VolumeTypeDisk },
+		"unencrypted":           func(s, _ *cosiresource.List) { rawStatus(s).EncryptionProvider = block.EncryptionProviderNone },
+		"unlocked to state":     func(s, _ *cosiresource.List) { rawStatus(s).EncryptionLockedToState = false },
+		"another key":           func(s, _ *cosiresource.List) { rawStatus(s).ConfiguredEncryptionKeys = []string{"nodeID", "static"} },
+		"another disk":          func(s, _ *cosiresource.List) { rawStatus(s).ParentLocation = "/dev/sdb" },
+		"EPHEMERAL itself":      func(s, _ *cosiresource.List) { rawStatus(s).Location = "/dev/sda6" },
+		"unmapped":              func(s, _ *cosiresource.List) { rawStatus(s).MountLocation = "/dev/sda7" },
+		"EPHEMERAL mapping":     func(s, _ *cosiresource.List) { rawStatus(s).MountLocation = "/dev/dm-0" },
+		"no partition identity": func(s, _ *cosiresource.List) { rawStatus(s).PartitionUUID = "" },
+		"no discovered raw":     func(_, d *cosiresource.List) { d.Items = d.Items[:1] },
+		"discovered elsewhere":  func(_, d *cosiresource.List) { rawDisk(d).DevPath = "/dev/sda8" },
+		"discovered size":       func(_, d *cosiresource.List) { rawDisk(d).Size = 96 << 30 },
+		"discovered identity":   func(_, d *cosiresource.List) { rawDisk(d).PartitionUUID = "another-partition" },
+		"second discovered raw": func(_, d *cosiresource.List) {
+			v := block.NewDiscoveredVolume(block.NamespaceName, "sdb1")
+			*v.TypedSpec() = *rawDisk(d)
+			d.Items = append(d.Items, v)
+		},
+		"user volume": func(s, _ *cosiresource.List) {
+			s.Items = append(s.Items, block.NewVolumeStatus(block.NamespaceName, "u-data"))
+		},
+		"staged stage volume": func(_, d *cosiresource.List) {
+			v := block.NewDiscoveredVolume(block.NamespaceName, "sda8")
+			*v.TypedSpec() = block.DiscoveredVolumeSpec{DevPath: "/dev/sda8", ParentDevPath: "/dev/sda", PartitionLabel: "r-longhorn-stage", Size: 144 << 30}
+			d.Items = append(d.Items, v)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, d, uuid := stagedPartitionFixture()
+			mutate(&s, &d)
+			if verifyTemporaryPartition(s, d, uuid, true) == nil {
+				t.Fatal("staged raw storage outside the pool's reviewed layout was accepted")
+			}
+		})
+	}
+}
+
+func TestStagedTemporaryReaderReadsFilesOnlyAfterTheStagedProof(t *testing.T) {
+	for _, staged := range []bool{true, false} {
+		s, d, uuid := stagedPartitionFixture()
+		blocks := &temporaryBlockReaderFixture{t: t, statuses: s, discovered: d}
+		files := &temporaryFileReaderFixture{}
+		reader := unusedTemporaryReader{nativeReplicaReader: files, blocks: blocks, address: "10.0.99.4", ephemeralUUID: uuid, stagedRaw: staged}
+		listing, err := reader.ListStorageRoot(context.Background())
+		if staged && (err != nil || !listing.Complete || files.calls != 1) || !staged && (err == nil || files.calls != 0) {
+			t.Fatalf("staged=%v: the reader's raw-volume admission did not follow its flag: %v", staged, err)
+		}
+	}
+}

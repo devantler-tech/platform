@@ -123,7 +123,7 @@ func inventoryExecuteCommand(ctx context.Context, program string, args ...string
 }
 
 func newInventoryReader(ctx context.Context, address string) (nativeReplicaReader, func() error, error) {
-	return openInventoryReader(ctx, address, "")
+	return openInventoryReader(ctx, address, "", false)
 }
 
 // Talos can omit the container UUID from a freshly provisioned VolumeStatus.
@@ -161,7 +161,7 @@ func recoveredEphemeralUUID(ctx context.Context, address string, ephemeral objec
 // openInventoryReader opens a node-bound native client using the protected
 // workflow's memory-backed credentials and bounded block API. The unused-worker
 // profile additionally verifies its original partition before directory reads.
-func openInventoryReader(ctx context.Context, address, unusedEphemeralUUID string) (nativeReplicaReader, func() error, error) {
+func openInventoryReader(ctx context.Context, address, unusedEphemeralUUID string, stagedRaw bool) (nativeReplicaReader, func() error, error) {
 	connection, err := openInventoryTalosClient(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -169,7 +169,7 @@ func openInventoryReader(ctx context.Context, address, unusedEphemeralUUID strin
 	blocks := longhorninventory.BoundedBlocks{API: v1alpha1.NewStateClient(connection.Conn()), Target: address}
 	var reader nativeReplicaReader = longhorninventory.Native{API: connection.MachineClient, Target: address, Blocks: blocks}
 	if unusedEphemeralUUID != "" {
-		reader = unusedTemporaryReader{nativeReplicaReader: reader, blocks: blocks, address: address, ephemeralUUID: unusedEphemeralUUID}
+		reader = unusedTemporaryReader{nativeReplicaReader: reader, blocks: blocks, address: address, ephemeralUUID: unusedEphemeralUUID, stagedRaw: stagedRaw}
 	}
 	return reader, connection.Close, nil
 }
