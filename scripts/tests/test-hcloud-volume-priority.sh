@@ -98,9 +98,13 @@ echo "OK: ${database_count} production databases declare the storage priority ti
 # or a patch that misses its target fails here.
 # shellcheck source=/dev/null
 source "${script_dir}/lib/helm-pull.shlib"
+# shellcheck source=/dev/null
+source "${repo_root}/scripts/flux-render.shlib"
 kube_version="$(yq -e '.spec.cluster.kubernetesVersion' "${repo_root}/ksail.prod.yaml")"
-cluster_name="$(yq -e 'select(.kind == "ConfigMap" and .metadata.name == "variables-cluster") | .data.cluster_name' \
-  "${repo_root}/k8s/clusters/prod/bootstrap/config-map.yaml")"
+prod_variables="${repo_root}/k8s/clusters/prod/bootstrap/config-map.yaml"
+cluster_name="$(yq -e 'select(.kind == "ConfigMap" and .metadata.name == "variables-cluster") | .data.cluster_name' "${prod_variables}")"
+yq -e -o=json 'select(.kind == "ConfigMap" and .metadata.name == "variables-cluster") | .data' "${prod_variables}" |
+  jq -er 'to_entries[] | "\(.key)\t\(.value | tostring)"' >"${fixture_dir}/variables.tsv"
 
 # Prints one release's rendered StatefulSet as JSON.
 render_store() { # <overlay> <namespace> <release> <statefulset>
@@ -108,10 +112,11 @@ render_store() { # <overlay> <namespace> <release> <statefulset>
   local dir="${fixture_dir}/${release}" source_name url tgz
   mkdir -p "${dir}/chart" "${dir}/post"
   kubectl kustomize "${repo_root}/${overlay}" >"${dir}/overlay.yaml"
-  # Flux substitutes the cluster's variables before Helm reads the values.
   NAME="${release}" NAMESPACE="${namespace}" yq ea \
     'select(.kind == "HelmRelease" and .metadata.name == strenv(NAME) and .metadata.namespace == strenv(NAMESPACE))' \
-    "${dir}/overlay.yaml" | sed "s/\${cluster_name}/${cluster_name}/g" >"${dir}/release.yaml"
+    "${dir}/overlay.yaml" >"${dir}/release.raw.yaml"
+  # Flux substitutes the cluster's variables, and their inline defaults, before Helm reads the values.
+  flux_render_substitute "${fixture_dir}/variables.tsv" "${dir}/release.raw.yaml" >"${dir}/release.yaml"
   [[ "$(yq ea '[.] | length' "${dir}/release.yaml")" == 1 ]] || {
     echo "FAIL: ${overlay} must render exactly one HelmRelease ${namespace}/${release}" >&2
     return 1
