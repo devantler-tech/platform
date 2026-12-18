@@ -116,11 +116,11 @@ jq -es '
     .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
     (.paused == "absent" or $name == $agent) and
     .request == ("schedules-job-1-" + $name) and
-    (.timeout | test("^[0-9]+s$")) and (.timeout | rtrimstr("s") | tonumber) >= 31536000 and
+    (.timeout | test("^[0-9]+s$")) and (.timeout | rtrimstr("s") | tonumber) as $seconds | $seconds >= 14400 and $seconds <= 86400 and
     (.prompt | contains("devantler-tech " + $role + ":") and contains("`" + $name + "`") and
       contains("`" + $agent + "`") and contains("`" + $id + "`") and contains("LANE_MEMORY_DIR")))
 ' <<<"${schedules_entries}" >/dev/null ||
-  fail "the schedules Job lost a schedule, its Agent, its name, its create request, its prompt or its unlimited run: ${schedules_entries}"
+  fail "the schedules Job lost a schedule, its Agent, its name, its create request, its prompt or its run deadline: ${schedules_entries}"
 jq -es 'map(.name) | length == (unique | length)' <<<"${schedules_entries}" >/dev/null ||
   fail 'two schedules share a name'
 catalog="$(kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents")"
@@ -187,8 +187,11 @@ if grep -Fq "\${" "${work}/schedule.sh"; then
 fi
 timeout="$(env_value EXECUTION_TIMEOUT)"
 [[ "${timeout}" =~ ^[0-9]+s$ ]] || fail "the execution timeout ${timeout} is not a whole number of seconds"
-# kagent cancels a run at its deadline; a deadline under a year would be a run time limit.
-((${timeout%s} >= 31536000)) || fail "the execution timeout ${timeout} would cut a run off"
+# kagent cancels a run at its deadline, which also frees the worker of a run that lost
+# its task store (#7977). Under four hours would cut ordinary runs off; over a day would
+# leave a stuck run holding a worker for that long.
+((${timeout%s} >= 14400)) || fail "the execution timeout ${timeout} would cut a run off"
+((${timeout%s} <= 86400)) || fail "the execution timeout ${timeout} would let a stuck run hold a worker for over a day"
 job_uid="$(jq -r '.env[] | select(.name == "JOB_UID") | .valueFrom.fieldRef.fieldPath' <<<"${schedules_container}")"
 [[ "${job_uid}" == "metadata.labels['batch.kubernetes.io/controller-uid']" ]] ||
   fail 'the create request IDs do not start with the Job uid, so a retried create could make a second schedule'
