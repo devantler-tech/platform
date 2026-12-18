@@ -226,8 +226,7 @@ prod overlays plus a Kubescape scan (`scripts/generate-kubescape-exceptions` con
 nsa,mitre --exceptions <generated> --compliance-threshold <floor>` gates on the combined score — the exact
 floor lives in `ci.yaml`). It is fast, needs no secrets (so it runs on fork PRs too), and starts no cluster. PRs
 touching `talos/**` or `talos-local/**` additionally run the `validate-talos` job: it renders the machine config
-with every patch applied (placeholder values stand in for env-expanded secrets like `${WG_SERVER_PRIVATE_KEY}`)
-and `talosctl validate`s the result, so a broken patch or an empty env expansion fails the PR event instead of
+with every patch applied and `talosctl validate`s the result, so a broken patch or an empty env expansion fails the PR event instead of
 the merge group's deploy (#2477). There is **no longer a full-cluster system test**: the local Docker cluster is
 a thin manual test-bed (see [Local Development Cluster](../AGENTS.md#local-development-cluster)), not a CI prod
 stand-in.
