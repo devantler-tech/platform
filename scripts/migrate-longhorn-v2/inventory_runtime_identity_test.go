@@ -88,3 +88,19 @@ func TestRecoveredEphemeralUUIDNamesTheCheckThatHeld(t *testing.T) {
 		t.Fatal("a located EPHEMERAL must use its recorded identity without a native read")
 	}
 }
+
+// The unused-storage hold names the storage root's unexpected children, at
+// most eight of them, with its counts.
+func TestUnusedParentHeldNamesWhatTheStorageRootHolds(t *testing.T) {
+	report := longhorninventory.StorageRootReport{Directories: 3, Files: 1, OtherEntries: 1, Unexpected: []string{".lock"}}
+	if got := unusedParentHeld(report); got != "the storage root holds more than its unused cache directories [directories=3 files=1 other=1 replicas=false backing-images=false unexpected=.lock]" {
+		t.Fatalf("hold was %q", got)
+	}
+	report.Unexpected = []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
+	if got := unusedParentHeld(report); !strings.HasSuffix(got, "unexpected=a,b,c,d,e,f,g,h,+2 more]") {
+		t.Fatalf("hold did not bound its names: %q", got)
+	}
+	if len(report.Unexpected) != 10 || report.Unexpected[8] != "i" {
+		t.Fatal("bounding the names changed the report")
+	}
+}

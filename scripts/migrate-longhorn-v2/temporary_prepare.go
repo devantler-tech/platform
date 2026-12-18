@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/devantler-tech/platform/internal/longhorninventory"
@@ -369,13 +370,30 @@ func (p temporaryPreparation) observeTemporaryStorage(ctx context.Context, owned
 	if err != nil {
 		return storageRootReceipt{}, errors.New(inventoryFailureMessage(err))
 	}
-	if receipt.APIProjectionDigest != before.Digest || !unusedParentAbsent(receipt.Report) || receipt.BlockLayout == nil {
-		return storageRootReceipt{}, inventoryHeld("the native observation does not match the API view or the unused layout")
+	if receipt.APIProjectionDigest != before.Digest {
+		return storageRootReceipt{}, inventoryHeld("the API view changed around the native observation")
+	}
+	if receipt.BlockLayout == nil {
+		return storageRootReceipt{}, inventoryHeld("the native observation has no block layout")
+	}
+	if !unusedParentAbsent(receipt.Report) {
+		return storageRootReceipt{}, inventoryHeld(unusedParentHeld(receipt.Report))
 	}
 	if err = sourceCurrent(ctx, p.c.run, p.source); err != nil {
 		return storageRootReceipt{}, err
 	}
 	return receipt, nil
+}
+
+// unusedParentHeld names what the storage root holds beyond its unused cache
+// directories: counts, flags and at most eight classified children.
+func unusedParentHeld(report longhorninventory.StorageRootReport) string {
+	names := report.Unexpected
+	if len(names) > 8 {
+		names = append(slices.Clone(names[:8]), fmt.Sprintf("+%d more", len(report.Unexpected)-8))
+	}
+	return fmt.Sprintf("the storage root holds more than its unused cache directories [directories=%d files=%d other=%d replicas=%t backing-images=%t unexpected=%s]",
+		report.Directories, report.Files, report.OtherEntries, report.ReplicaEntryPresent, report.BackingImagesPresent, strings.Join(names, ","))
 }
 
 // Only recognized non-volume cache directories may remain on this fixed,

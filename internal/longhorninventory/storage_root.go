@@ -20,6 +20,28 @@ type StorageRootReport struct {
 	ReplicaEntryPresent, ReplicaDirectoryPresent                                                      bool
 	EngineBinariesPresent, MetadataPresent, LogsPresent, BackingImagesPresent, SocketDirectoryPresent bool
 	Digest                                                                                            string
+	// Unexpected classifies the children that are not a known cache directory,
+	// for a refusal message only: it is never serialized or digested.
+	Unexpected []string `json:"-"`
+}
+
+// longhornRootNames are the Longhorn-defined storage-root children a refusal
+// may name verbatim. Any other child is named only by its kind and a short
+// digest, so no other node-derived name reaches a log.
+var longhornRootNames = []string{".lock", "backing-images", "engine-binaries", "logs", "longhorn-disk.cfg", "metadata", "replicas", "unix-domain-socket"}
+
+// classifiedEntryName names a child by kind and either its Longhorn-defined
+// name or the first four bytes of its name's SHA-256 digest.
+func classifiedEntryName(entry Entry) string {
+	kind := "file"
+	if entry.IsDir {
+		kind = "dir"
+	}
+	if slices.Contains(longhornRootNames, entry.Name) {
+		return kind + ":" + entry.Name
+	}
+	digest := sha256.Sum256([]byte(entry.Name))
+	return kind + ":#" + hex.EncodeToString(digest[:4])
 }
 
 // ListStorageRoot lists the immediate children of StorageRoot.
@@ -44,6 +66,9 @@ func AnalyzeStorageRoot(listing Listing) (StorageRootReport, error) {
 			report.Directories++
 		} else {
 			report.Files++
+		}
+		if !entry.IsDir || !slices.Contains([]string{"engine-binaries", "metadata", "logs", "unix-domain-socket"}, entry.Name) {
+			report.Unexpected = append(report.Unexpected, classifiedEntryName(entry))
 		}
 		switch entry.Name {
 		case "replicas":
