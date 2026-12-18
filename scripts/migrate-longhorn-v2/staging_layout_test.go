@@ -60,6 +60,9 @@ func TestReplacementBudgetCountsTheV2CopiesEachSurvivorHolds(t *testing.T) {
 	if err := r.preparation(plan).capacityBudget(s); err != nil {
 		t.Fatalf("the replacement's preparation kept the migration budget: %v", err)
 	}
+	if prepared := r.preparation(plan); !prepared.staging || !prepared.preStaged {
+		t.Fatal("the replacement cannot accept a member its pool created with the staging layout")
+	}
 	if err := (temporaryPreparation{staging: true}).capacityBudget(s); err == nil {
 		t.Fatal("a staging preparation lost the migration budget")
 	}

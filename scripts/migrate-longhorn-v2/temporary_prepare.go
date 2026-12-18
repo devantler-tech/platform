@@ -22,6 +22,9 @@ type temporaryPreparation struct {
 	// budget replaces the capacity budget only while replacing a lost
 	// member, which receives the V2 copies each survivor already holds.
 	budget func(inventory) error
+	// preStaged admits a replacement member that its pool created with the
+	// staging layout, whose raw volume already exists but was never registered.
+	preStaged bool
 }
 
 func (p temporaryPreparation) capacityBudget(s inventory) error {
@@ -248,7 +251,7 @@ func (p *temporaryPreparation) beginUnused(ctx context.Context) error {
 	}
 	if p.retainsRaw() {
 		p.j.Schema = 3
-	} else if err = p.desiredLayout(ctx, address); err != nil {
+	} else if err = p.unusedLayout(ctx, address); err != nil {
 		return err
 	}
 	eph, err := p.c.talosVolume(ctx, address, "EPHEMERAL")
@@ -277,6 +280,29 @@ func (p *temporaryPreparation) beginUnused(ctx context.Context) error {
 	return p.claimRecord(ctx, p.j)
 }
 
+// unusedLayout requires the standard layout that preparation changes. A
+// pre-staged replacement may instead carry the staging layout its pool
+// declares, with the encrypted raw volume provisioned at first boot; the
+// EPHEMERAL reset still follows and the raw volume stays unregistered.
+func (p temporaryPreparation) unusedLayout(ctx context.Context, address string) error {
+	raw, ephemeral, err := p.readDesiredLayout(ctx, address)
+	if err != nil {
+		return err
+	}
+	if !p.staging || !p.preStaged || verifyStagingLayout(raw, ephemeral) != nil {
+		return verifyDesiredLayout(raw, ephemeral)
+	}
+	rawVolume, err := p.c.talosVolume(ctx, address, "r-longhorn")
+	if err != nil {
+		return err
+	}
+	ephemeralVolume, err := p.c.talosVolume(ctx, address, "EPHEMERAL")
+	if err != nil {
+		return err
+	}
+	return verifyEncryptedRawDisk(rawVolume, ephemeralVolume, stagingRawDiskGiB)
+}
+
 // observeUnused brackets complete native storage observations with current-source
 // and API identity checks, then commits the original encrypted partition and
 // cache-only parent directory evidence into the journal's digest.
@@ -287,7 +313,10 @@ func (p temporaryPreparation) observeUnused(ctx context.Context, owned bool) (st
 	}
 	// The allocated original partition alone must cover the new 152 GiB
 	// reservation and 40 GiB root minimum, with 8 GiB for geometry overhead.
-	if p.staging && receipt.BlockLayout.EphemeralSizeBytes < 200<<30 {
+	// A pre-staged replacement already holds that reservation.
+	layout := receipt.BlockLayout
+	staged := p.preStaged && layout.RawPhase == "ready" && layout.RawSizeBytes == stagingRawDiskGiB<<30
+	if p.staging && !staged && layout.EphemeralSizeBytes < 200<<30 {
 		return "", errors.New("native storage cannot fit the reviewed staging layout")
 	}
 	return temporaryStorageDigest(receipt), nil

@@ -25,6 +25,7 @@ type unusedPreparationFixture struct {
 	missingBaseline, noRecovery bool
 	afterReset                  func()
 	dropPinWrites               bool
+	preStaged                   bool
 }
 
 func TestUnusedStagingPreparationRequiresTheLargerNativeLayout(t *testing.T) {
@@ -276,6 +277,69 @@ func TestStagingRejectsInsufficientNativePartitionSizeBeforeMutation(t *testing.
 	}
 }
 
+// preStagedPreparationAPI models a replacement member that its pool created
+// with the staging layout: the configuration already reserves the 144 GiB raw
+// volume, which Talos provisioned at first boot beside a smaller EPHEMERAL.
+func preStagedPreparationAPI(t *testing.T, rawSize uint64) (*unusedPreparationFixture, temporaryPreparation) {
+	t.Helper()
+	f, p := unusedPreparationAPI(t)
+	p.staging, p.preStaged = true, true
+	f.layoutInstalled, f.preStaged = true, true
+	p.reader = func(_ context.Context, address string) (nativeReplicaReader, func() error, error) {
+		f.nativeCalls++
+		if address != "10.0.99.7" {
+			t.Fatal("temporary inspection selected another endpoint")
+		}
+		return &unusedParentReaderFixture{
+			temporaryNativeReader: temporaryNativeReader{boot: text(f.base.node, "status", "nodeInfo", "bootID")},
+			mode:                  "cache directories only", ephemeralSize: 146 << 30, rawSize: rawSize,
+		}, func() error { return nil }, nil
+	}
+	return f, p
+}
+
+func TestPreStagedReplacementKeepsItsRawVolumeThroughOneEphemeralReset(t *testing.T) {
+	f, p := preStagedPreparationAPI(t, 144<<30)
+	if err := p.prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if f.layoutWrites != 0 || f.base.resets != 1 || p.j.Phase != "prepared" || !p.j.StagingLayout ||
+		p.j.PreparedRawUUID != "12345678-1234-4234-8234-000000000078" {
+		t.Fatal("a pre-staged replacement did not keep its layout through one guarded EPHEMERAL reset")
+	}
+	if err := p.prepare(context.Background()); err != nil || f.layoutWrites != 0 || f.base.resets != 1 {
+		t.Fatal("completed pre-staged preparation repeated a mutation", err)
+	}
+}
+
+func TestPreStagedLayoutIsRefusedBeforeAnyWriteWithoutItsEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		arrange func(*unusedPreparationFixture, *temporaryPreparation)
+	}{
+		{"ordinary staging preparation", func(_ *unusedPreparationFixture, p *temporaryPreparation) { p.preStaged = false }},
+		{"raw volume at another size", func(f *unusedPreparationFixture, _ *temporaryPreparation) { f.preStaged = false }},
+		{"native raw volume not provisioned", func(f *unusedPreparationFixture, p *temporaryPreparation) {
+			p.reader = func(context.Context, string) (nativeReplicaReader, func() error, error) {
+				f.nativeCalls++
+				return &unusedParentReaderFixture{
+					temporaryNativeReader: temporaryNativeReader{boot: text(f.base.node, "status", "nodeInfo", "bootID")},
+					mode:                  "cache directories only", ephemeralSize: 146 << 30,
+				}, func() error { return nil }, nil
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, p := preStagedPreparationAPI(t, 144<<30)
+			tc.arrange(f, &p)
+			if err := p.prepare(context.Background()); err == nil || f.base.cm != nil || f.layoutWrites != 0 || f.base.resets != 0 ||
+				value(f.base.node, "spec", "unschedulable") == true {
+				t.Fatal("an unproven pre-staged layout reached a journal, cordon or reset", err)
+			}
+		})
+	}
+}
+
 func TestStagingHoldsIfMainMovesAtEitherMutationBoundary(t *testing.T) {
 	for _, phase := range []string{"layout apply", "reset request"} {
 		t.Run(phase, func(t *testing.T) {
@@ -480,8 +544,8 @@ func (f *unusedPreparationFixture) run(ctx context.Context, input []byte, progra
 		return nil, nil
 	}
 	data, err := f.base.run(ctx, input, program, args...)
-	if err == nil && f.base.postReset && program == "talosctl" && len(args) == 5 && args[2] == "volumestatus" &&
-		(args[3] == "EPHEMERAL" || f.layoutWrites > 0 && args[3] == "r-longhorn") {
+	if err == nil && (f.base.postReset || f.preStaged) && program == "talosctl" && len(args) == 5 && args[2] == "volumestatus" &&
+		(args[3] == "EPHEMERAL" || (f.layoutWrites > 0 || f.preStaged) && args[3] == "r-longhorn") {
 		var volume object
 		if json.Unmarshal(data, &volume) != nil {
 			f.base.t.Fatal("malformed fixture volume")
@@ -516,6 +580,7 @@ type unusedParentReaderFixture struct {
 	rootCalls     int
 	mode          string
 	ephemeralSize uint64
+	rawSize       uint64
 }
 
 func (*unusedParentReaderFixture) ListReplicas(context.Context) (longhorninventory.Listing, error) {
@@ -548,7 +613,11 @@ func (r *unusedParentReaderFixture) ListBlockLayout(context.Context) (longhornin
 	if size == 0 {
 		size = 270 << 30
 	}
-	return longhorninventory.BlockLayoutReport{VolumeStatuses: 2, DiscoveredVolumes: 1, EphemeralPhase: "ready", EphemeralSizeBytes: size, RawPresent: true, RawPhase: "waiting", Digest: strings.Repeat("a", 64)}, nil
+	rawPhase := "waiting"
+	if r.rawSize != 0 {
+		rawPhase = "ready"
+	}
+	return longhorninventory.BlockLayoutReport{VolumeStatuses: 2, DiscoveredVolumes: 1, EphemeralPhase: "ready", EphemeralSizeBytes: size, RawPresent: true, RawPhase: rawPhase, RawSizeBytes: r.rawSize, Digest: strings.Repeat("a", 64)}, nil
 }
 
 func TestUnusedPreparationQualifiesStableParentAbsenceWithoutAReplicaPath(t *testing.T) {
