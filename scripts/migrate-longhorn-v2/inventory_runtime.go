@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -134,28 +135,36 @@ func recoveredEphemeralUUID(ctx context.Context, address string, ephemeral objec
 	}
 	partitionUUID := text(ephemeral, "spec", "partitionUUID")
 	if !inventoryBoot.MatchString(partitionUUID) {
-		return "", errInventory
+		return "", inventoryHeld("EPHEMERAL container identity held: the status has no GPT partition identity")
 	}
 	reader, closeReader, err := open(ctx, address)
 	if err != nil || reader == nil || closeReader == nil {
-		return "", errInventory
+		return "", inventoryHeld("EPHEMERAL container identity held: no node-bound native reader")
 	}
 	defer func() {
 		if closeReader() != nil || !commandContextActive(ctx) {
-			uuid, err = "", errInventory
+			uuid, err = "", inventoryHeld("EPHEMERAL container identity held: the native reader did not close cleanly")
 		}
 	}()
 	native, ok := reader.(interface {
 		RebuiltEphemeralUUID(context.Context, string) (string, error)
 	})
 	if !ok {
-		return "", errInventory
+		return "", inventoryHeld("EPHEMERAL container identity held: the native reader cannot read it")
 	}
 	uuid, err = native.RebuiltEphemeralUUID(ctx, partitionUUID)
-	if err != nil || !inventoryBoot.MatchString(uuid) {
-		return "", errInventory
+	if err != nil {
+		return "", inventoryHeld("EPHEMERAL container identity held: native diagnostic=" + longhorninventory.FailureCode(err))
+	}
+	if !inventoryBoot.MatchString(uuid) {
+		return "", inventoryHeld("EPHEMERAL container identity held: the native identity is not a UUID")
 	}
 	return uuid, nil
+}
+
+// inventoryHeld names the fixed check that held, never device or node data.
+func inventoryHeld(reason string) error {
+	return fmt.Errorf("%w: %s", errInventory, reason)
 }
 
 // openInventoryReader opens a node-bound native client using the protected

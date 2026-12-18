@@ -88,7 +88,8 @@ func FailureCode(err error) string {
 		return "unknown"
 	}
 	switch failure.code {
-	case "request", "transport", "not-found", "permission", "unimplemented", "stream", "bounds", "metadata", "entry-error", "entry-shape", "structure", "block-client", "block-list", "block-shape", "block-change":
+	case "request", "transport", "not-found", "permission", "unimplemented", "stream", "bounds", "metadata", "entry-error", "entry-shape", "structure", "block-client", "block-list", "block-shape", "block-change",
+		"ephemeral-partition", "ephemeral-size", "ephemeral-placement", "ephemeral-encryption", "ephemeral-uuid":
 		return failure.code
 	}
 	return "unknown"

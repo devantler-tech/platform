@@ -353,7 +353,7 @@ func (p temporaryPreparation) observeTemporaryStorage(ctx context.Context, owned
 		return storageRootReceipt{}, err
 	}
 	if _, err = verifyNode(n, p.j, true); err != nil || before.Registered || len(before.Replicas) != 0 || before.BootID != p.j.OriginalBootID || before.StorageUID != p.j.LonghornUID {
-		return storageRootReceipt{}, errInventory
+		return storageRootReceipt{}, inventoryHeld("the node or its storage is no longer the bound, empty and unregistered member")
 	}
 	factory := p.reader
 	if factory == nil {
@@ -370,7 +370,7 @@ func (p temporaryPreparation) observeTemporaryStorage(ctx context.Context, owned
 		return storageRootReceipt{}, errors.New(inventoryFailureMessage(err))
 	}
 	if receipt.APIProjectionDigest != before.Digest || !unusedParentAbsent(receipt.Report) || receipt.BlockLayout == nil {
-		return storageRootReceipt{}, errInventory
+		return storageRootReceipt{}, inventoryHeld("the native observation does not match the API view or the unused layout")
 	}
 	if err = sourceCurrent(ctx, p.c.run, p.source); err != nil {
 		return storageRootReceipt{}, err
