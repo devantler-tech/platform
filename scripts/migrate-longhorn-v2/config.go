@@ -29,9 +29,16 @@ func verifyRawDiskConfig(raw, ephemeral object, rawGiB uint64) error {
 }
 
 func verifyEncryptedPartitionConfig(volume object) error {
-	if text(volume, "spec", "type") != "partition" || text(volume, "spec", "provisioning", "diskSelector", "match") != "system_disk" ||
-		value(volume, "spec", "provisioning", "partitionSpec", "grow") != false || text(volume, "spec", "encryption", "provider") != "luks2" {
+	if text(volume, "spec", "provisioning", "diskSelector", "match") != "system_disk" {
 		return errors.New("talos has not loaded the reviewed local-disk layout")
+	}
+	return verifyStateLockedPartitionConfig(volume)
+}
+
+func verifyStateLockedPartitionConfig(volume object) error {
+	if text(volume, "spec", "type") != "partition" || value(volume, "spec", "provisioning", "partitionSpec", "grow") != false ||
+		text(volume, "spec", "encryption", "provider") != "luks2" {
+		return errors.New("talos has not loaded the reviewed encrypted partition")
 	}
 	if relative := value(volume, "spec", "provisioning", "partitionSpec", "relativeMaxSize"); relative != nil && relative != float64(0) {
 		return errors.New("relative partition sizing is outside this migration")

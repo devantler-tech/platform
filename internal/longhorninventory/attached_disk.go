@@ -95,16 +95,25 @@ func qualifyAttachedDiskCandidate(providerID string, sources []string, minimum u
 	}
 	sys, id, disk := system.TypedSpec(), selected.Metadata().ID(), selected.TypedSpec()
 	root := byID[sys.DiskID]
+	// Hetzner's virtio disks expose their provider alias and bus path but may
+	// omit both hardware identifiers. Require a unique bus path and match it
+	// to the independently discovered sysfs device for those disks.
+	busIdentity := disk.Serial == "" && disk.WWID == ""
+	if busIdentity && (disk.Transport != "virtio" || !strings.HasPrefix(disk.BusPath, "/") ||
+		disk.BusPath == "/" || path.Clean(disk.BusPath) != disk.BusPath || !attachedOpaqueID(disk.BusPath)) {
+		return attachedDiskCandidate{}, errNative
+	}
 	if root == nil || root.TypedSpec().DevPath != sys.DevPath || id == sys.DiskID || disk.DevPath == sys.DevPath ||
 		!kernelPartitionName.MatchString(id) || disk.Readonly || disk.CDROM || len(disk.SecondaryDisks) != 0 ||
-		(disk.Serial == "" && disk.WWID == "") || !attachedOpaqueID(disk.Serial) || !attachedOpaqueID(disk.WWID) ||
+		!attachedOpaqueID(disk.Serial) || !attachedOpaqueID(disk.WWID) ||
 		disk.Size < minimum || (disk.SectorSize != 512 && disk.SectorSize != 4096) || disk.Size%uint64(disk.SectorSize) != 0 ||
 		disk.IOSize < disk.SectorSize || disk.IOSize&(disk.IOSize-1) != 0 {
 		return attachedDiskCandidate{}, errNative
 	}
 	for _, other := range byID {
 		if other.Metadata().ID() != id && ((disk.WWID != "" && other.TypedSpec().WWID == disk.WWID) ||
-			(disk.WWID == "" && other.TypedSpec().Serial == disk.Serial)) {
+			(disk.WWID == "" && disk.Serial != "" && other.TypedSpec().Serial == disk.Serial) ||
+			(busIdentity && other.TypedSpec().BusPath == disk.BusPath)) {
 			return attachedDiskCandidate{}, errNative
 		}
 		if slices.Contains(other.TypedSpec().SecondaryDisks, id) || slices.Contains(other.TypedSpec().SecondaryDisks, disk.DevPath) {
@@ -131,6 +140,7 @@ func qualifyAttachedDiskCandidate(providerID string, sources []string, minimum u
 	}
 	if whole == nil || whole.Type != "disk" || !strings.HasPrefix(whole.DevicePath, "/sys/devices/") ||
 		path.Clean(whole.DevicePath) != whole.DevicePath || !strings.HasSuffix(whole.DevicePath, "/block/"+id) ||
+		(busIdentity && !strings.HasPrefix(whole.DevicePath, "/sys/devices"+disk.BusPath+"/")) ||
 		whole.DevPath != disk.DevPath || whole.Size != disk.Size || whole.SectorSize != disk.SectorSize || whole.IOSize != disk.IOSize ||
 		whole.Parent != "" || whole.ParentDevPath != "" || whole.Offset != 0 || whole.Name != "" || whole.UUID != "" || whole.Label != "" ||
 		whole.BlockSize != 0 || whole.FilesystemBlockSize != 0 || whole.ProbedSize != 0 || whole.PartitionUUID != "" ||

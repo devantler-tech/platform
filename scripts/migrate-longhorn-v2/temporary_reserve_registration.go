@@ -29,9 +29,15 @@ func retainedReserveDiskSpec(schedulable bool) object {
 }
 
 func reviewedReserveDisk(raw any) bool {
+	return reviewedAdditionalRecoveryDisk(raw, "r-longhorn")
+}
+
+func reviewedAdditionalRecoveryDisk(raw any, rawID string) bool {
 	disk, ok := raw.(object)
 	enabled, hasFlag := disk["allowScheduling"].(bool)
-	return ok && hasFlag && reviewedBlockDisk(raw, retainedReserveDiskSpec(enabled))
+	spec := valueObject(blockDisksFor(rawID), "longhorn-v2")
+	spec["allowScheduling"] = enabled
+	return ok && hasFlag && reviewedBlockDisk(raw, spec)
 }
 
 func retainedReserveRegistrationChanges(storage object, receiptUID string) []object {
@@ -117,6 +123,9 @@ func (a temporaryV2Activation) reserveRegistrationSnapshot(ctx context.Context, 
 	if err != nil {
 		return nil, err
 	}
+	if err := observedAttachedRecoveryDisks(ctx, a.c, &s, a.pools); err != nil {
+		return nil, err
+	}
 	managers, err := a.c.list(ctx, "instancemanagers.longhorn.io", "longhorn-system")
 	if err != nil || verifyV2Runtime(s, managers, a.pools, v2ManagerImage) != nil {
 		return nil, errTemporaryActivation
@@ -151,31 +160,9 @@ func projectReserveRegistration(s *inventory, receipt object, record temporaryRe
 			s.reserve = &record.Disk
 			continue
 		}
-		diskUUID := text(item, "status", "diskStatus", temporaryReserveDiskName, "diskUUID")
-		diskPath := text(retainedReserveDiskSpec(false), "path")
-		for _, node := range s.storageNodes {
-			for key, status := range valueObject(node, "status", "diskStatus") {
-				details, _ := status.(object)
-				owned := text(node, "metadata", "uid") == record.Disk.NodeUID && key == temporaryReserveDiskName
-				if !owned && diskUUID != "" && text(details, "diskUUID") == diskUUID {
-					return nil, errTemporaryActivation
-				}
-			}
+		if err := projectPendingAdditionalRecoveryDisk(s, i, record.Disk); err != nil {
+			return nil, err
 		}
-		for _, replica := range s.replicas {
-			if (diskUUID != "" && text(replica, "spec", "diskID") == diskUUID) ||
-				(text(replica, "spec", "nodeID") == record.Disk.Node && text(replica, "spec", "diskPath") == diskPath) {
-				return nil, errTemporaryActivation
-			}
-		}
-		copyNode := maps.Clone(item)
-		copySpec, copyStatus := maps.Clone(valueObject(item, "spec")), maps.Clone(valueObject(item, "status"))
-		copyDisks, copyDiskStatus := maps.Clone(spec), maps.Clone(valueObject(copyStatus, "diskStatus"))
-		delete(copyDisks, temporaryReserveDiskName)
-		delete(copyDiskStatus, temporaryReserveDiskName)
-		copySpec["disks"], copyStatus["diskStatus"] = copyDisks, copyDiskStatus
-		copyNode["spec"], copyNode["status"] = copySpec, copyStatus
-		s.storageNodes[i] = copyNode
 	}
 	if storage == nil {
 		return nil, errTemporaryActivation
@@ -183,8 +170,50 @@ func projectReserveRegistration(s *inventory, receipt object, record temporaryRe
 	return storage, nil
 }
 
+// A pending disk must be closed and have no replicas before the primary
+// runtime can ignore it. A known disk UUID must also be unique in the fleet.
+func projectPendingAdditionalRecoveryDisk(s *inventory, i int, binding cnpgRecoveryDiskBinding) error {
+	item := s.storageNodes[i]
+	diskUUID := text(item, "status", "diskStatus", binding.DiskName, "diskUUID")
+	disk := valueObject(item, "spec", "disks", binding.DiskName)
+	diskPath := text(disk, "path")
+	if diskPath == "" || value(disk, "allowScheduling") != false {
+		return errTemporaryActivation
+	}
+	for _, node := range s.storageNodes {
+		for key, status := range valueObject(node, "status", "diskStatus") {
+			details, _ := status.(object)
+			owned := text(node, "metadata", "uid") == binding.NodeUID && key == binding.DiskName
+			if !owned && diskUUID != "" && text(details, "diskUUID") == diskUUID {
+				return errTemporaryActivation
+			}
+		}
+	}
+	for _, replica := range s.replicas {
+		if (diskUUID != "" && text(replica, "spec", "diskID") == diskUUID) ||
+			(text(replica, "spec", "nodeID") == binding.Node && text(replica, "spec", "diskPath") == diskPath) {
+			return errTemporaryActivation
+		}
+	}
+	copyNode := maps.Clone(item)
+	copySpec, copyStatus := maps.Clone(valueObject(item, "spec")), maps.Clone(valueObject(item, "status"))
+	copyDisks, copyDiskStatus := maps.Clone(valueObject(copySpec, "disks")), maps.Clone(valueObject(copyStatus, "diskStatus"))
+	delete(copyDisks, binding.DiskName)
+	delete(copyDiskStatus, binding.DiskName)
+	copySpec["disks"], copyStatus["diskStatus"] = copyDisks, copyDiskStatus
+	copyNode["spec"], copyNode["status"] = copySpec, copyStatus
+	s.storageNodes[i] = copyNode
+	return nil
+}
+
 func inactiveReserveDisk(storage object, planned cnpgRecoveryDiskBinding) (cnpgRecoveryDiskBinding, error) {
-	status := valueObject(storage, "status", "diskStatus", temporaryReserveDiskName)
+	return inactiveAdditionalRecoveryDisk(storage, planned, temporaryReserveDiskName, "r-longhorn",
+		(permanentRawDiskGiB-1)*recoveryGiB, permanentRawDiskGiB*recoveryGiB)
+}
+
+func inactiveAdditionalRecoveryDisk(storage object, planned cnpgRecoveryDiskBinding, diskName, rawID string,
+	minimumBytes, maximumBytes uint64) (cnpgRecoveryDiskBinding, error) {
+	status := valueObject(storage, "status", "diskStatus", diskName)
 	uuid := text(status, "diskUUID")
 	maximum, maxOK := nativeObservationUint(status["storageMaximum"])
 	available, availableOK := nativeObservationUint(status["storageAvailable"])
@@ -194,11 +223,11 @@ func inactiveReserveDisk(storage object, planned cnpgRecoveryDiskBinding) (cnpgR
 	if !isolationUID.MatchString(uuid) || (planned.DiskUUID != "" && planned.DiskUUID != uuid) ||
 		uuid == text(storage, "status", "diskStatus", "longhorn-v2", "diskUUID") ||
 		text(status, "instanceManagerName") != planned.InstanceManager ||
-		text(status, "diskPath") != text(retainedReserveDiskSpec(false), "path") ||
+		text(status, "diskPath") != text(blockDisksFor(rawID), "longhorn-v2", "path") ||
 		text(status, "diskType") != "block" || text(status, "diskDriver") != "aio" || !ready(status) ||
 		!cnpgCondition(object{"status": status}, "Schedulable") ||
-		!maxOK || !availableOK || !scheduledOK || maximum > permanentRawDiskGiB*recoveryGiB ||
-		maximum < (permanentRawDiskGiB-1)*recoveryGiB || available > maximum || scheduled > maximum ||
+		!maxOK || !availableOK || !scheduledOK || maximum > maximumBytes ||
+		maximum < minimumBytes || available > maximum || scheduled > maximum ||
 		!replicasOK || (status["scheduledBackingImage"] != nil && !backingOK) || len(backing) != 0 {
 		return cnpgRecoveryDiskBinding{}, errTemporaryActivation
 	}
@@ -211,11 +240,12 @@ func inactiveReserveDisk(storage object, planned cnpgRecoveryDiskBinding) (cnpgR
 	return planned, nil
 }
 
-func disabledReserveReplicasMatch(binding cnpgRecoveryDiskBinding, status object, replicas []object) bool {
+func disabledAdditionalDiskReplicasMatch(binding cnpgRecoveryDiskBinding, status object, replicas []object) bool {
+	_, size, valid := recoveryAdditionalDiskLayout(binding)
 	ledger, ok := status["scheduledReplica"].(object)
 	maximum, maxOK := nativeObservationUint(status["storageMaximum"])
 	scheduled, scheduledOK := nativeObservationUint(status["storageScheduled"])
-	if !ok || !maxOK || !scheduledOK || maximum == 0 || maximum > permanentRawDiskGiB*recoveryGiB || scheduled > maximum {
+	if !valid || !ok || !maxOK || !scheduledOK || maximum == 0 || maximum > size*recoveryGiB || scheduled > maximum {
 		return false
 	}
 	path := text(status, "diskPath")

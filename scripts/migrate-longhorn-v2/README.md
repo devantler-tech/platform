@@ -597,6 +597,60 @@ reviewed storage and workflow inputs match. The workflow authenticates the
 active production artifact and records both revisions with the read result.
 Registration has its own confirmation, current-main gate and native checks.
 
+After the paid reserve has been registered, the protected
+`attach-v2-capacity` operation can acquire one 56 GB blank Hetzner disk on an
+enrolled `temporary-v1-1` or `temporary-v1-2` worker in an approved temporary
+capacity window. Select the worker and confirm `attach-v2-capacity:<worker>:56`.
+The operation rechecks the approved monthly unit rate, the empty provider slot,
+the enrolled worker and the signed deployment. It records an immutable intent
+before its single provider request. An ambiguous response leaves the intent in
+place. Inspect that run and provider state before replacing the intent or
+attempting another allocation.
+
+To qualify the attached raw disk, select `observe-attached-v2-capacity` and
+the same worker. Use
+`observe-attached-v2-capacity:<worker>:<completed run>:<source SHA>:<provider GB>`.
+The provider volume's attachment-run and attachment-source labels must match
+that run and source. An interrupted acquisition requires its original exact
+immutable intent. The observer resolves the handle from a complete provider
+page and the accepted worker, excludes current CSI sources and provider volumes
+still bearing CSI custody labels, and checks the same native device before and
+after the provider and Kubernetes reads. Its report contains
+geometry and a digest. The read does not purchase, attach, format or register
+any device.
+
+Use the blank-device digest from that protected observation to confirm
+`prepare-attached-v2-capacity:<worker>:<acquisition run>:<source SHA>:<observation digest>`.
+The preparation operation brackets the exact provider slot and blank disk,
+records its own immutable intent, and applies one Talos raw-volume
+configuration with reboot disabled. The volume uses LUKS2 with the worker's
+existing STATE salt. Readback requires the same worker boot, unchanged system
+volumes, matching provider attachment, exact configuration and the unlocked
+partition on the intended parent disk. If apply or readback ends without a
+receipt, use
+`observe-prepared-attached-v2-capacity:<worker>:<preparation run>:<source SHA>`.
+The observer requires a terminal original attempt and reads the encrypted
+device twice against the original immutable intent and its pre-write system
+layout. It returns the preparation digest without repeating the Talos patch.
+
+Register one prepared device with
+`register-attached-v2-capacity:<worker>:<preparation run>:<source SHA>:<preparation digest>`.
+The operation rechecks the original preparation, provider attachment and live
+encrypted partition. An interrupted attempt also requires the original
+pre-write layout to match. It registers the disk with scheduling disabled and seals
+its identity after Longhorn reports the expected empty block disk and usable
+capacity. The disk stays in its worker's original failure domain. Placement
+admission and application performance require separate protected checks.
+
+Enable one sealed disk with
+`enable-attached-v2-capacity:<worker>:<registration run>:<source SHA>`.
+The operation rechecks provider custody and all reviewed disks, then tests
+whether the planned 35 GiB Coroot recovery can fit across the three existing
+worker domains. It may include a second sealed disk in that calculation and
+changes only the selected worker. The result reports whether the current
+enabled disks can already place the recovery. The recovery itself rechecks
+capacity immediately before allocation.
+
 Filesystem and CSI recovery probes follow separately under platform#5809.
 They must verify restored bytes, persistence after reattachment and owned scratch
 cleanup before any application cutover. This activation operation has no data

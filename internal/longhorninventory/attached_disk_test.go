@@ -58,6 +58,40 @@ func TestAttachedDiskCandidateBindsProviderAndPhysicalGeometry(t *testing.T) {
 	}
 }
 
+func TestAttachedDiskCandidateBindsHetznerVirtioWithoutHardwareIDs(t *testing.T) {
+	const bus = "/pci0000:00/0000:00:06.0/virtio3/host1/target1:0:1/1:0:1:0"
+	for _, fault := range []string{"", "no bus path", "wrong transport", "different sysfs device", "bus prefix collision", "duplicate bus path"} {
+		t.Run(fault, func(t *testing.T) {
+			disks, systems, discovered := attachedDiskFixture()
+			disk := disks.Items[1].(*block.Disk).TypedSpec()
+			probe := discovered.Items[1].(*block.DiscoveredVolume).TypedSpec()
+			disk.Serial, disk.WWID, disk.Transport, disk.BusPath = "", "", "virtio", bus
+			probe.DevicePath = "/sys/devices" + bus + "/block/sdb"
+			disks.Items[2].(*block.Disk).TypedSpec().Serial = ""
+			switch fault {
+			case "no bus path":
+				disk.BusPath = ""
+			case "wrong transport":
+				disk.Transport = "nvme"
+			case "different sysfs device":
+				probe.DevicePath = "/sys/devices/pci0000:01/block/sdb"
+			case "bus prefix collision":
+				probe.DevicePath = "/sys/devices" + bus + "1/block/sdb"
+			case "duplicate bus path":
+				disks.Items[2].(*block.Disk).TypedSpec().BusPath = bus
+			}
+			got, err := qualifyAttachedDiskCandidate("1234", []string{"5678"}, 4<<30, disks, systems, discovered)
+			if fault == "" {
+				if err != nil || got.DiskID != "sdb" || got.Digest == "" {
+					t.Fatalf("the witnessed Hetzner geometry was rejected: %v", err)
+				}
+			} else if err == nil || got != (attachedDiskCandidate{}) {
+				t.Fatal("inconsistent physical identity was accepted")
+			}
+		})
+	}
+}
+
 func TestAttachedDiskCandidateRejectsUnsafeOrAmbiguousMetadata(t *testing.T) {
 	for _, fault := range []string{"source", "unknown sources", "bad provider id", "bad source id", "duplicate source", "missing system", "wrong system", "system candidate", "duplicate disk", "duplicate link", "competing alias", "repeated alias", "wrong link", "undefined version", "readonly", "cdrom", "secondary", "holder", "serial", "size", "sector", "unaligned", "minimum", "missing discovery", "duplicate discovery", "gpt", "filesystem", "partition", "child", "contradictory child", "sysfs child", "geometry drift", "physical path", "signature uuid", "parent", "offset", "label", "probed size", "io size", "nil disk", "nil system", "nil discovery"} {
 		t.Run(fault, func(t *testing.T) {
