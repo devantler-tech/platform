@@ -51,7 +51,14 @@ patches:
         path: /spec/env/-
         value:
           name: CLAUDE_CODE_EFFORT_LEVEL
-          value: xhigh
+          value: medium
+      # Claude Code moves a run to this model when the ModelConfig's is overloaded
+      # or unavailable, at the same effort.
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_FALLBACK_MODEL
+          value: claude-opus-5-5
       - op: add
         path: /spec/env/-
         value:

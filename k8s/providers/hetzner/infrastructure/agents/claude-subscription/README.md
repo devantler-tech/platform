@@ -45,7 +45,10 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
   cannot reach the part of it that does (`allow-kagent`). Substrate's credential provider, Flux, External
   Secrets and the other controllers with access to every Secret of the cluster can read it too. Output
   passes through a redactor.
-- **Effort:** `xhigh`, set in `harness.yaml`. The harness's own default is `medium`.
+- **Model:** Claude Fable 5.2 (`model-config.yaml`) at `medium` effort, with Claude Opus 5.5 as the
+  model Claude Code moves a run to when Fable is overloaded or unavailable, at the same effort. The
+  effort and the fallback are variables of the harness (`kustomization.yaml`): the wrapper passes the
+  fallback to Claude Code as `--fallback-model`.
 
 ## What cannot be prevented
 

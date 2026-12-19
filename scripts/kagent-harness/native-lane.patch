@@ -36,3 +36,30 @@ index 8da1fd4..78604b2 100644
  	if err != nil {
  		return fmt.Errorf("create app: %w", err)
  	}
+diff --git a/go/adk/pkg/models/anthropic.go b/go/adk/pkg/models/anthropic.go
+index 483c081..f3d59dd 100644
+--- a/go/adk/pkg/models/anthropic.go
++++ b/go/adk/pkg/models/anthropic.go
+@@ -8,6 +8,7 @@ import (
+ 	"github.com/anthropics/anthropic-sdk-go"
+ 	"github.com/anthropics/anthropic-sdk-go/option"
+ 	"github.com/anthropics/anthropic-sdk-go/vertex"
++	"github.com/kagent-dev/kagent/go/adk/internal/lane"
+ 
+ 	"github.com/kagent-dev/kagent/go/core/pkg/env"
+ 	"github.com/kagent-dev/kagent/go/pkg/logging"
+@@ -74,6 +75,14 @@ func newAnthropicModelFromConfig(ctx context.Context, config *AnthropicConfig, a
+ 		opts = append(opts, option.WithBaseURL(config.BaseUrl))
+ 	}
+ 
++	// Devantler Tech: the effort and the fallback model the lane's harness names.
++	// See scripts/kagent-harness/lane in https://github.com/devantler-tech/platform.
++	laneOpts, err := lane.ModelOptions()
++	if err != nil {
++		return nil, err
++	}
++	opts = append(opts, laneOpts...)
++
+ 	// Create HTTP client with TLS, custom headers, and timeout.
+ 	httpClient, err := BuildHTTPClient(config.TransportConfig)
+ 	if err != nil {

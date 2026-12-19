@@ -75,10 +75,14 @@ lane_state_build="$(sed -n '/^RUN CGO_ENABLED=0 go build -trimpath -o \/lane-sta
 [[ -n "${lane_state_files}" && "${lane_state_build}" == "${lane_state_files}" ]] ||
   fail 'the lane-state build does not compile exactly its non-test files'
 # The native harness is rebuilt with the role lane: the patch changes only kagent's entrypoint, which
-# imports the lane from where the stage copies it, takes the role's instructions and wraps every turn.
+# imports the lane from where the stage copies it, takes the role's instructions and wraps every turn,
+# and its Anthropic client, which takes the effort and the fallback model the harness names.
 native_patch="${context}/native-lane.patch"
-[[ "$(grep '^diff --git ' "${native_patch}")" == 'diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go' ]] ||
-  fail 'the native lane patch changes more than kagent'"'"'s native entrypoint'
+[[ "$(grep '^diff --git ' "${native_patch}" | paste -sd ' ' -)" == 'diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go diff --git a/go/adk/pkg/models/anthropic.go b/go/adk/pkg/models/anthropic.go' ]] ||
+  fail 'the native lane patch changes more than kagent'"'"'s native entrypoint and Anthropic client'
+for line in '+	laneOpts, err := lane.ModelOptions()' '+	opts = append(opts, laneOpts...)'; do
+  grep -Fxq -- "${line}" "${native_patch}" || fail 'the native Anthropic client does not take the effort and fallback model of the lane'
+done
 for source in "${dockerfile}:COPY lane/ ./adk/internal/lane/" "${native_patch}:"'+	"github.com/kagent-dev/kagent/go/adk/internal/lane"'; do
   grep -Fxq "${source#*:}" "${source%%:*}" ||
     fail 'the native entrypoint does not import the lane from where the image build puts it'
@@ -806,10 +810,19 @@ no_settings_copy || fail "a refused run left its copy of kagent's settings behin
 call sources "${sign_in}" -p --setting-sources project --strict-mcp-config --model x --setting-sources user,project,local
 [[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
   fail "a signed-in run reads the settings of another folder: $(args sources)"
+# The fallback model is the harness's: Claude Code gets the one its variable names, a value that is
+# not a model name starts nothing, and a run cannot name one itself.
+LANE_FALLBACK_MODEL=claude-opus-5-5 call fallback "${sign_in}" -p --model claude-fable-5-2
+[[ "${status}" == 0 && "$(args fallback)" == "-p|--model|claude-fable-5-2|--fallback-model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+  fail "a signed-in run did not get the fallback model of its harness: $(args fallback)"
+for given in claude- 'claude-opus 5' gpt-6 --model 'claude-x --tools=Write'; do
+  LANE_FALLBACK_MODEL="${given}" call bad-fallback "${sign_in}" -p --model x
+  [[ "${status}" != 0 && ! -e "${work}/bad-fallback/env" ]] || fail "a run started with the fallback ${given}"
+done
 refused=0
 for given in "--settings=${work}/given.json" "--settings ${work}/given.json --settings ${work}/given.json" --settings --setting-sources \
   -- '--tools Write' '--allowedTools Write' '--add-dir /data' '--setting-sources=project' '--mcp-debug' '--model' 'a-prompt' '--bare' \
-  '--resume --tools=Write --resume x' '--resume --tools=Write' '--model --' '--resume x --resume y' '--plugin-dir -x' '--settings -x'; do
+  '--fallback-model claude-opus-5-5' '--resume --tools=Write --resume x' '--resume --tools=Write' '--model --' '--resume x --resume y' '--plugin-dir -x' '--settings -x'; do
   refused=$((refused + 1))
   # shellcheck disable=SC2086 # the words are the arguments
   call "settings-${refused}" "${sign_in}" -p ${given}
