@@ -507,6 +507,13 @@ STUB
 # waits on request so the test can see what has been passed on by then.
 cat >"${work}/real-claude" <<'STUB'
 #!/bin/sh
+# The wrapper's question to the model about its allowance: answered from ${STUB_DIR}/probe.
+if [ "${LANE_PROBE:-}" = 1 ]; then
+  printf '%s\n' "$@" >"${STUB_DIR:?}/probe-args"
+  cat >"${STUB_DIR}/probe-stdin"
+  cat "${STUB_DIR}/probe" 2>/dev/null
+  exit "${STUB_PROBE_EXIT:-0}"
+fi
 env >"${STUB_DIR:?}/env"
 for last; do :; done
 cp -p "${last}" "${STUB_DIR}/settings" 2>/dev/null
@@ -810,11 +817,43 @@ no_settings_copy || fail "a refused run left its copy of kagent's settings behin
 call sources "${sign_in}" -p --setting-sources project --strict-mcp-config --model x --setting-sources user,project,local
 [[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
   fail "a signed-in run reads the settings of another folder: $(args sources)"
-# The fallback model is the harness's: Claude Code gets the one its variable names, a value that is
-# not a model name starts nothing, and a run cannot name one itself.
-LANE_FALLBACK_MODEL=claude-opus-5-5 call fallback "${sign_in}" -p --model claude-fable-5-2
-[[ "${status}" == 0 && "$(args fallback)" == "-p|--model|claude-fable-5-2|--fallback-model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
-  fail "a signed-in run did not get the fallback model of its harness: $(args fallback)"
+# The fallback model is the harness's. The wrapper first asks the model kagent names one question,
+# signed in and with no tools or settings. While that model answers, or fails for any reason but a
+# limit, the run keeps it and gets the fallback for an overloaded model. Only an answer that names a
+# limit moves the run to the fallback. A value that is not a model name starts nothing, and a run
+# cannot name a fallback itself.
+probe_args='-p|--model|claude-fable-5-2|--output-format|json|--strict-mcp-config|--setting-sources||'
+kept="-p|--model|claude-fable-5-2|--fallback-model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|"
+for answer in '{"is_error":false,"result":"ok"}' '{"is_error":true,"result":"API Error: 500"}' '' 'not json' \
+  '{"is_error":false,"result":"there is no limit"}' '{"is_error":true,"result":"limit"} {"is_error":true,"result":"limit"}'; do
+  rm -rf "${work}/fallback"
+  mkdir -p "${work}/fallback"
+  printf '%s' "${answer}" >"${work}/fallback/probe"
+  LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 call fallback "${sign_in}" -p --model claude-fable-5-2
+  [[ "${status}" == 0 && "$(args fallback)" == "${kept}" ]] ||
+    fail "a run whose model answered '${answer}' did not keep it with the fallback: $(args fallback)"
+  [[ "$(tr '\n' '|' <"${work}/fallback/probe-args")" == "${probe_args}" ]] ||
+    fail "the allowance was asked about with other arguments: $(tr '\n' '|' <"${work}/fallback/probe-args")"
+  [[ "$(cat "${work}/fallback/stdin")" == input ]] || fail "the question about the allowance took the run's input"
+done
+for answer in '{"is_error":true,"result":"You'"'"'ve hit your Fable limit · resets 3:45pm"}' \
+  '[{"type":"system"},{"type":"result","is_error":true,"result":"Usage limit reached"}]'; do
+  rm -rf "${work}/limited"
+  mkdir -p "${work}/limited"
+  printf '%s' "${answer}" >"${work}/limited/probe"
+  LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 call limited "${sign_in}" -p --model claude-fable-5-2 --resume s
+  [[ "${status}" == 0 && "$(args limited)" == "-p|--model|claude-opus-5-5|--resume|s|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+    fail "a run whose model is at its limit did not move to the fallback: $(args limited)"
+  grep -q 'running on claude-opus-5-5' "${work}/limited/err" || fail 'a run moved to the fallback without saying so'
+done
+# Nothing is asked when the run already names the fallback, names no model, or has no fallback.
+LANE_FALLBACK_MODEL=claude-opus-5-5 call same "${sign_in}" -p --model claude-opus-5-5
+[[ "${status}" == 0 && ! -e "${work}/same/probe-args" && "$(args same)" == "-p|--model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+  fail "a run on the fallback model was changed: $(args same)"
+LANE_FALLBACK_MODEL=claude-opus-5-5 call unnamed "${sign_in}" -p
+[[ "${status}" == 0 && ! -e "${work}/unnamed/probe-args" && "$(args unnamed)" == "-p|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+  fail "a run that names no model was changed: $(args unnamed)"
+[[ ! -e "${work}/sources/probe-args" ]] || fail 'a harness without a fallback asked about the allowance'
 for given in claude- 'claude-opus 5' gpt-6 --model 'claude-x --tools=Write'; do
   LANE_FALLBACK_MODEL="${given}" call bad-fallback "${sign_in}" -p --model x
   [[ "${status}" != 0 && ! -e "${work}/bad-fallback/env" ]] || fail "a run started with the fallback ${given}"

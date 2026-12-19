@@ -224,6 +224,7 @@ lane_must_be_on
 # are taken, so none can add arbitrary tools or servers, or end the arguments set
 # below.
 lane_given=""
+lane_model=""
 lane_mcp_given=""
 lane_permission_prompt=""
 lane_resumed=0
@@ -306,6 +307,10 @@ while [ "${lane_left}" -gt 0 ]; do
       set -- "$@" "${lane_arg}" "${lane_value}"
       ;;
     --setting-sources) ;;
+    --model)
+      lane_model="${lane_value}"
+      set -- "$@" "${lane_arg}" "${lane_value}"
+      ;;
     --output-format)
       if [ -n "${lane_state_origin}" ] && { [ "${lane_state_stream}" = 1 ] || [ "${lane_value}" != stream-json ]; }; then
         echo 'claude: a stateful run requires exactly one stream-json output format' >&2
@@ -331,19 +336,20 @@ fi
 if [ -n "${lane_role}" ]; then
   set -- "$@" --agent "agentic-engineering:${lane_role}"
 fi
-# The model Claude Code moves the run to when the one kagent names is overloaded
-# or unavailable. It is the harness's, never an argument of the run.
+# The harness's fallback model, never an argument of the run. Claude Code gets it
+# below: as the run's model while the subscription's allowance for the model
+# kagent names is used up, and otherwise as the model to move to when that one
+# is overloaded or unavailable.
+lane_fallback=""
 if [ -n "${LANE_FALLBACK_MODEL:-}" ]; then
   case "${LANE_FALLBACK_MODEL}" in
-    claude-*[!a-z0-9-]* | claude-) lane_fallback="" ;;
+    claude-*[!a-z0-9-]* | claude-) ;;
     claude-*) lane_fallback="${LANE_FALLBACK_MODEL}" ;;
-    *) lane_fallback="" ;;
   esac
   if [ -z "${lane_fallback}" ]; then
     echo 'claude: the fallback is not a model name; nothing was run' >&2
     exit 1
   fi
-  set -- "$@" --fallback-model "${lane_fallback}"
 fi
 if [ -n "${lane_permission_prompt}" ] || [ -n "${LANE_PORTFOLIO_MEMORY_URL:-}" ]; then
   # Claude exposes every tool on a bound server. Check the local approval
@@ -462,6 +468,38 @@ fi
 export npm_config_logs_max=0
 export LANE_RUN="${lane_mark}"
 export CLAUDE_CODE_OAUTH_TOKEN
+# The subscription has an allowance for each model family, and Claude Code does
+# not change model when one is used up: it ends the run. So a one-word question
+# is put to the model kagent names first. Only an answer that names a limit
+# moves the run to the fallback; any other answer, or none, leaves the run as it
+# was asked for, with the fallback for an overloaded or unavailable model.
+lane_limited() {
+  lane_probe="$(printf 'Reply with the word ok.' | LANE_PROBE=1 /usr/local/libexec/claude-code/claude -p \
+    --model "$1" --output-format json --strict-mcp-config --setting-sources "" 2>/dev/null)" || :
+  printf '%s' "${lane_probe}" | jq -es 'length == 1 and (.[0] | if type == "array" then last else . end |
+    type == "object" and .is_error == true and ((.result // "") | tostring | test("limit"; "i")))' >/dev/null 2>&1
+}
+if [ -n "${lane_fallback}" ] && [ -n "${lane_model}" ] && [ "${lane_model}" != "${lane_fallback}" ]; then
+  if lane_limited "${lane_model}"; then
+    echo "claude: the allowance for ${lane_model} is used up; running on ${lane_fallback}" >&2
+    lane_left=$#
+    lane_swap=0
+    while [ "${lane_left}" -gt 0 ]; do
+      lane_arg="$1"
+      shift
+      lane_left=$((lane_left - 1))
+      if [ "${lane_swap}" = 1 ]; then
+        lane_arg="${lane_fallback}"
+        lane_swap=0
+      elif [ "${lane_arg}" = --model ]; then
+        lane_swap=1
+      fi
+      set -- "$@" "${lane_arg}"
+    done
+  else
+    set -- "$@" --fallback-model "${lane_fallback}"
+  fi
+fi
 set -- /usr/local/libexec/claude-code/claude "$@" --plugin-dir "${plugin}" \
   --strict-mcp-config --setting-sources project ${lane_settings:+--settings "${lane_settings}"}
 if [ -n "${lane_state_origin}" ]; then
