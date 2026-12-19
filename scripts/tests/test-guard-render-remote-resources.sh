@@ -44,30 +44,8 @@ run_guard() { # <root> [exceptions-file]
   fi
 }
 
-assert_rc() { # <label> <expected-rc> <actual-rc>
-  assertions=$((assertions + 1))
-  if [ "$2" = "$3" ]; then
-    printf '  ok   %s (exit %s)\n' "$1" "$3"
-  else
-    printf '  FAIL %s: expected exit %s, got %s\n' "$1" "$2" "$3"
-    printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
-    failures=$((failures + 1))
-  fi
-}
-
-assert_contains() { # <label> <needle>
-  assertions=$((assertions + 1))
-  # A here-string, NOT a pipe: `grep -q` exits on the first match, and the SIGPIPE
-  # the upstream `printf` then takes becomes the pipeline status under `pipefail`,
-  # so a needle matching EARLY would read as a failed assertion.
-  if grep -qF -- "$2" <<<"$GUARD_OUT"; then
-    printf '  ok   %s\n' "$1"
-  else
-    printf '  FAIL %s: output did not contain %s\n' "$1" "$2"
-    printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
-    failures=$((failures + 1))
-  fi
-}
+# shellcheck source=scripts/tests/lib/manifest-guard-assertions.shlib
+source "$repo_root/scripts/tests/lib/manifest-guard-assertions.shlib" || exit 1
 
 # A fixture that did not actually get written passes a "the guard rejected it"
 # assertion for the wrong reason, so every fixture is verified to contain the line
@@ -111,7 +89,7 @@ resources:
 Y
 fixture "$r/kustomization.yaml" "base/cm.yaml"
 run_guard "$r"
-assert_rc "clean tree passes" 0 "$GUARD_RC"
+assert_rc "clean tree passes" 0
 
 printf '\n== exit 0: a LOCAL directory named like a host is not a remote ==\n'
 r=$(mk hostnamed)
@@ -130,7 +108,7 @@ resources:
 Y
 fixture "$r/kustomization.yaml" "cert-manager.k8s.cloudflare.com/cm.yaml"
 run_guard "$r"
-assert_rc "host-named local directory is NOT refused" 0 "$GUARD_RC"
+assert_rc "host-named local directory is NOT refused" 0
 
 printf '\n== exit 1: an unexcepted https remote ==\n'
 r=$(mk httpsremote)
@@ -142,7 +120,7 @@ resources:
 Y
 fixture "$r/kustomization.yaml" "https-remote-marker"
 run_guard "$r"
-assert_rc "unexcepted https remote is rejected" 1 "$GUARD_RC"
+assert_rc "unexcepted https remote is rejected" 1
 assert_contains "names the offending url" "https-remote-marker"
 
 printf '\n== exit 1: a SCHEMELESS remote (no :// at all) ==\n'
@@ -155,7 +133,7 @@ resources:
 Y
 fixture "$r/kustomization.yaml" "schemeless-remote-marker"
 run_guard "$r"
-assert_rc "schemeless remote shorthand is rejected" 1 "$GUARD_RC"
+assert_rc "schemeless remote shorthand is rejected" 1
 assert_contains "names the schemeless url" "schemeless-remote-marker"
 
 printf '\n== exit 1: a remote hidden in the deprecated bases: field ==\n'
@@ -168,7 +146,7 @@ bases:
 Y
 fixture "$r/kustomization.yaml" "bases-field-marker"
 run_guard "$r"
-assert_rc "remote under bases: is rejected" 1 "$GUARD_RC"
+assert_rc "remote under bases: is rejected" 1
 assert_contains "names the bases url" "bases-field-marker"
 
 printf '\n== exit 1: a kustomize-native helm fetch ==\n'
@@ -191,7 +169,7 @@ helmCharts:
 Y
 fixture "$r/kustomization.yaml" "helm-repo-marker"
 run_guard "$r"
-assert_rc "helmCharts remote repo is rejected" 1 "$GUARD_RC"
+assert_rc "helmCharts remote repo is rejected" 1
 assert_contains "names the helm repo" "helm-repo-marker"
 
 printf '\n== exit 1: an exception row that has gone stale ==\n'
@@ -212,7 +190,7 @@ Y
 printf 'https://example.invalid/stale-exception-marker/x.yaml\t#3196\tno longer referenced\n' >"$scratch/stale.tsv"
 fixture "$scratch/stale.tsv" "stale-exception-marker"
 run_guard "$r" "$scratch/stale.tsv"
-assert_rc "stale exception row is rejected" 1 "$GUARD_RC"
+assert_rc "stale exception row is rejected" 1
 assert_contains "names the stale row" "stale-exception-marker"
 
 printf '\n== exit 0: a remote WITH a matching exception row ==\n'
@@ -226,7 +204,7 @@ Y
 printf 'https://example.invalid/excepted-remote-marker/install.yaml\t#3196\ttracked, pending vendoring\n' >"$scratch/ok.tsv"
 fixture "$scratch/ok.tsv" "excepted-remote-marker"
 run_guard "$r" "$scratch/ok.tsv"
-assert_rc "an excepted remote passes" 0 "$GUARD_RC"
+assert_rc "an excepted remote passes" 0
 assert_contains "reports it as a tracked exception" "1 tracked exception"
 
 printf '\n== exit 1: a glob-shaped entry must NOT match an exception row ==\n'
@@ -245,7 +223,7 @@ printf 'https://example.invalid/glob-victim-marker/install.yaml\t#3196\ta row a 
 fixture "$r/kustomization.yaml" "https://*"
 fixture "$scratch/globvictim.tsv" "glob-victim-marker"
 run_guard "$r" "$scratch/globvictim.tsv"
-assert_rc "a glob-shaped remote entry is NOT excepted" 1 "$GUARD_RC"
+assert_rc "a glob-shaped remote entry is NOT excepted" 1
 assert_contains "reports the glob entry itself" "remote resource entry https://*"
 assert_contains "and still reports the row as stale" "glob-victim-marker"
 
@@ -253,7 +231,7 @@ printf '\n== exit 2: an exception row naming no issue ==\n'
 printf 'https://example.invalid/no-issue-marker/x.yaml\t\tmissing the issue column\n' >"$scratch/noissue.tsv"
 fixture "$scratch/noissue.tsv" "no-issue-marker"
 run_guard "$(mk noissue_root)" "$scratch/noissue.tsv"
-assert_rc "exception row without a tracking issue is cannot-check" 2 "$GUARD_RC"
+assert_rc "exception row without a tracking issue is cannot-check" 2
 assert_contains "says why the row is unreviewable" "names no tracking issue"
 
 printf '\n== exit 2: an entry that resolves to nothing and is not a known remote ==\n'
@@ -266,7 +244,7 @@ resources:
 Y
 fixture "$r/kustomization.yaml" "dangling-entry-marker"
 run_guard "$r"
-assert_rc "an unclassifiable entry is cannot-check" 2 "$GUARD_RC"
+assert_rc "an unclassifiable entry is cannot-check" 2
 assert_contains "says it cannot classify it" "cannot classify"
 
 printf '\n== exit 2: anti-vacuity — a tree with no kustomization at all ==\n'
@@ -274,7 +252,7 @@ r=$(mk emptytree)
 mkdir -p "$r/sub"
 printf 'not a kustomization\n' >"$r/sub/readme.txt"
 run_guard "$r"
-assert_rc "no kustomization found is cannot-check, NOT a clean pass" 2 "$GUARD_RC"
+assert_rc "no kustomization found is cannot-check, NOT a clean pass" 2
 assert_contains "says the selector matched nothing" "selector matched nothing"
 
 printf '\n== exit 2: anti-vacuity — kustomizations exist but declare no entries ==\n'
@@ -285,7 +263,7 @@ kind: Kustomization
 Y
 fixture "$r/kustomization.yaml" "kind: Kustomization"
 run_guard "$r"
-assert_rc "zero entries examined is cannot-check" 2 "$GUARD_RC"
+assert_rc "zero entries examined is cannot-check" 2
 assert_contains "says it read no entry" "not one resource entry"
 
 printf '\n== exit 2: unparseable YAML ==\n'
@@ -293,14 +271,14 @@ r=$(mk badyaml)
 printf 'resources:\n  - [unclosed\n' >"$r/kustomization.yaml"
 fixture "$r/kustomization.yaml" "unclosed"
 run_guard "$r"
-assert_rc "unparseable YAML is cannot-check" 2 "$GUARD_RC"
+assert_rc "unparseable YAML is cannot-check" 2
 assert_contains "says it could not parse" "could not parse"
 
 printf '\n== exit 2: usage and missing root ==\n'
 if GUARD_OUT="$("$guard" 2>&1)"; then GUARD_RC=0; else GUARD_RC=$?; fi
-assert_rc "no argument is cannot-check" 2 "$GUARD_RC"
+assert_rc "no argument is cannot-check" 2
 if GUARD_OUT="$("$guard" "$scratch/definitely-absent" 2>&1)"; then GUARD_RC=0; else GUARD_RC=$?; fi
-assert_rc "missing root is cannot-check" 2 "$GUARD_RC"
+assert_rc "missing root is cannot-check" 2
 
 printf '\n%d assertion(s), %d failure(s)\n' "$assertions" "$failures"
 [ "$failures" -eq 0 ] || exit 1
