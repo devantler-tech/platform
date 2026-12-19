@@ -128,6 +128,12 @@ func main() {
 		_, authorization = authorizeOpenBaoAuditBackupObservation(os.Getenv)
 	case backupOpenBaoAuditOperation:
 		_, authorization = authorizeOpenBaoAuditBackup(os.Getenv)
+	case recordKubescapeWitnessOperation:
+		_, authorization = authorizeKubescapeWitnessCapture(os.Getenv)
+	case observeKubescapeReplayOperation, kubescapeReplayRestoreOperation:
+		_, authorization = authorizeKubescapeReplayDispatch(os.Getenv)
+	case observeKubescapeResumeOperation, resumeKubescapeReplayOperation:
+		_, _, authorization = authorizeKubescapeReplayResume(os.Getenv)
 	case observeOpenBaoAuditReplayOperation:
 		_, _, authorization = authorizeOpenBaoAuditReplayObservation(os.Getenv)
 	case replayOpenBaoAuditOperation:
@@ -235,6 +241,13 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Minute)
 	defer cancel()
+	if operation == recordKubescapeWitnessOperation {
+		if err := dispatchKubescapeWitnessCapture(ctx, os.Getenv); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if operation == observeActualBudgetResidualOperation {
 		receipt, err := observeActualBudgetResidual(ctx, os.Getenv)
 		if err != nil {
@@ -533,6 +546,20 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	if operation == observeKubescapeReplayOperation || operation == kubescapeReplayRestoreOperation {
+		if err := dispatchKubescapeReplay(ctx, os.Getenv, pools); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == observeKubescapeResumeOperation || operation == resumeKubescapeReplayOperation {
+		if err := dispatchKubescapeReplayResume(ctx, os.Getenv, pools); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
 	if operation == observeCNPGStreamOperation {
 		c := client{run: execute, context: "admin@prod"}

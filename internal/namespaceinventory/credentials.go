@@ -98,6 +98,17 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		if fields == nil || fields[1] != originalRun || originalRun == getenv("GITHUB_RUN_ID") {
 			return nil, nil, errors.New("protected OpenBao stage retirement admission dispatch is unverified")
 		}
+	case getenv("LONGHORN_V2_OPERATION") == KubescapeReplayOperation:
+		operation, confirmation = KubescapeReplayOperation, getenv("LONGHORN_V2_CONFIRM")
+		if originalRun != "" || !kubescapeReplayConfirm.MatchString(confirmation) {
+			return nil, nil, errors.New("protected Kubescape replay admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == KubescapeResumeOperation:
+		operation, confirmation = KubescapeResumeOperation, getenv("LONGHORN_V2_CONFIRM")
+		fields := kubescapeResumeConfirm.FindStringSubmatch(confirmation)
+		if fields == nil || fields[1] != originalRun || originalRun == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected Kubescape replay resume inventory is unverified")
+		}
 	case getenv("LONGHORN_V2_OPERATION") == "replay-openbao-audit":
 		operation, confirmation = "replay-openbao-audit", getenv("LONGHORN_V2_CONFIRM")
 		fields := openBaoAuditReplayConfirm.FindStringSubmatch(confirmation)
@@ -262,6 +273,10 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		scope = directOpenBaoCreate
 	case "retire-openbao-stage":
 		scope = directOpenBaoStageRetirement
+	case KubescapeReplayOperation:
+		scope = directCreateScope(kubescapeReplayScopePrefix + getenv("GITHUB_RUN_ID"))
+	case KubescapeResumeOperation:
+		scope = directCreateScope(kubescapeReplayScopePrefix + originalRun)
 	case "replay-openbao-audit":
 		scope = directCreateScope(openBaoAuditReplayScopePrefix + getenv("GITHUB_RUN_ID"))
 	case "recover-openbao-audit-replay":
@@ -342,6 +357,16 @@ func newProductionClient(raw *clientcmdapi.Config) (*http.Client, *url.URL, erro
 }
 
 type directCreateScope string
+
+// KubescapeReplayOperation identifies the protected isolated restore dispatch.
+const KubescapeReplayOperation = "replay-kubescape-offsite"
+
+// KubescapeResumeOperation identifies a protected continuation of a submitted restore.
+const KubescapeResumeOperation = "resume-kubescape-offsite"
+const kubescapeReplayScopePrefix = "kubescape-replay:"
+
+var kubescapeReplayConfirm = regexp.MustCompile("^" + KubescapeReplayOperation + ":[a-f0-9]{64}$")
+var kubescapeResumeConfirm = regexp.MustCompile("^" + KubescapeResumeOperation + ":([1-9][0-9]{0,18}):[a-f0-9]{64}$")
 
 const directClickHouseCreate directCreateScope = "clickhouse"
 
@@ -457,6 +482,16 @@ func (peer directAPIPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != "https" || req.URL.Host != peer.host || req.URL.User != nil || req.URL.Opaque != "" ||
 		(req.Host != "" && req.Host != peer.host) {
 		return nil, errors.New("direct API request addressed another peer")
+	}
+	if run, kubescapeReplay := strings.CutPrefix(string(peer.createScope), kubescapeReplayScopePrefix); kubescapeReplay {
+		namespace := KubescapeReplayNamespacePrefix + run
+		dryRun := req.Method == http.MethodPost && req.URL.RawPath == "" && req.URL.Fragment == "" &&
+			req.URL.Path == "/api/v1/namespaces/"+namespace+"/pods" && req.URL.RawQuery == "dryRun=All" &&
+			req.Header.Get("Content-Type") == "application/json"
+		if !runPattern.MatchString(run) || !dryRun && !permitsReplayNamespaceInventory(req, namespace) {
+			return nil, errors.New("direct Kubescape replay API permits only its namespace inventory and Pod dry-runs")
+		}
+		return peer.transport.RoundTrip(req)
 	}
 	if namespace, run := peer.createScope.replayInventoryNamespace(); namespace != "" {
 		if !runPattern.MatchString(run) || !permitsReplayNamespaceInventory(req, namespace) {

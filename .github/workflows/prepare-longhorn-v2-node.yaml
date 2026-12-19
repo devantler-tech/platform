@@ -143,6 +143,11 @@ name: Prepare Longhorn V2 Migration
             observe-openbao-audit-archive,
             observe-openbao-audit-backup,
             backup-openbao-audit,
+            record-kubescape-replay-witness,
+            observe-kubescape-offsite-replay,
+            replay-kubescape-offsite,
+            observe-kubescape-offsite-resume,
+            resume-kubescape-offsite,
             observe-openbao-audit-replay,
             replay-openbao-audit,
             observe-rustfs-v2-replay,
@@ -192,6 +197,9 @@ name: Prepare Longhorn V2 Migration
         type: string
       legacy_preparation_receipts:
         description: Optional SHA-256 proof of already prepared temporary V1 hosts for registration
+        type: string
+      kubescape_replay_binding:
+        description: "Kubescape replay only. After-witness run ID, verifier publication SHA, and sha256 image index digest, separated by colons."
         type: string
 
 permissions: {}
@@ -244,6 +252,7 @@ jobs:
       LONGHORN_V2_OPERATION: ${{ inputs.operation }}
       LONGHORN_V2_CONFIRM: ${{ inputs.confirm }}
       LONGHORN_V2_LEGACY_PREPARATION_RECEIPTS: ${{ inputs.legacy_preparation_receipts }}
+      LONGHORN_KUBESCAPE_REPLAY_BINDING: ${{ inputs.kubescape_replay_binding }}
     steps:
       - name: Require confirmed first attempt on main
         shell: bash
@@ -608,6 +617,27 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^backup-openbao-audit:openbao-[012]:[0-9a-f]{64}$ ]]
               ;;
+            record-kubescape-replay-witness)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^record-kubescape-replay-witness:(before|after:[1-9][0-9]{0,18})$ ]]
+              ;;
+            observe-kubescape-offsite-replay|replay-kubescape-offsite)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_KUBESCAPE_REPLAY_BINDING}" =~ ^[1-9][0-9]{0,18}:[a-f0-9]{40}:sha256:[a-f0-9]{64}$ ]]
+              if [[ "${LONGHORN_V2_OPERATION}" == observe-kubescape-offsite-replay ]]; then
+                [[ "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              else
+                [[ "${LONGHORN_V2_CONFIRM}" =~ ^replay-kubescape-offsite:[a-f0-9]{64}$ ]]
+              fi
+              ;;
+            observe-kubescape-offsite-resume)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-kubescape-offsite-resume:[1-9][0-9]{0,18}$ ]]
+              ;;
+            resume-kubescape-offsite)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^resume-kubescape-offsite:[1-9][0-9]{0,18}:[a-f0-9]{64}$ ]]
+              ;;
             observe-openbao-audit-replay)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^observe-openbao-audit-replay:openbao-[012]:[1-9][0-9]{0,18}$ ]]
@@ -701,6 +731,10 @@ jobs:
             inputs.operation == 'backup-v2-database-stream' ||
             inputs.operation == 'replay-coroot-prometheus-offsite' ||
             inputs.operation == 'recover-coroot-prometheus-offsite' ||
+            inputs.operation == 'observe-kubescape-offsite-replay' ||
+            inputs.operation == 'replay-kubescape-offsite' ||
+            inputs.operation == 'observe-kubescape-offsite-resume' ||
+            inputs.operation == 'resume-kubescape-offsite' ||
             inputs.operation == 'resume-coroot-application-v2' ||
             inputs.operation == 'rollback-coroot-application-v2') && 64 ||
             1 }}
@@ -793,6 +827,11 @@ jobs:
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: ./scripts/use-prod-stable-api-endpoint.sh
+      - name: Install verified tools for Kubescape recovery
+        if: >-
+          ${{ inputs.operation == 'observe-kubescape-offsite-replay' || inputs.operation == 'replay-kubescape-offsite' ||
+              inputs.operation == 'observe-kubescape-offsite-resume' || inputs.operation == 'resume-kubescape-offsite' }}
+        run: bash .github/scripts/setup-supply-chain-tools.sh
       - name: Authenticate the active production artifact for the selected source
         id: recovery-release
         if: >-
@@ -803,13 +842,18 @@ jobs:
               inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' ||
               inputs.operation == 'recover-rustfs-v2-replay' || inputs.operation == 'retire-unstarted-v2-database-stream' ||
               inputs.operation == 'observe-v2-database-stream-recovery' || inputs.operation == 'backup-v2-database-stream' ||
-              inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' }}
+              inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' ||
+              inputs.operation == 'observe-kubescape-offsite-replay' || inputs.operation == 'replay-kubescape-offsite' ||
+              inputs.operation == 'observe-kubescape-offsite-resume' || inputs.operation == 'resume-kubescape-offsite' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_SOURCE: ${{ steps.recovery-source.outputs.sha }}
         run: |
           set -euo pipefail
+          if [[ "${LONGHORN_V2_OPERATION}" =~ ^(observe-kubescape-offsite-(replay|resume)|(replay|resume)-kubescape-offsite)$ ]]; then
+            ARTIFACT_SOURCE="${GITHUB_SHA}"
+          fi
           [[ "${ARTIFACT_SOURCE}" =~ ^[0-9a-f]{40}$ ]]
           revision="$(kubectl --context=admin@prod --request-timeout=20s -n flux-system get \
             ocirepositories.source.toolkit.fluxcd.io flux-system -o json | jq -er '.status.artifact.revision')"
@@ -873,6 +917,8 @@ jobs:
               inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' &&
               inputs.operation != 'observe-retained-openbao-snapshot-metadata' &&
               inputs.operation != 'observe-openbao-audit-replay' &&
+              inputs.operation != 'observe-kubescape-offsite-replay' && inputs.operation != 'replay-kubescape-offsite' &&
+              inputs.operation != 'observe-kubescape-offsite-resume' && inputs.operation != 'resume-kubescape-offsite' &&
               inputs.operation != 'observe-coroot-prometheus-offsite-replay' && inputs.operation != 'replay-coroot-prometheus-offsite' &&
               inputs.operation != 'recover-coroot-prometheus-offsite' &&
               inputs.operation != 'observe-rustfs-v2-replay' && inputs.operation != 'replay-rustfs-v2' &&
@@ -909,6 +955,21 @@ jobs:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           LONGHORN_PROMETHEUS_REPLAY_ARTIFACT: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
+      - name: Observe or restore the exact Kubescape archive
+        if: >-
+          ${{ inputs.operation == 'observe-kubescape-offsite-replay' || inputs.operation == 'replay-kubescape-offsite' ||
+              inputs.operation == 'observe-kubescape-offsite-resume' || inputs.operation == 'resume-kubescape-offsite' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ (inputs.operation == 'replay-kubescape-offsite' || inputs.operation == 'resume-kubescape-offsite') && secrets.HCLOUD_TOKEN || '' }}
+          LONGHORN_KUBESCAPE_PLATFORM_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: |
+          set -euo pipefail
+          DOCKER_CONFIG="$(mktemp -d "${RUNNER_TEMP}/kubescape-registry.XXXXXXXX")"
+          export DOCKER_CONFIG
+          trap 'rm -rf -- "${DOCKER_CONFIG}"' EXIT
+          go run ./scripts/migrate-longhorn-v2
       - name: Observe the confirmed RustFS V2 offsite backup
         if: ${{ inputs.operation == 'observe-rustfs-v2-replay' }}
         env:
