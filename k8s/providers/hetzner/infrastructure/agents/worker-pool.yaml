@@ -26,6 +26,11 @@ spec:
       configRef:
         name: gvisor-default
   template:
+    # The pool is capacity, one worker per concurrent run, not replicas of
+    # one service, so it is exempt from the 3-pod replica ceiling. The
+    # operator puts these labels on the Deployment and its pods (platform#6903).
+    labels:
+      platform.devantler.tech/replica-ceiling: exempt
     serviceAccountName: agentic-engineer-worker
     resources:
       requests:
