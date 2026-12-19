@@ -103,20 +103,17 @@ spec:
                 agent-improver-openai-api|agent-improver-openai-api|0 1,7,13,19 * * *|false
                 agentic-engineer-openai-subscription|agentic-engineer-openai-subscription|35 1,4,7,10,13,16,19,22 * * *|false
                 agent-improver-openai-subscription|agent-improver-openai-subscription|5 3,15 * * *|false
-            # Agent|session of each run that lost the task store in the outages of
-            # 18 December (platform#7977). Such a run keeps the ten-year deadline
-            # it was created with, so kagent never cancels it, and the UI cannot
-            # delete a session with an active task. The Job deletes each session
-            # with `force`, which ends its turn. kagent names a session by its
-            # bare ID; `session-<ID>` is only the name of its actor on a worker.
-            # Empty this list when the Job's log shows them deleted.
+            # Agent|session, one per line, of a scheduled run that holds a worker
+            # and that kagent cannot end. The Job deletes each session with
+            # `force`, which ends its turn; the kagent UI cannot, because it
+            # refuses a session with an active task. Use the bare session ID:
+            # `session-<ID>` is only the name of its actor on a worker. Empty
+            # the list again once the Job's log shows `deleted`. Five runs that
+            # lost the task store on 18 December were removed this way
+            # (platform#7977): cancelling their tasks timed out, so the run
+            # deadline above may not free such a run either.
             - name: STUCK_RUNS
-              value: |
-                agentic-engineer-openai-api|01a28805-a7af-7c1f-b93f-57069589c8ac
-                agentic-engineer-openai-api|01a28873-837d-7174-b762-31c03b24d6b1
-                agentic-engineer-openai-api|01a28b06-ad42-728a-95d8-6975f0f80f45
-                agentic-engineer-openai-subscription|01a28881-3f1b-78e2-896e-2937c9fe6af2
-                agentic-engineer-openai-subscription|01a28b14-6933-7dfd-bb99-d060acd80b18
+              value: ""
             - name: JOB_UID
               valueFrom:
                 fieldRef:
