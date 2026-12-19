@@ -103,6 +103,18 @@ spec:
                 agent-improver-openai-api|agent-improver-openai-api|0 1,7,13,19 * * *|false
                 agentic-engineer-openai-subscription|agentic-engineer-openai-subscription|35 1,4,7,10,13,16,19,22 * * *|false
                 agent-improver-openai-subscription|agent-improver-openai-subscription|5 3,15 * * *|false
+            # Agent|session of each run that lost the task store in the outages of
+            # 18 December (platform#7977). Such a run keeps the ten-year deadline
+            # it was created with, so kagent never cancels it, and the UI cannot
+            # delete a session with an active task. The Job cancels each task
+            # once. Empty this list when its log shows them cancelled.
+            - name: STUCK_RUNS
+              value: |
+                agentic-engineer-openai-api|session-01a28805-a7af-7c1f-b93f-57069589c8ac
+                agentic-engineer-openai-api|session-01a28873-837d-7174-b762-31c03b24d6b1
+                agentic-engineer-openai-api|session-01a28b06-ad42-728a-95d8-6975f0f80f45
+                agentic-engineer-openai-subscription|session-01a28881-3f1b-78e2-896e-2937c9fe6af2
+                agentic-engineer-openai-subscription|session-01a28b14-6933-7dfd-bb99-d060acd80b18
             - name: JOB_UID
               valueFrom:
                 fieldRef:

@@ -216,12 +216,16 @@ case "${method}" in
   CreateScheduledRun) reply="${dir}/create.json" ;;
   UpdateScheduledRun) reply="${dir}/update.json" ;;
   DeleteScheduledRun) reply="${dir}/delete.json" ;;
-  GetTask)
+  GetTask | ListTasks | CancelTask)
     [[ " $* " == *' -H a2a-version:1.0 '* ]] || {
       printf 'missing A2A 1.0 protocol version\n' >&2
       exit 1
     }
-    reply="${dir}/task.json"
+    case "${method}" in
+      GetTask) reply="${dir}/task.json" ;;
+      ListTasks) reply="${dir}/tasks.json" ;;
+      CancelTask) reply="${dir}/cancel.json" ;;
+    esac
     ;;
   ListScheduledRunExecutions)
     reply="${dir}/executions.json"
@@ -247,7 +251,7 @@ run() {
   : >"${dir}/calls"
   : >"${dir}/requests"
   : >"${dir}/flags"
-  local -a environment=(PATH="${work}/bin:${PATH}" STUB_DIR="${dir}" REQUEST_ID=job-uid-1)
+  local -a environment=(PATH="${work}/bin:${PATH}" STUB_DIR="${dir}" REQUEST_ID=job-uid-1 STUCK_RUNS=)
   for name in NAME AGENT_NAMESPACE AGENT_NAME SCHEDULE TIME_ZONE PAUSED EXECUTION_TIMEOUT PROMPT; do
     environment+=("${name}=$(env_value "${name}")")
   done
@@ -528,6 +532,53 @@ jq -e '
 ! grep -Eiq 'KAGENT_TOKEN_FILE|KAGENT_SCHEDULER_USER|GetCurrentUser|expand-headers|rpc-header|reflect-header|Authorization|Bearer|X-User-Id' \
   "${work}/schedule.sh" ||
   fail 'the schedule script sends a credential or has a second caller identity'
+
+# A run named in STUCK_RUNS for this Agent has its active task cancelled, and only that task
+# (#7977). Another Agent's entry is left alone, and a failed cancel never fails the Job.
+stuck="${scenario_agent}|session-stuck
+another-agent|session-other"
+dir="$(scenario stuck)"
+jq -c '{scheduledRuns: [.], page: {nextPageToken: ""}}' <<<"$(schedule "${want}")" >"${dir}/list-1.json"
+cat >"${dir}/tasks.json" <<'JSON'
+{"tasks":[
+  {"id":"task-done","contextId":"session-stuck","status":{"state":"TASK_STATE_COMPLETED"}},
+  {"id":"task-live","contextId":"session-stuck","status":{"state":"TASK_STATE_WORKING"}},
+  {"id":"task-elsewhere","contextId":"session-2","status":{"state":"TASK_STATE_WORKING"}}
+]}
+JSON
+printf '{}' >"${dir}/cancel.json"
+[[ "$(run stuck STUCK_RUNS="${stuck}")" == 0 ]] || fail "releasing a stuck run failed the job: $(cat "${dir}/out")"
+[[ "$(calls stuck ListTasks)" == 1 && "$(calls stuck CancelTask)" == 1 ]] ||
+  fail 'the job did not cancel exactly the one active task of its own stuck run'
+[[ "$(request stuck ListTasks)" == "{\"tenant\":\"agentic-engineer/${scenario_agent}\",\"contextId\":\"session-stuck\",\"pageSize\":100,\"historyLength\":0}" ]] ||
+  fail 'the task read was not bounded to the stuck session'
+[[ "$(request stuck CancelTask)" == "{\"tenant\":\"agentic-engineer/${scenario_agent}\",\"id\":\"task-live\"}" ]] ||
+  fail 'the job cancelled another task than the active one'
+grep -qx 'Stuck run session-stuck: cancelled' "${dir}/out" || fail "a cancelled run was not reported: $(cat "${dir}/out")"
+! grep -q 'session-other' "${dir}/out" || fail 'the job touched a stuck run of another Agent'
+
+dir="$(scenario stuck-settled)"
+jq -c '{scheduledRuns: [.], page: {nextPageToken: ""}}' <<<"$(schedule "${want}")" >"${dir}/list-1.json"
+printf '%s' '{"tasks":[{"id":"task-done","contextId":"session-stuck","status":{"state":"TASK_STATE_CANCELED"}}]}' >"${dir}/tasks.json"
+[[ "$(run stuck-settled STUCK_RUNS="${stuck}")" == 0 && "$(calls stuck-settled CancelTask)" == 0 ]] ||
+  fail 'the job cancelled a task that had already ended'
+grep -qx 'Stuck run session-stuck: no active task' "${dir}/out" || fail 'a settled run was not reported'
+
+dir="$(scenario stuck-refused)"
+jq -c '{scheduledRuns: [.], page: {nextPageToken: ""}}' <<<"$(schedule "${want}")" >"${dir}/list-1.json"
+printf '%s' '{"tasks":[{"id":"task-live","contextId":"session-stuck","status":{"state":"TASK_STATE_WORKING"}}]}' >"${dir}/tasks.json"
+printf 'fail' >"${dir}/cancel.json"
+[[ "$(run stuck-refused STUCK_RUNS="${stuck}")" == 0 ]] || fail 'a refused cancel failed schedule reconciliation'
+grep -qx 'Stuck run session-stuck: cancel failed' "${dir}/out" || fail 'a refused cancel was not reported'
+
+[[ "$(calls equal ListTasks)" == 0 ]] || fail 'the job read tasks with no stuck run named'
+# The manifest names stuck runs only for Agents it schedules.
+while IFS='|' read -r stuck_agent stuck_session; do
+  [[ -n "${stuck_agent}" ]] || continue
+  [[ "${stuck_session}" =~ ^session-[0-9a-f-]{36}$ ]] || fail "the stuck run ${stuck_session} is not a session ID"
+  yq '.spec.template.spec.containers[0].env[] | select(.name == "SCHEDULE_ENTRIES") | .value' "${job}" |
+    grep -q "^[^|]*|${stuck_agent}|" || fail "the stuck run ${stuck_session} names an Agent with no schedule"
+done < <(yq '.spec.template.spec.containers[0].env[] | select(.name == "STUCK_RUNS") | .value' "${job}")
 
 completed=1
 printf 'agentic-engineer schedule: PASS\n'
