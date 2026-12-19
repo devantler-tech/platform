@@ -27,7 +27,7 @@ def reviewed_volume_policy:
 # removes no production data. Match the run ID widths each tool accepts.
 def proof_namespace:
   type == "string" and
-  test("\\A((actual-budget-recovery|longhorn-benchmark-v[12])-[1-9][0-9]{0,18}|email-data-recovery-[1-9][0-9]{6,19})\\z");
+  test("\\A((actual-budget(-offsite)?-recovery|longhorn-benchmark-v[12])-[1-9][0-9]{0,18}|email-data-recovery-[1-9][0-9]{6,19})\\z");
 
 def full:
   ((.spec.excludedNamespaces // []) | map(select(proof_namespace | not))) as $excluded |

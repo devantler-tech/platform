@@ -105,14 +105,36 @@ func (c client) readCorootPrometheusReplay(ctx context.Context, run, helper stri
 }
 
 func corootPrometheusOffsiteRestoreMatches(restore, desired object, id benchmarkResource, run string) bool {
+	return filesystemReplayRestoreMatches(restore, desired, id, corootPrometheusReplayOwner, run)
+}
+
+const filesystemReplaySchedule = "storage.platform.devantler.tech/replay-source-schedule"
+
+func filesystemReplayRestoreMatches(restore, desired object, id benchmarkResource, owner, run string) bool {
 	if !recoveredNativeObject(restore, "velero.io/v1", "Restore", "velero") || benchmarkIdentity(restore) != id ||
-		text(restore, "metadata", "labels", corootPrometheusReplayOwner) != run ||
+		text(restore, "metadata", "labels", owner) != run ||
 		text(restore, "metadata", "labels", "velero.io/exclude-from-backup") != "true" ||
 		value(restore, "metadata", "ownerReferences") != nil {
 		return false
 	}
 	actual, expected := valueObject(restore, "spec"), valueObject(desired, "spec")
-	if len(expected) == 0 || len(actual) != len(expected) {
+	schedule := text(desired, "metadata", "annotations", filesystemReplaySchedule)
+	if text(restore, "metadata", "annotations", filesystemReplaySchedule) != schedule {
+		return false
+	}
+	phase := text(restore, "status", "phase")
+	size := len(expected)
+	// Velero fills scheduleName from the selected Backup after validation.
+	// Keep backupName as the only source specified when creating the Restore.
+	if added, present := actual["scheduleName"]; present {
+		if schedule == "" || added != schedule {
+			return false
+		}
+		size++
+	} else if schedule != "" && phase != "" && phase != "New" && phase != "FailedValidation" {
+		return false
+	}
+	if len(expected) == 0 || len(actual) != size {
 		return false
 	}
 	for field, want := range expected {
@@ -122,7 +144,6 @@ func corootPrometheusOffsiteRestoreMatches(restore, desired object, id benchmark
 			}
 			// A GET immediately after creation can precede Velero's defaults.
 			// A started transfer must already have the exact appended exclusions.
-			phase := text(restore, "status", "phase")
 			if phase != "" && phase != "New" && phase != "FailedValidation" {
 				return false
 			}
@@ -145,6 +166,10 @@ func corootPrometheusOffsitePod(run, helper string, source corootPrometheusOffsi
 }
 
 func corootPrometheusOffsiteProcess(pod object, helper string) string {
+	return filesystemReplayProcess(pod, helper, "prometheus", corootPrometheusImage)
+}
+
+func filesystemReplayProcess(pod object, helper, name, imageID string) string {
 	if text(pod, "status", "phase") != "Running" || !ready(valueObject(pod, "status")) ||
 		text(pod, "spec", "serviceAccountName") != "default" {
 		return ""
@@ -164,7 +189,7 @@ func corootPrometheusOffsiteProcess(pod object, helper string) string {
 	process, _ := containers[0].(object)
 	id := text(process, "containerID")
 	_, startupErr := time.Parse(time.RFC3339Nano, text(process, "state", "running", "startedAt"))
-	if startupErr != nil || text(process, "name") != "prometheus" || text(process, "imageID") != corootPrometheusImage ||
+	if startupErr != nil || text(process, "name") != name || text(process, "imageID") != imageID ||
 		value(process, "ready") != true || value(process, "restartCount") != float64(0) || !postgresContainerID.MatchString(id) {
 		return ""
 	}

@@ -465,6 +465,7 @@ fi
 # backup's own exclusions, so a proof that ran overnight leaves its name there.
 if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaces += ["longhorn-benchmark",
     "actual-budget-recovery-1234567890123456789", "email-data-recovery-1234567",
+    "actual-budget-offsite-recovery-1234567890123456789",
     "email-data-recovery-12345678901234567890", "longhorn-benchmark-v1-1234567890123456789",
     "longhorn-benchmark-v2-1"]' <<<"${rebuild_backups}" |
   jq -e --arg cutoff "${rebuild_cutoff}" -f "${rebuild_selector}" |
@@ -479,6 +480,8 @@ fi
 for lookalike in actual-budget flux flux-system-1 email-data openbao longhorn-benchmark-v3-1 longhorn-benchmark-v1 \
   actual-budget-recovery actual-budget-recovery- actual-budget-recovery-0 actual-budget-recovery-1x \
   actual-budget-recovery-1-data x-actual-budget-recovery-1 actual-budget-recovery-12345678901234567890 \
+  actual-budget-offsite-recovery actual-budget-offsite-recovery-0 actual-budget-offsite-recovery-1-data \
+  actual-budget-offsite-recovery-12345678901234567890 \
   email-data-recovery-01 email-data-recovery-1 email-data-recovery-123456 \
   email-data-recovery-123456789012345678901 longhorn-benchmark-v2-12345678901234567890 \
   $'actual-budget-recovery-1\n' $'actual-budget-recovery-1\nopenbao' $'openbao\nactual-budget-recovery-1'; do

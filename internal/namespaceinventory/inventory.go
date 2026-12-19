@@ -108,6 +108,9 @@ const openBaoAuditRestoreNamespacePrefix = "openbao-audit-restore-"
 // CorootPrometheusReplayNamespacePrefix identifies a run-owned Prometheus recovery namespace.
 const CorootPrometheusReplayNamespacePrefix = "coroot-prometheus-replay-"
 
+// ActualBudgetOffsiteReplayNamespacePrefix identifies a run-owned Actual Budget offsite recovery namespace.
+const ActualBudgetOffsiteReplayNamespacePrefix = "actual-budget-offsite-recovery-"
+
 // RustFSReplayNamespacePrefix identifies a run-owned RustFS recovery namespace.
 const RustFSReplayNamespacePrefix = "lh-rustfs-replay-"
 
@@ -127,6 +130,14 @@ func ObserveCorootPrometheusReplay(ctx context.Context, client *http.Client, end
 		return Inventory{}, errors.New("an exact Prometheus replay invocation is required")
 	}
 	return observeNamespaceWith(ctx, client, endpoint, CorootPrometheusReplayNamespacePrefix+run, uid, true)
+}
+
+// ObserveActualBudgetOffsiteReplay inventories one isolated Actual Budget archive destination.
+func ObserveActualBudgetOffsiteReplay(ctx context.Context, client *http.Client, endpoint *url.URL, run, uid string) (Inventory, error) {
+	if !runPattern.MatchString(run) {
+		return Inventory{}, errors.New("an exact Actual Budget offsite replay invocation is required")
+	}
+	return observeNamespaceWith(ctx, client, endpoint, ActualBudgetOffsiteReplayNamespacePrefix+run, uid, true)
 }
 
 // ObserveRustFSReplay inventories one run-owned RustFS recovery namespace.
@@ -149,9 +160,10 @@ func observeNamespaceWith(ctx context.Context, client *http.Client, endpoint *ur
 	auditRun, auditReplay := strings.CutPrefix(namespace, openBaoAuditRestoreNamespacePrefix)
 	rustFSRun, rustFSReplay := strings.CutPrefix(namespace, RustFSReplayNamespacePrefix)
 	prometheusRun, prometheusReplay := strings.CutPrefix(namespace, CorootPrometheusReplayNamespacePrefix)
+	actualBudgetRun, actualBudgetReplay := strings.CutPrefix(namespace, ActualBudgetOffsiteReplayNamespacePrefix)
 	recoveryNamespace := scanRecords && (emailRecoveryPattern.MatchString(namespace) ||
 		auditReplay && runPattern.MatchString(auditRun) || rustFSReplay && runPattern.MatchString(rustFSRun) ||
-		prometheusReplay && runPattern.MatchString(prometheusRun))
+		prometheusReplay && runPattern.MatchString(prometheusRun) || actualBudgetReplay && runPattern.MatchString(actualBudgetRun))
 	if client == nil || root.Scheme != "https" || root.Host == "" || root.Opaque != "" || root.ForceQuery || root.User != nil || root.RawQuery != "" || root.Fragment != "" || (root.Path != "" && root.Path != "/") || (!namespacePattern.MatchString(namespace) && !recoveryNamespace) || len(namespace) > 63 || uid == "" || len(uid) > 128 {
 		return Inventory{}, errors.New("fixed benchmark namespace and authenticated API root are required")
 	}
