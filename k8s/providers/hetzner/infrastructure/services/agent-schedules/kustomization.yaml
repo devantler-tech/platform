@@ -87,7 +87,8 @@ configMapGenerator:
                 request=$(jq -cn --arg tenant "$AGENT_NAMESPACE/$AGENT_NAME" --arg session "$session" \
                   '{tenant: $tenant, contextId: $session, pageSize: 100, historyLength: 0}') || exit 1
                 tasks=$(printf '%s\n' "$request" | grpcurl -plaintext -max-time 30 -H a2a-version:1.0 -d @ \
-                  "$api" lf.a2a.v1.A2AService/ListTasks 2>/dev/null) || exit 1
+                  "$api" lf.a2a.v1.A2AService/ListTasks 2>/dev/null) ||
+                  { echo 'task read failed'; exit 0; }
                 ids=$(printf '%s\n' "$tasks" | jq -r --arg session "$session" '
                   .tasks[]? | select(.contextId == $session and
                     (.id | type == "string" and test("^[A-Za-z0-9-]+$")) and

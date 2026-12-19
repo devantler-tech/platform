@@ -571,11 +571,19 @@ printf 'fail' >"${dir}/cancel.json"
 [[ "$(run stuck-refused STUCK_RUNS="${stuck}")" == 0 ]] || fail 'a refused cancel failed schedule reconciliation'
 grep -qx 'Stuck run session-stuck: cancel failed' "${dir}/out" || fail 'a refused cancel was not reported'
 
+dir="$(scenario stuck-unreadable)"
+jq -c '{scheduledRuns: [.], page: {nextPageToken: ""}}' <<<"$(schedule "${want}")" >"${dir}/list-1.json"
+printf 'fail' >"${dir}/tasks.json"
+[[ "$(run stuck-unreadable STUCK_RUNS="${stuck}")" == 0 && "$(calls stuck-unreadable CancelTask)" == 0 ]] ||
+  fail 'a failed task read failed the job or cancelled a task'
+grep -qx 'Stuck run session-stuck: task read failed' "${dir}/out" || fail 'a failed task read was not told from a failed cancel'
+
 [[ "$(calls equal ListTasks)" == 0 ]] || fail 'the job read tasks with no stuck run named'
 # The manifest names stuck runs only for Agents it schedules.
 while IFS='|' read -r stuck_agent stuck_session; do
   [[ -n "${stuck_agent}" ]] || continue
-  [[ "${stuck_session}" =~ ^session-[0-9a-f-]{36}$ ]] || fail "the stuck run ${stuck_session} is not a session ID"
+  [[ "${stuck_session}" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
+    fail "the stuck run ${stuck_session} is not a bare session ID, which is what the task API accepts"
   yq '.spec.template.spec.containers[0].env[] | select(.name == "SCHEDULE_ENTRIES") | .value' "${job}" |
     grep -q "^[^|]*|${stuck_agent}|" || fail "the stuck run ${stuck_session} names an Agent with no schedule"
 done < <(yq '.spec.template.spec.containers[0].env[] | select(.name == "STUCK_RUNS") | .value' "${job}")
