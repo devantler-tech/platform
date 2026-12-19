@@ -1017,6 +1017,9 @@ question_gone() { ! kill -0 "${asked}" 2>/dev/null; }
 eventually 'a cancelled run left its question about the allowance running' question_gone
 [[ ! -e "${work}/asking/args" ]] || fail 'a run that was cancelled while it asked about the allowance started'
 rm -f "${work}/asking/probe-wait"
+for left in "${work}/tmp"/lane-probe.*; do
+  [[ ! -e "${left}" ]] || fail 'a cancel while the allowance was asked about left its empty folder behind'
+done
 
 # The long form is a prompt run too, and a call that is none never reads the sign-in or keeps a key.
 call long-form "${sign_in}" --print
