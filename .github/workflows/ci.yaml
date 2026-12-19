@@ -4550,7 +4550,7 @@ jobs:
     # fails this job visibly and writes no answer, so the heal never runs on a
     # guess. It is not part of the required checks: it gates nothing.
     if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false' && needs.deploy-prod.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # The check polls until the PR merges, or leaves and the queue drains (at most 120
     # reads, 30s apart).
     timeout-minutes: 75
