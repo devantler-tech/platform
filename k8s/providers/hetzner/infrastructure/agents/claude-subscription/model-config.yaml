@@ -2,7 +2,6 @@
 # requires an API key Secret: this one is random and never valid, and the
 # wrapper removes the variable it ends up in. The API-credit lane's proxy is not
 # named here, so this run cannot reach it (devantler-tech/monorepo#4940).
-# The effort and the fallback model are the harness's (kustomization.yaml).
 apiVersion: api.kagent.dev/v1alpha3
 kind: ModelConfig
 metadata:
@@ -10,6 +9,6 @@ metadata:
   namespace: agentic-engineer
 spec:
   provider: Anthropic
-  model: claude-fable-5-2
+  model: claude-opus-5-5
   apiKeySecret: model-placeholder
   apiKeySecretKey: api-key

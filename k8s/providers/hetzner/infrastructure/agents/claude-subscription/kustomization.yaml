@@ -51,15 +51,7 @@ patches:
         path: /spec/env/-
         value:
           name: CLAUDE_CODE_EFFORT_LEVEL
-          value: medium
-      # The wrapper runs a turn on this model while the subscription's allowance
-      # for the ModelConfig's is used up, and Claude Code moves a turn to it when
-      # that one is overloaded or unavailable. The effort is the same.
-      - op: add
-        path: /spec/env/-
-        value:
-          name: LANE_FALLBACK_MODEL
-          value: claude-opus-5-5
+          value: xhigh
       - op: add
         path: /spec/env/-
         value:

@@ -7,10 +7,6 @@
 #
 # GH_TOKEN is a placeholder, not a credential: gh sends it in the Authorization
 # header and Substrate's gateway replaces it with the role's GitHub token.
-#
-# The model is the ModelConfig's, Claude Fable 5.2. The image adds what kagent has
-# no field for to every model call: medium effort, and Claude Opus 5.5 as the
-# model Anthropic serves a call with when Fable declines it, at the same effort.
 apiVersion: api.kagent.dev/v1alpha3
 kind: Harness
 metadata:
@@ -30,10 +26,6 @@ spec:
       value: kagent-credential-injected
     - name: KUBECONFIG
       value: /opt/kagent-lane/kubeconfig
-    - name: LANE_MODEL_EFFORT
-      value: medium
-    - name: LANE_FALLBACK_MODEL
-      value: claude-opus-5-5
     - name: LANE_MEMORY_STORE_BINDINGS
       value: >-
         [

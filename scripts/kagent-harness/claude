@@ -473,8 +473,10 @@ export CLAUDE_CODE_OAUTH_TOKEN
 # is put to the model kagent names first. Only an answer that names a limit
 # moves the run to the fallback; any other answer, or none, leaves the run as it
 # was asked for, with the fallback for an overloaded or unavailable model.
+# The question is given two minutes: an answer takes seconds, and one that never
+# comes must not hold up the run, which then keeps its model.
 lane_limited() {
-  lane_probe="$(printf 'Reply with the word ok.' | LANE_PROBE=1 /usr/local/libexec/claude-code/claude -p \
+  lane_probe="$(printf 'Reply with the word ok.' | LANE_PROBE=1 timeout 120 /usr/local/libexec/claude-code/claude -p \
     --model "$1" --output-format json --strict-mcp-config --setting-sources "" 2>/dev/null)" || :
   printf '%s' "${lane_probe}" | jq -es 'length == 1 and (.[0] | if type == "array" then last else . end |
     type == "object" and .is_error == true and ((.result // "") | tostring | test("limit"; "i")))' >/dev/null 2>&1

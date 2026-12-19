@@ -551,7 +551,14 @@ echo "last line"
 cat >"${STUB_DIR}/stdin"
 exit "${STUB_EXIT:-0}"
 STUB
-chmod +x "${work}/bin/curl" "${work}/bin/lane-redact" "${work}/real-claude"
+# The stub timeout records its bound and runs the command, so the test does not need GNU coreutils.
+cat >"${work}/bin/timeout" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$1" >"${STUB_DIR:?}/probe-bound"
+shift
+exec "$@"
+STUB
+chmod +x "${work}/bin/curl" "${work}/bin/lane-redact" "${work}/bin/timeout" "${work}/real-claude"
 sign_in=sk-ant-oat01-Abc_def-0123456789abcdef
 # Everything that could choose another provider, key or address than the subscription's.
 billing=(ANTHROPIC_API_KEY=kagent-credential-injected ANTHROPIC_AUTH_TOKEN=leftover ANTHROPIC_BASE_URL=http://proxy.test
@@ -825,29 +832,34 @@ call sources "${sign_in}" -p --setting-sources project --strict-mcp-config --mod
 # limit, the run keeps it and gets the fallback for an overloaded model. Only an answer that names a
 # limit moves the run to the fallback. A value that is not a model name starts nothing, and a run
 # cannot name a fallback itself.
+round=0
 probe_args='-p|--model|claude-fable-5-2|--output-format|json|--strict-mcp-config|--setting-sources||'
 kept="-p|--model|claude-fable-5-2|--fallback-model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|"
 for answer in '{"is_error":false,"result":"ok"}' '{"is_error":true,"result":"API Error: 500"}' '' 'not json' \
   '{"is_error":false,"result":"there is no limit"}' '{"is_error":true,"result":"limit"} {"is_error":true,"result":"limit"}'; do
-  rm -rf "${work}/fallback"
-  mkdir -p "${work}/fallback"
-  printf '%s' "${answer}" >"${work}/fallback/probe"
-  LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 call fallback "${sign_in}" -p --model claude-fable-5-2
-  [[ "${status}" == 0 && "$(args fallback)" == "${kept}" ]] ||
-    fail "a run whose model answered '${answer}' did not keep it with the fallback: $(args fallback)"
-  [[ "$(tr '\n' '|' <"${work}/fallback/probe-args")" == "${probe_args}" ]] ||
-    fail "the allowance was asked about with other arguments: $(tr '\n' '|' <"${work}/fallback/probe-args")"
-  [[ "$(cat "${work}/fallback/stdin")" == input ]] || fail "the question about the allowance took the run's input"
+  # A directory of its own for each answer: a run's redactor may still be writing to the last one.
+  round=$((round + 1))
+  probe_case="fallback-${round}"
+  mkdir -p "${work}/${probe_case}"
+  printf '%s' "${answer}" >"${work}/${probe_case}/probe"
+  LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 call "${probe_case}" "${sign_in}" -p --model claude-fable-5-2
+  [[ "${status}" == 0 && "$(args "${probe_case}")" == "${kept}" ]] ||
+    fail "a run whose model answered '${answer}' did not keep it with the fallback: $(args "${probe_case}")"
+  [[ "$(tr '\n' '|' <"${work}/${probe_case}/probe-args")" == "${probe_args}" ]] ||
+    fail "the allowance was asked about with other arguments: $(tr '\n' '|' <"${work}/${probe_case}/probe-args")"
+  [[ "$(cat "${work}/${probe_case}/probe-bound")" == 120 ]] || fail 'the question about the allowance has no time limit'
+  [[ "$(cat "${work}/${probe_case}/stdin")" == input ]] || fail "the question about the allowance took the run's input"
 done
 for answer in '{"is_error":true,"result":"You'"'"'ve hit your Fable limit · resets 3:45pm"}' \
   '[{"type":"system"},{"type":"result","is_error":true,"result":"Usage limit reached"}]'; do
-  rm -rf "${work}/limited"
-  mkdir -p "${work}/limited"
-  printf '%s' "${answer}" >"${work}/limited/probe"
-  LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 call limited "${sign_in}" -p --model claude-fable-5-2 --resume s
-  [[ "${status}" == 0 && "$(args limited)" == "-p|--model|claude-opus-5-5|--resume|s|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
-    fail "a run whose model is at its limit did not move to the fallback: $(args limited)"
-  grep -q 'running on claude-opus-5-5' "${work}/limited/err" || fail 'a run moved to the fallback without saying so'
+  round=$((round + 1))
+  probe_case="limited-${round}"
+  mkdir -p "${work}/${probe_case}"
+  printf '%s' "${answer}" >"${work}/${probe_case}/probe"
+  LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 call "${probe_case}" "${sign_in}" -p --model claude-fable-5-2 --resume s
+  [[ "${status}" == 0 && "$(args "${probe_case}")" == "-p|--model|claude-opus-5-5|--resume|s|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+    fail "a run whose model is at its limit did not move to the fallback: $(args "${probe_case}")"
+  grep -q 'running on claude-opus-5-5' "${work}/${probe_case}/err" || fail 'a run moved to the fallback without saying so'
 done
 # Nothing is asked when the run already names the fallback, names no model, or has no fallback.
 LANE_FALLBACK_MODEL=claude-opus-5-5 call same "${sign_in}" -p --model claude-opus-5-5
