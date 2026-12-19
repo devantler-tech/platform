@@ -216,17 +216,14 @@ case "${method}" in
   CreateScheduledRun) reply="${dir}/create.json" ;;
   UpdateScheduledRun) reply="${dir}/update.json" ;;
   DeleteScheduledRun) reply="${dir}/delete.json" ;;
-  GetTask | ListTasks | CancelTask)
+  GetTask)
     [[ " $* " == *' -H a2a-version:1.0 '* ]] || {
       printf 'missing A2A 1.0 protocol version\n' >&2
       exit 1
     }
-    case "${method}" in
-      GetTask) reply="${dir}/task.json" ;;
-      ListTasks) reply="${dir}/tasks.json" ;;
-      CancelTask) reply="${dir}/cancel.json" ;;
-    esac
+    reply="${dir}/task.json"
     ;;
+  DeleteSession) reply="${dir}/delete-session.json" ;;
   ListScheduledRunExecutions)
     reply="${dir}/executions.json"
     [[ -f "${reply}" ]] || { printf '%s\n' '{"executions":[]}'; exit 0; }
@@ -234,6 +231,10 @@ case "${method}" in
   *) printf 'unexpected method %s\n' "${method}" >&2; exit 1 ;;
 esac
 [[ -f "${reply}" ]] || { printf 'no reply for %s\n' "${method}" >&2; exit 1; }
+if [[ "$(cat "${reply}")" == unreachable ]]; then
+  printf 'Failed to dial target host\n' >&2
+  exit 1
+fi
 if [[ "$(cat "${reply}")" == fail ]]; then
   printf 'ERROR:\n  Code: Unavailable\n  Message: connection refused\n' >&2
   exit 1
@@ -533,57 +534,37 @@ jq -e '
   "${work}/schedule.sh" ||
   fail 'the schedule script sends a credential or has a second caller identity'
 
-# A run named in STUCK_RUNS for this Agent has its active task cancelled, and only that task
-# (#7977). Another Agent's entry is left alone, and a failed cancel never fails the Job.
+# A session named in STUCK_RUNS for this Agent is deleted with its turn ended (#7977). Another
+# Agent's entry is left alone, and a failed delete is reported without failing the Job.
 stuck="${scenario_agent}|session-stuck
 another-agent|session-other"
 dir="$(scenario stuck)"
 jq -c '{scheduledRuns: [.], page: {nextPageToken: ""}}' <<<"$(schedule "${want}")" >"${dir}/list-1.json"
-cat >"${dir}/tasks.json" <<'JSON'
-{"tasks":[
-  {"id":"task-done","contextId":"session-stuck","status":{"state":"TASK_STATE_COMPLETED"}},
-  {"id":"task-live","contextId":"session-stuck","status":{"state":"TASK_STATE_WORKING"}},
-  {"id":"task-elsewhere","contextId":"session-2","status":{"state":"TASK_STATE_WORKING"}}
-]}
-JSON
-printf '{}' >"${dir}/cancel.json"
+printf '{}' >"${dir}/delete-session.json"
 [[ "$(run stuck STUCK_RUNS="${stuck}")" == 0 ]] || fail "releasing a stuck run failed the job: $(cat "${dir}/out")"
-[[ "$(calls stuck ListTasks)" == 1 && "$(calls stuck CancelTask)" == 1 ]] ||
-  fail 'the job did not cancel exactly the one active task of its own stuck run'
-[[ "$(request stuck ListTasks)" == "{\"tenant\":\"agentic-engineer/${scenario_agent}\",\"contextId\":\"session-stuck\",\"pageSize\":100,\"historyLength\":0}" ]] ||
-  fail 'the task read was not bounded to the stuck session'
-[[ "$(request stuck CancelTask)" == "{\"tenant\":\"agentic-engineer/${scenario_agent}\",\"id\":\"task-live\"}" ]] ||
-  fail 'the job cancelled another task than the active one'
-grep -qx 'Stuck run session-stuck: cancelled' "${dir}/out" || fail "a cancelled run was not reported: $(cat "${dir}/out")"
+[[ "$(calls stuck DeleteSession)" == 1 ]] || fail 'the job did not delete exactly its own stuck session'
+[[ "$(request stuck DeleteSession)" == '{"sessionId":"session-stuck","force":true}' ]] ||
+  fail 'the job did not force the deletion of the named session'
+grep -qx 'Stuck run session-stuck: deleted' "${dir}/out" || fail "a deleted run was not reported: $(cat "${dir}/out")"
 ! grep -q 'session-other' "${dir}/out" || fail 'the job touched a stuck run of another Agent'
-
-dir="$(scenario stuck-settled)"
-jq -c '{scheduledRuns: [.], page: {nextPageToken: ""}}' <<<"$(schedule "${want}")" >"${dir}/list-1.json"
-printf '%s' '{"tasks":[{"id":"task-done","contextId":"session-stuck","status":{"state":"TASK_STATE_CANCELED"}}]}' >"${dir}/tasks.json"
-[[ "$(run stuck-settled STUCK_RUNS="${stuck}")" == 0 && "$(calls stuck-settled CancelTask)" == 0 ]] ||
-  fail 'the job cancelled a task that had already ended'
-grep -qx 'Stuck run session-stuck: no active task' "${dir}/out" || fail 'a settled run was not reported'
 
 dir="$(scenario stuck-refused)"
 jq -c '{scheduledRuns: [.], page: {nextPageToken: ""}}' <<<"$(schedule "${want}")" >"${dir}/list-1.json"
-printf '%s' '{"tasks":[{"id":"task-live","contextId":"session-stuck","status":{"state":"TASK_STATE_WORKING"}}]}' >"${dir}/tasks.json"
-printf 'fail' >"${dir}/cancel.json"
-[[ "$(run stuck-refused STUCK_RUNS="${stuck}")" == 0 ]] || fail 'a refused cancel failed schedule reconciliation'
-grep -qx 'Stuck run session-stuck: cancel failed' "${dir}/out" || fail 'a refused cancel was not reported'
+printf 'fail' >"${dir}/delete-session.json"
+[[ "$(run stuck-refused STUCK_RUNS="${stuck}")" == 0 ]] || fail 'a refused delete failed schedule reconciliation'
+grep -qx 'Stuck run session-stuck: delete failed (Unavailable)' "${dir}/out" ||
+  fail "a refused delete was not reported with its code: $(cat "${dir}/out")"
+printf 'unreachable' >"${dir}/delete-session.json"
+[[ "$(run stuck-refused STUCK_RUNS="${stuck}")" == 0 ]] || fail 'an unreachable kagent failed schedule reconciliation'
+grep -qx 'Stuck run session-stuck: delete failed (no gRPC code)' "${dir}/out" ||
+  fail "a delete that got no gRPC code was not reported as such: $(cat "${dir}/out")"
 
-dir="$(scenario stuck-unreadable)"
-jq -c '{scheduledRuns: [.], page: {nextPageToken: ""}}' <<<"$(schedule "${want}")" >"${dir}/list-1.json"
-printf 'fail' >"${dir}/tasks.json"
-[[ "$(run stuck-unreadable STUCK_RUNS="${stuck}")" == 0 && "$(calls stuck-unreadable CancelTask)" == 0 ]] ||
-  fail 'a failed task read failed the job or cancelled a task'
-grep -qx 'Stuck run session-stuck: task read failed' "${dir}/out" || fail 'a failed task read was not told from a failed cancel'
-
-[[ "$(calls equal ListTasks)" == 0 ]] || fail 'the job read tasks with no stuck run named'
+[[ "$(calls equal DeleteSession)" == 0 ]] || fail 'the job deleted a session with no stuck run named'
 # The manifest names stuck runs only for Agents it schedules.
 while IFS='|' read -r stuck_agent stuck_session; do
   [[ -n "${stuck_agent}" ]] || continue
   [[ "${stuck_session}" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
-    fail "the stuck run ${stuck_session} is not a bare session ID, which is what the task API accepts"
+    fail "the stuck run ${stuck_session} is not a bare session ID, which is what the API accepts"
   yq '.spec.template.spec.containers[0].env[] | select(.name == "SCHEDULE_ENTRIES") | .value' "${job}" |
     grep -q "^[^|]*|${stuck_agent}|" || fail "the stuck run ${stuck_session} names an Agent with no schedule"
 done < <(yq '.spec.template.spec.containers[0].env[] | select(.name == "STUCK_RUNS") | .value' "${job}")
