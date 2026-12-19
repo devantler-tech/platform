@@ -516,6 +516,7 @@ if [ "${LANE_PROBE:-}" = 1 ]; then
   cat >"${STUB_DIR}/probe-stdin"
   ls -A | wc -l | tr -d ' ' >"${STUB_DIR}/probe-folder"
   echo "$$" >"${STUB_DIR}/probe-pid"
+  env >"${STUB_DIR}/probe-env"
   while [ -e "${STUB_DIR}/probe-wait" ]; do sleep 0.1; done
   cat "${STUB_DIR}/probe" 2>/dev/null
   exit "${STUB_PROBE_EXIT:-0}"
@@ -849,7 +850,12 @@ for answer in '{"is_error":false,"result":"ok"}' '{"is_error":true,"result":"API
   probe_case="fallback-${round}"
   mkdir -p "${work}/${probe_case}"
   printf '%s' "${answer}" >"${work}/${probe_case}/probe"
-  LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 call "${probe_case}" "${sign_in}" -p --model claude-fable-5-2
+  KAGENT_SCHEDULED_INVOCATION=proof LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 \
+    call "${probe_case}" "${sign_in}" -p --model claude-fable-5-2
+  ! grep -q '^KAGENT_SCHEDULED_INVOCATION=' "${work}/${probe_case}/probe-env" ||
+    fail "the question about the allowance was given the scheduler's proof of the invocation"
+  grep -q '^KAGENT_SCHEDULED_INVOCATION=proof$' "${work}/${probe_case}/env" ||
+    fail "the run lost the scheduler's proof of the invocation to the question about the allowance"
   [[ "${status}" == 0 && "$(args "${probe_case}")" == "${kept}" ]] ||
     fail "a run whose model answered '${answer}' did not keep it with the fallback: $(args "${probe_case}")"
   [[ "$(tr '\n' '|' <"${work}/${probe_case}/probe-args")" == "${probe_args}" ]] ||
