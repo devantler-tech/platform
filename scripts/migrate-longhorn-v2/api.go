@@ -128,8 +128,11 @@ type client struct {
 	context              string
 	inventoryPools       map[string]migrationPool
 	inventoryPreparation *journal
-	nativeSeed           bool
-	readProviderVolume   func(context.Context, string) (object, error)
+	// inventoryAssignment resolves temporary selections by a recorded member
+	// replacement instead of by sorted name.
+	inventoryAssignment map[string]string
+	nativeSeed          bool
+	readProviderVolume  func(context.Context, string) (object, error)
 	// reader replaces the native Talos connection in tests.
 	reader inventoryReaderFactory
 }

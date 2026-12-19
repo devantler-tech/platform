@@ -20,6 +20,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/devantler-tech/platform/internal/restoreproof"
 )
 
 type object = map[string]any
@@ -81,29 +83,10 @@ const (
 	liveService      = "business-site-portal-db-rw.business-site.svc.cluster.local"
 )
 
-func value(o object, path ...string) any {
-	var v any = o
-	for _, key := range path {
-		m, ok := v.(map[string]any)
-		if !ok {
-			return nil
-		}
-		v = m[key]
-	}
-	return v
-}
-func str(o object, path ...string) string { v, _ := value(o, path...).(string); return v }
-func number(o object, path ...string) int { v, _ := value(o, path...).(float64); return int(v) }
-func ready(o object, kind string) bool {
-	conditions, _ := value(o, "status", "conditions").([]any)
-	for _, item := range conditions {
-		c, _ := item.(map[string]any)
-		if c["type"] == kind && c["status"] == "True" {
-			return true
-		}
-	}
-	return false
-}
+func value(o object, path ...string) any  { return restoreproof.Value(o, path...) }
+func str(o object, path ...string) string { return restoreproof.String(o, path...) }
+func number(o object, path ...string) int { return restoreproof.Number(o, path...) }
+func ready(o object, kind string) bool    { return restoreproof.Ready(o, kind) }
 func credentialRefs(name string) object {
 	refs := object{}
 	for field, key := range map[string]string{"accessKeyId": "ACCESS_KEY_ID", "secretAccessKey": "SECRET_ACCESS_KEY", "region": "REGION"} {
@@ -758,6 +741,7 @@ func main() {
 				mode = "prepare-paired-fixture-dex-client"
 			case "--prepare-paired-fixture-guard", "--plan-paired-fixture-guard-edge", "--plan-paired-fixture-guard-denylist",
 				"--prepare-paired-fixture-replay", "--prepare-paired-fixture-journal", "--verify-paired-fixture-journal-custody",
+				"--prepare-paired-fixture-issued-journal",
 				"--verify-paired-fixture-journal-reader",
 				"--verify-paired-fixture-removal", "--verify-paired-fixture-entry-hold",
 				"--verify-paired-fixture-post-replay-hold", "--replay-paired-fixture-removal", "--plan-paired-fixture-sign-in",
@@ -832,7 +816,7 @@ func main() {
 			}
 			return json.NewEncoder(os.Stdout).Encode(object{"fixtureIngressDenied": true, "probePolicyUid": policyUID})
 		case "verify-paired-fixture-journal-custody":
-			_, err := k.readPairedFixtureJournalCustody(os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE"), os.Getenv("PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE"))
+			_, err := k.readPairedFixtureJournalCustody(run, os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE"), os.Getenv("PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE"))
 			return err
 		case "verify-paired-fixture-journal-reader":
 			var proof struct {
@@ -853,9 +837,18 @@ func main() {
 				return err
 			}
 			return probePairedFixtureJournalReader(ctx, journal, control)
-		case "prepare-paired-fixture-journal":
+		case "prepare-paired-fixture-journal", "prepare-paired-fixture-issued-journal":
 			var imported pairedFixtureImportReceipt
-			if !readPairedRestoreInput(os.Stdin, &imported) {
+			var custody pairedFixtureJournalCustody
+			var err error
+			journal := os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE")
+			control := os.Getenv("PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE")
+			if mode == "prepare-paired-fixture-issued-journal" {
+				imported, custody, err = readPairedFixtureIssuedJournal(os.Stdin, run, sha, journal, control, time.Now())
+				if err != nil {
+					return err
+				}
+			} else if !readPairedRestoreInput(os.Stdin, &imported) {
 				return errRefused
 			}
 			archives, runner, err := openBoundPairedFixtureReplayRoots(run, imported)
@@ -864,9 +857,11 @@ func main() {
 			}
 			defer func() { _ = archives.Close() }()
 			defer func() { _ = runner.Close() }()
-			custody, err := k.readPairedFixtureJournalCustody(os.Getenv("PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE"), os.Getenv("PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE"))
-			if err != nil {
-				return err
+			if mode == "prepare-paired-fixture-journal" {
+				custody, err = k.readPairedFixtureJournalCustody(run, journal, control)
+				if err != nil {
+					return err
+				}
 			}
 			scope := pairedPolicyDigest([]byte(custody.Account + "/" + custody.Bucket + "/" + pairedRestoreNamespace + run))
 			if err := writePairedFixtureJournalInputs(archives, runner, imported.Source, custody, scope); err != nil {

@@ -181,8 +181,8 @@ func newPairedReplayEvidenceFixture(t *testing.T) *pairedReplayEvidenceFixture {
 	const inputUID = "10000000-0000-4000-8000-000000000066"
 	journal := fixtureReplayJournal{
 		Account: strings.Repeat("a", 32), Bucket: "fictional-journal", Namespace: ns,
-		Access: "fictional-storage-access", Secret: "fictional-storage-secret",
-		IndexKey: strings.Repeat("b", 64), EnvelopeKey: strings.Repeat("c", 64),
+		pairedFixtureJournalCredential: pairedFixtureJournalCredential{Access: "fictional-storage-access", Secret: "fictional-storage-secret"},
+		IndexKey:                       strings.Repeat("b", 64), EnvelopeKey: strings.Repeat("c", 64),
 	}
 	journalData, err := json.Marshal(journal)
 	if err != nil {

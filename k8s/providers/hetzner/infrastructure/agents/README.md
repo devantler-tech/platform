@@ -5,8 +5,9 @@ owns the definitions of Agentic Engineer and Agent Improver. The harness selects
 a reviewed role from its pinned plugin. The manifests here bind those roles to
 provider-specific sign-in, model configuration, permissions, workers, and state.
 An app can use an existing agent by referencing its namespace and name.
-The [schedule reconciler](../../apps/agent-schedules/) applies provider and role bindings to
-the kagent schedule records for the one Job that schedules every provider's runs.
+The [schedule reconciler](../services/agent-schedules/) applies provider and role bindings to
+kagent schedule records. The infrastructure services stage runs this Job after
+the agent catalog is deployed.
 
 The kagent base supplies the Agent and AgentTemplate skeletons. The Claude
 base adds the Harness runtime type. Each provider sets
@@ -39,7 +40,6 @@ in the [shared agent infrastructure](shared/).
 | --- | --- |
 | [Claude API](claude-api/) | Agentic Engineer and Agent Improver on kagent's native harness, sharing one template and one harness. It signs in through the shared model proxy. The Engineer runs once a day and the Improver once a week. While the Anthropic workspace's credit is used up, each run is refused and ends at once. |
 | [Claude subscription](claude-subscription/) | Agentic Engineer and Agent Improver on their kagent schedules, sharing one template and one harness. |
-| [Codex subscription](codex-subscription/) | Suspended ChatGPT sign-in and execution canary from before the OpenAI subscription. It stays until that lane has run. |
 | [OpenAI API](openai-api/) | Agentic Engineer and Agent Improver on their kagent schedules, sharing one template and one Codex harness. It signs in through the shared model proxy. |
 | [OpenAI subscription](openai-subscription/) | Agentic Engineer and Agent Improver on their kagent schedules, sharing one template and the OpenAI API's Codex harness. A run holds the ChatGPT plan's one sign-in for the whole run. |
 

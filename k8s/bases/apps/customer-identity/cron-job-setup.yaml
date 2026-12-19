@@ -53,6 +53,12 @@
 #   access token, renewed with 30 days left, in secret-portal-zitadel-token.yaml,
 #   which a PushSecret copies
 #   to OpenBao apps/business-site/portal-zitadel for the portal's operator page.
+# - Crossplane's service account, last of all: the machine user crossplane of
+#   the administrator's organization, with only IAM_OWNER_VIEWER of the
+#   instance while the ZITADEL managed resources here only observe, and a
+#   proved 90-day personal access token, renewed with 30 days left, in
+#   secret-crossplane-zitadel-token.yaml, which provider-config-zitadel.yaml
+#   reads (platform#7306).
 # A run that finds nothing to change writes nothing. A duplicate, a deactivated
 # client, a missing Secret, an API error or a refused write stops the run
 # before it changes anything further; the next run starts again.
@@ -62,8 +68,8 @@
 #   `zitadel-setup` system API user (certificate-setup-key.yaml). It writes a
 #   10-minute token to a memory volume and exits.
 # - The setup container alone gets a Kubernetes token, projected to
-#   /run/kube-api, which may only read and update the client Secret (role.yaml).
-#   It reads the SMTP login (zitadel-smtp), the one-time password
+#   /run/kube-api, which may only read and update the client Secret and the
+#   portal's and Crossplane's tokens (role.yaml). It reads the SMTP login (zitadel-smtp), the one-time password
 #   (zitadel-first-admin), the platform Dex client secret (platform-dex-client)
 #   and the GitHub App (github-oauth, optional until it is stored) as
 #   mounted files, never as environment variables.
@@ -1530,8 +1536,11 @@ spec:
                     changes+=("allowed only English and kept public organization registration off")
                   fi
                   guidance=$(jq -cn '{
-                    selectAccountText: {description:
-                      "Choose an account or sign in with a different one. Vælg en konto, eller log ind med en anden."},
+                    selectAccountText: {
+                      otherUser: "Use another account / Brug en anden konto",
+                      description: ("For GitHub or another email address, choose Use another account. " +
+                        "Vælg Brug en anden konto for at bruge GitHub eller en anden e-mailadresse.")
+                    },
                     passwordText: {description:
                       "Enter your password or use the reset link. Indtast din adgangskode, eller brug linket til at nulstille den."},
                     initPasswordText: {description:
@@ -1668,6 +1677,18 @@ spec:
                       *) fail "auth API: unexpected answer to the $portal_account token (HTTP $status)" ;;
                     esac
                   }
+                  # portal_pat_list: prints [{id, expires}] for every token of the account. It stops
+                  # the run unless ZITADEL returns all of them in one page of 100: this section keeps
+                  # at most a few, so more means someone else issues them.
+                  portal_pat_list() {
+                    local response
+                    response=$(api_org=$customers_org_id api POST "/management/v1/users/$portal_account_id/pats/_search" '{"query":{"limit":100}}') ||
+                      fail "cannot list the $portal_account tokens"
+                    jq -ce '(.result // []) as $rows |
+                      if ((.details.totalResult // "0") | tonumber) != ($rows | length) then error("incomplete token list") else . end |
+                      [$rows[] | {id, expires: (.expirationDate // "9999-12-31T23:59:59Z" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)}]
+                    ' <<<"$response" || fail "cannot prove the list of $portal_account tokens is complete"
+                  }
                   stored_portal_token=$(secret_json "$portal_token_secret" | jq -r '.data.token // "" | @base64d')
                   stored_portal_token_id=$(secret_json "$portal_token_secret" | jq -r '.data["token-id"] // "" | @base64d')
                   portal_reissue=
@@ -1684,8 +1705,7 @@ spec:
                     # is unknown). The token it replaces stays valid until it expires on its own,
                     # so the portal keeps working while the new one reaches OpenBao. A token that
                     # outlives 90 days was not issued here and stops the run.
-                    portal_pats=$(api_org=$customers_org_id api POST "/management/v1/users/$portal_account_id/pats/_search" '{}' |
-                      jq -c '[.result // [] | .[] | {id, expires: (.expirationDate // "9999-12-31T23:59:59Z" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)}]')
+                    portal_pats=$(portal_pat_list)
                     portal_longest=$(jq -r 'if length == 0 then 0 else (map(.expires) | max) - now | . / 86400 | floor end' <<<"$portal_pats")
                     ((portal_longest <= 90)) || fail "$portal_account has a token valid for more than 90 days; remove it on purpose"
                     portal_token_days=$(jq -r --arg id "$stored_portal_token_id" \
@@ -1701,9 +1721,8 @@ spec:
                     # A missing or refused token serves no one, so the account's tokens go first.
                     # A renewal keeps them until they expire.
                     if [[ -n $portal_clear ]]; then
-                      portal_tokens=$(api_org=$customers_org_id api POST "/management/v1/users/$portal_account_id/pats/_search" '{}' |
-                        jq -r '.result // [] | .[].id')
-                      for portal_token_id in $portal_tokens; do
+                      portal_pats=$(portal_pat_list)
+                      for portal_token_id in $(jq -r '.[].id' <<<"$portal_pats"); do
                         api_org=$customers_org_id api DELETE "/management/v1/users/$portal_account_id/pats/$portal_token_id" >/dev/null
                       done
                     fi
@@ -1785,6 +1804,194 @@ spec:
                   if [[ -n $uploaded ]]; then
                     new_record=$(assets_record <<<"$label_active")
                     patch_secret "$(jq -nc --arg a "$branding_annotation" --arg f "$new_record" '{metadata: {annotations: {($a): $f}}}')"
+                  fi
+
+                  # --- Crossplane's service account ---------------------------------------------------
+                  # Crossplane's ZITADEL provider (loafoe-provider-zitadel) reads this instance for the
+                  # managed resources beside this CronJob as the machine user crossplane of the
+                  # administrator's organization. While every one of them only observes, its one
+                  # membership is IAM_OWNER_VIEWER of the instance: its token can read the whole setup
+                  # and change none of it. Any other membership stops the run; widening it is a
+                  # reviewed change here, made with the first resource that leaves Observe. Its 90-day
+                  # personal access token is proved and renewed like the portal's and written to
+                  # secret-crossplane-zitadel-token.yaml, which provider-config-zitadel.yaml reads.
+                  # It comes last, so a failure here stops none of the duties above. Removing this
+                  # section revokes nothing in ZITADEL, so retire the account first: change this section
+                  # to delete the crossplane user, which revokes its tokens, and remove it once that ran.
+                  crossplane_token_secret=crossplane-zitadel-token
+                  secret_json "$crossplane_token_secret" >/dev/null
+                  may_patch=$(kubectl -n "$namespace" auth can-i patch "secrets/$crossplane_token_secret" 2>/dev/null || true)
+                  [[ $may_patch == yes ]] || fail "may not update Secret $crossplane_token_secret"
+                  # read_crossplane_memberships: prints [] or ["IAM_OWNER_VIEWER"]; any other answer
+                  # stops the run. The proof is the portal's: limit two, and a count that must match
+                  # the rows returned.
+                  read_crossplane_memberships() {
+                    local response
+                    response=$(api_org='' connect zitadel.internal_permission.v2.InternalPermissionService/ListAdministrators \
+                      "$(jq -nc --arg u "$crossplane_account_id" \
+                        '{pagination: {offset: "0", limit: 2, asc: true}, filters: [{inUserIdsFilter: {ids: [$u]}}]}')") ||
+                      fail "cannot inspect all Crossplane memberships"
+                    jq -ce --arg user "$crossplane_account_id" '
+                      def count:
+                        if type == "string" and test("^(0|[1-9][0-9]*)$") then tonumber
+                        elif type == "number" and . >= 0 and . == floor then .
+                        else error("invalid membership count") end;
+                      if type != "object" or (.pagination | type) != "object" then
+                        error("missing membership pagination")
+                      else . end |
+                      (.pagination | if has("totalResult") then .totalResult else "0" end | count) as $total |
+                      (.pagination.appliedLimit | count) as $limit |
+                      (if has("administrators") then .administrators else [] end) as $rows |
+                      if $limit != 2 or $total > 1 or ($rows | type) != "array" or ($rows | length) != $total then
+                        error("incomplete or excessive Crossplane memberships")
+                      elif $total == 0 then []
+                      elif $rows[0].user.id != $user or $rows[0].instance != true or
+                        ($rows[0] | [keys[] | select(. == "instance" or . == "organization" or . == "project" or . == "projectGrant")]) != ["instance"] or
+                        $rows[0].roles != ["IAM_OWNER_VIEWER"] then
+                        error("Crossplane account has unexpected memberships")
+                      else ["IAM_OWNER_VIEWER"] end
+                    ' <<<"$response" || fail "cannot prove the Crossplane account has only its intended membership"
+                  }
+                  crossplane_account=crossplane
+                  crossplane_accounts=$(connect zitadel.user.v2.UserService/ListUsers "$(jq -nc --arg n "$crossplane_account" --arg o "$org_id" \
+                    '{queries: [{userNameQuery: {userName: $n, method: "TEXT_QUERY_METHOD_EQUALS"}}, {organizationIdQuery: {organizationId: $o}}]}')")
+                  case $(jq '.result // [] | length' <<<"$crossplane_accounts") in
+                    0)
+                      crossplane_account_id=$(mgmt POST /management/v1/users/machine "$(jq -nc --arg n "$crossplane_account" \
+                        '{userName: $n, name: "Crossplane", description: "Crossplane ZITADEL provider (platform#7306)", accessTokenType: "ACCESS_TOKEN_TYPE_BEARER"}')" |
+                        jq -er '.userId')
+                      changes+=("created the $crossplane_account service account")
+                      ;;
+                    1)
+                      crossplane_account_id=$(jq -er '.result[0].userId' <<<"$crossplane_accounts")
+                      crossplane_account_kind=$(jq -r 'if .result[0].machine then "machine" else "human" end' <<<"$crossplane_accounts")
+                      [[ $crossplane_account_kind == machine ]] || fail "$crossplane_account is a human user; remove it on purpose"
+                      crossplane_account_state=$(jq -r '.result[0].state' <<<"$crossplane_accounts")
+                      [[ $crossplane_account_state == USER_STATE_ACTIVE ]] ||
+                        fail "the $crossplane_account service account is $crossplane_account_state; reactivate or remove it on purpose"
+                      ;;
+                    *) fail "more than one $crossplane_account user in $(org_label "$org_id")" ;;
+                  esac
+                  crossplane_memberships=$(read_crossplane_memberships)
+                  if [[ $crossplane_memberships == '[]' ]]; then
+                    api POST /admin/v1/members "$(jq -nc --arg u "$crossplane_account_id" '{userId: $u, roles: ["IAM_OWNER_VIEWER"]}')" >/dev/null
+                    for attempt in 1 2 3 4 5; do
+                      crossplane_memberships=$(read_crossplane_memberships)
+                      [[ $crossplane_memberships != '["IAM_OWNER_VIEWER"]' ]] || break
+                      sleep 2
+                    done
+                    [[ $crossplane_memberships == '["IAM_OWNER_VIEWER"]' ]] ||
+                      fail "the Crossplane account membership was not kept"
+                    changes+=("made $crossplane_account IAM_OWNER_VIEWER")
+                  fi
+                  # crossplane_token_works TOKEN: succeeds when ZITADEL accepts TOKEN as this account's.
+                  crossplane_token_works() {
+                    local status me
+                    CROSSPLANE_TOKEN=$1 jq -rn '"Authorization: Bearer " + env.CROSSPLANE_TOKEN' > "$work/crossplane-auth"
+                    status=$(curl -sS -m 20 -o "$work/crossplane-me" -w '%{http_code}' -H "@$work/crossplane-auth" \
+                      -H "Host: $ZITADEL_HOST" "$ZITADEL_URL/auth/v1/users/me") || fail "auth API: no answer from ZITADEL"
+                    case $status in
+                      200)
+                        me=$(jq -r '.user.id // ""' "$work/crossplane-me") || return 1
+                        [[ $me == "$crossplane_account_id" ]]
+                        ;;
+                      401 | 403 | 404) return 1 ;;
+                      *) fail "auth API: unexpected answer to the $crossplane_account token (HTTP $status)" ;;
+                    esac
+                  }
+                  # crossplane_pat_list: prints [{id, expires}] for every token of the account. It stops
+                  # the run unless ZITADEL returns all of them in one page of 100: this section issues
+                  # at most one at a time, so more means someone else issues them.
+                  crossplane_pat_list() {
+                    local response
+                    response=$(mgmt POST "/management/v1/users/$crossplane_account_id/pats/_search" '{"query":{"limit":100}}') ||
+                      fail "cannot list the $crossplane_account tokens"
+                    jq -ce '(.result // []) as $rows |
+                      if ((.details.totalResult // "0") | tonumber) != ($rows | length) then error("incomplete token list") else . end |
+                      [$rows[] | {id, expires: (.expirationDate // "9999-12-31T23:59:59Z" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)}]
+                    ' <<<"$response" || fail "cannot prove the list of $crossplane_account tokens is complete"
+                  }
+                  stored_crossplane_token=$(secret_json "$crossplane_token_secret" | jq -r '.data.token // "" | @base64d')
+                  stored_crossplane_token_id=$(secret_json "$crossplane_token_secret" | jq -r '.data["token-id"] // "" | @base64d')
+                  crossplane_reissue=
+                  crossplane_clear=
+                  if [[ $stored_crossplane_token =~ ^($placeholder)?$ ]]; then
+                    crossplane_reissue="none stored"
+                    crossplane_clear=1
+                  elif ! crossplane_token_works "$stored_crossplane_token"; then
+                    crossplane_reissue="stored one refused"
+                    crossplane_clear=1
+                  else
+                    crossplane_pats=$(crossplane_pat_list)
+                    crossplane_longest=$(jq -r 'if length == 0 then 0 else (map(.expires) | max) - now | . / 86400 | floor end' <<<"$crossplane_pats")
+                    ((crossplane_longest <= 90)) || fail "$crossplane_account has a token valid for more than 90 days; remove it on purpose"
+                    crossplane_token_days=$(jq -r --arg id "$stored_crossplane_token_id" \
+                      '[.[] | select(.id == $id) | .expires] | if length == 0 then "unknown" else (.[0] - now) / 86400 | floor end' <<<"$crossplane_pats")
+                    if [[ $crossplane_token_days == unknown ]]; then
+                      crossplane_reissue="expiry of the stored token unknown"
+                    else
+                      # The stored token is proved and listed, so any other token is either the one
+                      # a renewal replaced, kept until this run while the provider switches, or one a
+                      # run issued but never published or never cleaned up after. None serves, and
+                      # they go before any renewal, so at most one unpublished token can ever exist.
+                      for crossplane_token_id in $(jq -r --arg id "$stored_crossplane_token_id" \
+                        '.[].id | select(. != $id)' <<<"$crossplane_pats"); do
+                        mgmt DELETE "/management/v1/users/$crossplane_account_id/pats/$crossplane_token_id" >/dev/null
+                        changes+=("revoked a superseded $crossplane_account token")
+                      done
+                      if ((crossplane_token_days < 30)); then
+                        crossplane_reissue="expires in $crossplane_token_days days"
+                      fi
+                    fi
+                  fi
+                  unset stored_crossplane_token
+                  if [[ -n $crossplane_reissue ]]; then
+                    # A missing or refused token serves no one, so the account's tokens go first, and
+                    # none may be left before a new one is issued. A renewal keeps the stored one until
+                    # the next successful run, so the provider keeps working while it switches.
+                    # Each list is read into a variable first: under set -e a failed read then stops
+                    # the run, where inside $(...) of a loop it would read as an empty list.
+                    if [[ -n $crossplane_clear ]]; then
+                      crossplane_pats=$(crossplane_pat_list)
+                      for crossplane_token_id in $(jq -r '.[].id' <<<"$crossplane_pats"); do
+                        mgmt DELETE "/management/v1/users/$crossplane_account_id/pats/$crossplane_token_id" >/dev/null
+                      done
+                      # ZITADEL's token list catches up with a revocation a moment later, so a list
+                      # read straight after the deletes can still show them. Wait up to 20 seconds.
+                      for attempt in 1 2 3 4 5 6 7 8 9 10; do
+                        crossplane_pats=$(crossplane_pat_list)
+                        [[ $crossplane_pats == '[]' ]] && break
+                        sleep 2
+                      done
+                      [[ $crossplane_pats == '[]' ]] || fail "the $crossplane_account tokens were not all revoked"
+                    fi
+                    mgmt POST "/management/v1/users/$crossplane_account_id/pats" \
+                      "$(jq -nc '{expirationDate: (now + 90 * 86400 | floor | todate)}')" > "$work/crossplane-pat"
+                    CROSSPLANE_TOKEN=$(jq -er '.token' "$work/crossplane-pat") || fail "ZITADEL returned no token for $crossplane_account"
+                    CROSSPLANE_TOKEN_ID=$(jq -er '.tokenId' "$work/crossplane-pat") || fail "ZITADEL returned no token ID for $crossplane_account"
+                    rm -f "$work/crossplane-pat"
+                    export CROSSPLANE_TOKEN CROSSPLANE_TOKEN_ID
+                    crossplane_accepted=
+                    for attempt in 1 2 3 4 5; do
+                      if crossplane_token_works "$CROSSPLANE_TOKEN"; then crossplane_accepted=1; break; fi
+                      sleep 2
+                    done
+                    [[ -n $crossplane_accepted ]] || fail "ZITADEL does not accept the token it issued for $crossplane_account"
+                    patch_secret "$(jq -nc '{data: {token: (env.CROSSPLANE_TOKEN | @base64), "token-id": (env.CROSSPLANE_TOKEN_ID | @base64)}}')" \
+                      "$crossplane_token_secret"
+                    secret_json "$crossplane_token_secret" | jq -e '
+                      .data.token == (env.CROSSPLANE_TOKEN | @base64) and .data["token-id"] == (env.CROSSPLANE_TOKEN_ID | @base64)' >/dev/null ||
+                      fail "Secret $crossplane_token_secret did not keep the complete Crossplane credential"
+                    # Only the published token and, after a renewal, the one it replaces may stay. Any
+                    # other was issued by a run that stopped before publishing it, and serves no one.
+                    crossplane_pats=$(crossplane_pat_list)
+                    for crossplane_token_id in $(jq -r --arg new "$CROSSPLANE_TOKEN_ID" \
+                      --arg old "$stored_crossplane_token_id" '.[].id | select(. != $new and . != $old)' <<<"$crossplane_pats"); do
+                      mgmt DELETE "/management/v1/users/$crossplane_account_id/pats/$crossplane_token_id" >/dev/null
+                      changes+=("revoked an unpublished $crossplane_account token")
+                    done
+                    unset CROSSPLANE_TOKEN CROSSPLANE_TOKEN_ID
+                    changes+=("issued the $crossplane_account token ($crossplane_reissue)")
                   fi
 
                   summary="project=$project_id client=$client_id application=$app_id smtp=$smtp_id administrator=$admin_state idp=$admin_idp_id customers=$customers_org_id customer_github=$customer_github"

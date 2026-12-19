@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +26,44 @@ type codexFrame struct {
 type codexTurn struct {
 	ID     string
 	Status string
+	// Error is what Codex says of a turn that did not complete. Only its class
+	// is read: the message is the provider's own text.
+	Error *struct{ CodexErrorInfo json.RawMessage }
+}
+
+// codexErrorShape is the name of a variant of Codex's CodexErrorInfo, which
+// app-server writes in camelCase: as a string, or as the one key of an object
+// that holds the variant's fields.
+var codexErrorShape = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,63}$`)
+
+// codexErrorClass is the class Codex gave a turn that did not complete, named
+// as the run's rollout names it (usage_limit_exceeded), or "" when Codex gave
+// none. It is never the error's text: a value of any other shape is "other",
+// as Codex itself reads one it does not know.
+func codexErrorClass(info json.RawMessage) string {
+	var name string
+	var variant map[string]json.RawMessage
+	switch {
+	case len(info) == 0 || string(info) == "null":
+		return ""
+	case json.Unmarshal(info, &name) == nil:
+	case json.Unmarshal(info, &variant) == nil && len(variant) == 1:
+		for key := range variant {
+			name = key
+		}
+	}
+	if !codexErrorShape.MatchString(name) {
+		return "other"
+	}
+	var class strings.Builder
+	for _, letter := range []byte(name) {
+		if 'A' <= letter && letter <= 'Z' {
+			class.WriteByte('_')
+			letter += 'a' - 'A'
+		}
+		class.WriteByte(letter)
+	}
+	return class.String()
 }
 
 // Each app-server process belongs to one kagent turn. Record the request
@@ -228,5 +267,12 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 		return nil, false, errors.New("app-server ended without root turn completion")
 	}
 	record.Facts = append(record.Facts, "Codex turn status: "+completed.Status)
+	// A turn the provider refused, such as one past the plan's usage limit,
+	// says so here rather than only in its transcript.
+	if completed.Status != "completed" && completed.Error != nil {
+		if class := codexErrorClass(completed.Error.CodexErrorInfo); class != "" {
+			record.Facts = append(record.Facts, "Codex error: "+class)
+		}
+	}
 	return terminal, completed.Status == "completed", nil
 }

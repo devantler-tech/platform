@@ -13,9 +13,9 @@
 #   products and checks that drive clusters and GitOps sources with them.
 # - kubectl for the lane's read-only cluster view.
 #
-# The final stages supply the runtime-specific settings. Claude's native harness
-# is rebuilt with scheduler proof, and kagent's own native harness with the role
-# lane. Coding CLIs stay at their pinned versions.
+# The final stages supply the runtime-specific settings. The rebuilt adapters
+# preserve the scheduler contract and run with the shared role tooling.
+# Coding CLIs stay at their pinned versions.
 
 # kubectl, from the image the platform's own jobs and the cluster-reader proxy
 # run, pinned by digest.
@@ -68,6 +68,12 @@ COPY scheduled-invocation.patch /tmp/scheduled-invocation.patch
 RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/scheduled-invocation.patch && \
     CGO_ENABLED=0 go build -trimpath -o /kagent-claude ./harness/claude/cmd
 
+FROM kagent-source AS native-codex
+COPY codex-terminal-frame.patch /tmp/codex-terminal-frame.patch
+RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/codex-terminal-frame.patch && \
+    CGO_ENABLED=0 go test -mod=readonly ./harness/codex/internal/driver && \
+    CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-codex ./harness/codex/cmd
+
 # The native harness, rebuilt so an Agent bound to a role store runs as its role
 # with the role's memory held for each turn. The lane package is copied into
 # kagent's module, so it builds with the A2A SDK kagent pins.
@@ -79,14 +85,14 @@ RUN git -C /upstream apply --whitespace=error-all /tmp/native-lane.patch && \
 
 # ksail and the Flux CLI from their own release images, pinned by digest;
 # Renovate moves them. Both binaries are static, so they run on Alpine.
-FROM ghcr.io/devantler-tech/ksail:v7.218.0@sha256:4e17450cadd2ede1da9b6220f87f8ebc8951c8b52ed0260c1b3a809a120cb96c AS ksail
+FROM ghcr.io/devantler-tech/ksail:v7.218.11@sha256:2a0de4f2b7a36c6b83bdebffff19b4a4fd747788601bf6e159f27c2fe203e5e8 AS ksail
 FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74ae28c2866f8a1c8dfb39d0466122f AS flux
 
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS plugin
-ARG AGENT_PLUGINS_COMMIT=2b3c15cf3e676bc34d8da25eed54f2817e55391a
+ARG AGENT_PLUGINS_COMMIT=a1a2b66cf1e1827bb69b8fa2dac6483fa604617f
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 USER 0
 # hadolint ignore=DL3018
@@ -150,6 +156,9 @@ HEALTHCHECK NONE
 FROM ghcr.io/kagent-dev/kagent/codex-harness:1.0.1@sha256:6885f229b4ee70c9babf37f89ef5d93438eab049875e5bc129799fef6e4cfd19 AS codex
 
 USER 0
+COPY --from=native-codex /kagent-codex /usr/local/bin/kagent-codex
+COPY --from=native-codex /upstream/LICENSE /usr/share/licenses/kagent/LICENSE
+COPY --chmod=0644 CODEX-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE
 COPY --from=tools /usr/local/ /usr/local/
 RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
 RUN install -d -m 0755 /etc/codex /opt/kagent-lane

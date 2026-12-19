@@ -357,12 +357,48 @@ normalize_resource_path() {
   fi
 }
 
+RGD_SELECTOR_JQ="$(
+  cat <<'JQ'
+  def selector_matches($value; $pattern):
+    ($pattern == "")
+    or (try ($value | test("^(" + $pattern + ")$")) catch false);
+  def rgd_target_hit($generated):
+    . as $target
+    | select(
+        ($target | type) != "object"
+        or ($target.kind // "") == ""
+        or selector_matches("ResourceGraphDefinition"; ($target.kind // ""))
+        or any($generated[];
+          selector_matches(.kind; ($target.kind // ""))
+          and selector_matches(.group; ($target.group // ""))
+          and selector_matches(.version; ($target.version // ""))))
+    | if ($target | type) == "object" then $target.kind // "missing kind"
+      else "invalid selector" end;
+JQ
+)"
+readonly RGD_SELECTOR_JQ
+
+readonly KUSTOMIZE_CONFIGURATION_FIELDS_JQ='
+  def configuration_field_specs:
+    .[]
+    | (
+        .namePrefix[]?,
+        .nameSuffix[]?,
+        .namespace[]?,
+        .commonLabels[]?,
+        .labels[]?,
+        .templateLabels[]?,
+        .commonAnnotations[]?,
+        .varReference[]?,
+        .images[]?,
+        .replicas[]?,
+        .nameReference[]?.fieldSpecs[]?
+      );
+'
+
 flux_selector_may_match() {
   local selector_json="$1"
-  jq -e '
-    def selector_matches($value; $pattern):
-      ($pattern == "")
-      or (try ($value | test("^(" + $pattern + ")$")) catch false);
+  jq -e "${RGD_SELECTOR_JQ}"'
     type == "object"
     and selector_matches("Kustomization"; (.kind // ""))
     and selector_matches("kustomize.toolkit.fluxcd.io"; (.group // ""))
@@ -541,7 +577,7 @@ kustomization_consumes_protected() {
   local kustomization_file="$1" ancestry="${2:-}"
   local resource_path resource_file protected_path child_kustomization candidate_name
 
-  if printf '%s\n' "$ancestry" | grep -Fxq "$kustomization_file"; then
+  if grep -Fxq -- "$kustomization_file" <<<"$ancestry"; then
     fail "Kustomization resource graph contains a cycle: $kustomization_file"
   fi
   ancestry="${ancestry}${ancestry:+$'\n'}${kustomization_file}"
@@ -762,64 +798,19 @@ while IFS= read -r kustomization_file; do
       if flux_field_path_is_protected "$flux_configuration_path"; then
         fail "Kustomization configuration mutates protected Flux controls ($flux_configuration_path): $configuration_file"
       fi
-    done < <(jq -c '
-      .[]
-      | (
-          .namePrefix[]?,
-          .nameSuffix[]?,
-          .namespace[]?,
-          .commonLabels[]?,
-          .labels[]?,
-          .templateLabels[]?,
-          .commonAnnotations[]?,
-          .varReference[]?,
-          .images[]?,
-          .replicas[]?,
-          .nameReference[]?.fieldSpecs[]?
-        )
-      | select(type == "object")
+    done < <(jq -c "${KUSTOMIZE_CONFIGURATION_FIELDS_JQ}"'
+      configuration_field_specs | select(type == "object")
     ' <<<"$configuration_documents")
-    targeted_configuration="$(jq -r --argjson generated "$rgd_selectors_json" '
-      def selector_matches($value; $pattern):
-        ($pattern == "")
-        or (try ($value | test("^(" + $pattern + ")$")) catch false);
-      [
-        .[]
-        | (
-            .namePrefix[]?,
-            .nameSuffix[]?,
-            .namespace[]?,
-            .commonLabels[]?,
-            .labels[]?,
-            .templateLabels[]?,
-            .commonAnnotations[]?,
-            .varReference[]?,
-            .images[]?,
-            .replicas[]?,
-            .nameReference[]?.fieldSpecs[]?
-          )
-      ]
-      | .[] as $target
-      | select(
-          ($target | type) != "object"
-          or ($target.kind // "") == ""
-          or selector_matches("ResourceGraphDefinition"; ($target.kind // ""))
-          or any($generated[];
-            selector_matches(.kind; ($target.kind // ""))
-            and selector_matches(.group; ($target.group // ""))
-            and selector_matches(.version; ($target.version // ""))))
-      | if ($target | type) == "object" then $target.kind // "missing kind"
-        else "invalid selector" end
+    targeted_configuration="$(jq -r --argjson generated "$rgd_selectors_json" \
+      "${RGD_SELECTOR_JQ}${KUSTOMIZE_CONFIGURATION_FIELDS_JQ}"'
+      [configuration_field_specs] | .[] | rgd_target_hit($generated)
     ' <<<"$configuration_documents")"
     [ -z "$targeted_configuration" ] || fail \
       "Kustomization configuration targets or ambiguously selects a ResourceGraphDefinition/generated instance ($targeted_configuration): $configuration_file"
   done < <(yq -o=json -I=0 '.configurations[]?' "$kustomization_file" | jq -c '.')
 
   targeted_rgd="$(yq -o=json -I=0 '.' "$kustomization_file" |
-    jq -r --argjson generated "$rgd_selectors_json" '
-    def selector_matches($value; $pattern):
-      ($pattern == "")
-      or (try ($value | test("^(" + $pattern + ")$")) catch false);
+    jq -r --argjson generated "$rgd_selectors_json" "${RGD_SELECTOR_JQ}"'
     [
       (.patches[]? |
         select(type == "object" and .target != null) |
@@ -832,17 +823,7 @@ while IFS= read -r kustomization_file; do
         select(type == "object" and .select != null) |
         .select)
     ]
-    | .[] as $target
-    | select(
-        ($target | type) != "object"
-        or ($target.kind // "") == ""
-        or selector_matches("ResourceGraphDefinition"; ($target.kind // ""))
-        or any($generated[];
-          selector_matches(.kind; ($target.kind // ""))
-          and selector_matches(.group; ($target.group // ""))
-          and selector_matches(.version; ($target.version // ""))))
-    | if ($target | type) == "object" then $target.kind // "missing kind"
-      else "invalid selector" end
+    | .[] | rgd_target_hit($generated)
   ')"
   [ -z "$targeted_rgd" ] || fail \
     "Kustomization targets or ambiguously selects a ResourceGraphDefinition/generated instance ($targeted_rgd): $kustomization_file"
@@ -855,22 +836,9 @@ while IFS= read -r kustomization_file; do
     [ -r "$replacement_file" ] || fail "Kustomization replacement is not readable: $replacement_file"
     replacement_documents="$(replacement_entries_json \
       "$(yq -o=json -I=0 '.' "$replacement_file" | jq -cs '.')" "$replacement_file")"
-    targeted_replacement="$(jq -r --argjson generated "$rgd_selectors_json" '
-      def selector_matches($value; $pattern):
-        ($pattern == "")
-        or (try ($value | test("^(" + $pattern + ")$")) catch false);
+    targeted_replacement="$(jq -r --argjson generated "$rgd_selectors_json" "${RGD_SELECTOR_JQ}"'
       [ .[] | .targets[]?.select? // empty ]
-      | .[] as $target
-      | select(
-          ($target | type) != "object"
-          or ($target.kind // "") == ""
-          or selector_matches("ResourceGraphDefinition"; ($target.kind // ""))
-          or any($generated[];
-            selector_matches(.kind; ($target.kind // ""))
-            and selector_matches(.group; ($target.group // ""))
-            and selector_matches(.version; ($target.version // ""))))
-      | if ($target | type) == "object" then $target.kind // "missing kind"
-        else "invalid selector" end
+      | .[] | rgd_target_hit($generated)
     ' <<<"$replacement_documents")"
     [ -z "$targeted_replacement" ] || fail \
       "Kustomization replacement targets or ambiguously selects a ResourceGraphDefinition/generated instance ($targeted_replacement): $replacement_file"
@@ -927,10 +895,7 @@ while IFS= read -r kustomization_file; do
         <<<"$flux_transformer_document")
     done < <(jq -c '.[]' <<<"$transformer_documents")
 
-    targeted_transformer="$(jq -r --argjson generated "$rgd_selectors_json" '
-      def selector_matches($value; $pattern):
-        ($pattern == "")
-        or (try ($value | test("^(" + $pattern + ")$")) catch false);
+    targeted_transformer="$(jq -r --argjson generated "$rgd_selectors_json" "${RGD_SELECTOR_JQ}"'
       [
         .[] as $document |
         ([
@@ -939,17 +904,7 @@ while IFS= read -r kustomization_file; do
           ($document.replacements[]?.targets[]?.select? // empty)
         ] | if length == 0 then [{}] else . end)[]
       ]
-      | .[] as $target
-      | select(
-          ($target | type) != "object"
-          or ($target.kind // "") == ""
-          or selector_matches("ResourceGraphDefinition"; ($target.kind // ""))
-          or any($generated[];
-            selector_matches(.kind; ($target.kind // ""))
-            and selector_matches(.group; ($target.group // ""))
-            and selector_matches(.version; ($target.version // ""))))
-      | if ($target | type) == "object" then $target.kind // "missing kind"
-        else "invalid selector" end
+      | .[] | rgd_target_hit($generated)
     ' <<<"$transformer_documents")"
     [ -z "$targeted_transformer" ] || fail \
       "Kustomization transformer targets or ambiguously selects a ResourceGraphDefinition/generated instance ($targeted_transformer): $transformer_file"

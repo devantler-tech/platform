@@ -1,0 +1,17 @@
+---
+# The protected Cloudflare issuer reads the paired rehearsal authorization
+# artifact and verifies the commit that produced it.
+issuer: https://token.actions.githubusercontent.com
+subject: repo:devantler-tech@178524219/cloudflare@1367177154:ref:refs/heads/main
+claim_pattern:
+  repository_owner_id: "178524219"
+  repository_id: "1367177154"
+  workflow_ref: '^devantler-tech/cloudflare/\.github/workflows/portal-rehearsal-session-issuer\.yaml@refs/heads/main$'
+  ref_protected: "true"
+  event_name: workflow_dispatch
+  run_attempt: "1"
+  runner_environment: github-hosted
+  actor_id: "^(185060876|296234498)$"
+permissions:
+  actions: read
+  contents: read
