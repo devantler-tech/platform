@@ -514,6 +514,7 @@ cat >"${work}/real-claude" <<'STUB'
 if [ "${LANE_PROBE:-}" = 1 ]; then
   printf '%s\n' "$@" >"${STUB_DIR:?}/probe-args"
   cat >"${STUB_DIR}/probe-stdin"
+  ls -A | wc -l | tr -d ' ' >"${STUB_DIR}/probe-folder"
   cat "${STUB_DIR}/probe" 2>/dev/null
   exit "${STUB_PROBE_EXIT:-0}"
 fi
@@ -828,12 +829,12 @@ call sources "${sign_in}" -p --setting-sources project --strict-mcp-config --mod
 [[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
   fail "a signed-in run reads the settings of another folder: $(args sources)"
 # The fallback model is the harness's. The wrapper first asks the model kagent names one question,
-# signed in and with no tools or settings. While that model answers, or fails for any reason but a
+# signed in, from an empty folder, with no tools and one turn. While that model answers, or fails for any reason but a
 # limit, the run keeps it and gets the fallback for an overloaded model. Only an answer that names a
 # limit moves the run to the fallback. A value that is not a model name starts nothing, and a run
 # cannot name a fallback itself.
 round=0
-probe_args='-p|--model|claude-fable-5-2|--output-format|json|--strict-mcp-config|--setting-sources||'
+probe_args='-p|--model|claude-fable-5-2|--output-format|json|--tools||--max-turns|1|--strict-mcp-config|--setting-sources|project|'
 kept="-p|--model|claude-fable-5-2|--fallback-model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|"
 for answer in '{"is_error":false,"result":"ok"}' '{"is_error":true,"result":"API Error: 500"}' '' 'not json' \
   '{"is_error":false,"result":"there is no limit"}' '{"is_error":true,"result":"limit"} {"is_error":true,"result":"limit"}'; do
@@ -847,6 +848,7 @@ for answer in '{"is_error":false,"result":"ok"}' '{"is_error":true,"result":"API
     fail "a run whose model answered '${answer}' did not keep it with the fallback: $(args "${probe_case}")"
   [[ "$(tr '\n' '|' <"${work}/${probe_case}/probe-args")" == "${probe_args}" ]] ||
     fail "the allowance was asked about with other arguments: $(tr '\n' '|' <"${work}/${probe_case}/probe-args")"
+  [[ "$(cat "${work}/${probe_case}/probe-folder")" == 0 ]] || fail 'the question about the allowance was not asked from an empty folder'
   [[ "$(cat "${work}/${probe_case}/probe-bound")" == 120 ]] || fail 'the question about the allowance has no time limit'
   [[ "$(cat "${work}/${probe_case}/stdin")" == input ]] || fail "the question about the allowance took the run's input"
 done
