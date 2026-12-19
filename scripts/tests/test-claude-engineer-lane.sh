@@ -138,12 +138,11 @@ shared Harness claude-api | holds 'the API harness is not the native one on its 
   and (.spec.workload.image | test("^ghcr[.]io/devantler-tech/platform-kagent-native-harness@sha256:[0-9a-f]{64}$"))
   and .spec.substrate == {"workerPoolRef": {"name": "agent-workers"},
     "snapshotPolicy": {"location": "gs://ate-snapshots/claude-api/"}}
-  and (.spec.env | length) == 5
+  and (.spec.env | length) == 4
   and (.spec.env | map({(.name): .value}) | add | .LANE_MEMORY_STORE_BINDINGS |= fromjson) == {
     "GH_TOKEN": "kagent-credential-injected",
     "KUBECONFIG": "/opt/kagent-lane/kubeconfig",
     "LANE_MODEL_EFFORT": "medium",
-    "LANE_FALLBACK_MODEL": "claude-opus-5-5",
     "LANE_MEMORY_STORE_BINDINGS": $bindings
   }' --argjson bindings "${api_bindings}"
 shared ModelConfig claude-api | holds 'the API model is not the approved one behind its proxy, with a key that is none' '.spec == {
