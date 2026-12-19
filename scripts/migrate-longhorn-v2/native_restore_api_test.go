@@ -6,10 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -44,27 +41,9 @@ func TestNativeRestoreJournalThroughKubectl(t *testing.T) {
 				"data": object{"restore": marshal(before)}}
 			var mu sync.Mutex
 			patches, applied := 0, 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				mu.Lock()
-				defer mu.Unlock()
-				w.Header().Set("Content-Type", "application/json")
-				write := func(status int, body object) {
-					w.WriteHeader(status)
-					if err := json.NewEncoder(w).Encode(body); err != nil {
-						t.Error(err)
-					}
-				}
+			server := newNativeJournalTestServer(t, &mu, func(w http.ResponseWriter, r *http.Request, write func(int, object)) {
 				if r.Method == http.MethodGet {
 					switch r.URL.Path {
-					case "/api":
-						write(200, object{"apiVersion": "v1", "kind": "APIVersions", "versions": []any{"v1"}})
-						return
-					case "/apis":
-						write(200, object{"apiVersion": "v1", "kind": "APIGroupList", "groups": []any{}})
-						return
-					case "/api/v1":
-						write(200, object{"apiVersion": "v1", "kind": "APIResourceList", "groupVersion": "v1", "resources": []any{object{"name": "configmaps", "singularName": "configmap", "namespaced": true, "kind": "ConfigMap", "verbs": []any{"get", "patch"}}}})
-						return
 					case "/api/v1/namespaces/longhorn-system/configmaps/" + nativeSeedJournal:
 						write(200, source)
 						return
@@ -130,17 +109,9 @@ func TestNativeRestoreJournalThroughKubectl(t *testing.T) {
 					return
 				}
 				write(200, journal)
-			}))
+			})
 			defer server.Close()
-			config := object{"apiVersion": "v1", "kind": "Config", "current-context": "admin@prod",
-				"clusters": []any{object{"name": "fixture", "cluster": object{"server": server.URL}}},
-				"contexts": []any{object{"name": "admin@prod", "context": object{"cluster": "fixture", "user": "fixture"}}},
-				"users":    []any{object{"name": "fixture", "user": object{}}}}
-			configPath := filepath.Join(t.TempDir(), "config")
-			if err := os.WriteFile(configPath, []byte(marshal(config)), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("KUBECONFIG", configPath)
+			setNativeJournalKubeconfig(t, server.URL)
 			c := client{context: "admin@prod", run: func(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {
 				if program == "git" && input == nil && strings.Join(args, " ") == "ls-remote --exit-code https://github.com/devantler-tech/platform.git refs/heads/main" {
 					return fmt.Appendf(nil, "%s\trefs/heads/main\n", before.Source), nil
