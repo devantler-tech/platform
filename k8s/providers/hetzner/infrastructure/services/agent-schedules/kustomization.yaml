@@ -77,12 +77,40 @@ configMapGenerator:
               printf 'Scheduler history unavailable for %s\n' "$NAME" >&2
             fi
           }
+          # Cancel the active task of each session STUCK_RUNS names for this
+          # Agent (platform#7977). A failed cancel is reported and never fails
+          # the Job: schedules matter more than this cleanup.
+          release_stuck() {
+            printf '%s\n' "$STUCK_RUNS" | while IFS='|' read -r agent session; do
+              [ "$agent" = "$AGENT_NAME" ] || continue
+              outcome=$(
+                request=$(jq -cn --arg tenant "$AGENT_NAMESPACE/$AGENT_NAME" --arg session "$session" \
+                  '{tenant: $tenant, contextId: $session, pageSize: 100, historyLength: 0}') || exit 1
+                tasks=$(printf '%s\n' "$request" | grpcurl -plaintext -max-time 30 -H a2a-version:1.0 -d @ \
+                  "$api" lf.a2a.v1.A2AService/ListTasks 2>/dev/null) || exit 1
+                ids=$(printf '%s\n' "$tasks" | jq -r --arg session "$session" '
+                  .tasks[]? | select(.contextId == $session and
+                    (.id | type == "string" and test("^[A-Za-z0-9-]+$")) and
+                    (.status.state | IN("TASK_STATE_COMPLETED", "TASK_STATE_CANCELED",
+                      "TASK_STATE_FAILED", "TASK_STATE_REJECTED") | not)) | .id' 2>/dev/null) || exit 1
+                [ -n "$ids" ] || { echo 'no active task'; exit 0; }
+                for id in $ids; do
+                  jq -cn --arg tenant "$AGENT_NAMESPACE/$AGENT_NAME" --arg id "$id" '{tenant: $tenant, id: $id}' |
+                    grpcurl -plaintext -max-time 60 -H a2a-version:1.0 -d @ \
+                      "$api" lf.a2a.v1.A2AService/CancelTask >/dev/null 2>&1 || exit 1
+                done
+                echo cancelled
+              ) || outcome='cancel failed'
+              printf 'Stuck run %s: %s\n' "$session" "$outcome"
+            done
+          }
           # Report the reconciled schedule and read recent native firings.
           show() {
             schedule_id=$(printf '%s' "$2" | jq -er '.scheduledRun.id | strings | select(length > 0)')
             printf '%s' "$2" | jq -r --arg verb "$1" '.scheduledRun |
               "\($verb) scheduled run \(.id): \(.config.schedule) \(.config.timeZone), paused \(.config.paused), next \(.nextExecutionTime // "none")"'
             report_receipts "$schedule_id"
+            release_stuck
           }
           # Every schedule of the caller, across pages.
           runs='[]'
