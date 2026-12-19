@@ -1,8 +1,8 @@
 // Verify the portal's Numina invoice path against the Numina SANDBOX company:
 // the "invoice path" step of business-site's commerce acceptance (#1510).
 //
-// It runs the reviewed opt-in contract test (build tag numinasandbox) from a
-// pinned, signed business-site commit. The test is compiled in a digest-pinned
+// It runs the reviewed opt-in contract test (build tag numina_sandbox) from a
+// pinned, signed commit on business-site's main branch. The test is compiled in a digest-pinned
 // Go image without network access, then run in a scratch container that gets
 // the projected sandbox key over standard input. Only fixed lines are printed:
 // the test's output can hold provider identifiers.
@@ -29,8 +29,7 @@ import (
 
 const (
 	siteRepo    = "devantler-tech/business-site"
-	pull        = "1511"
-	candidate   = "b347a8c45d1daf2b86b144db8efce79e421e9872"
+	candidate   = "e3d7ad9791f164b1a112d73c916c45a59103ffe9"
 	goImage     = "docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb"
 	workflowRef = "devantler-tech/platform/.github/workflows/verify-portal-numina-sandbox.yaml@refs/heads/main"
 	projection  = "portal-numina-sandbox"
@@ -106,9 +105,9 @@ func verify(ctx context.Context) (string, error) {
 		"NUMINA_SANDBOX_CONFIRM=sandbox",
 		"NUMINA_SANDBOX_KEY_FILE=/dev/stdin",
 		"NUMINA_SANDBOX_COMPANY_ID=" + company,
-		// The production settings (business-site deploy/README.md): sales
-		// account 1000 and U25, Danish sales VAT at 25 %.
-		"NUMINA_SANDBOX_SALES_ACCOUNT=1000",
+		// The production settings (external-secret-runtime.yaml): sales
+		// account 1010 and U25, Danish sales VAT at 25 %. 1000 is a heading.
+		"NUMINA_SANDBOX_SALES_ACCOUNT=1010",
 		"NUMINA_SANDBOX_VAT_CODE=U25",
 		"NUMINA_SANDBOX_VAT_PERCENT=25",
 	}
@@ -142,6 +141,8 @@ func testFailure(output []byte, runErr error) error {
 		{"created a second invoice", "an idempotent retry created a second sandbox invoice"},
 		{"does not reconcile", "the booked sandbox invoice did not reconcile"},
 		{"reads as settled", "an unpaid sandbox invoice read as settled"},
+		{"has no settlement breakdown", "the booked sandbox invoice has no settlement breakdown"},
+		{"settlement breakdown is not zero", "an unpaid sandbox invoice's settlement breakdown was not zero and readable"},
 		{"booking again changed the invoice number", "booking twice changed the sandbox invoice number"},
 		{"missing from its contact's list", "the booked sandbox invoice was missing from its contact's list"},
 	} {
@@ -168,26 +169,23 @@ func verifyOutput(output []byte) (string, error) {
 }
 
 func verifyCandidate(ctx context.Context) error {
-	var pr struct {
-		State string
-		Head  struct {
-			SHA  string
-			Repo struct {
-				FullName string `json:"full_name"`
-			}
-		}
-	}
 	var commit struct {
 		SHA    string
 		Commit struct {
 			Verification struct{ Verified bool }
 		}
 	}
-	if githubRead(ctx, "pulls/"+pull, &pr) != nil || pr.State != "open" ||
-		pr.Head.SHA != candidate || pr.Head.Repo.FullName != siteRepo ||
-		githubRead(ctx, "commits/"+candidate, &commit) != nil ||
-		commit.SHA != candidate || !commit.Commit.Verification.Verified {
-		return errors.New("the signed business-site candidate is no longer the current pull request head")
+	var compare struct {
+		Status string
+		Base   struct {
+			SHA string `json:"sha"`
+		} `json:"merge_base_commit"`
+	}
+	if githubRead(ctx, "commits/"+candidate, &commit) != nil ||
+		commit.SHA != candidate || !commit.Commit.Verification.Verified ||
+		githubRead(ctx, "compare/"+candidate+"...main", &compare) != nil ||
+		compare.Base.SHA != candidate || (compare.Status != "ahead" && compare.Status != "identical") {
+		return errors.New("the pinned business-site commit is not a signed commit on main")
 	}
 	return nil
 }
@@ -245,7 +243,7 @@ func buildImage(ctx context.Context, dir, image string) error {
 		"--env", "HOME=/tmp", "--env", "GOPATH=/tmp/gopath", "--env", "GOCACHE=/tmp/gocache",
 		"--env", "GOTOOLCHAIN=local", "--env", "GOPROXY=off", "--env", "GOFLAGS=-mod=readonly",
 		"--env", "GOSUMDB=off", "--env", "CGO_ENABLED=0", "--env", "GOOS=linux", "--env", "GOARCH=amd64",
-		goImage, "go", "test", "-c", "-tags", "numinasandbox", "-trimpath",
+		goImage, "go", "test", "-c", "-tags", "numina_sandbox", "-trimpath",
 		"-o", "/out/"+binary, "./internal/numina"); err != nil {
 		return errors.New("could not build the pinned sandbox contract test")
 	}
