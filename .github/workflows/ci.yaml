@@ -27,6 +27,11 @@ jobs:
           # A speculative merge group's base may not yet be readable by SHA.
           fetch-depth: 2
           persist-credentials: false
+      - name: 🪞 Route Docker Hub pulls through the hosted registry cache
+        # Docker Hub refuses some anonymous pulls from shared runner IPs (#7900).
+        # The daemon tries Google's Docker Hub cache first and falls back to
+        # Docker Hub; every pinned digest stays as it is.
+        run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -127,6 +132,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      - name: 🪞 Route Docker Hub pulls through the hosted registry cache
+        # Docker Hub refuses some anonymous pulls from shared runner IPs (#7900).
+        # The daemon tries Google's Docker Hub cache first and falls back to
+        # Docker Hub; every pinned digest stays as it is.
+        run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
 
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -2158,6 +2169,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: 🪞 Route Docker Hub pulls through the hosted registry cache
+        # Docker Hub refuses some anonymous pulls from shared runner IPs (#7900).
+        # The daemon tries Google's Docker Hub cache first and falls back to
+        # Docker Hub; every pinned digest stays as it is.
+        run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
+
       - name: ⚙️ Setup Go
         # Used by the embedded-JSON validator and Kubescape exceptions generator.
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -3687,6 +3704,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: 🪞 Route Docker Hub pulls through the hosted registry cache
+        # The native suite holds the Docker-backed proofs. Docker Hub refuses
+        # some anonymous pulls from shared runner IPs (#7900); the daemon tries
+        # Google's Docker Hub cache first and falls back to Docker Hub, with
+        # pinned digests unchanged.
+        if: matrix.suite == 'native'
+        run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
