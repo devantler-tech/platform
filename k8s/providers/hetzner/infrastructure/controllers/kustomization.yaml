@@ -5,11 +5,7 @@ resources:
   # Install the API kinds before infrastructure applies the shared agents.
   - ../../../../bases/infrastructure/controllers/kagent/
   - ../../../../bases/infrastructure/controllers/substrate/
-  # Full base controller aggregate — prod tracks every base controller
-  # automatically. The VM stack (cdi + kubevirt) is the only base-level
-  # exclusion and is no longer in the aggregate (it lives in the docker provider,
-  # local/CI only): no VirtualMachines/DataVolumes exist on Hetzner and
-  # virt-handler crash-looped (1000+ restarts) with zero VMs.
+  # Full controller aggregate shared by all providers.
   - ../../../../bases/infrastructure/controllers/
   # Retain the protected ARC namespaces and release in Flux inventory while
   # registration is repaired. Flux reconciles the controller with its watch
@@ -18,8 +14,9 @@ resources:
   # Prod-only: a minimal Alertmanager for pushed alerts. The Kubescape
   # node-agent can push runtime-detection alerts only to a Prometheus
   # Alertmanager, which the Coroot migration removed from the cluster; this
-  # reintroduces one, fed by the node-agent (kubescape/patches/ below) and
-  # routing to Slack. See its helm-release.yaml header. Prod-only (runtimeDetection is off on docker/local).
+  # reintroduces one, fed by the node-agent (kubescape/patches/ below), Flux and
+  # the alerting CronJobs, and read by mail-alert-publisher/ into GitHub issues
+  # (#4683). See its helm-release.yaml header. Prod-only (runtimeDetection is off on docker/local).
   - alertmanager/
   - dex/secret-company-mail-identity.enc.yaml
   # Kubescape's scan store on Longhorn V2 (#5582).
@@ -76,12 +73,12 @@ components:
   - ../../../../bases/components/annotations-transformers
   # Stage one preserves both engines while installing the signed runtime.
   - ../../../../bases/components/longhorn-platform-runtime
-  # Cross-controller alert (#3437): Coroot delivers the alert and Velero owns
-  # the namespace-scoped pod status read. Both controllers are present in this
+  # Cross-controller alert (#3437): the detector runs in Coroot's namespace and
+  # Velero owns the namespace-scoped pod status read. Both controllers are present in this
   # full production composition.
   - ../../../../bases/components/coroot-velero-maintenance-oom-alert
-  # Nightly backup result alert (#7335): Coroot delivers it and Velero owns
-  # the namespace-scoped Backup read. Both controllers are present here.
+  # Nightly backup result alert (#7335): the detector runs in Coroot's namespace
+  # and Velero owns the namespace-scoped Backup read. Both controllers are present here.
   - ../../../../bases/components/coroot-velero-backup-result-alert
   # Reconcile-CronJob failure alert (#2915): Coroot's observability namespace
   # hosts the detector; each watched namespace (umami, owned by the kyverno
@@ -228,7 +225,7 @@ patches:
   - path: velero/patches/prioritise-node-agent.yaml
   # Prod-only: point the Kubescape node-agent's runtime-detection alerts at the
   # in-cluster Alertmanager (alertmanager/ above) + keep the stdout exporter on,
-  # fanning them out to Slack and Coroot — see file.
+  # so they reach the alert publisher and Coroot — see file.
   - path: kubescape/patches/route-runtime-detection-alerts.yaml
   # Prod-only initial detection baseline (#4968): install the definitions, then
   # bind only the profile-independent port-forward rule by its stable ID.

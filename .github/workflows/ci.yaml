@@ -27,6 +27,11 @@ jobs:
           # A speculative merge group's base may not yet be readable by SHA.
           fetch-depth: 2
           persist-credentials: false
+      - name: 🪞 Route Docker Hub pulls through the hosted registry cache
+        # Docker Hub refuses some anonymous pulls from shared runner IPs (#7900).
+        # The daemon tries Google's Docker Hub cache first and falls back to
+        # Docker Hub; every pinned digest stays as it is.
+        run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -97,7 +102,7 @@ jobs:
         run: |
           shellcheck scripts/tests/test-webapp-runtime-hosted.sh
       - name: Set up the Testkube CLI
-        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
+        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1.0.13
         with:
           version: "2.16.0"
           namespace: testkube
@@ -127,6 +132,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      - name: 🪞 Route Docker Hub pulls through the hosted registry cache
+        # Docker Hub refuses some anonymous pulls from shared runner IPs (#7900).
+        # The daemon tries Google's Docker Hub cache first and falls back to
+        # Docker Hub; every pinned digest stays as it is.
+        run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
 
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -169,30 +180,6 @@ jobs:
       # production and merge.
       - name: 🧪 Validate the complete Go regression suite
         run: go test -parallel 8 -timeout 20m ./...
-
-  # The organization's required Go workflow only applies while GitHub detects this
-  # repository's language as Go, and Go and Shell are within a few kilobytes of each
-  # other. Call the same workflow here so every same-repository pull request runs it
-  # whichever language is detected, and a regression cannot merge while the rule is
-  # not selecting this repository (#5852). While the language is Go both runs happen;
-  # this call stays read-only so the required run remains the only signed-fix writer.
-  validate-go-project:
-    if: >-
-      github.event_name == 'pull_request'
-      && github.event.pull_request.head.repo.full_name == github.repository
-    uses: devantler-tech/.github/.github/workflows/validate-go-project.yaml@3584c9fc7bcc8e16ee9127a336a25789e53c1f3e # v26.12.11
-    with:
-      apply-signed-fixes: false
-      # Same measured eight-slot bound as the helper regression job above;
-      # input-free required runs read it from .go-test-execution.json (#5862).
-      enable-test-parallelism: true
-      test-parallelism: 8
-    permissions:
-      contents: read
-      issues: write
-      pull-requests: write
-      code-quality: write
-      id-token: write # lets the shared Go validation (its signed-fix jobs) prove its identity to the GitHub token broker (ADR 0020)
 
   changes:
     name: 🔍 Detect Changes
@@ -552,8 +539,10 @@ jobs:
               - '.github/workflows/publish-kubescape-node-agent-hotfix.yaml'
               - 'scripts/kubescape-backlog-bridge/**'
               # The updater and its annotation helper are one fail-closed
-              # contract for the vendored CDI/KubeVirt manifests.
+              # contract for the vendored certificate approver.
               - 'scripts/annotate-vendored-checkov/**'
+              - 'scripts/retire-kubevirt/**'
+              - '.github/workflows/retire-kubevirt.yaml'
               - 'scripts/update-vendored-operators.sh'
               # The cert-approver image-pin guard reads the updater's constants,
               # so both halves re-run when either changes.
@@ -566,7 +555,7 @@ jobs:
               - '.trivyignore.yaml'
               - 'scripts/megalinter-scan-counts.sh'
               - 'scripts/tests/test-megalinter-scan-counts-ignorefile.sh'
-              - 'scripts/tests/test-trivyignore-vendored-operator-boundary.sh'
+              - 'scripts/tests/test-trivyignore-scoped-boundary.sh'
               # The vault-config KSV-0020 disposition is path-scoped but the identity it rests
               # on is PER CONTAINER, so the entry and its premises test move together.
               - 'scripts/tests/test-trivyignore-vault-config-identity-boundary.sh'
@@ -672,6 +661,11 @@ jobs:
               - 'scripts/tests/lib/alert-contract.shlib'
               - 'scripts/tests/test-cnpg-degraded-alert.sh'
               - 'scripts/tests/test-stranded-volume-attach-alert.sh'
+              - 'scripts/tests/test-posture-staleness-alert.sh'
+              # It reads the publisher's route vocabulary, so a route edit alone
+              # still runs the check that every source maps to a known route.
+              - 'scripts/tests/test-platform-alert-observations.sh'
+              - 'scripts/alert-publisher/publisher.go'
               - 'scripts/tests/test-crossplane-provider-unhealthy-alert.sh'
               - 'scripts/tests/fixtures/crossplane-provider-list/**'
               - 'scripts/tests/test-prune-protected-orphan-alert.sh'
@@ -686,10 +680,8 @@ jobs:
               - 'scripts/tests/test-claude-engineer-lane.sh'
               - 'scripts/tests/test-openai-subscription-lane.sh'
               - 'scripts/tests/test-flux-strict-substitution.sh'
-              - 'scripts/tests/test-codex-engineer-lane.sh'
               - 'scripts/tests/test-verify-agent-flux-handoff.sh'
               - 'scripts/verify-flux-handoff.sh'
-              - 'scripts/tests/test-codex-egress-proxy.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/kagent-harness/**'
@@ -705,7 +697,9 @@ jobs:
               - 'scripts/tests/test-coroot-reservation-refresh.sh'
               - 'scripts/tests/test-velero-maintenance-oom-alert.sh'
               - 'scripts/tests/test-velero-backup-result-alert.sh'
+              - 'scripts/tests/test-cnpg-backup-alert.sh'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
+              - 'scripts/tests/test-umami-retention.sh'
               # That test also asserts the alerting runbook points at the alert's
               # manifest, so a runbook-only edit must still run it.
               - 'docs/dr/alerting.md'
@@ -1526,6 +1520,11 @@ jobs:
           shellcheck scripts/guard-kustomize-published-sources.sh
           bash scripts/guard-kustomize-published-sources.sh
 
+      - name: 🧪 Verify coverage by the native Go workflow rule
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check-native-go-workflow.sh
+
   # Run the independent guards and the native receiver proof in their own checkout.
   # They consume source, not outputs of the complete Go regression suite.
   # This job must succeed before required CI or production can proceed.
@@ -1867,7 +1866,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.216.59"
+          KSAIL_VERSION: "7.218.20"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -2170,6 +2169,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: 🪞 Route Docker Hub pulls through the hosted registry cache
+        # Docker Hub refuses some anonymous pulls from shared runner IPs (#7900).
+        # The daemon tries Google's Docker Hub cache first and falls back to
+        # Docker Hub; every pinned digest stays as it is.
+        run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
+
       - name: ⚙️ Setup Go
         # Used by the embedded-JSON validator and Kubescape exceptions generator.
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -2314,6 +2319,10 @@ jobs:
           bash scripts/tests/test-guard-cert-approver-image-pin.sh
           scripts/update-vendored-operators.sh --validate-committed
 
+      - name: Validate KubeVirt retirement safeguards
+        if: needs.changes.outputs.k8s == 'true'
+        run: go test ./scripts/retire-kubevirt
+
       - name: 🔎 Validate Trivy ignore-file wiring
         if: needs.changes.outputs.k8s == 'true'
         # The path-scoped YAML format is not auto-loaded. Exercise the real
@@ -2328,17 +2337,13 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: bash .github/scripts/setup-supply-chain-tools.sh trivy-boundary
 
-      - name: 🧱 Validate vendored-operator disposition boundary
+      - name: 🧱 Validate scoped Trivy disposition boundary
         if: needs.changes.outputs.k8s == 'true'
-        # The KubeVirt/CDI RBAC dispositions are path-scoped to those two
-        # vendored bundles. If one ever loses its paths key or widens, the
-        # same checks go quiet on the first-party cluster roles this
-        # repository authors, where they are still open findings — and the
-        # count would drop, which reads exactly like progress. CI requires both
-        # the structural checks and the Trivy paired control.
+        # Check the reviewed paths and prove that the controls still report
+        # findings on an unreviewed file.
         run: |
-          shellcheck scripts/tests/test-trivyignore-vendored-operator-boundary.sh
-          bash scripts/tests/test-trivyignore-vendored-operator-boundary.sh
+          shellcheck scripts/tests/test-trivyignore-scoped-boundary.sh
+          bash scripts/tests/test-trivyignore-scoped-boundary.sh
 
       - name: 🧱 Validate vault-config identity disposition boundary
         if: needs.changes.outputs.k8s == 'true'
@@ -2769,6 +2774,28 @@ jobs:
         # verdict and both silent-zero guards are pinned by behaviour.
         run: bash scripts/tests/test-stranded-volume-attach-alert.sh
 
+      - name: 🩺 Validate the posture-staleness alert
+        if: needs.changes.outputs.k8s == 'true'
+        # A posture scan that stops refreshing leaves the last result looking
+        # current. Runs the real script against a stubbed API, so a stale or
+        # missing scan fails the Job and a fresh one passes (#4683).
+        run: |
+          shellcheck -x scripts/tests/test-posture-staleness-alert.sh
+          bash scripts/tests/test-posture-staleness-alert.sh
+
+      - name: 🩺 Validate the platform alert routes
+        if: needs.changes.outputs.k8s == 'true'
+        # Every platform alert reaches a GitHub issue through the alert
+        # publisher and none reaches Slack (#4683). Runs the publisher's real
+        # reader against stubbed CronJobs, Alertmanager peers and Coroot, so each
+        # route's firing, healthy and unknown verdicts, the no-copied-text
+        # boundary, the fail-soft reader and the absence of every Slack route are
+        # pinned by behaviour, with the publisher's schedule and its Healthchecks
+        # heartbeat.
+        run: |
+          shellcheck -x scripts/tests/test-platform-alert-observations.sh
+          bash scripts/tests/test-platform-alert-observations.sh
+
       - name: 🩺 Validate the unhealthy Crossplane provider alert
         if: needs.changes.outputs.k8s == 'true'
         # Flux does not gate on Provider health, so this CronJob is the only
@@ -2893,17 +2920,11 @@ jobs:
           shellcheck -x scripts/tests/test-flux-strict-substitution.sh
           bash scripts/tests/test-flux-strict-substitution.sh
 
-      - name: 🤖 Validate the Codex engineer lane
+      - name: 🤖 Validate agent Flux ownership handoff
         if: needs.changes.outputs.k8s == 'true'
-        # Runs the lane's real scripts in its own image against a stub Codex, and
-        # checks its rendered limits: suspended, one run at a time, the sign-in out
-        # of logs and transcripts, the named hosts only, and no per-token route.
         run: |
-          shellcheck scripts/tests/test-codex-engineer-lane.sh scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-flux-handoff.sh
-          bash scripts/tests/test-codex-engineer-lane.sh
+          shellcheck scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-flux-handoff.sh
           bash scripts/tests/test-verify-agent-flux-handoff.sh
-          shellcheck scripts/tests/test-codex-egress-proxy.sh
-          bash scripts/tests/test-codex-egress-proxy.sh
 
       - name: 🔑 Validate the model proxies' Envoy bootstraps
         if: needs.changes.outputs.k8s == 'true'
@@ -2945,6 +2966,14 @@ jobs:
           shellcheck scripts/tests/test-velero-backup-result-alert.sh
           bash scripts/tests/test-velero-backup-result-alert.sh
 
+      - name: 🗄️ Validate the CNPG daily base-backup alert
+        if: needs.changes.outputs.k8s == 'true'
+        # Replays missing, stale, failed, new and healthy databases against the
+        # manifest's real script, under bash and POSIX sh (#7925).
+        run: |
+          shellcheck scripts/tests/test-cnpg-backup-alert.sh
+          bash scripts/tests/test-cnpg-backup-alert.sh
+
       - name: 🔁 Validate the reconcile-CronJob failure alert
         if: needs.changes.outputs.k8s == 'true'
         # A self-healing CronJob that fails on every tick was visible only as
@@ -2954,6 +2983,17 @@ jobs:
         run: |
           shellcheck scripts/tests/test-cronjob-failure-alert.sh
           bash scripts/tests/test-cronjob-failure-alert.sh
+
+      - name: 🧹 Validate the Umami visitor-statistics retention job
+        if: needs.changes.outputs.k8s == 'true'
+        # Starts a disposable PostgreSQL (preinstalled on the runner), seeds
+        # fictional visitor rows 13 and 11 months old, and runs the manifest's
+        # real grant and retention scripts: old rows gone, new rows and definition
+        # tables kept, dry run deletes nothing, least-privilege login, plus a
+        # negative control (a cutoff of 0 months) that must fail (#7915).
+        run: |
+          shellcheck scripts/tests/test-umami-retention.sh
+          bash scripts/tests/test-umami-retention.sh
 
       - name: 💾 Validate Velero data-mover resources
         if: needs.changes.outputs.k8s == 'true'
@@ -3255,7 +3295,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.216.59"
+          KSAIL_VERSION: "7.218.20"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh
@@ -3600,7 +3640,7 @@ jobs:
           !cancelled() &&
           steps.normalize-sarif.outputs.sarif == 'ready' &&
           github.event.pull_request.head.repo.full_name == github.repository
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: ${{ runner.temp }}/kubescape.sarif
           # Distinguishes these alerts from the CodeQL and zizmor analyses that
@@ -3664,6 +3704,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: 🪞 Route Docker Hub pulls through the hosted registry cache
+        # The native suite holds the Docker-backed proofs. Docker Hub refuses
+        # some anonymous pulls from shared runner IPs (#7900); the daemon tries
+        # Google's Docker Hub cache first and falls back to Docker Hub, with
+        # pinned digests unchanged.
+        if: matrix.suite == 'native'
+        run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -3695,7 +3742,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.216.59"
+          KSAIL_VERSION: "7.218.20"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh
@@ -3860,7 +3907,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@3584c9fc7bcc8e16ee9127a336a25789e53c1f3e # v26.12.11
+        uses: devantler-tech/.github/actions/validate-naming@8639c8a6a687ad7baaeb2dec1c7c82953af434d8 # v26.13.0
 
       - name: Confirm naming validation completed
         env:
@@ -3873,10 +3920,9 @@ jobs:
     # Renders the Talos machine config with every talos/ (prod) and talos-local/
     # patch applied and runs `talosctl validate` on the result — on the PR for
     # fast feedback and on the merge-group revision that production deploys.
-    # A broken patch (or an env expansion that would render empty, like #2462's
-    # ${WG_SERVER_PRIVATE_KEY}) is therefore caught before deploy. Placeholder
-    # key material stands in for the env-expanded secrets, so this needs no
-    # real secrets and runs on fork PRs too (issue #2477).
+    # A broken patch (or an env expansion that would render empty) is therefore
+    # caught before deploy. It needs no real secrets and runs on fork PRs too
+    # (issue #2477).
     if: (github.event_name == 'pull_request' && needs.changes.outputs.talos == 'true') || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     permissions:
@@ -4490,7 +4536,6 @@ jobs:
           talos-config: ${{ secrets.TALOS_CONFIG }}
           ghcr-token: ${{ github.token }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
-          wg-server-private-key: ${{ secrets.WG_SERVER_PRIVATE_KEY }}
           # Run from the declared production inputs alone, so a file outside
           # scripts/production-inputs/inputs.txt cannot influence this deploy.
           production-inputs-only: "true"
@@ -4702,7 +4747,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.216.59"
+          KSAIL_VERSION: "7.218.20"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -4765,7 +4810,6 @@ jobs:
           talos-config: ${{ secrets.TALOS_CONFIG }}
           ghcr-token: ${{ github.token }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
-          wg-server-private-key: ${{ secrets.WG_SERVER_PRIVATE_KEY }}
 
       - name: 🧹 Verify nothing the failed deploy applied outlived the heal
         # Re-deploying main restores what main declares. An object the failed
@@ -4794,7 +4838,8 @@ jobs:
 
   ci-required-checks:
     name: CI - Required Checks
-    runs-on: ubuntu-latest
+    # This job only evaluates results and Actions metadata, so it can use the hosted Arm runner.
+    runs-on: ubuntu-24.04-arm
     needs:
       [
         changes,
@@ -4804,7 +4849,6 @@ jobs:
         test-publish-release-recovery-disabled,
         validate-manifest-regressions,
         validate-go-regressions,
-        validate-go-project,
         validate-webapp-compiler,
         validate-publication-contract,
         validate-flux-bridge,
@@ -4827,29 +4871,6 @@ jobs:
     permissions:
       actions: read
     steps:
-      - name: 🧪 Require the organization Go workflow on same-repository pull requests
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
-          REPOSITORY: ${{ github.repository }}
-          GO_PROJECT_RESULT: ${{ needs.validate-go-project.result }}
-        run: |
-          case "$EVENT_NAME" in
-            pull_request)
-              if [ "$HEAD_REPOSITORY" = "$REPOSITORY" ]; then
-                expected=success
-              else
-                expected=skipped
-              fi
-              ;;
-            merge_group) expected=skipped ;;
-            *) echo '::error::Unknown Go workflow event'; exit 1 ;;
-          esac
-          if [ "$GO_PROJECT_RESULT" != "$expected" ]; then
-            echo "::error::Organization Go workflow result was $GO_PROJECT_RESULT; expected $expected"
-            exit 1
-          fi
-
       - name: 🧩 Require complete selected WebApp compilation
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -4921,7 +4942,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@3584c9fc7bcc8e16ee9127a336a25789e53c1f3e # v26.12.11
+        uses: devantler-tech/.github/actions/aggregate-job-checks@8639c8a6a687ad7baaeb2dec1c7c82953af434d8 # v26.13.0
         with:
           check-workflow-startup: "true"
           job-results: >-
@@ -4932,7 +4953,6 @@ jobs:
             ${{ needs.test-publish-release-recovery-disabled.result }}
             ${{ needs.validate-manifest-regressions.result }}
             ${{ needs.validate-go-regressions.result }}
-            ${{ needs.validate-go-project.result }}
             ${{ needs.validate-webapp-compiler.result }}
             ${{ needs.validate-publication-contract.result }}
             ${{ needs.validate-flux-bridge.result }}

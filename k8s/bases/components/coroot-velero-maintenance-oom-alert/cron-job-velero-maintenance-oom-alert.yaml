@@ -61,18 +61,6 @@ spec:
                   SA=/var/run/secrets/kubernetes.io/serviceaccount
                   PODS="$API/api/v1/namespaces/velero/pods"
 
-                  WEBHOOK_URL=$(cat /etc/velero-maintenance-oom-alert/url)
-                  if [ "$(printf '%s' "$WEBHOOK_URL" | tr -d '[:cntrl:]')" != "$WEBHOOK_URL" ]; then
-                    echo "ERROR: webhook URL contains control characters" >&2
-                    exit 1
-                  fi
-                  case "$WEBHOOK_URL" in
-                    https://*) ;;
-                    *)
-                      echo "ERROR: webhook URL must use https://" >&2
-                      exit 1
-                      ;;
-                  esac
                   case "${LOOKBACK_SECONDS}" in
                     ''|*[!0-9]*)
                       echo "ERROR: LOOKBACK_SECONDS must be a positive integer" >&2
@@ -126,24 +114,12 @@ spec:
 
                   echo "Recent Velero repository-maintenance OOMKill(s) detected:"
                   echo "$ooms"
-                  text=$(printf '*Velero repository maintenance OOMKilled*\n\n%s\n\n_A later retry can make the BackupRepository healthy; this alert records the failed attempt that readiness hides._' "$ooms")
-                  jq -n --arg t "$text" '{text: $t}' >/tmp/payload.json
-
-                  case "$WEBHOOK_URL" in
-                    https://example.invalid/*)
-                      echo "No Slack webhook configured; alert not delivered."
-                      exit 0
-                      ;;
-                  esac
-
-                  # Keep the webhook token out of argv. The control-character
-                  # check above makes the one-line curl config total.
-                  printf 'url = %s\n' "$WEBHOOK_URL" |
-                    curl -sf --max-time 15 \
-                      --retry 3 --retry-delay 2 --retry-all-errors --retry-connrefused \
-                      -H 'Content-Type: application/json' \
-                      --data @/tmp/payload.json \
-                      --config -
+                  # A finding fails the Job (#4683). The platform alert publisher
+                  # reads this CronJob's last run and opens or updates one GitHub
+                  # issue with a fixed public message. The details above stay in
+                  # this in-cluster Job log.
+                  echo "ALERT_STATE=firing"
+                  exit 1
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -162,15 +138,8 @@ spec:
                   cpu: 100m
                   memory: 64Mi
               volumeMounts:
-                - name: webhook
-                  mountPath: /etc/velero-maintenance-oom-alert
-                  readOnly: true
                 - name: tmp
                   mountPath: /tmp
           volumes:
-            - name: webhook
-              secret:
-                secretName: velero-maintenance-oom-alert-webhook
-                defaultMode: 288
             - name: tmp
               emptyDir: {}

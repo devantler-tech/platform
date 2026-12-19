@@ -70,6 +70,8 @@ kro.run/v1alpha1|Tenant|flux-system|business-site 68322b06598b2053e01d028c0ab34a
 
 kro.run/v1alpha1|Tenant|flux-system|business-site-dev f39697232f017e5a4b976978ec02f86bc38cf70aceaa7a65fff89fc317258c57
 
+kustomize.toolkit.fluxcd.io/v1|Kustomization|cloudflare|cloudflare e689ffa6200857bdf82e00aebaf72a250b62786195c20cca05b812889f607bd9
+
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|apps 6ab22c8a1703a8bfa1755b55c4ceccdf26b94af4ed510ba48251e673b95fefb9
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure 9f1a9d875f4c26786c23c805bfce054f5fe7b12614c07afc9efaeb9019dd6232
@@ -97,6 +99,8 @@ policies.kyverno.io/v1|MutatingPolicy||helm-release-remediation-retries a72c67db
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||agentic-engineer-cluster-reader e172092c60ddba4ed68198791781c0d5892518ee68bea202c68c111aad76fe3b
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||ascoachingogvaner-external-dns f29012a32779d48988af254b9cb0e54b0c2cf765ab56163dd7cdd4adb095ae3c
+
+rbac.authorization.k8s.io/v1|ClusterRoleBinding||cnpg-backup-alert 362584e6f021a46fa513093a64e79dcaba8eea3847340455097ac1d6467eb8bd
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||cnpg-degraded-alert 1f9607fb4516ce0f2baae19fcccecfbc3f2883496b52cbb421a04955f59053f2
 
@@ -140,7 +144,9 @@ rbac.authorization.k8s.io/v1|ClusterRole||certificates:kubelet-serving-cert-appr
 
 rbac.authorization.k8s.io/v1|ClusterRole||cilium-tenant-edit f2dd30a9fd208a46a7aaf7b25aa5237af582e3e40e112a943f9ad90e371d6200
 
-rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader 0040289b3b8cf0487b11244db74b1940b8c644fc939b86c5dd09da7ebb0cd340
+rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader 6f3a67acf7a006b9d7009542edfab2c74bd1ceb63526f4c05704051eab917b21
+
+rbac.authorization.k8s.io/v1|ClusterRole||cnpg-backup-alert dbcf19ee38e40ecb403e38c4fb883c1840acaddfe51414c8555ad85f7692dbbc
 
 rbac.authorization.k8s.io/v1|ClusterRole||cnpg-degraded-alert 4beeb78556593c6f9f065d5b45d62ac16a25162223010013435a88b5dff485cf
 
@@ -206,6 +212,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|aws|aws-managed-resources 796a59a9435a2
 
 rbac.authorization.k8s.io/v1|RoleBinding|cloudflare|cloudflare-managed-resources f95fb0dad4286e939fb9db8557f0f164ff5ca7ac5b779c8a07dc135400ddd944
 
+rbac.authorization.k8s.io/v1|RoleBinding|customer-identity|cronjob-failure-alert 14d1b104cdeff46681b3cb8cddf7091e45f6c3d0b4989939cda5333e5e2188e6
+
 rbac.authorization.k8s.io/v1|RoleBinding|customer-identity|customer-identity-setup cdb74be765b0e860090ec7944c455cccc020ba24ff40be66bf60d9a4d770e7fe
 
 rbac.authorization.k8s.io/v1|RoleBinding|data-product-controller|data-product-readiness-observer 8e38d2c37d82c5a104de264719f135c7003425dd8816c546dc6f30de9530ab04
@@ -240,7 +248,11 @@ rbac.authorization.k8s.io/v1|RoleBinding|longhorn-system|kyverno:background-cont
 
 rbac.authorization.k8s.io/v1|RoleBinding|longhorn-system|longhorn-stale-node-cleanup 6d6ad82930cb721509e0037351170ef336a48e69d0ff906a46acb20c57d38cc4
 
+rbac.authorization.k8s.io/v1|RoleBinding|observability|alert-publisher-heartbeat 5bb7d04d38950f8263ec9010c2f954d06848d956daf44c17f922df995646131c
+
 rbac.authorization.k8s.io/v1|RoleBinding|observability|cronjob-failure-alert 96db22fd68a4e28daf018177361861b54b35407179195c8a918c1e53cbb42d5f
+
+rbac.authorization.k8s.io/v1|RoleBinding|observability|platform-alert-publisher 72392dbfdeea4aca38c6d741ab202b31f97b5d8e55f9b58e9982ab48f339ca51
 
 rbac.authorization.k8s.io/v1|RoleBinding|observability|prune-protected-orphan-alert ffe5499e4c0d59e861f243fa0925585b6039585610218936aad92bb2085f47f0
 
@@ -284,7 +296,9 @@ rbac.authorization.k8s.io/v1|Role|aws|aws-managed-resources b74f7e1cb0c59aeb25fc
 
 rbac.authorization.k8s.io/v1|Role|cloudflare|cloudflare-managed-resources fe4f7aa810e193fa4ba6a390c1207c557530dd1ef786447553ed00adfd49334b
 
-rbac.authorization.k8s.io/v1|Role|customer-identity|customer-identity-setup 01be2b59329444dcaf4a2752f95569b06d3d1a9681f4d2de8f092359f5cfa3a4
+rbac.authorization.k8s.io/v1|Role|customer-identity|cronjob-failure-alert 29b4a32b1f3ef56e8192d40682e45156d7d0eee49716146eee4df9edda44ef39
+
+rbac.authorization.k8s.io/v1|Role|customer-identity|customer-identity-setup 26915cece21664a663d0229de9d641d8eaaed02c1d6449e7d9cf0e9beb1a1da4
 
 rbac.authorization.k8s.io/v1|Role|data-product-controller|data-product-readiness-observer c9267ae3e7a5f38d23612a51d93e9a087b60afbf5a70266217b139bcfececd0c
 
@@ -314,7 +328,11 @@ rbac.authorization.k8s.io/v1|Role|longhorn-system|kyverno:background-controller:
 
 rbac.authorization.k8s.io/v1|Role|longhorn-system|longhorn-stale-node-cleanup 2ae219faa19d19f529df6ca93c2d3e1d84c4e2ac0f96f432d3184fa3a077aa7f
 
-rbac.authorization.k8s.io/v1|Role|observability|cronjob-failure-alert 4d5c14f2264c5e78dd0dd2617777bef25f12a624cbb2e89cb725c46168c185ad
+rbac.authorization.k8s.io/v1|Role|observability|alert-publisher-heartbeat 56a5bea293955be2352f2b2a3d9b48e2fe97443993bef88e223e926c8daeadf1
+
+rbac.authorization.k8s.io/v1|Role|observability|cronjob-failure-alert 91708549be030b87b96699657f57e8fecf360a2e2e2ec12c9b522d1e4c3a3d5b
+
+rbac.authorization.k8s.io/v1|Role|observability|platform-alert-publisher 02fc46bce11ac7ad9cb33cedad904537df3d238cfb7f44b2d83cce0cf7196d9c
 
 rbac.authorization.k8s.io/v1|Role|observability|prune-protected-orphan-alert eb058ca5848d40ebfceb2d4394c412cbfd40565b02497701045ddd830cc8f169
 
@@ -322,7 +340,7 @@ rbac.authorization.k8s.io/v1|Role|openbao|vault-config 37b5f51d7b93004e260491347
 
 rbac.authorization.k8s.io/v1|Role|private-mail|cronjob-failure-alert b3aec38eeea39bda0907a6f9e8e94443594bc0cb812bb9ea975721e3f5c7aeed
 
-rbac.authorization.k8s.io/v1|Role|umami|cronjob-failure-alert 8215bddf80a876380901d2d6f53302dbe0145072c7839cd0cfd86be60d27367d
+rbac.authorization.k8s.io/v1|Role|umami|cronjob-failure-alert bcdd744e7eaa85fbb7f5fad4e6485ec50ec38b8a143884c58c19ba67880bc96e
 
 rbac.authorization.k8s.io/v1|Role|umami|kyverno:background-controller:mutate-umami-primary 08600aa53b2a698a338e08f94b937d4ce04e76ad2991d897410f6cbc4bd7179d
 
@@ -338,8 +356,8 @@ rbac.authorization.k8s.io/v1|Role|world-at-ruin|world-at-ruin-zone-trial-operato
 
 v1|ConfigMap|flux-system|variables-base a9f4c9e73f374bf0179d7ad880d7bec3f72f6ff6011cdea7b69f39f0080fe3f2
 
-v1|ConfigMap|flux-system|variables-cluster d9101bd0a731d80199e29b8b9bd3ba480bbdeda6dfcd8e8b2d99494786223301
+v1|ConfigMap|flux-system|variables-cluster 6261e168751aa5ce1d458fec804d6f63d9a76b94c17a551aa63b55d9d08a6cfe
 
-v1|Secret|flux-system|variables-cluster 53181e7a9689698c4a8835b5219ad7fdb4550fa345a2e5683b11900846679b95
+v1|Secret|flux-system|variables-cluster d8b7e9e6520a3ae461a0c2df087492fab697464682176608baa1d1bac96046a6
 
 v1|Secret|flux-system|variables-gateway-receiver 3e2d50ab3ff7914ab3e6cc5291b05fcc7e4ebbac733db355c9cd5f4a58409494

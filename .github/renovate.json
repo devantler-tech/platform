@@ -149,19 +149,6 @@
     },
     {
       "customType": "regex",
-      "description": "Track the Codex release the Codex engineer lane installs, together with the checksum of its archive (devantler-tech/monorepo#4941). Stable releases only: their tags are rust-vX.Y.Z, and the pre-releases carry a suffix the versioning does not match.",
-      "managerFilePatterns": [
-        "/^k8s/providers/hetzner/infrastructure/agents/codex-subscription/cron-job\\.yaml$/"
-      ],
-      "matchStrings": [
-        "- name: CODEX_RELEASE\\n\\s+value: (?<currentValue>rust-v[0-9.]+)\\n\\s+- name: CODEX_SHA256\\n\\s+value: (?<currentDigest>[0-9a-f]{64})"
-      ],
-      "datasourceTemplate": "github-release-attachments",
-      "depNameTemplate": "openai/codex",
-      "versioningTemplate": "regex:^rust-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
-    },
-    {
-      "customType": "regex",
       "description": "Track the Kubernetes version pinned for the prod cluster in ksail.prod.yaml (kubernetesVersion), resolved from the authoritative kubernetes/kubernetes GitHub releases. This pin is the version's ONLY home in the repo, so Renovate edits ksail.prod.yaml to bump it. KSail/Talos own this pin and the docker system-test runs off ksail.yaml (which has no kubernetesVersion), so the built-in kubernetes/flux managers — scoped to k8s/** — never see it; a custom manager is the only way to track it. The v regex literal sits outside the capture group and extractVersionTemplate strips the leading v from the vX.Y.Z release tags, so the resolved version matches the captured X.Y.Z while the file keeps its v prefix. Renovate opens the PR automatically — the same flow as every other dependency, with no Dependency Dashboard approval gate. It is NOT automerged (see the matching packageRule): CI never validates this prod pin, and a Kubernetes minor/major can exceed the pinned Talos version's supported Kubernetes ceiling, so each bump is reviewed and promoted in lockstep with Talos.",
       "managerFilePatterns": ["/^ksail\\.prod\\.ya?ml$/"],
       "matchStrings": ["kubernetesVersion:\\s*v(?<currentValue>[0-9.]+)"],
@@ -391,12 +378,6 @@
       "automerge": false
     },
     {
-      "description": "KubeVirt and CDI ship as VENDORED upstream operator manifests (k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml, .../cdi/cdi-operator.yaml) — thousands of lines of CRDs, RBAC and the operator Deployment vendored as one unit from each release's published asset. The kubernetes manager only sees the `image:` lines inside them, so a Renovate bump rewrites the operator image alone and silently skews it against the CRDs/RBAC vendored next to it; the system-test would still pass bring-up (operators tolerate startup skew) so automerge would land the skew unseen. Keep the update PR as the new-release signal but require a maintainer to re-vendor the full manifest from the matching release before merging. automerge:false placed last so it overrides the major/minor/patch automerge defaults above.",
-      "matchPackageNames": ["quay.io/kubevirt/**"],
-      "automerge": false,
-      "addLabels": ["vendored-manifest"]
-    },
-    {
       "description": "kubelet-serving-cert-approver is vendored as a complete upstream manifest. Keep Renovate visibility through the updater version, but require a reviewed whole-bundle refresh with matching source commit, digest and image. The ghcr.io name covers the kustomization images: pin (tag + digest): a tag or digest update there fails CI's image-pin guard until the updater's version and cert_approver_image_digest move with it. automerge:false placed last so it overrides the major/minor/patch automerge defaults above.",
       "matchPackageNames": [
         "alex1989hu/kubelet-serving-cert-approver",
@@ -495,6 +476,13 @@
       "matchManagers": ["gomod"],
       "matchPackageNames": ["k8s.io/client-go"],
       "allowedVersions": "/^v?0\\./"
+    },
+    {
+      "description": "CEL Go v0.32.0 moved to cel.dev/cel-go. Offer the root go.mod legacy requirement only versions that still declare github.com/google/cel-go. Remove this rule when the legacy requirement is gone (#6761).",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["go.mod"],
+      "matchPackageNames": ["github.com/google/cel-go"],
+      "allowedVersions": "<0.32.0"
     },
     {
       "description": "The recovery profile uses Flux 2.9.6 with the separately pinned Helm controller. Update the base only with a new composition and recovery audit.",
