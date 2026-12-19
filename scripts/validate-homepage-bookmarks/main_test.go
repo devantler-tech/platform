@@ -29,6 +29,26 @@ const validConfig = `data:
     - search: {}
 `
 
+func newHomepageFixture(t *testing.T, config string) string {
+	t.Helper()
+	root := t.TempDir()
+	writeHomepageFixture(t, root, "config.yaml", config)
+	return root
+}
+
+func writeHomepageFixture(t *testing.T, root, name, contents string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, name), []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runHomepageFixture(root string) (int, string) {
+	var out bytes.Buffer
+	status := run([]string{filepath.Join(root, "config.yaml"), root}, &out)
+	return status, out.String()
+}
+
 func TestEveryHomepageConfigFileIsRequired(t *testing.T) {
 	for _, tc := range []struct {
 		name, config, diagnostic string
@@ -39,79 +59,51 @@ func TestEveryHomepageConfigFileIsRequired(t *testing.T) {
 		{"malformed widgets", strings.Replace(validConfig, "    - search: {}", "    - search: [", 1), "cannot parse widgets.yaml", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			path := filepath.Join(root, "config.yaml")
-			if err := os.WriteFile(path, []byte(tc.config), 0600); err != nil {
-				t.Fatal(err)
-			}
-			var out bytes.Buffer
-			if status := run([]string{path, root}, &out); status != tc.status || !strings.Contains(out.String(), tc.diagnostic) {
-				t.Fatalf("status=%d output=%s", status, out.String())
+			status, out := runHomepageFixture(newHomepageFixture(t, tc.config))
+			if status != tc.status || !strings.Contains(out, tc.diagnostic) {
+				t.Fatalf("status=%d output=%s", status, out)
 			}
 		})
 	}
 }
 
 func TestPartialAnnotationReadNeverPasses(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "config.yaml")
-	if err := os.WriteFile(path, []byte(validConfig), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "a.yaml"), []byte("gethomepage.dev/group: Other\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	root := newHomepageFixture(t, validConfig)
+	writeHomepageFixture(t, root, "a.yaml", "gethomepage.dev/group: Other\n")
 	if err := os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, "z.yaml")); err != nil {
 		t.Fatal(err)
 	}
-	var out bytes.Buffer
-	if status := run([]string{path, root}, &out); status != 2 || strings.Contains(out.String(), " valid.") {
-		t.Fatalf("partial observation must be unknown: status=%d output=%s", status, out.String())
+	status, out := runHomepageFixture(root)
+	if status != 2 || strings.Contains(out, " valid.") {
+		t.Fatalf("partial observation must be unknown: status=%d output=%s", status, out)
 	}
 }
 
 func TestAmbiguousYAMLIsUnknown(t *testing.T) {
 	for _, suffix := range []string{"---\ndata: {}\n", "  bookmarks.yaml: '[]'\n"} {
 		t.Run(suffix, func(t *testing.T) {
-			root := t.TempDir()
-			path := filepath.Join(root, "config.yaml")
-			if err := os.WriteFile(path, []byte(validConfig+suffix), 0600); err != nil {
-				t.Fatal(err)
-			}
-			var out bytes.Buffer
-			if status := run([]string{path, root}, &out); status != 2 || strings.Contains(out.String(), " valid.") {
-				t.Fatalf("ambiguous input must be unknown: status=%d output=%s", status, out.String())
+			status, out := runHomepageFixture(newHomepageFixture(t, validConfig+suffix))
+			if status != 2 || strings.Contains(out, " valid.") {
+				t.Fatalf("ambiguous input must be unknown: status=%d output=%s", status, out)
 			}
 		})
 	}
 }
 
 func TestAnnotationCollisionIsIndependentOfServicesYAML(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "config.yaml")
-	if err := os.WriteFile(path, []byte(validConfig), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "service.yaml"), []byte("metadata:\n  annotations:\n    gethomepage.dev/group: \"Links\"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	if status := run([]string{path, root}, &out); status != 1 || !strings.Contains(out.String(), "Links: bookmark group reuses a service group name") {
-		t.Fatalf("annotation must independently constrain groups: status=%d output=%s", status, out.String())
+	root := newHomepageFixture(t, validConfig)
+	writeHomepageFixture(t, root, "service.yaml", "metadata:\n  annotations:\n    gethomepage.dev/group: \"Links\"\n")
+	status, out := runHomepageFixture(root)
+	if status != 1 || !strings.Contains(out, "Links: bookmark group reuses a service group name") {
+		t.Fatalf("annotation must independently constrain groups: status=%d output=%s", status, out)
 	}
 }
 
 func TestMalformedManifestShapeIsUnknown(t *testing.T) {
 	for _, input := range []string{"null\n", "{}\n", "data: []\n", "data: false\n"} {
 		t.Run(input, func(t *testing.T) {
-			root := t.TempDir()
-			path := filepath.Join(root, "config.yaml")
-			if err := os.WriteFile(path, []byte(input), 0600); err != nil {
-				t.Fatal(err)
-			}
-			var out bytes.Buffer
-			if status := run([]string{path, root}, &out); status != 2 {
-				t.Fatalf("malformed manifest must be unknown: status=%d output=%s", status, out.String())
+			if status, out := runHomepageFixture(newHomepageFixture(t, input)); status != 2 {
+				t.Fatalf("malformed manifest must be unknown: status=%d output=%s", status, out)
 			}
 		})
 	}
@@ -122,12 +114,8 @@ type failedWriter struct{}
 func (failedWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
 
 func TestFailedOutputIsUnknown(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "config.yaml")
-	if err := os.WriteFile(path, []byte(validConfig), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if status := run([]string{path, root}, failedWriter{}); status != 2 {
+	root := newHomepageFixture(t, validConfig)
+	if status := run([]string{filepath.Join(root, "config.yaml"), root}, failedWriter{}); status != 2 {
 		t.Fatalf("unpublished verdict must be unknown: status=%d", status)
 	}
 }
@@ -146,17 +134,11 @@ func TestDiscoveryCannotMissSupportedGroups(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			path := filepath.Join(root, "config.yaml")
-			if err := os.WriteFile(path, []byte(tc.config), 0600); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(root, "annotation.yaml"), []byte(tc.annotation), 0600); err != nil {
-				t.Fatal(err)
-			}
-			var out bytes.Buffer
-			if status := run([]string{path, root}, &out); status != tc.status || !strings.Contains(out.String(), tc.diagnostic) {
-				t.Fatalf("status=%d output=%s", status, out.String())
+			root := newHomepageFixture(t, tc.config)
+			writeHomepageFixture(t, root, "annotation.yaml", tc.annotation)
+			status, out := runHomepageFixture(root)
+			if status != tc.status || !strings.Contains(out, tc.diagnostic) {
+				t.Fatalf("status=%d output=%s", status, out)
 			}
 		})
 	}
@@ -164,28 +146,17 @@ func TestDiscoveryCannotMissSupportedGroups(t *testing.T) {
 
 func TestDuplicateBookmarkGroupsAreRejected(t *testing.T) {
 	config := strings.Replace(validConfig, "  settings.yaml:", "    - Links:\n      - Docs:\n        - icon: mdi-book\n          href: https://example.com\n  settings.yaml:", 1)
-	root := t.TempDir()
-	path := filepath.Join(root, "config.yaml")
-	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	if status := run([]string{path, root}, &out); status != 1 || !strings.Contains(out.String(), "duplicate bookmark group") {
-		t.Fatalf("status=%d output=%s", status, out.String())
+	status, out := runHomepageFixture(newHomepageFixture(t, config))
+	if status != 1 || !strings.Contains(out, "duplicate bookmark group") {
+		t.Fatalf("status=%d output=%s", status, out)
 	}
 }
 
 func TestScalarMappingKeysPreserveAcceptedYAML(t *testing.T) {
 	config := strings.ReplaceAll(validConfig, "Links:", "2026:")
 	config = strings.Replace(config, "      - Docs:", "      - 123:", 1)
-	root := t.TempDir()
-	path := filepath.Join(root, "config.yaml")
-	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	if status := run([]string{path, root}, &out); status != 0 {
-		t.Fatalf("scalar mapping keys must remain accepted: status=%d output=%s", status, out.String())
+	if status, out := runHomepageFixture(newHomepageFixture(t, config)); status != 0 {
+		t.Fatalf("scalar mapping keys must remain accepted: status=%d output=%s", status, out)
 	}
 }
 
