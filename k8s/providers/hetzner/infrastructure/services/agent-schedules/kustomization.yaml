@@ -91,6 +91,8 @@ configMapGenerator:
                 outcome=deleted
               else
                 code=$(printf '%s\n' "$error" | sed -n 's/^ *Code: \([A-Za-z]*\)$/\1/p' | head -n 1)
+                # grpcurl prints no code when it cannot reach kagent at all.
+                [ -n "$code" ] || code='no gRPC code'
                 outcome="delete failed ($code)"
               fi
               printf 'Stuck run %s: %s\n' "$session" "$outcome"

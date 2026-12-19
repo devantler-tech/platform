@@ -231,6 +231,10 @@ case "${method}" in
   *) printf 'unexpected method %s\n' "${method}" >&2; exit 1 ;;
 esac
 [[ -f "${reply}" ]] || { printf 'no reply for %s\n' "${method}" >&2; exit 1; }
+if [[ "$(cat "${reply}")" == unreachable ]]; then
+  printf 'Failed to dial target host\n' >&2
+  exit 1
+fi
 if [[ "$(cat "${reply}")" == fail ]]; then
   printf 'ERROR:\n  Code: Unavailable\n  Message: connection refused\n' >&2
   exit 1
@@ -550,6 +554,10 @@ printf 'fail' >"${dir}/delete-session.json"
 [[ "$(run stuck-refused STUCK_RUNS="${stuck}")" == 0 ]] || fail 'a refused delete failed schedule reconciliation'
 grep -qx 'Stuck run session-stuck: delete failed (Unavailable)' "${dir}/out" ||
   fail "a refused delete was not reported with its code: $(cat "${dir}/out")"
+printf 'unreachable' >"${dir}/delete-session.json"
+[[ "$(run stuck-refused STUCK_RUNS="${stuck}")" == 0 ]] || fail 'an unreachable kagent failed schedule reconciliation'
+grep -qx 'Stuck run session-stuck: delete failed (no gRPC code)' "${dir}/out" ||
+  fail "a delete that got no gRPC code was not reported as such: $(cat "${dir}/out")"
 
 [[ "$(calls equal DeleteSession)" == 0 ]] || fail 'the job deleted a session with no stuck run named'
 # The manifest names stuck runs only for Agents it schedules.
