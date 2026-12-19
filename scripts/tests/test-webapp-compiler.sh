@@ -76,6 +76,10 @@ case "$(uname -s)/$(uname -m)" in
     asset=envtest-v1.36.2-linux-amd64.tar.gz
     expected=5e99f4eef3d6f9d4dd063730299f708c98da8801f2f14d8fc762cb354f30c332
     ;;
+  Linux/aarch64)
+    asset=envtest-v1.36.2-linux-arm64.tar.gz
+    expected=d5eebb129f149a68f8b7bbd7b4c8e51a19f280b3bda1743c94de27f82da78d2e
+    ;;
   Darwin/arm64)
     asset=envtest-v1.36.2-darwin-arm64.tar.gz
     expected=f344e7c70961b100471eeea4d2555006f282a6a27bece7f42fbede77b29b886e

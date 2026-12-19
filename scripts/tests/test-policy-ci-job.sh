@@ -22,10 +22,10 @@ fi
 # duplicate suite, a misspelled condition, or an unconditional regression would
 # otherwise lose coverage or run the same tests repeatedly.
 cat >"${work}/partition.jq" <<'JQ'
-  def partition($job; $groups; $setup; $limit):
+  def partition($job; $groups; $setup; $limit; $runner):
     ($job.strategy.matrix.suite // []) as $suites |
     [$job.steps[] | select(.name as $name | ($setup | index($name)) == null)] as $checks |
-    ($job["runs-on"] == "ubuntu-latest") and
+    ($job["runs-on"] == $runner) and
     ($job.permissions == {contents: "read"}) and
     (($job["continue-on-error"] // false) == false) and
     ($job.strategy["fail-fast"] == false) and
@@ -44,13 +44,14 @@ cat >"${work}/partition.jq" <<'JQ'
   partition(.jobs["validate-cluster-policies"];
     ["fixtures", "tenant", "services", "placement", "storage", "observability"];
     ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
-     "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI"]; 3) and
+     "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI"]; 3;
+    "${{ matrix.suite == 'services' && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}") and
   (.jobs["validate-cluster-policies"].strategy["max-parallel"] == 3) and
   partition(.jobs["validate-manifest-regressions"];
     ["contracts", "native"];
     ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
      "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI", "⚙️ Setup KSail",
-     "📥 Restore kubeconform schema cache"]; 2)
+     "📥 Restore kubeconform schema cache"]; 2; "ubuntu-latest")
 JQ
 
 # partition_result distinguishes a rejected matrix from an unreadable routing observation.
@@ -88,6 +89,7 @@ reject_partition "missing suite" "del(.jobs[\"$job\"].strategy.matrix.suite[0])"
 reject_partition "duplicate suite" \
   ".jobs[\"$job\"].strategy.matrix.suite += [.jobs[\"$job\"].strategy.matrix.suite[0]]"
 reject_partition "unknown suite" ".jobs[\"$job\"].strategy.matrix.suite += [\"unknown\"]"
+reject_partition "native image proof routed to Arm64" ".jobs[\"$job\"][\"runs-on\"] = \"ubuntu-24.04-arm\""
 reject_partition "early cancellation" ".jobs[\"$job\"].strategy[\"fail-fast\"] = true"
 reject_partition "ignored failure" ".jobs[\"$job\"][\"continue-on-error\"] = true"
 reject_partition "unselected regression" \
@@ -95,7 +97,7 @@ reject_partition "unselected regression" \
 reject_partition "repeated regression" \
   "(.jobs[\"$job\"].steps[] | select(.if != null)) |= del(.if)"
 
-echo 'PASS: the policy matrix preserves one scheduled copy of every regression; 7 broken routings refused'
+echo 'PASS: the policy matrix preserves one scheduled copy of every regression; 8 broken routings refused'
 
 # Both isolated manifest groups must remain present even when a sibling fails.
 # One worker is the equivalent serial control; neither mode may omit a check.
