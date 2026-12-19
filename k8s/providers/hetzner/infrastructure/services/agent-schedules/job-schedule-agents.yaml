@@ -106,10 +106,10 @@ spec:
             # Agent|session of each run that lost the task store in the outages of
             # 18 December (platform#7977). Such a run keeps the ten-year deadline
             # it was created with, so kagent never cancels it, and the UI cannot
-            # delete a session with an active task. The Job cancels each task
-            # once. kagent names a session by its bare ID; `session-<ID>` is only
-            # the name of its actor on a worker, and the task API rejects it. Empty
-            # this list when the Job's log shows them cancelled.
+            # delete a session with an active task. The Job deletes each session
+            # with `force`, which ends its turn. kagent names a session by its
+            # bare ID; `session-<ID>` is only the name of its actor on a worker.
+            # Empty this list when the Job's log shows them deleted.
             - name: STUCK_RUNS
               value: |
                 agentic-engineer-openai-api|01a28805-a7af-7c1f-b93f-57069589c8ac
