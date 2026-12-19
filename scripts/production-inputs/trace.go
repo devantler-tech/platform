@@ -27,6 +27,7 @@ var deployEntrypoints = []string{
 	".github/actions/deploy-prod",
 	"scripts/check-flux-orphaned-objects.sh",
 	"scripts/detach-flux-root-pull-secret.sh",
+	"scripts/dr-restore-umami.sh",
 	"scripts/guard-cilium-homogeneous-device-rollout.sh",
 	"scripts/guard-longhorn-ui-baseline-context.sh",
 	"scripts/lock-openbao-unseal-key.sh",
@@ -38,6 +39,7 @@ var deployEntrypoints = []string{
 	"scripts/select-velero-rebuild-backups.jq",
 	"scripts/verify-longhorn-csi-registration.sh",
 	"scripts/verify-prod-recovery-source.sh",
+	"scripts/wait-for-dr-flux-ready.sh",
 	"scripts/wait-for-platform-flux-revision.sh",
 }
 
