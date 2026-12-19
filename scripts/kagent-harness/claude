@@ -479,10 +479,12 @@ export CLAUDE_CODE_OAUTH_TOKEN
 # the project's settings and hooks govern in the run can happen outside them.
 # The time limit stays in the run's own process group (--foreground), so a cancel
 # of the group ends the question with the run, and the empty folder goes with it.
+# The question is not the turn, so it is asked without the scheduler's proof of
+# the invocation, which lane-state keeps from the run's own model process too.
 lane_limited() {
   lane_probe_dir="$(mktemp -d "${TMPDIR:-/tmp}/lane-probe.XXXXXX")" || return 1
   trap 'rmdir "${lane_probe_dir}" 2>/dev/null; exit 143' HUP INT TERM
-  lane_probe="$(cd "${lane_probe_dir}" && printf 'Reply with the word ok.' |
+  lane_probe="$(cd "${lane_probe_dir}" && unset KAGENT_SCHEDULED_INVOCATION && printf 'Reply with the word ok.' |
     LANE_PROBE=1 timeout --foreground 120 /usr/local/libexec/claude-code/claude -p --model "$1" --output-format json \
       --tools "" --max-turns 1 --strict-mcp-config --setting-sources project 2>/dev/null)" || :
   rmdir "${lane_probe_dir}" 2>/dev/null || :
