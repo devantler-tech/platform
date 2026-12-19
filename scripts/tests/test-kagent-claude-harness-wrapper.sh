@@ -515,6 +515,8 @@ if [ "${LANE_PROBE:-}" = 1 ]; then
   printf '%s\n' "$@" >"${STUB_DIR:?}/probe-args"
   cat >"${STUB_DIR}/probe-stdin"
   ls -A | wc -l | tr -d ' ' >"${STUB_DIR}/probe-folder"
+  echo "$$" >"${STUB_DIR}/probe-pid"
+  while [ -e "${STUB_DIR}/probe-wait" ]; do sleep 0.1; done
   cat "${STUB_DIR}/probe" 2>/dev/null
   exit "${STUB_PROBE_EXIT:-0}"
 fi
@@ -555,7 +557,11 @@ STUB
 # The stub timeout records its bound and runs the command, so the test does not need GNU coreutils.
 cat >"${work}/bin/timeout" <<'STUB'
 #!/bin/sh
-printf '%s\n' "$1" >"${STUB_DIR:?}/probe-bound"
+# GNU timeout puts the command in a group of its own unless it is told --foreground.
+group=own
+if [ "$1" = --foreground ]; then group=shared; shift; fi
+printf '%s\n' "${group}" >"${STUB_DIR:?}/probe-group"
+printf '%s\n' "$1" >"${STUB_DIR}/probe-bound"
 shift
 exec "$@"
 STUB
@@ -850,6 +856,7 @@ for answer in '{"is_error":false,"result":"ok"}' '{"is_error":true,"result":"API
     fail "the allowance was asked about with other arguments: $(tr '\n' '|' <"${work}/${probe_case}/probe-args")"
   [[ "$(cat "${work}/${probe_case}/probe-folder")" == 0 ]] || fail 'the question about the allowance was not asked from an empty folder'
   [[ "$(cat "${work}/${probe_case}/probe-bound")" == 120 ]] || fail 'the question about the allowance has no time limit'
+  [[ "$(cat "${work}/${probe_case}/probe-group")" == shared ]] || fail "the question about the allowance left the run's process group"
   [[ "$(cat "${work}/${probe_case}/stdin")" == input ]] || fail "the question about the allowance took the run's input"
 done
 for answer in '{"is_error":true,"result":"You'"'"'ve hit your Fable limit · resets 3:45pm"}' \
@@ -994,6 +1001,22 @@ kill -TERM -- "-${group}" 2>/dev/null || fail 'the run has no group of its own'
 wait "${group}" 2>/dev/null || true
 eventually 'the last words of a run that was cancelled were lost' grep -qx 'last words' "${work}/group/out"
 grep -Fxq "  trap '' HUP INT TERM" "${wrapper}" || fail 'a cancel of the group ends the watch'
+
+# A cancel of the group while the allowance is being asked about ends the question too.
+mkdir -p "${work}/asking"
+: >"${work}/asking/probe-wait"
+set -m
+LANE_FALLBACK_MODEL=claude-opus-5-5 call asking "${sign_in}" -p --model claude-fable-5-2 &
+asking=$!
+set +m
+eventually 'the allowance was not asked about' test -s "${work}/asking/probe-pid"
+asked="$(cat "${work}/asking/probe-pid")"
+kill -TERM -- "-${asking}" 2>/dev/null || fail 'the run has no group of its own'
+wait "${asking}" 2>/dev/null || true
+question_gone() { ! kill -0 "${asked}" 2>/dev/null; }
+eventually 'a cancelled run left its question about the allowance running' question_gone
+[[ ! -e "${work}/asking/args" ]] || fail 'a run that was cancelled while it asked about the allowance started'
+rm -f "${work}/asking/probe-wait"
 
 # The long form is a prompt run too, and a call that is none never reads the sign-in or keeps a key.
 call long-form "${sign_in}" --print
