@@ -37,7 +37,7 @@ index 8da1fd4..78604b2 100644
  		return fmt.Errorf("create app: %w", err)
  	}
 diff --git a/go/adk/pkg/models/anthropic.go b/go/adk/pkg/models/anthropic.go
-index 483c081..f3d59dd 100644
+index 483c081..52c1ead 100644
 --- a/go/adk/pkg/models/anthropic.go
 +++ b/go/adk/pkg/models/anthropic.go
 @@ -8,6 +8,7 @@ import (
@@ -48,17 +48,27 @@ index 483c081..f3d59dd 100644
  
  	"github.com/kagent-dev/kagent/go/core/pkg/env"
  	"github.com/kagent-dev/kagent/go/pkg/logging"
-@@ -74,6 +75,14 @@ func newAnthropicModelFromConfig(ctx context.Context, config *AnthropicConfig, a
+@@ -74,6 +75,24 @@ func newAnthropicModelFromConfig(ctx context.Context, config *AnthropicConfig, a
  		opts = append(opts, option.WithBaseURL(config.BaseUrl))
  	}
  
-+	// Devantler Tech: the effort and the fallback model the lane's harness names.
-+	// See scripts/kagent-harness/lane in https://github.com/devantler-tech/platform.
-+	laneOpts, err := lane.ModelOptions()
++	// Devantler Tech: the effort and the fallback model the lane's harness names,
++	// for which kagent's ModelConfig has no field. Anthropic serves a call with the
++	// fallback when this model declines it. See scripts/kagent-harness/lane in
++	// https://github.com/devantler-tech/platform.
++	effort, fallback, err := lane.ModelSettings()
 +	if err != nil {
 +		return nil, err
 +	}
-+	opts = append(opts, laneOpts...)
++	if effort != "" {
++		opts = append(opts, option.WithJSONSet("output_config.effort", effort))
++	}
++	if fallback != "" {
++		opts = append(opts,
++			option.WithHeaderAdd("anthropic-beta", lane.FallbackBeta),
++			option.WithJSONSet("fallbacks", []map[string]string{{"model": fallback}}),
++		)
++	}
 +
  	// Create HTTP client with TLS, custom headers, and timeout.
  	httpClient, err := BuildHTTPClient(config.TransportConfig)

@@ -80,7 +80,10 @@ lane_state_build="$(sed -n '/^RUN CGO_ENABLED=0 go build -trimpath -o \/lane-sta
 native_patch="${context}/native-lane.patch"
 [[ "$(grep '^diff --git ' "${native_patch}" | paste -sd ' ' -)" == 'diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go diff --git a/go/adk/pkg/models/anthropic.go b/go/adk/pkg/models/anthropic.go' ]] ||
   fail 'the native lane patch changes more than kagent'"'"'s native entrypoint and Anthropic client'
-for line in '+	laneOpts, err := lane.ModelOptions()' '+	opts = append(opts, laneOpts...)'; do
+for line in '+	effort, fallback, err := lane.ModelSettings()' \
+  '+		opts = append(opts, option.WithJSONSet("output_config.effort", effort))' \
+  '+			option.WithHeaderAdd("anthropic-beta", lane.FallbackBeta),' \
+  '+			option.WithJSONSet("fallbacks", []map[string]string{{"model": fallback}}),'; do
   grep -Fxq -- "${line}" "${native_patch}" || fail 'the native Anthropic client does not take the effort and fallback model of the lane'
 done
 for source in "${dockerfile}:COPY lane/ ./adk/internal/lane/" "${native_patch}:"'+	"github.com/kagent-dev/kagent/go/adk/internal/lane"'; do

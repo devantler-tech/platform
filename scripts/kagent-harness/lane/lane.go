@@ -15,8 +15,8 @@
 // either.
 //
 // The package is copied into kagent's module at the image build (Dockerfile,
-// native-lane stage), so it uses only the standard library and the A2A and
-// Anthropic SDKs kagent pins.
+// native-lane stage), so it uses only the standard library and the A2A SDK
+// kagent pins.
 package lane
 
 import (
