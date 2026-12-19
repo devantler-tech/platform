@@ -208,7 +208,7 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 			got := map[string]string{}
 			company := ""
 			for _, line := range strings.Split(renderWithInputs(t, source, tc.inputs), "\n") {
-				name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+				name, value, _ := strings.Cut(line, "=")
 				if name == "PORTAL_NUMINA_COMPANY_ID" {
 					company = value
 				}
@@ -394,6 +394,8 @@ func TestInvoiceKeyReadsOnlyItsRecordAndMayBeAbsent(t *testing.T) {
 		{"a bare JSON string", `"numi_fixture"`, ""},
 		{"a JSON list", `["numi_fixture"]`, ""},
 		{"JSON null", `null`, ""},
+		{"a null key", `{"api-key":null}`, ""},
+		{"a number", `{"api-key":123}`, ""},
 		{"not JSON", `numi_fixture`, ""},
 	} {
 		got, err := execute(source, map[string]string{"numina_record": tc.record})
@@ -542,6 +544,7 @@ func TestInvoiceBillingStartsOnlyWithAWellFormedKey(t *testing.T) {
 		"key with CRLF":     "numi_fixture\r\n",
 		"underscore suffix": "numi_Fixture-key_2",
 		"other visible":     "numi_fixture.key+2/3=",
+		"longest":           "numi_" + strings.Repeat("a", 512),
 	} {
 		t.Run(name, func(t *testing.T) {
 			settings := renderWithInputs(t, source, map[string]string{"numina_record": numinaRecord(key)})
@@ -574,10 +577,12 @@ func TestInvoiceBillingStartsOnlyWithAWellFormedKey(t *testing.T) {
 		"bare JSON string":  `"numi_fixture"`,
 		"JSON list":         `["numi_fixture"]`,
 		"JSON null":         `null`,
+		"null key":          `{"api-key":null}`,
 	}
 	for name, key := range map[string]string{
 		"empty":             "",
 		"prefix only":       "numi_",
+		"too long":          "numi_" + strings.Repeat("a", 513),
 		"another provider":  "sk_live_fixture",
 		"leading space":     " numi_fixture",
 		"inner space":       "numi_fixture key",
