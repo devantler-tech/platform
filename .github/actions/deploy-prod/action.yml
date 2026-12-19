@@ -407,7 +407,7 @@ runs:
         WEDDING_BACKUP_WAIT_RESULT: ${{ steps.wait_flux_revision.outcome }}
         WEDDING_BACKUP_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
         # Approved encrypted input and its bootstrap resource membership.
-        WEDDING_BACKUP_CIPHER_SHA256: 2a2f3e4268b358f892e964fc8d9e175ac3841bb6328db013fda34ae8346a83d3
+        WEDDING_BACKUP_CIPHER_SHA256: 9ac44dc8988ff562ef82d9eb35e98d1ed10f6822bce6448285eaeb0d7a0ec082
         WEDDING_BACKUP_BOOTSTRAP_SHA256: abee61b314b650f4f23e7d3182872d424f20f2fb678ce8251b26d003d8363f0a
       run: |
         if [[ "${WEDDING_BACKUP_VERIFY}" == "false" || -z "${WEDDING_BACKUP_VERIFY}" ]]; then
