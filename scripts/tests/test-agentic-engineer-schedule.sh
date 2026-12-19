@@ -6,9 +6,9 @@
 # differs, leaves an equal one alone, deletes a retired one, and fails rather than guess when the
 # schedules it finds are ambiguous or a call fails. This runs the Job's real script under `sh`, with
 # the environment the Job's own loop gives one of its entries, against a stub `grpcurl` that plays the
-# API, and checks the manifest's decisions: every schedule is the reviewed one, a run has no time
-# limit (maintainer decision, 2026-11-09), Flux recreates the Job on every change, and kagent serves
-# reflection.
+# API, and checks the manifest's decisions: every schedule is the reviewed one, a run has a deadline
+# of four hours to a day (maintainer decision, 2026-12-18, #7977), Flux recreates the Job on every
+# change, and kagent serves reflection.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -74,7 +74,7 @@ changed_config_map="$(jq -er '.spec.template.spec.volumes[] | select(.name == "s
   fail 'a script change did not change the Job template'
 
 # The schedules Job gives each Agent one schedule named after it, with its own create request, names
-# the role in its prompt, and runs it with no time limit. Its loop
+# the role in its prompt, and gives it a deadline of four hours to a day. Its loop
 # runs here as the Job runs it, with a stub in place of the shared script that records each entry's
 # environment.
 cat >"${work}/record-entry.sh" <<'STUB'
@@ -116,11 +116,11 @@ jq -es '
     .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
     (.paused == "absent" or $name == $agent) and
     .request == ("schedules-job-1-" + $name) and
-    (.timeout | test("^[0-9]+s$")) and (.timeout | rtrimstr("s") | tonumber) >= 31536000 and
+    (.timeout | test("^[0-9]+s$")) and (.timeout | rtrimstr("s") | tonumber | . >= 14400 and . <= 86400) and
     (.prompt | contains("devantler-tech " + $role + ":") and contains("`" + $name + "`") and
       contains("`" + $agent + "`") and contains("`" + $id + "`") and contains("LANE_MEMORY_DIR")))
 ' <<<"${schedules_entries}" >/dev/null ||
-  fail "the schedules Job lost a schedule, its Agent, its name, its create request, its prompt or its unlimited run: ${schedules_entries}"
+  fail "the schedules Job lost a schedule, its Agent, its name, its create request, its prompt or its run deadline: ${schedules_entries}"
 jq -es 'map(.name) | length == (unique | length)' <<<"${schedules_entries}" >/dev/null ||
   fail 'two schedules share a name'
 catalog="$(kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents")"
@@ -187,8 +187,11 @@ if grep -Fq "\${" "${work}/schedule.sh"; then
 fi
 timeout="$(env_value EXECUTION_TIMEOUT)"
 [[ "${timeout}" =~ ^[0-9]+s$ ]] || fail "the execution timeout ${timeout} is not a whole number of seconds"
-# kagent cancels a run at its deadline; a deadline under a year would be a run time limit.
-((${timeout%s} >= 31536000)) || fail "the execution timeout ${timeout} would cut a run off"
+# kagent cancels a run at its deadline, which also frees the worker of a run that lost
+# its task store (#7977). Under four hours would cut ordinary runs off; over a day would
+# leave a stuck run holding a worker for that long.
+((${timeout%s} >= 14400)) || fail "the execution timeout ${timeout} would cut a run off"
+((${timeout%s} <= 86400)) || fail "the execution timeout ${timeout} would let a stuck run hold a worker for over a day"
 job_uid="$(jq -r '.env[] | select(.name == "JOB_UID") | .valueFrom.fieldRef.fieldPath' <<<"${schedules_container}")"
 [[ "${job_uid}" == "metadata.labels['batch.kubernetes.io/controller-uid']" ]] ||
   fail 'the create request IDs do not start with the Job uid, so a retried create could make a second schedule'

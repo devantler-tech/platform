@@ -62,12 +62,15 @@ spec:
               value: agentic-engineer
             - name: TIME_ZONE
               value: Europe/Copenhagen
-            # A run has no time limit, as on the API-credit lane: the plan's limits
-            # or the API project's hard limit stop it. kagent requires a deadline
-            # and cancels a run that passes it, so it is set to ten years, which no
-            # run reaches.
+            # kagent cancels a run that passes this deadline. That is also what frees
+            # a run whose actor lost the task store: with no deadline such a run held
+            # its worker for good, and after two control-plane outages on 18 December
+            # all five workers were held (platform#7977). Four hours is about three
+            # times the longest run recorded by then (81 minutes). Raise it before
+            # runs get close: `kagent-lane-runs.sh liveness` in the monorepo reports
+            # a run that took more than half of it.
             - name: EXECUTION_TIMEOUT
-              value: 315360000s
+              value: 14400s
             # name|Agent|schedule|paused. The subscription shares the account's
             # weekly allowance with the maintainer's own sessions, and a kagent
             # run cannot read it yet, so the lane starts at a low pace: the
