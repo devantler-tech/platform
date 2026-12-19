@@ -6,9 +6,9 @@
 # differs, leaves an equal one alone, deletes a retired one, and fails rather than guess when the
 # schedules it finds are ambiguous or a call fails. This runs the Job's real script under `sh`, with
 # the environment the Job's own loop gives one of its entries, against a stub `grpcurl` that plays the
-# API, and checks the manifest's decisions: every schedule is the reviewed one, a run has no time
-# limit (maintainer decision, 2026-11-09), Flux recreates the Job on every change, and kagent serves
-# reflection.
+# API, and checks the manifest's decisions: every schedule is the reviewed one, a run has a deadline
+# of four hours to a day (maintainer decision, 2026-12-18, #7977), Flux recreates the Job on every
+# change, and kagent serves reflection.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -74,7 +74,7 @@ changed_config_map="$(jq -er '.spec.template.spec.volumes[] | select(.name == "s
   fail 'a script change did not change the Job template'
 
 # The schedules Job gives each Agent one schedule named after it, with its own create request, names
-# the role in its prompt, and runs it with no time limit. Its loop
+# the role in its prompt, and gives it a deadline of four hours to a day. Its loop
 # runs here as the Job runs it, with a stub in place of the shared script that records each entry's
 # environment.
 cat >"${work}/record-entry.sh" <<'STUB'
