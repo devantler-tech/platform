@@ -116,7 +116,7 @@ jq -es '
     .zone == "Europe/Copenhagen" and .namespace == "agentic-engineer" and
     (.paused == "absent" or $name == $agent) and
     .request == ("schedules-job-1-" + $name) and
-    (.timeout | test("^[0-9]+s$")) and (.timeout | rtrimstr("s") | tonumber) as $seconds | $seconds >= 14400 and $seconds <= 86400 and
+    (.timeout | test("^[0-9]+s$")) and (.timeout | rtrimstr("s") | tonumber | . >= 14400 and . <= 86400) and
     (.prompt | contains("devantler-tech " + $role + ":") and contains("`" + $name + "`") and
       contains("`" + $agent + "`") and contains("`" + $id + "`") and contains("LANE_MEMORY_DIR")))
 ' <<<"${schedules_entries}" >/dev/null ||
