@@ -303,10 +303,14 @@ host and `--webmail-hostname` to the separate Bulwark host. The administration
 client uses the `/admin/oauth/callback` and `/account/oauth/callback` URLs on the
 Stalwart host. The webmail client uses the locale-specific callback URLs on the
 Bulwark host. Dex keeps the verified GitHub email in both tokens and identifies
-the Stalwart account separately. The administration client selects the existing
-administrator. Bulwark selects the company mailbox and receives mail, calendar,
-contact and file access. Stalwart checks the configured issuer and audience
-before it maps the token to the account.
+the Stalwart account separately. Stalwart sends the entered address as the OIDC
+`login_hint`. Dex selects the GitHub identity's registered personal account
+when no address is supplied. An explicitly requested administrator account
+requires fresh membership in the configured GitHub team. Repeated, unlisted,
+and unauthorized selections are denied. Bulwark selects the registered personal
+account and receives mail, calendar, contact and file access. Stalwart checks the
+configured issuer and audience before it maps the token to the account and
+applies its permissions.
 Stalwart reaches the issuer through a private TLS relay that accepts only Dex's
 hostname. Stalwart verifies Dex's certificate directly.
 
@@ -394,12 +398,14 @@ kubectl -n private-mail logs --follow --pod-running-timeout=5m "job/$job"
 ```
 
 For the production drift exercise, run **Verify Scheduled Mail Drift** from
-protected main during a clear production window. Provision a short-lived
-exercise credential in Replace mode with authentication and OAuth client query,
-get, create and destroy permissions. Store it as `EMAIL_DRIFT_WRITER_API_KEY`
-in the production environment. Keep the hourly check's key read-only. Plan for
-the operation to reach its exercise step 30 seconds to three minutes before the
-next scheduled check.
+protected main during a clear production window. A reviewed deployment can arm
+the bootstrap with `PLATFORM_MAIL_DRIFT_WRITER_UNTIL` and an expiry up to two hours away
+in UTC. Mount the dedicated memory volume in the bootstrap and mount it
+read-only in the mail server. Check that the bootstrap reported
+`MAIL_DRIFT_WRITER=STAGED` before dispatching. The hourly check keeps its
+read-only key. Plan for the operation to reach its exercise step 30 seconds to
+three minutes before the next scheduled check. The staged credential must
+remain valid through the scheduled observation and the cleanup that follows.
 
 The preceding scheduled check must confirm it can detect an exercise
 registration. The exercise creates one randomly named, expiring OAuth
@@ -407,10 +413,12 @@ registration with no grants, scopes, redirects or credential. The next
 scheduled check detects the registration, then the exercise deletes it and
 verifies its absence. Existing OAuth registrations are never edited. Verify the
 alert on the maintainer's GitHub channel and its recovery after the next clean
-scheduled check. Revoke the exercise credential and remove its environment
-secret after the run. A normal cancellation forwards the runner signal to the
-exercise so it can remove its registration and record the result in the
-encrypted output. If the readback is missing or unverified, including after a
+scheduled check. Remove the bootstrap setting and memory mount through the
+reviewed deployment path after the run. Stalwart expires the credential at the
+configured UTC time. If an exercise used the legacy environment secret, revoke
+that credential and remove the secret after the run. A normal cancellation
+forwards the runner signal to the exercise so it can remove its registration
+and record the result in the encrypted output. If the readback is missing or unverified, including after a
 runner loss, use the protected Stalwart administration path to check the
 registration inventory before trying another exercise. Remove only the
 expired disposable registration from that run.
@@ -440,6 +448,19 @@ original message signature and the attached PDF.
 For rollback, reactivate the previous personal script with a fresh state
 check before turning off receipt routing in the private settings. Keep the
 sender list and mailbox details in the approved private configuration.
+
+## Enroll the portal booking credential
+
+The encrypted booking selection records the approved owner calendar ID under
+`portal-booking-source-calendar`. The mail overlay projects the bootstrap's
+fixed past working-hours proof under `portal-booking-proof-start`. With both
+inputs, the initializer grants free/busy access and stages the dedicated
+portal credential on the encrypted mail volume.
+
+Run **Seed Website Mail or Booking Credential** with `seed-portal-stalwart-calendar`
+after the mail rollout is Ready. The protected workflow moves the staged record
+into OpenBao and removes the staging file after matching the stored record. Run
+the protected Stalwart calendar verification separately before enabling booking.
 
 ## Recover portal booking enrollment
 

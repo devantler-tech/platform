@@ -128,6 +128,9 @@ type client struct {
 	context              string
 	inventoryPools       map[string]migrationPool
 	inventoryPreparation *journal
+	// inventoryAssignment resolves temporary selections by a recorded member
+	// replacement instead of by sorted name.
+	inventoryAssignment  map[string]string
 	nativeSeed           bool
 	cnpgStreamingCutover cnpgSource
 	readProviderVolume   func(context.Context, string) (object, error)

@@ -3,10 +3,16 @@ package main
 // resolveTemporaryResetRecovery selects only the original journaled pool member
 // after durable reset intent, allowing observation while that member recovers.
 func resolveTemporaryResetRecovery(selection string, nodes []object, pools map[string]migrationPool, record journal) (string, error) {
+	return resolveAssignedResetRecovery(selection, nodes, pools, record, nil)
+}
+
+// resolveAssignedResetRecovery applies the same exception to a replacement
+// member, whose selection follows the recorded assignment.
+func resolveAssignedResetRecovery(selection string, nodes []object, pools map[string]migrationPool, record journal, assignment map[string]string) (string, error) {
 	if (record.Schema != 2 && record.Schema != 3) || record.Phase != "reset-requested" || record.TemporarySelection != selection || validateJournal(record, record.Target) != nil {
 		return "", errInventory
 	}
-	target, _, err := resolveTemporarySelection(selection, nodes, pools, &record)
+	target, _, err := resolveTemporarySelection(selection, nodes, pools, &record, assignment)
 	if err != nil || target != record.Target {
 		return "", errInventory
 	}
@@ -30,7 +36,7 @@ func verifyTemporaryResetMember(n object, pool migrationPool, record journal) er
 	}
 	fence := text(n, "metadata", "annotations", fenceAnnotation)
 	if value(n, "spec", "unschedulable") == true {
-		if fence != "longhorn-v2-prepare-"+record.TemporarySelection {
+		if fence != preparationJournalName(record) {
 			return errInventory
 		}
 	} else if fence != "" {
