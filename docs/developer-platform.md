@@ -23,6 +23,26 @@ That investigation does not require another hosted portal or a parallel catalog.
 
 Use the repository-owned [release recovery procedure](release-recovery.md) for an interrupted GitHub-only publication with an existing stable tag. Its manual workflow preserves the original tag and source and shares the normal release queue.
 
+## AWS alternate contact readback
+
+After the inspection role reconciles, an agent with Actions dispatch access can
+check the account's billing and security alternate contacts from protected
+main.
+
+```sh
+gh workflow run inspect-aws-account-contacts.yaml --repo devantler-tech/platform \
+  --ref main -f confirm=inspect-aws-account-contacts
+```
+
+The workflow uses a short-lived read-only identity for the portfolio AWS
+account. It emits one verdict and keeps the raw contact records in memory.
+`MATCH` means the billing contact uses the business domain and the security
+alternate contact uses a domain outside the business DNS tree.
+`REVIEW_REQUIRED` means a readable contact differs from that policy.
+`UNVERIFIED` means the identity or contact lookup could not be established.
+Use a new first-attempt dispatch for the next authorized readback. Root sign-in
+and recovery access have their own acceptance checks.
+
 ## Retiring the previous portal
 
 The stateless Backstage portal was retired on 18 October 2026

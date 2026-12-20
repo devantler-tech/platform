@@ -1,0 +1,81 @@
+---
+name: Inspect AWS Account Contacts
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/inspect-aws-account-contacts.yaml
+      - scripts/inspect-aws-account-contacts.sh
+      - scripts/tests/test-inspect-aws-account-contacts.sh
+      - k8s/bases/infrastructure/tenants/aws/role-account-contact-inspection.yaml
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type inspect-aws-account-contacts to check contact domains
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  fixtures:
+    name: Test AWS contact inspection without credentials
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Exercise readback and output boundaries
+        run: bash scripts/tests/test-inspect-aws-account-contacts.sh
+
+  inspect:
+    name: Read alternate contact domains
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    concurrency:
+      group: inspect-aws-account-contacts
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_CONTACT_CONFIRM: ${{ inputs.confirm }}
+      AWS_PAGER: ""
+      AWS_CLI_AUTO_PROMPT: "off"
+      AWS_MAX_ATTEMPTS: "2"
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_IGNORE_CONFIGURED_ENDPOINT_URLS: "true"
+      AWS_SHARED_CREDENTIALS_FILE: /dev/null
+      AWS_CONFIG_FILE: /dev/null
+    steps:
+      - name: Checkout the protected workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Verify the confirmed first-attempt dispatch
+        run: bash scripts/inspect-aws-account-contacts.sh --preflight
+      - name: Assume the scoped read-only identity
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: arn:aws:iam::939001610192:role/account-contact-inspection
+          role-session-name: account-contact-inspect-${{ github.run_id }}
+          aws-region: us-east-1
+          role-duration-seconds: 900
+          allowed-account-ids: "939001610192"
+          mask-aws-account-id: true
+          unset-current-credentials: true
+          translate-env-variables: false
+          output-credentials: false
+          retry-max-attempts: 2
+          action-timeout-s: 60
+      - name: Classify contacts without publishing personal details
+        run: bash scripts/inspect-aws-account-contacts.sh --verify

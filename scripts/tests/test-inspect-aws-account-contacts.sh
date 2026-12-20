@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+work=$(mktemp -d)
+finished=0
+cleanup() {
+  local rc=$?
+  rm -rf -- "$work"
+  if [[ $finished != 1 && $rc == 0 ]]; then
+    rc=1
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
+
+cat >"$work/aws" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+operation="$1 $2"
+shift 2
+contact=
+if [[ $operation == 'account get-alternate-contact' ]]; then
+  [[ $1 == --alternate-contact-type ]] || exit 44
+  contact=$2
+  shift 2
+fi
+[[ $* == '--region us-east-1 --output json --no-cli-pager --cli-connect-timeout 8 --cli-read-timeout 12' ]] || exit 44
+printf '%s\n' "${operation}${contact:+ $contact}" >> "$AWS_CONTACT_TEST_CALLS"
+case "$operation" in
+  'sts get-caller-identity')
+    printf '{"Account":"939001610192","Arn":"arn:aws:sts::939001610192:assumed-role/%s/account-contact-inspect-123"}\n' \
+      "${AWS_CONTACT_TEST_ROLE:-account-contact-inspection}"
+    ;;
+  'account get-alternate-contact')
+    if [[ ${AWS_CONTACT_TEST_FAILURE:-} == "$contact" ]]; then
+      printf 'private-control@fixture.invalid: rejected\n' >&2
+      exit 1
+    fi
+    case "$contact" in
+      BILLING) email="${AWS_CONTACT_TEST_BILLING:-billing@devantler.tech}" ;;
+      SECURITY) email="${AWS_CONTACT_TEST_SECURITY:-security@fixture.invalid}" ;;
+      *) exit 44 ;;
+    esac
+    jq -cn --arg email "$email" --arg kind "${AWS_CONTACT_TEST_RETURNED_TYPE:-$contact}" \
+      '{AlternateContact:{AlternateContactType:$kind,EmailAddress:$email,Name:"Private fixture record"}}'
+    ;;
+  *) exit 44 ;;
+esac
+STUB
+chmod +x "$work/aws"
+export PATH="$work:$PATH"
+export AWS_CONTACT_TEST_CALLS="$work/calls"
+export GITHUB_ACTIONS=true GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REPOSITORY=devantler-tech/platform
+export GITHUB_REF=refs/heads/main GITHUB_RUN_ATTEMPT=1 GITHUB_RUN_ID=123 RUNNER_ENVIRONMENT=github-hosted
+export GITHUB_WORKFLOW_REF=devantler-tech/platform/.github/workflows/inspect-aws-account-contacts.yaml@refs/heads/main
+export GITHUB_SHA=1234567890123456789012345678901234567890
+export GITHUB_WORKFLOW_SHA="$GITHUB_SHA"
+export AWS_CONTACT_CONFIRM=inspect-aws-account-contacts
+export GITHUB_EVENT_PATH="$work/dispatch.json"
+printf '%s\n' '{"inputs":{"confirm":"inspect-aws-account-contacts"}}' > "$GITHUB_EVENT_PATH"
+
+check() {
+  local expected_status=$1 expected_output=$2 expected_calls=$3 command=$4 actual_status=0 actual_output
+  shift 4
+  : > "$AWS_CONTACT_TEST_CALLS"
+  actual_output=$(env "$@" bash "$root/scripts/inspect-aws-account-contacts.sh" "$command" 2>&1) || actual_status=$?
+  if [[ $actual_status != "$expected_status" || $actual_output != "$expected_output" ||
+    $(cat "$AWS_CONTACT_TEST_CALLS") != "$expected_calls" ]]; then
+    printf '%s\n' 'AWS contact inspection returned unexpected evidence or made an unexpected call.' >&2
+    exit 1
+  fi
+}
+
+sts_call='sts get-caller-identity'
+billing_calls=$'sts get-caller-identity\naccount get-alternate-contact BILLING'
+both_calls=$'sts get-caller-identity\naccount get-alternate-contact BILLING\naccount get-alternate-contact SECURITY'
+check 0 '' '' --preflight
+check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_RUN_ATTEMPT=2
+check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_REF=refs/heads/not-main
+check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_EVENT_NAME=pull_request
+check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_WORKFLOW_REF=devantler-tech/platform/.github/workflows/other.yaml@refs/heads/main
+check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify AWS_CONTACT_CONFIRM=wrong
+check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$sts_call" --verify AWS_CONTACT_TEST_ROLE=wrong-role
+check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$billing_calls" --verify AWS_CONTACT_TEST_RETURNED_TYPE=OPERATIONS
+check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$billing_calls" --verify AWS_CONTACT_TEST_BILLING=malformed@@fixture.invalid
+check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$both_calls" --verify AWS_CONTACT_TEST_FAILURE=SECURITY
+check 1 'AWS_ACCOUNT_CONTACTS=REVIEW_REQUIRED' "$both_calls" --verify AWS_CONTACT_TEST_BILLING=billing@devantler.tech.fixture.invalid
+check 1 'AWS_ACCOUNT_CONTACTS=REVIEW_REQUIRED' "$both_calls" --verify AWS_CONTACT_TEST_SECURITY=security@recovery.devantler.tech
+check 0 'AWS_ACCOUNT_CONTACTS=MATCH' "$both_calls" --verify AWS_CONTACT_TEST_BILLING=Billing@Devantler.Tech
+finished=1
+printf '%s\n' 'AWS contact inspection fixtures passed.'

@@ -1,0 +1,61 @@
+---
+# Protected-main readback of AWS alternate contacts for the business identity inventory.
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: Role
+metadata:
+  name: account-contact-inspection
+  namespace: aws
+  labels:
+    app.kubernetes.io/managed-by: ksail
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    description: Read billing and security alternate contacts from protected Platform main
+    maxSessionDuration: 3600
+    assumeRolePolicy: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Principal": {
+              "Federated": "arn:aws:iam::939001610192:oidc-provider/token.actions.githubusercontent.com"
+            },
+            "Action": "sts:AssumeRoleWithWebIdentity",
+            "Condition": {
+              "StringEquals": {
+                "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                "token.actions.githubusercontent.com:sub": "repo:devantler-tech/platform:ref:refs/heads/main"
+              }
+            }
+          }
+        ]
+      }
+    inlinePolicy:
+      - name: read-alternate-contacts
+        policy: |
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": "account:GetAlternateContact",
+                "Resource": "arn:aws:account::939001610192:account",
+                "Condition": {
+                  "ForAllValues:StringEquals": {
+                    "account:AlternateContactTypes": ["BILLING", "SECURITY"]
+                  },
+                  "Null": {
+                    "account:AlternateContactTypes": "false"
+                  }
+                }
+              }
+            ]
+          }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
