@@ -475,6 +475,25 @@ For rollback, reactivate the previous personal script with a fresh state
 check before turning off receipt routing in the private settings. Keep the
 sender list and mailbox details in the approved private configuration.
 
+The initializer can declare an isolated Bookkeeper mailbox with
+`--bookkeeper-sandbox-mailbox`. Its permission set lets Bookkeeper list
+mailboxes, find and read messages, download attachments, and mark handled
+receipts. The candidate rehearsal checks that company-mailbox access and
+message deletion are refused.
+
+Use a protected fixture import to seed fictional receipts for the development
+collector. The account disables SMTP delivery and the candidate rehearsal
+reads back that policy before importing a fictional message through JMAP.
+
+The optional `--bookkeeper-sandbox-enrollment-dir` writes a private receipt
+for one app password while the initializer owns the recovery process. The
+initializer creates the private staging directory under its existing parent
+on the mail volume when needed. Reuse the enrollment directory until the
+verified receipt has been stored in
+OpenBao. If the one-time response is lost, reconcile the uniquely labeled
+attempt through the protected recovery procedure before retrying. Connect the
+collector after custody and synthetic fixture delivery have been verified.
+
 ## Enroll the portal booking credential
 
 The encrypted booking selection records the approved owner calendar ID under
