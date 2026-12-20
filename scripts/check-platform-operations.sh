@@ -121,18 +121,18 @@ ready_resource() {
 }
 
 case "$phase" in
-before-publish)
-  [[ -n "$snapshot" ]] || fail 'A Flux ownership snapshot path is required.'
-  save_handoff
-  ;;
-after-reconcile)
-  [[ -n "$snapshot" ]] || fail 'A Flux ownership snapshot path is required.'
-  verify_handoff
-  ;;
-wait)
-  render infrastructure/operations "$work/operations"
-  ready_resource HelmRelease helmrelease.helm.toolkit.fluxcd.io testkube testkube Ready
-  ready_resource Job job.batch agentic-engineer agent-schedules Complete
-  ;;
-*) fail 'Expected before-publish, after-reconcile or wait.' ;;
+  before-publish)
+    [[ -n "$snapshot" ]] || fail 'A Flux ownership snapshot path is required.'
+    save_handoff
+    ;;
+  after-reconcile)
+    [[ -n "$snapshot" ]] || fail 'A Flux ownership snapshot path is required.'
+    verify_handoff
+    ;;
+  wait)
+    render infrastructure/operations "$work/operations"
+    ready_resource HelmRelease helmrelease.helm.toolkit.fluxcd.io testkube testkube Ready
+    ready_resource Job job.batch agentic-engineer agent-schedules Complete
+    ;;
+  *) fail 'Expected before-publish, after-reconcile or wait.' ;;
 esac

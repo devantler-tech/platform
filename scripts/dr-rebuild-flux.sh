@@ -6,7 +6,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/dr-rebuild-context.shlib
 source "$root/scripts/dr-rebuild-context.shlib"
 mode="${1:-}"
-[[ $# == 1 && ( "$mode" == install || "$mode" == enable ) ]] ||
+[[ $# == 1 && ("$mode" == install || "$mode" == enable) ]] ||
   dr_fail 'Expected install or enable for the protected rebuild bootstrap.'
 dr_require_fresh_cluster
 
