@@ -45,7 +45,14 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
   cannot reach the part of it that does (`allow-kagent`). Substrate's credential provider, Flux, External
   Secrets and the other controllers with access to every Secret of the cluster can read it too. Output
   passes through a redactor.
-- **Effort:** `xhigh`, set in `harness.yaml`. The harness's own default is `medium`.
+- **Model:** Claude Fable 5.2 (`model-config.yaml`) at `medium` effort, with Claude Opus 5.5 at the
+  same effort as its fallback. The effort and the fallback are variables of the harness
+  (`kustomization.yaml`). The subscription has an allowance for each model family, and Claude Code
+  ends a run when one is used up instead of changing model. So before every turn the wrapper puts a
+  one-word question to Fable: if the answer names a limit, the turn runs on Opus 5.5. Otherwise it
+  runs on Fable, and Claude Code moves it to Opus 5.5 only while Fable is overloaded or unavailable
+  (`--fallback-model`). An allowance that runs out in the middle of a turn ends that turn; the next
+  one runs on Opus 5.5. When the whole subscription's limit is spent, neither model runs.
 
 ## What cannot be prevented
 

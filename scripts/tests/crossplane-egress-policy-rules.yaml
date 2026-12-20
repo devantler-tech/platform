@@ -67,7 +67,8 @@ rules:
                 {'matchName': 'api.ui.com'},
                 {'matchName': 'healthchecks.io'},
                 {'matchName': 'api.anthropic.com'},
-                {'matchName': 'api.cloudflare.com'}
+                {'matchName': 'api.cloudflare.com'},
+                {'matchName': 'accounts.devantler.tech'}
               ],
               'toPorts': [{'ports': [
                 {'port': '443', 'protocol': 'TCP'}
@@ -96,6 +97,7 @@ rules:
                   {'matchName': 'healthchecks.io'},
                   {'matchName': 'api.anthropic.com'},
                   {'matchName': 'api.cloudflare.com'},
+                  {'matchName': 'accounts.devantler.tech'},
                   {'matchPattern': '*.cluster.local'}
                 ]}
               }]
