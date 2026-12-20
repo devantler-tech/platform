@@ -1899,7 +1899,8 @@ jobs:
     name: ⚖️ Validate Cluster Policies (${{ matrix.suite }})
     needs: [changes]
     if: github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'
-    runs-on: ubuntu-latest
+    # The services suite exercises the published x64 contract-probe image.
+    runs-on: ${{ matrix.suite == 'services' && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}
     strategy:
       fail-fast: false
       max-parallel: 3
