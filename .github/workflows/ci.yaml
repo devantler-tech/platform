@@ -4075,7 +4075,7 @@ jobs:
     # not change pull no chart. It runs on the merge-group revision too, and deploy-prod needs
     # it: a chart bump and a post-renderer change can each pass alone and fail combined.
     if: (github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true') || github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # Changed releases pull their charts from upstream registries; a stalled registry fails
     # this job instead of holding the merge group.
     timeout-minutes: 15
@@ -4103,12 +4103,12 @@ jobs:
         run: |
           install_dir="$(mktemp -d)"
           cd "$install_dir"
-          archive="helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          archive="helm-${HELM_VERSION}-linux-arm64.tar.gz"
           curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$archive" "https://get.helm.sh/${archive}"
           curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$archive.sha256sum" "https://get.helm.sh/${archive}.sha256sum"
           sha256sum --check "$archive.sha256sum"
           tar -xzf "$archive"
-          echo "$install_dir/linux-amd64" >> "$GITHUB_PATH"
+          echo "$install_dir/linux-arm64" >> "$GITHUB_PATH"
 
       - name: 🧩 Validate the post-renderer guard
         run: |
