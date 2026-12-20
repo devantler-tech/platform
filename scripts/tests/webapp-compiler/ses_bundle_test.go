@@ -99,7 +99,7 @@ func TestBusinessSiteSESBundleScope(t *testing.T) {
 		"Version":"2012-10-17",
 		"Statement":[{
 			"Effect":"Allow",
-			"Action":"ses:SendEmail",
+			"Action":"ses:SendRawEmail",
 			"Resource":"arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech",
 			"Condition":{
 				"StringEquals":{"ses:FromAddress":"no-reply@devantler.tech"},

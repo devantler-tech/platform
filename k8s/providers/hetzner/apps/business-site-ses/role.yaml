@@ -31,6 +31,7 @@ spec:
           }
         }]
       }
+    # SES v2 maps SendEmail requests with Raw content to the raw send action.
     inlinePolicy:
       - name: send-business-site-mail
         policy: |
@@ -38,7 +39,7 @@ spec:
             "Version": "2012-10-17",
             "Statement": [{
               "Effect": "Allow",
-              "Action": "ses:SendEmail",
+              "Action": "ses:SendRawEmail",
               "Resource": "arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech",
               "Condition": {
                 "StringEquals": {
