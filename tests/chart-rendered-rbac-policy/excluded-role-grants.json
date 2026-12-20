@@ -498,23 +498,6 @@
           },
           {
             "apiGroups": [
-              "external-secrets.io"
-            ],
-            "resources": [
-              "externalsecrets"
-            ],
-            "verbs": [
-              "create",
-              "delete",
-              "get",
-              "list",
-              "patch",
-              "update",
-              "watch"
-            ]
-          },
-          {
-            "apiGroups": [
               "kro.run"
             ],
             "resources": [

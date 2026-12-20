@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Shared diagnostics and prerequisites for the offline alert contracts.
+
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  exit 1
+}
+
+pass() {
+  printf 'ok — %s\n' "$1"
+}
+
+require_alert_contract_tools() {
+  local tool
+  for tool in yq jq; do
+    command -v "${tool}" >/dev/null 2>&1 || {
+      printf '::error::%s is required to run this contract test.\n' "${tool}" >&2
+      exit 64
+    }
+  done
+}

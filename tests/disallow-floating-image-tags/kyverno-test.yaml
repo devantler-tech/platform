@@ -58,3 +58,8 @@ results:
       - kube-system/floating-cronjob
     kind: CronJob
     result: fail
+  - policy: disallow-floating-image-tags
+    resources:
+      - default/floating-replication-controller
+    kind: ReplicationController
+    result: fail

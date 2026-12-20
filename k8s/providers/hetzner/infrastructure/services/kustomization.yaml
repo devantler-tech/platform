@@ -10,3 +10,6 @@ resources:
   # Both consumers use provider APIs or outputs made available by earlier stages.
   - ../../../../bases/infrastructure/umami/configuration/
   - ../../../../bases/infrastructure/healthchecks/heartbeat/
+  # The alert publisher (controllers/mail-alert-publisher/) reports every other
+  # route, so its own dead-man switch pings Healthchecks from here.
+  - alert-publisher-heartbeat/
