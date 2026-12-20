@@ -5,8 +5,8 @@ owns the definitions of Agentic Engineer and Agent Improver. The harness selects
 a reviewed role from its pinned plugin. The manifests here bind those roles to
 provider-specific sign-in, model configuration, permissions, workers, and state.
 An app can use an existing agent by referencing its namespace and name.
-The [schedule reconciler](../services/agent-schedules/) applies provider and role bindings to
-kagent schedule records. The infrastructure services stage runs this Job after
+The [schedule reconciler](../operations/agent-schedules/) applies provider and role bindings to
+kagent schedule records. `infrastructure-operations` runs this Job after
 the agent catalog is deployed.
 
 The kagent base supplies the Agent and AgentTemplate skeletons. The Claude

@@ -120,14 +120,14 @@ render_helpers "${root_dir}/k8s/bases/infrastructure/coroot" "${scratch_dir}/bas
   fail 'the reusable Coroot base must not activate security dashboards'
 
 # Each production layer is reconciled on its own, so each is rendered on its own.
-# The services layer may hold none.
-for layer in infrastructure controllers services; do
+# The operations layer may hold none.
+for layer in infrastructure controllers operations; do
   overlay="${production_overlay}"
   [ "${layer}" = infrastructure ] || overlay="${overlay}/${layer}"
   render_helpers "${overlay}" "${scratch_dir}/${layer}"
-  [ "${layer}" = services ] || [ -s "${scratch_dir}/${layer}" ] || fail "no Coroot helper Jobs rendered from ${overlay}"
+  [ "${layer}" = operations ] || [ -s "${scratch_dir}/${layer}" ] || fail "no Coroot helper Jobs rendered from ${overlay}"
 done
-cat "${scratch_dir}/infrastructure" "${scratch_dir}/controllers" "${scratch_dir}/services" >"${scratch_dir}/production"
+cat "${scratch_dir}/infrastructure" "${scratch_dir}/controllers" "${scratch_dir}/operations" >"${scratch_dir}/production"
 same_consumers "${scratch_dir}/production-sources" "${scratch_dir}/production" ||
   fail 'every explicitly activated source consumer must render exactly once in production'
 
@@ -138,7 +138,7 @@ if ! "${security_enabled}"; then
   printf 'components:\n  - %s\n' '../../k8s/bases/infrastructure/coroot/components/security-progress' >>"${scratch_dir}/enabled/kustomization.yaml"
 fi
 render_helpers "${scratch_dir}/enabled" "${scratch_dir}/enabled-infrastructure"
-cat "${scratch_dir}/enabled-infrastructure" "${scratch_dir}/controllers" "${scratch_dir}/services" >"${scratch_dir}/enabled-all"
+cat "${scratch_dir}/enabled-infrastructure" "${scratch_dir}/controllers" "${scratch_dir}/operations" >"${scratch_dir}/enabled-all"
 same_consumers "${scratch_dir}/all-sources" "${scratch_dir}/enabled-all" ||
   fail 'every authored source consumer must render exactly once when security dashboards are enabled'
 

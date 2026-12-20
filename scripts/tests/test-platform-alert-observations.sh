@@ -539,7 +539,7 @@ bound=$((15 * 60 + $(yq eval '.spec.jobTemplate.spec.activeDeadlineSeconds' "$cr
 hb_script="$(yq eval '.spec.jobTemplate.spec.template.spec.containers[0].command[2]' "$heartbeat")"
 grep -Fq "[ \"\$age\" -gt $bound ]" <<<"$hb_script" ||
   fail "the heartbeat must ping only while the publisher last succeeded at most $bound seconds ago"
-# The services layer substitutes Flux variables; the script below is run as written.
+# The operations layer substitutes Flux variables; the script below is run as written.
 [ "$(yq eval '.metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"]' "$heartbeat")" = disabled ] ||
   fail 'Flux must not substitute the heartbeat script'
 pass 'the heartbeat reads only the publisher CronJob, reaches only the ping host, and waits for its check'
