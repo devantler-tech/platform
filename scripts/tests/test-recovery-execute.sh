@@ -411,7 +411,7 @@ for drift in activation-policy-drift activation-selector-drift; do
   touch "$temp/flux-$target/$drift"
   if activation >"$temp/activation-response"; then exit 1; fi
   if [[ $(<"$temp/activation-response") != '{"status":"refused","reason":"private_boundary"}' ||
-    -e "$runner/state/activation-receipt.json" || ! -f "$act/client.key" ]]; then
+  -e "$runner/state/activation-receipt.json" || ! -f "$act/client.key" ]]; then
     jq -c '{status,reason}' "$temp/activation-response" >&2
     exit 1
   fi
