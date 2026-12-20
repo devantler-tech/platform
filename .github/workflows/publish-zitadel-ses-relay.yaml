@@ -50,7 +50,7 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: Set up BuildKit
-        uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9c4092420091003 # v4.4.0
+        uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
       - name: Test SMTP delivery and credential renewal
         run: |
           go test -mod=readonly -race -count=1 -timeout=90s ./scripts/zitadel-ses-relay
@@ -104,8 +104,8 @@ jobs:
     timeout-minutes: 12
     permissions:
       contents: read
-      packages: write
-      id-token: write
+      packages: write # Publish the verified image and its attestations to GHCR.
+      id-token: write # Get the workflow identity for keyless signing.
     env:
       IMAGE_TAG: ${{ needs.verify.outputs.image_tag }}
     steps:
