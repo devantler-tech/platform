@@ -1,0 +1,90 @@
+name: Qualify production authorization validation on Arm64
+on:
+  push:
+    branches:
+      - codex/prove-platform-authorization-arm64-8054
+permissions:
+  contents: read
+jobs:
+  qualify:
+    name: "\U0001F510 Validate Production Authorization"
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read # checkout repository
+    steps:
+      - name: "\U0001F4D1 Checkout"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ⚙️ Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: ⚙️ Install pinned kubectl renderer
+        shell: bash
+        env:
+          KUBECTL_VERSION: "v1.36.2"
+          KUBECTL_SHA256: "c957eb8c4bea27a3bb35b269edd9082e27f027f7b76b20b5bf4afebc726c6d3e"
+        run: |
+          set -euo pipefail
+          kubectl_path="$RUNNER_TEMP/kubectl"
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/arm64/kubectl" \
+            -o "$kubectl_path"
+          printf '%s  %s\n' "$KUBECTL_SHA256" "$kubectl_path" | sha256sum --check
+          sudo install "$kubectl_path" /usr/local/bin/kubectl
+          kubectl version --client
+      - name: "\U0001F510 Validate static production authorization controls"
+        # The Go validator pins the EKS CI role and the authored authorization
+        # graph before either a PR or merge-group commit may proceed. The rendered
+        # surface is approved entry by entry in
+        # scripts/validate-eks-ci-role-policy/approved-surface.txt, so two PRs that
+        # move different documents merge without a conflict and the merge-group
+        # run validates their combination (#3182).
+        # Both commands run unconditionally, and the step fails if either did.
+        # They are independent outputs over the same surface: `go test` is the
+        # verdict, `go run` prints the exact ledger lines to approve. A real
+        # surface mismatch fails BOTH, so short-circuiting on the first left the
+        # one failure that most needs explaining unexplained (#3879). Covered by
+        # scripts/tests/test-authorization-gate-diagnostics.sh.
+        run: |
+          set -euo pipefail
+          status=0
+          go test ./scripts/validate-eks-ci-role-policy || status=1
+          go run ./scripts/validate-eks-ci-role-policy . || status=1
+          exit "$status"
+      - name: ⚙️ Setup KSail for effective authorization validation
+        shell: bash
+        env:
+          # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
+          KSAIL_VERSION: "7.218.20"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: .github/scripts/setup-ksail.sh
+      - name: ⚖️ Read Kyverno CLI version for chart admission
+        id: chart-kyverno-version
+        run: bash .github/scripts/kyverno-version.sh
+      - name: ⚖️ Install Kyverno CLI for chart admission
+        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
+        with:
+          release: ${{ steps.chart-kyverno-version.outputs.release }}
+      - name: "\U0001F510 Validate isolated chart child namespaces"
+        # Render the immutable chart explicitly so its actual children satisfy
+        # both namespace containment and production workload admission before
+        # this PR or speculative merge-group revision can deploy it.
+        timeout-minutes: 10
+        run: |
+          shellcheck scripts/tests/test-isolated-chart-namespace-rules.sh
+          bash scripts/tests/test-isolated-chart-namespace-rules.sh
+      - name: "\U0001F510 Validate the production authorization rule suite"
+        # The rendered-workloads job applies the rules to the complete overlays.
+        run: |
+          shellcheck scripts/tests/test-production-authorization-rules.sh
+          bash scripts/tests/test-production-authorization-rules.sh
+      - name: "\U0001F6A6 Validate Actual Budget user namespaces"
+        # Exercise the permanent setting and its rollback on both the PR and the
+        # speculative merge-group revision before deploy-prod can publish it.
+        timeout-minutes: 5
+        run: |
+          shellcheck scripts/tests/test-actual-budget-user-namespaces.sh
+          bash scripts/tests/test-actual-budget-user-namespaces.sh
