@@ -66,25 +66,24 @@ object Harness claude-subscription | holds 'the harness is another runtime' '(.s
 image="$(object Harness claude-subscription | jq -er '.spec.workload.image')"
 plugin_image="$(object AgentTemplate claude-subscription | jq -er '.spec.plugins[0].source.oci')"
 # shellcheck disable=SC2016 # $-names are jq arguments.
-object Harness claude-subscription | holds 'the harness does not use the pinned image, the subscription settings, medium effort with its fallback and both role stores' '
+object Harness claude-subscription | holds 'the harness does not use the pinned image, the subscription settings, medium effort and both role stores' '
   .spec.workload == {"image": $image}
   and ($image | test("^ghcr[.]io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$"))
   and .spec.substrate == {"workerPoolRef": {"name": "agent-workers"},
     "snapshotPolicy": {"location": "gs://ate-snapshots/claude-subscription/"}}
-  and (.spec.env | length) == 9
+  and (.spec.env | length) == 8
   and (.spec.env | map({(.name): .value}) | add | .LANE_MEMORY_STORE_BINDINGS |= fromjson) == {
     "LANE_PLUGIN_OCI": $pluginImage,
     "LANE_SIGN_IN_URL": $signIn,
     "LANE_SWITCH_URL": $switch,
     "CLAUDE_CODE_EFFORT_LEVEL": "medium",
-    "LANE_FALLBACK_MODEL": "claude-opus-5-5",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "GH_TOKEN": "kagent-credential-injected",
     "KUBECONFIG": "/opt/kagent-lane/kubeconfig",
     "LANE_MEMORY_STORE_BINDINGS": $bindings
   }' --arg image "${image}" --arg pluginImage "${plugin_image}" --arg signIn "${store}/token" --arg switch "${switch}" --argjson bindings "${bindings}"
 object ModelConfig claude-subscription | holds 'the model is not the approved one on its own address, with a key that is none' \
-  '.spec == {"provider": "Anthropic", "model": "claude-fable-5-2", "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key"}'
+  '.spec == {"provider": "Anthropic", "model": "claude-opus-5-5", "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key"}'
 placeholder="$(yq -o=json -I=0 '.spec' "${root}/k8s/providers/hetzner/infrastructure/agents/shared/external-secret-model-placeholder.yaml")"
 holds 'the key kagent requires is not a random one' '.dataFrom[0].sourceRef.generatorRef.kind == "Password" and (has("data") | not) and (has("secretStoreRef") | not)' <<<"${placeholder}"
 # shellcheck disable=SC2016 # $-names are jq arguments.
@@ -146,7 +145,7 @@ shared Harness claude-api | holds 'the API harness is not the native one on its 
     "LANE_MEMORY_STORE_BINDINGS": $bindings
   }' --argjson bindings "${api_bindings}"
 shared ModelConfig claude-api | holds 'the API model is not the approved one behind its proxy, with a key that is none' '.spec == {
-  provider:"Anthropic", model:"claude-fable-5-2", apiKeySecret:"model-placeholder", apiKeySecretKey:"api-key",
+  provider:"Anthropic", model:"claude-opus-5-5", apiKeySecret:"model-placeholder", apiKeySecretKey:"api-key",
   anthropic:{baseUrl:"http://model-proxy.kagent-credentials.svc.cluster.local:8081"}}'
 openai_plugins="$(shared AgentTemplate openai-api | jq -c '.spec.plugins')"
 # shellcheck disable=SC2016 # $-names are jq arguments.

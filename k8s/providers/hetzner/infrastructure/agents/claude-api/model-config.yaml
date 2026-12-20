@@ -1,4 +1,4 @@
-# Claude Fable 5.2 through the shared model proxy, which authenticates with the
+# Claude Opus 5.5 through the shared model proxy, which authenticates with the
 # cluster's workload identity (../model-proxy/config-map.yaml). Spend is
 # capped by the Anthropic workspace's monthly limit; a run ends at kagent's
 # four-hour deadline (../../services/agent-schedules/job-schedule-agents.yaml).
@@ -10,7 +10,7 @@ metadata:
   namespace: agentic-engineer
 spec:
   provider: Anthropic
-  model: claude-fable-5-2
+  model: claude-opus-5-5
   apiKeySecret: model-placeholder
   apiKeySecretKey: api-key
   anthropic:
