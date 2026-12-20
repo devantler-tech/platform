@@ -390,10 +390,52 @@ data:
                               -- request and the one reviewing it. Every body in the payload,
                               -- so every inline comment too, starts with a disclosure line.
                               -- No \u escape is accepted, so no key or line can be spelled
-                              -- in a way these checks cannot see.
+                              -- in a way these checks cannot see. The top level holds only
+                              -- `commit_id`, `event`, `body` and `comments`, each once, so
+                              -- no second body and no differently spelled key can ride along.
+                              local function top_level_keys(payload)
+                                local keys, depth, i, n = {}, 0, 1, #payload
+                                while i <= n do
+                                  local c = string.sub(payload, i, i)
+                                  if c == '"' then
+                                    local j = i + 1
+                                    while j <= n and string.sub(payload, j, j) ~= '"' do
+                                      j = j + (string.sub(payload, j, j) == "\\" and 2 or 1)
+                                    end
+                                    if j > n then
+                                      return nil
+                                    end
+                                    if depth == 1 and string.match(payload, "^%s*:", j + 1) then
+                                      keys[#keys + 1] = string.sub(payload, i + 1, j - 1)
+                                    end
+                                    i = j + 1
+                                  else
+                                    if c == "{" or c == "[" then
+                                      depth = depth + 1
+                                    elseif c == "}" or c == "]" then
+                                      depth = depth - 1
+                                    end
+                                    i = i + 1
+                                  end
+                                end
+                                return keys
+                              end
+
                               local function cross_lane_review(payload)
                                 if string.find(payload, "\\u", 1, true) then
                                   return false
+                                end
+                                local keys = top_level_keys(payload)
+                                if keys == nil then
+                                  return false
+                                end
+                                local seen = {}
+                                for _, key in ipairs(keys) do
+                                  if (key ~= "commit_id" and key ~= "event" and key ~= "body" and
+                                    key ~= "comments") or seen[key] then
+                                    return false
+                                  end
+                                  seen[key] = true
                                 end
                                 local events, commits, bodies, disclosed = 0, 0, 0, 0
                                 for _ in string.gmatch(payload, '"event"%s*:') do

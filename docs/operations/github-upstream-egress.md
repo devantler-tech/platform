@@ -114,6 +114,8 @@ lets a review through only when all of these hold:
   lane is `claude` or `openai`, and the two differ.
 - Every `body` in the payload, so every inline comment too, starts with a
   disclosure line.
+- The top level holds only `commit_id`, `event`, `body` and `comments`, each
+  at most once, so a second body or a differently spelled key is refused.
 - The payload has no `\u` escape, and the call has no query string.
 
 The route cannot see who wrote the pull request, so it checks the shape and not
