@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devantler-tech/platform/internal/recipient"
 	"gopkg.in/yaml.v3"
 )
 
@@ -82,51 +83,26 @@ func operate(t *testing.T) (job, []byte) {
 }
 
 func TestProductionRecipientsMatchSOPS(t *testing.T) {
-	raw, err := os.ReadFile("../../.sops.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var config struct {
-		Rules []struct {
-			PathRegex string `yaml:"path_regex"`
-			Age       string
-		} `yaml:"creation_rules"`
-	}
-	if err := yaml.Unmarshal(raw, &config); err != nil {
-		t.Fatal(err)
-	}
-	operateJob, _ := operate(t)
-	want := operateJob.Env["PROD_OPERATION_RECIPIENT"]
-	if !strings.HasPrefix(want, "age1pq1") || strings.Contains(want, ",") {
-		t.Fatal("production operation must use one hybrid age recipient")
-	}
 	for _, path := range []string{
 		"k8s/clusters/prod/bootstrap/secret-variables-gateway-receiver.enc.yaml",
 		"k8s/providers/hetzner/apps/mail/server/secret-settings.enc.yaml",
 	} {
-		var recipient string
-		for _, rule := range config.Rules {
-			matches, err := regexp.MatchString(rule.PathRegex, path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if matches {
-				recipient = rule.Age
-				break
-			}
-		}
-		if recipient != want {
-			t.Errorf("production operation recipient differs from the effective SOPS rule for %s", path)
+		if _, err := recipient.ReadProduction("../../.sops.yaml", path); err != nil {
+			t.Errorf("effective SOPS rule for %s: %v", path, err)
 		}
 	}
-	source, err := os.ReadFile("../gateway-receiver-binding/main.go")
-	if err != nil {
-		t.Fatal(err)
+
+	j, _ := operate(t)
+	const command = `timeout 60s go run -mod=readonly ./scripts/read-prod-operation-recipient >"${RUNNER_TEMP}/prod-operation-recipient"`
+	for i, s := range j.Steps {
+		if strings.Contains(s.Run, command) {
+			if i <= 2 || i == len(j.Steps)-1 || s.If != "" || hasSecret(s) {
+				t.Fatal("recipient must be read after current-main verification and before credentials")
+			}
+			return
+		}
 	}
-	binding := regexp.MustCompile(`(?m)^const recipient = "([^"]+)"$`).FindSubmatch(source)
-	if len(binding) != 2 || string(binding[1]) != want {
-		t.Fatal("gateway receiver recipient differs from the production SOPS recipient")
-	}
+	t.Fatal("operation must read the reviewed SOPS recipient")
 }
 
 func TestReusableWorkflowBoundary(t *testing.T) {
@@ -196,6 +172,13 @@ func hasSecret(s step) bool {
 		}
 	}
 	return false
+}
+
+func TestMissingRecipientRefusesTheOperation(t *testing.T) {
+	output, ageArgs, err := runCredentialStep(t, 0, 0, "false", "", "", "")
+	if err == nil || ageArgs != "" || strings.TrimSpace(output) != "PROD_OPERATION=UNVERIFIED" {
+		t.Fatal("operation did not refuse a missing recipient before running")
+	}
 }
 
 func goodDispatch() map[string]string {
@@ -330,6 +313,9 @@ touch "$OP_TEST_TMPDIR/registration-created"
 while :; do sleep 0.02; done
 `
 	}
+	if recipient != "" {
+		fixtures["tools/prod-operation-recipient"] = recipient + "\n"
+	}
 	if ageBin == "" {
 		// A stand-in that records its arguments and wraps stdin in base64, so the
 		// test can prove what was encrypted without a real key.
@@ -349,7 +335,7 @@ while :; do sleep 0.02; done
 		"RUNNER_TEMP=" + filepath.Join(root, "tools"), "OP_TEST_TMPDIR=" + root,
 		fmt.Sprintf("OP_TEST_HELPER_EXIT=%d", helperExit), fmt.Sprintf("OP_TEST_PROGRAM_EXIT=%d", programExit),
 		"KUBE_CONFIG=synthetic-config", "HCLOUD_TOKEN=synthetic-token", "KEEP_HCLOUD_TOKEN=" + keep,
-		"PROD_OPERATION_ARGS=" + args, "PROD_OPERATION_RECIPIENT=" + recipient,
+		"PROD_OPERATION_ARGS=" + args,
 		// The runner sets these; the program must not see them.
 		"GITHUB_STEP_SUMMARY=" + filepath.Join(root, "summary"), "GITHUB_OUTPUT=" + filepath.Join(root, "output"),
 		"GITHUB_ENV=" + filepath.Join(root, "env"), "GITHUB_PATH=" + filepath.Join(root, "path"),
