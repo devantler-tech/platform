@@ -3,8 +3,6 @@
 set +x
 set -euo pipefail
 umask 077
-# shellcheck source=scripts/rehearsal-session-handoff.shlib
-source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/rehearsal-session-handoff.shlib"
 
 fail() {
   printf 'PORTAL_REHEARSAL_HANDOFF=UNVERIFIED stage=%s\n' "$1" >&2
@@ -25,6 +23,10 @@ mode=$1
 # GitHub App installation tokens can be opaque or use the stateless format.
 # REST authenticates the unchanged value. Refuse non-token header characters.
 [[ ${GH_TOKEN:-} =~ ^ghs_[A-Za-z0-9._-]{36,}$ && ${#GH_TOKEN} -le 1024 ]] || fail broker-token
+script_dir=${BASH_SOURCE[0]%/*}
+[[ $script_dir != "${BASH_SOURCE[0]}" ]] || script_dir=.
+# shellcheck source=scripts/rehearsal-session-handoff.shlib
+source "$script_dir/rehearsal-session-handoff.shlib"
 unset GH_DEBUG GH_HOST GH_ENTERPRISE_HOST GH_ENTERPRISE_TOKEN CURL_HOME CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR
 export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_PAGER=cat
 
