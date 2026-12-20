@@ -1,0 +1,72 @@
+name: Qualify Talos machine configuration validation on Arm64
+on:
+  push:
+    branches:
+      - codex/prove-platform-talos-arm64-8050
+permissions:
+  contents: read
+jobs:
+  qualify:
+    name: "\U0001F9EA Validate Talos Machine Config"
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read # checkout repository
+    steps:
+      - name: "\U0001F4D1 Checkout"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ⚙️ Setup talosctl
+        env:
+          # Download through the authenticated asset API first (#5942).
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          # Verify the pinned archive used by the x64 production jobs as well.
+          .github/scripts/setup-talosctl.sh --verify-amd64
+          .github/scripts/setup-talosctl.sh
+      - name: ⚙️ Setup Go for version compatibility validation
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: ✅ Validate Kubernetes against the pinned Talos release
+        run: |
+          go test ./scripts/validate-talos-kubernetes-compatibility
+          go run ./scripts/validate-talos-kubernetes-compatibility ksail.prod.yaml
+      - name: "\U0001F6E1️ Validate the Talos AppArmor LSM contract"
+        run: |
+          shellcheck scripts/tests/test-talos-apparmor-lsm.sh scripts/tests/test-talos-apparmor-lsm-regressions.sh
+          bash scripts/tests/test-talos-apparmor-lsm-regressions.sh
+      - name: ⏱️ Validate the Talos drain budget
+        run: |
+          shellcheck scripts/tests/test-talos-drain-budget.sh
+          bash scripts/tests/test-talos-drain-budget.sh
+      - name: "\U0001F9F1 Validate Talos Image Factory schematic registration"
+        run: |
+          shellcheck scripts/register-talos-factory-schematic.sh scripts/tests/test-talos-factory-schematic-registration.sh
+          bash scripts/tests/test-talos-factory-schematic-registration.sh
+      - name: "\U0001F9FE Validate Talos boot-image readback"
+        run: |
+          shellcheck scripts/verify-talos-schematic-readback.sh scripts/tests/test-talos-schematic-readback.sh
+          bash scripts/tests/test-talos-schematic-readback.sh
+      - name: "\U0001F9FE Validate kubelet settings readback"
+        run: |
+          shellcheck scripts/verify-kubelet-config-readback.sh scripts/tests/test-kubelet-config-readback.sh
+          bash scripts/tests/test-kubelet-config-readback.sh
+      - name: ⚙️ Setup the production KSail release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          KSAIL_VERSION=$(go run ./scripts/validate-ksail-pins)
+          export KSAIL_VERSION
+          .github/scripts/setup-ksail.sh
+      - name: "\U0001F9F1 Prove Talos rendering and invalid-patch rejection"
+        run: |
+          shellcheck scripts/validate-talos-machine-configs.sh scripts/tests/test-talos-render-kernel-args.sh
+          bash scripts/tests/test-talos-render-kernel-args.sh
+      - name: Prove temporary storage layouts and read-only preview
+        run: |
+          shellcheck scripts/render-talos-storage-pool-layout.sh scripts/preview-prod-talos-pool-layout.sh scripts/tests/test-talos-storage-pool-preview.sh
+          bash scripts/tests/test-talos-storage-pool-preview.sh
+      - name: ✅ Render + validate patched machine configs
+        run: bash scripts/validate-talos-machine-configs.sh
