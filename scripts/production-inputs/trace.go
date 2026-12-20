@@ -27,6 +27,8 @@ var deployEntrypoints = []string{
 	".github/actions/deploy-prod",
 	"scripts/check-flux-orphaned-objects.sh",
 	"scripts/detach-flux-root-pull-secret.sh",
+	"scripts/dr-rebuild-flux.sh",
+	"scripts/dr-restore-stalwart.sh",
 	"scripts/dr-restore-umami.sh",
 	"scripts/guard-cilium-homogeneous-device-rollout.sh",
 	"scripts/guard-longhorn-ui-baseline-context.sh",
