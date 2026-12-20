@@ -201,35 +201,40 @@ func TestFluxBridgeRequiredResult(t *testing.T) {
 	if guard == nil || guard.If != "" || guard.Continue != nil ||
 		guard.Env["EVENT_NAME"] != "${{ github.event_name }}" ||
 		guard.Env["K8S_CHANGED"] != "${{ needs.changes.outputs.k8s }}" ||
-		guard.Env["BRIDGE_CHANGED"] != "${{ needs.changes.outputs.bridge_validation }}" {
+		guard.Env["BRIDGE_CHANGED"] != "${{ needs.changes.outputs.bridge_validation }}" ||
+		guard.Env["WORKLOAD_RESULT"] != "${{ needs.validate-rendered-workloads.result }}" {
 		t.Fatal("missing unconditional result guard or real selection bindings")
 	}
 	for _, selection := range []struct {
 		name, event, k8s, bridge string
-		want                     string
+		wantBridge, wantWorkload string
 	}{
-		{"manifests", "pull_request", "true", "false", "success"},
-		{"bridge-only", "pull_request", "false", "true", "success"},
-		{"both", "pull_request", "true", "true", "success"},
-		{"neither", "pull_request", "false", "false", "skipped"},
-		{"merge-group", "merge_group", "true", "true", "skipped"},
-		{"missing-manifests", "pull_request", "", "false", ""},
-		{"missing-bridge", "pull_request", "true", "", ""},
-		{"unknown-selection", "pull_request", "unknown", "true", ""},
-		{"unknown-event", "push", "true", "true", ""},
+		{"manifests", "pull_request", "true", "false", "success", "success"},
+		{"bridge-only", "pull_request", "false", "true", "success", "success"},
+		{"both", "pull_request", "true", "true", "success", "success"},
+		{"neither", "pull_request", "false", "false", "skipped", "skipped"},
+		{"merge-group", "merge_group", "true", "true", "skipped", "success"},
+		{"merge-group-no-manifests", "merge_group", "false", "false", "skipped", "success"},
+		{"missing-manifests", "pull_request", "", "false", "", ""},
+		{"missing-bridge", "pull_request", "true", "", "", ""},
+		{"unknown-selection", "pull_request", "unknown", "true", "", ""},
+		{"unknown-event", "push", "true", "true", "", ""},
 	} {
 		for _, result := range []string{"success", "failure", "cancelled", "skipped", "", "unknown"} {
-			t.Run(selection.name+"/"+result, func(t *testing.T) {
-				command := exec.Command("bash", "-e", "-o", "pipefail", "-c", guard.Run)
-				command.Env = append(os.Environ(), "EVENT_NAME="+selection.event,
-					"K8S_CHANGED="+selection.k8s, "BRIDGE_CHANGED="+selection.bridge,
-					"FLUX_BRIDGE_RESULT="+result)
-				output, err := command.CombinedOutput()
-				wantPass := selection.want != "" && result == selection.want
-				if (err == nil) != wantPass {
-					t.Fatalf("result %q admitted=%t, want=%t: %v\n%s", result, err == nil, wantPass, err, output)
-				}
-			})
+			for _, workload := range []string{"success", "failure", "cancelled", "skipped", "", "unknown"} {
+				t.Run(selection.name+"/"+result+"/"+workload, func(t *testing.T) {
+					command := exec.Command("bash", "-e", "-o", "pipefail", "-c", guard.Run)
+					command.Env = append(os.Environ(), "EVENT_NAME="+selection.event,
+						"K8S_CHANGED="+selection.k8s, "BRIDGE_CHANGED="+selection.bridge,
+						"FLUX_BRIDGE_RESULT="+result, "WORKLOAD_RESULT="+workload)
+					output, err := command.CombinedOutput()
+					wantPass := selection.wantBridge != "" && result == selection.wantBridge && workload == selection.wantWorkload
+					if (err == nil) != wantPass {
+						t.Fatalf("bridge=%q workloads=%q admitted=%t, want=%t: %v\n%s",
+							result, workload, err == nil, wantPass, err, output)
+					}
+				})
+			}
 		}
 	}
 }

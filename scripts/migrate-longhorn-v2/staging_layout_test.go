@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 	"testing"
 )
@@ -29,6 +30,69 @@ func TestStagingBudgetPreservesFullCopiesAndWorkingSpace(t *testing.T) {
 	s.volumes[0]["status"].(object)["actualSize"] = float64(61 << 30)
 	if err := verifyStagingBudget(s); err == nil {
 		t.Fatal("staging budget spent the physical free-space floor")
+	}
+}
+
+func TestReplacementBudgetCountsTheV2CopiesEachSurvivorHolds(t *testing.T) {
+	volume := func(engine string, sizeGiB, actualGiB uint64) object {
+		return object{
+			"spec":   object{"size": strconv.FormatUint(sizeGiB<<30, 10), "dataEngine": engine},
+			"status": object{"actualSize": float64(actualGiB << 30)},
+		}
+	}
+	// Shaped like the V2 pool after a member loss: each survivor holds 400 GiB
+	// reserved and 90 GiB written, beside V1 claims on the permanent workers.
+	s := inventory{}
+	for range 10 {
+		s.volumes = append(s.volumes, volume("v2", 40, 9))
+	}
+	for range 12 {
+		s.volumes = append(s.volumes, volume("v1", 10, 8))
+	}
+	if err := verifyReplacementBudget(s); err != nil {
+		t.Fatalf("replacement refused the copies every survivor already holds: %v", err)
+	}
+	if err := verifyStagingBudget(s); err == nil {
+		t.Fatal("the migration budget began over-provisioning")
+	}
+	r, _ := replacementFixture(t, temporaryActivationRecord{}, "autoscale-longhorn-v1-1", "autoscale-longhorn-v1-3")
+	plan := replacementPlan{selection: "temporary-v1-1", survivors: []temporaryV2Binding{{Selection: "temporary-v1-2", Name: "autoscale-longhorn-v1-2"}}}
+	if err := r.preparation(plan).capacityBudget(s); err != nil {
+		t.Fatalf("the replacement's preparation kept the migration budget: %v", err)
+	}
+	if prepared := r.preparation(plan); !prepared.staging || !prepared.preStaged {
+		t.Fatal("the replacement cannot accept a member its pool created with the staging layout")
+	}
+	if err := (temporaryPreparation{staging: true}).capacityBudget(s); err == nil {
+		t.Fatal("a staging preparation lost the migration budget")
+	}
+
+	// 404 GiB reserved crosses the 402 GiB over-provisioned limit.
+	grown := s
+	grown.volumes = append(slices.Clone(s.volumes), volume("v2", 4, 0))
+	if err := verifyReplacementBudget(grown); err == nil {
+		t.Fatal("replacement budget spent reserved logical headroom")
+	}
+	// 99 GiB written crosses the 98 GiB free-space floor.
+	written := s
+	written.volumes = slices.Clone(s.volumes)
+	written.volumes[0] = volume("v2", 40, 18)
+	if err := verifyReplacementBudget(written); err == nil {
+		t.Fatal("replacement budget spent the physical free-space floor")
+	}
+	// V1 data lives on other disks and never counts.
+	v1 := s
+	v1.volumes = slices.Clone(s.volumes)
+	v1.volumes[len(v1.volumes)-1] = volume("v1", 10, 100)
+	if err := verifyReplacementBudget(v1); err != nil {
+		t.Fatalf("V1 data counted against the replacement's disk: %v", err)
+	}
+	// Activation can leave every volume on V1: nothing to rebuild yet.
+	if err := verifyReplacementBudget(inventory{volumes: []object{volume("v1", 10, 1)}}); err != nil {
+		t.Fatalf("a V1-only pool was refused a replacement: %v", err)
+	}
+	if err := verifyReplacementBudget(inventory{}); err == nil {
+		t.Fatal("replacement budget passed without capacity evidence")
 	}
 }
 

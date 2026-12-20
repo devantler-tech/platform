@@ -290,29 +290,31 @@ func TestUTCWriteBudgetRefreshesAfterSlowPreflight(t *testing.T) {
 	}
 }
 
-func TestOutboxRejectsOverflowWithoutAcknowledgingObservation(t *testing.T) {
+func TestRouteOutboxShareRejectsOverflowWithoutAcknowledgingObservation(t *testing.T) {
 	dir := t.TempDir()
 	api := &fakeGitHub{fail: errAmbiguous}
 	p := engine(t, dir, api)
-	p.now = func() time.Time { return fixtureTime.Add(6 * time.Hour) }
-	for i := range 64 {
-		state := "firing"
+	state := func(i int) string {
 		if i%2 == 1 {
-			state = "healthy"
+			return "healthy"
 		}
-		err := p.run(context.Background(), ptr(eventAt(state, i)))
+		return "firing"
+	}
+	for i := range maxRoutePending {
+		err := p.run(context.Background(), ptr(eventAt(state(i), i)))
 		if !errors.Is(err, errAmbiguous) {
 			t.Fatal(err)
 		}
 	}
-	if err := p.run(context.Background(), ptr(eventAt("firing", 64))); !errors.Is(err, errFull) {
-		t.Fatal("unbounded outbox", err)
+	rejected := eventAt(state(maxRoutePending), maxRoutePending)
+	if err := p.run(context.Background(), &rejected); !errors.Is(err, errFull) {
+		t.Fatal("unbounded route outbox", err)
 	}
 	s, err := readJournal(p.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Pending) != 64 || s.Routes["cnpg-degraded"].ObservedAt.Equal(eventAt("firing", 64).ObservedAt) {
+	if len(s.Pending) != maxRoutePending || s.Routes["cnpg-degraded"].ObservedAt.Equal(rejected.ObservedAt) {
 		t.Fatal("rejected observation was acknowledged")
 	}
 }
