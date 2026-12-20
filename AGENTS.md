@@ -354,7 +354,6 @@ With the KSail Hetzner provider the cluster is cattle — rebuild it in place:
 
 ```bash
 export HCLOUD_TOKEN=...
-export WG_SERVER_PRIVATE_KEY=...
 export SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt
 ./scripts/run-ksail-prod.sh cluster update
 # Publish and reconcile the manifests through CD, which stages, signs,

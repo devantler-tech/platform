@@ -38,16 +38,17 @@
 # slice (#2363), because tainting a node that is merely unhealthy rather than
 # gone can corrupt data.
 #
-# REPEATS ARE DELIBERATE, as for cnpg-degraded-alert: a plain webhook has no
-# dedupe, so a strand still present on the next tick alerts again — a stranded
-# production volume should keep paging until someone force-detaches it.
+# REPORTS THROUGH ITS JOB RESULT (#4683): a strand fails the run, and a strand
+# still present on the next tick fails that run too, so the alert stays firing
+# until someone force-detaches it. The platform alert publisher reads this
+# CronJob's last run and opens or updates one GitHub issue; the details stay in
+# the in-cluster Job log.
 #
 # Lives in the observability namespace to reuse the allow-coroot
 # CiliumNetworkPolicy (endpointSelector: {}), which already permits
-# kube-apiserver, hooks.slack.com:443 and DNS egress. It does not depend on
-# Coroot itself. Delivery, secret handling and the silent-zero guards follow
-# cron-job-cnpg-degraded-alert.yaml line for line; see its comments for why each
-# is shaped the way it is.
+# kube-apiserver and DNS egress. It does not depend on Coroot itself. The
+# silent-zero guards follow cron-job-cnpg-degraded-alert.yaml; see its comments
+# for why each is shaped the way it is.
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -73,8 +74,8 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 0
-      # Headroom for pod scheduling + a handful of API reads + the L7 DNS proxy
-      # resolving hooks.slack.com + curl's retry budget, well below the */5 schedule.
+      # Headroom for pod scheduling + a handful of API reads, well below the */5
+      # schedule.
       activeDeadlineSeconds: 180
       template:
         metadata:
@@ -90,10 +91,8 @@ spec:
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
-            # fsGroup is what makes the mounted webhook readable at all: secret
-            # volume files are owned root:fsGroup, never uid:fsGroup, so an
-            # owner-only mode is unreadable by this container's non-root user and
-            # the CronJob would fail before its first API call.
+            # fsGroup gives this container's non-root user group access to the
+            # pod's volumes: the projected service-account token and /tmp.
             fsGroup: 65532
             # The two non-privilege C-0211 fields the cluster-wide
             # add-security-context mutation cannot supply here (observability is
@@ -119,26 +118,6 @@ spec:
                   set -eu
                   API=https://kubernetes.default.svc
                   SA=/var/run/secrets/kubernetes.io/serviceaccount
-
-                  # Read from the mounted Secret rather than an env var
-                  # (checkov CKV_K8S_35); see cnpg-degraded-alert for why.
-                  WEBHOOK_URL=$(cat /etc/stranded-volume-attach-alert/url)
-                  if [ "$(printf '%s' "$WEBHOOK_URL" | tr -d '[:cntrl:]')" != "$WEBHOOK_URL" ]; then
-                    echo "ERROR: webhook URL contains control characters" >&2
-                    exit 1
-                  fi
-                  # The payload carries the webhook token in its path, and the
-                  # network policy allows TCP/443 by port, not by scheme — an
-                  # `http://…:443` value would send it in the clear. Only an
-                  # https:// destination is delivered to; the placeholder below
-                  # is https too, so local/CI stays inert by the same rule.
-                  case "$WEBHOOK_URL" in
-                    https://*) ;;
-                    *)
-                      echo "ERROR: webhook URL must use https://" >&2
-                      exit 1
-                      ;;
-                  esac
 
                   now=$(date -u +%s)
                   # A literal newline for joining alert lines: command
@@ -258,26 +237,12 @@ spec:
 
                   echo "Stranded volume attach(es) detected:"
                   echo "$stranded"
-
-                  text=$(printf '*Stranded volume attach*\n\n%s\n\n_A pod has been unable to attach or mount its volume for more than %ss and is still not Ready. On hcloud this usually means the volume is still attached to a departed node in the Hetzner API: check `hcloud volume list` and detach it there. Left alone, this is the 2026-07-01 shape that wedged every merge-group deploy for nine hours (#2363)._' \
-                    "$stranded" "${STALL_SECONDS}")
-                  jq -n --arg t "$text" '{text: $t}' > /tmp/payload.json
-
-                  # Only the known placeholder host may skip delivery; every
-                  # other failure fails the Job (no `|| true`), and the URL
-                  # reaches curl on stdin, never in argv — as in cnpg-degraded-alert.
-                  case "$WEBHOOK_URL" in
-                    https://example.invalid/*)
-                      echo "No Slack webhook configured; alert not delivered."
-                      exit 0
-                      ;;
-                  esac
-                  printf 'url = %s\n' "$WEBHOOK_URL" |
-                    curl -sf --max-time 15 \
-                      --retry 3 --retry-delay 2 --retry-all-errors --retry-connrefused \
-                      -H 'Content-Type: application/json' \
-                      --data @/tmp/payload.json \
-                      --config -
+                  # A finding fails the Job (#4683). The platform alert publisher
+                  # reads this CronJob's last run and opens or updates one GitHub
+                  # issue with a fixed public message. The details above stay in
+                  # this in-cluster Job log.
+                  echo "ALERT_STATE=firing"
+                  exit 1
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -291,12 +256,9 @@ spec:
                     - ALL
               volumeMounts:
                 # readOnlyRootFilesystem: true, so give the script a writable
-                # scratch dir for the API responses and the webhook payload.
+                # scratch dir for the API responses.
                 - name: tmp
                   mountPath: /tmp
-                - name: webhook
-                  mountPath: /etc/stranded-volume-attach-alert
-                  readOnly: true
               resources:
                 requests:
                   cpu: 5m
@@ -309,9 +271,3 @@ spec:
           volumes:
             - name: tmp
               emptyDir: {}
-            # 288 is 0440 (decimal on purpose — see cnpg-degraded-alert): readable
-            # by root and by the pod's fsGroup, never by anything else in the pod.
-            - name: webhook
-              secret:
-                secretName: stranded-volume-attach-alert-webhook
-                defaultMode: 288

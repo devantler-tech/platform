@@ -20,8 +20,8 @@ resources:
   # an entry reactivates any dismissal previously managed by platform#3812.
   - config-map-risk-acceptances.yaml
   - cron-job-risk-acceptance-reconciler.yaml
-  # Prod-only: turns the crossplane-sync-exporter's series into a Slack
-  # notification via Alertmanager, which nothing else consumes. See the file
+  # Prod-only: turns the crossplane-sync-exporter's series into Alertmanager
+  # alerts, which the platform alert publisher reads into a GitHub issue. See the file
   # header for why this is a CronJob rather than a PrometheusRule.
   - cron-job-crossplane-sync-alerter.yaml
   - service-account-crossplane-sync-alerter.yaml
