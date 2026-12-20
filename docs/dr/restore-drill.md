@@ -2,12 +2,12 @@
 
 ## Stage rebuild preflight
 
-Dispatch **Stage Rebuild Preflight** from protected `main`. The default
-`identity` mode obtains a short-lived R2 credential through GitHub workload
-identity and uses it to read the rehearsal prefix.
+Dispatch **Stage Rebuild Preflight** from protected `main` to verify R2
+access. It obtains a short-lived R2 credential through GitHub workload identity
+and uses it to read the rehearsal prefix.
 
-Run `mode=infrastructure` once the Stage project inventory is clear. The
-workflow provisions one Talos control plane and three workers using the Stage
+Dispatch **Stage Infrastructure Rehearsal** once the Stage project inventory is
+clear. The workflow provisions one Talos control plane and three workers in the Stage
 environment. It installs the pinned Flux and storage controllers and verifies
 that each worker has a distinct, schedulable encrypted Longhorn V2 disk.
 The `stage-infrastructure` artifact records the source commit, cluster identity,

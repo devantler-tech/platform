@@ -7,7 +7,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 
 export GITHUB_ACTIONS=true GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REPOSITORY=devantler-tech/platform
 export GITHUB_REF=refs/heads/main GITHUB_REF_PROTECTED=true GITHUB_RUN_ATTEMPT=1 GITHUB_ACTOR_ID=26203420
-export GITHUB_WORKFLOW_REF=devantler-tech/platform/.github/workflows/rehearse-stage-rebuild.yaml@refs/heads/main
+export GITHUB_WORKFLOW_REF=devantler-tech/platform/.github/workflows/rehearse-stage-infrastructure.yaml@refs/heads/main
 export RUNNER_ENVIRONMENT=github-hosted GITHUB_RUN_ID=12345678 RUNNER_TEMP="$scratch"
 export GITHUB_OUTPUT="$scratch/outputs" HCLOUD_TOKEN=offline-test
 export STAGE_NAME=stage-recovery-12345678-1-fresh
