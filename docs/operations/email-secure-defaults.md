@@ -369,6 +369,12 @@ bootstrap shutdown. Retirement uses the verified promotion ticket and fails
 the Job if bootstrap cannot confirm retirement. Remove the maintenance Job and
 confirm that the store is released before resuming the serving workload.
 
+Deploy a signed bootstrap image with both credential rotation modes before
+starting the first rotation. Staging checks both modes on the serving image
+before pausing mail, using a local container without mounted data or network
+access. Retirement checks its own mode on the image serving mail at that
+time.
+
 The protected launcher uses `scripts/fence-agent-mail-rotation.sh` with the
 recorded run, source revision, workload and storage UIDs, and suspended Job UID.
 Install the admission policy and binding produced by `render` before `pause`.

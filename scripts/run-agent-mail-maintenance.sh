@@ -162,11 +162,9 @@ if [[ "$phase" == stage ]]; then
   fi
   [[ "$custody_result" == NEW ]] || refuse
   file=agent-rotation-request.json
-  option=--agent-rotation-staging-dir
   jq -ce '{rotation,predecessor}' "$workspace/agent-rotation-approval.json" >"$workspace/$file" || refuse
 else
   file=agent-rotation-retirement.json
-  option=--agent-rotation-retirement-dir
   cp -- "$workspace/approval.json" "$workspace/agent-rotation-promotion.json" || refuse
   vault_token email-agent-rotation-retire-read retirement.jwt || refuse
   "$scripts/read-agent-mail-retirement.sh" "$vault_origin" "$workspace/retirement.jwt" "$workspace" "$verifier" || refuse
@@ -184,14 +182,24 @@ timeout 30s cosign verify \
   --certificate-identity https://github.com/devantler-tech/platform/.github/workflows/publish-private-mail-bootstrap.yaml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com "$image" >/dev/null 2>&1 || refuse
 timeout 90s docker pull "$image" >"$workspace/pull.log" 2>&1 || refuse
+stage=worker-capabilities
+# Start a rotation only when the serving image supports both steps.
 # A supported mode reaches input validation with no mounted data or network.
-capability_exit=0
-timeout 15s docker run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --entrypoint /usr/local/bin/private-mail-bootstrap "$image" bootstrap --input-dir=/dev/null "$option=/run/agent-rotation" \
-  >"$workspace/capability.log" 2>&1 || capability_exit=$?
-[[ "$capability_exit" == 2 ]] || refuse
-grep -Fxq 'Email bootstrap failed; serving must remain stopped. email configuration is incomplete or invalid' \
-  "$workspace/capability.log" || refuse
+capability_options=(--agent-rotation-retirement-dir)
+if [[ "$phase" == stage ]]; then
+  capability_options+=(--agent-rotation-staging-dir)
+fi
+for option in "${capability_options[@]}"; do
+  capability_exit=0
+  capability_log="$workspace/capability-${option#--agent-rotation-}.log"
+  timeout 15s docker run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --entrypoint /usr/local/bin/private-mail-bootstrap "$image" bootstrap --input-dir=/dev/null "$option=/run/agent-rotation" \
+    >"$capability_log" 2>&1 || capability_exit=$?
+  [[ "$capability_exit" == 2 ]] || refuse
+  grep -Fxq 'Email bootstrap failed; serving must remain stopped. email configuration is incomplete or invalid' \
+    "$capability_log" || refuse
+done
+stage=worker-plan
 "$scripts/render-agent-mail-rotation-job.sh" "$phase" "$run" "$rotation" "$image" "$claim" \
   <"$workspace/serving.json" >"$workspace/job-render.json" || refuse
 jq -ce --arg owner "$owner" --arg key "$owner_key" '
