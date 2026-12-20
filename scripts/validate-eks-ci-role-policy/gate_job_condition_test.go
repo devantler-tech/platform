@@ -33,7 +33,8 @@ var reviewedGateJobConditions = map[string]string{
 	"ci.yaml/heal-prod-on-failure": "always() && github.event_name == 'merge_group' && " +
 		"needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false' && needs.deploy-prod.outputs.stopped_before_production != 'true' && " +
 		"(needs.deploy-prod.result == 'failure' || " +
-		"(needs.deploy-prod.result == 'cancelled' && (needs.classify-cancelled-deploy.result != 'success' || " +
+		"(needs.deploy-prod.result == 'cancelled' && (github.run_attempt != 1 || " +
+		"needs.classify-cancelled-deploy.result != 'success' || " +
 		"needs.classify-cancelled-deploy.outputs.never_started != 'true')) || (needs.deploy-prod.result == 'success' && " +
 		"needs.merge-group-queue-membership.outputs.evicted == 'true'))",
 	"ci.yaml/validate-eks-authorization": "needs.changes.outputs.k8s == 'true' && " +

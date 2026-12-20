@@ -52,8 +52,9 @@ jobs:
           EVICTED_GROUP_CREATED_AT: ${{ github.event.merge_group.head_commit.timestamp }}
         run: scripts/merge-group-evicted.sh
 
+` + cancellationReceiptFixture + `
   heal-prod-on-failure:
-    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership, classify-cancelled-deploy]
+` + healDependencies + `
     concurrency:
       group: prod-deploy
       cancel-in-progress: false
@@ -65,7 +66,8 @@ jobs:
       needs.deploy-prod.outputs.stopped_before_production != 'true' &&
       (needs.deploy-prod.result == 'failure' ||
        (needs.deploy-prod.result == 'cancelled' &&
-        (needs.classify-cancelled-deploy.result != 'success' ||
+        (github.run_attempt != 1 ||
+         needs.classify-cancelled-deploy.result != 'success' ||
          needs.classify-cancelled-deploy.outputs.never_started != 'true')) ||
        (needs.deploy-prod.result == 'success' &&
         needs.merge-group-queue-membership.outputs.evicted == 'true'))
@@ -78,23 +80,27 @@ jobs:
         with:
           sops-age-key: placeholder
 ` + orphanCheckStep + `
-  classify-cancelled-deploy:
+  required-checks:
+    runs-on: ubuntu-latest
+`
+
+const healDependencies = "    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership, classify-cancelled-deploy]"
+
+const cancellationReceiptFixture = `  classify-cancelled-deploy:
     needs: [changes, deploy-prod]
-    if: >-
-      always() &&
-      github.event_name == 'merge_group' &&
-      github.run_attempt == '1' &&
-      needs.changes.outputs.k8s == 'true' &&
-      needs.changes.outputs.production != 'false' &&
-      needs.deploy-prod.outputs.stopped_before_production != 'true' &&
-      needs.deploy-prod.result == 'cancelled'
+    if: ` + expectedCancellationCondition + `
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
     permissions:
       actions: read
     outputs:
       never_started: ${{ steps.receipt.outputs.never_started }}
-
-  required-checks:
-    runs-on: ubuntu-latest
+    steps:
+      - id: receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: read-fixture
 `
 
 // recoveryBaselineStep records the checked-out commit before the recovery deploy.
@@ -125,13 +131,12 @@ const orphanCheckStep = `      - name: verify nothing outlived the failed deploy
 // TestValidateWorkflowContractAcceptsFailClosedHealJob keeps the complete recovery path valid.
 func TestHealDependenciesUseYAMLSemantics(t *testing.T) {
 	t.Parallel()
-	const before = "    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership, classify-cancelled-deploy]"
 	for _, needs := range []string{
 		"    needs:\n      [\n        changes,\n        deploy-prod,\n        validate-publication-contract,\n        merge-group-queue-membership,\n        classify-cancelled-deploy,\n      ]",
 		"    needs:\n      - changes\n      - deploy-prod\n      - validate-publication-contract\n      - merge-group-queue-membership\n      - classify-cancelled-deploy",
-		"    needs: [merge-group-queue-membership, classify-cancelled-deploy, validate-publication-contract, deploy-prod, changes]",
+		"    needs: [classify-cancelled-deploy, merge-group-queue-membership, validate-publication-contract, deploy-prod, changes]",
 	} {
-		candidate := strings.Replace(validWorkflow, before, needs, 1)
+		candidate := strings.Replace(validWorkflow, healDependencies, needs, 1)
 		if candidate == validWorkflow {
 			t.Fatal("dependency fixture changed nothing")
 		}
@@ -140,11 +145,11 @@ func TestHealDependenciesUseYAMLSemantics(t *testing.T) {
 		}
 	}
 	for _, needs := range []string{
-		"    needs: [changes, deploy-prod, validate-publication-contract, validate-publication-contract, classify-cancelled-deploy]",
-		"    needs: [changes, deploy-prod, validate-publication-contract, unrelated-job, classify-cancelled-deploy]",
-		"    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership]",
+		"    needs: [changes, deploy-prod, validate-publication-contract, validate-publication-contract]",
+		"    needs: [changes, deploy-prod, validate-publication-contract, unrelated-job]",
+		"    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership, extra-job]",
 	} {
-		candidate := strings.Replace(validWorkflow, before, needs, 1)
+		candidate := strings.Replace(validWorkflow, healDependencies, needs, 1)
 		if err := validateWorkflowContract(candidate); err == nil || !strings.Contains(err.Error(), "missing deploy dependencies") {
 			t.Fatalf("invalid dependencies %q: error = %v, want missing deploy dependencies", needs, err)
 		}
@@ -153,13 +158,12 @@ func TestHealDependenciesUseYAMLSemantics(t *testing.T) {
 
 func TestHealDependenciesReportInvalidYAML(t *testing.T) {
 	t.Parallel()
-	const before = "    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership, classify-cancelled-deploy]"
 	for _, needs := range []string{
 		"    needs: {changes: deploy-prod}",
-		before + "\n    needs: []",
+		healDependencies + "\n    needs: []",
 		"\tneeds: []",
 	} {
-		candidate := strings.Replace(validWorkflow, before, needs, 1)
+		candidate := strings.Replace(validWorkflow, healDependencies, needs, 1)
 		if candidate == validWorkflow {
 			t.Fatal("malformed dependency fixture changed nothing")
 		}
@@ -319,7 +323,7 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 		},
 		{
 			name:        "missing deploy dependencies",
-			old:         "    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership, classify-cancelled-deploy]",
+			old:         healDependencies,
 			replacement: "    needs: [changes]",
 			wantError:   "missing deploy dependencies",
 		},
@@ -435,21 +439,9 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 		},
 		{
 			name:        "condition drops cancellation",
-			old:         "needs.deploy-prod.result == 'cancelled'",
-			replacement: "needs.deploy-prod.result == 'failure'",
+			old:         "(needs.deploy-prod.result == 'cancelled' &&",
+			replacement: "(needs.deploy-prod.result == 'failure' &&",
 			wantError:   "must cover exactly failed, cancelled, and evicted-after-success deploys",
-		},
-		{
-			name:        "condition trusts an unsuccessful classifier",
-			old:         "needs.classify-cancelled-deploy.result != 'success' ||\n         ",
-			replacement: "",
-			wantError:   "must cover exactly failed, cancelled, and evicted-after-success deploys",
-		},
-		{
-			name:        "classifier takes the production lock",
-			old:         "  classify-cancelled-deploy:\n",
-			replacement: "  classify-cancelled-deploy:\n    concurrency: prod-deploy\n",
-			wantError:   "must read Actions outside the production lock and environment",
 		},
 		{
 			name: "deploy job does not reach the deploy composite",

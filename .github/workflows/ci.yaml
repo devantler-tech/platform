@@ -183,7 +183,7 @@ jobs:
 
   changes:
     name: 🔍 Detect Changes
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
       pull-requests: read # detect changed files
@@ -4559,75 +4559,56 @@ jobs:
         run: scripts/merge-group-evicted.sh
 
   classify-cancelled-deploy:
-    name: 🧾 Check whether the cancelled deploy ever started
+    name: 🧾 Check if the cancelled deploy ever started
     needs: [changes, deploy-prod]
     if: >-
       always() &&
       github.event_name == 'merge_group' &&
-      github.run_attempt == '1' &&
+      github.run_attempt == 1 &&
       needs.changes.outputs.k8s == 'true' &&
       needs.changes.outputs.production != 'false' &&
-      needs.deploy-prod.outputs.stopped_before_production != 'true' &&
       needs.deploy-prod.result == 'cancelled'
-    runs-on: ubuntu-latest
+    # This read must be able to run while the production lane is held.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 2
     permissions:
       actions: read
     outputs:
       never_started: ${{ steps.receipt.outputs.never_started }}
     steps:
-      - name: 🧾 Verify the cancelled deploy job record
+      - name: 🧾 Read the deployment's GitHub job record
         id: receipt
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # A previous attempt could have reached production. Job start timestamps
-          # can exist even when Actions never assigned a runner.
-          [[ "$GITHUB_RUN_ATTEMPT" == '1' ]] || exit 0
-          actions="repos/${GITHUB_REPOSITORY}/actions"
-          jobs="$actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
-          proof="$(cat <<'JQ'
-          # A job cancelled before evaluation can retain the literal name expression.
-          def deploy_job:
-            .name == "🚀 Deploy to Prod" or
-            .name == "needs.changes.outputs.production == 'false' && '🚀 Nothing to deploy to Prod' || '🚀 Deploy to Prod'";
-          def unassigned:
-            has("runner_id") and (.runner_id == null or .runner_id == 0) and
-            has("runner_name") and (.runner_name == null or .runner_name == "") and
-            has("runner_group_id") and (.runner_group_id == null or .runner_group_id == 0) and
-            has("runner_group_name") and (.runner_group_name == null or .runner_group_name == "");
-          def never_started:
-            deploy_job and
-            .run_id == $run and .run_attempt == 1 and .head_sha == $sha and
-            .status == "completed" and .conclusion == "cancelled" and
-            (.completed_at | type == "string" and length > 0) and
-            unassigned and .steps == [];
-          JQ
-          )"
-          if ! receipt="$(gh api --paginate --slurp "$jobs?per_page=100" |
-            jq -ce --argjson run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" "$proof"'
-              select(length > 0 and all(.[]; (.jobs | type == "array")))
-              | (map(.jobs) | add) as $jobs
-              | select(all(.[]; .total_count == ($jobs | length)))
-              | [$jobs[] | select(deploy_job)]
-              | select(length == 1)
-              | .[0] | select(never_started and (.id | type == "number" and . > 0 and floor == .))
-              | {id, completed_at}
-            ')"; then
-            echo 'No conclusive pre-start cancellation record; keep production recovery eligible.'
-            exit 0
-          fi
-
-          # Confirm the exact job independently of the paginated listing. Any
-          # incomplete or disagreeing record leaves recovery eligible.
-          job_id="$(jq -er '.id' <<<"$receipt")"
-          if gh api "$actions/jobs/$job_id" |
-            jq -e --argjson run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" --argjson receipt "$receipt" \
-              "$proof"'never_started and ({id, completed_at} == $receipt)' >/dev/null; then
-            printf 'never_started=true\n' >>"$GITHUB_OUTPUT"
+          jobs="$(timeout 20s gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100")"
+          # A partial page, ambiguous job or missing field cannot certify a skip.
+          # GitHub records started_at even when a queued job never gets a runner.
+          # It can also return the literal name expression for an unevaluated job.
+          job_id="$(jq --slurp --raw-output \
+            --arg sha "${GITHUB_SHA}" --argjson run "${GITHUB_RUN_ID}" \
+            --argjson attempt "${GITHUB_RUN_ATTEMPT}" \
+            --arg unresolved_name "needs.changes.outputs.production == 'false' && '🚀 Nothing to deploy to Prod' || '🚀 Deploy to Prod'" '
+              select(length == 1) | .[0]
+              | select((.jobs | type) == "array" and (.jobs | length) == .total_count)
+              | [.jobs[] | select(.name == "🚀 Deploy to Prod" or .name == $unresolved_name)]
+              | select(length == 1) | .[0]
+              | select(.run_id == $run and .run_attempt == $attempt and .head_sha == $sha
+                  and .status == "completed" and .conclusion == "cancelled"
+                  and has("runner_id") and (.runner_id == 0 or .runner_id == null)
+                  and has("runner_name") and (.runner_name == "" or .runner_name == null)
+                  and has("runner_group_id") and (.runner_group_id == 0 or .runner_group_id == null)
+                  and has("runner_group_name") and (.runner_group_name == "" or .runner_group_name == null)
+                  and (.steps | type) == "array" and (.steps | length) == 0
+                  and (.id | type) == "number" and .id > 0)
+              | .id' <<<"${jobs}")"
+          if [[ -n "${job_id}" ]]; then
+            printf 'GitHub job %s was cancelled before it received a runner.\n' "${job_id}"
+            printf 'never_started=true\n' >>"${GITHUB_OUTPUT}"
           else
-            echo 'The job record did not confirm pre-start cancellation; keep production recovery eligible.'
+            printf 'GitHub did not prove the cancelled deployment never started.\n'
           fi
 
   heal-prod-on-failure:
@@ -4659,9 +4640,9 @@ jobs:
     # decides that case. It does NOT fire when the queue preflight refused the
     # entry before the composite ran: production was never touched, so a
     # restore deploy would only hold the lock and a runner (#4937). A cancelled
-    # first attempt with verified no-runner and no-step records also does not
-    # need the lock (#7779). A change with no production input publishes nothing.
-    # Missing or ambiguous evidence keeps recovery eligible.
+    # first attempt stays idle only when GitHub proves it never received a runner
+    # (#6464). Empty, failed or missing evidence still triggers the heal. A change
+    # that alters no production input also has nothing to restore.
     if: >-
       always() &&
       github.event_name == 'merge_group' &&
@@ -4670,7 +4651,8 @@ jobs:
       needs.deploy-prod.outputs.stopped_before_production != 'true' &&
       (needs.deploy-prod.result == 'failure' ||
        (needs.deploy-prod.result == 'cancelled' &&
-        (needs.classify-cancelled-deploy.result != 'success' ||
+        (github.run_attempt != 1 ||
+         needs.classify-cancelled-deploy.result != 'success' ||
          needs.classify-cancelled-deploy.outputs.never_started != 'true')) ||
        (needs.deploy-prod.result == 'success' &&
         needs.merge-group-queue-membership.outputs.evicted == 'true'))

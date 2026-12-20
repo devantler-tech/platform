@@ -41,16 +41,18 @@ A missing or failed read is UNKNOWN, and enqueueing is a production-deploying wr
 **Safe cancellation:** once a merge-group `deploy-prod` job enters the shared deploy composite, it
 may already have pushed the speculative ref to the mutable `latest` tag. Use only a normal workflow
 cancellation; the `always()` heal job treats the cancelled deploy as unsuccessful and restores the
-current tip of `main` after the production lock is released. Never force-cancel this workflow:
+current tip of `main` after the production lock is released. Never force-cancel this workflow.
 GitHub's force-cancel endpoint bypasses conditions such as `always()` and can strand the speculative
 artifact. If a legacy/cancelled run did not execute `🩹 Heal Prod`, dispatch `CD` on `main` and
 verify that deployment before treating the production lane as clean.
-Heal Prod skips a deploy when its first attempt reports that the queue preflight refused the entry
-before the shared deploy ran. For a cancelled first attempt, a separate read-only job can also
-prove that the matching deploy never received a runner or ran a step. It checks both the exact
-attempt's job listing and the job's own record before recovery can take the production lock.
-Missing or conflicting records preserve recovery, as do cancellations on reruns, since a prior
-attempt may have changed production.
+
+On a first attempt, the heal stays idle when the deploy reports that the queue preflight refused
+the entry before the shared composite started. For a cancelled first attempt, a separate read-only
+job can prove the same by finding the exact deployment in GitHub's complete job list for that run
+and attempt. The record must show a cancelled job with no steps and consistent evidence that
+neither a runner nor a runner group was assigned. The read uses no production lock. Missing or
+conflicting evidence leaves recovery eligible. A rerun also stays
+eligible because its first attempt may have changed production.
 
 **Never hold production with an approval on the `prod` environment.** Every production job takes the
 `prod-deploy` lock before it waits for approval, so one unapproved job wedges the whole lane: stale

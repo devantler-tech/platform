@@ -1,13 +1,11 @@
 // Command validate-merge-group-heal checks that the prod-healing job in a
 // workflow can still do its job.
 //
-// The heal job restores main after a merge-group deploy fails, and it needs
-// five things to be true to work at all: it must fire on a failed or cancelled
+// The heal job restores main after a merge-group deploy fails. It must fire on a failed or cancelled
 // merge-group deploy that actually touched k8s, or on a successful one whose
 // PR had already left the queue (#3091), and on nothing else — not even a
 // failed deploy whose queue preflight refused the entry before production was
-// touched, which a pinned outcome step reports (#4937), or a cancelled first
-// attempt proven never to have started (#7779); it must
+// touched, which a pinned outcome step reports (#4937); it must
 // hold the shared prod-deploy lock; that lock must not be preemptible, or the
 // heal is cancelled by the next deploy midway through; it must check out
 // main, or it restores the wrong revision; it must re-deploy through the
@@ -24,7 +22,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -37,15 +37,10 @@ const expectedHealCondition = "always() && " +
 	"needs.deploy-prod.outputs.stopped_before_production != 'true' && " +
 	"(needs.deploy-prod.result == 'failure' || " +
 	"(needs.deploy-prod.result == 'cancelled' && " +
-	"(needs.classify-cancelled-deploy.result != 'success' || " +
+	"(github.run_attempt != 1 || needs.classify-cancelled-deploy.result != 'success' || " +
 	"needs.classify-cancelled-deploy.outputs.never_started != 'true')) || " +
 	"(needs.deploy-prod.result == 'success' && " +
 	"needs.merge-group-queue-membership.outputs.evicted == 'true'))"
-
-const expectedClassificationCondition = "always() && " +
-	"github.event_name == 'merge_group' && github.run_attempt == '1' && " +
-	"needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false' && " +
-	"needs.deploy-prod.outputs.stopped_before_production != 'true' && needs.deploy-prod.result == 'cancelled'"
 
 // The shared composite both prod-deploy paths call.
 const deployCompositePath = "./.github/actions/deploy-prod"
@@ -135,7 +130,7 @@ func validateWorkflowContract(workflow string) error {
 	if err := validateMembershipJob(workflow); err != nil {
 		return err
 	}
-	if err := validateCancellationClassifier(workflow); err != nil {
+	if err := validateCancellationJob(workflow); err != nil {
 		return err
 	}
 
@@ -157,36 +152,56 @@ func validateWorkflowContract(workflow string) error {
 	return validateOrphanCheck(healJob)
 }
 
-// Recovery may skip the production lock only on a successful, read-only
-// classification of the first cancelled attempt. Keep the classifier outside
-// the production environment and concurrency group so it cannot block deploys.
-func validateCancellationClassifier(workflow string) error {
-	job, ok := extractJob(workflow, "classify-cancelled-deploy")
+const cancellationJobKey = "classify-cancelled-deploy"
+
+const expectedCancellationCondition = "always() && github.event_name == 'merge_group' && " +
+	"github.run_attempt == 1 && needs.changes.outputs.k8s == 'true' && " +
+	"needs.changes.outputs.production != 'false' && needs.deploy-prod.result == 'cancelled'"
+
+// Reject keys such as environment, concurrency, and continue-on-error. The
+// receipt job must be isolated from production credentials and the shared lock.
+type cancellationReceiptJob struct {
+	Name        string            `yaml:"name"`
+	Needs       []string          `yaml:"needs"`
+	If          string            `yaml:"if"`
+	RunsOn      string            `yaml:"runs-on"`
+	Timeout     int               `yaml:"timeout-minutes"`
+	Permissions map[string]string `yaml:"permissions"`
+	Outputs     map[string]string `yaml:"outputs"`
+	Steps       []struct {
+		Name  string            `yaml:"name"`
+		ID    string            `yaml:"id"`
+		Shell string            `yaml:"shell"`
+		Env   map[string]string `yaml:"env"`
+		Run   string            `yaml:"run"`
+	} `yaml:"steps"`
+}
+
+func validateCancellationJob(workflow string) error {
+	job, ok := extractJob(workflow, cancellationJobKey)
 	if !ok {
-		return errors.New("missing classify-cancelled-deploy job")
+		return errors.New("missing cancellation receipt job")
 	}
-	var parsed struct {
-		Needs       []string          `yaml:"needs"`
-		If          string            `yaml:"if"`
-		Permissions map[string]string `yaml:"permissions"`
-		Outputs     map[string]string `yaml:"outputs"`
+	var parsed cancellationReceiptJob
+	decoder := yaml.NewDecoder(strings.NewReader(job))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&parsed); err != nil {
+		return fmt.Errorf("cancellation receipt must use an isolated read-only job: %w", err)
 	}
-	if err := yaml.Unmarshal([]byte(job), &parsed); err != nil {
-		return fmt.Errorf("cancelled-deploy classifier has invalid YAML: %w", err)
+	if !slices.Equal(parsed.Needs, []string{"changes", "deploy-prod"}) ||
+		strings.Join(strings.Fields(parsed.If), " ") != expectedCancellationCondition ||
+		parsed.RunsOn != "ubuntu-24.04-arm" || parsed.Timeout != 2 ||
+		!maps.Equal(parsed.Permissions, map[string]string{"actions": "read"}) {
+		return errors.New("cancellation receipt must run a bounded job with Actions read access after the first cancelled deploy")
 	}
-	if len(parsed.Needs) != 2 || !((parsed.Needs[0] == "changes" && parsed.Needs[1] == "deploy-prod") ||
-		(parsed.Needs[1] == "changes" && parsed.Needs[0] == "deploy-prod")) {
-		return errors.New("cancelled-deploy classifier needs changes and deploy-prod")
+	if !maps.Equal(parsed.Outputs, map[string]string{"never_started": "${{ steps.receipt.outputs.never_started }}"}) ||
+		len(parsed.Steps) != 1 {
+		return errors.New("cancellation receipt must come from the single receipt step")
 	}
-	if strings.Join(strings.Fields(parsed.If), " ") != expectedClassificationCondition {
-		return errors.New("cancelled-deploy classifier must cover only the first cancelled production attempt")
-	}
-	if hasKey(job, "environment") || hasKey(job, "concurrency") ||
-		len(parsed.Permissions) != 1 || parsed.Permissions["actions"] != "read" {
-		return errors.New("cancelled-deploy classifier must read Actions outside the production lock and environment")
-	}
-	if len(parsed.Outputs) != 1 || parsed.Outputs["never_started"] != "${{ steps.receipt.outputs.never_started }}" {
-		return errors.New("cancelled-deploy classifier must export the verified receipt")
+	step := parsed.Steps[0]
+	if step.ID != "receipt" || step.Shell != "bash" || strings.TrimSpace(step.Run) == "" ||
+		!maps.Equal(step.Env, map[string]string{"GH_TOKEN": "${{ github.token }}"}) {
+		return errors.New("cancellation receipt step must run in Bash with only the Actions token")
 	}
 	return nil
 }
