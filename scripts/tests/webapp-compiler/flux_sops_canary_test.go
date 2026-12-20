@@ -83,7 +83,7 @@ func TestFluxSOPSCanaryTokenAdmission(t *testing.T) {
 	if _, err := api.AdmissionregistrationV1().ValidatingAdmissionPolicyBindings().Create(ctx, &binding, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	requestToken := func(requester string, audiences ...string) (*authv1.TokenRequest, error) {
+	requestToken := func(ctx context.Context, requester string, audiences ...string) (*authv1.TokenRequest, error) {
 		clientConfig := rest.CopyConfig(config)
 		clientConfig.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:" + namespace + ":" + requester}
 		accounts := kubernetes.NewForConfigOrDie(clientConfig).CoreV1().ServiceAccounts(namespace)
@@ -92,15 +92,15 @@ func TestFluxSOPSCanaryTokenAdmission(t *testing.T) {
 		}, metav1.CreateOptions{})
 	}
 	if err := wait.PollUntilContextCancel(ctx, 100*time.Millisecond, true, func(ctx context.Context) (bool, error) {
-		_, err := requestToken("other-controller", audience)
+		_, err := requestToken(ctx, "other-controller", audience)
 		return err != nil && strings.Contains(err.Error(), denial), nil
 	}); err != nil {
 		t.Fatal("the API server did not enforce the reserved Flux token")
 	}
-	if result, err := requestToken(controllerName, audience); err != nil || result.Status.Token == "" {
+	if result, err := requestToken(ctx, controllerName, audience); err != nil || result.Status.Token == "" {
 		t.Fatalf("Flux could not request its approved token: %v", err)
 	}
-	if _, err := requestToken(controllerName, audience, "https://other.invalid"); err == nil || !strings.Contains(err.Error(), denial) {
+	if _, err := requestToken(ctx, controllerName, audience, "https://other.invalid"); err == nil || !strings.Contains(err.Error(), denial) {
 		t.Fatalf("the API server did not reject an expanded audience: %v", err)
 	}
 }
