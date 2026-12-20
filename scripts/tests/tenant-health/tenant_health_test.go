@@ -100,6 +100,7 @@ func TestInfrastructureTenantCredentialsMustReconcile(t *testing.T) {
 		{"external-secrets.io", "SecretStore", "unifi", "openbao"},
 		{"external-secrets.io", "ExternalSecret", "anthropic", "anthropic-federation"},
 		{"external-secrets.io", "ExternalSecret", "cloudflare", "cloudflare-provider-token"},
+		{"external-secrets.io", "ExternalSecret", "cloudflare", "cloudflare-tenant-variables"},
 		{"external-secrets.io", "ExternalSecret", "healthchecks", "healthchecks-credentials"},
 		{"external-secrets.io", "PushSecret", "aws", "email-smtp-credentials"},
 		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "anthropic"},

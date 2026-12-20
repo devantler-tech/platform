@@ -1,0 +1,14 @@
+---
+# The platform alert publisher's out-of-band dead-man switch (#4683). The
+# publisher reports every other alert route, so nothing in the cluster can
+# report that it stopped: this CronJob pings the `alert-publisher` Healthchecks
+# check while the publisher keeps succeeding, and Healthchecks opens an issue
+# when the pings stop, as it does for the cluster heartbeat.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+components:
+  - ../../../../../bases/components/flux-ownership-handoff/
+resources:
+  - service-account.yaml
+  - cron-job.yaml
+  - cilium-network-policy.yaml

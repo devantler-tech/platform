@@ -195,7 +195,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.216.59"
+          KSAIL_VERSION: "7.218.20"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -360,7 +360,6 @@ jobs:
           talos-config: ${{ secrets.TALOS_CONFIG }}
           ghcr-token: ${{ github.token }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
-          wg-server-private-key: ${{ secrets.WG_SERVER_PRIVATE_KEY }}
           # Run from the declared production inputs alone, as the merge-queue
           # deploy does.
           production-inputs-only: "true"

@@ -21,8 +21,10 @@ const stopTime = 45 * time.Second
 
 // session is lane-state's --session mode, seen from the harness: lane-state
 // prints the restored memory's folder once it holds the lease, then waits for
-// `save` or `release`, acknowledges with `saved` or `released`, and exits 0.
-// It exits at once, without either, when it loses the lease.
+// `save` or `release`, saves the run's report, acknowledges with `saved` or
+// `released`, and exits 0. A release names the class of the provider's refusal
+// that ended the turn, if one did: `release credit-or-spend-limit`. lane-state
+// exits at once, without either, when it loses the lease.
 type session struct {
 	process  *exec.Cmd
 	commands *os.File
@@ -37,9 +39,10 @@ type session struct {
 	gone  chan struct{}
 }
 
-// openSession starts lane-state and waits until it holds the role's memory.
-// When ctx ends first, lane-state is stopped, which gives up the lease.
-func openSession(ctx context.Context, command string, args ...string) (*session, error) {
+// openSession starts lane-state with the environment env, or this process's
+// when env is nil, and waits until it holds the role's memory. When ctx ends
+// first, lane-state is stopped, which gives up the lease.
+func openSession(ctx context.Context, env []string, command string, args ...string) (*session, error) {
 	commandsRead, commands, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -49,6 +52,7 @@ func openSession(ctx context.Context, command string, args ...string) (*session,
 		return nil, errors.Join(err, commandsRead.Close(), commands.Close())
 	}
 	process := exec.Command(command, args...)
+	process.Env = env
 	// lane-state's notices, such as a wait for the lease, go to the harness's log.
 	process.Stdin, process.Stdout, process.Stderr = commandsRead, outputWrite, os.Stderr
 	startErr := process.Start()
@@ -102,10 +106,13 @@ func openSession(ctx context.Context, command string, args ...string) (*session,
 func (s *session) folder() string        { return s.memory }
 func (s *session) lost() <-chan struct{} { return s.gone }
 
-func (s *session) end(save bool) error {
+func (s *session) end(save bool, refusal string) error {
 	command, acknowledgment := "release\n", "released\n"
-	if save {
+	switch {
+	case save:
 		command, acknowledgment = "save\n", "saved\n"
+	case refusal != "":
+		command = "release " + refusal + "\n"
 	}
 	s.asked.Store(true)
 	// After a lost lease lane-state has exited: the write fails and the read

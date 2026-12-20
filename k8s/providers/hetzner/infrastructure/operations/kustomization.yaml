@@ -7,3 +7,4 @@ resources:
   - agent-schedules/
   - ../../../../bases/infrastructure/openbao/provider-config/
   - ../../../../bases/infrastructure/healthchecks/heartbeat/
+  - alert-publisher-heartbeat/

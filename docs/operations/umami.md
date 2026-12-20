@@ -131,3 +131,53 @@ If Umami's database is rebuilt, the admin password goes back to the default. The
 that on its next run and changes it again, and the provider logs in again after that. Nothing needs
 doing by hand. A CronJob that keeps failing alerts through `cronjob-failure-alert`
 ([alerting](../dr/alerting.md)).
+
+## Data retention: visitor statistics older than 12 months
+
+Umami keeps visitor statistics until something deletes them, and the devantler.tech privacy notice
+promises deletion after 12 months. The `umami-retention` CronJob
+(`k8s/bases/infrastructure/umami/cron-job-retention.yaml`) does it.
+
+- **What it deletes.** Rows whose `created_at` is older than `now() - 12 months`, or missing (Umami allows a null `created_at`, and a row with no timestamp cannot be shown to be inside the window), from `event_data`,
+  `revenue`, `session_data`, `session_link`, `session_replay_saved`, `session_replay`,
+  `heatmap_event`, `error_event`, `website_event` and `session`, for every website, children before
+  parents. It never touches `website`, `user`, `team`, `team_user`, `report`, `segment`,
+  `annotation`, links, pixels, boards or settings, and its login has no privilege on them.
+  `error_issue` and `error_rate_limit` hold grouped error titles and counters, not visitor rows, and
+  are left alone. A session that began just before the cutoff and has later events loses its
+  `session` row while those events stay: Umami rotates a visitor's session identity monthly, so
+  that window is about a month wide.
+- **Backups keep deleted rows for a while.** Deletion is from the live database. The rows stay in
+  the CloudNativePG base backups and WAL on R2 for their 30-day retention (and in any Velero
+  copies of the volume until they expire), so the real upper bound on how long a visitor row
+  exists anywhere is about 13 months. A restore from a backup older than a run brings deleted rows
+  back until the next run removes them again.
+- **When.** Daily at 04:30 UTC, between the 03:00 and 06:00 UTC base backups. Deletes run in
+  batches of 10,000 rows per website, one transaction each, with a lock and statement timeout, so a first run
+  over a large backlog holds no long locks.
+- **Credentials.** The run logs in as `umami_retention`, a CloudNativePG managed role with only
+  `SELECT` and `DELETE` on those tables. The job's `grant` init container applies the grants with
+  the cluster superuser on each run (a managed role cannot carry grants); only that init container
+  mounts the superuser credential.
+- **What it logs.** Table names and counts, never row contents.
+- **If it fails.** `cronjob-failure-alert` reports the first failed run, and a run that has not
+  finished within 26 hours ([alerting](../dr/alerting.md)). Read the newest Job's log first.
+
+Dry-run it (prints the counts a run would delete, deletes nothing), then run it once by hand.
+The dry-run Job drops its owner reference to the CronJob: `cronjob-failure-alert` judges only
+Jobs the CronJob owns, so a dry run can neither clear nor raise the alert. The manual run keeps it,
+so a failed manual run alerts like a scheduled one.
+
+```bash
+kubectl --context oidc@prod -n umami create job --from=cronjob/umami-retention umami-retention-dry-run \
+  --dry-run=client -o yaml | yq 'del(.metadata.ownerReferences) | (.spec.template.spec.containers[0].env[] | select(.name == "DRY_RUN") | .value) = "true"' \
+  | kubectl --context oidc@prod -n umami create -f -
+kubectl --context oidc@prod -n umami logs job/umami-retention-dry-run -c retention
+kubectl --context oidc@prod -n umami delete job umami-retention-dry-run
+
+kubectl --context oidc@prod -n umami create job --from=cronjob/umami-retention umami-retention-manual
+kubectl --context oidc@prod -n umami logs job/umami-retention-manual -c retention
+```
+
+The manual run deletes for real. To change the window or the batch size, set `RETENTION_MONTHS` or
+`BATCH_SIZE` on the CronJob in git, not on the live object.

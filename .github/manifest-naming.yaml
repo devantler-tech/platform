@@ -2,9 +2,7 @@
 version: 1
 resource-roots: [k8s]
 patch-roots: ["talos*"]
-multi-resource-files:
-  - k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml
-  - k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml
+multi-resource-files: []
 cr-directories:
   - k8s/bases/infrastructure/cluster-policies
   - k8s/bases/infrastructure/cluster-role-bindings

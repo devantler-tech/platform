@@ -304,7 +304,7 @@ func TestUpdatePolicyGuardRejectsMaskedSettings(t *testing.T) {
 		{"exemption removed",
 			slices.Delete(slices.Clone(config.PackageRules), exemption, exemption+1), "automerge"},
 		{"rule for another registry",
-			afterExemption(map[string]any{"matchPackageNames": []any{"quay.io/kubevirt/**"}, "automerge": true}), ""},
+			afterExemption(map[string]any{"matchPackageNames": []any{"quay.io/example/**"}, "automerge": true}), ""},
 		{"negated pattern excludes the chart",
 			afterExemption(map[string]any{"matchPackageNames": []any{"ghcr.io/**", "!ghcr.io/controlplaneio-fluxcd/**"}, "automerge": true}), ""},
 	}

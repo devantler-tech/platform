@@ -76,10 +76,11 @@ spec:
   postRenderers:
     - kustomize:
         images:
-          # The signed controller reclaims failed scheduled starts (#6463).
+          # The signed controller reclaims failed scheduled starts (#6463) and ends
+          # a run that ignores cancellation after its deadline (#7977).
           - name: ghcr.io/kagent-dev/kagent/controller
             newName: ghcr.io/devantler-tech/platform-kagent-controller
-            digest: sha256:1fea6d53a76e7acb24a7475977bd2c702b8f8c8b9c0f9b4ecfc92758226cb6c4
+            digest: sha256:76ede6180e288e33e36e02358af79cc414dc258011363c2c1a201ce11067413c
           # kagent UI 1.0.2 includes the upstream nginx security fixes.
           - name: ghcr.io/kagent-dev/kagent/ui
             digest: sha256:389a9c31fbc3f3a4019f41c8b115557e841d6d87cf57714afaea1f57228011bc

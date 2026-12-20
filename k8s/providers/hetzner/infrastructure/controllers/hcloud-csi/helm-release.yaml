@@ -102,6 +102,9 @@ spec:
         csiNodeDriverRegistrar:
           requests:
             cpu: 15m
+            # Leave room for node-local backup transfer Pods while allowing
+            # for memory bursts above the registrar's observed usage.
+            memory: 64Mi
           limits:
             cpu: "2"
         livenessProbe:

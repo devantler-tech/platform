@@ -456,3 +456,11 @@ Mark every tenant `Kustomization` with that annotation and its source with that 
 annotation, a tenant source without the label, a labelled source a platform `HelmRelease` reads, or
 a platform `HelmRelease` that stops being gated. The `platform-reconciliation` alert watches every
 namespace holding an OCIRepository or GitRepository (`scripts/validate-alert-coverage.sh`).
+
+## 9. Offboarding a tenant
+
+When hosting for a project ends, follow
+[Offboard a hosted project](operations/offboard-hosted-project.md): export for the customer on
+request, remove the tenant through Git and delete what production does not prune, delete the
+project's database backups in R2 in the same sitting, check, and send the confirmation. Removing
+the tenant directory alone leaves its data in the cluster and in R2.

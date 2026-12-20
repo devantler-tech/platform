@@ -17,6 +17,9 @@ resources:
   # reconciled by upbound-provider-vault, whose CRDs the infrastructure layer
   # installs. Prod-only, like the provider.
   - openbao/
+  # The `devantler` PAT behind the Agents' opt-in upstream GitHub route; its
+  # OpenBao role and policy are in openbao/ above.
+  - agent-github-upstream/
 components:
   - ../../../bases/components/annotations-transformers
   # Platform-wide HelmRelease drift detection (mode: enabled) — see

@@ -79,12 +79,34 @@ configMapGenerator:
               printf 'Scheduler history unavailable for %s\n' "$NAME" >&2
             fi
           }
+          # Delete each session STUCK_RUNS names for this Agent, ending its
+          # turn (platform#7977). Cancelling the task was tried first and timed
+          # out: the run's actor no longer answers. A failed delete is reported
+          # with its gRPC code and never fails the Job: schedules matter more
+          # than this cleanup.
+          release_stuck() {
+            printf '%s\n' "$STUCK_RUNS" | while IFS='|' read -r agent session; do
+              [ "$agent" = "$AGENT_NAME" ] || continue
+              if error=$(jq -cn --arg session "$session" '{sessionId: $session, force: true}' |
+                grpcurl -plaintext -max-time 120 -d @ \
+                  "$api" kagent.api.v1.SessionService/DeleteSession 2>&1 >/dev/null); then
+                outcome=deleted
+              else
+                code=$(printf '%s\n' "$error" | sed -n 's/^ *Code: \([A-Za-z]*\)$/\1/p' | head -n 1)
+                # grpcurl prints no code when it cannot reach kagent at all.
+                [ -n "$code" ] || code='no gRPC code'
+                outcome="delete failed ($code)"
+              fi
+              printf 'Stuck run %s: %s\n' "$session" "$outcome"
+            done
+          }
           # Report the reconciled schedule and read recent native firings.
           show() {
             schedule_id=$(printf '%s' "$2" | jq -er '.scheduledRun.id | strings | select(length > 0)')
             printf '%s' "$2" | jq -r --arg verb "$1" '.scheduledRun |
               "\($verb) scheduled run \(.id): \(.config.schedule) \(.config.timeZone), paused \(.config.paused), next \(.nextExecutionTime // "none")"'
             report_receipts "$schedule_id"
+            release_stuck
           }
           # Every schedule of the caller, across pages.
           runs='[]'

@@ -47,7 +47,7 @@ Use the provider overlay for a difference specific to that environment.
 | Device management (FleetDM) | [Fleet server](../k8s/bases/infrastructure/fleetdm) | [Storage and operator access](../k8s/providers/hetzner/infrastructure/fleetdm) | `infrastructure`. [Server setup](../k8s/bases/infrastructure/fleetdm/README.md) |
 | Business-site | [Application deployment](https://github.com/devantler-tech/business-site/tree/main/deploy) · [Bookkeeper](https://github.com/devantler-tech/business-site/tree/main/deploy/bookkeeper) | [Tenant and production inputs](../k8s/bases/apps/tenants/business-site) · [Practice workspace](../k8s/bases/apps/tenants/business-site/practice) | `apps`. [Tenant onboarding](TENANTS.md) |
 | Customer sign-in | [ZITADEL and customer Dex](../k8s/bases/apps/customer-identity) | [Database placement and storage](../k8s/providers/hetzner/apps/customer-identity) | `apps`. [Customer branding](brand.md) |
-| GitHub credentials | [Broker resources](../k8s/bases/infrastructure/github-credentials) · [Broker and token refreshers](../k8s/bases/infrastructure/github-credentials/runtime) | [Production broker configuration](../k8s/providers/hetzner/infrastructure/github-credentials) | `infrastructure-operations` owns the broker and refreshers after infrastructure services are ready. [GitHub management](github-management.md) |
+| GitHub credentials | [Broker resources](../k8s/bases/infrastructure/github-credentials) · [Broker and token refreshers](../k8s/bases/infrastructure/github-credentials/runtime) | [Production broker configuration](../k8s/providers/hetzner/infrastructure/github-credentials) | `infrastructure-operations` owns the broker and refreshers after `infrastructure` is Ready. [GitHub management](github-management.md) |
 | Infrastructure tenants | [Base tenant registrations](../k8s/bases/infrastructure/tenants/) | [Tenant selection](../k8s/providers/hetzner/infrastructure/tenants/) | `infrastructure-tenants`. [Tenant ordering](TENANTS.md#where-tenants-live) |
 | Tenant apps | [Shared app registrations](../k8s/bases/apps/tenants/) | [Production tenants](../k8s/providers/hetzner/apps/tenants/) | `apps` registers the tenant. The tenant repository owns its application manifests. [Tenant onboarding](TENANTS.md) |
 
@@ -95,8 +95,7 @@ ships only core controllers by default and makes additional components opt-in.
   [`docs/dr/alerting.md`](dr/alerting.md)
 - **Analytics** — Umami and its CloudNativePG database (prod only)
 - **Backup / DR** — Velero with CloudNativePG backups; see [`docs/dr/`](dr)
-- **Virtualization** — KubeVirt + CDI _(opt-in locally; disabled on the
-  Hetzner/prod overlay)_
+- **Future virtual machines** — Use [Talos Hypervisor](https://www.siderolabs.com/talos-hypervisor) when VM workloads are needed.
 
 ### Apps
 

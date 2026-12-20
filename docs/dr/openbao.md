@@ -447,7 +447,9 @@ OpenBao are unchanged.
 
 The lock and open scripts require a 1959-character post-quantum `age1pq1…`
 recipient in `openbao_recovery_recipient`.
-Cloudflare recovery uses the recipient declared in its own repository.
+`devantler-tech/cloudflare` declares its recovery recipient in its own
+repository. When that recipient is this key, its recovery files have to move to
+the new key too, before step 5 retires the previous identity.
 
 1. Generate the key on your own machine with age 1.3 or later and keep the
    whole file in your password manager.
@@ -486,8 +488,11 @@ Cloudflare recovery uses the recipient declared in its own repository.
 5. A snapshot pairs with the newest locked copy created at or before it.
    Run the protected verification after a completed snapshot pairs with the
    new locked copy. Prove an independent restore with the replacement identity
-   alone. When you are ready to give up access to snapshots that still depend
-   on the previous identity, set the secret to the replacement identity alone.
+   alone. If `devantler-tech/cloudflare`'s `.github/dns-recovery-recipient.txt`
+   names the previous key, first move its recovery files to the new key, as its
+   runbook's *Repository recovery custody* section describes. When you are ready
+   to give up access to snapshots that still depend on the previous identity,
+   set the secret to the replacement identity alone.
 
    ```bash
    gh secret set OPENBAO_RECOVERY_AGE_KEY_PQ --env prod --repo devantler-tech/platform < ~/openbao-recovery.agekey
