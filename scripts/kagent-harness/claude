@@ -448,8 +448,9 @@ lane_must_be_on
 lane_pipes="$(mktemp -d "${TMPDIR:-/tmp}/lane.XXXXXX")"
 mkfifo "${lane_pipes}/out" "${lane_pipes}/err"
 # How the model was chosen, for the transcript: the redactor reads this file
-# when Claude Code starts, and removes it when the run's output ends.
-lane_note="$(mktemp "${TMPDIR:-/tmp}/lane-note.XXXXXX")"
+# when Claude Code starts, and removes it when the run's output ends. A run
+# without the note is still a run: the transcript then names the model alone.
+lane_note="$(mktemp "${TMPDIR:-/tmp}/lane-note.XXXXXX")" || lane_note=""
 (trap '' INT TERM; lane-redact --stream "${lane_note}" <"${lane_pipes}/out" &)
 (trap '' INT TERM; lane-redact <"${lane_pipes}/err" >&2 &)
 exec 3>"${lane_pipes}/out" 4>"${lane_pipes}/err"
@@ -501,7 +502,7 @@ lane_limited() {
 if [ -n "${lane_fallback}" ] && [ -n "${lane_model}" ] && [ "${lane_model}" != "${lane_fallback}" ]; then
   if lane_limited "${lane_model}"; then
     echo "claude: the allowance for ${lane_model} is used up; running on ${lane_fallback}" >&2
-    printf '%s\n' "asked for ${lane_model}; its allowance check answered '${lane_probe_answer:-no answer}', so the run moved to ${lane_fallback}" >"${lane_note}"
+    printf '%s\n' "asked for ${lane_model}; its allowance check answered '${lane_probe_answer:-no answer}', so the run moved to ${lane_fallback}" >"${lane_note:-/dev/null}" || :
     lane_left=$#
     lane_swap=0
     while [ "${lane_left}" -gt 0 ]; do
@@ -517,7 +518,7 @@ if [ -n "${lane_fallback}" ] && [ -n "${lane_model}" ] && [ "${lane_model}" != "
       set -- "$@" "${lane_arg}"
     done
   else
-    printf '%s\n' "asked for ${lane_model}; its allowance check answered '${lane_probe_answer:-no answer}'; ${lane_fallback} is the fallback" >"${lane_note}"
+    printf '%s\n' "asked for ${lane_model}; its allowance check answered '${lane_probe_answer:-no answer}'; ${lane_fallback} is the fallback" >"${lane_note:-/dev/null}" || :
     set -- "$@" --fallback-model "${lane_fallback}"
   fi
 fi

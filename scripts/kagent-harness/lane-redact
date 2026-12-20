@@ -14,6 +14,7 @@
 # main thread comes from another model than the last one named. The line is an
 # assistant message marked <synthetic>, which is how Claude Code marks text of
 # its own that no model call produced, and it is only added between replies.
+# Its id carries the time, so two turns of one session never share one.
 stream=0
 note=""
 if [ "${1:-}" = --stream ]; then stream=1; note="${2:-}"; fi
@@ -33,7 +34,8 @@ exec awk -v stream="${stream}" -v note="${note}" '
   }
   function say(text) {
     said++
-    printf "{\"type\":\"assistant\",\"message\":{\"id\":\"lane-model-%d\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"<synthetic>\",\"content\":[{\"type\":\"text\",\"text\":\"\\n[lane] %s\\n\"}]},\"parent_tool_use_id\":null,\"session_id\":\"%s\"}\n", said, clean(text), session
+    if (!born) { srand(); born = srand() }
+    printf "{\"type\":\"assistant\",\"message\":{\"id\":\"lane-model-%d-%d\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"<synthetic>\",\"content\":[{\"type\":\"text\",\"text\":\"\\n[lane] %s\\n\"}]},\"parent_tool_use_id\":null,\"session_id\":\"%s\"}\n", born, said, clean(text), session
     fflush()
   }
   function served(model) {
