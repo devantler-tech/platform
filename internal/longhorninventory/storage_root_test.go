@@ -2,9 +2,13 @@ package longhorninventory
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -75,5 +79,70 @@ func TestNativeFailureCodesRemainClosedAndNeverExposeProviderText(t *testing.T) 
 	}
 	if FailureCode(errors.New("not-found private-path")) != "unknown" {
 		t.Fatal("provider-controlled error text selected a diagnostic class")
+	}
+}
+
+// A refusal must name what the storage root holds besides its unused cache
+// directories, yet the report's serialized and digested form must not change.
+func TestStorageRootNamesUnexpectedChildrenOnlyOutsideItsSerializedForm(t *testing.T) {
+	long := strings.Repeat("x", 65)
+	dir := uint32(os.ModeDir | 0o755)
+	listing := Listing{Complete: true, Entries: []Entry{{Name: ".", Mode: dir, IsDir: true}, {Name: "engine-binaries", Mode: dir, IsDir: true},
+		{Name: "metadata", Mode: dir, IsDir: true}, {Name: "unix-domain-socket", Mode: dir, IsDir: true}, {Name: "logs", Mode: 0o600},
+		{Name: ".lock", Mode: dir, IsDir: true}, {Name: "longhorn-disk.cfg", Mode: 0o600}, {Name: "a b", Mode: 0o600}, {Name: long, Mode: dir, IsDir: true}}}
+	report, err := AnalyzeStorageRoot(listing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := func(name string) string {
+		sum := sha256.Sum256([]byte(name))
+		return "#" + hex.EncodeToString(sum[:4])
+	}
+	want := []string{"dir:.lock", "file:" + digest("a b"), "file:logs", "file:longhorn-disk.cfg", "dir:" + digest(long)}
+	if strings.Join(report.Unexpected, "|") != strings.Join(want, "|") {
+		t.Fatalf("unexpected children were %q, want %q", report.Unexpected, want)
+	}
+	if strings.Contains(strings.Join(report.Unexpected, "|"), "a b") || strings.Contains(strings.Join(report.Unexpected, "|"), long) {
+		t.Fatal("a name Longhorn does not define reached the refusal")
+	}
+	encoded, err := json.Marshal(report)
+	if err != nil || strings.Contains(string(encoded), "longhorn-disk.cfg") || strings.Contains(string(encoded), ".lock") ||
+		strings.Contains(string(encoded), "Unexpected") {
+		t.Fatal("the refusal names reached the serialized report")
+	}
+	plain := report
+	plain.Unexpected = nil
+	if again, _ := json.Marshal(plain); string(again) != string(encoded) {
+		t.Fatal("the names changed the serialized report")
+	}
+	listing.Entries = []Entry{{Name: ".", Mode: dir, IsDir: true}, {Name: "engine-binaries", Mode: dir, IsDir: true}, {Name: "logs", Mode: dir, IsDir: true}}
+	if report, err = AnalyzeStorageRoot(listing); err != nil || len(report.Unexpected) != 0 {
+		t.Fatal("known cache directories were named as unexpected:", report.Unexpected, err)
+	}
+}
+
+func TestStorageRootRecognizesInstanceManagerStateOnlyAsADirectory(t *testing.T) {
+	dir := uint32(os.ModeDir | 0o755)
+	cache := []Entry{{Name: ".", Mode: dir, IsDir: true}}
+	for _, name := range []string{"engine-binaries", "logs", "metadata", "unix-domain-socket"} {
+		cache = append(cache, Entry{Name: name, Mode: dir, IsDir: true})
+	}
+	before, err := AnalyzeStorageRoot(Listing{Complete: true, Entries: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(before)
+	if err != nil || before.InstanceManagerStatePresent || strings.Contains(string(encoded), "InstanceManager") {
+		t.Fatalf("a root without instance manager state changed its serialized form: %s %v", encoded, err)
+	}
+
+	report, err := AnalyzeStorageRoot(Listing{Complete: true, Entries: append(slices.Clone(cache), Entry{Name: "instance-manager", Mode: dir, IsDir: true})})
+	if err != nil || !report.InstanceManagerStatePresent || report.Directories != 5 || report.OtherEntries != 0 || report.Files != 0 || len(report.Unexpected) != 0 {
+		t.Fatalf("instance manager state directory was not recognized: %+v %v", report, err)
+	}
+
+	report, err = AnalyzeStorageRoot(Listing{Complete: true, Entries: append(slices.Clone(cache), Entry{Name: "instance-manager", Mode: 0o600})})
+	if err != nil || report.InstanceManagerStatePresent || report.Files != 1 || strings.Join(report.Unexpected, "|") != "file:instance-manager" {
+		t.Fatalf("a file named instance-manager was recognized as state: %+v %v", report, err)
 	}
 }
