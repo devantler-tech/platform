@@ -45,6 +45,7 @@ internal/longhornmigration/
 internal/longhorninventory/
 internal/namespaceinventory/
 internal/productioninputs/
+internal/recipient/production.go
 internal/strictflag/
 internal/strictjson/
 
