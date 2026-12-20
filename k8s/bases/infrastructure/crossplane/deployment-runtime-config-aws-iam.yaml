@@ -4,6 +4,10 @@ kind: DeploymentRuntimeConfig
 metadata:
   name: provider-aws-iam
 spec:
+  # The AWS trust policy matches this service account across provider upgrades.
+  serviceAccountTemplate:
+    metadata:
+      name: provider-aws-iam
   deploymentTemplate:
     spec:
       selector: {}
@@ -67,6 +71,16 @@ spec:
               volumeMounts:
                 - name: tmp
                   mountPath: /tmp
+                - name: aws-workload-identity
+                  mountPath: /var/run/secrets/sts.amazonaws.com
+                  readOnly: true
           volumes:
             - name: tmp
               emptyDir: {}
+            - name: aws-workload-identity
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: sts.amazonaws.com
+                      expirationSeconds: 600
+                      path: token

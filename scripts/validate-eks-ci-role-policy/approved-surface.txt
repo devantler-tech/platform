@@ -46,6 +46,10 @@ iam.aws.m.upbound.io/v1beta1|AccessKey|aws|business-site-smtp cc17084eb9206718d7
 
 iam.aws.m.upbound.io/v1beta1|AccessKey|aws|email-smtp 50e046c1a931106f24ce0236bc1e39363285d8b4289c622a00e2f09ea28748fc
 
+iam.aws.m.upbound.io/v1beta1|OpenIDConnectProvider|aws|platform-workload-identity 15944fe1bd2e30f2f4cc435358e047f7e5d49f076af7e52ae5cb4bccfb1c97d6
+
+iam.aws.m.upbound.io/v1beta1|OpenIDConnectProvider|aws|platform-workload-identity-readback a3688b77e6e2aa11d342427981e04e7b8eeaea5708f8dd4d1e11b86b4af2112f
+
 iam.aws.m.upbound.io/v1beta1|Policy|aws|business-site-smtp-send c6378805eea1c2e7936abe200e28611e1f0ffbe351e3f210ee8bd2c9da740b8e
 
 iam.aws.m.upbound.io/v1beta1|Policy|aws|eks-ci-smoke-boundary 0eaddc4fbad95cac57be350460ace99b78eb1c91f0ec721f55d2314acc444ef7
@@ -53,6 +57,8 @@ iam.aws.m.upbound.io/v1beta1|Policy|aws|eks-ci-smoke-boundary 0eaddc4fbad95cac57
 iam.aws.m.upbound.io/v1beta1|Policy|aws|email-smtp-send b01b55a2656c6b091b7ccb2a6ebb901841bb555b2faff79c1915c5e171c8e15c
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|eks-ci 234b4374d4f57ad5332aa537fc5608ecca339c2b0d971a74af025d79197aeea2
+
+iam.aws.m.upbound.io/v1beta1|Role|aws|platform-workload-identity-iam-canary faa3f9b1030f163f44710b0f48050b7ccd4280ddace4152bca74096c448866b6
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|ses-account-setup eff0ed78c345d438aa7d8b0337eb4ea5806dc44f73e564ec92ca2a5cebd6d9ea
 
