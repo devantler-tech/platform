@@ -40,6 +40,7 @@ const (
 	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:2248b9266ef81948b39de820176cffa758b42dccf772afffd2ae8941d4492ccf"
 	stalwartRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:2248b9266ef81948b39de820176cffa758b42dccf772afffd2ae8941d4492ccf"
 
+	iCloudAcceptanceProvider  = "icloud-acceptance"
 	companyStripeProvider     = "company-stripe-test"
 	companyStripeRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:be509a1cdfd1f92e7b52443b4baa1fd9e4d8aa99663ab30157844c8f15c00489"
 )
@@ -79,7 +80,7 @@ func selectProviderCheck(provider string) (providerCheck, error) {
 	switch provider {
 	case "google":
 		return providerCheck{provider, googleRuntimeImage, googleProjectionYAML}, nil
-	case "icloud":
+	case "icloud", iCloudAcceptanceProvider:
 		return providerCheck{provider, iCloudRuntimeImage, iCloudProjectionYAML}, nil
 	case "stalwart":
 		return providerCheck{provider, stalwartRuntimeImage, stalwartProjectionYAML}, nil
@@ -91,10 +92,21 @@ func selectProviderCheck(provider string) (providerCheck, error) {
 }
 
 func (c providerCheck) operation() string {
-	if c.provider == companyStripeProvider {
+	switch c.provider {
+	case iCloudAcceptanceProvider:
+		return "icloud-calendar"
+	case companyStripeProvider:
 		return companyStripeProvider
+	default:
+		return c.provider + "-calendar"
 	}
-	return c.provider + "-calendar"
+}
+
+func (c providerCheck) command() string {
+	if c.provider == iCloudAcceptanceProvider {
+		return "icloud-calendar-acceptance"
+	}
+	return c.operation()
 }
 
 func (c providerCheck) policyName() string {
@@ -112,6 +124,10 @@ func main() {
 	}
 	if os.Args[1] == "stalwart" {
 		fmt.Println("Stalwart availability, appointment creation and cleanup verified")
+		return
+	}
+	if os.Args[1] == iCloudAcceptanceProvider {
+		fmt.Println("iCloud booking availability markers verified and temporary resources removed")
 		return
 	}
 	fmt.Println("Calendar free/busy verified and temporary resources removed")
@@ -354,7 +370,7 @@ func providerFailureMessage(provider, output string) error {
 	}
 	const google = "could not verify Google Calendar free/busy: "
 	banner := google
-	if provider == "icloud" {
+	if provider == "icloud" || provider == iCloudAcceptanceProvider {
 		banner = "could not verify iCloud Calendar free/busy: "
 		// Only return fixed iCloud verifier verdicts. The underlying error may contain private data.
 		for _, verdict := range [...]string{
@@ -402,6 +418,7 @@ func decodeResources(name string, check providerCheck) ([]*unstructured.Unstruct
 	render := strings.NewReplacer(
 		"RUN_RESOURCE_NAME", name,
 		"CHECK_VERIFIER", check.policyName(),
+		"CHECK_COMMAND", check.command(),
 		"CHECK_OPERATION", check.operation(),
 	)
 	job := strings.Replace(jobYAML, googleRuntimeImage, check.image, 1)
