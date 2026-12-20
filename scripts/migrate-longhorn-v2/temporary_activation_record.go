@@ -17,3 +17,11 @@ func decodeTemporaryActivationRecord(data []byte) (temporaryActivationRecord, er
 	}
 	return record, nil
 }
+
+type temporaryActivationReplacement = longhornmigration.ActivationReplacement
+
+// recordedAssignment keeps sorted-name resolution for an original plan and uses
+// the recorded members once the plan records a replacement.
+func recordedAssignment(targets map[string]temporaryV2Binding) map[string]string {
+	return longhornmigration.RecordedAssignment(targets)
+}

@@ -87,7 +87,7 @@ func (c client) storageProjection(ctx context.Context, target string, includeRep
 	}
 	if !inventoryTarget.MatchString(target) {
 		var err error
-		target, selectionDigest, err = resolveTemporaryInventoryTarget(target, nodes, c.inventoryPools)
+		target, selectionDigest, err = resolveTemporaryAssignedTarget(target, nodes, c.inventoryPools, c.inventoryAssignment)
 		if err != nil {
 			return inventoryProjection{}, nil, err
 		}

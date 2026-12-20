@@ -112,6 +112,7 @@ name: Prepare Longhorn V2 Migration
             recover-wedding-standby-name,
             switch-wedding-primary-to-v2,
             register-temporary-v2-storage,
+            replace-lost-temporary-v2-member,
             observe-retained-v2-capacity,
             register-retained-v2-capacity,
             repair-v1-reservation,
@@ -659,6 +660,13 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" == register-longhorn-v2-temporary-storage ]]
               ;;
+            replace-lost-temporary-v2-member)
+              # Names the lost member and its replacement. The node suffix is
+              # unpadded hexadecimal of 1 to 16 digits.
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^replace-lost-longhorn-v2-member:(autoscale-longhorn-v1-[0-9a-f]{1,16}):(autoscale-longhorn-v1-[0-9a-f]{1,16})$ &&
+                 "${BASH_REMATCH[1]}" != "${BASH_REMATCH[2]}" ]]
+              ;;
             observe-retained-v2-capacity|register-retained-v2-capacity)
               [[ "${LONGHORN_V2_NODE}" == temporary-v2-1 && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}:temporary-v2-1" ]]
@@ -821,9 +829,17 @@ jobs:
           LONGHORN_CNPG_STREAM_SOURCE: ${{ steps.recovery-source.outputs.sha }}
           LONGHORN_CNPG_STREAM_DIGEST: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
+      - name: Replace the confirmed lost temporary V2 member
+        if: ${{ inputs.operation == 'replace-lost-temporary-v2-member' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Proves at the provider that the lost server is gone and the survivors run.
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: go run ./scripts/migrate-longhorn-v2
       - name: Run the confirmed migration preparation
         if: >-
           ${{ inputs.operation != 'benchmark-v1' && inputs.operation != 'recover-bound-v1-benchmark' &&
+              inputs.operation != 'replace-lost-temporary-v2-member' &&
               inputs.operation != 'migrate-rustfs-v2' && inputs.operation != 'resume-rustfs-v2' && inputs.operation != 'restore-rustfs-original' &&
               inputs.operation != 'adopt-rustfs-v2' &&
               inputs.operation != 'prepare-native-v1-seed' && inputs.operation != 'reclaim-native-v2-seed' &&

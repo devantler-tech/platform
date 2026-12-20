@@ -42,8 +42,6 @@ replacements:
           create: true
 transformers:
   - annotations-transformer-flux-handoff.yaml
-  # Release the retired canary workloads after their Flux handoff settled.
-  - patch-transformer-release-codex-canary-prune.yaml
 patches:
   - target:
       group: api.kagent.dev
