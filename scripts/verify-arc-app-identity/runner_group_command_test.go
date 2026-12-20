@@ -17,7 +17,13 @@ func TestRunnerGroupCommandProtectedInvocation(t *testing.T) {
 	groupInvocationFixture(t)
 	var output bytes.Buffer
 	calls := 0
-	code := runRunnerGroup([]string{"--verify-runner-group"}, root, &output, func(configuration) outcome { calls++; return "PASS_EXISTING" })
+	code := runRunnerGroup([]string{"--verify-runner-group"}, root, &output, func(_ configuration, mode runnerGroupMode) outcome {
+		if mode != verifyGroup {
+			t.Fatalf("got mode %s", mode)
+		}
+		calls++
+		return "PASS_EXISTING"
+	})
 	if code != 0 || calls != 1 || output.String() != "ARC_RUNNER_GROUP_CAPABILITY=PASS_EXISTING\n" {
 		t.Fatalf("got code %d, calls %d, output %q", code, calls, output.String())
 	}
@@ -30,7 +36,10 @@ func TestRunnerGroupCommandRejectsEveryWrongBinding(t *testing.T) {
 			groupInvocationFixture(t)
 			t.Setenv(name, "sensitive-rejected-value")
 			var output bytes.Buffer
-			code := runRunnerGroup([]string{"--verify-runner-group"}, root, &output, func(configuration) outcome { t.Fatal("unprotected invocation reached runtime"); return pass })
+			code := runRunnerGroup([]string{"--verify-runner-group"}, root, &output, func(configuration, runnerGroupMode) outcome {
+				t.Fatal("unprotected invocation reached runtime")
+				return pass
+			})
 			if code != 1 || output.String() != "ARC_RUNNER_GROUP_CAPABILITY=HOLD_INVOCATION\n" {
 				t.Fatalf("got code %d, output %q", code, output.String())
 			}
@@ -43,7 +52,7 @@ func TestRunnerGroupCommandHasOnlyFixedVerdicts(t *testing.T) {
 		root := configFixture(t)
 		groupInvocationFixture(t)
 		var output bytes.Buffer
-		code := runRunnerGroup([]string{"--verify-runner-group"}, root, &output, func(configuration) outcome { return result })
+		code := runRunnerGroup([]string{"--verify-runner-group"}, root, &output, func(configuration, runnerGroupMode) outcome { return result })
 		want := result
 		if result == "secret-response-canary" {
 			want = failAPI
@@ -60,8 +69,40 @@ func TestRunnerGroupCommandHasOnlyFixedVerdicts(t *testing.T) {
 func TestRunnerGroupCommandPreflightNeverUsesCredentials(t *testing.T) {
 	root := configFixture(t)
 	var output bytes.Buffer
-	code := runRunnerGroup([]string{"--preflight-runner-group"}, root, &output, func(configuration) outcome { t.Fatal("preflight reached production"); return pass })
+	code := runRunnerGroup([]string{"--preflight-runner-group"}, root, &output, func(configuration, runnerGroupMode) outcome { t.Fatal("preflight reached production"); return pass })
 	if code != 0 || output.String() != "ARC_RUNNER_GROUP_CAPABILITY=TRANSPORT_CONFIG_READY\n" {
 		t.Fatal("wrong preflight result")
+	}
+}
+
+func TestRunnerGroupObservationHasSeparateConfirmationAndVerdict(t *testing.T) {
+	root := configFixture(t)
+	for _, test := range []struct {
+		name, flag, confirm string
+		result, want        outcome
+		read, success       bool
+	}{
+		{"observed", "--observe-runner-group", "observe-arc-runner-group", "OBSERVED_EXISTING", "OBSERVED_EXISTING", true, true},
+		{"missing group", "--observe-runner-group", "observe-arc-runner-group", "HOLD_GROUP_ABSENT", "HOLD_GROUP_ABSENT", true, false},
+		{"cannot claim write proof", "--observe-runner-group", "observe-arc-runner-group", "PASS_DISPOSABLE", failAPI, true, false},
+		{"write confirmation cannot observe", "--observe-runner-group", "verify-arc-runner-group-capability", "", "HOLD_INVOCATION", false, false},
+		{"observation confirmation cannot write", "--verify-runner-group", "observe-arc-runner-group", "", "HOLD_INVOCATION", false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			groupInvocationFixture(t)
+			t.Setenv("ARC_RUNNER_GROUP_CONFIRM", test.confirm)
+			var output bytes.Buffer
+			called := false
+			code := runRunnerGroup([]string{test.flag}, root, &output, func(_ configuration, mode runnerGroupMode) outcome {
+				called = true
+				if mode != observeGroup {
+					t.Fatalf("runtime received %s", mode)
+				}
+				return test.result
+			})
+			if (code == 0) != test.success || called != test.read || output.String() != "ARC_RUNNER_GROUP_CAPABILITY="+string(test.want)+"\n" {
+				t.Fatalf("got code %d, called %t, output %q", code, called, output.String())
+			}
+		})
 	}
 }

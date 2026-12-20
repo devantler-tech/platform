@@ -148,9 +148,12 @@ Activation requires a separate reviewed change and all of these proofs:
    Reuse does not narrow the shared App's authority: the runner group controls
    job access, not what the App credential can do. Never mount the private key in
    a job runner.
-2. An authorized organization operator creates and verifies the `platform`
-   runner group **before** enabling the pool. Use **Selected repositories**, not
-   all repositories, and select only explicitly approved consumers. Repository
+2. Verify the `platform` runner group **before** enabling the pool. Start with
+   the [protected readback](../../scripts/verify-arc-app-identity/runner_group.md).
+   An agent can use it with existing Actions dispatch permissions. A matching
+   result supports an Observe-only import. An absent group requires the
+   authorized provisioning path. Use **Selected repositories** and select
+   only explicitly approved consumers. Repository
    access alone does not make arbitrary code trusted. Before admitting a public
    repository, prove the group's selected-workflow/ref restrictions admit only
    approved trusted jobs, including the actual managed analysis workflow when

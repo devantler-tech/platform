@@ -28,6 +28,9 @@ func TestRunnerGroupWorkflowProtectsProofAndCredentialCleanup(t *testing.T) {
 	if len(permissions) != 1 || permissions["contents"] != "read" {
 		t.Fatal("proof must not use a GitHub write job token")
 	}
+	if object(job["env"])["ARC_RUNNER_GROUP_CONFIRM"] != "${{ inputs.confirm }}" {
+		t.Fatal("the command must receive the protected dispatch confirmation")
+	}
 	steps, ok := job["steps"].([]any)
 	if !ok {
 		t.Fatal("steps missing")
@@ -48,6 +51,10 @@ func TestRunnerGroupWorkflowProtectsProofAndCredentialCleanup(t *testing.T) {
 		}
 		if strings.Contains(run, "--verify-runner-group") {
 			proof = index
+			if !strings.Contains(run, "observe-arc-runner-group) \"${RUNNER_TEMP}/verify-arc-capability\" --observe-runner-group ;;") ||
+				!strings.Contains(run, "verify-arc-runner-group-capability) \"${RUNNER_TEMP}/verify-arc-capability\" --verify-runner-group ;;") {
+				t.Fatal("dispatch can select the wrong runner-group mode")
+			}
 		}
 		if step["id"] == "kubeconfig" {
 			restore = index

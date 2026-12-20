@@ -1,14 +1,30 @@
 # Runner-group capability proof
 
-The manual **Verify ARC Runner Group Capability** workflow checks whether the
-existing verified App can enforce the KSail canary's repository and workflow
-restrictions. It does not activate a runner or route managed analysis.
+The protected **Verify ARC Runner Group Capability** workflow verifies the
+existing App and checks the KSail canary's runner group and job restrictions.
+Runner activation and managed-analysis routing have their own acceptance gates.
 
-Use protected main, the first attempt and the exact confirmation
-`verify-arc-runner-group-capability`. Production TLS and the existing App identity
-proof must pass first. The command binds its source and workflow revisions and
-uses the existing production environment and deployment lock. Its transport
-preflight reads declarations only; it is not a production capability verdict.
+Use protected main and the first attempt. The workflow proves production TLS and App
+identity before checking the group. It binds its source and workflow revisions and
+uses the existing production environment and deployment lock.
+
+For adoption checks, an agent with Actions dispatch access can run the
+read-only path through the existing protected workflow.
+
+```sh
+gh workflow run verify-arc-runner-group-capability.yaml --repo devantler-tech/platform \
+  --ref main -f confirm=observe-arc-runner-group
+```
+
+The observation requests only runner-group and repository metadata read
+permissions from the existing App. `OBSERVED_EXISTING` confirms the current group
+matches the policy below. `HOLD_GROUP_ABSENT` means the complete inventory omitted the
+group. Read the terminal verdict before proposing an Observe-only Crossplane import
+or proceeding with separately authorized provisioning.
+
+Use the exact confirmation `verify-arc-runner-group-capability` when a
+write-capability proof is explicitly needed. Its disposable proof may create
+and remove an invocation-owned group. Transport preflight examines declarations.
 
 The existing identity verifier authenticates the App and installation before an
 internal callback obtains a temporary installation token. The token remains in

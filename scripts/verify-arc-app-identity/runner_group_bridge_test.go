@@ -86,6 +86,7 @@ func TestRunnerGroupRealCommandPreflight(t *testing.T) {
 		success     bool
 	}{
 		{"--preflight-runner-group", "ARC_RUNNER_GROUP_CAPABILITY=TRANSPORT_CONFIG_READY\n", true},
+		{"--observe-runner-group", "ARC_RUNNER_GROUP_CAPABILITY=HOLD_INVOCATION\n", false},
 		{"--verify-runner-group", "ARC_RUNNER_GROUP_CAPABILITY=HOLD_INVOCATION\n", false},
 		{"--preflight", "ARC_APP_IDENTITY=TRANSPORT_CONFIG_READY\n", true},
 		{"--verify", "ARC_APP_IDENTITY=HOLD_INVOCATION\n", false},

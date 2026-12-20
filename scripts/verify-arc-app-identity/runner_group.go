@@ -16,6 +16,13 @@ const ksailRunnerRepository int64 = 737584922
 const ksailRunnerWorkflow = "devantler-tech/ksail/.github/workflows/verify-ksail-arc-delivery.yaml@refs/heads/main"
 const runnerGroupsPath = "/orgs/devantler-tech/actions/runner-groups"
 
+type runnerGroupMode string
+
+const (
+	observeGroup runnerGroupMode = "read"
+	verifyGroup  runnerGroupMode = "write"
+)
+
 type runnerGroup struct {
 	ID         int64    `json:"id"`
 	Name       string   `json:"name"`
@@ -35,8 +42,8 @@ type groupAPI struct {
 
 // This callback receives the App JWT only after the existing verifier has
 // authenticated the App and its installation. Neither token leaves the process.
-func verifyRunnerGroupCapability(ctx context.Context, options verificationOptions, appJWT string, installationID int64, runID string) (result outcome) {
-	if _, err := positiveID(runID); err != nil || installationID <= 0 || options.client == nil || options.now == nil || !httpsOrigin(options.githubURL) || !groupToken(appJWT) {
+func verifyRunnerGroupCapability(ctx context.Context, options verificationOptions, appJWT string, installationID int64, runID string, mode runnerGroupMode) (result outcome) {
+	if _, err := positiveID(runID); err != nil || installationID <= 0 || options.client == nil || options.now == nil || !httpsOrigin(options.githubURL) || !groupToken(appJWT) || (mode != observeGroup && mode != verifyGroup) {
 		return "HOLD_INVOCATION"
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -46,7 +53,7 @@ func verifyRunnerGroupCapability(ctx context.Context, options verificationOption
 		options.cleanup, stop = cleanupContext(ctx)
 		defer stop()
 	}
-	payload, _ := json.Marshal(map[string]any{"repository_ids": []int64{ksailRunnerRepository}, "permissions": map[string]string{"organization_self_hosted_runners": "write", "metadata": "read"}})
+	payload, _ := json.Marshal(map[string]any{"repository_ids": []int64{ksailRunnerRepository}, "permissions": map[string]string{"organization_self_hosted_runners": string(mode), "metadata": "read"}})
 	var access struct {
 		Token       string            `json:"token"`
 		Expiry      string            `json:"expires_at"`
@@ -74,7 +81,7 @@ func verifyRunnerGroupCapability(ctx context.Context, options verificationOption
 		}
 	}()
 	expiry, err := time.Parse(time.RFC3339, access.Expiry)
-	if status != pass || err != nil || len(access.Permissions) != 2 || access.Permissions["organization_self_hosted_runners"] != "write" || access.Permissions["metadata"] != "read" || access.Selection != "selected" || !expiry.After(options.now()) || expiry.After(options.now().Add(65*time.Minute)) {
+	if status != pass || err != nil || len(access.Permissions) != 2 || access.Permissions["organization_self_hosted_runners"] != string(mode) || access.Permissions["metadata"] != "read" || access.Selection != "selected" || !expiry.After(options.now()) || expiry.After(options.now().Add(65*time.Minute)) {
 		return "HOLD_CAPABILITY"
 	}
 	if api.repositorySelection(ctx, "/installation/repositories") != pass {
@@ -93,7 +100,6 @@ func verifyRunnerGroupCapability(ctx context.Context, options verificationOption
 	if status != pass {
 		return status
 	}
-	name := "ksail-capability-" + runID
 	for _, group := range groups {
 		if strings.HasPrefix(group.Name, "ksail-capability-") {
 			return "HOLD_OWNERSHIP"
@@ -104,9 +110,16 @@ func verifyRunnerGroupCapability(ctx context.Context, options verificationOption
 			if !group.policy() || api.prove(ctx, group) != pass {
 				return "HOLD_CAPABILITY"
 			}
+			if mode == observeGroup {
+				return "OBSERVED_EXISTING"
+			}
 			return "PASS_EXISTING"
 		}
 	}
+	if mode == observeGroup {
+		return "HOLD_GROUP_ABSENT"
+	}
+	name := "ksail-capability-" + runID
 	payload, _ = json.Marshal(map[string]any{"name": name, "visibility": "selected", "selected_repository_ids": []int64{ksailRunnerRepository}, "runners": []int64{}, "allows_public_repositories": true, "restricted_to_workflows": true, "selected_workflows": []string{ksailRunnerWorkflow}})
 	var created runnerGroup
 	code, status = api.call(ctx, http.MethodPost, runnerGroupsPath, payload, http.StatusCreated, &created)

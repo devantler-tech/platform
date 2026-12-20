@@ -5,7 +5,7 @@ name: Verify ARC Runner Group Capability
   workflow_dispatch:
     inputs:
       confirm:
-        description: "Type exactly: verify-arc-runner-group-capability"
+        description: "Type observe-arc-runner-group for readback or verify-arc-runner-group-capability for the disposable proof"
         required: true
         type: string
 
@@ -30,11 +30,14 @@ jobs:
       - name: Require protected invocation
         shell: bash
         env:
-          CONFIRM: ${{ inputs.confirm }}
           DISPATCH_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          [[ "${DISPATCH_REF}" == refs/heads/main && "${CONFIRM}" == verify-arc-runner-group-capability && "${GITHUB_RUN_ATTEMPT}" == 1 ]]
+          [[ "${DISPATCH_REF}" == refs/heads/main && "${GITHUB_RUN_ATTEMPT}" == 1 ]]
+          case "${ARC_RUNNER_GROUP_CONFIRM}" in
+            observe-arc-runner-group | verify-arc-runner-group-capability) ;;
+            *) exit 1 ;;
+          esac
           printf 'KUBECONFIG=%s/arc-group-kubeconfig\n' "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
       - name: Harden runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -78,8 +81,15 @@ jobs:
             echo 'ARC_RUNNER_GROUP_CAPABILITY=HOLD_ENDPOINT'
             exit 1
           fi
-      - name: Verify identity and runner group capability inside the process
-        run: '"${RUNNER_TEMP}/verify-arc-capability" --verify-runner-group'
+      - name: Verify identity and check the runner group inside the process
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${ARC_RUNNER_GROUP_CONFIRM}" in
+            observe-arc-runner-group) "${RUNNER_TEMP}/verify-arc-capability" --observe-runner-group ;;
+            verify-arc-runner-group-capability) "${RUNNER_TEMP}/verify-arc-capability" --verify-runner-group ;;
+            *) exit 1 ;;
+          esac
       - name: Remove only the owned restored kubeconfig
         if: ${{ always() && steps.kubeconfig.outputs.owned == 'true' }}
         shell: bash

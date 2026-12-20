@@ -29,6 +29,7 @@ type groupFixture struct {
 	runnerReads                  int
 	rawPath, rawBody             string
 	rawStatus                    int
+	runnerScope                  string
 	afterCreate                  func()
 }
 
@@ -69,15 +70,19 @@ func (f *groupFixture) handler(t *testing.T) http.HandlerFunc {
 		var value map[string]any
 		switch {
 		case path == "/app/installations/42/access_tokens" && r.Method == http.MethodPost:
+			scope := f.runnerScope
+			if scope == "" {
+				scope = "write"
+			}
 			var body struct {
 				RepositoryIDs []int64           `json:"repository_ids"`
 				Permissions   map[string]string `json:"permissions"`
 			}
-			if json.NewDecoder(r.Body).Decode(&body) != nil || !slices.Equal(body.RepositoryIDs, []int64{fixtureKSailID}) || len(body.Permissions) != 2 || body.Permissions["organization_self_hosted_runners"] != "write" || body.Permissions["metadata"] != "read" {
+			if json.NewDecoder(r.Body).Decode(&body) != nil || !slices.Equal(body.RepositoryIDs, []int64{fixtureKSailID}) || len(body.Permissions) != 2 || body.Permissions["organization_self_hosted_runners"] != scope || body.Permissions["metadata"] != "read" {
 				t.Error("installation token request was not narrow")
 			}
 			status = http.StatusCreated
-			value = map[string]any{"token": "fixture-installation-token", "expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339), "repository_selection": "selected", "permissions": map[string]string{"organization_self_hosted_runners": "write", "metadata": "read"}}
+			value = map[string]any{"token": "fixture-installation-token", "expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339), "repository_selection": "selected", "permissions": map[string]string{"organization_self_hosted_runners": scope, "metadata": "read"}}
 		case path == "/installation/token" && r.Method == http.MethodDelete:
 			if f.revokeFailure {
 				w.WriteHeader(http.StatusForbidden)
@@ -182,11 +187,61 @@ func (f *groupFixture) handler(t *testing.T) http.HandlerFunc {
 
 func exerciseGroup(t *testing.T, f *groupFixture) outcome {
 	t.Helper()
+	return exerciseGroupMode(t, f, verifyGroup)
+}
+
+func exerciseGroupMode(t *testing.T, f *groupFixture, mode runnerGroupMode) outcome {
+	t.Helper()
 	server := httptest.NewTLSServer(f.handler(t))
 	defer server.Close()
 	client := server.Client()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return verifyRunnerGroupCapability(context.Background(), verificationOptions{githubURL: server.URL, client: client, now: time.Now}, "fixture-app-jwt", 42, "31415")
+	return verifyRunnerGroupCapability(context.Background(), verificationOptions{githubURL: server.URL, client: client, now: time.Now}, "fixture-app-jwt", 42, "31415", mode)
+}
+
+func TestRunnerGroupObservationDoesNotMutateGroup(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		group         map[string]any
+		wide          bool
+		revokeFailure bool
+		want          outcome
+	}{
+		{name: "existing", group: fixtureGroup(10, "platform"), want: "OBSERVED_EXISTING"},
+		{name: "absent", want: "HOLD_GROUP_ABSENT"},
+		{name: "widened token", wide: true, want: "HOLD_CAPABILITY"},
+		{name: "revocation failure", group: fixtureGroup(10, "platform"), revokeFailure: true, want: failCleanup},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := &groupFixture{groups: map[int64]map[string]any{}, runnerScope: "read", revokeFailure: test.revokeFailure}
+			if test.group != nil {
+				f.groups[10] = test.group
+			}
+			if test.wide {
+				f.mutate = func(path string, value map[string]any) {
+					if path == "/app/installations/42/access_tokens" {
+						value["permissions"] = map[string]string{"organization_self_hosted_runners": "write", "metadata": "read"}
+					}
+				}
+			}
+			if got := exerciseGroupMode(t, f, observeGroup); got != test.want {
+				t.Fatalf("got %s, want %s", got, test.want)
+			}
+			wantRevoked := !test.revokeFailure
+			if f.created || f.deleted || f.revoked != wantRevoked {
+				t.Fatal("group changed or credential lifecycle differed from expectation")
+			}
+			for _, request := range f.requests {
+				switch request {
+				case "POST /app/installations/42/access_tokens", "DELETE /installation/token":
+				default:
+					if !strings.HasPrefix(request, "GET ") || test.wide {
+						t.Fatalf("unexpected request %q", request)
+					}
+				}
+			}
+		})
+	}
 }
 
 func TestRunnerGroupCapabilityExistingIsReadOnly(t *testing.T) {
@@ -416,7 +471,7 @@ func TestRunnerGroupCapabilityCancellationWithOwnershipCleansUp(t *testing.T) {
 	}}
 	server := httptest.NewTLSServer(f.handler(t))
 	defer server.Close()
-	got := verifyRunnerGroupCapability(ctx, verificationOptions{githubURL: server.URL, client: server.Client(), now: time.Now}, "fixture-app-jwt", 42, "31415")
+	got := verifyRunnerGroupCapability(ctx, verificationOptions{githubURL: server.URL, client: server.Client(), now: time.Now}, "fixture-app-jwt", 42, "31415", verifyGroup)
 	if strings.HasPrefix(string(got), "PASS") {
 		t.Fatal("cancelled API proof passed")
 	}
@@ -489,7 +544,7 @@ func TestRunnerGroupCancellationBoundsCleanupAlreadyInProgress(t *testing.T) {
 				base(w, r)
 			}))
 			defer server.Close()
-			got := verifyRunnerGroupCapability(ctx, verificationOptions{githubURL: server.URL, client: server.Client(), now: time.Now}, "fixture-app-jwt", 42, "31415")
+			got := verifyRunnerGroupCapability(ctx, verificationOptions{githubURL: server.URL, client: server.Client(), now: time.Now}, "fixture-app-jwt", 42, "31415", verifyGroup)
 			if cancelledAt.IsZero() {
 				t.Fatal("fixture did not reach its cancellation stage")
 			}
@@ -581,7 +636,7 @@ func TestRunnerGroupCapabilityUncertainCreateReportsOwnershipHold(t *testing.T) 
 				base(w, r)
 			}))
 			defer server.Close()
-			got := verifyRunnerGroupCapability(context.Background(), verificationOptions{githubURL: server.URL, client: server.Client(), now: time.Now}, "fixture-app-jwt", 42, "31415")
+			got := verifyRunnerGroupCapability(context.Background(), verificationOptions{githubURL: server.URL, client: server.Client(), now: time.Now}, "fixture-app-jwt", 42, "31415", verifyGroup)
 			if got != "HOLD_OWNERSHIP" || f.deleted || !f.revoked || writes != 1 {
 				t.Fatalf("uncertain create: %s, deleted=%v revoked=%v writes=%d", got, f.deleted, f.revoked, writes)
 			}
