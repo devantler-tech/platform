@@ -20,7 +20,7 @@ func TestAttachedAcquisitionForwardsValidatedIntent(t *testing.T) {
 		"data":{"run":"123","source":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		"artifact":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 		"activation":"` + uid + `","selection":"temporary-v1-1","nodeUID":"` + uid + `","bootID":"` + uid + `",
-		"providerID":"hcloud://12","providerGB":"56"}}`)
+		"providerID":"hcloud://12","providerGB":"57"}}`)
 	args := []string{"--context=admin@prod", "--request-timeout=20s", "create", "--filename=/dev/stdin", "--output=json"}
 	got, err := attachedCapacityAcquireCommand(t.Context(), intent, "kubectl", args...)
 	if err != nil || string(got) != string(intent) {

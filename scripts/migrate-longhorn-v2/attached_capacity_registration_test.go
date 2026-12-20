@@ -167,7 +167,7 @@ func TestAttachedRegistrationSealsOnlyTheExpectedEmptyDisabledDisk(t *testing.T)
 	diskSpec := attachedRegistrationDiskSpec(false)
 	status := object{"diskUUID": diskUUID, "diskPath": "/dev/mapper/luks2-r-longhorn-attached",
 		"diskType": "block", "diskDriver": "aio", "instanceManagerName": b.InstanceManager,
-		"storageMaximum": float64(55 * recoveryGiB), "storageAvailable": float64(55 * recoveryGiB),
+		"storageMaximum": float64(58122 * (recoveryGiB / 1024)), "storageAvailable": float64(58122 * (recoveryGiB / 1024)),
 		"storageScheduled": float64(0), "scheduledReplica": object{},
 		"conditions": []any{object{"type": "Ready", "status": "True"}, object{"type": "Schedulable", "status": "True"}}}
 	annotations := object{temporaryActivationOwner: uid, attachedRegistrationOwner: diskUUID}
@@ -179,9 +179,22 @@ func TestAttachedRegistrationSealsOnlyTheExpectedEmptyDisabledDisk(t *testing.T)
 		t.Fatal("the owned disabled disk did not reach pending registration")
 	}
 	verify := func() (cnpgRecoveryDiskBinding, error) {
-		return inactiveAdditionalRecoveryDisk(worker, b, temporaryAttachedDiskName, temporaryAttachedRawID,
-			(attachedCapacityGB-2)*recoveryGiB, attachedDeviceSizeBytes)
+		return readAttachedRegistrationDisk(worker, b)
 	}
+	// This is the usable size measured on a nearly full 56 GiB raw partition.
+	// It admitted an empty stage but exhausted the copy margin after ext4 initialization.
+	previousSize := float64(57102 * (recoveryGiB / 1024))
+	maximum, available := status["storageMaximum"], status["storageAvailable"]
+	status["storageMaximum"], status["storageAvailable"] = previousSize, previousSize
+	if _, err := verify(); err == nil {
+		t.Fatal("registration accepted the disk that exhausted the ClickHouse copy margin")
+	}
+	status["storageMaximum"], status["storageAvailable"] = maximum, available
+	status["storageAvailable"] = float64(55 * recoveryGiB)
+	if _, err := verify(); err == nil {
+		t.Fatal("registration accepted a disk without enough free space for initialization and copy")
+	}
+	status["storageAvailable"] = available
 	bound, err := verify()
 	if err != nil || bound.DiskUUID != diskUUID {
 		t.Fatal("the exact empty disk failed qualification", err)

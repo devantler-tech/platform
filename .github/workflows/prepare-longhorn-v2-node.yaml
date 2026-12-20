@@ -687,7 +687,7 @@ jobs:
               ;;
             attach-v2-capacity)
               [[ "${GITHUB_ACTOR}" == devantler && "${LONGHORN_V2_NODE}" =~ ^temporary-v1-[12]$ &&
-                 -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "attach-v2-capacity:${LONGHORN_V2_NODE}:56" ]]
+                 -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "attach-v2-capacity:${LONGHORN_V2_NODE}:57" ]]
               ;;
             prepare-attached-v2-capacity|register-attached-v2-capacity)
               [[ "${GITHUB_ACTOR}" == devantler && "${LONGHORN_V2_NODE}" =~ ^temporary-v1-[12]$ &&

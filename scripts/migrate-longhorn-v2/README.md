@@ -598,9 +598,9 @@ active production artifact and records both revisions with the read result.
 Registration has its own confirmation, current-main gate and native checks.
 
 After the paid reserve has been registered, the protected
-`attach-v2-capacity` operation can acquire one 56 GB blank Hetzner disk on an
+`attach-v2-capacity` operation can acquire one 57 GB blank Hetzner disk on an
 enrolled `temporary-v1-1` or `temporary-v1-2` worker in an approved temporary
-capacity window. Select the worker and confirm `attach-v2-capacity:<worker>:56`.
+capacity window. Select the worker and confirm `attach-v2-capacity:<worker>:57`.
 The operation rechecks the approved monthly unit rate, the empty provider slot,
 the enrolled worker and the signed deployment. It records an immutable intent
 before its single provider request. An ambiguous response leaves the intent in
@@ -639,8 +639,10 @@ The operation rechecks the original preparation, provider attachment and live
 encrypted partition. An interrupted attempt also requires the original
 pre-write layout to match. It registers the disk with scheduling disabled and seals
 its identity after Longhorn reports the expected empty block disk and usable
-capacity. The disk stays in its worker's original failure domain. Placement
-admission and application performance require separate protected checks.
+capacity. Registration requires at least 56 GiB of usable space and reserves
+room for filesystem initialization before the full 35 GiB copy. The disk stays
+in its worker's original failure domain. Placement admission and application
+performance require separate protected checks.
 
 Enable one sealed disk with
 `enable-attached-v2-capacity:<worker>:<registration run>:<source SHA>`.

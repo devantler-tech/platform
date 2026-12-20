@@ -165,8 +165,7 @@ func (a temporaryV2Activation) registerAttachedCapacity(ctx context.Context, tra
 		if err != nil || state != reservePending && state != reserveHeld {
 			return errReadinessTerminal
 		}
-		disk, err = inactiveAdditionalRecoveryDisk(current, record.Disk, temporaryAttachedDiskName, temporaryAttachedRawID,
-			(attachedCapacityGB-2)*recoveryGiB, attachedDeviceSizeBytes)
+		disk, err = readAttachedRegistrationDisk(current, record.Disk)
 		return err
 	})
 	if err != nil {
@@ -188,8 +187,7 @@ func (a temporaryV2Activation) registerAttachedCapacity(ctx context.Context, tra
 	if err != nil || state != reservePending {
 		return errAttachedRegistration
 	}
-	currentDisk, err := inactiveAdditionalRecoveryDisk(storage, record.Disk, temporaryAttachedDiskName, temporaryAttachedRawID,
-		(attachedCapacityGB-2)*recoveryGiB, attachedDeviceSizeBytes)
+	currentDisk, err := readAttachedRegistrationDisk(storage, record.Disk)
 	if err != nil || currentDisk != disk {
 		return errAttachedRegistration
 	}
@@ -209,12 +207,32 @@ func (a temporaryV2Activation) registerAttachedCapacity(ctx context.Context, tra
 	if err != nil || current != reserveHeld {
 		return errAttachedRegistration
 	}
-	bound, err := inactiveAdditionalRecoveryDisk(currentStorage, sealed.Disk, temporaryAttachedDiskName, temporaryAttachedRawID,
-		(attachedCapacityGB-2)*recoveryGiB, attachedDeviceSizeBytes)
+	bound, err := readAttachedRegistrationDisk(currentStorage, sealed.Disk)
 	if err != nil || bound != sealed.Disk {
 		return errAttachedRegistration
 	}
 	return nil
+}
+
+func readAttachedRegistrationDisk(storage object, planned cnpgRecoveryDiskBinding) (cnpgRecoveryDiskBinding, error) {
+	const minimumUsableBytes = 56 * recoveryGiB
+	disk, err := inactiveAdditionalRecoveryDisk(storage, planned, temporaryAttachedDiskName, temporaryAttachedRawID,
+		minimumUsableBytes, attachedDeviceSizeBytes)
+	if err != nil || planned.DiskUUID != "" {
+		return disk, err
+	}
+
+	// A fresh disk must cover the 35 GiB copy and both reserves after ext4
+	// initializes its inode tables and journal. The isolated test allocated
+	// 850 MiB during full initialization. Keep a rounded-up allowance.
+	const requiredBytes = (35+4+2)*recoveryGiB + (896 << 20)
+	status := valueObject(storage, "status", "diskStatus", temporaryAttachedDiskName)
+	maximum, _ := nativeObservationUint(status["storageMaximum"])
+	available, _ := nativeObservationUint(status["storageAvailable"])
+	if available <= maximum/4+requiredBytes {
+		return cnpgRecoveryDiskBinding{}, errAttachedRegistration
+	}
+	return disk, nil
 }
 
 func (a temporaryV2Activation) requireAttachedRegistrationChange(ctx context.Context, record attachedRegistration,

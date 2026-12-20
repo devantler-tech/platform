@@ -17,7 +17,7 @@ func TestAttachedCapacityIntentBindsOneNamedWorkerAndTerminalOwner(t *testing.T)
 	const selection = "temporary-v1-1"
 	source, name := strings.Repeat("a", 40), attachedCapacityIntentName(selection)
 	data := object{"run": "123", "source": source, "artifact": "sha256:" + strings.Repeat("a", 64),
-		"activation": uid, "selection": selection, "nodeUID": uid, "providerID": "hcloud://32", "bootID": uid, "providerGB": "56"}
+		"activation": uid, "selection": selection, "nodeUID": uid, "providerID": "hcloud://32", "bootID": uid, "providerGB": "57"}
 	intent := object{"apiVersion": "v1", "kind": "ConfigMap", "immutable": true,
 		"metadata": object{"name": name, "namespace": "longhorn-system"}, "data": data}
 	raw, err := json.Marshal(intent)
@@ -29,7 +29,7 @@ func TestAttachedCapacityIntentBindsOneNamedWorkerAndTerminalOwner(t *testing.T)
 	if err != nil || attachedCapacityIntentAllowed(raw) {
 		t.Fatal("the changed spend scope was accepted")
 	}
-	data["providerGB"] = "56"
+	data["providerGB"] = "57"
 	valueObject(intent, "metadata")["uid"] = uid
 	valueObject(intent, "metadata")["resourceVersion"] = "4"
 	c := client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
@@ -40,7 +40,7 @@ func TestAttachedCapacityIntentBindsOneNamedWorkerAndTerminalOwner(t *testing.T)
 		return json.Marshal(intent)
 	}}
 	run := finishedMigrationRun{Conclusion: "cancelled", Path: ".github/workflows/prepare-longhorn-v2-node.yaml"}
-	plan := attachedRawDiskPlan{Run: "123", Source: source, SizeGB: 56, Temporary: &temporaryV2Binding{
+	plan := attachedRawDiskPlan{Run: "123", Source: source, SizeGB: 57, Temporary: &temporaryV2Binding{
 		Selection: selection, NodeUID: uid, ProviderID: "hcloud://32", BootID: uid,
 	}}
 	if !c.attachedCapacityInterruptedOwner(t.Context(), run, plan) {
@@ -59,7 +59,7 @@ func TestAttachedCapacityAcquisitionRequiresTheExactFirstAttempt(t *testing.T) {
 		"GITHUB_WORKFLOW_REF": "devantler-tech/platform/.github/workflows/prepare-longhorn-v2-node.yaml@refs/heads/main",
 		"GITHUB_SHA":          strings.Repeat("a", 40), "GITHUB_RUN_ID": "500", "GITHUB_ACTOR": "devantler",
 		"LONGHORN_V2_OPERATION": acquireAttachedV2Capacity, "LONGHORN_V2_NODE": "temporary-v1-1",
-		"LONGHORN_V2_CONFIRM": "attach-v2-capacity:temporary-v1-1:56",
+		"LONGHORN_V2_CONFIRM": "attach-v2-capacity:temporary-v1-1:57",
 	}
 	if err := authorizeAttachedCapacityAcquisition(func(k string) string { return base[k] }); err != nil {
 		t.Fatal(err)
@@ -131,14 +131,14 @@ func TestAttachedCapacityOfferRequiresAnEmptyTargetWithinQuotedRate(t *testing.T
 func TestCreateAttachedProviderVolumeMakesOneUnformattedRequest(t *testing.T) {
 	const name = "platform-longhorn-v2-capacity-temporary-v1-1"
 	source := strings.Repeat("a", 40)
-	plan := attachedRawDiskPlan{Run: "123", Source: source, SizeGB: 56, ServerID: 32, Temporary: &temporaryV2Binding{Selection: "temporary-v1-1"}}
+	plan := attachedRawDiskPlan{Run: "123", Source: source, SizeGB: 57, ServerID: 32, Temporary: &temporaryV2Binding{Selection: "temporary-v1-1"}}
 	for _, outcome := range []string{"known", "ambiguous", "wrong owner"} {
 		t.Run(outcome, func(t *testing.T) {
 			requests := 0
 			transport := openBaoProviderTransport(func(req *http.Request) (*http.Response, error) {
 				requests++
 				var sent object
-				want := object{"name": name, "size": float64(56), "server": float64(32), "automount": false,
+				want := object{"name": name, "size": float64(57), "server": float64(32), "automount": false,
 					"labels": object{attachedStorageOwnerLabel: "123", attachedStorageSourceLabel: source}}
 				if req.Method != http.MethodPost || req.URL.Host != "api.hetzner.cloud" || req.URL.Path != "/v1/volumes" ||
 					req.URL.RawQuery != "" || req.Header.Get("Authorization") != "Bearer synthetic" ||
@@ -152,7 +152,7 @@ func TestCreateAttachedProviderVolumeMakesOneUnformattedRequest(t *testing.T) {
 				if outcome == "wrong owner" {
 					run = "124"
 				}
-				raw := `{"volume":{"id":21,"name":"` + name + `","size":56,"labels":{"longhorn-v2-attachment-run":"` + run + `","longhorn-v2-attachment-source":"` + source + `"}}}`
+				raw := `{"volume":{"id":21,"name":"` + name + `","size":57,"labels":{"longhorn-v2-attachment-run":"` + run + `","longhorn-v2-attachment-source":"` + source + `"}}}`
 				return &http.Response{StatusCode: http.StatusCreated, Body: io.NopCloser(strings.NewReader(raw))}, nil
 			})
 			id, err := createAttachedProviderVolume(t.Context(), transport, "synthetic", name, plan)

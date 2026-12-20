@@ -18,7 +18,7 @@ func TestAttachedPreparationConfigTargetsOnlyTheAcquiredDevice(t *testing.T) {
 	var doc object
 	if err := yaml.UnmarshalStrict([]byte(attachedEncryptedVolumePatch(selector)), &doc); err != nil ||
 		text(doc, "apiVersion") != "v1alpha1" || text(doc, "kind") != "RawVolumeConfig" || text(doc, "name") != attachedRawConfigName ||
-		text(doc, "provisioning", "diskSelector", "match") != selector || text(doc, "provisioning", "minSize") != "55GiB" {
+		text(doc, "provisioning", "diskSelector", "match") != selector || text(doc, "provisioning", "minSize") != "56GiB" {
 		t.Fatalf("the patch did not preserve the exact single-volume selection: %v", err)
 	}
 	keys, _ := value(doc, "encryption", "keys").([]any)
@@ -27,7 +27,7 @@ func TestAttachedPreparationConfigTargetsOnlyTheAcquiredDevice(t *testing.T) {
 		t.Fatal("the patch did not bind encryption to the existing node and STATE")
 	}
 	if !strings.Contains(selector, "!system_disk") || !strings.Contains(selector, providerDeviceLink+"121") ||
-		!strings.Contains(selector, "disk.size == 56u * GiB") {
+		!strings.Contains(selector, "disk.size == 57u * GiB") {
 		t.Fatal("the selector lost the device or boot-disk boundary")
 	}
 	if _, err := attachedDiskSelector(0); err == nil {
@@ -47,7 +47,7 @@ func TestAttachedPreparationRequiresTheExactBlankObservation(t *testing.T) {
 	}
 	getenv := func(k string) string { return env[k] }
 	plan, observed, err := authorizeAttachedCapacityPreparation(getenv)
-	if err != nil || plan.Run != "123" || plan.Source != source || plan.SizeGB != 56 || observed != digest {
+	if err != nil || plan.Run != "123" || plan.Source != source || plan.SizeGB != 57 || observed != digest {
 		t.Fatalf("the exact preparation request did not qualify: %v", err)
 	}
 	env["LONGHORN_V2_CONFIRM"] = "prepare-attached-v2-capacity:temporary-v1-1:500:" + source + ":" + digest
@@ -58,7 +58,7 @@ func TestAttachedPreparationRequiresTheExactBlankObservation(t *testing.T) {
 
 func TestPreparedAttachedVolumeRejectsAnotherDiskOrEncryptionPolicy(t *testing.T) {
 	observation := attachedRawDiskObservation{
-		AttachedDiskReport: longhorninventory.AttachedDiskReport{SizeBytes: 56 * recoveryGiB},
+		AttachedDiskReport: longhorninventory.AttachedDiskReport{SizeBytes: 57 * recoveryGiB},
 		DevicePath:         "/dev/sdc",
 	}
 	for _, fault := range []string{"", "different provider disk", "different child", "unencrypted", "unlocked", "wrong key", "wrong size"} {
@@ -67,7 +67,7 @@ func TestPreparedAttachedVolumeRejectsAnotherDiskOrEncryptionPolicy(t *testing.T
 				"phase": "ready", "type": "partition", "parentLocation": "/dev/sdc", "location": "/dev/sdc1",
 				"mountLocation": "/dev/dm-3", "encryptionProvider": "luks2", "encryptionLockedToState": true,
 				"configuredEncryptionKeys": []any{"nodeID"}, "partitionUUID": "cb077216-6a43-4af6-b9cd-909bce2446d9",
-				"size": float64(55 * recoveryGiB),
+				"size": float64(56 * recoveryGiB),
 			}
 			volume := object{"metadata": object{"id": temporaryAttachedRawID, "type": "VolumeStatuses.block.talos.dev",
 				"namespace": "runtime", "phase": "running"}, "spec": spec}
@@ -83,7 +83,7 @@ func TestPreparedAttachedVolumeRejectsAnotherDiskOrEncryptionPolicy(t *testing.T
 			case "wrong key":
 				spec["configuredEncryptionKeys"] = []any{"static"}
 			case "wrong size":
-				spec["size"] = float64(54 * recoveryGiB)
+				spec["size"] = float64(55 * recoveryGiB)
 			}
 			if matchesPreparedAttachedVolume(volume, observation) != (fault == "") {
 				t.Fatal("Talos partition proof did not distinguish the exact encrypted device")
@@ -97,7 +97,7 @@ func TestAttachedVolumeConfigReadbackRejectsSystemDiskOrExpandedScope(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	partition := object{"grow": false, "minSize": float64(55 * recoveryGiB)}
+	partition := object{"grow": false, "minSize": float64(56 * recoveryGiB)}
 	diskSelector := object{"match": selector}
 	key := object{"type": "nodeID", "slot": float64(0), "lockToState": true}
 	config := object{
@@ -128,14 +128,14 @@ func TestAttachedVolumeConfigReadbackRejectsSystemDiskOrExpandedScope(t *testing
 func TestPreparedAttachedDigestChangesWithThePartitionIdentity(t *testing.T) {
 	const uid = "8f83a4ea-349f-4968-8da8-ff1a333d4267"
 	observation := attachedRawDiskObservation{
-		AttachedDiskReport: longhorninventory.AttachedDiskReport{SizeBytes: 56 * recoveryGiB, Digest: strings.Repeat("a", 64)},
+		AttachedDiskReport: longhorninventory.AttachedDiskReport{SizeBytes: 57 * recoveryGiB, Digest: strings.Repeat("a", 64)},
 		DevicePath:         "/dev/sdc",
 		Plan:               attachedRawDiskPlan{VolumeID: 121, Temporary: &temporaryV2Binding{NodeUID: uid, ProviderID: "hcloud://32", BootID: uid}},
 	}
 	spec := object{
 		"phase": "ready", "type": "partition", "parentLocation": "/dev/sdc", "location": "/dev/sdc1",
 		"mountLocation": "/dev/dm-3", "encryptionProvider": "luks2", "encryptionLockedToState": true,
-		"configuredEncryptionKeys": []any{"nodeID"}, "partitionUUID": uid, "size": float64(55 * recoveryGiB),
+		"configuredEncryptionKeys": []any{"nodeID"}, "partitionUUID": uid, "size": float64(56 * recoveryGiB),
 	}
 	volume := object{"metadata": object{"id": temporaryAttachedRawID, "type": "VolumeStatuses.block.talos.dev",
 		"namespace": "runtime", "phase": "running"}, "spec": spec}

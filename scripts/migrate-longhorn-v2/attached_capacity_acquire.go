@@ -19,7 +19,7 @@ import (
 
 const (
 	acquireAttachedV2Capacity = "attach-v2-capacity"
-	attachedCapacityGB        = 56
+	attachedCapacityGB        = 57
 	attachedCapacityNetRate   = 0.0572
 )
 

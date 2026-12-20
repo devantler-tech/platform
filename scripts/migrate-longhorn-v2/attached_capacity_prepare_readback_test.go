@@ -44,7 +44,7 @@ func TestAttachedPreparationReadbackAfterInterruptedApply(t *testing.T) {
 	valueObject(configAttached, "metadata")["id"] = temporaryAttachedRawID
 	provisioning := valueObject(configAttached, "spec", "provisioning")
 	provisioning["diskSelector"] = object{"match": selector}
-	provisioning["partitionSpec"] = object{"grow": false, "minSize": float64(55 * recoveryGiB)}
+	provisioning["partitionSpec"] = object{"grow": false, "minSize": float64(56 * recoveryGiB)}
 	for _, config := range []object{configRaw, configEphemeral, configAttached} {
 		metadata := valueObject(config, "metadata")
 		metadata["type"], metadata["namespace"], metadata["phase"] = "VolumeConfigs.block.talos.dev", "runtime", "running"
@@ -84,7 +84,7 @@ func TestAttachedPreparationReadbackAfterInterruptedApply(t *testing.T) {
 	volumeAttached, _ := rawFixture()
 	volumeAttached["metadata"] = object{"id": temporaryAttachedRawID, "type": "VolumeStatuses.block.talos.dev", "namespace": "runtime", "phase": "running"}
 	spec := valueObject(volumeAttached, "spec")
-	spec["size"], spec["location"], spec["parentLocation"] = float64(55*recoveryGiB), "/dev/sdc1", "/dev/sdc"
+	spec["size"], spec["location"], spec["parentLocation"] = float64(56*recoveryGiB), "/dev/sdc1", "/dev/sdc"
 	spec["mountLocation"] = "/dev/dm-8"
 	layout, err := attachedPreparationLayoutDigest(map[string]object{"EPHEMERAL": configEphemeral, "r-longhorn": configRaw},
 		map[string]object{"STATE": valueObject(volumeState, "spec"), "EPHEMERAL": valueObject(volumeEphemeral, "spec"), "r-longhorn": valueObject(volumeRaw, "spec")})
@@ -97,7 +97,7 @@ func TestAttachedPreparationReadbackAfterInterruptedApply(t *testing.T) {
 	}
 	acquired := intent(attachedCapacityIntentName(selection), acquisitionUID, object{
 		"run": "6000", "source": source, "artifact": artifact, "activation": storage.Activation.UID,
-		"selection": selection, "nodeUID": target.NodeUID, "providerID": target.ProviderID, "bootID": target.BootID, "providerGB": "56",
+		"selection": selection, "nodeUID": target.NodeUID, "providerID": target.ProviderID, "bootID": target.BootID, "providerGB": "57",
 	})
 	prepared := intent(attachedPreparationIntentName(selection), prepUID, object{
 		"run": originalRun, "source": source, "artifact": artifact, "observation": strings.Repeat("c", 64),
@@ -116,7 +116,7 @@ func TestAttachedPreparationReadbackAfterInterruptedApply(t *testing.T) {
 			t.Fatalf("readback escaped the owned provider GET: %s %s", r.Method, r.URL.Path)
 		}
 		reads++
-		body, err := json.Marshal(object{"volume": object{"id": 121, "size": 56, "status": "available",
+		body, err := json.Marshal(object{"volume": object{"id": 121, "size": 57, "status": "available",
 			"assignee": object{"type": "server", "id": provider}, "linux_device": providerDeviceLink + "121",
 			"labels": object{attachedStorageOwnerLabel: "6000", attachedStorageSourceLabel: source}}})
 		if err != nil {
