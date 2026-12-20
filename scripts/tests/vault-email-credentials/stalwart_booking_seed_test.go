@@ -19,6 +19,76 @@ func bookingProjectionWithPrincipal(principal string) string {
 	return strings.Replace(bookingProjection, "/portal-booking@example.test/", "/"+principal+"/", 1)
 }
 
+func TestBookingTransferRequiresPinnedRunningImage(t *testing.T) {
+	const repository = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate"
+	digest := "sha256:" + strings.Repeat("a", 64)
+	pin := repository + "@" + digest
+	otherImage := repository + "@sha256:" + strings.Repeat("b", 64)
+	dir := t.TempDir()
+	jwt := filepath.Join(dir, "jwt")
+	if err := os.WriteFile(jwt, []byte("fixture-jwt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const kubectl = `#!/bin/bash
+case "$5 $6" in
+  'get statefulset')
+    cat <<EOF
+{
+  "metadata":{"uid":"controller","generation":1},
+  "spec":{"replicas":1,"template":{"spec":{
+    "containers":[{"name":"private-mail","image":"$BOOKING_TEST_PIN"}],
+    "initContainers":[{"name":"configure","image":"$BOOKING_TEST_PIN","command":["--portal-booking-enrollment-dir"]}]
+  }}},
+  "status":{"observedGeneration":1,"readyReplicas":1,"updatedReplicas":1,
+    "currentRevision":"current","updateRevision":"current"}
+}
+EOF
+    ;;
+  'get pod')
+    cat <<EOF
+{
+  "metadata":{"uid":"pod","labels":{"app":"private-mail","controller-revision-hash":"current"},
+    "ownerReferences":[{"controller":true,"kind":"StatefulSet","name":"private-mail","uid":"controller"}]},
+  "spec":{"containers":[{"name":"private-mail","image":"$BOOKING_TEST_POD_IMAGE"}]},
+  "status":{
+    "conditions":[{"type":"Ready","status":"True"}],
+    "initContainerStatuses":[{"name":"configure","state":{"terminated":{"exitCode":0}}}],
+    "containerStatuses":[{"name":"private-mail","ready":true,"state":{"running":{}},
+      "image":"$BOOKING_TEST_STATUS_IMAGE","imageID":"$BOOKING_TEST_IMAGE_ID","containerID":"containerd://test"}]
+  }
+}
+EOF
+    ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "kubectl"), []byte(kubectl), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("BOOKING_TEST_PIN", pin)
+	for _, tc := range []struct{ name, podImage, reportedImage, reportedID, stage string }{
+		{"runtime reports config digest in image", pin, digest, pin, "staged-projection"},
+		{"runtime reports pullable image ID", pin, digest, "docker-pullable://" + pin, "staged-projection"},
+		{"spec pin alone proves no runtime identity", pin, pin, "", "mail-identity"},
+		{"bare digest proves no runtime repository", pin, pin, digest, "mail-identity"},
+		{"runtime digest differs", pin, pin, otherImage, "mail-identity"},
+		{"runtime repository differs", pin, pin, "ghcr.io/example/image@" + digest, "mail-identity"},
+		{"pod spec differs", otherImage, pin, pin, "mail-identity"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BOOKING_TEST_POD_IMAGE", tc.podImage)
+			t.Setenv("BOOKING_TEST_STATUS_IMAGE", tc.reportedImage)
+			t.Setenv("BOOKING_TEST_IMAGE_ID", tc.reportedID)
+			cmd := exec.CommandContext(t.Context(), "bash", filepath.Join(repositoryRoot(), "scripts/transfer-portal-stalwart-calendar.sh"), "http://127.0.0.1:38200", jwt, dir)
+			output, err := cmd.CombinedOutput()
+			if err == nil || strings.TrimSpace(string(output)) != "PORTAL_STALWART_TRANSFER=UNVERIFIED stage="+tc.stage {
+				t.Fatalf("unexpected result before credential transfer: %s (%v)", output, err)
+			}
+		})
+	}
+}
+
 func TestBookingCredentialSeedRoleIsCreateOnce(t *testing.T) {
 	const identity = "portal-stalwart-calendar-seed"
 	policy, role := readerPolicyAndRole(t, identity, identity)
