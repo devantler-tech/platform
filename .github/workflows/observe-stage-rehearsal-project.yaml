@@ -8,7 +8,7 @@ permissions: {}
 
 jobs:
   inventory:
-    if: github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: stage
     timeout-minutes: 5
@@ -29,16 +29,11 @@ jobs:
             local filters="${2:-}"
             # Keep the header out of argv and the inventory response out of logs.
             printf 'Authorization: Bearer %s\n' "$HCLOUD_TOKEN" |
-              curl --disable --fail --no-progress-meter --proto '=https' \
+              curl --disable --fail --no-progress-meter --proto '=https' --proto-default https \
                 --connect-timeout 5 --max-time 12 --retry 2 --retry-max-time 30 \
-                --header @- "https://api.hetzner.cloud/v1/$resource?per_page=1$filters" |
-              jq --exit-status --raw-output --arg resource "$resource" '
-                .[$resource] |
-                if type != "array" then error("Invalid inventory response")
-                elif length == 0 then "empty"
-                else "present"
-                end
-              '
+                --header @- "api.hetzner.cloud/v1/$resource?per_page=1$filters" |
+              jq --exit-status --raw-output --arg resource "$resource" \
+                '.[$resource] | arrays | (length > 0) | tostring'
           }
 
           existing=empty
@@ -47,7 +42,7 @@ jobs:
               echo '::error::The Stage cloud inventory could not be verified.'
               exit 1
             fi
-            if [[ "$result" == present ]]; then
+            if [[ "$result" == true ]]; then
               existing=present
             fi
           done
@@ -55,7 +50,7 @@ jobs:
             echo '::error::The Stage snapshot inventory could not be verified.'
             exit 1
           fi
-          if [[ "$snapshots" == present ]]; then
+          if [[ "$snapshots" == true ]]; then
             existing=present
           fi
           printf 'Stage cloud access verified. Existing infrastructure: %s.\n' "$existing"
