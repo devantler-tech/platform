@@ -85,12 +85,12 @@ validation=$(jq -er --arg head "$current" '
 ' <<<"$validations" 2>/dev/null) || fail validation-run
 IFS=$'\t' read -r validation_id status conclusion <<<"$validation"
 case $status in
-queued | pending | requested | in_progress | waiting)
-  printf 'BOOKKEEPER_STRIPE_RETRY=WAITING_FOR_MAIN_VALIDATION run=https://github.com/%s/actions/runs/%s\n' "$repo" "$validation_id"
-  exit 0
-  ;;
-completed) [[ $conclusion == success ]] || fail validation-result ;;
-*) fail validation-result ;;
+  queued | pending | requested | in_progress | waiting)
+    printf 'BOOKKEEPER_STRIPE_RETRY=WAITING_FOR_MAIN_VALIDATION run=https://github.com/%s/actions/runs/%s\n' "$repo" "$validation_id"
+    exit 0
+    ;;
+  completed) [[ $conclusion == success ]] || fail validation-result ;;
+  *) fail validation-result ;;
 esac
 
 workflow_source=$(github "repos/$repo/contents/.github/workflows/$workflow?ref=$current" --jq '.content | @base64d') ||
