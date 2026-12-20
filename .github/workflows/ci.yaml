@@ -3861,7 +3861,7 @@ jobs:
     # caught before deploy. It needs no real secrets and runs on fork PRs too
     # (issue #2477).
     if: (github.event_name == 'pull_request' && needs.changes.outputs.talos == 'true') || github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
     steps:
@@ -3875,6 +3875,8 @@ jobs:
           # Download through the authenticated asset API first (#5942).
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          # Verify the pinned archive used by the x64 production jobs as well.
+          .github/scripts/setup-talosctl.sh --verify-amd64
           .github/scripts/setup-talosctl.sh
 
       - name: ⚙️ Setup Go for version compatibility validation
