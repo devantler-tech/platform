@@ -9,30 +9,44 @@ import (
 )
 
 func observedAttachedRecoveryDisks(ctx context.Context, c client, s *inventory, pools map[string]migrationPool) error {
-	selections := map[string]string{}
+	bindings := map[string]temporaryV2Binding{}
+	var activationUID string
 	for i, storage := range s.storageNodes {
 		_, hasDisk := valueObject(storage, "spec", "disks")[temporaryAttachedDiskName]
 		if !hasDisk && text(storage, "metadata", "annotations", attachedRegistrationOwner) == "" &&
 			value(storage, "status", "diskStatus", temporaryAttachedDiskName) == nil {
 			continue
 		}
-		if len(selections) == 0 {
+		if len(bindings) == 0 {
+			activation, record, err := (temporaryV2Activation{c: c}).read(ctx)
+			if err != nil || activation == nil || !record.Completed {
+				return errTemporaryActivation
+			}
+			activationUID = text(activation, "metadata", "uid")
+			assignment := recordedAssignment(record.Targets)
 			for _, selection := range temporaryV2Selections {
 				if attachedTemporaryPoolRole(selection) != "v1" {
 					continue
 				}
-				name, _, err := resolveTemporaryInventoryTarget(selection, s.nodes, pools)
-				if err != nil {
+				binding := record.Targets[selection]
+				name, _, err := resolveTemporaryAssignedTarget(selection, s.nodes, pools, assignment)
+				if err != nil || name != binding.Name {
 					return errTemporaryActivation
 				}
-				selections[name] = selection
+				bindings[name] = binding
 			}
 		}
 		name := text(storage, "metadata", "name")
-		selection := selections[name]
-		receipt, record, err := c.readAttachedRegistration(ctx, selection, false)
+		binding, found := bindings[name]
+		if !found {
+			return errTemporaryActivation
+		}
+		receipt, record, err := c.readAttachedRegistration(ctx, binding.Selection, false)
 		if err != nil {
 			return err
+		}
+		if record.ActivationUID != activationUID || record.Disk.NodeUID != binding.LonghornUID {
+			return errTemporaryActivation
 		}
 		state := classifyAttachedRegistration(storage, receipt, record)
 		switch {

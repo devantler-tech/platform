@@ -8,6 +8,72 @@ import (
 	"testing"
 )
 
+func TestAttachedRecoveryDiskUsesTheRecordedReplacementSlot(t *testing.T) {
+	const selection = "temporary-v1-1"
+	const activationUID = "8f83a4ea-349f-4968-8da8-ff1a333d4267"
+	const receiptUID = "cb077216-6a43-4af6-b9cd-909bce2446d9"
+	const storageUID = "4f0e9a1f-aa49-43da-8a90-1096d85b4233"
+	const manager = "replacement-manager"
+	record := recordedReplacementFixture()
+	binding := record.Targets[selection]
+	binding.LonghornUID = storageUID
+	record.Targets[selection] = binding
+	kube := replacementKube{}
+	kube.activation(t, record)
+	valueObject(kube["configmap/"+temporaryActivationJournal], "metadata")["uid"] = activationUID
+	name := attachedRegistrationName(selection)
+	raw, err := json.Marshal(attachedRegistration{
+		Version: 1, Run: "500", Source: strings.Repeat("a", 40), ActivationUID: activationUID,
+		PreparationUID: receiptUID, PreparationDigest: strings.Repeat("b", 64),
+		PartitionUUID: "c3459fa4-caa0-487d-bd01-aa5f956a685c",
+		Disk: cnpgRecoveryDiskBinding{Selection: selection, Node: binding.Name, NodeUID: storageUID,
+			DiskName: temporaryAttachedDiskName, InstanceManager: manager},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kube["configmap/"+name] = object{"apiVersion": "v1", "kind": "ConfigMap",
+		"metadata": object{"name": name, "namespace": "longhorn-system", "uid": receiptUID, "resourceVersion": "1"},
+		"data":     object{"record": string(raw)}}
+	pools, err := configuredMigrationPools(poolConfigFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s inventory
+	for _, worker := range record.Targets {
+		parts := strings.Split(worker.Name, "-")
+		node := migrationNodeFixture(parts[2], parts[3])
+		valueObject(node, "metadata")["uid"] = worker.NodeUID
+		valueObject(node, "spec")["providerID"] = worker.ProviderID
+		valueObject(node, "status", "nodeInfo")["systemUUID"] = worker.MachineUUID
+		valueObject(node, "status", "nodeInfo")["bootID"] = worker.BootID
+		s.nodes = append(s.nodes, node)
+	}
+	s.storageNodes = []object{{"apiVersion": "longhorn.io/v1beta2", "kind": "Node",
+		"metadata": object{"name": binding.Name, "uid": storageUID, "namespace": "longhorn-system", "resourceVersion": "1",
+			"annotations": object{temporaryActivationOwner: activationUID, attachedRegistrationOwner: receiptUID}},
+		"spec":   object{"disks": object{temporaryAttachedDiskName: attachedRegistrationDiskSpec(false)}},
+		"status": object{"diskStatus": object{"longhorn-v2": object{"instanceManagerName": manager}}}}}
+	original := s.storageNodes[0]
+	c := client{context: "fixture", run: kube.run}
+	if err := observedAttachedRecoveryDisks(t.Context(), c, &s, pools); err != nil {
+		t.Fatalf("the replacement's own receipt must qualify its disabled disk: %v", err)
+	}
+	if value(s.storageNodes[0], "spec", "disks", temporaryAttachedDiskName) != nil {
+		t.Fatal("the disabled pending disk was counted as active recovery storage")
+	}
+	t.Run("a different activation cannot qualify the disk", func(t *testing.T) {
+		valueObject(kube["configmap/"+temporaryActivationJournal], "metadata")["uid"] = "ecb22c50-e9d1-4460-9898-c4c756be70d7"
+		s.storageNodes[0] = original
+		if err := observedAttachedRecoveryDisks(t.Context(), c, &s, pools); err == nil {
+			t.Fatal("a different activation qualified the replacement's pending disk")
+		}
+		if value(s.storageNodes[0], "spec", "disks", temporaryAttachedDiskName) == nil {
+			t.Fatal("a refused pending disk was silently removed from the observation")
+		}
+	})
+}
+
 func TestAttachedRegistrationRequiresTheCompletedPreparationHandoff(t *testing.T) {
 	source, digest := strings.Repeat("a", 40), strings.Repeat("b", 64)
 	env := map[string]string{
