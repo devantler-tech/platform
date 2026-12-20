@@ -11,13 +11,22 @@ import (
 // Resolve an ordinal only from the complete reviewed pool roster. The roster
 // commitment binds the second observation even when another pool member changes.
 func resolveTemporaryInventoryTarget(selection string, nodes []object, pools map[string]migrationPool) (string, string, error) {
-	return resolveTemporarySelection(selection, nodes, pools, nil)
+	return resolveTemporarySelection(selection, nodes, pools, nil, nil)
+}
+
+// resolveTemporaryAssignedTarget resolves a selection by a recorded assignment of
+// every selection to a verified pool member instead of by sorted name. A nil
+// assignment keeps the sorted resolution.
+func resolveTemporaryAssignedTarget(selection string, nodes []object, pools map[string]migrationPool, assignment map[string]string) (string, string, error) {
+	return resolveTemporarySelection(selection, nodes, pools, nil, assignment)
 }
 
 // resolveTemporarySelection binds an ordinal to the complete reviewed pool roster.
 // Recovery may relax readiness only for the journaled original physical member;
 // it never substitutes another node or grants permission for another reset.
-func resolveTemporarySelection(selection string, nodes []object, pools map[string]migrationPool, postReset *journal) (string, string, error) {
+// After a member replacement the selections follow the recorded assignment,
+// which must still map onto exactly the verified roster.
+func resolveTemporarySelection(selection string, nodes []object, pools map[string]migrationPool, postReset *journal, assignment map[string]string) (string, string, error) {
 	var role string
 	var ordinal int
 	switch selection {
@@ -83,5 +92,30 @@ func resolveTemporarySelection(selection string, nodes []object, pools map[strin
 		return "", "", errInventory
 	}
 	digest := sha256.Sum256(data)
+	if assignment != nil {
+		name, ok := assignedTemporaryMember(selection, selected, assignment)
+		if !ok {
+			return "", "", errInventory
+		}
+		return name, hex.EncodeToString(digest[:]), nil
+	}
 	return selected[role][ordinal], hex.EncodeToString(digest[:]), nil
+}
+
+// assignedTemporaryMember accepts an assignment only when it maps the three
+// fixed selections one to one onto the verified members of their own pools.
+func assignedTemporaryMember(selection string, selected map[string][]string, assignment map[string]string) (string, bool) {
+	if len(assignment) != len(temporaryV2Selections) {
+		return "", false
+	}
+	used := map[string]bool{}
+	for _, candidate := range temporaryV2Selections {
+		name := assignment[candidate]
+		if used[name] || !slices.Contains(selected[strings.Split(candidate, "-")[1]], name) {
+			return "", false
+		}
+		used[name] = true
+	}
+	name, ok := assignment[selection]
+	return name, ok
 }

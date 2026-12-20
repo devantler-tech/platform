@@ -55,22 +55,28 @@ configuration, clients, credentials and storage.
 
 ## Company mail sign-in
 
-The optional `oauth2.mailAdministration` profile binds one connector, stable
-subject and verified mailbox to `company-mail-admin` and `company-mail-webmail`.
+The optional `oauth2.mailAdministration` profile binds a dedicated GitHub
+connector and registered personal accounts to `company-mail-admin` and
+`company-mail-webmail`. Other Dex clients cannot use the mail connector.
 Both clients are public and use authorization code with S256 PKCE. Register
 the administration and account callbacks on the same HTTPS Stalwart host and
 the locale-specific webmail callbacks on the HTTPS Bulwark host. Allow the
 Stalwart origin for its browser token requests.
 
-Each client receives an access token for its own audience. Administration
-receives Stalwart's full scope. With `administratorMailbox` configured, the
-administration token names the existing local administrator in its
-`mail_account` claim and keeps the verified GitHub mailbox in `email`.
-Webmail names the verified mailbox in both claims and receives only the
+Each client receives an access token for its own audience. The native Stalwart
+client receives Stalwart's full scope and sends the entered address as
+`login_hint`. A stable GitHub subject can use its registered personal account
+from either callback. With no hint, Dex selects that account automatically.
+For explicitly configured administrator accounts, Dex requires fresh GitHub
+membership in the configured organization team. Repeated and unlisted addresses
+are denied. Dex binds the selection to the authorization code, then checks the
+identity and account again when it exchanges the code for tokens. The signed
+`mail_account` claim names the selected Stalwart account. Stalwart applies that
+account's permissions.
+Webmail selects the registered personal account and receives only the
 standard mail, contact, calendar and file scopes. Refresh validates
 the webmail client's identity binding and allowed scopes again. Webmail sign-out
-revokes its refresh token at Dex. Configure the profile after confirming the
-connector reports the expected subject and mailbox.
+revokes its refresh token at Dex.
 
 ## Sign-in pages
 

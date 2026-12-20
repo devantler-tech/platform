@@ -45,7 +45,11 @@ resources:
   - role-binding.yaml
   - secret-dex-zitadel-client.yaml
   - secret-portal-zitadel-token.yaml
+  - secret-crossplane-zitadel-token.yaml
   - config-map-zitadel-branding.yaml
   - push-secret-dex-zitadel-client.yaml
   - push-secret-portal-zitadel-token.yaml
   - cron-job-setup.yaml
+  - role-cronjob-failure-alert.yaml
+  - role-binding-cronjob-failure-alert.yaml
+  - provider-config-zitadel.yaml

@@ -41,30 +41,19 @@ func runAnnotator(t *testing.T, bundle, input string, extraArgs ...string) (stri
 	return stdout.String(), stderr.String(), err
 }
 
-func checkovFindingsFixture(t *testing.T, bundle, omittedCheck string) string {
+func checkovFindingsFixture(t *testing.T, omittedCheck string) string {
 	t.Helper()
 
-	clusterRoleName := "cdi-operator-cluster"
-	deploymentName := "cdi-operator"
-	deploymentNamespace := "cdi"
-	if bundle == "kubevirt" {
-		clusterRoleName = "kubevirt-operator"
-		deploymentName = "virt-operator"
-		deploymentNamespace = "kubevirt"
-	}
-
+	clusterRoleName := "certificates:kubelet-serving-cert-approver"
+	deploymentName := "kubelet-serving-cert-approver"
 	checks := []struct {
 		id       string
 		resource string
 	}{
-		{id: "CKV_K8S_155", resource: "ClusterRole.default." + clusterRoleName},
-		{id: "CKV_K8S_11", resource: "Deployment." + deploymentNamespace + "." + deploymentName},
-		{id: "CKV_K8S_13", resource: "Deployment." + deploymentNamespace + "." + deploymentName},
-		{id: "CKV_K8S_15", resource: "Deployment." + deploymentNamespace + "." + deploymentName},
-		{id: "CKV_K8S_22", resource: "Deployment." + deploymentNamespace + "." + deploymentName},
-		{id: "CKV_K8S_38", resource: "Deployment." + deploymentNamespace + "." + deploymentName},
-		{id: "CKV_K8S_40", resource: "Deployment." + deploymentNamespace + "." + deploymentName},
-		{id: "CKV_K8S_43", resource: "Deployment." + deploymentNamespace + "." + deploymentName},
+		{id: "CKV_K8S_156", resource: "ClusterRole.default." + clusterRoleName},
+		{id: "CKV_K8S_21", resource: "RoleBinding.default.events:kubelet-serving-cert-approver"},
+		{id: "CKV_K8S_38", resource: "Deployment.kubelet-serving-cert-approver." + deploymentName},
+		{id: "CKV_K8S_43", resource: "Deployment.kubelet-serving-cert-approver." + deploymentName},
 	}
 	failedChecks := make([]map[string]any, 0, len(checks))
 	for _, check := range checks {
@@ -73,9 +62,13 @@ func checkovFindingsFixture(t *testing.T, bundle, omittedCheck string) string {
 		}
 		kind := "Deployment"
 		name := deploymentName
-		if check.id == "CKV_K8S_155" {
+		switch check.id {
+		case "CKV_K8S_156":
 			kind = "ClusterRole"
 			name = clusterRoleName
+		case "CKV_K8S_21":
+			kind = "RoleBinding"
+			name = "events:kubelet-serving-cert-approver"
 		}
 		evaluatedKeys, known := expectedEvaluatedKeys(check.id)
 		if !known {
@@ -175,6 +168,12 @@ metadata:
   name: ` + clusterRoleName + `
 rules: []
 ---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: events:kubelet-serving-cert-approver
+  namespace: default
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -185,16 +184,16 @@ spec: {}
 `
 }
 
-func cdiOperatorBundleFixture() string {
+func certApproverBundleFixture() string {
 	return strings.Replace(
-		bundleFixture("cdi-operator-cluster", "cdi-operator"),
+		bundleFixture("certificates:kubelet-serving-cert-approver", "kubelet-serving-cert-approver"),
 		"spec: {}",
 		`spec:
   template:
     spec:
       containers:
-      - name: cdi-operator
-        image: quay.io/kubevirt/cdi-operator:v1.65.0`,
+      - name: kubelet-serving-cert-approver
+        image: ghcr.io/alex1989hu/kubelet-serving-cert-approver:v0.12.1`,
 		1,
 	)
 }
@@ -208,8 +207,7 @@ func TestAnnotatorAddsOnlyResourceScopedSuppressions(t *testing.T) {
 		clusterRoleName string
 		deploymentName  string
 	}{
-		{name: "CDI", bundle: "cdi", clusterRoleName: "cdi-operator-cluster", deploymentName: "cdi-operator"},
-		{name: "KubeVirt", bundle: "kubevirt", clusterRoleName: "kubevirt-operator", deploymentName: "virt-operator"},
+		{name: "certificate approver", bundle: "kubelet-serving-cert-approver", clusterRoleName: "certificates:kubelet-serving-cert-approver", deploymentName: "kubelet-serving-cert-approver"},
 	}
 
 	for _, test := range tests {
@@ -228,7 +226,7 @@ func TestAnnotatorAddsOnlyResourceScopedSuppressions(t *testing.T) {
 			}
 
 			clusterRole := documents["ClusterRole/"+test.clusterRoleName]
-			if got := clusterRole.Metadata.Annotations["checkov.io/skip1"]; got != "CKV_K8S_155=Vendored upstream operator RBAC; changes must go through the pinned vendor update path tracked by platform issue 2899." {
+			if got := clusterRole.Metadata.Annotations["checkov.io/skip1"]; got != "CKV_K8S_156=Certificate approval is the purpose of this pinned upstream controller; signer permission is restricted to kubernetes.io/kubelet-serving." {
 				t.Fatalf("ClusterRole suppression = %q", got)
 			}
 			if len(clusterRole.Metadata.Annotations) != 1 {
@@ -236,26 +234,18 @@ func TestAnnotatorAddsOnlyResourceScopedSuppressions(t *testing.T) {
 			}
 
 			deployment := documents["Deployment/"+test.deploymentName]
-			wantChecks := []string{
-				"CKV_K8S_11",
-				"CKV_K8S_13",
-				"CKV_K8S_15",
-				"CKV_K8S_22",
-				"CKV_K8S_38",
-				"CKV_K8S_40",
-				"CKV_K8S_43",
-			}
+			wantChecks := []string{"CKV_K8S_38", "CKV_K8S_43"}
 			if deployment.Metadata.Annotations["owner"] != "upstream" {
 				t.Fatalf("existing annotation was lost: %#v", deployment.Metadata.Annotations)
 			}
 			for index, check := range wantChecks {
 				key := "checkov.io/skip" + strconv.Itoa(index+1)
-				want := check + "=Pinned upstream operator deployment; changes must go through the vendor update path tracked by platform issue 2899."
+				want := check + "=Pinned upstream certificate approver requires its service-account token; preserve the release image while the full manifest is SHA-256 verified through the vendor updater."
 				if got := deployment.Metadata.Annotations[key]; got != want {
 					t.Fatalf("%s = %q, want %q", key, got, want)
 				}
 			}
-			if len(deployment.Metadata.Annotations) != 8 {
+			if len(deployment.Metadata.Annotations) != 3 {
 				t.Fatalf("Deployment annotations = %#v", deployment.Metadata.Annotations)
 			}
 
@@ -273,10 +263,10 @@ func TestAnnotatorAddsOnlyResourceScopedSuppressions(t *testing.T) {
 func TestAnnotatorAcceptsDecoratedDocumentMarkers(t *testing.T) {
 	t.Parallel()
 
-	input := bundleFixture("cdi-operator-cluster", "cdi-operator")
+	input := bundleFixture("certificates:kubelet-serving-cert-approver", "kubelet-serving-cert-approver")
 	input = strings.Replace(input, "---\n", "--- # generated\n", 1)
 	input = strings.Replace(input, "---\n", "--- \t\n", 1)
-	output, stderr, err := runAnnotator(t, "cdi", input)
+	output, stderr, err := runAnnotator(t, "kubelet-serving-cert-approver", input)
 	if err != nil {
 		t.Fatalf("annotator rejected decorated document markers: %v\nstderr: %s", err, stderr)
 	}
@@ -288,11 +278,11 @@ func TestAnnotatorAcceptsDecoratedDocumentMarkers(t *testing.T) {
 func TestAnnotatorPreservesTrailingMappingComments(t *testing.T) {
 	t.Parallel()
 
-	input := bundleFixture("cdi-operator-cluster", "cdi-operator")
+	input := bundleFixture("certificates:kubelet-serving-cert-approver", "kubelet-serving-cert-approver")
 	input = strings.Replace(
 		input,
-		"kind: ClusterRole\nmetadata:\n  name: cdi-operator-cluster",
-		"kind: ClusterRole\nmetadata: # generated upstream\n  name: cdi-operator-cluster",
+		"kind: ClusterRole\nmetadata:\n  name: certificates:kubelet-serving-cert-approver",
+		"kind: ClusterRole\nmetadata: # generated upstream\n  name: certificates:kubelet-serving-cert-approver",
 		1,
 	)
 	input = strings.Replace(
@@ -302,7 +292,7 @@ func TestAnnotatorPreservesTrailingMappingComments(t *testing.T) {
 		1,
 	)
 
-	output, stderr, err := runAnnotator(t, "cdi", input)
+	output, stderr, err := runAnnotator(t, "kubelet-serving-cert-approver", input)
 	if err != nil {
 		t.Fatalf("annotator rejected trailing mapping comments: %v\nstderr: %s", err, stderr)
 	}
@@ -311,10 +301,10 @@ func TestAnnotatorPreservesTrailingMappingComments(t *testing.T) {
 		t.Fatalf("annotator did not preserve trailing mapping comments:\n%s", output)
 	}
 	documents := decodeDocuments(t, output)
-	if documents["ClusterRole/cdi-operator-cluster"].Metadata.Annotations["checkov.io/skip1"] == "" {
+	if documents["ClusterRole/certificates:kubelet-serving-cert-approver"].Metadata.Annotations["checkov.io/skip1"] == "" {
 		t.Fatal("annotator did not add the ClusterRole disposition")
 	}
-	if documents["Deployment/cdi-operator"].Metadata.Annotations["checkov.io/skip1"] == "" {
+	if documents["Deployment/kubelet-serving-cert-approver"].Metadata.Annotations["checkov.io/skip1"] == "" {
 		t.Fatal("annotator did not add the Deployment disposition")
 	}
 }
@@ -322,12 +312,12 @@ func TestAnnotatorPreservesTrailingMappingComments(t *testing.T) {
 func TestAnnotatorFailsClosedWhenVendorTargetsDrift(t *testing.T) {
 	t.Parallel()
 
-	input := bundleFixture("cdi-operator-cluster", "renamed-cdi-operator")
-	_, stderr, err := runAnnotator(t, "cdi", input)
+	input := bundleFixture("certificates:kubelet-serving-cert-approver", "renamed-kubelet-serving-cert-approver")
+	_, stderr, err := runAnnotator(t, "kubelet-serving-cert-approver", input)
 	if err == nil {
 		t.Fatal("annotator accepted a bundle whose Deployment target drifted")
 	}
-	if !strings.Contains(stderr, "expected exactly one Deployment/cdi-operator") {
+	if !strings.Contains(stderr, "expected exactly one Deployment/kubelet-serving-cert-approver") {
 		t.Fatalf("stderr did not name the missing target: %q", stderr)
 	}
 }
@@ -336,12 +326,12 @@ func TestAnnotatorFailsClosedOnConflictingDisposition(t *testing.T) {
 	t.Parallel()
 
 	input := strings.Replace(
-		bundleFixture("cdi-operator-cluster", "cdi-operator"),
+		bundleFixture("certificates:kubelet-serving-cert-approver", "kubelet-serving-cert-approver"),
 		"    owner: upstream",
-		"    owner: upstream\n    checkov.io/skip1: \"CKV_K8S_11=some other reason\"",
+		"    owner: upstream\n    checkov.io/skip1: \"CKV_K8S_38=some other reason\"",
 		1,
 	)
-	_, stderr, err := runAnnotator(t, "cdi", input)
+	_, stderr, err := runAnnotator(t, "kubelet-serving-cert-approver", input)
 	if err == nil {
 		t.Fatal("annotator replaced a conflicting Checkov disposition")
 	}
@@ -354,12 +344,12 @@ func TestAnnotatorFailsClosedOnInlineAnnotations(t *testing.T) {
 	t.Parallel()
 
 	input := strings.Replace(
-		bundleFixture("cdi-operator-cluster", "cdi-operator"),
+		bundleFixture("certificates:kubelet-serving-cert-approver", "kubelet-serving-cert-approver"),
 		"  annotations:\n    owner: upstream",
 		"  annotations: {owner: upstream}",
 		1,
 	)
-	_, stderr, err := runAnnotator(t, "cdi", input)
+	_, stderr, err := runAnnotator(t, "kubelet-serving-cert-approver", input)
 	if err == nil {
 		t.Fatal("annotator accepted inline metadata.annotations that its line-preserving editor cannot merge")
 	}
@@ -371,11 +361,11 @@ func TestAnnotatorFailsClosedOnInlineAnnotations(t *testing.T) {
 func TestFindingsValidationAcceptsEveryCurrentDisposition(t *testing.T) {
 	t.Parallel()
 
-	for _, bundle := range []string{"cdi", "kubevirt"} {
+	for _, bundle := range []string{"kubelet-serving-cert-approver"} {
 		t.Run(bundle, func(t *testing.T) {
 			t.Parallel()
 			err := validateCheckovFindings(
-				[]byte(checkovFindingsFixture(t, bundle, "")),
+				[]byte(checkovFindingsFixture(t, "")),
 				fixtureTargets(t, bundle),
 			)
 			if err != nil {
@@ -389,8 +379,8 @@ func TestFindingsValidationRejectsObsoleteDisposition(t *testing.T) {
 	t.Parallel()
 
 	err := validateCheckovFindings(
-		[]byte(checkovFindingsFixture(t, "cdi", "CKV_K8S_43")),
-		fixtureTargets(t, "cdi"),
+		[]byte(checkovFindingsFixture(t, "CKV_K8S_43")),
+		fixtureTargets(t, "kubelet-serving-cert-approver"),
 	)
 	if err == nil {
 		t.Fatal("validator accepted a disposition whose finding disappeared upstream")
@@ -404,12 +394,12 @@ func TestFindingsValidationRejectsMovedViolation(t *testing.T) {
 	t.Parallel()
 
 	report := strings.Replace(
-		checkovFindingsFixture(t, "cdi", ""),
+		checkovFindingsFixture(t, ""),
 		"spec/template/spec/containers/[0]/image",
 		"spec/template/spec/containers/[1]/image",
 		1,
 	)
-	err := validateCheckovFindings([]byte(report), fixtureTargets(t, "cdi"))
+	err := validateCheckovFindings([]byte(report), fixtureTargets(t, "kubelet-serving-cert-approver"))
 	if err == nil {
 		t.Fatal("validator accepted a reviewed check after its violation moved to another container")
 	}
@@ -422,12 +412,12 @@ func TestFindingsValidationRejectsChangedResourceFingerprint(t *testing.T) {
 	t.Parallel()
 
 	report := strings.Replace(
-		checkovFindingsFixture(t, "cdi", ""),
+		checkovFindingsFixture(t, ""),
 		"container: operator",
 		"container: sidecar",
 		1,
 	)
-	err := validateCheckovFindings([]byte(report), fixtureTargets(t, "cdi"))
+	err := validateCheckovFindings([]byte(report), fixtureTargets(t, "kubelet-serving-cert-approver"))
 	if err == nil {
 		t.Fatal("validator accepted changed resource evidence for an empty-key disposition")
 	}
@@ -438,7 +428,7 @@ func TestFindingsValidationRejectsChangedResourceFingerprint(t *testing.T) {
 
 func requireReportRejection(t *testing.T, report, framework, diagnostic string) {
 	t.Helper()
-	_, stderr, err := runAnnotator(t, "cdi", report, "--validate-report", "--framework", framework)
+	_, stderr, err := runAnnotator(t, "kubelet-serving-cert-approver", report, "--validate-report", "--framework", framework)
 	if err == nil {
 		t.Fatalf("validator accepted the report, want %q", diagnostic)
 	}
@@ -482,7 +472,7 @@ func TestCheckovReportValidationAcceptsExactSecretsCanary(t *testing.T) {
 
 	_, stderr, err := runAnnotator(
 		t,
-		"cdi",
+		"kubelet-serving-cert-approver",
 		report,
 		"--validate-report",
 		"--framework",
@@ -497,10 +487,10 @@ func TestCheckovReportValidationAcceptsExactSecretsCanary(t *testing.T) {
 func TestFindingsValidationRejectsUnknownConfiguredCheck(t *testing.T) {
 	t.Parallel()
 
-	targets := fixtureTargets(t, "cdi")
+	targets := fixtureTargets(t, "kubelet-serving-cert-approver")
 	targets[0].checks = append(targets[0].checks, "CKV_K8S_UNKNOWN")
 	err := validateCheckovFindings(
-		[]byte(checkovFindingsFixture(t, "cdi", "")),
+		[]byte(checkovFindingsFixture(t, "")),
 		targets,
 	)
 	if err == nil {
@@ -532,12 +522,12 @@ func TestSourceValidationRejectsUpstreamCheckovSuppressions(t *testing.T) {
 	t.Parallel()
 
 	input := strings.Replace(
-		bundleFixture("cdi-operator-cluster", "cdi-operator"),
+		bundleFixture("certificates:kubelet-serving-cert-approver", "kubelet-serving-cert-approver"),
 		"    owner: platform",
 		"    owner: platform\n    checkov.io/skip1: \"CKV_K8S_99=upstream suppression\"",
 		1,
 	)
-	_, stderr, err := runAnnotator(t, "cdi", input, "--validate-source")
+	_, stderr, err := runAnnotator(t, "kubelet-serving-cert-approver", input, "--validate-source")
 	if err == nil {
 		t.Fatal("source validator accepted an upstream Checkov suppression")
 	}
@@ -550,12 +540,12 @@ func TestSourceValidationRejectsInlineCheckovSuppressions(t *testing.T) {
 	t.Parallel()
 
 	input := strings.Replace(
-		bundleFixture("cdi-operator-cluster", "cdi-operator"),
+		bundleFixture("certificates:kubelet-serving-cert-approver", "kubelet-serving-cert-approver"),
 		"    owner: platform",
 		"    owner: platform # checkov:skip=CKV_SECRET_6:upstream suppression",
 		1,
 	)
-	_, stderr, err := runAnnotator(t, "cdi", input, "--validate-source")
+	_, stderr, err := runAnnotator(t, "kubelet-serving-cert-approver", input, "--validate-source")
 	if err == nil {
 		t.Fatal("source validator accepted an inline upstream Checkov suppression")
 	}
@@ -568,12 +558,12 @@ func TestSourceValidationRejectsCheckovSuppressionsInBlockScalars(t *testing.T) 
 	t.Parallel()
 
 	input := strings.Replace(
-		bundleFixture("cdi-operator-cluster", "cdi-operator"),
+		bundleFixture("certificates:kubelet-serving-cert-approver", "kubelet-serving-cert-approver"),
 		"    owner: platform",
 		"    owner: platform\ndata:\n  embedded.yaml: |\n    password: value # checkov:skip=CKV_SECRET_6:upstream suppression",
 		1,
 	)
-	_, stderr, err := runAnnotator(t, "cdi", input, "--validate-source")
+	_, stderr, err := runAnnotator(t, "kubelet-serving-cert-approver", input, "--validate-source")
 	if err == nil {
 		t.Fatal("source validator accepted a Checkov suppression inside a block scalar")
 	}
@@ -586,16 +576,16 @@ func TestSourceValidationRejectsWorkloadOutsideProtectedNamespace(t *testing.T) 
 	t.Parallel()
 
 	input := strings.Replace(
-		bundleFixture("cdi-operator-cluster", "cdi-operator"),
-		"  name: cdi-operator\n  annotations:",
-		"  name: cdi-operator\n  namespace: other\n  annotations:",
+		bundleFixture("certificates:kubelet-serving-cert-approver", "kubelet-serving-cert-approver"),
+		"  name: kubelet-serving-cert-approver\n  annotations:",
+		"  name: kubelet-serving-cert-approver\n  namespace: other\n  annotations:",
 		1,
 	)
-	_, stderr, err := runAnnotator(t, "cdi", input, "--validate-source")
+	_, stderr, err := runAnnotator(t, "kubelet-serving-cert-approver", input, "--validate-source")
 	if err == nil {
 		t.Fatal("source validator accepted a workload outside the protected namespace")
 	}
-	if !strings.Contains(stderr, "Deployment/cdi-operator uses namespace other, want cdi") {
+	if !strings.Contains(stderr, "Deployment/kubelet-serving-cert-approver uses namespace other, want kubelet-serving-cert-approver") {
 		t.Fatalf("stderr did not name the unprotected workload namespace: %q", stderr)
 	}
 }
@@ -607,7 +597,7 @@ func TestSourceValidationRejectsWorkloadWithoutMetadata(t *testing.T) {
 kind: Deployment
 spec: {}
 `
-	_, stderr, err := runAnnotator(t, "cdi", input, "--validate-source")
+	_, stderr, err := runAnnotator(t, "kubelet-serving-cert-approver", input, "--validate-source")
 	if err == nil {
 		t.Fatal("source validator accepted a workload without metadata")
 	}
@@ -627,7 +617,7 @@ metadata:
   namespace: other
 spec: {}
 `
-	_, stderr, err := runAnnotator(t, "cdi", input, "--validate-source")
+	_, stderr, err := runAnnotator(t, "kubelet-serving-cert-approver", input, "--validate-source")
 	if err == nil {
 		t.Fatal("source validator accepted a workload kind hidden behind a YAML alias")
 	}
@@ -647,7 +637,7 @@ metadata:
     <<: &suppression
       checkov.io/skip1: CKV_K8S_99=upstream suppression
 `
-	_, stderr, err := runAnnotator(t, "cdi", input, "--validate-source")
+	_, stderr, err := runAnnotator(t, "kubelet-serving-cert-approver", input, "--validate-source")
 	if err == nil {
 		t.Fatal("source validator accepted a Checkov suppression inherited through a YAML merge")
 	}
@@ -680,7 +670,7 @@ metadata:
 	for name, input := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, stderr, err := runAnnotator(t, "cdi", input, "--validate-source")
+			_, stderr, err := runAnnotator(t, "kubelet-serving-cert-approver", input, "--validate-source")
 			if err == nil {
 				t.Fatal("source validator accepted duplicate YAML mapping keys")
 			}
@@ -706,11 +696,11 @@ items:
     name: nested-operator
     namespace: other
 `
-			_, stderr, err := runAnnotator(t, "cdi", input, "--validate-source")
+			_, stderr, err := runAnnotator(t, "kubelet-serving-cert-approver", input, "--validate-source")
 			if err == nil {
 				t.Fatal("source validator accepted a nested workload outside the protected namespace")
 			}
-			if !strings.Contains(stderr, "Deployment/nested-operator uses namespace other, want cdi") {
+			if !strings.Contains(stderr, "Deployment/nested-operator uses namespace other, want kubelet-serving-cert-approver") {
 				t.Fatalf("stderr did not name the unprotected nested workload namespace: %q", stderr)
 			}
 		})
@@ -720,20 +710,20 @@ items:
 func TestAnnotatedValidationAcceptsOnlyConfiguredDispositions(t *testing.T) {
 	t.Parallel()
 
-	input := cdiOperatorBundleFixture()
-	annotated, err := annotateBundle(input, bundleTargets["cdi"])
+	input := certApproverBundleFixture()
+	annotated, err := annotateBundle(input, bundleTargets["kubelet-serving-cert-approver"])
 	if err != nil {
 		t.Fatalf("annotate fixture: %v", err)
 	}
-	if err := validateAnnotatedBundle([]byte(annotated), bundleTargets["cdi"]); err != nil {
+	if err := validateAnnotatedBundle([]byte(annotated), bundleTargets["kubelet-serving-cert-approver"]); err != nil {
 		t.Fatalf("configured dispositions were rejected: %v", err)
 	}
 }
 
-func annotatedCDIFixture(t *testing.T) (string, string) {
+func annotatedCertApproverFixture(t *testing.T) (string, string) {
 	t.Helper()
-	input := cdiOperatorBundleFixture()
-	annotated, err := annotateBundle(input, bundleTargets["cdi"])
+	input := certApproverBundleFixture()
+	annotated, err := annotateBundle(input, bundleTargets["kubelet-serving-cert-approver"])
 	if err != nil {
 		t.Fatalf("annotate fixture: %v", err)
 	}
@@ -743,12 +733,12 @@ func annotatedCDIFixture(t *testing.T) (string, string) {
 func TestPinnedSourceValidationAcceptsAnnotatedExactSource(t *testing.T) {
 	t.Parallel()
 
-	annotated, expectedSHA256 := annotatedCDIFixture(t)
+	annotated, expectedSHA256 := annotatedCertApproverFixture(t)
 	if err := validatePinnedSource(
 		[]byte(annotated),
-		bundleTargets["cdi"],
+		bundleTargets["kubelet-serving-cert-approver"],
 		expectedSHA256,
-		"v1.65.0",
+		"v0.12.1",
 	); err != nil {
 		t.Fatalf("exact pinned source was rejected: %v", err)
 	}
@@ -758,16 +748,16 @@ func TestPinnedSourceStrippingPreservesMetadataComment(t *testing.T) {
 	t.Parallel()
 
 	input := strings.Replace(
-		bundleFixture("cdi-operator-cluster", "cdi-operator"),
+		bundleFixture("certificates:kubelet-serving-cert-approver", "kubelet-serving-cert-approver"),
 		"kind: ClusterRole\nmetadata:\n  name:",
 		"kind: ClusterRole\nmetadata:\n  # upstream metadata comment\n  name:",
 		1,
 	)
-	annotated, err := annotateBundle(input, bundleTargets["cdi"])
+	annotated, err := annotateBundle(input, bundleTargets["kubelet-serving-cert-approver"])
 	if err != nil {
 		t.Fatalf("annotate fixture: %v", err)
 	}
-	stripped, err := stripConfiguredDispositions(annotated, bundleTargets["cdi"])
+	stripped, err := stripConfiguredDispositions(annotated, bundleTargets["kubelet-serving-cert-approver"])
 	if err != nil {
 		t.Fatalf("strip configured dispositions: %v", err)
 	}
@@ -779,11 +769,11 @@ func TestPinnedSourceStrippingPreservesMetadataComment(t *testing.T) {
 func TestPinnedSourceValidationBindsOperatorImageVersion(t *testing.T) {
 	t.Parallel()
 
-	input := cdiOperatorBundleFixture()
-	if err := validateOperatorImageVersion([]byte(input), bundleTargets["cdi"], "v1.65.0"); err != nil {
+	input := certApproverBundleFixture()
+	if err := validateOperatorImageVersion([]byte(input), bundleTargets["kubelet-serving-cert-approver"], "v0.12.1"); err != nil {
 		t.Fatalf("matching release version was rejected: %v", err)
 	}
-	if err := validateOperatorImageVersion([]byte(input), bundleTargets["cdi"], "v1.66.0"); err == nil {
+	if err := validateOperatorImageVersion([]byte(input), bundleTargets["kubelet-serving-cert-approver"], "v0.12.2"); err == nil {
 		t.Fatal("operator-image validator accepted a mismatched release version")
 	} else if !strings.Contains(err.Error(), "operator image") {
 		t.Fatalf("error did not name the mismatched operator image: %v", err)
@@ -799,30 +789,35 @@ items:
 - apiVersion: rbac.authorization.k8s.io/v1
   kind: ClusterRole
   metadata:
-    name: cdi-operator-cluster
+    name: certificates:kubelet-serving-cert-approver
   rules: []
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    name: events:kubelet-serving-cert-approver
+    namespace: default
 - apiVersion: apps/v1
   kind: Deployment
   metadata:
-    name: cdi-operator
-    namespace: cdi
+    name: kubelet-serving-cert-approver
+    namespace: kubelet-serving-cert-approver
   spec:
     template:
       spec:
         containers:
-        - name: cdi-operator
-          image: quay.io/kubevirt/cdi-operator:v1.65.0
+        - name: kubelet-serving-cert-approver
+          image: ghcr.io/alex1989hu/kubelet-serving-cert-approver:v0.12.1
 `
-	annotated, err := annotateBundle(input, bundleTargets["cdi"])
+	annotated, err := annotateBundle(input, bundleTargets["kubelet-serving-cert-approver"])
 	if err != nil {
 		t.Fatalf("annotate List fixture: %v", err)
 	}
 	expectedSHA256 := fmt.Sprintf("%x", sha256.Sum256([]byte(input)))
 	if err := validatePinnedSource(
 		[]byte(annotated),
-		bundleTargets["cdi"],
+		bundleTargets["kubelet-serving-cert-approver"],
 		expectedSHA256,
-		"v1.65.0",
+		"v0.12.1",
 	); err != nil {
 		t.Fatalf("nested List targets did not validate as pinned source: %v", err)
 	}
@@ -837,25 +832,30 @@ items:
 - apiVersion: rbac.authorization.k8s.io/v1
   kind: ClusterRole
   metadata:
-    name: cdi-operator-cluster
+    name: certificates:kubelet-serving-cert-approver
     annotations:
       release-note: |
         first line
         second line
   rules: []
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    name: events:kubelet-serving-cert-approver
+    namespace: default
 - apiVersion: apps/v1
   kind: Deployment
   metadata:
-    name: cdi-operator
-    namespace: cdi
+    name: kubelet-serving-cert-approver
+    namespace: kubelet-serving-cert-approver
   spec:
     template:
       spec:
         containers:
-        - name: cdi-operator
-          image: quay.io/kubevirt/cdi-operator:v1.65.0
+        - name: kubelet-serving-cert-approver
+          image: ghcr.io/alex1989hu/kubelet-serving-cert-approver:v0.12.1
 `
-	output, err := annotateBundle(input, bundleTargets["cdi"])
+	output, err := annotateBundle(input, bundleTargets["kubelet-serving-cert-approver"])
 	if err != nil {
 		t.Fatalf("annotate List block-scalar fixture: %v", err)
 	}
@@ -865,7 +865,7 @@ items:
 	) {
 		t.Fatalf("disposition was not inserted after the complete block scalar:\n%s", output)
 	}
-	if err := validateAnnotatedBundle([]byte(output), bundleTargets["cdi"]); err != nil {
+	if err := validateAnnotatedBundle([]byte(output), bundleTargets["kubelet-serving-cert-approver"]); err != nil {
 		t.Fatalf("annotated List block-scalar fixture is invalid: %v", err)
 	}
 }
@@ -873,18 +873,18 @@ items:
 func TestPinnedSourceValidationRejectsNonAnnotationChange(t *testing.T) {
 	t.Parallel()
 
-	annotated, expectedSHA256 := annotatedCDIFixture(t)
+	annotated, expectedSHA256 := annotatedCertApproverFixture(t)
 	annotated = strings.Replace(
 		annotated,
-		"quay.io/kubevirt/cdi-operator:v1.65.0",
-		"quay.io/kubevirt/cdi-operator:v9.99.0",
+		"ghcr.io/alex1989hu/kubelet-serving-cert-approver:v0.12.1",
+		"ghcr.io/alex1989hu/kubelet-serving-cert-approver:v9.99.0",
 		1,
 	)
 	if err := validatePinnedSource(
 		[]byte(annotated),
-		bundleTargets["cdi"],
+		bundleTargets["kubelet-serving-cert-approver"],
 		expectedSHA256,
-		"v1.65.0",
+		"v0.12.1",
 	); err == nil {
 		t.Fatal("pinned-source validator accepted a non-annotation bundle change")
 	} else if !strings.Contains(err.Error(), "source SHA-256") {
@@ -895,8 +895,8 @@ func TestPinnedSourceValidationRejectsNonAnnotationChange(t *testing.T) {
 func TestAnnotatedValidationRejectsSuppressionOnUnrelatedResource(t *testing.T) {
 	t.Parallel()
 
-	input := bundleFixture("cdi-operator-cluster", "cdi-operator")
-	annotated, err := annotateBundle(input, bundleTargets["cdi"])
+	input := bundleFixture("certificates:kubelet-serving-cert-approver", "kubelet-serving-cert-approver")
+	annotated, err := annotateBundle(input, bundleTargets["kubelet-serving-cert-approver"])
 	if err != nil {
 		t.Fatalf("annotate fixture: %v", err)
 	}
@@ -906,7 +906,7 @@ func TestAnnotatedValidationRejectsSuppressionOnUnrelatedResource(t *testing.T) 
 		"    owner: platform\n    checkov.io/skip1: \"CKV_K8S_99=unreviewed\"",
 		1,
 	)
-	if err := validateAnnotatedBundle([]byte(annotated), bundleTargets["cdi"]); err == nil {
+	if err := validateAnnotatedBundle([]byte(annotated), bundleTargets["kubelet-serving-cert-approver"]); err == nil {
 		t.Fatal("committed-bundle validator accepted a suppression on an unrelated resource")
 	} else if !strings.Contains(err.Error(), "unexpected Checkov disposition") {
 		t.Fatalf("error did not name the unexpected disposition: %v", err)
@@ -916,13 +916,13 @@ func TestAnnotatedValidationRejectsSuppressionOnUnrelatedResource(t *testing.T) 
 func TestAnnotatedValidationRejectsChangedDisposition(t *testing.T) {
 	t.Parallel()
 
-	input := bundleFixture("cdi-operator-cluster", "cdi-operator")
-	annotated, err := annotateBundle(input, bundleTargets["cdi"])
+	input := bundleFixture("certificates:kubelet-serving-cert-approver", "kubelet-serving-cert-approver")
+	annotated, err := annotateBundle(input, bundleTargets["kubelet-serving-cert-approver"])
 	if err != nil {
 		t.Fatalf("annotate fixture: %v", err)
 	}
-	annotated = strings.Replace(annotated, clusterRoleReason, "different reason", 1)
-	if err := validateAnnotatedBundle([]byte(annotated), bundleTargets["cdi"]); err == nil {
+	annotated = strings.Replace(annotated, bundleTargets["kubelet-serving-cert-approver"][0].reason, "different reason", 1)
+	if err := validateAnnotatedBundle([]byte(annotated), bundleTargets["kubelet-serving-cert-approver"]); err == nil {
 		t.Fatal("committed-bundle validator accepted a changed disposition")
 	} else if !strings.Contains(err.Error(), "does not match the configured disposition") {
 		t.Fatalf("error did not name the changed disposition: %v", err)

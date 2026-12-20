@@ -328,8 +328,8 @@ spec:
             # YAML 1.1) and as decimal 440 — mode 0670 — by every YAML 1.2
             # reader, yq and kyaml included. The two disagree silently and
             # nothing validates the difference, so the literal that means the
-            # same thing to both is the only safe one. Same convention as
-            # cron-job-cnpg-degraded-alert.yaml and the coredns Deployment.
+            # same thing to both is the only safe one. Same convention as the
+            # coredns Deployment.
             - name: umami-admin
               secret:
                 secretName: umami-admin

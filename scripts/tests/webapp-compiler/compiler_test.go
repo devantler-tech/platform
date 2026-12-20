@@ -327,7 +327,7 @@ func TestCommittedWebApp(t *testing.T) {
 				t.Fatalf("expected actual API validation refusal, not success or an operational error: %v", err)
 			}
 		}
-		t.Run("admits the extra company test credential files only for the runtime projection", func(t *testing.T) {
+		t.Run("admits the extra company test credential and invoice key files only for the runtime projection", func(t *testing.T) {
 			keys := []string{"disclosure", "portal-settings", "portal-client-secret", "portal-database-ca",
 				"smtp-username", "smtp-password", "portal-zitadel-token", "portal-stalwart-booking",
 				"portal-company-stripe-key", "portal-company-stripe-webhook-secret"}
@@ -346,6 +346,14 @@ func TestCommittedWebApp(t *testing.T) {
 			}
 			refused(t, withProjection("another-secret", items))
 			refused(t, withProjection("business-site-runtime", items[:9]))
+			invoicing := append(slices.Clone(items), map[string]interface{}{"key": "numina-api-key", "path": "numina-api-key"})
+			if err := admit(withProjection("business-site-runtime", invoicing)); err != nil {
+				t.Fatal(err)
+			}
+			refused(t, withProjection("another-secret", invoicing))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(items), map[string]interface{}{"key": "another-key", "path": "another-key"})))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(items), map[string]interface{}{"key": "numina-api-key", "path": "another-path"})))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(invoicing), map[string]interface{}{"key": "another-key", "path": "another-key"})))
 			items[8].(map[string]interface{})["path"] = "another-path"
 			refused(t, withProjection("business-site-runtime", items))
 		})

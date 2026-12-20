@@ -1,5 +1,9 @@
 # The gateway adds credentials for GitHub API calls, release uploads and
-# Git over HTTPS. Public download origins need no credential.
+# Git over HTTPS. Public download origins need no credential, and neither do
+# Actions logs: `gh run view --log-failed` reads them from GitHub's results
+# service through a signed redirect. The per-job REST log endpoint redirects to
+# blob storage instead and stays closed: an origin there would be a wildcard
+# that also reaches storage accounts GitHub does not own.
 ---
 apiVersion: api.kagent.dev/v1alpha3
 kind: EgressPolicy
@@ -33,3 +37,4 @@ spec:
     - origin: https://objects.githubusercontent.com
     - origin: https://raw.githubusercontent.com
     - origin: https://release-assets.githubusercontent.com
+    - origin: https://results-receiver.actions.githubusercontent.com
