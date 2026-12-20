@@ -1,0 +1,26 @@
+name: Qualify root source recovery on Arm64
+
+on:
+  push:
+    branches:
+      - codex/prove-platform-root-source-arm64-8040
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    name: Root source recovery tests
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate the root source repair before deployment
+        run: bash scripts/tests/test-reassert-flux-root-verify.sh
+
+      - name: Validate the root source pull-secret detach before deployment
+        run: bash scripts/tests/test-detach-flux-root-pull-secret.sh
