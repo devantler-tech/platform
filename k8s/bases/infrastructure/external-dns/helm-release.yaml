@@ -34,6 +34,10 @@ spec:
       - MX
       - TXT
     policy: sync
+    # external-dns reads its Cloudflare token from the environment at startup, so
+    # restart it when the synced Secret changes (for example after a token roll).
+    deploymentAnnotations:
+      secret.reloader.stakater.com/reload: external-dns-cloudflare
     # TXT-registry ownership is what makes this single writer safe to reschedule:
     # every managed record gets a paired "_externaldns." TXT carrying this
     # txtOwnerId, so a pod that restarts on another node (node failure / drain)
