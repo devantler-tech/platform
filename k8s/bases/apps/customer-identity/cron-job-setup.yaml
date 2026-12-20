@@ -399,12 +399,12 @@ spec:
                   api() {
                     local method=$1 path=$2 body=${3:-'{}'} status
                     local -a data=()
-                    [[ $method == GET ]] || data=(--data-binary "$body")
+                    [[ $method == GET ]] || data=(--data-binary @-)
                     local -a org_header=()
                     [[ -z ${api_org:-} ]] || org_header=(-H "x-zitadel-orgid: $api_org")
                     status=$(curl -sS -m 20 -o "$work/response" -w '%{http_code}' -X "$method" \
                       -H "@$work/auth" -H "Host: $ZITADEL_HOST" -H 'Content-Type: application/json' \
-                      -H 'Connect-Protocol-Version: 1' "${org_header[@]}" "${data[@]}" "$ZITADEL_URL$path") ||
+                      -H 'Connect-Protocol-Version: 1' "${org_header[@]}" "${data[@]}" "$ZITADEL_URL$path" <<<"$body") ||
                       fail "$method $path: no answer from ZITADEL"
                     if [[ $status != 2?? ]]; then
                       fail "$method $path: HTTP $status $(jq -rc '[.code, .message] | map(tostring) | join(" ")' "$work/response" 2>/dev/null || echo 'unreadable error')"
@@ -639,10 +639,14 @@ spec:
                     recorded=$(secret_json | jq -r --arg a "$fingerprint_annotation" '.metadata.annotations[$a] // ""')
                     if [[ $recorded != "$fingerprint" || $(jq -r '.user' <<<"$provider") != "$smtp_user" ||
                       $(jq -r '.tls // false' <<<"$provider") != true || $(jq -r '.senderName // ""' <<<"$provider") != "$smtp_sender_name" ]]; then
-                      api PUT "/admin/v1/smtp/$smtp_id" "$(jq -nc --arg s "$smtp_sender" --arg n "$smtp_sender_name" \
-                        --arg h "$smtp_host" --arg u "$smtp_user" --arg d "$smtp_description" \
-                        '{senderAddress: $s, senderName: $n, tls: true, host: $h, user: $u, description: $d}')" >/dev/null
-                      api PUT "/admin/v1/smtp/$smtp_id/password" "$(SMTP_PASSWORD=$smtp_password jq -nc '{password: env.SMTP_PASSWORD}')" >/dev/null
+                      # The full provider update accepts an inactive sender. Save the new
+                      # login before selecting it again during rollback.
+                      api PUT "/admin/v1/email/smtp/$smtp_id" "$(SMTP_PASSWORD=$smtp_password jq -nc \
+                        --arg s "$smtp_sender" --arg n "$smtp_sender_name" --arg h "$smtp_host" \
+                        --arg u "$smtp_user" --arg d "$smtp_description" \
+                        --arg r "$(jq -r '.replyToAddress // ""' <<<"$provider")" \
+                        '{senderAddress: $s, senderName: $n, tls: true, host: $h, user: $u,
+                          description: $d, replyToAddress: $r, plain: {password: env.SMTP_PASSWORD}}')" >/dev/null
                       patch_secret "$(jq -nc --arg a "$fingerprint_annotation" --arg f "$fingerprint" '{metadata: {annotations: {($a): $f}}}')"
                       changes+=("updated SMTP login")
                     fi

@@ -24,12 +24,20 @@ func TestCustomerMailProviderRollout(t *testing.T) {
 		writes      string
 		failure     string
 		legacyReady bool
+		rotated     bool
+		updateError bool
 	}
 	for _, test := range []scenario{
 		{name: "default keeps existing sender", mode: "off", legacyReady: true},
 		{name: "stage registers inactive provider", mode: "stage", legacyReady: true, writes: "POST /admin/v1/email/smtp\n"},
 		{name: "repeat staging is idempotent", mode: "stage", candidates: candidate, reported: 1, legacyReady: true},
 		{name: "stage rolls back to original sender", mode: "stage", candidates: active, reported: 1, writes: "POST /admin/v1/smtp/101/_activate\n"},
+		{name: "stage updates the inactive original sender before rollback", mode: "stage", candidates: active, reported: 1, rotated: true,
+			writes: "PUT /admin/v1/email/smtp/101\nrecord credential fingerprint\nPOST /admin/v1/smtp/101/_activate\n"},
+		{name: "off updates an already active original sender after rotation", mode: "off", rotated: true, legacyReady: true,
+			writes: "PUT /admin/v1/email/smtp/101\nrecord credential fingerprint\n"},
+		{name: "preserve the active relay when updating fallback credentials fails", mode: "stage", candidates: active, reported: 1,
+			rotated: true, updateError: true, writes: "PUT /admin/v1/email/smtp/101\n", failure: "fallback update rejected"},
 		{name: "activate staged provider", mode: "active", candidates: candidate, reported: 1, current: "202", writes: "POST /admin/v1/email/202/_activate\n"},
 		{name: "accept active provider without writes", mode: "active", candidates: active, reported: 1, current: "202"},
 		{name: "require the staged provider", mode: "active", failure: "must be staged before activation"},
@@ -49,7 +57,8 @@ func TestCustomerMailProviderRollout(t *testing.T) {
 				legacyState = "SMTP_CONFIG_ACTIVE"
 			}
 			registry := fmt.Sprintf(`{"details":{"totalResult":"%d"},"result":[%s]}`, test.reported, test.candidates)
-			cmd := exec.CommandContext(t.Context(), "bash", "-s", "--", test.mode, registry, test.current, legacyState, path)
+			cmd := exec.CommandContext(t.Context(), "bash", "-s", "--", test.mode, registry, test.current, legacyState, path,
+				fmt.Sprint(test.rotated), fmt.Sprint(test.updateError))
 			cmd.Stdin = strings.NewReader(mailProviderHarness +
 				producerFunction(t, "reconcile_shared_smtp") + "\n" +
 				producerFunction(t, "reconcile_mail_relay") + "\n" +
@@ -78,6 +87,8 @@ registry=$2
 observed_provider=$3
 legacy_state=$4
 writes=$5
+rotated=$6
+update_error=$7
 changes=()
 smtp_sender=sender@example.invalid
 smtp_sender_name="Fixture Sender"
@@ -90,14 +101,32 @@ fail() { printf '%s\n' "$1" >&2; exit 1; }
 sleep() { :; }
 secret_json() {
   local digest
-  digest=$(printf '%s\n%s' "$smtp_user" "$smtp_password" | sha256sum | cut -d' ' -f1)
+  local recorded_password=$smtp_password
+  if [[ $rotated == true ]]; then recorded_password=previous-fixture-password; fi
+  digest=$(printf '%s\n%s' "$smtp_user" "$recorded_password" | sha256sum | cut -d' ' -f1)
   jq -nc --arg digest "$digest" '{metadata:{annotations:{"fixture.fingerprint":$digest}}}'
+}
+patch_secret() {
+  local digest
+  digest=$(printf '%s\n%s' "$smtp_user" "$smtp_password" | sha256sum | cut -d' ' -f1)
+  jq -e --arg digest "$digest" '. == {metadata:{annotations:{"fixture.fingerprint":$digest}}}' <<<"$1" >/dev/null ||
+    fail "wrong credential fingerprint"
+  printf '%s\n' 'record credential fingerprint' >> "$writes"
 }
 api() {
   case "$1 $2" in
     'POST /admin/v1/smtp/_search')
       jq -nc --arg state "$legacy_state" \
-        '{result:[{id:"101",host:"legacy.example.invalid:587",senderAddress:"sender@example.invalid",senderName:"Fixture Sender",tls:true,user:"fixture-user",state:$state}]}'
+        '{result:[{id:"101",host:"legacy.example.invalid:587",senderAddress:"sender@example.invalid",senderName:"Fixture Sender",
+          replyToAddress:"reply@example.invalid",tls:true,user:"fixture-user",state:$state}]}'
+      ;;
+    'PUT /admin/v1/email/smtp/101')
+      printf '%s %s\n' "$1" "$2" >> "$writes"
+      jq -e '. == {host:"legacy.example.invalid:587",description:"Shared fixture",senderAddress:"sender@example.invalid",
+        senderName:"Fixture Sender",replyToAddress:"reply@example.invalid",tls:true,user:"fixture-user",
+        plain:{password:"fixture-password"}}' <<<"$3" >/dev/null || fail "wrong fallback provider payload"
+      [[ $update_error != true ]] || fail "fallback update rejected"
+      printf '%s\n' '{}'
       ;;
     'POST /admin/v1/email/_search')
       [[ $3 == '{"query":{"limit":100}}' ]] || fail "wrong provider query"
