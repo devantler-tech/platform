@@ -3,7 +3,7 @@
 # A phase succeeds only after every selected handoff has finished successfully.
 set -euo pipefail
 
-if [[ $# != 1 || ( "$1" != before-publish && "$1" != after-reconcile ) ]]; then
+if [[ $# != 1 || ("$1" != before-publish && "$1" != after-reconcile) ]]; then
   printf 'Usage: %s <before-publish|after-reconcile>\n' "$0" >&2
   exit 2
 fi
