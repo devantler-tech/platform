@@ -341,6 +341,14 @@ The ordinary directory password stays in OpenBao for recovery of the local setup
 For a managed rotation, the protected staging runner can call
 `scripts/stage-agent-mail-custody.sh` with its approved loopback OpenBao tunnel,
 the projected staging identity token, and the private memory-backed directory.
+
+The staging workflow records the Job and Pod identities and signed image digest
+in `agent-rotation-source.json`. While it holds the production deployment lock
+and the Job is running, `scripts/capture-agent-mail-staging.sh` verifies the
+running container before and after the read. The workflow supplies registry
+read access through memory-backed Docker configuration. Continue after
+`AGENT_MAIL_STAGE_TRANSFER=PASS` confirms the immutable pending record.
+
 The directory holds `agent-rotation-approval.json` from the verified host
 request and `agent-rotation-receipt.json` from Stalwart. The approval binds
 the rotation, native account and predecessor IDs, current custody version,
@@ -348,16 +356,6 @@ and SHA-256 digest of the host's public recipient. The staging identity can
 create a pending record and confirm the exact readback. The enrolled host and
 the separately approved promotion must verify the same pending generation
 before the predecessor can retire.
-
-The protected staging workflow records the admitted staging Job UID, Pod
-name and UID, and signed image digest in `agent-rotation-source.json`. It
-uses `scripts/capture-agent-mail-staging.sh` while it holds the production
-deployment lock and the staging Job is still running. Authenticate the
-runner's private memory-backed Docker configuration to the image registry
-with the protected workflow's package reader. The capture checks the running
-container before and after the read and sends the receipt through memory
-to the custody writer. Continue only after
-`AGENT_MAIL_STAGE_TRANSFER=PASS` confirms the immutable pending record.
 
 The protected promotion runner uses `scripts/promote-agent-mail-custody.sh`
 with its own projected identity and the verifier built from the reviewed
