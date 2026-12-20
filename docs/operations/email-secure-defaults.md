@@ -376,6 +376,18 @@ datastore retains the app-password record. When rebuilding from configuration
 alone, enroll a new app password and update the Keychain before relying on agent
 mail again.
 
+The protected bootstrap can stage a replacement for the declared agent mailbox
+with `--agent-rotation-staging-dir`. With the flag unset, enrollment is disabled.
+The staging directory must be a private tmpfs mount. The protected input
+`agent-rotation-request.json` supplies the rotation ID and, when available, the
+preceding credential ID. Initial enrollment without a preceding ID requires
+exactly one existing app password.
+
+Use the staged receipt only after the bootstrap reports `AGENT_MAIL_ENROLLMENT=STAGED`.
+The receipt stays in the memory-backed staging directory for the protected
+custody handoff. A failed stage leaves normal mail startup and the prior
+credential available.
+
 ## Drift check
 
 `private-mail-bootstrap check --api-key --url http://<host>:8080` reads the serving
