@@ -57,8 +57,8 @@ func TestProductionNamesTheMailServer(t *testing.T) {
 		t.Fatalf("%s must be the published mail host and in the certificate (published=%v certified=%v)", hostname, published, certified)
 	}
 
-	if configure["env"] != nil {
-		t.Fatal("the setup takes its names as flags, never from its environment")
+	if configure["env"] != nil && !temporaryDriftWriter(t, objects) {
+		t.Fatal("the setup's only permitted environment entry is the temporary drift writer expiry")
 	}
 	env := sequence(t, server["env"])
 	if len(env) != 1 || mapping(t, env[0])["name"] != "STALWART_PUBLIC_URL" {
