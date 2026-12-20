@@ -763,8 +763,12 @@ to the approved runner and caller public egress addresses. Set both sources
 in the gateway's provider firewall, and limit gateway administration to
 its separately approved sources. Keep public ingress to the runner closed.
 Keep public registries, inbound workload traffic, SMTP, and access to
-AWS instance metadata unavailable from the target.
-[Hetzner virtual-network routing](https://docs.hetzner.com/networking/networks/technical-concepts/architecture/)
+AWS instance metadata unavailable from the target. The pinned `hcloud`
+image reads Hetzner metadata over its own link-local network before the
+machine configuration is applied. Include this node-local dependency in
+the first-boot provider check, with no forwarding through the recovery
+gateway.
+[Hetzner virtual-network routing](https://docs.hetzner.com/networking/networks/technical-concepts/architecture/) · [Talos 1.13.12 Hetzner metadata client](https://github.com/siderolabs/talos/blob/v1.13.12/internal/app/machined/pkg/runtime/v1alpha1/platform/hcloud/metadata.go)
 
 For this deployment, use bootstrap `schema: 3` with `image_handoff: true`
 and sign three additional nonsecret fields. Set `runner_ip` to the tunnel
@@ -2008,6 +2012,13 @@ replacing it. Talos 1.13.12 rendered the same mirror, resolver and time
 documents for both node roles and accepted them in strict cloud-mode
 validation. An isolated containerd client fetched the tagged manifest
 through the mirror and refused an unlisted source registry.
+An isolated QEMU rehearsal booted the digest-verified Hetzner AMD64 seed
+under UEFI with no external route. The control boot retried when link-local
+metadata was unreachable. With a synthetic Hetzner metadata service and no
+public IPv4 or user data, Talos 1.13.12 answered on its maintenance API,
+reported the `eth0` link and boot disk, and accepted a dry run of the recovery
+route configuration. Verify the provider network, snapshot and interface on
+the approved Hetzner target before authorizing a live restore.
 The native KSail creation fixture sent the exact permitted boot image and
 network IDs to the fake Hetzner API. It refused an unprotected snapshot or
 changed default route before any provider write. The pinned cloud-controller
