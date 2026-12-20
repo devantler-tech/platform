@@ -11,7 +11,7 @@ storage_class=email-encrypted-v2
 velero=velero
 mode="${1:-}"
 
-[[ $# == 1 && ( "$mode" == prepare || "$mode" == restore ) ]] ||
+[[ $# == 1 && ("$mode" == prepare || "$mode" == restore) ]] ||
   dr_fail 'Expected prepare or restore for Stalwart recovery.'
 dr_require_fresh_cluster
 download="dr-stalwart-$dr_run"
@@ -109,7 +109,7 @@ while :; do
     .status.phase // "New"' <<<"$transfer")" || dr_fail 'The Stalwart DataDownload identity changed.'
   case "$phase" in
     Completed) break ;;
-    Failed|Canceled|Cancelled) dr_fail 'Velero could not restore the Stalwart store.' ;;
+    Failed | Canceled | Cancelled) dr_fail 'Velero could not restore the Stalwart store.' ;;
   esac
   ((SECONDS < deadline)) || dr_fail 'The Stalwart DataDownload did not complete before its deadline.'
   sleep 10

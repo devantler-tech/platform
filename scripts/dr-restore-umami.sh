@@ -20,7 +20,7 @@ k() {
   dr_kube "$@"
 }
 
-[[ $# == 1 && ( "$1" == prepare || "$1" == restore ) ]] || fail 'Expected prepare or restore for Umami recovery.'
+[[ $# == 1 && ("$1" == prepare || "$1" == restore) ]] || fail 'Expected prepare or restore for Umami recovery.'
 dr_require_fresh_cluster
 
 run_id="$dr_run"
