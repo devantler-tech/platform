@@ -997,9 +997,6 @@ spec:
               path "secret/data/infrastructure/dns/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/data/infrastructure/hcloud/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/data/infrastructure/oidc/*" {
                 capabilities = ["create", "update", "read"]
               }
@@ -1077,9 +1074,6 @@ spec:
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/infrastructure/dns/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/infrastructure/hcloud/*" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/infrastructure/oidc/*" {
@@ -1607,5 +1601,8 @@ spec:
               # Its mount, the connection to Umami's PostgreSQL and the static
               # roles that rotate Umami's logins are Crossplane managed resources
               # now (providers/hetzner/apps/openbao/, monorepo#5328).
+
+              # Retire the unused Hetzner mirror after removing the seed grant.
+              bao kv delete -mount=secret infrastructure/hcloud/token
 
               echo "Vault configuration complete."
