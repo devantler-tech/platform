@@ -70,7 +70,7 @@ curl -fsSL https://get.docker.com -o get-docker.sh && sudo sh get-docker.sh
 sudo apt-get update && sudo apt-get install -y age
 
 # SOPS — secret management
-wget -O /tmp/sops_amd64.deb https://github.com/getsops/sops/releases/download/v3.8.1/sops_3.8.1_amd64.deb
+wget -O /tmp/sops_amd64.deb https://github.com/getsops/sops/releases/download/v3.13.3/sops_3.13.3_amd64.deb
 sudo dpkg -i /tmp/sops_amd64.deb
 
 # yq v4 — exact YAML field queries in production lifecycle/recovery scripts
@@ -144,8 +144,7 @@ validation job or the Kubescape floor.
 
 ### Updating Vendored Operator Bundles
 
-The CDI, KubeVirt and kubelet-serving-cert-approver operator resources are pinned upstream
-artifacts. Refresh them only through
+The kubelet-serving-cert-approver operator is pinned to upstream source. Refresh it only through
 [`scripts/update-vendored-operators.sh`](scripts/update-vendored-operators.sh), and read
 [docs/operator-bundles.md](docs/operator-bundles.md) before changing any of them.
 
@@ -216,8 +215,9 @@ sops unset <file>.enc.yaml '["stringData"]["obsolete-key"]'
 # Re-encrypt to new recipients after a .sops.yaml change
 sops updatekeys <file>.enc.yaml
 
-# Encrypt a new secret (then delete the plaintext source)
-sops -e --input-type yaml --output-type yaml secret.yaml > secret.enc.yaml
+# Use the destination path to select the environment's rule, then delete the plaintext source.
+sops encrypt --filename-override k8s/clusters/local/bootstrap/new-secret.enc.yaml \
+  < secret.yaml > k8s/clusters/local/bootstrap/new-secret.enc.yaml
 ```
 
 You **cannot** decrypt existing secrets without the proper Age keys. For local development on a fork:
@@ -354,7 +354,6 @@ With the KSail Hetzner provider the cluster is cattle — rebuild it in place:
 
 ```bash
 export HCLOUD_TOKEN=...
-export WG_SERVER_PRIVATE_KEY=...
 export SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt
 ./scripts/run-ksail-prod.sh cluster update
 # Publish and reconcile the manifests through CD, which stages, signs,
@@ -379,7 +378,7 @@ add a row here.
 | [docs/ci-cd.md](docs/ci-cd.md) | changing a workflow, the deploy action, production inputs or required secrets |
 | [docs/production-lane.md](docs/production-lane.md) | queuing, re-queuing or cancelling a merge-group deploy, or retiring stateful resources or a Crossplane provider |
 | [docs/feature-flags.md](docs/feature-flags.md) | adding or changing a feature flag |
-| [docs/operator-bundles.md](docs/operator-bundles.md) | refreshing the CDI, KubeVirt or kubelet-serving-cert-approver bundles |
+| [docs/operator-bundles.md](docs/operator-bundles.md) | refreshing kubelet-serving-cert-approver |
 | [docs/local-development.md](docs/local-development.md) | running or changing the local test-bed |
 | [docs/manifest-naming.md](docs/manifest-naming.md) | adding, moving or renaming a manifest, or running the naming check locally |
 

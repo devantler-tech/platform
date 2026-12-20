@@ -44,8 +44,8 @@ type signInSession struct {
 	original []byte
 	notice   io.Writer
 	closed   bool
-	// The lease is renewed from the moment it is taken, so a run that waits
-	// hours for its role's memory still holds the sign-in when it ends.
+	// The lease is renewed from the moment it is taken, so the sign-in stays
+	// held while the run waits for its role's memory and for the whole run.
 	stopKeeping context.CancelFunc
 	kept        <-chan error
 }
