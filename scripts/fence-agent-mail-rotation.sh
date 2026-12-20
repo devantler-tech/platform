@@ -9,10 +9,10 @@ refuse() {
   exit 2
 }
 
-[[ $# == 2 && "$1" =~ ^(render|pause|detached|released|resume|ready)$ &&
+[[ $# == 2 && "$1" =~ ^(render|identify|pause|detached|released|resume|ready)$ &&
   "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/main &&
   "${GITHUB_REPOSITORY:-}" == devantler-tech/platform &&
-  "${GITHUB_WORKFLOW_REF:-}" == devantler-tech/platform/.github/workflows/rotate-agent-mail.yaml@refs/heads/main &&
+  "${GITHUB_WORKFLOW_REF:-}" == devantler-tech/platform/.github/workflows/maintain-agent-mail-credential.yaml@refs/heads/main &&
   "${GITHUB_ACTOR:-}" == devantler && "${GITHUB_RUN_ATTEMPT:-}" == 1 &&
   "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || refuse
 readonly action=$1 workspace=$2
@@ -59,7 +59,7 @@ phase=$(jq -er .phase "$private/input.json")
 pv=$(jq -er .pv "$private/input.json")
 image=$(jq -er .image "$private/input.json")
 readonly job="agent-mail-$phase-$run" policy="agent-mail-rotation-$run" stage_job_user=system:serviceaccount:kube-system:job-controller
-if [[ "$action" != resume && "$action" != ready ]]; then
+if [[ "$action" == render || "$action" == pause || "$action" == detached ]]; then
   [[ "$run" == "$GITHUB_RUN_ID" && "$source_sha" == "$GITHUB_SHA" ]] || refuse
 fi
 
@@ -301,6 +301,17 @@ wait_without_holders() {
 stage=serving-source
 read_live || refuse
 case "$action" in
+  identify)
+    stage=ownership
+    if jq -e --arg owner "$owner_key" '.metadata.annotations[$owner] != null' "$private/sts.json" >/dev/null; then
+      read_owner || refuse
+      printf '%s\n' 'AGENT_MAIL_ROTATION_FENCE=OWNED'
+    else
+      jq -e --arg flux "$flux_key" '.spec.replicas == 1 and
+        .metadata.annotations[$flux] == null and .metadata.labels[$flux] == null' "$private/sts.json" >/dev/null || refuse
+      printf '%s\n' 'AGENT_MAIL_ROTATION_FENCE=UNHELD'
+    fi
+    ;;
   pause)
     stage=admission
     read_job || refuse

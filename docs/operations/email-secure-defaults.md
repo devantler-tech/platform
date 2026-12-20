@@ -380,6 +380,14 @@ input Secret, then call `resume` and check `ready`. The StatefulSet annotation
 preserves the approved owner and workload spec digest if an API response is
 interrupted.
 
+The protected operation records its run, source revision, rotation and resource
+identities in an immutable ConfigMap before pausing mail. If the run ends while
+its fence remains, dispatch **Maintain Agent Mail Credential** with `recover`
+and confirmation `recover-agent-mail`. Supply the original `phase`, `run`,
+`source` and `rotation` in the approval JSON. The operation confirms the
+original dispatch is terminal, removes only the resources it owns, and checks
+that the same volume serves mail again before removing the recovery record.
+
 ## Drift check
 
 `private-mail-bootstrap check --api-key --url http://<host>:8080` reads the serving
