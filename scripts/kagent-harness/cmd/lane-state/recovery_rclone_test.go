@@ -234,7 +234,11 @@ func testRcloneWorkerReplacement(t *testing.T, loseReceiptAck bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer input.Close()
+	defer func() {
+		if err := input.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			t.Errorf("close original worker input: %v", err)
+		}
+	}()
 	output, err := originalWorker.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -31,13 +32,12 @@ func snapshotFixture(t *testing.T, files map[string]string) map[string]stateEntr
 	if _, err := writeArchive(source, archive); err != nil {
 		t.Fatal(err)
 	}
+	directory := t.TempDir()
 	file, err := os.Open(archive)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
-	directory := t.TempDir()
-	if err := restoreArchive(directory, file); err != nil {
+	if err := errors.Join(restoreArchive(directory, file), file.Close()); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := snapshot(directory)
@@ -139,13 +139,12 @@ func TestReconciledArchiveRetainsBothTurns(t *testing.T) {
 	if err := writeReconciledArchive(baseline, proposed, latest, output); err != nil {
 		t.Fatal(err)
 	}
+	restored := t.TempDir()
 	f, err := os.Open(output)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	restored := t.TempDir()
-	if err := restoreArchive(restored, f); err != nil {
+	if err := errors.Join(restoreArchive(restored, f), f.Close()); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{"notes/review.md": "ours", "notes/operations.md": "theirs"} {
