@@ -41,15 +41,17 @@ A missing or failed read is UNKNOWN, and enqueueing is a production-deploying wr
 **Safe cancellation:** once a merge-group `deploy-prod` job enters the shared deploy composite, it
 may already have pushed the speculative ref to the mutable `latest` tag. Use only a normal workflow
 cancellation; the `always()` heal job treats the cancelled deploy as unsuccessful and restores the
-current tip of `main` after the production lock is released. Never force-cancel this workflow:
+current tip of `main` after the production lock is released. Never force-cancel this workflow.
 GitHub's force-cancel endpoint bypasses conditions such as `always()` and can strand the speculative
 artifact. If a legacy/cancelled run did not execute `🩹 Heal Prod`, dispatch `CD` on `main` and
 verify that deployment before treating the production lane as clean.
-The heal stays idle for one failed deploy: when the queue preflight refused an evicted or replaced
-entry and the shared composite never started, production was not touched and there is nothing to
-restore. `deploy-prod`'s last step reports exactly that pair; any other outcome, including a missing
-report or any re-run attempt, still heals: a re-run is refused because the PR has already left
-the queue, while its first attempt may have deployed.
+
+On a first attempt, the heal stays idle when the deploy reports that the queue preflight refused
+the entry before the shared composite started. For a cancelled first attempt, a separate read-only
+job can prove the same by finding the exact deployment in GitHub's complete job list for that run
+and attempt. The record must show a cancelled job with no runner and no steps. The read uses no
+production lock. Missing or inconclusive evidence leaves recovery eligible. A rerun also stays
+eligible because its first attempt may have changed production.
 
 **Never hold production with an approval on the `prod` environment.** Every production job takes the
 `prod-deploy` lock before it waits for approval, so one unapproved job wedges the whole lane: stale
@@ -72,10 +74,11 @@ remove the manifest. After the second PR lands and no workload depends on the or
 explicitly. The `observability/prune-protected-orphan-alert` CronJob is the proof that this last
 step is done: it lists every prune-protected PVC, HelmRelease, Namespace and CloudNativePG Cluster
 that is missing from its Kustomization's inventory, logs it while it is younger than seven days and
-posts it to Slack after that. Run it on demand with `kubectl -n observability create job
---from=cronjob/prune-protected-orphan-alert "prune-protected-orphan-check-$(date +%s)"`; step 3 is
-complete when that Job **Succeeded** and its log does not name the object (a failed Job judged
-nothing, and an object still Terminating is not listed). The heal's orphan check includes older
+fails its Job after that, which the platform alert publisher turns into a GitHub issue. Run it on
+demand with `kubectl -n observability create job --from=cronjob/prune-protected-orphan-alert
+"prune-protected-orphan-check-$(date +%s)"`; step 3 is complete when that Job **Succeeded** and its
+log does not name the object (a failed Job either found an old orphan or could not judge, and its
+log says which; an object still Terminating is not listed). The heal's orphan check includes older
 objects written by Flux during the speculative deployment and trusts an inventory only after its
 Kustomization and Source report Ready for their current generations at the same revision. Active
 reconciles, Unknown readiness and attempts at another source revision must settle even when the

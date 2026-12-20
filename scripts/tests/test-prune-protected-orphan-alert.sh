@@ -4,16 +4,19 @@
 # The detector exists for one failure shape: a retirement whose manual delete
 # step was missed, so a prune-protected HelmRelease kept running — unmanaged and
 # unpatchable — for 74 days while nothing noticed (#3480). The scenarios below
-# replay that shape against a stubbed kube API, state record and delivery, so
-# what is asserted is what the container would really do. The script runs under
-# dash when it is installed (the container's /bin/sh is busybox, not bash).
+# replay that shape against a stubbed kube API and state record, so what is
+# asserted is what the container would really do. The script runs under dash
+# when it is installed (the container's /bin/sh is busybox, not bash).
 #
 #   WARNS on a freshly left-behind resource and records when it was first seen
 #   (the RED proof: before this CronJob nothing reported it at all).
 #
 #   ESCALATES once a left-behind resource is older than the bound, and when the
-#   Kustomization that applied it no longer exists — naming kind, object, owner
-#   and age — without resetting the recorded first sighting.
+#   Kustomization that applied it no longer exists, by failing the Job with the
+#   fixed `ALERT_STATE=firing` line — naming kind, object, owner and age in the
+#   Job log — without resetting the recorded first sighting. It reports only
+#   through its Job result: no webhook Secret, no Slack egress, no delivery
+#   (#4683).
 #
 #   STAYS QUIET on every shape that is not a missed retirement: everything still
 #   in its inventory, an unprotected object Flux will prune itself, an object
@@ -23,8 +26,8 @@
 #
 #   FAILS LOUDLY instead of reporting a silent zero on a non-200 or malformed
 #   list, an empty Kustomization list, a Kustomization with no inventory to
-#   compare against, a missing or malformed state record, a failed state write
-#   and a failed delivery; and warns when it finds nothing protected at all.
+#   compare against, a missing or malformed state record, and a failed state
+#   write; and warns when it finds nothing protected at all.
 #
 #   WRITES NOTHING BUT ITS OWN STATE: the ClusterRole is get/list on the five
 #   read resources, the Role is get/patch on the one state ConfigMap by name, and
@@ -43,29 +46,16 @@ readonly role="${component}/role.yaml"
 readonly config_map="${component}/config-map.yaml"
 readonly network_policy="${component}/cilium-network-policy.yaml"
 readonly kustomization="${component}/kustomization.yaml"
+readonly retired_secret="${component}/secret.yaml"
 readonly STATE_NAME='prune-protected-orphan-alert-state'
 readonly META_ACCEPT='application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1'
-# Not a hooks.slack.com-shaped literal: GitHub push protection matches that
-# shape. `.invalid` is RFC 2606 reserved, so this can never resolve.
-readonly REAL_WEBHOOK='https://hooks.test.invalid/delivery-target'
-readonly PLACEHOLDER_WEBHOOK='https://example.invalid/no-slack-configured'
 readonly HR_ID='tofu-system_tofu-controller_helm.toolkit.fluxcd.io_HelmRelease'
 readonly NS_ID='_tofu-system__Namespace'
 readonly PVC_ID='actual-budget_data__PersistentVolumeClaim'
 readonly CLUSTER_ID='umami_umami-db_postgresql.cnpg.io_Cluster'
-fail() {
-  printf 'FAIL: %s\n' "$1" >&2
-  exit 1
-}
-pass() {
-  printf 'ok — %s\n' "$1"
-}
-for tool in yq jq; do
-  command -v "${tool}" >/dev/null 2>&1 || {
-    printf '::error::%s is required to run this contract test.\n' "${tool}" >&2
-    exit 64
-  }
-done
+# shellcheck source=scripts/tests/lib/alert-contract.shlib
+. "${root_dir}/scripts/tests/lib/alert-contract.shlib"
+require_alert_contract_tools
 for file in "${manifest}" "${cluster_role}" "${role}" "${config_map}" "${network_policy}" "${kustomization}"; do
   [ -f "${file}" ] || fail "not found: ${file}"
 done
@@ -114,11 +104,14 @@ grep -Fq "STATE_PATH=/api/v1/namespaces/observability/configmaps/${STATE_NAME}" 
   fail "the patched path is not the state ConfigMap"
 pass "the script's only write is a PATCH of its own state"
 
-for file in service-account role-binding cluster-role-binding secret cluster-role role config-map cilium-network-policy cron-job; do
+for file in service-account role-binding cluster-role-binding cluster-role role config-map cilium-network-policy cron-job; do
   grep -qxF -- "  - ${file}.yaml" "${kustomization}" ||
     fail "kustomization.yaml does not list ${file}.yaml"
 done
-pass "kustomization.yaml lists all nine resources"
+if grep -Fq 'secret' <<<"$(yq eval '.resources[]' "${kustomization}")" || [ -e "${retired_secret}" ]; then
+  fail "the detector must not ship a chat webhook Secret (#4683)"
+fi
+pass "kustomization.yaml lists all eight resources and no webhook Secret"
 
 # The check must survive the retirement of the stack that hosts it: it is its
 # own entry in the controller aggregate, never a file inside coroot/, and it
@@ -131,26 +124,37 @@ fi
 pod_label="$(yq eval '.spec.jobTemplate.spec.template.metadata.labels.app' "${manifest}")"
 [ "$(yq eval '.spec.endpointSelector.matchLabels.app' "${network_policy}")" = "${pod_label}" ] ||
   fail "the CiliumNetworkPolicy does not select the CronJob's pods (app: ${pod_label})"
-yq eval '.spec.egress[].toEntities[]' "${network_policy}" | grep -qx 'kube-apiserver' ||
+egress_entities="$(yq eval '.spec.egress[].toEntities[]' "${network_policy}")"
+grep -qx 'kube-apiserver' <<<"${egress_entities}" ||
   fail "the CiliumNetworkPolicy does not allow egress to the kube API"
-yq eval '.spec.egress[].toFQDNs[].matchName' "${network_policy}" | grep -qx 'hooks.slack.com' ||
-  fail "the CiliumNetworkPolicy does not allow egress to the Slack webhook host"
-pass "the check is its own aggregate entry with its own egress, so retiring Coroot cannot prune or isolate it"
+# The script reaches the API as kubernetes.default.svc, so it still needs DNS.
+[ "$(yq eval '[.spec.egress[].toEndpoints[]?.matchLabels | select(.["k8s-app"] == "kube-dns")] | length' "${network_policy}")" = 1 ] ||
+  fail "the CiliumNetworkPolicy does not allow DNS egress to kube-dns"
+# It reports through its Job result (#4683): no external egress at all.
+if [ "$(yq eval '[.spec.egress[] | select(has("toFQDNs") or has("toCIDR") or has("toCIDRSet"))] | length' "${network_policy}")" != 0 ] ||
+  grep -qx 'world' <<<"${egress_entities}" || grep -Fqi 'slack' "${network_policy}"; then
+  fail "the CiliumNetworkPolicy still allows Slack or other external egress; the check reports through its Job result (#4683)"
+fi
+pass "the check is its own aggregate entry with its own kube-API-only egress, so retiring Coroot cannot prune or isolate it"
 
+if [ "$(yq eval "[${pod_path}.volumes[] | select(.secret != null)] | length" "${manifest}")" != 0 ]; then
+  fail "the detector must mount no Secret: it reports through its Job result (#4683)"
+fi
 if grep -q 'secretKeyRef' <<<"$(yq eval "${container_path}.env" "${manifest}")"; then
-  fail "CKV_K8S_35: container env carries a secretKeyRef; the webhook must arrive as a mounted file"
+  fail "the detector must read no Secret through its environment (#4683)"
 fi
-default_mode="$(yq eval "${pod_path}.volumes[] | select(.name == \"webhook\") | .secret.defaultMode" "${manifest}")"
-[ "${default_mode}" = "288" ] || fail "expected the webhook volume defaultMode 0440 (288 decimal), got: ${default_mode}"
+if grep -Eiq 'webhook|slack|--config -|--data @|payload' <<<"${script_body}"; then
+  fail "the detector must not post to a chat webhook (#4683)"
+fi
+grep -Fq 'echo "ALERT_STATE=firing"' <<<"${script_body}" ||
+  fail "a finding must print the fixed ALERT_STATE=firing line"
+[ "$(yq eval '.spec.jobTemplate.spec.backoffLimit' "${manifest}")" = 0 ] ||
+  fail "a finding must fail the Job on its first run, not be retried away"
 [ "$(yq eval "${pod_path}.securityContext.fsGroup" "${manifest}")" = "$(yq eval "${pod_path}.securityContext.runAsUser" "${manifest}")" ] ||
-  fail "fsGroup must match runAsUser, or the 0440 webhook file is unreadable"
-if grep -Eq 'curl.*"\$\{?WEBHOOK_URL\}?"' <<<"${script_body}"; then
-  fail "the webhook URL is passed to curl as an argument; it would appear in /proc/<pid>/cmdline"
-fi
-grep -Fq -- '--config -' <<<"${script_body}" || fail "the delivery does not read its URL from a stdin config"
+  fail "fsGroup must match runAsUser"
 [ "$(yq eval '.metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"]' "${manifest}")" = "disabled" ] ||
   fail "the CronJob must opt out of Flux substitution, or \${BOUND_SECONDS} expands to empty"
-pass "webhook is a 0440 mounted file never in argv, and Flux substitution is disabled"
+pass "the detector reports through its Job result with no webhook Secret or delivery, and Flux substitution is disabled"
 
 # ---------------------------------------------------------------------------
 # Behavioural scenarios.
@@ -191,12 +195,11 @@ state_body() { # $1 first-seen JSON ("" = the fresh, data-less object Flux creat
 }
 
 setup_scenario() {
-  local name="$1" webhook="$2"
+  local name="$1"
   local dir="${work_root}/${name}"
-  mkdir -p "${dir}/bin" "${dir}/sa" "${dir}/webhook" "${dir}/tmp" "${dir}/api"
+  mkdir -p "${dir}/bin" "${dir}/sa" "${dir}/tmp" "${dir}/api"
   printf 'fake-ca' >"${dir}/sa/ca.crt"
   printf 'fake-token' >"${dir}/sa/token"
-  printf '%s' "${webhook}" >"${dir}/webhook/url"
   # Default: four protected objects, all still in a Ready Kustomization's inventory.
   ks_body True "${HR_ID}" "${NS_ID}" "${PVC_ID}" "${CLUSTER_ID}" >"${dir}/api/kustomizations.body"
   obj actual-budget data infrastructure-controllers disabled | list_of >"${dir}/api/pvcs.body"
@@ -210,9 +213,9 @@ setup_scenario() {
   done
   cat >"${dir}/bin/curl" <<'STUB'
 #!/usr/bin/env bash
-# Stub curl. Kube API calls (those with -o) are served from canned bodies by
-# method and exact path, and their headers are recorded; the delivery is the
-# call with no -o.
+# Stub curl. Kube API calls (an -o to the in-cluster API server) are served from
+# canned bodies by method and exact path, and their headers are recorded; any
+# other call is a delivery attempt, which the detector must never make.
 set -uo pipefail
 dir="${SCENARIO_DIR}"
 out_file=""
@@ -224,11 +227,15 @@ prev=""
 for arg in "$@"; do
   [ "${prev}" = "-o" ] && out_file="${arg}"
   [ "${prev}" = "-X" ] && method="${arg}"
-  [ "${prev}" = "--data" ] && data="${arg}"
+  case "${prev}" in --data | --data-binary) data="${arg}" ;; esac
   [ "${prev}" = "-H" ] && headers="${headers} | ${arg}"
   case "${arg}" in https://*) url="${arg}" ;; esac
   prev="${arg}"
 done
+case "${url}" in
+  https://kubernetes.default.svc/*) ;;
+  *) out_file="" ;;
+esac
 if [ -n "${out_file}" ]; then
   key=""
   case "${method} ${url}" in
@@ -249,14 +256,8 @@ if [ -n "${out_file}" ]; then
   cat "${dir}/api/${key}.code"
   exit 0
 fi
-cat >>"${dir}/curl-stdin.log"
-for arg in "$@"; do
-  case "${arg}" in
-    @*) cp "${arg#@}" "${dir}/delivered-payload.json" 2>/dev/null || true ;;
-  esac
-done
 printf 'delivered\n' >>"${dir}/deliveries.log"
-exit "${STUB_DELIVERY_EXIT:-0}"
+exit 0
 STUB
   chmod +x "${dir}/bin/curl"
   printf '%s' "${dir}"
@@ -276,13 +277,11 @@ run_scenario() {
     # shellcheck disable=SC2016  # `$SA_OVERRIDE` is emitted INTO the patched script.
     printf '%s\n' "${script_body}" |
       sed -e 's#/tmp/#'"${dir}"'/tmp/#g' \
-        -e 's#^\( *\)SA=/var/run/secrets/kubernetes.io/serviceaccount$#\1SA="$SA_OVERRIDE"#' \
-        -e 's#/etc/prune-protected-orphan-alert/url#'"${dir}"'/webhook/url#g'
+        -e 's#^\( *\)SA=/var/run/secrets/kubernetes.io/serviceaccount$#\1SA="$SA_OVERRIDE"#'
   } >"${patched}"
   # shellcheck disable=SC2016  # matching the LITERAL `$SA_OVERRIDE` the sed wrote.
   grep -q 'SA="\$SA_OVERRIDE"' "${patched}" ||
     fail "serviceaccount path redirection did not apply; the script's SA line changed shape"
-  grep -q "${dir}/webhook/url" "${patched}" || fail "webhook path redirection did not apply"
   ! grep -q -- "${dir}/tmp/${dir#/}" "${patched}" ||
     fail "a redirection rewrote another rule's output; the sandbox path is doubled"
   (
@@ -293,11 +292,35 @@ run_scenario() {
 delivered() { [ -f "$1/deliveries.log" ]; }
 patched_state() { jq -r '.data["first-seen.json"]' "$1/patched.json"; }
 
+# A finding fails the Job with the fixed firing line, which the platform alert
+# publisher reads from the CronJob's last run. Nothing is posted anywhere.
+expect_firing() {
+  local dir="$1" what="$2"
+  if run_scenario "${dir}"; then fail "${what} exited zero, so the publisher would read it as healthy"; fi
+  grep -Fxq 'ALERT_STATE=firing' "${dir}/stdout.log" || fail "${what} did not print ALERT_STATE=firing: $(cat "${dir}/stderr.log")"
+  ! delivered "${dir}" || fail "${what} attempted a webhook delivery"
+}
+
+expect_quiet() {
+  local dir="$1" what="$2"
+  run_scenario "${dir}" || fail "${what}: the script exited non-zero: $(cat "${dir}/stderr.log")"
+  ! grep -Fq 'ALERT_STATE=' "${dir}/stdout.log" || fail "${what} reported a finding"
+  ! delivered "${dir}" || fail "${what} attempted a webhook delivery"
+}
+
+# A broken read or write fails the Job WITHOUT the firing line, so it reads as a
+# failed scan rather than as a finding.
+expect_error() {
+  local dir="$1" what="$2"
+  if run_scenario "${dir}"; then fail "${what} exited 0"; fi
+  ! grep -Fq 'ALERT_STATE=' "${dir}/stdout.log" || fail "${what} reported a finding instead of failing the scan"
+  ! delivered "${dir}" || fail "${what} attempted a webhook delivery"
+}
+
 # 1. Clean: every protected object is still in its inventory. Quiet, no write,
 #    and every request carries the headers the real API needs.
-dir="$(setup_scenario clean "${REAL_WEBHOOK}")"
-run_scenario "${dir}" || fail "clean: the script exited non-zero: $(cat "${dir}/stderr.log")"
-! delivered "${dir}" || fail "clean: a fully managed cluster alerted"
+dir="$(setup_scenario clean)"
+expect_quiet "${dir}" "clean: a fully managed cluster"
 [ ! -f "${dir}/patched.json" ] || fail "clean: an unchanged state was rewritten"
 grep -q 'Checked 4 prune-protected' "${dir}/stdout.log" || fail "clean: the quiet verdict did not count four resources: $(cat "${dir}/stdout.log")"
 ! grep -q 'WARNING' "${dir}/stdout.log" || fail "clean: a fully managed cluster logged a warning"
@@ -312,10 +335,9 @@ pass "a fully managed cluster stays quiet, writes nothing, and sends the right h
 
 # 2. The #3480 shape, fresh: the HelmRelease was removed from Git, so it left
 #    its inventory, but it is still running. Warn, record the sighting, no page.
-dir="$(setup_scenario fresh "${REAL_WEBHOOK}")"
+dir="$(setup_scenario fresh)"
 ks_body True "${NS_ID}" "${PVC_ID}" "${CLUSTER_ID}" >"${dir}/api/kustomizations.body"
-run_scenario "${dir}" || fail "fresh: the script exited non-zero: $(cat "${dir}/stderr.log")"
-! delivered "${dir}" || fail "fresh: a resource inside the grace window paged"
+expect_quiet "${dir}" "fresh: a resource inside the grace window"
 if ! grep -q 'WARNING' "${dir}/stdout.log" || ! grep -qF 'HelmRelease tofu-system/tofu-controller' "${dir}/stdout.log"; then
   fail "fresh: the left-behind HelmRelease was not reported — this is the RED nothing caught for 74 days"
 fi
@@ -333,59 +355,53 @@ pass "a freshly left-behind HelmRelease is logged and its first sighting recorde
 
 # 2b. The same shape for a CloudNativePG Cluster, the one kind whose retirement
 #     leaves a database running.
-dir="$(setup_scenario fresh-cluster "${REAL_WEBHOOK}")"
+dir="$(setup_scenario fresh-cluster)"
 ks_body True "${HR_ID}" "${NS_ID}" "${PVC_ID}" >"${dir}/api/kustomizations.body"
-run_scenario "${dir}" || fail "fresh-cluster: the script exited non-zero: $(cat "${dir}/stderr.log")"
+expect_quiet "${dir}" "fresh-cluster: a Cluster inside the grace window"
 grep -qF 'Cluster umami/umami-db' "${dir}/stdout.log" || fail "fresh-cluster: a left-behind CNPG Cluster was not reported"
 [ "$(patched_state "${dir}" | jq -r 'keys | join(",")')" = "${CLUSTER_ID}" ] ||
   fail "fresh-cluster: the Cluster's inventory id was not recorded; got $(patched_state "${dir}")"
 pass "a left-behind CloudNativePG Cluster is reported under its inventory id"
 
-# 3. The #3480 shape, stale: first seen 8 days ago. Page, naming it, and keep the
-#    original sighting rather than restarting the window.
-dir="$(setup_scenario stale "${REAL_WEBHOOK}")"
+# 3. The #3480 shape, stale: first seen 8 days ago. Fail the Job, naming it in
+#    the Job log, and keep the original sighting rather than restarting the window.
+dir="$(setup_scenario stale)"
 ks_body True "${NS_ID}" "${PVC_ID}" "${CLUSTER_ID}" >"${dir}/api/kustomizations.body"
 state_body "{\"${HR_ID}\":$((now_epoch - eight_days_one_hour))}" >"${dir}/api/state.body"
-run_scenario "${dir}" || fail "stale: the script exited non-zero: $(cat "${dir}/stderr.log")"
-delivered "${dir}" || fail "stale: a resource left behind for 8 days did not page"
-payload="$(jq -r .text "${dir}/delivered-payload.json")"
-for needle in 'HelmRelease tofu-system/tofu-controller' 'flux-system/infrastructure-controllers' 'first seen 8d 1h ago' 'prune: disabled' 'prune-orphan: adopted'; do
-  grep -qF -- "${needle}" <<<"${payload}" || fail "stale: the alert does not say '${needle}'; payload: ${payload}"
+expect_firing "${dir}" "stale: a resource left behind for 8 days"
+for needle in 'HelmRelease tofu-system/tofu-controller' 'flux-system/infrastructure-controllers' 'first seen 8d 1h ago'; do
+  grep -qF -- "${needle}" "${dir}/stdout.log" || fail "stale: the Job log does not say '${needle}'; stdout: $(cat "${dir}/stdout.log")"
 done
 [ ! -f "${dir}/patched.json" ] || fail "stale: the recorded first sighting was rewritten"
-grep -q "^url = ${REAL_WEBHOOK}$" "${dir}/curl-stdin.log" || fail "stale: the webhook URL did not travel on curl's stdin config"
-pass "a resource left behind past the bound pages with kind, object, owner and age"
+pass "a resource left behind past the bound fails the Job with kind, object, owner and age"
 
 # 4. Resolved: the state remembers an old finding that has since been deleted or
 #    restored. Forget it; no page.
-dir="$(setup_scenario resolved "${REAL_WEBHOOK}")"
+dir="$(setup_scenario resolved)"
 state_body "{\"${HR_ID}\":$((now_epoch - eight_days_one_hour))}" >"${dir}/api/state.body"
-run_scenario "${dir}" || fail "resolved: the script exited non-zero: $(cat "${dir}/stderr.log")"
-! delivered "${dir}" || fail "resolved: a finding that no longer exists paged"
+expect_quiet "${dir}" "resolved: a finding that no longer exists"
 [ "$(patched_state "${dir}" 2>/dev/null)" = "{}" ] || fail "resolved: the resolved finding was not forgotten"
 pass "a resolved finding is forgotten"
 
 # 5. The whole Kustomization was retired: its objects keep its labels but it no
 #    longer exists, so there is no inventory that could ever list them again.
-dir="$(setup_scenario owner-gone "${REAL_WEBHOOK}")"
+dir="$(setup_scenario owner-gone)"
 obj '' tofu-system retired disabled | list_of >"${dir}/api/namespaces.body"
 state_body "{\"${NS_ID}\":$((now_epoch - eight_days_one_hour))}" >"${dir}/api/state.body"
-run_scenario "${dir}" || fail "owner-gone: the script exited non-zero: $(cat "${dir}/stderr.log")"
-delivered "${dir}" || fail "owner-gone: an object whose Kustomization no longer exists did not page"
-payload="$(jq -r .text "${dir}/delivered-payload.json")"
-if ! grep -qF 'Namespace tofu-system' <<<"${payload}" || ! grep -qF 'flux-system/retired` no longer exists' <<<"${payload}"; then
-  fail "owner-gone: the alert does not name the object and its vanished Kustomization; payload: ${payload}"
+expect_firing "${dir}" "owner-gone: an object whose Kustomization no longer exists"
+if ! grep -qF 'Namespace tofu-system' "${dir}/stdout.log" || ! grep -qF 'flux-system/retired` no longer exists' "${dir}/stdout.log"; then
+  fail "owner-gone: the Job log does not name the object and its vanished Kustomization; stdout: $(cat "${dir}/stdout.log")"
 fi
 pass "an object whose Kustomization no longer exists is reported"
 
 # 6. Quiet shapes: an unprotected object Flux will prune itself, and a protected
 #    one already being deleted, are neither reported nor recorded.
-dir="$(setup_scenario quiet "${REAL_WEBHOOK}")"
+dir="$(setup_scenario quiet)"
 ks_body True "${NS_ID}" "${CLUSTER_ID}" >"${dir}/api/kustomizations.body"
 obj tofu-system tofu-controller infrastructure-controllers '' | list_of >"${dir}/api/helmreleases.body"
 obj actual-budget data infrastructure-controllers disabled '{"deletionTimestamp":"2026-09-13T00:00:00Z"}' | list_of >"${dir}/api/pvcs.body"
-run_scenario "${dir}" || fail "quiet: the script exited non-zero: $(cat "${dir}/stderr.log")"
-if delivered "${dir}" || [ -f "${dir}/patched.json" ] || grep -q 'WARNING' "${dir}/stdout.log"; then
+expect_quiet "${dir}" "quiet: an unprotected or already-deleting object"
+if [ -f "${dir}/patched.json" ] || grep -q 'WARNING' "${dir}/stdout.log"; then
   fail "quiet: an unprotected or already-deleting object was reported"
 fi
 pass "unprotected and already-deleting objects stay quiet"
@@ -394,24 +410,24 @@ pass "unprotected and already-deleting objects stay quiet"
 #    Flux's labels after leaving the inventory. Marked adopted, or carrying
 #    ownerReferences, it must never page — the advice would be to delete it.
 #    One conjunct per fixture, so removing either escape hatch fails its own case.
-dir="$(setup_scenario adopted "${REAL_WEBHOOK}")"
+dir="$(setup_scenario adopted)"
 ks_body True "${HR_ID}" "${PVC_ID}" "${CLUSTER_ID}" >"${dir}/api/kustomizations.body"
 obj '' tofu-system infrastructure-controllers disabled '{"annotations":{"platform.devantler.tech/prune-orphan":"adopted"}}' | list_of >"${dir}/api/namespaces.body"
 state_body "{\"${NS_ID}\":$((now_epoch - eight_days_one_hour))}" >"${dir}/api/state.body"
-run_scenario "${dir}" || fail "adopted: the script exited non-zero: $(cat "${dir}/stderr.log")"
-if delivered "${dir}" || grep -q 'WARNING' "${dir}/stdout.log"; then
+expect_quiet "${dir}" "adopted: a Namespace annotated prune-orphan: adopted"
+if grep -q 'WARNING' "${dir}/stdout.log"; then
   fail "adopted: a Namespace annotated prune-orphan: adopted was reported"
 fi
 grep -q 'Checked 4 prune-protected' "${dir}/stdout.log" ||
   fail "adopted: the annotated Namespace was not even considered, so the quiet verdict was not earned: $(cat "${dir}/stdout.log")"
 [ "$(patched_state "${dir}" 2>/dev/null)" = "{}" ] || fail "adopted: a now-adopted finding was not forgotten"
 
-dir="$(setup_scenario owned "${REAL_WEBHOOK}")"
+dir="$(setup_scenario owned)"
 ks_body True "${NS_ID}" "${PVC_ID}" "${CLUSTER_ID}" >"${dir}/api/kustomizations.body"
 obj tofu-system tofu-controller infrastructure-controllers disabled '{"ownerReferences":[{"apiVersion":"kro.run/v1alpha1","kind":"Tenant","name":"t","uid":"u"}]}' | list_of >"${dir}/api/helmreleases.body"
 state_body "{\"${HR_ID}\":$((now_epoch - eight_days_one_hour))}" >"${dir}/api/state.body"
-run_scenario "${dir}" || fail "owned: the script exited non-zero: $(cat "${dir}/stderr.log")"
-if delivered "${dir}" || grep -q 'WARNING' "${dir}/stdout.log"; then
+expect_quiet "${dir}" "owned: a HelmRelease with ownerReferences"
+if grep -q 'WARNING' "${dir}/stdout.log"; then
   fail "owned: a HelmRelease with ownerReferences was reported"
 fi
 grep -q 'Checked 4 prune-protected' "${dir}/stdout.log" ||
@@ -421,11 +437,11 @@ pass "objects handed to another controller on purpose (annotated, or owned) stay
 
 # 8. A Kustomization that is not Ready: its inventory may predate objects its
 #    failing apply created. Log them, never record or page them.
-dir="$(setup_scenario owner-not-ready "${REAL_WEBHOOK}")"
+dir="$(setup_scenario owner-not-ready)"
 ks_body False "${NS_ID}" "${PVC_ID}" "${CLUSTER_ID}" >"${dir}/api/kustomizations.body"
-run_scenario "${dir}" || fail "owner-not-ready: the script exited non-zero: $(cat "${dir}/stderr.log")"
-if delivered "${dir}" || [ -f "${dir}/patched.json" ]; then
-  fail "owner-not-ready: an object of a failing Kustomization was recorded or paged"
+expect_quiet "${dir}" "owner-not-ready: an object of a failing Kustomization"
+if [ -f "${dir}/patched.json" ]; then
+  fail "owner-not-ready: an object of a failing Kustomization was recorded"
 fi
 if ! grep -q 'not judged until their Kustomization is Ready' "${dir}/stdout.log" ||
   ! grep -qF 'HelmRelease tofu-system/tofu-controller' "${dir}/stdout.log"; then
@@ -442,113 +458,95 @@ pass "an object of a Kustomization that is not Ready is logged, never recorded"
 #     temporarily not Ready. Dropping it would restart the grace window when the
 #     owner recovers, so a Kustomization that fails now and then could hold off
 #     the page forever.
-dir="$(setup_scenario owner-not-ready-recorded "${REAL_WEBHOOK}")"
+dir="$(setup_scenario owner-not-ready-recorded)"
 ks_body False "${NS_ID}" "${PVC_ID}" "${CLUSTER_ID}" >"${dir}/api/kustomizations.body"
 state_body "{\"${HR_ID}\":$((now_epoch - eight_days_one_hour))}" >"${dir}/api/state.body"
-run_scenario "${dir}" || fail "owner-not-ready-recorded: the script exited non-zero: $(cat "${dir}/stderr.log")"
+expect_quiet "${dir}" "owner-not-ready-recorded: a finding whose owner is not Ready"
 if [ -f "${dir}/patched.json" ]; then
   fail "owner-not-ready-recorded: the recorded first sighting was rewritten while its owner was not Ready: $(patched_state "${dir}")"
 fi
-! delivered "${dir}" || fail "owner-not-ready-recorded: a finding whose owner is not Ready paged"
 pass "a recorded finding keeps its first sighting while its owner is not Ready"
 
 # 9. A Kustomization with no inventory cannot be judged, and an empty
 #    Kustomization list means there is nothing to compare against: fail both.
-dir="$(setup_scenario no-inventory "${REAL_WEBHOOK}")"
+dir="$(setup_scenario no-inventory)"
 printf '%s' '{"items":[{"metadata":{"name":"infrastructure-controllers","namespace":"flux-system"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}' >"${dir}/api/kustomizations.body"
-if run_scenario "${dir}"; then fail "no-inventory: a Ready Kustomization without an inventory exited 0 (silent zero)"; fi
+expect_error "${dir}" "no-inventory: a Ready Kustomization without an inventory (silent zero)"
 grep -q 'records no inventory' "${dir}/stderr.log" || fail "no-inventory: the failure does not say why"
-if delivered "${dir}" || [ -f "${dir}/patched.json" ]; then
-  fail "no-inventory: it paged or wrote state before failing"
+if [ -f "${dir}/patched.json" ]; then
+  fail "no-inventory: it wrote state before failing"
 fi
 # 9b. A Kustomization whose first apply is failing is not Ready AND has recorded
 #     no inventory yet. That is the not-Ready case, not a broken read: log its
 #     objects and finish, never fail the whole daily run.
-dir="$(setup_scenario not-ready-no-inventory "${REAL_WEBHOOK}")"
+dir="$(setup_scenario not-ready-no-inventory)"
 printf '%s' '{"items":[{"metadata":{"name":"infrastructure-controllers","namespace":"flux-system"},"status":{"conditions":[{"type":"Ready","status":"False"}]}}]}' >"${dir}/api/kustomizations.body"
-run_scenario "${dir}" || fail "not-ready-no-inventory: a failing first apply failed the whole run: $(cat "${dir}/stderr.log")"
+expect_quiet "${dir}" "not-ready-no-inventory: a failing first apply"
 grep -q 'not judged until their Kustomization is Ready' "${dir}/stdout.log" ||
   fail "not-ready-no-inventory: the unjudged objects were not logged"
-if delivered "${dir}" || [ -f "${dir}/patched.json" ]; then
-  fail "not-ready-no-inventory: an object of a never-applied Kustomization was recorded or paged"
+if [ -f "${dir}/patched.json" ]; then
+  fail "not-ready-no-inventory: an object of a never-applied Kustomization was recorded"
 fi
-dir="$(setup_scenario no-kustomizations "${REAL_WEBHOOK}")"
+dir="$(setup_scenario no-kustomizations)"
 printf '%s' '{"items":[]}' >"${dir}/api/kustomizations.body"
-if run_scenario "${dir}"; then fail "no-kustomizations: an empty Kustomization list exited 0 (silent zero)"; fi
+expect_error "${dir}" "no-kustomizations: an empty Kustomization list (silent zero)"
 grep -q 'no Flux Kustomizations listed' "${dir}/stderr.log" || fail "no-kustomizations: the failure does not say why"
 pass "a missing inventory or an empty Kustomization list fails the run instead of guessing"
 
 # 10. Nothing protected at all: correct off production, blind on it. Say so.
-dir="$(setup_scenario none-protected "${REAL_WEBHOOK}")"
+dir="$(setup_scenario none-protected)"
 for key in pvcs namespaces helmreleases clusters; do printf '%s' '{"items":[]}' >"${dir}/api/${key}.body"; done
-run_scenario "${dir}" || fail "none-protected: the script exited non-zero: $(cat "${dir}/stderr.log")"
+expect_quiet "${dir}" "none-protected: no protected resources"
 grep -q 'WARNING: no prune-protected Flux resources found' "${dir}/stdout.log" ||
   fail "none-protected: finding nothing protected was reported as a plain clean run"
 pass "finding no protected resources at all is logged as a warning"
 
 # 11. Silent-zero guards on every read and the state write.
 for key in helmreleases clusters; do
-  dir="$(setup_scenario "list-error-${key}" "${REAL_WEBHOOK}")"
+  dir="$(setup_scenario "list-error-${key}")"
   printf '403' >"${dir}/api/${key}.code"
-  if run_scenario "${dir}"; then fail "list-error: an HTTP 403 ${key} list exited 0 (silent zero)"; fi
+  expect_error "${dir}" "list-error: an HTTP 403 ${key} list (silent zero)"
   grep -q 'HTTP 403 listing Flux-applied' "${dir}/stderr.log" || fail "list-error: the ${key} failure does not name the code"
 done
-dir="$(setup_scenario list-shape "${REAL_WEBHOOK}")"
+dir="$(setup_scenario list-shape)"
 printf '%s' '{"items":{}}' >"${dir}/api/pvcs.body"
-if run_scenario "${dir}"; then fail "list-shape: a malformed PVC list exited 0 (silent zero)"; fi
+expect_error "${dir}" "list-shape: a malformed PVC list (silent zero)"
 pass "a failed or malformed list fails the run loudly"
 
-dir="$(setup_scenario state-missing "${REAL_WEBHOOK}")"
+dir="$(setup_scenario state-missing)"
 printf '404' >"${dir}/api/state.code"
-if run_scenario "${dir}"; then fail "state-missing: a missing state ConfigMap exited 0"; fi
+expect_error "${dir}" "state-missing: a missing state ConfigMap"
 grep -q 'HTTP 404 reading the state ConfigMap' "${dir}/stderr.log" || fail "state-missing: the failure does not say why"
 index=0
 for bad in 'not json' '{"x":"yesterday"}' '[1]'; do
   index=$((index + 1))
-  dir="$(setup_scenario "state-bad-${index}" "${REAL_WEBHOOK}")"
+  dir="$(setup_scenario "state-bad-${index}")"
   state_body "${bad}" >"${dir}/api/state.body"
-  if run_scenario "${dir}"; then fail "state-bad: first-seen.json '${bad}' exited 0"; fi
+  expect_error "${dir}" "state-bad: first-seen.json '${bad}'"
   grep -q 'not an object of epoch seconds' "${dir}/stderr.log" || fail "state-bad: '${bad}' failed for the wrong reason: $(cat "${dir}/stderr.log")"
 done
 pass "a missing or malformed state record fails the run loudly"
 
-dir="$(setup_scenario patch-error "${REAL_WEBHOOK}")"
+dir="$(setup_scenario patch-error)"
 ks_body True "${NS_ID}" "${PVC_ID}" "${CLUSTER_ID}" >"${dir}/api/kustomizations.body"
 printf '409' >"${dir}/api/patch.code"
-if run_scenario "${dir}"; then fail "patch-error: a failed state write exited 0"; fi
+expect_error "${dir}" "patch-error: a failed state write"
 grep -q 'HTTP 409 updating the state ConfigMap' "${dir}/stderr.log" || fail "patch-error: the failure does not say why"
-! delivered "${dir}" || fail "patch-error: it delivered after failing to record state"
-pass "a failed state write fails the run before delivering"
+pass "a failed state write fails the run before reporting"
 
-# 12. Delivery fails the run — and the state is already saved, so the retry does
+# 12. A firing run saves the state BEFORE it fails the Job, so the next run does
 #     not restart the new finding's grace window.
-dir="$(setup_scenario delivery-fails "${REAL_WEBHOOK}")"
+dir="$(setup_scenario firing-saves-state)"
 ks_body True "${PVC_ID}" "${CLUSTER_ID}" >"${dir}/api/kustomizations.body"
 state_body "{\"${HR_ID}\":$((now_epoch - eight_days_one_hour))}" >"${dir}/api/state.body"
-if STUB_DELIVERY_EXIT=22 run_scenario "${dir}"; then fail "delivery-fails: a failed POST exited 0"; fi
+expect_firing "${dir}" "firing-saves-state: a stale HelmRelease beside a fresh Namespace"
 [ "$(patched_state "${dir}" | jq -r 'keys | sort | join(",")')" = "${NS_ID},${HR_ID}" ] ||
-  fail "delivery-fails: state was not saved before the failed delivery; got $(patched_state "${dir}" 2>/dev/null || echo none)"
+  fail "firing-saves-state: state was not saved before the Job failed; got $(patched_state "${dir}" 2>/dev/null || echo none)"
 [ "$(patched_state "${dir}" | jq -r --arg id "${HR_ID}" '.[$id]')" = "$((now_epoch - eight_days_one_hour))" ] ||
-  fail "delivery-fails: the old finding's first sighting was not kept"
-pass "a failed delivery fails the run after the state is saved"
-
-# 13. Placeholder webhook (local/CI): logged, delivery skipped, exit 0.
-dir="$(setup_scenario placeholder "${PLACEHOLDER_WEBHOOK}")"
-ks_body True "${NS_ID}" "${PVC_ID}" "${CLUSTER_ID}" >"${dir}/api/kustomizations.body"
-state_body "{\"${HR_ID}\":$((now_epoch - eight_days_one_hour))}" >"${dir}/api/state.body"
-run_scenario "${dir}" || fail "placeholder: the script exited non-zero: $(cat "${dir}/stderr.log")"
-! delivered "${dir}" || fail "placeholder: an alert was delivered to the example.invalid placeholder"
-grep -q 'not delivered' "${dir}/stdout.log" || fail "placeholder: the skip was not logged"
-pass "the local/CI placeholder webhook skips delivery and exits 0"
-
-# 14. A non-HTTPS webhook is refused before anything else happens.
-dir="$(setup_scenario plain-http 'http://hooks.test.invalid:443/delivery-target')"
-if run_scenario "${dir}"; then fail "plain-http: an http:// webhook was accepted"; fi
-grep -q 'must use https://' "${dir}/stderr.log" || fail "plain-http: the refusal does not name the https requirement"
-! delivered "${dir}" || fail "plain-http: an alert was delivered over http"
-pass "a non-HTTPS webhook is refused"
+  fail "firing-saves-state: the old finding's first sighting was not kept"
+pass "a firing run fails the Job after the state is saved"
 
 for d in "${work_root}"/*/; do
   [ -f "${d}/stub-errors.log" ] && fail "unstubbed API call in $(basename "${d}"): $(cat "${d}/stub-errors.log")"
 done
-printf 'PASS: prune-protected-orphan-alert warns, escalates past the bound, stays quiet on every non-retirement shape and never reports a silent zero\n'
+printf 'PASS: prune-protected-orphan-alert warns, fails the Job past the bound, stays quiet on every non-retirement shape and never reports a silent zero\n'

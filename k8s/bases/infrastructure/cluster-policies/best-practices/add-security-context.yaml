@@ -125,8 +125,6 @@ spec:
                 - longhorn-system
                 - local-path-storage
                 - kubescape
-                - kubevirt
-                - cdi
                 - observability
                 - velero
                 # Substrate: atelet and the gVisor worker pods run as root with the
@@ -261,8 +259,6 @@ spec:
                 - longhorn-system
                 - local-path-storage
                 - kubescape
-                - kubevirt
-                - cdi
                 - observability
                 - velero
                 # Substrate: atelet and the gVisor worker pods run as root with the
