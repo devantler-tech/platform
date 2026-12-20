@@ -53,8 +53,8 @@ jq -e '
     scopes: "openid email profile groups"
   } and
   .[0].spec.driftDetection.mode == "enabled" and
-  .[0].spec.install.remediation.retries == -1 and
-  .[0].spec.upgrade.remediation.retries == -1
+  .[0].spec.install.remediation.retries == 3 and
+  .[0].spec.upgrade.remediation.retries == 3
 ' "${work}/hetzner-late.json" >/dev/null || fail 'production: the retained late release or its authentication/defaults changed'
 
 jq -e '
