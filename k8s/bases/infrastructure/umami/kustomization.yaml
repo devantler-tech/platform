@@ -33,6 +33,11 @@ resources:
   - pod-disruption-budget.yaml
   - job.yaml
   - cron-job.yaml
+  # Daily deletion of visitor statistics older than 12 months (platform issue 7915).
+  - password-db-retention.yaml
+  - external-secret-db-retention.yaml
+  - service-account-retention.yaml
+  - cron-job-retention.yaml
 replacements:
   - source:
       kind: CronJob

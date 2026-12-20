@@ -22,6 +22,8 @@
   "restrict-unifi-observe-only": "Enforce",
   "restrict-github-team-management": "Enforce",
   "restrict-unifi-prune-management-policies": "Enforce",
+  "restrict-cloudflare-apply-management-policies": "Enforce",
+  "restrict-cloudflare-prune-management-policies": "Enforce",
   "validate-host-restrictions": "Enforce",
   "validate-pdb-drain-safe": "Audit",
   "validate-pod-security": "Enforce",
