@@ -257,9 +257,10 @@ Static checks are not live authorization proof.
 in the platform chokepoint with explicit ordering; a CR of an RGD-defined kind cannot share a Flux
 Kustomization with the controller that installs its CRD (already handled by the layer split).
 
-**Follow-ups — enhance the KRO CRs (subsequent children of #1932).** Candidate gaps to close so the
-`Tenant`/`WebApp` archetypes cover *all* tenant and platform needs (each to be filed and prioritised as
-its own issue, behaviour-preservingly, render-diffed vs the current instances):
+**Follow-ups — enhance the KRO CRs (subsequent children of #1932).** Candidate gaps
+to close so the `Tenant` and `WebApp` archetypes cover all tenant and platform
+needs. Track each gap in its own issue and compare the rendered manifests with
+the current instances to verify that existing behaviour is preserved.
 
 - **Arbitrary per-tenant `ExternalSecret`s** — e.g. `wedding-app`'s object-store /
   db-backup secrets — via a typed `secrets` list on the `Tenant` schema, so no tenant hand-writes an
