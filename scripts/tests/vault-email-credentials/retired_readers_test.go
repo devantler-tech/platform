@@ -97,6 +97,20 @@ func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 				t.Errorf("policy %s reaches the retired %s through %q", found.policy, key, found.path)
 			}
 		}
+		if found.policy == "vault-seed-write" {
+			// DNS is written by the operator. The old Git credential area has
+			// no writer. Neither belongs to the automated seed policy.
+			for _, key := range []string{
+				"secret/data/infrastructure/dns/cloudflare",
+				"secret/metadata/infrastructure/dns/cloudflare",
+				"secret/data/infrastructure/git/value",
+				"secret/metadata/infrastructure/git/value",
+			} {
+				if covers(strings.TrimPrefix(found.path, "/"), key) {
+					t.Errorf("the seed policy must not reach %s through %q", key, found.path)
+				}
+			}
+		}
 	}
 
 	// The seed-hcloud PushSecret writes through the shared external-secrets
