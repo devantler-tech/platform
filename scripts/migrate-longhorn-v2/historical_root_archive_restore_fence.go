@@ -50,9 +50,9 @@ func historicalRootRestoreFence(plan historicalRootRestorePlan, archived histori
 		object.spec.volumes[0].persistentVolumeClaim.claimName == "` + historicalRootReplayClaim + `" &&
 		(!has(object.spec.volumes[0].persistentVolumeClaim.readOnly) || !object.spec.volumes[0].persistentVolumeClaim.readOnly)`
 	mount := `size(c.volumeMounts) == 1 && c.volumeMounts[0].name == "data"`
-	readerRule := `size(object.spec.containers) == 1 && object.spec.containers.all(c,
+	readerRule := `size(object.spec.initContainers) == 1 && size(object.spec.containers) == 1 && object.spec.containers.all(c,
 		c.name == "archive" && c.image == ` + strconv.Quote(text(reader, "image")) + ` &&
-		c.command == ` + string(command) + ` && (!has(c.args) || size(c.args) == 0) &&
+		c.command == ` + string(command) + ` && c.args == object.spec.initContainers[0].args &&
 		` + mount + ` && c.volumeMounts[0].mountPath == "/archive" && c.volumeMounts[0].readOnly &&
 		(` + filesystemReplayRestrictedContainer + `))`
 	initRule := `size(object.spec.initContainers) == 1 && object.spec.initContainers.all(c,
@@ -86,6 +86,7 @@ func historicalRootRestorePod(plan historicalRootRestorePlan, archive historical
 	helper := text(value(plan.PodSpec, "initContainers").([]any)[0].(object), "image")
 	spec := historicalRootRestorePodSpec(helper, archive.Proof)
 	value(spec, "initContainers").([]any)[0].(object)["args"] = []any{restoreUID}
+	value(spec, "containers").([]any)[0].(object)["args"] = []any{restoreUID}
 	pod["spec"] = spec
 	return pod
 }

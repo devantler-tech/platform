@@ -15,10 +15,17 @@ final=$archive/historical-point
 stage=$archive/.historical-point-staged
 pending=$archive/.historical-point-pending
 bytes=2147483648
-[[ $# == 3 && "$2" =~ ^[a-f0-9]{64}$ && "$3" =~ ^[a-f0-9]{64}$ ]] || fail input
+[[ $# -ge 3 && "$2" =~ ^[a-f0-9]{64}$ && "$3" =~ ^[a-f0-9]{64}$ ]] || fail input
 mode=$1
 binding=$2
 expected=$3
+restore_uid=
+if [[ "$mode" == verify-restored ]]; then
+  [[ $# == 4 && "$4" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || fail input
+  restore_uid=$4
+else
+  [[ $# == 3 ]] || fail input
+fi
 
 exact_mount() {
   awk -v where="$archive" -v access="$1" '
@@ -44,15 +51,26 @@ verify_archive() {
 
 [[ -d "$archive" && ! -L "$archive" ]] || fail archive-mount
 access=rw
-if [[ "$mode" == verify ]]; then access=ro; fi
+if [[ "$mode" == verify || "$mode" == verify-restored ]]; then access=ro; fi
 exact_mount "$access" || fail archive-mount
 target_identity=$(stat -c '%d:%i' -- "$archive") || fail archive-stat
 target_device=$(stat -c '%d' -- "$archive") || fail archive-stat
 exec 8<"$archive"
 flock -n 8 || fail competing-operation
 [[ "$(stat -Lc '%d:%i' -- /proc/self/fd/8)" == "$target_identity" ]] || fail changed-archive
-unexpected=$(find "$archive" -mindepth 1 -maxdepth 1 ! -name lost+found ! -name historical-point \
-  ! -name .historical-point-staged ! -name .historical-point-pending -print -quit) || fail archive-layout
+layout=(! -name lost+found ! -name historical-point ! -name .historical-point-staged ! -name .historical-point-pending)
+if [[ -n "$restore_uid" && ( -e "$archive/.velero" || -L "$archive/.velero" ) ]]; then
+  # Velero's non-root helper may leave the mover's root-owned completion marker.
+  markers=$archive/.velero
+  marker=$markers/$restore_uid
+  [[ -d "$markers" && ! -L "$markers" && "$(stat -c '%d' -- "$markers")" == "$target_device" &&
+    -f "$marker" && ! -L "$marker" && "$(stat -c '%d:%h:%s' -- "$marker")" == "$target_device:1:0" ]] ||
+    fail restore-marker
+  extra=$(find "$markers" -mindepth 1 -maxdepth 1 ! -name "$restore_uid" -print -quit) || fail restore-marker
+  [[ -z "$extra" ]] || fail restore-marker
+  layout+=(! -name .velero)
+fi
+unexpected=$(find "$archive" -mindepth 1 -maxdepth 1 "${layout[@]}" -print -quit) || fail archive-layout
 [[ -z "$unexpected" ]] || fail archive-layout
 
 remove_pending() {
@@ -111,7 +129,7 @@ case "$mode" in
     verify_archive "$final" || fail published-archive
     printf 'HISTORICAL_ROOT_STREAM=PUBLISHED bytes=%s binding_sha256=%s image_sha256=%s\n' "$bytes" "$binding" "$expected"
     ;;
-  verify)
+  verify|verify-restored)
     [[ ! -e "$pending" && ! -L "$pending" ]] || fail pending-stage
     [[ ! -e "$stage" && ! -L "$stage" ]] || fail unpublished-stage
     verify_archive "$final" || fail reopened-archive

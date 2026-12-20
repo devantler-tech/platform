@@ -122,6 +122,9 @@ func TestHistoricalRootRestoreFenceAdmitsOnlyTheScopedReadOnlyVerifier(t *testin
 		{name: "unbound helper", actor: openBaoAuditVeleroActor, change: func(pod object) {
 			value(pod, "spec", "initContainers").([]any)[0].(object)["args"] = []any{"unbound"}
 		}},
+		{name: "different verifier restore UID", actor: openBaoAuditVeleroActor, change: func(pod object) {
+			value(pod, "spec", "containers").([]any)[0].(object)["args"] = []any{rustFSFixtureUID(53)}
+		}},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			pod := historicalRootRestorePod(plan, archive, run, source, rustFSFixtureUID(52))
@@ -209,6 +212,9 @@ func TestHistoricalRootRestoreReplacesArchivedExecutionAndStorage(t *testing.T) 
 	}
 	volumes := value(restored, "spec", "volumes").([]any)
 	container := value(restored, "spec", "containers").([]any)[0].(object)
+	if !reflect.DeepEqual(container["args"], []any{restoreUID}) {
+		t.Fatal("the verifier did not receive Velero's restore UID")
+	}
 	mounts := value(container, "volumeMounts").([]any)
 	if len(volumes) != 1 || text(volumes[0].(object), "persistentVolumeClaim", "claimName") != historicalRootReplayClaim ||
 		len(mounts) != 1 || value(mounts[0].(object), "readOnly") != true ||

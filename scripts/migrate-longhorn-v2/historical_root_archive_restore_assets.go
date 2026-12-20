@@ -56,7 +56,7 @@ func historicalRootRestorePodSpec(helper string, proof historicalRootArchiveProo
 	init["image"] = helper
 	const keepRunning = "\nexec sleep infinity\n"
 	reader := openBaoVolumeContainer("archive",
-		[]any{"/bin/bash", "-ec", historicalRootArchiveReceiver + keepRunning, "restore-reader", "verify", proof.Binding, proof.Digest},
+		[]any{"/bin/bash", "-ec", historicalRootArchiveReceiver + keepRunning, "restore-reader", "verify-restored", proof.Binding, proof.Digest},
 		[]any{archiveMount("data", "/archive", true)})
 	reader["image"] = releasedV1ArchiveImage
 	return object{
@@ -91,6 +91,7 @@ func historicalRootRestoreModifier(pod benchmarkResource, selector, labels, anno
 		{"operation": "test", "path": "/spec/initContainers/0/command", "value": `["/velero-restore-helper"]`},
 		{"operation": "copy", "from": "/spec/initContainers/0/args", "path": "/restoreArguments"},
 		{"operation": "replace", "path": "/spec", "value": string(podSpec)},
+		{"operation": "copy", "from": "/restoreArguments", "path": "/spec/containers/0/args"},
 		{"operation": "move", "from": "/restoreArguments", "path": "/spec/initContainers/0/args"},
 		{"operation": "add", "path": "/metadata/labels", "value": string(podLabels)},
 		{"operation": "add", "path": "/metadata/annotations", "value": string(podAnnotations)},
