@@ -2101,7 +2101,7 @@ jobs:
     name: 🔬 Validate Nested RGD Templates
     needs: [changes]
     if: github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
     steps:
@@ -3972,7 +3972,7 @@ jobs:
     if: >-
       github.event_name == 'merge_group' &&
       needs.changes.outputs.k8s == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
     steps:
