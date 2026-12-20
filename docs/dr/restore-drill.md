@@ -258,15 +258,20 @@ bucket exists, is in the same EU account, is separate from the rehearsal
 journal, and is approved for the probe. Record its name as `controlBucket`
 in the private rehearsal custody before dispatch.
 
-After the [protected Cloudflare scope check](https://github.com/devantler-tech/cloudflare/blob/main/docs/runbooks/bootstrap-and-recovery.md#verify-the-rehearsal-scopes),
-an authorized operator or agent can run
-`bash scripts/dispatch-portal-removal-rehearsal.sh <scope-run-id> <receipt-identity-file> <release-version> <release-source>`.
-The helper verifies the run, encrypted artifact, receipt bindings and signed
-portal release. It passes both scopes directly to the protected restore with
-short-lived journal sessions enabled. Use `--verify-only` to validate the
-inputs before dispatch. The helper records one submission per scope run in
-the host's private state directory. After an uncertain response, look up the
-Platform run before issuing a fresh scope check.
+An authorized operator or agent can run
+`bash scripts/dispatch-portal-removal-rehearsal.sh --run <request-id> <release-version> <release-source>`.
+Use the same request ID and release on each invocation. On the first call the
+helper creates a private receipt identity and starts the [protected Cloudflare scope check](https://github.com/devantler-tech/cloudflare/blob/main/docs/runbooks/bootstrap-and-recovery.md#verify-the-rehearsal-scopes).
+Once the check succeeds, the same command validates the encrypted receipt
+and dispatches the protected restore with short-lived journal sessions.
+It returns the existing Platform run on later calls. The host's private
+state survives separate sessions, and the helper deletes the temporary
+identity after dispatch.
+
+Use `--verify-only` before dispatch if needed. For a scope check that already
+exists, supply its run ID and receipt identity file in place of
+`--run <request-id>`. If a dispatch response is uncertain, look up the
+existing run before making another request.
 
 The workflow records the fictional removal and discards the writer projection.
 With the same reader credential it will use for replay, it reads and

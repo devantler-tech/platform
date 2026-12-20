@@ -37,14 +37,16 @@ shift 5
 cloudflare=repos/devantler-tech/cloudflare
 platform=repos/devantler-tech/platform
 workflow="$platform/actions/workflows/verify-paired-portal-restore-fixture.yaml"
+scope_workflow="$cloudflare/actions/workflows/verify-portal-rehearsal-scopes.yaml"
 case $1 in
   "$cloudflare/actions/runs/$RUN")
-    jq -cn --arg run "$RUN" --arg head "$HEAD_SHA" --arg conclusion "${SCOPE_FAILURE:-success}" '
+    jq -cn --arg run "$RUN" --arg head "$HEAD_SHA" --arg status "${SCOPE_STATUS:-completed}" \
+      --arg conclusion "${SCOPE_FAILURE:-success}" '
       {id:($run|tonumber),repository:{id:1367177154,full_name:"devantler-tech/cloudflare"},
         head_repository:{id:1367177154,full_name:"devantler-tech/cloudflare"},
         head_branch:"main",head_sha:$head,path:".github/workflows/verify-portal-rehearsal-scopes.yaml",
         event:"workflow_dispatch",actor:{login:"devantler",id:26203420,type:"User"},run_attempt:1,
-        status:"completed",conclusion:$conclusion}'
+        status:$status,conclusion:(if $status=="completed" then $conclusion else null end)}'
     ;;
   "$cloudflare/commits/$HEAD_SHA") printf 'true\n' ;;
   "$cloudflare/actions/runs/$RUN/artifacts?per_page=2&name=portal-rehearsal-scopes")
@@ -62,11 +64,33 @@ case $1 in
     jq -cn --arg source "$SOURCE" '{sha:$source,commit:{verification:{verified:true}}}'
     ;;
   user) printf '%s\n' '{"login":"devantler","id":26203420,"type":"User"}' ;;
-  "$workflow/runs?branch=main&status="*) printf '%s\n' "${ACTIVE_RUN:-0}" ;;
-  "$platform/git/ref/heads/main") printf '%s\n' "$HEAD_SHA" ;;
+  "$workflow/runs?branch=main&status="* | "$scope_workflow/runs?branch=main&status="*)
+    printf '%s\n' "${ACTIVE_RUN:-0}"
+    ;;
+  "$platform/git/ref/heads/main" | "$cloudflare/git/ref/heads/main") printf '%s\n' "$HEAD_SHA" ;;
   "$platform/commits/$HEAD_SHA") printf '%s\n' "${PLATFORM_SIGNATURE:-true}" ;;
+  "$platform/actions/runs/50600000000")
+    printf '%s\n' '{"id":50600000000,"repository":{"full_name":"devantler-tech/platform"},"path":".github/workflows/verify-paired-portal-restore-fixture.yaml","head_branch":"main","event":"workflow_dispatch","run_attempt":1}'
+    ;;
   --method)
-    [[ $2 == POST && $3 == "$workflow/dispatches" && $4 == --input ]]
+    [[ $2 == POST && $4 == --input ]]
+    if [[ $3 == "$scope_workflow/dispatches" ]]; then
+      recipient=$(jq -er --arg head "$HEAD_SHA" '
+        select(.ref=="main" and .inputs.confirmation=="VERIFY_PORTAL_REHEARSAL_SCOPES" and
+          .inputs.expected_head==$head) | .inputs.receipt_recipient | select(test("^age1[a-z0-9]{58}$"))
+      ' "$5")
+      jq -cn --arg run "$RUN" --arg head "$HEAD_SHA" --arg journal "$JOURNAL" --arg control "$CONTROL" '
+        {schemaVersion:1,kind:"portal-rehearsal-scope-receipt",run:$run,head:$head,
+         journalScopeSha256:$journal,controlScopeSha256:$control}' |
+        age -r "$recipient" >"$FIXTURE/portal-rehearsal-scopes.age" 2>/dev/null
+      rm -f -- "$FIXTURE/scopes.zip"
+      (cd "$FIXTURE" && zip -q scopes.zip portal-rehearsal-scopes.age)
+      printf 'scope\n' >>"$FIXTURE/scope-submissions"
+      [[ ${LOST_SCOPE_RESPONSE:-0} == 0 ]] || exit 1
+      jq -cn --arg run "$RUN" '{workflow_run_id:($run|tonumber)}'
+      exit 0
+    fi
+    [[ $3 == "$workflow/dispatches" ]]
     jq -e --arg journal "$JOURNAL" --arg control "$CONTROL" --arg source "$SOURCE" '
       .ref=="main" and .inputs=={confirm:"verify-paired-portal-restore-fixture",release_version:"3.115.3",
         release_source:$source,issue_journal_sessions:"true",removal_journal_bucket_scope:$journal,
@@ -113,4 +137,26 @@ export XDG_STATE_HOME="$scratch/uncertain-state"
 assert_refused dispatch-uncertain env LOST_RESPONSE=1 bash "$helper" "${args[@]}"
 assert_refused already-submitted bash "$helper" "${args[@]}"
 [[ $(wc -l <"$scratch/submissions") -eq 2 ]]
+
+export XDG_STATE_HOME="$scratch/managed-state"
+managed=(--run trial-1 3.115.3 "$SOURCE")
+request="$XDG_STATE_HOME/devantler-tech/portal-removal-rehearsal/requests/trial-1"
+waiting="PORTAL_REMOVAL_REHEARSAL=WAITING_FOR_SCOPE request=trial-1 scope_run=$RUN"
+assert_refused scope-request bash "$helper" --verify-only "${managed[@]}"
+[[ ! -e $XDG_STATE_HOME ]]
+assert_refused active-run env ACTIVE_RUN=1 bash "$helper" "${managed[@]}"
+[[ ! -e $scratch/scope-submissions ]]
+[[ $(bash "$helper" "${managed[@]}") == "$waiting" ]]
+[[ -s $request/receipt-identity && ! -e $request/scope-dispatch.json ]]
+[[ $(SCOPE_STATUS=queued bash "$helper" "${managed[@]}") == "$waiting" ]]
+assert_refused request-release bash "$helper" --run trial-1 3.115.3 "${JOURNAL:0:40}"
+[[ $(bash "$helper" --verify-only "${managed[@]}") == "PORTAL_REMOVAL_REHEARSAL=INPUTS_VERIFIED scope_run=$RUN" ]]
+[[ -s $request/receipt-identity && $(wc -l <"$scratch/submissions") -eq 2 ]]
+[[ $(bash "$helper" "${managed[@]}") == https://github.com/devantler-tech/platform/actions/runs/50600000000 ]]
+[[ ! -e $request/receipt-identity ]]
+[[ $(bash "$helper" "${managed[@]}") == https://github.com/devantler-tech/platform/actions/runs/50600000000 ]]
+[[ $(wc -l <"$scratch/scope-submissions") -eq 1 && $(wc -l <"$scratch/submissions") -eq 3 ]]
+assert_refused scope-dispatch-uncertain env LOST_SCOPE_RESPONSE=1 bash "$helper" --run trial-2 3.115.3 "$SOURCE"
+assert_refused scope-dispatch-uncertain bash "$helper" --run trial-2 3.115.3 "$SOURCE"
+[[ $(wc -l <"$scratch/scope-submissions") -eq 2 && $(wc -l <"$scratch/submissions") -eq 3 ]]
 printf '%s\n' 'Portal removal rehearsal dispatch tests passed'
