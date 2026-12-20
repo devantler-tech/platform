@@ -45,11 +45,12 @@ current tip of `main` after the production lock is released. Never force-cancel 
 GitHub's force-cancel endpoint bypasses conditions such as `always()` and can strand the speculative
 artifact. If a legacy/cancelled run did not execute `🩹 Heal Prod`, dispatch `CD` on `main` and
 verify that deployment before treating the production lane as clean.
-The heal stays idle for one failed deploy: when the queue preflight refused an evicted or replaced
-entry and the shared composite never started, production was not touched and there is nothing to
-restore. `deploy-prod`'s last step reports exactly that pair; any other outcome, including a missing
-report or any re-run attempt, still heals: a re-run is refused because the PR has already left
-the queue, while its first attempt may have deployed.
+Heal Prod skips a deploy when its first attempt reports that the queue preflight refused the entry
+before the shared deploy ran. For a cancelled first attempt, a separate read-only job can also
+prove that the matching deploy never received a runner or ran a step. It checks both the exact
+attempt's job listing and the job's own record before recovery can take the production lock.
+Missing or conflicting records preserve recovery, as do cancellations on reruns, since a prior
+attempt may have changed production.
 
 **Never hold production with an approval on the `prod` environment.** Every production job takes the
 `prod-deploy` lock before it waits for approval, so one unapproved job wedges the whole lane: stale

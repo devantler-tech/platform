@@ -6,7 +6,8 @@
 // merge-group deploy that actually touched k8s, or on a successful one whose
 // PR had already left the queue (#3091), and on nothing else — not even a
 // failed deploy whose queue preflight refused the entry before production was
-// touched, which a pinned outcome step reports (#4937); it must
+// touched, which a pinned outcome step reports (#4937), or a cancelled first
+// attempt proven never to have started (#7779); it must
 // hold the shared prod-deploy lock; that lock must not be preemptible, or the
 // heal is cancelled by the next deploy midway through; it must check out
 // main, or it restores the wrong revision; it must re-deploy through the
@@ -35,9 +36,16 @@ const expectedHealCondition = "always() && " +
 	"needs.changes.outputs.production != 'false' && " +
 	"needs.deploy-prod.outputs.stopped_before_production != 'true' && " +
 	"(needs.deploy-prod.result == 'failure' || " +
-	"needs.deploy-prod.result == 'cancelled' || " +
+	"(needs.deploy-prod.result == 'cancelled' && " +
+	"(needs.classify-cancelled-deploy.result != 'success' || " +
+	"needs.classify-cancelled-deploy.outputs.never_started != 'true')) || " +
 	"(needs.deploy-prod.result == 'success' && " +
 	"needs.merge-group-queue-membership.outputs.evicted == 'true'))"
+
+const expectedClassificationCondition = "always() && " +
+	"github.event_name == 'merge_group' && github.run_attempt == '1' && " +
+	"needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false' && " +
+	"needs.deploy-prod.outputs.stopped_before_production != 'true' && needs.deploy-prod.result == 'cancelled'"
 
 // The shared composite both prod-deploy paths call.
 const deployCompositePath = "./.github/actions/deploy-prod"
@@ -72,13 +80,14 @@ func validateWorkflowContract(workflow string) error {
 		return errors.New("missing heal-prod-on-failure job")
 	}
 	// Dependency order and flow/block formatting do not change GitHub's wait
-	// graph. Require the exact four distinct dependencies from parsed YAML.
+	// graph. Require the exact distinct dependencies from parsed YAML.
 	var parsed struct {
 		Needs []string `yaml:"needs"`
 	}
 	expected := map[string]bool{
 		"changes": true, "deploy-prod": true,
 		"validate-publication-contract": true, "merge-group-queue-membership": true,
+		"classify-cancelled-deploy": true,
 	}
 	if err := yaml.Unmarshal([]byte(healJob), &parsed); err != nil {
 		return fmt.Errorf("heal job has invalid YAML: %w", err)
@@ -126,6 +135,9 @@ func validateWorkflowContract(workflow string) error {
 	if err := validateMembershipJob(workflow); err != nil {
 		return err
 	}
+	if err := validateCancellationClassifier(workflow); err != nil {
+		return err
+	}
 
 	// Both jobs must reach the same shared composite: the heal is only a heal
 	// if it re-deploys main through the path the failed deploy took.
@@ -143,6 +155,40 @@ func validateWorkflowContract(workflow string) error {
 	}
 
 	return validateOrphanCheck(healJob)
+}
+
+// Recovery may skip the production lock only on a successful, read-only
+// classification of the first cancelled attempt. Keep the classifier outside
+// the production environment and concurrency group so it cannot block deploys.
+func validateCancellationClassifier(workflow string) error {
+	job, ok := extractJob(workflow, "classify-cancelled-deploy")
+	if !ok {
+		return errors.New("missing classify-cancelled-deploy job")
+	}
+	var parsed struct {
+		Needs       []string          `yaml:"needs"`
+		If          string            `yaml:"if"`
+		Permissions map[string]string `yaml:"permissions"`
+		Outputs     map[string]string `yaml:"outputs"`
+	}
+	if err := yaml.Unmarshal([]byte(job), &parsed); err != nil {
+		return fmt.Errorf("cancelled-deploy classifier has invalid YAML: %w", err)
+	}
+	if len(parsed.Needs) != 2 || !((parsed.Needs[0] == "changes" && parsed.Needs[1] == "deploy-prod") ||
+		(parsed.Needs[1] == "changes" && parsed.Needs[0] == "deploy-prod")) {
+		return errors.New("cancelled-deploy classifier needs changes and deploy-prod")
+	}
+	if strings.Join(strings.Fields(parsed.If), " ") != expectedClassificationCondition {
+		return errors.New("cancelled-deploy classifier must cover only the first cancelled production attempt")
+	}
+	if hasKey(job, "environment") || hasKey(job, "concurrency") ||
+		len(parsed.Permissions) != 1 || parsed.Permissions["actions"] != "read" {
+		return errors.New("cancelled-deploy classifier must read Actions outside the production lock and environment")
+	}
+	if len(parsed.Outputs) != 1 || parsed.Outputs["never_started"] != "${{ steps.receipt.outputs.never_started }}" {
+		return errors.New("cancelled-deploy classifier must export the verified receipt")
+	}
+	return nil
 }
 
 // validateOrphanCheck pins the step that fails the heal when an object the

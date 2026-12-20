@@ -1628,6 +1628,7 @@ func TestMergeQueueContractGateIsEnforced(t *testing.T) {
         deploy-prod,
         validate-publication-contract,
         merge-group-queue-membership,
+        classify-cancelled-deploy,
       ]`
 	)
 
