@@ -52,6 +52,11 @@ head -c 262145 |
     def readonly_mount($path; $volume): [ .[] | mount($path; $volume) | select(.readOnly == true) ] | length == 1;
     def store_mount: [ .[] | mount("/var/lib/stalwart"; "data-1x") |
       select((.readOnly // false) == false and .subPath == null and .subPathExpr == null) ] | length == 1;
+    def calendar_proof_projection:
+      keys == ["configMap"] and
+      (.configMap | keys == ["items","name"]
+        and (.name | strings | test("\\Aprivate-mail-portal-booking-proof-[a-z0-9]{10}\\z"))
+        and .items == [{key:"portal-booking-proof-start",path:"portal-booking-proof-start"}]);
     select(length <= 262144) | fromjson |
     select(.apiVersion == "apps/v1" and .kind == "StatefulSet" and .metadata.name == "private-mail"
       and .metadata.namespace == "private-mail" and .metadata.deletionTimestamp == null and .spec.replicas == 1) |
@@ -90,13 +95,17 @@ head -c 262145 |
       and ([ $volumes[] | select(.name == "datastore") | .configMap.name ] == ["private-mail-datastore"])
       and ([ $volumes[] | select(.name == "tls") | .secret.secretName ] == ["private-mail-tls"])
       and ([ $volumes[] | select(.name == "private-inputs") | .projected.sources |
-        select(type == "array" and length > 0 and all(.[]; keys == ["secret"])) ] | length == 1)) |
+        select(type == "array" and any(.[]; keys == ["secret"])
+          and all(.[]; keys == ["secret"] or calendar_proof_projection)
+          and ([ .[] | select(calendar_proof_projection) ] | length) <= 1) ] | length == 1)) |
     ("agent-mail-" + $mode + "-" + $run) as $job |
     (if $mode == "stage" then "agent-rotation-request.json" else "agent-rotation-retirement.json" end) as $input |
     {"platform.devantler.tech/agent-mail-rotation":$rotation,
      "platform.devantler.tech/agent-mail-source-uid":$owner} as $annotations |
+    # The worker does not run the serving wrapper that uses the calendar proof.
     (($volumes | map(if .name == "private-inputs"
-      then .projected.sources += [{secret:{name:$job,items:[{key:$input,path:$input}]}}] else . end)) +
+      then .projected.sources |= (map(select(keys == ["secret"])) +
+        [{secret:{name:$job,items:[{key:$input,path:$input}]}}]) else . end)) +
       [{name:"rotation-memory",emptyDir:{medium:"Memory",sizeLimit:"1Mi"}}]) as $jobVolumes |
     {apiVersion:"batch/v1",kind:"Job",metadata:{name:$job,namespace:"private-mail",annotations:$annotations},
      spec:{backoffLimit:0,parallelism:1,completions:1,activeDeadlineSeconds:420,ttlSecondsAfterFinished:600,
