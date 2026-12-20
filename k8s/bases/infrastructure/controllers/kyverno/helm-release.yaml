@@ -348,10 +348,12 @@ spec:
       # stay up but stop producing PolicyReports after the permission is fixed
       # (#3760). The same happens after a leader change: the replica that took
       # over on 2026-11-09 kept running but wrote no validation result (#6145).
+      # It recurred after the API outage on 2026-12-18: no result was written
+      # for more than a day while both replicas stayed ready.
       # Bump the value to force a clean restart; never restart it by hand,
       # which Flux cannot see or record.
       podAnnotations:
-        platform.devantler.tech/restart-generation: "2"
+        platform.devantler.tech/restart-generation: "3"
     cleanupController:
       replicas: ${kyverno_cleanup_replicas:=1}
       # Same drain-safe PDB flip as the reportsController above.
