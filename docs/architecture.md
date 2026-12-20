@@ -218,24 +218,31 @@ The controllers, infrastructure, and apps layers have matching folders under
 example, is backed by `k8s/providers/<provider-name>/infrastructure/` and
 `k8s/bases/infrastructure/`.
 
-Bootstrap installs what the cluster needs to set up infrastructure. It maps
-to `k8s/clusters/<cluster-name>/bootstrap/` and applies the shared FluxInstance
-with the production profile where selected. The controller stage waits for Flux
-to install its CRDs. [Shared FluxInstance](../k8s/bases/bootstrap/flux-instance/) · [Production profile](../k8s/clusters/prod/bootstrap/flux-instance/)
+The Flux Operator manages the root `flux-system` Kustomization, which reads the
+signed production release and applies the stage definitions. Bootstrap applies
+the FluxInstance, PriorityClasses, and substitution ConfigMaps and Secret from
+`k8s/clusters/<cluster-name>/bootstrap/`. The controller stage needs those
+substitution inputs before it can apply any manifests and waits for Flux to
+install its current CRDs. Infrastructure waits for the controllers to establish
+APIs such as Crossplane and External Secrets before it applies resources that
+use those APIs. [Shared FluxInstance](../k8s/bases/bootstrap/flux-instance/) · [Production profile](../k8s/clusters/prod/bootstrap/flux-instance/)
 
 The cluster overlays fill in the shared definitions' cluster and provider path
 placeholders. Local apps depend directly on infrastructure. In production,
-the infrastructure tenant stage waits for the provider APIs and credential
-stores before it registers tenants and their access policies. The `apps` stage
-deploys end-user services and waits for Stalwart and Umami configuration.
+the infrastructure tenant stage registers tenants and their access policies
+after infrastructure applies the Crossplane provider packages and configures
+OpenBao. The tenant stage can retry while those packages establish the APIs for
+resources such as AWS access keys and OpenBao policies. Apps start applying after
+the tenant access checks pass and wait for Stalwart and Umami configuration.
 `infrastructure-operations` starts Testkube after the authenticated database
 check and reconciles kagent schedules. The protected deployment requires the
 schedule Job and one Testkube execution before success. Each production layer
 has a test stage that waits for its deployment. `apps-tests` applies the
 production TestWorkflow. [Production tests](../tests/testkube/README.md#production-tests)
-`infrastructure-operations` runs the GitHub broker and refreshers and reports platform
-health outside the deployment gate. Guarded storage operations read provider
-and database health directly on the authenticated revision.
+`infrastructure-operations` uses the Crossplane provider APIs to configure
+broker access. Its health checks report broker, provider, and database failures
+independently of app readiness. Guarded storage operations read provider and
+database health directly on the authenticated revision.
 
 - [`docs/TEMPLATING.md`](TEMPLATING.md) — the exact files a fork must edit,
   including how those placeholders get filled in.
