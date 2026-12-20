@@ -1,7 +1,7 @@
 # Bookkeeper sandbox activation
 
-This package installs the suspended Bookkeeper receipt CronJob and the separate
-credential projection for the Stripe fee scan.
+This package installs the suspended Bookkeeper receipt CronJob, its credential
+projection and the separate projection for the Stripe fee scan.
 
 ## Stripe fee scan
 
@@ -28,21 +28,15 @@ Track acceptance on [Bookkeeper #25](https://github.com/devantler-tech/bookkeepe
 Complete the credential follow-up before creating a receipt-verification Job or
 enabling the schedule.
 
-The protected mailbox publisher accepts a verified enrollment receipt and the
-date of the synthetic fixture. It creates a separate mailbox record in
-OpenBao, verifies it through readback, and preserves any existing version.
-Use the signed credential overlay that selects that record before running
-the collector.
-
-1. Confirm a mailbox containing only synthetic receipts and a separate Numina
-   test company. Provision the four private inputs in development credential
-   custody and verify the Numina credential resolves to the approved test
-   company. [Business Site package](https://github.com/devantler-tech/business-site/blob/v3.77.0/deploy/bookkeeper/README.md)
-2. Render `deploy/bookkeeper/dev/credentials` from the exact signed Business
-   Site release pinned in this directory's Kustomization. Import its receipt
-   ExternalSecret through a separate reviewed GitOps change while the schedule
-   stays suspended. It uses the ServiceAccount and SecretStore already owned
-   by this package.
+1. Use the protected mailbox publisher to store and verify the credentials for
+   the synthetic mailbox and the fixture's start date. Verify separately that
+   the development Numina credential resolves to the approved test company.
+2. Deploy the receipt ExternalSecret while the schedule stays suspended.
+   The signed release pin in `kustomization.yaml` identifies the credential
+   overlay. It reads the mailbox credentials and start date from the
+   publisher's sandbox record and the API key from the separate Numina sandbox
+   record. The existing ServiceAccount and SecretStore serve both projections.
+   [Business Site package](https://github.com/devantler-tech/business-site/blob/v3.115.3/deploy/bookkeeper/README.md)
 3. Before any run, confirm the store can authenticate and the ExternalSecret
    has synchronized the namespace-local `bookkeeper` Secret.
 
