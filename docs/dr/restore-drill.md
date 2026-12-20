@@ -258,6 +258,16 @@ bucket exists, is in the same EU account, is separate from the rehearsal
 journal, and is approved for the probe. Record its name as `controlBucket`
 in the private rehearsal custody before dispatch.
 
+After the [protected Cloudflare scope check](https://github.com/devantler-tech/cloudflare/blob/main/docs/runbooks/bootstrap-and-recovery.md#verify-the-rehearsal-scopes),
+an authorized operator or agent can run
+`bash scripts/dispatch-portal-removal-rehearsal.sh <scope-run-id> <receipt-identity-file> <release-version> <release-source>`.
+The helper verifies the run, encrypted artifact, receipt bindings and signed
+portal release. It passes both scopes directly to the protected restore with
+short-lived journal sessions enabled. Use `--verify-only` to validate the
+inputs before dispatch. The helper records one submission per scope run in
+the host's private state directory. After an uncertain response, look up the
+Platform run before issuing a fresh scope check.
+
 The workflow records the fictional removal and discards the writer projection.
 With the same reader credential it will use for replay, it reads and
 authenticates the fictional registration, then requires explicit access
