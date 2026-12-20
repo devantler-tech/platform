@@ -113,15 +113,25 @@ func TestAWSWorkloadIdentityIssuerAdmission(t *testing.T) {
 	}
 	aliasURL := issuer.DeepCopy()
 	aliasURL.SetName("tenant-url-alias")
+	aliasAtCreation := issuer.DeepCopy()
+	aliasAtCreation.SetName("tenant-creation-alias")
+	issuerURL, found, err := unstructured.NestedString(aliasAtCreation.Object, "spec", "forProvider", "url")
+	if err != nil || !found {
+		t.Fatal("the Platform issuer needs a URL")
+	}
+	unstructured.RemoveNestedField(aliasAtCreation.Object, "spec", "forProvider", "url")
+	if err := unstructured.SetNestedField(aliasAtCreation.Object, issuerURL, "spec", "initProvider", "url"); err != nil {
+		t.Fatal(err)
+	}
 	aliasARN := ordinary.DeepCopy()
 	aliasARN.SetName("tenant-arn-alias")
 	aliasARN.SetAnnotations(readback.GetAnnotations())
-	for _, candidate := range []*unstructured.Unstructured{&readback, aliasURL, aliasARN} {
+	for _, candidate := range []*unstructured.Unstructured{&readback, aliasURL, aliasAtCreation, aliasARN} {
 		if _, err := tenant.Create(ctx, candidate, dryRun); !rejected(err) {
 			t.Fatalf("tenant registration of %q must be rejected by the issuer policy: %v", candidate.GetName(), err)
 		}
 	}
-	for _, candidate := range []*unstructured.Unstructured{&issuer, &readback, aliasARN} {
+	for _, candidate := range []*unstructured.Unstructured{&issuer, &readback, aliasAtCreation, aliasARN} {
 		owned, err := platform.Create(ctx, candidate, metav1.CreateOptions{})
 		if err != nil {
 			t.Fatalf("Platform could not apply %q: %v", candidate.GetName(), err)

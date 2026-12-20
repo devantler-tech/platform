@@ -29,8 +29,8 @@ spec:
         ![object, oldObject].exists(provider, provider != null && (
           provider.metadata.name in ['platform-workload-identity', 'platform-workload-identity-readback'] ||
           provider.spec.?providerConfigRef.?name.orValue('') == 'iam-workload-identity-canary' ||
-          provider.spec.?forProvider.?url.orValue('').matches(
-            '(?i)^https?://([^/@?#]*@)?' + variables.issuerPattern) ||
+          [provider.spec.?forProvider.?url.orValue(''), provider.spec.?initProvider.?url.orValue('')]
+            .exists(url, url.matches('(?i)^https?://([^/@?#]*@)?' + variables.issuerPattern)) ||
           provider.metadata.?annotations[?'crossplane.io/external-name'].orValue('').matches(
             '(?i)^arn:[^:]+:iam::[0-9]{12}:oidc-provider/' + variables.issuerPattern)
         ))
