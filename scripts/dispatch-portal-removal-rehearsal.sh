@@ -218,12 +218,18 @@ require_idle_workflow "$workflow"
 platform_head=$(github "repos/$platform/git/ref/heads/main" --jq .object.sha) || fail platform-source
 [[ $platform_head =~ ^[a-f0-9]{40}$ &&
   $(github "repos/$platform/commits/$platform_head" --jq .commit.verification.verified) == true ]] || fail platform-source
+workflow_source=$(github "repos/$platform/contents/.github/workflows/$restore_workflow?ref=$platform_head" \
+  --jq '.content | @base64d') || fail platform-workflow
+yq -e '.on.workflow_dispatch.inputs.expected_head.type == "string"' \
+  <<<"$workflow_source" >/dev/null 2>&1 || fail platform-workflow
+jq -c --arg head "$platform_head" '.inputs.expected_head = $head' \
+  "$scratch/dispatch.json" >"$scratch/bound-dispatch.json" || fail input
 
 # Reserve before the POST. A missing response cannot prove that GitHub did
 # not start the run, so retain the reservation even if the request times out.
 prepare_state
 mkdir -- "$reservation" 2>/dev/null || fail already-submitted
-run=$(dispatch_run_id "$workflow" "$scratch/dispatch.json") || fail dispatch-uncertain
+run=$(dispatch_run_id "$workflow" "$scratch/bound-dispatch.json") || fail dispatch-uncertain
 printf '%s\n' "$run" >"$reservation/platform-run" || fail state
 if [[ -n $request_id ]]; then
   rm -f -- "$identity" || fail scope-identity

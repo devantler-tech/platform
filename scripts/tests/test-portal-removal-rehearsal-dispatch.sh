@@ -12,7 +12,9 @@ export XDG_STATE_HOME="$scratch/state"
 export FIXTURE="$scratch"
 export RUN=50599805500
 export HEAD_SHA=0523aa3bcc778e299e3e50c08d5b79c85192fa02
+export PLATFORM_HEAD=5d63e901c548d0abb9c55eac1d910ce74ba525cf
 export SOURCE=6baef22d7663da435de0de938ce8456feef5a203
+export RESTORE_WORKFLOW="$root/.github/workflows/verify-paired-portal-restore-fixture.yaml"
 export JOURNAL=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export CONTROL=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
@@ -67,8 +69,16 @@ case $1 in
   "$workflow/runs?branch=main&status="* | "$scope_workflow/runs?branch=main&status="*)
     printf '%s\n' "${ACTIVE_RUN:-0}"
     ;;
-  "$platform/git/ref/heads/main" | "$cloudflare/git/ref/heads/main") printf '%s\n' "$HEAD_SHA" ;;
-  "$platform/commits/$HEAD_SHA") printf '%s\n' "${PLATFORM_SIGNATURE:-true}" ;;
+  "$cloudflare/git/ref/heads/main") printf '%s\n' "$HEAD_SHA" ;;
+  "$platform/git/ref/heads/main") printf '%s\n' "$PLATFORM_HEAD" ;;
+  "$platform/commits/$PLATFORM_HEAD") printf '%s\n' "${PLATFORM_SIGNATURE:-true}" ;;
+  "$platform/contents/.github/workflows/verify-paired-portal-restore-fixture.yaml?ref=$PLATFORM_HEAD")
+    if [[ ${LEGACY_WORKFLOW:-0} == 1 ]]; then
+      yq 'del(.on.workflow_dispatch.inputs.expected_head)' "$RESTORE_WORKFLOW"
+    else
+      cat "$RESTORE_WORKFLOW"
+    fi
+    ;;
   "$platform/actions/runs/50600000000")
     printf '%s\n' '{"id":50600000000,"repository":{"full_name":"devantler-tech/platform"},"path":".github/workflows/verify-paired-portal-restore-fixture.yaml","head_branch":"main","event":"workflow_dispatch","run_attempt":1}'
     ;;
@@ -91,10 +101,10 @@ case $1 in
       exit 0
     fi
     [[ $3 == "$workflow/dispatches" ]]
-    jq -e --arg journal "$JOURNAL" --arg control "$CONTROL" --arg source "$SOURCE" '
+    jq -e --arg journal "$JOURNAL" --arg control "$CONTROL" --arg source "$SOURCE" --arg head "$PLATFORM_HEAD" '
       .ref=="main" and .inputs=={confirm:"verify-paired-portal-restore-fixture",release_version:"3.115.3",
         release_source:$source,issue_journal_sessions:"true",removal_journal_bucket_scope:$journal,
-        removal_journal_control_scope:$control}
+        removal_journal_control_scope:$control,expected_head:$head}
     ' "$5" >/dev/null
     printf 'dispatch\n' >>"$FIXTURE/submissions"
     [[ ${LOST_RESPONSE:-0} == 0 ]] || exit 1
@@ -128,6 +138,7 @@ assert_refused receipt-binding bash "$helper" "${args[@]}"
 make_artifact "$RUN"
 assert_refused active-run env ACTIVE_RUN=1 bash "$helper" "${args[@]}"
 assert_refused platform-source env PLATFORM_SIGNATURE=false bash "$helper" "${args[@]}"
+assert_refused platform-workflow env LEGACY_WORKFLOW=1 bash "$helper" "${args[@]}"
 [[ ! -e $scratch/submissions ]]
 
 [[ $(bash "$helper" "${args[@]}") == https://github.com/devantler-tech/platform/actions/runs/50600000000 ]]
@@ -159,4 +170,18 @@ assert_refused request-release bash "$helper" --run trial-1 3.115.3 "${JOURNAL:0
 assert_refused scope-dispatch-uncertain env LOST_SCOPE_RESPONSE=1 bash "$helper" --run trial-2 3.115.3 "$SOURCE"
 assert_refused scope-dispatch-uncertain bash "$helper" --run trial-2 3.115.3 "$SOURCE"
 [[ $(wc -l <"$scratch/scope-submissions") -eq 2 && $(wc -l <"$scratch/submissions") -eq 3 ]]
+
+first_step=$(yq -er '.jobs.fixture.steps[0].run' "$RESTORE_WORKFLOW")
+for expected_head in '' "$PLATFORM_HEAD"; do
+  EXPECTED_HEAD=$expected_head GITHUB_SHA=$PLATFORM_HEAD GITHUB_RUN_ATTEMPT=1 \
+    RELEASE_VERSION=3.115.3 RELEASE_SOURCE=$SOURCE JOURNAL_BUCKET_SCOPE=$JOURNAL \
+    JOURNAL_CONTROL_SCOPE=$CONTROL ISSUE_JOURNAL_SESSIONS=true bash -c "$first_step"
+done
+if EXPECTED_HEAD=$PLATFORM_HEAD GITHUB_SHA=$HEAD_SHA GITHUB_RUN_ATTEMPT=1 \
+  RELEASE_VERSION=3.115.3 RELEASE_SOURCE=$SOURCE JOURNAL_BUCKET_SCOPE=$JOURNAL \
+  JOURNAL_CONTROL_SCOPE=$CONTROL ISSUE_JOURNAL_SESSIONS=true bash -c "$first_step" >"$scratch/output" 2>&1; then
+  printf '%s\n' 'Expected the restore to refuse a different Platform revision' >&2
+  exit 1
+fi
+grep -Fxq 'PORTAL_REMOVAL_REHEARSAL_SOURCE=STALE' "$scratch/output"
 printf '%s\n' 'Portal removal rehearsal dispatch tests passed'

@@ -264,7 +264,8 @@ Use the same request ID and release on each invocation. On the first call the
 helper creates a private receipt identity and starts the [protected Cloudflare scope check](https://github.com/devantler-tech/cloudflare/blob/main/docs/runbooks/bootstrap-and-recovery.md#verify-the-rehearsal-scopes).
 Once the check succeeds, the same command validates the encrypted receipt
 and dispatches the protected restore with short-lived journal sessions.
-It returns the existing Platform run on later calls. The host's private
+The restore checks the signed Platform revision selected at dispatch before
+loading credentials. The command returns the existing Platform run on later calls. The host's private
 state survives separate sessions, and the helper deletes the temporary
 identity after dispatch.
 
