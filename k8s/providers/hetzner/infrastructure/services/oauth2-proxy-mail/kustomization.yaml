@@ -5,7 +5,10 @@ components:
   - ../../../../../bases/components/helmrelease-drift-detection
   - ../../../../../bases/components/helmrelease-flux-defaults
 resources:
-  - credential-seed.yaml
+  - password-browser-client.yaml
+  - password-browser-cookie.yaml
+  - external-secret-seed.yaml
+  - push-secret.yaml
   - external-secret-dex.yaml
   - external-secret-proxy.yaml
   - helm-release.yaml
