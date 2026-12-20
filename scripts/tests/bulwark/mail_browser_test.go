@@ -104,6 +104,13 @@ func TestMailBrowserUsesOnlyTheTwoMailHosts(t *testing.T) {
 	if !reflect.DeepEqual(grant["from"], wantSources) || !reflect.DeepEqual(grant["to"], wantDestination) {
 		t.Fatal("only the two mail namespaces may route to the dedicated browser proxy")
 	}
+	platformGrant := mapping(t, objectIn(t, controllers, "ReferenceGrant", ssoNamespace, "allow-oauth2-proxy-backends")["spec"])
+	for _, entry := range sequence(t, platformGrant["from"]) {
+		switch mapping(t, entry)["namespace"] {
+		case namespace, mailNamespace:
+			t.Fatal("mail routes must use the dedicated grant")
+		}
+	}
 
 	dex := mapping(t, objectIn(t, objects, "HelmRelease", "dex", "dex")["spec"])
 	config := mapping(t, mapping(t, dex["values"])["config"])
