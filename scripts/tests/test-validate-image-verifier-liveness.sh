@@ -192,6 +192,7 @@ readonly umami_provider_pattern='ghcr.io/devantler-tech/provider-umami'
 readonly healthchecks_provider_pattern='ghcr.io/devantler-tech/provider-healthchecks'
 readonly anthropic_provider_pattern='ghcr.io/devantler-tech/provider-anthropic'
 readonly cloudflare_provider_pattern='ghcr.io/devantler-tech/provider-cloudflare'
+readonly stalwart_provider_pattern='ghcr.io/devantler-tech/provider-stalwart'
 readonly app_pattern='ghcr.io/devantler-tech/*'
 fixture_rules_json="$(yq -o=json '.rules' "${root_dir}/talos/cluster/verify-first-party-images.yaml" | jq '
   map({imagePattern: .image, skip: (.skip // false), deny: (.deny // false),
@@ -267,7 +268,8 @@ write_healthy_rules() {
     resource_obj 0024 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${healthchecks_provider_pattern}"
     resource_obj 0025 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${anthropic_provider_pattern}"
     resource_obj 0026 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${cloudflare_provider_pattern}"
-    resource_obj 0027 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${app_pattern}"
+    resource_obj 0027 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${stalwart_provider_pattern}"
+    resource_obj 0028 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${app_pattern}"
   } | write_rules "${node}"
 }
 
@@ -376,7 +378,8 @@ output="$(run_script TALOS_NODES=analysissignerdrift 2>&1)" || status=$?
 app_verifier=$(jq -c --arg pattern "${app_pattern}" \
   '.[] | select(.imagePattern == $pattern) | .keylessVerifier' <<<"${fixture_rules_json}")
 for pattern in "${mail_pattern}" "${mail_candidate_pattern}" "${alert_publisher_pattern}" "${umami_provider_pattern}" \
-  "${healthchecks_provider_pattern}" "${anthropic_provider_pattern}" "${cloudflare_provider_pattern}" "${kagent_memory_pattern}"; do
+  "${healthchecks_provider_pattern}" "${anthropic_provider_pattern}" "${cloudflare_provider_pattern}" "${stalwart_provider_pattern}" \
+  "${kagent_memory_pattern}"; do
   healthy_node oldmailpolicy
   mail_rules="${fixtures}/oldmailpolicy/resources/${rules_type}"
   jq -s --arg pattern "${pattern}" 'map(select(.spec.imagePattern != $pattern))[]' \
