@@ -1,0 +1,94 @@
+--- a/go/harness/codex/internal/driver/process.go
++++ b/go/harness/codex/internal/driver/process.go
+@@ -256,5 +255,0 @@
+-		case waitErr := <-wait:
+-			if waitErr != nil {
+-				return runtime.Outcome{}, fmt.Errorf("codex App Server exited: %w: %s", waitErr, strings.TrimSpace(stderr.String()))
+-			}
+-			return runtime.Outcome{}, fmt.Errorf("codex App Server exited without a terminal event")
+@@ -263 +258,13 @@
+-				return runtime.Outcome{}, fmt.Errorf("codex protocol stream closed without a terminal event")
++				// Process exit can be ready while the reader's last frames
++				// remain buffered. Drain them before judging the exit.
++				select {
++				case waitErr := <-wait:
++					if waitErr != nil {
++						return runtime.Outcome{}, fmt.Errorf("codex App Server exited: %w: %s", waitErr, strings.TrimSpace(stderr.String()))
++					}
++					return runtime.Outcome{}, fmt.Errorf("codex App Server exited without a terminal event")
++				case <-ctx.Done():
++					return runtime.Outcome{}, ctx.Err()
++				case <-time.After(d.config.InterruptGrace):
++					return runtime.Outcome{}, fmt.Errorf("codex protocol stream closed without a terminal event")
++				}
+--- /dev/null
++++ b/go/harness/codex/internal/driver/terminal_exit_review_test.go
+@@ -0,0 +1,68 @@
++package driver
++
++import (
++	"encoding/json"
++	"errors"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/kagent-dev/kagent/go/harness/internal/utils"
++)
++
++func TestConsumeDrainsTerminalFrameAfterAppServerExit(t *testing.T) {
++	for attempt := 0; attempt < 64; attempt++ {
++		frames := make(chan rpcFrame, 1)
++		frames <- rpcFrame{message: rpcMessage{
++			Method: "turn/completed",
++			Params: json.RawMessage(`{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}`),
++		}}
++		close(frames)
++
++		wait := make(chan error, 1)
++		wait <- nil
++		close(wait)
++
++		driver := NewProcessDriver(ProcessConfig{InterruptGrace: time.Second})
++		session := &processSession{
++			client:     &rpcClient{frames: frames},
++			wait:       wait,
++			translator: newEventTranslator("thread-1", "turn-1"),
++		}
++		if _, err := driver.consume(t.Context(), session, &recordingSink{}); err != nil {
++			t.Fatalf("the terminal frame was queued before process exit: %v", err)
++		}
++	}
++}
++
++// An exit without an actual matching terminal frame must still fail.
++func TestConsumeReportsExitWithoutTerminalFrame(t *testing.T) {
++	exitFailure := errors.New("app server process failed")
++	for _, tc := range []struct {
++		name string
++		exit error
++		want string
++	}{
++		{name: "clean exit", want: "exited without a terminal event"},
++		{name: "nonzero exit", exit: exitFailure, want: "process failed"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			frames := make(chan rpcFrame)
++			close(frames)
++			wait := make(chan error, 1)
++			wait <- tc.exit
++			close(wait)
++			driver := NewProcessDriver(ProcessConfig{InterruptGrace: time.Second})
++			session := &processSession{
++				client:     &rpcClient{frames: frames},
++				wait:       wait,
++				stderr:     utils.NewBoundedBuffer(512),
++				translator: newEventTranslator("thread-1", "turn-1"),
++			}
++			_, err := driver.consume(t.Context(), session, &recordingSink{})
++			if err == nil || !strings.Contains(err.Error(), tc.want) || (tc.exit != nil && !errors.Is(err, tc.exit)) {
++				t.Fatalf("got %v, want the process exit error %q", err, tc.want)
++			}
++		})
++	}
++}

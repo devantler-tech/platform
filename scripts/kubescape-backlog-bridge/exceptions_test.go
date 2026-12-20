@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -41,13 +40,27 @@ func policyDoc(name string, controlIDs []string, resourceAttrs ...string) string
 		name, strings.Join(resources, ","), strings.Join(controls, ","))
 }
 
-func loadFixture(t *testing.T, raw string) []exception {
+func readExceptionFixture(t *testing.T, raw string) ([]exception, error) {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), "exceptions.json")
 	writeRaw(t, path, raw)
 
-	got, err := loadExceptions(path)
+	return loadExceptions(path)
+}
+
+func requireBadExceptionFixture(t *testing.T, raw string) {
+	t.Helper()
+
+	if _, err := readExceptionFixture(t, raw); !errors.Is(err, errBadExceptions) {
+		t.Fatalf("want errBadExceptions, got %v", err)
+	}
+}
+
+func loadFixture(t *testing.T, raw string) []exception {
+	t.Helper()
+
+	got, err := readExceptionFixture(t, raw)
 	if err != nil {
 		t.Fatalf("loadExceptions: %v", err)
 	}
@@ -230,10 +243,7 @@ func TestUnanchoredControlIDIsRejected(t *testing.T) {
 		`"resources":[{"designatorType":"Attributes","attributes":{"kind":".*"}}],` +
 		`"posturePolicies":[{"controlID":"C-001"}],"reason":"test fixture"}]`
 
-	path := filepath.Join(t.TempDir(), "exceptions.json")
-	writeRaw(t, path, raw)
-
-	if _, err := loadExceptions(path); err == nil {
+	if _, err := readExceptionFixture(t, raw); err == nil {
 		t.Fatal("an unanchored controlID substring-matches other controls and must be rejected")
 	}
 }
@@ -246,10 +256,7 @@ func TestPartiallyAnchoredControlIDIsRejected(t *testing.T) {
 		`"resources":[{"designatorType":"Attributes","attributes":{"kind":".*"}}],` +
 		`"posturePolicies":[{"controlID":"^C-001"}],"reason":"test fixture"}]`
 
-	path := filepath.Join(t.TempDir(), "exceptions.json")
-	writeRaw(t, path, raw)
-
-	if _, err := loadExceptions(path); err == nil {
+	if _, err := readExceptionFixture(t, raw); err == nil {
 		t.Fatal("a partially anchored controlID is still substring-matchable and must be rejected")
 	}
 }
@@ -265,10 +272,7 @@ func TestAlternationCannotDefeatAnchoring(t *testing.T) {
 		`"resources":[{"designatorType":"Attributes","attributes":{"kind":".*"}}],` +
 		`"posturePolicies":[{"controlID":"^C-001|C-002$"}],"reason":"test fixture"}]`
 
-	path := filepath.Join(t.TempDir(), "exceptions.json")
-	writeRaw(t, path, raw)
-
-	got, err := loadExceptions(path)
+	got, err := readExceptionFixture(t, raw)
 	if err != nil {
 		return // rejecting the value outright is an equally correct answer
 	}
@@ -296,10 +300,7 @@ func TestUnanchoredAttributeDoesNotMatchBySubstring(t *testing.T) {
 		`"resources":[{"designatorType":"Attributes","attributes":{"kind":"Job"}}],` +
 		`"posturePolicies":[{"controlID":"^C-0016$"}],"reason":"test fixture"}]`
 
-	path := filepath.Join(t.TempDir(), "exceptions.json")
-	writeRaw(t, path, raw)
-
-	got, err := loadExceptions(path)
+	got, err := readExceptionFixture(t, raw)
 	if err != nil {
 		return // rejecting it is equally correct
 	}
@@ -445,33 +446,21 @@ func TestAbsentExceptionsFlagFiltersNothing(t *testing.T) {
 // End-to-end through the real CLI surface: the same input reports a finding
 // without -exceptions and reports nothing with it.
 func TestExceptionsFlagChangesTheReportEndToEnd(t *testing.T) {
-	dir := t.TempDir()
-	posture := filepath.Join(dir, "posture.json")
-	writeBare(t, posture, postureDoc("app", "Deployment", "api", map[string]string{"C-0036": "failed"}))
+	with, without := runReportsWithAndWithoutExceptions(t,
+		exceptionsDoc(policyDoc("admission-controllers", []string{"C-0036"}, `{"kind":".*"}`)),
+		postureDoc("app", "Deployment", "api", map[string]string{"C-0036": "failed"}),
+	)
 
-	exceptions := filepath.Join(dir, "exceptions.json")
-	writeRaw(t, exceptions, exceptionsDoc(policyDoc("admission-controllers", []string{"C-0036"}, `{"kind":".*"}`)))
-
-	var without bytes.Buffer
-	if err := run([]string{"-posture", posture}, &without); err != nil {
-		t.Fatalf("without exceptions: %v", err)
+	if !strings.Contains(without, "C-0036") {
+		t.Fatalf("guard: the baseline must report the control, got %q", without)
 	}
 
-	if !strings.Contains(without.String(), "C-0036") {
-		t.Fatalf("guard: the baseline must report the control, got %q", without.String())
+	if strings.Contains(with, "C-0036") {
+		t.Errorf("the accepted control must not be reported, got %q", with)
 	}
 
-	var with bytes.Buffer
-	if err := run([]string{"-posture", posture, "-exceptions", exceptions}, &with); err != nil {
-		t.Fatalf("with exceptions: %v", err)
-	}
-
-	if strings.Contains(with.String(), "C-0036") {
-		t.Errorf("the accepted control must not be reported, got %q", with.String())
-	}
-
-	if !strings.Contains(with.String(), "nothing to file") {
-		t.Errorf("want an explicit empty report, got %q", with.String())
+	if !strings.Contains(with, "nothing to file") {
+		t.Errorf("want an explicit empty report, got %q", with)
 	}
 }
 
@@ -511,12 +500,7 @@ func TestPolicyWithoutDisableActionIsRejected(t *testing.T) {
 				`"resources":[{"designatorType":"Attributes","attributes":{"kind":".*"}}],` +
 				`"posturePolicies":[{"controlID":"^C-0016$"}]}]`
 
-			path := filepath.Join(t.TempDir(), "exceptions.json")
-			writeRaw(t, path, raw)
-
-			if _, err := loadExceptions(path); !errors.Is(err, errBadExceptions) {
-				t.Fatalf("want errBadExceptions, got %v", err)
-			}
+			requireBadExceptionFixture(t, raw)
 		})
 	}
 }
@@ -528,10 +512,7 @@ func TestGeneratorActionIsAccepted(t *testing.T) {
 		`"resources":[{"designatorType":"Attributes","attributes":{"kind":".*"}}],` +
 		`"posturePolicies":[{"controlID":"^C-0016$"}]}]`
 
-	path := filepath.Join(t.TempDir(), "exceptions.json")
-	writeRaw(t, path, raw)
-
-	got, err := loadExceptions(path)
+	got, err := readExceptionFixture(t, raw)
 	if err != nil {
 		t.Fatalf("generator shape must load: %v", err)
 	}
@@ -564,12 +545,7 @@ func TestExceptionPolicyThatCanCoverNothingIsRejected(t *testing.T) {
 			`"posturePolicies":[{"controlID":"^C-0016$"}]}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "exceptions.json")
-			writeRaw(t, path, raw)
-
-			if _, err := loadExceptions(path); !errors.Is(err, errBadExceptions) {
-				t.Fatalf("want errBadExceptions, got %v", err)
-			}
+			requireBadExceptionFixture(t, raw)
 		})
 	}
 }
@@ -609,12 +585,7 @@ func TestEmptyControlIDEntryIsRejectedEvenBesideAValidSibling(t *testing.T) {
 		`"resources":[{"designatorType":"Attributes","attributes":{"kind":".*"}}],` +
 		`"posturePolicies":[{"controlID":"^C-0016$"},{"controlID":""}]}]`
 
-	path := filepath.Join(t.TempDir(), "exceptions.json")
-	writeRaw(t, path, raw)
-
-	if _, err := loadExceptions(path); !errors.Is(err, errBadExceptions) {
-		t.Fatalf("want errBadExceptions, got %v", err)
-	}
+	requireBadExceptionFixture(t, raw)
 }
 
 // A cluster-scoped component deliberately carries an EMPTY namespace, and
@@ -641,12 +612,7 @@ func TestNamespacePatternMatchingClusterScopeIsRejected(t *testing.T) {
 				`"resources":[{"designatorType":"Attributes","attributes":{"namespace":"` + pattern + `"}}],` +
 				`"posturePolicies":[{"controlID":"^C-0016$"}]}]`
 
-			path := filepath.Join(t.TempDir(), "exceptions.json")
-			writeRaw(t, path, raw)
-
-			if _, err := loadExceptions(path); !errors.Is(err, errBadExceptions) {
-				t.Fatalf("want errBadExceptions, got %v", err)
-			}
+			requireBadExceptionFixture(t, raw)
 		})
 	}
 }
@@ -660,10 +626,7 @@ func TestRealNamespaceAndWildcardKindStillLoad(t *testing.T) {
 		`{"designatorType":"Attributes","attributes":{"kind":".*"}}],` +
 		`"posturePolicies":[{"controlID":"^C-0016$"}]}]`
 
-	path := filepath.Join(t.TempDir(), "exceptions.json")
-	writeRaw(t, path, raw)
-
-	got, err := loadExceptions(path)
+	got, err := readExceptionFixture(t, raw)
 	if err != nil {
 		t.Fatalf("real generator shapes must still load: %v", err)
 	}
@@ -693,12 +656,7 @@ func TestDuplicateKeysInExceptionsAreRejected(t *testing.T) {
 			`"name":"second"}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "exceptions.json")
-			writeRaw(t, path, raw)
-
-			if _, err := loadExceptions(path); !errors.Is(err, errBadExceptions) {
-				t.Fatalf("want errBadExceptions, got %v", err)
-			}
+			requireBadExceptionFixture(t, raw)
 		})
 	}
 }
@@ -727,12 +685,7 @@ func TestCaseVariantDuplicateKeysAreRejected(t *testing.T) {
 		`"resources":[{"designatorType":"Attributes","attributes":{"kind":"^Job$"},` +
 		`"Attributes":{"kind":".*"}}],"posturePolicies":[{"controlID":"^C-0016$"}]}]`
 
-	path := filepath.Join(t.TempDir(), "exceptions.json")
-	writeRaw(t, path, raw)
-
-	if _, err := loadExceptions(path); !errors.Is(err, errBadExceptions) {
-		t.Fatalf("want errBadExceptions, got %v", err)
-	}
+	requireBadExceptionFixture(t, raw)
 }
 
 // The generator turns an empty CR value into `^$` — its anchor() wraps the raw
@@ -853,12 +806,7 @@ func TestUnicodeCaseAliasDuplicateIsRejected(t *testing.T) {
 		"\"resources\":[{\"designatorType\":\"Attributes\",\"attributes\":{\"kind\":\"^Job$\"}," +
 		"\"attributeſ\":{\"kind\":\".*\"}}],\"posturePolicies\":[{\"controlID\":\"^C-0016$\"}]}]"
 
-	path := filepath.Join(t.TempDir(), "exceptions.json")
-	writeRaw(t, path, raw)
-
-	if _, err := loadExceptions(path); !errors.Is(err, errBadExceptions) {
-		t.Fatalf("want errBadExceptions, got %v", err)
-	}
+	requireBadExceptionFixture(t, raw)
 }
 
 // A supplied artifact holding no policies disables ALL filtering silently:
@@ -870,12 +818,7 @@ func TestUnicodeCaseAliasDuplicateIsRejected(t *testing.T) {
 func TestEmptyExceptionsArtifactIsRejected(t *testing.T) {
 	for name, raw := range map[string]string{"empty array": `[]`, "null": `null`} {
 		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "exceptions.json")
-			writeRaw(t, path, raw)
-
-			if _, err := loadExceptions(path); !errors.Is(err, errBadExceptions) {
-				t.Fatalf("want errBadExceptions, got %v", err)
-			}
+			requireBadExceptionFixture(t, raw)
 		})
 	}
 }

@@ -57,6 +57,9 @@ func fakeLaneState(part string, args []string) int {
 		record("terminated")
 		return 1
 	}
+	if identity := os.Getenv("OTEL_RESOURCE_ATTRIBUTES"); part == "session" && identity != "" {
+		record("identity " + identity)
+	}
 	fmt.Println(os.Getenv("LANE_TEST_WORKSPACE"))
 	if part == "lose" {
 		return 1
@@ -72,7 +75,7 @@ func fakeLaneState(part string, args []string) int {
 		fmt.Println("saved")
 	case command == "save\n":
 		fmt.Println("saved")
-	case command == "release\n":
+	case command == "release\n", strings.HasPrefix(command, "release "):
 		fmt.Println("released")
 	}
 	if part == "fail-after-acknowledgment" {
@@ -106,14 +109,14 @@ func recorded(t *testing.T, record string) []string {
 
 func TestASessionHandsOverTheWorkspaceAndSavesWhenAsked(t *testing.T) {
 	command, record := helper(t, "session")
-	session, err := openSession(context.Background(), command, "http://store:8080", "--session")
+	session, err := openSession(context.Background(), nil, command, "http://store:8080", "--session")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if session.folder() != os.Getenv("LANE_TEST_WORKSPACE") {
 		t.Fatalf("got workspace %q, want lane-state's", session.folder())
 	}
-	if err := session.end(true); err != nil {
+	if err := session.end(true, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(recorded(t, record), "|"); got != "args http://store:8080 --session|save" {
@@ -123,11 +126,11 @@ func TestASessionHandsOverTheWorkspaceAndSavesWhenAsked(t *testing.T) {
 
 func TestASessionReleasesWhenAsked(t *testing.T) {
 	command, record := helper(t, "session")
-	session, err := openSession(context.Background(), command, "--session")
+	session, err := openSession(context.Background(), nil, command, "--session")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := session.end(false); err != nil {
+	if err := session.end(false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := recorded(t, record); got[len(got)-1] != "release" {
@@ -140,11 +143,11 @@ func TestASessionTrustsOnlyTheRightAcknowledgmentAndExit(t *testing.T) {
 	for _, part := range []string{"wrong-acknowledgment", "fail-after-acknowledgment"} {
 		t.Run(part, func(t *testing.T) {
 			command, _ := helper(t, part)
-			session, err := openSession(context.Background(), command, "--session")
+			session, err := openSession(context.Background(), nil, command, "--session")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := session.end(false); err == nil {
+			if err := session.end(false, ""); err == nil {
 				t.Fatal("an unproven release passed")
 			}
 		})
@@ -153,7 +156,7 @@ func TestASessionTrustsOnlyTheRightAcknowledgmentAndExit(t *testing.T) {
 
 func TestASessionThatNeverHeldTheMemoryFails(t *testing.T) {
 	command, _ := helper(t, "refuse")
-	if _, err := openSession(context.Background(), command, "--session"); err == nil {
+	if _, err := openSession(context.Background(), nil, command, "--session"); err == nil {
 		t.Fatal("a refused session opened")
 	}
 }
@@ -161,7 +164,7 @@ func TestASessionThatNeverHeldTheMemoryFails(t *testing.T) {
 // lane-state ends at once when it loses the lease; the session reports it.
 func TestASessionReportsALostLease(t *testing.T) {
 	command, _ := helper(t, "lose")
-	session, err := openSession(context.Background(), command, "--session")
+	session, err := openSession(context.Background(), nil, command, "--session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +173,7 @@ func TestASessionReportsALostLease(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the session hid that lane-state ended")
 	}
-	if err := session.end(true); err == nil {
+	if err := session.end(true, ""); err == nil {
 		t.Fatal("a lost session saved")
 	}
 }
@@ -179,11 +182,11 @@ func TestASessionReportsALostLease(t *testing.T) {
 // that is still passing on its last events.
 func TestASessionsAskedEndIsNoLoss(t *testing.T) {
 	command, _ := helper(t, "session")
-	session, err := openSession(context.Background(), command, "--session")
+	session, err := openSession(context.Background(), nil, command, "--session")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := session.end(true); err != nil {
+	if err := session.end(true, ""); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -199,7 +202,7 @@ func TestASessionStopsWaitingWithItsTurn(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	opened := make(chan error, 1)
 	go func() {
-		_, err := openSession(ctx, command, "--session")
+		_, err := openSession(ctx, nil, command, "--session")
 		opened <- err
 	}()
 	time.Sleep(200 * time.Millisecond)
@@ -261,6 +264,9 @@ func TestABoundAgentRunsAsItsRole(t *testing.T) {
 	if got := strings.Join(recorded(t, record), "|"); got != "args --resolve-binding|identity gen_ai.main_agent.id=agentic-engineer%2Fclaude-api" {
 		t.Fatalf("the resolver saw %q, want this Agent's identity alone", got)
 	}
+	if role.agent != "agentic-engineer/claude-api" {
+		t.Fatalf("the role keeps the identity %q, want its Agent's", role.agent)
+	}
 	if got, want := role.Instruct("Run the schedule."), "# Agentic Engineer\n\nOperate, then advance.\n\nRun the schedule."; got != want {
 		t.Fatalf("got instructions %q, want %q", got, want)
 	}
@@ -302,19 +308,33 @@ func TestABindingThatCannotBeHonouredStopsTheHarness(t *testing.T) {
 	}
 }
 
-// The image's lane: Wrap opens lane-state's session at the role's store.
+// The image's lane: Wrap opens lane-state's session at the role's store, as
+// the Agent, whose identity the session's report names.
 func TestABoundRoleHoldsItsStoreAroundEachTurn(t *testing.T) {
+	for name, c := range map[string]struct {
+		ending a2a.Event
+		want   string
+	}{
+		"a completed turn": {status(a2a.TaskStateCompleted), "save"},
+		"a refused turn":   {failedWith(creditRefusal), "release credit-or-spend-limit"},
+	} {
+		t.Run(name, func(t *testing.T) { holdsItsStore(t, c.ending, c.want) })
+	}
+}
+
+func holdsItsStore(t *testing.T, ending a2a.Event, want string) {
 	command, record := helper(t, "session")
-	role := &Role{origin: "http://lane-store.agentic-engineer:8080", command: command}
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "gen_ai.main_agent.id=other%2Fagent,service.name=x")
+	role := &Role{origin: "http://lane-store.agentic-engineer:8080", command: command, agent: "agentic-engineer/claude-api"}
 	j := &journal{}
-	harness := &fakeHarness{journal: j, turn: scripted(status(a2a.TaskStateCompleted))}
+	harness := &fakeHarness{journal: j, turn: scripted(ending)}
 	lane := role.Wrap(harness, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	for _, err := range lane.Execute(context.Background(), &a2asrv.ExecutorContext{TaskID: "task", ContextID: "context"}) {
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := strings.Join(recorded(t, record), "|"); got != "args http://lane-store.agentic-engineer:8080 --session|save" {
+	if got := strings.Join(recorded(t, record), "|"); got != "args http://lane-store.agentic-engineer:8080 --session|identity gen_ai.main_agent.id=agentic-engineer%2Fclaude-api|"+want {
 		t.Fatalf("lane-state saw %q", got)
 	}
 	if got := j.list(); len(got) != 1 || got[0] != "harness sees "+os.Getenv("LANE_TEST_WORKSPACE") {

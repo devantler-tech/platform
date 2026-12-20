@@ -11,6 +11,25 @@ spec:
   egress:
     - toEntities:
         - kube-apiserver
+    # Read-only alert sources (#4683): the Alertmanager peers that hold pushed
+    # Kubescape, Flux and alerter alerts, and Coroot's incident list.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kubescape
+            app.kubernetes.io/name: alertmanager
+      toPorts:
+        - ports:
+            - port: "9093"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/part-of: coroot
+            app.kubernetes.io/component: coroot
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
     - toFQDNs:
         - matchName: api.github.com
         - matchName: sts.platform.devantler.tech
