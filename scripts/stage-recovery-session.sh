@@ -2,6 +2,8 @@
 set +x
 set -euo pipefail
 umask 077
+# shellcheck source=scripts/rehearsal-session-handoff.shlib
+source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/rehearsal-session-handoff.shlib"
 
 fail() {
   printf '::error::Stage recovery session could not be prepared (%s).\n' "$1" >&2
@@ -36,17 +38,8 @@ github() {
 issuer_state() {
   local issuer_run=$1 expected_head=$2 response
   response=$(github "repos/$issuer_repo/actions/runs/$issuer_run") || return 1
-  [[ ${#response} -le 1048576 ]] || return 1
-  jq -er --arg repo "$issuer_repo" --argjson repo_id "$issuer_repo_id" --arg path ".github/workflows/$issuer_workflow" \
-    --arg id "$issuer_run" --arg head "$expected_head" '
-      select((.id|tostring) == $id and .repository.full_name == $repo and .repository.id == $repo_id and
-        .head_repository.full_name == $repo and .head_repository.id == $repo_id and .head_branch == "main" and
-        .path == $path and .event == "workflow_dispatch" and .run_attempt == 1 and
-        .actor.type == "Bot" and ((.actor.login == "botantler-1[bot]" and .actor.id == 185060876) or
-          (.actor.login == "botantler-2[bot]" and .actor.id == 296234498)) and
-        (.head_sha|test("\\A[a-f0-9]{40}\\z")) and ($head == "" or .head_sha == $head)) |
-      [.status,.head_sha,(.conclusion // "-")] | @tsv
-    ' <<<"$response"
+  rehearsal_issuer_run_state "$issuer_run" "$expected_head" "$response" "$issuer_repo" "$issuer_repo_id" \
+    ".github/workflows/$issuer_workflow"
 }
 
 case "$1" in
@@ -54,12 +47,8 @@ case "$1" in
     [[ -f ${GITHUB_OUTPUT:-} ]] || fail outputs
     mkdir -m 700 -- "$work" || fail workspace
     trap 'rm -rf -- "$work"' EXIT
-    age-keygen -pq=false -o "$work/identity.agekey" 2>/dev/null || fail identity
-    recipient=$(age-keygen -y "$work/identity.agekey" 2>/dev/null) || fail identity
-    [[ $recipient =~ ^age1[a-z0-9]{58}$ ]] || fail identity
-    issuer_run=$(github --method POST "repos/$issuer_repo/actions/workflows/$issuer_workflow/dispatches" \
-      -f ref=main -f "inputs[platform_run]=$GITHUB_RUN_ID" |
-      jq -er '.workflow_run_id | tostring | select(test("^[1-9][0-9]{6,15}$"))') || fail issuer-dispatch
+    recipient=$(rehearsal_session_recipient "$work/identity.agekey") || fail identity
+    issuer_run=$(rehearsal_dispatch_session_issuer "$issuer_repo" "$issuer_workflow" "$GITHUB_RUN_ID") || fail issuer-dispatch
 
     status=
     for ((attempt = 0; attempt < 96; attempt++)); do

@@ -3,11 +3,6 @@ name: Stage Rebuild Preflight
 
 "on":
   workflow_dispatch:
-    inputs:
-      confirm:
-        description: Type verify-stage-recovery-session to run the read-only credential check
-        required: true
-        type: string
 
 permissions: {}
 
@@ -20,8 +15,7 @@ jobs:
     if: >-
       github.repository == 'devantler-tech/platform' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      github.actor_id == 26203420 && github.run_attempt == 1 &&
-      inputs.confirm == 'verify-stage-recovery-session'
+      github.actor_id == 26203420 && github.run_attempt == 1
     name: Verify the Stage workload identity
     runs-on: ubuntu-latest
     environment: stage
@@ -50,8 +44,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --disable --fail --silent --show-error --proto '=https' --location --max-redirs 3 \
-            --connect-timeout 10 --max-time 60 --output "$RUNNER_TEMP/age.tar.gz" \
+          curl --disable --fail --silent --show-error --proto '=https' --proto-redir '=https' \
+            --location --max-redirs 3 --connect-timeout 10 --max-time 60 \
+            --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --output "$RUNNER_TEMP/age.tar.gz" \
             https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz
           printf '%s  %s\n' cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10 "$RUNNER_TEMP/age.tar.gz" | sha256sum --check --status
           tar -xzf "$RUNNER_TEMP/age.tar.gz" -C "$RUNNER_TEMP"

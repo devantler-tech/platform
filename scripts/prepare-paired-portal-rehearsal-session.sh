@@ -3,6 +3,8 @@
 set +x
 set -euo pipefail
 umask 077
+# shellcheck source=scripts/rehearsal-session-handoff.shlib
+source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/rehearsal-session-handoff.shlib"
 
 fail() {
   printf 'PORTAL_REHEARSAL_HANDOFF=UNVERIFIED stage=%s\n' "$1" >&2
@@ -39,28 +41,15 @@ github() {
 
 issuer_state() {
   local expected_head=$1 result=$2
-  [[ ${#result} -le 1048576 ]] || fail issuer-run
-  jq -er --arg repo "$repo" --argjson repo_id "$repo_id" --arg path ".github/workflows/$workflow" \
-    --arg id "$issuer_run" --arg head "$expected_head" '
-    select((.id|tostring)==$id and .repository.full_name==$repo and .repository.id==$repo_id and
-      .head_repository.full_name==$repo and .head_repository.id==$repo_id and .head_branch=="main" and
-      .path==$path and .event=="workflow_dispatch" and .run_attempt==1 and
-      .actor.type=="Bot" and ((.actor.login=="botantler-1[bot]" and .actor.id==185060876) or
-        (.actor.login=="botantler-2[bot]" and .actor.id==296234498)) and
-      (.head_sha|test("\\A[a-f0-9]{40}\\z")) and ($head=="" or .head_sha==$head)) |
-    [.status,.head_sha,(.conclusion // "-")] | @tsv
-  ' <<<"$result" || fail issuer-run
+  rehearsal_issuer_run_state "$issuer_run" "$expected_head" "$result" "$repo" "$repo_id" \
+    ".github/workflows/$workflow" || fail issuer-run
 }
 
 if [[ $mode == request ]]; then
   mkdir -m 700 -- "$work" || fail workspace
   trap 'rm -rf -- "$work"' EXIT
-  age-keygen -pq=false -o "$work/identity.agekey" 2>/dev/null || fail identity
-  recipient=$(age-keygen -y "$work/identity.agekey" 2>/dev/null) || fail identity
-  [[ $recipient =~ ^age1[a-z0-9]{58}$ ]] || fail identity
-  issuer_run=$(github --method POST "repos/$repo/actions/workflows/$workflow/dispatches" \
-    -f ref=main -f "inputs[platform_run]=$GITHUB_RUN_ID" |
-    jq -er '.workflow_run_id | tostring | select(test("^[1-9][0-9]{6,15}$"))') || fail issuer-dispatch
+  recipient=$(rehearsal_session_recipient "$work/identity.agekey") || fail identity
+  issuer_run=$(rehearsal_dispatch_session_issuer "$repo" "$workflow" "$GITHUB_RUN_ID") || fail issuer-dispatch
 
   # Make the authorization once the issuer has a runner, so queue time does
   # not consume the issuer's five-minute authorization freshness window.
