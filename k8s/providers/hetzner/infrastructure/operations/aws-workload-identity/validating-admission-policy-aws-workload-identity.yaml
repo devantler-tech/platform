@@ -1,0 +1,37 @@
+---
+# The AWS tenant also manages OIDC providers in this namespace. Reserve the
+# Platform provider and canary readback, including aliases to the same issuer.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: restrict-aws-workload-identity-issuer
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["iam.aws.m.upbound.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["openidconnectproviders"]
+        scope: Namespaced
+  matchConditions:
+    - name: aws-tenant
+      expression: request.userInfo.username == 'system:serviceaccount:aws:aws'
+  variables:
+    - name: issuerHost
+      expression: "'oidc.platform.devantler.tech'"
+    - name: issuerPattern
+      expression: "variables.issuerHost.replace('.', '[.]') + '[.]?([:/?#]|$)'"
+  validations:
+    # On a delete only oldObject is present. Checking it on update also
+    # protects an existing alias if a request tries to clear its target.
+    - expression: >-
+        ![object, oldObject].exists(provider, provider != null && (
+          provider.metadata.name in ['platform-workload-identity', 'platform-workload-identity-readback'] ||
+          provider.spec.?providerConfigRef.?name.orValue('') == 'iam-workload-identity-canary' ||
+          provider.spec.?forProvider.?url.orValue('').matches(
+            '(?i)^https?://([^/@?#]*@)?' + variables.issuerPattern) ||
+          provider.metadata.?annotations[?'crossplane.io/external-name'].orValue('').matches(
+            '(?i)^arn:[^:]+:iam::[0-9]{12}:oidc-provider/' + variables.issuerPattern)
+        ))
+      message: Only Platform may manage its AWS workload identity issuer and readback.
