@@ -119,7 +119,9 @@ The Bulwark test suite pins the dedicated mail browser callbacks and routes.
 
 The controllers layer grants the two mail routes access to the mail proxy
 before the public routes reconcile. The mail proxy connects to a dedicated
-listener restricted to the two mail hosts.
+listener restricted to the two mail hosts. After both routes and GitHub
+sign-ins pass production checks, cleanup removes the shared proxy's callbacks,
+route grants, and listeners for mail.
 
 ## Limits
 
