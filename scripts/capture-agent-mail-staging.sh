@@ -14,8 +14,8 @@ fail() {
 [[ $# == 3 && "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]{0,20}$ ]] || fail
 script_dir=$(dirname "${BASH_SOURCE[0]}") || fail
 readonly script_dir
-# shellcheck source=scripts/agent-mail-custody-common.sh
-source "$script_dir/agent-mail-custody-common.sh"
+# shellcheck source=scripts/agent-mail-custody-common.shlib
+source "$script_dir/agent-mail-custody-common.shlib"
 agent_custody_start "$1" "$2" "$3"
 readonly binding="$input/agent-rotation-source.json"
 readonly approval="$input/agent-rotation-approval.json"
