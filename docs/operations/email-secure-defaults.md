@@ -464,6 +464,11 @@ the protected Stalwart calendar verification separately before enabling booking.
 
 ## Recover portal booking enrollment
 
+The mail initializer reports `PORTAL_BOOKING_ENROLLMENT=STAGED` when it writes the
+credential projection. If it reports `UNVERIFIED`, use the fixed `stage` field to distinguish
+availability, discovery, credential, and staging failures. The output contains
+no account identifiers, credential values, or raw provider errors.
+
 The initializer uses the company mailbox’s Copenhagen working hours for
 availability verification. It configures the approved weekday and weekend
 schedule when the mailbox has no working hours, and leaves a different schedule

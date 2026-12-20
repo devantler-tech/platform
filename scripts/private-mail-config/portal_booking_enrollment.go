@@ -17,6 +17,7 @@ import (
 
 const bookingCredentialDescription = "Managed portal calendar connection"
 const bookingEnrollmentJournal = "booking-enrollment.pending.json"
+const bookingEnrollmentStaged = "staged"
 
 var bookingCollectionName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var bookingAppPassword = regexp.MustCompile(`^app_[A-Za-z0-9_-]{1,512}$`)
@@ -42,23 +43,24 @@ type bookingEnrollmentAttempt struct {
 // enrollPortalBooking is called only while the bootstrap holds the mail-store
 // lock and owns the loopback recovery server. The caller supplies a private
 // output directory for the separately authorized verification and OpenBao steps.
-func (m management) enrollPortalBooking(ctx context.Context, dir, host, domain, owner, booking string, start time.Time) error {
+// It returns a fixed stage name so provider and filesystem errors stay private.
+func (m management) enrollPortalBooking(ctx context.Context, dir, host, domain, owner, booking string, start time.Time) string {
 	if !filepath.IsAbs(dir) || !hostnameUnder(host, domain) || len(domain) > 200 ||
 		!jmapIDPattern.MatchString(owner) || !jmapIDPattern.MatchString(booking) || owner == booking {
-		return errConfiguration
+		return "configuration"
 	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
-		return errConfiguration
+		return "staging-directory"
 	}
 	output := filepath.Join(dir, "verification.json")
 	if _, err := os.Lstat(output); !os.IsNotExist(err) {
-		return errConfiguration
+		return "output-preflight"
 	}
 	username := portalBookingName + "@" + domain
 	href, err := m.bookingDefaultCollection(ctx, booking, username)
 	if err != nil {
-		return err
+		return "calendar-discovery"
 	}
 	projection := bookingProjection{
 		Origin: "https://" + host, OwnedCalendar: href, AccountID: booking, PrincipalID: owner, Username: username,
@@ -67,54 +69,54 @@ func (m management) enrollPortalBooking(ctx context.Context, dir, host, domain, 
 	}
 	attempt, err := readBookingEnrollment(dir, projection)
 	if err != nil {
-		return err
+		return "journal-read"
 	}
 	credentials, err := m.bookingAppPasswords(ctx, booking)
 	if err != nil {
-		return errConfiguration
+		return "credential-inventory"
 	}
 	journal := filepath.Join(dir, bookingEnrollmentJournal)
 	if attempt.CredentialID == "" {
 		// Stalwart cannot return the secret for an issued credential. An
 		// existing credential with no receipt requires explicit recovery.
 		if len(credentials) != 0 {
-			return errConfiguration
+			return "untracked-credential"
 		}
 		if attempt.Description == "" {
 			attempt = bookingEnrollmentAttempt{
 				Description: bookingCredentialDescription + " " + rand.Text(), Projection: projection,
 			}
 			if err := writeBookingEnrollment(journal, attempt, false); err != nil {
-				return err
+				return "journal-create"
 			}
 		}
 		id, secret, err := m.createBookingAppPassword(ctx, booking, attempt.Description)
 		if err != nil {
-			return err
+			return "issuance"
 		}
 		attempt.CredentialID, attempt.Projection.Password = id, secret
 		// Persist the one-time receipt before the readback so a transient
 		// provider or projection failure can resume the same issuance.
 		if err := writeBookingEnrollment(journal, attempt, true); err != nil {
-			return err
+			return "receipt-write"
 		}
 		credentials, err = m.bookingAppPasswords(ctx, booking)
 		if err != nil {
-			return errConfiguration
+			return "credential-readback"
 		}
 	}
 	if len(credentials) != 1 {
-		return errConfiguration
+		return "credential-readback"
 	}
 	record, _ := credentials[0].(map[string]any)
 	if record["id"] != attempt.CredentialID || record["description"] != attempt.Description || record["secret"] != nil {
-		return errConfiguration
+		return "credential-readback"
 	}
 	if err := writeBookingEnrollment(output, attempt.Projection, false); err != nil {
-		return err
+		return "output-write"
 	}
 	_ = os.Remove(journal)
-	return nil
+	return bookingEnrollmentStaged
 }
 
 func (m management) createBookingAppPassword(ctx context.Context, booking, description string) (string, string, error) {
