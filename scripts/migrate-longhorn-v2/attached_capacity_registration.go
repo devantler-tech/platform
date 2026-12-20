@@ -35,27 +35,28 @@ func authorizeAttachedRegistration(getenv func(string) string) (attachedRegistra
 }
 
 func (a temporaryV2Activation) registerAttachedCapacity(ctx context.Context, transport http.RoundTripper,
-	token, selection, artifact string, input attachedRegistrationInput) error {
+	token, selection, artifact string, input attachedRegistrationInput) (attachedRegistration, error) {
+	var zero attachedRegistration
 	if !validBenchmarkOwner(a.owner, a.source) || a.c.context != "admin@prod" {
-		return errAttachedRegistration
+		return zero, errAttachedRegistration
 	}
 	if _, err := a.c.confirmAttachedV2Release(ctx, artifact); err != nil {
-		return err
+		return zero, err
 	}
 	qualified, err := a.observeRecoveryStorage(ctx, nil)
 	if err != nil {
-		return err
+		return zero, err
 	}
 	binding, found := qualified.Targets[selection]
 	if !found {
-		return errAttachedRegistration
+		return zero, errAttachedRegistration
 	}
 	owner, err := a.c.readAttachedPreparation(ctx, selection)
 	if err != nil || owner.Run != input.Run || owner.Source != input.Source {
-		return errAttachedRegistration
+		return zero, errAttachedRegistration
 	}
 	if err := verifyAttachedPreparationRun(ctx, a.c, owner); err != nil {
-		return errAttachedRegistration
+		return zero, errAttachedRegistration
 	}
 	currentMedia := func(ctx context.Context) (string, error) {
 		media, err := a.observePreparedAttachedMedia(ctx, transport, token, binding, owner)
@@ -74,7 +75,7 @@ func (a temporaryV2Activation) registerAttachedCapacity(ctx context.Context, tra
 	}
 	partition, err := currentMedia(ctx)
 	if err != nil {
-		return err
+		return zero, err
 	}
 	planned := attachedRegistration{
 		Version: 1, Run: a.owner, Source: a.source, ActivationUID: qualified.Activation.UID,
@@ -87,38 +88,38 @@ func (a temporaryV2Activation) registerAttachedCapacity(ctx context.Context, tra
 		}
 	}
 	if planned.Disk.Node != binding.Name || planned.Disk.NodeUID != binding.LonghornUID {
-		return errAttachedRegistration
+		return zero, errAttachedRegistration
 	}
 	receipt, record, err := a.c.readAttachedRegistration(ctx, selection, true)
 	if err != nil {
-		return err
+		return zero, err
 	}
 	if receipt == nil {
 		if !attachedCapacitySlotAvailable(qualified.Disks, selection) {
-			return errAttachedRegistration
+			return zero, errAttachedRegistration
 		}
 		data, err := json.Marshal(planned)
 		if err != nil {
-			return err
+			return zero, err
 		}
 		created, err := a.c.create(ctx, a.source, object{"apiVersion": "v1", "kind": "ConfigMap",
 			"metadata": object{"name": attachedRegistrationName(selection), "namespace": "longhorn-system"},
 			"data":     object{"record": string(data)}})
 		if err != nil {
-			return err
+			return zero, err
 		}
 		receipt, record, err = a.c.readAttachedRegistration(ctx, selection, false)
 		if err != nil || benchmarkIdentity(receipt) != benchmarkIdentity(created) || record != planned {
-			return errAttachedRegistration
+			return zero, errAttachedRegistration
 		}
 	} else {
 		planned.Run, planned.Source, planned.Disk.DiskUUID = record.Run, record.Source, record.Disk.DiskUUID
 		if planned != record {
-			return errAttachedRegistration
+			return zero, errAttachedRegistration
 		}
 		previous, err := previousMigrationRun(ctx, a.c, record.Run, record.Source)
 		if err != nil || text(previous, "path") != ".github/workflows/prepare-longhorn-v2-node.yaml" {
-			return errAttachedRegistration
+			return zero, errAttachedRegistration
 		}
 	}
 	recheck := func(ctx context.Context) (object, reserveState, error) {
@@ -134,16 +135,16 @@ func (a temporaryV2Activation) registerAttachedCapacity(ctx context.Context, tra
 	}
 	_, state, err := recheck(ctx)
 	if err != nil {
-		return err
+		return zero, err
 	}
 	switch state {
 	case reserveAbsent:
 		if err := a.requireAttachedRegistrationChange(ctx, record, artifact, currentMedia); err != nil {
-			return err
+			return zero, err
 		}
 		storage, state, err := recheck(ctx)
 		if err != nil || state != reserveAbsent {
-			return errAttachedRegistration
+			return zero, errAttachedRegistration
 		}
 		var changes []object
 		if value(storage, "metadata", "annotations") == nil {
@@ -153,11 +154,11 @@ func (a temporaryV2Activation) registerAttachedCapacity(ctx context.Context, tra
 			object{"op": "add", "path": "/metadata/annotations/" + strings.ReplaceAll(attachedRegistrationOwner, "/", "~1"), "value": text(receipt, "metadata", "uid")},
 			object{"op": "add", "path": "/spec/disks/" + temporaryAttachedDiskName, "value": attachedRegistrationDiskSpec(false)})
 		if err := a.c.patch(ctx, "nodes.longhorn.io", "longhorn-system", storage, changes...); err != nil {
-			return err
+			return zero, err
 		}
 	case reservePending, reserveHeld:
 	default:
-		return errAttachedRegistration
+		return zero, errAttachedRegistration
 	}
 	var disk cnpgRecoveryDiskBinding
 	err = waitReadyWithin(ctx, 4*time.Minute, func(ctx context.Context) error {
@@ -169,49 +170,55 @@ func (a temporaryV2Activation) registerAttachedCapacity(ctx context.Context, tra
 		return err
 	})
 	if err != nil {
-		return err
+		return zero, err
 	}
 	if record.Disk.DiskUUID != "" {
-		return a.requireAttachedRegistrationChange(ctx, record, artifact, currentMedia)
+		if disk != record.Disk {
+			return zero, errAttachedRegistration
+		}
+		if err := a.requireAttachedRegistrationChange(ctx, record, artifact, currentMedia); err != nil {
+			return zero, err
+		}
+		return record, nil
 	}
 	// Qualify the whole pool with the still-disabled disk excluded. This
 	// checks that its UUID is unique and no Replica was assigned before seal.
 	currentPool, err := a.observeRecoveryStorage(ctx, nil)
 	if err != nil || !recoveryJSONEqual(qualified, currentPool) {
-		return errAttachedRegistration
+		return zero, errAttachedRegistration
 	}
 	if err := a.requireAttachedRegistrationChange(ctx, record, artifact, currentMedia); err != nil {
-		return err
+		return zero, err
 	}
 	storage, state, err := recheck(ctx)
 	if err != nil || state != reservePending {
-		return errAttachedRegistration
+		return zero, errAttachedRegistration
 	}
 	currentDisk, err := readAttachedRegistrationDisk(storage, record.Disk)
 	if err != nil || currentDisk != disk {
-		return errAttachedRegistration
+		return zero, errAttachedRegistration
 	}
 	sealed := record
 	sealed.Run, sealed.Source, sealed.Disk = a.owner, a.source, disk
 	data, err := json.Marshal(sealed)
 	if err != nil {
-		return err
+		return zero, err
 	}
 	if err := a.c.patch(ctx, "configmap", "longhorn-system", receipt,
 		object{"op": "replace", "path": "/data/record", "value": string(data)},
 		object{"op": "add", "path": "/immutable", "value": true}); err != nil {
-		return err
+		return zero, err
 	}
 	record = sealed
 	currentStorage, current, err := recheck(ctx)
 	if err != nil || current != reserveHeld {
-		return errAttachedRegistration
+		return zero, errAttachedRegistration
 	}
 	bound, err := readAttachedRegistrationDisk(currentStorage, sealed.Disk)
 	if err != nil || bound != sealed.Disk {
-		return errAttachedRegistration
+		return zero, errAttachedRegistration
 	}
-	return nil
+	return sealed, nil
 }
 
 func readAttachedRegistrationDisk(storage object, planned cnpgRecoveryDiskBinding) (cnpgRecoveryDiskBinding, error) {

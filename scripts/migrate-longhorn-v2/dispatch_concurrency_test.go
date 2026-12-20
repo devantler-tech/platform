@@ -141,6 +141,7 @@ else
         "${LONGHORN_V2_OPERATION}" == register-attached-v2-capacity ||
         "${LONGHORN_V2_OPERATION}" == observe-prepared-attached-v2-capacity ||
         "${LONGHORN_V2_OPERATION}" == enable-attached-v2-capacity ||
+        "${LONGHORN_V2_OPERATION}" == withdraw-attached-v2-capacity ||
         "${LONGHORN_V2_OPERATION}" == adopt-rustfs-v2 ||
         "${LONGHORN_V2_OPERATION}" == replay-coroot-prometheus-offsite ||
         "${LONGHORN_V2_OPERATION}" == recover-coroot-prometheus-offsite ||
@@ -182,7 +183,7 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 		case "Checkout reviewed source":
 			const history = "${{ (inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || " +
 				"inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'observe-absent-provider-metadata' || " +
-				"inputs.operation == 'observe-retained-v2-capacity' || inputs.operation == 'observe-attached-v2-capacity' || inputs.operation == 'attach-v2-capacity' || inputs.operation == 'prepare-attached-v2-capacity' || inputs.operation == 'register-attached-v2-capacity' || inputs.operation == 'observe-prepared-attached-v2-capacity' || inputs.operation == 'enable-attached-v2-capacity' || inputs.operation == 'release-fleetdm-mysql-v2-template' || " +
+				"inputs.operation == 'observe-retained-v2-capacity' || inputs.operation == 'observe-attached-v2-capacity' || inputs.operation == 'attach-v2-capacity' || inputs.operation == 'prepare-attached-v2-capacity' || inputs.operation == 'register-attached-v2-capacity' || inputs.operation == 'observe-prepared-attached-v2-capacity' || inputs.operation == 'enable-attached-v2-capacity' || inputs.operation == 'withdraw-attached-v2-capacity' || inputs.operation == 'release-fleetdm-mysql-v2-template' || " +
 				"inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || " +
 				"inputs.operation == 'adopt-rustfs-v2' || inputs.operation == 'observe-rustfs-v2-replay' || " +
 				"inputs.operation == 'replay-rustfs-v2' || inputs.operation == 'recover-rustfs-v2-replay' || " +
@@ -202,6 +203,7 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 				!strings.Contains(text(step, "if"), "inputs.operation != 'register-attached-v2-capacity'") ||
 				!strings.Contains(text(step, "if"), "inputs.operation != 'observe-prepared-attached-v2-capacity'") ||
 				!strings.Contains(text(step, "if"), "inputs.operation != 'enable-attached-v2-capacity'") ||
+				!strings.Contains(text(step, "if"), "inputs.operation != 'withdraw-attached-v2-capacity'") ||
 				!strings.Contains(text(step, "if"), "inputs.operation != 'adopt-rustfs-v2'") ||
 				!strings.Contains(text(step, "if"), "inputs.operation != 'replay-coroot-prometheus-offsite'") ||
 				!strings.Contains(text(step, "if"), "inputs.operation != 'observe-coroot-prometheus-offsite-replay'") ||
@@ -228,7 +230,7 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 			}
 		case "Authenticate the active production artifact for the selected source":
 			if !migrationDispatchMustSucceed(step) || text(step, "id") != "recovery-release" ||
-				strings.Join(strings.Fields(text(step, "if")), " ") != "${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'observe-retained-v2-capacity' || inputs.operation == 'observe-attached-v2-capacity' || inputs.operation == 'attach-v2-capacity' || inputs.operation == 'prepare-attached-v2-capacity' || inputs.operation == 'register-attached-v2-capacity' || inputs.operation == 'observe-prepared-attached-v2-capacity' || inputs.operation == 'enable-attached-v2-capacity' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' || inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' || inputs.operation == 'recover-rustfs-v2-replay' || inputs.operation == 'retire-unstarted-v2-database-stream' || inputs.operation == 'observe-v2-database-stream-recovery' || inputs.operation == 'backup-v2-database-stream' || inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' }}" ||
+				strings.Join(strings.Fields(text(step, "if")), " ") != "${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' || inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'observe-retained-v2-capacity' || inputs.operation == 'observe-attached-v2-capacity' || inputs.operation == 'attach-v2-capacity' || inputs.operation == 'prepare-attached-v2-capacity' || inputs.operation == 'register-attached-v2-capacity' || inputs.operation == 'observe-prepared-attached-v2-capacity' || inputs.operation == 'enable-attached-v2-capacity' || inputs.operation == 'withdraw-attached-v2-capacity' || inputs.operation == 'release-fleetdm-mysql-v2-template' || inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' || inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' || inputs.operation == 'recover-rustfs-v2-replay' || inputs.operation == 'retire-unstarted-v2-database-stream' || inputs.operation == 'observe-v2-database-stream-recovery' || inputs.operation == 'backup-v2-database-stream' || inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' }}" ||
 				text(step, "env", "ARTIFACT_SOURCE") != "${{ steps.recovery-source.outputs.sha }}" ||
 				!strings.Contains(text(step, "run"), `go run ./scripts/resolve-prod-convergence --digest "${digest}" --main-ref "${ARTIFACT_SOURCE}"`) {
 				return errors.New("the queued operation must authenticate the selected production release")
@@ -259,6 +261,13 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 				text(step, "env", "LONGHORN_ATTACHED_DEVICE_DIGEST") != "${{ steps.recovery-release.outputs.digest }}" ||
 				text(step, "run") != "go run ./scripts/migrate-longhorn-v2" {
 				return errors.New("temporary capacity changes must use the authenticated production artifact")
+			}
+		case "Withdraw the confirmed empty attached V2 registration":
+			if !migrationDispatchMustSucceed(step) || text(step, "if") != "${{ inputs.operation == 'withdraw-attached-v2-capacity' }}" ||
+				text(step, "env", "GH_TOKEN") != "${{ github.token }}" ||
+				text(step, "env", "LONGHORN_ATTACHED_DEVICE_DIGEST") != "${{ steps.recovery-release.outputs.digest }}" ||
+				text(step, "env", "HCLOUD_TOKEN") != "" || text(step, "run") != "go run ./scripts/migrate-longhorn-v2" {
+				return errors.New("attached registration withdrawal requires the authenticated production artifact")
 			}
 		case "Back up and replay the confirmed V2 database stream":
 			if !migrationDispatchMustSucceed(step) || text(step, "if") != "${{ inputs.operation == 'backup-v2-database-stream' }}" ||
@@ -353,6 +362,7 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 		positions["Read back the exact attached V2 disk preparation"] <= artifact ||
 		positions["Register the confirmed encrypted V2 disk with scheduling disabled"] <= artifact ||
 		positions["Enable the confirmed V2 disk after checking recovery capacity"] <= artifact ||
+		positions["Withdraw the confirmed empty attached V2 registration"] <= artifact ||
 		positions["Run the confirmed migration preparation"] <= artifact ||
 		positions["Back up and replay the confirmed V2 database stream"] <= artifact ||
 		positions["Hand back FleetDM MySQL reconciliation"] <= artifact ||

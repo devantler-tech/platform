@@ -646,12 +646,31 @@ performance require separate protected checks.
 
 Enable one sealed disk with
 `enable-attached-v2-capacity:<worker>:<registration run>:<source SHA>`.
+Use `registrationRun` and `registrationSource` from the registration result.
+A retry that verifies an existing seal reports the original registration identity.
 The operation rechecks provider custody and all reviewed disks, then tests
 whether the planned 35 GiB Coroot recovery can fit across the three existing
 worker domains. It may include a second sealed disk in that calculation and
 changes only the selected worker. The result reports whether the current
 enabled disks can already place the recovery. The recovery itself rechecks
 capacity immediately before allocation.
+An interrupted enable leaves a pending scheduling marker. Recovery workflows
+hold until a new protected enable run verifies that the earlier run ended and
+disables the same disk before rechecking capacity. Disabling scheduling preserves
+replicas already placed there. The disk qualifies as enabled only after the
+protected check records verified scheduling on the same Longhorn Node.
+
+Keep the attached-disk recovery readers deployed during a storage rollback.
+Before reverting to a release whose readers require the original disk layout,
+withdraw each sealed disk with
+`withdraw-attached-v2-capacity:<worker>:<registration run>:<source SHA>`.
+It disables scheduling first. If there are replicas, backing images or
+unaccounted storage on the disk, leave the compatible release active, use a
+reviewed evacuation, and retry after checking redundancy. The withdrawal
+removes only the empty Longhorn registration and reads back the original
+layout. It retains the registration receipt and encrypted provider disk.
+Finish any interrupted registration under the compatible release so it can be
+withdrawn using its verified seal.
 
 Filesystem and CSI recovery probes follow separately under platform#5809.
 They must verify restored bytes, persistence after reattachment and owned scratch

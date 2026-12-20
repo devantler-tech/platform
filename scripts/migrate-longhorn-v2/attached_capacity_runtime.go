@@ -55,7 +55,8 @@ func observedAttachedRecoveryDisks(ctx context.Context, c client, s *inventory, 
 				return err
 			}
 		case state.sealed():
-			if s.attached[name].DiskUUID != "" || verifyAttachedRegistrationNative(ctx, c, *s, record) != nil {
+			if (state == reserveEnabled && !c.attachedSchedulingProbe.accepts(storage)) ||
+				s.attached[name].DiskUUID != "" || verifyAttachedRegistrationNative(ctx, c, *s, record) != nil {
 				return errTemporaryActivation
 			}
 			if s.attached == nil {

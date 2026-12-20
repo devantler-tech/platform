@@ -103,13 +103,25 @@ func TestAttachedRegistrationRequiresTheCompletedPreparationHandoff(t *testing.T
 	t.Run("enable consumes the separate protected registration", func(t *testing.T) {
 		env["LONGHORN_V2_OPERATION"] = enableAttachedV2Capacity
 		env["LONGHORN_V2_CONFIRM"] = "enable-attached-v2-capacity:temporary-v1-1:123:" + source
-		run, revision, err := authorizeAttachedScheduling(get)
+		run, revision, err := authorizeAttachedScheduling(get, enableAttachedV2Capacity)
 		if err != nil || run != "123" || revision != source {
 			t.Fatal("the exact registration did not authorize scheduling", err)
 		}
 		env["LONGHORN_V2_CONFIRM"] += ":" + digest
-		if _, _, err := authorizeAttachedScheduling(get); err == nil {
+		if _, _, err := authorizeAttachedScheduling(get, enableAttachedV2Capacity); err == nil {
 			t.Fatal("the scheduling step accepted preparation confirmation syntax")
+		}
+	})
+	t.Run("withdrawal requires separate confirmation", func(t *testing.T) {
+		env["LONGHORN_V2_OPERATION"] = withdrawAttachedV2Capacity
+		env["LONGHORN_V2_CONFIRM"] = "enable-attached-v2-capacity:temporary-v1-1:123:" + source
+		if _, _, err := authorizeAttachedScheduling(get, withdrawAttachedV2Capacity); err == nil {
+			t.Fatal("an enable confirmation authorized withdrawal")
+		}
+		env["LONGHORN_V2_CONFIRM"] = "withdraw-attached-v2-capacity:temporary-v1-1:123:" + source
+		run, revision, err := authorizeAttachedScheduling(get, withdrawAttachedV2Capacity)
+		if err != nil || run != "123" || revision != source {
+			t.Fatal("the exact registration did not authorize withdrawal", err)
 		}
 	})
 }
@@ -155,6 +167,32 @@ func TestAttachedSchedulingRollbackOnlyClosesTheOwningRunsDisk(t *testing.T) {
 				t.Fatal("rollback touched another run's scheduling flag")
 			}
 		})
+	}
+}
+
+func TestAttachedSchedulingRequiresVerificationOutsideTheOwningProbe(t *testing.T) {
+	const node = "autoscale-longhorn-v1-f00000000000004"
+	source := strings.Repeat("a", 40)
+	pending := "pending:123:" + source
+	probe := attachedSchedulingProbe{node: node, pending: pending}
+	for _, trial := range []struct {
+		name, marker string
+		runtime, own bool
+	}{
+		{node, pending, false, true},
+		{"autoscale-longhorn-v1-f00000000000005", pending, false, false},
+		{node, "pending:456:" + source, false, false},
+		{node, "123:" + source, false, false},
+		{node, "verified:0:" + source, false, false},
+		{node, "verified:123:" + source, true, true},
+	} {
+		storage := object{"metadata": object{"name": trial.name, "annotations": object{attachedSchedulingOwner: trial.marker}}}
+		if got := (attachedSchedulingProbe{}).accepts(storage); got != trial.runtime {
+			t.Errorf("runtime accepted %q on %q = %t", trial.marker, trial.name, got)
+		}
+		if got := probe.accepts(storage); got != trial.own {
+			t.Errorf("own probe accepted %q on %q = %t", trial.marker, trial.name, got)
+		}
 	}
 }
 

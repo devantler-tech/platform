@@ -131,8 +131,10 @@ type client struct {
 	// inventoryAssignment resolves temporary selections by a recorded member
 	// replacement instead of by sorted name.
 	inventoryAssignment map[string]string
-	nativeSeed          bool
-	readProviderVolume  func(context.Context, string) (object, error)
+	// Only the scheduling operation may inspect its exact provisional disk as enabled.
+	attachedSchedulingProbe attachedSchedulingProbe
+	nativeSeed              bool
+	readProviderVolume      func(context.Context, string) (object, error)
 	// reader replaces the native Talos connection in tests.
 	reader inventoryReaderFactory
 }

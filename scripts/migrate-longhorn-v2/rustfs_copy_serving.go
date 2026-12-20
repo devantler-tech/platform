@@ -149,15 +149,22 @@ func (c client) verifyRustFSRegisteredDisks(ctx context.Context, storage cnpgSto
 	if err != nil {
 		return err
 	}
-	var reserve *cnpgRecoveryDiskBinding
+	additional := make(map[string]cnpgRecoveryDiskBinding)
 	for _, disk := range storage.Disks {
-		if disk.DiskName == temporaryReserveDiskName {
-			reserve = &disk
+		if disk.DiskName == temporaryReserveDiskName || disk.DiskName == temporaryAttachedDiskName {
+			if _, found := additional[disk.Node]; found {
+				return errRustFSCopy
+			}
+			additional[disk.Node] = disk
 		}
 	}
 	for _, disk := range storage.Disks {
 		node := nodes[disk.Node]
-		registered, err := temporaryRecoveryRegistrationState(node, storage.Activation.UID, disk.Selection, reserve)
+		var extra *cnpgRecoveryDiskBinding
+		if binding, found := additional[disk.Node]; found {
+			extra = &binding
+		}
+		registered, err := temporaryRecoveryRegistrationState(node, storage.Activation.UID, disk.Selection, extra)
 		if err != nil || !registered || text(node, "metadata", "uid") != disk.NodeUID {
 			return errors.Join(err, errRustFSCopy)
 		}

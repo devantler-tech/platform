@@ -64,10 +64,16 @@ func attachedRegistrationDiskSpec(schedulable bool) object {
 }
 
 func classifyAttachedRegistration(storage, receipt object, record attachedRegistration) reserveState {
+	if text(storage, "status", "diskStatus", "longhorn-v2", "instanceManagerName") != record.Disk.InstanceManager {
+		return reserveUnproven
+	}
+	return classifyAttachedRegistrationSpec(storage, receipt, record)
+}
+
+func classifyAttachedRegistrationSpec(storage, receipt object, record attachedRegistration) reserveState {
 	if !recoveredNativeObject(storage, "longhorn.io/v1beta2", "Node", "longhorn-system") ||
 		text(storage, "metadata", "name") != record.Disk.Node || text(storage, "metadata", "uid") != record.Disk.NodeUID ||
-		text(storage, "metadata", "annotations", temporaryActivationOwner) != record.ActivationUID ||
-		text(storage, "status", "diskStatus", "longhorn-v2", "instanceManagerName") != record.Disk.InstanceManager {
+		text(storage, "metadata", "annotations", temporaryActivationOwner) != record.ActivationUID {
 		return reserveUnproven
 	}
 	owner := text(storage, "metadata", "annotations", attachedRegistrationOwner)

@@ -8,14 +8,18 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/devantler-tech/platform/internal/longhornmigration"
 	"github.com/devantler-tech/platform/internal/strictjson"
 )
 
 const observeAttachedV2Capacity = "observe-attached-v2-capacity"
 const attachedV2SourceKind = "ocirepositories.source.toolkit.fluxcd.io"
+
+var attachedReplacementPreparation = regexp.MustCompile(`^longhorn-v2-prepare-temporary-v1-[12]-` + longhornmigration.NodeSuffix + `$`)
 
 func authorizeAttachedV2Capacity(getenv func(string) string) (attachedRawDiskPlan, error) {
 	var zero attachedRawDiskPlan
@@ -75,6 +79,9 @@ func attachedV2CapacityReadAllowed(program string, args []string) bool {
 		return true
 	}
 	if len(args) == 7 && args[3] == "nodes.longhorn.io" && inventoryTemporaryNode.MatchString(args[4]) {
+		return slices.Equal(args[5:], []string{"--output=json", "--namespace=longhorn-system"})
+	}
+	if len(args) == 7 && args[3] == "configmap" && attachedReplacementPreparation.MatchString(args[4]) {
 		return slices.Equal(args[5:], []string{"--output=json", "--namespace=longhorn-system"})
 	}
 	return len(args) >= 7 && args[3] == "configmap" &&

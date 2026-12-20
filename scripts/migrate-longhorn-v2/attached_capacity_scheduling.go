@@ -14,17 +14,39 @@ import (
 const (
 	enableAttachedV2Capacity = "enable-attached-v2-capacity"
 	attachedSchedulingOwner  = "storage.platform.devantler.tech/longhorn-v2-attached-scheduling"
+	attachedSchedulingPath   = "/metadata/annotations/storage.platform.devantler.tech~1longhorn-v2-attached-scheduling"
+	attachedSchedulingFlag   = "/spec/disks/" + temporaryAttachedDiskName + "/allowScheduling"
 )
 
 var errAttachedScheduling = errors.New("temporary V2 disk scheduling held; verify the sealed disk and current recovery capacity")
 
-func authorizeAttachedScheduling(getenv func(string) string) (string, string, error) {
+type attachedSchedulingProbe struct {
+	node, pending string
+}
+
+func attachedSchedulingMarker(marker, phase string) (string, string, bool) {
+	identity, found := strings.CutPrefix(marker, phase+":")
+	run, source, split := strings.Cut(identity, ":")
+	return run, source, found && split && validBenchmarkOwner(run, source)
+}
+
+func (p attachedSchedulingProbe) accepts(storage object) bool {
+	marker := text(storage, "metadata", "annotations", attachedSchedulingOwner)
+	if _, _, verified := attachedSchedulingMarker(marker, "verified"); verified {
+		return true
+	}
+	_, _, pending := attachedSchedulingMarker(marker, "pending")
+	return pending && marker == p.pending && text(storage, "metadata", "name") == p.node
+}
+
+func authorizeAttachedScheduling(getenv func(string) string, operation string) (string, string, error) {
 	selection := getenv("LONGHORN_V2_NODE")
 	confirmation := getenv("LONGHORN_V2_CONFIRM")
 	fields := strings.Split(confirmation, ":")
-	if getenv("LONGHORN_V2_OPERATION") != enableAttachedV2Capacity || getenv("LONGHORN_V2_DATABASE") != "" ||
+	if (operation != enableAttachedV2Capacity && operation != withdrawAttachedV2Capacity) ||
+		getenv("LONGHORN_V2_OPERATION") != operation || getenv("LONGHORN_V2_DATABASE") != "" ||
 		getenv("GITHUB_ACTOR") != "devantler" || attachedTemporaryPoolRole(selection) != "v1" ||
-		len(fields) != 4 || fields[0] != enableAttachedV2Capacity || fields[1] != selection ||
+		len(fields) != 4 || fields[0] != operation || fields[1] != selection ||
 		!validBenchmarkOwner(fields[2], fields[3]) || fields[2] == getenv("GITHUB_RUN_ID") {
 		return "", "", errAttachedScheduling
 	}
@@ -43,16 +65,67 @@ func (a temporaryV2Activation) enableAttachedCapacity(ctx context.Context, trans
 	if err != nil || record.Run != registrationRun || record.Source != registrationSource || value(receipt, "immutable") != true {
 		return false, errAttachedScheduling
 	}
+	readOwned := func(ctx context.Context) (object, reserveState, error) {
+		current, latest, err := a.c.readAttachedRegistration(ctx, selection, false)
+		if err != nil {
+			return nil, reserveUnproven, err
+		}
+		if benchmarkIdentity(current) != benchmarkIdentity(receipt) || latest != record || value(current, "immutable") != true {
+			return nil, reserveUnproven, errReadinessTerminal
+		}
+		node, err := a.c.get(ctx, "nodes.longhorn.io", "longhorn-system", record.Disk.Node, false)
+		if err != nil {
+			return nil, reserveUnproven, err
+		}
+		state := classifyAttachedRegistrationSpec(node, current, latest)
+		uuid := text(node, "status", "diskStatus", temporaryAttachedDiskName, "diskUUID")
+		if !state.sealed() || (uuid != "" && uuid != record.Disk.DiskUUID) {
+			return nil, reserveUnproven, errReadinessTerminal
+		}
+		return node, state, nil
+	}
+	read := func(ctx context.Context) (object, reserveState, error) {
+		node, state, err := readOwned(ctx)
+		if err != nil {
+			return nil, reserveUnproven, err
+		}
+		if text(node, "status", "diskStatus", "longhorn-v2", "instanceManagerName") != record.Disk.InstanceManager ||
+			text(node, "status", "diskStatus", temporaryAttachedDiskName, "diskUUID") != record.Disk.DiskUUID {
+			return nil, reserveUnproven, errReadinessTerminal
+		}
+		return node, state, nil
+	}
+	node, state, err := readOwned(ctx)
+	if err != nil {
+		return false, err
+	}
+	if state == reserveEnabled && !(attachedSchedulingProbe{}).accepts(node) {
+		marker := text(node, "metadata", "annotations", attachedSchedulingOwner)
+		run, source, pending := attachedSchedulingMarker(marker, "pending")
+		if !pending || sourceCurrent(ctx, a.c.run, a.source) != nil {
+			return false, errAttachedScheduling
+		}
+		previous, err := previousMigrationRun(ctx, a.c, run, source)
+		if err != nil || text(previous, "path") != ".github/workflows/prepare-longhorn-v2-node.yaml" {
+			return false, errAttachedScheduling
+		}
+		if err := a.holdAttachedScheduling(ctx, readOwned, marker); err != nil {
+			return false, err
+		}
+	}
+
 	qualified, err := a.observeRecoveryStorage(ctx, nil)
 	if err != nil || qualified.Activation.UID != record.ActivationUID || !slices.Contains(qualified.Disks, record.Disk) {
 		return false, errAttachedScheduling
 	}
-	snapshot := func(ctx context.Context) (inventory, error) {
+	snapshot := func(ctx context.Context, probe attachedSchedulingProbe) (inventory, error) {
 		if err := verifyBudgetSettings(ctx, a.c); err != nil {
 			return inventory{}, err
 		}
+		c := a.c
+		c.attachedSchedulingProbe = probe
 		s, err := waitForRecoveryRuntime(ctx, func(ctx context.Context) (inventory, error) {
-			return v2Environment(ctx, a.c, a.pools)
+			return v2Environment(ctx, c, a.pools)
 		})
 		if err != nil || s.attached[record.Disk.Node] != record.Disk {
 			return inventory{}, errAttachedScheduling
@@ -82,7 +155,7 @@ func (a temporaryV2Activation) enableAttachedCapacity(ctx context.Context, trans
 		}
 		return false, nil
 	}
-	s, err := snapshot(ctx)
+	s, err := snapshot(ctx, attachedSchedulingProbe{})
 	if err != nil {
 		return false, err
 	}
@@ -100,25 +173,7 @@ func (a temporaryV2Activation) enableAttachedCapacity(ctx context.Context, trans
 	if _, err := a.c.confirmAttachedV2Release(ctx, artifact); err != nil || sourceCurrent(ctx, a.c.run, a.source) != nil {
 		return false, errAttachedScheduling
 	}
-	read := func(ctx context.Context) (object, reserveState, error) {
-		current, latest, err := a.c.readAttachedRegistration(ctx, selection, false)
-		if err != nil {
-			return nil, reserveUnproven, err
-		}
-		if benchmarkIdentity(current) != benchmarkIdentity(receipt) || latest != record || value(current, "immutable") != true {
-			return nil, reserveUnproven, errReadinessTerminal
-		}
-		node, err := a.c.get(ctx, "nodes.longhorn.io", "longhorn-system", record.Disk.Node, false)
-		if err != nil {
-			return nil, reserveUnproven, err
-		}
-		state := classifyAttachedRegistration(node, current, latest)
-		if !state.sealed() || text(node, "status", "diskStatus", temporaryAttachedDiskName, "diskUUID") != record.Disk.DiskUUID {
-			return nil, reserveUnproven, errReadinessTerminal
-		}
-		return node, state, nil
-	}
-	node, state, err := read(ctx)
+	node, state, err = read(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -128,21 +183,22 @@ func (a temporaryV2Activation) enableAttachedCapacity(ctx context.Context, trans
 		return false, errAttachedScheduling
 	}
 	if state == reserveEnabled {
+		if !(attachedSchedulingProbe{}).accepts(node) {
+			return false, errAttachedScheduling
+		}
 		return readiness(ctx, s)
 	}
-	marker := a.owner + ":" + a.source
-	ownerPath := "/metadata/annotations/" + strings.ReplaceAll(attachedSchedulingOwner, "/", "~1")
-	path := "/spec/disks/" + temporaryAttachedDiskName + "/allowScheduling"
+	marker := "pending:" + a.owner + ":" + a.source
 	rollback := func(cause error) error {
-		return a.rollbackAttachedScheduling(ctx, read, marker, cause)
+		return a.rollbackAttachedScheduling(ctx, readOwned, marker, cause)
 	}
 	if err := a.c.patch(ctx, "nodes.longhorn.io", "longhorn-system", node,
-		object{"op": "test", "path": path, "value": false},
-		object{"op": "add", "path": ownerPath, "value": marker},
-		object{"op": "replace", "path": path, "value": true}); err != nil {
+		object{"op": "test", "path": attachedSchedulingFlag, "value": false},
+		object{"op": "add", "path": attachedSchedulingPath, "value": marker},
+		object{"op": "replace", "path": attachedSchedulingFlag, "value": true}); err != nil {
 		return false, rollback(err)
 	}
-	latest, err := snapshot(ctx)
+	latest, err := snapshot(ctx, attachedSchedulingProbe{node: record.Disk.Node, pending: marker})
 	if err != nil {
 		return false, rollback(err)
 	}
@@ -162,16 +218,31 @@ func (a temporaryV2Activation) enableAttachedCapacity(ctx context.Context, trans
 	if _, err := a.c.confirmAttachedV2Release(ctx, artifact); err != nil || sourceCurrent(ctx, a.c.run, a.source) != nil {
 		return false, rollback(errAttachedScheduling)
 	}
+	verified := "verified:" + a.owner + ":" + a.source
+	patchErr := a.c.patch(ctx, "nodes.longhorn.io", "longhorn-system", enabled,
+		object{"op": "test", "path": attachedSchedulingPath, "value": marker},
+		object{"op": "test", "path": attachedSchedulingFlag, "value": true},
+		object{"op": "replace", "path": attachedSchedulingPath, "value": verified})
+	completed, state, err := read(ctx)
+	if err != nil || state != reserveEnabled || text(completed, "metadata", "annotations", attachedSchedulingOwner) != verified {
+		return false, rollback(errors.Join(errAttachedScheduling, patchErr, err))
+	}
 	return liveFits, nil
 }
 
 func (a temporaryV2Activation) rollbackAttachedScheduling(ctx context.Context,
 	read func(context.Context) (object, reserveState, error), marker string, cause error) error {
+	if err := a.holdAttachedScheduling(ctx, read, marker); err != nil {
+		return errors.Join(cause, err, errors.New("scheduling rollback is unverified"))
+	}
+	return errors.Join(cause, errors.New("scheduling is disabled"))
+}
+
+func (a temporaryV2Activation) holdAttachedScheduling(ctx context.Context,
+	read func(context.Context) (object, reserveState, error), marker string) error {
 	undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), 75*time.Second)
 	defer cancel()
-	ownerPath := "/metadata/annotations/" + strings.ReplaceAll(attachedSchedulingOwner, "/", "~1")
-	path := "/spec/disks/" + temporaryAttachedDiskName + "/allowScheduling"
-	err := waitReadyWithin(undo, time.Minute, func(ctx context.Context) error {
+	return waitReadyWithin(undo, time.Minute, func(ctx context.Context) error {
 		current, state, err := read(ctx)
 		if err != nil || state == reserveHeld {
 			return err
@@ -180,9 +251,9 @@ func (a temporaryV2Activation) rollbackAttachedScheduling(ctx context.Context,
 			return errReadinessTerminal
 		}
 		if err := a.c.patch(ctx, "nodes.longhorn.io", "longhorn-system", current,
-			object{"op": "test", "path": ownerPath, "value": marker},
-			object{"op": "test", "path": path, "value": true},
-			object{"op": "replace", "path": path, "value": false}); err != nil {
+			object{"op": "test", "path": attachedSchedulingPath, "value": marker},
+			object{"op": "test", "path": attachedSchedulingFlag, "value": true},
+			object{"op": "replace", "path": attachedSchedulingFlag, "value": false}); err != nil {
 			return err
 		}
 		_, currentState, err := read(ctx)
@@ -191,10 +262,6 @@ func (a temporaryV2Activation) rollbackAttachedScheduling(ctx context.Context,
 		}
 		return nil
 	})
-	if err != nil {
-		return errors.Join(cause, err, errors.New("scheduling rollback is unverified"))
-	}
-	return errors.Join(cause, errors.New("scheduling is disabled"))
 }
 
 func projectAttachedScheduling(s inventory, selected string, all bool) (inventory, error) {

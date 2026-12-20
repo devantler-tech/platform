@@ -63,11 +63,16 @@ func TestAttachedDiskCandidateBindsHetznerVirtioWithoutHardwareIDs(t *testing.T)
 	for _, fault := range []string{"", "no bus path", "wrong transport", "different sysfs device", "bus prefix collision", "duplicate bus path"} {
 		t.Run(fault, func(t *testing.T) {
 			disks, systems, discovered := attachedDiskFixture()
-			disk := disks.Items[1].(*block.Disk).TypedSpec()
-			probe := discovered.Items[1].(*block.DiscoveredVolume).TypedSpec()
+			candidate, diskOK := disks.Items[1].(*block.Disk)
+			candidateProbe, probeOK := discovered.Items[1].(*block.DiscoveredVolume)
+			other, otherOK := disks.Items[2].(*block.Disk)
+			if !diskOK || !probeOK || !otherOK {
+				t.Fatal("unexpected attached disk fixture")
+			}
+			disk, probe := candidate.TypedSpec(), candidateProbe.TypedSpec()
 			disk.Serial, disk.WWID, disk.Transport, disk.BusPath = "", "", "virtio", bus
 			probe.DevicePath = "/sys/devices" + bus + "/block/sdb"
-			disks.Items[2].(*block.Disk).TypedSpec().Serial = ""
+			other.TypedSpec().Serial = ""
 			switch fault {
 			case "no bus path":
 				disk.BusPath = ""
@@ -78,7 +83,7 @@ func TestAttachedDiskCandidateBindsHetznerVirtioWithoutHardwareIDs(t *testing.T)
 			case "bus prefix collision":
 				probe.DevicePath = "/sys/devices" + bus + "1/block/sdb"
 			case "duplicate bus path":
-				disks.Items[2].(*block.Disk).TypedSpec().BusPath = bus
+				other.TypedSpec().BusPath = bus
 			}
 			got, err := qualifyAttachedDiskCandidate("1234", []string{"5678"}, 4<<30, disks, systems, discovered)
 			if fault == "" {

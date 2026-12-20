@@ -56,8 +56,8 @@ func main() {
 		_, _, authorization = authorizePreparedAttachedObservation(os.Getenv)
 	case registerAttachedV2Capacity:
 		_, authorization = authorizeAttachedRegistration(os.Getenv)
-	case enableAttachedV2Capacity:
-		_, _, authorization = authorizeAttachedScheduling(os.Getenv)
+	case enableAttachedV2Capacity, withdrawAttachedV2Capacity:
+		_, _, authorization = authorizeAttachedScheduling(os.Getenv, operation)
 	case temporaryReserveRegistrationOperation:
 		authorization = authorizeTemporaryReserveRegistration(os.Getenv)
 	case "benchmark-v1", "benchmark-v2":
@@ -1269,16 +1269,18 @@ func main() {
 			c:      client{run: execute, context: "admin@prod", inventoryPools: pools},
 			source: os.Getenv("GITHUB_SHA"), owner: os.Getenv("GITHUB_RUN_ID"), pools: pools,
 		}
-		if err := activation.registerAttachedCapacity(registering, nil, os.Getenv("HCLOUD_TOKEN"), target,
-			os.Getenv("LONGHORN_ATTACHED_DEVICE_DIGEST"), input); err != nil {
+		record, err := activation.registerAttachedCapacity(registering, nil, os.Getenv("HCLOUD_TOKEN"), target,
+			os.Getenv("LONGHORN_ATTACHED_DEVICE_DIGEST"), input)
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		fmt.Println("LONGHORN_V2_ATTACHED_CAPACITY=REGISTERED scheduling=DISABLED")
+		fmt.Printf("LONGHORN_V2_ATTACHED_CAPACITY=REGISTERED scheduling=DISABLED registrationRun=%s registrationSource=%s\n",
+			record.Run, record.Source)
 		return
 	}
-	if operation == enableAttachedV2Capacity {
-		registrationRun, registrationSource, err := authorizeAttachedScheduling(os.Getenv)
+	if operation == enableAttachedV2Capacity || operation == withdrawAttachedV2Capacity {
+		registrationRun, registrationSource, err := authorizeAttachedScheduling(os.Getenv, operation)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -1288,6 +1290,15 @@ func main() {
 		activation := temporaryV2Activation{
 			c:      client{run: execute, context: "admin@prod", inventoryPools: pools},
 			source: os.Getenv("GITHUB_SHA"), owner: os.Getenv("GITHUB_RUN_ID"), pools: pools,
+		}
+		if operation == withdrawAttachedV2Capacity {
+			if err := activation.withdrawAttachedCapacity(enabling, target, os.Getenv("LONGHORN_ATTACHED_DEVICE_DIGEST"),
+				registrationRun, registrationSource); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			fmt.Println("LONGHORN_V2_ATTACHED_CAPACITY=WITHDRAWN encryptedMedia=RETAINED")
+			return
 		}
 		fits, err := activation.enableAttachedCapacity(enabling, nil, os.Getenv("HCLOUD_TOKEN"), target,
 			os.Getenv("LONGHORN_ATTACHED_DEVICE_DIGEST"), registrationRun, registrationSource)
