@@ -80,8 +80,7 @@ func TestLoopbackSMTPReturnsOnlySanitizedDeliveryStatus(t *testing.T) {
 		return &smtp.SMTPError{Code: 451, EnhancedCode: smtp.EnhancedCode{4, 3, 0}, Message: "provider acceptance unavailable"}
 	})
 	err := sendFixtureMessage(client, fixtureMessage, fixtureRecipient)
-	reply := checkSMTPCode(t, err, 451)
-	if reply.Msg != "4.3.0 provider acceptance unavailable" {
+	if message := checkSMTPCode(t, err, 451); message != "4.3.0 provider acceptance unavailable" {
 		t.Fatal("SMTP did not preserve the provider's sanitized temporary outcome")
 	}
 }
@@ -128,11 +127,11 @@ func sendFixtureMessage(client *stdsmtp.Client, message string, recipients ...st
 	return errors.Join(writeErr, data.Close())
 }
 
-func checkSMTPCode(t *testing.T, err error, code int) *textproto.Error {
+func checkSMTPCode(t *testing.T, err error, code int) string {
 	t.Helper()
 	var response *textproto.Error
 	if !errors.As(err, &response) || response.Code != code {
 		t.Fatalf("SMTP reply did not have code %d: %v", code, err)
 	}
-	return response
+	return response.Msg
 }
