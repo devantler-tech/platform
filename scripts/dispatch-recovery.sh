@@ -63,7 +63,10 @@ if ! exists "$candidate" && { exists "$archive" || exists "$trust/archive.json" 
     [[ ${RECOVERY_ARCHIVE_READ_APPROVED:-} == yes ]] || refuse archive_read_approval_required
     result=$(bash "$root/acquire-recovery-archive.sh" "$trust" "$cutoff" "$runner" \
       "${RECOVERY_REQUEST_WORK:-$volatile}" "$generation" \
-      </dev/null 3>&- 4<&- 8>&-) || refuse archive_unavailable_or_unverified
+      </dev/null 3>&- 4<&- 8>&-) || {
+      if [[ "$result" == RECOVERY_ARCHIVE=INSUFFICIENT_STORAGE ]]; then refuse archive_storage_unavailable; fi
+      refuse archive_unavailable_or_unverified
+    }
     [[ "$result" == RECOVERY_ARCHIVE=VERIFIED ]] || refuse worker_receipt
   fi
   if ! private "$runner/archive" || ! private "$archive"; then refuse archive_unavailable_or_unverified; fi

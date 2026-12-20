@@ -10,6 +10,10 @@ fail() {
   printf '%s\n' RECOVERY_ARCHIVE=REFUSED >&3
   exit 1
 }
+storage_low() {
+  printf '%s\n' RECOVERY_ARCHIVE=INSUFFICIENT_STORAGE >&3
+  exit 1
+}
 trap fail ERR
 [[ $# == 5 && ${RECOVERY_ARCHIVE_READ_APPROVED:-} == yes ]] || fail
 trust=$1 cutoff=$2 runner=$3 volatile=$4 generation=$5
@@ -76,12 +80,39 @@ published="$cache/$generation"
 for dir in "$cache" "$partial" "$partial/candidate" "$partial/media" "$partial/media/blobs" "$partial/media/blobs/sha256"; do
   if [[ ! -e "$dir" && ! -L "$dir" ]]; then mkdir -- "$dir"; fi
   private "$dir" || fail
+  if [[ "$dir" == "$cache" ]]; then cache_device=$(stat -c '%d' -- "$dir"); fi
+  [[ $(stat -c '%d' -- "$dir") == "$cache_device" ]] || fail
 done
 [[ ! -e "$published" && ! -L "$published" ]] || fail
 if [[ -e "$partial/.incoming" || -L "$partial/.incoming" ]]; then
   [[ -f "$partial/.incoming" && ! -L "$partial/.incoming" && -O "$partial/.incoming" ]] || fail
   rm -- "$partial/.incoming"
 fi
+
+require_space() {
+  local required=$1 filesystem free_blocks block_size
+  filesystem=$(stat -f -c '%a %S' -- "$partial") || fail
+  read -r free_blocks block_size <<<"$filesystem" || fail
+  ((free_blocks * block_size >= required)) || storage_low
+}
+
+# This is a lower bound. Credit allocated bytes already on this filesystem.
+# The usual per-object version, range and digest checks still govern reuse.
+entries=$(jq -er '.objects|to_entries[]|[.key,.value.bytes]|@tsv' "$index") || fail
+minimum=0
+while IFS=$'\t' read -r path bytes; do
+  destination="$partial/$path"
+  occupied=0
+  if [[ -e "$destination" || -L "$destination" ]]; then
+    [[ -f "$destination" && ! -L "$destination" && -O "$destination" ]] || fail
+    allocation=$(stat -c '%d %h %b %B' -- "$destination") || fail
+    read -r device links blocks block_bytes <<<"$allocation" || fail
+    [[ "$device" == "$cache_device" && "$links" == 1 ]] || fail
+    occupied=$((blocks * block_bytes))
+  fi
+  if ((occupied < bytes)); then minimum=$((minimum + bytes - occupied)); fi
+done <<<"$entries"
+require_space "$minimum"
 
 bucket=$(jq -er '.bucket' "$index")
 owner=$(jq -er '.bucket_owner' "$index")
@@ -95,6 +126,10 @@ range_size=$((64 * 1024 * 1024))
 get_range() {
   local path=$1 version=$2 start=$3 length=$4 total=$5 response
   local end=$((start + length - 1))
+  local required=$length
+  # A large range coexists with the bytes appended to its destination.
+  if ((total > range_size)); then required=$((2 * length)); fi
+  require_space "$required"
   incoming="$partial/.incoming"
   response=$(recovery_archive_aws get-object \
     --bucket "$bucket" --expected-bucket-owner "$owner" --key "generations/$generation/$path" --version-id="$version" \

@@ -1260,7 +1260,14 @@ publishes the fully verified cache under `runner/archive/<digest>`.
 After a transport failure the runner reuses verified files and resumes
 large objects at the last complete 64 MiB range of the pinned version.
 Allow for those range requests and one additional range of disk space in
-the read approval. The runner checks the signed digest of the complete
+the read approval. Before assuming the archive reader role, the runner
+checks the minimum disk space required by the signed archive index,
+accounting for space already occupied by its partial cache. It also checks
+space before each range read. If a request returns
+`archive_storage_unavailable`, free or expand the archive filesystem and
+retry the same digest with the partial cache in place. Size the runner
+separately for the private registry, staged tools and restored data.
+The runner checks the signed digest of the complete
 object before using it. It discards the partial object if the digest
 differs so the next request can start that object again. A complete cache
 can serve subsequent requests while S3 is unavailable. The archive read

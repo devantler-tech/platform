@@ -40,7 +40,23 @@ sign_index() {
 sign_index
 cp -- "$root/scripts/tests/fixtures/recovery-archive/reader-aws" "$temp/bin/aws"
 cp -- "$root/scripts/tests/fixtures/recovery-archive/session.shlib" "$temp/bin/"
-chmod 700 "$temp/bin/aws"
+real_stat=$(command -v stat)
+printf '#!/usr/bin/env bash\nreal_stat=%q\n' "$real_stat" >"$temp/bin/stat"
+cat >>"$temp/bin/stat" <<'STAT'
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/../provider"
+if [[ $# == 5 && "$1" == -f && "$2" == -c && "$3" == '%a %S' && "$4" == -- ]]; then
+  if [[ -f "$fixture/limit-disk" ]]; then
+    cat -- "$fixture/limit-disk"
+    exit
+  fi
+  if [[ -f "$fixture/defer-disk-limit" ]]; then
+    mv -- "$fixture/defer-disk-limit" "$fixture/limit-disk"
+  fi
+fi
+exec "$real_stat" "$@"
+STAT
+chmod 700 "$temp/bin/aws" "$temp/bin/stat"
 pins="$temp/approved-tool-pins.json"
 jq -cjS '[.artifacts[] | select(.kind=="tool" and .name!="bash")|{key:.name,value:.sha256}]|from_entries' \
   "$candidate/platform-artifacts.json" >"$pins"
@@ -84,6 +100,10 @@ refuses archive_unavailable_or_unverified yes
 [[ ! -e "$temp/provider/reads" && ! -e "$temp/provider/sessions" ]]
 cp -- "$temp/accepted-index" "$trust/archive.json"
 sign_index
+printf '%s\n' '0 4096' >"$temp/provider/limit-disk"
+refuses archive_storage_unavailable yes
+[[ ! -e "$temp/provider/reads" && ! -e "$temp/provider/sessions" && ! -e "$runner/archive/$generation" ]]
+rm -- "$temp/provider/limit-disk"
 touch -- "$temp/provider/wrong-session-role"
 refuses archive_unavailable_or_unverified yes
 [[ ! -e "$temp/provider/reads" && $(wc -l <"$temp/provider/sessions") -eq 1 ]]
@@ -176,6 +196,11 @@ refuses archive_unavailable_or_unverified yes
 [[ $(stat -c '%s' "$range_copy") == "$range_bytes" && ! -e "$published" && ! -e "$partial/.incoming" ]]
 rm -- "$temp/provider/interrupt-range"
 printf '%s' 'torn' >>"$range_copy"
+printf '%s 1\n' "$((size - range_bytes))" >"$temp/provider/defer-disk-limit"
+refuses archive_storage_unavailable yes
+[[ $(stat -c '%s' "$range_copy") == "$range_bytes" && ! -e "$published" && ! -e "$partial/.incoming" ]]
+[[ $(wc -l <"$temp/provider/kopia-ranges") -eq 2 ]]
+rm -- "$temp/provider/limit-disk"
 touch "$temp/provider/wrong-range"
 refuses archive_unavailable_or_unverified yes
 [[ $(stat -c '%s' "$range_copy") == "$range_bytes" && ! -e "$published" && ! -e "$partial/.incoming" ]]
@@ -193,3 +218,4 @@ last_range="bytes=$range_bytes-$((size - 1))"
 cmp -s "$temp/provider/kopia-ranges" <(printf '%s\n' \
   "$first_range" "$last_range" "$last_range" "$last_range" "$first_range" "$last_range")
 printf '%s\n' 'Large archive retrieval reused a completed range, rejected a mismatched response and discarded a corrupt partial object.'
+printf '%s\n' 'Archive storage admission refused before AWS role assumption or a range read and preserved the completed range for retry.'
