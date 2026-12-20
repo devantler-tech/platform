@@ -380,6 +380,15 @@ input Secret, then call `resume` and check `ready`. The StatefulSet annotation
 preserves the approved owner and workload spec digest if an API response is
 interrupted.
 
+Dispatch **Maintain Agent Mail Credential** from main with `stage` and
+`stage-agent-mail`. The approval contains the account ID, predecessor ID,
+rotation ID, approved recipient fingerprint and current OpenBao version. The
+run takes custody of the staged replacement in OpenBao and resumes serving mail.
+Complete the signed host handoff and promotion before dispatching `retire` with
+`retire-agent-mail` and the promotion approval. Retirement verifies the current
+generation and its signed host receipt before it pauses mail. The dispatch
+approval carries only identifiers, version numbers and fingerprints.
+
 The protected operation records its run, source revision, rotation and resource
 identities in an immutable ConfigMap before pausing mail. If the run ends while
 its fence remains, dispatch **Maintain Agent Mail Credential** with `recover`
