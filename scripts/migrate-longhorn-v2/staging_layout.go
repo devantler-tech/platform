@@ -8,23 +8,45 @@ import (
 )
 
 const stagingRawDiskGiB = 144
+const preStagedEphemeralMaxGiB = 149
 const replacedStagingLayout = temporaryRecoveryGate("staged configuration after rollback to the standard layout")
 
 //go:embed staging-layout.yaml
 var stagingLayoutPatch string
+
+// The raw partition already occupies its extent before this reset.
+// The original relative maximum would subtract that reservation a second time.
+const preStagedEphemeralPatch = `apiVersion: v1alpha1
+kind: VolumeConfig
+name: EPHEMERAL
+provisioning:
+  diskSelector:
+    match: system_disk
+  minSize: 40GiB
+  maxSize: 149GiB
+  grow: false
+`
 
 func verifyStagingBudget(s inventory) error {
 	return verifyRawDiskBudget("", s, stagingRawDiskGiB)
 }
 
 func verifyStagingLayout(raw, ephemeral object) error {
-	return verifyRawDiskConfig(raw, ephemeral, stagingRawDiskGiB)
+	negativeMax := value(ephemeral, "spec", "provisioning", "partitionSpec", "negativeMaxSize") == true
+	return verifyStagingResetLayout(raw, ephemeral, !negativeMax)
+}
+
+func verifyStagingResetLayout(raw, ephemeral object, rawAlreadyPresent bool) error {
+	if rawAlreadyPresent {
+		return verifyRawDiskConfig(raw, ephemeral, stagingRawDiskGiB, preStagedEphemeralMaxGiB, false)
+	}
+	return verifyRawDiskConfig(raw, ephemeral, stagingRawDiskGiB, stagingRawDiskGiB+8, true)
 }
 
 // Only an owned, drained temporary worker with positive native absence can
 // request this patch. If a previous attempt already installed it, read it back
 // without applying again. Configuration alone does not authorize a reset.
-func (p temporaryPreparation) installStagingLayout(ctx context.Context, address string) error {
+func (p temporaryPreparation) installStagingLayout(ctx context.Context, address string, rawAlreadyPresent bool) error {
 	if !p.j.StagingLayout || p.j.Phase != "draining" {
 		return errInventory
 	}
@@ -32,10 +54,14 @@ func (p temporaryPreparation) installStagingLayout(ctx context.Context, address 
 	if err != nil {
 		return err
 	}
-	if verifyStagingLayout(raw, ephemeral) == nil {
+	if verifyStagingResetLayout(raw, ephemeral, rawAlreadyPresent) == nil {
 		return nil
 	}
-	if err = verifyDesiredLayout(raw, ephemeral); err != nil {
+	if rawAlreadyPresent {
+		if err = verifyStagingLayout(raw, ephemeral); err != nil {
+			return err
+		}
+	} else if err = verifyDesiredLayout(raw, ephemeral); err != nil {
 		return err
 	}
 	node, currentAddress, err := p.node(ctx, true)
@@ -46,21 +72,25 @@ func (p temporaryPreparation) installStagingLayout(ctx context.Context, address 
 	if err = p.checkOwner(ctx); err != nil {
 		return err
 	}
-	return p.applyStagingLayout(ctx, address)
+	return p.applyStagingLayout(ctx, address, rawAlreadyPresent)
 }
 
-func (p temporaryPreparation) applyStagingLayout(ctx context.Context, address string) error {
+func (p temporaryPreparation) applyStagingLayout(ctx context.Context, address string, rawAlreadyPresent bool) error {
+	patch := stagingLayoutPatch
+	if rawAlreadyPresent {
+		patch = preStagedEphemeralPatch
+	}
 	applyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, err := p.c.run(applyCtx, nil, "talosctl", "--nodes="+address, "patch", "machineconfig", "--mode=no-reboot", "--patch="+stagingLayoutPatch); err != nil {
+	if _, err := p.c.run(applyCtx, nil, "talosctl", "--nodes="+address, "patch", "machineconfig", "--mode=no-reboot", "--patch="+patch); err != nil {
 		return errors.New("the temporary worker layout change could not be confirmed")
 	}
 	return waitReadyWithin(ctx, time.Minute, func(ctx context.Context) error {
-		return p.verifyUnusedLayout(ctx, address)
+		return p.verifyUnusedLayout(ctx, address, rawAlreadyPresent)
 	})
 }
 
-func (p temporaryPreparation) verifyUnusedLayout(ctx context.Context, address string) error {
+func (p temporaryPreparation) verifyUnusedLayout(ctx context.Context, address string, rawAlreadyPresent bool) error {
 	if !p.staging {
 		return p.desiredLayout(ctx, address)
 	}
@@ -68,7 +98,7 @@ func (p temporaryPreparation) verifyUnusedLayout(ctx context.Context, address st
 	if err != nil {
 		return err
 	}
-	return verifyStagingLayout(raw, ephemeral)
+	return verifyStagingResetLayout(raw, ephemeral, rawAlreadyPresent)
 }
 
 func (p temporaryPreparation) verifyRecoveredLayout(ctx context.Context, address string) error {
@@ -117,5 +147,5 @@ func (p temporaryPreparation) restoreRebuiltStagingLayout(ctx context.Context, r
 	if err = p.checkOwner(ctx); err != nil {
 		return err
 	}
-	return p.applyStagingLayout(ctx, address)
+	return p.applyStagingLayout(ctx, address, false)
 }

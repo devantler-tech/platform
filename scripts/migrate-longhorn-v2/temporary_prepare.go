@@ -285,7 +285,7 @@ func (p *temporaryPreparation) beginUnused(ctx context.Context) error {
 		p.j.RetainedExtentDigest = receipt.retainedLayout.ExtentDigest
 		return p.claimRecord(ctx, p.j)
 	}
-	digest, err := p.observeUnused(ctx, false)
+	digest, _, err := p.observeUnused(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -319,10 +319,10 @@ func (p temporaryPreparation) unusedLayout(ctx context.Context, address string) 
 // observeUnused brackets complete native storage observations with current-source
 // and API identity checks, then commits the original encrypted partition and
 // cache-only parent directory evidence into the journal's digest.
-func (p temporaryPreparation) observeUnused(ctx context.Context, owned bool) (string, error) {
+func (p temporaryPreparation) observeUnused(ctx context.Context, owned bool) (string, bool, error) {
 	receipt, err := p.observeTemporaryStorage(ctx, owned, storageLayout)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	// The allocated original partition alone must cover the new 152 GiB
 	// reservation and 40 GiB root minimum, with 8 GiB for geometry overhead.
@@ -330,9 +330,9 @@ func (p temporaryPreparation) observeUnused(ctx context.Context, owned bool) (st
 	layout := receipt.BlockLayout
 	staged := p.preStaged && layout.RawPhase == "ready" && layout.RawSizeBytes == stagingRawDiskGiB<<30
 	if p.staging && !staged && layout.EphemeralSizeBytes < 200<<30 {
-		return "", errors.New("native storage cannot fit the reviewed staging layout")
+		return "", false, errors.New("native storage cannot fit the reviewed staging layout")
 	}
-	return temporaryStorageDigest(receipt), nil
+	return temporaryStorageDigest(receipt), staged, nil
 }
 
 func temporaryStorageDigest(receipt storageRootReceipt) string {
@@ -510,14 +510,15 @@ func (p *temporaryPreparation) resetUnused(ctx context.Context) error {
 			}
 			continue
 		}
-		if _, err = p.observeUnused(ctx, true); err != nil {
+		_, rawAlreadyPresent, err := p.observeUnused(ctx, true)
+		if err != nil {
 			return err
 		}
 		if p.staging && pass == 0 {
-			if err = p.installStagingLayout(ctx, address); err != nil {
+			if err = p.installStagingLayout(ctx, address, rawAlreadyPresent); err != nil {
 				return err
 			}
-		} else if err = p.verifyUnusedLayout(ctx, address); err != nil {
+		} else if err = p.verifyUnusedLayout(ctx, address, rawAlreadyPresent); err != nil {
 			return err
 		}
 	}
