@@ -949,10 +949,11 @@ actionlint .github/workflows/prepare-longhorn-v2-node.yaml
 zizmor --offline .github/workflows/prepare-longhorn-v2-node.yaml
 ```
 
-The Go checks make no cluster calls, but a clean module cache needs network access to the
-configured Go module proxy and checksum database. This includes the native admission proof's
-nested module at `testdata/retirement-fence-proof`; its committed `go.sum` is required. Populate
-both modules' dependencies before running in a network-restricted environment.
+The Go checks make no cluster calls. A clean cache needs network access to the
+configured Go module proxy and checksum database. Both native Longhorn admission
+proofs share `scripts/testdata/longhorn-admission`. Before running offline,
+populate dependencies for this test module and the root module. The retirement
+proof builds with a separate deadline before it evaluates decisions.
 
 The workflow's read-only test job runs on PRs and merge groups. Production credentials are
 restored only for a confirmed manual dispatch from main. Host configuration and provider
