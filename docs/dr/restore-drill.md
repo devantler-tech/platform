@@ -1,5 +1,20 @@
 # DR restore drill
 
+## Stage rebuild preflight
+
+Dispatch **Stage Rebuild Preflight** from protected `main`. The default
+`identity` mode obtains a short-lived R2 credential through GitHub workload
+identity and uses it to read the rehearsal prefix.
+
+Run `mode=infrastructure` once the Stage project inventory is clear. The
+workflow provisions one Talos control plane and three workers using the Stage
+environment. It installs the pinned Flux and storage controllers and verifies
+that each worker has a distinct, schedulable encrypted Longhorn V2 disk.
+The `stage-infrastructure` artifact records the source commit, cluster identity,
+and storage result after the workflow verifies that the Stage project is empty
+again. The application restore requires separate Stalwart, Umami, and WAL
+evidence.
+
 ## Dedicated Wedding credential bootstrap proof
 
 Dispatch **Verify Wedding Backup Bootstrap** from `main` with
