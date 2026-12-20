@@ -364,7 +364,10 @@ with its own projected identity and the verifier built from the reviewed
 revision. It checks the signed host receipt against the approved request and
 the exact pending credential. It uses the approved prior version for the
 conditional write and confirms the successor in OpenBao. The active record
-retains the verified receipt for subsequent retirement.
+retains the verified receipt for subsequent retirement. If the dispatch stops
+after OpenBao commits the write, submit the same approval and receipt in a new
+protected dispatch. It confirms the exact successor without creating another
+version.
 
 A protected retirement workflow must hold the production deployment lock while
 using `scripts/read-agent-mail-retirement.sh` to read the current generation.
