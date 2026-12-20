@@ -3,10 +3,12 @@ package preparation_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -16,19 +18,52 @@ func TestAgentMailRotationJobUsesFencedProductionStore(t *testing.T) {
 	sts := object(t, objects, "StatefulSet", "private-mail")
 	mapping(t, sts["metadata"])["uid"] = "01fb10a6-17cf-467d-8b2c-aacb31e1e6b7"
 	spec := mapping(t, mapping(t, mapping(t, sts["spec"])["template"])["spec"])
-	image := stringField(t, mapping(t, sequence(t, spec["initContainers"])[0]), "image")
-	input, err := json.Marshal(sts)
-	if err != nil {
-		t.Fatal(err)
+	configure := mapping(t, sequence(t, spec["initContainers"])[0])
+	image := stringField(t, configure, "image")
+	renderJob := func(t *testing.T, phase string) ([]byte, error) {
+		t.Helper()
+		payload, err := json.Marshal(sts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), filepath.Join(root(), "scripts/render-agent-mail-rotation-job.sh"),
+			phase, "24680", "0123456789abcdef0123456789abcdef", image, "email-data-encrypted-1x")
+		cmd.Stdin = bytes.NewReader(payload)
+		return cmd.Output()
+	}
+	const driftWriter = "drift-exercise-writer"
+	volumes := sequence(t, spec["volumes"])
+	if slices.ContainsFunc(volumes, func(value any) bool { return mapping(t, value)["name"] == driftWriter }) {
+		t.Run("refuse rotation while the drift writer is mounted", func(t *testing.T) {
+			for _, phase := range []string{"stage", "retire"} {
+				output, err := renderJob(t, phase)
+				var refusal *exec.ExitError
+				if len(output) != 0 || !errors.As(err, &refusal) || refusal.ExitCode() != 2 ||
+					!bytes.Contains(refusal.Stderr, []byte("AGENT_MAIL_ROTATION_JOB=UNVERIFIED")) {
+					t.Fatalf("%s must refuse the armed drift writer: %v", phase, err)
+				}
+			}
+		})
+		// Exercise the normal rotation contract on the same fixture after removing
+		// only the temporary writer, as the protected cleanup does.
+		without := func(entries []any, name string) []any {
+			return slices.DeleteFunc(entries, func(value any) bool { return mapping(t, value)["name"] == name })
+		}
+		spec["volumes"] = without(volumes, driftWriter)
+		configure["env"] = without(sequence(t, configure["env"]), "PLATFORM_MAIL_DRIFT_WRITER_UNTIL")
+		configure["volumeMounts"] = without(sequence(t, configure["volumeMounts"]), driftWriter)
+		for _, value := range sequence(t, spec["containers"]) {
+			container := mapping(t, value)
+			if mounts, ok := container["volumeMounts"].([]any); ok {
+				container["volumeMounts"] = without(mounts, driftWriter)
+			}
+		}
 	}
 	policy := mapping(t, object(t, objects, "CiliumNetworkPolicy", "agent-mail-rotation-isolated")["spec"])
 	selector := mapping(t, mapping(t, policy["endpointSelector"])["matchLabels"])
 	for _, phase := range []string{"stage", "retire"} {
 		t.Run(phase, func(t *testing.T) {
-			cmd := exec.CommandContext(t.Context(), filepath.Join(root(), "scripts/render-agent-mail-rotation-job.sh"),
-				phase, "24680", "0123456789abcdef0123456789abcdef", image, "email-data-encrypted-1x")
-			cmd.Stdin = bytes.NewReader(input)
-			output, err := cmd.Output()
+			output, err := renderJob(t, phase)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -102,22 +137,12 @@ func TestAgentMailRotationJobUsesFencedProductionStore(t *testing.T) {
 			}},
 		}
 		projected["sources"] = append(sources, map[string]any{"configMap": proof})
-		renderJob := func() ([]byte, error) {
-			payload, err := json.Marshal(sts)
-			if err != nil {
-				t.Fatal(err)
-			}
-			cmd := exec.CommandContext(t.Context(), filepath.Join(root(), "scripts/render-agent-mail-rotation-job.sh"),
-				"stage", "24680", "0123456789abcdef0123456789abcdef", image, "email-data-encrypted-1x")
-			cmd.Stdin = bytes.NewReader(payload)
-			return cmd.Output()
-		}
-		output, err := renderJob()
+		output, err := renderJob(t, "stage")
 		if err != nil || len(output) == 0 || bytes.Contains(output, []byte(proofName)) {
 			t.Fatal("the job must render without mounting the serving calendar proof")
 		}
 		proof["name"] = "unreviewed-configuration"
-		output, err = renderJob()
+		output, err = renderJob(t, "stage")
 		if err == nil || len(output) != 0 {
 			t.Fatal("the renderer admitted an unreviewed ConfigMap")
 		}
