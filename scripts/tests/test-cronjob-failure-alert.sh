@@ -3,8 +3,9 @@
 #
 # Replays consecutive failures, a single absorbed failure, a stalled loop, a
 # missing CronJob, a suspended CronJob and every API failure against a stubbed
-# Kubernetes API and delivery, under both bash and POSIX sh, so the fire, each
-# quiet verdict and each silent-zero guard are pinned by behaviour.
+# Kubernetes API, under both bash and POSIX sh, so the fire, each quiet verdict
+# and each silent-zero guard are pinned by behaviour. A finding fails the Job
+# and posts nothing (#4683).
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -19,8 +20,6 @@ readonly kustomization="${bundle_dir}/kustomization.yaml"
 readonly hetzner_kustomization="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/kustomization.yaml"
 readonly alerting_doc="${root_dir}/docs/dr/alerting.md"
 readonly documented_manifest='bases/components/coroot-cronjob-failure-alert/cron-job-cronjob-failure-alert.yaml'
-readonly real_webhook='https://hooks.test.invalid/delivery-target'
-readonly placeholder_webhook='https://example.invalid/no-slack-configured'
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -44,8 +43,8 @@ env_value() { yq eval "${container_path}.env[] | select(.name == \"$1\") | .valu
 [ "$(yq eval '.metadata.namespace' "$role")" = umami ] || fail 'Role must be namespaced to umami'
 [ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .verbs[]] | join(",")' "$role")" = get ] ||
   fail 'the CronJob grant must be get only'
-[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$role")" = umami-provision-tenants ] ||
-  fail 'the CronJob grant must name only the watched CronJob'
+[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$role")" = umami-provision-tenants,umami-retention ] ||
+  fail 'the CronJob grant must name only the watched CronJobs'
 [ "$(yq eval '[.rules[] | select(.resources[] == "jobs") | .verbs[]] | join(",")' "$role")" = list ] ||
   fail 'the Job grant must be list only'
 [ "$(yq eval '[.rules[].resources[]] | sort | join(",")' "$role")" = cronjobs,jobs ] ||
@@ -55,10 +54,14 @@ env_value() { yq eval "${container_path}.env[] | select(.name == \"$1\") | .valu
 [ "$(yq eval '.subjects | length' "$binding")" = 1 ] || fail 'binding must have exactly one subject'
 [ "$(yq eval '.subjects[0].namespace + "/" + .subjects[0].name' "$binding")" = observability/cronjob-failure-alert ] ||
   fail 'binding must grant only the detector ServiceAccount'
-pass 'RBAC is get on the one watched CronJob and list on Jobs in umami'
+pass 'RBAC is get on the watched CronJobs and list on Jobs in umami'
 
-[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 observability/velero-backup-result-alert:1:93600' ] ||
-  fail 'watch list must include the Umami and Kubescape reconcile loops, the stranded-node sensor, the mail drift check and the Velero backup result check'
+# velero-backup-result-alert and cnpg-backup-alert fail their own Job on a
+# finding, and the platform alert publisher reads those CronJobs' last run and
+# staleness directly, so a watch here would open a second issue for the same
+# incident (#4683).
+[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 umami/umami-retention:1:93600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 customer-identity/customer-identity-setup:2:3600' ] ||
+  fail 'watch list must be the Umami reconcile and retention loops, the Kubescape loop, the stranded-node sensor, the mail drift check and the ZITADEL setup, and not the Velero or CNPG backup checks'
 [ "$(yq eval '.metadata.namespace' "$kubescape_role")" = kubescape ] || fail 'Kubescape Role must be namespaced to kubescape'
 [ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$kubescape_role")" = kubescape-hostdata-cleanup ] ||
   fail 'the Kubescape CronJob grant must name only the host-data cleanup'
@@ -74,8 +77,8 @@ observability_role="${bundle_dir}/role-cronjob-failure-alert-observability.yaml"
 observability_binding="${bundle_dir}/role-binding-cronjob-failure-alert-observability.yaml"
 [ "$(yq eval '.metadata.namespace' "$observability_role")" = observability ] ||
   fail 'observability Role must be namespaced to observability'
-[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$observability_role")" = stranded-autoscaler-node-alerter,velero-backup-result-alert ] ||
-  fail 'the observability CronJob grant must name only the stranded-node sensor and the Velero backup result check'
+[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$observability_role")" = stranded-autoscaler-node-alerter ] ||
+  fail 'the observability CronJob grant must name only the stranded-node sensor'
 [ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .verbs[]] | join(",")' "$observability_role")" = get ] ||
   fail 'the observability CronJob grant must be get only'
 [ "$(yq eval '[.rules[] | select(.resources[] == "jobs") | .verbs[]] | join(",")' "$observability_role")" = list ] ||
@@ -102,13 +105,32 @@ mail_binding="${mail_dir}/role-binding-cronjob-failure-alert.yaml"
   fail 'mail binding must grant only the detector ServiceAccount'
 pass 'the mail drift check has the same narrow read-only alert grant'
 
+# The ZITADEL setup grant is owned by its app, like the mail one.
+identity_dir="${root_dir}/k8s/bases/apps/customer-identity"
+identity_role="${identity_dir}/role-cronjob-failure-alert.yaml"
+identity_binding="${identity_dir}/role-binding-cronjob-failure-alert.yaml"
+[ "$(yq eval '.metadata.namespace + "/" + .metadata.name' "$identity_role")" = customer-identity/cronjob-failure-alert ] ||
+  fail 'ZITADEL setup Role must be namespaced to customer-identity'
+[ "$(yq eval -o=json -I=0 '.rules' "$identity_role")" = '[{"apiGroups":["batch"],"resources":["cronjobs"],"resourceNames":["customer-identity-setup"],"verbs":["get"]},{"apiGroups":["batch"],"resources":["jobs"],"verbs":["list"]}]' ] ||
+  fail 'the ZITADEL setup grant must be get on the setup CronJob and list on Jobs'
+[ "$(yq eval '.metadata.namespace + "/" + .roleRef.kind + "/" + .roleRef.name' "$identity_binding")" = customer-identity/Role/cronjob-failure-alert ] ||
+  fail 'ZITADEL setup binding must reference the namespaced Role'
+[ "$(yq eval '[.subjects[] | .kind + "/" + .namespace + "/" + .name] | join(",")' "$identity_binding")" = ServiceAccount/observability/cronjob-failure-alert ] ||
+  fail 'ZITADEL setup binding must grant only the detector ServiceAccount'
+pass 'the ZITADEL setup has the same narrow read-only alert grant'
+
 # Every watched namespace must carry its own grant, or the check fails at 403.
 for target in $(env_value WATCH); do
   target=${target%%:*}
   ns=${target%%/*}
-  if [ "$ns" = private-mail ]; then
+  app_dir=
+  case "$ns" in
+    private-mail) app_dir=$mail_dir ;;
+    customer-identity) app_dir=$identity_dir ;;
+  esac
+  if [ -n "$app_dir" ]; then
     for resource in role role-binding; do
-      grep -Fqx "  - ${resource}-cronjob-failure-alert.yaml" "${mail_dir}/kustomization.yaml" ||
+      grep -Fqx "  - ${resource}-cronjob-failure-alert.yaml" "${app_dir}/kustomization.yaml" ||
         fail "watched namespace ${ns} has no ${resource} in its app"
     done
     continue
@@ -118,10 +140,13 @@ for target in $(env_value WATCH); do
   grep -Fq "role-binding-cronjob-failure-alert-${ns}.yaml" "$kustomization" ||
     fail "watched namespace ${ns} has no RoleBinding in the component"
 done
-for resource in service-account secret cron-job; do
+for resource in service-account cron-job; do
   grep -Fq "${resource}-cronjob-failure-alert.yaml" "$kustomization" ||
     fail "$resource manifest is missing from the component"
 done
+if grep -Fq secret- "$kustomization" || [ -e "${bundle_dir}/secret-cronjob-failure-alert.yaml" ]; then
+  fail "the detector must not ship a chat webhook Secret (#4683)"
+fi
 grep -Fq '../../../../bases/components/coroot-cronjob-failure-alert' "$hetzner_kustomization" ||
   fail 'the Hetzner composition must enable the alert'
 pass 'the watched namespaces and the component composition agree'
@@ -129,16 +154,17 @@ pass 'the watched namespaces and the component composition agree'
 grep -Fq "\`${documented_manifest}\`" "$alerting_doc" || fail 'the alerting runbook does not point at the manifest'
 [ "$(yq eval '.metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"]' "$manifest")" = disabled ] ||
   fail 'CronJob must disable Flux substitution for its shell variables'
-[ "$(yq eval "${pod_path}.volumes[] | select(.name == \"webhook\") | .secret.defaultMode" "$manifest")" = 288 ] ||
-  fail 'webhook Secret mode must be 0440'
-if grep -q secretKeyRef <<<"$(yq eval "${container_path}.env" "$manifest")"; then
-  fail 'webhook must not be exposed through an environment variable'
+if [ "$(yq eval "[${pod_path}.volumes[] | select(.secret != null)] | length" "$manifest")" != 0 ]; then
+  fail 'the detector must mount no Secret: it reports through its Job result (#4683)'
 fi
-if grep -Eq 'curl.*"\$\{?WEBHOOK_URL\}?"' <<<"$script_body"; then
-  fail 'webhook URL must not appear in curl argv'
+if grep -Eiq 'webhook|slack|--config -|--data @|payload' <<<"$script_body"; then
+  fail 'the detector must not post to a chat webhook (#4683)'
 fi
-grep -Fq -- '--config -' <<<"$script_body" || fail 'webhook delivery must read its URL from stdin config'
-pass 'webhook is mounted 0440 and never exposed in argv or environment'
+grep -Fq 'echo "ALERT_STATE=firing"' <<<"$script_body" ||
+  fail 'a finding must print the fixed ALERT_STATE=firing line'
+[ "$(yq eval '.spec.jobTemplate.spec.backoffLimit' "$manifest")" = 0 ] ||
+  fail 'a finding must fail the Job on its first run, not be retried away'
+pass 'the detector reports through its Job result, with no webhook Secret or delivery'
 
 # Feature flag: the detector is active (a manual run was validated against prod in platform#4035).
 [ "$(yq eval '.spec.suspend' "$manifest")" = false ] || fail 'the detector must be active (validated against prod in platform#4035)'
@@ -170,16 +196,17 @@ cronjob() { # created-seconds-ago [suspend]
 }
 
 setup_scenario() {
-  local name=$1 webhook=${2:-$real_webhook}
+  local name=$1
   local dir="${work_root}/${name}"
-  mkdir -p "${dir}/bin" "${dir}/sa" "${dir}/webhook" "${dir}/tmp"
+  mkdir -p "${dir}/bin" "${dir}/sa" "${dir}/tmp"
   printf fake-ca >"${dir}/sa/ca.crt"
   printf fake-token >"${dir}/sa/token"
-  printf '%s' "$webhook" >"${dir}/webhook/url"
   printf 200 >"${dir}/cronjob.code"
   cronjob 8640000 >"${dir}/cronjob.body"
   printf 200 >"${dir}/jobs.code"
   printf '' | job_list >"${dir}/jobs.body"
+  # Serves the Kubernetes API reads. Any other request is a delivery attempt,
+  # which the detector must never make.
   cat >"${dir}/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 set -uo pipefail
@@ -191,21 +218,26 @@ for arg in "$@"; do
   case "$arg" in https://kubernetes.default.svc/*) url=$arg ;; esac
   prev=$arg
 done
-if [ -n "$out" ]; then
+if [ -n "$out" ] && [ -n "$url" ]; then
   case "$url" in
     */apis/batch/v1/namespaces/umami/cronjobs/umami-provision-tenants) key=cronjob ;;
     */apis/batch/v1/namespaces/umami/jobs) key=jobs ;;
-    */apis/batch/v1/namespaces/kubescape/cronjobs/kubescape-hostdata-cleanup) key=cronjob ;;
-    */apis/batch/v1/namespaces/kubescape/jobs) key=jobs ;;
+    */apis/batch/v1/namespaces/kubescape/cronjobs/kubescape-hostdata-cleanup)
+      key=cronjob
+      [ -f "${dir}/ks-cronjob.code" ] && key=ks-cronjob
+      ;;
+    */apis/batch/v1/namespaces/kubescape/jobs)
+      key=jobs
+      [ -f "${dir}/ks-jobs.code" ] && key=ks-jobs
+      ;;
     *) printf '%s\n' "unexpected URL $url" >>"${dir}/unexpected.log"; exit 93 ;;
   esac
   cp "${dir}/${key}.body" "$out"
   cat "${dir}/${key}.code"
   exit 0
 fi
-cat >"${dir}/curl-stdin.log"
 printf delivered >"${dir}/delivered"
-exit "${STUB_DELIVERY_EXIT:-0}"
+exit 0
 STUB
   chmod +x "${dir}/bin/curl"
   printf '%s' "$dir"
@@ -215,7 +247,7 @@ shells=(bash sh)
 run_scenario() { # dir [shell]
   local dir=$1 shell=${2:-bash}
   local patched="${dir}/script.sh"
-  rm -f "${dir}/delivered" "${dir}/tmp/payload.json"
+  rm -f "${dir}/delivered"
   {
     printf 'export NOW_EPOCH=%s\n' "${NOW_OVERRIDE:-$now_epoch}"
     printf 'export WATCH=%q\n' "${WATCH_OVERRIDE:-umami/umami-provision-tenants}"
@@ -225,25 +257,29 @@ run_scenario() { # dir [shell]
     # shellcheck disable=SC2016
     printf '%s\n' "$script_body" |
       sed -e 's#^\( *\)SA=/var/run/secrets/kubernetes.io/serviceaccount$#\1SA="$SA_OVERRIDE"#' \
-        -e 's#/tmp/#'"${dir}"'/tmp/#g' \
-        -e 's#/etc/cronjob-failure-alert/url#'"${dir}"'/webhook/url#g'
+        -e 's#/tmp/#'"${dir}"'/tmp/#g'
   } >"$patched"
   # shellcheck disable=SC2016 # a literal string the harness wrote
   grep -q 'SA="$SA_OVERRIDE"' "$patched" || fail 'the harness did not redirect the ServiceAccount mount'
-  PATH="${dir}/bin:${PATH}" SCENARIO_DIR="$dir" STUB_DELIVERY_EXIT="${STUB_DELIVERY_EXIT:-0}" \
+  PATH="${dir}/bin:${PATH}" SCENARIO_DIR="$dir" \
     "$shell" "$patched" >"${dir}/stdout" 2>"${dir}/stderr"
 }
 
-expect_alert() { # dir label needle...
+# A finding fails the Job with the fixed firing line, which the platform alert
+# publisher reads from the CronJob's last run. Nothing is posted anywhere.
+expect_firing() { # dir label needle...
   local dir=$1 label=$2 shell
   shift 2
   for shell in "${shells[@]}"; do
-    run_scenario "$dir" "$shell" || fail "${label} [${shell}] exited non-zero: $(cat "${dir}/stderr")"
-    [ -f "${dir}/delivered" ] || fail "${label} [${shell}] produced no alert: $(cat "${dir}/stdout")"
-    local payload needle
-    payload="$(jq -r .text "${dir}/tmp/payload.json")"
+    if run_scenario "$dir" "$shell"; then
+      fail "${label} [${shell}] exited zero, so the publisher would read it as healthy: $(cat "${dir}/stdout")"
+    fi
+    grep -Fxq 'ALERT_STATE=firing' "${dir}/stdout" ||
+      fail "${label} [${shell}] did not print ALERT_STATE=firing: $(cat "${dir}/stderr")"
+    [ ! -f "${dir}/delivered" ] || fail "${label} [${shell}] attempted a webhook delivery"
+    local needle
     for needle in "$@"; do
-      grep -Fq -- "$needle" <<<"$payload" || fail "${label} [${shell}] alert does not name '${needle}'"
+      grep -Fq -- "$needle" "${dir}/stdout" || fail "${label} [${shell}] the Job log does not name '${needle}'"
     done
   done
   pass "$label"
@@ -252,7 +288,8 @@ expect_quiet() { # dir label stdout-needle
   local dir=$1 label=$2 needle=$3 shell
   for shell in "${shells[@]}"; do
     run_scenario "$dir" "$shell" || fail "${label} [${shell}] exited non-zero: $(cat "${dir}/stderr")"
-    [ ! -f "${dir}/delivered" ] || fail "${label} [${shell}] alerted"
+    if grep -Fq 'ALERT_STATE=' "${dir}/stdout"; then fail "${label} [${shell}] reported a finding"; fi
+    [ ! -f "${dir}/delivered" ] || fail "${label} [${shell}] attempted a webhook delivery"
     grep -Fq -- "$needle" "${dir}/stdout" || fail "${label} [${shell}] did not report '${needle}': $(cat "${dir}/stdout")"
   done
   pass "$label"
@@ -261,8 +298,27 @@ expect_error() { # dir label stderr-needle
   local dir=$1 label=$2 needle=$3 shell
   for shell in "${shells[@]}"; do
     if run_scenario "$dir" "$shell"; then fail "${label} [${shell}] reported success"; fi
-    [ ! -f "${dir}/delivered" ] || fail "${label} [${shell}] alerted instead of failing"
+    if grep -Fq 'ALERT_STATE=' "${dir}/stdout"; then fail "${label} [${shell}] reported a finding instead of failing"; fi
+    [ ! -f "${dir}/delivered" ] || fail "${label} [${shell}] attempted a webhook delivery"
     grep -Fq -- "$needle" "${dir}/stderr" || fail "${label} [${shell}] did not report '${needle}': $(cat "${dir}/stderr")"
+  done
+  pass "$label"
+}
+# An unreadable target is a finding like any other, so the run fails with the
+# firing line; its read error is also written to stderr.
+expect_alert_and_error() { # dir label stderr-needle log-needle...
+  local dir=$1 label=$2 err=$3 shell
+  shift 3
+  for shell in "${shells[@]}"; do
+    if run_scenario "$dir" "$shell"; then fail "${label} [${shell}] reported success"; fi
+    grep -Fxq 'ALERT_STATE=firing' "${dir}/stdout" ||
+      fail "${label} [${shell}] did not print ALERT_STATE=firing: $(cat "${dir}/stderr")"
+    [ ! -f "${dir}/delivered" ] || fail "${label} [${shell}] attempted a webhook delivery"
+    grep -Fq -- "$err" "${dir}/stderr" || fail "${label} [${shell}] did not report '${err}': $(cat "${dir}/stderr")"
+    local needle
+    for needle in "$@"; do
+      grep -Fq -- "$needle" "${dir}/stdout" || fail "${label} [${shell}] the Job log does not name '${needle}'"
+    done
   done
   pass "$label"
 }
@@ -274,14 +330,14 @@ dir="$(setup_scenario consecutive)"
   job run-3 Failed 960
   job run-2 Complete 1860
 } | job_list >"${dir}/jobs.body"
-expect_alert "$dir" 'two consecutive failed runs alert, naming the target and both runs' \
+expect_firing "$dir" 'two consecutive failed runs alert, naming the target and both runs' \
   'umami/umami-provision-tenants' 'the last 2 runs all failed' run-4 run-3 BackoffLimitExceeded
-grep -Fq 'run-2' "${dir}/tmp/payload.json" && fail 'a run outside the failure window was named'
+grep -Fq 'run-2' "${dir}/stdout" && fail 'a run outside the failure window was named'
 
 dir="$(setup_scenario kubescape-single-failure)"
 job cleanup-failed Failed 60 kubescape-hostdata-cleanup | job_list >"${dir}/jobs.body"
 WATCH_OVERRIDE='kubescape/kubescape-hostdata-cleanup:1:93600' \
-  expect_alert "$dir" 'the daily Kubescape cleanup alerts on its first failed run' \
+  expect_firing "$dir" 'the daily Kubescape cleanup alerts on its first failed run' \
   'kubescape/kubescape-hostdata-cleanup' 'the last 1 runs all failed' cleanup-failed
 
 # Ordering is by schedule time, not list order: the same runs listed oldest
@@ -292,7 +348,7 @@ dir="$(setup_scenario list-order)"
   job run-3 Failed 960
   job run-4 Failed 60
 } | job_list >"${dir}/jobs.body"
-expect_alert "$dir" 'the verdict does not depend on list order' run-4 run-3
+expect_firing "$dir" 'the verdict does not depend on list order' run-4 run-3
 
 # Control arm: the loop absorbs one failure by design (the weekly credential
 # rotation). A single failure followed by success stays quiet ...
@@ -317,7 +373,7 @@ dir="$(setup_scenario running)"
   job run-2 Failed 960
   job run-1 Failed 1860
 } | job_list >"${dir}/jobs.body"
-expect_alert "$dir" 'an in-flight run neither counts nor hides the streak' run-2 run-1
+expect_firing "$dir" 'an in-flight run neither counts nor hides the streak' run-2 run-1
 # Another CronJob's failures in the same namespace are not this loop's. They are
 # the NEWEST runs here, so an owner filter that stopped matching would alert.
 dir="$(setup_scenario foreign)"
@@ -341,33 +397,45 @@ THRESHOLD_OVERRIDE=3 expect_quiet "$dir" 'fewer failures than the threshold stay
   job run-2 Failed 960
   job run-1 Failed 1860
 } | job_list >"${dir}/jobs.body"
-THRESHOLD_OVERRIDE=3 expect_alert "$dir" 'exactly the threshold of failures alerts' 'the last 3 runs all failed'
+THRESHOLD_OVERRIDE=3 expect_firing "$dir" 'exactly the threshold of failures alerts' 'the last 3 runs all failed'
 
 # Silence is not health: no run finishing within STALE_SECONDS alerts.
 dir="$(setup_scenario stalled)"
 { job run-1 Complete 7200; } | job_list >"${dir}/jobs.body"
-expect_alert "$dir" 'a loop with no finished run for over an hour alerts' 'no run has finished for more than 3600s' run-1
+expect_firing "$dir" 'a loop with no finished run for over an hour alerts' 'no run has finished for more than 3600s' run-1
 dir="$(setup_scenario never-ran)"
-expect_alert "$dir" 'an old CronJob with no finished run at all alerts' 'no retained run has finished'
+expect_firing "$dir" 'an old CronJob with no finished run at all alerts' 'no retained run has finished'
 dir="$(setup_scenario fresh)"
 cronjob 600 >"${dir}/cronjob.body"
 expect_quiet "$dir" 'a brand-new CronJob gets one stale window before alerting' 'younger than 3600s'
 dir="$(setup_scenario missing)"
 printf 404 >"${dir}/cronjob.code"
 printf '{"kind":"Status"}' >"${dir}/cronjob.body"
-expect_alert "$dir" 'a watched CronJob that no longer exists alerts' 'the watched CronJob does not exist'
+expect_firing "$dir" 'a watched CronJob that no longer exists alerts' 'the watched CronJob does not exist'
 dir="$(setup_scenario suspended)"
 cronjob 8640000 true >"${dir}/cronjob.body"
 # A suspension stops the reconcile loop, so it is judged by the same staleness rule as any stall.
-expect_alert "$dir" 'a suspended CronJob with no recent run alerts like any stalled loop' 'no retained run has finished'
+expect_firing "$dir" 'a suspended CronJob with no recent run alerts like any stalled loop' 'no retained run has finished'
 
 # Silent-zero guards: a broken read fails the Job instead of reporting health.
 dir="$(setup_scenario cronjob-403)"
 printf 403 >"${dir}/cronjob.code"
-expect_error "$dir" 'a forbidden CronJob read fails loudly' 'HTTP 403 reading CronJob'
+expect_alert_and_error "$dir" 'a forbidden CronJob read is alerted, then fails the run' 'HTTP 403 reading CronJob' \
+  'umami/umami-provision-tenants' 'cannot read this CronJob (HTTP 403)'
 dir="$(setup_scenario jobs-403)"
 printf 403 >"${dir}/jobs.code"
-expect_error "$dir" 'a forbidden Job list fails loudly' 'HTTP 403 listing Jobs'
+expect_alert_and_error "$dir" 'a forbidden Job list is alerted, then fails the run' 'HTTP 403 listing Jobs' \
+  'umami/umami-provision-tenants' 'cannot list its Jobs (HTTP 403)'
+# One unreadable target must not drop another target's finding from the digest.
+dir="$(setup_scenario one-forbidden-one-failing)"
+printf 403 >"${dir}/cronjob.code"
+printf 200 >"${dir}/ks-cronjob.code"
+cronjob 8640000 >"${dir}/ks-cronjob.body"
+printf 200 >"${dir}/ks-jobs.code"
+job cleanup-failed Failed 60 kubescape-hostdata-cleanup | job_list >"${dir}/ks-jobs.body"
+WATCH_OVERRIDE='umami/umami-provision-tenants kubescape/kubescape-hostdata-cleanup:1:93600' \
+  expect_alert_and_error "$dir" "an unreadable target keeps another target's finding in the digest" 'HTTP 403 reading CronJob' \
+  'cannot read this CronJob (HTTP 403)' 'kubescape/kubescape-hostdata-cleanup' 'the last 1 runs all failed' cleanup-failed
 dir="$(setup_scenario jobs-shape)"
 printf '{"kind":"JobList","items":{}}' >"${dir}/jobs.body"
 expect_error "$dir" 'a malformed Job list fails loudly' 'unexpected Job-list response shape'
@@ -388,29 +456,5 @@ WATCH_OVERRIDE='umami/umami-provision-tenants:2:9999999999999999999' \
 dir="$(setup_scenario unobservable-threshold)"
 WATCH_OVERRIDE='umami/umami-provision-tenants:4:3600' \
   expect_error "$dir" 'a threshold above the retained failed runs is refused' 'exceeds its failedJobsHistoryLimit 3'
-
-# Delivery: the placeholder host never delivers; a failed delivery fails the Job.
-dir="$(setup_scenario placeholder "$placeholder_webhook")"
-{
-  job run-2 Failed 60
-  job run-1 Failed 960
-} | job_list >"${dir}/jobs.body"
-for shell in "${shells[@]}"; do
-  run_scenario "$dir" "$shell" || fail "placeholder [${shell}] exited non-zero"
-  [ ! -f "${dir}/delivered" ] || fail "placeholder [${shell}] delivered"
-  grep -Fq 'No Slack webhook configured' "${dir}/stdout" || fail "placeholder [${shell}] did not say so"
-done
-pass 'the placeholder webhook is never delivered to'
-dir="$(setup_scenario delivery-fails)"
-{
-  job run-2 Failed 60
-  job run-1 Failed 960
-} | job_list >"${dir}/jobs.body"
-for shell in "${shells[@]}"; do
-  if STUB_DELIVERY_EXIT=22 run_scenario "$dir" "$shell"; then fail "failed delivery [${shell}] reported success"; fi
-done
-grep -Fq "url = ${real_webhook}" "${dir}/curl-stdin.log" || fail 'the webhook URL was not passed on stdin'
-if grep -Fq "$real_webhook" "${dir}/curl-argv.log"; then fail 'the webhook URL reached curl argv'; fi
-pass 'a failed delivery fails the Job, and the URL never reaches argv'
 
 printf 'PASS: cronjob-failure-alert fires on consecutive failures and stalls, absorbs a single failure, and never reports a silent zero\n'
