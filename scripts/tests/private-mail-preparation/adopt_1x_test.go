@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	servingOverlay = "k8s/providers/hetzner/infrastructure/stalwart/server"
-	overlay1x      = "k8s/providers/hetzner/infrastructure/stalwart"
-	image1x        = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:"
+	servingOverlay          = "k8s/providers/hetzner/infrastructure/stalwart/server"
+	overlay1x               = "k8s/providers/hetzner/infrastructure/stalwart"
+	image1x                 = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:"
+	bookkeeperEnrollmentArg = "--bookkeeper-sandbox-enrollment-dir=/var/lib/stalwart/bookkeeper-sandbox-enrollment"
 )
 
 func mailPod(t *testing.T, objects []map[string]any) map[string]any {
@@ -58,7 +59,8 @@ func TestThe1xOverlayServesTheMigratedStoreAlone(t *testing.T) {
 		t.Errorf("the Pod mounts %v", claims)
 	}
 	arguments := []any{"--proxy-client-ip=true", "--mail-proxy-source=10.0.1.250", "--hostname=mail.devantler.tech", "--web-hostname=stalwart.${domain}",
-		"--mta-sts-enforce", "--oidc-issuer=https://dex.${domain}", "--runtime-version=1.2.1", "--migrated-store", "--webmail-hostname=mail.${domain}", "--portal-booking-account"}
+		"--mta-sts-enforce", "--oidc-issuer=https://dex.${domain}", "--runtime-version=1.2.1", "--migrated-store", "--webmail-hostname=mail.${domain}",
+		"--portal-booking-account", "--bookkeeper-sandbox-mailbox"}
 	initializers := sequence(t, pod["initContainers"])
 	if len(initializers) != 1 {
 		t.Fatalf("%d containers run before the server", len(initializers))
@@ -197,8 +199,13 @@ func TestProductionSelectsOneServerGeneration(t *testing.T) {
 		}
 		overlay = overlay1x
 	}
-	if !reflect.DeepEqual(mailPod(t, objects)["initContainers"], mailPod(t, render(t, overlay))["initContainers"]) {
-		t.Fatal("production changes the overlay's Pod")
+	expected := render(t, overlay)
+	if adopts {
+		setup := mailContainer(t, expected, "initContainers", "configure")
+		setup["args"] = append(sequence(t, setup["args"]), bookkeeperEnrollmentArg)
+	}
+	if !reflect.DeepEqual(mailPod(t, objects)["initContainers"], mailPod(t, expected)["initContainers"]) {
+		t.Fatal("production initializer differs from the overlay with its approved enrollment argument")
 	}
 }
 
