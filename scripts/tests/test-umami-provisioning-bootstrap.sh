@@ -67,6 +67,17 @@ trap 'exit 143' TERM
 
 kubectl kustomize "${umami_dir}" >"${rendered_file}" || fail 'Umami base must render'
 
+# A restore recreates the local password generators. Their first push must
+# leave the recovered values in OpenBao available to the restored database.
+kubectl kustomize "${root_dir}/k8s/bases/infrastructure/openbao/seed" |
+  yq eval-all -o=json -I=0 'select(.kind == "PushSecret" and .metadata.namespace == "openbao")' - |
+  jq -se '
+    [.[] | select(.metadata.name | startswith("push-umami-"))] as $seeds |
+    ([$seeds[].metadata.name] | sort) == [
+      "push-umami-admin-password", "push-umami-app-secret", "push-umami-ascoachingogvaner-password"
+    ] and all($seeds[]; .spec.updatePolicy == "IfNotExists" and .spec.deletionPolicy == "None")
+  ' >/dev/null || fail 'Umami seeds must preserve credentials already present in OpenBao'
+
 resource_json() {
   local kind="$1"
   local name="$2"

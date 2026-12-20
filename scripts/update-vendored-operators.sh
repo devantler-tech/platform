@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Refresh the pinned KubeVirt and CDI release bundles without losing the
+# Refresh the pinned certificate approver without losing the
 # repository's resource-scoped Checkov dispositions.
 #
 # Bump each version and SHA-256 constant below, then run this script from
@@ -8,10 +8,6 @@
 # annotation, and scan validation all succeed.
 set -euo pipefail
 
-readonly cdi_version='v1.65.0'
-readonly cdi_sha256='e96d59abdf358c5161cb96adcfdcc6107efc3fb608ec93ade11578c94a222015'
-readonly kubevirt_version='v1.8.0'
-readonly kubevirt_sha256='e9e92c15bca0531bf0b7db2c2dfc83b6b9bdbf1a6f3f96945f67d90d702193b5'
 readonly cert_approver_version='0.12.1'
 readonly cert_approver_commit='f72897c68e38185aeca848952d10a094054642ba'
 readonly cert_approver_sha256='4184993a44e1ec7d585d930d2e72298ec70a361ff415c323311d9828103fcb3e'
@@ -25,7 +21,7 @@ readonly cert_approver_image_digest='sha256:445a8e5584f659701092d2ec8b625da8929d
 # of either pin fails CI until the other moves with it.
 readonly checkov_version='3.3.30'
 # CKV2_K8S_6 only understands networking.k8s.io NetworkPolicy. An isolated
-# bundle scan cannot see that cilium-network-policy.yaml protects every CDI
+# bundle scan cannot see that cilium-network-policy.yaml protects every controller
 # endpoint; the full-repository CI scan remains unskipped and owns graph checks.
 readonly isolated_scan_skip_check='CKV2_K8S_6'
 
@@ -184,14 +180,6 @@ prepare_bundle() {
 validate_committed_bundles() {
   (
     cd "${repo_root}"
-    go run ./scripts/annotate-vendored-checkov --bundle cdi --validate-annotated \
-      --source-sha256 "${cdi_sha256}" \
-      --source-version "${cdi_version}" \
-      <k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml
-    go run ./scripts/annotate-vendored-checkov --bundle kubevirt --validate-annotated \
-      --source-sha256 "${kubevirt_sha256}" \
-      --source-version "${kubevirt_version}" \
-      <k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml
     go run ./scripts/annotate-vendored-checkov --bundle kubelet-serving-cert-approver \
       --validate-annotated --source-sha256 "${cert_approver_sha256}" \
       --source-version "${cert_approver_version}" \
@@ -255,8 +243,6 @@ install_render_remotes() {
 }
 
 require_checkov_pin_matches_ci
-
-mode=all
 if [ "$#" -ne 0 ]; then
   if [ "$#" -eq 1 ] && [ "$1" = '--validate-committed' ]; then
     require_tool go
@@ -265,9 +251,7 @@ if [ "$#" -ne 0 ]; then
     printf 'All committed vendor resources match their pinned upstream digests and versions.\n'
     exit 0
   fi
-  if [ "$#" -eq 1 ] && [ "$1" = '--render-remotes' ]; then
-    mode=render-remotes
-  else
+  if [ "$#" -ne 1 ] || [ "$1" != '--render-remotes' ]; then
     printf 'usage: %s [--validate-committed|--render-remotes]\n' "$0" >&2
     exit 2
   fi
@@ -286,31 +270,8 @@ if [ "${actual_checkov_version}" != "${checkov_version}" ]; then
   exit 2
 fi
 
-if [ "${mode}" = all ]; then
-  prepare_bundle \
-    cdi \
-    "https://github.com/kubevirt/containerized-data-importer/releases/download/${cdi_version}/cdi-operator.yaml" \
-    "${cdi_sha256}"
-
-  prepare_bundle \
-    kubevirt \
-    "https://github.com/kubevirt/kubevirt/releases/download/${kubevirt_version}/kubevirt-operator.yaml" \
-    "${kubevirt_sha256}"
-fi
-
 prepare_render_remotes
-
-# Commit both prepared outputs together only after both upstream bundles pass.
-# A failed second download or scan therefore cannot leave a half-updated pair.
-if [ "${mode}" = all ]; then
-  mv \
-    "${work_dir}/cdi-annotated.yaml" \
-    "${repo_root}/k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml"
-  mv \
-    "${work_dir}/kubevirt-annotated.yaml" \
-    "${repo_root}/k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml"
-fi
 install_render_remotes
 validate_committed_bundles
 
-printf 'Updated %s vendored resources; digests and applicable Checkov scans passed.\n' "${mode}"
+printf 'Updated the vendored certificate approver; source and scan checks passed.\n'

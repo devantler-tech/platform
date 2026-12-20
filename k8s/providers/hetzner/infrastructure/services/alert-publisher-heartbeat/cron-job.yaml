@@ -1,0 +1,164 @@
+---
+# Every 5 minutes, pings the `alert-publisher` Healthchecks check while the
+# platform alert publisher's last successful run is at most 25 minutes old: one
+# 15-minute period, its 5-minute deadline and 5 minutes of slack. A publisher
+# that stops succeeding stops the pings, and Healthchecks opens an issue in
+# devantler-tech/platform out-of-band once the check's timeout and grace pass.
+# A Job failure is not the signal, so nothing here fails on an unreadable
+# status: it only skips the ping.
+#
+# The publisher Job fails when it cannot publish, when it refuses a slot, and
+# when its platform reader broke (the reader fails soft but leaves a slot the
+# publisher refuses). So a successful run means every route was read and
+# published.
+#
+# The ping URL is the check's capability. The devantler-tech/healthchecks tenant
+# declares the check, and the provider writes the URL to the Check's connection
+# Secret, alert-publisher-heartbeat-ping, in this namespace. The volume is
+# optional, so until the tenant declares the check the Job finds no URL and
+# pings nothing; nothing can alarm on a check that does not exist yet.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: alert-publisher-heartbeat
+  namespace: healthchecks
+  annotations:
+    # The script is shell, not a Flux template: this layer substitutes ${…}.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+spec:
+  schedule: "*/5 * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 30
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      template:
+        metadata:
+          labels:
+            app: alert-publisher-heartbeat
+        spec:
+          restartPolicy: Never
+          serviceAccountName: alert-publisher-heartbeat
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          dnsConfig:
+            options:
+              - name: ndots
+                value: "1"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            # Makes the mode-0440 ping URL readable by this pod's group only, as
+            # for the cluster heartbeat.
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: heartbeat
+              image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+              imagePullPolicy: IfNotPresent
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+
+                  if [ ! -s /etc/alert-publisher-heartbeat/url ]; then
+                    echo "No ping URL: the alert-publisher check is not declared yet."
+                    exit 0
+                  fi
+                  url=$(cat /etc/alert-publisher-heartbeat/url)
+                  # The URL becomes a curl config directive, where a newline would
+                  # start another directive.
+                  if [ "$(printf '%s' "$url" | tr -d '[:cntrl:]')" != "$url" ]; then
+                    echo "ERROR: the ping URL contains control characters" >&2
+                    exit 1
+                  fi
+                  token=$(head -c 8193 /identity/token)
+                  case "$token" in '' | *[!A-Za-z0-9._-]*)
+                    echo "ERROR: the service account token is unusable" >&2
+                    exit 1
+                    ;;
+                  esac
+
+                  # Whole seconds since the publisher last succeeded (a success up to
+                  # 5 minutes in the future reads as 0), or nothing when the status
+                  # cannot be read.
+                  age=$(printf 'oauth2-bearer = "%s"\n' "$token" |
+                    curl --disable --silent --fail --noproxy '*' --proto '=https' \
+                      --connect-timeout 3 --max-time 10 --max-filesize 1048576 \
+                      --cacert /identity/ca.crt --config - \
+                      https://kubernetes.default.svc/apis/batch/v1/namespaces/observability/cronjobs/mail-alert-publisher |
+                    jq -r --argjson now "$(date -u +%s)" '
+                      (.status.lastSuccessfulTime
+                       | if type == "string" then try (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch null else null end) as $t
+                      | select(.kind == "CronJob" and .metadata.name == "mail-alert-publisher" and $t != null)
+                      | ($now - $t | floor) | select(. >= -300) | if . < 0 then 0 else . end') || age=''
+                  case "$age" in '' | *[!0-9]*) age='' ;; esac
+                  # Flux substitutes braced variables in this layer, so none is braced.
+                  if [ -z "$age" ]; then
+                    echo "The publisher's last success could not be read: no ping."
+                    exit 0
+                  fi
+                  if [ "$age" -gt 1500 ]; then
+                    echo "The publisher last succeeded $age seconds ago, over 25 minutes: no ping."
+                    exit 0
+                  fi
+                  # The URL goes in on stdin, never in /proc/<pid>/cmdline.
+                  printf 'url = %s\n' "$url" |
+                    curl --silent --fail --max-time 10 --output /dev/null \
+                      --retry 3 --retry-delay 2 --retry-all-errors --retry-connrefused \
+                      --config - || true
+                  echo "The publisher succeeded $age seconds ago: pinged."
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 65532
+                runAsGroup: 65532
+                seLinuxOptions: {}
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 5m
+                  memory: 16Mi
+                limits:
+                  cpu: 50m
+                  memory: 64Mi
+              volumeMounts:
+                - name: identity
+                  mountPath: /identity
+                  readOnly: true
+                - name: heartbeat-url
+                  mountPath: /etc/alert-publisher-heartbeat
+                  readOnly: true
+          volumes:
+            - name: identity
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      path: token
+                      expirationSeconds: 600
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                        - key: ca.crt
+                          path: ca.crt
+            # 288 is 0440, written in decimal as for the cluster heartbeat.
+            - name: heartbeat-url
+              secret:
+                secretName: alert-publisher-heartbeat-ping
+                optional: true
+                defaultMode: 288
+                items:
+                  - key: pingURL
+                    path: url
+                    mode: 288

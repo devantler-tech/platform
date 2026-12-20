@@ -23,6 +23,8 @@ spec:
           ports:
             - name: client-proxy
               containerPort: 8081
+            - name: drift-proxy
+              containerPort: 8082
           startupProbe:
             exec:
               command:

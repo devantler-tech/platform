@@ -19,7 +19,7 @@ func temporaryInventoryNodes(nodes []object, record *journal) ([]object, error) 
 		if text(node, "metadata", "name") != record.Target {
 			continue
 		}
-		if found || value(node, "spec", "unschedulable") != true || text(node, "metadata", "annotations", fenceAnnotation) != "longhorn-v2-prepare-"+record.TemporarySelection ||
+		if found || value(node, "spec", "unschedulable") != true || text(node, "metadata", "annotations", fenceAnnotation) != preparationJournalName(*record) ||
 			text(node, "status", "nodeInfo", "bootID") != record.OriginalBootID {
 			return nil, errInventory
 		}

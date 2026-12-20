@@ -10,6 +10,8 @@
 # Helm chart it deploys) and reaches the cluster only through Flux after pull-request
 # review — so the PR review IS the C-0026 "approve" step. The current CronJobs and
 # why each is legitimate:
+#   * healthchecks/alert-publisher-heartbeat      — pings Healthchecks while the platform alert
+#                                                   publisher keeps succeeding (platform)
 #   * healthchecks/cluster-heartbeat              — external-uptime heartbeat ping (platform)
 #   * kube-system/hubble-generate-certs           — Cilium Hubble mTLS cert rotation (Cilium chart)
 #   * kubescape/kubescape-scheduler               — Kubescape posture-scan scheduler (Kubescape chart)
@@ -20,6 +22,8 @@
 #                                                   autoscaled nodes (platform)
 #   * observability/cnpg-degraded-alert           — alerts on a CNPG cluster degraded past its
 #                                                   grace period (platform)
+#   * observability/cnpg-backup-alert             — alerts when a CNPG database has no completed daily base
+#                                                   backup in 26 hours, or a newer one failed (platform)
 #   * observability/coroot-alert-autosuppressor   — re-asserts by-design Coroot alert suppressions (platform)
 #   * observability/coroot-application-health-reconciler — re-applies the reviewed Coroot per-application
 #                                                   health thresholds (platform)
@@ -50,6 +54,8 @@
 #                                                   the declared one (platform)
 #   * umami/umami-provision-tenants               — rotates Umami's default admin password to the managed
 #                                                   value (platform)
+#   * umami/umami-retention                       — deletes Umami visitor statistics older than 12 months
+#                                                   (platform)
 #
 # SCOPE — deliberately namespace-scoped, NOT cluster-wide. C-0026 is a "watch for
 # unexpected CronJobs" control, so it is exempted ONLY in the platform-infrastructure

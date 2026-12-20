@@ -87,6 +87,20 @@ already has a repository, and in one that has none creates a repository the
 restored password cannot open. The only schedule runs at 02:17 UTC, so after a
 restoring rebuild that spanned it, run the repository check above.
 
+The `Remove Previous Velero Location Data` workflow
+(`.github/workflows/remove-previous-velero-location.yaml`, #7762) removes that
+data once its retention has passed. A confirmed first-attempt main dispatch,
+outside 01:30–05:45 UTC, removes the objects under `<r2_prefix_velero>/` and the
+earlier OpenBao snapshot copies under `openbao-snapshots/` in the shared bucket,
+then deletes the Backup records at `previous`. It refuses while any Velero
+operation is in progress, until every record at `previous` is past its
+expiration, and unless the newest daily backup at `default` and the OpenBao
+snapshot mirror to the recovery bucket both succeeded within 26 hours. Every
+other prefix of the shared bucket is listed before and after the removal and
+must keep every object. If the bucket refuses a removal, the run reports what
+remains, keeps the records and can be rerun. The `previous` location itself is
+removed in a later change.
+
 Reverting the location change is not a quick switch back. Removing the
 ExternalSecret deletes Velero's repository Secret with it, and Velero recreates
 that Secret only when its server starts, so restart the Velero server after the
