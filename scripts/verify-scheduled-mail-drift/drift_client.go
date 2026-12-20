@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/devantler-tech/platform/internal/maildrift"
@@ -46,7 +47,8 @@ func readDriftPod(ctx context.Context, run executor, image string) (driftPodBind
 		status, ok := statusFor(observed.pod, "private-mail")
 		var publicURL struct{ Name, Value string }
 		if !ok || !status.Ready || status.State.Running == nil || status.ContainerID == "" || status.ImageID == "" ||
-			current.Image != image || !reflect.DeepEqual(current.Command, []string{"/usr/local/bin/stalwart"}) ||
+			current.Image != image || strings.TrimPrefix(status.ImageID, "docker-pullable://") != image ||
+			!reflect.DeepEqual(current.Command, []string{"/usr/local/bin/stalwart"}) ||
 			!reflect.DeepEqual(current.Args, []string{"--config", "/etc/stalwart/config.json"}) ||
 			len(current.Env) != 1 || len(current.EnvFrom) != 0 || strictJSON(current.Env[0], &publicURL) != nil ||
 			publicURL.Name != "STALWART_PUBLIC_URL" || publicURL.Value != "https://stalwart.platform.devantler.tech" {
