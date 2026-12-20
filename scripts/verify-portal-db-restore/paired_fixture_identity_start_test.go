@@ -10,10 +10,15 @@ import (
 )
 
 func TestRestoredFixtureIdentityStartsOnlyUnderTheExactBoundHold(t *testing.T) {
+	readyRefusals := map[string]string{
+		"changed hold after Ready":        "fixture-identity-ready-binding",
+		"changed guard route after Ready": "fixture-identity-ready-guard-route",
+		"changed guard trust after start": "fixture-identity-ready-guard-transport",
+	}
 	for _, fault := range []string{
 		"", "changed material", "wrong namespace", "changed guard service", "changed Secret", "changed Secret on readback",
 		"extra sidecar", "extra host port", "changed hold before Ready", "changed policy on readback",
-		"changed guard trust after start", "foreign ReplicaSet", "pod injection",
+		"changed hold after Ready", "changed guard route after Ready", "changed guard trust after start", "foreign ReplicaSet", "pod injection",
 	} {
 		t.Run(fault, func(t *testing.T) {
 			f, _, material := fixtureIdentityStartTest(t, "")
@@ -106,7 +111,14 @@ func TestRestoredFixtureIdentityStartsOnlyUnderTheExactBoundHold(t *testing.T) {
 						if fault == "changed policy on readback" && args[6] == "ciliumnetworkpolicies.cilium.io" {
 							item["spec"] = object{"endpointSelector": object{}}
 						}
+						if fault == "changed hold after Ready" && args[6] == "replicasets.apps" {
+							f.resources[policyKey]["metadata"].(object)["generation"] = float64(2)
+						}
 						return json.Marshal(item)
+					}
+					if fault == "changed guard route after Ready" && args[6] == "services" &&
+						args[7] == pairedFixtureGuardService && readyPod != nil {
+						f.resources["services/"+pairedFixtureGuardService]["metadata"].(object)["resourceVersion"] = "801"
 					}
 				}
 				return observe(ctx, args, payload)
@@ -116,6 +128,9 @@ func TestRestoredFixtureIdentityStartsOnlyUnderTheExactBoundHold(t *testing.T) {
 				(started.Deployment.UID == "" || started.PodUID != "20000000-0000-4000-8000-000000000098" ||
 					started.Guard != guard || started.Transport.TrustUID == "" || started.Transport.Digest == "") {
 				t.Fatalf("unexpected held provider result: %+v, %v", started, err)
+			}
+			if phase, check := readyRefusals[fault]; check && err != (refusal{phase}) {
+				t.Fatalf("held provider returned %v, want refusal in phase %s", err, phase)
 			}
 			want := []string{"paired-fixture-identity-tls", "paired-fixture-identity-master", "paired-fixture-guard-serving",
 				"paired-fixture-guard-trust", "fixture-identity-egress", "fixture-identity-database-ingress", "accounts-restore"}
