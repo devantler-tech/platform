@@ -99,6 +99,19 @@ for name in ksail hcloud kubectl verify-recovery-target recovery-image-import; d
   cat "$temp/native" >"$temp/bin/$name"
 done
 cp -- "$temp/bin/"{ip,ping} "$temp/host-bin/"
+cat >"$temp/host-bin/mv" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/../provider"
+if [[ $# == 4 && "$1" == -nT && "$2" == -- && "$3" == */.bootstrap.*/staged &&
+  "$4" == /dev/shm/*/bootstrap-dr-fixture && -f "$fixture/interrupt-handoff" ]]; then
+  if [[ $(<"$fixture/interrupt-handoff") == after ]]; then /usr/bin/mv "$@"; fi
+  printf '%s\n' interrupted >"$fixture/handoff-interrupted"
+  exit 75
+fi
+exec /usr/bin/mv "$@"
+BASH
+chmod 700 "$temp/host-bin/mv"
 cp -- "$(type -P yq)" "$temp/bin/yq"
 openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
   -subj /CN=synthetic-broker-issuer -keyout "$temp/provider/ca.key" -out "$temp/provider/ca.pem" 2>/dev/null
@@ -388,10 +401,30 @@ rm "$temp/provider/wrong-shape"
 mv -- "$temp/provider/created" "$temp/created-wrong-shape"
 mv -- "$runner/state/bootstrap" "$temp/wrong-shape-journal"
 target_staged="{\"status\":\"target_staged\",\"generation_sha256\":\"$generation\"}"
-[[ $(dispatch yes 4< <(printf '%064d\n' 0)) == "$target_staged" ]]
+review_required="{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\"}"
+created="$volatile/bootstrap-$target"
+printf '%s\n' before >"$temp/provider/interrupt-handoff"
+dispatch_refuses "$review_required" yes 4< <(printf '%064d\n' 0)
+[[ -s "$temp/provider/handoff-interrupted" && ! -e "$created" ]]
+calls=$(wc -l <"$temp/provider/reads")
+dispatch_refuses "$review_required" no 4<&-
+[[ $(wc -l <"$temp/provider/reads") -eq "$calls" && $(wc -l <"$temp/provider/created") -eq 1 ]]
+mv -- "$temp/provider/created" "$temp/created-without-handoff"
+mv -- "$temp/provider/rbac" "$temp/rbac-without-handoff"
+mv -- "$runner/state/bootstrap" "$temp/without-handoff-journal"
+rm -- "$temp/provider/handoff-interrupted"
+printf '%s\n' after >"$temp/provider/interrupt-handoff"
+dispatch_refuses "$review_required" yes 4< <(printf '%064d\n' 0)
+[[ -s "$temp/provider/handoff-interrupted" && -d "$created" ]]
+rm -- "$temp/provider/interrupt-handoff"
+calls=$(wc -l <"$temp/provider/reads")
+if [[ $(dispatch no 4<&-) != "$target_staged" ]]; then
+  printf '%s\n' 'The published handoff could not be replayed after the worker lost its completion acknowledgement.' >&2
+  exit 1
+fi
+[[ $(wc -l <"$temp/provider/reads") -eq "$calls" && $(wc -l <"$temp/provider/created") -eq 1 ]]
 [[ -x "$runner/tools/$generation/ksail" && -x "$runner/tools/$generation/kubectl" ]]
 check_inventory finished 6
-created="$volatile/bootstrap-$target"
 [[ $(digest "$created/target.json") == "$(cat "$runner/state/bootstrap/target.sha256")" ]]
 jq -e --arg target "$target" --arg ca "$(base64 -w0 "$temp/provider/ca.pem")" '
   .schema==1 and .target_id==$target and .endpoint=="https://10.77.0.9:6443" and

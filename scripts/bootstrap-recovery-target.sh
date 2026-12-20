@@ -399,9 +399,11 @@ if [[ "$bootstrap_schema" != 1 ]]; then
 fi
 rm -- "$capture" "$workspace/cluster/talosconfig"
 binding=$(hash "$workspace/staged/target.json")
-mv -nT -- "$workspace/staged" "$staged"
-[[ ! -d "$workspace/staged" ]] || refuse REVIEW_REQUIRED
+# Persist the binding before publishing the volatile handoff. Replay can use
+# the published handoff even if this worker never reports completion.
 if [[ "$bootstrap_schema" != 1 ]]; then printf '%s\n' required >"$state/image-handoff"; fi
 printf '%s\n' "$binding" >"$state/target.sha256"
 sync -f -- "$runner/state"
+mv -nT -- "$workspace/staged" "$staged"
+[[ ! -d "$workspace/staged" ]] || refuse REVIEW_REQUIRED
 report STAGED

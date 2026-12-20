@@ -839,10 +839,13 @@ The runner publishes only the status. Bootstrap issues the two short-lived
 identities and deletes the native admin kubeconfig and Talos client
 configuration before publishing the owner-only tmpfs handoff. Its
 `target.json` supplies the endpoint, fresh CA and UID for the restore
-permit. Worker stages enforce credential expiry. On an operator abort,
-preserve the durable journal and clear the associated volatile handoff
-after the worker exits. A successful repeat with the same signed plan and
-intact binding returns the recorded status without another provider call.
+permit. The worker persists the binding before publishing the handoff so
+the dispatcher can recover a lost completion acknowledgement from the
+matching handoff and journal. An interruption before publication still
+requires operator review. Worker stages enforce credential expiry. On an
+operator abort, preserve the durable journal and clear the associated
+volatile handoff after the worker exits. A repeat with the same signed plan
+and intact binding returns the recorded status without another provider call.
 
 If bootstrap itself is interrupted or cannot verify the result, stop
 automatic retries at `operator_review_required`. The worker records
