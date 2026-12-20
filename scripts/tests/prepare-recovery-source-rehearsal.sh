@@ -47,15 +47,18 @@ receipts="$objects/${prefix}backups/$backup"
 repository="$objects/${prefix}kopia/private-mail"
 mkdir -p -- "$objects/openbao-snapshots" "$objects/openbao-unseal" "$receipts" "$repository" "$objects/scope-control"
 
+stage=age-identities
+age-keygen -pq=false -o "$handoff/openbao.age-identity" 2>"$work/keygen.log"
+age-keygen -pq -o "$handoff/sops.age-identity" 2>>"$work/keygen.log"
+openbao_recipient=$(age-keygen -y "$handoff/openbao.age-identity")
+sops_recipient=$(age-keygen -y "$handoff/sops.age-identity")
+[[ "$sops_recipient" == age1pq1* && "$openbao_recipient" == age1* && "$openbao_recipient" != age1pq1* ]] || fail
+
 stage=openbao
 [[ $(bash "$root/scripts/run-openbao-backup-sandbox.sh" fixture-kopia "$work/vault" "$openbao" 2>"$work/openbao.log") == OPENBAO_BACKUP_FIXTURE=PASS ]] || fail
 install -m 600 -- "$work/vault/snapshot.snap" "$objects/$snapshot"
 jq -jer '.["infrastructure/velero/repository"].password | select(type=="string" and length==64)' \
   "$work/vault/expected.json" >"$handoff/kopia-password"
-age-keygen -pq=false -o "$handoff/openbao.age-identity" 2>"$work/keygen.log"
-age-keygen -o "$handoff/sops.age-identity" 2>>"$work/keygen.log"
-openbao_recipient=$(age-keygen -y "$handoff/openbao.age-identity")
-sops_recipient=$(age-keygen -y "$handoff/sops.age-identity")
 jq -ncjS --rawfile key "$work/vault/unseal-key" --rawfile token "$work/vault/root-token" \
   '{"unseal-key":($key|rtrimstr("\n")),"root-token":($token|rtrimstr("\n"))}' |
   age -r "$openbao_recipient" -o "$objects/$lock" 2>"$work/age.log"
