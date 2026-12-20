@@ -156,6 +156,38 @@ jmap "$agent_credential" |
 jmap_as maintainer maintainer '[["x:AppPassword/set",{"create":{"app":{"description":"Native mail fixture"}}},"app"]]' |
   jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/maintainer-app-password"
 owner_password="$scratch/tmp/maintainer-app-password"
+owner_mail() {
+  local body
+  body=$(jq -nc --argjson calls "$1" '
+    {using:["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],methodCalls:$calls}')
+  client_curl maintainer "$owner_password" --fail --header 'Content-Type: application/json' --data "$body" http://127.0.0.1:8080/jmap
+}
+inbox_lookup=$(jq -nc --arg account "$owner_id" '[
+  ["Mailbox/get",{accountId:$account,properties:["id","role"]},"mailboxes"]]')
+rollback_inbox=$(owner_mail "$inbox_lookup" | jq -er '
+  .methodResponses[0] | select(.[0]=="Mailbox/get") |
+  [.[1].list[] | select(.role=="inbox") | .id] | select(length==1) | .[0]') ||
+  fail 'the rollback fixture could not find the owner inbox'
+create_rollback_message=$(jq -nc --arg account "$owner_id" --arg inbox "$rollback_inbox" '[
+  ["Email/set",{accountId:$account,create:{fixture:{
+    mailboxIds:{($inbox):true},subject:"Synthetic OIDC rollback",
+    textBody:[{partId:"body",type:"text/plain"}],
+    bodyValues:{body:{value:"Stored before the OIDC switch."}}
+  }}},"create"]]')
+rollback_message=$(owner_mail "$create_rollback_message" | jq -er '
+  .methodResponses[0] | select(.[0]=="Email/set") | .[1].created.fixture.id | select(type=="string")') ||
+  fail 'the rollback fixture could not populate the owner inbox'
+rollback_lookup=$(jq -nc --arg account "$owner_id" --arg message "$rollback_message" '[
+  ["Email/get",{accountId:$account,ids:[$message],properties:["id","mailboxIds","subject","bodyValues"],
+    fetchTextBodyValues:true},"message"]]')
+rollback_readback() {
+  owner_mail "$rollback_lookup" | jq -ceS --arg message "$rollback_message" --arg inbox "$rollback_inbox" '
+    .methodResponses[0] | select(.[0]=="Email/get") | .[1].list |
+    select(length==1) | .[0] |
+    select(.id==$message and .mailboxIds=={($inbox):true} and
+      .subject=="Synthetic OIDC rollback" and any(.bodyValues[]; .value | contains("Stored before the OIDC switch.")))'
+}
+original_message=$(rollback_readback) || fail 'the original store did not return the synthetic message'
 list_calendars=$(jq -nc --arg id "$owner_id" '[["Calendar/get",{accountId:$id,properties:["id","isDefault"]},"owner"]]')
 calendar_id=$(calendar_as maintainer "$owner_password" "$list_calendars" |
   jq -erj '.methodResponses[0] | select(.[0]=="Calendar/get") | .[1].list[] | select(.isDefault==true).id')
@@ -281,8 +313,28 @@ agent_submission_status() {
 [ "$(agent_submission_status agents@example.test maintainer@example.test)" = 250 ] || fail 'SMTP rejected the agent submission'
 [ "$(agent_submission_status agents@example.test outside@example.invalid)" = 550 ] || fail 'SMTP did not refuse another recipient'
 [ "$(agent_submission_status maintainer@example.test maintainer@example.test)" = 501 ] || fail 'SMTP did not refuse another sender'
+oidc_message=$(rollback_readback) || fail 'OIDC activation hid the existing message'
+[ "$oidc_message" = "$original_message" ] || fail 'OIDC activation changed the existing message'
 stop
 echo 'PASS: app passwords preserve native mail and agent restrictions across OIDC activation'
+
+# Roll back only a copy of the stopped, populated OIDC store. The working
+# server stays isolated from the issuer during recovery and readback.
+cp -R "$scratch/$store" "$scratch/native-rollback"
+store=native-rollback
+setup "${native_args[@]}" --portal-booking-account || fail 'the populated copy could not return to local sign-in'
+serve
+jmap '[["x:Authentication/get",{"ids":["singleton"],"properties":["directoryId"]},"directory"]]' |
+  jq -e '.methodResponses[0] | .[0]=="x:Authentication/get" and
+    (.[1].list | length==1 and (.[0] | has("directoryId") and .directoryId==null))' >/dev/null ||
+  fail 'the populated copy did not restore local administration'
+restored_message=$(rollback_readback) || fail 'local sign-in could not read the rolled-back message'
+[ "$restored_message" = "$original_message" ] || fail 'rollback changed the stored owner message'
+client_curl agents "$scratch/tmp/agent-app-password" --fail http://127.0.0.1:8080/jmap/session |
+  jq -e --arg id "$agent_id" '.primaryAccounts["urn:ietf:params:jmap:mail"]==$id' >/dev/null ||
+  fail 'rollback did not keep the existing agent app password and mailbox'
+stop
+echo 'PASS: a copied populated OIDC store restores local administration and preserves its mailbox and app passwords'
 
 # A fresh store starts with GitHub sign-in configured before Stalwart creates
 # its default roles. Recovery reads those roles and returns to local sign-in
