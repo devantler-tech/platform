@@ -23,6 +23,14 @@ disposable scanner container. The operation succeeds only after seeing the one e
 and zero drafts. It uses no mailbox or Numina credentials and runs on demand.
 Track acceptance on [Bookkeeper #25](https://github.com/devantler-tech/bookkeeper/issues/25).
 
+If the run stopped at the stale-source guard before it loaded credentials,
+run `bash scripts/dispatch-bookkeeper-stripe-sandbox-retry.sh <stale-run-id>`
+from the Platform checkout. The helper reports pending validation of current
+signed main and binds a single new first-attempt dispatch to the validated
+revision. Repeat the command with the same run ID to check progress or
+retrieve the existing retry. Use `--verify-only` to check eligibility without
+dispatching.
+
 ## Receipt collector
 
 Complete the credential follow-up before creating a receipt-verification Job or
