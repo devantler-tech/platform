@@ -461,6 +461,9 @@ Run **Seed Website Mail or Booking Credential** with `seed-portal-stalwart-calen
 after the mail rollout is Ready. The protected workflow moves the staged record
 into OpenBao and removes the staging file after matching the stored record. Run
 the protected Stalwart calendar verification separately before enabling booking.
+Supply the digest of the approved serving Business Site release. The verifier
+checks the serving replicas against that digest before projecting the calendar
+credential and again after appointment cleanup.
 
 ## Recover portal booking enrollment
 

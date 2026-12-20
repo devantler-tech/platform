@@ -51,6 +51,8 @@ require (
 	k8s.io/client-go v0.37.3
 )
 
+require k8s.io/api v0.37.3
+
 require (
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect

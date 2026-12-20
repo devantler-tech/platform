@@ -76,7 +76,7 @@ func TestProbeUsesOnlyOwnedResources(t *testing.T) {
 
 func testProbeResources(t *testing.T, provider string) {
 	t.Helper()
-	check, err := selectProviderCheck(provider)
+	check, err := selectProviderCheck(provider, fixtureDigest())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +415,7 @@ func TestStalwartFailureDistinguishesUnconfirmedAppointmentCleanup(t *testing.T)
 
 func TestGoogleProbeKeepsTheOriginalConnection(t *testing.T) {
 	const name = "google-calendar-check-108"
-	check, err := selectProviderCheck("google")
+	check, err := selectProviderCheck("google", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +442,7 @@ func TestGoogleProbeKeepsTheOriginalConnection(t *testing.T) {
 func TestDedicatedCalendarProbesUseOnlyTheirOwnCredential(t *testing.T) {
 	for _, provider := range []string{"icloud", "stalwart"} {
 		t.Run(provider, func(t *testing.T) {
-			check, err := selectProviderCheck(provider)
+			check, err := selectProviderCheck(provider, fixtureDigest())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -483,10 +483,10 @@ func assertDedicatedProjection(t *testing.T, check providerCheck) {
 }
 
 func TestProbeRejectsAnUnapprovedProviderOrImageBeforeAccess(t *testing.T) {
-	if _, err := selectProviderCheck("../other"); err == nil {
+	if _, err := selectProviderCheck("../other", ""); err == nil {
 		t.Fatal("unknown calendar provider was selected")
 	}
-	check, err := selectProviderCheck("icloud")
+	check, err := selectProviderCheck("icloud", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +504,11 @@ func TestCalendarJobTemplatePinsItsImage(t *testing.T) {
 }
 
 func fixtureImage() string {
-	return "ghcr.io/devantler-tech/business-site@sha256:" + strings.Repeat("a", 64)
+	return "ghcr.io/devantler-tech/business-site@" + fixtureDigest()
+}
+
+func fixtureDigest() string {
+	return "sha256:" + strings.Repeat("a", 64)
 }
 
 func assertFixtureJob(t *testing.T, obj *unstructured.Unstructured, operation, fixtureName, policyName string) {

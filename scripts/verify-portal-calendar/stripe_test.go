@@ -11,7 +11,7 @@ import (
 func TestCompanyStripeProbeProjectsOnlyTheTwoTestInputs(t *testing.T) {
 	const provider = "company-stripe-test"
 	const name = provider + "-check-108"
-	check, err := selectProviderCheck(provider)
+	check, err := selectProviderCheck(provider, "")
 	if err != nil {
 		t.Fatal(err)
 	}

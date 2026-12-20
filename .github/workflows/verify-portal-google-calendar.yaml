@@ -10,6 +10,10 @@ name: Verify Portal Calendar or Stripe Test Mode
           verify-portal-stalwart-calendar, or verify-company-stripe-test
         required: true
         type: string
+      stalwart_image_digest:
+        description: The approved serving Business Site image digest for the Stalwart check
+        required: false
+        type: string
 
 permissions: {}
 
@@ -32,6 +36,7 @@ jobs:
         shell: bash
         env:
           CONFIRM: ${{ inputs.confirm }}
+          STALWART_IMAGE_DIGEST: ${{ inputs.stalwart_image_digest }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_ACTOR" == devantler &&
@@ -39,7 +44,10 @@ jobs:
           case "$CONFIRM" in
             verify-portal-google-calendar) printf 'provider=google\n' >> "$GITHUB_OUTPUT" ;;
             verify-portal-icloud-calendar) printf 'provider=icloud\n' >> "$GITHUB_OUTPUT" ;;
-            verify-portal-stalwart-calendar) printf 'provider=stalwart\n' >> "$GITHUB_OUTPUT" ;;
+            verify-portal-stalwart-calendar)
+              [[ "${STALWART_IMAGE_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ]]
+              printf '%s\n' provider=stalwart "runtime_digest=$STALWART_IMAGE_DIGEST" >> "$GITHUB_OUTPUT"
+              ;;
             verify-company-stripe-test) printf 'provider=company-stripe-test\n' >> "$GITHUB_OUTPUT" ;;
             *) exit 1 ;;
           esac
@@ -114,6 +122,7 @@ jobs:
         shell: bash
         env:
           PROVIDER: ${{ steps.dispatch.outputs.provider }}
+          STALWART_IMAGE_DIGEST: ${{ steps.dispatch.outputs.runtime_digest }}
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: |
