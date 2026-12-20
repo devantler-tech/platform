@@ -37,7 +37,7 @@ const (
 	credentialTimeout    = 90 * time.Second
 	probeLogLimit        = 1024
 	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7"
-	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:2248b9266ef81948b39de820176cffa758b42dccf772afffd2ae8941d4492ccf"
+	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:09644217786d488d76f0ef363eed79c83a7c63bde9effe4d51a9a8091e7ab28e"
 	stalwartRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:2248b9266ef81948b39de820176cffa758b42dccf772afffd2ae8941d4492ccf"
 
 	iCloudAcceptanceProvider  = "icloud-acceptance"
