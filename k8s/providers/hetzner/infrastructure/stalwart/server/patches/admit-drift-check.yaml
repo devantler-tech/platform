@@ -1,5 +1,5 @@
-# Only drift check pods may reach the private proxy. Native management and
-# recovery ports deny all remote sources.
+# Only drift check pods and the settings provider's pods may reach the private
+# proxy. Native management and recovery ports deny all remote sources.
 # Everything that is not a pod.
 - op: add
   path: /spec/ingressDeny/-
@@ -21,12 +21,13 @@
   path: /spec/ingressDeny/-
   value:
     fromEndpoints:
-      # Every pod of every other namespace.
+      # Every pod of every namespace but this one and Crossplane's.
       - matchExpressions:
           - key: k8s:io.kubernetes.pod.namespace
             operator: NotIn
             values:
               - private-mail
+              - crossplane-system
       # Every pod of this namespace without the check's label.
       - matchLabels:
           k8s:io.kubernetes.pod.namespace: private-mail
@@ -35,6 +36,15 @@
             operator: NotIn
             values:
               - private-mail-drift-check
+      # Every pod of Crossplane's namespace but the settings provider's. The
+      # package manager labels a provider's pods with the Provider's name.
+      - matchLabels:
+          k8s:io.kubernetes.pod.namespace: crossplane-system
+        matchExpressions:
+          - key: k8s:pkg.crossplane.io/provider
+            operator: NotIn
+            values:
+              - devantler-tech-provider-stalwart
     toPorts:
       - ports:
           - port: "8082"
@@ -46,6 +56,20 @@
       - matchLabels:
           k8s:io.kubernetes.pod.namespace: private-mail
           app: private-mail-drift-check
+    toPorts:
+      - ports:
+          - port: "8082"
+            protocol: TCP
+# devantler-tech-provider-stalwart reads and, where a resource allows it, writes
+# the server's settings through the same adapter (monorepo#5328). The adapter
+# forwards only API calls that carry an API key, and Stalwart still verifies it.
+- op: add
+  path: /spec/ingress/-
+  value:
+    fromEndpoints:
+      - matchLabels:
+          k8s:io.kubernetes.pod.namespace: crossplane-system
+          pkg.crossplane.io/provider: devantler-tech-provider-stalwart
     toPorts:
       - ports:
           - port: "8082"

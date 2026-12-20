@@ -1,0 +1,16 @@
+# Native Crossplane provider for Stalwart (devantler-tech/provider-stalwart).
+# It manages the mail server's singleton settings objects as `Setting`
+# resources, in place of the startup apply and the hourly drift check
+# (monorepo#5328). The mail server runs in this cluster, so its resources are
+# declared in this repository beside it.
+#
+# The name is the one Crossplane derives from the package (<org>-<repo>), as
+# scripts/guard-crossplane-provider-name-parity.sh requires of a new provider.
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: devantler-tech-provider-stalwart
+spec:
+  package: ghcr.io/devantler-tech/provider-stalwart:v1.0.0
+  runtimeConfigRef:
+    name: provider-stalwart

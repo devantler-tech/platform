@@ -119,6 +119,15 @@ rules:
               'toPorts': [{'ports': [
                 {'port': '3000', 'protocol': 'TCP'}
               ]}]
+            },
+            {
+              'toEndpoints': [{'matchLabels': {
+                'k8s:io.kubernetes.pod.namespace': 'private-mail',
+                'app': 'private-mail'
+              }}],
+              'toPorts': [{'ports': [
+                {'port': '8082', 'protocol': 'TCP'}
+              ]}]
             }
           ]
         }
