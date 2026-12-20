@@ -59,12 +59,12 @@ exec 8<"$archive"
 flock -n 8 || fail competing-operation
 [[ "$(stat -Lc '%d:%i' -- /proc/self/fd/8)" == "$target_identity" ]] || fail changed-archive
 layout=(! -name lost+found ! -name historical-point ! -name .historical-point-staged ! -name .historical-point-pending)
-if [[ -n "$restore_uid" && ( -e "$archive/.velero" || -L "$archive/.velero" ) ]]; then
+if [[ -n "$restore_uid" && (-e "$archive/.velero" || -L "$archive/.velero") ]]; then
   # Velero's non-root helper may leave the mover's root-owned completion marker.
   markers=$archive/.velero
   marker=$markers/$restore_uid
   [[ -d "$markers" && ! -L "$markers" && "$(stat -c '%d' -- "$markers")" == "$target_device" &&
-    -f "$marker" && ! -L "$marker" && "$(stat -c '%d:%h:%s' -- "$marker")" == "$target_device:1:0" ]] ||
+  -f "$marker" && ! -L "$marker" && "$(stat -c '%d:%h:%s' -- "$marker")" == "$target_device:1:0" ]] ||
     fail restore-marker
   extra=$(find "$markers" -mindepth 1 -maxdepth 1 ! -name "$restore_uid" -print -quit) || fail restore-marker
   [[ -z "$extra" ]] || fail restore-marker
@@ -129,7 +129,7 @@ case "$mode" in
     verify_archive "$final" || fail published-archive
     printf 'HISTORICAL_ROOT_STREAM=PUBLISHED bytes=%s binding_sha256=%s image_sha256=%s\n' "$bytes" "$binding" "$expected"
     ;;
-  verify|verify-restored)
+  verify | verify-restored)
     [[ ! -e "$pending" && ! -L "$pending" ]] || fail pending-stage
     [[ ! -e "$stage" && ! -L "$stage" ]] || fail unpublished-stage
     verify_archive "$final" || fail reopened-archive
