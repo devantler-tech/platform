@@ -20,7 +20,9 @@ const businessSiteWorkload = "business-site"
 
 var (
 	deploymentResource = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
+	replicaSetResource = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "replicasets"}
 	endpointResource   = schema.GroupVersionResource{Group: "discovery.k8s.io", Version: "v1", Resource: "endpointslices"}
+	serviceResource    = schema.GroupVersionResource{Version: "v1", Resource: "services"}
 )
 
 // Verify the approved digest before projecting any calendar credential. Pod
@@ -35,6 +37,10 @@ func verifyStalwartServingImage(ctx context.Context, kube dynamic.Interface, ima
 	if err != nil {
 		return err
 	}
+	service, err := kube.Resource(serviceResource).Namespace(namespace).Get(ctx, businessSiteWorkload, metav1.GetOptions{})
+	if err != nil || service.GetUID() == "" || service.GetDeletionTimestamp() != nil {
+		return errors.New("the Stalwart check could not verify the current Business Site service")
+	}
 	endpoints, err := kube.Resource(endpointResource).Namespace(namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: discoveryv1.LabelServiceName + "=" + businessSiteWorkload,
 	})
@@ -42,7 +48,7 @@ func verifyStalwartServingImage(ctx context.Context, kube dynamic.Interface, ima
 	if err != nil || runtime.DefaultUnstructuredConverter.FromUnstructured(endpoints.UnstructuredContent(), &endpointList) != nil {
 		return errors.New("the Stalwart check could not verify the Business Site endpoints")
 	}
-	pods, err := activeEndpointPods(endpointList, replicas)
+	pods, err := activeEndpointPods(endpointList, replicas, service.GetUID())
 	if err != nil {
 		return err
 	}
@@ -53,12 +59,21 @@ func verifyStalwartServingImage(ctx context.Context, kube dynamic.Interface, ima
 			!podUsesApprovedImage(pod, uid, image) {
 			return errors.New("the Stalwart check found a serving pod outside the approved release")
 		}
+		owner := metav1.GetControllerOf(&pod)
+		if owner == nil || owner.Kind != "ReplicaSet" || owner.Name == "" || owner.UID == "" {
+			return errors.New("the Stalwart check found a serving pod without a ReplicaSet controller")
+		}
+		replicaSet, err := kube.Resource(replicaSetResource).Namespace(namespace).Get(ctx, owner.Name, metav1.GetOptions{})
+		if err != nil || replicaSet.GetUID() != owner.UID || replicaSet.GetDeletionTimestamp() != nil ||
+			!controlledBy(replicaSet, "Deployment", businessSiteWorkload, deployment.UID) {
+			return errors.New("the Stalwart check found a serving pod outside the current Business Site deployment")
+		}
 	}
 	return nil
 }
 
 func approvedDeploymentReplicas(deployment appsv1.Deployment, image string) (int, error) {
-	if deployment.DeletionTimestamp != nil || deployment.Spec.Replicas == nil || *deployment.Spec.Replicas < 1 ||
+	if deployment.UID == "" || deployment.DeletionTimestamp != nil || deployment.Spec.Replicas == nil || *deployment.Spec.Replicas < 1 ||
 		deployment.Status.ObservedGeneration != deployment.Generation {
 		return 0, errors.New("the Stalwart check requires a settled Business Site deployment")
 	}
@@ -75,9 +90,12 @@ func approvedDeploymentReplicas(deployment appsv1.Deployment, image string) (int
 	return int(want), nil
 }
 
-func activeEndpointPods(endpointList discoveryv1.EndpointSliceList, replicas int) (map[string]types.UID, error) {
+func activeEndpointPods(endpointList discoveryv1.EndpointSliceList, replicas int, serviceUID types.UID) (map[string]types.UID, error) {
 	pods := make(map[string]types.UID, replicas)
 	for _, slice := range endpointList.Items {
+		if slice.DeletionTimestamp != nil || !controlledBy(&slice, "Service", businessSiteWorkload, serviceUID) {
+			return nil, errors.New("the Stalwart check found an endpoint slice outside the current Business Site service")
+		}
 		for _, endpoint := range slice.Endpoints {
 			ref := endpoint.TargetRef
 			if !servingEndpoint(endpoint) || (pods[ref.Name] != "" && pods[ref.Name] != ref.UID) {
@@ -90,6 +108,11 @@ func activeEndpointPods(endpointList discoveryv1.EndpointSliceList, replicas int
 		return nil, errors.New("the Business Site service does not have the expected serving replica count")
 	}
 	return pods, nil
+}
+
+func controlledBy(child metav1.Object, kind, name string, uid types.UID) bool {
+	owner := metav1.GetControllerOf(child)
+	return owner != nil && owner.Kind == kind && owner.Name == name && owner.UID == uid
 }
 
 func servingEndpoint(endpoint discoveryv1.Endpoint) bool {
