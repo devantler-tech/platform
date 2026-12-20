@@ -62,15 +62,11 @@ spec:
               value: agentic-engineer
             - name: TIME_ZONE
               value: Europe/Copenhagen
-            # kagent cancels a run that passes this deadline. That is also what frees
-            # a run whose actor lost the task store: with no deadline such a run held
-            # its worker for good, and after two control-plane outages on 18 December
-            # all five workers were held (platform#7977). Four hours is about three
-            # times the longest run recorded by then (81 minutes). Raise it before
-            # runs get close: `kagent-lane-runs.sh liveness` in the monorepo reports
-            # a run that took more than half of it.
+            # The controller cancels an overdue run and recovers its worker.
+            # Compare completed runtimes from `kagent-lane-runs.sh liveness`
+            # with half this deadline before adjusting it.
             - name: EXECUTION_TIMEOUT
-              value: 14400s
+              value: 18000s
             # name|Agent|schedule|paused. The subscription shares the account's
             # weekly allowance with the maintainer's own sessions, and a kagent
             # run cannot read it yet, so the lane starts at a low pace: the
