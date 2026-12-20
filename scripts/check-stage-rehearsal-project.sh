@@ -18,13 +18,19 @@ inventory() {
 # Provisioning starts from an empty Stage project. Reading all these endpoints
 # avoids treating a project with an idle snapshot or unattached volume as empty.
 for resource in servers networks volumes load_balancers primary_ips floating_ips firewalls placement_groups ssh_keys; do
-  result=$(inventory "$resource") || { echo "Stage inventory is unavailable for $resource." >&2; exit 1; }
+  result=$(inventory "$resource") || {
+    echo "Stage inventory is unavailable for $resource." >&2
+    exit 1
+  }
   if [[ $result != false ]]; then
     echo "Stage project has existing $resource." >&2
     exit 1
   fi
 done
-result=$(inventory images '&type=snapshot') || { echo 'Stage snapshot inventory is unavailable.' >&2; exit 1; }
+result=$(inventory images '&type=snapshot') || {
+  echo 'Stage snapshot inventory is unavailable.' >&2
+  exit 1
+}
 if [[ $result != false ]]; then
   echo 'Stage project has existing snapshots.' >&2
   exit 1

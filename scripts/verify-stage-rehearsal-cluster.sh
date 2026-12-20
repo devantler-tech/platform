@@ -12,7 +12,7 @@ context="admin@$cluster_name"
 work_dir=$(cd -- "$1" && pwd -P)
 runner_temp=$(cd -- "${RUNNER_TEMP:?RUNNER_TEMP must name the private runner temp directory}" && pwd -P)
 if [[ $(dirname -- "$work_dir") != "$runner_temp" || ${work_dir##*/} != "$cluster_name".???????? ||
-  ! -f "$work_dir/kubeconfig.yaml" || -L "$work_dir/kubeconfig.yaml" ]]; then
+! -f "$work_dir/kubeconfig.yaml" || -L "$work_dir/kubeconfig.yaml" ]]; then
   echo 'The Stage kubeconfig is outside this rehearsal workspace or is missing.' >&2
   exit 1
 fi
@@ -42,7 +42,10 @@ servers=$(
         internalIP: .private_net[0].ip, role: .labels["ksail.node.type"],
         endpoint: (if .public_net.ipv4.blocked == false then .public_net.ipv4.ip else null end)})
     '
-) || { echo 'Stage provider ownership is incomplete or ambiguous.' >&2; exit 1; }
+) || {
+  echo 'Stage provider ownership is incomplete or ambiguous.' >&2
+  exit 1
+}
 unset HCLOUD_TOKEN
 
 endpoint=$(jq -er '.[] | select(.role == "control-plane") | .endpoint |

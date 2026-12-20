@@ -15,7 +15,7 @@ cluster_name="stage-recovery-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$2"
 work=$(cd -- "$1" && pwd -P)
 runner_temp=$(cd -- "${RUNNER_TEMP:?RUNNER_TEMP must name the private runner temp directory}" && pwd -P)
 if [[ $(dirname -- "$work") != "$runner_temp" || ${work##*/} != "$cluster_name".???????? ||
-  ! -f $work/ksail.yaml || -L $work/ksail.yaml ]]; then
+! -f $work/ksail.yaml || -L $work/ksail.yaml ]]; then
   echo 'The Stage cluster configuration is outside its rehearsal workspace or is missing.' >&2
   exit 1
 fi

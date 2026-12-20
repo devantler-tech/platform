@@ -13,7 +13,10 @@ endpoint=$(jq -er --arg phase "$phase" --arg run "$GITHUB_RUN_ID" --arg sha "$GI
   select(.phase == $phase and .platformRun == $run and .platformHead == $sha
     and .bucket == "platform-recovery-rehearsal" and (.expiresAt | fromdateiso8601) >= (now + 300)) |
   .endpoint | select(test("\\Ahttps://[a-f0-9]{32}\\.r2\\.cloudflarestorage\\.com\\z"))
-' "$session") || { echo 'The Stage backup session is expired or has the wrong scope.' >&2; exit 1; }
+' "$session") || {
+  echo 'The Stage backup session is expired or has the wrong scope.' >&2
+  exit 1
+}
 
 case "$phase" in
   seed) velero_mode=ReadWrite ;;

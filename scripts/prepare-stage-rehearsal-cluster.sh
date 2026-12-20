@@ -10,7 +10,10 @@ fi
 case "$1" in
   upgrade) network_cidr=10.70.0.0/16 ;;
   fresh) network_cidr=10.71.0.0/16 ;;
-  *) echo 'Unknown Stage rehearsal phase.' >&2; exit 1 ;;
+  *)
+    echo 'Unknown Stage rehearsal phase.' >&2
+    exit 1
+    ;;
 esac
 if ! jq --exit-status --null-input --arg ip "$2" '
   $ip | test("^[1-9][0-9]{0,2}(\\.(0|[1-9][0-9]{0,2})){3}$")

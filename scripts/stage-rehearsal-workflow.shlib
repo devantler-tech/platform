@@ -2,7 +2,7 @@
 
 require_stage_rehearsal_workflow() {
   case "${GITHUB_WORKFLOW_REF:-}" in
-    devantler-tech/platform/.github/workflows/rehearse-stage-infrastructure.yaml@refs/heads/main|\
+    devantler-tech/platform/.github/workflows/rehearse-stage-infrastructure.yaml@refs/heads/main | \
       devantler-tech/platform/.github/workflows/rehearse-stage-rebuild.yaml@refs/heads/main) ;;
     *) return 1 ;;
   esac
