@@ -104,14 +104,20 @@ ready_resource() {
   local deadline=$((SECONDS + 1200))
   until k -n "$namespace" get "$resource" "$name" --ignore-not-found -o json |
     jq -e --slurpfile manifest "$work/spec" --arg field "$owner_key" --arg namespace "$owner_namespace" \
-      --arg owner "$operations" --arg condition "$condition" '
-      . as $live | $manifest[0] as $expected |
+      --arg owner "$operations" --arg condition "$condition" --arg kind "$kind" '
+      # The API omits empty EnvVar values when it serializes a Job.
+      def normalize:
+        if $kind == "Job" then
+          (.template.spec | (.containers[]?, .initContainers[]?) | .env[]?) |=
+            if .valueFrom == null then (.value //= "") | .valueFrom = null else . end
+        else . end;
+      . as $live | ($manifest[0] | normalize) as $expected | ($live.spec | normalize) as $spec |
       $live.metadata.deletionTimestamp == null and
       $live.metadata.labels[$field] == $owner and $live.metadata.labels[$namespace] == "flux-system" and
       all($expected | paths(type != "object" and type != "array"); . as $path |
-        ($live.spec | getpath($path)) == ($expected | getpath($path))) and
+        ($spec | getpath($path)) == ($expected | getpath($path))) and
       all($expected | paths(type == "array"); . as $path |
-        ($live.spec | getpath($path) | length) == ($expected | getpath($path) | length)) and
+        ($spec | getpath($path) | length) == ($expected | getpath($path) | length)) and
       any($live.status.conditions[]?; .type == $condition and .status == "True" and
         ($condition == "Complete" or .observedGeneration == $live.metadata.generation))
     ' >/dev/null; do
