@@ -18,13 +18,6 @@ patches:
       name: private-mail
       namespace: private-mail
     path: patches/serve-migrated-store.yaml
-  - target:
-      group: apps
-      version: v1
-      kind: StatefulSet
-      name: private-mail
-      namespace: private-mail
-    path: patches/arm-temporary-drift-writer.yaml
   # The server consumes the claim now, so deployment must wait for it to bind.
   - target:
       version: v1
