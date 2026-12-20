@@ -336,5 +336,12 @@ stage=source
 wait_created flux-system 180 "$source_resource" "$root_resource" >/dev/null || refuse
 wait_api -n flux-system wait --for=condition=Ready --timeout=240s "$source_resource" >/dev/null || refuse
 stage=held
-verify_held || refuse
+# Source readiness and the complete hold are read from different API objects.
+# Give those readbacks time to converge after the initial readiness watch.
+held_deadline=$((SECONDS + 30))
+until verify_held; do
+  ((SECONDS < held_deadline)) || refuse
+  sleep 1
+done
+((SECONDS <= held_deadline)) || refuse
 printf '%s\n' RECOVERY_FLUX=STAGED_SUSPENDED >&3

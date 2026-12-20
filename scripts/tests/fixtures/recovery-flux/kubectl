@@ -277,10 +277,15 @@ case "$*" in
   '-n flux-system wait --for=condition=Ready --timeout=240s ocirepositories.source.toolkit.fluxcd.io/flux-system')
     [[ -s "$fixture/source" ]] ;;
   '-n flux-system get ocirepositories.source.toolkit.fluxcd.io/flux-system -o json')
-    jq -ce --arg target "$target" '
-      {kind:"OCIRepository",metadata:{name:"flux-system",namespace:"flux-system",generation:1},spec:.,status:{observedGeneration:1,artifact:{revision:
+    observed=1
+    if [[ "$target" == dr-confirmed && ! -e "$fixture/stale-source-read" ]]; then
+      observed=0
+      touch "$fixture/stale-source-read"
+    fi
+    jq -ce --arg target "$target" --argjson observed "$observed" '
+      {kind:"OCIRepository",metadata:{name:"flux-system",namespace:"flux-system",generation:1},spec:.,status:{observedGeneration:$observed,artifact:{revision:
         (if $target=="dr-mirror-drift" then "sha256:"+("0"*64) else .ref.digest end)},
-        conditions:[{type:"Ready",status:"True",observedGeneration:1},{type:"SourceVerified",status:"True",observedGeneration:1}]}}
+        conditions:[{type:"Ready",status:"True",observedGeneration:$observed},{type:"SourceVerified",status:"True",observedGeneration:$observed}]}}
     ' "$fixture/source"
     ;;
   'get kustomizations.kustomize.toolkit.fluxcd.io -A -o json')

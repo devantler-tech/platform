@@ -331,7 +331,8 @@ jq -e '.status=="restored_held" and .platform=="workloads_held" and .sops=="sour
 [[ ! -e "$staged/target-api" && ! -e "$staged/restore-api" ]]
 [[ $(wc -l <"$temp/kms-calls") -eq 2 ]]
 [[ $(wc -l <"$temp/target-reads") -eq 2 ]]
-[[ -f "$temp/flux-dr-confirmed/post-held" && -f "$temp/flux-dr-confirmed/openbao" ]]
+[[ -f "$temp/flux-dr-confirmed/stale-source-read" && -f "$temp/flux-dr-confirmed/post-held" &&
+  -f "$temp/flux-dr-confirmed/openbao" ]]
 [[ -f "$temp/sops-proof" && -f "$temp/flux-dr-confirmed/final-readback" &&
   -f "$temp/flux-dr-confirmed/mail-finished" && ! -e "$temp/flux-dr-confirmed/mail-pod" ]]
 act="$staged/private-api/activator"
