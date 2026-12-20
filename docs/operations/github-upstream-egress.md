@@ -126,6 +126,12 @@ request's commits itself and passes it as `--author-lane`, and the round counts
 only when the two agree. The reviewing lane stays the run's own statement,
 because every lane posts as the same account. Dismissing, editing or deleting a review is refused.
 
+The route also cannot see whether the target is a kagent draft, so a well-formed
+review can reach any devantler-tech pull request the token covers. Such a review
+is a disclosed comment that cannot approve or block. It never counts as a round,
+because a pull request that no kagent lane wrote has no authoring lane to pass
+as `--author-lane`.
+
 ## Upstream contributions
 
 `<upstream>` is one of the repositories in the allowlist, which is one Envoy
