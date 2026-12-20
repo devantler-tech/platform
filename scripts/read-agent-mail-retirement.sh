@@ -13,8 +13,8 @@ fail() {
 # lock. The caller supplies the original approval and the reviewed verifier.
 [[ $# == 4 && "$4" == /* && -f "$4" && -x "$4" && ! -L "$4" ]] || fail
 readonly verifier=$4
-# shellcheck source=scripts/agent-mail-custody-common.sh
-source "$(dirname "${BASH_SOURCE[0]}")/agent-mail-custody-common.sh"
+# shellcheck source=scripts/agent-mail-custody-common.shlib
+source "$(dirname "${BASH_SOURCE[0]}")/agent-mail-custody-common.shlib"
 agent_custody_start "$1" "$2" "$3"
 readonly ticket="$input/agent-rotation-retirement.json"
 agent_custody_read_approval "$input/agent-rotation-promotion.json"
