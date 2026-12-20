@@ -395,8 +395,7 @@ done
 # cross-lane review. Another devantler-tech route would carry it to a write nobody reviewed.
 [[ "$(yq '.data["envoy.yaml"]' "${config_map}" | yq -o=json -I=0 '[.static_resources.listeners[] |
   select(.name == "github-upstream") | .. | select(tag == "!!map" and has("match")) | select(.match.safe_regex != null) |
-  .match.safe_regex.regex | select(test("^/repos/devantler-tech/"))]')" == \
-  '["/repos/devantler-tech/[A-Za-z0-9._-]+/issues/[0-9]+/comments","/repos/devantler-tech/[A-Za-z0-9._-]+/pulls/[0-9]+/reviews"]' ]] ||
+  .match.safe_regex.regex | select(test("^/repos/devantler-tech/"))]')" == '["/repos/devantler-tech/[A-Za-z0-9._-]+/issues/[0-9]+/comments","/repos/devantler-tech/[A-Za-z0-9._-]+/pulls/[0-9]+/reviews"]' ]] ||
   fail 'the devantler-tech routes are not the review request and the cross-lane review alone'
 # A cross-lane review (devantler-tech/monorepo#5418) is the monorepo's local-review payload: a comment
 # review of one commit, with the disclosure, the cross-lane heading, that same commit and two
