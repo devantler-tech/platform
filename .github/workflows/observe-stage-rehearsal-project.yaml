@@ -1,0 +1,61 @@
+---
+name: Observe Stage rehearsal project
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  inventory:
+    if: github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: stage
+    timeout-minutes: 5
+    steps:
+      - name: Check Stage cloud access and inventory
+        shell: bash
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: |
+          set +x
+          if [[ -z "$HCLOUD_TOKEN" ]]; then
+            echo '::error::The Stage cloud credential is missing.'
+            exit 1
+          fi
+
+          check_inventory() {
+            local resource="$1"
+            local filters="${2:-}"
+            # Keep the header out of argv and the inventory response out of logs.
+            printf 'Authorization: Bearer %s\n' "$HCLOUD_TOKEN" |
+              curl --disable --fail --no-progress-meter --proto '=https' \
+                --connect-timeout 5 --max-time 12 --retry 2 --retry-max-time 30 \
+                --header @- "https://api.hetzner.cloud/v1/$resource?per_page=1$filters" |
+              jq --exit-status --raw-output --arg resource "$resource" '
+                .[$resource] |
+                if type != "array" then error("Invalid inventory response")
+                elif length == 0 then "empty"
+                else "present"
+                end
+              '
+          }
+
+          existing=empty
+          for resource in servers networks volumes load_balancers primary_ips floating_ips firewalls placement_groups; do
+            if ! result="$(check_inventory "$resource")"; then
+              echo '::error::The Stage cloud inventory could not be verified.'
+              exit 1
+            fi
+            if [[ "$result" == present ]]; then
+              existing=present
+            fi
+          done
+          if ! snapshots="$(check_inventory images '&type=snapshot')"; then
+            echo '::error::The Stage snapshot inventory could not be verified.'
+            exit 1
+          fi
+          if [[ "$snapshots" == present ]]; then
+            existing=present
+          fi
+          printf 'Stage cloud access verified. Existing infrastructure: %s.\n' "$existing"
