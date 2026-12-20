@@ -50,10 +50,10 @@ func bindUnwrittenKeeperStage(archive object, input keeperStageRetirementInput) 
 		!isolationUID.MatchString(text(archive, "data", "originalJournalUID")) || len(raw) > 256<<10 ||
 		strictjson.Validate([]byte(raw), nil) != nil ||
 		json.Unmarshal([]byte(raw), &record) != nil || record.Version != 1 || record.Run != input.Run ||
-		record.Source != input.Source || record.Input.Ordinal != input.Ordinal || record.Phase != keeperOriginalPreserved ||
-		record.ResumeRun != "" || record.ResumeSource != "" || record.Creating != "" || record.StagedFreeBytes != 0 ||
-		record.CopyPod != emptyAsset || record.CopyGate != emptyAsset || record.CopyIsolation != emptyAsset || record.NewClaim != emptyAsset ||
-		record.Rebind.StagedClaim != emptyAsset || record.Rebind.StagedPV != emptyAsset || record.Rebind.StagedVolume != emptyAsset {
+		record.Source != input.Source || record.Input.Ordinal != input.Ordinal ||
+		input.Ordinal < 0 || input.Ordinal >= len(record.Before.Disks) || record.Phase != keeperOriginalPreserved ||
+		record.ResumeRun != "" || record.ResumeSource != "" || record.Creating != "" ||
+		record.CopyPod != emptyAsset || record.CopyGate != emptyAsset || record.CopyIsolation != emptyAsset || record.NewClaim != emptyAsset {
 		return corootKeeperCutoverRecord{}, errKeeperStageRetirement
 	}
 	claim, pod := record.StagedClaim, record.StagePod
@@ -68,10 +68,25 @@ func bindUnwrittenKeeperStage(archive object, input keeperStageRetirementInput) 
 	}
 	ids := []string{input.ArchiveUID, claim.UID, pod.UID, target.PV.UID, target.Volume.UID}
 	slices.Sort(ids)
-	if len(slices.Compact(ids)) != 5 {
+	if len(slices.Compact(ids)) != 5 || !matchesUnwrittenKeeperStage(record) {
 		return corootKeeperCutoverRecord{}, errKeeperStageRetirement
 	}
 	return record, nil
+}
+
+// Staging verification records the binding before any copy asset is created.
+func matchesUnwrittenKeeperStage(record corootKeeperCutoverRecord) bool {
+	if record.StagedFreeBytes == 0 {
+		return record.Rebind == (corootKeeperRebind{})
+	}
+	original := record.Before.Disks[record.Input.Ordinal]
+	return validKeeperStageFreeBytes(record.StagedFreeBytes) &&
+		original.Claim.Name != record.StagedClaim.Name && original.Claim.UID != record.StagedClaim.UID &&
+		original.PV.Name != record.RollbackStaging.PV.Name && original.PV.UID != record.RollbackStaging.PV.UID &&
+		record.Rebind == (corootKeeperRebind{
+			Coroot: record.Coroot, Original: original,
+			StagedClaim: record.StagedClaim, StagedPV: record.RollbackStaging.PV, StagedVolume: record.RollbackStaging.Volume,
+		})
 }
 
 func keeperStageReadCommand(input keeperStageRetirementInput) command {
@@ -85,8 +100,8 @@ func keeperStageReadCommand(input keeperStageRetirementInput) command {
 				return inventoryExecuteCommand(ctx, program, args...)
 			}
 		case "gh":
-			run := "repos/devantler-tech/platform/actions/runs/" + input.Run
-			if slices.Equal(args, []string{"api", run}) || slices.Equal(args, []string{"api", run + "/attempts/1"}) {
+			attempt := "repos/devantler-tech/platform/actions/runs/" + input.Run + "/attempts/1"
+			if slices.Equal(args, []string{"api", attempt}) {
 				return inventoryExecuteCommand(ctx, program, args...)
 			}
 		case "kubectl":
@@ -128,6 +143,19 @@ func keeperStageKubeReadAllowed(input keeperStageRetirementInput, args []string)
 	return false
 }
 
+func verifyKeeperStageSourceAttempt(ctx context.Context, c client, input keeperStageRetirementInput) error {
+	original, err := readFinishedMigrationRunAttempt(ctx, c, input.Run, input.Source, true)
+	if err != nil || original.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" {
+		return errKeeperStageRetirement
+	}
+	switch original.Conclusion {
+	case "failure", "cancelled", "timed_out":
+		return nil
+	default:
+		return errKeeperStageRetirement
+	}
+}
+
 // This receipt joins the preserved attempt to its detached staging allocation.
 // Retirement still needs current serving evidence and an owned deletion fence.
 func observeUnwrittenKeeperStage(ctx context.Context, c client, input keeperStageRetirementInput, source string) (string, error) {
@@ -136,10 +164,8 @@ func observeUnwrittenKeeperStage(ctx context.Context, c client, input keeperStag
 	if c.context != "admin@prod" || sourceCurrent(ctx, c.run, source) != nil {
 		return "", errKeeperStageRetirement
 	}
-	original, err := readFinishedMigrationRun(ctx, c, input.Run, input.Source)
-	if err != nil || original.Path != ".github/workflows/prepare-longhorn-v2-node.yaml" ||
-		original.Attempt != 1 || original.Conclusion != "failure" {
-		return "", errKeeperStageRetirement
+	if err := verifyKeeperStageSourceAttempt(ctx, c, input); err != nil {
+		return "", err
 	}
 	archive, err := c.get(ctx, "configmap", "longhorn-system", input.archiveName(), false)
 	if err != nil {
