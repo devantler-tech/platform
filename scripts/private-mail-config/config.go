@@ -171,12 +171,15 @@ func render(v inputs) ([]byte, error) {
 			seen[name] = true
 		}
 	}
-	seen = map[string]bool{}
-	for _, password := range []string{v.administratorPassword, v.maintainerPassword, v.agentPassword} {
-		if !passwordPattern.MatchString(password) || seen[password] {
-			return nil, errConfiguration
+	manageAccountPasswords := v.oidcIssuer == ""
+	if manageAccountPasswords {
+		seen = map[string]bool{}
+		for _, password := range []string{v.administratorPassword, v.maintainerPassword, v.agentPassword} {
+			if !passwordPattern.MatchString(password) || seen[password] {
+				return nil, errConfiguration
+			}
+			seen[password] = true
 		}
-		seen[password] = true
 	}
 	if !relayUsernamePattern.MatchString(v.relayUsername) || !validRelayPassword(v.relayPassword) {
 		return nil, errConfiguration
@@ -198,7 +201,11 @@ func render(v inputs) ([]byte, error) {
 		return map[string]any{"description": description, "enable": true, "key": key, "match": match, "rate": map[string]any{"count": count, "period": period}}
 	}
 	account := func(name, password, role string) map[string]any {
-		return map[string]any{"@type": "User", "name": name, "domainId": "#domain", "credentials": map[string]any{"0": map[string]any{"@type": "Password", "secret": password}}, "roles": map[string]any{"@type": role}}
+		value := map[string]any{"@type": "User", "name": name, "domainId": "#domain", "roles": map[string]any{"@type": role}}
+		if manageAccountPasswords {
+			value["credentials"] = map[string]any{"0": map[string]any{"@type": "Password", "secret": password}}
+		}
+		return value
 	}
 	administrator := account(v.Administrator, v.administratorPassword, "Admin")
 	// Replaying the local baseline must recover its managed administrator even
@@ -227,7 +234,9 @@ func render(v inputs) ([]byte, error) {
 	} {
 		if id := v.accountIDs[item.name]; id != "" {
 			delete(item.value, "credentials")
-			item.value["credentials/0/secret"] = item.password
+			if manageAccountPasswords {
+				item.value["credentials/0/secret"] = item.password
+			}
 			accountUpdates = append(accountUpdates, map[string]any{"@type": "update", "object": "Account", "id": id, "value": item.value})
 		} else {
 			newAccounts[item.ref] = item.value
