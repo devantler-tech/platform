@@ -19,6 +19,7 @@ resources:
   # (#4683). See its helm-release.yaml header. Prod-only (runtimeDetection is off on docker/local).
   - alertmanager/
   - dex/secret-company-mail-identity.enc.yaml
+  - dex/secret-company-mail-admin-team.enc.yaml
   # Kubescape's scan store on Longhorn V2 (#5582).
   - kubescape/persistent-volume-claim-storage-v2.yaml
   # Cilium is supplied by the base controller aggregate. Authentication must
