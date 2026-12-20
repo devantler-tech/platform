@@ -1,7 +1,11 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -126,6 +130,124 @@ func TestKubescapeReplayReadbackBindsTheCompletedVerifierToTheExactTransfer(t *t
 			}
 			if !test.want && err == nil {
 				t.Fatal("an altered or incomplete recovery graph was admitted")
+			}
+			if test.name == "exact completed snapshot and verifier" {
+				t.Run("completed scratch detached before observation", func(t *testing.T) {
+					checkKubescapeDetachedReadback(t, source, ids, assets, restore, pod, node, witness, child, receipt)
+				})
+			}
+		})
+	}
+}
+
+func checkKubescapeDetachedReadback(t *testing.T, source kubescapeReplaySource, ids kubescapeReplayIdentity,
+	assets kubescapeReplayAssets, restore, pod, node, witness, child object, receipt string,
+) {
+	t.Helper()
+	r, _ := kubescapeReplayJournalFixture(t)
+	r.Archive.Source = source
+	r.Assets = make([]benchmarkResource, len(kubescapeReplayRoles))
+	for i, role := range kubescapeReplayRoles {
+		switch role {
+		case "restore":
+			r.Assets[i] = ids.Restore
+		case "claim":
+			r.Assets[i] = ids.Claim
+		case "witness":
+			r.Assets[i] = ids.Witness
+		}
+	}
+	name := "pvc-" + ids.Claim.UID
+	claim := cloneKubescapeReplayFixture(assets.Restore.claim)
+	valueObject(claim, "metadata")["uid"], valueObject(claim, "metadata")["resourceVersion"] = ids.Claim.UID, "37"
+	valueObject(claim, "spec")["volumeName"] = name
+	size := text(claim, "spec", "resources", "requests", "storage")
+	bytes := strconv.FormatUint(providerVolumeBytes(size), 10)
+	claim["status"] = object{"phase": "Bound", "capacity": object{"storage": size}}
+	pv := rustFSObject("v1", "PersistentVolume", "", name, 181, object{
+		"capacity": object{"storage": size}, "volumeMode": "Filesystem", "accessModes": []any{"ReadWriteOnce"},
+		"persistentVolumeReclaimPolicy": "Retain", "storageClassName": "longhorn-v2",
+		"csi":      object{"driver": "driver.longhorn.io", "volumeHandle": name},
+		"claimRef": object{"name": ids.Claim.Name, "namespace": ids.Claim.Namespace, "uid": ids.Claim.UID},
+	}, object{"phase": "Bound"})
+	const namespace = "longhorn-system"
+	const api = "longhorn.io/v1beta2"
+	volume := rustFSObject(api, "Volume", namespace, name, 182, object{"dataEngine": "v2", "size": bytes},
+		object{"state": "detached", "kubernetesStatus": object{"pvName": name, "pvcName": ids.Claim.Name, "namespace": ids.Claim.Namespace}})
+	owner := []any{object{"apiVersion": api, "kind": "Volume", "name": name, "uid": benchmarkIdentity(volume).UID}}
+	var replicas []object
+	for i := range r.Storage.Disks {
+		disk := cnpgRecoveryDiskBinding{Node: fmt.Sprintf("worker-%d", i), DiskUUID: rustFSFixtureUID(201 + i)}
+		r.Storage.Disks[i] = disk
+		replica := rustFSObject(api, "Replica", namespace, fmt.Sprintf("copy-%d", i), 211+i,
+			object{"volumeName": name, "volumeSize": bytes, "dataEngine": "v2", "nodeID": disk.Node,
+				"diskID": disk.DiskUUID, "active": true, "healthyAt": "2026-12-15T13:00:00Z"},
+			object{"currentState": "stopped"})
+		valueObject(replica, "metadata")["ownerReferences"] = owner
+		replicas = append(replicas, replica)
+	}
+	for _, trial := range []struct {
+		name        string
+		receipt     string
+		pending     bool
+		missingCopy bool
+		want        bool
+	}{
+		{name: "exact completed verifier and owned detached scratch", receipt: receipt, want: true},
+		{name: "unverified verifier output", receipt: "unexpected result"},
+		{name: "pending native attachment", receipt: receipt, pending: true},
+		{name: "missing stopped replica", receipt: receipt, missingCopy: true},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			attachment := rustFSObject(api, "VolumeAttachment", namespace, name, 183, object{"volume": name}, nil)
+			valueObject(attachment, "metadata")["ownerReferences"] = owner
+			if trial.pending {
+				valueObject(attachment, "spec")["attachmentTickets"] = object{"pending": object{}}
+			}
+			observedReplicas := replicas
+			if trial.missingCopy {
+				observedReplicas = replicas[:2]
+			}
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if len(data) != 0 || program != "kubectl" || len(args) < 4 {
+					t.Fatal("detached completion proof must be read-only")
+				}
+				if args[2] == "logs" {
+					return []byte(trial.receipt), nil
+				}
+				if args[2] != "get" {
+					t.Fatal("unexpected Kubernetes operation")
+				}
+				switch args[3] {
+				case "persistentvolume":
+					return json.Marshal(pv)
+				case "volumes.longhorn.io":
+					return json.Marshal(volume)
+				case "replicas.longhorn.io":
+					return json.Marshal(object{"items": observedReplicas})
+				case "engines.longhorn.io":
+					return json.Marshal(object{"items": []object{}})
+				case "configmap":
+					return json.Marshal(witness)
+				case "podvolumerestores.velero.io":
+					return json.Marshal(object{"items": []object{child}})
+				case "pod":
+					return json.Marshal(pod)
+				case "volumeattachments.longhorn.io":
+					return json.Marshal(attachment)
+				case "volumeattachments.storage.k8s.io":
+					return json.Marshal(object{"items": []object{}})
+				default:
+					t.Fatalf("unexpected native resource: %s", args[3])
+					return nil, nil
+				}
+			}}
+			gotPV, gotVolume, err := readKubescapeProofAttachment(t.Context(), c, r, assets, restore, pod, node, claim)
+			if trial.want && (err != nil || gotPV != benchmarkIdentity(pv) || gotVolume != benchmarkIdentity(volume)) {
+				t.Fatalf("the detached result did not bind the exact scratch PV and backend: %v", err)
+			}
+			if !trial.want && err == nil {
+				t.Fatal("an incomplete or unsafe detached scratch was accepted")
 			}
 		})
 	}

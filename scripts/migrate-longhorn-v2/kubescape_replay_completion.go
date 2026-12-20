@@ -174,9 +174,7 @@ func (j *kubescapeReplayJournal) readRestoreResult(ctx context.Context, c client
 		return zero, errors.Join(errReadinessTerminal, errKubescapeReplayReadback)
 	}
 	if j.Record.Attachment == nil {
-		size := text(assets.Restore.claim, "spec", "resources", "requests", "storage")
-		pv, volume, err := readQualifiedV2Attachment(ctx, c, claim, text(pod, "spec", "nodeName"), restoreID.Name,
-			size, strconv.FormatUint(providerVolumeBytes(size), 10), r.Storage.Disks, errKubescapeReplayReadback)
+		pv, volume, err := readKubescapeProofAttachment(ctx, c, r, assets, restore, pod, node, claim)
 		if err != nil {
 			return zero, err
 		}
@@ -194,6 +192,52 @@ func (j *kubescapeReplayJournal) readRestoreResult(ctx context.Context, c client
 		return zero, errKubescapeReplayReadback
 	}
 	return readKubescapeCompletedVerifier(ctx, c, j.Record, assets, restore, pod, node, claim)
+}
+
+func readKubescapeProofAttachment(ctx context.Context, c client, r kubescapeReplayRecord,
+	assets kubescapeReplayAssets, restore, pod, node, claim object,
+) (benchmarkResource, benchmarkResource, error) {
+	size := text(assets.Restore.claim, "spec", "resources", "requests", "storage")
+	if pv, volume, err := readQualifiedV2Attachment(ctx, c, claim, text(pod, "spec", "nodeName"), r.asset("restore").Name,
+		size, strconv.FormatUint(providerVolumeBytes(size), 10), r.Storage.Disks, errKubescapeReplayReadback); err == nil ||
+		text(restore, "status", "phase") != "Completed" || text(pod, "status", "phase") != "Succeeded" {
+		return pv, volume, err
+	}
+
+	// A completed verifier cannot reattach its claim after an interrupted
+	// workflow. Establish its result and detached storage before journaling.
+	var zero benchmarkResource
+	claimID := r.asset("claim")
+	if benchmarkIdentity(claim) != claimID {
+		return zero, zero, errKubescapeReplayReadback
+	}
+	name := "pvc-" + claimID.UID
+	pv, err := c.get(ctx, "persistentvolume", "", name, false)
+	if err != nil {
+		return zero, zero, err
+	}
+	volume, err := c.get(ctx, "volumes.longhorn.io", "longhorn-system", name, false)
+	if err != nil {
+		return zero, zero, err
+	}
+	pvID, volumeID := benchmarkIdentity(pv), benchmarkIdentity(volume)
+	if !filesystemReplayAllocationMatches(r.Request.Run, claimID.Namespace, kubescapeReplayClaim, kubescapeReplayOwner,
+		claim, pv, volume, assets.Restore.claim, "Retain") {
+		return zero, zero, errKubescapeReplayReadback
+	}
+	replicas, err := c.list(ctx, "replicas.longhorn.io", "longhorn-system")
+	if err != nil || !recoveredStorageInventory(replicas, "longhorn.io/v1beta2", "Replica", "longhorn-system") ||
+		!healthyStoppedV2Copies(volume, replicas, r.Storage.Disks) {
+		return zero, zero, errors.Join(err, errKubescapeReplayReadback)
+	}
+	r.Attachment = &kubescapeReplayAttachment{Pod: benchmarkIdentity(pod), Node: benchmarkIdentity(node), PV: pvID, Volume: volumeID}
+	if _, err := readKubescapeCompletedVerifier(ctx, c, r, assets, restore, pod, node, claim); err != nil {
+		return zero, zero, err
+	}
+	if err := verifyReplayVolumeDetached(ctx, c, pvID, volumeID, errKubescapeReplayReadback); err != nil {
+		return zero, zero, err
+	}
+	return pvID, volumeID, nil
 }
 
 func readKubescapeCompletedVerifier(ctx context.Context, c client, r kubescapeReplayRecord,
