@@ -32,8 +32,9 @@ zero-trust gate. One that is not behind it yet is put behind it, or kept VPN-onl
 
 The tunnel does not carry traffic yet; the [status](#status) table shows what is in place.
 
-- **The Platform runs the server end of the tunnel**, defined in the Talos
-  [`wireguard.yaml`](../talos/control-planes/wireguard.yaml) patch.
+- **The Platform runs the server end of the tunnel.** None is deployed now: the first one, a
+  WireGuard listener on the control planes, was removed before any peer used it. Its replacement
+  should manage and rotate its own keys, so no long-lived server key is stored or rotated by hand.
 - **The home gateway is the client and dials out to the Platform.** The home side starts the
   connection, so a changing home internet address never matters. The gateway's side is managed
   declaratively by the [`devantler-tech/unifi`](https://github.com/devantler-tech/unifi) tenant.
@@ -41,8 +42,8 @@ The tunnel does not carry traffic yet; the [status](#status) table shows what is
   reachable through it, so an appliance cannot become reachable by accident.
 - **WireGuard ignores anything it cannot authenticate.** A packet from an unknown key gets no reply,
   so the server end gives nothing away to a scan.
-- **Keys never live in Git.** The server's private key is a deployment secret, and the gateway's
-  keys are held in OpenBao, as [`unifi-management.md`](unifi-management.md) describes.
+- **Keys never live in Git.** The gateway's keys are held in OpenBao, as
+  [`unifi-management.md`](unifi-management.md) describes.
 
 ## Choosing an appliance's path
 
@@ -61,10 +62,9 @@ public files.
 
 | Piece | State | Tracked in |
 | --- | --- | --- |
-| Server end of the tunnel | In place, with no peer registered, so nothing can connect yet | [platform#2462](https://github.com/devantler-tech/platform/pull/2462) |
-| Home gateway registered as the tunnel's peer | Open | [platform#2473](https://github.com/devantler-tech/platform/issues/2473) |
+| Server end of the tunnel, with the home gateway as its peer | Not built: the first server end was removed unused | [platform#5007](https://github.com/devantler-tech/platform/issues/5007) |
 | Home gateway client and its DNS records | Defined in the UniFi tenant and paused | [unifi#2](https://github.com/devantler-tech/unifi/issues/2) |
-| Routing integration traffic between the tunnel and the networks it serves | Not built: the server end only listens | [platform#5007](https://github.com/devantler-tech/platform/issues/5007) |
+| Routing integration traffic between the tunnel and the networks it serves | Not built | [platform#5007](https://github.com/devantler-tech/platform/issues/5007) |
 | Every internal web UI confirmed behind the zero-trust gate | Open | [platform#5001](https://github.com/devantler-tech/platform/issues/5001) |
 | Private per-appliance exposure record, with a quick way to move one appliance to VPN-only | Open | [platform#5001](https://github.com/devantler-tech/platform/issues/5001) |
 

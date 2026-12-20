@@ -108,7 +108,7 @@ func (a temporaryV2Activation) observeRecoveryStorage(ctx context.Context, newCl
 	result.Activation, result.Targets = benchmarkIdentity(cm), map[string]temporaryV2Binding{}
 	phase = "native-disks"
 	for _, selection := range temporaryV2Selections {
-		name, _, e := resolveTemporaryInventoryTarget(selection, s.nodes, a.pools)
+		name, _, e := resolveTemporaryAssignedTarget(selection, s.nodes, a.pools, recordedAssignment(record.Targets))
 		if e != nil {
 			return result, refused
 		}
