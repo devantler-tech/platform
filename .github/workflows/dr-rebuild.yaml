@@ -247,6 +247,7 @@ jobs:
           umask 077
           echo "${SOPS_AGE_KEY}" > ~/.config/sops/age/keys.txt
           chmod 600 ~/.config/sops/age/keys.txt
+          printf 'SOPS_AGE_KEY_FILE=%s\n' "$HOME/.config/sops/age/keys.txt" >> "$GITHUB_ENV"
 
       - name: 🧭 Verify the validated recovery still matches main
         id: verify_recovery_source
@@ -262,6 +263,7 @@ jobs:
         run: go run ./scripts/production-inputs restrict
 
       - name: 🏗️ Create cluster
+        id: create_cluster
         # From-zero provisioning: Hetzner servers, Talos boot, CCM, CSI. Writes
         # a fresh kubeconfig (~/.kube/config, context admin@prod) and
         # talosconfig (~/.talos/config) on this runner — every later step uses
@@ -270,10 +272,23 @@ jobs:
         run: ./scripts/run-ksail-prod.sh cluster create
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          DR_RESTORE_DATA: ${{ inputs.restore }}
+
+      - name: 🧰 Bootstrap Flux with workloads held
+        id: install_rebuild_flux
+        if: ${{ inputs.restore }}
+        timeout-minutes: 35
+        run: bash scripts/dr-rebuild-flux.sh install
 
       - name: 🗂️ Reserve a new Umami archive for this rebuild
+        id: reserve_umami
         if: ${{ inputs.restore }}
         run: bash scripts/dr-restore-umami.sh prepare
+
+      - name: 🗂️ Reserve the Stalwart mail claim for this rebuild
+        id: reserve_stalwart
+        if: ${{ inputs.restore }}
+        run: bash scripts/dr-restore-stalwart.sh prepare
 
       - name: 🔓 Detach the root source from its pull secret
         # ksail.prod.yaml gives the root source no credential (#6272), so a
@@ -295,6 +310,12 @@ jobs:
         # A fresh installation still requires stored-template proof after Flux
         # converges. Reverted and successfully proven canaries remain disarmed.
         run: bash scripts/guard-longhorn-ui-baseline-context.sh before-publish
+
+      - name: 🔁 Enable the signed Flux workload source
+        id: enable_workloads
+        if: ${{ inputs.restore }}
+        timeout-minutes: 50
+        run: bash scripts/dr-rebuild-flux.sh enable
 
       - name: 📦 Publish evidenced manifests to GHCR
         id: publish_platform_manifest
@@ -740,6 +761,12 @@ jobs:
         timeout-minutes: 90
         run: bash scripts/dr-restore-umami.sh restore
 
+      - name: 💾 Restore Stalwart to the encrypted serving claim
+        id: restore_stalwart
+        if: ${{ inputs.restore }}
+        timeout-minutes: 125
+        run: bash scripts/dr-restore-stalwart.sh restore
+
       - name: 🔁 Reconcile all Flux workloads
         id: reconcile
         run: ./scripts/run-ksail-prod.sh workload reconcile
@@ -821,41 +848,19 @@ jobs:
           fi
 
       - name: 💾 Restore the newest completed full Velero backup
+        id: restore_velero
         if: ${{ inputs.restore }}
-        # Runs after the OpenBao restore. Velero reads its backup location's
-        # credentials through ExternalSecrets in its namespace, so it must use
-        # the restored vault's values, not a fresh vault's. It also runs after
-        # the credential refresh and the lock, which a failure here would
-        # otherwise skip.
+        # Restore the other objects from the same backup that supplied the
+        # verified Stalwart data. Existing resources keep their current state.
+        env:
+          BACKUP: ${{ steps.restore_stalwart.outputs.backup }}
+          BACKUP_UID: ${{ steps.restore_stalwart.outputs.backup_uid }}
         run: |
           set -euo pipefail
-          echo "Resyncing Velero's ExternalSecrets from the restored vault..."
-          # Asks each ExternalSecret that refreshes to sync again with a value
-          # unique to this run, and waits until each has synced since and is
-          # Ready (scripts/resync-velero-external-secrets.sh).
-          bash scripts/resync-velero-external-secrets.sh "velero-restore-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-
-          echo "Waiting for the BackupStorageLocation to be Available (Velero syncs old backups from R2)..."
-          # Velero resource names are fully qualified throughout: CNPG also
-          # defines a `backups` resource and kubectl resolves the unqualified
-          # name to backups.postgresql.cnpg.io on this cluster (the CI restore
-          # drill's first run failed exactly this way — see #1995).
-          kubectl -n velero wait backupstoragelocations.velero.io/default \
-            --for=jsonpath='{.status.phase}'=Available --timeout=15m
-
-          # Backup CRs are synced from the R2 bucket by Velero's backup-sync
-          # controller; give it a moment to populate after the BSL goes ready.
-          BACKUP=""
-          for i in $(seq 1 30); do
-            candidates=$(kubectl -n velero get backups.velero.io -o json |
-              jq -e --arg cutoff "${DR_RECOVERY_CUTOFF:?}" -f scripts/select-velero-rebuild-backups.jq)
-            BACKUP=$(jq -r '.full // empty' <<<"${candidates}")
-            [ -n "${BACKUP}" ] && break
-            echo "  ...no completed full backup synced yet (${i}/30)"
-            sleep 10
-          done
-          if [ -z "${BACKUP}" ]; then
-            echo "::error::The backup location has no eligible full backup completed before this rebuild."
+          if [[ ! "$BACKUP" =~ ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$ ||
+            ! "$BACKUP_UID" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ||
+            "$(kubectl -n velero get "backups.velero.io/$BACKUP" -o jsonpath='{.metadata.uid}')" != "$BACKUP_UID" ]]; then
+            echo "::error::The Velero backup verified during Stalwart recovery is no longer available."
             exit 1
           fi
           echo "Restoring platform resources from backup: ${BACKUP}"
@@ -876,7 +881,7 @@ jobs:
               - flux-system
           EOF
           phase=""
-          for i in $(seq 1 180); do
+          for ((attempt = 0; attempt < 180; attempt++)); do
             phase=$(kubectl -n velero get restores.velero.io "dr-rebuild-${GITHUB_RUN_ID}" -o jsonpath='{.status.phase}' 2>/dev/null || true)
             case "${phase}" in
               Completed) break ;;

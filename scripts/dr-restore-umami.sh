@@ -3,6 +3,8 @@ set +x
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/dr-rebuild-context.shlib
+source "$root/scripts/dr-rebuild-context.shlib"
 namespace=umami
 cluster=umami-db
 cluster_resource=clusters.postgresql.cnpg.io
@@ -11,40 +13,64 @@ state_namespace=flux-system
 state_name=umami-rebuild-archive
 
 fail() {
-  printf '::error::%s\n' "$*" >&2
-  exit 1
+  dr_fail "$@"
 }
 
 k() {
-  kubectl --context admin@prod "$@"
+  dr_kube "$@"
 }
 
-if [[ $# != 1 || "${GITHUB_ACTIONS:-}" != true ||
-  "${GITHUB_REPOSITORY:-}" != devantler-tech/platform ||
-  "${GITHUB_WORKFLOW_REF:-}" != devantler-tech/platform/.github/workflows/dr-rebuild.yaml@refs/heads/main ||
-  ! "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]{0,15}$ ||
-  ! "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]{0,5}$ ||
-  ! "${DR_RECOVERY_CUTOFF:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
-  fail 'Umami recovery requires the protected rebuild workflow.'
-fi
+[[ $# == 1 && ( "$1" == prepare || "$1" == restore ) ]] || fail 'Expected prepare or restore for Umami recovery.'
+dr_require_fresh_cluster
 
-created="$(k get namespace kube-system -o jsonpath='{.metadata.creationTimestamp}')"
-[[ "$created" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ && ! "$created" < "$DR_RECOVERY_CUTOFF" ]] ||
-  fail 'Umami recovery is restricted to the cluster created by this rebuild.'
-
-run_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+run_id="$dr_run"
 writer="umami-db-dr-${run_id}"
+archive_policy="dr-umami-archive-${run_id}"
 recovered="umami-recovered-${run_id}"
 catalogue_job="umami-catalogue-${run_id}"
 proof_backup="umami-rebuild-proof-${run_id}"
 
-if [[ "${1:-}" == prepare ]]; then
+if [[ "$1" == prepare ]]; then
+  dr_require_held_flux
   k -n "$state_namespace" create configmap "$state_name" --from-literal="umami_backup_server=$writer" --dry-run=client -o json |
     jq '.metadata.labels["reconcile.fluxcd.io/watch"] = "Enabled"' |
     k create -f - >/dev/null
+  # An older signed artifact can bring up Longhorn before publication validates
+  # its runtime. Keep that artifact from starting Umami on an earlier archive.
+  k create -f - >/dev/null <<EOF
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ${archive_policy}
+  labels:
+    velero.io/exclude-from-backup: "true"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - operations: ["CREATE", "UPDATE"]
+        apiGroups: ["postgresql.cnpg.io"]
+        apiVersions: ["v1"]
+        resources: ["clusters"]
+  matchConditions:
+    - name: umami-rebuild-target
+      expression: 'request.namespace == "umami" && object.metadata.name == "umami-db"'
+  validations:
+    - expression: 'object.spec.plugins.exists(p, p.name == "barman-cloud.cloudnative-pg.io" && has(p.isWALArchiver) && p.isWALArchiver && has(p.parameters) && "serverName" in p.parameters && p.parameters.serverName == "${writer}")'
+      message: Umami must archive WAL to the destination reserved for this rebuild.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ${archive_policy}
+  labels:
+    velero.io/exclude-from-backup: "true"
+spec:
+  policyName: ${archive_policy}
+  validationActions: ["Deny"]
+EOF
   exit 0
 fi
-[[ "${1:-}" == restore ]] || fail 'Expected prepare or restore for Umami recovery.'
 
 archive_binding="$(k -n "$state_namespace" get configmap "$state_name" -o jsonpath='{.data.umami_backup_server}')"
 [[ "$archive_binding" == "$writer" ]] || fail 'The fresh cluster is missing this rebuild archive destination.'
@@ -260,4 +286,5 @@ k -n longhorn-system wait --for=delete "volumes.longhorn.io/$volume" --timeout=1
 isolation_uid="$(cat "$work/isolation-uid")"
 jq -n --arg uid "$isolation_uid" '{apiVersion:"v1",kind:"DeleteOptions",preconditions:{uid:$uid}}' |
   k delete --raw "/apis/cilium.io/v2/namespaces/$namespace/ciliumnetworkpolicies/$recovered" -f - >/dev/null
+k delete "validatingadmissionpolicybinding/$archive_policy" "validatingadmissionpolicy/$archive_policy" >/dev/null
 printf 'Umami recovery verified both team identities, a completed backup and its WAL in the new archive.\n'

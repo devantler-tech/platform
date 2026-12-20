@@ -153,12 +153,15 @@ Flux reconciliation.
 > (`.github/workflows/dr-rebuild.yaml`, `workflow_dispatch`, confirmation
 > phrase `REBUILD-PROD`). It executes every step below from the CI runner —
 > cluster creation, OpenBao raft-snapshot recovery ([openbao.md](openbao.md)
-> scenario 3), Umami recovery, final Flux readiness, and the Velero resource
-> restore. Before waiting for `apps`, the workflow restores Umami from an
-> eligible Barman backup, reads back both configured teams, and verifies a
-> new backup and its WAL in the rebuilt database's archive. Velero reads its
-> credentials from the restored vault. The workflow uses the fresh configs
-> that `ksail cluster create` writes on the runner.
+> scenario 3), Stalwart and Umami recovery, final Flux readiness, and the
+> Velero resource restore. With data recovery enabled, the workflow reserves
+> the encrypted mail claim and a fresh Umami archive before applying workloads.
+> Before waiting for `apps`, it copies Stalwart's store from a verified
+> pre-rebuild Velero backup, restores Umami from Barman, reads back both Umami
+> teams, and verifies a backup and WAL in the new archive. Velero reads its
+> credentials from the restored vault and uses the same full backup for the
+> remaining resources. The workflow uses the fresh configs that
+> `ksail cluster create` writes on the runner.
 > The manual procedure below is the fallback when GitHub Actions itself is
 > unavailable.
 >
