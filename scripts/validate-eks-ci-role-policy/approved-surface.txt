@@ -36,11 +36,15 @@ admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||longhorn-bench
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-ci-identity-bindings 9baac5bff832cca4b818d12b00a5cd2d68d2265a0d6dd79a47099e93c2b2dece
 
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-flux-sops-canary-token f7f083a3c33939ee96d9eead5ff6815d334400602a324a8d5d19d448268a03bd
+
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||gateway-receiver ecb6472d5102c66eabfc8bbe0c6481303bfd09ebca267c3e548d5f557ef3934c
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||longhorn-benchmark-delete 136eefc7a5dbc638c20877020f72f7656a5ca9b0e2ced4e67eb57ba7c43ffcf4
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-ci-identity-bindings 18a5069383d29a941c0d1c41f25d43398e435539b1f14eae7e66b971c422434e
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-flux-sops-canary-token ae63af3bc8c8f2322af486a1bedd7c9ec849d9d4a8e787138b4b6e9d5f694de4
 
 iam.aws.m.upbound.io/v1beta1|AccessKey|aws|business-site-smtp cc17084eb9206718d79facc21c80463d3bb10abadf739cb2d52f7ac8bf8376d0
 

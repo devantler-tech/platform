@@ -1297,6 +1297,12 @@ spec:
               path "sys/policies/acl/business-site-smtp-seed" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/flux-sops-canary-decrypt" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/flux-sops-canary-decrypt" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/portal-stalwart-calendar-seed" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1481,6 +1487,21 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/oidc/role/admin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/auth/flux-sops" {
+                capabilities = ["update", "sudo"]
+              }
+              path "sys/mounts/auth/flux-sops" {
+                capabilities = ["read"]
+              }
+              path "sys/mounts/auth/flux-sops/tune" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/flux-sops/config" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/flux-sops/role/flux-system_flux-sops-canary" {
                 capabilities = ["create", "read", "update"]
               }
               POLICY

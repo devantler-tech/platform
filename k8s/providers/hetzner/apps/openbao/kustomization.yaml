@@ -30,6 +30,7 @@ resources:
   - policy-app-wedding-readonly.yaml
   - policy-app-world-at-ruin.yaml
   - policy-business-site-smtp-seed.yaml
+  - policy-flux-sops-canary-decrypt.yaml
   - policy-infra-github-upstream-readonly.yaml
   - policy-umami-db-rotator.yaml
   - policy-vault-admin.yaml
@@ -64,3 +65,5 @@ resources:
   # `openbao-crossplane` policy; the same test keeps the two lists equal.
   - auth-backend-oidc.yaml
   - auth-backend-role-oidc-admin.yaml
+  - auth-backend-flux-sops.yaml
+  - auth-backend-role-flux-sops-canary.yaml

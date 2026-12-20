@@ -39,6 +39,14 @@ type openbaoDocument struct {
 			Policy                        string   `yaml:"policy"`
 			Backend                       string   `yaml:"backend"`
 			RoleName                      string   `yaml:"roleName"`
+			RoleType                      string   `yaml:"roleType"`
+			BoundSubject                  string   `yaml:"boundSubject"`
+			BoundAudiences                []string `yaml:"boundAudiences"`
+			UserClaim                     string   `yaml:"userClaim"`
+			TokenType                     string   `yaml:"tokenType"`
+			TokenNoDefaultPolicy          bool     `yaml:"tokenNoDefaultPolicy"`
+			TokenTTL                      int      `yaml:"tokenTtl"`
+			TokenMaxTTL                   int      `yaml:"tokenMaxTtl"`
 			BoundServiceAccountNames      []string `yaml:"boundServiceAccountNames"`
 			BoundServiceAccountNamespaces []string `yaml:"boundServiceAccountNamespaces"`
 			TokenPolicies                 []string `yaml:"tokenPolicies"`
@@ -132,7 +140,12 @@ func crossplaneOpenBao(t *testing.T) (map[string]string, map[string]crossplaneRo
 			if _, twice := policies[name]; twice {
 				t.Fatalf("Policy %s is declared twice", name)
 			}
-			policies[name] = document.Spec.ForProvider.Policy
+			policy := document.Spec.ForProvider.Policy
+			if name == "flux-sops-canary-decrypt" &&
+				strings.Join(strings.Fields(policy), " ") != `path "flux-sops/decrypt/canary" { capabilities = ["update"] }` {
+				t.Fatalf("%s: the Flux canary login must only decrypt with the canary key", resource)
+			}
+			policies[name] = policy
 		case document.Kind == "AuthBackendRole" && strings.HasPrefix(document.APIVersion, "kubernetes.vault.m.upbound.io/"):
 			forProvider := document.Spec.ForProvider
 			if forProvider.RoleName != name || externalName != roleExternalNamePrefix+name || forProvider.Backend != "kubernetes" {
@@ -276,9 +289,23 @@ func crossplaneSignInMethods(t *testing.T) (map[string]bool, map[string][]string
 			add("sys/mounts/auth/"+path+"/tune", createReadUpdate)
 			add("auth/"+path+"/config", createReadUpdate)
 		case isKind(document, "jwt", "AuthBackendRole"):
-			path := "auth/" + forProvider.Backend + "/role/" + name
-			if forProvider.RoleName != name || forProvider.Backend == "" || externalName != path {
-				t.Fatalf("%s: AuthBackendRole %s must use its own name as roleName and %s as its external name", document.resource, name, path)
+			roleName := name
+			if forProvider.Backend == "flux-sops" {
+				// Flux derives the login role as namespace_account, while the
+				// Kubernetes managed resource needs a DNS-compatible name.
+				roleName = "flux-system_flux-sops-canary"
+				if name != "flux-system-flux-sops-canary" || forProvider.RoleType != "jwt" ||
+					forProvider.BoundSubject != "system:serviceaccount:flux-system:flux-sops-canary" ||
+					!slices.Equal(forProvider.BoundAudiences, []string{"https://openbao-arc.openbao.svc.cluster.local:8204"}) ||
+					forProvider.UserClaim != "sub" || forProvider.TokenType != "batch" ||
+					!forProvider.TokenNoDefaultPolicy || forProvider.TokenTTL != 120 || forProvider.TokenMaxTTL != 120 ||
+					!slices.Equal(forProvider.TokenPolicies, []string{"flux-sops-canary-decrypt"}) {
+					t.Fatalf("%s: the Flux canary login must bind its exact workload, audience and short-lived decrypt policy", document.resource)
+				}
+			}
+			path := "auth/" + forProvider.Backend + "/role/" + roleName
+			if forProvider.RoleName != roleName || forProvider.Backend == "" || externalName != path {
+				t.Fatalf("%s: AuthBackendRole %s must use %s as roleName and %s as its external name", document.resource, name, roleName, path)
 			}
 			if len(forProvider.TokenPolicies) == 0 {
 				t.Fatalf("%s: AuthBackendRole %s must carry a policy", document.resource, name)
