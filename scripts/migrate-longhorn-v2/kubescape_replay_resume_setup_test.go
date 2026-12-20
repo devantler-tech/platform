@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -91,5 +92,106 @@ func TestKubescapeSetupResumeBindsThePendingResourceBeforeItCanBeAdopted(t *test
 	}}
 	if err := journal.finishPendingKubescapeAsset(t.Context(), c, kubescapeReplayPlan{}, observed); !errors.Is(err, errKubescapeReplayJournal) {
 		t.Fatalf("a pending replacement passed the resume guard: %v", err)
+	}
+}
+
+func TestKubescapeResumeQualifiesTheBoundScratchClaim(t *testing.T) {
+	r := kubescapeReplayCompletedFixture(t)
+	r.Assets = r.Assets[:len(r.Assets)-1]
+	r.Attachment, r.Result = nil, nil
+	r.Pending, r.PendingAt = "restore", "2026-12-15T13:02:00Z"
+	assets, err := r.replayAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimID := r.asset("claim")
+	pvName := "pvc-" + claimID.UID
+	size := text(assets.Restore.claim, "spec", "resources", "requests", "storage")
+	live := map[[2]string]object{}
+	for i, asset := range kubescapeReplayAssetList(assets, r.asset("policy").UID) {
+		if i >= len(r.Assets) {
+			break
+		}
+		id := r.Assets[i]
+		obj := cloneKubescapeReplayFixture(asset.manifest)
+		meta := valueObject(obj, "metadata")
+		meta["uid"], meta["resourceVersion"] = id.UID, "259"
+		if text(obj, "kind") == "Namespace" {
+			obj["status"] = object{"phase": "Active"}
+		}
+		live[[2]string{asset.resource, id.Name}] = obj
+	}
+	claim := live[[2]string{"persistentvolumeclaim", claimID.Name}]
+	valueObject(claim, "spec")["volumeName"] = pvName
+	claim["status"] = object{"phase": "Bound", "capacity": object{"storage": size}}
+	pv := rustFSObject("v1", "PersistentVolume", "", pvName, 261, object{
+		"capacity": object{"storage": size}, "volumeMode": "Filesystem", "accessModes": []any{"ReadWriteOnce"},
+		"persistentVolumeReclaimPolicy": "Retain", "storageClassName": "longhorn-v2",
+		"csi":      object{"driver": "driver.longhorn.io", "volumeHandle": pvName},
+		"claimRef": object{"name": claimID.Name, "namespace": claimID.Namespace, "uid": claimID.UID},
+	}, object{"phase": "Bound"})
+	volume := rustFSObject("longhorn.io/v1beta2", "Volume", "longhorn-system", pvName, 262,
+		object{"dataEngine": "v2", "size": strconv.FormatUint(providerVolumeBytes(size), 10)},
+		object{"kubernetesStatus": object{"pvName": pvName, "pvcName": claimID.Name, "namespace": claimID.Namespace}})
+	live[[2]string{"persistentvolume", pvName}] = pv
+	live[[2]string{"volumes.longhorn.io", pvName}] = volume
+	c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+		if data != nil || program != "kubectl" || len(args) < 6 || args[2] != "get" {
+			t.Fatalf("resume qualification attempted an unexpected operation: %v", args)
+		}
+		obj := live[[2]string{args[3], args[4]}]
+		if obj == nil {
+			t.Fatalf("resume qualification read an unexpected object: %v", args)
+		}
+		return json.Marshal(obj)
+	}}
+	journal := kubescapeReplayJournal{Record: r}
+	liveClaim, livePV, liveVolume := claim, pv, volume
+	for _, trial := range []struct {
+		name     string
+		adopting bool
+		want     bool
+		change   func()
+	}{
+		{name: "unbound claim can precede a restore", want: true, change: func() {
+			delete(valueObject(claim, "spec"), "volumeName")
+			claim["status"] = object{"phase": "Pending"}
+		}},
+		{name: "exact V2 allocation can resume an existing restore", adopting: true, want: true},
+		{name: "bound storage cannot start a restore"},
+		{name: "incomplete binding remains held", adopting: true, change: func() {
+			claim["status"] = object{"phase": "Pending"}
+		}},
+		{name: "foreign PV name", adopting: true, change: func() {
+			valueObject(claim, "spec")["volumeName"] = "foreign-pv"
+		}},
+		{name: "other claim UID", adopting: true, change: func() {
+			valueObject(claim, "metadata")["uid"] = rustFSFixtureUID(280)
+		}},
+		{name: "claim gained a selector", adopting: true, change: func() {
+			valueObject(claim, "spec")["selector"] = object{"matchLabels": object{"source": "other"}}
+		}},
+		{name: "PV points at another claim", adopting: true, change: func() {
+			valueObject(pv, "spec", "claimRef")["uid"] = rustFSFixtureUID(281)
+		}},
+		{name: "PV will be automatically deleted", adopting: true, change: func() {
+			valueObject(pv, "spec")["persistentVolumeReclaimPolicy"] = "Delete"
+		}},
+		{name: "backend is V1", adopting: true, change: func() {
+			valueObject(volume, "spec")["dataEngine"] = "v1"
+		}},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			claim, pv, volume = cloneKubescapeReplayFixture(liveClaim), cloneKubescapeReplayFixture(livePV), cloneKubescapeReplayFixture(liveVolume)
+			live[[2]string{"persistentvolumeclaim", claimID.Name}] = claim
+			live[[2]string{"persistentvolume", pvName}] = pv
+			live[[2]string{"volumes.longhorn.io", pvName}] = volume
+			if trial.change != nil {
+				trial.change()
+			}
+			if err := journal.verifyInstalledKubescapeAssets(t.Context(), c, assets, trial.adopting); (err == nil) != trial.want {
+				t.Fatalf("unexpected resume storage qualification: %v", err)
+			}
+		})
 	}
 }

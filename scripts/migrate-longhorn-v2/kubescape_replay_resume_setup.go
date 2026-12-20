@@ -85,13 +85,14 @@ func (j *kubescapeReplayJournal) resumeKubescapeSetup(ctx context.Context, c cli
 	if err != nil {
 		return err
 	}
-	if err := j.verifyInstalledKubescapeAssets(ctx, c, assets); err != nil {
-		return err
-	}
 	if expected.Role != j.Record.Pending {
 		return errKubescapeReplayJournal
 	}
-	if expected.Role == "restore" && expected.ID != (benchmarkResource{}) {
+	adoptingRestore := expected.Role == "restore" && expected.ID != (benchmarkResource{})
+	if err := j.verifyInstalledKubescapeAssets(ctx, c, assets, adoptingRestore); err != nil {
+		return err
+	}
+	if adoptingRestore {
 		// Once Velero has accepted the exact Restore, resuming may observe
 		// its allocated volume but must never start another allocation.
 		return j.finishPendingKubescapeAsset(ctx, c, kubescapeReplayPlan{}, expected)

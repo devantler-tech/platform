@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 )
 
@@ -154,7 +155,7 @@ func (j kubescapeReplayJournal) verifyRestoreAdmission(ctx context.Context, c cl
 	if err != nil || !recoveryJSONEqual(storage, j.Record.Storage) {
 		return errors.Join(err, errKubescapeReplayPreflight)
 	}
-	if err := j.verifyInstalledKubescapeAssets(ctx, c, plan.Assets); err != nil {
+	if err := j.verifyInstalledKubescapeAssets(ctx, c, plan.Assets, false); err != nil {
 		return err
 	}
 	if err := c.verifyStorageMigrationRelease(ctx, executor.PlatformDigest); err != nil {
@@ -163,14 +164,50 @@ func (j kubescapeReplayJournal) verifyRestoreAdmission(ctx context.Context, c cl
 	return j.proveAdmission(ctx, c, plan)
 }
 
-func (j kubescapeReplayJournal) verifyInstalledKubescapeAssets(ctx context.Context, c client, plan kubescapeReplayAssets) error {
+func (j kubescapeReplayJournal) verifyInstalledKubescapeAssets(ctx context.Context, c client, plan kubescapeReplayAssets, adoptingRestore bool) error {
 	assets := kubescapeReplayAssetList(plan, j.Record.asset("policy").UID)
 	for i, id := range j.Record.Assets {
 		asset := assets[i]
 		current, err := c.get(ctx, asset.resource, id.Namespace, id.Name, false)
-		if err != nil || !kubescapeReplayAssetMatches(current, asset, id, j.Record.Request.Run) {
+		if err != nil {
 			return errors.Join(err, errKubescapeReplayJournal)
 		}
+		if kubescapeReplayAssetMatches(current, asset, id, j.Record.Request.Run) {
+			continue
+		}
+		if !adoptingRestore || kubescapeReplayRoles[i] != "claim" {
+			return errKubescapeReplayJournal
+		}
+		if err := j.verifyKubescapeResumeBoundClaim(ctx, c, asset, current, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (j kubescapeReplayJournal) verifyKubescapeResumeBoundClaim(ctx context.Context, c client, asset kubescapeReplayAsset, claim object, id benchmarkResource) error {
+	pvName := "pvc-" + id.UID
+	if text(claim, "status", "phase") != "Bound" || text(claim, "spec", "volumeName") != pvName {
+		return errKubescapeReplayJournal
+	}
+	// The binder adds volumeName to the original claim. Compare every other
+	// field normally, then verify the unchanged live claim and its backend.
+	spec := maps.Clone(valueObject(claim, "spec"))
+	delete(spec, "volumeName")
+	unbound := maps.Clone(claim)
+	unbound["spec"] = spec
+	run := j.Record.Request.Run
+	if !kubescapeReplayAssetMatches(unbound, asset, id, run) {
+		return errKubescapeReplayJournal
+	}
+	pv, err := c.get(ctx, "persistentvolume", "", pvName, false)
+	if err != nil {
+		return errors.Join(err, errKubescapeReplayJournal)
+	}
+	volume, err := c.get(ctx, "volumes.longhorn.io", "longhorn-system", pvName, false)
+	if err != nil || !filesystemReplayAllocationMatches(run, id.Namespace, kubescapeReplayClaim, kubescapeReplayOwner,
+		claim, pv, volume, asset.manifest, "Retain") {
+		return errors.Join(err, errKubescapeReplayJournal)
 	}
 	return nil
 }
