@@ -1726,8 +1726,10 @@ and timestamps in the sanitized receipt.
 
 Build the [synthetic R2 source](../../scripts/tests/prepare-recovery-source-rehearsal.sh)
 on the independent Linux publisher. Use the reviewed OpenBao fixture
-binary and pinned Kopia and Stalwart builds, with the container images
-already available locally. Run as the approved unprivileged user with
+binary, the pinned Kopia binary and a digest-pinned Stalwart 1.2.1 image
+already available locally. The fixture checks the server version before
+creating the 1.x store marker or writing mailbox data. For an image index it
+selects the `linux/amd64` target. Run as the approved unprivileged user with
 private directories for the volatile handoff and the staged source.
 
 ```sh
@@ -1739,7 +1741,8 @@ bash scripts/tests/prepare-recovery-source-rehearsal.sh \
 The fixture contains a native OpenBao snapshot and its encrypted unseal copy,
 two native Kopia snapshots of synthetic mail and Velero receipts that select
 the earlier snapshot. The source uses Kopia's logical S3 blob names.
-`fixture.json` records the bindings for the rehearsal plan. Keep the
+`fixture.json` records the bindings for the rehearsal plan. Use its
+`stalwart_version` in the source plan. Keep the
 synthetic Age identities and Kopia password in the volatile handoff and use
 the normal custody paths to deliver the approved descriptors.
 

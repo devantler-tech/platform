@@ -54,7 +54,7 @@ printf '%s\n' 'first synthetic closed mailbox file' >"$disk/mail/message"
 if [[ -n "$stalwart_image" ]]; then
   stage='source-stalwart'
   mkdir "$ram/stalwart"
-  bash "$root/scripts/tests/seed-synthetic-recovery-mail.sh" "$stalwart_image" "$disk/mail" "$ram/stalwart"
+  mail_fixture=$(bash "$root/scripts/tests/seed-synthetic-recovery-mail.sh" "$stalwart_image" "$disk/mail" "$ram/stalwart")
   stage='source-kopia'
 fi
 kop snapshot create "$disk/mail" --json >"$ram/first.json" 2>"$ram/kopia-first.log"
@@ -108,8 +108,7 @@ jq -nc --arg root "$oci" --arg source "$(digest "$media/platform-source.tar")" \
 ' >"$source/platform-artifacts.json"
 if [[ -n "$stalwart_image" ]]; then
   stage=stalwart-closure
-  platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$stalwart_image")
-  [[ "$platform" == linux/amd64 || "$platform" == linux/arm64 ]]
+  platform=$(jq -er '.platform | select(IN("linux/amd64","linux/arm64"))' <<<"$mail_fixture")
   image_root=${stalwart_image#sha256:}
   verifier_sha=$(digest "$tools/verify-email-data-recovery")
   docker image save --platform "$platform" "$stalwart_image" >"$disk/image.tar"

@@ -65,8 +65,8 @@ jq -ncjS --rawfile key "$work/vault/unseal-key" --rawfile token "$work/vault/roo
 rm -rf -- "$work/vault"
 
 stage=mail
-bash "$root/scripts/tests/seed-synthetic-recovery-mail.sh" "$stalwart" "$work/mail" "$work/stalwart" \
-  >"$work/stalwart.log" 2>&1
+mail_fixture=$(bash "$root/scripts/tests/seed-synthetic-recovery-mail.sh" "$stalwart" "$work/mail" "$work/stalwart" \
+  2>"$work/stalwart.log")
 kop() (
   export KOPIA_PASSWORD
   KOPIA_PASSWORD=$(<"$handoff/kopia-password")
@@ -127,9 +127,11 @@ while IFS= read -r -d '' object; do
 done < <(find "$objects" -type f -print0 | sort -z) | jq -s '.' >"$staged/objects.json"
 jq -nc --arg bucket platform-recovery-rehearsal --arg prefix "$prefix" --arg backup "$backup" \
   --arg claim "$claim" --arg snapshot "$snapshot" --arg lock "$lock" --arg selected "$selected" \
-  --arg ended "$finished" --arg bao "$openbao_recipient" --arg sops "$sops_recipient" --slurpfile inventory "$staged/objects.json" '
+  --arg ended "$finished" --arg bao "$openbao_recipient" --arg sops "$sops_recipient" \
+  --argjson mail "$mail_fixture" --slurpfile inventory "$staged/objects.json" '
   {bucket:$bucket,velero_prefix:$prefix,mail_backup:$backup,mail_claim_uid:$claim,openbao_snapshot:$snapshot,
    openbao_lock:$lock,kopia_snapshot_id:$selected,backup_completed_utc:$ended,openbao_recipient:$bao,sops_recipient:$sops,
+   stalwart_version:$mail.version,stalwart_platform:$mail.platform,
    objects:($inventory[0]|length),bytes:($inventory[0]|map(.bytes)|add)}
 ' >"$staged/fixture.json"
 jq -e '.objects >= 6 and .objects < 1000 and .bytes > 0 and .bytes <= 2000000000' "$staged/fixture.json" >/dev/null
