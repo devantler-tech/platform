@@ -30,11 +30,12 @@ built-in `edit` ClusterRole.
 | Provider + activation policy | `k8s/bases/infrastructure/crossplane/` | The `Provider` package + `DeploymentRuntimeConfig` + `ManagedResourceActivationPolicy` (namespaced MRDs only). One tier after the controller (needs its CRDs), like Coroot/Flagger CRs. Establishes the namespaced github CRDs. |
 | The `github-config` tenant (platform registration) | `k8s/bases/infrastructure/tenants/github-config/` | Namespace, ServiceAccount, Role, and the cosign-verified OCIRepository and Kustomization. Hetzner selects it under `infrastructure-tenants`. Flux pulls the public artifact anonymously. |
 | Desired state (tenant-owned) | [`devantler-tech/.github`](https://github.com/devantler-tech/.github) `deploy/` | The `Repository`/ruleset/label managed resources, **plus the namespaced `ProviderConfig`** (applied by the app's own SA). Published as a cosign-signed OCI artifact to `ghcr.io/devantler-tech/github-config/manifests` on `v*` tags by the `publish-app` action. |
-| Credentials | `k8s/bases/infrastructure/github-credentials/runtime/tokens/crossplane-github/` and `k8s/bases/infrastructure/github-credentials/crossplane/` | A refresher in the `github-config` namespace uses its service-account token to get a new GitHub token every five minutes. It writes the token to the `brokered-github-credentials` Secret that the `ProviderConfig` names. The `apps` stage creates the Secret, and the refresher manages its contents. [Token broker ADR](https://github.com/devantler-tech/monorepo/blob/main/docs/adr/0020-one-github-token-broker.md) |
+| Credentials | `k8s/bases/infrastructure/github-credentials/runtime/tokens/crossplane-github/` and `k8s/bases/infrastructure/github-credentials/crossplane/` | `infrastructure-operations` creates the `brokered-github-credentials` Secret that the `ProviderConfig` names. A refresher in `github-config` uses its service-account token to obtain a new GitHub token every five minutes and writes it to the Secret. [Token broker ADR](https://github.com/devantler-tech/monorepo/blob/main/docs/adr/0020-one-github-token-broker.md) |
 
 `infrastructure-tenants` depends on `infrastructure`, where the provider
-installs the namespaced GitHub CRDs used by the tenant. The shared token bridge
-runs in the separate `github-tokens` layer.
+installs the namespaced GitHub CRDs used by the tenant. The broker and
+refresher run in `infrastructure-operations`, so their health checks stay
+independent of app readiness.
 
 GitHub API reconciliation is asynchronous: the tenant Kustomization uses
 `wait: false` and has no explicit managed-resource health checks. A repository
