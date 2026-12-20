@@ -635,6 +635,15 @@ the selected worker. It checks the loaded configuration and repeats the native e
 read before recording reset intent. The profile retains a 40 GiB minimum for EPHEMERAL and
 keeps both encryption keys locked to STATE. Existing journals retain their recorded geometry.
 
+A replacement with a verified, already provisioned 144 GiB raw partition uses a fixed
+149 GiB EPHEMERAL maximum. The preparation journal records this profile before the machine
+configuration changes. A workflow revision predating the fixed-profile reader refuses the
+journal before taking ownership. If main is rolled back while that record exists, keep the
+owned cordon and capacity pins. Restore a reviewed revision that reads the fixed profile
+through the ordinary merge path. Use the existing read-only recovery observation for a
+recorded reset, then resume with the original preparation confirmation. Leave the journal
+and partition configuration intact while restoring the compatible workflow.
+
 An uncertain reset response never causes a second reset. A new boot and encrypted EPHEMERAL UUID,
 the exact encrypted raw size bound by the journal, loaded configuration and huge-page readiness
 must be observed before releasing the owned cordon. If a deployment reapplied the standard

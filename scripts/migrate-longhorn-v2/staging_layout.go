@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -43,11 +44,27 @@ func verifyStagingResetLayout(raw, ephemeral object, rawAlreadyPresent bool) err
 	return verifyRawDiskConfig(raw, ephemeral, stagingRawDiskGiB, stagingRawDiskGiB+8, true)
 }
 
+// Record the required recovery reader before changing the Talos profile.
+func (p *temporaryPreparation) recordFixedStagingEphemeral(ctx context.Context) error {
+	cm, record, err := p.readOwnedRecord(ctx)
+	if err != nil {
+		return err
+	}
+	if record.Schema != 2 || record.Phase != "draining" || !record.StagingLayout {
+		return errInventory
+	}
+	if record.FixedStagingEphemeral {
+		return nil
+	}
+	record.FixedStagingEphemeral = true
+	return p.writeOwnedRecord(ctx, cm, record)
+}
+
 // Only an owned, drained temporary worker with positive native absence can
 // request this patch. If a previous attempt already installed it, read it back
 // without applying again. Configuration alone does not authorize a reset.
 func (p temporaryPreparation) installStagingLayout(ctx context.Context, address string, rawAlreadyPresent bool) error {
-	if !p.j.StagingLayout || p.j.Phase != "draining" {
+	if !p.j.StagingLayout || p.j.Phase != "draining" || p.j.FixedStagingEphemeral != rawAlreadyPresent {
 		return errInventory
 	}
 	raw, ephemeral, err := p.readDesiredLayout(ctx, address)
@@ -72,14 +89,14 @@ func (p temporaryPreparation) installStagingLayout(ctx context.Context, address 
 	if err = p.checkOwner(ctx); err != nil {
 		return err
 	}
-	return p.applyStagingLayout(ctx, address, rawAlreadyPresent)
-}
-
-func (p temporaryPreparation) applyStagingLayout(ctx context.Context, address string, rawAlreadyPresent bool) error {
 	patch := stagingLayoutPatch
 	if rawAlreadyPresent {
 		patch = preStagedEphemeralPatch
 	}
+	return p.applyStagingLayout(ctx, address, patch, rawAlreadyPresent)
+}
+
+func (p temporaryPreparation) applyStagingLayout(ctx context.Context, address, patch string, rawAlreadyPresent bool) error {
 	applyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if _, err := p.c.run(applyCtx, nil, "talosctl", "--nodes="+address, "patch", "machineconfig", "--mode=no-reboot", "--patch="+patch); err != nil {
@@ -94,6 +111,9 @@ func (p temporaryPreparation) verifyUnusedLayout(ctx context.Context, address st
 	if !p.staging {
 		return p.desiredLayout(ctx, address)
 	}
+	if p.j.FixedStagingEphemeral != rawAlreadyPresent {
+		return errInventory
+	}
 	raw, ephemeral, err := p.readDesiredLayout(ctx, address)
 	if err != nil {
 		return err
@@ -106,7 +126,11 @@ func (p temporaryPreparation) verifyRecoveredLayout(ctx context.Context, address
 	if err != nil {
 		return temporaryRecoveryGate("readable Talos volume configuration")
 	}
-	if !p.staging && verifyDesiredLayout(raw, ephemeral) == nil || p.staging && verifyStagingLayout(raw, ephemeral) == nil {
+	stagingErr := verifyStagingLayout(raw, ephemeral)
+	if p.j.FixedStagingEphemeral {
+		stagingErr = verifyStagingResetLayout(raw, ephemeral, true)
+	}
+	if !p.staging && verifyDesiredLayout(raw, ephemeral) == nil || p.staging && stagingErr == nil {
 		return nil
 	}
 	if p.staging && verifyDesiredLayout(raw, ephemeral) == nil {
@@ -147,5 +171,13 @@ func (p temporaryPreparation) restoreRebuiltStagingLayout(ctx context.Context, r
 	if err = p.checkOwner(ctx); err != nil {
 		return err
 	}
-	return p.applyStagingLayout(ctx, address, false)
+	patch := stagingLayoutPatch
+	if p.j.FixedStagingEphemeral {
+		_, raw, found := strings.Cut(stagingLayoutPatch, "\n---\n")
+		if !found {
+			return errInventory
+		}
+		patch = preStagedEphemeralPatch + "---\n" + raw
+	}
+	return p.applyStagingLayout(ctx, address, patch, p.j.FixedStagingEphemeral)
 }

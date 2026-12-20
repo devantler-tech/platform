@@ -515,6 +515,11 @@ func (p *temporaryPreparation) resetUnused(ctx context.Context) error {
 			return err
 		}
 		if p.staging && pass == 0 {
+			if rawAlreadyPresent {
+				if err = p.recordFixedStagingEphemeral(ctx); err != nil {
+					return err
+				}
+			}
 			if err = p.installStagingLayout(ctx, address, rawAlreadyPresent); err != nil {
 				return err
 			}

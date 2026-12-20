@@ -322,7 +322,7 @@ func TestPreStagedReplacementKeepsItsRawVolumeThroughOneEphemeralReset(t *testin
 			if err := p.prepare(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			if f.layoutWrites != tc.wantPatches || f.base.resets != 1 || p.j.Phase != "prepared" || !p.j.StagingLayout ||
+			if f.layoutWrites != tc.wantPatches || f.base.resets != 1 || p.j.Phase != "prepared" || !p.j.StagingLayout || !p.j.FixedStagingEphemeral ||
 				p.j.PreparedRawUUID != "12345678-1234-4234-8234-000000000078" {
 				t.Fatal("a pre-staged replacement did not preserve its raw disk through the guarded reset")
 			}
@@ -330,6 +330,25 @@ func TestPreStagedReplacementKeepsItsRawVolumeThroughOneEphemeralReset(t *testin
 				t.Fatal("completed pre-staged preparation repeated a mutation", err)
 			}
 		})
+	}
+}
+
+func TestPreStagedResetRecoveryReappliesTheBoundFixedProfile(t *testing.T) {
+	f, p := preStagedPreparationAPI(t, 144<<30)
+	interruptTemporaryReset(t, f, &p)
+	if !p.j.FixedStagingEphemeral {
+		t.Fatal("reset intent did not retain the fixed layout recovery profile")
+	}
+	f.layoutInstalled = false
+	f.preStagedEphemeralSizing = false
+	if _, err := p.unusedPostState(t.Context()); err != replacedStagingLayout || f.layoutWrites != 1 {
+		t.Fatalf("read-only recovery did not recognize the known rollback: %v", err)
+	}
+	if err := p.prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if p.j.Phase != "prepared" || !p.j.FixedStagingEphemeral || !f.preStagedEphemeralSizing || f.layoutWrites != 2 || f.base.resets != 1 {
+		t.Fatal("recovery failed to restore the fixed layout without repeating the reset")
 	}
 }
 
@@ -524,12 +543,20 @@ func (f *unusedPreparationFixture) run(ctx context.Context, input []byte, progra
 		patch := stagingLayoutPatch
 		if f.preStaged {
 			patch = preStagedEphemeralPatch
+			if f.base.postReset {
+				_, raw, found := strings.Cut(stagingLayoutPatch, "\n---\n")
+				if !found {
+					f.base.t.Fatal("fixture staging layout missing raw volume")
+				}
+				patch += "---\n" + raw
+			}
 			f.preStagedEphemeralSizing = true
 		}
 		want := []string{"--nodes=10.0.99.7", "patch", "machineconfig", "--mode=no-reboot", "--patch=" + patch}
 		var j journal
 		if !reflect.DeepEqual(args, want) || json.Unmarshal([]byte(text(f.base.cm, "data", "record")), &j) != nil ||
-			!j.StagingLayout || (j.Phase != "draining" && (j.Phase != "reset-requested" || !f.base.postReset)) || f.nativeCalls < 2 ||
+			!j.StagingLayout || j.FixedStagingEphemeral != f.preStaged ||
+			(j.Phase != "draining" && (j.Phase != "reset-requested" || !f.base.postReset)) || f.nativeCalls < 2 ||
 			value(f.base.node, "spec", "unschedulable") != true {
 			f.base.t.Fatal("staging patch lacked the exact target, journal, cordon and fresh native proof")
 		}
