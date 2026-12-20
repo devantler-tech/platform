@@ -527,13 +527,17 @@ Use one dedicated execution boundary outside Platform. Reuse an approved
 runner's existing short-lived machine authentication when available. Scope
 the agent's permission to the fixed recovery command. Give the restore
 process a different identity with temporary access to the approved archive
-and KMS. Keep the trigger identity out of that role's trust policy and use
-the [runner firewall rule](examples/independent-recovery/runner-imds.nft)
-to deny its UID access to either EC2 metadata address. The managed executor
-requires an approved EC2 runner with IMDSv2 and a signed profile that
-assumes the restore role. On the EC2 runner, enable the UID rule in its
-managed host firewall before admitting the SSH principal and verify it
-persists after reboot. Reuse an approved runner with those properties.
+and KMS. Keep the trigger identity out of that role's trust policy. The
+[runner firewall rule](examples/independent-recovery/runner-imds.nft) allows
+local access to either EC2 metadata address only for the recovery worker UID
+and rejects forwarded traffic to those addresses. The managed executor
+requires an approved EC2 runner with IMDSv2 and a signed profile that assumes
+the restore role. Stage the persistent rule during host preparation. If the
+host uses temporary Session Manager access for bootstrap, activate the rule
+after the bootstrap session is closed, as part of switching to the recovery
+profile. Before admitting the trigger, verify the rule after reboot with the
+worker, trigger and one unrelated host identity. Reuse an approved runner
+with those properties.
 An independent operator can use the existing direct break-glass path
 from outside AWS. Automated federation from a runner outside AWS
 requires separate implementation and proof.

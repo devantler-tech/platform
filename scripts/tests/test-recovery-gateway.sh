@@ -144,3 +144,60 @@ if fetch target 203.0.113.71:443 || fetch target 10.76.0.1:25; then exit 1; fi
 mkdir -m 0755 /run/sshd
 bash "$root/scripts/tests/test-recovery-runner-transport.sh" --wireguard
 printf 'WireGuard admitted only the private caller trigger, maintenance traffic and approved target egress.\n'
+
+# Exercise the worker UID rule against synthetic metadata served outside the runner.
+ip link add runner-meta type veth peer name mock-metadata
+ip link set runner-meta netns runner
+ip link set mock-metadata netns caller
+ip -n runner address add 192.0.2.5/30 dev runner-meta
+ip -n caller address add 192.0.2.6/30 dev mock-metadata
+ip -n runner link set runner-meta up
+ip -n caller link set mock-metadata up
+ip -n caller address add 169.254.169.254/32 dev lo
+ip -n runner -6 address add 2001:db8:20::1/64 dev runner-meta nodad
+ip -n caller -6 address add 2001:db8:20::3/64 dev mock-metadata nodad
+ip -n caller -6 address add fd00:ec2::254/128 dev lo nodad
+ip -n runner -6 route add fd00:ec2::254/128 via 2001:db8:20::3 dev runner-meta
+ip -n runner route add 169.254.169.254/32 via 192.0.2.6 dev runner-meta
+ip link add guest-imds type veth peer name runner-imds
+ip link set guest-imds netns target
+ip link set runner-imds netns runner
+ip -n target address add 192.0.2.2/30 dev guest-imds
+ip -n runner address add 192.0.2.1/30 dev runner-imds
+ip -n target link set guest-imds up
+ip -n runner link set runner-imds up
+ip -n target route add 169.254.169.254/32 via 192.0.2.1 dev guest-imds
+ip -n caller route add 192.0.2.0/30 via 192.0.2.5 dev mock-metadata
+in_host runner sysctl -qw net.ipv4.ip_forward=1
+in_host caller systemd-socket-activate --listen=169.254.169.254:8080 --listen='[fd00:ec2::254]:8080' \
+  --accept --inetd /bin/bash "$fixture/respond.sh" >"$fixture/metadata.log" 2>&1 &
+metadata_listener=$!
+trap 'kill "$target_listener" "$runner_listener" "$metadata_listener" 2>/dev/null || true' EXIT
+for _ in {1..100}; do
+  if [[ $(in_host caller ss -H -ltn 'sport = :8080' | wc -l) -eq 2 ]]; then break; fi
+  sleep .05
+done
+if [[ $(in_host caller ss -H -ltn 'sport = :8080' | wc -l) -ne 2 ]]; then
+  cat -- "$fixture/metadata.log" >&2
+  exit 1
+fi
+[[ $(fetch runner 169.254.169.254:8080 --show-error) == synthetic ]]
+[[ $(fetch target 169.254.169.254:8080) == synthetic ]]
+
+runtime=${RECOVERY_TEST_RUNTIME_ROOT:-$root}
+sed -e 's/"platform-recovery-runner"/61001/g' -e 's/"platform-recovery-agent"/61002/g' \
+  "$runtime/docs/dr/examples/independent-recovery/runner-imds.nft" | in_host runner nft -f -
+for endpoint in 169.254.169.254:8080 '[fd00:ec2::254]:8080'; do
+  for uid in 61001 61002 61003; do
+    observed=$(in_host runner setpriv --reuid "$uid" --regid "$uid" --clear-groups --no-new-privs \
+      curl --disable --silent --fail --noproxy '*' --max-time 2 "http://$endpoint") || observed=denied
+    if [[ "$uid" == 61001 ]]; then
+      [[ "$observed" == synthetic ]]
+    elif [[ "$observed" != denied ]]; then
+      printf 'Unexpected metadata access for fixture UID %s.\n' "$uid" >&2
+      exit 1
+    fi
+  done
+done
+if fetch target 169.254.169.254:8080; then exit 1; fi
+printf 'Only the recovery worker could reach either metadata address. Forwarded metadata traffic was refused.\n'
