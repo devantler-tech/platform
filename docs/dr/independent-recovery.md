@@ -1257,10 +1257,14 @@ signature before assuming the role with the requested digest as its
 source identity. It verifies the signed
 generation and catalog before fetching the payloads, and atomically
 publishes the fully verified cache under `runner/archive/<digest>`.
-The runner reuses verified files after a transport failure and replaces
-a damaged partial copy from its pinned source. A complete
-cache can serve subsequent requests while S3 is unavailable. The archive
-read marker confers no restore or decryption approval.
+After a transport failure the runner reuses verified files and resumes
+large objects at the last complete 64 MiB range of the pinned version.
+Allow for those range requests and one additional range of disk space in
+the read approval. The runner checks the signed digest of the complete
+object before using it. It discards the partial object if the digest
+differs so the next request can start that object again. A complete cache
+can serve subsequent requests while S3 is unavailable. The archive read
+marker confers no restore or decryption approval.
 
 An operator can still place the verified candidate and media at the fixed
 local paths from the approved R2 copy or independent media. The

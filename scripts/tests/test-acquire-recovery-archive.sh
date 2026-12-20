@@ -56,7 +56,10 @@ refuses() {
   local reason=$1
   shift
   local result
-  if result=$(request "$@"); then exit 1; fi
+  if result=$(request "$@"); then
+    printf 'Archive request unexpectedly succeeded, expected %s\n' "$reason" >&2
+    exit 1
+  fi
   [[ "$result" == '{"status":"refused","reason":"'"$reason"'"}' ]]
 }
 
@@ -133,3 +136,60 @@ refuses runner_tools_unavailable_or_unverified no
 [[ $(wc -l <"$temp/provider/reads") -eq "$reads" && $(wc -l <"$temp/provider/sessions") -eq "$sessions" ]]
 printf '%s\n' 'Version-bound archive acquisition resumed verified objects and published only the complete generation.'
 printf '%s\n' 'Managed recovery staged generation tools, preserved the host command boundary and refused a changed tool cache.'
+
+# Use a separately signed candidate that spans more than one S3 read range.
+archive_candidate="$temp/provider/published/candidate"
+kopia="$archive_candidate/kopia-repository.tar"
+range_bytes=$((64 * 1024 * 1024))
+truncate -s "$range_bytes" "$kopia"
+printf '%s' 'last bytes' >>"$kopia"
+size=$(stat -c '%s' "$kopia")
+kopia_sha=$(sha256sum <"$kopia")
+jq -cjS --arg digest "${kopia_sha%% *}" '.mail.archive_sha256=$digest' "$archive_candidate/generation.json" >"$temp/large-generation"
+mv -- "$temp/large-generation" "$archive_candidate/generation.json"
+openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_mgf1_md:sha256 -sigopt rsa_pss_saltlen:32 \
+  -sign "$signer" -out "$archive_candidate/generation.sig" "$archive_candidate/generation.json"
+generation=$(sha256sum <"$archive_candidate/generation.json")
+generation=${generation%% *}
+printf '%s\n' "$generation" >"$temp/provider/generation"
+jq -cjS --arg gen "$generation" '.manifest_sha256=$gen' "$trust/checkpoint.json" >"$temp/large-checkpoint"
+mv -- "$temp/large-checkpoint" "$trust/checkpoint.json"
+for path in candidate/generation.json candidate/generation.sig candidate/kopia-repository.tar; do
+  object="$temp/provider/published/$path"
+  hash=$(sha256sum <"$object")
+  jq -nc --arg path "$path" --arg sha "${hash%% *}" --argjson bytes "$(stat -c '%s' "$object")" \
+    '{key:$path,value:{bytes:$bytes,sha256:$sha,version_id:"--fixture-é+%"}}'
+done >"$temp/large-index-objects"
+jq -cjS --arg gen "$generation" --slurpfile changed "$temp/large-index-objects" \
+  '.generation_sha256=$gen | .objects+=($changed|from_entries)' "$temp/accepted-index" >"$trust/archive.json"
+sign_index
+mkdir -p "$temp/range-runner/state"
+cp -- "$runner/settings.json" "$temp/range-runner/settings.json"
+runner="$temp/range-runner"
+partial="$runner/archive/.partial-$generation"
+published="$runner/archive/$generation"
+range_copy="$partial/candidate/kopia-repository.tar"
+: >"$temp/provider/kopia-ranges"
+
+touch "$temp/provider/interrupt-range"
+refuses archive_unavailable_or_unverified yes
+[[ $(stat -c '%s' "$range_copy") == "$range_bytes" && ! -e "$published" && ! -e "$partial/.incoming" ]]
+rm -- "$temp/provider/interrupt-range"
+printf '%s' 'torn' >>"$range_copy"
+touch "$temp/provider/wrong-range"
+refuses archive_unavailable_or_unverified yes
+[[ $(stat -c '%s' "$range_copy") == "$range_bytes" && ! -e "$published" && ! -e "$partial/.incoming" ]]
+rm -- "$temp/provider/wrong-range"
+
+# A correct last response must not make a damaged retained prefix admissible.
+printf x | dd of="$range_copy" bs=1 conv=notrunc status=none
+refuses archive_unavailable_or_unverified yes
+[[ ! -e "$range_copy" && ! -e "$published" ]]
+status='{"status":"bootstrap_verified","generation_sha256":"'"$generation"'"}'
+[[ $(request yes) == "$status" && ! -e "$partial" && ! -e "$published/candidate/kopia-repository.tar.resume" ]]
+cmp -s -- "$kopia" "$published/candidate/kopia-repository.tar"
+first_range="bytes=0-$((range_bytes - 1))"
+last_range="bytes=$range_bytes-$((size - 1))"
+cmp -s "$temp/provider/kopia-ranges" <(printf '%s\n' \
+  "$first_range" "$last_range" "$last_range" "$last_range" "$first_range" "$last_range")
+printf '%s\n' 'Large archive retrieval reused a completed range, rejected a mismatched response and discarded a corrupt partial object.'

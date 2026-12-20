@@ -13,14 +13,24 @@ relative="${key#"$prefix"}"
 published_object="$fixture/published/$relative"
 [[ -f "$published_object" ]]
 size=$(stat -c '%s' "$published_object")
-[[ "${23}" == "bytes=0-$((size - 1))" && "${24}" == */.incoming ]]
+[[ "${23}" =~ ^bytes=(0|[1-9][0-9]*)-(0|[1-9][0-9]*)$ && "${24}" == */.incoming ]]
+start=${BASH_REMATCH[1]} end=${BASH_REMATCH[2]}
+((start <= end && end < size))
+length=$((end - start + 1))
 printf '%s\n' "$relative" >>"$fixture/reads"
-cp -- "$published_object" "${24}"
+dd if="$published_object" of="${24}" bs=1M iflag=skip_bytes,count_bytes skip="$start" count="$length" status=none
 version=--fixture-é+%
+range="bytes $start-$end/$size"
 if [[ "$relative" == candidate/kopia-repository.tar ]]; then
+  printf '%s\n' "${23}" >>"$fixture/kopia-ranges"
   if [[ -f "$fixture/interrupt" ]]; then exit 9; fi
   if [[ -f "$fixture/wrong-version" ]]; then version=unexpected-version; fi
   if [[ -f "$fixture/wrong-bytes" ]]; then printf x | dd of="${24}" bs=1 conv=notrunc status=none; fi
+  if ((start > 0)) && [[ -f "$fixture/interrupt-range" ]]; then
+    truncate -s "$((length / 2))" "${24}"
+    exit 9
+  fi
+  if ((start > 0)) && [[ -f "$fixture/wrong-range" ]]; then range="bytes $((start - 1))-$end/$size"; fi
 fi
-jq -nc --arg version "$version" --argjson size "$size" --arg range "bytes 0-$((size - 1))/$size" \
+jq -nc --arg version "$version" --argjson size "$length" --arg range "$range" \
   '{VersionId:$version,ContentLength:$size,ContentRange:$range}'

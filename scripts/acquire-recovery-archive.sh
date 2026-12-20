@@ -91,26 +91,69 @@ recovery_archive_aws_init "$work" reader "$region" "$role" "$generation" || fail
 body_matches() {
   regular "$1" "$2" && [[ $(stat -c '%s' "$1") == "$2" && $(digest "$1") == "$3" ]]
 }
-fetch() {
-  local path=$1 limit=$2 bytes sha version response destination
-  destination="$partial/$path"
-  IFS=$'\t' read -r bytes sha < <(jq -er --arg path "$path" \
-    '.objects[$path] | [.bytes,.sha256] | @tsv' "$index") || return 1
-  version=$(jq -er --arg path "$path" '.objects[$path].version_id' "$index") || return 1
-  ((bytes <= limit)) || return 1
-  if body_matches "$destination" "$bytes" "$sha"; then return 0; fi
-  if [[ -e "$destination" || -L "$destination" ]]; then
-    [[ -f "$destination" && ! -L "$destination" && -O "$destination" ]] || return 1
-  fi
+range_size=$((64 * 1024 * 1024))
+get_range() {
+  local path=$1 version=$2 start=$3 length=$4 total=$5 response
+  local end=$((start + length - 1))
   incoming="$partial/.incoming"
   response=$(recovery_archive_aws get-object \
     --bucket "$bucket" --expected-bucket-owner "$owner" --key "generations/$generation/$path" --version-id="$version" \
-    --range "bytes=0-$((bytes - 1))" "$incoming") || return 1
-  jq -e --arg version "$version" --argjson bytes "$bytes" --arg range "bytes 0-$((bytes - 1))/$bytes" '
-    .VersionId==$version and .ContentLength==$bytes and .ContentRange==$range
-  ' <<<"$response" >/dev/null && body_matches "$incoming" "$bytes" "$sha" || return 1
+    --range "bytes=$start-$end" "$incoming") || return 1
+  jq -e --arg version "$version" --argjson length "$length" --arg range "bytes $start-$end/$total" '
+    .VersionId==$version and .ContentLength==$length and .ContentRange==$range
+  ' <<<"$response" >/dev/null && regular "$incoming" "$length" && [[ $(stat -c '%s' "$incoming") == "$length" ]]
+}
+fetch_large() {
+  local path=$1 bytes=$2 sha=$3 version=$4 binding=$5
+  local destination="$partial/$path" resume="$partial/$path.resume"
+  local offset=0 length
+  # A matching binding ties the partial bytes to the signed object version.
+  # Round a torn append down to the last complete range before retrying it.
+  if [[ -f "$destination" && -f "$resume" ]] && cmp -s -- "$resume" <(printf '%s\n' "$binding"); then
+    offset=$(stat -c '%s' "$destination") || return 1
+    if ((offset < bytes)); then offset=$((offset / range_size * range_size)); else offset=0; fi
+  fi
+  truncate -s "$offset" -- "$destination" || return 1
+  if ((offset == 0)); then printf '%s\n' "$binding" >"$resume" || return 1; fi
+  while ((offset < bytes)); do
+    length=$((bytes - offset))
+    if ((length > range_size)); then length=$range_size; fi
+    get_range "$path" "$version" "$offset" "$length" "$bytes" || return 1
+    cat -- "$incoming" >>"$destination" && sync -d -- "$destination" && rm -- "$incoming" || return 1
+    incoming=''
+    offset=$((offset + length))
+  done
+  if ! body_matches "$destination" "$bytes" "$sha"; then
+    rm -- "$destination" "$resume"
+    return 1
+  fi
+  rm -- "$resume"
+}
+fetch() {
+  local path=$1 limit=$2 bytes sha version binding
+  local destination="$partial/$path" resume="$partial/$path.resume"
+  binding=$(jq -ecS --arg path "$path" '.objects[$path]' "$index") || return 1
+  IFS=$'\t' read -r bytes sha < <(jq -er '[.bytes,.sha256] | @tsv' <<<"$binding") || return 1
+  version=$(jq -er '.version_id' <<<"$binding") || return 1
+  ((bytes <= limit)) || return 1
+  if [[ -e "$resume" || -L "$resume" ]]; then
+    [[ -f "$resume" && ! -L "$resume" && -O "$resume" && $(stat -c '%s' "$resume") -le 4096 ]] || return 1
+  fi
+  if body_matches "$destination" "$bytes" "$sha"; then
+    rm -f -- "$resume"
+    return
+  fi
+  if [[ -e "$destination" || -L "$destination" ]]; then
+    [[ -f "$destination" && ! -L "$destination" && -O "$destination" ]] || return 1
+  fi
+  if ((bytes > range_size)); then
+    fetch_large "$path" "$bytes" "$sha" "$version" "$binding"
+    return
+  fi
+  get_range "$path" "$version" 0 "$bytes" "$bytes" && body_matches "$incoming" "$bytes" "$sha" || return 1
   mv -fT -- "$incoming" "$destination" || return 1
   incoming=''
+  rm -f -- "$resume"
 }
 fetch candidate/generation.json 16384 || fail
 fetch candidate/generation.sig 1024 || fail
