@@ -33,6 +33,40 @@
       }
     },
     {
+      "apiVersion": "iam.aws.m.upbound.io/v1beta1",
+      "kind": "Role",
+      "metadata": {
+        "labels": {
+          "app.kubernetes.io/managed-by": "ksail"
+        },
+        "name": "platform-workload-identity-iam-canary",
+        "namespace": "aws"
+      },
+      "spec": {
+        "forProvider": {
+          "assumeRolePolicy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n    \"Effect\": \"Allow\",\n    \"Principal\": {\n      \"Federated\": \"arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech\"\n    },\n    \"Action\": \"sts:AssumeRoleWithWebIdentity\",\n    \"Condition\": {\n      \"StringEquals\": {\n        \"oidc.platform.devantler.tech:aud\": \"sts.amazonaws.com\",\n        \"oidc.platform.devantler.tech:sub\": \"system:serviceaccount:crossplane-system:provider-aws-iam\"\n      }\n    }\n  }]\n}\n",
+          "description": "Read-only test of the Platform IAM reconciler's workload identity.",
+          "inlinePolicy": [
+            {
+              "name": "read-platform-issuer",
+              "policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n    \"Effect\": \"Allow\",\n    \"Action\": \"iam:GetOpenIDConnectProvider\",\n    \"Resource\": \"arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech\"\n  }]\n}\n"
+            }
+          ],
+          "maxSessionDuration": 3600
+        },
+        "managementPolicies": [
+          "Observe",
+          "Create",
+          "Update",
+          "LateInitialize"
+        ],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
       "apiVersion": "rbac.authorization.k8s.io/v1",
       "kind": "Role",
       "metadata": {
@@ -44,10 +78,18 @@
       },
       "rules": [
         {
-          "apiGroups": [""],
-          "resourceNames": ["brokered-github-credentials"],
-          "resources": ["secrets"],
-          "verbs": ["patch"]
+          "apiGroups": [
+            ""
+          ],
+          "resourceNames": [
+            "brokered-github-credentials"
+          ],
+          "resources": [
+            "secrets"
+          ],
+          "verbs": [
+            "patch"
+          ]
         }
       ]
     },
@@ -76,7 +118,11 @@
     },
     {
       "apiVersion": "v1",
-      "data": ["alive.sh", "fresh.sh", "refresh.sh"],
+      "data": [
+        "alive.sh",
+        "fresh.sh",
+        "refresh.sh"
+      ],
       "kind": "ConfigMap",
       "metadata": {
         "annotations": {
@@ -88,7 +134,11 @@
     },
     {
       "apiVersion": "v1",
-      "data": ["alive.sh", "fresh.sh", "refresh.sh"],
+      "data": [
+        "alive.sh",
+        "fresh.sh",
+        "refresh.sh"
+      ],
       "kind": "ConfigMap",
       "metadata": {
         "annotations": {
@@ -223,7 +273,9 @@
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
                   "capabilities": {
-                    "drop": ["ALL"]
+                    "drop": [
+                      "ALL"
+                    ]
                   },
                   "readOnlyRootFilesystem": true,
                   "runAsNonRoot": true
@@ -427,7 +479,9 @@
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
                   "capabilities": {
-                    "drop": ["ALL"]
+                    "drop": [
+                      "ALL"
+                    ]
                   },
                   "readOnlyRootFilesystem": true,
                   "runAsNonRoot": true
@@ -523,6 +577,28 @@
       }
     },
     {
+      "apiVersion": "aws.m.upbound.io/v1beta1",
+      "kind": "ProviderConfig",
+      "metadata": {
+        "name": "iam-workload-identity-canary",
+        "namespace": "aws"
+      },
+      "spec": {
+        "credentials": {
+          "source": "WebIdentity",
+          "webIdentity": {
+            "roleARN": "arn:aws:iam::939001610192:role/platform-workload-identity-iam-canary",
+            "tokenConfig": {
+              "fs": {
+                "path": "/var/run/secrets/sts.amazonaws.com/token"
+              },
+              "source": "Filesystem"
+            }
+          }
+        }
+      }
+    },
+    {
       "apiVersion": "cilium.io/v2",
       "kind": "CiliumNetworkPolicy",
       "metadata": {
@@ -549,7 +625,9 @@
             ]
           },
           {
-            "toEntities": ["kube-apiserver"],
+            "toEntities": [
+              "kube-apiserver"
+            ],
             "toPorts": [
               {
                 "ports": [
@@ -638,7 +716,9 @@
             ]
           },
           {
-            "toEntities": ["kube-apiserver"],
+            "toEntities": [
+              "kube-apiserver"
+            ],
             "toPorts": [
               {
                 "ports": [
@@ -701,6 +781,58 @@
       }
     },
     {
+      "apiVersion": "iam.aws.m.upbound.io/v1beta1",
+      "kind": "OpenIDConnectProvider",
+      "metadata": {
+        "name": "platform-workload-identity",
+        "namespace": "aws"
+      },
+      "spec": {
+        "forProvider": {
+          "clientIdList": [
+            "sts.amazonaws.com"
+          ],
+          "url": "https://oidc.platform.devantler.tech"
+        },
+        "managementPolicies": [
+          "Observe",
+          "Create",
+          "Update",
+          "LateInitialize"
+        ],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
+      "apiVersion": "iam.aws.m.upbound.io/v1beta1",
+      "kind": "OpenIDConnectProvider",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech"
+        },
+        "name": "platform-workload-identity-readback",
+        "namespace": "aws"
+      },
+      "spec": {
+        "forProvider": {
+          "clientIdList": [
+            "sts.amazonaws.com"
+          ],
+          "url": "https://oidc.platform.devantler.tech"
+        },
+        "managementPolicies": [
+          "Observe"
+        ],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "iam-workload-identity-canary"
+        }
+      }
+    },
+    {
       "apiVersion": "kubernetes.vault.m.upbound.io/v1alpha1",
       "kind": "AuthBackendRole",
       "metadata": {
@@ -713,13 +845,24 @@
       "spec": {
         "forProvider": {
           "backend": "kubernetes",
-          "boundServiceAccountNames": ["github-broker"],
-          "boundServiceAccountNamespaces": ["github-broker"],
+          "boundServiceAccountNames": [
+            "github-broker"
+          ],
+          "boundServiceAccountNamespaces": [
+            "github-broker"
+          ],
           "roleName": "github-broker",
-          "tokenPolicies": ["infra-github-broker"],
+          "tokenPolicies": [
+            "infra-github-broker"
+          ],
           "tokenTtl": 3600
         },
-        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "managementPolicies": [
+          "Observe",
+          "Create",
+          "Update",
+          "LateInitialize"
+        ],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -739,15 +882,26 @@
       "spec": {
         "forProvider": {
           "backend": "kubernetes",
-          "boundServiceAccountNames": ["openbao-replacement-observer"],
-          "boundServiceAccountNamespaces": ["openbao"],
+          "boundServiceAccountNames": [
+            "openbao-replacement-observer"
+          ],
+          "boundServiceAccountNamespaces": [
+            "openbao"
+          ],
           "roleName": "openbao-replacement-observer",
           "tokenMaxTtl": 300,
           "tokenNoDefaultPolicy": true,
-          "tokenPolicies": ["openbao-replacement-observer"],
+          "tokenPolicies": [
+            "openbao-replacement-observer"
+          ],
           "tokenTtl": 300
         },
-        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "managementPolicies": [
+          "Observe",
+          "Create",
+          "Update",
+          "LateInitialize"
+        ],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -769,7 +923,12 @@
           "name": "infra-github-broker",
           "policy": "path \"secret/data/infrastructure/github/apps/botantler-1\" {\n  capabilities = [\"read\"]\n}\npath \"secret/data/infrastructure/github/apps/botantler-2\" {\n  capabilities = [\"read\"]\n}\n"
         },
-        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "managementPolicies": [
+          "Observe",
+          "Create",
+          "Update",
+          "LateInitialize"
+        ],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -791,7 +950,12 @@
           "name": "openbao-replacement-observer",
           "policy": "path \"sys/storage/raft/configuration\" {\n  capabilities = [\"read\"]\n}\npath \"auth/token/revoke-self\" {\n  capabilities = [\"update\"]\n}\n"
         },
-        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "managementPolicies": [
+          "Observe",
+          "Create",
+          "Update",
+          "LateInitialize"
+        ],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -809,10 +973,18 @@
       },
       "rules": [
         {
-          "apiGroups": [""],
-          "resourceNames": ["brokered-github-token"],
-          "resources": ["secrets"],
-          "verbs": ["patch"]
+          "apiGroups": [
+            ""
+          ],
+          "resourceNames": [
+            "brokered-github-token"
+          ],
+          "resources": [
+            "secrets"
+          ],
+          "verbs": [
+            "patch"
+          ]
         }
       ]
     },
@@ -862,10 +1034,18 @@
       },
       "rules": [
         {
-          "apiGroups": [""],
-          "resourceNames": ["brokered-github-credentials"],
-          "resources": ["secrets"],
-          "verbs": ["patch"]
+          "apiGroups": [
+            ""
+          ],
+          "resourceNames": [
+            "brokered-github-credentials"
+          ],
+          "resources": [
+            "secrets"
+          ],
+          "verbs": [
+            "patch"
+          ]
         }
       ]
     },
