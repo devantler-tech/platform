@@ -1,0 +1,30 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: private-mail
+  namespace: private-mail
+spec:
+  template:
+    metadata:
+      annotations:
+        backup.velero.io/backup-volumes-excludes: drift-exercise-writer
+    spec:
+      initContainers:
+        - name: configure
+          env:
+            - name: PLATFORM_MAIL_DRIFT_WRITER_UNTIL
+              value: "2026-12-20T10:52:00Z"
+          volumeMounts:
+            - name: drift-exercise-writer
+              mountPath: /run/private-mail-drift
+      containers:
+        - name: private-mail
+          volumeMounts:
+            - name: drift-exercise-writer
+              mountPath: /run/private-mail-drift
+              readOnly: true
+      volumes:
+        - name: drift-exercise-writer
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
