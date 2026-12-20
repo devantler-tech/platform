@@ -7,3 +7,12 @@ metadata:
   annotations:
     # Keep the release installed while Flux moves it to the stage that owns its key.
     kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  values:
+    config:
+      cookieSecret: null
+  valuesFrom:
+    - kind: Secret
+      name: oauth2-proxy-cookie
+      valuesKey: cookie-secret
+      targetPath: config.cookieSecret

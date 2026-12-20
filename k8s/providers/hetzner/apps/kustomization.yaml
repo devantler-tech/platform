@@ -15,7 +15,7 @@ resources:
   # reconciled by upbound-provider-vault, whose CRDs the infrastructure layer
   # installs. Prod-only, like the provider.
   - openbao/
-  # Stage the sign-in proxy's rotating cookie key once External Secrets is ready.
+  # The sign-in proxy and its rotating cookie key need External Secrets.
   - oauth2-proxy/
   # The `devantler` PAT behind the Agents' opt-in upstream GitHub route; its
   # OpenBao role and policy are in openbao/ above.
