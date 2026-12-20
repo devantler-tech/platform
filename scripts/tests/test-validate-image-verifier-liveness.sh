@@ -189,6 +189,7 @@ readonly longhorn_retirement_pattern='ghcr.io/devantler-tech/platform-longhorn-i
 readonly longhorn_v2_pattern='ghcr.io/devantler-tech/platform-longhorn-manager'
 readonly longhorn_fio_pattern='ghcr.io/devantler-tech/platform-longhorn-fio'
 readonly alert_publisher_pattern='ghcr.io/devantler-tech/platform-alert-publisher'
+readonly identity_relay_pattern='ghcr.io/devantler-tech/platform-zitadel-ses-relay'
 readonly umami_provider_pattern='ghcr.io/devantler-tech/provider-umami'
 readonly healthchecks_provider_pattern='ghcr.io/devantler-tech/provider-healthchecks'
 readonly anthropic_provider_pattern='ghcr.io/devantler-tech/provider-anthropic'
@@ -264,11 +265,12 @@ write_healthy_rules() {
     resource_obj 0019 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_v2_pattern}"
     resource_obj 0020 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_fio_pattern}"
     resource_obj 0022 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${alert_publisher_pattern}"
-    resource_obj 0023 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${umami_provider_pattern}"
-    resource_obj 0024 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${healthchecks_provider_pattern}"
-    resource_obj 0025 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${anthropic_provider_pattern}"
-    resource_obj 0026 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${cloudflare_provider_pattern}"
-    resource_obj 0027 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${app_pattern}"
+    resource_obj 0023 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${identity_relay_pattern}"
+    resource_obj 0024 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${umami_provider_pattern}"
+    resource_obj 0025 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${healthchecks_provider_pattern}"
+    resource_obj 0026 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${anthropic_provider_pattern}"
+    resource_obj 0027 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${cloudflare_provider_pattern}"
+    resource_obj 0028 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${app_pattern}"
   } | write_rules "${node}"
 }
 
@@ -376,7 +378,7 @@ output="$(run_script TALOS_NODES=analysis-signer-drift 2>&1)" || status=$?
 # substitute the ordinary application publisher while retaining its pattern.
 app_verifier=$(jq -c --arg pattern "${app_pattern}" \
   '.[] | select(.imagePattern == $pattern) | .keylessVerifier' <<<"${fixture_rules_json}")
-for pattern in "${mail_pattern}" "${mail_candidate_pattern}" "${alert_publisher_pattern}" "${umami_provider_pattern}" \
+for pattern in "${mail_pattern}" "${mail_candidate_pattern}" "${alert_publisher_pattern}" "${identity_relay_pattern}" "${umami_provider_pattern}" \
   "${healthchecks_provider_pattern}" "${anthropic_provider_pattern}" "${cloudflare_provider_pattern}" "${kagent_memory_pattern}"; do
   healthy_node old-mail-policy
   mail_rules="${fixtures}/old-mail-policy/resources/${rules_type}"

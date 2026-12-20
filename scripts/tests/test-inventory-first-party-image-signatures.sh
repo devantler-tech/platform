@@ -316,6 +316,7 @@ expected_globs="$(printf '%s\n' \
   'ghcr.io/devantler-tech/platform-longhorn-manager' \
   'ghcr.io/devantler-tech/platform-longhorn-fio' \
   'ghcr.io/devantler-tech/platform-alert-publisher' \
+  'ghcr.io/devantler-tech/platform-zitadel-ses-relay' \
   'ghcr.io/devantler-tech/provider-umami' \
   'ghcr.io/devantler-tech/provider-healthchecks' \
   'ghcr.io/devantler-tech/provider-anthropic' \
