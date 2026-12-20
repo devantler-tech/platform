@@ -713,6 +713,8 @@ jobs:
               - 'scripts/verify-published-evidence.sh'
               - 'scripts/tests/test-verify-published-evidence.sh'
               - 'scripts/tests/test-publication-subject.sh'
+              - 'scripts/read-private-mail-bootstrap-publication.sh'
+              - 'scripts/tests/test-read-private-mail-bootstrap-publication.sh'
               # Both halves, for the same reason. This gate runs on the deploy path
               # itself, so a PR that edits it without running its test would ship a
               # change to the last check standing between a bad matcher and prod.
@@ -1370,6 +1372,11 @@ jobs:
           printf '%s  %s\n' 003ea10201e5151f9e8df42bf78738bf3ef14f9afaa1e357417b024d0b6cc8ae "$archive" | sha256sum --check
           tar -xzf "$archive" -C "$tool_dir" flux-operator
           FLUX_OPERATOR_BIN="$tool_dir/flux-operator" bash scripts/tests/test-controller-helm-profile.sh
+
+      - name: 🔐 Validate the mail bootstrap publication receipt reader
+        run: |
+          shellcheck scripts/read-private-mail-bootstrap-publication.sh scripts/tests/test-read-private-mail-bootstrap-publication.sh
+          bash scripts/tests/test-read-private-mail-bootstrap-publication.sh
 
       # The rules in talos/cluster/verify-first-party-images.yaml decide which images a node
       # will REFUSE once verification enforces, so a change to their order or their identities
