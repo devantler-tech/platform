@@ -174,9 +174,13 @@ for cluster in "${clusters[@]}"; do
       named("Password") as $generators |
       named("ExternalSecret") as $secrets |
       ([.[] | select(.kind == "HelmRelease" and .metadata.namespace == $ns and .metadata.name == $ns)]) as $releases |
-      ($releases[0].spec.valuesFrom // [] | any(.kind == "Secret" and .name == $name)) as $active |
+      ($releases[0].spec.valuesFrom // []) as $references |
+      ($references != []) as $active |
       ($generators | length) == 1 and ($secrets | length) == 1 and ($releases | length) == 1 and
       $releases[0].metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] == "disabled" and
+      (($active | not) or
+        ($references == [{kind:"Secret",name:$name,valuesKey:"cookie-secret",targetPath:"config.cookieSecret"}] and
+          ($releases[0].spec.values.config | has("cookieSecret") | not))) and
       ($generators[0] |
         .apiVersion == "generators.external-secrets.io/v1alpha1" and
         .spec.length == 32 and .spec.encoding == "base64url" and .spec.secretKeys == ["cookie-secret"]) and
@@ -190,7 +194,7 @@ for cluster in "${clusters[@]}"; do
           apiVersion:"generators.external-secrets.io/v1alpha1",kind:"Password",name:$name
         }}}])
     ' "${cluster_work}/all.json" >/dev/null ||
-      fail "prod: the sign-in key generator, refresh cadence and Helm watch must match the rollout stage"
+      fail "prod: the sign-in key generator, refresh cadence and Helm reference must match the rollout stage"
   fi
 
   # Client preview is an operator mode in the regular portal.
@@ -252,7 +256,7 @@ for cluster in "${clusters[@]}"; do
   if grep -Eq '^[[:space:]]*redirect_url[[:space:]]*=' <<<"${o2p_config}" ||
     grep -Eq 'redirect[-_]url' <<<"$(yq eval -N '.extraArgs // ""' - <<<"${o2p}")" ||
     grep -qx 'OAUTH2_PROXY_REDIRECT_URL' <<<"$(yq eval -N '.extraEnv[]?.name // ""' - <<<"${o2p}")"; then
-    fail "${cluster}: oauth2-proxy sets a fixed redirect_url, so every login finishes on one host and returns the user to a path on a host that serves no app. Remove it from the oauth2-proxy HelmRelease so each login finishes on the host it started from"
+    fail "${cluster}: oauth2-proxy sets a fixed redirect_url, so every login finishes on one host and returns the user to a path on a host that serves no app. Remove it from k8s/bases/infrastructure/controllers/oauth2-proxy/helm-release.yaml; oauth2-proxy then finishes each login on the host it started from"
   fi
   value_end='[[:space:]]*(#.*)?$'
   grep -Eq "^[[:space:]]*cookie_secure[[:space:]]*=[[:space:]]*true${value_end}" <<<"${o2p_config}" ||
@@ -283,23 +287,9 @@ for cluster in "${clusters[@]}"; do
   # enabled or a --config/--alpha-config flag names another file; envFrom can
   # bring OAUTH2_PROXY_COOKIE_* in from a ConfigMap or Secret; and Flux merges
   # spec.valuesFrom over the values and applies spec.postRenderers to the
-  # rendered Deployment. Only production's generated key may enter via
-  # valuesFrom, and only at the chart's config.cookieSecret setting.
+  # rendered Deployment. The production key reference was checked above.
   o2p_release="$(yq eval -N 'select(.kind == "HelmRelease" and .metadata.name == "oauth2-proxy" and .metadata.namespace == "oauth2-proxy") | .spec' "${rendered}")"
-  if [[ "${cluster}" == prod ]]; then
-    yq -o=json '.' - <<<"${o2p_release}" | jq -e '
-      (.values.config | has("cookieSecret") | not) and
-      .valuesFrom == [{
-        kind: "Secret",
-        name: "oauth2-proxy-cookie",
-        valuesKey: "cookie-secret",
-        targetPath: "config.cookieSecret"
-      }]
-    ' >/dev/null || fail "prod: the sign-in proxy must source only its cookie key from the generated Secret"
-  else
-    yq -o=json '.' - <<<"${o2p_release}" | jq -e '(.valuesFrom // []) == []' >/dev/null ||
-      fail "${cluster}: unexpected valuesFrom on the sign-in proxy"
-  fi
+  o2p_values_from_count="$(yq eval -N '(.valuesFrom // []) | length' - <<<"${o2p_release}")"
   o2p_post_renderer_count="$(yq eval -N '(.postRenderers // []) | length' - <<<"${o2p_release}")"
   o2p_cookie_name_value="$(yq eval -N '.config.cookieName // ""' - <<<"${o2p}")"
   o2p_existing_config="$(yq eval -N '.config.existingConfig // ""' - <<<"${o2p}")"
@@ -312,6 +302,7 @@ for cluster in "${clusters[@]}"; do
     [[ -z "${o2p_existing_config}" ]] || echo config.existingConfig
     [[ "${o2p_alpha_config}" == false ]] || echo alphaConfig.enabled
     [[ "${o2p_env_from_count}" == 0 ]] || echo envFrom
+    [[ "${cluster}" == prod || "${o2p_values_from_count}" == 0 ]] || echo spec.valuesFrom
     [[ "${o2p_post_renderer_count}" == 0 ]] || echo spec.postRenderers
     { grep -Eo '(^|[^[:alnum:]_])(alpha-)?config([[:space:]]*:|=)' <<<"${o2p_args}" || true; } | sed 's/.*/extraArgs --config or --alpha-config/'
     { grep -Eo 'cookie[-_](name|secure|domains?|path)' <<<"${o2p_args}" || true; } | sed 's/^/extraArgs /'
