@@ -552,6 +552,72 @@
       }
     },
     {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "restrict-aws-workload-identity-issuer"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConditions": [
+          {
+            "expression": "request.userInfo.username == 'system:serviceaccount:aws:aws'",
+            "name": "aws-tenant"
+          }
+        ],
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                "iam.aws.m.upbound.io"
+              ],
+              "apiVersions": [
+                "*"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "resources": [
+                "openidconnectproviders"
+              ],
+              "scope": "Namespaced"
+            }
+          ]
+        },
+        "validations": [
+          {
+            "expression": "![object, oldObject].exists(provider, provider != null && (\n\n  provider.metadata.name in ['platform-workload-identity', 'platform-workload-identity-readback'] ||\n  provider.spec.?providerConfigRef.?name.orValue('') == 'iam-workload-identity-canary' ||\n  [provider.spec.?forProvider.?url.orValue(''), provider.spec.?initProvider.?url.orValue('')]\n    .exists(url, url.matches('(?i)^https?://([^/@?#]*@)?' + variables.issuerPattern)) ||\n  provider.metadata.?annotations[?'crossplane.io/external-name'].orValue('').matches(\n    '(?i)^arn:[^:]+:iam::[0-9]{12}:oidc-provider/' + variables.issuerPattern)\n))",
+            "message": "Only Platform may manage its AWS workload identity issuer and readback."
+          }
+        ],
+        "variables": [
+          {
+            "expression": "'oidc.platform.devantler.tech'",
+            "name": "issuerHost"
+          },
+          {
+            "expression": "variables.issuerHost.replace('.', '[.]') + '[.]?([:/?#]|$)'",
+            "name": "issuerPattern"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "restrict-aws-workload-identity-issuer"
+      },
+      "spec": {
+        "policyName": "restrict-aws-workload-identity-issuer",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    },
+    {
       "apiVersion": "aws.m.upbound.io/v1beta1",
       "kind": "ProviderConfig",
       "metadata": {
