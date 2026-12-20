@@ -58,6 +58,8 @@ func main() {
 		authorization = authorizeBoundV1Recovery(os.Getenv)
 	case "register-temporary-v2-storage":
 		authorization = authorizeTemporaryActivation(os.Getenv)
+	case replaceLostTemporaryMemberOperation:
+		_, _, authorization = authorizeTemporaryReplacement(os.Getenv)
 	case nativeSeedOperation:
 		authorization = authorizeNativeSeed(os.Getenv)
 	case nativeRestoreOperation:
@@ -1338,6 +1340,19 @@ func main() {
 		if err = activation.run(ctx); err != nil {
 			fmt.Fprintln(os.Stderr, "Temporary V2 registration held:", err)
 			fmt.Fprintln(os.Stderr, "Preserve its identity journal and any partial registration for explicit recovery.")
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == replaceLostTemporaryMemberOperation {
+		lost, replacement, err := authorizeTemporaryReplacement(os.Getenv)
+		if err == nil {
+			activation := temporaryV2Activation{c: client{run: execute, context: "admin@prod", inventoryPools: pools}, source: os.Getenv("GITHUB_SHA"), owner: os.Getenv("GITHUB_RUN_ID"), pools: pools}
+			err = temporaryReplacement{a: activation, lost: lost, replacement: replacement, token: os.Getenv("HCLOUD_TOKEN")}.run(ctx)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Temporary V2 member replacement held:", err)
+			fmt.Fprintln(os.Stderr, "Preserve every receipt; the same confirmation resumes once the cause is resolved.")
 			os.Exit(1)
 		}
 		return

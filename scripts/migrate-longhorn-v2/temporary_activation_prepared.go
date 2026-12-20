@@ -12,7 +12,7 @@ import (
 // preparedTemporaryBinding validates a completed unused-storage reset journal
 // against the current worker and its changed boot and EPHEMERAL partition.
 func preparedTemporaryBinding(cm object, binding temporaryV2Binding) (journal, error) {
-	name := "longhorn-v2-prepare-" + binding.Selection
+	name := binding.PreparationJournal()
 	if text(cm, "metadata", "name") != name || text(cm, "metadata", "namespace") != "longhorn-system" ||
 		text(cm, "metadata", "uid") == "" || text(cm, "metadata", "resourceVersion") == "" || value(cm, "metadata", "deletionTimestamp") != nil {
 		return journal{}, errTemporaryActivation
@@ -21,8 +21,8 @@ func preparedTemporaryBinding(cm object, binding temporaryV2Binding) (journal, e
 	if err != nil {
 		return journal{}, errTemporaryActivation
 	}
-	p := preparation{target: binding.Name, name: name, temporarySelection: binding.Selection}
-	if p.validateRecord(record) != nil || (record.Schema != 2 && record.Schema != 3) || !record.StagingLayout || record.Phase != "prepared" || record.NodeUID != binding.NodeUID ||
+	p := preparation{target: binding.Name, name: name, temporarySelection: binding.Selection, supersedes: record.Supersedes}
+	if (binding.Preparation != "") != (record.Supersedes != "") || p.validateRecord(record) != nil || (record.Schema != 2 && record.Schema != 3) || !record.StagingLayout || record.Phase != "prepared" || record.NodeUID != binding.NodeUID ||
 		record.ProviderID != binding.ProviderID || record.MachineUUID != binding.MachineUUID || record.LonghornUID != binding.LonghornUID ||
 		record.OriginalBootID == binding.BootID || strings.EqualFold(record.EphemeralUUID, binding.EphemeralUUID) {
 		return journal{}, errTemporaryActivation
@@ -39,7 +39,9 @@ func (a temporaryV2Activation) prepared(ctx context.Context, binding temporaryV2
 	if !inventoryTemporarySelection.MatchString(binding.Selection) {
 		return temporaryV2Binding{}, errTemporaryActivation
 	}
-	cm, err := a.c.get(ctx, "configmap", "longhorn-system", "longhorn-v2-prepare-"+binding.Selection, false)
+	// A replacement member names its own receipt in the recorded binding.
+	binding.Preparation = expected.Preparation
+	cm, err := a.c.get(ctx, "configmap", "longhorn-system", binding.PreparationJournal(), false)
 	if err != nil {
 		return temporaryV2Binding{}, errTemporaryActivation
 	}

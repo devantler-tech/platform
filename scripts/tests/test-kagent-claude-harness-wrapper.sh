@@ -75,10 +75,17 @@ lane_state_build="$(sed -n '/^RUN CGO_ENABLED=0 go build -trimpath -o \/lane-sta
 [[ -n "${lane_state_files}" && "${lane_state_build}" == "${lane_state_files}" ]] ||
   fail 'the lane-state build does not compile exactly its non-test files'
 # The native harness is rebuilt with the role lane: the patch changes only kagent's entrypoint, which
-# imports the lane from where the stage copies it, takes the role's instructions and wraps every turn.
+# imports the lane from where the stage copies it, takes the role's instructions and wraps every turn,
+# and its Anthropic client, which takes the effort and the fallback model the harness names.
 native_patch="${context}/native-lane.patch"
-[[ "$(grep '^diff --git ' "${native_patch}")" == 'diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go' ]] ||
-  fail 'the native lane patch changes more than kagent'"'"'s native entrypoint'
+[[ "$(grep '^diff --git ' "${native_patch}" | paste -sd ' ' -)" == 'diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go diff --git a/go/adk/pkg/models/anthropic.go b/go/adk/pkg/models/anthropic.go' ]] ||
+  fail 'the native lane patch changes more than kagent'"'"'s native entrypoint and Anthropic client'
+for line in '+	effort, fallback, err := lane.ModelSettings()' \
+  '+		opts = append(opts, option.WithJSONSet("output_config.effort", effort))' \
+  '+			option.WithHeaderAdd("anthropic-beta", lane.FallbackBeta),' \
+  '+			option.WithJSONSet("fallbacks", []map[string]string{{"model": fallback}}),'; do
+  grep -Fxq -- "${line}" "${native_patch}" || fail 'the native Anthropic client does not take the effort and fallback model of the lane'
+done
 for source in "${dockerfile}:COPY lane/ ./adk/internal/lane/" "${native_patch}:"'+	"github.com/kagent-dev/kagent/go/adk/internal/lane"'; do
   grep -Fxq "${source#*:}" "${source%%:*}" ||
     fail 'the native entrypoint does not import the lane from where the image build puts it'
@@ -503,6 +510,17 @@ STUB
 # waits on request so the test can see what has been passed on by then.
 cat >"${work}/real-claude" <<'STUB'
 #!/bin/sh
+# The wrapper's question to the model about its allowance: answered from ${STUB_DIR}/probe.
+if [ "${LANE_PROBE:-}" = 1 ]; then
+  printf '%s\n' "$@" >"${STUB_DIR:?}/probe-args"
+  cat >"${STUB_DIR}/probe-stdin"
+  ls -A | wc -l | tr -d ' ' >"${STUB_DIR}/probe-folder"
+  echo "$$" >"${STUB_DIR}/probe-pid"
+  env >"${STUB_DIR}/probe-env"
+  while [ -e "${STUB_DIR}/probe-wait" ]; do sleep 0.1; done
+  cat "${STUB_DIR}/probe" 2>/dev/null
+  exit "${STUB_PROBE_EXIT:-0}"
+fi
 env >"${STUB_DIR:?}/env"
 for last; do :; done
 cp -p "${last}" "${STUB_DIR}/settings" 2>/dev/null
@@ -537,7 +555,18 @@ echo "last line"
 cat >"${STUB_DIR}/stdin"
 exit "${STUB_EXIT:-0}"
 STUB
-chmod +x "${work}/bin/curl" "${work}/bin/lane-redact" "${work}/real-claude"
+# The stub timeout records its bound and runs the command, so the test does not need GNU coreutils.
+cat >"${work}/bin/timeout" <<'STUB'
+#!/bin/sh
+# GNU timeout puts the command in a group of its own unless it is told --foreground.
+group=own
+if [ "$1" = --foreground ]; then group=shared; shift; fi
+printf '%s\n' "${group}" >"${STUB_DIR:?}/probe-group"
+printf '%s\n' "$1" >"${STUB_DIR}/probe-bound"
+shift
+exec "$@"
+STUB
+chmod +x "${work}/bin/curl" "${work}/bin/lane-redact" "${work}/bin/timeout" "${work}/real-claude"
 sign_in=sk-ant-oat01-Abc_def-0123456789abcdef
 # Everything that could choose another provider, key or address than the subscription's.
 billing=(ANTHROPIC_API_KEY=kagent-credential-injected ANTHROPIC_AUTH_TOKEN=leftover ANTHROPIC_BASE_URL=http://proxy.test
@@ -806,10 +835,63 @@ no_settings_copy || fail "a refused run left its copy of kagent's settings behin
 call sources "${sign_in}" -p --setting-sources project --strict-mcp-config --model x --setting-sources user,project,local
 [[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
   fail "a signed-in run reads the settings of another folder: $(args sources)"
+# The fallback model is the harness's. The wrapper first asks the model kagent names one question,
+# signed in, from an empty folder, with no tools and one turn. While that model answers, or fails for any reason but a
+# limit, the run keeps it and gets the fallback for an overloaded model. Only an answer that names a
+# limit moves the run to the fallback. A value that is not a model name starts nothing, and a run
+# cannot name a fallback itself.
+round=0
+probe_args='-p|--model|claude-fable-5-2|--output-format|json|--tools||--max-turns|1|--strict-mcp-config|--setting-sources|project|'
+kept="-p|--model|claude-fable-5-2|--fallback-model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|"
+for answer in '{"is_error":false,"result":"ok"}' '{"is_error":true,"result":"API Error: 500"}' '' 'not json' \
+  '{"is_error":false,"result":"there is no limit"}' '{"is_error":true,"result":"limit"} {"is_error":true,"result":"limit"}'; do
+  # A directory of its own for each answer: a run's redactor may still be writing to the last one.
+  round=$((round + 1))
+  probe_case="fallback-${round}"
+  mkdir -p "${work}/${probe_case}"
+  printf '%s' "${answer}" >"${work}/${probe_case}/probe"
+  KAGENT_SCHEDULED_INVOCATION=proof LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 \
+    call "${probe_case}" "${sign_in}" -p --model claude-fable-5-2
+  ! grep -q '^KAGENT_SCHEDULED_INVOCATION=' "${work}/${probe_case}/probe-env" ||
+    fail "the question about the allowance was given the scheduler's proof of the invocation"
+  grep -q '^KAGENT_SCHEDULED_INVOCATION=proof$' "${work}/${probe_case}/env" ||
+    fail "the run lost the scheduler's proof of the invocation to the question about the allowance"
+  [[ "${status}" == 0 && "$(args "${probe_case}")" == "${kept}" ]] ||
+    fail "a run whose model answered '${answer}' did not keep it with the fallback: $(args "${probe_case}")"
+  [[ "$(tr '\n' '|' <"${work}/${probe_case}/probe-args")" == "${probe_args}" ]] ||
+    fail "the allowance was asked about with other arguments: $(tr '\n' '|' <"${work}/${probe_case}/probe-args")"
+  [[ "$(cat "${work}/${probe_case}/probe-folder")" == 0 ]] || fail 'the question about the allowance was not asked from an empty folder'
+  [[ "$(cat "${work}/${probe_case}/probe-bound")" == 120 ]] || fail 'the question about the allowance has no time limit'
+  [[ "$(cat "${work}/${probe_case}/probe-group")" == shared ]] || fail "the question about the allowance left the run's process group"
+  [[ "$(cat "${work}/${probe_case}/stdin")" == input ]] || fail "the question about the allowance took the run's input"
+done
+for answer in '{"is_error":true,"result":"You'"'"'ve hit your Fable limit · resets 3:45pm"}' \
+  '[{"type":"system"},{"type":"result","is_error":true,"result":"Usage limit reached"}]'; do
+  round=$((round + 1))
+  probe_case="limited-${round}"
+  mkdir -p "${work}/${probe_case}"
+  printf '%s' "${answer}" >"${work}/${probe_case}/probe"
+  LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 call "${probe_case}" "${sign_in}" -p --model claude-fable-5-2 --resume s
+  [[ "${status}" == 0 && "$(args "${probe_case}")" == "-p|--model|claude-opus-5-5|--resume|s|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+    fail "a run whose model is at its limit did not move to the fallback: $(args "${probe_case}")"
+  grep -q 'running on claude-opus-5-5' "${work}/${probe_case}/err" || fail 'a run moved to the fallback without saying so'
+done
+# Nothing is asked when the run already names the fallback, names no model, or has no fallback.
+LANE_FALLBACK_MODEL=claude-opus-5-5 call same "${sign_in}" -p --model claude-opus-5-5
+[[ "${status}" == 0 && ! -e "${work}/same/probe-args" && "$(args same)" == "-p|--model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+  fail "a run on the fallback model was changed: $(args same)"
+LANE_FALLBACK_MODEL=claude-opus-5-5 call unnamed "${sign_in}" -p
+[[ "${status}" == 0 && ! -e "${work}/unnamed/probe-args" && "$(args unnamed)" == "-p|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+  fail "a run that names no model was changed: $(args unnamed)"
+[[ ! -e "${work}/sources/probe-args" ]] || fail 'a harness without a fallback asked about the allowance'
+for given in claude- 'claude-opus 5' gpt-6 --model 'claude-x --tools=Write'; do
+  LANE_FALLBACK_MODEL="${given}" call bad-fallback "${sign_in}" -p --model x
+  [[ "${status}" != 0 && ! -e "${work}/bad-fallback/env" ]] || fail "a run started with the fallback ${given}"
+done
 refused=0
 for given in "--settings=${work}/given.json" "--settings ${work}/given.json --settings ${work}/given.json" --settings --setting-sources \
   -- '--tools Write' '--allowedTools Write' '--add-dir /data' '--setting-sources=project' '--mcp-debug' '--model' 'a-prompt' '--bare' \
-  '--resume --tools=Write --resume x' '--resume --tools=Write' '--model --' '--resume x --resume y' '--plugin-dir -x' '--settings -x'; do
+  '--fallback-model claude-opus-5-5' '--resume --tools=Write --resume x' '--resume --tools=Write' '--model --' '--resume x --resume y' '--plugin-dir -x' '--settings -x'; do
   refused=$((refused + 1))
   # shellcheck disable=SC2086 # the words are the arguments
   call "settings-${refused}" "${sign_in}" -p ${given}
@@ -925,6 +1007,30 @@ kill -TERM -- "-${group}" 2>/dev/null || fail 'the run has no group of its own'
 wait "${group}" 2>/dev/null || true
 eventually 'the last words of a run that was cancelled were lost' grep -qx 'last words' "${work}/group/out"
 grep -Fxq "  trap '' HUP INT TERM" "${wrapper}" || fail 'a cancel of the group ends the watch'
+
+# A cancel of the group while the allowance is being asked about ends the question too.
+mkdir -p "${work}/asking"
+: >"${work}/asking/probe-wait"
+set -m
+LANE_FALLBACK_MODEL=claude-opus-5-5 call asking "${sign_in}" -p --model claude-fable-5-2 &
+asking=$!
+set +m
+eventually 'the allowance was not asked about' test -s "${work}/asking/probe-pid"
+asked="$(cat "${work}/asking/probe-pid")"
+kill -TERM -- "-${asking}" 2>/dev/null || fail 'the run has no group of its own'
+wait "${asking}" 2>/dev/null || true
+question_gone() { ! kill -0 "${asked}" 2>/dev/null; }
+eventually 'a cancelled run left its question about the allowance running' question_gone
+[[ ! -e "${work}/asking/args" ]] || fail 'a run that was cancelled while it asked about the allowance started'
+rm -f "${work}/asking/probe-wait"
+# The cancel ends the group at once; the wrapper removes the folder as it ends.
+folder_gone() {
+  local left
+  for left in "${work}/tmp"/lane-probe.*; do
+    [[ ! -e "${left}" ]] || return 1
+  done
+}
+eventually 'a cancel while the allowance was asked about left its empty folder behind' folder_gone
 
 # The long form is a prompt run too, and a call that is none never reads the sign-in or keeps a key.
 call long-form "${sign_in}" --print

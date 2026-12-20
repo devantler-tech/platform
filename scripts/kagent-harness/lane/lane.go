@@ -10,6 +10,10 @@
 // it, and both happen before the event that ends the turn reaches kagent, which
 // may suspend the sandbox as soon as it has that event.
 //
+// The patch also hands kagent's Anthropic client the effort and the fallback
+// model the harness names (model.go): kagent's ModelConfig has no field for
+// either.
+//
 // The package is copied into kagent's module at the image build (Dockerfile,
 // native-lane stage), so it uses only the standard library and the A2A SDK
 // kagent pins.
