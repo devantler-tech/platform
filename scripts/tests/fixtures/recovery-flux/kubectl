@@ -102,7 +102,11 @@ if [[ "$identity" == *-activator || "$identity" == *-rollback ]]; then
       fi
       ;;
     'get validatingadmissionpolicy platform-recovery-private-pod -o json')
-      jq -c '.items[]|select(.kind=="ValidatingAdmissionPolicy")' "$fixture/activation-boundary.json" ;;
+      selector='{}'
+      if [[ -f "$fixture/activation-selector-drift" ]]; then selector='{"matchLabels":{"fixture":"selected"}}'; fi
+      jq -c --argjson selector "$selector" '.items[]|select(.kind=="ValidatingAdmissionPolicy") |
+        .spec.matchConstraints += {namespaceSelector:{},objectSelector:$selector}
+      ' "$fixture/activation-boundary.json" ;;
     'get validatingadmissionpolicybinding platform-recovery-private-pod -o json')
       jq -c '.items[]|select(.kind=="ValidatingAdmissionPolicyBinding")' "$fixture/activation-boundary.json" ;;
     '-n flux-system get kustomizations.kustomize.toolkit.fluxcd.io/flux-system -o json')

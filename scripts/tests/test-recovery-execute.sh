@@ -407,14 +407,16 @@ touch "$temp/flux-$target/activation-wide-rbac"
 if activation >"$temp/activation-response"; then exit 1; fi
 [[ $(<"$temp/activation-response") == '{"status":"refused","reason":"activation_identity"}' ]]
 rm "$temp/flux-$target/activation-wide-rbac"
-touch "$temp/flux-$target/activation-policy-drift"
-if activation >"$temp/activation-response"; then exit 1; fi
-if [[ $(<"$temp/activation-response") != '{"status":"refused","reason":"private_boundary"}' ||
--e "$runner/state/activation-receipt.json" || ! -f "$act/client.key" ]]; then
-  jq -c '{status,reason}' "$temp/activation-response" >&2
-  exit 1
-fi
-rm "$temp/flux-$target/activation-policy-drift"
+for drift in activation-policy-drift activation-selector-drift; do
+  touch "$temp/flux-$target/$drift"
+  if activation >"$temp/activation-response"; then exit 1; fi
+  if [[ $(<"$temp/activation-response") != '{"status":"refused","reason":"private_boundary"}' ||
+    -e "$runner/state/activation-receipt.json" || ! -f "$act/client.key" ]]; then
+    jq -c '{status,reason}' "$temp/activation-response" >&2
+    exit 1
+  fi
+  rm "$temp/flux-$target/$drift"
+done
 touch "$temp/flux-$target/activation-denied"
 if activation >"$temp/activation-response"; then exit 1; fi
 [[ $(<"$temp/activation-response") == '{"status":"refused","reason":"workload_admission"}' &&

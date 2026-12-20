@@ -380,8 +380,14 @@ held_boundary() {
   for kind in ValidatingAdmissionPolicy ValidatingAdmissionPolicyBinding; do
     api get "${kind,,}" platform-recovery-private-pod -o json |
       jq -e --arg kind "$kind" --slurpfile boundary "$boundary" '
+        # Kubernetes defaults omitted policy selectors to empty objects.
+        def comparable_spec:
+          if $kind=="ValidatingAdmissionPolicy" and (.matchConstraints | type=="object") then
+            .matchConstraints |= ({namespaceSelector:{},objectSelector:{}} + .)
+          else . end;
         ($boundary[0].items[]|select(.kind==$kind)) as $expected |
-        .kind==$kind and .metadata.name==$expected.metadata.name and .metadata.deletionTimestamp==null and .spec==$expected.spec
+        .kind==$kind and .metadata.name==$expected.metadata.name and .metadata.deletionTimestamp==null and
+        (.spec|comparable_spec)==($expected.spec|comparable_spec)
       ' >/dev/null || return 1
   done
   flux_held || return 1
