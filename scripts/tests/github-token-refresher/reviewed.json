@@ -568,20 +568,10 @@
         "matchConstraints": {
           "resourceRules": [
             {
-              "apiGroups": [
-                "iam.aws.m.upbound.io"
-              ],
-              "apiVersions": [
-                "*"
-              ],
-              "operations": [
-                "CREATE",
-                "UPDATE",
-                "DELETE"
-              ],
-              "resources": [
-                "openidconnectproviders"
-              ],
+              "apiGroups": ["iam.aws.m.upbound.io"],
+              "apiVersions": ["*"],
+              "operations": ["CREATE", "UPDATE", "DELETE"],
+              "resources": ["openidconnectproviders"],
               "scope": "Namespaced"
             }
           ]
@@ -612,9 +602,7 @@
       },
       "spec": {
         "policyName": "restrict-aws-workload-identity-issuer",
-        "validationActions": [
-          "Deny"
-        ]
+        "validationActions": ["Deny"]
       }
     },
     {
