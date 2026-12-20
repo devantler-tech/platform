@@ -70,7 +70,8 @@ func verifyAbsent(ctx context.Context, client *http.Client, host string) error {
 	if err != nil {
 		return errors.New("could not read retired Secret metadata")
 	}
-	defer response.Body.Close()
+	// Closing releases the transport. The receipt is based on the status response.
+	defer func() { _ = response.Body.Close() }()
 
 	if response.StatusCode == http.StatusOK {
 		// Existence is enough to withhold the absence receipt. Read no object body.
@@ -86,7 +87,7 @@ func verifyAbsent(ctx context.Context, client *http.Client, host string) error {
 		status.APIVersion != "v1" || status.Kind != "Status" || status.Reason != metav1.StatusReasonNotFound ||
 		status.Code != http.StatusNotFound || status.Details == nil ||
 		status.Details.Kind != "secrets" || status.Details.Name != secretName {
-		return errors.New("Kubernetes did not confirm absence of the named Secret")
+		return errors.New("metadata response did not confirm absence of the named Secret")
 	}
 	return nil
 }

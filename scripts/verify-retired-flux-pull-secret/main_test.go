@@ -39,13 +39,13 @@ func TestVerifyAbsent(t *testing.T) {
 			name:      "unrelated not found",
 			status:    http.StatusNotFound,
 			body:      `{"apiVersion":"v1","kind":"Status","reason":"NotFound","code":404,"details":{"kind":"secrets","name":"another-secret"}}`,
-			wantError: "Kubernetes did not confirm absence of the named Secret",
+			wantError: "metadata response did not confirm absence of the named Secret",
 		},
 		{
 			name:      "proxy not found",
 			status:    http.StatusNotFound,
 			body:      "<html>Not found</html>",
-			wantError: "Kubernetes did not confirm absence of the named Secret",
+			wantError: "metadata response did not confirm absence of the named Secret",
 		},
 	}
 
