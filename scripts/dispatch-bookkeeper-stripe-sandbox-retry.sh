@@ -64,17 +64,46 @@ current=$(github "repos/$repo/git/ref/heads/main" --jq .object.sha) || fail curr
 comparison=$(github "repos/$repo/compare/$prior_head...$current?per_page=1") || fail ancestry
 jq -e '.status=="ahead" and .behind_by==0' <<<"$comparison" >/dev/null 2>&1 || fail ancestry
 
-runs=$(github "$workflow_api/runs?branch=main&event=workflow_dispatch&head_sha=$current&per_page=2") || fail existing-runs
-count=$(jq -er '.total_count | select(type=="number" and .>=0)' <<<"$runs" 2>/dev/null) || fail existing-runs
-if ((count > 0)); then
-  existing=$(jq -er --arg head "$current" --arg path ".github/workflows/$workflow" --argjson workflow "$workflow_id" '
-    .workflow_runs[0] | select(.head_sha==$head and .workflow_id==$workflow and .path==$path and
-      .head_branch=="main" and .event=="workflow_dispatch" and .run_attempt==1) |
-    .id | tostring | select(test("\\A[1-9][0-9]{6,15}\\z"))
-  ' <<<"$runs" 2>/dev/null) || fail existing-runs
+runs=$(github "$workflow_api/runs?branch=main&event=workflow_dispatch&head_sha=$current&per_page=100") || fail existing-runs
+existing_runs=$(jq -er --arg head "$current" --arg path ".github/workflows/$workflow" --argjson workflow "$workflow_id" '
+  select((.workflow_runs | type)=="array" and .total_count==(.workflow_runs | length)) |
+  [.workflow_runs[] |
+    if .head_sha==$head and .workflow_id==$workflow and .path==$path and .head_branch=="main" and
+       .event=="workflow_dispatch" and .run_attempt==1 and
+       (.id | tostring | test("\\A[1-9][0-9]{6,15}\\z")) and
+       (.status | test("\\A(completed|queued|pending|requested|in_progress|waiting)\\z")) then
+      [.id, .status] | @tsv
+    else error("unexpected retry run") end] | join("\n")
+' <<<"$runs" 2>/dev/null) || fail existing-runs
+while IFS=$'\t' read -r existing run_status && [[ -n $existing ]]; do
+  jobs=$(github "repos/$repo/actions/runs/$existing/attempts/1/jobs?per_page=2") || fail existing-jobs
+  result=$(jq -er --arg head "$current" --arg status "$run_status" '
+    if .total_count==0 and .jobs==[] and $status!="completed" then
+      "waiting"
+    else
+      select(.total_count==1 and (.jobs|length)==1) | .jobs[0] | select(.head_sha==$head) |
+      if (.name=="exercise" or .name=="exercise / verify-bookkeeper-stripe-sandbox") and
+          .status=="completed" and .conclusion=="skipped" then
+        "skip"
+      elif .name=="exercise / verify-bookkeeper-stripe-sandbox" and
+           (($status!="completed" and (.status | IN("queued","pending","requested","in_progress","waiting")) and
+             .conclusion==null) or
+            (.status=="completed" and (.conclusion | type)=="string" and .conclusion!="")) then
+        "reuse"
+      else error("unexpected retry job") end
+    end
+  ' <<<"$jobs" 2>/dev/null) || fail existing-jobs
+  # Main can move during the dispatch itself. The wrapper skips that request on the new head.
+  case $result in
+    skip) continue ;;
+    waiting)
+      printf 'BOOKKEEPER_STRIPE_RETRY=WAITING_FOR_EXISTING_JOB run=https://github.com/%s/actions/runs/%s\n' "$repo" "$existing"
+      exit 0
+      ;;
+  esac
   printf 'BOOKKEEPER_STRIPE_RETRY=EXISTING_RUN run=https://github.com/%s/actions/runs/%s\n' "$repo" "$existing"
   exit 0
-fi
+done <<<"$existing_runs"
 
 validations=$(github "repos/$repo/actions/workflows/validate-main.yaml/runs?branch=main&event=push&head_sha=$current&per_page=5") ||
   fail validation-run

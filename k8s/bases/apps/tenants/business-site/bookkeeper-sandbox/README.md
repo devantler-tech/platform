@@ -28,8 +28,9 @@ run `bash scripts/dispatch-bookkeeper-stripe-sandbox-retry.sh <stale-run-id>`
 from the Platform checkout. The helper reports pending validation of current
 signed main and binds a single new first-attempt dispatch to the validated
 revision. Repeat the command with the same run ID to check progress or
-retrieve the existing retry. Use `--verify-only` to check eligibility without
-dispatching.
+retrieve an existing sandbox job. If the dispatch guard skipped a run
+because main moved, the helper can retry once the new revision passes the
+same checks. Use `--verify-only` to check eligibility without dispatching.
 
 ## Receipt collector
 
