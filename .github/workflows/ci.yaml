@@ -2942,7 +2942,7 @@ jobs:
         # Replays PartiallyFailed, Failed, running, missing and Completed backups
         # against the manifest's real script, under bash and POSIX sh (#7335).
         run: |
-          shellcheck scripts/tests/test-velero-backup-result-alert.sh
+          shellcheck -x scripts/tests/test-velero-backup-result-alert.sh
           bash scripts/tests/test-velero-backup-result-alert.sh
 
       - name: 🗄️ Validate the CNPG daily base-backup alert
@@ -2950,7 +2950,7 @@ jobs:
         # Replays missing, stale, failed, new and healthy databases against the
         # manifest's real script, under bash and POSIX sh (#7925).
         run: |
-          shellcheck scripts/tests/test-cnpg-backup-alert.sh
+          shellcheck -x scripts/tests/test-cnpg-backup-alert.sh
           bash scripts/tests/test-cnpg-backup-alert.sh
 
       - name: 🔁 Validate the reconcile-CronJob failure alert
