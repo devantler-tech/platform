@@ -184,7 +184,8 @@ prepare() {
 }
 
 start=$(date -u -d '1 minute ago' +'%Y-%m-%dT%H:%M:%SZ')
-end=$(date -u -d '10 minutes' +'%Y-%m-%dT%H:%M:%SZ')
+# Keep the nominal approvals valid on slow runners and test expiry explicitly.
+end=$(date -u -d '1 hour' +'%Y-%m-%dT%H:%M:%SZ')
 expired=$(date -u -d '1 second ago' +'%Y-%m-%dT%H:%M:%SZ')
 authorization='{"status":"refused","reason":"authorization"}'
 expect_failure "$authorization"
