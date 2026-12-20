@@ -47,3 +47,8 @@ def recovery_volume_receipt($backup;$claim):
         .apiVersion=="velero.io/v1" and .controller==true) | {apiVersion,kind,name,uid,controller}]}),
     spec:(.spec|{pod:(.pod|{name,namespace}),volume,backupStorageLocation,uploaderType}),
     status:(.status|{phase,snapshotID,completionTimestamp,progress:(.progress|{totalBytes,bytesDone})})};
+
+def recovery_kopia_snapshot_root($id):
+  select(type=="array") | map(select(.id==$id)) | select(length==1) | .[0] |
+  select((.incomplete // "")=="" and .rootEntry.type=="d") |
+  .rootEntry.obj | select(type=="string" and test("\\A(I{1,255}|Z)?[g-z]?([a-f0-9]{2}){16,32}\\z"));

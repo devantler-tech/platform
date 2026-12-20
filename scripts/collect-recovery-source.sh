@@ -221,12 +221,9 @@ expires=$approval_expires
 stage='kopia-verification'
 kop local repository connect filesystem --path="$repo" --readonly --no-check-for-updates --no-enable-actions \
   --cache-directory="$work/local-cache" >/dev/null || fail
-kop local snapshot list --all --json --manifest-id --no-retention --show-identical |
-  jq -e --arg id "$snapshot_id" '
-    map(select(.id==$id)) | length==1 and (.[0] | (.incomplete // "")=="" and .rootEntry.type=="d" and
-      (.rootEntry.obj|type=="string" and test("\\A(I{1,255}|Z)?[g-z]?([a-f0-9]{2}){16,32}\\z")))
-  ' >/dev/null || fail
-kop local snapshot verify "$snapshot_id" --verify-files-percent=100 >/dev/null || fail
+selected_root=$(kop local snapshot list --all --json --manifest-id --no-retention --show-identical |
+  jq -er -L "$root" --arg id "$snapshot_id" 'include "recovery-source"; recovery_kopia_snapshot_root($id)') || fail
+kop local snapshot verify --directory-id="$selected_root" --verify-files-percent=100 >/dev/null || fail
 
 stage='generation'
 unexpected=$(find "$repo" ! -type d ! -type f -print -quit) || fail

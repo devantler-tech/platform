@@ -77,7 +77,10 @@ mail_bytes=$(find "$work/mail" -type f -printf '%s\n' | awk '{sum += $1} END {if
 printf '%s\n' 'Later synthetic snapshot' >"$work/mail/later-fixture"
 kop snapshot create "$work/mail" --json >"$work/later.json" 2>>"$work/kopia.log"
 [[ $(jq -er '.id' "$work/later.json") != "$selected" ]] || fail
-kop snapshot verify "$selected" --verify-files-percent=100 >>"$work/kopia.log" 2>&1
+selected_root=$(jq -ser -L "$root/scripts" --arg id "$selected" '
+  include "recovery-source"; recovery_kopia_snapshot_root($id)
+' "$work/selected.json") || fail
+kop snapshot verify --directory-id="$selected_root" --verify-files-percent=100 >>"$work/kopia.log" 2>&1
 # S3 uses the logical blob IDs. Copy the native bytes of each reported blob
 # from its flat filesystem path and leave storage-specific metadata behind.
 kop blob list --json >"$work/blobs.json" 2>>"$work/kopia.log"

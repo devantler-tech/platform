@@ -16,6 +16,7 @@ fi
 shift 3
 printf '%s %s %s\n' "$mode" "$1" "$2" >>"$fixture/kopia-calls"
 snapshot=$(<"$fixture/snapshot")
+root=0123456789abcd0123456789abcdef12
 native=''
 if [[ -f "$fixture/native-kopia" ]]; then native=$(<"$fixture/native-kopia"); fi
 case "$mode $1 $2" in
@@ -43,12 +44,13 @@ case "$mode $1 $2" in
     [[ "$*" == 'snapshot list --all --json --manifest-id --no-retention --show-identical' ]]
     if [[ -n "$native" ]]; then exec "$native" "${base[@]}" "$@"; fi
     if [[ -f "$fixture/missing-snapshot" ]]; then snapshot=00000000000000000000000000000000; fi
-    jq -nc --arg id "$snapshot" '[{id:$id,rootEntry:{obj:"0123456789abcd0123456789abcdef12",type:"d"}}]'
+    jq -nc --arg id "$snapshot" --arg root "$root" '[{id:$id,rootEntry:{obj:$root,type:"d"}}]'
     ;;
   'local snapshot verify')
-    [[ $# == 4 && "$3" == "$snapshot" && "$4" == --verify-files-percent=100 ]]
+    [[ $# == 4 && "$3" == --directory-id=* && "$4" == --verify-files-percent=100 ]]
     [[ ! -e "$fixture/verification-fails" ]]
     if [[ -n "$native" ]]; then exec "$native" "${base[@]}" "$@"; fi
+    [[ "$3" == "--directory-id=$root" ]]
     ;;
   *) exit 2 ;;
 esac
