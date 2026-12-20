@@ -1087,6 +1087,16 @@ PV, `rollback-coroot-clickhouse-v2:<ordinal>:<digest>:<prior-run>` can reopen
 that member on the preserved disk. The rollback keeps the staged volume for
 inspection. A later cutover requires a newly verified destination.
 
+If the detached stage needs replacement before any shutdown or copy, wait
+for the protected rollback to succeed and verify capacity for a new 35 GiB
+claim with the old claim still bound. Run
+`archive-unused-coroot-clickhouse-stage:<ordinal>:<rollback-run>:<stage-journal-uid>:<cutover-journal-uid>`
+on current reviewed main. This writes an immutable record of both journals,
+releases their active names, and preserves the bound staged claim and both
+serving sources. Retry a partial archive with the same confirmation. After
+`COROOT_CLICKHOUSE_UNUSED_STAGE=ARCHIVED`, get a fresh ClickHouse observation
+and stage a new volume using its digest.
+
 ## Coroot Prometheus staging
 
 Use the evaluation timestamp and confirmation from a protected
