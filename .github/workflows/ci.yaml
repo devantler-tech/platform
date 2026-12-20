@@ -1805,7 +1805,7 @@ jobs:
     if: >-
       needs.changes.outputs.k8s == 'true' &&
       (github.event_name == 'pull_request' || github.event_name == 'merge_group')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
     steps:
@@ -1824,12 +1824,12 @@ jobs:
         shell: bash
         env:
           KUBECTL_VERSION: "v1.36.2"
-          KUBECTL_SHA256: "1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82"
+          KUBECTL_SHA256: "c957eb8c4bea27a3bb35b269edd9082e27f027f7b76b20b5bf4afebc726c6d3e"
         run: |
           set -euo pipefail
           kubectl_path="$RUNNER_TEMP/kubectl"
           curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 \
-            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/arm64/kubectl" \
             -o "$kubectl_path"
           printf '%s  %s\n' "$KUBECTL_SHA256" "$kubectl_path" | sha256sum --check
           sudo install "$kubectl_path" /usr/local/bin/kubectl
