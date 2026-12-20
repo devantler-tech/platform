@@ -105,19 +105,24 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	if len(args) < 2 {
 		return errors.New("usage: restore-umami-rebuild <source|archives|catalogue|cluster|wal> <RFC3339 cutoff> [run identity, archive server, image, backup ID or WAL]")
 	}
-	cutoff, err := time.Parse(time.RFC3339, args[1])
+	// All operations use two or five arguments. Keep the optional positions
+	// addressable without indexing past the end of the shorter form.
+	var positions [5]string
+	copy(positions[:], args)
+	operation, cutoffArg, runID, server, operand := positions[0], positions[1], positions[2], positions[3], positions[4]
+	cutoff, err := time.Parse(time.RFC3339, cutoffArg)
 	if err != nil {
 		return errors.New("invalid recovery cutoff")
 	}
-	if args[0] == "source" && len(args) == 2 {
+	if operation == "source" && len(args) == 2 {
 		archive, err := selectArchive(input, cutoff)
 		if err != nil {
 			return err
 		}
 		return json.NewEncoder(output).Encode(archive)
 	}
-	discover := args[0] == "archives" && len(args) == 2
-	if !discover && (len(args) != 5 || !serverName.MatchString(args[3]) || (args[0] != "catalogue" && args[0] != "cluster" && args[0] != "wal")) {
+	discover := operation == "archives" && len(args) == 2
+	if !discover && (len(args) != 5 || !serverName.MatchString(server) || (operation != "catalogue" && operation != "cluster" && operation != "wal")) {
 		return errors.New("invalid Umami recovery operation")
 	}
 	var observed observation
@@ -129,8 +134,8 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if discover || args[0] == "wal" {
-		if !discover && (!runIdentity.MatchString(args[2]) || args[3] != "umami-db-dr-"+args[2] || args[3] != source.server) {
+	if discover || operation == "wal" {
+		if !discover && (!runIdentity.MatchString(runID) || server != "umami-db-dr-"+runID || server != source.server) {
 			return errors.New("WAL verification requires this rebuild's Umami archive")
 		}
 		client, closeArchive, err := connectArchive(source)
@@ -141,7 +146,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		if !discover {
-			return verifyArchivedWAL(ctx, source, args[4], client.ListObjectsV2)
+			return verifyArchivedWAL(ctx, source, operand, client.ListObjectsV2)
 		}
 		servers, err := archiveServers(ctx, source.path, client.ListObjectsV2)
 		if err != nil {
@@ -149,12 +154,12 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		}
 		return json.NewEncoder(output).Encode(servers)
 	}
-	source.server = args[3]
+	source.server = server
 	var manifest object
-	if args[0] == "catalogue" {
-		manifest, err = catalogueJob(args[2], args[4], source)
+	if operation == "catalogue" {
+		manifest, err = catalogueJob(runID, operand, source)
 	} else {
-		manifest, err = recoveredCluster(args[2], args[4], cutoff, source)
+		manifest, err = recoveredCluster(runID, operand, cutoff, source)
 	}
 	if err != nil {
 		return err
