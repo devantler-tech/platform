@@ -69,15 +69,15 @@ jobs:
           printf '%s\n' fictional-projected-token > "${RUNNER_TEMP}/relay-fixture-token"
           chmod 0444 "${RUNNER_TEMP}/relay-fixture-token"
           container="$(docker run --detach --network none --read-only --cap-drop ALL \
-            --security-opt no-new-privileges \
+            --security-opt no-new-privileges --health-interval 1s \
             --mount "type=bind,src=${RUNNER_TEMP}/relay-fixture-token,dst=/relay-token,readonly" \
             "$image_ref" --region eu-central-1 --role-arn arn:aws:iam::123456789012:role/fixture-relay --token-file /relay-token)"
           trap 'docker rm -f "$container" >/dev/null' EXIT
           for _ in {1..20}; do
-            if docker exec "$container" /usr/local/bin/zitadel-ses-relay --healthcheck; then break; fi
+            if [[ "$(docker inspect --format '{{.State.Health.Status}}' "$container")" == healthy ]]; then break; fi
             sleep 1
           done
-          docker exec "$container" /usr/local/bin/zitadel-ses-relay --healthcheck
+          [[ "$(docker inspect --format '{{.State.Health.Status}}' "$container")" == healthy ]]
           archive="${RUNNER_TEMP}/zitadel-ses-relay-image.tar"
           docker save -o "$archive" "$image_ref"
           {
@@ -153,7 +153,7 @@ jobs:
           docker push "$image_ref"
           digest_ref="$(docker image inspect --format '{{json .RepoDigests}}' "$image_ref" |
             jq -er --arg prefix "${IMAGE}@sha256:" 'map(select(startswith($prefix))) | if length == 1 then .[0] else error("ambiguous digest") end')"
-          identity='https://github.com/devantler-tech/platform/.github/workflows/publish-zitadel-ses-relay.yaml@refs/heads/main'
+          identity="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/.github/workflows/publish-zitadel-ses-relay.yaml@refs/heads/main"
           issuer='https://token.actions.githubusercontent.com'
           cosign sign --yes "$digest_ref"
           cosign verify --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$digest_ref" >/dev/null

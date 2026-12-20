@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ $# == 1 && -n "$1" ]] || { echo 'Supply an absolute image staging directory.' >&2; exit 2; }
+[[ $# == 1 && -n "$1" ]] || {
+  echo 'Supply an absolute image staging directory.' >&2
+  exit 2
+}
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 stage=$1
 [[ "$stage" == /* && ! -e "$stage" && ! -L "$stage" ]] ||
-  { echo 'Use a new absolute image staging directory.' >&2; exit 2; }
+  {
+    echo 'Use a new absolute image staging directory.' >&2
+    exit 2
+  }
 mkdir -- "$stage"
 export LC_ALL=C CGO_ENABLED=0 GOOS=linux GOARCH=amd64
 package=./scripts/zitadel-ses-relay
