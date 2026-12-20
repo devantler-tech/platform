@@ -20,6 +20,8 @@ resources:
   - best-practices/propagate-reloader-to-flagger-primary.yaml
   - best-practices/require-homepage-href-for-non-root-routes.yaml
   - best-practices/restrict-business-site-preview-namespace.yaml
+  - best-practices/restrict-business-site-ses-token-requests.yaml
+  - best-practices/bind-business-site-ses-token-request-policy.yaml
   - best-practices/restrict-github-team-external-identity.yaml
   - best-practices/restrict-github-team-management.yaml
   - best-practices/restrict-arc-openbao-listener.yaml
