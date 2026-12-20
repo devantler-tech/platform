@@ -45,7 +45,9 @@ data:
     `--cross-lane <author lane> <reviewer lane>`, and post it unchanged to
     `POST /repos/devantler-tech/<repo>/pulls/<number>/reviews` on the same
     origin. The route refuses approvals, change requests and every other review
-    shape.
+    shape. When you judge such a round before promoting a pull request, read the
+    authoring lane from its commits yourself and pass it to
+    `.claude/scripts/local-review-verdict.sh --author-lane <lane>`.
 
     The same origin also carries upstream contributions, as `devantler`, to the
     allow-listed repositories only (`kagent-dev/kagent`, `kagent-dev/substrate`),

@@ -118,8 +118,11 @@ lets a review through only when all of these hold:
 
 The route cannot see who wrote the pull request, so it checks the shape and not
 the truth of the two lane lines. The run states them, as it states why each
-provider was unavailable, and the monorepo's `local-review-verdict.sh` judges
-the posted round. Dismissing, editing or deleting a review is refused.
+provider was unavailable. The run that later judges the round with the
+monorepo's `local-review-verdict.sh` reads the authoring lane from the pull
+request's commits itself and passes it as `--author-lane`, and the round counts
+only when the two agree. The reviewing lane stays the run's own statement,
+because every lane posts as the same account. Dismissing, editing or deleting a review is refused.
 
 ## Upstream contributions
 
