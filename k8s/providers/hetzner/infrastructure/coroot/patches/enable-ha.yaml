@@ -197,16 +197,14 @@ spec:
   logsTTL: 2d
   tracesTTL: 2d
   profilesTTL: 2d
-  # --- Slack alerting (fully declarative, prod-only) --------------------------
-  # Coroot CE has no pre-fillable bot-token Slack integration, but its generic
-  # *webhook* integration POSTs a templated body to any URL -- so we reuse the
-  # exact Slack incoming-webhook the prometheus stack used:
-  # ${alertmanager_webhook_url}, injected by Flux from the per-cluster
-  # variables-cluster Secret (same value, same source as before -- nothing to
-  # fill in). This lives only in the hetzner overlay: the base Coroot CR has no
-  # `projects`/webhook integration at all, so local/CI (docker overlay) has
-  # nothing to send and stays quiet by design, exactly as the old Alertmanager
-  # did. Slack alerting is a prod-only concern.
+  # --- Incident alerting (prod-only) ------------------------------------------
+  # Coroot sends no notification anywhere (#4683). The platform alert publisher
+  # (controllers/mail-alert-publisher/) reads this project's open incidents from
+  # the in-cluster API every 15 minutes and opens or updates one GitHub issue
+  # with a fixed public message, so incident details, RCA text and links stay in
+  # Coroot. The webhook integration below is kept only so its notifications are
+  # explicitly off: incidents and alerts are false and its URL is the reserved
+  # example.invalid host. It previously posted to a Slack webhook.
   #
   # One API key for everything that sends to Coroot. The operator generates the
   # project key Secret below in-cluster (no seed). Describing the project does
@@ -225,7 +223,7 @@ spec:
             name: coroot-api-key
             key: key
           description: bundled node-agent + cluster-agent
-      # Mute Slack INCIDENTS for Coroot's synthesised host pseudo-apps. The eBPF
+      # Mute INCIDENTS for Coroot's synthesised host pseudo-apps. The eBPF
       # node-agent buckets every process it sees but cannot map to a Kubernetes
       # object into per-node apps under the `_` namespace (`_/runtime` = the
       # Talos container runtime/containerd, `_/kubelet`, `_/init`,
@@ -241,9 +239,10 @@ spec:
       # still surfaces on the real workloads' SLOs and Longhorn volume health
       # (same rationale as the alert-autosuppressor's `_:Unknown:*` entries), so
       # the least-actionable place to lose signal is these synthesised host apps.
-      # Keep them fully visible in the Coroot UI (this only drops the Slack
-      # fan-out, mirroring the integration-wide alerts:false posture below); flip
-      # incidents back on if a host pseudo-app ever warrants paging.
+      # Keep them fully visible in the Coroot UI. The platform alert publisher
+      # applies the same exclusion when it reads open incidents (its
+      # coroot-incident route skips the host-runtime category); flip both back
+      # if a host pseudo-app ever warrants an issue.
       applicationCategories:
         - name: host-runtime
           customPatterns:
@@ -260,32 +259,15 @@ spec:
       notificationIntegrations:
         # Required by the Coroot CRD whenever any notificationIntegrations are
         # set (`spec.projects[].notificationIntegrations.baseURL`, pattern
-        # ^https?://.+$). Coroot interpolates it into the `.URL` template
-        # variable used in the Slack templates below, so incident/alert links
-        # deep-link back to the affected app in this instance. Same host the
-        # HTTPRoute + auth-proxy serve the UI on; `${domain}` is substituted by
-        # Flux from the per-cluster variables-cluster ConfigMap.
+        # ^https?://.+$). Same host the HTTPRoute + auth-proxy serve the UI on;
+        # `${domain}` is substituted by Flux from the per-cluster
+        # variables-cluster ConfigMap.
         baseURL: https://observability.${domain}
         webhook:
-          url: ${alertmanager_webhook_url:=https://example.invalid/no-slack-configured}
-          # Route only INCIDENTS (SLO/availability breaches -> :fire:) to Slack;
-          # keep Coroot's built-in inspection ALERTS in the UI only (alerts: false).
-          # Background: the #notifications channel was carrying ~250+ [warning]
-          # alerts per window with effectively zero incidents — dominated by
-          # transient "Kubernetes events" (Unhealthy / Longhorn Faulted during node
-          # rolls / VPA ResizeError) and transient "Network connectivity" flaps
-          # that fire and resolve on their own. That volume is alert fatigue: it
-          # buries the actionable :fire: incidents and desensitizes responders.
-          # The built-in alerts stay fully visible in the Coroot UI for
-          # investigation; only the Slack fan-out is muted. The alert-autosuppressor
-          # CronJob still trims specific by-design alerts in the UI — it is just no
-          # longer the only thing between the inspection noise and Slack. Flip back
-          # to true if a future check warrants paging on warnings directly.
-          incidents: true
+          # Notifications are off (#4683): the platform alert publisher reads
+          # open incidents from the Coroot API instead, and Coroot's built-in
+          # inspection alerts stay in its UI as before. The CRD requires a URL;
+          # this reserved host can never receive a request.
+          url: https://example.invalid/coroot-notifications-disabled
+          incidents: false
           alerts: false
-          # Slack-mrkdwn payloads. `json` (json.Marshal) escapes each
-          # interpolated field so quotes/newlines can't break the JSON body.
-          incidentTemplate: |
-            {"text": {{ if eq .Status "OK" }}{{ json (printf ":white_check_mark: <%s|%s/%s> incident resolved" .URL .Application.Namespace .Application.Name) }}{{ else }}{{ json (printf ":fire: %s: <%s|%s/%s> is not meeting its SLOs\n%s" .Status .URL .Application.Namespace .Application.Name .RCASummary) }}{{ end }}}
-          alertTemplate: |
-            {"text": {{ if eq .Status "OK" }}{{ json (printf ":white_check_mark: %s resolved - <%s|%s/%s>" .RuleName .URL .Application.Namespace .Application.Name) }}{{ else }}{{ json (printf ":rotating_light: [%s] %s - <%s|%s/%s>\n%s" .Severity .RuleName .URL .Application.Namespace .Application.Name .Summary) }}{{ end }}}

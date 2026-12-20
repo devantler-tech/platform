@@ -17,6 +17,12 @@ func waitReady(ctx context.Context, check func(context.Context) error) error {
 }
 
 func waitReadyWithin(ctx context.Context, limit time.Duration, check func(context.Context) error) error {
+	return waitReadyEvery(ctx, limit, readinessPoll, check)
+}
+
+// waitReadyEvery spaces checks by poll, for a long wait whose every check reads
+// the complete storage inventory.
+func waitReadyEvery(ctx context.Context, limit, poll time.Duration, check func(context.Context) error) error {
 	deadline, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	ends, _ := deadline.Deadline()
@@ -42,7 +48,7 @@ func waitReadyWithin(ctx context.Context, limit time.Duration, check func(contex
 		if errors.Is(err, errReadinessTerminal) {
 			return err
 		}
-		timer := time.NewTimer(min(readinessPoll, time.Until(ends)))
+		timer := time.NewTimer(min(poll, time.Until(ends)))
 		select {
 		case <-deadline.Done():
 			timer.Stop()

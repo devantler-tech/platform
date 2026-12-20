@@ -2,16 +2,16 @@
 # Assertions shared by the rendered Helm guard fixtures.
 # Each suite captures its own guard output and chart pull log.
 
+helm_guard_fixture_root() (
+  cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd
+)
+
 initialize_helm_guard_fixture() {
-  local guard_name="$1" tool
-  shift
-  repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)" || exit 1
-  # shellcheck disable=SC2034 # read by the suite that sources this file
-  guard="$repo_root/scripts/$guard_name"
+  local tool
   scratch="$(mktemp -d)" || exit 1
   trap 'rm -rf "$scratch"' EXIT
 
-  for tool in git "$@" jq kubectl yq; do
+  for tool in git jq kubectl yq; do
     command -v "$tool" >/dev/null 2>&1 || {
       printf 'FAIL: %s is required\n' "$tool" >&2
       exit 1

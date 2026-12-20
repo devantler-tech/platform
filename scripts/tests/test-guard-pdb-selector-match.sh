@@ -19,7 +19,9 @@ set -uo pipefail
 
 # shellcheck source=scripts/tests/lib/helm-guard-assertions.shlib
 source "$(dirname "${BASH_SOURCE[0]}")/lib/helm-guard-assertions.shlib" || exit 1
-initialize_helm_guard_fixture guard-pdb-selector-match.sh
+repo_root="$(helm_guard_fixture_root)" || exit 1
+guard="$repo_root/scripts/guard-pdb-selector-match.sh"
+initialize_helm_guard_fixture
 
 if [ -z "${CONTROLLER_HELM:-}" ]; then
   CONTROLLER_HELM="$scratch/controller-helm"

@@ -21,7 +21,13 @@ set -uo pipefail
 
 # shellcheck source=scripts/tests/lib/helm-guard-assertions.shlib
 source "$(dirname "${BASH_SOURCE[0]}")/lib/helm-guard-assertions.shlib" || exit 1
-initialize_helm_guard_fixture guard-helm-post-renderers.sh helm
+repo_root="$(helm_guard_fixture_root)" || exit 1
+guard="$repo_root/scripts/guard-helm-post-renderers.sh"
+initialize_helm_guard_fixture
+HELM_SHIM_REAL="$(command -v helm)" || {
+  printf 'FAIL: helm is required\n' >&2
+  exit 1
+}
 
 if [ -z "${CONTROLLER_HELM:-}" ]; then
   export CONTROLLER_HELM="$scratch/controller-helm"
@@ -32,7 +38,6 @@ fi
 # records each pull. Every other subcommand runs the real helm.
 mkdir -p "$scratch/bin" "$scratch/charts"
 export HELM_SHIM_REAL HELM_SHIM_CHARTS="$scratch/charts" HELM_SHIM_LOG="$scratch/pulls.log"
-HELM_SHIM_REAL="$(command -v helm)"
 cat >"$scratch/bin/helm" <<'EOF'
 #!/usr/bin/env bash
 if [ "${1:-}" = version ] && [ -n "${HELM_SHIM_VERSION:-}" ]; then

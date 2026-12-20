@@ -51,3 +51,26 @@ func TestConfiguredPoolsRefuseChangedHardwareOrLocation(t *testing.T) {
 		}
 	}
 }
+
+// The autoscaler names a node "<pool>-%x" of a random 63-bit number, which is not
+// zero-padded, so about one node in eight has fewer than 16 hex digits.
+func TestVerifyNodeAcceptsAnUnpaddedAutoscalerSuffix(t *testing.T) {
+	pool := Pool{Name: "autoscale-longhorn-v1", Role: "v1", ServerType: "cpx42", Count: 2}
+	node := func(name string) Object {
+		var n Object
+		if err := json.Unmarshal([]byte(`{"metadata":{"name":"`+name+`","uid":"u","resourceVersion":"1","labels":{"`+PoolLabel+`":"v1","ksail.io/autoscaled":"true","node.kubernetes.io/instance-type":"cpx42"}},"spec":{"providerID":"hcloud://1"},"status":{"nodeInfo":{"systemUUID":"s"},"conditions":[{"type":"Ready","status":"True"}]}}`), &n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, name := range []string{"autoscale-longhorn-v1-7fedcba987654321", "autoscale-longhorn-v1-123456789abcdef", "autoscale-longhorn-v1-7"} {
+		if err := VerifyNode(node(name), pool); err != nil {
+			t.Errorf("%s was refused: %v", name, err)
+		}
+	}
+	for _, name := range []string{"autoscale-longhorn-v1-", "autoscale-longhorn-v1-0123456789abcdef0", "autoscale-longhorn-v1-123456789ABCDEF", "autoscale-longhorn-v2-7fedcba987654321"} {
+		if VerifyNode(node(name), pool) == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}

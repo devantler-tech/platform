@@ -6,10 +6,6 @@ umask 077
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 
-# Real-format throwaway key material exercises the ordinary patch expansion.
-WG_SERVER_PRIVATE_KEY=$(openssl rand -base64 32)
-export WG_SERVER_PRIVATE_KEY
-
 patch_variables() {
   local dir=$1 vars name
   vars=$({ grep -rhoE '[$][{][A-Za-z_][A-Za-z_0-9]*[}]' "$dir" || [[ $? == 1 ]]; } |

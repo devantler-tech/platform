@@ -9,11 +9,13 @@
 # from the manifest and run against a stubbed kube API and a stubbed curl.
 #
 # Asserted in both directions:
-#   FIRES on a Provider not Healthy (False, Unknown or missing) past the grace.
+#   FIRES on a Provider not Healthy (False, Unknown or missing) past the grace:
+#   the Job fails with the fixed `ALERT_STATE=firing` line, which the platform
+#   alert publisher reads from the CronJob's last run (#4683), and posts nothing.
 #   STAYS QUIET on a healthy fleet and on a Provider unhealthy only inside the
 #   grace, which is what a provider upgrade looks like.
-#   FAILS LOUDLY on a non-200 or malformed API read and on a failed delivery,
-#   instead of recording a silent zero.
+#   FAILS LOUDLY on a non-200 or malformed API read, instead of recording a
+#   silent zero.
 
 set -euo pipefail
 
@@ -23,12 +25,6 @@ readonly coroot_dir="${root_dir}/k8s/bases/infrastructure/controllers/coroot"
 readonly manifest="${coroot_dir}/cron-job-crossplane-provider-unhealthy-alert.yaml"
 readonly cluster_role="${coroot_dir}/cluster-role-crossplane-provider-unhealthy-alert.yaml"
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
-readonly mount_path='/etc/crossplane-provider-unhealthy-alert'
-
-# Not a hooks.slack.com-shaped literal (GitHub push protection blocks those);
-# `.invalid` is RFC 2606 reserved, so it can never resolve.
-readonly REAL_WEBHOOK='https://hooks.test.invalid/delivery-target'
-readonly PLACEHOLDER_WEBHOOK='https://example.invalid/no-slack-configured'
 
 # shellcheck source=scripts/tests/lib/alert-contract.shlib
 . "${root_dir}/scripts/tests/lib/alert-contract.shlib"
@@ -47,34 +43,27 @@ script_body="$(yq eval "${container_path}.command[2]" "${manifest}")"
   fail "could not extract the container script from ${manifest}"
 
 container_env="$(yq eval "${container_path}.env" "${manifest}")"
-if grep -q 'secretKeyRef' <<<"${container_env}"; then
-  fail "CKV_K8S_35: the webhook must arrive as a mounted file, not a secretKeyRef"
+# The detector reports through its Job result (#4683), so it reads no
+# credential at all: no Secret volume and no secretKeyRef. The wiring section
+# below asserts no Secret manifest is left behind.
+if [ "$(yq eval "[${pod_path}.volumes[] | select(.secret != null)] | length" "${manifest}")" != 0 ]; then
+  fail "the detector must mount no Secret: it reports through its Job result (#4683)"
 fi
-[ "$(yq eval "${container_path}.volumeMounts[] | select(.name == \"webhook\") | .mountPath" "${manifest}")" = "${mount_path}" ] ||
-  fail "the webhook volume is not mounted at ${mount_path}"
-[ "$(yq eval "${container_path}.volumeMounts[] | select(.name == \"webhook\") | .readOnly" "${manifest}")" = "true" ] ||
-  fail "the webhook mount must be readOnly"
-[ "$(yq eval "${pod_path}.volumes[] | select(.name == \"webhook\") | .secret.secretName" "${manifest}")" = "crossplane-provider-unhealthy-alert-webhook" ] ||
-  fail "the webhook volume does not name the crossplane-provider-unhealthy-alert-webhook Secret"
-# Mode and fsGroup are one invariant: kubelet owns the file root:fsGroup.
-[ "$(yq eval "${pod_path}.volumes[] | select(.name == \"webhook\") | .secret.defaultMode" "${manifest}")" = "288" ] ||
-  fail "expected the webhook volume defaultMode 0440 (288 decimal)"
-[ "$(yq eval "${pod_path}.securityContext.fsGroup" "${manifest}")" = "$(yq eval "${pod_path}.securityContext.runAsUser" "${manifest}")" ] ||
-  fail "fsGroup must match runAsUser, or the mounted webhook is unreadable"
-pass "webhook arrives as a readOnly 0440 file readable by the pod's fsGroup"
+if grep -q 'secretKeyRef' <<<"${container_env}"; then
+  fail "the detector must read no Secret through its environment (#4683)"
+fi
+if grep -Eiq 'webhook|slack|--config -|--data @|payload' <<<"${script_body}"; then
+  fail "the detector must not post to a chat webhook (#4683)"
+fi
+grep -Fq 'echo "ALERT_STATE=firing"' <<<"${script_body}" ||
+  fail "a finding must print the fixed ALERT_STATE=firing line"
+[ "$(yq eval '.spec.jobTemplate.spec.backoffLimit' "${manifest}")" = 0 ] ||
+  fail "a finding must fail the Job on its first run, not be retried away"
+pass "the detector reports through its Job result, with no webhook Secret or delivery"
 
 [ "$(yq eval '.metadata.annotations."kustomize.toolkit.fluxcd.io/substitute"' "${manifest}")" = "disabled" ] ||
   fail "Flux substitution must be disabled, or \${GRACE_SECONDS} is blanked on deploy"
 pass "Flux substitution is disabled for the CronJob"
-
-# Line-anchored: the curl call spans continuation lines (see the CNPG test).
-if grep -Eq '^[[:space:]]*"\$\{?WEBHOOK_URL\}?"[[:space:]]*$' <<<"${script_body}" ||
-  grep -Eq 'curl.*"\$\{?WEBHOOK_URL\}?"' <<<"${script_body}"; then
-  fail "the webhook URL is passed to curl as an argument"
-fi
-grep -Fq -- '--config -' <<<"${script_body}" ||
-  fail "the delivery does not read its URL from a stdin config"
-pass "webhook URL is never passed to curl in argv"
 
 # Least privilege: exactly get/list on providers.pkg.crossplane.io.
 [ "$(yq eval -o=json -I=0 '.rules' "${cluster_role}")" = '[{"apiGroups":["pkg.crossplane.io"],"resources":["providers"],"verbs":["get","list"]}]' ] ||
@@ -89,15 +78,15 @@ pass "the ClusterRole is read-only on Providers alone"
 work_root="$(mktemp -d /tmp/tmp.XXXXXXXXXX)"
 trap 'rm -rf "${work_root}"' EXIT
 
-# The stub tells the API read (-o <file>) from the delivery, as the CNPG test does.
+# The stub serves the API read (-o <file>), as the CNPG test does. Any other
+# request is a delivery attempt, which the detector must never make.
 setup_scenario() {
-  local name="$1" api_code="$2" api_body="$3" webhook="$4"
+  local name="$1" api_code="$2" api_body="$3"
   local dir="${work_root}/${name}"
 
-  mkdir -p "${dir}/bin" "${dir}/sa" "${dir}/webhook" "${dir}/tmp"
+  mkdir -p "${dir}/bin" "${dir}/sa" "${dir}/tmp"
   printf 'fake-ca' >"${dir}/sa/ca.crt"
   printf 'fake-token' >"${dir}/sa/token"
-  printf '%s' "${webhook}" >"${dir}/webhook/url"
   printf '%s' "${api_body}" >"${dir}/api-body.json"
   printf '%s' "${api_code}" >"${dir}/api-code"
 
@@ -105,7 +94,6 @@ setup_scenario() {
 #!/usr/bin/env bash
 set -uo pipefail
 dir="${SCENARIO_DIR}"
-printf '%s\n' "$*" >>"${dir}/curl-argv.log"
 out_file=""
 prev=""
 for arg in "$@"; do
@@ -118,21 +106,15 @@ if [ -n "${out_file}" ]; then
   printf '%s' "$(cat "${dir}/api-code")"
   exit 0
 fi
-cat >>"${dir}/curl-stdin.log"
-for arg in "$@"; do
-  case "${arg}" in
-    @*) cp "${arg#@}" "${dir}/delivered-payload.json" 2>/dev/null || true ;;
-  esac
-done
-printf 'delivered\n' >>"${dir}/deliveries.log"
-exit "${STUB_DELIVERY_EXIT:-0}"
+printf '%s\n' "$*" >>"${dir}/deliveries.log"
+exit 0
 STUB
   chmod +x "${dir}/bin/curl"
   printf '%s' "${dir}"
 }
 
-# Redirect only the in-cluster paths; the `/tmp/` rewrite must run first (see
-# the CNPG test for the doubled-path bug that ordering prevents).
+# Redirect only the in-cluster paths (see the CNPG test for the doubled-path
+# bug the last guard below catches).
 run_scenario() {
   local dir="$1"
   local patched="${dir}/script.sh"
@@ -144,15 +126,12 @@ run_scenario() {
     # shellcheck disable=SC2016  # `$SA_OVERRIDE` is emitted INTO the patched script.
     printf '%s\n' "${script_body}" |
       sed -e 's#^\( *\)SA=/var/run/secrets/kubernetes.io/serviceaccount$#\1SA="$SA_OVERRIDE"#' \
-        -e 's#/tmp/#'"${dir}"'/tmp/#g' \
-        -e 's#'"${mount_path}"'/url#'"${dir}"'/webhook/url#g'
+        -e 's#/tmp/#'"${dir}"'/tmp/#g'
   } >"${patched}"
 
   # shellcheck disable=SC2016  # matching the LITERAL `$SA_OVERRIDE`.
   grep -q 'SA="\$SA_OVERRIDE"' "${patched}" ||
     fail "serviceaccount path redirection did not apply"
-  grep -q "${dir}/webhook/url" "${patched}" ||
-    fail "webhook path redirection did not apply"
   ! grep -q -- "${dir}.*${dir}" "${patched}" ||
     fail "a redirection rewrote another rule's output"
 
@@ -167,35 +146,42 @@ deliveries() {
   [ -f "${dir}/deliveries.log" ] && wc -l <"${dir}/deliveries.log" | tr -d ' ' || printf '0'
 }
 
-expect_alert() {
+# A finding fails the Job with the fixed firing line, which the platform alert
+# publisher reads from the CronJob's last run. Nothing is posted anywhere; the
+# finding itself is asserted on the Job log.
+expect_firing() {
   local name="$1" body="$2" pattern="$3"
   local dir
-  dir="$(setup_scenario "${name}" 200 "${body}" "${REAL_WEBHOOK}")"
-  run_scenario "${dir}" || fail "scenario '${name}': script exited non-zero: $(cat "${dir}/stderr.log")"
-  [ "$(deliveries "${dir}")" = "1" ] ||
-    fail "scenario '${name}': expected exactly 1 delivery, got $(deliveries "${dir}")"
-  jq -e --arg p "${pattern}" '.text | test($p)' "${dir}/delivered-payload.json" >/dev/null ||
-    fail "scenario '${name}': payload does not match /${pattern}/"
+  dir="$(setup_scenario "${name}" 200 "${body}")"
+  if run_scenario "${dir}"; then
+    fail "scenario '${name}': exited zero, so the publisher would read it as healthy"
+  fi
+  grep -Fxq 'ALERT_STATE=firing' "${dir}/stdout.log" ||
+    fail "scenario '${name}': did not print ALERT_STATE=firing: $(cat "${dir}/stderr.log")"
+  [ "$(deliveries "${dir}")" = "0" ] || fail "scenario '${name}': attempted a webhook delivery"
+  jq -Rse --arg p "${pattern}" 'test($p)' "${dir}/stdout.log" >/dev/null ||
+    fail "scenario '${name}': the Job log does not match /${pattern}/"
   printf '%s' "${dir}"
 }
 
 expect_quiet() {
   local name="$1" body="$2"
   local dir
-  dir="$(setup_scenario "${name}" 200 "${body}" "${REAL_WEBHOOK}")"
+  dir="$(setup_scenario "${name}" 200 "${body}")"
   run_scenario "${dir}" || fail "scenario '${name}': script exited non-zero: $(cat "${dir}/stderr.log")"
-  [ "$(deliveries "${dir}")" = "0" ] || fail "scenario '${name}': expected no delivery"
+  if grep -Fq 'ALERT_STATE=' "${dir}/stdout.log"; then fail "scenario '${name}': reported a finding"; fi
+  [ "$(deliveries "${dir}")" = "0" ] || fail "scenario '${name}': attempted a webhook delivery"
   printf '%s' "${dir}"
 }
 
 expect_failure() {
-  local name="$1" code="$2" body="$3" webhook="$4" stderr_pattern="$5"
+  local name="$1" code="$2" body="$3" stderr_pattern="$4"
   local dir
-  dir="$(setup_scenario "${name}" "${code}" "${body}" "${webhook}")"
+  dir="$(setup_scenario "${name}" "${code}" "${body}")"
   if run_scenario "${dir}"; then
     fail "scenario '${name}': expected the Job to fail"
   fi
-  [ "$(deliveries "${dir}")" = "0" ] || fail "scenario '${name}': delivered despite failing"
+  [ "$(deliveries "${dir}")" = "0" ] || fail "scenario '${name}': attempted a delivery despite failing"
   grep -q "${stderr_pattern}" "${dir}/stderr.log" ||
     fail "scenario '${name}': stderr does not report '${stderr_pattern}'"
 }
@@ -245,28 +231,25 @@ incident_fleet="$(
 )"
 readonly healthy_fleet incident_fleet
 
-# 1 — the #3454 shape: every Provider Healthy=False past the grace. One delivery
-# naming each Provider and its message; the URL travels on stdin, not argv.
-dir="$(expect_alert incident "${incident_fleet}" 'provider-family-aws. — Healthy=False since')"
-jq -e '.text | test("provider-aws-iam") and test("already exists")' "${dir}/delivered-payload.json" >/dev/null ||
-  fail "scenario 'incident': payload does not name every unhealthy Provider with its message"
+# 1 — the #3454 shape: every Provider Healthy=False past the grace. The Job fails
+# and its log names each Provider and its message.
+dir="$(expect_firing incident "${incident_fleet}" 'provider-family-aws. — Healthy=False since')"
+grep -Fq 'provider-aws-iam' "${dir}/stdout.log" ||
+  fail "scenario 'incident': the Job log does not name every unhealthy Provider"
+grep -Fq 'already exists' "${dir}/stdout.log" ||
+  fail "scenario 'incident': the Job log does not carry the Provider's message"
 grep -Fq "/apis/pkg.crossplane.io/v1/providers" "${dir}/api-request.log" ||
   fail "scenario 'incident': the script did not list providers.pkg.crossplane.io/v1"
-grep -Fq "${REAL_WEBHOOK}" "${dir}/curl-stdin.log" ||
-  fail "scenario 'incident': the webhook URL never reached curl's stdin config"
-if grep -Fq "${REAL_WEBHOOK}" "${dir}/curl-argv.log"; then
-  fail "scenario 'incident': the webhook URL appeared in curl's argv"
-fi
-pass "an unhealthy-past-grace fleet delivers one alert naming every Provider"
+pass "an unhealthy-past-grace fleet fails the Job and names every Provider in its log"
 
 # 2 — Unknown is not healthy.
-expect_alert unknown "$(provider provider-upjet-unifi Unknown "${old_stamp}" "${old_stamp}" | fleet)" \
+expect_firing unknown "$(provider provider-upjet-unifi Unknown "${old_stamp}" "${old_stamp}" | fleet)" \
   'provider-upjet-unifi. — Healthy=Unknown' >/dev/null
 pass "Healthy=Unknown past the grace alerts"
 
 # 3 — a Provider that never reports Healthy alerts once its creation is past the
 # grace, and stays quiet while it is new.
-expect_alert missing_old "$(provider provider-upjet-unifi "" "" "${old_stamp}" | fleet)" \
+expect_firing missing_old "$(provider provider-upjet-unifi "" "" "${old_stamp}" | fleet)" \
   'provider-upjet-unifi. — Healthy=missing since' >/dev/null
 expect_quiet missing_new "$(provider provider-upjet-unifi "" "" "${now_stamp}" | fleet)" >/dev/null
 pass "a missing Healthy condition is timed from creationTimestamp"
@@ -289,40 +272,19 @@ grep -q 'Checked 2 Crossplane provider' "${dir}/stdout.log" ||
   fail "scenario 'healthy': the checked count was not reported"
 pass "a healthy fleet is quiet and reports what it checked"
 
-# 6 — the reserved placeholder host stays inert.
-dir="$(setup_scenario placeholder 200 "${incident_fleet}" "${PLACEHOLDER_WEBHOOK}")"
-run_scenario "${dir}" || fail "scenario 'placeholder': script exited non-zero"
-[ "$(deliveries "${dir}")" = "0" ] || fail "scenario 'placeholder': delivered to example.invalid"
-grep -q 'No Slack webhook configured' "${dir}/stdout.log" ||
-  fail "scenario 'placeholder': the skip was not reported"
-pass "the example.invalid placeholder stays inert"
-
 # 7 — a cluster without Crossplane is a supported state.
-dir="$(setup_scenario no_crd 404 '{}' "${REAL_WEBHOOK}")"
+dir="$(setup_scenario no_crd 404 '{}')"
 run_scenario "${dir}" || fail "scenario 'no_crd': a 404 should exit 0"
-[ "$(deliveries "${dir}")" = "0" ] || fail "scenario 'no_crd': alerted with no Provider CRD"
+if grep -Fq 'ALERT_STATE=' "${dir}/stdout.log"; then fail "scenario 'no_crd': reported a finding"; fi
+[ "$(deliveries "${dir}")" = "0" ] || fail "scenario 'no_crd': attempted a delivery with no Provider CRD"
 pass "a cluster without the Provider CRD exits cleanly"
 
 # 8 — SILENT-ZERO guards: each must fail the Job, never read as healthy.
-expect_failure api_error 500 '{}' "${REAL_WEBHOOK}" 'kube API returned HTTP 500'
+expect_failure api_error 500 '{}' 'kube API returned HTTP 500'
 pass "a failing kube API read fails the Job"
-expect_failure bad_shape 200 '{"unexpected":true}' "${REAL_WEBHOOK}" 'unexpected response shape'
-expect_failure items_not_array 200 '{"items":{}}' "${REAL_WEBHOOK}" 'unexpected response shape'
+expect_failure bad_shape 200 '{"unexpected":true}' 'unexpected response shape'
+expect_failure items_not_array 200 '{"items":{}}' 'unexpected response shape'
 pass "a malformed API response, including a non-array items, fails the Job"
-
-# 9 — webhook guards: a control character or a non-https URL fails before delivery.
-expect_failure url_control_chars 200 '{"items":[]}' "${REAL_WEBHOOK}
-output = ${work_root}/injected-output" 'control characters'
-[ ! -e "${work_root}/injected-output" ] || fail "scenario 'url_control_chars': injected directive took effect"
-expect_failure plain_http 200 "${incident_fleet}" 'http://hooks.test.invalid:443/delivery-target' 'must use https://'
-pass "a control character or non-https webhook URL fails before any delivery"
-
-# 10 — a failed delivery fails the Job.
-dir="$(setup_scenario delivery_fails 200 "${incident_fleet}" "${REAL_WEBHOOK}")"
-if STUB_DELIVERY_EXIT=22 run_scenario "${dir}"; then
-  fail "scenario 'delivery_fails': a failed webhook POST was reported as success"
-fi
-pass "a failed webhook delivery fails the Job"
 
 # 11 — the full API response shape. provider()/fleet() build only the fields the
 # script reads, so they cannot show that the extra fields a real response carries
@@ -347,13 +309,13 @@ pass "a full-shape ProviderList reads as four healthy Providers"
 
 # The same objects with one Healthy condition flipped, keeping its
 # lastTransitionTime (already past the grace) and every other field.
-dir="$(expect_alert shape_one_unhealthy "$(
+dir="$(expect_firing shape_one_unhealthy "$(
   jq --arg m "${incident_message}" '(.items[] | select(.metadata.name == "upbound-provider-family-aws")
       | .status.conditions[] | select(.type == "Healthy"))
     |= (.status = "False" | .reason = "UnhealthyPackageRevision" | .message = $m)' <<<"${shape_fleet}"
 )" 'upbound-provider-family-aws. — Healthy=False since')"
-if jq -e '.text | test("provider-aws-iam|provider-upjet-github|provider-upjet-unifi")' "${dir}/delivered-payload.json" >/dev/null; then
-  fail "scenario 'shape_one_unhealthy': a healthy Provider was named in the alert"
+if grep -Eq 'provider-aws-iam|provider-upjet-github|provider-upjet-unifi' "${dir}/stdout.log"; then
+  fail "scenario 'shape_one_unhealthy': a healthy Provider was named in the Job log"
 fi
 pass "one unhealthy Provider in the full shape alerts and names only that Provider"
 
@@ -365,10 +327,12 @@ grep -Fq "'scripts/tests/test-crossplane-provider-unhealthy-alert.sh'" "${ci_wor
   fail "this test is not in the CI paths filter"
 grep -Fq "bash scripts/tests/test-crossplane-provider-unhealthy-alert.sh" "${ci_workflow}" ||
   fail "this test is never executed by a CI step"
-for f in service-account secret cluster-role cluster-role-binding cron-job; do
+for f in service-account cluster-role cluster-role-binding cron-job; do
   grep -Fq -- "- ${f}-crossplane-provider-unhealthy-alert.yaml" "${coroot_dir}/kustomization.yaml" ||
     fail "${f}-crossplane-provider-unhealthy-alert.yaml is not in the coroot kustomization"
 done
+[ ! -e "${coroot_dir}/secret-crossplane-provider-unhealthy-alert.yaml" ] ||
+  fail "the detector must not ship a chat webhook Secret (#4683)"
 pass "the contract is wired into CI and every resource is deployed"
 
 printf '\nAll crossplane-provider-unhealthy-alert contract assertions passed.\n'
