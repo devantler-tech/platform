@@ -1471,7 +1471,8 @@ On an interrupted rollback, repeat the same signed request while it and
 its certificate are valid. The runner compares the journaled UIDs and
 skips already stopped Deployments. A replaced Deployment requires operator
 review. After a successful rollback, requests for that activation remain
-held and matching rollback requests return the prior receipt. If the
+held. A matching retry removes any leftover rollback handoff before returning
+the prior receipt, even after the operator withdraws the rollback permit. If the
 credential expires or the original target cannot be proven, use the
 independently authorized [break-glass runbook](runbook.md). Preserve the
 restore and activation journals for that decision.

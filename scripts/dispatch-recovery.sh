@@ -234,6 +234,20 @@ if [[ ("$restore" != absent && "$bootstrap" != target_staged) ||
 fi
 
 if [[ "$rollback" == private_workloads_stopped ]]; then
+  # A stop can be journaled before the worker retires its rollback credential.
+  handoff="$staged/private-api/rollback"
+  if exists "$handoff"; then
+    target_lock="$state/target.lock"
+    [[ -f "$target_lock" && ! -L "$target_lock" && -O "$target_lock" ]] || hold operator_review_required
+    exec 9>>"$target_lock"
+    flock -n 9 || hold in_progress
+    if exists "$handoff"; then
+      private "$staged" && private "${handoff%/*}" && private "$handoff" &&
+        [[ $(stat -f -c '%T' "$handoff") == tmpfs ]] || hold operator_review_required
+      rm -f -- "$handoff/"{client.crt,client.key,handoff.json} || hold operator_review_required
+      rmdir -- "$handoff" || hold operator_review_required
+    fi
+  fi
   report "$rollback"
   exit 0
 fi

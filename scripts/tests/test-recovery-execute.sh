@@ -468,6 +468,19 @@ rollback_failure '{"status":"refused","reason":"rollback_target"}'
 rm "$temp/flux-$target/rollback-replaced" "$temp/flux-$target/rollback-response-lost"
 stopped="{\"status\":\"private_workloads_stopped\",\"generation_sha256\":\"$generation\"}"
 [[ $(dispatch no) == "$stopped" && $(dispatch no) == "$stopped" && ! -e "$back" ]]
+# Recreate the handoff left by a stop between the durable receipt and cleanup.
+mkdir -- "$back"
+for entry in client.crt client.key handoff.json; do
+  printf '%s\n' 'synthetic rollback handoff' >"$back/$entry"
+done
+rm -- "$runner/rollback.json" "$runner/rollback.sig"
+exec 7>>"$runner/state/target.lock"
+flock -n 7
+dispatch_failure "{\"status\":\"in_progress\",\"generation_sha256\":\"$generation\"}" no
+[[ -s "$back/client.key" ]]
+flock -u 7
+exec 7>&-
+[[ $(dispatch no) == "$stopped" && ! -e "$back" ]]
 mv -- "$temp/paused-kopia" "$candidate/kopia-repository.tar"
 mv -- "$temp/paused-source" "$media/platform-source.tar"
 [[ $(digest "$runner/state/receipt.json") == "$restored_digest" && $(wc -l <"$temp/kms-calls") -eq 2 ]]
