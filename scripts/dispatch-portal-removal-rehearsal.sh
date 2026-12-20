@@ -166,7 +166,7 @@ scope_state=$(jq -er --arg repo "$cloudflare" --argjson repo_id "$cloudflare_id"
 IFS=$'\t' read -r scope_head scope_status scope_conclusion <<<"$scope_state"
 if [[ -n $request_id ]]; then
   case $scope_status in
-  queued | pending | requested | in_progress | waiting) wait_for_scope ;;
+    queued | pending | requested | in_progress | waiting) wait_for_scope ;;
   esac
 fi
 [[ $scope_status == completed && $scope_conclusion == success ]] || fail scope-run
