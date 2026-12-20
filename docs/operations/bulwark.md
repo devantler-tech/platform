@@ -13,7 +13,9 @@ SSO; Stalwart's web side (JMAP, sign-in, account and admin pages, CalDAV and Car
 
 ## Access and sessions
 
-- The platform access proxy and the mailbox sign-in both use GitHub SSO through Dex.
+- The mail browser proxy and the mailbox sign-in both use GitHub SSO through Dex.
+  The proxy admits registered personal mailbox users and members of the mail
+  administrator team. The mailbox sign-in opens the registered personal mailbox.
 - Sessions end after 15 minutes without activity and 12 hours after sign-in. "Remember me" is
   offered and off unless ticked.
 - Stalwart allows uploads for the maintainer's account only.
@@ -84,10 +86,10 @@ Bulwark is pinned by tag and digest in `deployment.yaml`, and the test pins the 
 
 `mail.${domain}` is served like the platform's other SSO-gated apps (for example `budget.${domain}`):
 
-1. The HTTPRoute in `bulwark` sends everything to the `oauth2-proxy` Service. It is DNS-only, as
-   every company Email host is, and oauth2-proxy's ReferenceGrant admits it.
-2. oauth2-proxy signs the user in with GitHub and lets only members of the maintainers team
-   through. Dex accepts the callback on `mail.${domain}`, and the session cookie has the
+1. The HTTPRoute in `bulwark` sends everything to the `oauth2-proxy-mail` Service. It is DNS-only,
+   as every company Email host is, and the mail proxy's ReferenceGrant admits it.
+2. The mail OAuth2 Proxy signs the user in with GitHub through its dedicated Dex client.
+   Dex accepts the callback on `mail.${domain}`, and the session cookie has the
    `__Host-` prefix, so no other host can set it.
 3. The auth-proxy (Traefik) forwards the request to the `bulwark` Service. It restores
    `X-Forwarded-Proto: https`, which Bulwark's cookie and HSTS settings depend on.
@@ -112,7 +114,14 @@ through that pod.
 
 `scripts/tests/bulwark/` pins each of these links, the auth-proxy's scheme header and its refusal to
 trust forwarded headers included, and
-`scripts/tests/test-oauth2-proxy-sso-redirects.sh` pins Dex's callbacks for every SSO-gated host.
+`scripts/tests/test-oauth2-proxy-sso-redirects.sh` pins the shared Platform callbacks.
+The Bulwark test suite pins the dedicated mail browser callbacks and routes.
+
+The controllers layer grants access to the staged mail proxy and removes the
+shared client's mail callbacks before the public routes reconcile. The shared
+proxy still serves existing sessions until the route switch. Remove its mail
+route grants and listeners after both public routes and GitHub sign-ins pass
+production checks.
 
 ## Limits
 
@@ -122,8 +131,8 @@ From [Bulwark's sign-out times](https://bulwarkmail.org/docs/guides/organisation
   session older than 12 hours, but Stalwart's own token lifetimes are separate.
 - Ending a Bulwark session leaves the identity provider's browser session in place. The same
   browser can sign in again while that session lasts.
-- The GitHub SSO session in front of Bulwark is separate and lasts a week, so it normally outlives
-  Bulwark's 12 hours. When it ends first, the page's background requests are answered with a
+- The mail proxy's GitHub SSO session ends 12 hours after a successful sign-in.
+  When it ends first, the page's background requests are answered with a
   sign-in redirect they cannot follow: reload the page to sign in again. An unsaved draft may be
   lost.
 - Bulwark cannot be installed as an app: browsers fetch the app manifest without cookies, so the

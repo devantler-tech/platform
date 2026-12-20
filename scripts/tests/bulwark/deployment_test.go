@@ -611,7 +611,7 @@ func TestBulwarkReachesOnlyStalwartAndDexAndAdmitsOnlyTheAuthProxy(t *testing.T)
 	}
 }
 
-// The public route ends at oauth2-proxy and nowhere else: it names no Bulwark
+// The public route ends at the mail OAuth2 Proxy. It names no Bulwark
 // backend, adds no request header (a forwarded identity header would be the
 // client's word), serves one hostname and is DNS-only. Nothing else routes to
 // the namespace, and no other route serves the webmail's hostname.
@@ -633,10 +633,10 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 				map[string]any{"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload"},
 			}},
 		}},
-		"backendRefs": []any{map[string]any{"name": "oauth2-proxy", "namespace": "oauth2-proxy", "port": 80}},
+		"backendRefs": []any{map[string]any{"name": "oauth2-proxy-mail", "namespace": "oauth2-proxy", "port": 80}},
 	}}
 	if !reflect.DeepEqual(spec["rules"], wantRules) {
-		t.Fatalf("the route must send everything to oauth2-proxy and change only the HSTS header, got %v", spec["rules"])
+		t.Fatalf("the route must send everything to the mail proxy and change only the HSTS header, got %v", spec["rules"])
 	}
 	for _, item := range objects {
 		kind, _ := item["kind"].(string)
@@ -647,8 +647,10 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 		if meta["namespace"] == namespace && (kind != "HTTPRoute" || meta["name"] != "bulwark") {
 			t.Fatalf("%s %s: only the SSO route may exist in the bulwark namespace", kind, meta["name"])
 		}
-		// The grant that lets Bulwark's route name oauth2-proxy is pinned below.
-		if meta["namespace"] == namespace || (kind == "ReferenceGrant" && meta["namespace"] == ssoNamespace && meta["name"] == "allow-oauth2-proxy-backends") {
+		// Keep the previous grant until both mail route changes have been verified.
+		transitionGrant := kind == "ReferenceGrant" && meta["namespace"] == ssoNamespace &&
+			(meta["name"] == "allow-mail-browser-backends" || meta["name"] == "allow-oauth2-proxy-backends")
+		if meta["namespace"] == namespace || transitionGrant {
 			continue
 		}
 		encoded, err := json.Marshal(item["spec"])
@@ -733,7 +735,7 @@ func authProxyConfig(t *testing.T, objects []map[string]any) (static, dynamic ma
 func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 	objects := production(t)
 	static, dynamic, _ := authProxyConfig(t, objects)
-	grants := sequence(t, mapping(t, objectIn(t, objects, "ReferenceGrant", ssoNamespace, "allow-oauth2-proxy-backends")["spec"])["from"])
+	grants := sequence(t, mapping(t, objectIn(t, objects, "ReferenceGrant", ssoNamespace, "allow-mail-browser-backends")["spec"])["from"])
 	authProxyEgress := sequence(t, mapping(t, objectIn(t, objects, "CiliumNetworkPolicy", ssoNamespace, "allow-auth-proxy")["spec"])["egress"])
 	granted := 0
 	for _, entry := range grants {

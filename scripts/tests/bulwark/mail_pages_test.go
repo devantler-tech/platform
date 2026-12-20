@@ -55,7 +55,7 @@ func TestMailPagesHaveOneRoute(t *testing.T) {
 func TestMailPagesSitBehindTheSSOChain(t *testing.T) {
 	objects := production(t)
 	granted := 0
-	for _, entry := range sequence(t, mapping(t, objectIn(t, objects, "ReferenceGrant", ssoNamespace, "allow-oauth2-proxy-backends")["spec"])["from"]) {
+	for _, entry := range sequence(t, mapping(t, objectIn(t, objects, "ReferenceGrant", ssoNamespace, "allow-mail-browser-backends")["spec"])["from"]) {
 		if reflect.DeepEqual(entry, map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "namespace": mailNamespace}) {
 			granted++
 		}

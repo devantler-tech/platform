@@ -91,3 +91,44 @@ func TestMailBrowserCredentialArrivalChangesDexPodTemplate(t *testing.T) {
 		t.Fatal("the credential must change Dex's pod template so new pods load it")
 	}
 }
+
+func TestMailBrowserUsesOnlyTheTwoMailHosts(t *testing.T) {
+	objects := production(t)
+	controllers := render(t, "k8s/providers/hetzner/infrastructure/controllers")
+	grant := mapping(t, objectIn(t, controllers, "ReferenceGrant", ssoNamespace, "allow-mail-browser-backends")["spec"])
+	wantSources := []any{
+		map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "namespace": namespace},
+		map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "namespace": mailNamespace},
+	}
+	wantDestination := []any{map[string]any{"group": "", "kind": "Service", "name": "oauth2-proxy-mail"}}
+	if !reflect.DeepEqual(grant["from"], wantSources) || !reflect.DeepEqual(grant["to"], wantDestination) {
+		t.Fatal("only the two mail namespaces may route to the dedicated browser proxy")
+	}
+
+	dex := mapping(t, objectIn(t, objects, "HelmRelease", "dex", "dex")["spec"])
+	config := mapping(t, mapping(t, dex["values"])["config"])
+	browserClients := 0
+	for _, entry := range sequence(t, config["staticClients"]) {
+		client := mapping(t, entry)
+		if client["id"] != "company-mail-browser" {
+			continue
+		}
+		browserClients++
+		wantCallbacks := []any{
+			"https://mail.${domain}/oauth2/callback",
+			"https://mail.${domain}:443/oauth2/callback",
+			"https://stalwart.${domain}/oauth2/callback",
+			"https://stalwart.${domain}:443/oauth2/callback",
+		}
+		if !reflect.DeepEqual(client["redirectURIs"], wantCallbacks) {
+			t.Fatal("the mail browser client must register only the two mail hosts")
+		}
+		if client["public"] != nil || client["secretEnv"] != "DEX_MAIL_BROWSER_CLIENT_SECRET" ||
+			client["trustedPeers"] != nil || !reflect.DeepEqual(client["allowedConnectors"], []any{"github-mail"}) {
+			t.Fatal("the mail browser client must be confidential and use only the mail GitHub connector, without cross-client trust")
+		}
+	}
+	if browserClients != 1 {
+		t.Fatalf("the mail browser needs exactly one Dex client, found %d", browserClients)
+	}
+}
