@@ -38,6 +38,29 @@ Read the [merge-queue diagnostic runbook](operations/merge-queue-blocked.md) on 
 it derives workflow paths and source identities from the live effective rules for `main`.
 A missing or failed read is UNKNOWN, and enqueueing is a production-deploying write.
 
+The [GitHub Actions concurrency API](https://docs.github.com/en/rest/actions/concurrency-groups)
+reports the live `prod-deploy` lease.
+
+```sh
+repo=devantler-tech/platform
+gh api -H 'X-GitHub-Api-Version: 2026-03-10' \
+  "repos/$repo/actions/concurrency_groups/prod-deploy" \
+  --jq '.group_members[] | {run_id, job_id, status}'
+```
+
+The group's `in_progress` member holds the slot. Use its run ID and job ID to check runner
+assignment and environment approvals separately. If the member has only a run ID, list the run's jobs.
+
+```sh
+gh api "repos/$repo/actions/jobs/$holder_job_id" --jq '{status, runner_id, steps: (.steps | length)}'
+gh api "repos/$repo/actions/runs/$holder_run_id/pending_deployments" --jq 'map(.environment.name)'
+```
+
+A lock holder can have a `queued` job with no runner and no executed steps. An empty approval list
+at that point means there is no environment approval to request. For a specific waiting job, add
+`?ahead_of_job=<job-id>` to the group query. Use `ahead_of_run` for a workflow-level lease. A failed
+group read leaves the holder unknown.
+
 **Safe cancellation:** once a merge-group `deploy-prod` job enters the shared deploy composite, it
 may already have pushed the speculative ref to the mutable `latest` tag. Use only a normal workflow
 cancellation; the `always()` heal job treats the cancelled deploy as unsuccessful and restores the
