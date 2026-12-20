@@ -60,9 +60,12 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	bookingAvailability := f.Bool("portal-booking-availability", false, "share free/busy and prove access to the selected booking calendar")
 	bookingEnrollment := f.String("portal-booking-enrollment-dir", "", "private staging directory for a new portal credential")
 	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*dir) ||
-		(*agentRotation != "" && !filepath.IsAbs(*agentRotation)) ||
-		(*agentRetirement != "" && (!filepath.IsAbs(*agentRetirement) || *agentRotation != "")) ||
 		(*bookingEnrollment != "" && (!*bookingAvailability || !filepath.IsAbs(*bookingEnrollment))) {
+		_, _ = fmt.Fprintln(log, "Email bootstrap refused invalid arguments.")
+		return 2
+	}
+	if (*agentRotation != "" && !filepath.IsAbs(*agentRotation)) ||
+		(*agentRetirement != "" && (!filepath.IsAbs(*agentRetirement) || *agentRotation != "")) {
 		_, _ = fmt.Fprintln(log, "Email bootstrap refused invalid arguments.")
 		return 2
 	}
