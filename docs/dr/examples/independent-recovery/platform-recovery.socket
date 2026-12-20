@@ -1,7 +1,9 @@
 [Unit]
 Description=Devantler Tech recovery request socket
+After=systemd-sysusers.service nftables.service
 
 [Socket]
+ExecStartPre=/usr/sbin/nft -f /etc/platform-recovery/runner-imds.nft
 ListenStream=/run/platform-recovery-agent/request.sock
 SocketUser=root
 SocketGroup=platform-recovery-agent

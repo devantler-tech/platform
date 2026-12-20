@@ -186,7 +186,15 @@ fi
 
 runtime=${RECOVERY_TEST_RUNTIME_ROOT:-$root}
 sed -e 's/"platform-recovery-runner"/61001/g' -e 's/"platform-recovery-agent"/61002/g' \
-  "$runtime/docs/dr/examples/independent-recovery/runner-imds.nft" | in_host runner nft -f -
+  "$runtime/docs/dr/examples/independent-recovery/runner-imds.nft" >"$fixture/runner-imds.nft"
+metadata_rules() {
+  in_host runner nft -j list table inet platform_recovery_identity |
+    jq -ce '[.nftables[] | .rule | select(.!=null) | del(.handle)] | select(length==6)'
+}
+in_host runner nft -f "$fixture/runner-imds.nft"
+installed_rules=$(metadata_rules)
+in_host runner nft -f "$fixture/runner-imds.nft"
+[[ $(metadata_rules) == "$installed_rules" ]]
 for endpoint in 169.254.169.254:8080 '[fd00:ec2::254]:8080'; do
   for uid in 61001 61002 61003; do
     observed=$(in_host runner setpriv --reuid "$uid" --regid "$uid" --clear-groups --no-new-privs \

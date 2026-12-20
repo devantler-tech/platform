@@ -197,7 +197,7 @@ it when the request unit stops, including after a forced stop. The approved
 handoffs for later requests live beside those request directories. For
 managed archive acquisition, keep the fixed candidate and media paths absent.
 The host layout leaves services inactive. Install Bash, GNU core utilities,
-jq, OpenSSL, util-linux, AWS CLI v2, OpenSSH, OpenBSD netcat and systemd
+jq, OpenSSL, util-linux, AWS CLI v2, OpenSSH, OpenBSD netcat, nftables and systemd
 in the approved image. Install the approved `age` and `age-keygen`
 binaries from the same release into `/opt/platform-recovery/bin` before
 admitting requests. Keep that release on the independent bootstrap media.
@@ -532,12 +532,12 @@ and KMS. Keep the trigger identity out of that role's trust policy. The
 local access to either EC2 metadata address only for the recovery worker UID
 and rejects forwarded traffic to those addresses. The managed executor
 requires an approved EC2 runner with IMDSv2 and a signed profile that assumes
-the restore role. Stage the persistent rule during host preparation. If the
-host uses temporary Session Manager access for bootstrap, activate the rule
-after the bootstrap session is closed, as part of switching to the recovery
-profile. Before admitting the trigger, verify the rule after reboot with the
-worker, trigger and one unrelated host identity. Reuse an approved runner
-with those properties.
+the restore role. The recovery socket loads the rule before listening. Load
+the signed host layout during preparation and start the socket after any
+temporary Session Manager access has closed and the recovery profile is
+active. Before admitting the trigger, verify the rule after reboot with the
+worker, trigger and one unrelated host identity. Check the rule again after
+changes to the host firewall. Reuse an approved runner with those properties.
 An independent operator can use the existing direct break-glass path
 from outside AWS. Automated federation from a runner outside AWS
 requires separate implementation and proof.

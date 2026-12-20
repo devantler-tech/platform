@@ -105,6 +105,9 @@ done
 for unit in platform-recovery.socket platform-recovery@.service; do
   cmp -s -- "$examples/$unit" "$host/etc/systemd/system/$unit"
 done
+socket="$host/etc/systemd/system/platform-recovery.socket"
+grep -Fxq 'After=systemd-sysusers.service nftables.service' "$socket"
+grep -Fxq 'ExecStartPre=/usr/sbin/nft -f /etc/platform-recovery/runner-imds.nft' "$socket"
 worker="$host/etc/systemd/system/platform-recovery@.service"
 grep -Fxq 'RequiresMountsFor=/var/lib/platform-recovery' "$worker"
 grep -Fxq 'AssertPathIsMountPoint=/var/lib/platform-recovery' "$worker"
