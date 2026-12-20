@@ -167,6 +167,32 @@ for cluster in "${clusters[@]}"; do
   yq -p=json -o=yaml '.[] | splitDoc' "${cluster_work}/all.json" >"${rendered}" ||
     fail "${cluster}: could not read the resources rendered by Flux"
 
+  if [[ "${cluster}" == prod ]]; then
+    jq -e --arg name oauth2-proxy-cookie --arg ns oauth2-proxy '
+      def named($kind):
+        map(select(.kind == $kind and .metadata.namespace == $ns and .metadata.name == $name));
+      named("Password") as $generators |
+      named("ExternalSecret") as $secrets |
+      ([.[] | select(.kind == "HelmRelease" and .metadata.namespace == $ns and .metadata.name == $ns)]) as $releases |
+      ($releases[0].spec.valuesFrom // [] | any(.kind == "Secret" and .name == $name)) as $active |
+      ($generators | length) == 1 and ($secrets | length) == 1 and ($releases | length) == 1 and
+      $releases[0].metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] == "disabled" and
+      ($generators[0] |
+        .apiVersion == "generators.external-secrets.io/v1alpha1" and
+        .spec.length == 32 and .spec.encoding == "base64url" and .spec.secretKeys == ["cookie-secret"]) and
+      ($secrets[0] |
+        .apiVersion == "external-secrets.io/v1" and .spec.refreshPolicy == "Periodic" and
+        .spec.refreshInterval == (if $active then "720h" else "15m" end) and
+        .spec.target.name == $name and .spec.target.creationPolicy == "Owner" and
+        .spec.target.template.mergePolicy == "Merge" and
+        .spec.target.template.metadata.labels["reconcile.fluxcd.io/watch"] == "Enabled" and
+        .spec.dataFrom == [{sourceRef:{generatorRef:{
+          apiVersion:"generators.external-secrets.io/v1alpha1",kind:"Password",name:$name
+        }}}])
+    ' "${cluster_work}/all.json" >/dev/null ||
+      fail "prod: the sign-in key generator, refresh cadence and Helm watch must match the rollout stage"
+  fi
+
   # Client preview is an operator mode in the regular portal.
   yq eval -N -o=json '.' "${rendered}" | jq -es '
     def host: "dev.devantler.tech";
