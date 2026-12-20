@@ -77,7 +77,7 @@ func openMemoryDirectory(path string) (*os.Root, error) {
 	return directory, nil
 }
 
-func newPortfolioMemoryTool(resolver actorauth.Resolver, verify actorauth.Verifier, bindings []actorauth.Binding, directory *os.Root, audit *slog.Logger) (http.Handler, error) {
+func newPortfolioMemoryTool(resolver actorauth.Resolver, verify actorauth.Verifier, bindings []actorauth.Binding, directory *os.Root, audit *slog.Logger, metrics *controlPlaneMetrics) (http.Handler, error) {
 	if directory == nil || audit == nil {
 		return nil, errors.New("shared memory requires a provisioned directory and proof logger")
 	}
@@ -122,6 +122,9 @@ func newPortfolioMemoryTool(resolver actorauth.Resolver, verify actorauth.Verifi
 		}
 		return nil, saved, err
 	})
+	if metrics != nil {
+		metrics.addTool(server)
+	}
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return newMemoryActorGate(resolver, verify, bindings, http.MaxBytesHandler(handler, 32<<10))

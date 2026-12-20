@@ -30,6 +30,9 @@ type serviceConfig struct {
 	TLSCert            string              `json:"tlsCert"`
 	TLSKey             string              `json:"tlsKey"`
 	Agents             []actorauth.Binding `json:"agents"`
+
+	// Enable only where the service can reach the private Coroot metrics store.
+	EnableControlPlaneMetrics bool `json:"enableControlPlaneMetrics"`
 }
 
 var kubernetesName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
@@ -75,7 +78,12 @@ func run(ctx context.Context, args []string) (runErr error) {
 		return err
 	}
 	audit := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	handler, err := newPortfolioMemoryTool(apiv1.NewAgentIdentityServiceClient(connection), verify, cfg.Agents, store, audit)
+	var metrics *controlPlaneMetrics
+	if cfg.EnableControlPlaneMetrics {
+		metrics = newControlPlaneMetrics()
+		defer metrics.client.CloseIdleConnections()
+	}
+	handler, err := newPortfolioMemoryTool(apiv1.NewAgentIdentityServiceClient(connection), verify, cfg.Agents, store, audit, metrics)
 	if err != nil {
 		return err
 	}

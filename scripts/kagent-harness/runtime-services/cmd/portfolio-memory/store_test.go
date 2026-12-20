@@ -63,7 +63,7 @@ func TestSharedMemoryCrossesActorSessionsAndServerRestart(t *testing.T) {
 		t.Helper()
 		handler, err := newPortfolioMemoryTool(resolver, func(_ context.Context, token string) bool {
 			return resolver[token] != nil && token != repositoryToken
-		}, approved, store, logger)
+		}, approved, store, logger, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
