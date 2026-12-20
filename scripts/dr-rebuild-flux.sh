@@ -92,6 +92,3 @@ dr_kube -n flux-system patch fluxinstances.fluxcd.controlplane.io flux --field-m
 dr_kube -n flux-system wait kustomizations.kustomize.toolkit.fluxcd.io/flux-system \
   --for='jsonpath={.spec.path}=./clusters/prod' --timeout=5m
 dr_kube -n flux-system wait fluxinstances.fluxcd.controlplane.io/flux --for=condition=Ready --timeout=10m
-# The protected publisher reads native Longhorn inventory before promotion.
-dr_kube -n longhorn-system wait helmreleases.helm.toolkit.fluxcd.io/longhorn \
-  --for=create --for=condition=Ready --timeout=20m

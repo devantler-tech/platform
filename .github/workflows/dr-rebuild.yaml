@@ -314,7 +314,7 @@ jobs:
       - name: 🔁 Enable the signed Flux workload source
         id: enable_workloads
         if: ${{ inputs.restore }}
-        timeout-minutes: 50
+        timeout-minutes: 30
         run: bash scripts/dr-rebuild-flux.sh enable
 
       - name: 📦 Publish evidenced manifests to GHCR
