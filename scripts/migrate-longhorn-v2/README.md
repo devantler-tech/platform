@@ -432,7 +432,7 @@ requires two intact peer copies before scheduling and full redundancy afterward.
 For a confirmed allocation shortfall, `reboot-host-for-hugepages` selects exactly one
 permanent worker with `reboot-longhorn-v2-host-<worker>`. It requires the loaded
 reservation, unused native huge pages, disabled V2, the complete fixed migration roster, all V1
-volumes fully redundant, and all seven database clusters healthy. It records the
+volumes fully redundant, and every reviewed database cluster healthy. It records the
 original node, hardware, boot, encrypted EPHEMERAL partition, storage disks and
 database identities before an owned cordon and an eviction-based application drain.
 The live `block-if-contains-last-replica` policy and target V1 instance-manager
@@ -450,13 +450,19 @@ reboot intent. The single reboot request has no reset or disk-wipe selector.
 An unfinished or unreadable peer journal, another worker's cordon, or lost proof
 of a peer's recorded recovery prevents starting the next worker.
 
-New version-3 journals bind all seven production PostgreSQL clusters and their
-full declared replica counts, including the two-instance identity and portal
-databases. Every cluster must recover before a reboot. Version-1 and version-2
-journals remain readable with their original three-owner and five-owner scopes.
+New version-5 journals bind all nine production PostgreSQL clusters, including the
+Testkube database. Each must run the member count of a reviewed state: its steady
+profile, its V2 standby transition, the Substrate and KAgent streaming standby
+stage, or the portal database's documented one-member reduction. A test binds
+that roster to the declared manifests, so a change that adds a database or moves
+its member count updates this profile in the same pull request. Every cluster
+must recover before a reboot. Version-1 to version-4 journals remain readable
+with their original scopes.
 A record that has yet to request a reboot must freshly bind the current roster
 before moving the worker, preserving each original identity. Post-request
-recovery retains the original receipt's scope.
+recovery retains the original receipt's identities, but every read still requires
+the complete current roster: an older record cannot recover while a reviewed
+database is missing.
 
 Recovery never repeats an uncertain reboot. It requires a changed boot with the
 same node, hardware, OS, encrypted partition, registered disks and database system
@@ -549,6 +555,41 @@ registration recovery and acceptance compare its durable worker, partition and
 preparation identities, while each native read still requires an unchanged live
 boot bracket. A normal reboot does not adopt replacement hardware or storage.
 
+### Replacing a lost temporary member
+
+If the provider deletes one of the two V1-slot members after registration, select
+`replace-lost-temporary-v2-member`, leave node and database unselected, and confirm
+`replace-lost-longhorn-v2-member:<lost-node>:<replacement-node>`. The replacement
+must be the new `migration-pool=v1` node. Autoscaler names end in 1 to 16
+hexadecimal digits without padding. The retained V2 slot cannot be replaced.
+
+Every run first proves the loss and the survivors. The lost node must be gone from
+Kubernetes under its name and recorded identities, the provider must answer that its
+server does not exist, and no Longhorn engine or replica may still run there. Each
+survivor must match its recorded node, provider, hardware, partition and preparation
+identities, keep its own registration and report a ready V2 disk. Degradation must be
+exactly the lost copy: every V2 volume keeps a healthy copy on both survivors and none
+is faulted or served from the lost node. V1 volumes keep the three-copy rule. The
+survivors are only read.
+
+The first run prepares the replacement with the unused-worker steps: capacity pins,
+cordon and drain, the 144 GiB raw profile, EPHEMERAL reset and reboot. Its receipt,
+`longhorn-v2-prepare-<selection>-<replacement suffix>`, records the lost member's
+receipt UID as superseded; the old receipt is kept. The run then ends. Dispatch the
+same confirmation again after it succeeds. The second run records the replacement in
+the activation journal as version 2 and keeps the lost binding as history. It then
+removes only the lost node's stopped replica records, its Longhorn node and its
+stopped instance managers, each bound to its observed identity. Longhorn refuses to
+delete a node record that still allows scheduling, so the run first switches the lost
+node's scheduling off, bound to the same identity. An engine still on the
+lost node holds the run. It registers the new raw disk with the activation UID, like
+the original registration, and waits up to 60 minutes for every volume to have three
+healthy copies. A timeout deletes nothing, and the same confirmation resumes from the
+journals after revalidating everything. Later readers accept the repaired roster, but
+still require each recorded disk's own registration and their own redundancy checks.
+The Kyverno storage fence must already accept the replacement's name before the second
+run, or it fences the registered disk again.
+
 Use `observe-retained-v2-capacity:temporary-v2-1` to qualify the unused retained
 extent on the first temporary V2 worker. After the production queue grants a
 turn, this read can follow a signed descendant of the dispatch revision if the
@@ -628,8 +669,9 @@ it. Its separate journal binds the original node UID, provider and hardware iden
 encrypted partition UUID, and native storage commitments. It requires unregistered, fenced
 Longhorn storage with no placed replicas, complete native parent-directory and block-resource
 inventories, and no allocated raw partition. Only the recognized engine, metadata, log and
-socket cache directories may remain; a replica entry, backing images, any file, unknown entry,
-incomplete read or changed identity holds the run. The original encrypted partition is checked
+socket cache directories, and the V2 instance manager's `instance-manager` state directory
+(its SPDK CPU-isolation mask), may remain; a replica entry, backing images, any file, unknown
+entry, incomplete read or changed identity holds the run. The original encrypted partition is checked
 before each parent listing. A missing replica-path error is never interpreted as empty storage.
 An allocation in `failed` state qualifies only when its previous phase was `waiting` or
 `missing`, its type is a partition, every allocation size, location and identity field is

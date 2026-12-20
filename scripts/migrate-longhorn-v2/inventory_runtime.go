@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -123,7 +124,7 @@ func inventoryExecuteCommand(ctx context.Context, program string, args ...string
 }
 
 func newInventoryReader(ctx context.Context, address string) (nativeReplicaReader, func() error, error) {
-	return openInventoryReader(ctx, address, "")
+	return openInventoryReader(ctx, address, "", false)
 }
 
 // Talos can omit the container UUID from a freshly provisioned VolumeStatus.
@@ -134,34 +135,44 @@ func recoveredEphemeralUUID(ctx context.Context, address string, ephemeral objec
 	}
 	partitionUUID := text(ephemeral, "spec", "partitionUUID")
 	if !inventoryBoot.MatchString(partitionUUID) {
-		return "", errInventory
+		return "", inventoryHeld("EPHEMERAL container identity held: the status has no GPT partition identity")
 	}
 	reader, closeReader, err := open(ctx, address)
 	if err != nil || reader == nil || closeReader == nil {
-		return "", errInventory
+		return "", inventoryHeld("EPHEMERAL container identity held: no node-bound native reader")
 	}
 	defer func() {
-		if closeReader() != nil || !commandContextActive(ctx) {
-			uuid, err = "", errInventory
+		if closeReader() != nil {
+			uuid, err = "", inventoryHeld("EPHEMERAL container identity held: the native reader did not close cleanly")
+		} else if !commandContextActive(ctx) {
+			uuid, err = "", inventoryHeld("EPHEMERAL container identity held: the command deadline passed")
 		}
 	}()
 	native, ok := reader.(interface {
 		RebuiltEphemeralUUID(context.Context, string) (string, error)
 	})
 	if !ok {
-		return "", errInventory
+		return "", inventoryHeld("EPHEMERAL container identity held: the native reader cannot read it")
 	}
 	uuid, err = native.RebuiltEphemeralUUID(ctx, partitionUUID)
-	if err != nil || !inventoryBoot.MatchString(uuid) {
-		return "", errInventory
+	if err != nil {
+		return "", inventoryHeld("EPHEMERAL container identity held: native diagnostic=" + longhorninventory.FailureCode(err))
+	}
+	if !inventoryBoot.MatchString(uuid) {
+		return "", inventoryHeld("EPHEMERAL container identity held: the native identity is not a UUID")
 	}
 	return uuid, nil
+}
+
+// inventoryHeld names the fixed check that held, never device or node data.
+func inventoryHeld(reason string) error {
+	return fmt.Errorf("%w: %s", errInventory, reason)
 }
 
 // openInventoryReader opens a node-bound native client using the protected
 // workflow's memory-backed credentials and bounded block API. The unused-worker
 // profile additionally verifies its original partition before directory reads.
-func openInventoryReader(ctx context.Context, address, unusedEphemeralUUID string) (nativeReplicaReader, func() error, error) {
+func openInventoryReader(ctx context.Context, address, unusedEphemeralUUID string, stagedRaw bool) (nativeReplicaReader, func() error, error) {
 	connection, err := openInventoryTalosClient(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -169,7 +180,7 @@ func openInventoryReader(ctx context.Context, address, unusedEphemeralUUID strin
 	blocks := longhorninventory.BoundedBlocks{API: v1alpha1.NewStateClient(connection.Conn()), Target: address}
 	var reader nativeReplicaReader = longhorninventory.Native{API: connection.MachineClient, Target: address, Blocks: blocks}
 	if unusedEphemeralUUID != "" {
-		reader = unusedTemporaryReader{nativeReplicaReader: reader, blocks: blocks, address: address, ephemeralUUID: unusedEphemeralUUID}
+		reader = unusedTemporaryReader{nativeReplicaReader: reader, blocks: blocks, address: address, ephemeralUUID: unusedEphemeralUUID, stagedRaw: stagedRaw}
 	}
 	return reader, connection.Close, nil
 }

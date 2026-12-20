@@ -1,0 +1,21 @@
+# Lets notification-controller reach the in-cluster Alertmanager that its
+# alertmanager Provider posts to. The flux-system base policy allows only
+# in-namespace traffic, the API server, DNS and HTTPS egress.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-notification-controller-alertmanager
+  namespace: flux-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app: notification-controller
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kubescape
+            app.kubernetes.io/name: alertmanager
+      toPorts:
+        - ports:
+            - port: "9093"
+              protocol: TCP

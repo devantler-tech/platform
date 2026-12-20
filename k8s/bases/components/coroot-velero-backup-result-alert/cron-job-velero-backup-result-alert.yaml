@@ -14,19 +14,19 @@
 # backup still running then has outlived Velero's own limits, unless it
 # started late behind another backup (the alert gives its start time); recent
 # backups took 34 minutes to 4h10m. A backup older than STALE_SECONDS (26
-# hours) means the schedule did not run. Every alert also names the newest
+# hours) means the schedule did not run. Every finding also names the newest
 # good backup and when it expires: after that a rebuild has no full backup.
-# A finding repeats daily until a backup completes, like the other webhook
-# alerts.
+# A finding repeats daily until a backup completes.
 #
 # A good backup here is Completed with no errors. The rebuild selector
 # (scripts/select-velero-rebuild-backups.jq) also checks each backup's scope;
 # this check does not repeat that.
 #
 # Runs in observability to reuse the allow-coroot CiliumNetworkPolicy, which
-# permits kube-apiserver, the Slack webhook and DNS. cronjob-failure-alert
-# watches this CronJob, so a check that cannot run is reported too. Delivery
-# and secret handling follow cron-job-velero-maintenance-oom-alert.yaml.
+# permits kube-apiserver and DNS. A finding fails the Job, as in
+# cron-job-velero-maintenance-oom-alert.yaml. The platform alert publisher
+# reads this CronJob's last run and staleness directly, so a check that cannot
+# run is reported too, and cronjob-failure-alert does not also watch it.
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -51,7 +51,7 @@ spec:
     spec:
       backoffLimit: 0
       # Room for scheduling and the image pull on top of the API read (at most
-      # about 90 seconds) and the webhook delivery (about 66).
+      # about 90 seconds).
       activeDeadlineSeconds: 300
       template:
         metadata:
@@ -87,18 +87,6 @@ spec:
                   SA=/var/run/secrets/kubernetes.io/serviceaccount
                   BACKUPS="$API/apis/velero.io/v1/namespaces/velero/backups"
 
-                  WEBHOOK_URL=$(cat /etc/velero-backup-result-alert/url)
-                  if [ "$(printf '%s' "$WEBHOOK_URL" | tr -d '[:cntrl:]')" != "$WEBHOOK_URL" ]; then
-                    echo "ERROR: webhook URL contains control characters" >&2
-                    exit 1
-                  fi
-                  case "$WEBHOOK_URL" in
-                    https://*) ;;
-                    *)
-                      echo "ERROR: webhook URL must use https://" >&2
-                      exit 1
-                      ;;
-                  esac
                   case "${SCHEDULE_NAME}" in
                     ''|*[!a-z0-9-]*)
                       echo "ERROR: SCHEDULE_NAME must be a Velero Schedule name" >&2
@@ -127,8 +115,8 @@ spec:
                   # Without --fail an HTTP status is not a curl error, so only
                   # timeouts, connection errors and the statuses --retry calls
                   # transient (408, 429, 500, 502, 503, 504) are retried; a 403
-                  # fails at once. No retry starts after 70 seconds, which leaves
-                  # the webhook delivery room within the Job's 300-second deadline.
+                  # fails at once. No retry starts after 70 seconds, well within
+                  # the Job's 300-second deadline.
                   code=$(curl -sS --max-time 20 --retry 3 --retry-delay 2 --retry-max-time 70 \
                     --retry-connrefused --retry-all-errors \
                     -o /tmp/body -w '%{http_code}' \
@@ -213,26 +201,12 @@ spec:
                   echo "The nightly Velero backup is not a usable restore point:"
                   echo "$problem"
                   echo "$restore_point"
-                  # Slack reads a bare < or > as the start of a link or mention,
-                  # so the placeholder is written as HTML entities.
-                  text=$(printf '*Nightly Velero backup is not a usable restore point*\n\n• %s\n• %s\n\n_See why with `velero backup describe &lt;name&gt; --details` and `velero backup logs &lt;name&gt;`. This repeats daily until a backup completes._' "$problem" "$restore_point")
-                  jq -n --arg t "$text" '{text: $t}' >/tmp/payload.json
-
-                  case "$WEBHOOK_URL" in
-                    https://example.invalid/*)
-                      echo "No Slack webhook configured; alert not delivered."
-                      exit 0
-                      ;;
-                  esac
-
-                  # Keep the webhook token out of argv. The control-character
-                  # check above makes the one-line curl config total.
-                  printf 'url = %s\n' "$WEBHOOK_URL" |
-                    curl -sf --max-time 15 \
-                      --retry 3 --retry-delay 2 --retry-all-errors --retry-connrefused \
-                      -H 'Content-Type: application/json' \
-                      --data @/tmp/payload.json \
-                      --config -
+                  # A finding fails the Job (#4683). The platform alert publisher
+                  # reads this CronJob's last run and opens or updates one GitHub
+                  # issue with a fixed public message. The details above stay in
+                  # this in-cluster Job log.
+                  echo "ALERT_STATE=firing"
+                  exit 1
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -251,15 +225,8 @@ spec:
                   cpu: 100m
                   memory: 64Mi
               volumeMounts:
-                - name: webhook
-                  mountPath: /etc/velero-backup-result-alert
-                  readOnly: true
                 - name: tmp
                   mountPath: /tmp
           volumes:
-            - name: webhook
-              secret:
-                secretName: velero-backup-result-alert-webhook
-                defaultMode: 288
             - name: tmp
               emptyDir: {}
