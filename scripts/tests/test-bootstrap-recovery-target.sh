@@ -9,6 +9,7 @@ runtime=${RECOVERY_TEST_RUNTIME_ROOT:-$root}
 fixture="$root/scripts/tests/fixtures/recovery-target"
 temp=$(mktemp -d)
 trap 'rm -rf -- "$temp"' EXIT
+trap 'printf "Recovery bootstrap fixture failed at line %s\n" "$LINENO" >&2' ERR
 runner="$temp/runner"
 media="$temp/media"
 trust="$temp/trust"
@@ -134,6 +135,14 @@ for path in "$temp/render-a" "$temp/render-b"; do
   [[ $(bash "$render" "$media/platform-source.tar" "$target" 10.77.0.0/24 6 "$path") == RECOVERY_KSAIL=RENDERED_PRIVATE ]]
 done
 diff -qr "$temp/render-a" "$temp/render-b"
+mkdir -- "$temp/older-source" "$temp/render-older"
+tar -xf "$media/platform-source.tar" -C "$temp/older-source"
+yq -i '.spec.provider.hetzner.controlPlaneServerType = "cx33"' "$temp/older-source/ksail.prod.yaml"
+tar -cf "$temp/older-source.tar" -C "$temp/older-source" ksail.prod.yaml talos
+[[ $(bash "$render" "$temp/older-source.tar" "$target" 10.77.0.0/24 6 \
+  "$temp/render-older" cpx32-cpx42) == RECOVERY_KSAIL=RENDERED_PRIVATE ]]
+jq -e '.spec.provider.hetzner | .controlPlaneServerType=="cpx32" and .workerServerType=="cpx42"' \
+  "$temp/render-older/ksail.yaml" >/dev/null
 if bash "$render" "$media/platform-source.tar" prod 10.77.0.0/24 6 "$temp/render-refused" >/dev/null 2>&1 ||
   bash "$render" "$media/platform-source.tar" "$target" 10.0.17.0/24 6 "$temp/render-refused" >/dev/null 2>&1; then
   exit 1
@@ -362,9 +371,14 @@ jq -cjS '.server_profile="cpx52"' "$temp/routed-plan" >"$runner/bootstrap.json"
 sign "$temp/approver" "$runner/bootstrap.sig" "$runner/bootstrap.json"
 expect_fail REFUSED yes
 [[ $(wc -l <"$temp/provider/reads") -eq "$calls" && ! -e "$runner/state/bootstrap" ]]
-jq -cjS '.server_profile="cpx32-cpx42"' "$temp/routed-plan" >"$runner/bootstrap.json"
+jq -cjS '.server_profile="cpx42-cpx42"' "$temp/routed-plan" >"$runner/bootstrap.json"
 expect_fail REFUSED yes
 [[ $(wc -l <"$temp/provider/reads") -eq "$calls" && ! -e "$runner/state/bootstrap" ]]
+jq -cjS '.server_profile="cpx32-cpx42"' "$temp/routed-plan" >"$runner/bootstrap.json"
+sign "$temp/approver" "$runner/bootstrap.sig" "$runner/bootstrap.json"
+expect_fail REFUSED yes
+[[ $(wc -l <"$temp/provider/reads") -eq "$calls" && ! -e "$runner/state/bootstrap" ]]
+jq -cjS '.server_profile="cpx42-cpx42"' "$temp/routed-plan" >"$runner/bootstrap.json"
 sign "$temp/approver" "$runner/bootstrap.sig" "$runner/bootstrap.json"
 touch "$temp/provider/expect-cpx" "$temp/provider/wrong-shape"
 expect_fail REVIEW_REQUIRED yes

@@ -15,7 +15,7 @@ source_bundle=$1 target=$2 cidr=$3 max_nodes=$4 output=$5 server_profile=${6:-pr
 [[ "$target" =~ ^dr-[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$ &&
   "$cidr" =~ ^10\.([1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.0/24$ &&
   "$max_nodes" =~ ^([2-9]|10)$ ]] || refuse
-[[ "$server_profile" == production || "$server_profile" == cpx32-cpx42 ]] || refuse
+[[ "$server_profile" == production || "$server_profile" == cpx32-cpx42 || "$server_profile" == cpx42-cpx42 ]] || refuse
 # Keep the recovery network outside the current production range.
 IFS='.' read -r _ second third _ <<<"$cidr"
 ((second <= 255 && third <= 255)) || refuse
@@ -77,10 +77,14 @@ jq -ceS --arg target "$target" --arg cidr "$cidr" --arg schematic "$schematic" -
     and ($cluster.kubernetesVersion|version) and ($cluster.talos.version|version)
     and ($hetzner.controlPlaneServerType|size) and ($hetzner.workerServerType|size)
     and ($hetzner.location|IN("fsn1","nbg1","hel1")))
-  | ($hetzner | if $profile=="production" then . else
-       select(.controlPlaneServerType=="cx33" and .workerServerType=="cx43") |
-       .controlPlaneServerType="cpx32" | .workerServerType="cpx42"
-     end) as $recovery
+  | ($hetzner | if $profile=="production" then .
+       elif $profile=="cpx32-cpx42" then
+         select(.controlPlaneServerType=="cx33" and .workerServerType=="cx43") |
+         .controlPlaneServerType="cpx32" | .workerServerType="cpx42"
+       else
+         select(.controlPlaneServerType=="cpx42" and .workerServerType=="cx43") |
+         .workerServerType="cpx42"
+       end) as $recovery
   | {apiVersion,kind,metadata:{name:$target},spec:{
       cluster:{
         provider:"Hetzner",distribution:"Talos",distributionConfig:"talos",

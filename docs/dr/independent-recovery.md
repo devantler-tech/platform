@@ -781,12 +781,15 @@ addresses. An unavailable link before creation returns
 `bootstrap_link_unavailable` and can be retried with the same digest
 after the link recovers. [Talos link routes](https://docs.siderolabs.com/talos/v1.13/reference/configuration/network/linkconfig)
 
-When the provider cannot allocate the committed CX33 and CX43 plans, the
-incident approver can add `server_profile: "cpx32-cpx42"` to the signed
-schema 3 permit after approving stock and costs. This profile requires the
-authenticated source configuration to specify CX33 and CX43. It selects
-CPX32 control planes and CPX42 workers with the same vCPU and RAM per node.
-Check storage layout on the larger CPX disks during the rehearsal.
+When the provider cannot allocate the committed worker plan, the incident
+approver can choose a replacement in the signed schema 3 permit after
+approving stock and costs. For an authenticated source with CPX42 control
+planes and CX43 workers, `server_profile: "cpx42-cpx42"` retains the CPX42
+control planes and uses CPX42 workers. For a historical source with CX33
+control planes and CX43 workers, `server_profile: "cpx32-cpx42"` selects
+CPX32 control planes and CPX42 workers. Both substitutions retain the source
+node's vCPU and RAM. Check storage layout on the larger CPX disks during the
+rehearsal.
 The runner reads back each server type before issuing restore credentials.
 Omit the field to use the exact types from the authenticated source. An
 unavailable type stops creation and requires provider inventory review

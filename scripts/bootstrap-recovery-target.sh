@@ -75,7 +75,7 @@ jq -e --arg gen "$generation" --arg target "$target" '
   ((.schema==1 and keys==base_keys) or
    (.schema==2 and keys==(base_keys+["image_handoff"]|sort) and .image_handoff==true) or
    (.schema==3 and (keys==routed_keys or
-     (keys==((routed_keys+["server_profile"])|sort) and .server_profile=="cpx32-cpx42")) and
+     (keys==((routed_keys+["server_profile"])|sort) and (.server_profile|IN("cpx32-cpx42","cpx42-cpx42")))) and
      .image_handoff==true and (.runner_ip|private_ip) and (.runner_link|link) and (.talos_link|link)))
     and .operation=="bootstrap_isolated" and .generation_sha256==$gen and .target_id==$target
     and (.image_id|id) and (.network_id|id) and (.max_nodes|id and .>=2 and .<=10)
