@@ -12,8 +12,8 @@ fail() {
 # The protected caller passes the private memory-backed directory containing
 # the native bootstrap receipt and an approval from the verified host request.
 [[ $# == 3 ]] || fail
-# shellcheck source=scripts/agent-mail-custody-common.sh
-source "$(dirname "${BASH_SOURCE[0]}")/agent-mail-custody-common.sh"
+# shellcheck source=scripts/agent-mail-custody-common.shlib
+source "$(dirname "${BASH_SOURCE[0]}")/agent-mail-custody-common.shlib"
 agent_custody_start "$1" "$2" "$3"
 readonly approval="$input/agent-rotation-approval.json" staged="$input/agent-rotation-receipt.json"
 agent_custody_private_file "$approval" 4096 || fail
