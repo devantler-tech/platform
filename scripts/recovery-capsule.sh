@@ -432,7 +432,7 @@ if [[ "$operation" == open-direct ]]; then
   for identity in "$8" "$9"; do
     [[ "$identity" == /* ]] && private_dir "$(dirname -- "$identity")" && regular_file "$identity" &&
       [[ -O "$identity" && $(stat -c '%a:%h' -- "$identity") == 600:1 &&
-        $(stat -f -c '%T' -- "$identity") == tmpfs && $(stat -c '%s' -- "$identity") -le 16384 ]] || fail
+      $(stat -f -c '%T' -- "$identity") == tmpfs && $(stat -c '%s' -- "$identity") -le 16384 ]] || fail
   done
   cp -- "$manifest" "$temp/generation.json"
   bind_digest "$temp/generation.json" "$approved_manifest" || fail

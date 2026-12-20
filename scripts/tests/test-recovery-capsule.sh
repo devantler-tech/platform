@@ -483,7 +483,7 @@ set -euo pipefail
 if [[ "$*" == --version ]]; then printf '%s\n' 1.3.2; exit; fi
 [[ "$#" == 6 && "$1 $2 $4" == '--decrypt --identity --output' &&
    $(<"$3") == AGE-SECRET-KEY-1SYNTHETIC && "$6" == */lock.age ]]
-printf '%s' '{"root-token":"synthetic-root-token","unseal-key":"U3ludGhldGljVGVzdEtleQ=="}' >"$5"
+printf '{"root-token":"synthetic-root-token","unseal-key":"%032d"}' 0 >"$5"
 BASH
     chmod 700 "$temp/direct-bin/"*
     direct() {
@@ -500,8 +500,9 @@ BASH
     [[ ! -e "$volatile/direct-output" && ! -e "$temp/direct-aws-attempt" ]]
     [[ $(direct "$generation" "$volatile/direct-keys/sops" "$volatile/direct-keys/openbao") == RECOVERY_CAPSULE=OPENED_VOLATILE ]]
     [[ $(<"$volatile/direct-output/snapshot.sha256") == "$(digest "$temp/first/openbao.snap")" &&
-       $(<"$volatile/direct-output/root-token") == synthetic-root-token &&
-       ! -e "$temp/direct-aws-attempt" && -s "$volatile/direct-keys/openbao" ]]
+    $(<"$volatile/direct-output/root-token") == synthetic-root-token &&
+    $(<"$volatile/direct-output/unseal-key") == "$(printf '%032d' 0)" &&
+    ! -e "$temp/direct-aws-attempt" && -s "$volatile/direct-keys/openbao" ]]
     refuses output-target direct "$generation" "$volatile/direct-keys/sops" "$volatile/direct-keys/openbao"
     rm -rf -- "$volatile/direct-output" "$volatile/direct-keys"
   fi
