@@ -211,9 +211,12 @@ if [[ "$bootstrap_schema" == 3 ]]; then
   ping -n -I "$runner_ip" -c 1 -W 2 "$gateway" >/dev/null || refuse LINK_UNAVAILABLE
   # In the guest, Hetzner's router is the first address of the network. The
   # provider route forwards from that router to the approved gateway server.
+  # Keep the private DHCP lease when Talos leaves maintenance mode, with the
+  # explicit recovery route preferred over any DHCP default route.
   jq -nr --arg cidr "$cidr" --arg router "$prefix.1" --arg name "$talos_link" '
     {machine:{kubelet:{nodeIP:{validSubnets:[$cidr]}}}},
-    {apiVersion:"v1alpha1",kind:"LinkConfig",name:$name,routes:[{gateway:$router}]} |
+    {apiVersion:"v1alpha1",kind:"LinkConfig",name:$name,routes:[{gateway:$router,metric:1024}]},
+    {apiVersion:"v1alpha1",kind:"DHCPv4Config",name:$name,routeMetric:2048} |
     "---\n"+tojson
   ' >talos/cluster/zz-recovery-network.yaml || refuse REFUSED
 fi

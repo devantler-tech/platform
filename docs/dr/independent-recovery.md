@@ -777,13 +777,16 @@ to the private link name observed on the pinned image and target shape.
 The runner checks the signed device, subnet route and gateway reachability
 before it reads the provider credential. It adds the private node CIDR
 and a default route via the provider subnet router, the first usable
-address, to both Talos roles. The subnet router uses the approved
+address, to both Talos roles. It explicitly enables DHCPv4 on the signed
+private interface so Talos keeps or renews its private lease after leaving
+maintenance. The configured default route takes precedence over any DHCP
+default route. The subnet router uses the approved
 provider route to forward through the gateway server. Before issuing
 Kubernetes credentials, the runner rechecks the route to every created
 node and requires the API endpoint to be one of the returned control-plane
 addresses. An unavailable link before creation returns
 `bootstrap_link_unavailable` and can be retried with the same digest
-after the link recovers. [Talos link routes](https://docs.siderolabs.com/talos/v1.13/reference/configuration/network/linkconfig)
+after the link recovers. [Talos link routes](https://docs.siderolabs.com/talos/v1.13/reference/configuration/network/linkconfig) · [Talos DHCPv4](https://docs.siderolabs.com/talos/v1.13/reference/configuration/network/dhcpv4config)
 
 When the provider cannot allocate the committed worker plan, the incident
 approver can choose a replacement in the signed schema 3 permit after
@@ -2017,8 +2020,14 @@ under UEFI with no external route. The control boot retried when link-local
 metadata was unreachable. With a synthetic Hetzner metadata service and no
 public IPv4 or user data, Talos 1.13.12 answered on its maintenance API,
 reported the `eth0` link and boot disk, and accepted a dry run of the recovery
-route configuration. Verify the provider network, snapshot and interface on
-the approved Hetzner target before authorizing a live restore.
+route configuration. Applying the route-only patch removed the boot-time
+DHCP address before the configured API could come up. A fresh run with DHCP
+enabled on the signed link recovered the address, preferred the configured
+default route, and exposed the authenticated Talos API. Talos reported the
+private resolver, synchronized with the private time server, and pulled the
+expected synthetic OCI digest from the read-only mirror across the private
+subnet boundary. Verify the provider network, snapshot and interface on the
+approved Hetzner target before authorizing a live restore.
 The native KSail creation fixture sent the exact permitted boot image and
 network IDs to the fake Hetzner API. It refused an unprotected snapshot or
 changed default route before any provider write. The pinned cloud-controller

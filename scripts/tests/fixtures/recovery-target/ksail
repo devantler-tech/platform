@@ -25,9 +25,10 @@ for name in cilium.tgz hcloud-ccm.tgz gateway-api.yaml hetzner-bootstrap.json; d
 done
 if [[ -e "$fixture/expect-wireguard" ]]; then
   yq -o=json '.' talos/cluster/zz-recovery-network.yaml | jq -se '
-    length==2 and .[0].machine.kubelet.nodeIP.validSubnets==["10.77.0.0/24"] and
+    length==3 and .[0].machine.kubelet.nodeIP.validSubnets==["10.77.0.0/24"] and
     .[1]=={apiVersion:"v1alpha1",kind:"LinkConfig",name:"eth0",
-      routes:[{gateway:"10.77.0.1"}]}
+      routes:[{gateway:"10.77.0.1",metric:1024}]} and
+    .[2]=={apiVersion:"v1alpha1",kind:"DHCPv4Config",name:"eth0",routeMetric:2048}
   ' >/dev/null
 fi
 jq -e '.metadata.name=="dr-fixture" and .spec.cluster.gitOpsEngine=="None"' "$2" >/dev/null
