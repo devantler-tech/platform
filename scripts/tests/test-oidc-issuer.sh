@@ -17,6 +17,7 @@ app="${root}/k8s/bases/infrastructure/oidc-issuer"
 readonly mail_issuer_patch='k8s/providers/hetzner/infrastructure/stalwart/server/patches/enable-native-oidc.yaml'
 readonly aws_identity_dir='k8s/providers/hetzner/infrastructure/operations/aws-workload-identity'
 readonly site_sender_role='k8s/providers/hetzner/apps/business-site-ses/role.yaml'
+readonly identity_sender_role='k8s/providers/hetzner/apps/customer-identity-ses/role.yaml'
 readonly issuer_mentions='oidc-issuer|oidc\.(\$\{[A-Za-z_]+[}:]|platform\.devantler\.tech)'
 # Under TMPDIR, so a local Docker VM that shares only the home folder can mount it.
 work="$(mktemp -d "${TMPDIR:-/tmp}/oidc-issuer.XXXXXX")"
@@ -164,6 +165,9 @@ named_elsewhere() {
         "$1/${site_sender_role}")
           if aws_issuer_consumer "${file}" Role business-site-ses system:serviceaccount:business-site:business-site-ses; then continue; fi
           ;;
+        "$1/${identity_sender_role}")
+          if aws_issuer_consumer "${file}" Role customer-identity-ses system:serviceaccount:customer-identity:customer-identity-ses; then continue; fi
+          ;;
         "$1/${mail_issuer_patch}")
           if yq -N -o=json -I=0 '.' "${file}" 2>/dev/null |
             jq -se --arg issuer "--oidc-issuer=https://dex.\${domain}" '. == [[
@@ -253,6 +257,7 @@ while IFS=$'\t' read -r path mutation; do
 done <<CASES
 ${site_sender_role}	.spec.forProvider.assumeRolePolicy |= (fromjson | .Statement[0].Condition.StringEquals["oidc.platform.devantler.tech:sub"] = "*" | tostring)
 ${site_sender_role}	.metadata.annotations.alternate = "oidc.platform.devantler.tech"
+${identity_sender_role}	.spec.forProvider.assumeRolePolicy |= (fromjson | .Statement[0].Condition.StringEquals["oidc.platform.devantler.tech:sub"] = "system:serviceaccount:business-site:business-site-ses" | tostring)
 ${aws_identity_dir}/role-canary.yaml	.spec.forProvider.inlinePolicy[0].policy |= (fromjson | .Statement[0].Action = "iam:*" | tostring)
 ${aws_identity_dir}/open-id-connect-provider.yaml	.spec.forProvider.clientIdList += ["unreviewed.example"]
 ${aws_identity_dir}/open-id-connect-provider-readback.yaml	.spec.managementPolicies += ["Update"]
