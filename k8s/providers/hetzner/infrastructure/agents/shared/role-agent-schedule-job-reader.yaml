@@ -1,0 +1,12 @@
+# The schedule audit binds the completed Pod to the live Job so other Flux
+# changes do not move the start of the schedule's observation window.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agent-schedule-job-reader
+  namespace: agentic-engineer
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    resourceNames: ["agent-schedules"]
+    verbs: ["get"]

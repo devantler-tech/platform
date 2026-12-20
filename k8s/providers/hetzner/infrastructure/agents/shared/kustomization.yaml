@@ -13,6 +13,8 @@ resources:
   - cluster-role-binding-agentic-engineer-cluster-reader.yaml
   - role-agentic-engineer-cluster-reader.yaml
   - role-binding-agentic-engineer-cluster-reader.yaml
+  - role-agent-schedule-job-reader.yaml
+  - role-binding-agent-schedule-job-reader.yaml
   - deployment-cluster-reader.yaml
   - service-cluster-reader.yaml
   - egress-policy-cluster-reader.yaml
