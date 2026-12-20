@@ -213,7 +213,7 @@ func observe(ctx context.Context, get getFunc) (report, error) {
 	// the actual template records, Service identity, config and observed
 	// references across both reads.
 	if first != second {
-		return report{}, errors.New("Service or consumer evidence changed during observation")
+		return report{}, errors.New("service or consumer evidence changed during observation")
 	}
 	return second.result, nil
 }
