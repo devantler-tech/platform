@@ -1,0 +1,15 @@
+# Grants the CronJob failure detector's ServiceAccount the read-only Role
+# beside it (role-cronjob-failure-alert.yaml), and nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cronjob-failure-alert
+  namespace: customer-identity
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cronjob-failure-alert
+subjects:
+  - kind: ServiceAccount
+    name: cronjob-failure-alert
+    namespace: observability
