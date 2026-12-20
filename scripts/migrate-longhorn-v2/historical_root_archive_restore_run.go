@@ -136,28 +136,6 @@ func runHistoricalRootRestore(ctx context.Context, c client, run, source string,
 	return nil
 }
 
-func reserveHistoricalRootRestore(ctx context.Context, c client, archive historicalRootOffsiteArchive, namespace, run, source string) (benchmarkResource, error) {
-	var zero benchmarkResource
-	a := archive.Destination.Assets
-	const name = "historical-root-restore-intent"
-	before, err := c.get(ctx, "configmap", a.scope(), name, true)
-	if err != nil || before != nil {
-		return zero, errHistoricalRootRestore
-	}
-	desired := object{"apiVersion": "v1", "kind": "ConfigMap", "metadata": a.metadata(name), "immutable": true,
-		"data": object{"binding": archive.Proof.Binding, "backup-receipt-uid": archive.Record.UID,
-			"workflow-run": run, "source": source, "restore-namespace": namespace}}
-	created, err := c.create(ctx, source, desired)
-	if err != nil {
-		return zero, errHistoricalRootRestore
-	}
-	seen, err := c.get(ctx, "configmap", a.scope(), name, false)
-	if err != nil || benchmarkIdentity(seen) != benchmarkIdentity(created) || !historicalRootReopenedMatches(seen, desired) {
-		return zero, errHistoricalRootRestore
-	}
-	return benchmarkIdentity(seen), nil
-}
-
 type historicalRootRestoreControls struct {
 	Fence                           benchmarkFenceReceipt
 	Namespace, Network, Claim, Mods benchmarkResource
