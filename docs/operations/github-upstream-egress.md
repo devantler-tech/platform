@@ -6,9 +6,11 @@ Each kagent Agent in the `agentic-engineer` catalog has both policies:
 - `github-upstream` uses the `devantler` PAT only on an explicit call to
   `http://github-upstream.kagent-credentials.svc.cluster.local:8082`.
 
-The PAT route exists for two things the App cannot do: request CodeRabbit and Codex
+The PAT route exists for three things the App cannot do: request CodeRabbit and Codex
 reviews of the lane's own pull requests, which neither answers for an App
-(maintainer direction, 13 December 2026; devantler-tech/monorepo#5418), and
+(maintainer direction, 13 December 2026; devantler-tech/monorepo#5418), post a
+[cross-lane review](#cross-lane-reviews) when no review provider answers
+(maintainer decision, 20 December 2026), and
 contribute to the allow-listed upstream projects below (#7703). Envoy lets only
 these calls through, and refuses everything else with `403`:
 
@@ -16,6 +18,7 @@ these calls through, and refuses everything else with `403`:
 | --- | --- |
 | `GET /user` | Check which login the route carries. |
 | `POST /repos/devantler-tech/<repo>/issues/<number>/comments` | Post a review request on a devantler-tech issue or pull request. |
+| `POST /repos/devantler-tech/<repo>/pulls/<number>/reviews` | Post a cross-lane review on a devantler-tech pull request. |
 | `POST /repos/<upstream>/forks` | Fork an allow-listed upstream into devantler-tech. |
 | `POST /repos/<upstream>/issues` | Open an upstream issue. |
 | `POST /repos/<upstream>/pulls` | Open an upstream pull request from a devantler-tech branch. |
@@ -28,7 +31,8 @@ monorepo's `.claude/scripts/review-request-comment.sh`, using the current full
 head SHA and no `--focus` suffix. The route checks the canonical disclosure,
 the head marker and its matching standard trigger. It refuses free-form
 comments and additional prose there. Upstream calls have their own body rules,
-under [Upstream contributions](#upstream-contributions). Reviews, approvals,
+under [Upstream contributions](#upstream-contributions). Approvals, change
+requests, every review that is not a cross-lane review,
 merges, GraphQL, reads of repository content, edits and deletes are all refused,
 so the route cannot approve or merge the lane's own work. Cursor Bugbot's bare
 trigger is refused too, because it carries no disclosure line. Envoy resolves dot
@@ -86,6 +90,36 @@ Then check that a refused call stays refused, for example that
 use the existing `github` policy. To disable the route, remove its Agent policy
 references and gateway configuration through GitOps. Revoke the token in GitHub
 immediately if exposure is suspected.
+
+## Cross-lane reviews
+
+A kagent draft is opened by an App, so CodeRabbit skips it and Cursor Bugbot
+does not serve it. When Codex is also out of quota, no provider can review it.
+One model lane may then review a draft that the other model lane wrote: Claude
+reviews OpenAI's work, and OpenAI reviews Claude's. A lane never reviews its own
+work. The monorepo's review-lanes guide holds the rule, including how a run
+tells which lane wrote a pull request.
+
+Build the payload with the monorepo's `.claude/scripts/local-review-payload.sh`
+and its `--cross-lane <author lane> <reviewer lane>` option, and post it as it
+is to `POST /repos/devantler-tech/<repo>/pulls/<number>/reviews`. The route
+lets a review through only when all of these hold:
+
+- The payload starts with `commit_id`, a full 40-character commit, then
+  `event`, set to `COMMENT`. It has one `event` key and one `commit_id` key.
+  `APPROVE` and `REQUEST_CHANGES` are refused, so the review can raise findings
+  but never approve or block.
+- The body starts with a disclosure line, the cross-lane heading, a
+  `Reviewed commit:` line with that same commit, and the two lane lines. Each
+  lane is `claude` or `openai`, and the two differ.
+- Every `body` in the payload, so every inline comment too, starts with a
+  disclosure line.
+- The payload has no `\u` escape, and the call has no query string.
+
+The route cannot see who wrote the pull request, so it checks the shape and not
+the truth of the two lane lines. The run states them, as it states why each
+provider was unavailable, and the monorepo's `local-review-verdict.sh` judges
+the posted round. Dismissing, editing or deleting a review is refused.
 
 ## Upstream contributions
 
