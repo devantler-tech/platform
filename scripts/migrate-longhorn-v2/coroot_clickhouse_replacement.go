@@ -145,6 +145,36 @@ func (j corootClickHouseCutoverJournal) readServingReplacement(ctx context.Conte
 	return corootClickHouseSource{Pod: id, Node: node, Process: process}, nil
 }
 
+func readExistingClickHouseV2Member(ctx context.Context, c client, controller benchmarkResource, claim object,
+	node string, ordinal int, disks []cnpgRecoveryDiskBinding) (corootClickHouseV2Binding, error) {
+	var none corootClickHouseV2Binding
+	name := "longhorn-v2-coroot-clickhouse-cutover-" + strconv.Itoa(ordinal)
+	cm, err := c.get(ctx, "configmap", "longhorn-system", name, false)
+	if err != nil {
+		return none, errCorootClickHouseCutover
+	}
+	record, err := readCorootClickHouseCutoverRecord(cm)
+	if err != nil || record.Phase != "complete" || record.Rollback != "" ||
+		record.Stage.Ordinal != ordinal || record.Stage.Before.Controller != controller ||
+		record.Replacement != benchmarkIdentity(claim) {
+		return none, errCorootClickHouseCutover
+	}
+	finished, err := readFinishedMigrationRunAttempt(ctx, c, record.AttemptRun, record.attemptWorkflowSource(), true)
+	if err != nil || finished.Conclusion != "success" {
+		return none, errCorootClickHouseCutover
+	}
+	pv, volume, err := readQualifiedV2Attachment(ctx, c, claim, node, corootClickHouseNamespace, corootClickHouseDataSize,
+		strconv.FormatUint(35*recoveryGiB, 10), disks, errCorootClickHouseCutover)
+	if err != nil || pv != record.Rebind.DestinationPV || volume != record.Rebind.Destination {
+		return none, errCorootClickHouseCutover
+	}
+	binding := corootClickHouseV2Binding{Claim: record.Replacement, PV: pv, Volume: volume, Cutover: benchmarkIdentity(cm)}
+	if !binding.valid(record.Serving.Name, ordinal) {
+		return none, errCorootClickHouseCutover
+	}
+	return binding, nil
+}
+
 func (j corootClickHouseCutoverJournal) verifyReplacementStorageAndSQL(ctx context.Context, disks []cnpgRecoveryDiskBinding) (benchmarkResource, error) {
 	var none benchmarkResource
 	r := j.record

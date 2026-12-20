@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -17,6 +18,8 @@ const (
 	corootClickHouseContainer        = "clickhouse-server"
 	corootClickHouseImage            = "ghcr.io/coroot/clickhouse@sha256:7a7bced745cb7975ce8b249da1e08192faf8adbcc24aae45060ccc6d7c9187a3"
 )
+
+var errClickHouseV2PlacementRequired = errors.New("the ClickHouse V2 serving peer needs verified storage placement")
 
 const corootClickHouseTablesQuery = `
 SELECT database AS Database, name AS Name, engine AS Engine
@@ -76,7 +79,12 @@ type corootClickHouseSource struct {
 	Node        string
 	Volume      providerVolumeClaim
 	Process     corootClickHouseProcess
-	ExpandedGiB uint64 `json:",omitempty"`
+	ExpandedGiB uint64                    `json:",omitempty"`
+	V2          corootClickHouseV2Binding `json:",omitzero"`
+}
+
+type corootClickHouseV2Binding struct {
+	Claim, PV, Volume, Cutover benchmarkResource
 }
 
 type corootClickHouseProcess struct {
@@ -109,9 +117,9 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
 		return none, fmt.Errorf("could not verify current main before the read: %w", errCorootClickHouseStorage)
 	}
-	before, err := readCorootClickHouseSources(ctx, c)
+	before, disks, err := readCorootClickHouseSourcesWithStorage(ctx, c, source)
 	if err != nil {
-		return none, fmt.Errorf("could not verify both provider-backed members before the read: %w", errCorootClickHouseStorage)
+		return none, fmt.Errorf("could not verify both serving members before the read: %w", errCorootClickHouseStorage)
 	}
 	var names [2]string
 	var tables [2][]corootClickHouseTable
@@ -138,9 +146,9 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 	if classificationErr != nil {
 		queueDiagnostics = c.corootClickHouseQueueDiagnostics(ctx, before, replicas)
 	}
-	after, err := readCorootClickHouseSources(ctx, c)
+	after, err := readCorootClickHouseSources(ctx, c, disks...)
 	if err != nil || before != after {
-		return none, fmt.Errorf("could not verify unchanged provider-backed members after the read: %w", errCorootClickHouseStorage)
+		return none, fmt.Errorf("could not verify unchanged serving members after the read: %w", errCorootClickHouseStorage)
 	}
 	if sourceCurrent(ctx, c.run, source) != nil || !commandContextActive(ctx) {
 		return none, fmt.Errorf("could not verify current main after the read: %w", errCorootClickHouseStorage)
@@ -155,11 +163,15 @@ func observeCorootClickHouse(ctx context.Context, c client, source string) (coro
 		return none, classificationErr
 	}
 	for ordinal := range summary.CopyConfirmation {
+		if before.Members[ordinal].V2 != (corootClickHouseV2Binding{}) {
+			continue
+		}
 		confirmation, err := corootClickHouseCopyConfirmation(before, ordinal)
 		if err != nil {
 			return none, err
 		}
 		summary.CopyConfirmation[ordinal] = confirmation
+		summary.ProviderVolumes++
 	}
 	return summary, nil
 }
@@ -335,7 +347,21 @@ func (c client) readCorootClickHouseCatalog(ctx context.Context, member corootCl
 	return raw, nil
 }
 
-func readCorootClickHouseSources(ctx context.Context, c client) (corootClickHouseSourceSet, error) {
+func readCorootClickHouseSourcesWithStorage(ctx context.Context, c client, source string) (corootClickHouseSourceSet, []cnpgRecoveryDiskBinding, error) {
+	sources, err := readCorootClickHouseSources(ctx, c)
+	if !errors.Is(err, errClickHouseV2PlacementRequired) {
+		return sources, nil, err
+	}
+	activation := temporaryV2Activation{c: c, source: source, pools: c.inventoryPools}
+	storage, err := activation.observeRecoveryStorage(ctx, nil)
+	if err != nil {
+		return corootClickHouseSourceSet{}, nil, err
+	}
+	sources, err = readCorootClickHouseSources(ctx, c, storage.Disks...)
+	return sources, storage.Disks, err
+}
+
+func readCorootClickHouseSources(ctx context.Context, c client, disks ...cnpgRecoveryDiskBinding) (corootClickHouseSourceSet, error) {
 	var none, current corootClickHouseSourceSet
 	sts, err := c.get(ctx, "statefulset", corootClickHouseNamespace, corootClickHouseController, false)
 	if err != nil || !recoveredNativeObject(sts, "apps/v1", "StatefulSet", corootClickHouseNamespace) ||
@@ -355,21 +381,20 @@ func readCorootClickHouseSources(ctx context.Context, c client) (corootClickHous
 		return none, errCorootClickHouseStorage
 	}
 	for ordinal := range current.Members {
-		member, err := readCorootClickHouseSource(ctx, c, current.Controller, revision, ordinal, attachments)
+		member, err := readCorootClickHouseSource(ctx, c, current.Controller, revision, ordinal, attachments, disks...)
 		if err != nil {
 			return none, err
 		}
 		current.Members[ordinal] = member
 	}
-	if current.Members[0].Node == current.Members[1].Node ||
-		current.Members[0].Volume.Handle == current.Members[1].Volume.Handle {
+	if !corootClickHouseMembersIndependent(current.Members) {
 		return none, errCorootClickHouseStorage
 	}
 	return current, nil
 }
 
 func readCorootClickHouseSource(ctx context.Context, c client, controller benchmarkResource, revision string,
-	ordinal int, attachments []object) (corootClickHouseSource, error) {
+	ordinal int, attachments []object, disks ...cnpgRecoveryDiskBinding) (corootClickHouseSource, error) {
 	var none corootClickHouseSource
 	name := fmt.Sprintf("%s-%d", corootClickHouseController, ordinal)
 	claimName := "data-" + name
@@ -391,24 +416,22 @@ func readCorootClickHouseSource(ctx context.Context, c client, controller benchm
 		text(pv, "spec", "persistentVolumeReclaimPolicy") != "Retain" {
 		return none, errCorootClickHouseStorage
 	}
+	node := text(pod, "spec", "nodeName")
+	if text(claim, "spec", "storageClassName") == "longhorn-v2" && text(pv, "spec", "csi", "driver") == "driver.longhorn.io" {
+		if len(disks) == 0 {
+			return none, errClickHouseV2PlacementRequired
+		}
+		binding, err := readExistingClickHouseV2Member(ctx, c, controller, claim, node, ordinal, disks)
+		if err != nil || !corootClickHouseAttachmentMatches(attachments, binding.PV.Name, "driver.longhorn.io", node) {
+			return none, errCorootClickHouseStorage
+		}
+		return corootClickHouseSource{Pod: benchmarkIdentity(pod), Node: node, Process: process, V2: binding}, nil
+	}
 	volumes, err := selectProviderVolumeClaims([]object{pv}, []object{claim})
 	if err != nil || len(volumes) != 1 || volumes[0].ClaimUID != text(claim, "metadata", "uid") {
 		return none, errCorootClickHouseStorage
 	}
-	node := text(pod, "spec", "nodeName")
-	count := 0
-	for _, attachment := range attachments {
-		if text(attachment, "spec", "source", "persistentVolumeName") != volumes[0].PV {
-			continue
-		}
-		if !recoveredNativeObject(attachment, "storage.k8s.io/v1", "VolumeAttachment", "") ||
-			text(attachment, "spec", "attacher") != hetznerCSIDriver || text(attachment, "spec", "nodeName") != node ||
-			value(attachment, "status", "attached") != true {
-			return none, errCorootClickHouseStorage
-		}
-		count++
-	}
-	if count != 1 {
+	if !corootClickHouseAttachmentMatches(attachments, volumes[0].PV, hetznerCSIDriver, node) {
 		return none, errCorootClickHouseStorage
 	}
 	expansion := text(claim, "metadata", "annotations", corootClickHouseExpandAnnotation)
@@ -419,6 +442,22 @@ func readCorootClickHouseSource(ctx context.Context, c client, controller benchm
 		return none, errCorootClickHouseStorage
 	}
 	return corootClickHouseSource{Pod: benchmarkIdentity(pod), Node: node, Volume: volumes[0], Process: process, ExpandedGiB: expanded}, nil
+}
+
+func corootClickHouseAttachmentMatches(attachments []object, pv, driver, node string) bool {
+	count := 0
+	for _, attachment := range attachments {
+		if text(attachment, "spec", "source", "persistentVolumeName") != pv {
+			continue
+		}
+		if !recoveredNativeObject(attachment, "storage.k8s.io/v1", "VolumeAttachment", "") ||
+			text(attachment, "spec", "attacher") != driver || text(attachment, "spec", "nodeName") != node ||
+			value(attachment, "status", "attached") != true {
+			return false
+		}
+		count++
+	}
+	return count == 1
 }
 
 // Both SQL samples must describe the same running server, including across
