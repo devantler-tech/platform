@@ -16,7 +16,7 @@ index 0000000..8c652b6
 --- /dev/null
 +++ b/cmd/verify-longhorn-replay/main.go
 @@ -0,0 +1,239 @@
-+// Verify the metadata WAL and native manifest payload from an isolated restore.
++// Verify that the sampled metadata records, read through the WAL when one is present, and the native manifest payload survived an isolated restore.
 +package main
 +
 +import (
@@ -131,7 +131,7 @@ index 0000000..8c652b6
 +	if err := copyDatabaseFile(root, shadow, databaseName); err != nil {
 +		return 0, err
 +	}
-+	if err := copyDatabaseFile(root, shadow, databaseName+"-wal"); err != nil && !errors.Is(err, os.ErrNotExist) {
++	if err := copyDatabaseFile(root, shadow, databaseName+"-wal"); err != nil && !errors.Is(err, os.ErrNotExist) { // A clean checkpoint removes the WAL; WAL-only records lost with it fail the sample check.
 +		return 0, err
 +	}
 +	conn, err := sqlite.OpenConn(filepath.Join(shadow, databaseName), sqlite.OpenReadOnly)
@@ -291,7 +291,7 @@ index 0000000..f87e522
 +		wantSuccess bool
 +	}{
 +		{name: "both native records", wantSuccess: true},
-+		{name: "lost WAL", change: func(dir string, _ *sample) {
++		{name: "lost WAL holding the only sampled record", change: func(dir string, _ *sample) {
 +			removeTestFile(t, filepath.Join(dir, databaseName+"-wal"))
 +		}},
 +		{name: "lost payload", change: func(dir string, _ *sample) {
