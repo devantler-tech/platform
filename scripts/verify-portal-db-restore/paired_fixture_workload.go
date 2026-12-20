@@ -82,14 +82,20 @@ func (k client) verifyHeldFixturePod(binding pairedRestoreBinding, workload pair
 		!matchesHeldFixturePod(spec, expected) || !fixtureContainersReady(pod, expected, workload.container) {
 		return "", workload.diagnostic("pod")
 	}
-	replica, err := k.get(namespace, "replicasets.apps", replicaName)
-	controller := fixtureController(replica, "Deployment")
-	if err != nil || !matchesPairedResource(replica, "apps/v1", "ReplicaSet", run, namespace, replicaName) ||
-		str(replica, "metadata", "uid") != replicaUID || str(controller, "name") != workload.deployment ||
-		str(controller, "uid") != revision.UID {
+	if !k.fixtureReplicaSetMatches(binding, workload, revision, replicaRef) {
 		return "", workload.diagnostic("replicaset")
 	}
 	return uid, nil
+}
+
+func (k client) fixtureReplicaSetMatches(binding pairedRestoreBinding, workload pairedFixtureWorkload, revision pairedRestoreRevision, replicaRef object) bool {
+	namespace := pairedRestoreNamespace + binding.Run
+	replicaName, replicaUID := str(replicaRef, "name"), str(replicaRef, "uid")
+	replica, err := k.get(namespace, "replicasets.apps", replicaName)
+	controller := fixtureController(replica, "Deployment")
+	return err == nil && matchesPairedResource(replica, "apps/v1", "ReplicaSet", binding.Run, namespace, replicaName) &&
+		str(replica, "metadata", "uid") == replicaUID && str(controller, "name") == workload.deployment &&
+		str(controller, "uid") == revision.UID
 }
 
 func fixtureController(o object, kind string) object {
@@ -288,9 +294,18 @@ func matchesHeldFixtureContainer(container, planned object) bool {
 func (k client) waitForHeldFixtureDeployment(binding pairedRestoreBinding, workload pairedFixtureWorkload, revision pairedRestoreRevision, spec any) error {
 	ctx, cancel := context.WithTimeout(k.ctx, 5*time.Minute)
 	defer cancel()
-	k.ctx = ctx
+	waiter := k
+	waiter.ctx = ctx
+	err := waiter.waitForHeldFixtureDeploymentReady(binding, workload, revision, spec)
+	if err != nil && ctx.Err() == context.DeadlineExceeded && k.heldFixtureLacksSchedulingCapacity(binding, workload, revision, spec) {
+		return workload.diagnostic("scheduling-capacity")
+	}
+	return err
+}
+
+func (k client) waitForHeldFixtureDeploymentReady(binding pairedRestoreBinding, workload pairedFixtureWorkload, revision pairedRestoreRevision, spec any) error {
 	namespace := pairedRestoreNamespace + binding.Run
-	for ctx.Err() == nil {
+	for k.ctx.Err() == nil {
 		if !k.matchesPairedRestoreBinding(binding) {
 			return workload.diagnostic("ready-hold")
 		}
@@ -307,6 +322,50 @@ func (k client) waitForHeldFixtureDeployment(binding pairedRestoreBinding, workl
 		}
 	}
 	return workload.diagnostic("readiness")
+}
+
+// Report only capacity exhausted on a Pod still owned by this held fixture.
+// The scheduler message stays in Kubernetes and out of the workflow receipt.
+func (k client) heldFixtureLacksSchedulingCapacity(binding pairedRestoreBinding, workload pairedFixtureWorkload, revision pairedRestoreRevision, spec any) bool {
+	ctx, cancel := context.WithTimeout(k.ctx, 5*time.Second)
+	defer cancel()
+	k.ctx = ctx
+	if ctx.Err() != nil || !k.matchesPairedRestoreBinding(binding) {
+		return false
+	}
+	namespace := pairedRestoreNamespace + binding.Run
+	live, err := k.get(namespace, "deployments.apps", workload.deployment)
+	if err != nil || !matchesPairedResource(live, "apps/v1", "Deployment", binding.Run, namespace, workload.deployment) ||
+		!revision.matches(live) || !reflect.DeepEqual(live["spec"], spec) || fixtureDeploymentAvailable(live, revision) {
+		return false
+	}
+	pods, err := k.fixtureWorkloadPods(binding.Run, namespace, workload.component)
+	if err != nil || len(pods) != 1 {
+		return false
+	}
+	pod := pods[0]
+	name, uid := str(pod, "metadata", "name"), str(pod, "metadata", "uid")
+	replicaRef := fixtureController(pod, "ReplicaSet")
+	replicaName, replicaUID := str(replicaRef, "name"), str(replicaRef, "uid")
+	return matchesPairedResource(pod, "v1", "Pod", binding.Run, namespace, name) &&
+		distinctPairedResourceUIDs(binding.NamespaceUID, binding.IdentityService.UID, revision.UID, replicaUID, uid) &&
+		strings.HasPrefix(replicaName, workload.deployment+"-") && strings.HasPrefix(name, replicaName+"-") &&
+		fixturePodLacksSchedulingCapacity(pod) && k.fixtureReplicaSetMatches(binding, workload, revision, replicaRef)
+}
+
+func fixturePodLacksSchedulingCapacity(pod object) bool {
+	if str(pod, "status", "phase") != "Pending" || str(pod, "spec", "nodeName") != "" {
+		return false
+	}
+	conditions, _ := value(pod, "status", "conditions").([]any)
+	for _, entry := range conditions {
+		condition, _ := entry.(object)
+		if str(condition, "type") == "PodScheduled" && str(condition, "status") == "False" && str(condition, "reason") == "Unschedulable" {
+			message := str(condition, "message")
+			return strings.Contains(message, "Insufficient cpu") || strings.Contains(message, "Insufficient memory")
+		}
+	}
+	return false
 }
 
 func fixtureDeploymentAvailable(live object, revision pairedRestoreRevision) bool {
