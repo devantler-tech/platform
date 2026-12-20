@@ -384,10 +384,21 @@ Dispatch **Maintain Agent Mail Credential** from main with `stage` and
 `stage-agent-mail`. The approval contains the account ID, predecessor ID,
 rotation ID, approved recipient fingerprint and current OpenBao version. The
 run takes custody of the staged replacement in OpenBao and resumes serving mail.
-Complete the signed host handoff and promotion before dispatching `retire` with
-`retire-agent-mail` and the promotion approval. Retirement verifies the current
-generation and its signed host receipt before it pauses mail. The dispatch
-approval carries only identifiers, version numbers and fingerprints.
+After the signed host handoff, encrypt the host's signed receipt to the
+production post-quantum recipient from the Hetzner rule in `.sops.yaml`. Pipe
+the host command's output into Age so the plaintext never goes to disk or the
+GitHub dispatch. Dispatch `promote` with `promote-agent-mail`, the promotion
+approval and the base64-encoded Age file in `encryptedReceipt`. The promotion
+approval carries `rotation`, `account`, `predecessor`, `currentVersion`,
+`recipientSha256`, `receiptKeySha256`, `producerSha` and `producerRun`. Keep the
+predecessor fingerprint in the host's local approval file. The protected runner
+uses the existing production SOPS identity and verifies the original signed
+publisher and the host's receipt before updating the OpenBao generation.
+
+After promotion passes, dispatch `retire` with `retire-agent-mail` and the
+same promotion approval. Retirement verifies the current generation and its
+signed host receipt before it pauses mail. The dispatch approval carries only
+identifiers, version numbers and fingerprints.
 
 The protected operation records its run, source revision, rotation and resource
 identities in an immutable ConfigMap before pausing mail. If the run ends while
