@@ -165,12 +165,18 @@ stage=readback
 if [[ -n "$stalwart_image" ]]; then
   stage=stalwart-readback
   result=$(bash "$root/scripts/verify-staged-recovery-mail.sh" "$candidate" "$generation" "$disk/stage" \
-    "$ram" "$tools/verify-email-data-recovery") || {
+    "$ram" "$tools/verify-email-data-recovery" "$media") || {
     printf '%s\n' "$result" >&2
     exit 1
   }
   [[ "$result" == RECOVERY_MAIL=MAILBOX_READ ]]
   [[ -z $(find "$ram" -maxdepth 1 -name 'mail-reader.*' -print) ]]
+  cp -- "$media/blobs/sha256/$image_config" "$disk/verified-image-config"
+  printf '\n' >>"$media/blobs/sha256/$image_config"
+  if bash "$root/scripts/verify-staged-recovery-mail.sh" "$candidate" "$generation" "$disk/stage" \
+    "$ram" "$tools/verify-email-data-recovery" "$media" >"$ram/refused"; then exit 1; fi
+  [[ $(<"$ram/refused") == 'RECOVERY_MAIL=REFUSED stage=image' ]]
+  mv -- "$disk/verified-image-config" "$media/blobs/sha256/$image_config"
   ln -s /untrusted "$disk/stage/mail/adversarial-link"
   if bash "$root/scripts/verify-staged-recovery-mail.sh" "$candidate" "$generation" "$disk/stage" \
     "$ram" "$tools/verify-email-data-recovery" >"$ram/refused"; then exit 1; fi

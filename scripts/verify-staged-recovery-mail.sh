@@ -10,8 +10,8 @@ refuse() {
   exit 1
 }
 trap 'refuse runtime' ERR
-[[ $# == 5 ]] || refuse arguments
-candidate=$1 generation=$2 target=$3 volatile=$4 verifier=$5
+[[ $# == 5 || $# == 6 ]] || refuse arguments
+candidate=$1 generation=$2 target=$3 volatile=$4 verifier=$5 media=${6:-}
 
 private_dir() {
   [[ "$1" =~ ^/[A-Za-z0-9_./-]+$ && -d "$1" && ! -L "$1" && -O "$1" &&
@@ -46,6 +46,13 @@ lookup() {
 [[ "$verifier" =~ ^/[A-Za-z0-9_./-]+$ && -x "$verifier" ]] && regular "$verifier" 67108864 &&
   [[ $(digest "$verifier") == "$(lookup tool verify-email-data-recovery)" ]] || refuse verifier
 image_config=$(lookup trust stalwart-recovery-image-config) || refuse image
+expected_platform=''
+if [[ -n "$media" ]]; then
+  private_dir "$media" && [[ ! -L "$media/blobs" && ! -L "$media/blobs/sha256" ]] || refuse image
+  config="$media/blobs/sha256/$image_config"
+  regular "$config" 2097152 && [[ $(digest "$config") == "$image_config" ]] || refuse image
+  expected_platform=$(jq -er '[.os,.architecture] | join("/") | select(IN("linux/amd64","linux/arm64"))' "$config") || refuse image
+fi
 if jq -e 'any(.artifacts[]; .kind=="image" and .name=="stalwart-recovery-offline")' "$catalog" >/dev/null; then
   image_root=$(lookup image stalwart-recovery-offline) || refuse image
 else
@@ -95,10 +102,16 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-volumes=$("${docker_cli[@]}" image inspect --format '{{json .Config.Volumes}}' "$image") || refuse image
-jq -e '(. // {} | keys) - ["/etc/stalwart","/var/lib/stalwart","/opt/stalwart","/tmp"] | length==0' <<<"$volumes" >/dev/null || refuse image
+image_platform_options=()
 platform=$("${docker_cli[@]}" image inspect --format '{{.Os}}/{{.Architecture}}' "$image") || refuse image
-[[ "$platform" == linux/amd64 || "$platform" == linux/arm64 ]] || refuse image
+if [[ "$platform" == / && -n "$expected_platform" ]]; then
+  image_platform_options=(--platform "$expected_platform")
+  platform=$("${docker_cli[@]}" image inspect "${image_platform_options[@]}" --format '{{.Os}}/{{.Architecture}}' "$image") || refuse image
+fi
+[[ ("$platform" == linux/amd64 || "$platform" == linux/arm64) &&
+  (-z "$expected_platform" || "$platform" == "$expected_platform") ]] || refuse image
+volumes=$("${docker_cli[@]}" image inspect "${image_platform_options[@]}" --format '{{json .Config.Volumes}}' "$image") || refuse image
+jq -e '(. // {} | keys) - ["/etc/stalwart","/var/lib/stalwart","/opt/stalwart","/tmp"] | length==0' <<<"$volumes" >/dev/null || refuse image
 openssl rand -hex 32 | tr -d '\n' >"$password" || refuse credential
 nonce=$(openssl rand -hex 16) || refuse credential
 name="mail-recovery-$nonce"

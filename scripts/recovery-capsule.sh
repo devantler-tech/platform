@@ -13,7 +13,8 @@ usage() {
     '  recovery-capsule.sh preflight TRUST CANDIDATE INCIDENT_CUTOFF_UTC EXPECTED_MANIFEST_SHA256 BOOTSTRAP_MEDIA' \
     '  recovery-capsule.sh verify-control TRUST CANDIDATE EXPECTED_MANIFEST_SHA256' \
     '  recovery-capsule.sh assess-freshness TRUST CANDIDATE EXPECTED_MANIFEST_SHA256' \
-    '  recovery-capsule.sh open TRUST CANDIDATE INCIDENT_CUTOFF_UTC VOLATILE_PARENT NEW_OUTPUT_BASENAME [EXPECTED_MANIFEST_SHA256]'
+    '  recovery-capsule.sh open TRUST CANDIDATE INCIDENT_CUTOFF_UTC VOLATILE_PARENT NEW_OUTPUT_BASENAME [EXPECTED_MANIFEST_SHA256]' \
+    '  recovery-capsule.sh open-direct TRUST CANDIDATE INCIDENT_CUTOFF_UTC VOLATILE_PARENT NEW_OUTPUT_BASENAME EXPECTED_MANIFEST_SHA256 SOPS_ID BAO_ID'
 }
 
 if [[ $# == 0 || "$1" == --help ]]; then
@@ -22,7 +23,7 @@ if [[ $# == 0 || "$1" == --help ]]; then
 fi
 operation=$1
 case "$operation:$#" in
-  wrap:7 | assemble:9 | verify:4 | preflight:6 | verify-control:4 | assess-freshness:4 | open:6 | open:7) ;;
+  wrap:7 | assemble:9 | verify:4 | preflight:6 | verify-control:4 | assess-freshness:4 | open:6 | open:7 | open-direct:9) ;;
   *)
     usage >&2
     exit 2
@@ -95,7 +96,7 @@ require_capsule_age() {
   # Every capsule contains a post-quantum SOPS identity, even with an older OpenBao lock.
   [[ "$keygen_version" =~ ^v?([1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.[0-9]{1,3}$ ]] || fail
   ((BASH_REMATCH[1] > 1 || BASH_REMATCH[2] >= 3)) || fail
-  if [[ "$operation" == open ]]; then
+  if [[ "$operation" == open || "$operation" == open-direct ]]; then
     encryption_version=$(age --version 2>/dev/null) || fail
     [[ "${encryption_version#v}" == "${keygen_version#v}" ]] || fail
   fi
@@ -256,6 +257,7 @@ else
   if [[ "$operation" == preflight && "$5" != "$approved_manifest" ]]; then fail; fi
   if [[ ("$operation" == verify-control || "$operation" == assess-freshness) && "$4" != "$approved_manifest" ]]; then fail; fi
   if [[ "$operation" == open && $# == 7 && "$7" != "$approved_manifest" ]]; then fail; fi
+  if [[ "$operation" == open-direct && "$7" != "$approved_manifest" ]]; then fail; fi
   bind_digest "$trust/signer.pem" "$(jq -er '.signer_sha256' "$checkpoint")" || fail
   bind_digest "$manifest" "$approved_manifest" || fail
   regular_file "$candidate/generation.sig" && [[ $(stat -c '%s' -- "$candidate/generation.sig") -le 1024 ]] || fail
@@ -420,34 +422,51 @@ fi
 stage='output-target'
 [[ "$6" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$ ]] || fail
 prepare_volatile "$5"
+stage='output-target'
 output="$5/$6"
 [[ ! -e "$output" && ! -L "$output" ]] || fail
-prepare_kms
-stage=kms-decrypt
-package=$(jq -er '.package.id' "$manifest")
-# Re-bind the small ciphertext after moving it into the private workspace.
-cp -- "$candidate/capsule.kms" "$temp/capsule.kms"
-bind_digest "$temp/capsule.kms" "$(jq -er '.package.sha256' "$manifest")" || fail
-# The managed executor's authorization can expire while the payloads are rehashed.
-if [[ -v RECOVERY_DECRYPT_DEADLINE_EPOCH ]]; then
-  stage=decrypt-authorization
-  [[ "$RECOVERY_DECRYPT_DEADLINE_EPOCH" =~ ^[1-9][0-9]{0,10}$ ]] || fail
-  now=$(date -u +%s) || fail
-  ((now < RECOVERY_DECRYPT_DEADLINE_EPOCH)) || fail
-  stage=kms-decrypt
-fi
-aws_kms decrypt "${key_args[@]}" --encryption-context "$(context_for "$package")" \
-  --ciphertext-blob "fileb://$temp/capsule.kms" >"$temp/decrypt.json" || fail
-jq -er --arg key "$kms_key" 'select(.KeyId == $key and .EncryptionAlgorithm == "SYMMETRIC_DEFAULT") | .Plaintext' "$temp/decrypt.json" |
-  openssl base64 -A -d >"$temp/identities.json" || fail
-stage='identity-readback'
-canonical_json "$temp/identities.json" 4096 || fail
 mkdir -- "$temp/output"
-jq -er 'select(keys == ["bao","sops"]) | .sops | select(type == "string" and startswith("AGE-SECRET-KEY-PQ-1"))' \
-  "$temp/identities.json" >"$temp/output/sops-age" 2>/dev/null || fail
-jq -er --arg bao_prefix "$bao_identity_prefix" \
-  'select(keys == ["bao","sops"]) | .bao | select(type == "string" and startswith($bao_prefix))' \
-  "$temp/identities.json" >"$temp/openbao-age" 2>/dev/null || fail
+if [[ "$operation" == open-direct ]]; then
+  require_capsule_age
+  stage=direct-identities
+  for identity in "$8" "$9"; do
+    [[ "$identity" == /* ]] && private_dir "$(dirname -- "$identity")" && regular_file "$identity" &&
+      [[ -O "$identity" && $(stat -c '%a:%h' -- "$identity") == 600:1 &&
+        $(stat -f -c '%T' -- "$identity") == tmpfs && $(stat -c '%s' -- "$identity") -le 16384 ]] || fail
+  done
+  cp -- "$manifest" "$temp/generation.json"
+  bind_digest "$temp/generation.json" "$approved_manifest" || fail
+  manifest="$temp/generation.json"
+  cp -- "$8" "$temp/output/sops-age"
+  cp -- "$9" "$temp/openbao-age"
+else
+  prepare_kms
+  stage=kms-decrypt
+  package=$(jq -er '.package.id' "$manifest")
+  # Re-bind the small ciphertext after moving it into the private workspace.
+  cp -- "$candidate/capsule.kms" "$temp/capsule.kms"
+  bind_digest "$temp/capsule.kms" "$(jq -er '.package.sha256' "$manifest")" || fail
+  # The managed executor's authorization can expire while the payloads are rehashed.
+  if [[ -v RECOVERY_DECRYPT_DEADLINE_EPOCH ]]; then
+    stage=decrypt-authorization
+    [[ "$RECOVERY_DECRYPT_DEADLINE_EPOCH" =~ ^[1-9][0-9]{0,10}$ ]] || fail
+    now=$(date -u +%s) || fail
+    ((now < RECOVERY_DECRYPT_DEADLINE_EPOCH)) || fail
+    stage=kms-decrypt
+  fi
+  aws_kms decrypt "${key_args[@]}" --encryption-context "$(context_for "$package")" \
+    --ciphertext-blob "fileb://$temp/capsule.kms" >"$temp/decrypt.json" || fail
+  jq -er --arg key "$kms_key" 'select(.KeyId == $key and .EncryptionAlgorithm == "SYMMETRIC_DEFAULT") | .Plaintext' "$temp/decrypt.json" |
+    openssl base64 -A -d >"$temp/identities.json" || fail
+  stage='identity-readback'
+  canonical_json "$temp/identities.json" 4096 || fail
+  jq -er 'select(keys == ["bao","sops"]) | .sops | select(type == "string" and startswith("AGE-SECRET-KEY-PQ-1"))' \
+    "$temp/identities.json" >"$temp/output/sops-age" 2>/dev/null || fail
+  jq -er --arg bao_prefix "$bao_identity_prefix" \
+    'select(keys == ["bao","sops"]) | .bao | select(type == "string" and startswith($bao_prefix))' \
+    "$temp/identities.json" >"$temp/openbao-age" 2>/dev/null || fail
+fi
+stage='identity-readback'
 [[ $(age-keygen -y "$temp/output/sops-age" 2>/dev/null) == "$sops_recipient" &&
 $(age-keygen -y "$temp/openbao-age" 2>/dev/null) == "$bao_recipient" ]] || fail
 stage=openbao-lock
@@ -461,6 +480,9 @@ jq -e 'keys == ["root-token","unseal-key"] and
 ' "$temp/pair.json" >/dev/null 2>&1 || fail
 jq -erj '.["root-token"]' "$temp/pair.json" >"$temp/output/root-token"
 jq -erj '.["unseal-key"]' "$temp/pair.json" >"$temp/output/unseal-key"
+if [[ "$operation" == open-direct ]]; then
+  jq -erj '.snapshot.sha256' "$manifest" >"$temp/output/snapshot.sha256" || fail
+fi
 stage=atomic-handoff
 mv -nT -- "$temp/output" "$output"
 [[ ! -e "$temp/output" && -d "$output" ]] || fail

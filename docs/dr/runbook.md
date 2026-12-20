@@ -149,6 +149,10 @@ plane is a cattle resource that ksail can re-provision in &lt; 15 min.
 The "everything is gone" path. ~10 min of Hetzner provisioning + ~15 min of
 Flux reconciliation.
 
+When the managed provider path is unavailable, an independently authorized
+operator can [open a retained signed generation directly](independent-recovery.md#open-a-retained-generation-directly)
+to recover the SOPS and OpenBao handoff and verify the selected mailbox.
+
 > **One-button path:** run the **`DR - Rebuild Prod`** workflow
 > (`.github/workflows/dr-rebuild.yaml`, `workflow_dispatch`, confirmation
 > phrase `REBUILD-PROD`). It executes every step below from the CI runner —

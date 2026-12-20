@@ -1722,6 +1722,43 @@ and proves that a repeat leaves the committed volume in place.
   Talos target waits for the Hetzner API and prepared network and snapshot.
   Recovery on another compute provider requires separate approval and proof.
 
+### Open a retained generation directly
+
+An independently authorized operator can open the retained signed generation
+with the two existing Age identities when the managed provider path is
+unavailable. Stage the kit, trust checkpoint, candidate and complete verified
+media from the independent copy. Deliver the identity files directly from
+approved custody into an owner-only tmpfs directory with mode `0600` files.
+Keep the paths and files outside the agent's execution identity. This command
+uses the local identities and calls no provider API.
+
+```sh
+bash scripts/recovery-capsule.sh preflight "$TRUST" "$CANDIDATE" \
+  "$INCIDENT_CUTOFF_UTC" "$GENERATION_SHA256" "$BOOTSTRAP_MEDIA"
+bash scripts/recovery-capsule.sh open-direct "$TRUST" "$CANDIDATE" \
+  "$INCIDENT_CUTOFF_UTC" "$VOLATILE_PARENT" direct-recovery \
+  "$GENERATION_SHA256" "$SOPS_ID_FILE" "$OPENBAO_ID_FILE"
+bash scripts/restore-recovery-mail.sh "$TRUST" "$CANDIDATE" \
+  "$INCIDENT_CUTOFF_UTC" "$GENERATION_SHA256" "$BOOTSTRAP_MEDIA" \
+  "$VOLATILE_PARENT/direct-recovery" "$VOLATILE_PARENT" \
+  "$ISOLATED_MAIL_STAGE" "$PINNED_RECOVERY_TOOLS"
+bash scripts/verify-staged-recovery-mail.sh "$CANDIDATE" \
+  "$GENERATION_SHA256" "$ISOLATED_MAIL_STAGE" "$VOLATILE_PARENT" \
+  "$PINNED_RECOVERY_TOOLS/verify-email-data-recovery" "$BOOTSTRAP_MEDIA"
+```
+
+The first command validates the retained media. The direct opener rechecks the
+signed candidate, both recipients and the snapshot's selected unseal copy. It
+publishes the SOPS identity, OpenBao pair and snapshot digest atomically on
+tmpfs. Point the mail stage at an empty private encrypted volume. The mail
+helper restores the selected snapshot in an isolated OpenBao container,
+passes its recovered Kopia password through RAM and removes the intermediate
+credential. The pinned mailbox reader selects the platform from the signed
+image configuration. A multi-platform image index requires Docker API 1.49
+or later for platform-specific inspection. Use the existing isolated cluster
+restore and cutover approvals. Remove the RAM workspaces through the operator's
+handoff procedure after use. [Docker image inspection](https://docs.docker.com/reference/cli/docker/image/inspect/)
+
 ## Authorize and record the live rehearsal
 
 Use synthetic backup data in a separately approved isolated target.

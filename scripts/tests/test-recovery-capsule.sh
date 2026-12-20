@@ -457,6 +457,53 @@ BASH
       bash "$script" wrap "$trust" "$id" "$volatile" "$volatile/fixture-sops" "$volatile/fixture-bao" "$temp/capsule-ciphertext"
     [[ ! -e "$temp/kms-receipt" && ! -e "$temp/capsule-ciphertext" ]]
     rm -- "$volatile/fixture-sops" "$volatile/fixture-bao"
+
+    mkdir -- "$temp/direct-bin" "$volatile/direct-keys"
+    printf '%s\n' AGE-SECRET-KEY-PQ-1SYNTHETIC >"$volatile/direct-keys/sops"
+    printf '%s\n' AGE-SECRET-KEY-1SYNTHETIC >"$volatile/direct-keys/openbao"
+    cat >"$temp/direct-bin/aws" <<'BASH'
+#!/usr/bin/env bash
+touch "$FIXTURE_AWS_ATTEMPT"
+exit 1
+BASH
+    cat >"$temp/direct-bin/age-keygen" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$*" == --version ]]; then printf '%s\n' v1.3.2; exit; fi
+[[ "$#" == 2 && "$1" == -y ]]
+case $(<"$2") in
+  AGE-SECRET-KEY-PQ-1SYNTHETIC) printf '%s\n' "$FIXTURE_SOPS_RECIPIENT" ;;
+  AGE-SECRET-KEY-1SYNTHETIC) printf '%s\n' "$FIXTURE_BAO_RECIPIENT" ;;
+  *) exit 1 ;;
+esac
+BASH
+    cat >"$temp/direct-bin/age" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$*" == --version ]]; then printf '%s\n' 1.3.2; exit; fi
+[[ "$#" == 6 && "$1 $2 $4" == '--decrypt --identity --output' &&
+   $(<"$3") == AGE-SECRET-KEY-1SYNTHETIC && "$6" == */lock.age ]]
+printf '%s' '{"root-token":"synthetic-root-token","unseal-key":"U3ludGhldGljVGVzdEtleQ=="}' >"$5"
+BASH
+    chmod 700 "$temp/direct-bin/"*
+    direct() {
+      env "PATH=$temp/direct-bin:$PATH" FIXTURE_AWS_ATTEMPT="$temp/direct-aws-attempt" \
+        "FIXTURE_SOPS_RECIPIENT=$(jq -er .sops_recipient "$trust/settings.json")" \
+        "FIXTURE_BAO_RECIPIENT=$(jq -er .openbao_recipient "$trust/settings.json")" \
+        bash "$script" open-direct "$trust" "$temp/first" "$cutoff" "$volatile" direct-output "$@"
+    }
+    refuses trusted-checkpoint direct "$(printf '%064d' 0)" "$volatile/direct-keys/sops" "$volatile/direct-keys/openbao"
+    refuses identity-readback direct "$generation" "$volatile/direct-keys/openbao" "$volatile/direct-keys/sops"
+    cp -- "$volatile/direct-keys/openbao" "$volatile/direct-keys/unsafe-mode"
+    chmod 644 "$volatile/direct-keys/unsafe-mode"
+    refuses direct-identities direct "$generation" "$volatile/direct-keys/sops" "$volatile/direct-keys/unsafe-mode"
+    [[ ! -e "$volatile/direct-output" && ! -e "$temp/direct-aws-attempt" ]]
+    [[ $(direct "$generation" "$volatile/direct-keys/sops" "$volatile/direct-keys/openbao") == RECOVERY_CAPSULE=OPENED_VOLATILE ]]
+    [[ $(<"$volatile/direct-output/snapshot.sha256") == "$(digest "$temp/first/openbao.snap")" &&
+       $(<"$volatile/direct-output/root-token") == synthetic-root-token &&
+       ! -e "$temp/direct-aws-attempt" && -s "$volatile/direct-keys/openbao" ]]
+    refuses output-target direct "$generation" "$volatile/direct-keys/sops" "$volatile/direct-keys/openbao"
+    rm -rf -- "$volatile/direct-output" "$volatile/direct-keys"
   fi
   printf 'Isolated recovery credential handoff checks passed for %s.\n' "$expected_stage"
   bash "$root/scripts/tests/test-recovery-execute.sh" "$trust" "$temp/first" "$cutoff" "$media" "$generation" "$volatile" \
