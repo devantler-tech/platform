@@ -13,8 +13,8 @@ fail() {
 # tmpfs directory and a new ciphertext path. No predecessor proof leaves the Mac.
 [[ $# == 4 && "$4" == /* && ! -e "$4" && ! -L "$4" ]] || fail
 readonly output=$4
-# shellcheck source=scripts/agent-mail-custody-common.sh
-source "$(dirname "${BASH_SOURCE[0]}")/agent-mail-custody-common.sh"
+# shellcheck source=scripts/agent-mail-custody-common.shlib
+source "$(dirname "${BASH_SOURCE[0]}")/agent-mail-custody-common.shlib"
 agent_custody_start "$1" "$2" "$3"
 readonly recipient_file="$input/agent-rotation-recipient"
 agent_custody_read_approval "$input/agent-rotation-promotion.json"
