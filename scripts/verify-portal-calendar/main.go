@@ -54,6 +54,9 @@ var googleProjectionYAML string
 //go:embed icloud-projection.yaml
 var iCloudProjectionYAML string
 
+//go:embed icloud-acceptance-projection.yaml
+var iCloudAcceptanceProjectionYAML string
+
 //go:embed stalwart-projection.yaml
 var stalwartProjectionYAML string
 
@@ -80,8 +83,10 @@ func selectProviderCheck(provider string) (providerCheck, error) {
 	switch provider {
 	case "google":
 		return providerCheck{provider, googleRuntimeImage, googleProjectionYAML}, nil
-	case "icloud", iCloudAcceptanceProvider:
+	case "icloud":
 		return providerCheck{provider, iCloudRuntimeImage, iCloudProjectionYAML}, nil
+	case iCloudAcceptanceProvider:
+		return providerCheck{provider, iCloudRuntimeImage, iCloudAcceptanceProjectionYAML}, nil
 	case "stalwart":
 		return providerCheck{provider, stalwartRuntimeImage, stalwartProjectionYAML}, nil
 	case companyStripeProvider:

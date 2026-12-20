@@ -191,14 +191,28 @@ func testProbeResources(t *testing.T, provider string) {
 					if provider == iCloudAcceptanceProvider {
 						store, _, _ := unstructured.NestedString(obj.Object, "spec", "secretStoreRef", "name")
 						data, _, _ := unstructured.NestedSlice(obj.Object, "spec", "data")
-						wantData := []any{map[string]any{
-							"secretKey": "icloud-calendar.json",
-							"remoteRef": map[string]any{
-								"key": "apps/business-site/portal-calendar-icloud", "property": "verification-json",
+						wantData := []any{
+							map[string]any{
+								"secretKey": "enrollment",
+								"remoteRef": map[string]any{
+									"key": "apps/business-site/portal-calendar-icloud", "property": "verification-json",
+								},
 							},
-						}}
+							map[string]any{
+								"secretKey": "markers",
+								"remoteRef": map[string]any{
+									"key": "apps/business-site/portal-calendar-icloud", "property": "acceptance-markers-json",
+								},
+							},
+						}
 						if store != "business-site-icloud-calendar" || !reflect.DeepEqual(data, wantData) {
-							t.Error("acceptance must reuse the confined iCloud verification projection")
+							t.Error("acceptance must read enrollment and markers from the same confined iCloud record")
+						}
+						engine, _, _ := unstructured.NestedString(obj.Object, "spec", "target", "template", "engineVersion")
+						merge, _, _ := unstructured.NestedString(obj.Object, "spec", "target", "template", "mergePolicy")
+						files, _, _ := unstructured.NestedStringMap(obj.Object, "spec", "target", "template", "data")
+						if engine != "v2" || merge != "Replace" || len(files) != 1 || files["icloud-calendar.json"] == "" {
+							t.Error("acceptance must mount only the merged iCloud verification file")
 						}
 					}
 					obj.SetUID(fixtureESOUID)
