@@ -25,7 +25,7 @@ paths=(
   scripts/recovery-archive-aws.shlib
   scripts/{recovery-boot-mirror,recovery-capsule,recovery-execute}.sh
   scripts/{recovery-kubeconfig,recovery-local-storage,recovery-request,render-private-recovery-rbac}.sh
-  scripts/{render-recovery-ksail,restore-recovery-mail,run-private-recovery-workloads}.sh
+  scripts/{render-recovery-ksail,restore-recovery-mail,run-openbao-backup-sandbox,run-private-recovery-workloads}.sh
   scripts/{stage-recovery-flux,stage-recovery-images,stage-recovery-mail,stage-recovery-mirror,stage-recovery-openbao,verify-staged-recovery-mail}.sh
   scripts/verify-recovery-seed-disk.sh
   scripts/{recovery-archive,recovery-local-storage,recovery-source,validate-private-recovery-workloads}.jq
