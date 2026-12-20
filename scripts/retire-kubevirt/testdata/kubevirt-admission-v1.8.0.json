@@ -21,26 +21,16 @@
         "objectSelector": {},
         "resourceRules": [
           {
-            "apiGroups": [
-              ""
-            ],
-            "apiVersions": [
-              "*"
-            ],
-            "operations": [
-              "*"
-            ],
-            "resources": [
-              "nodes"
-            ],
+            "apiGroups": [""],
+            "apiVersions": ["*"],
+            "operations": ["*"],
+            "resources": ["nodes"],
             "scope": "*"
           }
         ]
       },
       "policyName": "kubevirt-node-restriction-policy",
-      "validationActions": [
-        "Deny"
-      ]
+      "validationActions": ["Deny"]
     }
   },
   {
@@ -72,18 +62,10 @@
         "objectSelector": {},
         "resourceRules": [
           {
-            "apiGroups": [
-              ""
-            ],
-            "apiVersions": [
-              "*"
-            ],
-            "operations": [
-              "UPDATE"
-            ],
-            "resources": [
-              "nodes"
-            ],
+            "apiGroups": [""],
+            "apiVersions": ["*"],
+            "operations": ["UPDATE"],
+            "resources": ["nodes"],
             "scope": "*"
           }
         ]
