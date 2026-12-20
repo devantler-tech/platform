@@ -8,9 +8,6 @@
   "flux": {
     "managerFilePatterns": ["/^k8s/.+\\.ya?ml$/"]
   },
-  "argocd": {
-    "managerFilePatterns": ["/^k8s/.+\\.yaml$/"]
-  },
   "kubernetes": {
     "managerFilePatterns": ["/^k8s/.+\\.ya?ml$/"]
   },

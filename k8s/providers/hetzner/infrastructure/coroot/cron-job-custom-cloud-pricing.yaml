@@ -36,7 +36,7 @@
 #
 # PROD-ONLY: the `platform` project (and real cloud spend) exist only on Hetzner;
 # the base CR has no `projects`, so local/CI carry only Coroot's auto `default`
-# project with no real cost to correct — exactly how the Slack wiring is split.
+# project with no real cost to correct — exactly how the alert wiring is split.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

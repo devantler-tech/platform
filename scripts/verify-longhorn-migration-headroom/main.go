@@ -56,7 +56,7 @@ type node struct {
 	} `json:"status"`
 }
 
-var migrationName = regexp.MustCompile(`^autoscale-longhorn-(v[12])-[0-9a-f]{16}$`)
+var migrationName = regexp.MustCompile(`^autoscale-longhorn-(v[12])-[0-9a-f]{1,16}$`)
 var controlPlaneName = regexp.MustCompile(`^prod-control-plane-[1-9][0-9]*$`)
 
 // qualify requires the complete migration roster and matching live identities,
