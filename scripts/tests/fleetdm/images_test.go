@@ -51,9 +51,45 @@ func TestPreparationUsesServerImage(t *testing.T) {
 		}
 		t.Skip("native Helm or kubectl is unavailable")
 	}
+	for _, mode := range []struct {
+		name        string
+		mysqlActive bool
+	}{
+		{name: "serving configuration"},
+		{name: "MySQL credential generation", mysqlActive: true},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			testPreparationUsesServerImage(t, helmbin, kubectlbin, mode.mysqlActive)
+		})
+	}
+}
+
+func testPreparationUsesServerImage(t *testing.T, helmbin, kubectlbin string, mysqlActive bool) {
+	t.Helper()
 	tree := filepath.Join("..", "..", "..", "k8s")
 	root := filepath.Join(tree, "bases", "infrastructure", "fleetdm")
 	production := filepath.Join(tree, "providers", "hetzner", "infrastructure")
+	if mysqlActive {
+		dir := t.TempDir()
+		component := filepath.Join(root, "components", "mysql-credential-generation")
+		overlay := struct {
+			APIVersion string `yaml:"apiVersion"`
+			Kind       string
+			Resources  []string
+			Components []string
+		}{
+			APIVersion: "kustomize.config.k8s.io/v1beta1",
+			Kind:       "Kustomization",
+			Resources:  []string{relativeOverlayPath(t, dir, production)},
+			Components: []string{relativeOverlayPath(t, dir, component)},
+		}
+		data, err := yaml.Marshal(overlay)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, filepath.Join(dir, "kustomization.yaml"), string(data), 0o600)
+		production = dir
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	manifest, err := exec.CommandContext(ctx, kubectlbin, "kustomize", production).Output()
@@ -62,6 +98,8 @@ func TestPreparationUsesServerImage(t *testing.T) {
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(manifest))
 	var fleetRelease []byte
+	var aclScript, credentialScript, mysqlCredentialScript string
+	var mysqlProjectionFound bool
 	for {
 		var resource struct {
 			Kind     string
@@ -82,6 +120,46 @@ func TestPreparationUsesServerImage(t *testing.T) {
 		switch resource.Kind {
 		case "HTTPRoute":
 			t.Fatal("Fleet must stay off the public Gateway during setup")
+		case "ExternalSecret":
+			if resource.Metadata.Name != "mysql" {
+				continue
+			}
+			mysqlProjectionFound = true
+			var projection struct {
+				Spec struct {
+					DataFrom []struct {
+						Extract struct{ Key string }
+					} `yaml:"dataFrom"`
+					Data []struct {
+						SecretKey string               `yaml:"secretKey"`
+						RemoteRef struct{ Key string } `yaml:"remoteRef"`
+					}
+				}
+			}
+			if err := document.Decode(&projection); err != nil {
+				t.Fatal(err)
+			}
+			from, legacy := projection.Spec.DataFrom, false
+			for _, mapping := range projection.Spec.Data {
+				legacy = legacy || (mapping.SecretKey == "mysql-password" && mapping.RemoteRef.Key == "apps/fleetdm/mysql")
+			}
+			if (mysqlActive && (len(from) != 1 || from[0].Extract.Key != "apps/fleetdm/mysql-client" || legacy)) ||
+				(!mysqlActive && (len(from) != 0 || !legacy)) {
+				t.Fatal("Fleet projected a MySQL application credential from the wrong source")
+			}
+		case "ConfigMap":
+			var config struct{ Data map[string]string }
+			if err := document.Decode(&config); err != nil {
+				t.Fatal(err)
+			}
+			switch resource.Metadata.Name {
+			case "fleetdm-valkey-acl":
+				aclScript = config.Data["reconcile.sh"]
+			case "fleetdm-cache-credential":
+				credentialScript = config.Data["credential.sh"]
+			case "fleetdm-mysql-credential":
+				mysqlCredentialScript = config.Data["credential.sh"]
+			}
 		case "HelmRelease":
 			if resource.Metadata.Name != "fleetdm" || fleetRelease != nil {
 				t.Fatal("expected one Fleet HelmRelease under production infrastructure")
@@ -92,8 +170,11 @@ func TestPreparationUsesServerImage(t *testing.T) {
 			}
 		}
 	}
-	if fleetRelease == nil {
+	if fleetRelease == nil || !mysqlProjectionFound {
 		t.Fatal("production infrastructure does not reconcile Fleet")
+	}
+	if aclScript == "" || credentialScript == "" || (mysqlCredentialScript != "") != mysqlActive {
+		t.Fatal("production infrastructure is missing Fleet credential scripts")
 	}
 	fleetRelease = bytes.ReplaceAll(fleetRelease, []byte("${domain}"), []byte("example.invalid"))
 	var release struct {
@@ -209,7 +290,7 @@ func TestPreparationUsesServerImage(t *testing.T) {
 			}
 			decoder = yaml.NewDecoder(bytes.NewReader(out))
 			var deployment []byte
-			var persistentMySQL, internalCache bool
+			var persistentMySQL, internalCache, valkeyDeployment bool
 			for {
 				var doc map[string]any
 				if err := decoder.Decode(&doc); err == io.EOF {
@@ -250,6 +331,10 @@ func TestPreparationUsesServerImage(t *testing.T) {
 					spec, _ := doc["spec"].(map[string]any)
 					internalCache = spec["type"] == "ClusterIP"
 				}
+				if doc["kind"] == "Deployment" && metadata["name"] == "fleetdm-valkey" {
+					assertValkeyACLRecovery(t, doc, aclScript)
+					valkeyDeployment = true
+				}
 				if doc["kind"] == "Deployment" && metadata["name"] == "fleet" {
 					if deployment != nil {
 						t.Fatal("multiple Fleet Deployments rendered")
@@ -260,7 +345,7 @@ func TestPreparationUsesServerImage(t *testing.T) {
 					}
 				}
 			}
-			if !persistentMySQL || !internalCache {
+			if !persistentMySQL || !internalCache || !valkeyDeployment {
 				t.Fatal("Fleet needs its Longhorn V2 MySQL volume on baseline workers and an internal Valkey service")
 			}
 			if deployment == nil {
@@ -268,20 +353,29 @@ func TestPreparationUsesServerImage(t *testing.T) {
 			}
 			var result struct {
 				Spec struct {
+					Strategy struct {
+						Type          string
+						RollingUpdate struct {
+							MaxSurge       int `yaml:"maxSurge"`
+							MaxUnavailable int `yaml:"maxUnavailable"`
+						} `yaml:"rollingUpdate"`
+					}
 					Template struct {
 						Metadata struct{ Labels map[string]string }
 						Spec     struct {
-							Containers     []struct{ Name, Image string }
-							InitContainers []struct {
-								Name, Image string
-								Command     []string
-							} `yaml:"initContainers"`
+							Containers     []renderedContainer
+							InitContainers []renderedContainer `yaml:"initContainers"`
+							Volumes        []renderedCredentialVolume
 						}
 					}
 				}
 			}
 			if err := yaml.Unmarshal(deployment, &result); err != nil {
 				t.Fatal(err)
+			}
+			if mysqlActive && (result.Spec.Strategy.Type != "RollingUpdate" || result.Spec.Strategy.RollingUpdate.MaxSurge != 1 ||
+				result.Spec.Strategy.RollingUpdate.MaxUnavailable != 0) {
+				t.Fatal("Fleet must keep the previous replica available while the new credential starts")
 			}
 			for key, value := range budget.Spec.Selector.MatchLabels {
 				actual, exists := result.Spec.Template.Metadata.Labels[key]
@@ -290,21 +384,30 @@ func TestPreparationUsesServerImage(t *testing.T) {
 				}
 			}
 			var server, preparation string
+			var running, capture, databaseInit renderedContainer
 			for _, container := range result.Spec.Template.Spec.Containers {
 				if container.Name == "fleet" {
 					server = container.Image
+					running = container
 				}
 			}
 			for _, container := range result.Spec.Template.Spec.InitContainers {
+				if container.Name == "fleet-cache-credential-init" {
+					capture = container
+				}
 				if container.Name == "fleet-db-init" {
 					preparation = container.Image
-					if strings.Join(container.Command, " ") != "fleet prepare db" {
-						t.Fatal("database preparation command changed")
-					}
+					databaseInit = container
 				}
 			}
 			if server == "" || preparation == "" || server != preparation {
 				t.Fatalf("migration/server release mismatch: preparation=%q server=%q", preparation, server)
+			}
+			assertFleetCacheGeneration(t, running, capture, credentialScript, mysqlActive)
+			if mysqlActive {
+				assertFleetMySQLGeneration(t, running, databaseInit, result.Spec.Template.Spec.InitContainers, result.Spec.Template.Spec.Volumes, mysqlCredentialScript)
+			} else if strings.Join(databaseInit.Command, " ") != "fleet prepare db" {
+				t.Fatal("latent MySQL cutover must preserve the serving preparation command")
 			}
 			for _, image := range chartFleetImages {
 				if image != server {
@@ -313,4 +416,17 @@ func TestPreparationUsesServerImage(t *testing.T) {
 			}
 		})
 	}
+}
+
+func relativeOverlayPath(t *testing.T, dir, path string) string {
+	t.Helper()
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(dir, absolute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return relative
 }
