@@ -312,6 +312,7 @@ func TestDriftCheckKeyUsesOneNamespacedStore(t *testing.T) {
 // dropped deny, is a failure.
 func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	const oidcEgress = "private-mail-oidc-egress"
+	const rotationIsolation = "agent-mail-rotation-isolated"
 	objects := render(t, productionInfrastructure)
 	policies := map[string]map[string]any{}
 	for _, item := range objects {
@@ -320,9 +321,16 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 			policies[stringField(t, metadata, "name")] = mapping(t, item["spec"])
 		}
 	}
-	if len(policies) != 4 || policies["private-mail"] == nil || policies[driftCheck] == nil ||
-		policies[oidcEgress] == nil || policies["private-mail-dex-relay"] == nil {
-		t.Fatalf("the mail namespace needs the server, drift check, Dex egress and Dex relay policies, got %d", len(policies))
+	if len(policies) != 5 || policies["private-mail"] == nil || policies[driftCheck] == nil ||
+		policies[oidcEgress] == nil || policies["private-mail-dex-relay"] == nil || policies[rotationIsolation] == nil {
+		t.Fatalf("the mail namespace needs the server, drift check, Dex egress, Dex relay and rotation isolation policies, got %d", len(policies))
+	}
+	if want := map[string]any{
+		"endpointSelector": map[string]any{"matchLabels": map[string]any{"platform.devantler.tech/agent-mail-rotation-job": "true"}},
+		"ingressDeny":      []any{map[string]any{"fromEntities": []any{"all"}}},
+		"egressDeny":       []any{map[string]any{"toEntities": []any{"all"}}},
+	}; !reflect.DeepEqual(policies[rotationIsolation], want) {
+		t.Fatal("only the temporary credential rotation workers must be isolated from the network")
 	}
 
 	tcp := func(ports ...string) any {
