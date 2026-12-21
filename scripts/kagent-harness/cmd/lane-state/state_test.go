@@ -499,6 +499,7 @@ type testStore struct {
 	locked                 bool
 	endless                bool
 	failWrite              bool
+	partialWriteBytes      int64
 	afterSavedBeforeUnlock func()
 	// timeouts lists the Timeout of each LOCK the store accepts, in order.
 	timeouts []string
@@ -583,6 +584,14 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if s.failWrite {
+			if s.partialWriteBytes > 0 {
+				data, err := io.ReadAll(io.LimitReader(r.Body, s.partialWriteBytes))
+				if err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				s.archive = data
+			}
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}

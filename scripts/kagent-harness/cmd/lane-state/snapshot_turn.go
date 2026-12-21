@@ -100,8 +100,9 @@ func (s *stateStore) restoreSnapshot(ctx context.Context, target string, notice 
 	return s.restore(ctx, target)
 }
 
-// finishSnapshot is called only after a successful turn. The supplied recovery
-// sink must durably retain the private candidate on a commit failure.
+// finishSnapshot is called only after a successful turn. The recovery sink
+// retains the reconciled archive when available, or this turn's own archive
+// if the commit failed before reconciliation completed.
 func (s *stateStore) finishSnapshot(ctx context.Context, turn roleSnapshot, notice io.Writer, retain func(string) error) error {
 	if retain == nil {
 		return errors.New("private archive recovery is required")
@@ -112,23 +113,27 @@ func (s *stateStore) finishSnapshot(ctx context.Context, turn roleSnapshot, noti
 	if err != nil || updated == turn.digest {
 		return err
 	}
-	if err := s.commitSnapshot(ctx, turn, scratch, notice); err != nil {
-		if retainErr := retain(candidate); retainErr != nil {
-			return errors.Join(err, errPrivateRetention, retainErr)
-		}
-		return err
+	recoveryArchive, err := s.commitSnapshot(ctx, turn, scratch, notice)
+	if err == nil {
+		return nil
 	}
-	return nil
+	if recoveryArchive == "" {
+		recoveryArchive = candidate
+	}
+	if retainErr := retain(recoveryArchive); retainErr != nil {
+		return errors.Join(err, errPrivateRetention, retainErr)
+	}
+	return err
 }
 
-func (s *stateStore) commitSnapshot(ctx context.Context, turn roleSnapshot, scratch string, notice io.Writer) (err error) {
+func (s *stateStore) commitSnapshot(ctx context.Context, turn roleSnapshot, scratch string, notice io.Writer) (_ string, err error) {
 	latest := filepath.Join(scratch, "latest")
 	if err := os.Mkdir(latest, 0700); err != nil {
-		return err
+		return "", err
 	}
 	lease, err := s.acquire(ctx, notice)
 	if err != nil {
-		return err
+		return "", err
 	}
 	release := true
 	defer func() {
@@ -137,21 +142,21 @@ func (s *stateStore) commitSnapshot(ctx context.Context, turn roleSnapshot, scra
 		}
 	}()
 	if err := s.restore(ctx, latest); err != nil {
-		return err
+		return "", err
 	}
 	archive := filepath.Join(scratch, "commit.tar")
 	if err := writeReconciledArchive(turn.baseline, turn.working, latest, archive); err != nil {
-		return fmt.Errorf("reconcile private archive: %w", err)
+		return "", fmt.Errorf("reconcile private archive: %w", err)
 	}
 	// Withhold UNLOCK if the operation could have raised the indefinite write
 	// fence but did not confirm the whole archive was saved.
 	release = false
 	if _, err := lease.refresh(ctx, "Infinite"); err != nil {
-		return fmt.Errorf("fence state save: %w", err)
+		return archive, fmt.Errorf("fence state save: %w", err)
 	}
 	if err := lease.save(ctx, archive); err != nil {
-		return fmt.Errorf("save state: %w", err)
+		return archive, fmt.Errorf("save state: %w", err)
 	}
 	release = true
-	return nil
+	return archive, nil
 }

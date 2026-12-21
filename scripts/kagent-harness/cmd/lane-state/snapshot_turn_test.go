@@ -139,6 +139,56 @@ func TestSnapshotFailedUploadKeepsFence(t *testing.T) {
 	}
 }
 
+func TestSnapshotPartialUploadRetainsBothTurns(t *testing.T) {
+	fixture := newTestStore(t)
+	store, err := newStore(fixture.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	first, second := testSnapshot(t, store), testSnapshot(t, store)
+	testNote(t, first, "first.md", "saved by the first turn")
+	testNote(t, second, "second.md", "updated by the second turn")
+	if err := store.finishSnapshot(ctx, first, io.Discard, func(string) error {
+		return os.ErrInvalid
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	const partialBytes = 32
+	fixture.mu.Lock()
+	fixture.failWrite = true
+	fixture.partialWriteBytes = partialBytes
+	fixture.mu.Unlock()
+
+	recovered := t.TempDir()
+	err = store.finishSnapshot(ctx, second, io.Discard, func(archive string) error {
+		raw, err := os.ReadFile(archive)
+		if err != nil {
+			return err
+		}
+		return restoreArchive(recovered, bytes.NewReader(raw))
+	})
+	if err == nil || !strings.Contains(err.Error(), "save state") || errors.Is(err, errPrivateRetention) {
+		t.Fatalf("want a failed canonical upload and successful recovery, got %v", err)
+	}
+	fixture.mu.Lock()
+	partial, fenced := len(fixture.archive), fixture.locked && fixture.endless
+	fixture.mu.Unlock()
+	if partial != partialBytes || !fenced {
+		t.Fatalf("canonical archive length = %d and fenced = %v after partial upload", partial, fenced)
+	}
+	for name, want := range map[string]string{
+		"first.md":  "saved by the first turn",
+		"second.md": "updated by the second turn",
+	} {
+		got, err := os.ReadFile(filepath.Join(recovered, name))
+		if err != nil || string(got) != want {
+			t.Errorf("recovered %s = %q, %v; want %q", name, got, err, want)
+		}
+	}
+}
+
 func TestHarnessTurnsOverlapAndPublishAfterSave(t *testing.T) {
 	shortLeaseWait(t, time.Second)
 	fixture := newTestStore(t)
