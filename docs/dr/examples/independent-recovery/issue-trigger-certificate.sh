@@ -10,10 +10,10 @@ refuse() {
   exit 1
 }
 
-[[ $# == 4 || ( $# == 5 && "$5" == --publish-public ) ]] || refuse usage
+[[ $# == 4 || ($# == 5 && "$5" == --publish-public) ]] || refuse usage
 issuer=$1 caller=$2 enrollment=$3 output=$4
 directory_mode=700 certificate_mode=600
-if (( $# == 5 )); then
+if (($# == 5)); then
   directory_mode=755 certificate_mode=644
 fi
 [[ -S "${SSH_AUTH_SOCK:-}" ]] || refuse signer
