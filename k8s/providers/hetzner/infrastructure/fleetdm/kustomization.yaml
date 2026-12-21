@@ -16,7 +16,7 @@ patches:
         value:
           - key: io.cilium.k8s.policy.serviceaccount
             operator: NotIn
-            values: [fleetdm-mysql-client-seed]
+            values: [fleetdm-mysql-client-seed, fleetdm-valkey-rotator]
   - target:
       group: helm.toolkit.fluxcd.io
       version: v2

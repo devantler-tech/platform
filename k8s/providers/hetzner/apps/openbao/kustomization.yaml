@@ -23,6 +23,7 @@ resources:
   - policy-portal-stalwart-calendar-seed.yaml
   - policy-app-customer-identity-readonly.yaml
   - policy-app-fleetdm-readonly.yaml
+  - policy-fleetdm-mysql-client-seed.yaml
   - policy-app-kagent-readonly.yaml
   - policy-app-umami-db-readonly.yaml
   - policy-app-umami-readonly.yaml
@@ -30,7 +31,6 @@ resources:
   - policy-app-wedding-readonly.yaml
   - policy-app-world-at-ruin.yaml
   - policy-business-site-smtp-seed.yaml
-  - policy-fleetdm-mysql-client-seed.yaml
   - policy-infra-github-upstream-readonly.yaml
   - policy-umami-db-rotator.yaml
   - policy-vault-admin.yaml
@@ -46,11 +46,11 @@ resources:
   - auth-backend-role-business-site-stalwart-calendar.yaml
   - auth-backend-role-portal-stalwart-calendar-seed.yaml
   - auth-backend-role-business-site.yaml
-  - auth-backend-role-fleetdm-mysql-client-seed.yaml
   - auth-backend-role-github-upstream.yaml
   - auth-backend-role-umami-db-rotated.yaml
   - auth-backend-role-umami-db-rotator.yaml
   - auth-backend-role-wedding-app.yaml
+  - auth-backend-role-fleetdm-mysql-client-seed.yaml
   # The Database secrets engine that rotates Umami's PostgreSQL logins: its
   # mount, the connection with the administrator password it uses, and the
   # three static roles. Each is also granted, by path, in the Job's
