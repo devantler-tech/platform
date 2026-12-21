@@ -18,6 +18,7 @@ kit=platform-recovery-kit
 paths=(
   docs/dr/{crypto-custody,independent-recovery,openbao,runbook,velero-cnpg}.md
   docs/dr/examples/independent-recovery/{agent-session.sh,agent-ssh.conf,agent-sshd.conf,platform-recovery.socket,platform-recovery@.service}
+  docs/dr/examples/independent-recovery/platform-recovery-freshness.{service,timer}
   docs/dr/examples/independent-recovery/{issue-trigger-certificate.sh,platform-recovery-issuer.service,platform-recovery-issuer.timer,request-recovery.sh}
   docs/dr/examples/independent-recovery/{runner-sysusers.conf,runner-tmpfiles.conf}
   docs/dr/examples/independent-recovery/{recovery-gateway.nft,registry-reader.yaml,registry-writer.yaml,runner-imds.nft,runner-session.sh}
@@ -120,6 +121,7 @@ if [[ "$1" == host-files ]]; then
   install -m 644 -- "$examples"/{agent-session.sh,agent-sshd.conf,runner-imds.nft,runner-session.sh} \
     "$host/etc/platform-recovery/"
   install -m 644 -- "$examples"/{platform-recovery.socket,platform-recovery@.service} "$host/etc/systemd/system/"
+  install -m 644 -- "$examples"/platform-recovery-freshness.{service,timer} "$host/etc/systemd/system/"
   install -m 644 -- "$examples/runner-sysusers.conf" "$host/etc/sysusers.d/platform-recovery.conf"
   install -m 644 -- "$examples/runner-tmpfiles.conf" "$host/etc/tmpfiles.d/platform-recovery.conf"
   tree=$host

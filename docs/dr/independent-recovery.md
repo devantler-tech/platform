@@ -206,6 +206,9 @@ install -o root -g root -m 0644 -- \
   "$NEW_HOST_LAYOUT/etc/systemd/system/platform-recovery.socket" \
   "$NEW_HOST_LAYOUT/etc/systemd/system/platform-recovery@.service" /etc/systemd/system/
 install -o root -g root -m 0644 -- \
+  "$NEW_HOST_LAYOUT/etc/systemd/system/platform-recovery-freshness.service" \
+  "$NEW_HOST_LAYOUT/etc/systemd/system/platform-recovery-freshness.timer" /etc/systemd/system/
+install -o root -g root -m 0644 -- \
   "$NEW_HOST_LAYOUT/etc/sysusers.d/platform-recovery.conf" /etc/sysusers.d/platform-recovery.conf
 install -o root -g root -m 0644 -- \
   "$NEW_HOST_LAYOUT/etc/tmpfiles.d/platform-recovery.conf" /etc/tmpfiles.d/platform-recovery.conf
@@ -1144,6 +1147,38 @@ operator can detect that the next generation is overdue. A bad signature,
 changed record or future backup time refuses assessment. The check reads no
 backup payloads and makes no provider calls. Use the full preflight and
 provider rehearsal to verify that the stored bytes are recoverable.
+
+On the independent runner, the kit's optional `platform-recovery-freshness.timer`
+runs the same check every 15 minutes, in UTC. Give the worker access to a
+local mode-`0700` directory that it owns. This can be the retained candidate or
+a directory containing only `generation.json`, `generation.sig`,
+`platform-artifacts.json`, `openbao-lock-list.json`, `mail-backup.json` and
+`mail-volume.json` from that exact generation. The check uses the existing
+approved `/var/lib/platform-recovery/incident/trust` directory. Put only the
+candidate path and accepted checkpoint digest in the root-owned
+`/etc/platform-recovery/freshness.env` file.
+
+```ini
+RECOVERY_FRESHNESS_CANDIDATE=/var/lib/platform-recovery/freshness/generation
+RECOVERY_FRESHNESS_SHA256=<accepted-manifest-sha256>
+```
+
+Install the file for the approved generation, then start the service once and
+inspect its journal before enabling the timer. Refresh the metadata and the
+pinned digest when the checkpoint approver advances the generation. The
+service has a private network namespace, a read-only filesystem view, and no
+access to the runner's credential directory. A missing, stale or
+unauthenticated generation fails the service. Check the service result and
+the age of its last successful run from monitoring that survives Platform
+loss. The timer writes to the host journal. Wire alert delivery through the
+approved independent monitoring path before relying on it.
+
+```sh
+systemctl daemon-reload
+systemctl start platform-recovery-freshness.service
+journalctl -u platform-recovery-freshness.service -n 10 --no-pager
+systemctl enable --now platform-recovery-freshness.timer
+```
 
 ### Collect the native backups
 
