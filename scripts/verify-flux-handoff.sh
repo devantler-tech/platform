@@ -10,6 +10,8 @@ fi
 
 phase="$1"
 snapshot="$2"
+readonly testkube_id='testkube_testkube_helm.toolkit.fluxcd.io_HelmRelease'
+readonly testkube_rollback_owner=infrastructure-operations
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
@@ -20,6 +22,51 @@ metadata+='{{with .metadata.annotations}}{{index . "kustomize.toolkit.fluxcd.io/
 
 live_metadata() {
   kubectl --context admin@prod --request-timeout=10s "$@" -o "go-template=${metadata}"
+}
+
+read_object_metadata() {
+  local version="$1" kind="$2" namespace="$3" name="$4" allow_missing="${5:-false}" resource
+  local -a args
+  resource="$(printf '%s' "${kind}" | tr '[:upper:]' '[:lower:]')" || return 1
+  if [[ "${version}" == */* ]]; then
+    resource+=".${version%/*}"
+  fi
+  args=(get "${resource}" "${name}")
+  if [[ "${namespace}" != "-" ]]; then
+    args+=(--namespace "${namespace}")
+  fi
+  if [[ "${allow_missing}" == true ]]; then
+    args+=(--ignore-not-found)
+  fi
+  live_metadata "${args[@]}"
+}
+
+wait_for_metadata_reads() {
+  local pid status=0
+  for pid in "$@"; do
+    wait "${pid}" || status=1
+  done
+  return "${status}"
+}
+
+read_settled_object_metadata() {
+  local version kind namespace name index=0
+  local -a workers=()
+  # A settled cohort needs one named read per object. Limit each cohort to
+  # two concurrent reads and join both even if one fails. Before publication,
+  # the live read, inventory check, and live re-read keep their original order.
+  while IFS=$'\t' read -r version kind namespace name _; do
+    index=$((index + 1))
+    read_object_metadata "${version}" "${kind}" "${namespace}" "${name}" >"${work}/metadata-${index}" &
+    workers+=("$!")
+    if ((${#workers[@]} == 2)); then
+      wait_for_metadata_reads "${workers[@]}"
+      workers=()
+    fi
+  done <"${work}/objects"
+  if ((${#workers[@]} > 0)); then
+    wait_for_metadata_reads "${workers[@]}"
+  fi
 }
 
 capture_inventories() {
@@ -330,6 +377,7 @@ case "${3:-agents}" in
 esac
 
 for cohort in "${cohorts[@]}"; do
+  rollback_owner=''
   case "${cohort}" in
     kagent-crds)
       source=k8s/bases/infrastructure/controllers/kagent
@@ -360,6 +408,11 @@ for cohort in "${cohorts[@]}"; do
       source=k8s/providers/hetzner/infrastructure/testkube/runtime
       stage=infrastructure-services
       previous_owner=apps
+      # The deploy action verifies this checkout against signed main before
+      # supplying the recovery source to the handoff checks.
+      if [[ "${RECOVERY_SOURCE_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+        rollback_owner="${testkube_rollback_owner}"
+      fi
       ;;
   esac
   if [[ "${phase}" == after-reconcile && "${cohort}" != substrate-crds ]]; then
@@ -376,12 +429,23 @@ for cohort in "${cohorts[@]}"; do
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" \
       --for="jsonpath={.status.lastAppliedRevision}=${revision}" --timeout=5m
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" --for=condition=Ready --timeout=5m
-    if [[ "${cohort}" == testkube ]] && grep -q $'\tinfrastructure-operations$' "${snapshot}"; then
-      # On rollback, the operations stage may still be recording independent
-      # health checks. Wait for it to drop the Testkube entry from its inventory.
+    if [[ "${cohort}" == testkube && -s "${snapshot}" ]] &&
+      awk -F '\t' -v owner="${testkube_rollback_owner}" '
+        $1 ~ /^helm\.toolkit\.fluxcd\.io\// && $2 == "HelmRelease" && $3 == "testkube/testkube" && $5 == owner {found=1}
+        END {exit !found}
+      ' "${snapshot}"; then
+      if [[ -z "${rollback_owner}" ]]; then
+        printf 'The Testkube rollback requires a verified recovery source\n' >&2
+        exit 1
+      fi
+      # Operations can still be assessing its independent health checks.
+      # Only its inventory release is needed for the Testkube handback.
       deadline=$((SECONDS + 1200))
-      until kubectl --context admin@prod --request-timeout=10s -n flux-system get kustomization infrastructure-operations -o json |
-        jq -e 'all(.status.inventory.entries[]?; .id != "testkube_testkube_helm.toolkit.fluxcd.io_HelmRelease")' >/dev/null; do
+      until kubectl --context admin@prod --request-timeout=10s -n flux-system get "kustomization/${rollback_owner}" -o json |
+        jq -e --arg owner "${rollback_owner}" --arg id "${testkube_id}" '
+          .metadata.name == $owner and .metadata.deletionTimestamp == null and
+          (.status.inventory.entries | type == "array") and all(.status.inventory.entries[]; .id != $id)
+        ' >/dev/null; do
         if ((SECONDS >= deadline)); then
           printf 'Infrastructure operations did not relinquish Testkube on rollback\n' >&2
           exit 1
@@ -412,6 +476,10 @@ for cohort in "${cohorts[@]}"; do
     exit 1
   }
 
+  if [[ "${phase}" == after-reconcile ]]; then
+    read_settled_object_metadata
+  fi
+  index=0
   while IFS=$'\t' read -r version kind namespace name desired_protection; do
     case "${cohort}" in
       kagent-crds | substrate-crds)
@@ -425,15 +493,9 @@ for cohort in "${cohorts[@]}"; do
         fi
         ;;
     esac
-    resource="$(printf '%s' "${kind}" | tr '[:upper:]' '[:lower:]')"
     group=''
     if [[ "${version}" == */* ]]; then
       group="${version%/*}"
-      resource+=".${group}"
-    fi
-    args=(get "${resource}" "${name}")
-    if [[ "${namespace}" != "-" ]]; then
-      args+=(--namespace "${namespace}")
     fi
     inventory_id="${namespace/#-/}_${name}_${group}_${kind}"
     copied_sign_in=false
@@ -446,10 +508,12 @@ for cohort in "${cohorts[@]}"; do
     if [[ "${cohort}" == agents && "${copied_sign_in}" == false ]] || [[ "${cohort}" == infrastructure-tenants ]]; then
       may_be_new=true
     fi
-    if [[ "${phase}" == before-publish && "${may_be_new}" == true ]]; then
-      args+=(--ignore-not-found)
+    if [[ "${phase}" == before-publish ]]; then
+      result="$(read_object_metadata "${version}" "${kind}" "${namespace}" "${name}" "${may_be_new}")"
+    else
+      index=$((index + 1))
+      result="$(<"${work}/metadata-${index}")"
     fi
-    result="$(live_metadata "${args[@]}")"
     if [[ -z "${result}" && "${phase}" == before-publish && "${may_be_new}" == true ]]; then
       owners="$(inventory_owners "${inventory_id}")"
       if [[ -n "${owners}" ]]; then
@@ -459,7 +523,7 @@ for cohort in "${cohorts[@]}"; do
       # Flux saves the conditions of a running health check before the inventory it
       # applied, so an inventory read between those writes is the previous one.
       # The apply came first, so a live read after the inventory read shows it.
-      reread="$(live_metadata "${args[@]}")"
+      reread="$(read_object_metadata "${version}" "${kind}" "${namespace}" "${name}" "${may_be_new}")"
       if [[ -n "${reread}" ]]; then
         printf 'Object %s %s/%s appeared while its owner was verified\n' "${kind}" "${namespace}" "${name}" >&2
         exit 1
@@ -474,8 +538,8 @@ for cohort in "${cohorts[@]}"; do
       exit 1
     fi
     permitted_previous="${previous_owner}"
-    if [[ "${cohort}" == testkube && "${phase}" == before-publish && "${owner}" == infrastructure-operations ]]; then
-      permitted_previous=infrastructure-operations
+    if [[ -n "${rollback_owner}" && "${inventory_id}" == "${testkube_id}" && "${owner}" == "${rollback_owner}" ]]; then
+      permitted_previous="${rollback_owner}"
     fi
     if [[ "${phase}" == before-publish && "${copied_sign_in}" == true &&
       "${owner_namespace}" == '<no value>' && "${owner}" == '<no value>' ]]; then
@@ -497,7 +561,7 @@ for cohort in "${cohorts[@]}"; do
       owners="$(inventory_owners "${inventory_id}" "${allow_apps_health_failure}")"
       # As above: an object a layer applied after the first live read must not
       # pass on an inventory read before that layer saved its new inventory.
-      reread="$(live_metadata "${args[@]}")"
+      reread="$(read_object_metadata "${version}" "${kind}" "${namespace}" "${name}" "${may_be_new}")"
       if [[ "${reread}" != "${result}" ]]; then
         printf 'The Flux owner changed while it was verified for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
         exit 1

@@ -8,7 +8,7 @@ guard="if [[ -n \"\${RECOVERY_SOURCE_SHA}\" ]]; then
   bash scripts/verify-prod-recovery-source.sh \"\${RECOVERY_SOURCE_SHA}\"
 fi"
 violation() {
-  local root="$1" deploy publisher ci cd dr promote first create ci_runs
+  local root="$1" deploy publisher ci cd cd_json dr promote first create ci_runs
   deploy="$root/.github/actions/deploy-prod/action.yml"
   publisher="$root/.github/actions/deploy-prod/publish-platform-manifests/action.yml"
   ci="$root/.github/workflows/ci.yaml"
@@ -40,6 +40,14 @@ violation() {
     echo reader-token
     return
   }
+  [[ "$(yq -r '.runs.steps[] | select(.id == "verify_flux_handoff_protection") | .env.RECOVERY_SOURCE_SHA' "$deploy")" == "\${{ inputs.recovery-source-sha }}" ]] || {
+    echo handoff-before-binding
+    return
+  }
+  [[ "$(yq -r '.runs.steps[] | select(.run == "bash scripts/verify-flux-handoff-phase.sh after-reconcile") | .env.RECOVERY_SOURCE_SHA' "$deploy")" == "\${{ inputs.recovery-source-sha }}" ]] || {
+    echo handoff-after-binding
+    return
+  }
   [[ "$(yq -r '.runs.steps[] | select(.id == "publish_platform_manifest") | .with.recovery-source-sha' "$deploy")" == "\${{ inputs.recovery-source-sha }}" ]] || {
     echo publisher-binding
     return
@@ -54,6 +62,22 @@ violation() {
   }
   [[ "$(yq -r '.jobs.deploy-prod.steps[] | select(.uses == "./.github/actions/deploy-prod") | .with.recovery-source-sha' "$cd")" == "\${{ github.sha }}" ]] || {
     echo manual-binding
+    return
+  }
+  cd_json="$(yq -o=json '.' "$cd")"
+  jq -e '.concurrency == {group: "prod-deploy-dispatch", "cancel-in-progress": false, queue: "max"}' <<<"$cd_json" >/dev/null || {
+    echo manual-dispatch-queue
+    return
+  }
+  jq -e '.jobs["deploy-prod"].concurrency == {group: "prod-deploy", "cancel-in-progress": false, queue: "max"}' <<<"$cd_json" >/dev/null || {
+    echo manual-deploy-lock
+    return
+  }
+  jq -e '
+    all(.jobs | to_entries[] | select(.key != "deploy-prod");
+      (.value.concurrency | if type == "object" then .group else . end) != "prod-deploy")
+  ' <<<"$cd_json" >/dev/null || {
+    echo manual-preflight-lock
     return
   }
   [[ "$(yq -r '.jobs.rebuild.steps[] | select(.id == "publish_platform_manifest") | .with.recovery-source-sha' "$dr")" == "\${{ github.sha }}" ]] || {
@@ -132,9 +156,16 @@ ablate deploy-first-gate .github/actions/deploy-prod/action.yml 'del(.runs.steps
 ablate speculative-default .github/actions/deploy-prod/action.yml '.inputs.recovery-source-sha.default = "main"'
 ablate deploy-unconditional .github/actions/deploy-prod/action.yml '.runs.steps[0].continue-on-error = true'
 ablate reader-token .github/actions/deploy-prod/action.yml '.runs.steps[0].env.GH_TOKEN = "wrong"'
+ablate handoff-before-binding .github/actions/deploy-prod/action.yml 'del(.runs.steps[] | select(.id == "verify_flux_handoff_protection") | .env.RECOVERY_SOURCE_SHA)'
+ablate handoff-after-binding .github/actions/deploy-prod/action.yml 'del(.runs.steps[] | select(.run == "bash scripts/verify-flux-handoff-phase.sh after-reconcile") | .env.RECOVERY_SOURCE_SHA)'
 ablate publisher-binding .github/actions/deploy-prod/action.yml 'del(.runs.steps[] | select(.id == "publish_platform_manifest") | .with.recovery-source-sha)'
 ablate heal-binding .github/workflows/ci.yaml 'del(.jobs.heal-prod-on-failure.steps[] | select(.uses == "./.github/actions/deploy-prod") | .with.recovery-source-sha)'
 ablate manual-binding .github/workflows/cd.yaml 'del(.jobs.deploy-prod.steps[] | select(.uses == "./.github/actions/deploy-prod") | .with.recovery-source-sha)'
+ablate manual-dispatch-queue .github/workflows/cd.yaml '.concurrency.group = "prod-deploy"'
+ablate manual-dispatch-queue .github/workflows/cd.yaml '.concurrency.queue = "single"'
+ablate manual-deploy-lock .github/workflows/cd.yaml 'del(.jobs.deploy-prod.concurrency)'
+ablate manual-deploy-lock .github/workflows/cd.yaml '.jobs.deploy-prod.concurrency.queue = "single"'
+ablate manual-preflight-lock .github/workflows/cd.yaml '.jobs.validate-rgd-templates.concurrency = "prod-deploy"'
 ablate rebuild-binding .github/workflows/dr-rebuild.yaml 'del(.jobs.rebuild.steps[] | select(.id == "publish_platform_manifest") | .with.recovery-source-sha)'
 ablate rebuild-reader .github/workflows/dr-rebuild.yaml '(.jobs.rebuild.steps[] | select(.id == "verify_recovery_source") | .env.GH_TOKEN) = "wrong"'
 ablate rebuild-unconditional .github/workflows/dr-rebuild.yaml '(.jobs.rebuild.steps[] | select(.id == "verify_recovery_source") | .if) = "false"'
