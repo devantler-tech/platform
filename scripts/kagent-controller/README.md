@@ -16,6 +16,13 @@ history. The recovery window uses the runtime reservation time. Pending
 executions still get a dispatch attempt within their configured execution
 deadline, and accepted tasks keep that deadline.
 
+A run that passes its deadline is asked to cancel for ten more minutes, so a
+healthy run can stop and save its results. If its task is still active after
+that, or cancellation keeps failing, the scheduler deletes the session with
+force, which ends the turn and frees the worker, and records the execution as
+timed out. Runs that finished, or that wait for input, are recorded as before
+and keep their session.
+
 The publisher tests the patch, replaces the controller binary in the pinned
 upstream runtime image, and signs the verified image digest from `main`.
 Deploy the reviewed digest together with the matching kagent Helm chart after

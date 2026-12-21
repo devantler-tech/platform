@@ -60,7 +60,6 @@ cluster state are outside this view.
 
 Use the tool that owns reconciliation when comparing desired state with a live
 cluster. Platform uses [`flux diff kustomization`](https://fluxcd.io/flux/cmd/flux_diff_kustomization/).
-For Argo CD workloads, use [`argocd app diff`](https://github.com/argoproj/argo-cd/blob/v3.6.6/docs/user-guide/commands/argocd_app_diff.md).
 For rendered Kubernetes manifests, [`kubectl diff`](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/)
 shows what an apply would change. Continue to use the KSail validation commands
 above for schema checks.
@@ -196,42 +195,35 @@ guard above rather than by a ledger approval.
 
 ## Go checks
 
-The required `validate-go-regressions` job in [`.github/workflows/ci.yaml`](../.github/workflows/ci.yaml) checks
-every tracked module once with `bash scripts/check-go-modules-tidy.sh`. Its offline controls are `bash
-scripts/tests/test-go-modules-tidy.sh`. The guard leaves module files unchanged and names the module needing `go
-mod tidy`; it also refuses failed or empty discovery. The organization's required Go workflow
-(`validate-go-project.yaml` in devantler-tech/.github) applies whenever GitHub detects this repository's
-language as Go, and Go and Shell are within a few kilobytes of each other, so enrolment can flip with any
-change. Keep the repository passing that workflow whichever language is detected: its golangci-lint, dead-code,
-test, race-coverage and whole-repository MegaLinter jobs (#5852). The `validate-go-project` job in `ci.yaml`
-calls the same workflow read-only on every same-repository pull request, and `CI - Required Checks` requires its
-success, so a regression cannot merge while the organization rule is not selecting this repository. MegaLinter's
-scope and dispositions live in [`.mega-linter.yml`](../.mega-linter.yml).
+The required `validate-go-regressions` job in [`.github/workflows/ci.yaml`](../.github/workflows/ci.yaml) checks every
+tracked module with `bash scripts/check-go-modules-tidy.sh` and runs the complete Go regression suite. The tidy guard
+leaves module files unchanged, names modules requiring tidying, and refuses failed or empty discovery. Its offline
+controls are `bash scripts/tests/test-go-modules-tidy.sh`.
+
+Platform opts into the organization Go workflow through the `AlwaysValidateGoProject` repository property. GitHub
+requires the shared `validate-go-project.yaml` to pass before merge. The repository guard verifies that exactly one
+active organization rule requires that workflow on the default branch, and `CI - Required Checks` requires the guard to
+pass. The Go workflow covers lint, dead code, tests, race coverage and whole-repository MegaLinter. MegaLinter scope and
+dispositions live in [`.mega-linter.yml`](../.mega-linter.yml).
 
 ## CI validation jobs
 
 The CI jobs that validate a pull request, and the limits of the Kubescape gate.
 
-CI runs **static manifest validation** on PRs that touch k8s-related paths (`k8s/**`, `ksail*.yaml`,
-`.sops.yaml`, `talos*/**`, the naming configuration `.github/manifest-naming.yaml`, the validation scripts
-`scripts/validate-embedded-json/` / `scripts/validate-embedded-json.sh` /
-`scripts/generate-kubescape-exceptions/`, or `ci.yaml` — the authoritative list is the `k8s` filter in
-`.github/workflows/ci.yaml`) — the `validate` job in `.github/workflows/ci.yaml` first json-parses every
-registered embedded-JSON ConfigMap key via
-[`scripts/validate-embedded-json.sh`](../scripts/validate-embedded-json.sh) (keys listed in the Go command's
-`registeredKeys` or ending in `.json` — schema validation treats such blobs as opaque strings, so a stray
-comma would otherwise ship silently; run `bash scripts/validate-embedded-json.sh` locally when touching one,
-from any directory via the script's absolute path), then runs `ksail workload validate` for both the local and
-prod overlays plus a Kubescape scan (`scripts/generate-kubescape-exceptions` converts the
-`ClusterSecurityException` CRs into Kubescape's exceptions format, then `ksail workload scan --framework
-nsa,mitre --exceptions <generated> --compliance-threshold <floor>` gates on the combined score — the exact
-floor lives in `ci.yaml`). It is fast, needs no secrets (so it runs on fork PRs too), and starts no cluster. PRs
-touching `talos/**` or `talos-local/**` additionally run the `validate-talos` job: it renders the machine config
-with every patch applied (placeholder values stand in for env-expanded secrets like `${WG_SERVER_PRIVATE_KEY}`)
-and `talosctl validate`s the result, so a broken patch or an empty env expansion fails the PR event instead of
-the merge group's deploy (#2477). There is **no longer a full-cluster system test**: the local Docker cluster is
-a thin manual test-bed (see [Local Development Cluster](../AGENTS.md#local-development-cluster)), not a CI prod
-stand-in.
+CI selects static manifest checks on pull requests through the `k8s` and `bridge_validation` filters. The
+`validate-rendered-workloads` job in [`.github/workflows/ci.yaml`](../.github/workflows/ci.yaml) validates
+every cluster overlay on selected PRs and every merge group. It runs schema checks and evaluates the production
+authorization rules and Kyverno policies against the effective Flux and Helm output. Floating-image tags fail
+CI through an enforcing copy of the admission policy. Platform admission reports those tags in Audit mode. Run
+[`scripts/validate-workload-overlays.sh`](../scripts/validate-workload-overlays.sh) with the job's pinned KSail
+release to reproduce the check offline.
+
+The `validate` job parses registered embedded JSON in ConfigMaps through
+[`scripts/validate-embedded-json.sh`](../scripts/validate-embedded-json.sh) and runs the Kubescape NSA and
+MITRE scan. [`scripts/generate-kubescape-exceptions`](../scripts/generate-kubescape-exceptions) converts the
+`ClusterSecurityException` resources into scanner exceptions. The workflow pins the minimum coverage score. PRs
+touching Talos configuration also run `validate-talos` against the fully rendered machine configuration. These
+jobs run without a cluster or production credentials.
 
 The complete cluster-policy fixtures and offline regressions run in fixed suites of the
 `validate-cluster-policies` PR matrix, under the existing `k8s` path selection. At most three suites run
@@ -301,11 +293,8 @@ CRs — the RBAC controls those CRs exist to govern were outside the gate entire
   scan time into Kubescape's native exceptions format by
   [`scripts/generate-kubescape-exceptions`](../scripts/generate-kubescape-exceptions) (fail-closed: an
   unrecognised CR shape aborts the scan step rather than silently dropping or widening an exception; Go unit
-  tests alongside it), so runtime-enforced (Kyverno mutation, `CiliumNetworkPolicy`) and except-only findings
-  (e.g. **C-0002**, the KubeVirt operator's `pods/exec` RBAC) no longer depress the score and the floor gates
-  the residual REAL posture (#2264). The score has historically been **environment-dependent** (Linux CI runner
-  vs macOS — a gap that is *not* the render mode, the framework cache, or PR-merge content, all ruled out) and
-  shifts with the ksail render, so **CI is the source of truth** (re-baseline the floor after a ksail bump, from
+  tests alongside it). Runtime protections and scoped exceptions both enter the scored scan.
+  The score varies by runner and KSail render. Use CI to re-baseline the floor after a KSail bump, using
   the combined and per-framework scores the scan step prints in its log and job summary); the observed CI
   reference with exceptions applied is **≈98.9%** (2026-07-11, ksail 7.165.2), with the floor a few points
   under it. Only this scan applies these exceptions. The kubescape-operator's stored scan resources

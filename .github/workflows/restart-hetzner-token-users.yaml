@@ -1,0 +1,42 @@
+---
+name: Restart Hetzner Token Users
+
+# After the Hetzner Cloud token is replaced in both HCLOUD_TOKEN and the SOPS
+# source, restart the Deployments that read it so they stop using the previous
+# token before it is deleted. See docs/dr/runbook.md, "Replace the Hetzner
+# Cloud token".
+"on":
+  # checkov:skip=CKV_GHA_7:The fixed operation requires a typed confirmation.
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Observe or restart the Deployments that read the Hetzner Cloud token
+        required: true
+        type: choice
+        default: observe-hetzner-token-users
+        options:
+          - observe-hetzner-token-users
+          - restart-hetzner-token-users
+      confirm:
+        description: Type the selected operation exactly
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  restart:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: ${{ inputs.operation }}
+      confirm: ${{ inputs.confirm }}
+      program: scripts/restart-hetzner-token-users
+      args: ${{ inputs.operation == 'restart-hetzner-token-users' && 'restart' || 'observe' }}
+      # The program compares the in-cluster token with HCLOUD_TOKEN.
+      hcloud-token: true
+      timeout-minutes: 30
