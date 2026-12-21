@@ -171,13 +171,26 @@ bash recovery-runner-kit.sh host-files "$KIT_TAR" "$KIT_SIG" "$SIGNER_PEM" \
   "$PINNED_SIGNER_SHA256" "$NEW_HOST_LAYOUT"
 ```
 
-On the approved Linux image, install the layout as root and preserve its
-directory and file modes. The worker and trigger accounts must be able to
-traverse the installed command directories.
+On the approved Linux image, install the verified files as `root:root`.
+OpenSSH checks the ownership and modes of the directories containing its
+authorization files. The worker and trigger accounts need read and traverse
+access to the installed commands.
 
 ```sh
-cp -a -- "$NEW_HOST_LAYOUT/etc/." /etc/
-cp -a -- "$NEW_HOST_LAYOUT/opt/." /opt/
+install -d -o root -g root -m 0755 -- \
+  /etc/platform-recovery /opt/platform-recovery /opt/platform-recovery/scripts
+mkdir -p -m 0755 -- /etc/systemd/system /etc/sysusers.d /etc/tmpfiles.d
+install -o root -g root -m 0644 -- \
+  "$NEW_HOST_LAYOUT/etc/platform-recovery/"* /etc/platform-recovery/
+install -o root -g root -m 0644 -- \
+  "$NEW_HOST_LAYOUT/opt/platform-recovery/scripts/"* /opt/platform-recovery/scripts/
+install -o root -g root -m 0644 -- \
+  "$NEW_HOST_LAYOUT/etc/systemd/system/platform-recovery.socket" \
+  "$NEW_HOST_LAYOUT/etc/systemd/system/platform-recovery@.service" /etc/systemd/system/
+install -o root -g root -m 0644 -- \
+  "$NEW_HOST_LAYOUT/etc/sysusers.d/platform-recovery.conf" /etc/sysusers.d/platform-recovery.conf
+install -o root -g root -m 0644 -- \
+  "$NEW_HOST_LAYOUT/etc/tmpfiles.d/platform-recovery.conf" /etc/tmpfiles.d/platform-recovery.conf
 ```
 
 Apply the installed account and directory definitions with systemd's host tooling.
