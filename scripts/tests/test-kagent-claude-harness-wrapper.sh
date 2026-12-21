@@ -76,10 +76,15 @@ lane_state_build="$(sed -n '/^RUN CGO_ENABLED=0 go build -trimpath -o \/lane-sta
   fail 'the lane-state build does not compile exactly its non-test files'
 # The native harness is rebuilt with the role lane: the patch changes only kagent's entrypoint, which
 # imports the lane from where the stage copies it, takes the role's instructions and wraps every turn,
-# and its Anthropic client, which takes the effort and the fallback model the harness names.
+# its Anthropic client, which takes the effort and the fallback model the harness names, and the
+# Anthropic reply handling, which tells the lane the model each reply names so the turn's transcript
+# can say which model served it.
 native_patch="${context}/native-lane.patch"
-[[ "$(grep '^diff --git ' "${native_patch}" | paste -sd ' ' -)" == 'diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go diff --git a/go/adk/pkg/models/anthropic.go b/go/adk/pkg/models/anthropic.go' ]] ||
-  fail 'the native lane patch changes more than kagent'"'"'s native entrypoint and Anthropic client'
+[[ "$(grep '^diff --git ' "${native_patch}" | paste -sd ' ' -)" == 'diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go diff --git a/go/adk/pkg/models/anthropic.go b/go/adk/pkg/models/anthropic.go diff --git a/go/adk/pkg/models/anthropic_adk.go b/go/adk/pkg/models/anthropic_adk.go' ]] ||
+  fail 'the native lane patch changes more than kagent'"'"'s native entrypoint, Anthropic client and reply handling'
+served_calls="$(grep -c "^+[[:space:]]*lane\.Served" "${native_patch}" || true)"
+[[ "${served_calls}" == 2 ]] ||
+  fail 'the native Anthropic replies, streamed and whole, do not both tell the lane the model that served them'
 for line in '+	effort, fallback, err := lane.ModelSettings()' \
   '+		opts = append(opts, option.WithJSONSet("output_config.effort", effort))' \
   '+			option.WithHeaderAdd("anthropic-beta", lane.FallbackBeta),' \

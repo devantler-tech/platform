@@ -5,6 +5,8 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strings"
+	"sync"
 )
 
 const (
@@ -41,4 +43,44 @@ func ModelSettings() (effort, fallback string, err error) {
 		return "", "", fmt.Errorf("%s is not a model name: %q", fallbackVariable, fallback)
 	}
 	return effort, fallback, nil
+}
+
+// served holds the models Anthropic answered the turn's calls with, in the
+// order first seen. One turn runs at a time, so the list is the turn's own.
+var served struct {
+	sync.Mutex
+	models []string
+}
+
+// Served records the model one Anthropic reply names as its own. That is the
+// model that served the call, which is the fallback when the lane's model
+// declined it. native-lane.patch calls it for every reply. A value that is
+// not a model name is left out, so the turn's note carries only names.
+func Served(model string) {
+	if !modelName.MatchString(model) {
+		return
+	}
+	served.Lock()
+	defer served.Unlock()
+	if !slices.Contains(served.models, model) {
+		served.models = append(served.models, model)
+	}
+}
+
+// takeServed returns the models recorded since it was last called.
+func takeServed() []string {
+	served.Lock()
+	defer served.Unlock()
+	models := served.models
+	served.models = nil
+	return models
+}
+
+// servedNote is the line a turn's transcript carries on the models that served
+// it, or nothing when no Anthropic reply was seen.
+func servedNote(models []string) string {
+	if len(models) == 0 {
+		return ""
+	}
+	return "[lane] this turn was served by " + strings.Join(models, ", ")
 }
