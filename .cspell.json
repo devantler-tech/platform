@@ -12,6 +12,28 @@
   "language": "en,en-GB",
   "overrides": [
     {
+      "filename": [".cspell.json", "scripts/**/*.{sh,shlib}"],
+      "words": ["getline", "PGPASSFILE", "RSTART", "todateiso"]
+    },
+    {
+      "filename": [".cspell.json", "scripts/**/*.go"],
+      "words": ["Alives", "Retryer"]
+    },
+    {
+      "filename": ["scripts/migrate-longhorn-v2/cnpg_stream_source{,_test}.go"],
+      "words": ["PGPASSFILE"]
+    },
+    {
+      "filename": [
+        ".cspell.json",
+        "scripts/**/Dockerfile",
+        "scripts/prepare-paired-portal-restore-source.sh",
+        "scripts/validate-eks-ci-role-policy/approved-surface-history.md",
+        "scripts/verify-portal-db-restore/paired_fixture_gateway_config.go"
+      ],
+      "words": ["distroless"]
+    },
+    {
       "filename": [
         ".cspell.json",
         "**/go.mod",
