@@ -128,13 +128,18 @@ func decide(repository, base, head string) decision {
 	var touched []string
 	for _, file := range changed {
 		if baseList.Covers(file) || headList.Covers(file) {
+			if file == productioninputs.CIWorkflow && productioninputs.OnlyPRManifestRegressionsChanged(base, head, func(args ...string) ([]byte, error) {
+				return git(repository, args...)
+			}) {
+				continue
+			}
 			touched = append(touched, file)
 		}
 	}
 	if len(touched) > 0 {
 		return decision{production: true, reason: fmt.Sprintf("%d of %d changed files are production inputs", len(touched), len(changed)), paths: touched}
 	}
-	return decision{reason: fmt.Sprintf("none of the %d changed files is a production input", len(changed)), paths: changed}
+	return decision{reason: fmt.Sprintf("none of the %d changed files requires a deploy", len(changed)), paths: changed}
 }
 
 // report explains the decision in the job summary, then prints the answer as
