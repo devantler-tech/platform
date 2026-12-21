@@ -15,8 +15,10 @@ const bookkeeperCredentialDescription = "Managed Bookkeeper sandbox connection"
 const bookkeeperVerifiedReceiptMode = 0640
 
 type bookkeeperEnrollmentRun struct {
-	dir    string
-	staged bool
+	dir             string
+	staged          bool
+	fixture         bool
+	fixtureVerified bool
 }
 
 type bookkeeperEnrollmentReceipt struct {
