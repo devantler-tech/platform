@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 )
 
 const driftCheck = "private-mail-drift-check"
+const bookkeeperEnrollmentArg = "--bookkeeper-sandbox-enrollment-dir=/var/lib/stalwart/bookkeeper-sandbox-enrollment"
 
 func TestMailAlertJournalPreflightAllowsVolumeProvisioning(t *testing.T) {
 	objects := render(t, "k8s/providers/hetzner/infrastructure/controllers")
@@ -117,14 +119,16 @@ func TestDriftCheckPodIsRestricted(t *testing.T) {
 	}
 }
 
-// The check declares its own plan, so any flag the setup does not have, or has
-// and the check lacks, is reported as drift that nobody made.
+// The check uses the same account declaration as setup. Credential enrollment
+// runs only during setup.
 func TestDriftCheckDeclaresWhatTheSetupDeclares(t *testing.T) {
 	objects := render(t, productionInfrastructure)
 	pod, check := driftCheckPod(t, objects)
 	setup := mailContainer(t, objects, "initContainers", "configure")
-	if args := sequence(t, setup["args"]); !reflect.DeepEqual(check["args"], args) {
-		t.Fatalf("the check must run with the setup's flags\n check: %v\n setup: %v", check["args"], args)
+	setupArgs := sequence(t, setup["args"])
+	checkArgs := sequence(t, check["args"])
+	if slices.Contains(checkArgs, any(bookkeeperEnrollmentArg)) || !slices.Equal(setupArgs, append(slices.Clone(checkArgs), bookkeeperEnrollmentArg)) {
+		t.Fatalf("the check must run with the shared flags and enrollment must run only at setup\n check: %v\n setup: %v", checkArgs, setupArgs)
 	}
 	// Execute the initializer's wrapper against synthetic inputs and a recorder
 	// so it can only add the two bootstrap-only flags under the intended condition.

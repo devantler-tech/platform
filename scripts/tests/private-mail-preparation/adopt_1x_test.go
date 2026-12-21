@@ -103,7 +103,8 @@ func TestThe1xOverlayServesTheMigratedStoreAlone(t *testing.T) {
 		t.Errorf("the Pod mounts %v", claims)
 	}
 	arguments := []any{"--proxy-client-ip=true", "--mail-proxy-source=10.0.1.250", "--hostname=mail.devantler.tech", "--web-hostname=stalwart.${domain}",
-		"--mta-sts-enforce", "--oidc-issuer=https://dex.${domain}", "--runtime-version=1.2.1", "--migrated-store", "--webmail-hostname=mail.${domain}", "--portal-booking-account"}
+		"--mta-sts-enforce", "--oidc-issuer=https://dex.${domain}", "--runtime-version=1.2.1", "--migrated-store", "--webmail-hostname=mail.${domain}",
+		"--portal-booking-account", "--bookkeeper-sandbox-mailbox"}
 	initializers := sequence(t, pod["initContainers"])
 	if len(initializers) != 1 {
 		t.Fatalf("%d containers run before the server", len(initializers))
@@ -257,8 +258,13 @@ func TestProductionSelectsOneServerGeneration(t *testing.T) {
 		}
 		overlay = overlay1x
 	}
-	if !reflect.DeepEqual(mailPod(t, objects)["initContainers"], mailPod(t, render(t, overlay))["initContainers"]) {
-		t.Fatal("production changes the overlay's Pod")
+	expected := render(t, overlay)
+	if adopts {
+		setup := mailContainer(t, expected, "initContainers", "configure")
+		setup["args"] = append(sequence(t, setup["args"]), bookkeeperEnrollmentArg)
+	}
+	if !reflect.DeepEqual(mailPod(t, objects)["initContainers"], mailPod(t, expected)["initContainers"]) {
+		t.Fatal("production initializer differs from the overlay with its approved enrollment argument")
 	}
 }
 
