@@ -27,4 +27,4 @@ images:
   - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
     # Stalwart 1.2.1 bootstrap signed from 62238ca7 in publication run 49483246805.
     newName: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate
-    digest: sha256:b7b9aea3ec81bfcd6d3a6b12ae6fbc4fe10c072de21cf91415e34655ff94e9f7
+    digest: sha256:07bde66fdd0614caf6419a220a6cc4a07d9f8ab741f83751c5e88c77ec780723
