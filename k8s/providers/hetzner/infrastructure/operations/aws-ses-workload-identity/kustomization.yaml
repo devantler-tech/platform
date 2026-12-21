@@ -7,4 +7,4 @@ resources:
   - role-ses-canary.yaml
   - provider-config-ses-canary.yaml
   - email-identity-readback.yaml
-  - email-identity-mail-from-readback.yaml
+  - email-identity-mail-from-attributes-readback.yaml

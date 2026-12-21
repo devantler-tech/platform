@@ -32,7 +32,7 @@ func TestSESWorkloadIdentityReadbackAdmission(t *testing.T) {
 	const denial = "Only Platform may manage the SES workload identity readback."
 	resources := []struct{ resource, kind, manifest string }{
 		{"emailidentities", "EmailIdentity", "email-identity-readback.yaml"},
-		{"emailidentitymailfromattributes", "EmailIdentityMailFromAttributes", "email-identity-mail-from-readback.yaml"},
+		{"emailidentitymailfromattributes", "EmailIdentityMailFromAttributes", "email-identity-mail-from-attributes-readback.yaml"},
 	}
 	preserveSpec := true
 	var crds []*extv1.CustomResourceDefinition
