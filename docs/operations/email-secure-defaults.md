@@ -358,6 +358,13 @@ create a pending record and confirm the exact readback. The enrolled host and
 the separately approved promotion must verify the same pending generation
 before the predecessor can retire.
 
+The staging workflow records the Job and Pod identities and signed image digest
+in `agent-rotation-source.json`. While it holds the production deployment lock
+and the Job is running, `scripts/capture-agent-mail-staging.sh` verifies the
+running container before and after the read. The workflow supplies registry
+read access through memory-backed Docker configuration. Continue after
+`AGENT_MAIL_STAGE_TRANSFER=PASS` confirms the immutable pending record.
+
 The protected promotion runner uses `scripts/promote-agent-mail-custody.sh`
 with its own projected identity and the verifier built from the reviewed
 revision. It checks the signed host receipt against the approved request and
@@ -392,6 +399,17 @@ Use the staged receipt only after the bootstrap reports `AGENT_MAIL_ENROLLMENT=S
 The receipt stays in the memory-backed staging directory for the protected
 custody handoff. A failed stage leaves normal mail startup and the prior
 credential available.
+
+Render the staging or retirement Job with
+`scripts/render-agent-mail-rotation-job.sh` from the approved pre-maintenance
+StatefulSet snapshot. The protected caller verifies the exact signed serving
+image, fences the serving workload, verifies exclusive custody of the bound
+claim, and checks that the rotation network policy is active before launching
+one Job. Create its immutable input Secret with the name of the Job. Staging
+uses the approved request and makes its receipt available after a verified
+bootstrap shutdown. Retirement uses the verified promotion ticket and fails
+the Job if bootstrap cannot confirm retirement. Remove the maintenance Job and
+confirm that the store is released before resuming the serving workload.
 
 ## Drift check
 
@@ -525,6 +543,11 @@ into OpenBao and removes the staging file after matching the stored record. Run
 the protected Stalwart calendar verification separately before enabling booking.
 
 ## Recover portal booking enrollment
+
+The mail initializer reports `PORTAL_BOOKING_ENROLLMENT=STAGED` when it writes the
+credential projection. If it reports `UNVERIFIED`, use the fixed `stage` field to distinguish
+availability, discovery, credential, and staging failures. The output contains
+no account identifiers, credential values, or raw provider errors.
 
 The initializer uses the company mailbox’s Copenhagen working hours for
 availability verification. It configures the approved weekday and weekend

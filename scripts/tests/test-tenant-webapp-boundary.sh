@@ -13,6 +13,7 @@ policy_dir="$root/k8s/bases/infrastructure/cluster-policies/best-practices"
 parent="$policy_dir/restrict-tenant-webapps.yaml"
 children="$policy_dir/restrict-webapp-child-ownership.yaml"
 deletion="$policy_dir/restrict-webapp-child-deletion.yaml"
+retention="$policy_dir/restrict-kro-deletion-policy.yaml"
 preview_parent="$policy_dir/restrict-tenant-previews.yaml"
 preview_namespace="$policy_dir/restrict-business-site-preview-namespace.yaml"
 role="$root/k8s/bases/infrastructure/cluster-roles/tenant-webapp-edit.yaml"
@@ -226,12 +227,24 @@ check preview-namespace-from-other-graph "$preview_namespace" "$(jq '.metadata.l
 check preview-namespace-from-wrong-actor "$preview_namespace" "$reserved_namespace" null "$flux" CREATE fail
 check preview-namespace-without-restrictions "$preview_namespace" "$(jq 'del(.metadata.labels["pod-security.kubernetes.io/enforce"])' <<<"$reserved_namespace")" null "$kro" CREATE fail
 check unrelated-namespace "$preview_namespace" "$unrelated_namespace" null "$flux" CREATE pass
+retained_namespace="$(jq '.metadata.annotations["kro.run/deletion-policy"]="Orphaned"' <<<"$reserved_namespace")"
+released_namespace="$(jq 'del(.metadata.labels, .metadata.annotations)' <<<"$retained_namespace")"
+check kro-retains-practice "$retention" "$retained_namespace" "$reserved_namespace" "$kro" UPDATE pass
+check flux-can-reconcile-practice "$retention" "$retained_namespace" "$retained_namespace" "$flux" UPDATE pass
+check flux-cannot-set-retention "$retention" "$retained_namespace" "$reserved_namespace" "$flux" UPDATE fail
+check kro-releases-practice "$retention" "$released_namespace" "$retained_namespace" "$kro" UPDATE pass
+check flux-cannot-remove-retention "$retention" "$released_namespace" "$retained_namespace" "$flux" UPDATE fail
+check kro-cannot-retain-other-namespace "$retention" "$(jq '.metadata.name="fixture"' <<<"$retained_namespace")" null "$kro" CREATE fail
+check kro-cannot-retain-other-kind "$retention" "$(jq '.kind="Service" | .metadata.namespace="business-site-dev"' <<<"$retained_namespace")" null "$kro" CREATE fail
+check kro-cannot-retain-unowned-practice "$retention" "$(jq 'del(.metadata.labels)' <<<"$retained_namespace")" null "$kro" CREATE fail
+check kro-cannot-delete-practice-without-retention "$retention" null "$reserved_namespace" "$kro" DELETE fail
+check retention-does-not-block-other-namespaces "$retention" null "$unrelated_namespace" "$kro" DELETE skip
 
 # The CLI's UPDATE adapter clones object into oldObject and drops subresources.
 # Feed the unmodified requests directly to the same pinned compiler/engine.
 (
   cd "$root/scripts/tests/tenant-webapp-admission"
   go test -mod=readonly -count=1 -timeout=60s ./...
-  go run -mod=readonly . "$parent" "$children" "$deletion" "$preview_parent" "$preview_namespace" <"$scratch/requests.jsonl"
+  go run -mod=readonly . "$parent" "$children" "$deletion" "$preview_parent" "$preview_namespace" "$retention" <"$scratch/requests.jsonl"
 )
 printf 'Tenant WebApp boundary: %d controls submitted.\n' "$count"

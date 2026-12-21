@@ -46,8 +46,8 @@ WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
 RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
     ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go \
-    ./lane-state/main.go ./lane-state/record.go ./lane-state/session.go ./lane-state/signin.go \
-    ./lane-state/store.go
+    ./lane-state/main.go ./lane-state/merge.go ./lane-state/record.go ./lane-state/recovery.go \
+    ./lane-state/session.go ./lane-state/signin.go ./lane-state/snapshot_turn.go ./lane-state/store.go
 
 FROM go AS kagent-source
 
@@ -92,7 +92,7 @@ FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74a
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS plugin
-ARG AGENT_PLUGINS_COMMIT=a1a2b66cf1e1827bb69b8fa2dac6483fa604617f
+ARG AGENT_PLUGINS_COMMIT=adc7f5d186d32a0a61769524be5e9d460db7f8ed
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 USER 0
 # hadolint ignore=DL3018
@@ -194,6 +194,29 @@ ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
 RUN test "$(kubectl config view -o jsonpath='{.contexts[0].context.cluster}')" = prod
 
 COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/
+# The base image ships Claude Code 2.1.285, which answers a request for
+# claude-fable-5-2 with "does not support this model; version 2.1.290 or newer
+# is required", so every run fell to the fallback model. This is the first
+# release that serves the lane's model, from the place the base image takes
+# its own, and checked against the release's published checksum.
+ARG CLAUDE_CODE_VERSION=2.1.290
+ARG CLAUDE_CODE_AMD64_SHA256=b969a855d7da25b483c0962eac5c758b0044a153045ab834dda79ba2f040f397
+ARG CLAUDE_CODE_ARM64_SHA256=38493501b8d1d8d75a921734487c192557bc189f12becc31133c56f7f48f908b
+ARG TARGETARCH
+RUN case "${TARGETARCH}" in \
+        amd64) platform="linux-x64-musl"; checksum="${CLAUDE_CODE_AMD64_SHA256}" ;; \
+        arm64) platform="linux-arm64-musl"; checksum="${CLAUDE_CODE_ARM64_SHA256}" ;; \
+        *) echo "unsupported target architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSL --retry 3 --max-time 300 -o /usr/local/bin/claude \
+        "https://downloads.claude.ai/claude-code-releases/${CLAUDE_CODE_VERSION}/${platform}/claude" && \
+    printf '%s  %s\n' "${checksum}" /usr/local/bin/claude >/tmp/claude.sha256 && \
+    sha256sum -c /tmp/claude.sha256 && rm /tmp/claude.sha256 && \
+    chmod 0755 /usr/local/bin/claude && \
+    case "$(/usr/local/bin/claude --version)" in \
+        "${CLAUDE_CODE_VERSION} "*) ;; \
+        *) echo "Claude Code is not ${CLAUDE_CODE_VERSION}" >&2; exit 1 ;; \
+    esac
 # The wrapper takes Claude Code's place on PATH, where the harness looks for it.
 RUN mkdir -p /usr/local/libexec/claude-code && \
     mv /usr/local/bin/claude /usr/local/libexec/claude-code/claude

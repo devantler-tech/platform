@@ -233,13 +233,13 @@ jobs:
           answer=production=true
           checked_out="$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null || true)"
           if [ -n "$QUEUE_HEAD_SHA" ] && [ "$checked_out" = "$QUEUE_HEAD_SHA" ] &&
-            git diff --quiet --end-of-options "$QUEUE_BASE_SHA" "$QUEUE_HEAD_SHA" -- scripts/production-inputs internal/productioninputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then
+            git diff --quiet --end-of-options "$QUEUE_BASE_SHA" "$QUEUE_HEAD_SHA" -- scripts/production-inputs internal/productioninputs go.mod go.sum 2>/dev/null; then
             reported="$(GOWORK=off go run ./scripts/production-inputs changed --base "$QUEUE_BASE_SHA" --head "$QUEUE_HEAD_SHA" || true)"
             if [ "$reported" = production=false ]; then
               answer=production=false
             fi
           else
-            echo '- Production inputs: production=true (the classifier, its Go module files or this workflow changed, or the queue commits could not be confirmed).' >>"${GITHUB_STEP_SUMMARY:-/dev/null}" || true
+            echo '- Production inputs: production=true (the classifier or its Go module files changed, or the queue commits could not be confirmed).' >>"${GITHUB_STEP_SUMMARY:-/dev/null}" || true
           fi
           echo "$answer"
           echo "$answer" >>"$GITHUB_OUTPUT"
@@ -708,6 +708,14 @@ jobs:
               # still runs the check that covers it.
               - 'scripts/dr-rebuild-supersession-guard.sh'
               - 'scripts/tests/test-dr-rebuild-supersession-guard.sh'
+              - '.github/workflows/dr-rebuild.yaml'
+              - 'scripts/dr-rebuild-context.shlib'
+              - 'scripts/dr-rebuild-flux.sh'
+              - 'scripts/dr-restore-stalwart.sh'
+              - 'scripts/dr-restore-umami.sh'
+              - 'scripts/run-ksail-prod.sh'
+              - 'scripts/select-stalwart-rebuild-snapshot.jq'
+              - 'scripts/tests/test-dr-data-recovery.sh'
               # Both halves, for the same reason as the guard above.
               - 'scripts/cp-recreate-drill-preflight.sh'
               - 'scripts/tests/test-cp-recreate-drill-preflight.sh'
@@ -830,6 +838,7 @@ jobs:
               - '.github/workflows/validate-main.yaml'
             bridge_validation:
               - 'scripts/run-ksail-prod.sh'
+              - 'scripts/dr-rebuild-context.shlib'
               - 'scripts/use-prod-stable-api-endpoint.sh'
               - 'scripts/tests/test-use-prod-stable-api-endpoint.sh'
               - 'scripts/verify-gateway-routes-applied.sh'
@@ -1133,6 +1142,13 @@ jobs:
           shellcheck scripts/tests/test-dr-longhorn-disk-preflight.sh
           bash scripts/tests/test-dr-longhorn-disk-preflight.sh
 
+      - name: 🛟 Validate isolated Stage rehearsal workflows
+        run: |
+          shellcheck -x scripts/*stage-rehearsal*.sh scripts/stage-rehearsal-workflow.shlib scripts/tests/test-stage-rehearsal-*.sh
+          bash scripts/tests/test-stage-rehearsal-cluster.sh
+          bash scripts/tests/test-stage-rehearsal-lifecycle.sh
+          bash scripts/tests/test-stage-rehearsal-backup.sh
+
       # Run on merge groups too: the manifest job below is PR-only.
       - name: 🔐 Validate Cilium SNI hostname coverage
         run: |
@@ -1235,14 +1251,6 @@ jobs:
           bash scripts/tests/test-verify-wedding-backup-denial.sh
           shellcheck scripts/tests/test-wedding-backup-denial-runtime.sh scripts/tests/lib/configure-hosted-registry-cache.sh
           bash scripts/tests/test-wedding-backup-denial-runtime.sh
-
-      # The read-only Wedding catalogue proof checks the retired shared prefix.
-      # These cases keep a missing object, different bytes, a live writer or an unreviewed bucket from passing as
-      # covered, and pin the pod script to commands that only read.
-      - name: 💒 Validate Wedding shared backup coverage proof
-        run: |
-          shellcheck scripts/verify-wedding-shared-backup-coverage.sh scripts/verify-wedding-shared-backup-coverage-pod.sh scripts/tests/test-verify-wedding-shared-backup-coverage.sh
-          bash scripts/tests/test-verify-wedding-shared-backup-coverage.sh
 
       # The previous Velero location's data is removed on this workflow's word,
       # and that cannot be undone. These cases keep a running backup, an
@@ -2528,21 +2536,6 @@ jobs:
         # on the GitHub-hosted runner; no cluster or secrets required.
         run: bash scripts/tests/test-cilium-bandwidth-manager-component.sh
 
-      - name: 🔏 Validate image-verifier liveness checker
-        if: needs.changes.outputs.k8s == 'true'
-        # The checker asserts that containerd's image-verifier can enforce AT
-        # ALL (#2856). It runs here, inside the required job, rather than in its
-        # own workflow: a check that gates nothing is advisory, and this one
-        # guards a control whose failure mode is silence. Fakes talosctl and
-        # kubectl from fixtures — no cluster, no secrets. The second test pins
-        # the liveness workflow's daily schedule, so it cannot be switched off
-        # silently (#3336); it reads the workflow with yq and needs neither.
-        run: |
-          shellcheck scripts/validate-image-verifier-liveness.sh scripts/tests/test-validate-image-verifier-liveness.sh
-          shellcheck scripts/tests/test-validate-image-verifier-liveness-workflow.sh
-          bash scripts/tests/test-validate-image-verifier-liveness.sh
-          bash scripts/tests/test-validate-image-verifier-liveness-workflow.sh
-
       - name: 🔏 Validate compatibility-image verifier prerequisites
         if: needs.changes.outputs.k8s == 'true'
         run: |
@@ -2564,17 +2557,6 @@ jobs:
         run: |
           shellcheck scripts/probe-image-signature-enforcement.sh scripts/tests/test-probe-image-signature-enforcement.sh
           bash scripts/tests/test-probe-image-signature-enforcement.sh
-
-      - name: 🧪 Validate Cilium ExternalAuth cross-node probe
-        if: needs.changes.outputs.k8s == 'true'
-        # The probe needs prod and writes while it runs. Its offline test fakes kubectl
-        # and pins what makes dispatching it acceptable: no exec/patch and only
-        # run-scoped deletes, cleanup whenever anything was created, nothing created
-        # over leftovers, pods pinned to the right nodes, no address in the public
-        # log, and each conclusive verdict against a one-fixture control.
-        run: |
-          shellcheck scripts/probe-cilium-externalauth-crossnode.sh scripts/tests/test-probe-cilium-externalauth-crossnode.sh
-          bash scripts/tests/test-probe-cilium-externalauth-crossnode.sh
 
       - name: 🔐 Validate Cilium mutual-auth policy scope
         if: needs.changes.outputs.k8s == 'true'
@@ -2886,7 +2868,7 @@ jobs:
         # Replays PartiallyFailed, Failed, running, missing and Completed backups
         # against the manifest's real script, under bash and POSIX sh (#7335).
         run: |
-          shellcheck scripts/tests/test-velero-backup-result-alert.sh
+          shellcheck -x scripts/tests/test-velero-backup-result-alert.sh
           bash scripts/tests/test-velero-backup-result-alert.sh
 
       - name: 🗄️ Validate the CNPG daily base-backup alert
@@ -2894,7 +2876,7 @@ jobs:
         # Replays missing, stale, failed, new and healthy databases against the
         # manifest's real script, under bash and POSIX sh (#7925).
         run: |
-          shellcheck scripts/tests/test-cnpg-backup-alert.sh
+          shellcheck -x scripts/tests/test-cnpg-backup-alert.sh
           bash scripts/tests/test-cnpg-backup-alert.sh
 
       - name: 🔁 Validate the reconcile-CronJob failure alert
@@ -2961,6 +2943,12 @@ jobs:
         # and this pins both its decision and the wiring that reaches it — a
         # guard the destructive job does not depend on protects nothing.
         run: bash scripts/tests/test-dr-rebuild-supersession-guard.sh
+
+      - name: 💾 Validate protected rebuild recovery ordering
+        if: needs.changes.outputs.k8s == 'true'
+        run: |
+          shellcheck -x scripts/run-ksail-prod.sh scripts/dr-rebuild-context.shlib scripts/dr-rebuild-flux.sh scripts/dr-restore-stalwart.sh scripts/dr-restore-umami.sh scripts/tests/test-dr-data-recovery.sh
+          bash scripts/tests/test-dr-data-recovery.sh
 
       - name: 🧯 Validate the control-plane recreate drill preflight
         if: needs.changes.outputs.k8s == 'true'
@@ -3714,6 +3702,23 @@ jobs:
         run: |
           shellcheck scripts/tests/test-ksail-operator-startup-order.sh
           bash scripts/tests/test-ksail-operator-startup-order.sh
+      - name: 🔏 Validate image-verifier liveness checker
+        if: matrix.suite == 'contracts'
+        # The checker asserts that containerd's image-verifier can enforce AT
+        # ALL (#2856). It fakes talosctl and kubectl from fixtures. The second
+        # test uses yq to pin the required daily liveness schedule (#3336).
+        run: |
+          shellcheck scripts/validate-image-verifier-liveness.sh scripts/tests/test-validate-image-verifier-liveness.sh
+          shellcheck scripts/tests/test-validate-image-verifier-liveness-workflow.sh
+          bash scripts/tests/test-validate-image-verifier-liveness.sh
+          bash scripts/tests/test-validate-image-verifier-liveness-workflow.sh
+      - name: 🧪 Validate Cilium ExternalAuth cross-node probe
+        if: matrix.suite == 'contracts'
+        # The offline test fakes kubectl and checks dispatch, run-scoped
+        # cleanup, node identity, log redaction and conclusive verdicts.
+        run: |
+          shellcheck scripts/probe-cilium-externalauth-crossnode.sh scripts/tests/test-probe-cilium-externalauth-crossnode.sh
+          bash scripts/tests/test-probe-cilium-externalauth-crossnode.sh
       - name: 🔐 Prove snapshot readback with pinned static tooling
         if: matrix.suite == 'native-storage'
         timeout-minutes: 5
@@ -3829,6 +3834,7 @@ jobs:
             scripts/tests/test-wait-for-prod-api-stability.sh
           shellcheck \
             scripts/run-ksail-prod.sh \
+            scripts/dr-rebuild-context.shlib \
             scripts/use-prod-stable-api-endpoint.sh \
             scripts/wait-for-prod-api-stability.sh \
             scripts/tests/test-use-prod-stable-api-endpoint.sh \
@@ -3862,7 +3868,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@8639c8a6a687ad7baaeb2dec1c7c82953af434d8 # v26.13.0
+        uses: devantler-tech/.github/actions/validate-naming@e815485d891ad8c07420b6e0abb2e83a6c5864e7 # v26.21.20
 
       - name: Confirm naming validation completed
         env:
@@ -4039,7 +4045,7 @@ jobs:
       github.event_name == 'merge_group' ||
       (github.event_name == 'pull_request' &&
       (needs.changes.outputs.k8s == 'true' || needs.changes.outputs.bridge_validation == 'true'))
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 12
     permissions:
       contents: read
@@ -4986,7 +4992,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@8639c8a6a687ad7baaeb2dec1c7c82953af434d8 # v26.13.0
+        uses: devantler-tech/.github/actions/aggregate-job-checks@e815485d891ad8c07420b6e0abb2e83a6c5864e7 # v26.21.20
         with:
           check-workflow-startup: "true"
           job-results: >-

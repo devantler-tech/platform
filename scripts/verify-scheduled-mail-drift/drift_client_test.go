@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -59,16 +60,21 @@ func fixtureDriftPod(imageID string) []byte {
 			"ownerReferences":[{"apiVersion":"apps/v1","kind":"StatefulSet","name":"private-mail",
 				"uid":"20000000-0000-0000-0000-000000000002","controller":true}]
 		},
-		"spec":{"containers":[{
+		"spec":{
+		  "initContainers":[{"name":"configure","env":[{"name":%q,"value":"2026-12-13T16:50:00Z"}]}],
+		  "volumes":[{"name":%q,"emptyDir":{"medium":"Memory","sizeLimit":"1Mi"}}],
+		  "containers":[{
 			"name":"private-mail","image":%q,"command":["/usr/local/bin/stalwart"],
 			"args":["--config","/etc/stalwart/config.json"],
-			"env":[{"name":"STALWART_PUBLIC_URL","value":"https://stalwart.platform.devantler.tech"}]
+			"env":[{"name":"STALWART_PUBLIC_URL","value":"https://stalwart.platform.devantler.tech"}],
+			"volumeMounts":[{"name":%q,"mountPath":%q,"readOnly":true}]
 		}]},
 		"status":{"containerStatuses":[{
 			"name":"private-mail","ready":true,"containerID":"fixture-container","imageID":%q,
 			"state":{"running":{"startedAt":"2026-12-13T15:00:00Z"}}
 		}]}
-	}`, fixtureDriftImage, imageID)
+	}`, maildrift.WriterUntilEnv, maildrift.WriterVolume, fixtureDriftImage,
+		maildrift.WriterVolume, maildrift.WriterDir, imageID)
 }
 
 func TestDriftPodRequiresThePinnedRunningImage(t *testing.T) {
@@ -120,13 +126,12 @@ func TestDriftLookupReadsOnlyTheExerciseRegistration(t *testing.T) {
 			list: "[" + strings.TrimSuffix(matching, "}") + `,"secret":"synthetic"}]`, wantErr: true},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
-			client := driftJMAP{run: run, image: image, binding: binding, clientID: exercise, expiresAt: expiresAt,
-				authorization: []byte("API_test_writer_fixture_only")}
-			client.send = func(_ context.Context, input []byte, _ ...string) ([]byte, error) {
-				_, curlData, found := strings.Cut(strings.TrimSpace(string(input)), "\ndata = ")
+			client := driftJMAP{run: run, image: image, binding: binding, clientID: exercise, expiresAt: expiresAt}
+			client.send = func(_ context.Context, input []byte, args ...string) ([]byte, error) {
+				curlData, found := strings.CutPrefix(strings.TrimSpace(string(input)), "data = ")
 				data, err := strconv.Unquote(curlData)
-				if !found || err != nil {
-					t.Fatal("expected a JMAP body in the curl input")
+				if !found || err != nil || !slices.Contains(args, maildrift.WriterConfig) {
+					t.Fatal("expected only the JMAP body over stdin and the pod writer configuration")
 				}
 				var request struct{ MethodCalls [][]json.RawMessage }
 				if json.Unmarshal([]byte(data), &request) != nil || len(request.MethodCalls) != 2 {
