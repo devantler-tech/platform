@@ -41,14 +41,14 @@ cat >"${work}/partition.jq" <<'JQ'
       ([$suites[] | select($step.if == ("matrix.suite == \u0027" + . + "\u0027"))] | length) == 1) and
     all($suites[]; . as $suite |
       ([$checks[] | select(.if == ("matrix.suite == \u0027" + $suite + "\u0027"))] | length) > 0);
+  .jobs["validate-manifest-regressions"] as $manifest |
+  "🪞 Route Docker Hub pulls through the hosted registry cache" as $registry |
   partition(.jobs["validate-cluster-policies"];
     ["fixtures", "tenant", "services", "placement", "storage", "observability"];
     ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
      "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI"]; 3;
     "${{ matrix.suite == 'services' && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}") and
   (.jobs["validate-cluster-policies"].strategy["max-parallel"] == 3) and
-  .jobs["validate-manifest-regressions"] as $manifest |
-  "🪞 Route Docker Hub pulls through the hosted registry cache" as $registry |
   ([$manifest.steps[] | select(.name == $registry)] as $steps |
     ($steps | length) == 1 and
     $steps[0].if == "matrix.suite != 'contracts'" and
