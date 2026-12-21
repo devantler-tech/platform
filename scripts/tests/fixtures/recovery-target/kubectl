@@ -51,6 +51,23 @@ case "${*:5}" in
   '--request-timeout=10s get namespace kube-system -o json')
     printf '%s\n' '{"kind":"Namespace","metadata":{"name":"kube-system","uid":"12345678-4321-4321-4321-1234567890ab"},"status":{"phase":"Active"}}'
     ;;
+  '--request-timeout=10s get nodes -o json')
+    anomaly=none
+    for candidate in wrong-node-id wrong-node-ip missing-node unready-node public-node deleting-node; do
+      if [[ -e "$fixture/$candidate" ]]; then anomaly=$candidate; break; fi
+    done
+    jq -nc --arg anomaly "$anomaly" '
+      {kind:"List",items:([range(if $anomaly=="missing-node" then 5 else 6 end) |
+        {metadata:(if .==0 and $anomaly=="deleting-node" then {deletionTimestamp:"2026-01-01T00:00:00Z"} else {} end),
+         spec:{providerID:("hcloud://"+((if .==0 and $anomaly=="wrong-node-id" then 16001 else 16000+. end)|tostring))},
+         status:{
+           addresses:([{type:"Hostname",address:("dr-fixture-"+tostring)},
+             {type:"InternalIP",address:("10.77.0."+((if .==0 and $anomaly=="wrong-node-ip" then 19
+               elif .<3 then 9+. else 17+. end)|tostring))}]
+             + (if .==0 and $anomaly=="public-node" then [{type:"ExternalIP",address:"203.0.113.12"}] else [] end)),
+           conditions:[{type:"Ready",status:(if .==0 and $anomaly=="unready-node" then "False" else "True" end)}]}}] | reverse)}
+    '
+    ;;
   '--request-timeout=8s create -f -')
     jq -ec '
       select((.kind=="ClusterRole" and .metadata.name=="dr-fixture-reader" and

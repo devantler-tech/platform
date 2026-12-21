@@ -366,6 +366,26 @@ if [[ "$bootstrap_schema" == 3 ]]; then
   jq -e --arg endpoint "$endpoint" '
     any(.[]; .labels["ksail.node.type"]=="controlplane" and ("https://"+.private_net[0].ip+":6443")==$endpoint)
   ' <<<"$readback" >/dev/null || refuse REVIEW_REQUIRED
+  # A reachable control plane does not establish that the approved machines
+  # joined and initialized. Bind the authenticated Node list to the fresh
+  # provider inventory before issuing short-lived restore credentials.
+  expected_nodes=$(jq -ce '
+    map({provider_id:("hcloud://"+(.id|tostring)),private_ips:[.private_net[0].ip]}) | sort_by(.provider_id)
+  ' <<<"$readback") || refuse REVIEW_REQUIRED
+  within_permit || refuse REVIEW_REQUIRED
+  "${private_env[@]}" "$kubectl" --kubeconfig "$capture" --context "admin@$target" --request-timeout=10s \
+    get nodes -o json 3>&- 9>&- |
+    jq -e --argjson expected "$expected_nodes" '
+      (.kind|IN("List","NodeList")) and (.items|type=="array")
+      and all(.items[];
+        .metadata.deletionTimestamp==null
+        and ([.status.conditions[] | select(.type=="Ready") | .status]==["True"])
+        and all(.status.addresses[]; .type!="ExternalIP"))
+      and (([.items[] | {
+        provider_id:.spec.providerID,
+        private_ips:([.status.addresses[] | select(.type=="InternalIP") | .address] | unique)
+      }] | sort_by(.provider_id))==$expected)
+    ' >/dev/null || refuse REVIEW_REQUIRED
 fi
 kube_uid=$("${private_env[@]}" "$kubectl" --kubeconfig "$capture" --context "admin@$target" --request-timeout=10s \
   get namespace kube-system -o json 3>&- 9>&- | jq -er '

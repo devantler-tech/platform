@@ -866,6 +866,14 @@ credential must be scoped and approved before running this stage.
 
 `RECOVERY_BOOTSTRAP=STAGED` means the provider reported the expected
 running private nodes and the runner read back the Kubernetes identity.
+For a private routed target, the runner also compares the authenticated
+Kubernetes Node list with the Hetzner inventory. Every expected server ID
+must appear once with its matching private IP and a Ready condition. Nodes
+that are being deleted or report an external IP stop the handoff before
+credential issuance. Verify pod DNS and cross-node service traffic in the
+live rehearsal as separate checks.
+[Hetzner private Node addresses](https://github.com/hetznercloud/hcloud-cloud-controller-manager/blob/v1.37.0/docs/explanation/private-networks.md) · [Kubernetes Node status](https://kubernetes.io/docs/reference/node/node-status/)
+
 The runner publishes only the status. Bootstrap issues the two short-lived
 identities and deletes the native admin kubeconfig and Talos client
 configuration before publishing the owner-only tmpfs handoff. Its

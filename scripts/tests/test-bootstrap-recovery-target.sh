@@ -400,6 +400,15 @@ check_inventory finished 6
 rm "$temp/provider/wrong-shape"
 mv -- "$temp/provider/created" "$temp/created-wrong-shape"
 mv -- "$runner/state/bootstrap" "$temp/wrong-shape-journal"
+for anomaly in wrong-node-id wrong-node-ip missing-node unready-node public-node deleting-node; do
+  touch "$temp/provider/$anomaly"
+  expect_fail REVIEW_REQUIRED yes
+  check_inventory finished 6
+  [[ ! -e "$runner/state/bootstrap/target.sha256" && ! -e "$temp/provider/rbac" && ! -e "$volatile/bootstrap-$target" ]]
+  rm "$temp/provider/$anomaly"
+  mv -- "$temp/provider/created" "$temp/created-$anomaly"
+  mv -- "$runner/state/bootstrap" "$temp/$anomaly-journal"
+done
 target_staged="{\"status\":\"target_staged\",\"generation_sha256\":\"$generation\"}"
 review_required="{\"status\":\"operator_review_required\",\"generation_sha256\":\"$generation\"}"
 created="$volatile/bootstrap-$target"
