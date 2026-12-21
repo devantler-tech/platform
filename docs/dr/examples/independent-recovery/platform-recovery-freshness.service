@@ -1,0 +1,20 @@
+[Unit]
+Description=Verify the age of the approved Platform recovery generation
+RequiresMountsFor=/var/lib/platform-recovery
+AssertPathIsMountPoint=/var/lib/platform-recovery
+
+[Service]
+Type=oneshot
+User=platform-recovery-runner
+Group=platform-recovery-runner
+EnvironmentFile=/etc/platform-recovery/freshness.env
+ExecStart=/bin/bash /opt/platform-recovery/scripts/recovery-capsule.sh assess-freshness /var/lib/platform-recovery/incident/trust ${RECOVERY_FRESHNESS_CANDIDATE} ${RECOVERY_FRESHNESS_SHA256}
+TimeoutStartSec=30s
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=-/run/platform-recovery
+RestrictAddressFamilies=AF_UNIX

@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "environment": "production",
+  "package": {
+    "id": "0123456789abcdef0123456789abcdef",
+    "sha256": "REPLACE_WITH_CAPSULE_SHA256"
+  },
+  "snapshot": {
+    "object": "openbao-snapshots/openbao-20261213-100000.snap",
+    "sha256": "REPLACE_WITH_RAFT_SNAPSHOT_SHA256"
+  },
+  "lock": {
+    "object": "openbao-unseal/20261213-095000.age",
+    "inventory_sha256": "REPLACE_WITH_COMPLETE_LOCK_LISTING_SHA256",
+    "sha256": "REPLACE_WITH_LOCK_CIPHERTEXT_SHA256"
+  },
+  "mail": {
+    "archive_sha256": "REPLACE_WITH_KOPIA_CLOSURE_ARCHIVE_SHA256",
+    "backup_sha256": "REPLACE_WITH_VELERO_BACKUP_RECORD_SHA256",
+    "claim_uid": "12345678-1234-1234-1234-123456789012",
+    "receipt_sha256": "REPLACE_WITH_PODVOLUMEBACKUP_RECORD_SHA256",
+    "snapshot_id": "0123456789abcdef0123456789abcdef"
+  },
+  "platform": {
+    "artifact_closure_sha256": "REPLACE_WITH_PLATFORM_ARTIFACT_CLOSURE_RECORD_SHA256",
+    "git_commit": "REPLACE_WITH_REVIEWED_GIT_COMMIT",
+    "manifest_digest": "sha256:REPLACE_WITH_EVIDENCED_ROOT_OCI_DIGEST",
+    "openbao_version": "2.7.3",
+    "stalwart_version": "1.2.1"
+  }
+}

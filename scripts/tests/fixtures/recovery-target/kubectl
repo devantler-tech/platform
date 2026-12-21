@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == --kubeconfig && $(stat -f -c '%T' "$2") == tmpfs && ! -v HCLOUD_TOKEN ]]
+fixture="${BASH_SOURCE[0]%/*}/../provider"
+if [[ "$3" == --request-timeout=12s ]]; then
+  identity=$(jq -er '.["current-context"]' "$2")
+  [[ "$identity" == dr-fixture-worker && ! -v KUBECONFIG && ! -v TALOSCONFIG ]]
+  case "${*:4}" in
+    'config view --minify --raw --flatten -o json')
+      jq -nc --arg ca "$(base64 -w0 "$fixture/ca.pem")" '
+        {clusters:[{cluster:{server:"https://10.77.0.9:6443","certificate-authority-data":$ca}}],
+         users:[{user:{"client-certificate-data":"synthetic","client-key-data":"synthetic"}}]}'
+      ;;
+    'get namespace kube-system -o json')
+      printf '%s\n' '{"kind":"Namespace","metadata":{"name":"kube-system","uid":"12345678-4321-4321-4321-1234567890ab"},"status":{"phase":"Active"}}'
+      ;;
+    'get node dr-fixture-worker-1 -o json')
+      printf '%s\n' '{"kind":"Node","metadata":{"name":"dr-fixture-worker-1","uid":"92345678-4321-4321-4321-1234567890ab","labels":{"kubernetes.io/hostname":"dr-fixture-worker-1"}},"status":{"addresses":[{"type":"InternalIP","address":"10.77.0.20"}],"conditions":[{"type":"Ready","status":"True"}],"nodeInfo":{"architecture":"amd64","operatingSystem":"linux"}}}'
+      ;;
+    *) exit 2 ;;
+  esac
+  exit
+fi
+if [[ "$3" == --request-timeout=8s ]]; then
+  identity=$(jq -er '.["current-context"]' "$2")
+  jq -e --arg identity "$identity" --arg ca "$(base64 -w0 "$fixture/ca.pem")" '
+    .users[0].name==$identity and .users[0].user=={"client-certificate":"client.crt","client-key":"client.key"} and
+    .clusters[0].cluster=={server:"https://10.77.0.9:6443","certificate-authority-data":$ca}
+  ' "$2" >/dev/null
+  case "$identity ${*:4}" in
+    *' auth whoami -o json')
+      jq -nc --arg user "$identity" '{status:{userInfo:{username:$user,groups:["system:authenticated"]}}}'
+      ;;
+    'dr-fixture-reader auth can-i get namespace/kube-system'|'dr-fixture-reader auth can-i get namespace/flux-system')
+      printf 'yes\n' ;;
+    'dr-fixture-worker auth can-i * * --all-namespaces') printf 'yes\n' ;;
+    'dr-fixture-reader auth can-i get secrets --all-namespaces'|'dr-fixture-reader auth can-i create namespaces')
+      printf 'no\n'; exit 1 ;;
+    *) exit 2 ;;
+  esac
+  exit
+fi
+[[ "$3" == --context && "$4" == admin@dr-fixture ]]
+case "${*:5}" in
+  'config view --raw --minify -o json')
+    jq -nc --arg ca "$(base64 -w0 "$fixture/ca.pem")" '
+      {"current-context":"admin@dr-fixture",clusters:[{cluster:{server:"https://10.77.0.9:6443","certificate-authority-data":$ca}}],
+       users:[{user:{"client-certificate-data":"Y2VydA==","client-key-data":"a2V5"}}]}
+    '
+    ;;
+  '--request-timeout=10s get namespace kube-system -o json')
+    printf '%s\n' '{"kind":"Namespace","metadata":{"name":"kube-system","uid":"12345678-4321-4321-4321-1234567890ab"},"status":{"phase":"Active"}}'
+    ;;
+  '--request-timeout=10s get nodes -o json')
+    anomaly=none
+    for candidate in wrong-node-id wrong-node-ip missing-node unready-node public-node deleting-node; do
+      if [[ -e "$fixture/$candidate" ]]; then anomaly=$candidate; break; fi
+    done
+    jq -nc --arg anomaly "$anomaly" '
+      {kind:"List",items:([range(if $anomaly=="missing-node" then 5 else 6 end) |
+        {metadata:(if .==0 and $anomaly=="deleting-node" then {deletionTimestamp:"2026-01-01T00:00:00Z"} else {} end),
+         spec:{providerID:("hcloud://"+((if .==0 and $anomaly=="wrong-node-id" then 16001 else 16000+. end)|tostring))},
+         status:{
+           addresses:([{type:"Hostname",address:("dr-fixture-"+tostring)},
+             {type:"InternalIP",address:("10.77.0."+((if .==0 and $anomaly=="wrong-node-ip" then 19
+               elif .<3 then 9+. else 17+. end)|tostring))}]
+             + (if .==0 and $anomaly=="public-node" then [{type:"ExternalIP",address:"203.0.113.12"}] else [] end)),
+           conditions:[{type:"Ready",status:(if .==0 and $anomaly=="unready-node" then "False" else "True" end)}]}}] | reverse)}
+    '
+    ;;
+  '--request-timeout=8s create -f -')
+    jq -ec '
+      select((.kind=="ClusterRole" and .metadata.name=="dr-fixture-reader" and
+        .rules==[{apiGroups:[""],resources:["namespaces"],resourceNames:["flux-system","kube-system"],verbs:["get"]}])
+      or (.kind=="ClusterRoleBinding" and .subjects[0].name==.metadata.name and
+         ((.metadata.name=="dr-fixture-reader" and .roleRef.name=="dr-fixture-reader") or
+          (.metadata.name=="dr-fixture-worker" and .roleRef.name=="cluster-admin"))))
+    ' >>"$fixture/rbac"
+    ;;
+  '--request-timeout=8s create -f - -o json')
+    obj=$(jq -ce 'select(.kind=="CertificateSigningRequest" and
+      (.metadata.name|IN("dr-fixture-reader","dr-fixture-worker")) and
+      .spec.signerName=="kubernetes.io/kube-apiserver-client" and .spec.expirationSeconds==10800 and
+      .spec.usages==["client auth"]) | .metadata.uid=("test-"+.metadata.name) | .metadata.resourceVersion="1"')
+    name=$(jq -er '.metadata.name' <<<"$obj")
+    printf '%s\n' "$obj" >"$fixture/$name.json"
+    printf '%s\n' "$obj"
+    ;;
+  '--request-timeout=8s replace --raw /apis/certificates.k8s.io/v1/certificatesigningrequests/dr-fixture-'*'/approval -f -')
+    name=${8%/approval}
+    name=${name##*/}
+    approved=$(jq -ce --slurpfile previous "$fixture/$name.json" '
+      select(.metadata==$previous[0].metadata and .spec==$previous[0].spec and
+        .status.conditions==[{type:"Approved",status:"True",reason:"IsolatedRecoveryBootstrap"}])
+    ')
+    jq -er '.spec.request' <<<"$approved" | base64 -d >"$fixture/$name.csr"
+    openssl ca -batch -notext -config "$fixture/ca.conf" -extensions client -in "$fixture/$name.csr" \
+      -enddate "$(date -u -d '3 hours' +%Y%m%d%H%M%SZ)" -out "$fixture/$name.crt" >/dev/null 2>&1
+    jq -ce --arg cert "$(base64 -w0 "$fixture/$name.crt")" '.status.certificate=$cert' <<<"$approved" >"$fixture/$name.json"
+    ;;
+  '--request-timeout=8s wait --for=jsonpath={.status.certificate} csr/dr-fixture-'*' --timeout=45s')
+    [[ -s "$fixture/${8##*/}.crt" ]]
+    ;;
+  '--request-timeout=8s get csr/dr-fixture-'*' -o json')
+    if [[ -e "$fixture/replace-csr" && "$7" == csr/dr-fixture-worker ]]; then
+      jq -c '.metadata.uid="replaced"' "$fixture/${7##*/}.json"
+    else
+      cat "$fixture/${7##*/}.json"
+    fi
+    ;;
+  *) exit 2 ;;
+esac

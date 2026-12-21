@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/../provider"
+[[ $# == 4 && "$1" == dr-fixture && $(jq -er '.target_id' "$2") == "$1" ]]
+for pair in "$3" "$4"; do
+  [[ $(stat -f -c '%T' "$pair") == tmpfs && $(stat -c '%a:%h' "$pair/client.key") == 600:1 ]]
+  openssl verify -purpose sslclient -CAfile "$fixture/ca.pem" "$pair/client.crt" >/dev/null
+  cmp -s <(openssl pkey -in "$pair/client.key" -pubout) <(openssl x509 -in "$pair/client.crt" -noout -pubkey)
+  if openssl x509 -in "$pair/client.crt" -noout -checkend 14400 >/dev/null; then exit 1; fi
+done
+[[ $(openssl x509 -in "$3/client.crt" -noout -subject -nameopt RFC2253) == 'subject=CN=dr-fixture-reader' &&
+   $(openssl x509 -in "$4/client.crt" -noout -subject -nameopt RFC2253) == 'subject=CN=dr-fixture-worker' ]]
+expiry=$(openssl x509 -in "$4/client.crt" -enddate -noout)
+printf 'RECOVERY_TARGET=VERIFIED_COLD_API worker_expires=%s\n' "$(date -u -d "${expiry#*=}" +%s)"

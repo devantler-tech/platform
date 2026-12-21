@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep the Platform recovery caller certificate current
+
+[Timer]
+OnBootSec=10s
+OnUnitInactiveSec=1min
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

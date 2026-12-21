@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the approved Platform recovery generation every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/15:00 UTC
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

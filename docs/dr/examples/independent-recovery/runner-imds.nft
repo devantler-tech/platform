@@ -1,0 +1,19 @@
+# Replace just the recovery table in one transaction on every socket start.
+add table inet platform_recovery_identity
+delete table inet platform_recovery_identity
+
+table inet platform_recovery_identity {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    ip daddr 169.254.169.254 meta skuid "platform-recovery-runner" return
+    ip6 daddr fd00:ec2::254 meta skuid "platform-recovery-runner" return
+    ip daddr 169.254.169.254 reject
+    ip6 daddr fd00:ec2::254 reject
+  }
+
+  chain forward {
+    type filter hook forward priority filter; policy accept;
+    ip daddr 169.254.169.254 reject
+    ip6 daddr fd00:ec2::254 reject
+  }
+}

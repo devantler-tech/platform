@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+fixture="${BASH_SOURCE[0]%/*}/../provider"
+if [[ "$*" == 'cluster create --help' ]]; then
+  [[ ! -v HCLOUD_TOKEN ]]
+  printf '%s\n' '--bootstrap-assets directory containing hetzner-bootstrap.json' '--bootstrap-asset-sha256 filename=SHA256'
+  exit
+fi
+[[ $# == 16 && "$1" == --config && "$3" == cluster && "$4" == create && "$5" == --kubeconfig &&
+  "$7" == --bootstrap-assets && $(stat -f -c '%T' "$8") == tmpfs &&
+  "$HCLOUD_TOKEN" == "$(printf '%064d' 0)" && ! -v KUBECONFIG && ! -v TALOSCONFIG &&
+  $(stat -f -c '%T' "$HOME") == tmpfs && $(stat -f -c '%T' "$PWD") == tmpfs &&
+  ! -e "$fixture/created" ]]
+for name in cilium.tgz hcloud-ccm.tgz gateway-api.yaml; do
+  [[ $(<"$8/$name") == "synthetic release asset $name" ]]
+done
+jq -e '.=={schema:1,network_id:12344,image_id:15780,gateway:"10.77.0.5"}' "$8/hetzner-bootstrap.json" >/dev/null
+index=9
+for name in cilium.tgz hcloud-ccm.tgz gateway-api.yaml hetzner-bootstrap.json; do
+  [[ "${!index}" == --bootstrap-asset-sha256 ]]
+  ((index += 1))
+  digest=$(sha256sum <"$8/$name")
+  [[ "${!index}" == "$name=${digest%% *}" ]]
+  ((index += 1))
+done
+if [[ -e "$fixture/expect-wireguard" ]]; then
+  yq -o=json '.' talos/cluster/zz-recovery-network.yaml | jq -se '
+    length==3 and .[0].machine.kubelet.nodeIP.validSubnets==["10.77.0.0/24"] and
+    .[1]=={apiVersion:"v1alpha1",kind:"LinkConfig",name:"eth0",
+      routes:[{gateway:"10.77.0.1",metric:1024}]} and
+    .[2]=={apiVersion:"v1alpha1",kind:"DHCPv4Config",name:"eth0",routeMetric:2048}
+  ' >/dev/null
+fi
+jq -e '.metadata.name=="dr-fixture" and .spec.cluster.gitOpsEngine=="None"' "$2" >/dev/null
+if [[ -e "$fixture/expect-cpx" ]]; then
+  jq -e '.spec.provider.hetzner | .controlPlaneServerType=="cpx42" and .workerServerType=="cpx42"' "$2" >/dev/null
+fi
+printf '%s\n' call >>"$fixture/created"
+[[ ! -e "$fixture/partial-create" ]] || exit 1
+printf 'synthetic kube credential' >"$6"
+printf 'synthetic Talos credential' >talosconfig
+printf '%s\n' "$HCLOUD_TOKEN"
+printf '%s\n' "$HCLOUD_TOKEN" >&2

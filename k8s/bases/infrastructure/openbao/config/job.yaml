@@ -206,6 +206,12 @@ spec:
                   name: dr-openbao-snapshot-selection
                   key: sha256
                   optional: true
+            - name: DR_SNAPSHOT_SOURCE
+              valueFrom:
+                configMapKeyRef:
+                  name: dr-openbao-snapshot-selection
+                  key: source
+                  optional: true
           resources:
             requests:
               cpu: 10m
@@ -235,6 +241,19 @@ spec:
                 printf '%s\n' "$DR_SNAPSHOT_SHA256" | grep -Eq '^[0-9a-f]{64}$'
                 STRICT_RESTORE=true
               fi
+              case "${DR_SNAPSHOT_SOURCE:-mirror}" in
+                mirror) ;;
+                staged)
+                  # The isolated recovery Job mounts the archived snapshot
+                  # read-only. Recheck the exact selected file before vault-init.
+                  [ "$STRICT_RESTORE" = true ] || exit 1
+                  STAGED="/snapshots/$DR_SNAPSHOT_NAME"
+                  [ -f "$STAGED" ] && [ -s "$STAGED" ] && [ ! -L "$STAGED" ] || exit 1
+                  printf '%s  %s\n' "$DR_SNAPSHOT_SHA256" "$STAGED" | sha256sum -c -
+                  exit 0
+                  ;;
+                *) exit 1 ;;
+              esac
               stop_fetch() {
                 if [ "$STRICT_RESTORE" = true ]; then
                   exit 1

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "environment": "production",
+  "kms_key_arn": "REPLACE_WITH_APPROVED_IMMUTABLE_KMS_KEY_ARN",
+  "max_age_seconds": 86400,
+  "sops_recipient": "REPLACE_WITH_APPROVED_PRODUCTION_SOPS_AGE_RECIPIENT",
+  "openbao_recipient": "REPLACE_WITH_APPROVED_OPENBAO_RECOVERY_AGE_RECIPIENT"
+}

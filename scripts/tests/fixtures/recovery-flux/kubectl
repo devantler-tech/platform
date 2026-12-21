@@ -1,0 +1,489 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == --kubeconfig && ! -v KUBECONFIG && ! -v AWS_CONFIG_FILE ]]
+identity=$(jq -er '.["current-context"]' "$2")
+if [[ "$3" == --context ]]; then
+  target=${identity%-worker}
+  [[ "$4" == "$target-worker" && "$identity" == "$4" && "$5" == --request-timeout=8s &&
+    $(<"${2%/*}/client.key") == 'synthetic worker client key' ]]
+  fixture="${BASH_SOURCE[0]%/*}/../flux-$target"
+  [[ -f "$fixture/final-readback" && -f "$fixture/mail-finished" ]]
+  shift 5
+  case "$*" in
+    'create -f '*'/private-recovery-boundary.json')
+      jq -e 'map(.kind)==["Namespace","NetworkPolicy","ValidatingAdmissionPolicy","ValidatingAdmissionPolicyBinding"]' \
+        < <(jq -c '.items' "$3") >/dev/null
+      cp -- "$3" "$fixture/activation-boundary.json" ;;
+    'get namespace platform-recovery-workloads -o json')
+      jq -c '.items[]|select(.kind=="Namespace") |
+        .metadata.uid="a2345678-4321-4321-4321-1234567890ab" | .status.phase="Active"
+      ' "$fixture/activation-boundary.json" ;;
+    'create -f -')
+      grants=$(jq -ce --arg target "$target" '
+        .items[0].metadata.name as $subject |
+        select(.kind=="List" and (.items|length)==6 and
+          ($subject | IN($target+"-activator",$target+"-rollback")) and
+          ([.items[] | select(.subjects!=null)] |
+            length==3 and all(.[]; .subjects==[{apiGroup:"rbac.authorization.k8s.io",kind:"User",name:$subject}])))
+      ')
+      subject=$(jq -er '.items[0].metadata.name' <<<"$grants")
+      printf '%s\n' "$grants" >"$fixture/${subject#"$target"-}-rbac.json" ;;
+    'create -f - -o json')
+      csr=$(jq -ce --arg target "$target" '
+        select(.kind=="CertificateSigningRequest" and (.metadata.name|IN($target+"-activator",$target+"-rollback")) and
+          .spec.signerName=="kubernetes.io/kube-apiserver-client" and .spec.expirationSeconds==10800 and
+          .spec.usages==["client auth"]) | .metadata.uid="synthetic-csr-uid" | .metadata.resourceVersion="1"
+      ')
+      subject=$(jq -er '.metadata.name' <<<"$csr")
+      role=${subject#"$target"-}
+      [[ -s "$fixture/$role-rbac.json" && ! -e "$fixture/$role-csr.json" ]]
+      printf '%s\n' "$csr" | tee "$fixture/$role-csr.json" ;;
+    'replace --raw /apis/certificates.k8s.io/v1/certificatesigningrequests/'"$target-"*'/approval -f -')
+      subject=${3%/approval}
+      subject=${subject##*/}
+      role=${subject#"$target"-}
+      [[ "$role" == activator || "$role" == rollback ]]
+      approved=$(jq -ce --slurpfile previous "$fixture/$role-csr.json" '
+        select(.metadata==$previous[0].metadata and .spec==$previous[0].spec and
+          .status.conditions==[{type:"Approved",status:"True",reason:"IsolatedRecoveryBootstrap"}])')
+      jq -er '.spec.request' <<<"$approved" | base64 -d >"$fixture/$role.csr"
+      openssl req -in "$fixture/$role.csr" -verify -noout >/dev/null 2>&1
+      [[ $(openssl req -in "$fixture/$role.csr" -noout -subject -nameopt RFC2253) == "subject=CN=$subject" ]]
+      date -u -d '30 minutes' +%s >"$fixture/$role-expiry"
+      jq -ce --arg cert "$(printf 'synthetic %s certificate\n' "$role" | base64 -w0)" \
+        '.status.certificate=$cert' <<<"$approved" >"$fixture/$role-csr.json" ;;
+    'wait --for=jsonpath={.status.certificate} csr/'"$target-"'activator --timeout=45s'|\
+    'wait --for=jsonpath={.status.certificate} csr/'"$target-"'rollback --timeout=45s')
+      role=${3##*-}
+      jq -e '.status.certificate|length>0' "$fixture/$role-csr.json" >/dev/null ;;
+    'get csr/'"$target-"'activator -o json'|'get csr/'"$target-"'rollback -o json')
+      role=${2##*-}
+      if [[ "$target" == dr-activation-csr-replaced && "$role" == rollback ]]; then
+        jq -c '.metadata.uid="replaced-csr"' "$fixture/$role-csr.json"
+      else
+        cat "$fixture/$role-csr.json"
+      fi ;;
+    *) exit 2 ;;
+  esac
+  exit
+fi
+[[ "$3" =~ ^--request-timeout=(0|(8|12|75|150|300)s)$ ]]
+if [[ "$identity" == *-activator || "$identity" == *-rollback ]]; then
+  role=${identity##*-}
+  target=${identity%-"$role"}
+  [[ $(<"${2%/*}/client.crt") == "synthetic $role certificate" ]]
+  fixture="${BASH_SOURCE[0]%/*}/../flux-$target"
+  [[ -f "$fixture/final-readback" ]]
+  cmp -s <(openssl pkey -in "${2%/*}/client.key" -pubout) <(openssl req -in "$fixture/$role.csr" -noout -pubkey)
+  shift 3
+  case "$*" in
+    'auth whoami -o json')
+      jq -nc --arg name "$identity" '{status:{userInfo:{username:$name,groups:["system:authenticated"]}}}' ;;
+    'auth can-i create deployments.apps -n platform-recovery-workloads')
+      if [[ "$role" == activator ]]; then printf '%s\n' yes; else printf '%s\n' no; exit 1; fi ;;
+    'auth can-i update deployments.apps/whoami --subresource=scale -n platform-recovery-workloads')
+      [[ "$role" == rollback ]]
+      printf '%s\n' yes ;;
+    'auth can-i get secrets -n platform-recovery-workloads')
+      if [[ -f "$fixture/activation-wide-rbac" ]]; then printf '%s\n' yes; else printf '%s\n' no; exit 1; fi ;;
+    'auth can-i '*)
+      printf '%s\n' no
+      exit 1 ;;
+    'get namespace platform-recovery-workloads -o json')
+      jq -c '.items[]|select(.kind=="Namespace") |
+        .metadata.uid="a2345678-4321-4321-4321-1234567890ab" | .status.phase="Active"
+      ' "$fixture/activation-boundary.json"
+      ;;
+    '-n platform-recovery-workloads get networkpolicies -o json')
+      if [[ -f "$fixture/activation-policy-drift" ]]; then
+        jq -c '{items:[.items[]|select(.kind=="NetworkPolicy")|.spec.egress=[{}]]}' "$fixture/activation-boundary.json"
+      else
+        jq -c '{items:[.items[]|select(.kind=="NetworkPolicy")]}' "$fixture/activation-boundary.json"
+      fi
+      ;;
+    'get validatingadmissionpolicy platform-recovery-private-pod -o json')
+      selector='{}'
+      if [[ -f "$fixture/activation-selector-drift" ]]; then selector='{"matchLabels":{"fixture":"selected"}}'; fi
+      jq -c --argjson selector "$selector" '.items[]|select(.kind=="ValidatingAdmissionPolicy") |
+        .spec.matchConstraints += {namespaceSelector:{},objectSelector:$selector}
+      ' "$fixture/activation-boundary.json" ;;
+    'get validatingadmissionpolicybinding platform-recovery-private-pod -o json')
+      jq -c '.items[]|select(.kind=="ValidatingAdmissionPolicyBinding")' "$fixture/activation-boundary.json" ;;
+    '-n flux-system get kustomizations.kustomize.toolkit.fluxcd.io/flux-system -o json')
+      printf '%s\n' '{"kind":"Kustomization","metadata":{"name":"flux-system","namespace":"flux-system"},"spec":{"suspend":true}}' ;;
+    '-n platform-recovery-workloads get deployments,pods -o json'|'-n platform-recovery-workloads get services -o json')
+      printf '%s\n' '{"items":[]}' ;;
+    'create --dry-run=server -f '*'/approved-workloads.json')
+      [[ "$role" == activator ]]
+      cmp -s <(jq -c 'del(.items[].metadata.annotations)' "$4") <(jq -c . "$fixture/approved-workloads.json")
+      [[ ! -e "$fixture/activation-denied" ]]
+      touch "$fixture/activation-admitted" ;;
+    'create -f '*'/approved-workloads.json')
+      [[ "$role" == activator && -f "$fixture/activation-admitted" && ! -e "$fixture/activation-applied" ]]
+      cmp -s <(jq -c 'del(.items[].metadata.annotations)' "$3") <(jq -c . "$fixture/approved-workloads.json")
+      jq -c '.items|{items:map(.metadata.generation=1 | .metadata.resourceVersion="12345" |
+        .metadata.uid="d2345678-4321-4321-4321-1234567890ab" | .metadata.annotations["deployment.kubernetes.io/revision"]="1" |
+        .status={observedGeneration:1,replicas:1,updatedReplicas:1,availableReplicas:1})}' "$3" >"$fixture/activation-applied" ;;
+    '-n platform-recovery-workloads rollout status deployment/whoami --timeout='*)
+      [[ -f "$fixture/activation-applied" && "$target" != dr-partial-activation ]] ;;
+    '-n platform-recovery-workloads get deployments -o json')
+      if [[ -f "$fixture/rollback-replaced" ]]; then
+        jq -c '.items[0].metadata.uid="e2345678-4321-4321-4321-1234567890ab"' "$fixture/activation-applied"
+      elif [[ -f "$fixture/rollback-foreign" ]]; then
+        jq -c 'del(.items[0].metadata.annotations["recovery.devantler.tech/activation-sha256"])' "$fixture/activation-applied"
+      else
+        cat "$fixture/activation-applied"
+      fi ;;
+    '-n platform-recovery-workloads get pods -o json')
+      [[ "$role" == rollback ]]
+      jq -c '{items:[.items[]|select(.spec.replicas!=0)|{metadata:{name:"still-running"}}]}' "$fixture/activation-applied" ;;
+    '-n platform-recovery-workloads scale deployment.apps/whoami --resource-version=12345 --current-replicas=1 --replicas=0')
+      [[ "$role" == rollback && ! -e "$fixture/rollback-write" ]]
+      jq -ce 'select(.items[0].metadata.resourceVersion=="12345" and .items[0].spec.replicas==1) |
+        .items[0] |= (.spec.replicas=0 | .metadata.generation=2 | .metadata.resourceVersion="12346" |
+          .status={observedGeneration:2,replicas:0})' "$fixture/activation-applied" >"$fixture/rollback-write"
+      cp -- "$fixture/rollback-write" "$fixture/activation-applied"
+      [[ ! -e "$fixture/rollback-response-lost" ]] ;;
+    *) exit 2 ;;
+  esac
+  exit
+fi
+target=${identity%-worker}
+[[ "$identity" == "$target-worker" && $(<"${2%/*}/client.key") == 'synthetic worker client key' ]]
+fixture="${BASH_SOURCE[0]%/*}/../flux-$target"
+shift 3
+denied() {
+  printf '%s\n' 'denied by platform-recovery-flux-hold: Platform recovery permits only the suspended root Kustomization' >&2
+  exit 1
+}
+case "$*" in
+  'get namespace kube-system -o json')
+    printf '%s\n' '{"kind":"Namespace","metadata":{"name":"kube-system","uid":"12345678-4321-4321-4321-1234567890ab"},"status":{"phase":"Active"}}'
+    ;;
+  'get --raw=/readyz')
+    printf '%s\n' ok
+    ;;
+  'get namespace flux-system --ignore-not-found -o name')
+    if [[ -d "$fixture" ]]; then printf '%s\n' namespace/flux-system; fi
+    ;;
+  'create namespace flux-system') mkdir "$fixture" ;;
+  'create -f -')
+    obj=$(jq -c .)
+    case $(jq -er .kind <<<"$obj") in
+      ValidatingAdmissionPolicy)
+        jq -e '.spec.failurePolicy=="Fail" and
+          .spec.matchConstraints.resourceRules==[{apiGroups:["kustomize.toolkit.fluxcd.io"],apiVersions:["*"],
+            operations:["CREATE","UPDATE"],resources:["kustomizations"],scope:"Namespaced"}] and
+          (.spec.validations[0].expression|contains("object.spec.suspend"))' <<<"$obj" >"$fixture/hold"
+        ;;
+      ValidatingAdmissionPolicyBinding)
+        jq -e '.spec.policyName=="platform-recovery-flux-hold" and .spec.validationActions==["Deny"]' <<<"$obj" >"$fixture/binding"
+        ;;
+      ConfigMap)
+        [[ -s "$fixture/openbao-denied" ]]
+        jq -ce 'select(.immutable==true and (.data["server.hcl"]|contains("127.0.0.1:8200")))' <<<"$obj" >"$fixture/openbao-config"
+        ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  'create -f '*'/operator.json')
+    [[ -s "$fixture/hold" && -s "$fixture/binding" ]]
+    jq -ce '.items[]|select(.kind=="Deployment")' "$3" >"$fixture/operator"
+    ;;
+  'create -f '*'/source-key.json')
+    [[ -s "$fixture/hold" && -s "$fixture/binding" && ! -e "$fixture/operator" && ! -e "$fixture/source-key" ]]
+    jq -ce --rawfile expected "${fixture%/*}/flux-recovery.pub" '
+      select(.=={kind:"Secret",apiVersion:"v1",metadata:{name:"platform-recovery-source-keys",namespace:"flux-system"},
+        immutable:true,type:"Opaque",data:{"recovery.pub":($expected|@base64)}})
+    ' "$3" >"$fixture/source-key"
+    ;;
+  '-n flux-system get secret platform-recovery-source-keys -o json')
+    if [[ "$target" == dr-flux-key-replaced ]]; then
+      jq -c '.data["recovery.pub"]="c3ludGhldGljIHJlcGxhY2VtZW50"' "$fixture/source-key"
+    else
+      cat "$fixture/source-key"
+    fi
+    ;;
+  'wait --for='*' --timeout=90s crd/fluxinstances.fluxcd.controlplane.io')
+    [[ -s "$fixture/operator" ]] ;;
+  '-n flux-system rollout status deployment/flux-operator --timeout=180s')
+    [[ -s "$fixture/operator" ]]
+    if [[ "$target" == dr-flux-operator-rollout ]]; then
+      printf 'synthetic diagnostic from the operator rollout\n' >&2
+      exit 1
+    fi
+    ;;
+  'create --field-manager=platform-recovery -f '*'/controllers.json -o json')
+    jq -ce 'select(.spec.sync==null and (.spec.distribution|has("artifact")|not) and
+      (.spec.kustomize.patches[-1].patch|fromjson)==[{op:"add",path:"/spec/suspend",value:true}]) |
+      .metadata.uid="92345678-4321-4321-1234-1234567890ab"
+    ' "$4" | tee "$fixture/controllers"
+    ;;
+  'wait --for=create --timeout='*' crd/kustomizations.kustomize.toolkit.fluxcd.io'|'wait --for=create --timeout='*' crd/ocirepositories.source.toolkit.fluxcd.io')
+    [[ $# == 4 && "$3" =~ ^--timeout=([1-9][0-9]{0,2})s$ && ${BASH_REMATCH[1]} -le 180 && -s "$fixture/controllers" ]]
+    ;;
+  '-n flux-system wait --for=create --timeout='*' deployment/source-controller'|'-n flux-system wait --for=create --timeout='*' deployment/kustomize-controller'|'-n flux-system wait --for=create --timeout='*' deployment/helm-controller'|'-n flux-system wait --for=create --timeout='*' deployment/notification-controller')
+    [[ $# == 6 && "$5" =~ ^--timeout=([1-9][0-9]{0,2})s$ && ${BASH_REMATCH[1]} -le 180 && -s "$fixture/controllers" ]]
+    if [[ "$target" == dr-flux-controller-readiness ]]; then
+      printf 'synthetic diagnostic from the controller wait\n' >&2
+      exit 1
+    fi
+    ;;
+  'wait --for=condition=Established --timeout=180s crd/kustomizations.kustomize.toolkit.fluxcd.io crd/ocirepositories.source.toolkit.fluxcd.io')
+    [[ -s "$fixture/controllers" ]] ;;
+  '-n flux-system get deployments -o json')
+    jq -nc --slurpfile instance "$fixture/controllers" --slurpfile operator "$fixture/operator" '
+      {items:($operator+[$instance[0].spec.kustomize.patches[] | select(.target.kind=="Deployment") |
+          .target.name as $name | (.patch|fromjson) as $patch |
+          {metadata:{name:$name},spec:{replicas:([$patch[]|select(.path=="/spec/replicas")|.value]|last // 1),
+           template:{spec:{containers:[{image:([$patch[]|select(.path=="/spec/template/spec/containers/0/image")|.value]|last)}]}}}}])}
+    '
+    ;;
+  'create --dry-run=server -f -')
+    [[ -s "$fixture/binding" && ! -e "$fixture/source" ]]
+    readarray -t probe < <(jq -r '.metadata.name,.spec.suspend' )
+    case "${probe[*]}" in
+      'flux-system true') touch "$fixture/allowed" ;;
+      'flux-system false') touch "$fixture/held"; denied ;;
+      'another-root true') touch "$fixture/only-root"; denied ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  '-n flux-system get fluxinstances.fluxcd.controlplane.io/flux -o json')
+    if [[ "$target" == dr-flux-instance-replaced ]]; then
+      jq -c '.metadata.uid="02345678-4321-4321-1234-1234567890ab"' "$fixture/controllers"
+    else
+      cat "$fixture/controllers"
+    fi
+    ;;
+  '-n flux-system patch fluxinstances.fluxcd.controlplane.io/flux --type=json --patch-file '*'/enable-sync.json')
+    [[ -e "$fixture/allowed" && -e "$fixture/held" && -e "$fixture/only-root" ]]
+    jq -ce --slurpfile instance "$fixture/controllers" '
+      select(.==[{op:"test",path:"/metadata/uid",value:$instance[0].metadata.uid},
+        {op:"test",path:"/spec",value:$instance[0].spec},{op:"add",path:"/spec/sync",value:.[2].value}]) |
+      .[2].value as $sync | select($sync.kind=="OCIRepository" and $sync.path=="./clusters/prod") |
+      ($instance[0].spec.kustomize.patches[-2].patch | fromjson) as $patch |
+      {url:$sync.url,ref:$patch[0].value,verify:$patch[1].value}
+    ' "$7" >"$fixture/source"
+    jq -e '
+      .verify=={provider:"cosign",secretRef:{name:"platform-recovery-source-keys"}} and
+      (.ref.digest|strings|startswith("sha256:"))
+    ' "$fixture/source" >/dev/null
+    [[ -s "$fixture/source-key" ]]
+    ;;
+  '-n flux-system wait --for=create --timeout='*' ocirepositories.source.toolkit.fluxcd.io/flux-system'|'-n flux-system wait --for=create --timeout='*' kustomizations.kustomize.toolkit.fluxcd.io/flux-system')
+    [[ $# == 6 && "$5" =~ ^--timeout=([1-9][0-9]{0,2})s$ && ${BASH_REMATCH[1]} -le 180 && -s "$fixture/source" ]]
+    ;;
+  '-n flux-system wait --for=condition=Ready --timeout=240s ocirepositories.source.toolkit.fluxcd.io/flux-system')
+    [[ -s "$fixture/source" ]] ;;
+  '-n flux-system get ocirepositories.source.toolkit.fluxcd.io/flux-system -o json')
+    observed=1
+    if [[ "$target" == dr-confirmed && ! -e "$fixture/stale-source-read" ]]; then
+      observed=0
+      touch "$fixture/stale-source-read"
+    fi
+    jq -ce --arg target "$target" --argjson observed "$observed" '
+      {kind:"OCIRepository",metadata:{name:"flux-system",namespace:"flux-system",generation:1},spec:.,status:{observedGeneration:$observed,artifact:{revision:
+        (if $target=="dr-mirror-drift" then "sha256:"+("0"*64) else .ref.digest end)},
+        conditions:[{type:"Ready",status:"True",observedGeneration:$observed},{type:"SourceVerified",status:"True",observedGeneration:$observed}]}}
+    ' "$fixture/source"
+    ;;
+  'get kustomizations.kustomize.toolkit.fluxcd.io -A -o json')
+    if [[ -f "$fixture/mail-finished" ]]; then
+      [[ "$target" != dr-interrupted ]] || exit 1
+      touch "$fixture/final-readback"
+    fi
+    printf '%s\n' '{"items":[{"kind":"Kustomization","metadata":{"name":"flux-system","namespace":"flux-system"},"spec":{"suspend":true,"path":"./clusters/prod","sourceRef":{"kind":"OCIRepository","name":"flux-system"}}}]}'
+    ;;
+  '-n flux-system patch kustomizations.kustomize.toolkit.fluxcd.io/flux-system --dry-run=server --type=merge -p {"spec":{"suspend":false}}')
+    touch "$fixture/post-held"
+    denied ;;
+  '-n openbao-recovery get persistentvolumeclaim openbao-data -o json')
+    claim_uid=22345678-4321-4321-4321-1234567890ab
+    [[ ! -e "${fixture%/*}/wrong-openbao-claim" ]] || claim_uid=42345678-4321-4321-4321-1234567890ab
+    jq -nc --arg uid "$claim_uid" --arg target "$target" '{
+      kind:"PersistentVolumeClaim",metadata:{uid:$uid,namespace:"openbao-recovery",name:"openbao-data"},
+      spec:{volumeName:"encrypted-raft",storageClassName:"fixture-encrypted",volumeMode:"Filesystem",accessModes:["ReadWriteOnce"]},
+      status:{phase:"Bound"}} |
+      if $target=="dr-data-only" then
+        .spec.volumeName="dr-openbao-recovery" | .spec.storageClassName="platform-recovery-local"
+      else . end'
+    ;;
+  'get persistentvolume encrypted-raft -o json')
+    printf '%s\n' '{"kind":"PersistentVolume","metadata":{"uid":"52345678-4321-4321-4321-1234567890ab","name":"encrypted-raft"},"spec":{"storageClassName":"fixture-encrypted","persistentVolumeReclaimPolicy":"Retain","volumeMode":"Filesystem","claimRef":{"name":"openbao-data","namespace":"openbao-recovery","uid":"22345678-4321-4321-4321-1234567890ab"}},"status":{"phase":"Bound"}}'
+    ;;
+  '-n openbao-recovery get pods,services -o json')
+    [[ ! -e "$fixture/openbao" ]]
+    printf '%s\n' '{"items":[]}'
+    ;;
+  'create -f '*'/network-policy.json')
+    [[ -e "$fixture/post-held" ]]
+    jq -ce 'select(.metadata.namespace=="openbao-recovery" and .spec=={
+      podSelector:{},policyTypes:["Ingress","Egress"],ingress:[],egress:[]})' "$3" >"$fixture/openbao-denied"
+    ;;
+  'create -f '*'/pod.json -o json')
+    [[ -s "$fixture/openbao-config" && ! -e "$fixture/openbao" ]]
+    jq -e '.data["server.hcl"] |
+      contains("file_path = \"/openbao/audit/audit.log\"") and contains("performance_multiplier = 1\n")
+    ' "$fixture/openbao-config" >/dev/null
+    jq -ce 'select(.kind=="Pod" and .metadata.namespace=="openbao-recovery" and
+      .spec.automountServiceAccountToken==false and .spec.securityContext.runAsUser==100 and
+      .spec.containers[0].securityContext.readOnlyRootFilesystem==true and
+      .spec.containers[0].env==[{name:"TMPDIR",value:"/openbao/data"}] and
+      any(.spec.containers[0].volumeMounts[]; .name=="data" and .mountPath=="/openbao/data") and
+      any(.spec.containers[0].volumeMounts[]; .name=="data" and .mountPath=="/openbao/audit" and .subPath=="audit")) |
+      .metadata.uid="32345678-4321-4321-4321-1234567890ab" | .status.phase="Running"
+    ' "$3" | tee "$fixture/openbao"
+    ;;
+  '-n openbao-recovery wait --for=condition=Ready pod/openbao --timeout=120s')
+    [[ -s "$fixture/openbao" ]]
+    ;;
+  '-n openbao-recovery get pod openbao -o json')
+    cat "$fixture/openbao"
+    ;;
+  '-n openbao-recovery get networkpolicy openbao-recovery-deny-all -o json')
+    cat "$fixture/openbao-denied"
+    ;;
+  '-n openbao-recovery get configmap openbao-raft -o json')
+    cat "$fixture/openbao-config"
+    ;;
+  '-n mail-recovery get persistentvolumeclaim mail-data -o json')
+    claim_uid=62345678-4321-4321-4321-1234567890ab
+    [[ ! -e "${fixture%/*}/wrong-mail-claim" ]] || claim_uid=82345678-4321-4321-4321-1234567890ab
+    jq -nc --arg uid "$claim_uid" --arg target "$target" '{
+      kind:"PersistentVolumeClaim",metadata:{uid:$uid,namespace:"mail-recovery",name:"mail-data"},
+      spec:{volumeName:"encrypted-mail",storageClassName:"fixture-encrypted",volumeMode:"Filesystem",accessModes:["ReadWriteOnce"]},
+      status:{phase:"Bound"}} |
+      if $target=="dr-data-only" then
+        .spec.volumeName="dr-mail-recovery" | .spec.storageClassName="platform-recovery-local"
+      else . end'
+    ;;
+  'get persistentvolume encrypted-mail -o json')
+    printf '%s\n' '{"kind":"PersistentVolume","metadata":{"uid":"72345678-4321-4321-4321-1234567890ab","name":"encrypted-mail"},"spec":{"storageClassName":"fixture-encrypted","persistentVolumeReclaimPolicy":"Retain","volumeMode":"Filesystem","claimRef":{"name":"mail-data","namespace":"mail-recovery","uid":"62345678-4321-4321-4321-1234567890ab"}},"status":{"phase":"Bound"}}'
+    ;;
+  'get persistentvolume dr-openbao-recovery -o json'|'get persistentvolume dr-mail-recovery -o json')
+    [[ "$target" == dr-data-only ]]
+    namespace=${3#dr-}
+    app=${namespace%-recovery}
+    node="$target-worker-1"
+    if [[ -f "${fixture%/*}/wrong-local-$app" ]]; then node="$target-worker-2"; fi
+    jq -nc --arg node "$node" --arg app "$app" --arg ns "$namespace" --arg name "$3" '
+      (if $app=="openbao" then {pv:"52345678-4321-4321-4321-1234567890ab",pvc:"22345678-4321-4321-4321-1234567890ab"}
+       else {pv:"72345678-4321-4321-4321-1234567890ab",pvc:"62345678-4321-4321-4321-1234567890ab"} end) as $uid |
+      {kind:"PersistentVolume",metadata:{uid:$uid.pv,name:$name},
+       spec:{storageClassName:"platform-recovery-local",persistentVolumeReclaimPolicy:"Retain",volumeMode:"Filesystem",
+         local:{path:("/var/mnt/"+$ns)},
+         nodeAffinity:{required:{nodeSelectorTerms:[{matchExpressions:[{key:"kubernetes.io/hostname",operator:"In",values:[$node]}]}]}},
+         claimRef:{name:($app+"-data"),namespace:$ns,uid:$uid.pvc}},status:{phase:"Bound"}}'
+    ;;
+  'get node dr-data-only-worker-1 -o json')
+    [[ "$target" == dr-data-only ]]
+    printf '%s\n' '{"kind":"Node","metadata":{"name":"dr-data-only-worker-1","uid":"e2345671-4321-4321-4321-1234567890ab"},"status":{"nodeInfo":{"architecture":"amd64","operatingSystem":"linux"},"conditions":[{"type":"Ready","status":"True"}]}}'
+    ;;
+  '-n mail-recovery get pods,services,networkpolicies -o json')
+    if [[ -f "$fixture/mail-pod" ]]; then
+      jq -s '{items:.}' "$fixture/mail-pod" "$fixture/mail-policy"
+    else
+      printf '%s\n' '{"items":[]}'
+    fi
+    ;;
+  'create -f '*'/mail-network.json')
+    [[ -s "$fixture/openbao" && ! -e "$fixture/mail-policy" ]]
+    jq -ce 'select(.kind=="NetworkPolicy" and .metadata.namespace=="mail-recovery" and
+      .spec=={podSelector:{},policyTypes:["Ingress","Egress"],ingress:[],egress:[]})' "$3" >"$fixture/mail-policy"
+    ;;
+  'create -f '*'/mail-pod.json -o json')
+    [[ -s "$fixture/mail-policy" && ! -e "$fixture/mail-pod" ]]
+    jq -ce --arg leaf "containerd://sha256:$(<"${fixture%/*}/mail-runtime")" '
+      select(.kind=="Pod" and .metadata.namespace=="mail-recovery" and .spec.activeDeadlineSeconds>0 and
+      .spec.automountServiceAccountToken==false and .spec.securityContext.runAsUser==2000) |
+      .metadata.uid="92345678-4321-4321-4321-1234567890ab" |
+      .spec.nodeName="fixture-node" | .status={phase:"Running",containerStatuses:[{name:"restore",ready:true,imageID:$leaf}]}
+    ' "$3" | tee "$fixture/mail-pod"
+    ;;
+  '-n mail-recovery wait --for=condition=Ready pod/recovery-mail --timeout=120s')
+    [[ -s "$fixture/mail-pod" ]]
+    ;;
+  '-n mail-recovery get pod recovery-mail -o json')
+    if [[ "$target" == dr-mail-replaced && -f "$fixture/mail-stream-ready" ]]; then
+      jq -c '.metadata.uid="13345678-4321-4321-4321-1234567890ab"' "$fixture/mail-pod"
+    else
+      cat "$fixture/mail-pod"
+    fi
+    ;;
+  'get node fixture-node -o json')
+    runtime=amd64
+    [[ "$target" != dr-mail-node-drift ]] || runtime=arm64
+    jq -nc --arg runtime "$runtime" '{
+      kind:"Node",metadata:{name:"fixture-node",labels:{"kubernetes.io/arch":"amd64","kubernetes.io/os":"linux"}},
+      status:{nodeInfo:{architecture:$runtime,operatingSystem:"linux"}}
+    }'
+    ;;
+  '-n mail-recovery exec -i recovery-mail -c restore -- '*)
+    # Match the literal shell code executed in the admitted pod.
+    # shellcheck disable=SC2016
+    [[ -s "$fixture/mail-pod" && "$9" == /bin/sh && "${10}" == -euc &&
+      "${11}" == 'test "$RECOVERY_POD_UID" = "$1"; shift; exec "$@"' &&
+      "${12}" == recovery && "${13}" == "$(jq -er .metadata.uid "$fixture/mail-pod")" ]]
+    shift 13
+    files="$fixture/mail-files"
+    case "$1" in
+      /bin/sh)
+        if [[ $# == 3 && "$3" == *'mkdir /volume/.mail-candidate'* ]]; then
+          mkdir "$files"
+        elif [[ $# == 6 && "$4" == recovery-copy ]]; then
+          case "$5" in /tools/*|/volume/.mail-candidate/*) ;; *) exit 2 ;; esac
+          [[ ! -e "$files/${5##*/}" ]]
+          cat >"$files/${5##*/}"
+          if [[ "$target" == dr-mail-tamper && "${5##*/}" == kopia-repository.tar ]]; then
+            printf '%s' 'synthetic truncation' >"$files/${5##*/}"
+          fi
+        elif [[ $# == 10 && "$4" == recovery-hash ]]; then
+          i=5
+          for name in generation.json platform-artifacts.json kopia-repository.tar verify-email-data-recovery restore-recovery-kopia kopia; do
+            read -r actual _ < <(sha256sum <"$files/$name")
+            [[ "$actual" == "${!i}" ]]
+            i=$((i + 1))
+          done
+          touch "$fixture/mail-bound"
+        elif [[ $# == 3 && "$3" == *'rmdir /volume/.mail-candidate'* ]]; then
+          [[ -s "$fixture/mail-receipt" ]]
+          rm -- "$files/"{generation.json,platform-artifacts.json,kopia-repository.tar}
+          touch "$fixture/mail-finished"
+        else
+          exit 2
+        fi
+        ;;
+      /tools/verify-email-data-recovery)
+        [[ $# == 8 && "$2" == restore-mailbox-volume && "$3" == /volume && "$4" == /volume/.mail-candidate &&
+          "$5" =~ ^[a-f0-9]{64}$ && "$6" == /tools/kopia && "$7" == /tools/restore-recovery-kopia &&
+          "$8" == --handshake && -f "$fixture/mail-bound" ]]
+        touch "$fixture/mail-stream-ready"
+        printf '%s\n' RECOVERY_MAIL=READY_FOR_STDIN
+        [[ $(cat) == 'synthetic password from restored OpenBao' ]]
+        touch "$fixture/mail-credential-seen"
+        jq -nc --arg gen "$5" --slurpfile generation "$files/generation.json" '
+          {schema:1,generation_sha256:$gen,kopia_snapshot_id:$generation[0].mail.snapshot_id,
+           stalwart_version:$generation[0].platform.stalwart_version}
+        ' >"$fixture/mail-receipt"
+        printf '%s\n' RECOVERY_MAIL=TARGET_MAILBOX_READ
+        ;;
+      /usr/bin/cat)
+        [[ $# == 2 && "$2" == /volume/recovered-mail/receipt.json ]]
+        cat "$fixture/mail-receipt"
+        ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  'delete --raw /api/v1/namespaces/mail-recovery/pods/recovery-mail -f '*'/mail-delete.json')
+    [[ -f "$fixture/mail-finished" ]]
+    jq -e --arg uid "$(jq -er .metadata.uid "$fixture/mail-pod")" '
+      .=={apiVersion:"v1",kind:"DeleteOptions",preconditions:{uid:$uid}}
+    ' "$5" >/dev/null
+    rm -- "$fixture/mail-pod"
+    ;;
+  '-n mail-recovery wait --for=delete pod/recovery-mail --timeout=60s')
+    [[ -f "$fixture/mail-finished" && ! -e "$fixture/mail-pod" ]]
+    ;;
+  *) exit 2 ;;
+esac
