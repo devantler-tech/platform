@@ -315,6 +315,27 @@ four Flux controllers, and every digest-qualified image recorded for
 that registry must be in the archive. Include the root's key-signed
 Cosign bundle as an OCI referrer.
 
+Before assembling a fresh generation, take the applied Platform OCI
+digest and the serving Stalwart image digest from the approved deployment
+readback. From a Linux publisher with approved read-only GHCR access, use
+ORAS 1.5 and Cosign 3.1.6 to capture both images by digest.
+
+```sh
+bash scripts/capture-recovery-source-images.sh \
+  "$APPLIED_PLATFORM_DIGEST" "$SERVING_MAIL_DIGEST" "$NEW_CAPTURE_DIRECTORY"
+```
+
+Supply a new absolute destination under an owner-only directory. The
+capture verifies each image's publisher, checks the local root manifest
+and OCI referrers against the registry, and publishes both layouts and
+their receipt together. A failed check leaves the destination available
+for a retry. The command uses the publisher's approved registry credential
+helper or RAM-backed login without accepting or outputting credentials.
+Use the captured layouts as inputs to the independent signing and mirror
+assembly steps below.
+The incident runner uses the assembled offline archive.
+[GHCR access for private packages](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
+
 While the source is available, verify the deployed root digest against the
 approved deployment receipt and its upstream signature. Copy that exact
 digest to the publisher's dedicated staging repository and attach the
