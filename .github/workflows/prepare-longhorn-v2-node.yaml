@@ -401,7 +401,7 @@ jobs:
               ;;
             observe-coroot-keeper-stage-retirement)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
-                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-coroot-keeper-stage-retirement:[0-2]:[1-9][0-9]{0,18}:[a-f0-9]{40}:${uid_re}$ ]]
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-coroot-keeper-stage-retirement:[0-2]:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
               ;;
             adopt-coroot-keeper-v2-template)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
