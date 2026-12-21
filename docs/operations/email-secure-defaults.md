@@ -451,9 +451,15 @@ kustomization copies the setup's flags and the server's image digest onto it, so
 neither can differ. Its pods reach the server's management port through the
 `private-mail-management` Service, without DNS, and nothing else. The only other
 source admitted to that Service is the Crossplane provider for the server's
-settings, `devantler-tech-provider-stalwart` (monorepo#5328). It is installed
-but manages no settings yet, so the setup and this check still own them. To run
-the check now, and follow it to its one line:
+settings, `devantler-tech-provider-stalwart` (monorepo#5328). It signs in with
+this check's read-only key and observes the settings in
+`k8s/bases/infrastructure/stalwart/settings`: each `Setting` there reports in its
+status whether the server differs from the declared value. It writes none of
+them, so the setup still sets them. This check stays the authority on drift: a
+`Setting` compares only the fields its declaration names, so it does not report
+a branch added to an expression on the server (provider-stalwart#12), and it
+covers none of the other settings. To run the check now, and follow it to its
+one line:
 
 ```sh
 job="private-mail-drift-check-$(date +%s)"
