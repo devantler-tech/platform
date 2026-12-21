@@ -1744,24 +1744,38 @@ and proves that a repeat leaves the committed volume in place.
 
 ## External service outages
 
-- **GitHub Actions** · Use the direct operator route and the last evidenced
-  deployment artifact.
-- **GitHub or GHCR** · Use the independently held source bundle and
-  complete verified artifact mirror. The schema 2 Flux package uses the
-  archived public key and signature already on that mirror. New GitHub
-  publication and GitHub-backed mail sign-in wait for that service.
-- **AWS or KMS** · The managed restore needs EC2 machine credentials,
-  the capsule key and, for the AWS rehearsal archive, its storage key.
-  Use the independently retained encrypted copy and the existing
-  independently authorized Age custody through direct break-glass.
-  Prove access to the complete backup bytes and custody before rollout.
-- **Cloudflare R2** · Use a complete encrypted copy held outside Cloudflare
-  under separate administration. Public DNS and mail cutover require their
-  own incident authority.
-- **Hetzner Cloud** · Offline admission, backup verification and mirror
-  preparation can run from the independent runner. Rebuilding the approved
-  Talos target waits for the Hetzner API and prepared network and snapshot.
-  Recovery on another compute provider requires separate approval and proof.
+Keep the following available outside Platform, GitHub and company mail before an outage.
+
+- Retain the independently distributed checkpoint with the accepted generation digest
+  and signer fingerprint, the signed runner kit and its signer pin, and the signed archive
+  index if the runner will fetch pinned S3 versions. Keep the matching signed generation,
+  encrypted backups, verified source bundle, complete OCI mirror and bootstrap and restore
+  tools available together. Retain a complete encrypted copy outside AWS and Cloudflare
+  for a simultaneous outage.
+- Keep the authorized caller enrollment and machine signing service, issuer and HTTPS
+  trust pins, pinned runner host key, and private addresses independently available.
+  The caller also needs the independent issuance and transport routes. Keep the manual
+  public-certificate handoff available if automatic publication is interrupted.
+- Keep the approved recovery-compute access, separate archive-read and decryption authority,
+  and independent restore and cutover approvers reachable without company mail. For the
+  direct fallback, retain separately authorized access to both existing Age identities from
+  custody that survives the affected providers. Deliver them only to the recovery process
+  on the operator's approved host.
+
+Exercise the retained copy and the independent access paths before relying on them.
+[AWS backup cyber-resilience guidance](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel09-bp05.html) · [CISA #StopRansomware guide](https://www.ic3.gov/CSA/2023/231019.pdf#page=5)
+
+| Outage | Route and dependencies |
+| --- | --- |
+| GitHub Actions | Submit the accepted digest through the independent agent route if its caller, issuer and runner paths are reachable. Use the retained kit and deployment artifact. The direct operator route remains available. |
+| GitHub or GHCR | Serve the retained source and complete OCI catalogue from the private mirror. The schema 2 Flux package uses the archived key and signature. New publication and GitHub-backed sign-in depend on GitHub. |
+| Cloudflare R2 | Use the retained AWS archive and its signed version index, or the complete verified runner cache. AWS archive reads and managed decryption still need their own roles and keys. |
+| AWS, including EC2, S3 or KMS | Use an approved runner outside the affected service, a complete copy readable without AWS, and [direct recovery](#open-a-retained-generation-directly) with existing Age custody. A full rebuild still needs an approved target and its infrastructure access. |
+| AWS and Cloudflare together | Use the independently retained encrypted copy, its trust material and the direct route. Confirm the full media catalogue and both identities can be reached outside both providers before approving the route. |
+| Hetzner Cloud | Use the independent runner for offline admission, backup verification and mirror preparation. The approved Talos rebuild also needs the Hetzner API, prepared network and snapshot. An alternate compute provider requires separate approval and proof. |
+
+Restore into a held target. Public DNS and company-mail cutover require a separate
+incident decision and the corresponding public control plane.
 
 ### Open a retained generation directly
 
