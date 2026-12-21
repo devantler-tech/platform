@@ -20,8 +20,8 @@ const bookingEnrollmentJournal = "booking-enrollment.pending.json"
 const bookingEnrollmentStaged = "staged"
 
 var bookingCollectionName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-var bookingAppPassword = regexp.MustCompile(`^app_[A-Za-z0-9_-]{1,512}$`)
-var bookingAttemptToken = regexp.MustCompile(`^[A-Z2-7]{26}$`)
+var managedAppPassword = regexp.MustCompile(`^app_[A-Za-z0-9_-]{1,512}$`)
+var enrollmentAttemptToken = regexp.MustCompile(`^[A-Z2-7]{26}$`)
 
 type bookingProjection struct {
 	Origin           string `json:"origin"`
@@ -71,7 +71,7 @@ func (m management) enrollPortalBooking(ctx context.Context, dir, host, domain, 
 	if err != nil {
 		return "journal-read"
 	}
-	credentials, err := m.bookingAppPasswords(ctx, booking)
+	credentials, err := m.managedAppPasswords(ctx, booking)
 	if err != nil {
 		return "credential-inventory"
 	}
@@ -86,21 +86,21 @@ func (m management) enrollPortalBooking(ctx context.Context, dir, host, domain, 
 			attempt = bookingEnrollmentAttempt{
 				Description: bookingCredentialDescription + " " + rand.Text(), Projection: projection,
 			}
-			if err := writeBookingEnrollment(journal, attempt, false); err != nil {
+			if err := writePrivateEnrollment(journal, attempt, false, 0600); err != nil {
 				return "journal-create"
 			}
 		}
-		id, secret, err := m.createBookingAppPassword(ctx, booking, attempt.Description)
+		id, secret, err := m.createManagedAppPassword(ctx, booking, "portal", attempt.Description)
 		if err != nil {
 			return "issuance"
 		}
 		attempt.CredentialID, attempt.Projection.Password = id, secret
 		// Persist the one-time receipt before the readback so a transient
 		// provider or projection failure can resume the same issuance.
-		if err := writeBookingEnrollment(journal, attempt, true); err != nil {
+		if err := writePrivateEnrollment(journal, attempt, true, 0600); err != nil {
 			return "receipt-write"
 		}
-		credentials, err = m.bookingAppPasswords(ctx, booking)
+		credentials, err = m.managedAppPasswords(ctx, booking)
 		if err != nil {
 			return "credential-readback"
 		}
@@ -112,27 +112,27 @@ func (m management) enrollPortalBooking(ctx context.Context, dir, host, domain, 
 	if record["id"] != attempt.CredentialID || record["description"] != attempt.Description || record["secret"] != nil {
 		return "credential-readback"
 	}
-	if err := writeBookingEnrollment(output, attempt.Projection, false); err != nil {
+	if err := writePrivateEnrollment(output, attempt.Projection, false, 0600); err != nil {
 		return "output-write"
 	}
 	_ = os.Remove(journal)
 	return bookingEnrollmentStaged
 }
 
-func (m management) createBookingAppPassword(ctx context.Context, booking, description string) (string, string, error) {
+func (m management) createManagedAppPassword(ctx context.Context, account, ref, description string) (string, string, error) {
 	created, err := m.call(ctx, "AppPassword", "set", map[string]any{
-		"accountId": booking, "create": map[string]any{"portal": map[string]any{
+		"accountId": account, "create": map[string]any{ref: map[string]any{
 			"description": description, "permissions": map[string]string{"@type": "Inherit"},
 		}},
 	})
-	if err != nil || created["accountId"] != booking || created["notCreated"] != nil {
+	if err != nil || created["accountId"] != account || created["notCreated"] != nil {
 		return "", "", errConfiguration
 	}
 	items, _ := created["created"].(map[string]any)
-	credential, _ := items["portal"].(map[string]any)
+	credential, _ := items[ref].(map[string]any)
 	id, _ := credential["id"].(string)
 	secret, _ := credential["secret"].(string)
-	if len(items) != 1 || !jmapIDPattern.MatchString(id) || !bookingAppPassword.MatchString(secret) {
+	if len(items) != 1 || !jmapIDPattern.MatchString(id) || !managedAppPassword.MatchString(secret) {
 		return "", "", errConfiguration
 	}
 	return id, secret, nil
@@ -154,23 +154,23 @@ func readBookingEnrollment(dir string, projection bookingProjection) (bookingEnr
 	token, matches := strings.CutPrefix(attempt.Description, bookingCredentialDescription+" ")
 	withoutSecret := attempt.Projection
 	withoutSecret.Password = ""
-	if !matches || !bookingAttemptToken.MatchString(token) || withoutSecret != projection ||
+	if !matches || !enrollmentAttemptToken.MatchString(token) || withoutSecret != projection ||
 		attempt.CredentialID == "" && attempt.Projection.Password != "" ||
-		attempt.CredentialID != "" && (!jmapIDPattern.MatchString(attempt.CredentialID) || !bookingAppPassword.MatchString(attempt.Projection.Password)) {
+		attempt.CredentialID != "" && (!jmapIDPattern.MatchString(attempt.CredentialID) || !managedAppPassword.MatchString(attempt.Projection.Password)) {
 		return bookingEnrollmentAttempt{}, errConfiguration
 	}
 	return attempt, nil
 }
 
-func writeBookingEnrollment(path string, value any, replace bool) error {
+func writePrivateEnrollment(path string, value any, replace bool, mode os.FileMode) error {
 	dir := filepath.Dir(path)
-	temp, err := os.CreateTemp(dir, ".booking-enrollment-")
+	temp, err := os.CreateTemp(dir, ".managed-enrollment-")
 	if err != nil {
 		return errConfiguration
 	}
 	defer func() { _ = os.Remove(temp.Name()) }()
 	defer func() { _ = temp.Close() }()
-	if json.NewEncoder(temp).Encode(value) != nil || temp.Sync() != nil || temp.Close() != nil {
+	if json.NewEncoder(temp).Encode(value) != nil || temp.Chmod(mode) != nil || temp.Sync() != nil || temp.Close() != nil {
 		return errConfiguration
 	}
 	if replace {
@@ -285,11 +285,11 @@ func (m management) bookingOwnedCalendarHref(ctx context.Context, username strin
 	return found, nil
 }
 
-func (m management) bookingAppPasswords(ctx context.Context, booking string) ([]any, error) {
+func (m management) managedAppPasswords(ctx context.Context, account string) ([]any, error) {
 	result, err := m.call(ctx, "AppPassword", "get", map[string]any{
-		"accountId": booking, "properties": []string{"id", "description"},
+		"accountId": account, "properties": []string{"id", "description"},
 	})
-	if err != nil || result["accountId"] != booking {
+	if err != nil || result["accountId"] != account {
 		return nil, errConfiguration
 	}
 	return bookingEnrollmentList(result)
