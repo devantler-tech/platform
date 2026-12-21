@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
   - ../../../../bases/infrastructure/fleetdm/
   - mysql-client-seed/
+  - mysql-rotation/
   - role-port-forward.yaml
   - role-binding-port-forward.yaml
   - rotation/
@@ -18,7 +19,7 @@ patches:
         value:
           - key: io.cilium.k8s.policy.serviceaccount
             operator: NotIn
-            values: [fleetdm-mysql-client-seed, fleetdm-valkey-rotator]
+            values: [fleetdm-mysql-client-seed, fleetdm-mysql-rotator, fleetdm-valkey-rotator]
   - target:
       group: helm.toolkit.fluxcd.io
       version: v2

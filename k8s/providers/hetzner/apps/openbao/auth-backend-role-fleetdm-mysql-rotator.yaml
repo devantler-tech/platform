@@ -1,0 +1,23 @@
+---
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: fleetdm-mysql-rotator
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/fleetdm-mysql-rotator
+spec:
+  managementPolicies: [Observe, Create, Update, LateInitialize]
+  forProvider:
+    backend: kubernetes
+    roleName: fleetdm-mysql-rotator
+    audience: vault
+    boundServiceAccountNames: [fleetdm-mysql-rotator]
+    boundServiceAccountNamespaces: [fleetdm]
+    tokenPolicies: [fleetdm-mysql-rotator]
+    tokenTtl: 120
+    tokenMaxTtl: 120
+    tokenNoDefaultPolicy: true
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

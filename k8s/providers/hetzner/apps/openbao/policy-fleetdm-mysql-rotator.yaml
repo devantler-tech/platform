@@ -1,0 +1,19 @@
+---
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: fleetdm-mysql-rotator
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: fleetdm-mysql-rotator
+spec:
+  managementPolicies: [Observe, Create, Update, LateInitialize]
+  forProvider:
+    name: fleetdm-mysql-rotator
+    policy: |
+      path "secret/data/apps/fleetdm/mysql-client" {
+        capabilities = ["read", "update"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

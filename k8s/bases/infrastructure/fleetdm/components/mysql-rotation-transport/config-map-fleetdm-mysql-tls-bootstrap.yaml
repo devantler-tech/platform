@@ -26,3 +26,17 @@ data:
       ON SCHEDULE EVERY 1 MINUTE DO ALTER INSTANCE RELOAD TLS;
     ALTER DEFINER='fleet_certificate_reload'@'localhost' EVENT fleet_tls_support.refresh_serving_certificate
       ON SCHEDULE EVERY 1 MINUTE ENABLE DO ALTER INSTANCE RELOAD TLS;
+    -- Older backups may lack the chart's current application account.
+    -- Keep startup viable without creating an account or changing its password.
+    DROP PROCEDURE IF EXISTS fleet_tls_support.grant_application_password_rotation;
+    delimiter $$
+    CREATE PROCEDURE fleet_tls_support.grant_application_password_rotation()
+      SQL SECURITY INVOKER
+      BEGIN
+        IF EXISTS (SELECT 1 FROM mysql.user WHERE User = 'fleet_server' AND Host = '%') THEN
+          GRANT APPLICATION_PASSWORD_ADMIN ON *.* TO 'fleet_server'@'%';
+        END IF;
+      END$$
+    delimiter ;
+    CALL fleet_tls_support.grant_application_password_rotation();
+    DROP PROCEDURE fleet_tls_support.grant_application_password_rotation;
