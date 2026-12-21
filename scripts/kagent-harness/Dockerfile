@@ -210,9 +210,13 @@ RUN case "${TARGETARCH}" in \
     esac && \
     curl -fsSL --retry 3 --max-time 300 -o /usr/local/bin/claude \
         "https://downloads.claude.ai/claude-code-releases/${CLAUDE_CODE_VERSION}/${platform}/claude" && \
-    echo "${checksum}  /usr/local/bin/claude" | sha256sum -c - && \
+    printf '%s  %s\n' "${checksum}" /usr/local/bin/claude >/tmp/claude.sha256 && \
+    sha256sum -c /tmp/claude.sha256 && rm /tmp/claude.sha256 && \
     chmod 0755 /usr/local/bin/claude && \
-    test "$(/usr/local/bin/claude --version | cut -d' ' -f1)" = "${CLAUDE_CODE_VERSION}"
+    case "$(/usr/local/bin/claude --version)" in \
+        "${CLAUDE_CODE_VERSION} "*) ;; \
+        *) echo "Claude Code is not ${CLAUDE_CODE_VERSION}" >&2; exit 1 ;; \
+    esac
 # The wrapper takes Claude Code's place on PATH, where the harness looks for it.
 RUN mkdir -p /usr/local/libexec/claude-code && \
     mv /usr/local/bin/claude /usr/local/libexec/claude-code/claude
