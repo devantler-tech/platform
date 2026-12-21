@@ -1142,6 +1142,13 @@ jobs:
           shellcheck scripts/tests/test-dr-longhorn-disk-preflight.sh
           bash scripts/tests/test-dr-longhorn-disk-preflight.sh
 
+      - name: 🛟 Validate isolated Stage rehearsal workflows
+        run: |
+          shellcheck -x scripts/*stage-rehearsal*.sh scripts/stage-rehearsal-workflow.shlib scripts/tests/test-stage-rehearsal-*.sh
+          bash scripts/tests/test-stage-rehearsal-cluster.sh
+          bash scripts/tests/test-stage-rehearsal-lifecycle.sh
+          bash scripts/tests/test-stage-rehearsal-backup.sh
+
       # Run on merge groups too: the manifest job below is PR-only.
       - name: 🔐 Validate Cilium SNI hostname coverage
         run: |
