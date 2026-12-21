@@ -62,6 +62,7 @@ func TestPreparationUsesServerImage(t *testing.T) {
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(manifest))
 	var fleetRelease []byte
+	var aclScript string
 	for {
 		var resource struct {
 			Kind     string
@@ -82,6 +83,14 @@ func TestPreparationUsesServerImage(t *testing.T) {
 		switch resource.Kind {
 		case "HTTPRoute":
 			t.Fatal("Fleet must stay off the public Gateway during setup")
+		case "ConfigMap":
+			if resource.Metadata.Name == "fleetdm-valkey-acl" {
+				var config struct{ Data map[string]string }
+				if err := document.Decode(&config); err != nil {
+					t.Fatal(err)
+				}
+				aclScript = config.Data["reconcile.sh"]
+			}
 		case "HelmRelease":
 			if resource.Metadata.Name != "fleetdm" || fleetRelease != nil {
 				t.Fatal("expected one Fleet HelmRelease under production infrastructure")
@@ -94,6 +103,9 @@ func TestPreparationUsesServerImage(t *testing.T) {
 	}
 	if fleetRelease == nil {
 		t.Fatal("production infrastructure does not reconcile Fleet")
+	}
+	if aclScript == "" {
+		t.Fatal("production infrastructure is missing the Valkey ACL script")
 	}
 	fleetRelease = bytes.ReplaceAll(fleetRelease, []byte("${domain}"), []byte("example.invalid"))
 	var release struct {
@@ -251,7 +263,7 @@ func TestPreparationUsesServerImage(t *testing.T) {
 					internalCache = spec["type"] == "ClusterIP"
 				}
 				if doc["kind"] == "Deployment" && metadata["name"] == "fleetdm-valkey" {
-					assertValkeyACLRecovery(t, doc)
+					assertValkeyACLRecovery(t, doc, aclScript)
 					valkeyDeployment = true
 				}
 				if doc["kind"] == "Deployment" && metadata["name"] == "fleet" {
