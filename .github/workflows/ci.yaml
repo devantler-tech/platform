@@ -4620,6 +4620,9 @@ jobs:
               | select(.run_id == $run and .run_attempt == $attempt and .head_sha == $sha
                   and .status == "completed" and .conclusion == "cancelled"
                   and has("runner_id") and (.runner_id == 0 or .runner_id == null)
+                  and has("runner_name") and (.runner_name == "" or .runner_name == null)
+                  and has("runner_group_id") and (.runner_group_id == 0 or .runner_group_id == null)
+                  and has("runner_group_name") and (.runner_group_name == "" or .runner_group_name == null)
                   and (.steps | type) == "array" and (.steps | length) == 0
                   and (.id | type) == "number" and .id > 0)
               | .id' <<<"${jobs}")"
