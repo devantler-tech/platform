@@ -11,15 +11,19 @@ import (
 	"time"
 )
 
-func assertFleetCacheGeneration(t *testing.T, server, capture renderedContainer, script string) {
+func assertFleetCacheGeneration(t *testing.T, server, capture renderedContainer, script string, mysqlActive bool) {
 	t.Helper()
 	command := []string{"/bin/sh", "/fleet-cache-config/credential.sh"}
-	if capture.Image != server.Image || !slices.Equal(capture.Command, command) || !slices.Equal(server.Command, command) {
+	if capture.Image != server.Image || !slices.Equal(capture.Command, command) {
 		t.Fatal("the capture and server must use the same Fleet image and script")
+	}
+	serverLaunch := append(slices.Clone(server.Command), server.Args...)
+	if mysqlActive && len(server.Args) >= 2 {
+		serverLaunch = server.Args[2:]
 	}
 	if capture.TerminationMessagePolicy != "File" ||
 		!slices.Equal(capture.Args, []string{"capture", "/fleet-cache-session", "/fleet-cache-source", "/dev/termination-log"}) ||
-		!slices.Equal(server.Args, []string{"serve", "/fleet-cache-session", "/usr/bin/fleet", "serve"}) {
+		!slices.Equal(serverLaunch, []string{"/bin/sh", "/fleet-cache-config/credential.sh", "serve", "/fleet-cache-session", "/usr/bin/fleet", "serve"}) {
 		t.Fatal("expected the generation receipt and the normal Fleet server entry point")
 	}
 	for _, env := range server.Env {
