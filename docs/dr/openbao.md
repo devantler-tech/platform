@@ -109,7 +109,9 @@ pending. If the access is unavailable, the preflight stops with
 Four policies that nothing read were removed rather than moved
 (monorepo#5328): `infra-monitoring-readonly`, `infra-tls-readonly`,
 `infra-hcloud-readonly` and `infra-ghcr-readonly`. The Job deletes them, and
-`vault-seed-write` no longer writes monitoring or TLS values.
+`vault-seed-write` excludes monitoring, TLS and Hetzner token paths. Hetzner
+provisioning and recovery use the encrypted bootstrap and protected workflow
+credentials.
 
 ## Snapshot storage and verification
 

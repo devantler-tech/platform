@@ -5,6 +5,22 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 
+yq -N -o=json '.runs.steps' .github/actions/deploy-prod/action.yml |
+  jq -e '
+    def run_index($prefix):
+      [to_entries[] | select((.value.run // "") | startswith($prefix)) | .key] |
+      select(length == 1) | .[0];
+    run_index("bash scripts/check-platform-operations.sh before-publish ") as $capture |
+    run_index("bash scripts/check-platform-operations.sh after-reconcile ") as $handoff |
+    run_index("bash scripts/check-platform-operations.sh wait") as $operations |
+    [to_entries[] | select(.value.id == "publish_platform_manifest") | .key] as $publish |
+    (.[] | select(.id == "verify_flux_handoff_protection") | .env) as $parallel |
+    ($publish | length) == 1 and $capture < $publish[0] and $publish[0] < $handoff and $handoff < $operations and
+    $parallel.VERIFY_TESTKUBE_HANDOFF == "false" and
+    ($parallel.VERIFY_AGENT_HANDOFF | contains("hashFiles")) and
+    ($parallel.VERIFY_TENANT_HANDOFF | contains("hashFiles"))
+  ' >/dev/null
+
 export SERVICES_FIXTURE="$scratch"
 export SERVICES_KUBECTL
 SERVICES_KUBECTL=$(command -v kubectl)
