@@ -376,19 +376,6 @@ for cohort in "${cohorts[@]}"; do
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" \
       --for="jsonpath={.status.lastAppliedRevision}=${revision}" --timeout=5m
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" --for=condition=Ready --timeout=5m
-    if [[ "${cohort}" == testkube ]] && grep -q $'\tinfrastructure-operations$' "${snapshot}"; then
-      # On rollback, the operations stage may still be recording independent
-      # health checks. Wait for it to drop the Testkube entry from its inventory.
-      deadline=$((SECONDS + 1200))
-      until kubectl --context admin@prod --request-timeout=10s -n flux-system get kustomization infrastructure-operations -o json |
-        jq -e 'all(.status.inventory.entries[]?; .id != "testkube_testkube_helm.toolkit.fluxcd.io_HelmRelease")' >/dev/null; do
-        if ((SECONDS >= deadline)); then
-          printf 'Infrastructure operations did not relinquish Testkube on rollback\n' >&2
-          exit 1
-        fi
-        sleep 5
-      done
-    fi
     kubectl --context admin@prod --request-timeout=10s -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io -o json |
       jq -er --arg revision "${revision}" --arg stage "${stage}" --arg previous "${previous_owner}" '
         def settled($name):
@@ -473,10 +460,6 @@ for cohort in "${cohorts[@]}"; do
       printf 'Missing live identity for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
       exit 1
     fi
-    permitted_previous="${previous_owner}"
-    if [[ "${cohort}" == testkube && "${phase}" == before-publish && "${owner}" == infrastructure-operations ]]; then
-      permitted_previous=infrastructure-operations
-    fi
     if [[ "${phase}" == before-publish && "${copied_sign_in}" == true &&
       "${owner_namespace}" == '<no value>' && "${owner}" == '<no value>' ]]; then
       if ! verify_first_codex_sign_in_adoption "${uid}"; then
@@ -485,7 +468,7 @@ for cohort in "${cohorts[@]}"; do
       fi
     elif [[ "${owner_namespace}" != flux-system ||
       ("${owner}" != "${stage}" && ("${phase}" != before-publish ||
-      "${owner}" != "${permitted_previous}")) ]]; then
+      "${owner}" != "${previous_owner}")) ]]; then
       printf 'Unexpected Flux owner for %s %s/%s during %s\n' "${kind}" "${namespace}" "${name}" "${phase}" >&2
       exit 1
     fi
@@ -518,7 +501,7 @@ for cohort in "${cohorts[@]}"; do
         exit 1
       fi
     fi
-    printf '%s\t%s\t%s\t%s\t%s\n' "${version}" "${kind}" "${namespace}/${name}" "${uid}" "${owner}" >>"${work}/uids"
+    printf '%s\t%s\t%s\t%s\n' "${version}" "${kind}" "${namespace}/${name}" "${uid}" >>"${work}/uids"
   done <"${work}/objects"
 done
 

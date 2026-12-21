@@ -68,9 +68,6 @@ case "${1}" in
             case "${ADOPTION_CASE}" in
               handoff-testkube-unprotected) protection='<no value>' ;;
               handoff-testkube-unexpected-owner) stage=infrastructure-tenants ;;
-              handoff-testkube-rollback)
-                if [[ "${ADOPTION_PHASE}" == before-publish ]]; then stage=infrastructure-operations; fi
-                ;;
               handoff-testkube-replaced) testkube_uid=replacement-uid ;;
             esac
             printf '%s|flux-system|%s|%s\n' "${testkube_uid}" "${stage}" "${protection}"
@@ -160,10 +157,6 @@ case "${1}" in
             status:{observedGeneration:1, artifact:{revision:$revision},
             conditions:[{type:"SourceVerified",status:$signature,observedGeneration:$signature_generation},
                         {type:"Ready",status:"True",observedGeneration:1}]}}'
-        ;;
-      *' get kustomization infrastructure-operations '*)
-        [[ "${ADOPTION_CASE}" == handoff-testkube-rollback ]]
-        printf '%s\n' '{"status":{"inventory":{"entries":[]}}}'
         ;;
       *' get kustomizations.kustomize.toolkit.fluxcd.io '*)
         if [[ "${ADOPTION_CASE}" == handoff-* ]]; then
@@ -509,8 +502,6 @@ for bad in duplicate third-owner missing stale; do
   fi
 done
 verify before-publish handoff-testkube-settled '' testkube
-verify before-publish handoff-testkube-rollback '' testkube
-verify after-reconcile handoff-testkube-rollback '' testkube
 verify before-publish handoff-testkube-valid '' testkube
 verify after-reconcile handoff-testkube-valid '' testkube
 for bad in unprotected unexpected-owner; do
