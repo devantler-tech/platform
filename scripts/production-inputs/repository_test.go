@@ -280,6 +280,8 @@ func TestWorkflowsRunEveryDeployFromProductionInputs(t *testing.T) {
 		queueSetting = "          # scripts/production-inputs/inputs.txt cannot influence this deploy.\n          production-inputs-only: \"true\"\n"
 		healSetting  = "          production-inputs-only: \"true\"\n          recovery-source-sha:"
 		rebuildStep  = "        run: " + restrictRun + "\n"
+		deployJob    = "\n  deploy-prod:\n"
+		deployGate   = "    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true'"
 	)
 	replace := func(text, old, replacement string) string {
 		t.Helper()
@@ -288,6 +290,11 @@ func TestWorkflowsRunEveryDeployFromProductionInputs(t *testing.T) {
 		}
 		return strings.Replace(text, old, replacement, 1)
 	}
+	beforeDeploy, fromDeploy, foundDeploy := strings.Cut(ci, deployJob)
+	if !foundDeploy {
+		t.Fatal("the ablation needs the deploy-prod job")
+	}
+	skippedDeploy := beforeDeploy + deployJob + replace(fromDeploy, deployGate+"\n", deployGate+" && needs.changes.outputs.production != 'false'\n")
 	for name, mutated := range map[string][4]string{
 		"the queue deploy stops restricting":          {replace(ci, queueSetting, ""), manual, rebuild, deploy},
 		"the queue deploy turns it off":               {replace(ci, queueSetting, strings.Replace(queueSetting, "true", "false", 1)), manual, rebuild, deploy},
@@ -343,11 +350,10 @@ func TestWorkflowsRunEveryDeployFromProductionInputs(t *testing.T) {
 			"        id: production-inputs\n        continue-on-error: true\n"), manual, rebuild, deploy},
 		"the classifier runs for pull requests only": {replace(ci, "        id: production-inputs\n        if: github.event_name == 'merge_group'\n",
 			"        id: production-inputs\n        if: github.event_name == 'pull_request'\n"), manual, rebuild, deploy},
-		"the answer is not exported":        {replace(ci, "      production: ${{ steps.production-inputs.outputs.production }}\n", ""), manual, rebuild, deploy},
-		"the deploy ignores the answer":     {replace(ci, "        if: needs.changes.outputs.production != 'false'\n        # Shared with cd.yaml", "        # Shared with cd.yaml"), manual, rebuild, deploy},
-		"a missing answer skips the deploy": {replace(ci, "        if: needs.changes.outputs.production != 'false'\n        # Shared with cd.yaml", "        if: needs.changes.outputs.production == 'true'\n        # Shared with cd.yaml"), manual, rebuild, deploy},
-		"the whole deploy job is skipped": {strings.Replace(ci, "    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true'\n    runs-on: ubuntu-latest\n    environment: prod\n",
-			"    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false'\n    runs-on: ubuntu-latest\n    environment: prod\n", 1), manual, rebuild, deploy},
+		"the answer is not exported":                    {replace(ci, "      production: ${{ steps.production-inputs.outputs.production }}\n", ""), manual, rebuild, deploy},
+		"the deploy ignores the answer":                 {replace(ci, "        if: needs.changes.outputs.production != 'false'\n        # Shared with cd.yaml", "        # Shared with cd.yaml"), manual, rebuild, deploy},
+		"a missing answer skips the deploy":             {replace(ci, "        if: needs.changes.outputs.production != 'false'\n        # Shared with cd.yaml", "        if: needs.changes.outputs.production == 'true'\n        # Shared with cd.yaml"), manual, rebuild, deploy},
+		"the whole deploy job is skipped":               {skippedDeploy, manual, rebuild, deploy},
 		"a workspace file may redirect the classifier":  {replace(ci, "GOWORK=off go run ./scripts/production-inputs changed", "go run ./scripts/production-inputs changed"), manual, rebuild, deploy},
 		"a change to the list's reader is not selected": {replace(ci, "              - 'internal/productioninputs/**'\n", ""), manual, rebuild, deploy},
 	} {
