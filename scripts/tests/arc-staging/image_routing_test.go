@@ -88,6 +88,7 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 	fioPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-longhorn-fio.yaml@refs/heads/main"
 	retiredSenderPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-mail-submission.yaml@refs/heads/main"
 	alertPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-alert-publisher.yaml@refs/heads/main"
+	identityRelayPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-zitadel-ses-relay.yaml@refs/heads/main"
 	memoryPublisher := "https://github.com/devantler-tech/platform/.github/workflows/publish-kagent-claude-harness.yaml@refs/heads/main"
 	tests := []struct {
 		repository, attestor, subject string
@@ -134,6 +135,9 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 		{"ghcr.io/devantler-tech/platform-alert-publisher", "publishalertpublisher", alertPublisher},
 		{"ghcr.io/devantler-tech/platform-alert-publisher-other", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/platform-alert-publisher/helper", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/platform-zitadel-ses-relay", "publishzitadelmailrelay", identityRelayPublisher},
+		{"ghcr.io/devantler-tech/platform-zitadel-ses-relay-other", "publishapp", appPublisher},
+		{"ghcr.io/devantler-tech/platform-zitadel-ses-relay/helper", "publishapp", appPublisher},
 		{"ghcr.io/devantler-tech/world-at-ruin/zone", "publishwarzone", "https://github.com/devantler-tech/world-at-ruin/.github/workflows/server-cd.yaml@refs/tags/v1.2.3"},
 		{"ghcr.io/devantler-tech/provider-upjet-unifi", "publishprovider", "https://github.com/devantler-tech/provider-upjet-unifi/.github/workflows/publish-provider-package.yml@refs/tags/v1.2.3"},
 		{"ghcr.io/devantler-tech/provider-umami", "publishprovider", "https://github.com/devantler-tech/provider-umami/.github/workflows/publish-provider-package.yml@refs/tags/v1.2.3"},
@@ -180,6 +184,7 @@ func TestAnalysisImageAdmissionRoutingAndSignerIsolation(t *testing.T) {
 						{"kagent memory signer", memoryPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishkagentmemory"},
 						{"retired mail submission signer", retiredSenderPublisher, githubIssuer, fixture.attestor == ""},
 						{"mail alert publisher signer", alertPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishalertpublisher"},
+						{"customer mail relay signer", identityRelayPublisher, githubIssuer, fixture.attestor == "" || fixture.attestor == "publishzitadelmailrelay"},
 						{"wrong ref", strings.Split(fixture.subject, "@")[0] + "@refs/heads/other", githubIssuer, fixture.attestor == ""},
 						{"wrong repository", strings.Replace(fixture.subject, "devantler-tech/", "other-owner/", 1), githubIssuer, fixture.attestor == ""},
 					} {

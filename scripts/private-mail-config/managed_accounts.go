@@ -69,6 +69,9 @@ func managedAccountIDs(raw []byte, v inputs) (map[string]string, string, error) 
 	if v.portalBookingAccount {
 		wanted[portalBookingName] = true
 	}
+	if v.bookkeeperSandboxMailbox {
+		wanted[bookkeeperSandboxName] = true
+	}
 	if v.AgentPreviousName != "" {
 		wanted[v.AgentPreviousName] = true
 	}
@@ -89,13 +92,17 @@ func managedAccountIDs(raw []byte, v inputs) (map[string]string, string, error) 
 			if name == portalBookingName && v.portalBookingAccount && account["description"] != portalBookingDescription {
 				return nil, "", errConfiguration
 			}
+			if name == bookkeeperSandboxName && v.bookkeeperSandboxMailbox && account["description"] != bookkeeperSandboxDescription {
+				return nil, "", errConfiguration
+			}
 			ids[name] = id
 		}
 		aliases, err := canonicalReceivingAliasesFor(account["aliases"], profile.aliasEnabled)
 		if err != nil {
 			return nil, "", errConfiguration
 		}
-		if managed && name == portalBookingName && v.portalBookingAccount && len(aliases) > 0 {
+		if managed && len(aliases) > 0 &&
+			(name == portalBookingName && v.portalBookingAccount || name == bookkeeperSandboxName && v.bookkeeperSandboxMailbox) {
 			return nil, "", errConfiguration
 		}
 		for _, alias := range aliases {
