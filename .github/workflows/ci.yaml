@@ -676,6 +676,8 @@ jobs:
               - 'scripts/tests/test-openai-subscription-lane.sh'
               - 'scripts/tests/test-flux-strict-substitution.sh'
               - 'scripts/tests/test-verify-agent-flux-handoff.sh'
+              - 'scripts/tests/test-verify-flux-handoff-phase.sh'
+              - 'scripts/verify-flux-handoff-phase.sh'
               - 'scripts/verify-flux-handoff.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
@@ -2865,11 +2867,13 @@ jobs:
           shellcheck -x scripts/tests/test-flux-strict-substitution.sh
           bash scripts/tests/test-flux-strict-substitution.sh
 
-      - name: 🤖 Validate agent Flux ownership handoff
+      - name: 🤖 Validate Flux ownership handoffs
         if: needs.changes.outputs.k8s == 'true'
         run: |
           shellcheck scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-flux-handoff.sh
+          shellcheck scripts/tests/test-verify-flux-handoff-phase.sh scripts/verify-flux-handoff-phase.sh
           bash scripts/tests/test-verify-agent-flux-handoff.sh
+          bash scripts/tests/test-verify-flux-handoff-phase.sh
 
       - name: 🔑 Validate the model proxies' Envoy bootstraps
         if: needs.changes.outputs.k8s == 'true'
