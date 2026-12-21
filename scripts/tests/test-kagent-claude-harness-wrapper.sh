@@ -1,5 +1,4 @@
-served_calls="$(grep -c "^+[[:space:]]*lane\.Served(string(" "${native_patch}" || true)"
-[[ "${served_calls}" == 2 ]] && grep -Fq "lane.ServedFallback(e.ContentBlock.Type, e.ContentBlock.RawJSON())" "${native_patch}" ||#!/usr/bin/env bash
+#!/usr/bin/env bash
 # Prove the kagent lane's harness image loads the whole agentic-engineering plugin.
 #
 # The image bakes in the plugin at a pinned commit and installs the `claude` wrapper. The wrapper can
@@ -83,8 +82,10 @@ lane_state_build="$(sed -n '/^RUN CGO_ENABLED=0 go build -trimpath -o \/lane-sta
 native_patch="${context}/native-lane.patch"
 [[ "$(grep '^diff --git ' "${native_patch}" | paste -sd ' ' -)" == 'diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go diff --git a/go/adk/pkg/models/anthropic.go b/go/adk/pkg/models/anthropic.go diff --git a/go/adk/pkg/models/anthropic_adk.go b/go/adk/pkg/models/anthropic_adk.go' ]] ||
   fail 'the native lane patch changes more than kagent'"'"'s native entrypoint, Anthropic client and reply handling'
-served_calls="$(grep -c "^+[[:space:]]*lane\.Served" "${native_patch}" || true)"
+served_calls="$(grep -c "^+[[:space:]]*lane\.Served(string" "${native_patch}" || true)"
 [[ "${served_calls}" == 2 ]] ||
+  fail 'the native Anthropic replies, streamed and whole, do not both tell the lane the model they name'
+grep -Fq 'lane.ServedFallback(e.ContentBlock.Type, e.ContentBlock.RawJSON())' "${native_patch}" ||
   fail 'the native Anthropic replies, streamed and whole, do not tell the lane each model that served them'
 for line in '+	effort, fallback, err := lane.ModelSettings()' \
   '+		opts = append(opts, option.WithJSONSet("output_config.effort", effort))' \
