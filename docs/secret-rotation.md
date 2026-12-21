@@ -25,7 +25,7 @@ This document covers the remaining rotation designs.
     which includes the Platform Dex client secret. The local sign-in proxy
     reads its cookie secret from the same source. Customer Dex's preview client
     uses OpenBao.
-  - **ESO Password generator → Flux HelmRelease** supplies the production
+  - **ESO Password generator → Deployment Secret reference** supplies the production
     sign-in proxy's cookie key and rotates it every 30 days.
 
 ### PushSecret generator state
@@ -91,9 +91,9 @@ database and cache rotation separately from server initialization.
 ## Non-database secrets (not OpenBao-native)
 
 - **oauth2-proxy cookie secret** rotates through an ESO Password generator.
-  Its output is shared by all production replicas. Flux upgrades the release
-  when the projected Secret changes and the chart rolls the pods when the key
-  changes. Until the rollout completes, a sign-in may need to be retried.
+  All production replicas read the same Secret at startup. Reloader rolls the
+  Deployment when that Secret changes. Until the rollout completes, a sign-in
+  may need to be retried.
   A fresh production cluster generates a new key after External Secrets becomes
   ready.
 - **OIDC client secrets** — require unifying Dex (provider, currently SOPS) and

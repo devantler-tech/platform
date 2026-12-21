@@ -9,10 +9,16 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   values:
+    deploymentAnnotations:
+      secret.reloader.stakater.com/reload: oauth2-proxy-cookie
     config:
       cookieSecret: null
-  valuesFrom:
-    - kind: Secret
-      name: oauth2-proxy-cookie
-      valuesKey: cookie-secret
-      targetPath: config.cookieSecret
+      requiredSecretKeys:
+        - client-id
+        - client-secret
+    extraEnv:
+      - name: OAUTH2_PROXY_COOKIE_SECRET
+        valueFrom:
+          secretKeyRef:
+            name: oauth2-proxy-cookie
+            key: cookie-secret
