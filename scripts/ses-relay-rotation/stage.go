@@ -48,15 +48,7 @@ func runStagedRotation(ctx context.Context, config relayConfig, client *http.Cli
 	if err != nil {
 		return "", err
 	}
-	baoTokenFile := getenv("BAO_K8S_TOKEN_FILE")
-	if baoTokenFile == config.tokenFile {
-		return "", errors.New("relay rotation requires a separate OpenBao token projection")
-	}
-	journal, err := openJournal(ctx, client, getenv("BAO_ADDR"), getenv("BAO_ROLE"), baoTokenFile)
-	if err != nil {
-		return "", err
-	}
-	keys, err := verifiedIAM(ctx, config, client)
+	keys, journal, err := rotationClients(ctx, config, client, getenv)
 	if err != nil {
 		return "", err
 	}
@@ -70,6 +62,25 @@ func runStagedRotation(ctx context.Context, config relayConfig, client *http.Cli
 		return "", err
 	}
 	return "The replacement is staged and both relay keys are active.", nil
+}
+
+func rotationClients(ctx context.Context, config relayConfig, client *http.Client, getenv func(string) string) (*iam.Client, *baoJournal, error) {
+	baoTokenFile := getenv("BAO_K8S_TOKEN_FILE")
+	if !sesRegion.MatchString(config.region) || config.iamUser == "" || config.tokenFile == "" {
+		return nil, nil, errors.New("relay rotation requires a supported region, IAM user and projected AWS token")
+	}
+	if baoTokenFile == "" || baoTokenFile == config.tokenFile {
+		return nil, nil, errors.New("relay rotation requires a separate OpenBao token projection")
+	}
+	journal, err := openJournal(ctx, client, getenv("BAO_ADDR"), getenv("BAO_ROLE"), baoTokenFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	keys, err := verifiedIAM(ctx, config, client)
+	if err != nil {
+		return nil, nil, err
+	}
+	return keys, journal, nil
 }
 
 func stage(ctx context.Context, keys relayKeyIssuer, journal relayCandidateJournal, user, region, predecessor string) error {
