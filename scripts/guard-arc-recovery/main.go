@@ -2,6 +2,9 @@
 // their Helm reconciliation recovers. It never requests credentials or JIT data.
 package main
 
+// cspell:words ephemeralrunnersets Alives
+// cspell:ignoreRegExp /%2Farc-role%3Dlistener/g
+
 import (
 	"bufio"
 	"bytes"
