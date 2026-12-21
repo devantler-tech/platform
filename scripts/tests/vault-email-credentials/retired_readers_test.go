@@ -11,8 +11,8 @@ import (
 
 // Four infrastructure readers that nothing read were retired (monorepo#5328).
 // The Job deletes each one and writes none of them, no Crossplane resource names
-// them, no policy grants access to the retired monitoring, TLS or Flux paths, and
-// the seed-hcloud PushSecret keeps its write access to the Hetzner Cloud token.
+// them, and retired paths stay out of active policies. The Job removes access
+// to the Hetzner token mirror before deleting the active copy.
 func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 	root := repositoryRoot()
 	data, err := os.ReadFile(filepath.Join(root, "k8s/bases/infrastructure/openbao/config/job.yaml"))
@@ -64,7 +64,7 @@ func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !grants[grant{"vault-seed-write", "secret/data/infrastructure/hcloud/*"}] {
+	if !grants[grant{"vault-seed-write", "secret/data/infrastructure/backup/*"}] {
 		t.Fatal("the scan did not see the seed policy")
 	}
 	for name, text := range managed {
@@ -90,6 +90,8 @@ func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 			"secret/metadata/infrastructure/monitoring/value",
 			"secret/data/infrastructure/tls/value",
 			"secret/metadata/infrastructure/tls/value",
+			"secret/data/infrastructure/hcloud/token",
+			"secret/metadata/infrastructure/hcloud/token",
 			"secret/data/flux/value",
 			"secret/metadata/flux/value",
 		} {
@@ -113,23 +115,26 @@ func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 		}
 	}
 
-	// The seed-hcloud PushSecret writes through the shared external-secrets
-	// role, which carries vault-seed-write. A PushSecret creates, reads and
-	// updates both the value and its metadata.
+	// The remaining backup seeds still use the shared external-secrets role.
 	seed := regexp.MustCompile(`(?ms)^ +bao policy write vault-seed-write - <<'POLICY'\n(.*?)^ +POLICY\n`).FindStringSubmatch(job)
 	if len(seed) != 2 {
 		t.Fatal("the seed policy is missing")
 	}
-	for _, path := range []string{"secret/data/infrastructure/hcloud/*", "secret/metadata/infrastructure/hcloud/*"} {
+	for _, path := range []string{"secret/data/infrastructure/backup/*", "secret/metadata/infrastructure/backup/*"} {
 		block := regexp.MustCompile(`path "` + regexp.QuoteMeta(path) + `" \{\s*capabilities = \[([^\]]*)\]`).FindStringSubmatch(seed[1])
 		if len(block) != 2 {
-			t.Fatalf("the seed policy must keep %s for the seed-hcloud PushSecret", path)
+			t.Fatalf("the seed policy must keep %s for the backup PushSecrets", path)
 		}
 		for _, capability := range []string{"create", "update", "read"} {
 			if !strings.Contains(block[1], `"`+capability+`"`) {
 				t.Fatalf("the seed policy must keep %q on %s", capability, path)
 			}
 		}
+	}
+	seedEnd := strings.Index(job, seed[0]) + len(seed[0])
+	deleteCopy := strings.Index(job, "bao kv delete -mount=secret infrastructure/hcloud/token")
+	if deleteCopy < seedEnd {
+		t.Fatal("the Job must delete the retired Hetzner copy after updating the seed policy")
 	}
 	esoRole := regexp.MustCompile(`(?ms)^ +bao write auth/kubernetes/role/external-secrets \\\n(.*?)^ +ttl=1h\n`).FindStringSubmatch(job)
 	if len(esoRole) != 2 {

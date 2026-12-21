@@ -183,7 +183,7 @@ jobs:
 
   changes:
     name: 🔍 Detect Changes
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
       pull-requests: read # detect changed files
@@ -1899,7 +1899,8 @@ jobs:
     name: ⚖️ Validate Cluster Policies (${{ matrix.suite }})
     needs: [changes]
     if: github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'
-    runs-on: ubuntu-latest
+    # The services suite exercises the published x64 contract-probe image.
+    runs-on: ${{ matrix.suite == 'services' && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -4381,7 +4382,7 @@ jobs:
     name: 🧾 Wait for the production deployment turn
     needs: [changes]
     if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     permissions:
       contents: read
@@ -4434,7 +4435,8 @@ jobs:
         wait-for-production-turn,
       ]
     if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true'
-    runs-on: ubuntu-latest
+    # Use Arm64 for the queue preflight only when the production action is skipped.
+    runs-on: ${{ needs.changes.outputs.production == 'false' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     environment: prod
     # Shared with the CD workflow (cd.yaml) so a manual deploy and a
     # merge-queue deploy can never run against the prod cluster at once.
@@ -4558,6 +4560,56 @@ jobs:
           EVICTED_GROUP_CREATED_AT: ${{ github.event.merge_group.head_commit.timestamp }}
         run: scripts/merge-group-evicted.sh
 
+  classify-cancelled-deploy:
+    name: 🧾 Check if the cancelled deploy ever started
+    needs: [changes, deploy-prod]
+    if: >-
+      always() &&
+      github.event_name == 'merge_group' &&
+      github.run_attempt == 1 &&
+      needs.changes.outputs.k8s == 'true' &&
+      needs.changes.outputs.production != 'false' &&
+      needs.deploy-prod.result == 'cancelled'
+    # This read must be able to run while the production lane is held.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    outputs:
+      never_started: ${{ steps.receipt.outputs.never_started }}
+    steps:
+      - name: 🧾 Read the deployment's GitHub job record
+        id: receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs="$(timeout 20s gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100")"
+          # A partial page, ambiguous job or missing field cannot certify a skip.
+          # GitHub records started_at even when a queued job never gets a runner.
+          # It can also return the literal name expression for an unevaluated job.
+          job_id="$(jq --slurp --raw-output \
+            --arg sha "${GITHUB_SHA}" --argjson run "${GITHUB_RUN_ID}" \
+            --argjson attempt "${GITHUB_RUN_ATTEMPT}" \
+            --arg unresolved_name "needs.changes.outputs.production == 'false' && '🚀 Nothing to deploy to Prod' || '🚀 Deploy to Prod'" '
+              select(length == 1) | .[0]
+              | select((.jobs | type) == "array" and (.jobs | length) == .total_count)
+              | [.jobs[] | select(.name == "🚀 Deploy to Prod" or .name == $unresolved_name)]
+              | select(length == 1) | .[0]
+              | select(.run_id == $run and .run_attempt == $attempt and .head_sha == $sha
+                  and .status == "completed" and .conclusion == "cancelled"
+                  and has("runner_id") and (.runner_id == 0 or .runner_id == null)
+                  and (.steps | type) == "array" and (.steps | length) == 0
+                  and (.id | type) == "number" and .id > 0)
+              | .id' <<<"${jobs}")"
+          if [[ -n "${job_id}" ]]; then
+            printf 'GitHub job %s was cancelled before it received a runner.\n' "${job_id}"
+            printf 'never_started=true\n' >>"${GITHUB_OUTPUT}"
+          else
+            printf 'GitHub did not prove the cancelled deployment never started.\n'
+          fi
+
   heal-prod-on-failure:
     name: 🩹 Heal Prod (restore main after an unsuccessful or evicted merge-group deploy)
     needs:
@@ -4566,6 +4618,7 @@ jobs:
         deploy-prod,
         validate-publication-contract,
         merge-group-queue-membership,
+        classify-cancelled-deploy,
       ]
     # The deploy above runs on the SPECULATIVE merge ref, before the PR lands on
     # `main`. When it fails the merge group is ejected — but the OCI `latest` tag
@@ -4585,9 +4638,10 @@ jobs:
     # leaves prod on the same unmerged artifact (#3091); the membership job above
     # decides that case. It does NOT fire when the queue preflight refused the
     # entry before the composite ran: production was never touched, so a
-    # restore deploy would only hold the lock and a runner (#4937). Nor for a
-    # change that alters no production input: its deploy job publishes nothing. An empty or
-    # missing output keeps every other case on the heal path.
+    # restore deploy would only hold the lock and a runner (#4937). A cancelled
+    # first attempt stays idle only when GitHub proves it never received a runner
+    # (#6464). Empty, failed or missing evidence still triggers the heal. A change
+    # that alters no production input also has nothing to restore.
     if: >-
       always() &&
       github.event_name == 'merge_group' &&
@@ -4595,7 +4649,10 @@ jobs:
       needs.changes.outputs.production != 'false' &&
       needs.deploy-prod.outputs.stopped_before_production != 'true' &&
       (needs.deploy-prod.result == 'failure' ||
-       needs.deploy-prod.result == 'cancelled' ||
+       (needs.deploy-prod.result == 'cancelled' &&
+        (github.run_attempt != 1 ||
+         needs.classify-cancelled-deploy.result != 'success' ||
+         needs.classify-cancelled-deploy.outputs.never_started != 'true')) ||
        (needs.deploy-prod.result == 'success' &&
         needs.merge-group-queue-membership.outputs.evicted == 'true'))
     runs-on: ubuntu-latest
