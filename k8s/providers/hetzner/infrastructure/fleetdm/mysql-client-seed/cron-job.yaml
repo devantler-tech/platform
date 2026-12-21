@@ -4,6 +4,8 @@ metadata:
   name: fleetdm-mysql-client-seed
   namespace: fleetdm
 spec:
+  # Enable only after the protected FleetDM recovery has been verified.
+  suspend: true
   schedule: "*/5 * * * *"
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
