@@ -372,6 +372,14 @@ If a run stops at an ambiguous operation, preserve the recorded claims
 and assets for recovery. A new run cannot overwrite the journal. Both
 original claims and the database primary stay on the serving path.
 
+`retire-unstarted-v2-database-stream` uses
+`retire-unstarted-v2-database-stream:<database>:<failed-run>:<source>:<journal-digest>`.
+Compute the lowercase SHA-256 digest privately from the journal's
+`metadata.uid`, one newline, and the exact `data.record` string with no
+added newline. Pass only the digest as the final field. The operation
+recomputes it from the live journal before it checks for an unused
+scratch claim and removes the recorded recovery assets.
+
 `repair-v1-reservation` selects the fixed original worker and requires
 `repair-longhorn-v1-reservation` on a first-attempt main dispatch. It admits the
 two identified missing V1 copies only when both surviving copies, the complete

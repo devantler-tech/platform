@@ -288,7 +288,7 @@ jobs:
             retire-unstarted-v2-database-stream)
               run_re='[1-9][0-9]{0,18}'
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
-                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-unstarted-v2-database-stream:${LONGHORN_V2_DATABASE}:${run_re}:[0-9a-f]{40}:${uid_re}$ ]]
+                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-unstarted-v2-database-stream:${LONGHORN_V2_DATABASE}:${run_re}:[0-9a-f]{40}:[0-9a-f]{64}$ ]]
               ;;
             observe-v2-database-stream-recovery)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&

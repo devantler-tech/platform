@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -11,9 +13,9 @@ import (
 func TestUnstartedStreamingCleanupBindsOnlyPreCopyJournal(t *testing.T) {
 	const ns = "ate-system"
 	const run = "1234"
+	const journalUID = "d827f800-8471-40c6-815a-7e59617ee620"
 	source := strings.Repeat("a", 40)
-	prior := cnpgUnstartedConfirmation{database: "substrate-db", run: run, source: source,
-		uid: "d827f800-8471-40c6-815a-7e59617ee620"}
+	prior := cnpgUnstartedConfirmation{database: "substrate-db", run: run, source: source}
 	const prefix = "lh-cnpg-stream-" + run
 	for _, test := range []struct {
 		name string
@@ -59,11 +61,29 @@ func TestUnstartedStreamingCleanupBindsOnlyPreCopyJournal(t *testing.T) {
 				t.Fatal(err)
 			}
 			cm := object{"apiVersion": "v1", "kind": "ConfigMap",
-				"metadata": object{"name": "lh-cnpg-stream-substrate-db", "namespace": "longhorn-system", "uid": prior.uid, "resourceVersion": "17",
+				"metadata": object{"name": "lh-cnpg-stream-substrate-db", "namespace": "longhorn-system", "uid": journalUID, "resourceVersion": "17",
 					"annotations": object{cnpgStreamingRecoveryOwner: run + ":" + source}},
 				"data": object{"record": string(data)}}
-			if _, err := bindCNPGUnstartedRecovery(cm, prior); (err == nil) != test.want {
+			confirmation := prior
+			confirmation.journalDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(journalUID+"\n"+string(data))))
+			if _, err := bindCNPGUnstartedRecovery(cm, confirmation); (err == nil) != test.want {
 				t.Fatalf("journal admission = %v, want accepted %t", err, test.want)
+			}
+			if test.want {
+				record.Node = "prod-worker-2"
+				changed, err := json.Marshal(record)
+				if err != nil {
+					t.Fatal(err)
+				}
+				valueObject(cm, "data")["record"] = string(changed)
+				if _, err := bindCNPGUnstartedRecovery(cm, confirmation); err == nil {
+					t.Fatal("accepted valid journal contents other than the confirmed checkpoint")
+				}
+				valueObject(cm, "data")["record"] = string(data)
+				valueObject(cm, "metadata")["uid"] = "925229c5-f78a-4cf3-9e45-c219d51bb26a"
+				if _, err := bindCNPGUnstartedRecovery(cm, confirmation); err == nil {
+					t.Fatal("accepted a replacement journal with identical contents")
+				}
 			}
 		})
 	}
