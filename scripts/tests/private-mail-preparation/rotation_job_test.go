@@ -13,6 +13,26 @@ import (
 	"testing"
 )
 
+func TestAgentMailMaintenanceIncludesCustodyHelpers(t *testing.T) {
+	scripts := filepath.Join(root(), "scripts")
+	helper := filepath.Join(scripts, "agent-mail-custody-common.shlib")
+	if info, err := os.Lstat(helper); err != nil || !info.Mode().IsRegular() {
+		t.Fatal("the maintenance workflow requires the shared custody library")
+	}
+	for _, name := range []string{
+		"capture-agent-mail-staging.sh",
+		"stage-agent-mail-custody.sh",
+		"read-agent-mail-retirement.sh",
+		"promote-agent-mail-custody.sh",
+		"seal-agent-mail-handoff.sh",
+	} {
+		info, err := os.Lstat(filepath.Join(scripts, name))
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			t.Errorf("the protected rotation requires an executable %s", name)
+		}
+	}
+}
+
 func TestAgentMailRotationJobUsesFencedProductionStore(t *testing.T) {
 	objects := render(t, productionInfrastructure)
 	sts := object(t, objects, "StatefulSet", "private-mail")
