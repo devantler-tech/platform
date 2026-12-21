@@ -113,7 +113,21 @@ runs:
         STAGING_REF: ${{ steps.staging_reference.outputs.registry_ref }}
       run: |
         set -euo pipefail
-        DIGEST=$(docker buildx imagetools inspect "${STAGING_REF}" --format '{{.Manifest.Digest}}')
+        READ_ERROR=$(mktemp)
+        trap 'rm -f -- "$READ_ERROR"' EXIT
+        # A pushed tag can resolve before GHCR serves its manifest by digest.
+        for ATTEMPT in 1 2 3 4; do
+          if DIGEST=$(timeout 30s docker buildx imagetools inspect "${STAGING_REF}" --format '{{.Manifest.Digest}}' 2>"$READ_ERROR"); then
+            break
+          fi
+          if (( ATTEMPT == 4 )) ||
+            ! grep -Eq '^ERROR: httpReadSeeker: failed open: content at https://ghcr\.io/v2/[^[:space:]]+/manifests/sha256:[0-9a-f]{64} not found: not found$' "$READ_ERROR"; then
+            cat "$READ_ERROR" >&2
+            exit 1
+          fi
+          echo "::warning::The staged manifest is not readable by digest yet. Retrying the registry read."
+          sleep "$((2 ** (ATTEMPT - 1)))"
+        done
         if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
           echo "::error::Staged platform digest is invalid: ${DIGEST:-<empty>}"
           exit 1
