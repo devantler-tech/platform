@@ -8,6 +8,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// CIWorkflow is the repository-relative path of the Platform CI workflow.
 const CIWorkflow = ".github/workflows/ci.yaml"
 
 const manifestRegressionJob = "validate-manifest-regressions"
