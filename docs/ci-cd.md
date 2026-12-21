@@ -95,9 +95,12 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   Recovery and rebuild validate the whole checkout first. A queued change that matches the `k8s` filter
   publishes unless the `changes` job answers `production=false`: it touches no listed path (#5077). Its deploy
   job still waits behind every validator and takes the production lock, then skips only the publishing step. A
-  missing or failed answer deploys, and so does a change to the classifier, its list, the Go module files
-  or `ci.yaml`. The post-merge observer (`scripts/resolve-prod-convergence`) judges production by the same
-  rule. **When a change makes the deploy read a new file, add its path to the list in the same change.** `go
+  missing or failed answer deploys, and so does a change to the classifier, its list or the Go module files.
+  The steps and matrix strategy of the existing pull-request-only manifest regression job can change
+  without a deployment when the rest of the workflow and the other production inputs match. Required CI
+  still checks the job on the pull request. The post-merge observer (`scripts/resolve-prod-convergence`)
+  uses the same comparison. **When a change makes the deploy read a new file, add its path to the list in
+  the same change.** `go
   test ./scripts/production-inputs` fails when the list misses a script, sourced library, Go package or imported
   JavaScript module the deploy can reach, or a file a root configuration such as `ksail.prod.yaml` names; when
   the list names a path that no longer exists; and when a reachable script starts reading files out of Git
