@@ -39,6 +39,14 @@ func writeHomepageConfig(t *testing.T, config string) (string, string) {
 	return root, path
 }
 
+func assertHomepageResult(t *testing.T, root, path string, wantStatus int, wantDiagnostic string) {
+	t.Helper()
+	var out bytes.Buffer
+	if status := run([]string{path, root}, &out); status != wantStatus || !strings.Contains(out.String(), wantDiagnostic) {
+		t.Fatalf("status=%d output=%s", status, out.String())
+	}
+}
+
 func TestEveryHomepageConfigFileIsRequired(t *testing.T) {
 	for _, tc := range []struct {
 		name, config, diagnostic string
@@ -50,10 +58,7 @@ func TestEveryHomepageConfigFileIsRequired(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, path := writeHomepageConfig(t, tc.config)
-			var out bytes.Buffer
-			if status := run([]string{path, root}, &out); status != tc.status || !strings.Contains(out.String(), tc.diagnostic) {
-				t.Fatalf("status=%d output=%s", status, out.String())
-			}
+			assertHomepageResult(t, root, path, tc.status, tc.diagnostic)
 		})
 	}
 }
@@ -136,10 +141,7 @@ func TestDiscoveryCannotMissSupportedGroups(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(root, "annotation.yaml"), []byte(tc.annotation), 0600); err != nil {
 				t.Fatal(err)
 			}
-			var out bytes.Buffer
-			if status := run([]string{path, root}, &out); status != tc.status || !strings.Contains(out.String(), tc.diagnostic) {
-				t.Fatalf("status=%d output=%s", status, out.String())
-			}
+			assertHomepageResult(t, root, path, tc.status, tc.diagnostic)
 		})
 	}
 }
