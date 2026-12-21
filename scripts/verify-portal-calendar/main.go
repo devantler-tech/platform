@@ -38,7 +38,7 @@ const (
 	probeLogLimit        = 1024
 	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7"
 	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:2248b9266ef81948b39de820176cffa758b42dccf772afffd2ae8941d4492ccf"
-	stalwartRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:2248b9266ef81948b39de820176cffa758b42dccf772afffd2ae8941d4492ccf"
+	stalwartRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:e1407bde10d929d3ce6a415bd9b6c17526a7b11bb4a926debd12921319f3c626"
 
 	companyStripeProvider     = "company-stripe-test"
 	companyStripeRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:be509a1cdfd1f92e7b52443b4baa1fd9e4d8aa99663ab30157844c8f15c00489"

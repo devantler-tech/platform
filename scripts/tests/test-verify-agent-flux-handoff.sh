@@ -3,7 +3,8 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REAL_KUBECTL="$(command -v kubectl)"
-export REAL_KUBECTL
+REAL_SLEEP="$(command -v sleep)"
+export REAL_KUBECTL REAL_SLEEP
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 mkdir "${work}/bin"
@@ -50,7 +51,23 @@ case "${1}" in
         case "${*}" in
           *' handoff-example '*)
             stage=apps
-            if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then stage=infrastructure-tenants; fi
+            if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then
+              stage=infrastructure-tenants
+              if [[ "${ADOPTION_RACE}" == parallel-* ]]; then
+                for ((attempt = 0; attempt < 100; attempt++)); do
+                  [[ ! -e "${STUB_READS}/provider-started" ]] || break
+                  "${REAL_SLEEP}" 0.05
+                done
+                if [[ ! -e "${STUB_READS}/provider-started" ]]; then
+                  printf 'The second named read did not start alongside the first\n' >&2
+                  exit 1
+                fi
+                if [[ "${ADOPTION_RACE}" == parallel-first-read-fails ]]; then
+                  printf 'Forced first named read failure\n' >&2
+                  exit 1
+                fi
+              fi
+            fi
             printf 'handoff-uid|flux-system|%s|disabled\n' "${stage}"
             ;;
           *' crossplane-token-minter '*)
@@ -76,6 +93,13 @@ case "${1}" in
             if [[ "${ADOPTION_PHASE}" == before-publish ]]; then
               [[ "${*}" == *' --ignore-not-found '* ]]
             else
+              if [[ "${ADOPTION_RACE}" == parallel-* ]]; then
+                : >"${STUB_READS}/provider-started"
+                if [[ "${ADOPTION_RACE}" == parallel-first-read-fails ]]; then
+                  "${REAL_SLEEP}" 0.25
+                fi
+                : >"${STUB_READS}/provider-finished"
+              fi
               printf 'tenant-provider-uid|flux-system|infrastructure-tenants|disabled\n'
             fi
             ;;
@@ -517,7 +541,15 @@ for bad in duplicate stale replaced; do
   fi
 done
 verify before-publish handoff-tenant-binding-new '' infrastructure-tenants
-verify after-reconcile handoff-tenant-binding-new '' infrastructure-tenants
+verify after-reconcile handoff-tenant-binding-new parallel-reads infrastructure-tenants
+if verify after-reconcile handoff-tenant-binding-new parallel-first-read-fails infrastructure-tenants; then
+  printf 'Accepted a handoff after a named object read failed\n' >&2
+  exit 1
+fi
+if [[ ! -e "${work}/reads/provider-finished" ]]; then
+  printf 'A failed named read ended the handoff before its sibling finished\n' >&2
+  exit 1
+fi
 if verify before-publish handoff-tenant-binding-inventoried '' infrastructure-tenants; then
   printf 'Accepted a missing tenant ProviderConfig already recorded in Flux inventory\n' >&2
   exit 1
