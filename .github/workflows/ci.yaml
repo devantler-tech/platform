@@ -708,6 +708,14 @@ jobs:
               # still runs the check that covers it.
               - 'scripts/dr-rebuild-supersession-guard.sh'
               - 'scripts/tests/test-dr-rebuild-supersession-guard.sh'
+              - '.github/workflows/dr-rebuild.yaml'
+              - 'scripts/dr-rebuild-context.shlib'
+              - 'scripts/dr-rebuild-flux.sh'
+              - 'scripts/dr-restore-stalwart.sh'
+              - 'scripts/dr-restore-umami.sh'
+              - 'scripts/run-ksail-prod.sh'
+              - 'scripts/select-stalwart-rebuild-snapshot.jq'
+              - 'scripts/tests/test-dr-data-recovery.sh'
               # Both halves, for the same reason as the guard above.
               - 'scripts/cp-recreate-drill-preflight.sh'
               - 'scripts/tests/test-cp-recreate-drill-preflight.sh'
@@ -830,6 +838,7 @@ jobs:
               - '.github/workflows/validate-main.yaml'
             bridge_validation:
               - 'scripts/run-ksail-prod.sh'
+              - 'scripts/dr-rebuild-context.shlib'
               - 'scripts/use-prod-stable-api-endpoint.sh'
               - 'scripts/tests/test-use-prod-stable-api-endpoint.sh'
               - 'scripts/verify-gateway-routes-applied.sh'
@@ -2962,6 +2971,12 @@ jobs:
         # guard the destructive job does not depend on protects nothing.
         run: bash scripts/tests/test-dr-rebuild-supersession-guard.sh
 
+      - name: 💾 Validate protected rebuild recovery ordering
+        if: needs.changes.outputs.k8s == 'true'
+        run: |
+          shellcheck -x scripts/run-ksail-prod.sh scripts/dr-rebuild-context.shlib scripts/dr-rebuild-flux.sh scripts/dr-restore-stalwart.sh scripts/dr-restore-umami.sh scripts/tests/test-dr-data-recovery.sh
+          bash scripts/tests/test-dr-data-recovery.sh
+
       - name: 🧯 Validate the control-plane recreate drill preflight
         if: needs.changes.outputs.k8s == 'true'
         # The drill deletes a production control-plane node. This pins the
@@ -3829,6 +3844,7 @@ jobs:
             scripts/tests/test-wait-for-prod-api-stability.sh
           shellcheck \
             scripts/run-ksail-prod.sh \
+            scripts/dr-rebuild-context.shlib \
             scripts/use-prod-stable-api-endpoint.sh \
             scripts/wait-for-prod-api-stability.sh \
             scripts/tests/test-use-prod-stable-api-endpoint.sh \
