@@ -237,7 +237,26 @@ runs:
         VERIFY_TENANT_HANDOFF: ${{ hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != '' }}
         VERIFY_TESTKUBE_HANDOFF: ${{ hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != '' }}
       run: |
+        # Warm the same runner's Go cache while the larger read-only handoffs run.
+        # The publisher still invokes both runtime checks at their required gates.
+        warmup_pid=''
+        finish_warmup() {
+          [[ -n "${warmup_pid}" ]] || return 0
+          if jobs -pr | grep -Fxq -- "${warmup_pid}"; then
+            kill -TERM "${warmup_pid}" 2>/dev/null || true
+          fi
+          if wait "${warmup_pid}"; then
+            echo 'Longhorn publication build cache is warm.'
+          fi
+          warmup_pid=''
+        }
+        if [[ "${VERIFY_AGENT_HANDOFF}" == true || "${VERIFY_TENANT_HANDOFF}" == true ]]; then
+          timeout --kill-after=5s 55s go build -p 2 -o /dev/null ./scripts/migrate-longhorn-v2 >/dev/null 2>&1 &
+          warmup_pid="$!"
+          trap finish_warmup EXIT
+        fi
         bash scripts/verify-flux-handoff-phase.sh before-publish
+        finish_warmup
         {
           printf 'agents=%s\n' "${VERIFY_AGENT_HANDOFF}"
           printf 'tenants=%s\n' "${VERIFY_TENANT_HANDOFF}"
