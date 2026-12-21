@@ -1,7 +1,7 @@
 ---
 # Exempt controllers and middleware that legitimately need broad RBAC.
 # Infrastructure controllers (Flux, Kyverno, cert-manager, CNPG, Velero,
-# KEDA, Coroot, KubeVirt, CDI, Longhorn) and platform middleware
+# KEDA, Coroot, Longhorn) and platform middleware
 # (homepage service discovery, fleetdm device management, dex identity,
 # oauth2-proxy auth, reloader config watcher) all require cluster-wide read or read/write
 # access to function correctly.
@@ -15,8 +15,8 @@ spec:
     to manage their target resources cluster-wide. This includes GitOps
     (Flux), policy engines (Kyverno), certificate managers (cert-manager),
     database operators (CNPG), backup controllers (Velero), autoscalers
-    (KEDA), observability (Coroot), virtualisation (KubeVirt,
-    CDI), storage (Longhorn), service discovery (homepage), device management (fleetdm), identity (dex),
+    (KEDA), observability (Coroot), storage (Longhorn), service discovery (homepage),
+    device management (fleetdm), identity (dex),
     auth proxies (oauth2-proxy), and config watchers (reloader).
   posture:
     - controlID: C-0053
@@ -99,8 +99,6 @@ spec:
             - observability
             - kubescape
             - vertical-pod-autoscaler
-            - kubevirt
-            - cdi
             - longhorn-system
             - external-dns
             - oauth2-proxy

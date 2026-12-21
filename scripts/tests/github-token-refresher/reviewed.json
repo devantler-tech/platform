@@ -841,7 +841,7 @@
       "kind": "Secret",
       "metadata": {
         "annotations": {
-          "kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent"
+          "kustomize.toolkit.fluxcd.io/ssa": "Merge"
         },
         "name": "brokered-github-token",
         "namespace": "agentic-engineer"
@@ -963,6 +963,9 @@
           },
           {
             "origin": "https://release-assets.githubusercontent.com"
+          },
+          {
+            "origin": "https://results-receiver.actions.githubusercontent.com"
           }
         ]
       }
@@ -1037,6 +1040,11 @@
             "apiVersion": "pkg.crossplane.io/v1",
             "kind": "Provider",
             "name": "devantler-tech-provider-umami"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "loafoe-provider-zitadel"
           },
           {
             "apiVersion": "pkg.crossplane.io/v1",

@@ -303,10 +303,14 @@ host and `--webmail-hostname` to the separate Bulwark host. The administration
 client uses the `/admin/oauth/callback` and `/account/oauth/callback` URLs on the
 Stalwart host. The webmail client uses the locale-specific callback URLs on the
 Bulwark host. Dex keeps the verified GitHub email in both tokens and identifies
-the Stalwart account separately. The administration client selects the existing
-administrator. Bulwark selects the company mailbox and receives mail, calendar,
-contact and file access. Stalwart checks the configured issuer and audience
-before it maps the token to the account.
+the Stalwart account separately. Stalwart sends the entered address as the OIDC
+`login_hint`. Dex selects the GitHub identity's registered personal account
+when no address is supplied. An explicitly requested administrator account
+requires fresh membership in the configured GitHub team. Repeated, unlisted,
+and unauthorized selections are denied. Bulwark selects the registered personal
+account and receives mail, calendar, contact and file access. Stalwart checks the
+configured issuer and audience before it maps the token to the account and
+applies its permissions.
 Stalwart reaches the issuer through a private TLS relay that accepts only Dex's
 hostname. Stalwart verifies Dex's certificate directly.
 
@@ -337,6 +341,40 @@ Use `Inherit` permissions so it carries the account's existing grants and the
 SMTP recipient restrictions still apply. The maintainer saves the generated
 secret in the [agent mail Keychain item](../../scripts/verify-agent-mail/README.md).
 The ordinary directory password stays in OpenBao for recovery of the local setup.
+
+For a managed rotation, the protected staging runner can call
+`scripts/stage-agent-mail-custody.sh` with its approved loopback OpenBao tunnel,
+the projected staging identity token, and the private memory-backed directory.
+
+The staging workflow records the Job and Pod identities and signed image digest
+in `agent-rotation-source.json`. While it holds the production deployment lock
+and the Job is running, `scripts/capture-agent-mail-staging.sh` verifies the
+running container before and after the read. The workflow supplies registry
+read access through memory-backed Docker configuration. Continue after
+`AGENT_MAIL_STAGE_TRANSFER=PASS` confirms the immutable pending record.
+
+The directory holds `agent-rotation-approval.json` from the verified host
+request and `agent-rotation-receipt.json` from Stalwart. The approval binds
+the rotation, native account and predecessor IDs, current custody version,
+and SHA-256 digest of the host's public recipient. The staging identity can
+create a pending record and confirm the exact readback. The enrolled host and
+the separately approved promotion must verify the same pending generation
+before the predecessor can retire.
+
+The protected promotion runner uses `scripts/promote-agent-mail-custody.sh`
+with its own projected identity and the verifier built from the reviewed
+revision. It checks the signed host receipt against the approved request and
+the exact pending credential. It uses the approved prior version for the
+conditional write and confirms the successor in OpenBao. The active record
+retains the verified receipt for subsequent retirement.
+
+A protected retirement workflow must hold the production deployment lock while
+using `scripts/read-agent-mail-retirement.sh` to read the current generation.
+The script uses a dedicated read-only identity, rechecks the signed host receipt,
+and writes a password-free ticket to the private memory-backed directory.
+Pass the directory to Stalwart bootstrap to verify the replacement and remove
+the single predecessor. Require `AGENT_MAIL_RETIREMENT=VERIFIED` and live
+authentication readback before recording retirement as complete.
 
 Require a pass from `go run ./scripts/verify-agent-mail -require-app-password`
 before and after activating GitHub sign-in. It checks allowed authenticated
@@ -512,6 +550,19 @@ original message signature and the attached PDF.
 For rollback, reactivate the previous personal script with a fresh state
 check before turning off receipt routing in the private settings. Keep the
 sender list and mailbox details in the approved private configuration.
+
+## Enroll the portal booking credential
+
+The encrypted booking selection records the approved owner calendar ID under
+`portal-booking-source-calendar`. The mail overlay projects the bootstrap's
+fixed past working-hours proof under `portal-booking-proof-start`. With both
+inputs, the initializer grants free/busy access and stages the dedicated
+portal credential on the encrypted mail volume.
+
+Run **Seed Website Mail or Booking Credential** with `seed-portal-stalwart-calendar`
+after the mail rollout is Ready. The protected workflow moves the staged record
+into OpenBao and removes the staging file after matching the stored record. Run
+the protected Stalwart calendar verification separately before enabling booking.
 
 ## Recover portal booking enrollment
 

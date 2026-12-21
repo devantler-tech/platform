@@ -239,23 +239,27 @@ printf 'model-proxy refreshers: OK\n'
 # Each listener carries only its own provider's token, to only that provider: every forwarded route
 # goes to the provider's cluster under its host name, the listener injects the provider's secret
 # from the provider's file, and the provider's cluster connects to, and verifies, the provider's host.
+# The opt-in GitHub upstream route holds no secret: Substrate's gateway puts the maintainer's token
+# on the request, and Envoy only forwards it to the GitHub API, which it verifies.
 envoy_json="$(yq '.data["envoy.yaml"]' "${config_map}" | yq -o=json -I=0 '.')"
 [[ "$(jq -c '[.static_resources.listeners[] | {name, port: .address.socket_address.port_value,
     routes: ([.. | objects | select(has("route")) | .route | {cluster, host: .host_rewrite_literal}] | unique),
     secrets: [.. | objects | select(has("sds_config")) | {name, path: .sds_config.path_config_source.path}]}]' \
-  <<<"${envoy_json}")" == '[{"name":"openai","port":8080,"routes":[{"cluster":"openai","host":"api.openai.com"}],"secrets":[{"name":"openai-authorization","path":"/sds/openai.yaml"}]},{"name":"anthropic","port":8081,"routes":[{"cluster":"anthropic","host":"api.anthropic.com"}],"secrets":[{"name":"anthropic-authorization","path":"/sds/anthropic.yaml"}]}]' ]] ||
+  <<<"${envoy_json}")" == '[{"name":"openai","port":8080,"routes":[{"cluster":"openai","host":"api.openai.com"}],"secrets":[{"name":"openai-authorization","path":"/sds/openai.yaml"}]},{"name":"anthropic","port":8081,"routes":[{"cluster":"anthropic","host":"api.anthropic.com"}],"secrets":[{"name":"anthropic-authorization","path":"/sds/anthropic.yaml"}]},{"name":"github-upstream","port":8082,"routes":[{"cluster":"github-upstream","host":"api.github.com"}],"secrets":[]}]' ]] ||
   fail 'a listener forwards to another provider, under another host, or with another provider'"'"'s token'
 [[ "$(jq -c '[.static_resources.clusters[] | {name,
     addresses: [.load_assignment.endpoints[].lb_endpoints[].endpoint.address.socket_address | "\(.address):\(.port_value)"],
     sni: .transport_socket.typed_config.sni,
     names: [.transport_socket.typed_config.common_tls_context.validation_context.match_typed_subject_alt_names[].matcher.exact]}]' \
-  <<<"${envoy_json}")" == '[{"name":"openai","addresses":["api.openai.com:443"],"sni":"api.openai.com","names":["api.openai.com"]},{"name":"anthropic","addresses":["api.anthropic.com:443"],"sni":"api.anthropic.com","names":["api.anthropic.com"]}]' ]] ||
+  <<<"${envoy_json}")" == '[{"name":"openai","addresses":["api.openai.com:443"],"sni":"api.openai.com","names":["api.openai.com"]},{"name":"anthropic","addresses":["api.anthropic.com:443"],"sni":"api.anthropic.com","names":["api.anthropic.com"]},{"name":"github-upstream","addresses":["api.github.com:443"],"sni":"api.github.com","names":["api.github.com"]}]' ]] ||
   fail 'a provider'"'"'s cluster connects to or verifies another host'
 [[ "$(yq -o=json -I=0 '[.spec.template.spec.containers[] | select(.name == "envoy") | .ports[] | [.name, .containerPort]]' \
-  "${deployment}")" == '[["openai",8080],["anthropic",8081]]' ]] ||
+  "${deployment}")" == '[["openai",8080],["anthropic",8081],["github-upstream",8082]]' ]] ||
   fail 'the Envoy container does not name each provider'"'"'s port'
 [[ "$(yq -o=json -I=0 '[.spec.ports[] | [.name, .port, .targetPort]]' "${proxy_dir}/service.yaml")" == '[["openai",8080,"openai"],["anthropic",8081,"anthropic"]]' ]] ||
   fail 'the Service does not carry each provider'"'"'s port to the same provider'"'"'s listener'
+[[ "$(yq -o=json -I=0 '[.spec.ports[] | [.name, .port, .targetPort]]' "${proxy_dir}/service-github-upstream.yaml")" == '[["github-upstream",8082,"github-upstream"]]' ]] ||
+  fail 'the upstream route'"'"'s Service does not carry its port to its own listener'
 printf 'model-proxy providers: OK\n'
 
 # Each provider's token reaches only its model API. On the OpenAI port it rides only on model calls
@@ -267,15 +271,30 @@ printf 'model-proxy providers: OK\n'
 # that the stand-in answers, so a refusal means something.
 removed="$(yq '.data["envoy.yaml"]' "${config_map}" |
   yq -o=json -I=0 '[.static_resources.listeners[] | {"listener": .name, "removed": [.. | select(tag == "!!map" and has("request_headers_to_remove")) | .request_headers_to_remove]}]')"
-[[ "${removed}" == '[{"listener":"openai","removed":[["openai-organization","openai-project","x-http-method-override","x-http-method","x-method-override"]]},{"listener":"anthropic","removed":[["x-api-key"]]}]' ]] ||
+[[ "${removed}" == '[{"listener":"openai","removed":[["openai-organization","openai-project","x-http-method-override","x-http-method","x-method-override"]]},{"listener":"anthropic","removed":[["x-api-key"]]},{"listener":"github-upstream","removed":[["x-http-method-override","x-http-method","x-method-override"]]}]' ]] ||
   fail "a header that chooses another project or method, or the placeholder key, reaches a provider: ${removed}"
+# Every upstream allowlist route (#7703) names one literal third-party repository and exactly the same
+# endpoints, by POST only. A regex character in the name, the maintainer's own account or devantler-tech,
+# or a widened endpoint list would carry the token further than the reviewed allowlist.
+upstream_routes="$(yq '.data["envoy.yaml"]' "${config_map}" | yq -o=json -I=0 '[.static_resources.listeners[] |
+  select(.name == "github-upstream") | .. | select(tag == "!!map" and has("match")) | select(.match.safe_regex != null) |
+  select(.match.safe_regex.regex | test("^/repos/devantler-tech/") | not) |
+  {"regex": .match.safe_regex.regex, "methods": [.match.headers[].string_match.exact]}]')"
+jq -e 'length >= 1 and all(.[]; .methods == ["POST"] and
+  # capture emits nothing for a regex it cannot parse, which all() would read as true, so default it.
+  # GitHub reads owner names case-insensitively, so compare them in lower case.
+  ((.regex | capture("^/repos/(?<owner>[A-Za-z0-9-]+)/(?<repo>[A-Za-z0-9_-]+)/(?<endpoints>.*)$")) // {} |
+    .owner != null and (.owner | ascii_downcase) != "devantler-tech" and (.owner | ascii_downcase) != "devantler" and
+    .endpoints == "(forks|issues|pulls|issues/[0-9]+/comments|pulls/[0-9]+/comments/[0-9]+/replies)"))' \
+  <<<"${upstream_routes}" >/dev/null ||
+  fail "an upstream allowlist route names a pattern, an own account or other endpoints: ${upstream_routes}"
 routes="${work}/routes"
 mkdir -p "${routes}"
 yq '.data["envoy.yaml"]' "${config_map}" |
   yq '(.. | select(tag == "!!map" and has("route"))) |=
     (del(.route) | .direct_response = {"status": 200, "body": {"inline_string": "upstream"}})' >"${routes}/envoy.yaml"
 [[ "$(yq '[.. | select(tag == "!!map" and has("direct_response")) | select(.direct_response.status == 200)] | length' \
-  "${routes}/envoy.yaml")" == 7 ]] || fail 'the proxied routes are not the seven this check expects'
+  "${routes}/envoy.yaml")" == 11 ]] || fail 'the proxied routes are not the eleven this check expects'
 chmod -R a+rX "${routes}"
 proxy="$(docker run -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
   --mount "type=bind,src=${routes},dst=/etc/model-proxy,readonly" \
@@ -305,6 +324,152 @@ for request in '8080 POST /v1/models' '8080 DELETE /v1/models/ft:gpt-6.2-sol:x' 
   # shellcheck disable=SC2086 # the words are the port, the method and the path
   status="$(answer ${request})"
   [[ "${status}" =~ ^4[0-9][0-9]$ ]] || fail "${request} got ${status}, not a refusal"
+done
+# upstream <method> <path>: the status the upstream route gives under its own host name. The route
+# answers only that name, so the same request under another one must be refused.
+upstream() {
+  docker run --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
+    -sS -o /dev/null -w '%{http_code}' --max-time 5 --path-as-is -X "$1" \
+    -H 'Host: github-upstream.kagent-credentials.svc.cluster.local:8082' "http://127.0.0.1:8082$2" 2>/dev/null || true
+}
+[[ "$(upstream GET /user)" == 200 ]] || fail 'the upstream route does not reach GitHub under its own host name'
+status="$(answer 8082 GET /user)"
+[[ "${status}" =~ ^4[0-9][0-9]$ ]] || fail "the upstream route answered another host name with ${status}, not a refusal"
+# upstream_post <path> <json>: the status for a POST of that body under the route's own host name.
+upstream_post() {
+  docker run --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
+    -sS -o /dev/null -w '%{http_code}' --max-time 5 --path-as-is -X POST -H 'Content-Type: application/json' \
+    -H 'Host: github-upstream.kagent-credentials.svc.cluster.local:8082' --data-binary "$2" \
+    "http://127.0.0.1:8082$1" 2>/dev/null || true
+}
+# Only the standard review-request comment may leave with the maintainer's token
+# (devantler-tech/monorepo#5418), not a disclosed free-form comment or other write.
+comments=/repos/devantler-tech/platform/issues/1/comments
+review_head=0123456789abcdef0123456789abcdef01234567
+review_text() {
+  printf '> 🤖 Generated by the %s\n<!-- review-request-head: %s provider=%s -->\n\n%s' "$1" "$2" "$3" "$4"
+}
+review_json() { jq -nc --arg body "$1" '{body:$body}'; }
+codex_review="$(review_text 'Agentic Engineer' "${review_head}" codex '@codex review')"
+disclosed="$(review_json "${codex_review}")"
+escaped="$(jq -nac --arg body "${codex_review}" '{body:$body}' | sed 's/"body":">/"body":"\\u003e/')"
+for body in "${disclosed}" "${escaped}" \
+  "$(review_json "$(review_text 'Agent Improver' "${review_head}" codex '@codex review')")" \
+  "$(review_json "$(review_text 'Agentic Engineer' "${review_head}" cr '@coderabbitai review')")" \
+  "$(review_json "$(review_text 'Agentic Engineer' "${review_head}" cr '@coderabbitai full review')")"; do
+  [[ "$(upstream_post "${comments}" "${body}")" == 200 ]] || fail "a disclosed review request does not reach GitHub: ${body}"
+done
+for body in '{"body":"@codex review"}' '{"body":"> Generated by the Agentic Engineer"}' \
+  '{"body":"@codex review > 🤖 Generated by the Agentic Engineer"}' \
+  '{"body":"> 🤖 Generated by the Agentic Engineer\n\nReview status update"}' \
+  '{"body":"> 🤖 Generated by the Agentic Engineer\n\n@codex review"}' \
+  "$(review_json "$(review_text 'Other Role' "${review_head}" codex '@codex review')")" \
+  "$(review_json "$(review_text 'Agentic Engineer' "${review_head:0:39}" codex '@codex review')")" \
+  "$(review_json "$(review_text 'Agentic Engineer' "${review_head}" cr '@codex review')")" \
+  "$(review_json "$(review_text 'Agentic Engineer' "${review_head}" codex '@codex review for formatting')")" \
+  "$(review_json "${codex_review}"$'\n\nReview status update')" \
+  "${disclosed%\}},\"body\":\"Review status update\"}" \
+  "${disclosed%\}},\"bo\\u0064y\":\"Review status update\"}" \
+  '{"body":"> 🤖 Generated by the Agentic Engineer\\","x":"@codex review"}' \
+  '{"title":"x","body":"> 🤖 Generated by the Agentic Engineer"}' '{}' ''; do
+  status="$(upstream_post "${comments}" "${body}")"
+  [[ "${status}" == 403 ]] || fail "a non-review comment got ${status}, not a refusal: ${body}"
+done
+for path in /graphql /repos/devantler-tech/platform/pulls/1/reviews /repos/devantler-tech/platform/pulls/1/merge \
+  /repos/devantler-tech/platform/issues/1 /repos/devantler-tech/platform/issues/comments/1 \
+  /repos/devantler-tech/platform/issues/1/commentsX /repos/devantler-tech/platform/issues/x/comments \
+  /repos/other-org/project/issues/1/comments /repos/devantler-tech/platform/issues/1/comments/../../../pulls/1/reviews \
+  /repos/devantler-tech/platform/issues/1/comments%2F..%2F..%2F..%2Fpulls%2F1%2Freviews; do
+  status="$(upstream_post "${path}" "${disclosed}")"
+  [[ "${status}" =~ ^4[0-9][0-9]$ ]] || fail "POST ${path} got ${status}, not a refusal"
+done
+for request in "GET ${comments}" 'GET /repos/devantler-tech/platform' 'PUT /repos/devantler-tech/platform/pulls/1/merge' \
+  'PATCH /repos/devantler-tech/platform/issues/comments/1' 'DELETE /repos/devantler-tech/platform/issues/comments/1' \
+  'PUT /user'; do
+  # shellcheck disable=SC2086 # the words are the method and the path
+  status="$(upstream ${request})"
+  [[ "${status}" =~ ^4[0-9][0-9]$ ]] || fail "${request} got ${status}, not a refusal"
+done
+# Upstream contributions (#7703): each allow-listed repository takes a fork into devantler-tech, an
+# issue, a pull request from a devantler-tech branch, and comments and replies on them. A call is
+# "<endpoint under the repository>|<body>".
+pull='{"head":"devantler-tech:fix-1","title":"Fix","base":"main","body":"Details","draft":true}'
+for repo in kagent-dev/kagent kagent-dev/substrate; do
+  for call in 'issues|{"title":"Bug","body":"Details"}' 'issues|{"title":"Bug","body":"Says \"labels\": in prose"}' \
+    'issues/1/comments|{"body":"Thanks"}' 'pulls/1/comments/2/replies|{"body":"Fixed"}' "pulls|${pull}" \
+    'pulls|{ "head" : "devantler-tech:fix-1" , "base" : "main" , "title" : "Fix" }' 'forks|{"organization":"devantler-tech"}' \
+    'forks|{"organization":"devantler-tech","default_branch_only":true}' \
+    'forks|{ "default_branch_only" : false , "organization" : "devantler-tech" }'; do
+    [[ "$(upstream_post "/repos/${repo}/${call%%|*}" "${call#*|}")" == 200 ]] ||
+      fail "an upstream contribution to ${repo} does not reach GitHub: ${call}"
+  done
+done
+# Only the allow-listed repositories and endpoints, and never a merge, review, edit or label.
+issue='{"title":"Bug","body":"Details"}'
+for path in /repos/kagent-dev/other/issues /repos/kagent-dev/kagent-x/issues /repos/Kagent-Dev/kagent/issues \
+  /repos/devantler/kagent/issues /repos/devantler/kagent/pulls /repos/other-org/kagent/issues \
+  /repos/devantler-tech/platform/issues /repos/kagent-dev/kagent/pulls/1/reviews /repos/kagent-dev/kagent/pulls/1/comments \
+  /repos/kagent-dev/kagent/issues/1/labels /repos/kagent-dev/kagent/issues/1/assignees /repos/kagent-dev/kagent/git/refs \
+  /repos/kagent-dev/kagent/issues/1/comments/../../../pulls/1/reviews /repos/kagent-dev/kagent/issues/1/comments/x; do
+  status="$(upstream_post "${path}" "${issue}")"
+  [[ "${status}" =~ ^4[0-9][0-9]$ ]] || fail "POST ${path} got ${status}, not a refusal"
+done
+for request in 'GET /repos/kagent-dev/kagent/issues' 'PUT /repos/kagent-dev/kagent/pulls/1/merge' \
+  'PATCH /repos/kagent-dev/kagent/issues/1' 'PATCH /repos/kagent-dev/kagent/pulls/1' \
+  'PATCH /repos/kagent-dev/kagent/issues/comments/1' 'DELETE /repos/kagent-dev/kagent/issues/comments/1'; do
+  # shellcheck disable=SC2086 # the words are the method and the path
+  status="$(upstream ${request})"
+  [[ "${status}" =~ ^4[0-9][0-9]$ ]] || fail "${request} got ${status}, not a refusal"
+done
+# A fork goes only to devantler-tech, under its own name, and onto no other path.
+for body in '{}' '' '{"organization":"other"}' '{"organization":"devantler-tech","name":"x"}' \
+  '{"name":"x","organization":"devantler-tech"}' '{"organization":"devantler-tech","organization":"other"}' \
+  '{"organization":"devantler-tech","default_branch_only":"yes"}' '{"organization":"devantler\u002dtech"}'; do
+  status="$(upstream_post /repos/kagent-dev/kagent/forks "${body}")"
+  [[ "${status}" == 403 ]] || fail "a fork outside devantler-tech got ${status}, not a refusal: ${body}"
+done
+[[ "$(upstream_post /repos/devantler-tech/platform/forks '{"organization":"devantler-tech"}')" == 403 ]] ||
+  fail 'the route forks a devantler-tech repository'
+# A pull request's head is exactly one devantler-tech branch, spelled without escapes, as the body's
+# first and so top-level key, and the body converts no existing issue. Most refused bodies lead with
+# head to test its value; the last two test its place.
+for body in '{"head":"devantler:fix-1","title":"Fix","base":"main"}' '{"head":"other:fix-1","title":"Fix","base":"main"}' \
+  '{"head":"fix-1","title":"Fix","base":"main"}' '{"title":"Fix","base":"main"}' \
+  '{"head":"devantler-tech:fix-1","head":"other:fix-1","base":"main"}' \
+  '{"head":"devantler-tech:fix-1","h\u0065ad":"other:fix-1","base":"main"}' \
+  '{"head":"devantler-tech:fix-1","head_repo":"other","base":"main"}' \
+  '{"head":"devantler-tech:fix-1\"x","base":"main"}' \
+  '{"head":"devantler-tech:a:b","base":"main"}' \
+  '{"head":"devantler-tech:fix-1","head":"devantler:fix\/branch","base":"main"}' \
+  '{"head":"devantler:fix\/branch","extra":{"head":"devantler-tech:fix-1"},"base":"main"}' \
+  '{"head":"devantler-tech:fix-1","extra":{"head":"devantler-tech:fix-2"},"base":"main"}' \
+  '{"head":"devantler-tech:fix\/1","base":"main"}' \
+  '{"head":["devantler-tech:fix-1"],"base":"main"}' \
+  '{"head":"devantler-tech:fix-1","base":"main","issue":1}' \
+  '{"title":"Fix","extra":{"head":"devantler-tech:fix-1"},"base":"main"}' \
+  '{"title":"Fix","head":"devantler-tech:fix-1","base":"main"}'; do
+  status="$(upstream_post /repos/kagent-dev/kagent/pulls "${body}")"
+  [[ "${status}" == 403 ]] || fail "a pull request from outside devantler-tech got ${status}, not a refusal: ${body}"
+done
+# An issue decides nothing: labels, assignees, a milestone, a type and a parent issue are refused,
+# however spelled.
+for body in '{"title":"Bug","labels":["bug"]}' '{"title":"Bug","assignees":["someone"]}' \
+  '{"title":"Bug","parent_issue_id":1}' \
+  '{"title":"Bug","assignee":"someone"}' '{"title":"Bug","milestone":1}' '{"title":"Bug","type":"Bug"}' \
+  '{"title":"Bug", "labels" : ["bug"]}' '{"title":"Bug","l\u0061bels":["bug"]}'; do
+  status="$(upstream_post /repos/kagent-dev/kagent/issues "${body}")"
+  [[ "${status}" == 403 ]] || fail "an issue that sets metadata got ${status}, not a refusal: ${body}"
+done
+# The checks above read the JSON body. A query string could carry the same fields past them, and no
+# request through the route needs one, so every POST with a query string is refused, however valid
+# its body.
+for call in "/repos/kagent-dev/kagent/pulls?issue=1|${pull}" \
+  '/repos/kagent-dev/kagent/issues?parent_issue_id=1|{"title":"Bug","body":"Details"}' \
+  '/repos/kagent-dev/kagent/issues?labels=bug|{"title":"Bug","body":"Details"}' \
+  '/repos/kagent-dev/kagent/forks?organization=other|{"organization":"devantler-tech"}' \
+  '/repos/kagent-dev/kagent/issues/1/comments?x=1|{"body":"Thanks"}' "${comments}?x=1|${disclosed}"; do
+  status="$(upstream_post "${call%%|*}" "${call#*|}")"
+  [[ "${status}" == 403 ]] || fail "a POST with a query string got ${status}, not a refusal: ${call%%|*}"
 done
 printf 'model-proxy routes: OK\n'
 

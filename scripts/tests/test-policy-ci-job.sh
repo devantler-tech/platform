@@ -22,10 +22,10 @@ fi
 # duplicate suite, a misspelled condition, or an unconditional regression would
 # otherwise lose coverage or run the same tests repeatedly.
 cat >"${work}/partition.jq" <<'JQ'
-  def partition($job; $groups; $setup; $limit):
+  def partition($job; $groups; $setup; $limit; $runner):
     ($job.strategy.matrix.suite // []) as $suites |
     [$job.steps[] | select(.name as $name | ($setup | index($name)) == null)] as $checks |
-    ($job["runs-on"] == "ubuntu-latest") and
+    ($job["runs-on"] == $runner) and
     ($job.permissions == {contents: "read"}) and
     (($job["continue-on-error"] // false) == false) and
     ($job.strategy["fail-fast"] == false) and
@@ -44,13 +44,14 @@ cat >"${work}/partition.jq" <<'JQ'
   partition(.jobs["validate-cluster-policies"];
     ["fixtures", "tenant", "services", "placement", "storage", "observability"];
     ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
-     "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI"]; 3) and
+     "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI"]; 3;
+    "${{ matrix.suite == 'services' && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}") and
   (.jobs["validate-cluster-policies"].strategy["max-parallel"] == 3) and
   partition(.jobs["validate-manifest-regressions"];
     ["contracts", "native"];
     ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
      "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI", "⚙️ Setup KSail",
-     "📥 Restore kubeconform schema cache"]; 2)
+     "📥 Restore kubeconform schema cache"]; 2; "ubuntu-latest")
 JQ
 
 # partition_result distinguishes a rejected matrix from an unreadable routing observation.
@@ -88,6 +89,7 @@ reject_partition "missing suite" "del(.jobs[\"$job\"].strategy.matrix.suite[0])"
 reject_partition "duplicate suite" \
   ".jobs[\"$job\"].strategy.matrix.suite += [.jobs[\"$job\"].strategy.matrix.suite[0]]"
 reject_partition "unknown suite" ".jobs[\"$job\"].strategy.matrix.suite += [\"unknown\"]"
+reject_partition "native image proof routed to Arm64" ".jobs[\"$job\"][\"runs-on\"] = \"ubuntu-24.04-arm\""
 reject_partition "early cancellation" ".jobs[\"$job\"].strategy[\"fail-fast\"] = true"
 reject_partition "ignored failure" ".jobs[\"$job\"][\"continue-on-error\"] = true"
 reject_partition "unselected regression" \
@@ -95,7 +97,7 @@ reject_partition "unselected regression" \
 reject_partition "repeated regression" \
   "(.jobs[\"$job\"].steps[] | select(.if != null)) |= del(.if)"
 
-echo 'PASS: the policy matrix preserves one scheduled copy of every regression; 7 broken routings refused'
+echo 'PASS: the policy matrix preserves one scheduled copy of every regression; 8 broken routings refused'
 
 # Both isolated manifest groups must remain present even when a sibling fails.
 # One worker is the equivalent serial control; neither mode may omit a check.
@@ -167,6 +169,8 @@ for mutation in \
   '.jobs["validate-independent-guards"].steps[3].if = "false"' \
   '.jobs["validate-independent-guards"].needs = ["changes"]' \
   '.jobs["validate-independent-guards"].permissions.contents = "write"' \
+  '.jobs["validate-repository-guards"].permissions.actions = "write"' \
+  '.jobs["validate-repository-guards"].permissions.actions = "read"' \
   '.jobs["deploy-prod"].needs -= ["validate-independent-guards"]' \
   '.jobs["ci-required-checks"].needs -= ["validate-independent-guards"]' \
   '.jobs["validate-independent-guards"].steps |= map(select(.env.GATEWAY_RECEIVER_NATIVE_TEST == null))' \
@@ -292,41 +296,17 @@ for event in pull_request merge_group; do
 done
 echo 'PASS: all eleven manifest regressions run once and selected non-success outcomes are refused'
 
-jq -e --arg selection "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository" '
-  .jobs["validate-go-project"] as $job |
-  ($job.if == $selection) and
-  ($job.uses | test("^devantler-tech/\\.github/\\.github/workflows/validate-go-project\\.yaml@[0-9a-f]{40}( |$)")) and
-  ($job.with == {"apply-signed-fixes": false, "enable-test-parallelism": true, "test-parallelism": 8}) and
-  ($job.permissions.contents == "read") and
-  (($job["continue-on-error"] // false) == false) and
-  (.jobs["ci-required-checks"].needs | index("validate-go-project") != null)
+jq -e '
+  .jobs["validate-repository-guards"] as $guards |
+  .jobs["ci-required-checks"] as $gate |
+  [$guards.steps[] | select(.run == "bash scripts/check-native-go-workflow.sh")] as $native |
+  all(.jobs[]; ((.uses // "") | contains("/validate-go-project.yaml@") | not)) and
+  (($guards["continue-on-error"] // false) == false) and
+  ($native | length == 1) and ($native[0].if == null) and
+  (($native[0]["continue-on-error"] // false) == false) and
+  ($native[0].env == {GH_TOKEN: "${{ github.token }}"}) and
+  ($gate.needs | index("validate-repository-guards") != null) and
+  any($gate.steps[];
+    (.with["job-results"] // "") | contains("${{ needs.validate-repository-guards.result }}"))
 ' "${work}/workflow.json" >/dev/null
-go_step="$(jq -c '[.steps[] | select(.name == "🧪 Require the organization Go workflow on same-repository pull requests")]' <<<"${gate}")"
-jq -e 'length == 1 and .[0].env == {
-  EVENT_NAME: "${{ github.event_name }}",
-  HEAD_REPOSITORY: "${{ github.event.pull_request.head.repo.full_name }}",
-  REPOSITORY: "${{ github.repository }}",
-  GO_PROJECT_RESULT: "${{ needs.validate-go-project.result }}"
-} and (.[0] | has("if") | not)
-  and ((.[0]["continue-on-error"] // false) == false)
-  and (.[0].run | type == "string" and length > 0)' <<<"${go_step}" >/dev/null
-jq -r '.[0].run' <<<"${go_step}" >"${work}/go-project-gate.sh"
-for event in pull_request merge_group push ''; do
-  for head in devantler-tech/platform someone/platform ''; do
-    for result in success failure cancelled skipped pending unknown ''; do
-      expected=1 actual=0
-      case "$event:$head:$result" in
-        pull_request:devantler-tech/platform:success | pull_request:someone/platform:skipped | \
-          pull_request::skipped | merge_group:*:skipped) expected=0 ;;
-      esac
-      EVENT_NAME="$event" HEAD_REPOSITORY="$head" REPOSITORY=devantler-tech/platform \
-        GO_PROJECT_RESULT="$result" bash -e "${work}/go-project-gate.sh" >"${work}/go-project-output" 2>&1 || actual=$?
-      if [ "$actual" -ne "$expected" ]; then
-        printf 'FAIL: Go workflow event=%s head=%s result=%s expected=%s actual=%s\n' \
-          "$event" "$head" "$result" "$expected" "$actual" >&2
-        exit 1
-      fi
-    done
-  done
-done
-echo 'PASS: same-repository pull requests require the organization Go workflow; forks and merge groups require it skipped'
+echo 'PASS: required CI checks native Go rule coverage without rerunning the workflow'

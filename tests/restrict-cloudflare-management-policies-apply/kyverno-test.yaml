@@ -1,0 +1,66 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-cloudflare-management-policies-apply
+policies:
+  - >-
+    ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-cloudflare-apply-management-policies.yaml
+  - >-
+    ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-cloudflare-prune-management-policies.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+userinfo: user-info.yaml
+results:
+  - policy: restrict-cloudflare-apply-management-policies
+    resources:
+      - cloudflare/observing
+    kind: Zone
+    result: pass
+  - policy: restrict-cloudflare-apply-management-policies
+    resources:
+      - cloudflare/retained
+    kind: R2Bucket
+    result: pass
+  - policy: restrict-cloudflare-apply-management-policies
+    resources:
+      - cloudflare/with-delete
+    kind: DNSRecord
+    result: fail
+  - policy: restrict-cloudflare-apply-management-policies
+    resources:
+      - cloudflare/wildcard
+    kind: AccountToken
+    result: fail
+  - policy: restrict-cloudflare-apply-management-policies
+    resources:
+      - cloudflare/omitted
+    kind: R2BucketLock
+    result: fail
+  # An empty or null list reads as the "*" default: refused.
+  - policy: restrict-cloudflare-apply-management-policies
+    resources:
+      - cloudflare/empty
+    kind: ZoneSetting
+    result: fail
+  - policy: restrict-cloudflare-apply-management-policies
+    resources:
+      - cloudflare/null-list
+    kind: BotManagement
+    result: fail
+  - policy: restrict-cloudflare-apply-management-policies
+    resources:
+      - cloudflare/beta-wildcard
+    kind: R2ManagedDomain
+    result: fail
+  - policy: restrict-cloudflare-apply-management-policies
+    resources:
+      - cloudflare/lifecycle-delete
+    kind: R2BucketLifecycle
+    result: fail
+  - policy: restrict-cloudflare-apply-management-policies
+    resources:
+      - other/other-namespace
+    kind: Zone
+    result: skip

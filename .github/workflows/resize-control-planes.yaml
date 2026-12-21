@@ -1,0 +1,156 @@
+---
+name: Resize Prod Control Planes
+
+# Changes the Hetzner server type of the production control planes (#7896).
+#
+# KSail applies a server-type change as a rolling replace: one control plane at
+# a time leaves etcd, its server is deleted and created again on the new type,
+# and KSail waits for it to be Ready before the next. That needs
+# `cluster update --yes`, which the deploy never passes, so the size cannot
+# change through the merge queue alone.
+#
+# To resize:
+#   1. Wait until the merge queue is empty, and queue nothing meanwhile.
+#   2. Dispatch this workflow from main with the new server type. It applies the
+#      type as an override of ksail.prod.yaml.
+#   3. Only once the run is green, straight after, enqueue the pull request that
+#      writes the same type to ksail.prod.yaml. Its deploy finds the servers
+#      already match.
+# Until step 3 merges, a deploy from main asks to roll the servers back. It stops
+# at `cluster update` for lack of --yes and changes nothing. If a run fails
+# partway, fewer than 3 control planes may be left, and KSail then classifies the
+# type change as a full recreate. KSail refuses that too without --yes and a
+# terminal (devantler-tech/ksail#8868), so deploys stop until 3 control planes
+# run again. Restore them before anything else.
+#
+# The run plans first and stops unless the only change that needs consent is the
+# control planes' server type. It ends by checking every control plane is Ready
+# on the requested type, also when the plan found nothing to change.
+"on":
+  # checkov:skip=CKV_GHA_7:The server type is the operation itself. The plan check
+  # below limits the run to that one change.
+  workflow_dispatch:
+    inputs:
+      server-type:
+        description: "Hetzner server type for the control planes, for example cx43"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  resize:
+    name: 📐 Resize the control planes
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    environment: prod
+    # Shared with every deploy, so a resize never runs during one.
+    concurrency:
+      group: prod-deploy
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read # checkout repository; read the main tip
+    env:
+      SERVER_TYPE: ${{ inputs.server-type }}
+      # KSail reads any config key from a KSAIL_-prefixed variable. This one
+      # overrides spec.provider.hetzner.controlPlaneServerType.
+      KSAIL_SPEC_PROVIDER_HETZNER_CONTROLPLANESERVERTYPE: ${{ inputs.server-type }}
+    steps:
+      # x86 families only: the Talos snapshot the servers boot from is x86, and
+      # KSail deletes a control plane before it finds out a new one cannot boot.
+      - name: 🛑 Check the server type
+        run: |
+          if [[ ! "${SERVER_TYPE}" =~ ^(cx|cpx|ccx)[0-9]{2,3}$ ]]; then
+            echo "::error::The server type must be an x86 type (cx, cpx or ccx), for example cx43."
+            exit 1
+          fi
+
+      - name: 📑 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🔎 Require current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
+
+      - name: ⚙️ Setup KSail
+        env:
+          # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
+          KSAIL_VERSION: "7.218.20"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: .github/scripts/setup-ksail.sh
+
+      # The same credentials the deploy's `cluster update` uses.
+      - name: 🔑 Restore the cluster credentials
+        env:
+          SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          TALOS_CONFIG: ${{ secrets.TALOS_CONFIG }}
+        run: |
+          umask 077
+          mkdir -p ~/.config/sops/age ~/.kube ~/.talos
+          printf '%s\n' "${SOPS_AGE_KEY}" > ~/.config/sops/age/keys.txt
+          printf '%s' "${KUBE_CONFIG}" > ~/.kube/config
+          printf '%s' "${TALOS_CONFIG}" > ~/.talos/config
+
+      # The run replaces the control planes, so it must not reach the API through
+      # one of them.
+      - name: 🔗 Select the stable prod API endpoint
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: ./scripts/use-prod-stable-api-endpoint.sh
+
+      - name: 📋 Plan, and allow only the control-plane server type
+        id: plan
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: |
+          set -euo pipefail
+          plan="${RUNNER_TEMP}/plan.json"
+          ksail --config ksail.prod.yaml cluster update --dry-run --output json > "${plan}"
+          jq -e 'type == "object" and has("totalChanges")' "${plan}" > /dev/null
+          field=provider.hetzner.controlPlaneServerType
+          # Every other change that needs consent stops the run.
+          others=$(jq --arg f "${field}" --arg t "${SERVER_TYPE}" '[
+            (.recreateRequired, .wipeRequired, .rebootRequired, .unknownBaseline)[]?,
+            (.rollingRecreate[]? | select(.field != $f or .newValue != $t))
+          ] | length' "${plan}")
+          resize=$(jq --arg f "${field}" --arg t "${SERVER_TYPE}" \
+            '[.rollingRecreate[]? | select(.field == $f and .newValue == $t)] | length' "${plan}")
+          if [[ "${others}" != 0 ]]; then
+            echo "::error::The plan has ${others} other change(s) that need consent. Deploy main first, then try again."
+            jq -r '[(.recreateRequired, .wipeRequired, .rebootRequired, .unknownBaseline, .rollingRecreate)[]?]
+              | .[] | "  \(.field): \(.category)"' "${plan}"
+            exit 1
+          fi
+          if [[ "${resize}" == 0 ]]; then
+            echo "The control planes already run ${SERVER_TYPE}; nothing to replace."
+          fi
+          echo "resize=$([[ "${resize}" != 0 ]] && echo true || echo false)" >> "${GITHUB_OUTPUT}"
+
+      - name: 📐 Replace the control planes one at a time
+        if: steps.plan.outputs.resize == 'true'
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: ksail --config ksail.prod.yaml cluster update --yes
+
+      # Also when the plan found nothing to change: a run that failed partway can
+      # leave fewer control planes, all on the new type, which no plan flags.
+      - name: ✅ Check every control plane is Ready on the new type
+        run: |
+          set -euo pipefail
+          want=$(yq -e '.spec.cluster.controlPlanes' ksail.prod.yaml)
+          kubectl --context admin@prod get nodes -l node-role.kubernetes.io/control-plane \
+            -L node.kubernetes.io/instance-type
+          kubectl --context admin@prod get nodes -l node-role.kubernetes.io/control-plane -o json |
+            jq -e --arg t "${SERVER_TYPE}" --argjson n "${want}" '(.items | length) == $n and all(.items[];
+              .metadata.labels["node.kubernetes.io/instance-type"] == $t and
+              any(.status.conditions[]; .type == "Ready" and .status == "True"))' > /dev/null
+
+      - name: 🚨 Say what to do after a failure
+        if: failure()
+        run: |
+          echo "::error::Do not enqueue the server-type change yet. First make sure every control plane in ksail.prod.yaml runs and is Ready: deploys stop while fewer run."
