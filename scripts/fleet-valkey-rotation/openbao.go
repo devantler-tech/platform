@@ -12,18 +12,21 @@ import (
 )
 
 const (
-	openBaoRole = "fleetdm-valkey-rotator"
-	loginPath   = "/v1/auth/kubernetes/login"
-	cacheKVPath = "/v1/secret/data/apps/fleetdm/redis"
+	openBaoRole  = "fleetdm-valkey-rotator"
+	loginPath    = "/v1/auth/kubernetes/login"
+	cacheKVPath  = "/v1/secret/data/apps/fleetdm/redis"
+	mysqlBaoRole = "fleetdm-mysql-rotator"
+	mysqlKVPath  = "/v1/secret/data/apps/fleetdm/mysql-client"
 )
 
 type openBaoStore struct {
 	client   *http.Client
 	endpoint *url.URL
 	token    string
+	kvPath   string
 }
 
-func openBaoLogin(ctx context.Context, client *http.Client, address, jwt string) (*openBaoStore, error) {
+func openBaoLogin(ctx context.Context, client *http.Client, address, jwt, role, kvPath string) (*openBaoStore, error) {
 	endpoint, err := url.Parse(address)
 	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Path != "" || endpoint.RawQuery != "" || endpoint.Fragment != "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
 		return nil, errors.New("invalid OpenBao service URL")
@@ -31,13 +34,13 @@ func openBaoLogin(ctx context.Context, client *http.Client, address, jwt string)
 	if jwt == "" {
 		return nil, errors.New("missing OpenBao workload identity token")
 	}
-	store := &openBaoStore{client: client, endpoint: endpoint}
+	store := &openBaoStore{client: client, endpoint: endpoint, kvPath: kvPath}
 	var response struct {
 		Auth struct {
 			ClientToken string `json:"client_token"`
 		} `json:"auth"`
 	}
-	if err := store.request(ctx, http.MethodPost, loginPath, map[string]string{"role": openBaoRole, "jwt": jwt}, &response); err != nil {
+	if err := store.request(ctx, http.MethodPost, loginPath, map[string]string{"role": role, "jwt": jwt}, &response); err != nil {
 		return nil, fmt.Errorf("authenticate OpenBao workload: %w", err)
 	}
 	if response.Auth.ClientToken == "" {
@@ -58,16 +61,16 @@ func (s *openBaoStore) read(ctx context.Context) (credentialRevision, error) {
 			} `json:"metadata"`
 		} `json:"data"`
 	}
-	if err := s.request(ctx, http.MethodGet, cacheKVPath, nil, &response); err != nil {
-		return credentialRevision{}, fmt.Errorf("read current Fleet cache credential: %w", err)
+	if err := s.request(ctx, http.MethodGet, s.kvPath, nil, &response); err != nil {
+		return credentialRevision{}, fmt.Errorf("read current Fleet credential: %w", err)
 	}
 	if response.Data.Metadata.Version <= 0 || response.Data.Metadata.Destroyed || response.Data.Metadata.DeletionTime != "" || response.Data.Values == nil {
-		return credentialRevision{}, errors.New("current Fleet cache credential does not have a live KV version")
+		return credentialRevision{}, errors.New("current Fleet credential does not have a live KV version")
 	}
 	values := make(map[string]string, len(response.Data.Values))
 	for key, value := range response.Data.Values {
 		if value == nil {
-			return credentialRevision{}, errors.New("current Fleet cache credential contains a non-string value")
+			return credentialRevision{}, errors.New("current Fleet credential contains a non-string value")
 		}
 		values[key] = *value
 	}
@@ -76,7 +79,7 @@ func (s *openBaoStore) read(ctx context.Context) (credentialRevision, error) {
 
 func (s *openBaoStore) compareAndSet(ctx context.Context, revision credentialRevision) error {
 	if revision.version <= 0 {
-		return errors.New("cannot update Fleet cache credentials without an existing KV version")
+		return errors.New("cannot update Fleet credentials without an existing KV version")
 	}
 	request := struct {
 		Options map[string]int    `json:"options"`
@@ -87,11 +90,11 @@ func (s *openBaoStore) compareAndSet(ctx context.Context, revision credentialRev
 			Version int `json:"version"`
 		} `json:"data"`
 	}
-	if err := s.request(ctx, http.MethodPost, cacheKVPath, request, &response); err != nil {
-		return fmt.Errorf("write Fleet cache credential with version check: %w", err)
+	if err := s.request(ctx, http.MethodPost, s.kvPath, request, &response); err != nil {
+		return fmt.Errorf("write Fleet credential with version check: %w", err)
 	}
 	if response.Data.Version != revision.version+1 {
-		return errors.New("unconfirmed Fleet cache credential version in OpenBao response")
+		return errors.New("unconfirmed Fleet credential version in OpenBao response")
 	}
 	return nil
 }

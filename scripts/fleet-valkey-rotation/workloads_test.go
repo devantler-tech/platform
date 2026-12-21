@@ -66,8 +66,11 @@ func TestFleetPodReceiptRequiresSuccessfulInitAndReadiness(t *testing.T) {
 	pod := &corev1.Pod{Status: corev1.PodStatus{
 		Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{ready}, InitContainerStatuses: []corev1.ContainerStatus{snapshot},
 	}}
-	if !runnableFleetPod(pod, generation) || runnableFleetPod(pod, "legacy") {
+	if !runnableFleetPod(pod, generation, credentialInit, generationReceipt) || runnableFleetPod(pod, "legacy", credentialInit, generationReceipt) {
 		t.Fatal("healthy pod did not bind to its exact credential generation")
+	}
+	if runnableFleetPod(pod, generation, "fleet-mysql-credential-init", "fleet-mysql-generation=") {
+		t.Fatal("a Valkey receipt cannot acknowledge a MySQL credential")
 	}
 	for name, invalidate := range map[string]func(*corev1.Pod){
 		"terminating":  func(pod *corev1.Pod) { now := metav1.Now(); pod.DeletionTimestamp = &now },
@@ -79,8 +82,43 @@ func TestFleetPodReceiptRequiresSuccessfulInitAndReadiness(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			candidate := pod.DeepCopy()
 			invalidate(candidate)
-			if runnableFleetPod(candidate, generation) {
+			if runnableFleetPod(candidate, generation, credentialInit, generationReceipt) {
 				t.Fatal("a pod without a verified generation cannot advance retirement")
+			}
+		})
+	}
+}
+
+func TestMySQLTargetMustBeTheServingPrimaryPod(t *testing.T) {
+	yes := true
+	selector := map[string]string{"app": "mysql"}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: mysqlService + "-0", UID: "mysql-pod-uid", Labels: selector,
+			OwnerReferences: []metav1.OwnerReference{{Kind: "StatefulSet", Name: mysqlService, UID: "mysql-set-uid", Controller: &yes}},
+		},
+		Status: corev1.PodStatus{PodIP: "192.0.2.1"},
+	}
+	targets := []datastoreEndpoint{
+		{address: "192.0.2.1", port: 3306, pod: corev1.ObjectReference{Name: pod.Name, UID: pod.UID}},
+		{address: "2001:db8::1", port: 3306, pod: corev1.ObjectReference{Name: pod.Name, UID: pod.UID}},
+	}
+	target, err := primaryMySQLTarget(targets, pod, selector)
+	if err != nil || target.address != "192.0.2.1:3306" || target.podUID != pod.UID {
+		t.Fatalf("the owned primary must be selected by its current pod address: %v", err)
+	}
+	for name, invalidate := range map[string]func(*corev1.Pod, []datastoreEndpoint){
+		"stale endpoint": func(_ *corev1.Pod, targets []datastoreEndpoint) { targets[0].pod.UID = "previous-pod" },
+		"second pod":     func(_ *corev1.Pod, targets []datastoreEndpoint) { targets[1].pod.Name = mysqlService + "-1" },
+		"wrong address":  func(pod *corev1.Pod, _ []datastoreEndpoint) { pod.Status.PodIP = "192.0.2.2" },
+		"wrong owner":    func(pod *corev1.Pod, _ []datastoreEndpoint) { pod.OwnerReferences[0].Name = "other-database" },
+		"terminating":    func(pod *corev1.Pod, _ []datastoreEndpoint) { now := metav1.Now(); pod.DeletionTimestamp = &now },
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate, addresses := pod.DeepCopy(), slices.Clone(targets)
+			invalidate(candidate, addresses)
+			if _, err := primaryMySQLTarget(addresses, candidate, selector); err == nil {
+				t.Fatal("unexpected MySQL endpoint would weaken acceptance evidence")
 			}
 		})
 	}

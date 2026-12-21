@@ -18,13 +18,18 @@ const openBaoJWTPath = "/var/run/secrets/openbao/token"
 
 func main() {
 	period := flag.Duration("period", 0, "minimum interval between verified rotations")
+	datastore := flag.String("datastore", "valkey", "Fleet datastore to rotate (valkey or mysql)")
 	flag.Parse()
 	if *period <= 0 || flag.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "Fleet Valkey credential rotation requires a positive -period")
+		fmt.Fprintln(os.Stderr, "Fleet credential rotation requires a positive -period and no positional arguments")
+		os.Exit(2)
+	}
+	if *datastore != "valkey" && *datastore != "mysql" {
+		fmt.Fprintln(os.Stderr, "Fleet credential rotation requires -datastore=valkey or -datastore=mysql")
 		os.Exit(2)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	result, err := runRotation(ctx, *period)
+	result, err := runRotation(ctx, *period, *datastore)
 	cancel()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -33,7 +38,7 @@ func main() {
 	fmt.Println(result)
 }
 
-func runRotation(ctx context.Context, period time.Duration) (rotationResult, error) {
+func runRotation(ctx context.Context, period time.Duration, datastore string) (rotationResult, error) {
 	config, err := rest.InClusterConfig()
 	if err != nil || config.CAFile == "" {
 		return "", errors.New("cannot load Kubernetes workload identity or CA")
@@ -58,10 +63,32 @@ func runRotation(ctx context.Context, period time.Duration) (rotationResult, err
 			return http.ErrUseLastResponse
 		},
 	}
-	store, err := openBaoLogin(ctx, client, os.Getenv("BAO_ADDR"), strings.TrimSpace(string(jwt)))
+	role, path := openBaoRole, cacheKVPath
+	if datastore == "mysql" {
+		role, path = mysqlBaoRole, mysqlKVPath
+	}
+	store, err := openBaoLogin(ctx, client, os.Getenv("BAO_ADDR"), strings.TrimSpace(string(jwt)), role, path)
 	if err != nil {
 		return "", err
 	}
-	r := rotator{store: store, workloads: kubernetesWorkloads{client: kube}, period: period}
+	workloads := kubernetesWorkloads{client: kube}
+	if datastore == "mysql" {
+		tlsConfig, err := mysqlTLSConfig(mysqlCAFile)
+		if err != nil {
+			return "", err
+		}
+		r := mysqlRotator{
+			store: store,
+			open: func(ctx context.Context, password string) (mysqlRotationSession, error) {
+				return workloads.openMySQL(ctx, password, tlsConfig)
+			},
+			fleetReady: func(ctx context.Context, generation string) (bool, error) {
+				return workloads.fleetReadyWithReceipt(ctx, generation, "fleet-mysql-credential-init", "fleet-mysql-generation=")
+			},
+			period: period,
+		}
+		return r.reconcile(ctx, time.Now())
+	}
+	r := rotator{store: store, workloads: workloads, period: period}
 	return r.reconcile(ctx, time.Now())
 }

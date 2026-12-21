@@ -11,6 +11,16 @@ import (
 )
 
 func TestOpenBaoUsesWorkloadLoginAndRequiresExactVersion(t *testing.T) {
+	t.Run("Valkey", func(t *testing.T) {
+		assertOpenBaoRotationTarget(t, openBaoRole, cacheKVPath, passwordKey)
+	})
+	t.Run("MySQL", func(t *testing.T) {
+		assertOpenBaoRotationTarget(t, mysqlBaoRole, mysqlKVPath, mysqlPasswordKey)
+	})
+}
+
+func assertOpenBaoRotationTarget(t *testing.T, role, kvPath, secretKey string) {
+	t.Helper()
 	const roleToken = "fixture-short-lived-session"
 	const workloadToken = "fixture-projected-identity"
 	var writes atomic.Int32
@@ -18,23 +28,23 @@ func TestOpenBaoUsesWorkloadLoginAndRequiresExactVersion(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == loginPath:
 			var payload map[string]string
-			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload["role"] != openBaoRole || payload["jwt"] != workloadToken || r.Header.Get("X-Vault-Token") != "" {
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload["role"] != role || payload["jwt"] != workloadToken || r.Header.Get("X-Vault-Token") != "" {
 				t.Error("invalid workload login request")
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
 			_, _ = fmt.Fprintf(w, `{"auth":{"client_token":%q}}`, roleToken)
-		case r.URL.Path == cacheKVPath && r.Header.Get("X-Vault-Token") == roleToken:
+		case r.URL.Path == kvPath && r.Header.Get("X-Vault-Token") == roleToken:
 			switch r.Method {
 			case http.MethodGet:
-				_, _ = fmt.Fprint(w, `{"data":{"metadata":{"version":12},"data":{"redis-password":"fixture-active","custom":"untouched"}}}`)
+				_, _ = fmt.Fprintf(w, `{"data":{"metadata":{"version":12},"data":{%q:"fixture-active","custom":"untouched"}}}`, secretKey)
 			case http.MethodPost:
 				writes.Add(1)
 				var payload struct {
 					Options map[string]int    `json:"options"`
 					Values  map[string]string `json:"data"`
 				}
-				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Values[passwordKey] != "fixture-active" || payload.Values["custom"] != "untouched" {
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Values[secretKey] != "fixture-active" || payload.Values["custom"] != "untouched" {
 					t.Error("write did not preserve the KV entry")
 					w.WriteHeader(http.StatusBadRequest)
 					return
@@ -53,12 +63,12 @@ func TestOpenBaoUsesWorkloadLoginAndRequiresExactVersion(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	store, err := openBaoLogin(t.Context(), server.Client(), server.URL, workloadToken)
+	store, err := openBaoLogin(t.Context(), server.Client(), server.URL, workloadToken, role, kvPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	current, err := store.read(t.Context())
-	if err != nil || current.version != 12 || current.values[passwordKey] != "fixture-active" {
+	if err != nil || current.version != 12 || current.values[secretKey] != "fixture-active" {
 		t.Fatalf("current revision was not loaded: %v", err)
 	}
 	if err := store.compareAndSet(t.Context(), current); err != nil {

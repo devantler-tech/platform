@@ -59,6 +59,10 @@ func (w kubernetesWorkloads) list(ctx context.Context, resource schema.GroupVers
 }
 
 func (w kubernetesWorkloads) fleetReady(ctx context.Context, generation string) (bool, error) {
+	return w.fleetReadyWithReceipt(ctx, generation, credentialInit, generationReceipt)
+}
+
+func (w kubernetesWorkloads) fleetReadyWithReceipt(ctx context.Context, generation, initContainer, receiptPrefix string) (bool, error) {
 	var deployment appsv1.Deployment
 	if err := w.get(ctx, deployments, fleetDeployment, &deployment); err != nil {
 		return false, errors.New("could not read serving Fleet Deployment")
@@ -94,14 +98,14 @@ func (w kubernetesWorkloads) fleetReady(ctx context.Context, generation string) 
 	for i := range fleetPods.Items {
 		pod := &fleetPods.Items[i]
 		owner := metav1.GetControllerOf(pod)
-		if owner == nil || owner.Kind != "ReplicaSet" || !owned[owner.UID] || !runnableFleetPod(pod, generation) {
+		if owner == nil || owner.Kind != "ReplicaSet" || !owned[owner.UID] || !runnableFleetPod(pod, generation, initContainer, receiptPrefix) {
 			return false, nil
 		}
 	}
 	return true, nil
 }
 
-func runnableFleetPod(pod *corev1.Pod, generation string) bool {
+func runnableFleetPod(pod *corev1.Pod, generation, initContainer, receiptPrefix string) bool {
 	if pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning {
 		return false
 	}
@@ -116,9 +120,9 @@ func runnableFleetPod(pod *corev1.Pod, generation string) bool {
 		return false
 	}
 	for _, container := range pod.Status.InitContainerStatuses {
-		if container.Name == credentialInit {
+		if container.Name == initContainer {
 			finished := container.State.Terminated
-			return finished != nil && finished.ExitCode == 0 && strings.TrimSuffix(finished.Message, "\n") == generationReceipt+generation
+			return finished != nil && finished.ExitCode == 0 && strings.TrimSuffix(finished.Message, "\n") == receiptPrefix+generation
 		}
 	}
 	return false
@@ -166,43 +170,61 @@ func cacheAccepts(ctx context.Context, targets []string, password string) (bool,
 }
 
 func currentCacheEndpoints(slices []discoveryv1.EndpointSlice, serviceUID types.UID) ([]string, error) {
-	var targets []string
+	endpoints, err := readyDatastoreEndpoints(slices, serviceUID, cachePortName)
+	if err != nil {
+		return nil, err
+	}
+	targets := make([]string, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		targets = append(targets, net.JoinHostPort(endpoint.address, strconv.Itoa(int(endpoint.port))))
+	}
+	return targets, nil
+}
+
+type datastoreEndpoint struct {
+	address string
+	port    int32
+	pod     corev1.ObjectReference
+}
+
+func readyDatastoreEndpoints(slices []discoveryv1.EndpointSlice, serviceUID types.UID, portName string) ([]datastoreEndpoint, error) {
+	var targets []datastoreEndpoint
 	for _, slice := range slices {
 		owner := metav1.GetControllerOf(&slice)
 		if owner == nil || owner.Kind != "Service" || owner.UID != serviceUID || slice.Labels[discoveryv1.LabelManagedBy] != "endpointslice-controller.k8s.io" {
-			return nil, errors.New("unconfirmed Valkey endpoint slice ownership")
+			return nil, errors.New("unconfirmed Fleet datastore endpoint slice ownership")
 		}
 		if len(slice.Endpoints) == 0 {
 			continue
 		}
 		port := int32(0)
 		for _, candidate := range slice.Ports {
-			if candidate.Name != nil && *candidate.Name == cachePortName && candidate.Protocol != nil && *candidate.Protocol == corev1.ProtocolTCP && candidate.Port != nil {
+			if candidate.Name != nil && *candidate.Name == portName && candidate.Protocol != nil && *candidate.Protocol == corev1.ProtocolTCP && candidate.Port != nil {
 				port = *candidate.Port
 				break
 			}
 		}
 		if port <= 0 || port > 65535 {
-			return nil, errors.New("serving Valkey does not have a usable cache port")
+			return nil, errors.New("serving Fleet datastore does not have a usable port")
 		}
 		for _, endpoint := range slice.Endpoints {
 			conditions := endpoint.Conditions
 			if conditions.Ready == nil || !*conditions.Ready || (conditions.Terminating != nil && *conditions.Terminating) || len(endpoint.Addresses) == 0 {
-				return nil, errors.New("serving Valkey endpoints have not converged")
+				return nil, errors.New("serving Fleet datastore endpoints have not converged")
 			}
 			if endpoint.TargetRef == nil || endpoint.TargetRef.Kind != "Pod" || endpoint.TargetRef.Namespace != fleetNamespace {
-				return nil, errors.New("cannot confirm the Fleet cache pod for a Valkey endpoint")
+				return nil, errors.New("cannot confirm the Fleet datastore pod for an endpoint")
 			}
 			for _, address := range endpoint.Addresses {
 				if net.ParseIP(address) == nil {
-					return nil, errors.New("missing pod IP for a Valkey endpoint")
+					return nil, errors.New("missing pod IP for a Fleet datastore endpoint")
 				}
-				targets = append(targets, net.JoinHostPort(address, strconv.Itoa(int(port))))
+				targets = append(targets, datastoreEndpoint{address: address, port: port, pod: *endpoint.TargetRef})
 			}
 		}
 	}
 	if len(targets) == 0 {
-		return nil, errors.New("no ready Valkey cache endpoints")
+		return nil, errors.New("no ready Fleet datastore endpoints")
 	}
 	return targets, nil
 }
