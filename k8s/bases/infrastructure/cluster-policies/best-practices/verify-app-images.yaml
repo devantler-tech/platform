@@ -22,7 +22,7 @@ metadata:
       dedicated compatibility-image publishers, each Crossplane provider's own
       package workflow, KSail's publish-ksail-analysis-runner.yaml workflow, the mail bootstrap publisher,
       the dedicated customer identity, Dex, kagent controller and memory service, automated mail sender,
-      mail alert and Longhorn migration publishers,
+      mail relay, mail alert and Longhorn migration publishers,
       and KSail's release workflow.
       Each class is verified only against its own identity;
       third-party images admit unverified.
@@ -215,6 +215,12 @@ spec:
           identities:
             - issuer: https://token.actions.githubusercontent.com
               subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-alert-publisher\.yaml@refs/heads/main$
+    - name: publishzitadelmailrelay
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subjectRegExp: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-zitadel-ses-relay\.yaml@refs/heads/main$
     # Crossplane provider packages (provider-upjet-*, and the native
     # provider-umami, provider-healthchecks, provider-anthropic and
     # provider-cloudflare named exactly, monorepo#5328):
@@ -342,6 +348,9 @@ spec:
           image != 'ghcr.io/devantler-tech/platform-alert-publisher' &&
           !image.startsWith('ghcr.io/devantler-tech/platform-alert-publisher:') &&
           !image.startsWith('ghcr.io/devantler-tech/platform-alert-publisher@') &&
+          image != 'ghcr.io/devantler-tech/platform-zitadel-ses-relay' &&
+          !image.startsWith('ghcr.io/devantler-tech/platform-zitadel-ses-relay:') &&
+          !image.startsWith('ghcr.io/devantler-tech/platform-zitadel-ses-relay@') &&
           image != 'ghcr.io/devantler-tech/ksail-analysis-runner' &&
           !image.startsWith('ghcr.io/devantler-tech/ksail-analysis-runner:') &&
           !image.startsWith('ghcr.io/devantler-tech/ksail-analysis-runner@'))
@@ -404,6 +413,15 @@ spec:
         .map(image, verifyImageSignatures(image, [attestors.publishalertpublisher]))
         .all(e, e > 0)
       message: The mail alert publisher image must be signed by its dedicated main-branch workflow.
+    - expression: |-
+        (images.containers + images.initContainers + images.ephemeralContainers)
+        .filter(image,
+          image == 'ghcr.io/devantler-tech/platform-zitadel-ses-relay' ||
+          image.startsWith('ghcr.io/devantler-tech/platform-zitadel-ses-relay:') ||
+          image.startsWith('ghcr.io/devantler-tech/platform-zitadel-ses-relay@'))
+        .map(image, verifyImageSignatures(image, [attestors.publishzitadelmailrelay]))
+        .all(e, e > 0)
+      message: The customer identity mail relay must be signed by its dedicated main-branch workflow.
     - expression: |-
         (images.containers + images.initContainers + images.ephemeralContainers)
         .filter(image,

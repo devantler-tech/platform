@@ -182,6 +182,9 @@ func validateRecipientOwnership(raw []byte, v inputs) error {
 		// The previous account may already own the new primary address as an alias.
 		managed[v.AgentPreviousName] = []string{v.Agent}
 	}
+	if v.bookkeeperSandboxMailbox {
+		managed[bookkeeperSandboxName] = nil
+	}
 	if len(managed) == 0 {
 		return nil
 	}

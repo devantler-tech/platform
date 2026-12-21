@@ -229,20 +229,20 @@ runs:
         bash scripts/retire-arc-pool.sh before-publish
         go run ./scripts/guard-arc-recovery before-publish
 
-    - name: Verify agent handoff protection
-      if: hashFiles('k8s/providers/hetzner/infrastructure/agents/annotations-transformer-flux-handoff.yaml') != ''
+    - name: Verify Flux handoff protection
+      id: verify_flux_handoff_protection
       shell: bash
-      run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/agent-handoff-uids"
-
-    - name: Verify infrastructure tenant handoff protection
-      if: hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != ''
-      shell: bash
-      run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
-
-    - name: Verify Testkube handoff protection
-      if: hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != ''
-      shell: bash
-      run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/testkube-uids" testkube
+      env:
+        VERIFY_AGENT_HANDOFF: ${{ hashFiles('k8s/providers/hetzner/infrastructure/agents/annotations-transformer-flux-handoff.yaml') != '' }}
+        VERIFY_TENANT_HANDOFF: ${{ hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != '' }}
+        VERIFY_TESTKUBE_HANDOFF: ${{ hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != '' }}
+      run: |
+        bash scripts/verify-flux-handoff-phase.sh before-publish
+        {
+          printf 'agents=%s\n' "${VERIFY_AGENT_HANDOFF}"
+          printf 'tenants=%s\n' "${VERIFY_TENANT_HANDOFF}"
+          printf 'testkube=%s\n' "${VERIFY_TESTKUBE_HANDOFF}"
+        } >>"${GITHUB_OUTPUT}"
 
     - name: 🛡️ Suspend autoscaling for gated Cilium rollout
       id: cilium_rollout_gate
@@ -351,26 +351,14 @@ runs:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
       run: ./scripts/wait-for-platform-flux-revision.sh "${PLATFORM_MANIFEST_DIGEST}"
 
-    - name: Verify the new agent Flux owners
-      if: hashFiles('k8s/providers/hetzner/infrastructure/agents/annotations-transformer-flux-handoff.yaml') != ''
+    - name: Verify the new Flux owners
       shell: bash
       env:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
-      run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/agent-handoff-uids"
-
-    - name: Verify infrastructure tenant ownership
-      if: hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != ''
-      shell: bash
-      env:
-        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
-      run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
-
-    - name: Verify Testkube Flux ownership
-      if: hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != ''
-      shell: bash
-      env:
-        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
-      run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/testkube-uids" testkube
+        VERIFY_AGENT_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.agents }}
+        VERIFY_TENANT_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.tenants }}
+        VERIFY_TESTKUBE_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.testkube }}
+      run: bash scripts/verify-flux-handoff-phase.sh after-reconcile
 
     - name: 🧪 Verify Longhorn CSI registration for the signed runtime
       # The CSI DaemonSet is created by the driver's deployment, outside the

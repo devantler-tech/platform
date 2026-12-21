@@ -46,6 +46,10 @@ resources:
   # Cloudflare object.
   - best-practices/restrict-cloudflare-apply-management-policies.yaml
   - best-practices/restrict-cloudflare-prune-management-policies.yaml
+  - best-practices/bind-customer-identity-ses-token-request-policy.yaml
+  - best-practices/bind-customer-identity-ses-workload-policy.yaml
+  - best-practices/restrict-customer-identity-ses-token-requests.yaml
+  - best-practices/restrict-customer-identity-ses-workload.yaml
   - best-practices/set-observability-dns-ndots.yaml
   - best-practices/validate-host-restrictions.yaml
   - best-practices/validate-pdb-drain-safe.yaml
