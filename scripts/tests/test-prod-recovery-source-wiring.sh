@@ -56,6 +56,14 @@ violation() {
     echo handoff-gate
     return
   }
+  [[ "$(yq -r '.runs.steps[] | select(.id == "verify_flux_handoff_protection") | .env.RECOVERY_SOURCE_SHA' "$deploy")" == "\${{ inputs.recovery-source-sha }}" ]] || {
+    echo handoff-before-binding
+    return
+  }
+  [[ "$(yq -r '.runs.steps[] | select(.run == "bash scripts/verify-flux-handoff-phase.sh after-reconcile") | .env.RECOVERY_SOURCE_SHA' "$deploy")" == "\${{ inputs.recovery-source-sha }}" ]] || {
+    echo handoff-after-binding
+    return
+  }
   [[ "$(yq -r '.runs.steps[] | select(.id == "publish_platform_manifest") | .with.recovery-source-sha' "$deploy")" == "\${{ inputs.recovery-source-sha }}" ]] || {
     echo publisher-binding
     return
@@ -169,6 +177,8 @@ ablate handoff-gate .github/actions/deploy-prod/action.yml '.runs.steps = ([.run
 ablate handoff-gate .github/actions/deploy-prod/action.yml '(.runs.steps[] | select(.id == "verify_recovery_before_handoff") | .continue-on-error) = true'
 ablate handoff-gate .github/actions/deploy-prod/action.yml '(.runs.steps[] | select(.id == "verify_recovery_before_handoff") | .if) = "always()"'
 ablate handoff-gate .github/actions/deploy-prod/action.yml '(.runs.steps[] | select(.id == "verify_recovery_before_handoff") | .env.RECOVERY_SOURCE_SHA) = "main"'
+ablate handoff-before-binding .github/actions/deploy-prod/action.yml 'del(.runs.steps[] | select(.id == "verify_flux_handoff_protection") | .env.RECOVERY_SOURCE_SHA)'
+ablate handoff-after-binding .github/actions/deploy-prod/action.yml 'del(.runs.steps[] | select(.run == "bash scripts/verify-flux-handoff-phase.sh after-reconcile") | .env.RECOVERY_SOURCE_SHA)'
 ablate publisher-binding .github/actions/deploy-prod/action.yml 'del(.runs.steps[] | select(.id == "publish_platform_manifest") | .with.recovery-source-sha)'
 ablate heal-binding .github/workflows/ci.yaml 'del(.jobs.heal-prod-on-failure.steps[] | select(.uses == "./.github/actions/deploy-prod") | .with.recovery-source-sha)'
 ablate manual-binding .github/workflows/cd.yaml 'del(.jobs.deploy-prod.steps[] | select(.uses == "./.github/actions/deploy-prod") | .with.recovery-source-sha)'
