@@ -4054,7 +4054,7 @@ jobs:
       github.event_name == 'merge_group' ||
       (github.event_name == 'pull_request' &&
       (needs.changes.outputs.k8s == 'true' || needs.changes.outputs.bridge_validation == 'true'))
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 12
     permissions:
       contents: read
