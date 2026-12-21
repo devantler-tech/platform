@@ -71,7 +71,7 @@ expect() { # <case> <expected-rc> <tree> [<needle>]
     failures=$((failures + 1))
     return
   fi
-  if [ -n "$needle" ] && ! printf '%s' "$GUARD_OUT" | grep -qF -- "$needle"; then
+  if [ -n "$needle" ] && ! grep -qF -- "$needle" <<<"$GUARD_OUT"; then
     printf 'FAIL %s: exit %s was right, but the report never named %s\n%s\n' \
       "$case_name" "$want" "$needle" "$GUARD_OUT" >&2
     failures=$((failures + 1))
@@ -84,30 +84,30 @@ expect() { # <case> <expected-rc> <tree> [<needle>]
 # exit 0 — quoted and complete
 # ---------------------------------------------------------------------------
 expect 'double-quoted reason passes' 0 \
-  "$(scalar_fixture okdouble '"CKV_K8S_1=okdouble the reason"')" '1 annotation(s) checked'
+  "$(scalar_fixture double-quoted '"CKV_K8S_1=double-quoted the reason"')" '1 annotation(s) checked'
 
 expect 'single-quoted reason passes' 0 \
-  "$(scalar_fixture oksingle "'CKV_K8S_1=oksingle the reason'")" 'all quoted'
+  "$(scalar_fixture single-quoted "'CKV_K8S_1=single-quoted the reason'")" 'all quoted'
 
 # THE POINT OF THE WHOLE DESIGN: a quoted reason may contain ' #' and keep it.
 expect 'quoted reason containing a hash keeps its whole reason' 0 \
-  "$(scalar_fixture okhash '"CKV_K8S_1=okhash deferred to #3202 -- and this tail survives"')" 'all quoted'
+  "$(scalar_fixture reason-with-hash '"CKV_K8S_1=reason-with-hash deferred to #3202 -- and this tail survives"')" 'all quoted'
 
 # Defect 5: a complete reason followed by an ordinary trailing comment. Lexically
 # identical to a truncation, so a source-text matcher MUST get one of them wrong.
 expect 'trailing comment after a quoted reason is not a finding' 0 \
-  "$(scalar_fixture oktrailing '"CKV_K8S_1=oktrailing complete reason" # yamllint disable-line')" 'all quoted'
+  "$(scalar_fixture trailing-comment '"CKV_K8S_1=trailing-comment complete reason" # yamllint disable-line')" 'all quoted'
 
 # Defect 6: a commented-out template is not an annotation at all.
 expect 'commented-out template is not a finding' 0 \
   "$(
-    tree_with okcommented okcommented.yaml <<'YAML'
+    tree_with commented-annotation commented-annotation.yaml <<'YAML'
 apiVersion: v1
 kind: Pod
 metadata:
-  name: okcommented
+  name: commented-annotation
   annotations:
-    # checkov.io/skip1: CKV_K8S_1=okcommented template line
+    # checkov.io/skip1: CKV_K8S_1=commented-annotation template line
     app: real
 YAML
   )" '0 annotation(s) checked'
@@ -115,29 +115,29 @@ YAML
 # Defect 7: a merge key has tag !!merge; calling test() on it used to abort the run.
 expect 'a YAML merge key does not abort the guard' 0 \
   "$(
-    tree_with okmerge okmerge.yaml <<'YAML'
+    tree_with merged-labels merged-labels.yaml <<'YAML'
 defaults: &defaults
   team: platform
 apiVersion: v1
 kind: Pod
 metadata:
   <<: *defaults
-  name: okmerge
+  name: merged-labels
   annotations:
-    checkov.io/skip1: "CKV_K8S_1=okmerge the reason"
+    checkov.io/skip1: "CKV_K8S_1=merged-labels the reason"
 YAML
   )" 'all quoted'
 
 # A prose cross-reference must not inflate the reconciliation count.
 expect 'prose mentioning the annotation does not break reconciliation' 0 \
   "$(
-    tree_with okprose okprose.yaml <<'YAML'
+    tree_with annotation-prose annotation-prose.yaml <<'YAML'
 apiVersion: v1
 kind: Pod
 metadata:
-  name: okprose
+  name: annotation-prose
   annotations:
-    checkov.io/skip1: "CKV_K8S_1=okprose the reason"
+    checkov.io/skip1: "CKV_K8S_1=annotation-prose the reason"
     # see the checkov.io/skip1 rationale above
 YAML
   )" 'all quoted'
@@ -148,23 +148,23 @@ YAML
 # the first-entry form returned exit 2 on correct YAML.
 expect 'a flow-map annotation as the first entry is checked, not rejected' 0 \
   "$(
-    tree_with okflowfirst okflowfirst.yaml <<'YAML'
+    tree_with first-flow-field first-flow-field.yaml <<'YAML'
 apiVersion: v1
 kind: Pod
 metadata:
-  name: okflowfirst
-  annotations: {checkov.io/skip1: "CKV_K8S_1=okflowfirst the reason"}
+  name: first-flow-field
+  annotations: {checkov.io/skip1: "CKV_K8S_1=first-flow-field the reason"}
 YAML
   )" '1 annotation(s) checked'
 
 expect 'a flow-map annotation after another entry is checked' 0 \
   "$(
-    tree_with okflowsecond okflowsecond.yaml <<'YAML'
+    tree_with second-flow-field second-flow-field.yaml <<'YAML'
 apiVersion: v1
 kind: Pod
 metadata:
-  name: okflowsecond
-  annotations: {app: real,checkov.io/skip1: "CKV_K8S_1=okflowsecond the reason"}
+  name: second-flow-field
+  annotations: {app: real,checkov.io/skip1: "CKV_K8S_1=second-flow-field the reason"}
 YAML
   )" '1 annotation(s) checked'
 
@@ -173,12 +173,12 @@ YAML
 # YAML as uncheckable. Reported by CodeRabbit on #3222 after the flow-map fix.
 expect 'two annotations in one flow map are both counted' 0 \
   "$(
-    tree_with oktwoflow oktwoflow.yaml <<'YAML'
+    tree_with two-flow-annotations two-flow-annotations.yaml <<'YAML'
 apiVersion: v1
 kind: Pod
 metadata:
-  name: oktwoflow
-  annotations: {checkov.io/skip1: "CKV_K8S_1=oktwoflow first",checkov.io/skip2: "CKV_K8S_2=oktwoflow second"}
+  name: two-flow-annotations
+  annotations: {checkov.io/skip1: "CKV_K8S_1=two-flow-annotations first",checkov.io/skip2: "CKV_K8S_2=two-flow-annotations second"}
 YAML
   )" '2 annotation(s) checked'
 
@@ -188,14 +188,14 @@ YAML
 # CodeRabbit on #3222; it exited 2 and blocked CI on this valid file.
 expect 'directive-shaped text in a quoted scalar is not counted as a key' 0 \
   "$(
-    tree_with okmention okmention.yaml <<'YAML'
+    tree_with annotation-mention annotation-mention.yaml <<'YAML'
 apiVersion: v1
 kind: Pod
 metadata:
-  name: okmention
+  name: annotation-mention
   annotations:
     app.example/note: "See checkov.io/skip1: in the security guide."
-    checkov.io/skip1: "CKV_K8S_1=okmention valid reason"
+    checkov.io/skip1: "CKV_K8S_1=annotation-mention valid reason"
 YAML
   )" '1 annotation(s) checked'
 
@@ -203,44 +203,44 @@ YAML
 # counting keys that merely END with the annotation name.
 expect 'look-alike keys are not counted as annotations' 0 \
   "$(
-    tree_with oklookalike oklookalike.yaml <<'YAML'
+    tree_with similar-annotations similar-annotations.yaml <<'YAML'
 apiVersion: v1
 kind: Pod
 metadata:
-  name: oklookalike
+  name: similar-annotations
   annotations:
-    xcheckov.io/skip1: not-ours-and-plain
-    mycorp.checkov.io/skip1: also-not-ours
-    checkov.io/skip1: "CKV_K8S_1=oklookalike the real one"
+    x-checkov.io/skip1: not-ours-and-plain
+    foreign.checkov.io/skip1: also-not-ours
+    checkov.io/skip1: "CKV_K8S_1=similar-annotations the real one"
 YAML
   )" '1 annotation(s) checked'
 
 expect 'a tree with no annotations passes' 0 \
   "$(
-    tree_with okempty okempty.yaml <<'YAML'
+    tree_with no-annotations no-annotations.yaml <<'YAML'
 apiVersion: v1
 kind: Pod
 metadata:
-  name: okempty
+  name: no-annotations
 YAML
   )" 'no annotations'
 
 expect 'multi-document files are checked' 0 \
   "$(
-    tree_with okmultidoc okmultidoc.yaml <<'YAML'
+    tree_with two-documents two-documents.yaml <<'YAML'
 apiVersion: v1
 kind: Pod
 metadata:
-  name: okmultidoc-a
+  name: two-documents-a
   annotations:
-    checkov.io/skip1: "CKV_K8S_1=okmultidoc first"
+    checkov.io/skip1: "CKV_K8S_1=two-documents first"
 ---
 apiVersion: v1
 kind: Pod
 metadata:
-  name: okmultidoc-b
+  name: two-documents-b
   annotations:
-    checkov.io/skip2: "CKV_K8S_2=okmultidoc second"
+    checkov.io/skip2: "CKV_K8S_2=two-documents second"
 YAML
   )" '2 annotation(s) checked'
 
@@ -248,45 +248,45 @@ YAML
 # exit 1 — rejected
 # ---------------------------------------------------------------------------
 expect 'a plain (unquoted) value is rejected' 1 \
-  "$(scalar_fixture badplain 'CKV_K8S_1=badplain the reason')" 'badplain.yaml'
+  "$(scalar_fixture plain-reason 'CKV_K8S_1=plain-reason the reason')" 'plain-reason.yaml'
 
 # Defect 1: the KEY is quoted and the VALUE is not. Reading the value node's style
 # catches this; matching source text after the digits does not.
 expect 'a quoted key with a plain value is rejected' 1 \
   "$(
-    tree_with badquotedkey badquotedkey.yaml <<'YAML'
+    tree_with unquoted-value unquoted-value.yaml <<'YAML'
 apiVersion: v1
 kind: Pod
 metadata:
-  name: badquotedkey
+  name: unquoted-value
   annotations:
-    "checkov.io/skip1": CKV_K8S_1=badquotedkey the reason
+    "checkov.io/skip1": CKV_K8S_1=unquoted-value the reason
 YAML
-  )" 'badquotedkey.yaml'
+  )" 'unquoted-value.yaml'
 
 # Defect 2: the value sits on the FOLLOWING line — still a plain scalar, still a
 # comment site.
 expect 'a plain value on the following line is rejected' 1 \
   "$(
-    tree_with badnextline badnextline.yaml <<'YAML'
+    tree_with next-line-reason next-line-reason.yaml <<'YAML'
 apiVersion: v1
 kind: Pod
 metadata:
-  name: badnextline
+  name: next-line-reason
   annotations:
     checkov.io/skip1:
-      CKV_K8S_1=badnextline the reason
+      CKV_K8S_1=next-line-reason the reason
 YAML
-  )" 'badnextline.yaml'
+  )" 'next-line-reason.yaml'
 
 expect 'a quoted value with no "=" is rejected' 1 \
-  "$(scalar_fixture badnoeq '"CKV_K8S_1 badnoeq no separator"')" 'no "=" separator'
+  "$(scalar_fixture missing-separator '"CKV_K8S_1 missing-separator no separator"')" 'no "=" separator'
 
 expect 'a quoted value with an empty reason is rejected' 1 \
-  "$(scalar_fixture badempty '"CKV_K8S_1="')" 'the reason is empty'
+  "$(scalar_fixture empty-value '"CKV_K8S_1="')" 'the reason is empty'
 
 expect 'a quoted value whose reason is only whitespace is rejected' 1 \
-  "$(scalar_fixture badblank '"CKV_K8S_1=   "')" 'the reason is empty'
+  "$(scalar_fixture blank-reason '"CKV_K8S_1=   "')" 'the reason is empty'
 
 # ---------------------------------------------------------------------------
 # exit 2 — the guard could not check
@@ -295,7 +295,7 @@ expect 'a quoted value whose reason is only whitespace is rejected' 1 \
 # contented "0 checked" there is the exact failure this exit distinguishes.
 expect 'an annotation hidden in a block scalar is reported as uncheckable' 2 \
   "$(
-    tree_with badblockscalar badblockscalar.yaml <<'YAML'
+    tree_with block-scalar block-scalar.yaml <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 patches:
@@ -304,7 +304,7 @@ patches:
     patch: |
       metadata:
         annotations:
-          checkov.io/skip1: "CKV_K8S_1=badblockscalar hidden reason"
+          checkov.io/skip1: "CKV_K8S_1=block-scalar hidden reason"
 YAML
   )" 'cannot be checked'
 
@@ -314,7 +314,7 @@ YAML
 # patch slips through and the file reports a contented "0 checked".
 expect 'a flow-form directive hidden in a block scalar is still caught' 2 \
   "$(
-    tree_with badblockflow badblockflow.yaml <<'YAML'
+    tree_with block-flow block-flow.yaml <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 patches:
@@ -322,7 +322,7 @@ patches:
       kind: Deployment
     patch: |
       metadata:
-        annotations: {checkov.io/skip1: "CKV_K8S_1=badblockflow hidden"}
+        annotations: {checkov.io/skip1: "CKV_K8S_1=block-flow hidden"}
 YAML
   )" 'cannot be checked'
 
@@ -331,7 +331,7 @@ expect 'a missing root directory is reported' 2 "$scratch/does-not-exist" 'not a
 # Fail-closed on tooling. An empty PATH removes yq and jq; the guard must say so
 # rather than report a clean tree.
 assertions=$((assertions + 1))
-run_guard "$(scalar_fixture oktooling '"CKV_K8S_1=oktooling the reason"')" "$scratch/empty-path"
+run_guard "$(scalar_fixture valid-tooling '"CKV_K8S_1=valid-tooling the reason"')" "$scratch/empty-path"
 mkdir -p "$scratch/empty-path"
 if [ "$GUARD_RC" -ne 2 ]; then
   printf 'FAIL missing tooling: expected exit 2, got %s\n%s\n' "$GUARD_RC" "$GUARD_OUT" >&2
@@ -364,12 +364,12 @@ fi
 exec "$real_jq" "\$@"
 STUB
 chmod +x "$jq_stub_dir/jq"
-run_guard "$(scalar_fixture blockscanjq '"CKV_K8S_1=blockscanjq the reason"')" \
+run_guard "$(scalar_fixture scan-command-failure '"CKV_K8S_1=scan-command-failure the reason"')" \
   "$jq_stub_dir:$PATH"
 if [ "$GUARD_RC" -ne 2 ]; then
   printf 'FAIL block-scan jq failure: expected exit 2, got %s\n%s\n' "$GUARD_RC" "$GUARD_OUT" >&2
   failures=$((failures + 1))
-elif ! printf '%s' "$GUARD_OUT" | grep -qF -- 'could not read block scalars'; then
+elif ! grep -qF -- 'could not read block scalars' <<<"$GUARD_OUT"; then
   printf 'FAIL block-scan jq failure: exit 2 was right, but the report never named the cause\n%s\n' "$GUARD_OUT" >&2
   failures=$((failures + 1))
 else
@@ -392,7 +392,7 @@ fi
 # guard is asserted to pass, and that assertion is required to break — this is what
 # proves the needles and exit codes above are doing real work.
 # ---------------------------------------------------------------------------
-run_guard "$(scalar_fixture controlplain 'CKV_K8S_1=controlplain reason')"
+run_guard "$(scalar_fixture plain-control 'CKV_K8S_1=plain-control reason')"
 if [ "$GUARD_RC" -eq 0 ]; then
   printf 'FAIL control: an unquoted fixture passed the guard, so these assertions prove nothing\n' >&2
   failures=$((failures + 1))
@@ -400,7 +400,7 @@ else
   printf 'ok   control: the unquoted fixture really is rejected (exit %s)\n' "$GUARD_RC"
 fi
 # And the needle check must reject a needle that belongs to a DIFFERENT fixture.
-if printf '%s' "$GUARD_OUT" | grep -qF -- 'badquotedkey.yaml'; then
+if grep -qF -- 'unquoted-value.yaml' <<<"$GUARD_OUT"; then
   printf 'FAIL control: output matched an unrelated fixture needle\n' >&2
   failures=$((failures + 1))
 else
