@@ -275,8 +275,8 @@ func completedMissingCreate(s state, j journal, layer any, generation int64) boo
 				absent       bool
 				target, rule string
 			}{
-				{s.Release == nil && j.HRUID == "", "HelmRelease/arc-runners/platform-runners", "fence-pool-retirement"},
-				{s.Credential == nil && j.ESOUID == "", "ExternalSecret/arc-runners/arc-github-app", "fence-credential-recreation"},
+				{s.Release == nil && j.HelmReleaseUID == "", "HelmRelease/arc-runners/platform-runners", "fence-pool-retirement"},
+				{s.Credential == nil && j.ExternalSecretUID == "", "ExternalSecret/arc-runners/arc-github-app", "fence-credential-recreation"},
 			} {
 				if missing.absent && strings.HasPrefix(message, missing.target+` dry-run failed: admission webhook "validate.kyverno.svc-fail" denied the request:`) && strings.Contains(message, "\nrestrict-arc-retirement:\n  "+missing.rule+":") {
 					ready = true
