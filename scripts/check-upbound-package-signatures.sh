@@ -185,7 +185,7 @@ while IFS= read -r package; do
     exit 1
   fi
   digest="$(cat "$scratch/digest.txt")"
-  if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ || ( "$package" == *@* && "${package##*@}" != "$digest" ) ]]; then
+  if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ || ("$package" == *@* && "${package##*@}" != "$digest") ]]; then
     echo "FAIL: invalid manifest digest for $package" >&2
     exit 1
   fi
