@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 )
@@ -57,6 +58,13 @@ func TestCommittedTenant(t *testing.T) {
 	if features.FeatureGate.Enabled(features.ConservativeCRDComparison) {
 		t.Fatal("Tenant upgrades must use the deployed CRD comparison")
 	}
+	var release map[string]interface{}
+	readYAML(t, filepath.Join(root, "k8s/bases/infrastructure/controllers/kro/helm-release.yaml"), &release)
+	retain, _, err := unstructured.NestedBool(release, "spec", "values", "config", "featureGates", "DeletionPolicy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.DeletionPolicy, retain)
 	var definition kroapi.ResourceGraphDefinition
 	readYAML(t, filepath.Join(root, "k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml"), &definition)
 	if definition.APIVersion != "kro.run/v1alpha1" || definition.Kind != "ResourceGraphDefinition" || definition.Name != "tenant.kro.run" {
@@ -233,6 +241,12 @@ func TestCommittedTenant(t *testing.T) {
 		}
 		assertPreviewSourceVerifier(t, root, previewChildren["ociRepository"])
 		productChildren, _ := desiredTenant(t, engine, &definition, &prod)
+		if got := krometadata.DeletionPolicyOf(previewChildren["tenantNamespace"]); got != krometadata.DeletionPolicyOrphaned {
+			t.Fatalf("the practice namespace must survive its Tenant handoff, got %q", got)
+		}
+		if got := krometadata.DeletionPolicyOf(productChildren["tenantNamespace"]); got != krometadata.DeletionPolicyDelete {
+			t.Fatalf("the production tenant namespace must keep its normal deletion policy, got %q", got)
+		}
 		input := preview.DeepCopy()
 		// Even an admitted object that asks for these capabilities must render only
 		// the isolated source. The admission policy also rejects those requests.
