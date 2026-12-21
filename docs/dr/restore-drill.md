@@ -273,6 +273,14 @@ bucket exists, is in the same EU account, is separate from the rehearsal
 journal, and is approved for the probe. Record its name as `controlBucket`
 in the private rehearsal custody before dispatch.
 
+Before creating the fixture namespace, the protected workflow checks that the
+eligible baseline workers have room for both database pods. It uses their CPU
+and memory requests and available pod slots. A refusal marked
+`capacity-insufficient` means the current snapshot has fewer than two slots.
+`capacity-evidence` means the workflow could not verify the snapshot. Repeat
+the protected run once worker capacity or access has recovered. Kubernetes
+still checks placement and volume binding when the fixture starts.
+
 An authorized operator or agent can run
 `bash scripts/dispatch-portal-removal-rehearsal.sh --run <request-id> <release-version> <release-source>`.
 Use the same request ID and release on each invocation. On the first call the
