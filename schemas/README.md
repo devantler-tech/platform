@@ -28,8 +28,9 @@ A chart-pin change requires auditing and regenerating the correction.
 
 The upstream catalogue does not provide `api.kagent.dev/agent_v1alpha3.json`.
 The local file comes from the served Agent CRD in the pinned `kagent-crds` chart
-1.0.1. Both KSail configurations already consult the local schema directory
-before the catalogue.
+1.0.1, from [kagent v1.0.1](https://github.com/kagent-dev/kagent/tree/v1.0.1).
+The upstream Apache-2.0 license is in [`api.kagent.dev/LICENSE`](api.kagent.dev/LICENSE).
+Both KSail configurations consult the local schema directory before the catalogue.
 
 Run `bash scripts/generate-kagent-agent-schema.sh --check` to verify the chart
 pin, archive checksum and generated file. When the deployed CRD chart changes,
