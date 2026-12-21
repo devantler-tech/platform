@@ -13,7 +13,8 @@ refuse() {
   -n "${GH_TOKEN:-}" &&
   -n "${GITHUB_WORKSPACE:-}" && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]] ||
   refuse 'the confirmed first-attempt main workflow is required'
-[[ -z "${LONGHORN_V2_NODE:-}" || "${LONGHORN_V2_OPERATION:-}" == observe-retained-v2-capacity ]] ||
+[[ -z "${LONGHORN_V2_NODE:-}" || "${LONGHORN_V2_OPERATION:-}" == observe-retained-v2-capacity ||
+  "${LONGHORN_V2_OPERATION:-}" == observe-attached-v2-capacity ]] ||
   refuse 'the operation does not accept a node selector'
 case "${LONGHORN_V2_OPERATION:-}" in
   inventory-v1-runtime | observe-fleetdm-mysql-v2)
@@ -37,6 +38,11 @@ case "${LONGHORN_V2_OPERATION:-}" in
     [[ "${LONGHORN_V2_NODE:-}" == temporary-v2-1 && -z "${LONGHORN_V2_DATABASE:-}" &&
       "${LONGHORN_V2_CONFIRM:-}" == observe-retained-v2-capacity:temporary-v2-1 ]] ||
       refuse 'the exact retained disk observation is required'
+    ;;
+  observe-attached-v2-capacity)
+    [[ "${LONGHORN_V2_NODE:-}" =~ ^temporary-v1-[12]$ && -z "${LONGHORN_V2_DATABASE:-}" &&
+      "${LONGHORN_V2_CONFIRM:-}" =~ ^observe-attached-v2-capacity:${LONGHORN_V2_NODE}:[1-9][0-9]{0,18}:[a-f0-9]{40}:[1-9][0-9]{1,4}$ ]] ||
+      refuse 'the exact attached disk observation is required'
     ;;
   observe-v2-database-stream-recovery)
     [[ "${LONGHORN_V2_DATABASE:-}" =~ ^(substrate-db|kagent-db)$ &&
@@ -128,7 +134,7 @@ else
       storage_inputs=(ksail.prod.yaml k8s talos scripts/resolve-prod-convergence
         .github/workflows/ci.yaml .github/workflows/validate-main.yaml .github/actions/deploy-prod)
       ;;
-    observe-retained-v2-capacity)
+    observe-retained-v2-capacity | observe-attached-v2-capacity)
       storage_inputs=(scripts/resolve-prod-convergence ksail.prod.yaml talos
         k8s/clusters/base k8s/clusters/prod k8s/bases/infrastructure/cluster-policies
         k8s/bases/infrastructure/controllers/longhorn k8s/bases/components/longhorn-platform-runtime

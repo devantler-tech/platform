@@ -49,6 +49,13 @@ func verifyV2Runtime(s inventory, managers []object, pools map[string]migrationP
 	if s.reserve != nil && raw[s.reserve.Node] != temporaryRawID(temporaryReserveSelection) {
 		return errors.New("the bound reserve is outside the retained-layout worker")
 	}
+	for name, extra := range s.attached {
+		if name != extra.Node || extra.DiskName != temporaryAttachedDiskName ||
+			attachedTemporaryPoolRole(extra.Selection) != "v1" || raw[name] != temporaryRawID(extra.Selection) ||
+			text(nodes[name], "metadata", "labels", migrationPoolLabel) != "v1" {
+			return errors.New("an attached disk is outside its enrolled storage worker")
+		}
+	}
 	diskIDs := map[string]bool{}
 	for name, rawID := range raw {
 		lh := storage[name]
@@ -66,15 +73,15 @@ func verifyV2Runtime(s inventory, managers []object, pools map[string]migrationP
 			return errors.New("a node CPU override supersedes the reviewed V2 reservation")
 		}
 		diskIDs[id] = true
-		if s.reserve != nil && s.reserve.Node == name {
-			if err := verifyRetainedRuntimeDisk(*s.reserve, lh, disk, spec, diskStatus, diskIDs); err != nil {
+		if extra := s.additionalRecoveryDisk(name); extra != nil {
+			if err := verifyAdditionalRuntimeDisk(*extra, lh, disk, spec, diskStatus, diskIDs); err != nil {
 				return err
 			}
-			if value(spec, temporaryReserveDiskName, "allowScheduling") == false &&
-				!disabledReserveReplicasMatch(*s.reserve, valueObject(diskStatus, temporaryReserveDiskName), s.replicas) {
-				return errors.New("the disabled retained reserve has unverified replica accounting")
+			if value(spec, extra.DiskName, "allowScheduling") == false &&
+				!disabledAdditionalDiskReplicasMatch(*extra, valueObject(diskStatus, extra.DiskName), s.replicas) {
+				return errors.New("a disabled additional disk has unverified replica accounting")
 			}
-			diskIDs[s.reserve.DiskUUID] = true
+			diskIDs[extra.DiskUUID] = true
 			continue
 		}
 		if len(spec) != 1 || len(diskStatus) != 1 {
@@ -84,16 +91,17 @@ func verifyV2Runtime(s inventory, managers []object, pools map[string]migrationP
 	return verifyV2ClientPods(s, managers, workers, expectedManagerImage)
 }
 
-func verifyRetainedRuntimeDisk(binding cnpgRecoveryDiskBinding, storage, primary, specs, statuses object, diskIDs map[string]bool) error {
-	status := valueObject(statuses, temporaryReserveDiskName)
-	expected := blockDisks()["longhorn-v2"].(object)
-	if binding.Selection != temporaryReserveSelection || binding.DiskName != temporaryReserveDiskName || binding.NodeUID != text(storage, "metadata", "uid") ||
-		len(specs) != 2 || len(statuses) != 2 || !reviewedReserveDisk(specs[temporaryReserveDiskName]) || binding.DiskUUID == "" || diskIDs[binding.DiskUUID] ||
-		text(status, "diskUUID") != binding.DiskUUID || text(status, "diskPath") != text(expected, "path") ||
+func verifyAdditionalRuntimeDisk(binding cnpgRecoveryDiskBinding, storage, primary, specs, statuses object, diskIDs map[string]bool) error {
+	status := valueObject(statuses, binding.DiskName)
+	rawID, _, valid := recoveryAdditionalDiskLayout(binding)
+	if !valid || binding.Node != text(storage, "metadata", "name") || binding.NodeUID != text(storage, "metadata", "uid") ||
+		len(specs) != 2 || len(statuses) != 2 || !reviewedAdditionalRecoveryDisk(specs[binding.DiskName], rawID) ||
+		binding.DiskUUID == "" || diskIDs[binding.DiskUUID] ||
+		text(status, "diskUUID") != binding.DiskUUID || text(status, "diskPath") != text(blockDisksFor(rawID), "longhorn-v2", "path") ||
 		text(status, "diskType") != "block" || text(status, "diskDriver") != "aio" ||
 		binding.InstanceManager == "" || text(primary, "instanceManagerName") != binding.InstanceManager ||
 		text(status, "instanceManagerName") != binding.InstanceManager || !ready(status) {
-		return errors.New("the retained reserve disk or its native identity changed")
+		return errors.New("an additional recovery disk or its native identity changed")
 	}
 	return nil
 }
