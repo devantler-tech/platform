@@ -24,12 +24,14 @@ gh api graphql -f query='{repository(owner:"devantler-tech",name:"platform"){pul
 ```
 
 `failed_checks` means a required check failed, so diagnose the `merge_group` run as above. `checks_timed_out`
-means no result arrived within the queue's check-response timeout. That timeout is 120 minutes and is managed in
-`devantler-tech/.github` (`deploy/repository-rulesets/require-merge-queue-on-platform.yaml`). For a timeout,
+means no result arrived within the queue's check-response timeout. The [Platform merge-queue ruleset]
+sets the timeout in minutes with `checkResponseTimeoutMinutes`. For a timeout,
 look for what kept the run waiting, such as the `prod-deploy` concurrency lock or a runner queue, rather than a
 deploy fault. The [delivery-lane decision](adr/delivery-lane-throughput.md) records how the queue spends its
 time and what a runner queue does to it. `manual` means someone removed the PR from the queue, and `merged` is a
 normal merge.
+
+[Platform merge-queue ruleset]: https://github.com/devantler-tech/.github/blob/main/deploy/repository-rulesets/require-merge-queue-on-platform.yaml
 
 **Green checks with `mergeStateStatus: BLOCKED` do not identify the blocker.** Rule out unresolved
 threads, approvals and other branch rules first. A missing current-head run of an effective required
@@ -49,8 +51,9 @@ verify that deployment before treating the production lane as clean.
 On a first attempt, the heal stays idle when the deploy reports that the queue preflight refused
 the entry before the shared composite started. For a cancelled first attempt, a separate read-only
 job can prove the same by finding the exact deployment in GitHub's complete job list for that run
-and attempt. The record must show a cancelled job with no runner and no steps. The read uses no
-production lock. Missing or inconclusive evidence leaves recovery eligible. A rerun also stays
+and attempt. The record must show a cancelled job with no steps and consistent evidence that
+neither a runner nor a runner group was assigned. The read uses no production lock. Missing or
+conflicting evidence leaves recovery eligible. A rerun also stays
 eligible because its first attempt may have changed production.
 
 **Never hold production with an approval on the `prod` environment.** Every production job takes the

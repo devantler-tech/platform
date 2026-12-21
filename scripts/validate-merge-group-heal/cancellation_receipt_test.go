@@ -57,11 +57,14 @@ func TestActualCancellationReceipt(t *testing.T) {
 	// Field values from the never-assigned production job in run 50639631182.
 	const cancelled = `{"name":"🚀 Deploy to Prod","id":156324904072,
 	  "head_sha":"a001d20c5c7c64e89492551c09da51932d291050","run_id":50639631182,
-	  "run_attempt":1,"status":"completed","conclusion":"cancelled","runner_id":0,"steps":[]}`
+	  "run_attempt":1,"status":"completed","conclusion":"cancelled","steps":[],
+	  "runner_id":0,"runner_name":"","runner_group_id":0,"runner_group_name":""}`
 	const other = `{"name":"CI - Required Checks","id":156324904073}`
 	const unresolvedName = "needs.changes.outputs.production == 'false' && '🚀 Nothing to deploy to Prod' || '🚀 Deploy to Prod'"
 	unresolvedJob := strings.Replace(cancelled, "🚀 Deploy to Prod", unresolvedName, 1)
-	unresolvedJob = strings.Replace(unresolvedJob, `"runner_id":0`, `"runner_id":null`, 1)
+	unresolvedJob = strings.Replace(unresolvedJob,
+		`"runner_id":0,"runner_name":"","runner_group_id":0,"runner_group_name":""`,
+		`"runner_id":null,"runner_name":null,"runner_group_id":null,"runner_group_name":null`, 1)
 	page := func(count int, jobs ...string) string {
 		return fmt.Sprintf(`{"total_count":%d,"jobs":[%s]}`, count, strings.Join(jobs, ","))
 	}
@@ -93,6 +96,12 @@ printf '%s\n' "$GH_FIXTURE_PAYLOAD"
 		{name: "unresolved display name", payload: page(1, unresolvedJob), proven: true},
 		{name: "runner assigned without steps", payload: change(`"runner_id":0`, `"runner_id":7`)},
 		{name: "runner field omitted", payload: change(`"runner_id":0,`, "")},
+		{name: "named runner conflicts with absent ID", payload: change(`"runner_name":""`, `"runner_name":"GitHub Actions 7"`)},
+		{name: "runner name omitted", payload: change(`"runner_name":"",`, "")},
+		{name: "runner group ID conflicts with absent runner", payload: change(`"runner_group_id":0`, `"runner_group_id":7`)},
+		{name: "runner group name conflicts with absent runner", payload: change(`"runner_group_name":""`, `"runner_group_name":"GitHub Actions"`)},
+		{name: "runner group ID omitted", payload: change(`"runner_group_id":0,`, "")},
+		{name: "runner group name omitted", payload: change(`,"runner_group_name":""`, "")},
 		{name: "step ran without a reported runner", payload: change(`"steps":[]`, `"steps":[{"name":"Set up job"}]`)},
 		{name: "step list null", payload: change(`"steps":[]`, `"steps":null`)},
 		{name: "step list omitted", payload: change(`,"steps":[]`, "")},

@@ -37,6 +37,7 @@ type step struct {
 }
 
 type job struct {
+	If          string            `yaml:"if"`
 	Uses        string            `yaml:"uses"`
 	With        map[string]any    `yaml:"with"`
 	Secrets     any               `yaml:"secrets"`
@@ -102,8 +103,11 @@ func TestProductionRecipientsMatchSOPS(t *testing.T) {
 	}
 	for _, path := range []string{
 		"k8s/clusters/prod/bootstrap/secret-variables-gateway-receiver.enc.yaml",
-		"k8s/providers/hetzner/apps/mail/server/secret-settings.enc.yaml",
+		"k8s/providers/hetzner/infrastructure/stalwart/server/secret-settings.enc.yaml",
 	} {
+		if _, err := os.Stat(filepath.Join("..", "..", path)); err != nil {
+			t.Fatalf("check encrypted source %s: %v", path, err)
+		}
 		var recipient string
 		for _, rule := range config.Rules {
 			matches, err := regexp.MatchString(rule.PathRegex, path)
@@ -135,12 +139,11 @@ func TestReusableWorkflowBoundary(t *testing.T) {
 	call, _ := w.On["workflow_call"].(map[string]any)
 	secrets, _ := call["secrets"].(map[string]any)
 	wantSecrets := map[string]any{
-		"KUBE_CONFIG":                map[string]any{"required": true},
-		"HCLOUD_TOKEN":               map[string]any{"required": true},
-		"EMAIL_DRIFT_WRITER_API_KEY": map[string]any{"required": false},
+		"KUBE_CONFIG":  map[string]any{"required": true},
+		"HCLOUD_TOKEN": map[string]any{"required": true},
 	}
 	if !reflect.DeepEqual(secrets, wantSecrets) {
-		t.Fatal("the reusable workflow must require both endpoint credentials and allow the scoped drift writer")
+		t.Fatal("the reusable workflow must require only the two endpoint credentials")
 	}
 	if j.Environment != "prod" || len(j.Permissions) != 1 || j.Permissions["contents"] != "read" {
 		t.Fatal("operation job must bind the prod environment with contents: read only")
@@ -178,8 +181,7 @@ func TestReusableWorkflowBoundary(t *testing.T) {
 	}
 	last := steps[len(steps)-1]
 	if last.Env["KUBE_CONFIG"] != "${{ secrets.KUBE_CONFIG }}" || last.Env["HCLOUD_TOKEN"] != "${{ secrets.HCLOUD_TOKEN }}" ||
-		last.Env["EMAIL_DRIFT_WRITER_API_KEY"] != "${{ inputs.operation == 'verify-scheduled-mail-drift' && github.workflow_ref == 'devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main' && secrets.EMAIL_DRIFT_WRITER_API_KEY || '' }}" ||
-		len(last.Env) != 4 {
+		len(last.Env) != 3 {
 		t.Fatal("final step environment changed")
 	}
 	for _, fragment := range []string{"set +x", "umask 077", "mktemp -d /dev/shm/", "trap '", "unset KUBE_CONFIG", "unset HCLOUD_TOKEN"} {
@@ -321,7 +323,7 @@ printf '%s\n' 'helper stdout must stay private'
 exit "$OP_TEST_HELPER_EXIT"
 `,
 		"tools/mktemp":         fmt.Sprintf("#!/bin/bash\nexec %q -d \"$OP_TEST_TMPDIR/prod-operation.XXXXXX\"\n", mktemp),
-		"tools/prod-operation": "#!/bin/bash\n[[ -z ${KUBE_CONFIG+x} && -z ${KEEP_HCLOUD_TOKEN+x} && -s $KUBECONFIG ]] || exit 99\n[[ -z ${GITHUB_STEP_SUMMARY+x} && -z ${GITHUB_OUTPUT+x} && -z ${GITHUB_ENV+x} && -z ${GITHUB_PATH+x} && -z ${GITHUB_STATE+x} ]] || exit 98\nif [[ ${OP_TEST_DRIFT_WRITER:-} == yes ]]; then [[ ${EMAIL_DRIFT_WRITER_API_KEY:-} == synthetic-drift-writer ]] || exit 96; else [[ -z ${EMAIL_DRIFT_WRITER_API_KEY+x} ]] || exit 95; fi\n[[ -z ${OP_TEST_PROGRAM_BYTES:-} ]] || { head -c \"$OP_TEST_PROGRAM_BYTES\" /dev/zero | tr '\\0' x; printf 'done\\n' || exit 97; exit 0; }\nprintf 'token=%s\\n' \"${HCLOUD_TOKEN:-unset}\"\nprintf 'argc=%s' \"$#\"; [[ $# -eq 0 ]] || printf ' %s' \"$@\"; printf '\\n'\nprintf '%s\\n' 'program stderr detail' >&2\nexit \"$OP_TEST_PROGRAM_EXIT\"\n",
+		"tools/prod-operation": "#!/bin/bash\n[[ -z ${KUBE_CONFIG+x} && -z ${KEEP_HCLOUD_TOKEN+x} && -s $KUBECONFIG ]] || exit 99\n[[ -z ${GITHUB_STEP_SUMMARY+x} && -z ${GITHUB_OUTPUT+x} && -z ${GITHUB_ENV+x} && -z ${GITHUB_PATH+x} && -z ${GITHUB_STATE+x} ]] || exit 98\n[[ -z ${EMAIL_DRIFT_WRITER_API_KEY+x} ]] || exit 95\n[[ -z ${OP_TEST_PROGRAM_BYTES:-} ]] || { head -c \"$OP_TEST_PROGRAM_BYTES\" /dev/zero | tr '\\0' x; printf 'done\\n' || exit 97; exit 0; }\nprintf 'token=%s\\n' \"${HCLOUD_TOKEN:-unset}\"\nprintf 'argc=%s' \"$#\"; [[ $# -eq 0 ]] || printf ' %s' \"$@\"; printf '\\n'\nprintf '%s\\n' 'program stderr detail' >&2\nexit \"$OP_TEST_PROGRAM_EXIT\"\n",
 	}
 	if cancelSignal != 0 {
 		fixtures["tools/prod-operation"] = `#!/bin/bash
@@ -541,7 +543,7 @@ func TestCredentialStepPublishesOnlyEncryptedOutput(t *testing.T) {
 	})
 }
 
-func TestCredentialStepIsolatesTheMailDriftWriter(t *testing.T) {
+func TestCredentialStepKeepsTheMailDriftWriterInThePod(t *testing.T) {
 	const call = "verify-scheduled-mail-drift"
 	const writer = "EMAIL_DRIFT_WRITER_API_KEY=synthetic-drift-writer"
 	drill := []string{
@@ -550,9 +552,9 @@ func TestCredentialStepIsolatesTheMailDriftWriter(t *testing.T) {
 		"GITHUB_WORKFLOW_REF=devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main",
 	}
 	out, _, err := runCredentialStep(t, 0, 0, "false", call, "", "age1recipient",
-		append(append([]string(nil), drill...), writer, "OP_TEST_DRIFT_WRITER=yes")...)
+		append(append([]string(nil), drill...), writer)...)
 	if err != nil || !strings.Contains(out, "PROD_OPERATION_EXIT=0") || strings.Contains(out, "synthetic-drift-writer") {
-		t.Fatal("the dedicated exercise did not receive its writer key privately")
+		t.Fatal("the dedicated exercise did not discard the former runner credential")
 	}
 	out, _, err = runCredentialStep(t, 0, 0, "false", call, "", "age1recipient", drill...)
 	if err != nil || !strings.Contains(out, "PROD_OPERATION_EXIT=0") {
@@ -563,7 +565,7 @@ func TestCredentialStepIsolatesTheMailDriftWriter(t *testing.T) {
 		env        []string
 	}{
 		{name: "foreign workflow without a writer", args: call, env: drill[:2]},
-		{name: "foreign workflow given a writer", args: "", env: []string{writer}},
+		{name: "unrelated operation in the mail workflow", args: "", env: drill[2:]},
 		{name: "different arguments given a writer", args: "read-only", env: append(append([]string(nil), drill...), writer)},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
@@ -687,6 +689,8 @@ func TestPinnedDownloadsPassOnlyOneURLToCurl(t *testing.T) {
 var operationName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 var secretReference = regexp.MustCompile(`(?i)\bsecrets\s*[.\[]`)
 
+const bookkeeperStripeSandboxWrapper = "verify-bookkeeper-stripe-sandbox.yaml"
+
 // Every caller is a thin dispatch wrapper: it passes only the named production
 // secrets, grants only contents: read, and names a reviewed program that exists.
 func TestCallersAreThinDispatchWrappers(t *testing.T) {
@@ -716,6 +720,9 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 		}
 		inputs, _ := dispatch["inputs"].(map[string]any)
 		for key := range inputs {
+			if name == bookkeeperStripeSandboxWrapper && key == "expected_head" {
+				continue // The exact guard and fixed reusable arguments are verified below.
+			}
 			if key != "confirm" && key != "operation" {
 				t.Fatalf("%s: dispatch input %q could steer the operation", name, key)
 			}
@@ -723,6 +730,21 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 		for _, j := range w.Jobs {
 			if j.Uses != reusableUses || len(j.Steps) != 0 || j.Environment != "" {
 				t.Fatalf("%s: job must only call %s", name, reusableUses)
+			}
+			if name == bookkeeperStripeSandboxWrapper {
+				head, _ := inputs["expected_head"].(map[string]any)
+				wantWith := map[string]any{
+					"operation":       "verify-bookkeeper-stripe-sandbox",
+					"confirm":         "${{ inputs.confirm }}",
+					"program":         "scripts/verify-bookkeeper-stripe-sandbox",
+					"timeout-minutes": 8,
+				}
+				if len(inputs) != 2 || head["type"] != "string" ||
+					head["required"] != false || head["default"] != "" ||
+					j.If != "${{ inputs.expected_head == '' || inputs.expected_head == github.sha }}" ||
+					!reflect.DeepEqual(j.With, wantWith) {
+					t.Fatal("the Bookkeeper commit input must only guard the fixed sandbox operation")
+				}
 			}
 			secrets, _ := j.Secrets.(map[string]any)
 			wantSecrets := map[string]any{
@@ -744,7 +766,6 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 					wantProviderToken == true {
 					t.Fatal("the drift writer is only available to the fixed, Kubernetes-only mail exercise")
 				}
-				wantSecrets["EMAIL_DRIFT_WRITER_API_KEY"] = "${{ secrets.EMAIL_DRIFT_WRITER_API_KEY }}"
 			}
 			if !reflect.DeepEqual(secrets, wantSecrets) || len(secretReference.FindAll(raw, -1)) != len(wantSecrets) {
 				t.Fatalf("%s: caller must pass the exact production credentials for its operation", name)
