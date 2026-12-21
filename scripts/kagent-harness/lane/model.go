@@ -1,6 +1,7 @@
 package lane
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -64,6 +65,24 @@ func Served(model string) {
 	defer served.Unlock()
 	if !slices.Contains(served.models, model) {
 		served.models = append(served.models, model)
+	}
+}
+
+// ServedFallback records the model a streamed reply's fallback block hands the
+// reply to. The block is how a stream names a model that takes over after the
+// first event named the one that was asked. native-lane.patch calls it with
+// each content block a stream starts; a block of another type is ignored.
+func ServedFallback(blockType, block string) {
+	if blockType != "fallback" {
+		return
+	}
+	var handover struct {
+		To struct {
+			Model string `json:"model"`
+		} `json:"to"`
+	}
+	if json.Unmarshal([]byte(block), &handover) == nil {
+		Served(handover.To.Model)
 	}
 }
 

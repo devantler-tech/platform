@@ -46,6 +46,9 @@ func TestATurnsTranscriptNamesTheModelsThatServedIt(t *testing.T) {
 		Served("claude-fable-5-2")
 		Served("claude-opus-5-5")
 		Served("not a model\nname")
+		ServedFallback("text", `{"to":{"model":"claude-haiku-5-5"}}`)
+		ServedFallback("fallback", `{"type":"fallback","from":{"model":"claude-fable-5-2"},"to":{"model":"claude-opus-5-6"}}`)
+		ServedFallback("fallback", `not json`)
 		_ = yield(status(a2a.TaskStateCompleted), nil)
 	})
 	events := drain(j, laneFor(j, h, harness))
@@ -56,7 +59,7 @@ func TestATurnsTranscriptNamesTheModelsThatServedIt(t *testing.T) {
 	if !ok || note.Status.State != a2a.TaskStateWorking || note.Status.Message == nil {
 		t.Fatalf("the first event is not a working note: %#v", events[0])
 	}
-	want := "[lane] this turn was served by claude-fable-5-2, claude-opus-5-5"
+	want := "[lane] this turn was served by claude-fable-5-2, claude-opus-5-5, claude-opus-5-6"
 	if got := note.Status.Message.Parts[0].Text(); got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
