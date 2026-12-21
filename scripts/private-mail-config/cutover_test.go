@@ -796,6 +796,7 @@ func TestTheSetupStartsOnlyOnARestored1xStore(t *testing.T) {
 			}
 			server := newStoredServer(t, tc.version, nil)
 			started := filepath.Join(t.TempDir(), "started")
+			server.recoveryCredential = started + ".credential"
 			server.live = func() bool {
 				_, err := os.Stat(started)
 				return err == nil

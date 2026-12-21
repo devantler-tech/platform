@@ -997,9 +997,6 @@ spec:
               path "secret/data/infrastructure/dns/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/data/infrastructure/hcloud/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/data/infrastructure/oidc/*" {
                 capabilities = ["create", "update", "read"]
               }
@@ -1021,15 +1018,9 @@ spec:
               path "secret/data/apps/umami/*" {
                 capabilities = ["create", "update", "read"]
               }
-              # ZITADEL's master key and the portal's Dex client secret, each
-              # seeded by a create-only PushSecret (vault-seed), and the
-              # customer Dex's ZITADEL client, which the customer-identity
-              # setup CronJob issues and a PushSecret copies here. Exact keys
-              # only.
+              # ZITADEL's master key and the portal's Dex client secret are
+              # seeded by create-only PushSecrets. Grant only their exact keys.
               path "secret/data/apps/customer-identity/zitadel" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/apps/customer-identity/dex-zitadel-client" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/data/apps/customer-identity/portal-client" {
@@ -1085,9 +1076,6 @@ spec:
               path "secret/metadata/infrastructure/dns/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/metadata/infrastructure/hcloud/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/metadata/infrastructure/oidc/*" {
                 capabilities = ["create", "update", "read"]
               }
@@ -1107,9 +1095,6 @@ spec:
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/customer-identity/zitadel" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/customer-identity/dex-zitadel-client" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/customer-identity/portal-client" {
@@ -1150,6 +1135,10 @@ spec:
               }
               POLICY
 
+              # Retire the unused Dex mirror after removing the writer's
+              # access. The customer-identity setup Job owns the live credential.
+              bao kv delete -mount=secret apps/customer-identity/dex-zitadel-client
+
               # Crossplane's access to OpenBao (platform#7304). This is the one
               # bootstrap step Crossplane cannot do itself: upbound-provider-vault
               # needs a token before it can manage anything, so this Job keeps
@@ -1159,7 +1148,8 @@ spec:
               # policy that has moved out of this Job, by name, under both API
               # paths, each Kubernetes sign-in role that has moved, by name,
               # the Database secrets engine: its mount (and the mount's tune
-              # path), its connection and its static roles, each by path, and
+              # path), its connection and its static roles, each by path,
+              # the Flux SOPS trial's isolated Transit mount and canary key, and
               # the maintainer's sign-in through Dex: the `oidc` method, its
               # config and its `admin` role.
               # It is not granted `database/static-creds/...`, so it cannot
@@ -1303,6 +1293,24 @@ spec:
               path "sys/policies/acl/portal-stalwart-calendar-seed" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/email-agent-rotation-stage" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/email-agent-rotation-promote" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/email-agent-rotation-retire-read" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/email-agent-rotation-stage" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/email-agent-rotation-promote" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/email-agent-rotation-retire-read" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/infra-anthropic-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1417,6 +1425,15 @@ spec:
               path "auth/kubernetes/role/portal-stalwart-calendar-seed" {
                 capabilities = ["create", "read", "update"]
               }
+              path "auth/kubernetes/role/email-agent-rotation-stage" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/email-agent-rotation-promote" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/email-agent-rotation-retire-read" {
+                capabilities = ["create", "read", "update"]
+              }
               path "auth/kubernetes/role/cloudflare" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1454,6 +1471,18 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "sys/mounts/database/tune" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/mounts/flux-sops" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/mounts/flux-sops/tune" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "flux-sops/keys/canary" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "flux-sops/keys/canary/config" {
                 capabilities = ["create", "read", "update"]
               }
               path "database/config/umami-postgres" {
@@ -1612,5 +1641,8 @@ spec:
               # Its mount, the connection to Umami's PostgreSQL and the static
               # roles that rotate Umami's logins are Crossplane managed resources
               # now (providers/hetzner/apps/openbao/, monorepo#5328).
+
+              # Retire the unused Hetzner mirror after removing the seed grant.
+              bao kv delete -mount=secret infrastructure/hcloud/token
 
               echo "Vault configuration complete."

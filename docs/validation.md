@@ -60,7 +60,6 @@ cluster state are outside this view.
 
 Use the tool that owns reconciliation when comparing desired state with a live
 cluster. Platform uses [`flux diff kustomization`](https://fluxcd.io/flux/cmd/flux_diff_kustomization/).
-For Argo CD workloads, use [`argocd app diff`](https://github.com/argoproj/argo-cd/blob/v3.6.6/docs/user-guide/commands/argocd_app_diff.md).
 For rendered Kubernetes manifests, [`kubectl diff`](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/)
 shows what an apply would change. Continue to use the KSail validation commands
 above for schema checks.
@@ -211,26 +210,20 @@ dispositions live in [`.mega-linter.yml`](../.mega-linter.yml).
 
 The CI jobs that validate a pull request, and the limits of the Kubescape gate.
 
-CI runs **static manifest validation** on PRs that touch k8s-related paths (`k8s/**`, `ksail*.yaml`,
-`.sops.yaml`, `talos*/**`, the naming configuration `.github/manifest-naming.yaml`, the validation scripts
-`scripts/validate-embedded-json/` / `scripts/validate-embedded-json.sh` /
-`scripts/generate-kubescape-exceptions/`, or `ci.yaml` — the authoritative list is the `k8s` filter in
-`.github/workflows/ci.yaml`) — the `validate` job in `.github/workflows/ci.yaml` first json-parses every
-registered embedded-JSON ConfigMap key via
-[`scripts/validate-embedded-json.sh`](../scripts/validate-embedded-json.sh) (keys listed in the Go command's
-`registeredKeys` or ending in `.json` — schema validation treats such blobs as opaque strings, so a stray
-comma would otherwise ship silently; run `bash scripts/validate-embedded-json.sh` locally when touching one,
-from any directory via the script's absolute path), then runs `ksail workload validate` for both the local and
-prod overlays plus a Kubescape scan (`scripts/generate-kubescape-exceptions` converts the
-`ClusterSecurityException` CRs into Kubescape's exceptions format, then `ksail workload scan --framework
-nsa,mitre --exceptions <generated> --compliance-threshold <floor>` gates on the combined score — the exact
-floor lives in `ci.yaml`). It is fast, needs no secrets (so it runs on fork PRs too), and starts no cluster. PRs
-touching `talos/**` or `talos-local/**` additionally run the `validate-talos` job: it renders the machine config
-with every patch applied (placeholder values stand in for env-expanded secrets like `${WG_SERVER_PRIVATE_KEY}`)
-and `talosctl validate`s the result, so a broken patch or an empty env expansion fails the PR event instead of
-the merge group's deploy (#2477). There is **no longer a full-cluster system test**: the local Docker cluster is
-a thin manual test-bed (see [Local Development Cluster](../AGENTS.md#local-development-cluster)), not a CI prod
-stand-in.
+CI selects static manifest checks on pull requests through the `k8s` and `bridge_validation` filters. The
+`validate-rendered-workloads` job in [`.github/workflows/ci.yaml`](../.github/workflows/ci.yaml) validates
+every cluster overlay on selected PRs and every merge group. It runs schema checks and evaluates the production
+authorization rules and Kyverno policies against the effective Flux and Helm output. Floating-image tags fail
+CI through an enforcing copy of the admission policy. Platform admission reports those tags in Audit mode. Run
+[`scripts/validate-workload-overlays.sh`](../scripts/validate-workload-overlays.sh) with the job's pinned KSail
+release to reproduce the check offline.
+
+The `validate` job parses registered embedded JSON in ConfigMaps through
+[`scripts/validate-embedded-json.sh`](../scripts/validate-embedded-json.sh) and runs the Kubescape NSA and
+MITRE scan. [`scripts/generate-kubescape-exceptions`](../scripts/generate-kubescape-exceptions) converts the
+`ClusterSecurityException` resources into scanner exceptions. The workflow pins the minimum coverage score. PRs
+touching Talos configuration also run `validate-talos` against the fully rendered machine configuration. These
+jobs run without a cluster or production credentials.
 
 The complete cluster-policy fixtures and offline regressions run in fixed suites of the
 `validate-cluster-policies` PR matrix, under the existing `k8s` path selection. At most three suites run
@@ -240,9 +233,9 @@ jobs. Both guard jobs retain unconditional steps; required CI and production dep
 independent guard job runs the native gateway receiver proof alongside the complete Go regression job, retaining
 its original command, container controls and deadline. Eleven independent manifest regressions run in the
 read-only `validate-manifest-regressions` PR matrix with the same pinned tools and inputs, alongside manifest
-validation. Its `contracts` and `native` groups use two isolated runners with fail-fast disabled; setting
-`max-parallel` to one retains an equivalent serial diagnostic path. The rollout fixture's independent mutation
-families use two isolated workers, retaining all cases, assertions and deadlines; foreground cases and
+validation. Its `contracts`, `native-storage`, and `native-mail` groups use three isolated runners with fail-fast
+disabled. Setting `max-parallel` to one retains an equivalent serial diagnostic path. The rollout fixture's
+independent mutation families use two isolated workers, retaining all cases, assertions and deadlines. Foreground cases and
 shared-input changes wait for them. Required CI refuses an unsuccessful or unexpectedly skipped selected family.
 Run `bash scripts/tests/test-policy-ci-job.sh` for routing and result-boundary controls and `bash
 scripts/tests/test-fixture-workers.sh` for worker failure and completion controls; see the [partition

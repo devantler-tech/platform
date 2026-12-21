@@ -31,14 +31,13 @@ import (
 )
 
 const (
-	namespace            = "business-site"
-	productionContext    = "admin@prod"
-	secretMetadataAccept = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
-	credentialTimeout    = 90 * time.Second
-	probeLogLimit        = 1024
-	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7"
-	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:2248b9266ef81948b39de820176cffa758b42dccf772afffd2ae8941d4492ccf"
-
+	namespace                 = "business-site"
+	productionContext         = "admin@prod"
+	secretMetadataAccept      = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
+	credentialTimeout         = 90 * time.Second
+	probeLogLimit             = 1024
+	googleRuntimeImage        = "ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7"
+	iCloudRuntimeImage        = "ghcr.io/devantler-tech/business-site@sha256:2248b9266ef81948b39de820176cffa758b42dccf772afffd2ae8941d4492ccf"
 	companyStripeProvider     = "company-stripe-test"
 	companyStripeRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:be509a1cdfd1f92e7b52443b4baa1fd9e4d8aa99663ab30157844c8f15c00489"
 )

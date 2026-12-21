@@ -314,6 +314,11 @@ applies its permissions.
 Stalwart reaches the issuer through a private TLS relay that accepts only Dex's
 hostname. Stalwart verifies Dex's certificate directly.
 
+With GitHub sign-in selected, setup manages the mailbox records without reading
+account password files or rewriting stored credentials. The initializer uses a
+fresh credential for its temporary recovery server. The explicit local recovery
+path uses the separately managed account credentials.
+
 While GitHub sign-in is enabled, Stalwart sends normal password authentication
 to the external directory. For independent local administration, run setup with
 `--oidc-issuer` omitted. Setup selects the local directory and clears the
@@ -342,6 +347,32 @@ SMTP recipient restrictions still apply. The maintainer saves the generated
 secret in the [agent mail Keychain item](../../scripts/verify-agent-mail/README.md).
 The ordinary directory password stays in OpenBao for recovery of the local setup.
 
+For a managed rotation, the protected staging runner can call
+`scripts/stage-agent-mail-custody.sh` with its approved loopback OpenBao tunnel,
+the projected staging identity token, and the private memory-backed directory.
+The directory holds `agent-rotation-approval.json` from the verified host
+request and `agent-rotation-receipt.json` from Stalwart. The approval binds
+the rotation, native account and predecessor IDs, current custody version,
+and SHA-256 digest of the host's public recipient. The staging identity can
+create a pending record and confirm the exact readback. The enrolled host and
+the separately approved promotion must verify the same pending generation
+before the predecessor can retire.
+
+The protected promotion runner uses `scripts/promote-agent-mail-custody.sh`
+with its own projected identity and the verifier built from the reviewed
+revision. It checks the signed host receipt against the approved request and
+the exact pending credential. It uses the approved prior version for the
+conditional write and confirms the successor in OpenBao. The active record
+retains the verified receipt for subsequent retirement.
+
+A protected retirement workflow must hold the production deployment lock while
+using `scripts/read-agent-mail-retirement.sh` to read the current generation.
+The script uses a dedicated read-only identity, rechecks the signed host receipt,
+and writes a password-free ticket to the private memory-backed directory.
+Pass the directory to Stalwart bootstrap to verify the replacement and remove
+the single predecessor. Require `AGENT_MAIL_RETIREMENT=VERIFIED` and live
+authentication readback before recording retirement as complete.
+
 Require a pass from `go run ./scripts/verify-agent-mail -require-app-password`
 before and after activating GitHub sign-in. It checks allowed authenticated
 submission and rejected recipients and senders without sending a message. After
@@ -349,6 +380,18 @@ activation, also verify the maintainer's native client. A restored mailbox
 datastore retains the app-password record. When rebuilding from configuration
 alone, enroll a new app password and update the Keychain before relying on agent
 mail again.
+
+The protected bootstrap can stage a replacement for the declared agent mailbox
+with `--agent-rotation-staging-dir`. With the flag unset, enrollment is disabled.
+The staging directory must be a private tmpfs mount. The protected input
+`agent-rotation-request.json` supplies the rotation ID and, when available, the
+preceding credential ID. Initial enrollment without a preceding ID requires
+exactly one existing app password.
+
+Use the staged receipt only after the bootstrap reports `AGENT_MAIL_ENROLLMENT=STAGED`.
+The receipt stays in the memory-backed staging directory for the protected
+custody handoff. A failed stage leaves normal mail startup and the prior
+credential available.
 
 ## Drift check
 
@@ -448,6 +491,25 @@ original message signature and the attached PDF.
 For rollback, reactivate the previous personal script with a fresh state
 check before turning off receipt routing in the private settings. Keep the
 sender list and mailbox details in the approved private configuration.
+
+The initializer can declare an isolated Bookkeeper mailbox with
+`--bookkeeper-sandbox-mailbox`. Its permission set lets Bookkeeper list
+mailboxes, find and read messages, download attachments, and mark handled
+receipts. The candidate rehearsal checks that company-mailbox access and
+message deletion are refused.
+
+Use a protected fixture import to seed fictional receipts for the development
+collector. The account disables SMTP delivery and the candidate rehearsal
+reads back that policy before importing a fictional message through JMAP.
+
+The optional `--bookkeeper-sandbox-enrollment-dir` writes a private receipt
+for one app password while the initializer owns the recovery process. The
+initializer creates the private staging directory under its existing parent
+on the mail volume when needed. Reuse the enrollment directory until the
+verified receipt has been stored in
+OpenBao. If the one-time response is lost, reconcile the uniquely labeled
+attempt through the protected recovery procedure before retrying. Connect the
+collector after custody and synthetic fixture delivery have been verified.
 
 ## Enroll the portal booking credential
 

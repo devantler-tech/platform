@@ -37,6 +37,14 @@ expect valid "$company"
 expect_mutation invalid '.spec.secretProjections[0].secretName = "another-secret"' "$company"
 expect_mutation invalid '.spec.secretProjections[0].items |= .[:9]' "$company"
 expect_mutation invalid '.spec.secretProjections[0].items[8].path = "another-path"' "$company"
+# The portal's Numina invoice key is the only eleventh runtime file.
+invoicing="$(jq '.spec.secretProjections[0].items += [{key:"numina-api-key",path:"numina-api-key"}]' <<<"$company")"
+expect valid "$invoicing"
+expect_mutation invalid '.spec.secretProjections[0].items[10] = {key:"another-key",path:"another-key"}' "$invoicing"
+expect_mutation invalid '.spec.secretProjections[0].items[10].path = "another-path"' "$invoicing"
+expect_mutation invalid '.spec.secretProjections[0].secretName = "another-secret"' "$invoicing"
+expect_mutation invalid '.spec.secretProjections[0].items += [{key:"k8",path:"p8"}]' "$invoicing"
+expect_mutation invalid '.spec.secretProjections[0].items |= del(.[8])' "$invoicing"
 for mutation in \
   '.spec.args = null' \
   '.spec.args = [true]' \

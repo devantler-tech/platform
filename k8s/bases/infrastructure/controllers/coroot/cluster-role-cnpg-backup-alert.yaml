@@ -1,0 +1,20 @@
+# What the cnpg-backup-alert CronJob may read.
+#
+# Read-only and list-only, on the three CNPG types the check compares: the Cluster (is a base backup
+# expected, and how old is it), the ScheduledBackup (does the Cluster have its own
+# schedule) and the Backup (did one complete).
+# Cluster-scoped by necessity: tenants' databases live in their own namespaces.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cnpg-backup-alert
+rules:
+  - apiGroups:
+      - postgresql.cnpg.io
+    resources:
+      - clusters
+      - backups
+      - scheduledbackups
+    verbs:
+      - list

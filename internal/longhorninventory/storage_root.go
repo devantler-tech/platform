@@ -20,6 +20,35 @@ type StorageRootReport struct {
 	ReplicaEntryPresent, ReplicaDirectoryPresent                                                      bool
 	EngineBinariesPresent, MetadataPresent, LogsPresent, BackingImagesPresent, SocketDirectoryPresent bool
 	Digest                                                                                            string
+	// InstanceManagerStatePresent records the V2 instance manager's host state
+	// directory, which holds its SPDK CPU-isolation mask and no volume data. It
+	// is omitted while false, so a report without it serializes as before.
+	InstanceManagerStatePresent bool `json:",omitempty"`
+	// Unexpected classifies the children that are not a known cache directory,
+	// for a refusal message only: it is never serialized or digested.
+	Unexpected []string `json:"-"`
+}
+
+// longhornRootNames are the Longhorn-defined storage-root children a refusal
+// may name verbatim. Any other child is named only by its kind and a short
+// digest, so no other node-derived name reaches a log.
+var longhornRootNames = []string{".lock", "backing-images", "engine-binaries", "instance-manager", "logs", "longhorn-disk.cfg", "metadata", "replicas", "unix-domain-socket"}
+
+// cacheDirectoryNames are the storage-root directories that hold no volume data.
+var cacheDirectoryNames = []string{"engine-binaries", "instance-manager", "logs", "metadata", "unix-domain-socket"}
+
+// classifiedEntryName names a child by kind and either its Longhorn-defined
+// name or the first four bytes of its name's SHA-256 digest.
+func classifiedEntryName(entry Entry) string {
+	kind := "file"
+	if entry.IsDir {
+		kind = "dir"
+	}
+	if slices.Contains(longhornRootNames, entry.Name) {
+		return kind + ":" + entry.Name
+	}
+	digest := sha256.Sum256([]byte(entry.Name))
+	return kind + ":#" + hex.EncodeToString(digest[:4])
 }
 
 // ListStorageRoot lists the immediate children of StorageRoot.
@@ -45,6 +74,9 @@ func AnalyzeStorageRoot(listing Listing) (StorageRootReport, error) {
 		} else {
 			report.Files++
 		}
+		if !entry.IsDir || !slices.Contains(cacheDirectoryNames, entry.Name) {
+			report.Unexpected = append(report.Unexpected, classifiedEntryName(entry))
+		}
 		switch entry.Name {
 		case "replicas":
 			report.ReplicaEntryPresent = true
@@ -59,6 +91,8 @@ func AnalyzeStorageRoot(listing Listing) (StorageRootReport, error) {
 			report.BackingImagesPresent = entry.IsDir
 		case "unix-domain-socket":
 			report.SocketDirectoryPresent = entry.IsDir
+		case "instance-manager":
+			report.InstanceManagerStatePresent = entry.IsDir
 		default:
 			report.OtherEntries++
 		}
@@ -88,7 +122,8 @@ func FailureCode(err error) string {
 		return "unknown"
 	}
 	switch failure.code {
-	case "request", "transport", "not-found", "permission", "unimplemented", "stream", "bounds", "metadata", "entry-error", "entry-shape", "structure", "block-client", "block-list", "block-shape", "block-change":
+	case "request", "transport", "not-found", "permission", "unimplemented", "stream", "bounds", "metadata", "entry-error", "entry-shape", "structure", "block-client", "block-list", "block-shape", "block-change",
+		"ephemeral-partition", "ephemeral-size", "ephemeral-placement", "ephemeral-encryption", "ephemeral-uuid":
 		return failure.code
 	}
 	return "unknown"

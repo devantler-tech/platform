@@ -179,7 +179,7 @@ func readBoundOpenBaoRetirementAssets(ctx context.Context, c client, selection o
 func readBoundOpenBaoRetirementAsset(ctx context.Context, c client, target openBaoStorageRebind,
 	storage openBaoCopyStorage, claims []object, desired object, reclaimRequested bool) (nativeRestoreDetachedObservation, error) {
 	var zero nativeRestoreDetachedObservation
-	fullClaim := onlyOpenBaoRetirementBinding(target, storage.pvs, claims)
+	fullClaim := onlyRetainedCSIClaim(target.StagingClaim, target.DestinationPV, target.DestinationVolume, storage.pvs, claims)
 	if fullClaim == nil {
 		return zero, errOpenBaoProviderStorage
 	}
@@ -210,21 +210,33 @@ func readBoundOpenBaoRetirementAsset(ctx context.Context, c client, target openB
 	return nativeRestoreDetachedObservation{Claim: claim, PV: pv}, nil
 }
 
-func onlyOpenBaoRetirementBinding(target openBaoStorageRebind, pvs, claims []object) object {
+func onlyRetainedCSIClaim(claimID, pvID, backendID benchmarkResource, pvs, claims []object) object {
+	pvFound := false
 	for _, pv := range pvs {
 		ref := valueObject(valueObject(pv, "spec"), "claimRef")
-		aliasesBackend := text(pv, "spec", "csi", "volumeHandle") == target.DestinationVolume.Name
-		referencesClaim := text(ref, "namespace") == target.StagingClaim.Namespace && text(ref, "name") == target.StagingClaim.Name
-		if (aliasesBackend || referencesClaim) && benchmarkIdentity(pv) != target.DestinationPV {
+		hasBackend := text(pv, "spec", "csi", "volumeHandle") == backendID.Name
+		hasClaimUID := text(ref, "uid") == claimID.UID
+		hasClaimName := text(ref, "namespace") == claimID.Namespace && text(ref, "name") == claimID.Name
+		if benchmarkIdentity(pv) == pvID {
+			if pvFound || !hasBackend || !hasClaimUID || !hasClaimName {
+				return nil
+			}
+			pvFound = true
+			continue
+		}
+		if hasBackend || hasClaimUID || hasClaimName {
 			return nil
 		}
 	}
+	if !pvFound {
+		return nil
+	}
 	var bound object
 	for _, claim := range claims {
-		if text(claim, "spec", "volumeName") != target.DestinationPV.Name {
+		if text(claim, "spec", "volumeName") != pvID.Name {
 			continue
 		}
-		if bound != nil || benchmarkIdentity(claim) != target.StagingClaim {
+		if bound != nil || benchmarkIdentity(claim) != claimID {
 			return nil
 		}
 		bound = claim
