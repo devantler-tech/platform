@@ -70,16 +70,22 @@ esac
 	// Report the service UID without requiring the test process to run as that user.
 	const stat = `#!/bin/bash
 case "$2" in
-  '%a:%u') printf '700:2000\n' ;;
-  '%a:%u:%h') printf '600:2000:1\n' ;;
+  '%a:%u') printf '%s\n' "${BOOKING_TEST_DIRECTORY_METADATA:-700:2000}" ;;
+  '%a:%u:%h') printf '%s\n' "${BOOKING_TEST_FILE_METADATA:-600:2000:1}" ;;
   *) exit 1 ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(dir, "kubectl"), []byte(kubectl), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(stat), 0700); err != nil {
-		t.Fatal(err)
+	const head = `#!/bin/bash
+if [[ "$BOOKING_TEST_READ_ERROR" == "yes" ]]; then
+  printf 'fixture-only read diagnostic\n' >&2
+  exit 1
+fi
+exec /usr/bin/head "$@"
+`
+	for name, command := range map[string]string{"kubectl": kubectl, "stat": stat, "head": head} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(command), 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("BOOKING_TEST_PIN", pin)
@@ -113,18 +119,28 @@ esac
 	t.Setenv("BOOKING_TEST_STATUS_IMAGE", pin)
 	t.Setenv("BOOKING_TEST_IMAGE_ID", pin)
 	for _, tc := range []struct {
-		name, file, content, stage string
-		directory                  bool
+		name, file, content, stage      string
+		directoryMetadata, fileMetadata string
+		directory, readError            bool
 	}{
 		{name: "missing staging directory", stage: "staged-directory"},
+		{name: "unsafe directory metadata", directory: true, directoryMetadata: "750:2000", stage: "staged-directory-metadata"},
 		{name: "enrollment still pending", directory: true, file: "booking-enrollment.pending.json", content: "fixture pending", stage: "staged-pending"},
 		{name: "missing verification file", directory: true, stage: "staged-file"},
+		{name: "unsafe file metadata", directory: true, file: "verification.json", fileMetadata: "600:2000:2", stage: "staged-file-metadata"},
+		{name: "failed verification read", directory: true, file: "verification.json", readError: true, stage: "staged-read"},
 		{name: "empty verification file", directory: true, file: "verification.json", stage: "staged-size"},
 		{name: "oversized verification file", directory: true, file: "verification.json", content: strings.Repeat("x", 16385), stage: "staged-size"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			staging := filepath.Join(t.TempDir(), "staging")
 			t.Setenv("BOOKING_TEST_STAGING", staging)
+			t.Setenv("BOOKING_TEST_DIRECTORY_METADATA", tc.directoryMetadata)
+			t.Setenv("BOOKING_TEST_FILE_METADATA", tc.fileMetadata)
+			t.Setenv("BOOKING_TEST_READ_ERROR", "")
+			if tc.readError {
+				t.Setenv("BOOKING_TEST_READ_ERROR", "yes")
+			}
 			if tc.directory {
 				if err := os.Mkdir(staging, 0700); err != nil {
 					t.Fatal(err)

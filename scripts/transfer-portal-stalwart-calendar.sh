@@ -57,14 +57,16 @@ projection_checks=$(
   dir=$1
   path=$dir/verification.json
   # Fixed exit codes report which guard refused the transfer without exposing staging data.
-  [ -d "$dir" ] && [ ! -L "$dir" ] && [ "$(stat -c "%a:%u" -- "$dir")" = "700:2000" ] || exit 31
-  [ ! -e "$dir/booking-enrollment.pending.json" ] && [ ! -L "$dir/booking-enrollment.pending.json" ] || exit 32
-  [ -f "$path" ] && [ ! -L "$path" ] && [ "$(stat -c "%a:%u:%h" -- "$path")" = "600:2000:1" ] || exit 33
+  [ -d "$dir" ] && [ ! -L "$dir" ] || exit 31
+  [ "$(stat -c "%a:%u" -- "$dir")" = "700:2000" ] || exit 32
+  [ ! -e "$dir/booking-enrollment.pending.json" ] && [ ! -L "$dir/booking-enrollment.pending.json" ] || exit 33
+  [ -f "$path" ] && [ ! -L "$path" ] || exit 34
+  [ "$(stat -c "%a:%u:%h" -- "$path")" = "600:2000:1" ] || exit 35
 CHECKS
 )
 read_projection=$(
   cat <<'READ_PROJECTION'
-head -c 16385 -- "$path"
+head -c 16385 -- "$path" || exit 36
 READ_PROJECTION
 )
 remove_projection=$(
@@ -83,8 +85,11 @@ stage=staged-projection
   "$projection_checks"$'\n'"$read_projection" booking-credential "$enrollment" >"$projection" 2>/dev/null || {
   case $? in
     31) stage=staged-directory ;;
-    32) stage=staged-pending ;;
-    33) stage=staged-file ;;
+    32) stage=staged-directory-metadata ;;
+    33) stage=staged-pending ;;
+    34) stage=staged-file ;;
+    35) stage=staged-file-metadata ;;
+    36) stage=staged-read ;;
   esac
   fail
 }
