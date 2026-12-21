@@ -1,4 +1,4 @@
-// Command verify-retired-flux-pull-secret proves absence of the old Flux bootstrap Secret.
+// Command verify-retired-flux-pull-secret checks the retired registry pull Secrets.
 package main
 
 import (
@@ -22,8 +22,6 @@ const (
 	operation = "verify-retired-flux-pull-secret"
 	workflow  = "devantler-tech/platform/.github/workflows/" + operation + ".yaml@refs/heads/main"
 
-	secretName     = "ksail-registry-credentials"
-	secretPath     = "/api/v1/namespaces/flux-system/secrets/" + secretName
 	acceptMetadata = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
 )
 
@@ -31,7 +29,6 @@ func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println("Verified the retired Flux bootstrap pull Secret is absent.")
 }
 
 func run() error {
@@ -54,13 +51,38 @@ func run() error {
 		return errors.New("production Kubernetes transport unavailable")
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	return verifyAbsent(ctx, client, config.Host)
+	return verifyRetiredPullSecrets(context.Background(), client, config.Host, os.Stdout)
 }
 
-func verifyAbsent(ctx context.Context, client *http.Client, host string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(host, "/")+secretPath, nil)
+func verifyRetiredPullSecrets(ctx context.Context, client *http.Client, host string, output io.Writer) error {
+	targets := [...]struct {
+		namespace string
+		name      string
+		label     string
+	}{
+		{namespace: "flux-system", name: "ksail-registry-credentials", label: "Flux bootstrap pull Secret"},
+		{namespace: "ascoachingogvaner", name: "ghcr-auth", label: "AS Coaching pull Secret"},
+	}
+
+	var failures []error
+	for _, target := range targets {
+		requestContext, cancel := context.WithTimeout(ctx, 20*time.Second)
+		err := verifyAbsent(requestContext, client, host, target.namespace, target.name)
+		cancel()
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", target.label, err))
+			continue
+		}
+		if _, err := fmt.Fprintf(output, "Verified the retired %s is absent.\n", target.label); err != nil {
+			failures = append(failures, fmt.Errorf("could not write the %s receipt: %w", target.label, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func verifyAbsent(ctx context.Context, client *http.Client, host, namespace, secretName string) error {
+	path := "/api/v1/namespaces/" + namespace + "/secrets/" + secretName
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(host, "/")+path, nil)
 	if err != nil {
 		return errors.New("could not construct the retired Secret metadata request")
 	}
@@ -75,7 +97,7 @@ func verifyAbsent(ctx context.Context, client *http.Client, host string) error {
 
 	if response.StatusCode == http.StatusOK {
 		// Existence is enough to withhold the absence receipt. Read no object body.
-		return errors.New("retired Flux bootstrap pull Secret is still present")
+		return errors.New("retired Secret is still present")
 	}
 	if response.StatusCode != http.StatusNotFound {
 		return fmt.Errorf("retired Secret metadata request returned HTTP %d", response.StatusCode)
