@@ -1062,7 +1062,14 @@ metadata records gone and the original checkpoint still present.
 ## Verify a retained Keeper staging disk
 
 Select `observe-coroot-keeper-stage-retirement` with
-`observe-coroot-keeper-stage-retirement:<ordinal>:<failed run ID>:<failed source commit>:<archive ConfigMap UID>`.
+`observe-coroot-keeper-stage-retirement:<ordinal>:<failed run ID>:<failed source commit>:<archive commitment>`.
+Compute the lowercase SHA-256 commitment privately from two newline-terminated
+lines. The first is `observe-coroot-keeper-stage-retirement`. The second is
+the exact archive ConfigMap UID. For example, with the UID in `archive_uid`,
+use `printf '%s\n' observe-coroot-keeper-stage-retirement "$archive_uid" | sha256sum`
+and use the first field of the output. Submit the commitment alone as the final
+field.
+
 The protected workflow verifies the failed first attempt, its immutable pre-copy
 record, the exact retained V2 claim and volume, and two detached observations
 with no consumer, attachment ticket, or running engine or frontend. The scope
