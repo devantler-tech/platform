@@ -30,14 +30,14 @@ run_bootstrap() {
 }
 if [[ "$mode" == stage ]]; then
   scratch=$(mktemp -d /run/agent-rotation-staging.XXXXXXXX)
-  run_bootstrap "$@" --agent-rotation-staging-dir="$scratch"
+  run_bootstrap "$@" --agent-rotation-staging-dir="$scratch" --agent-rotation-recoverable
   grep -Fxq 'AGENT_MAIL_ENROLLMENT=STAGED' <<<"$result"
-  [[ -s "$scratch/agent-rotation-receipt.json" ]]
+  [[ -s "$scratch/agent-rotation-receipt.age.json" ]]
   # Publish to the collector path only after bootstrap's clean shutdown.
-  mv -- "$scratch/agent-rotation-receipt.json" "$dir/agent-rotation-receipt.json"
+  mv -- "$scratch/agent-rotation-receipt.age.json" "$dir/agent-rotation-receipt.age.json"
   rmdir "$scratch"
-  # Keep the one-time receipt in this Pod's memory for the protected collector.
-  # The caller deletes the Job as soon as the exact pending record is verified.
+  # The protected collector receives ciphertext. The locked bootstrap already
+  # checkpointed it on the mail volume before releasing the recovery server.
   exec /bin/sleep 120
 fi
 install -m 0600 /etc/private-mail/agent-rotation-retirement.json "$dir/agent-rotation-retirement.json"

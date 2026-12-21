@@ -128,7 +128,13 @@ preflight_stage() (
   esac
   agent_custody_request GET "secret/data/infrastructure/email/agent-rotation/pending/$rotation" || fail
   case "$status" in
-    404) printf '%s\n' NEW ;;
+    404)
+      # A soft-deleted KV entry also returns 404 on the data endpoint. Never
+      # use that response as authority to replace its native credential.
+      agent_custody_request GET "secret/metadata/infrastructure/email/agent-rotation/pending/$rotation" || fail
+      [[ "$status" == 404 ]] || fail
+      printf '%s\n' NEW
+      ;;
     200)
       jq -e --slurpfile approved "$input/agent-rotation-approval.json" '
         .data as $entry | $entry.metadata.version == 1 and $entry.metadata.destroyed == false
@@ -161,8 +167,16 @@ if [[ "$phase" == stage ]]; then
     exit
   fi
   [[ "$custody_result" == NEW ]] || refuse
+  stage=receipt-identity
+  [[ -f "$workspace/receipt-identity" && ! -L "$workspace/receipt-identity" &&
+    $(stat -c '%a:%h' "$workspace/receipt-identity" 2>/dev/null) == 600:1 ]] || refuse
+  recipient=$(age-keygen -y "$workspace/receipt-identity" 2>/dev/null) || refuse
+  [[ ${#recipient} == 1959 && "$recipient" =~ ^age1pq1[02-9ac-hj-np-z]+$ ]] || refuse
+  recipient_digest=$(printf '%s' "$recipient" | sha256sum) || refuse
+  jq -e --arg sha "${recipient_digest%% *}" '.recipientSha256 == $sha' "$workspace/agent-rotation-approval.json" >/dev/null || refuse
   file=agent-rotation-request.json
-  jq -ce '{rotation,predecessor}' "$workspace/agent-rotation-approval.json" >"$workspace/$file" || refuse
+  jq -ce --arg recipient "$recipient" '{rotation,account,predecessor,currentVersion,recipient:$recipient,address:"agents@devantler.tech"}' \
+    "$workspace/agent-rotation-approval.json" >"$workspace/$file" || refuse
 else
   file=agent-rotation-retirement.json
   cp -- "$workspace/approval.json" "$workspace/agent-rotation-promotion.json" || refuse
@@ -192,8 +206,12 @@ fi
 for option in "${capability_options[@]}"; do
   capability_exit=0
   capability_log="$workspace/capability-${option#--agent-rotation-}.log"
+  args=(bootstrap --input-dir=/dev/null "$option=/run/agent-rotation")
+  if [[ "$option" == --agent-rotation-staging-dir ]]; then
+    args+=(--agent-rotation-recoverable)
+  fi
   timeout 15s docker run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-    --entrypoint /usr/local/bin/private-mail-bootstrap "$image" bootstrap --input-dir=/dev/null "$option=/run/agent-rotation" \
+    --entrypoint /usr/local/bin/private-mail-bootstrap "$image" "${args[@]}" \
     >"$capability_log" 2>&1 || capability_exit=$?
   [[ "$capability_exit" == 2 ]] || refuse
   grep -Fxq 'Email bootstrap failed; serving must remain stopped. email configuration is incomplete or invalid' \
@@ -283,7 +301,7 @@ receipt_ready() {
     ' "$workspace/pods.json" >"$workspace/agent-rotation-source.json" 2>/dev/null; then
       pod=$(jq -er --arg job "$job" '.pod | strings | select(test("\\A" + $job + "-[a-z0-9]{5}\\z"))' \
         "$workspace/agent-rotation-source.json") || return 1
-      if namespaced exec "$pod" -c stage -- /bin/sh -ec 'test -s /run/agent-rotation/agent-rotation-receipt.json' >/dev/null 2>&1; then
+      if namespaced exec "$pod" -c stage -- /bin/sh -ec 'test -s /run/agent-rotation/agent-rotation-receipt.age.json' >/dev/null 2>&1; then
         return 0
       fi
     fi

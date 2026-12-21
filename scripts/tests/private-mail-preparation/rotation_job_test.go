@@ -182,7 +182,7 @@ for arg in "$@"; do
     --agent-rotation-staging-dir=*) scratch=${arg#*=} ;;
   esac
 done
-printf '%s\n' fixture >"$scratch/agent-rotation-receipt.json"
+printf '%s\n' fixture >"$scratch/agent-rotation-receipt.age.json"
 exit 2
 `
 	if err := os.WriteFile(binary, []byte(fake), 0700); err != nil {
@@ -199,11 +199,11 @@ exit 2
 	if err := cmd.Run(); err == nil {
 		t.Fatal("a bootstrap failure must fail the staging Job")
 	}
-	staged, err := filepath.Glob(rotationDir + "-staging.*/agent-rotation-receipt.json")
+	staged, err := filepath.Glob(rotationDir + "-staging.*/agent-rotation-receipt.age.json")
 	if err != nil || len(staged) != 1 {
 		t.Fatal("the failing bootstrap must have written its fixture receipt")
 	}
-	if _, err := os.Stat(filepath.Join(rotationDir, "agent-rotation-receipt.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(rotationDir, "agent-rotation-receipt.age.json")); !os.IsNotExist(err) {
 		t.Fatal("an unverified receipt reached the collector path")
 	}
 }

@@ -445,6 +445,19 @@ Dispatch **Maintain Agent Mail Credential** from main with `stage` and
 `stage-agent-mail`. The approval contains the account ID, predecessor ID,
 rotation ID, approved recipient fingerprint and current OpenBao version. The
 run takes custody of the staged replacement in OpenBao and resumes serving mail.
+Before Stalwart issues the replacement, the worker records the exact pre-issue
+inventory on the encrypted store. It seals the one-time receipt to the approved
+post-quantum recipient before returning it to the protected runner. The existing
+production SOPS identity opens that receipt in runner memory.
+
+An interrupted transfer can resume with the same stage approval once mail is
+serving. An existing OpenBao record is read back. If no pending record has ever
+existed and the approved current version still matches, the worker retries
+from the sealed receipt on the store. A lost native creation response can be
+retried only if the inventory proves the exact orphan and all pre-existing
+credentials. Retirement removes the sealed receipt after the promoted OpenBao
+and native credentials are verified.
+
 Pipe the successful signed host install into
 `scripts/prepare-agent-mail-promotion.sh <local-approval.json>` with Bash
 `pipefail` enabled. The helper reads the production post-quantum recipient
