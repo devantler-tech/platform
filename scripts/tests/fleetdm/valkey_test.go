@@ -22,7 +22,12 @@ type renderedContainer struct {
 	Args                     []string
 	TerminationMessagePolicy string `yaml:"terminationMessagePolicy"`
 	Env                      []struct{ Name string }
-	VolumeMounts             []struct {
+	SecurityContext          struct {
+		AllowPrivilegeEscalation *bool `yaml:"allowPrivilegeEscalation"`
+		RunAsNonRoot             bool  `yaml:"runAsNonRoot"`
+		Capabilities             struct{ Drop []string }
+	} `yaml:"securityContext"`
+	VolumeMounts []struct {
 		Name      string
 		MountPath string `yaml:"mountPath"`
 		ReadOnly  bool   `yaml:"readOnly"`
@@ -87,6 +92,10 @@ func assertValkeyACLRecovery(t *testing.T, doc map[string]any, script string) {
 	for _, container := range pod.InitContainers {
 		if container.Name == "fleetdm-valkey-init" {
 			validate(container, "init", "/valkey-users-secret", "/etc/valkey", "/scripts/init.sh")
+			security := container.SecurityContext
+			if security.AllowPrivilegeEscalation == nil || *security.AllowPrivilegeEscalation || !security.RunAsNonRoot || !slices.Contains(security.Capabilities.Drop, "ALL") {
+				t.Fatal("Valkey init must meet restricted Pod Security admission")
+			}
 			startupImage = container.Image
 		}
 	}
@@ -110,10 +119,15 @@ func assertACLInit(t *testing.T, script string) {
 		name, digest string
 		invalid      bool
 		missing      bool
+		required     bool
+		activeOnly   bool
 	}{
 		{name: "active only"},
-		{name: "overlap rebuild", digest: secondary},
-		{name: "invalid ACL input", digest: secondary + "\n+@admin", invalid: true},
+		{name: "overlap rebuild", digest: secondary, required: true},
+		{name: "malformed legacy overlap", digest: secondary + "\n+@admin", activeOnly: true},
+		{name: "malformed managed overlap", digest: secondary + "\n+@admin", required: true, invalid: true},
+		{name: "missing managed overlap", required: true, invalid: true},
+		{name: "duplicate managed password", digest: fmt.Sprintf("%x", sha256.Sum256([]byte(primary))), required: true, invalid: true},
 		{name: "missing active password", missing: true, invalid: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -123,6 +137,9 @@ func assertACLInit(t *testing.T, script string) {
 			chartInit := filepath.Join(dir, "chart-init")
 			writeFixture(t, chartInit, "#!/bin/sh\nexit 0\n", 0o700)
 			publishProjection(t, dir, "..2026-initial", primary, test.digest, test.missing)
+			if test.required {
+				writeFixture(t, filepath.Join(dir, "..2026-initial", "redis-overlap-required"), "true", 0o600)
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			output, err := exec.CommandContext(ctx, "/bin/sh", entrypoint, "init", dir, dir, chartInit).CombinedOutput()
@@ -135,13 +152,17 @@ func assertACLInit(t *testing.T, script string) {
 			if err != nil {
 				t.Fatalf("ACL init failed: %v: %s", err, output)
 			}
-			assertACLContents(t, dir, primary, test.digest)
-			if test.digest == "" {
+			digest := test.digest
+			if test.activeOnly {
+				digest = ""
+			}
+			assertACLContents(t, dir, primary, digest)
+			if test.name == "active only" {
 				t.Run("interrupted file replacement", func(t *testing.T) {
-					assertACLStartupRecovery(t, script, primary, secondary)
+					assertACLStartupRecovery(t, script, primary)
 				})
 				t.Run("lost reload acknowledgement", func(t *testing.T) {
-					assertACLAmbiguousReload(t, script, primary, secondary)
+					assertACLAmbiguousReload(t, script, primary)
 				})
 				assertACLReload(t, dir, entrypoint, primary, secondary)
 			}
@@ -172,7 +193,7 @@ func assertACLReload(t *testing.T, dir, entrypoint, primary, secondary string) {
 	// Stop the loop after its first iteration and test the file left after a
 	// rejected reload, then test successful acceptance on a restarted worker.
 	writeFixture(t, filepath.Join(dir, "sleep"), "#!/bin/sh\nexit 92\n", 0o700)
-	writeFixture(t, filepath.Join(dir, "valkey-cli"), "#!/bin/sh\n[ -n \"$VALKEYCLI_AUTH\" ] || exit 1\n[ \"$RELOAD_RESULT\" = OK ] || exit 1\nprintf 'OK\\n'\n", 0o700)
+	writeFixture(t, filepath.Join(dir, "valkey-cli"), "#!/bin/sh\n[ -n \"$VALKEYCLI_AUTH\" ] || exit 1\nif [ \"$RELOAD_RESULT\" = OK ]; then printf 'OK\\n'; else printf 'ERR invalid fixture ACL\\n'; exit 1; fi\n", 0o700)
 	publishProjection(t, dir, "..2026-overlap", primary, secondary, false)
 	for _, result := range []string{"ERROR", "OK"} {
 		runACLWatch(t, dir, entrypoint, "RELOAD_RESULT="+result)
@@ -206,25 +227,29 @@ func initACLWatchFixture(t *testing.T, script, primary string) (dir, entrypoint,
 	return dir, entrypoint, string(acl)
 }
 
-func assertACLStartupRecovery(t *testing.T, script, primary, secondary string) {
+func assertACLStartupRecovery(t *testing.T, script, primary string) {
 	t.Helper()
 	dir, entrypoint, workingACL := initACLWatchFixture(t, script, primary)
 	writeFixture(t, filepath.Join(dir, "previous.acl"), workingACL, 0o400)
-	replacement := strings.Replace(workingACL, fmt.Sprintf("%x", sha256.Sum256([]byte(primary))), secondary, 1)
-	writeFixture(t, filepath.Join(dir, "next.acl"), replacement, 0o400)
+	writeFixture(t, filepath.Join(dir, "next.acl"), "bad-acl\n", 0o400)
 	if err := os.Rename(filepath.Join(dir, "next.acl"), filepath.Join(dir, "users.acl")); err != nil {
 		t.Fatal(err)
 	}
 	writeFixture(t, filepath.Join(dir, "valkey-cli"), `#!/bin/sh
+if grep -qx bad-acl "$FIXTURE_DIR/users.acl"; then
+  printf 'ERR invalid fixture ACL\n'
+  exit 1
+fi
 cat "$FIXTURE_DIR/users.acl" > "$FIXTURE_DIR/live.acl" && printf 'OK\n'
 `, 0o700)
 	publishProjection(t, dir, "..2026-invalid", primary, "invalid", false)
 	runACLWatch(t, dir, entrypoint)
-	assertACLRollback(t, dir, primary, workingACL)
+	assertACLConfirmed(t, dir, primary, workingACL)
 }
 
-func assertACLAmbiguousReload(t *testing.T, script, primary, secondary string) {
+func assertACLAmbiguousReload(t *testing.T, script, primary string) {
 	t.Helper()
+	const successor = "fixture-successor-password"
 	dir, entrypoint, workingACL := initACLWatchFixture(t, script, primary)
 	writeFixture(t, filepath.Join(dir, "valkey-cli"), `#!/bin/sh
 case "$RELOAD_RESULT" in
@@ -236,20 +261,20 @@ case "$RELOAD_RESULT" in
   *) cat "$FIXTURE_DIR/users.acl" > "$FIXTURE_DIR/live.acl" && printf 'OK\n' ;;
 esac
 `, 0o700)
-	publishProjection(t, dir, "..2026-candidate", primary, secondary, false)
+	publishProjection(t, dir, "..2026-candidate", successor, "", false)
 	runACLWatch(t, dir, entrypoint, "RELOAD_RESULT=lost-after-apply")
-	assertACLContents(t, dir, primary, "")
+	assertACLContents(t, dir, successor, "")
 	live, err := os.ReadFile(filepath.Join(dir, "live.acl"))
-	if err != nil || !strings.Contains(string(live), secondary) {
+	if err != nil || !strings.Contains(string(live), fmt.Sprintf("%x", sha256.Sum256([]byte(successor)))) {
 		t.Fatal("the fixture did not apply the replacement before losing the response")
 	}
 	backup, err := os.ReadFile(filepath.Join(dir, "previous.acl"))
 	if err != nil || string(backup) != workingACL {
 		t.Fatal("a missing acknowledgement must preserve the confirmed ACL")
 	}
-	publishProjection(t, dir, "..2026-rolled-back", primary, "", false)
+	publishProjection(t, dir, "..2026-invalid", primary, "invalid", false)
 	runACLWatch(t, dir, entrypoint)
-	assertACLRollback(t, dir, primary, workingACL)
+	assertACLConfirmed(t, dir, successor, string(live))
 }
 
 func runACLWatch(t *testing.T, dir, entrypoint string, extraEnv ...string) {
@@ -265,15 +290,15 @@ func runACLWatch(t *testing.T, dir, entrypoint string, extraEnv ...string) {
 	}
 }
 
-func assertACLRollback(t *testing.T, dir, primary, workingACL string) {
+func assertACLConfirmed(t *testing.T, dir, primary, workingACL string) {
 	t.Helper()
 	assertACLContents(t, dir, primary, "")
 	live, err := os.ReadFile(filepath.Join(dir, "live.acl"))
 	if err != nil || string(live) != workingACL {
-		t.Fatal("expected the confirmed ACL to be restored in Valkey")
+		t.Fatal("Valkey does not have the confirmed ACL")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "previous.acl")); !os.IsNotExist(err) {
-		t.Fatal("the recovery copy remains after Valkey confirmed restoration")
+		t.Fatal("the recovery copy remains after Valkey confirmed the ACL")
 	}
 }
 
