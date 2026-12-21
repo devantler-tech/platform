@@ -24,6 +24,10 @@ import (
 const bootstrapRecoveryPort = "18080"
 
 type bootstrapRuntime struct {
+	agentRotationStagingDir            string
+	agentRotationStaged                *bool
+	agentRotationRetirementDir         string
+	agentRotationRetired               *bool
 	server, cli, url, dataDir          string
 	applicationFile, applicationDigest string
 	serverArgs                         []string
@@ -43,6 +47,10 @@ type bootstrapRuntime struct {
 func bootstrapCommand(args []string, log io.Writer) int {
 	f := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
+	agentRotation := f.String("agent-rotation-staging-dir", "", "memory-backed staging directory for an agent app-password replacement")
+	agentRetirement := f.String("agent-rotation-retirement-dir", "", "private memory-backed directory containing the promoted agent retirement ticket")
+	var agentRotationStaged bool
+	var agentRotationRetired bool
 	dir := f.String("input-dir", "/etc/private-mail", "mounted private inputs")
 	var proxy proxyOption
 	f.Var(&proxy, "proxy-client-ip", "explicit deployment transport override")
@@ -56,6 +64,11 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*dir) ||
 		(*bookingEnrollment != "" && (!*bookingAvailability || !filepath.IsAbs(*bookingEnrollment))) ||
 		(*bookkeeperEnrollmentDir != "" && (!names.bookkeeperSandboxMailbox || !filepath.IsAbs(*bookkeeperEnrollmentDir))) {
+		_, _ = fmt.Fprintln(log, "Email bootstrap refused invalid arguments.")
+		return 2
+	}
+	if (*agentRotation != "" && !filepath.IsAbs(*agentRotation)) ||
+		(*agentRetirement != "" && (!filepath.IsAbs(*agentRetirement) || *agentRotation != "")) {
 		_, _ = fmt.Fprintln(log, "Email bootstrap refused invalid arguments.")
 		return 2
 	}
@@ -75,6 +88,8 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	var driftWriterStaged bool
 	driftWriterUntil := os.Getenv(maildrift.WriterUntilEnv)
 	runtime := bootstrapRuntime{
+		agentRotationStagingDir: *agentRotation, agentRotationStaged: &agentRotationStaged,
+		agentRotationRetirementDir: *agentRetirement, agentRotationRetired: &agentRotationRetired,
 		server: "/usr/local/bin/stalwart", cli: "/usr/local/bin/stalwart-cli", url: "http://127.0.0.1:" + bootstrapRecoveryPort,
 		dataDir: "/var/lib/stalwart", serverArgs: []string{"--config", "/etc/stalwart/config.json"},
 		startup: 2 * time.Minute, shutdown: 30 * time.Second,
@@ -121,6 +136,24 @@ func bootstrapCommand(args []string, log io.Writer) int {
 			verdict = "STAGED"
 		}
 		if _, err := fmt.Fprintf(log, "MAIL_DRIFT_WRITER=%s\n", verdict); err != nil {
+			return 2
+		}
+	}
+	if *agentRotation != "" {
+		verdict := "UNVERIFIED"
+		if agentRotationStaged {
+			verdict = "STAGED"
+		}
+		if _, err := fmt.Fprintf(log, "AGENT_MAIL_ENROLLMENT=%s\n", verdict); err != nil {
+			return 2
+		}
+	}
+	if *agentRetirement != "" {
+		verdict := "UNVERIFIED"
+		if agentRotationRetired {
+			verdict = "VERIFIED"
+		}
+		if _, err := fmt.Fprintf(log, "AGENT_MAIL_RETIREMENT=%s\n", verdict); err != nil {
 			return 2
 		}
 	}
@@ -314,6 +347,24 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		accounts, _, err := managedAccountIDs(inventory, v)
 		*runtime.driftWriterStaged = profile.v1 && err == nil &&
 			m.stageDriftWriter(ctx, accounts[v.Administrator], runtime.driftWriterUntil, time.Now()) == nil
+	}
+	if runtime.agentRotationStagingDir != "" && runtime.agentRotationStaged != nil && profile.v1 {
+		accounts, _, err := managedAccountIDs(inventory, v)
+		if err == nil {
+			stageCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			*runtime.agentRotationStaged = m.stageAgentRotation(stageCtx, inputDir, runtime.agentRotationStagingDir,
+				v.Agent+"@"+v.Domain, accounts[v.Agent]) == nil
+			cancel()
+		}
+	}
+	if runtime.agentRotationRetirementDir != "" && runtime.agentRotationRetired != nil && profile.v1 {
+		accounts, _, err := managedAccountIDs(inventory, v)
+		if err == nil {
+			retireCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			*runtime.agentRotationRetired = m.retireAgentRotation(retireCtx, runtime.agentRotationRetirementDir,
+				v.Agent+"@"+v.Domain, accounts[v.Agent]) == nil
+			cancel()
+		}
 	}
 	// A successful configuration cannot mask an early child exit or a forced
 	// kill. A clean, bounded shutdown is the final promotion barrier.
