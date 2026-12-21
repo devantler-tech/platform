@@ -266,35 +266,55 @@ jq -e --arg selection "github.event_name == 'pull_request' && needs.changes.outp
         ((.["continue-on-error"] // false) == false) and
         (.run | type == "string" and length > 0))] | length) == 1 and
       ([$workflow.jobs.validate.steps[]? | select(.name == $name)] | length) == 0)) and
-  (.jobs["ci-required-checks"].needs | index("validate-manifest-regressions") != null)
+  (.jobs["ci-required-checks"].needs | index("validate-manifest-regressions") != null) and
+  (.jobs["validate-agent-lane-runtime"] as $lanes |
+    $lanes.needs == ["changes"] and $lanes.if == $selection and
+    $lanes["runs-on"] == "ubuntu-latest" and $lanes.permissions == {contents: "read"} and
+    (($lanes["continue-on-error"] // false) == false) and
+    ($workflow.jobs["ci-required-checks"].needs | index("validate-agent-lane-runtime") != null) and
+    (["agentic-engineer-lane-store-lease", "agentic-engineer-lane-store-gateway",
+      "claude-engineer-lane", "openai-subscription-lane"] | all(.[]; . as $test |
+      ("scripts/tests/test-" + $test + ".sh") as $script |
+      ([$lanes.steps[] | select(.if == null and ((.["continue-on-error"] // false) == false) and
+        .run == ("shellcheck " + $script + "\nbash " + $script + "\n"))] | length) == 1 and
+      ([$workflow.jobs.validate.steps[] | select((.run // "") | contains($script))] | length) == 0)))
 ' "${work}/workflow.json" >/dev/null
-regression_step="$(jq -c '[.steps[] | select(.name == "🧪 Require selected manifest regressions")]' <<<"${gate}")"
+regression_step="$(jq -c '[.steps[] | select(.name == "🧪 Require selected manifest and agent lane regressions")]' <<<"${gate}")"
 jq -e 'length == 1 and .[0].env == {
   EVENT_NAME: "${{ github.event_name }}",
   SELECTED: "${{ needs.changes.outputs.k8s }}",
-  REGRESSION_RESULT: "${{ needs.validate-manifest-regressions.result }}"
+  REGRESSION_RESULT: "${{ needs.validate-manifest-regressions.result }}",
+  AGENT_LANE_RESULT: "${{ needs.validate-agent-lane-runtime.result }}"
 } and (.[0] | has("if") | not)
   and ((.[0]["continue-on-error"] // false) == false)
   and (.[0].run | type == "string" and length > 0)' <<<"${regression_step}" >/dev/null
 jq -r '.[0].run' <<<"${regression_step}" >"${work}/regression-gate.sh"
 for event in pull_request merge_group; do
   for selected in true false unknown ''; do
-    for result in success failure cancelled skipped pending unknown ''; do
-      expected=1 actual=0
-      case "$event:$selected:$result" in
-        pull_request:true:success | pull_request:false:skipped | merge_group:*:skipped) expected=0 ;;
-      esac
-      EVENT_NAME="$event" SELECTED="$selected" REGRESSION_RESULT="$result" \
-        bash -e "${work}/regression-gate.sh" >"${work}/regression-output" 2>&1 || actual=$?
-      if [ "$actual" -ne "$expected" ]; then
-        printf 'FAIL: manifest regressions event=%s selected=%s result=%s expected=%s actual=%s\n' \
-          "$event" "$selected" "$result" "$expected" "$actual" >&2
-        exit 1
-      fi
+    accepted=''
+    case "$event:$selected" in
+      pull_request:true) accepted=success ;;
+      pull_request:false | merge_group:*) accepted=skipped ;;
+    esac
+    for changed in REGRESSION_RESULT AGENT_LANE_RESULT; do
+      for result in success failure cancelled skipped pending unknown ''; do
+        expected=1 actual=0
+        if [[ -n "$accepted" && "$result" == "$accepted" ]]; then
+          expected=0
+        fi
+        env "EVENT_NAME=$event" "SELECTED=$selected" "REGRESSION_RESULT=$accepted" \
+          "AGENT_LANE_RESULT=$accepted" "$changed=$result" \
+          bash -e "${work}/regression-gate.sh" >"${work}/regression-output" 2>&1 || actual=$?
+        if [ "$actual" -ne "$expected" ]; then
+          printf 'FAIL: regression job %s event=%s selected=%s result=%s expected=%s actual=%s\n' \
+            "$changed" "$event" "$selected" "$result" "$expected" "$actual" >&2
+          exit 1
+        fi
+      done
     done
   done
 done
-echo 'PASS: all eleven manifest regressions run once and selected non-success outcomes are refused'
+echo 'PASS: the manifest and agent lane jobs run their selected regressions once and each required verdict is enforced'
 
 jq -e '
   .jobs["validate-repository-guards"] as $guards |
