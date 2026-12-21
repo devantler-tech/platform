@@ -19,6 +19,8 @@ type roleSnapshot struct {
 
 type snapshotHarness func(context.Context, []string, io.Reader, io.Writer, io.Writer, string, *runRecord) ([]byte, bool, error)
 
+const stagedSnapshotObject = stateFolder + "next-state.tar"
+
 var errPrivateRetention = errors.New("private archive retention is unconfirmed")
 
 func (s *stateStore) runWithSnapshot(ctx, processCtx context.Context, harness snapshotHarness, args []string, stdin io.Reader, stdout, stderr io.Writer, record *runRecord, signIn *signInSession, retain func(string) error) (_ []byte, err error) {
@@ -148,15 +150,53 @@ func (s *stateStore) commitSnapshot(ctx context.Context, turn roleSnapshot, scra
 	if err := writeReconciledArchive(turn.baseline, turn.working, latest, archive); err != nil {
 		return "", fmt.Errorf("reconcile private archive: %w", err)
 	}
-	// Withhold UNLOCK if the operation could have raised the indefinite write
-	// fence but did not confirm the whole archive was saved.
+	// Withhold UNLOCK if either the indefinite fence or the canonical save
+	// has an uncertain outcome.
 	release = false
 	if _, err := lease.refresh(ctx, "Infinite"); err != nil {
 		return archive, fmt.Errorf("fence state save: %w", err)
 	}
+	release = true
+	if err := lease.stageSnapshot(ctx, archive); err != nil {
+		return archive, fmt.Errorf("stage reconciled archive: %w", err)
+	}
+	release = false
 	if err := lease.save(ctx, archive); err != nil {
 		return archive, fmt.Errorf("save state: %w", err)
 	}
 	release = true
 	return archive, nil
+}
+
+// Keep one complete copy on the role store before replacing its canonical
+// archive. Recovery still has that copy if the worker exits during the PUT.
+func (l *stateLease) stageSnapshot(ctx context.Context, archive string) (err error) {
+	file, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, io.NewSectionReader(file, 0, info.Size())); err != nil {
+		return err
+	}
+	staging := *l.store
+	staging.object = stagedSnapshotObject
+	stageLease := *l
+	stageLease.store = &staging
+	if err := stageLease.put(ctx, io.NewSectionReader(file, 0, info.Size()), "application/x-tar"); err != nil {
+		return err
+	}
+	digest, err := staging.candidateDigest(ctx)
+	if err != nil {
+		return fmt.Errorf("read staged archive: %w", err)
+	}
+	if digest != fmt.Sprintf("%x", hash.Sum(nil)) {
+		return errors.New("staged archive readback did not match the reconciled archive")
+	}
+	return nil
 }

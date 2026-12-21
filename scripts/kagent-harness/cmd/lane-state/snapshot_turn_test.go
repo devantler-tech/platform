@@ -162,11 +162,13 @@ func TestSnapshotPartialUploadRetainsBothTurns(t *testing.T) {
 	fixture.mu.Unlock()
 
 	recovered := t.TempDir()
+	var retained []byte
 	err = store.finishSnapshot(ctx, second, io.Discard, func(archive string) error {
 		raw, err := os.ReadFile(archive)
 		if err != nil {
 			return err
 		}
+		retained = raw
 		return restoreArchive(recovered, bytes.NewReader(raw))
 	})
 	if err == nil || !strings.Contains(err.Error(), "save state") || errors.Is(err, errPrivateRetention) {
@@ -174,9 +176,13 @@ func TestSnapshotPartialUploadRetainsBothTurns(t *testing.T) {
 	}
 	fixture.mu.Lock()
 	partial, fenced := len(fixture.archive), fixture.locked && fixture.endless
+	stageMatches := bytes.Equal(fixture.stagedArchive, retained)
 	fixture.mu.Unlock()
 	if partial != partialBytes || !fenced {
 		t.Fatalf("canonical archive length = %d and fenced = %v after partial upload", partial, fenced)
+	}
+	if !stageMatches {
+		t.Fatal("the complete reconciled archive was not staged before the partial upload")
 	}
 	for name, want := range map[string]string{
 		"first.md":  "saved by the first turn",
@@ -186,6 +192,43 @@ func TestSnapshotPartialUploadRetainsBothTurns(t *testing.T) {
 		if err != nil || string(got) != want {
 			t.Errorf("recovered %s = %q, %v; want %q", name, got, err, want)
 		}
+	}
+}
+
+func TestSnapshotRefusesCanonicalWriteAfterIncorrectStageReadback(t *testing.T) {
+	fixture := newTestStore(t)
+	store, err := newStore(fixture.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	first := testSnapshot(t, store)
+	testNote(t, first, "first.md", "committed")
+	if err := store.finishSnapshot(ctx, first, io.Discard, func(string) error {
+		return os.ErrInvalid
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	second := testSnapshot(t, store)
+	testNote(t, second, "second.md", "new note")
+	fixture.mu.Lock()
+	canonical := bytes.Clone(fixture.archive)
+	fixture.corruptStaging = true
+	fixture.mu.Unlock()
+
+	retained := false
+	err = store.finishSnapshot(ctx, second, io.Discard, func(string) error {
+		retained = true
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "staged archive readback") || !retained {
+		t.Fatalf("expected the staging error and local recovery, got %v and retained=%v", err, retained)
+	}
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	if !bytes.Equal(fixture.archive, canonical) || fixture.writes != 1 || fixture.locked {
+		t.Fatal("the incorrect staged bytes changed the canonical archive or left its lease held")
 	}
 }
 
