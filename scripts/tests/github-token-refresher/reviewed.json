@@ -83,12 +83,7 @@
           ],
           "maxSessionDuration": 3600
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -645,17 +640,9 @@
         "matchConstraints": {
           "resourceRules": [
             {
-              "apiGroups": [
-                "sesv2.aws.m.upbound.io"
-              ],
-              "apiVersions": [
-                "*"
-              ],
-              "operations": [
-                "CREATE",
-                "UPDATE",
-                "DELETE"
-              ],
+              "apiGroups": ["sesv2.aws.m.upbound.io"],
+              "apiVersions": ["*"],
+              "operations": ["CREATE", "UPDATE", "DELETE"],
               "resources": [
                 "emailidentities",
                 "emailidentitymailfromattributes"
@@ -691,9 +678,7 @@
       },
       "spec": {
         "policyName": "restrict-ses-workload-identity-readback",
-        "validationActions": [
-          "Deny"
-        ]
+        "validationActions": ["Deny"]
       }
     },
     {
@@ -1027,9 +1012,7 @@
         "forProvider": {
           "region": "eu-central-1"
         },
-        "managementPolicies": [
-          "Observe"
-        ],
+        "managementPolicies": ["Observe"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "ses-workload-identity-canary"
@@ -1050,9 +1033,7 @@
         "forProvider": {
           "region": "eu-central-1"
         },
-        "managementPolicies": [
-          "Observe"
-        ],
+        "managementPolicies": ["Observe"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "ses-workload-identity-canary"
