@@ -43,6 +43,12 @@ func readManifestRegressionWorkflow(commit string, readGit func(...string) ([]by
 }
 
 func manifestRegressionSection(contents []byte) (manifestRegressionWorkflow, bool) {
+	// The parser also recognizes non-LF line breaks. Only LF lets its line
+	// numbers locate byte slices in the original document below.
+	if bytes.ContainsAny(contents, "\r\u0085\u2028\u2029") {
+		return manifestRegressionWorkflow{}, false
+	}
+
 	decoder := yaml.NewDecoder(bytes.NewReader(contents))
 	var document, extra yaml.Node
 	if decoder.Decode(&document) != nil || decoder.Decode(&extra) != io.EOF || !hasUnsharedMappings(&document) {
@@ -82,6 +88,9 @@ func manifestRegressionSection(contents []byte) (manifestRegressionWorkflow, boo
 				continue
 			}
 			lines := bytes.SplitAfter(contents, []byte{'\n'})
+			if start.Line < 1 || end.Line > len(lines) {
+				return manifestRegressionWorkflow{}, false
+			}
 			return manifestRegressionWorkflow{prefix: bytes.Join(lines[:start.Line-1], nil), suffix: bytes.Join(lines[end.Line-1:], nil), jobHeader: job}, true
 		}
 	}

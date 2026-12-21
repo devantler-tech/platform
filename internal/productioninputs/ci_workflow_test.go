@@ -38,6 +38,8 @@ func TestOnlyPRManifestRegressionsChanged(t *testing.T) {
 		{"an anchored step could be reused", mutateJob("    steps:\n", "    steps: &shared\n"), regular, false},
 		{"a second document changes the inputs", changed + "\n---\njobs: {}\n", regular, false},
 		{"a duplicate job key changes the inputs", changed + "  validate-manifest-regressions: {}\n", regular, false},
+		{"source lines use carriage returns", strings.ReplaceAll(changed, "\n", "\r"), regular, false},
+		{"source lines mix separators", strings.Replace(changed, marker, strings.ReplaceAll(marker, "\n", "\r"), 1), regular, false},
 		{"workflow mode changed", changed, "100755 blob abcd\t" + CIWorkflow + "\x00", false},
 		{"workflow is missing", changed, "", false},
 	} {
