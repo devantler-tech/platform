@@ -16,6 +16,7 @@ import (
 )
 
 const driftCheck = "private-mail-drift-check"
+const bookkeeperEnrollmentArg = "--bookkeeper-sandbox-enrollment-dir=/var/lib/stalwart/bookkeeper-sandbox-enrollment"
 
 func TestMailAlertJournalPreflightAllowsVolumeProvisioning(t *testing.T) {
 	objects := render(t, "k8s/providers/hetzner/infrastructure/controllers")

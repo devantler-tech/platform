@@ -11,10 +11,9 @@ import (
 )
 
 const (
-	servingOverlay          = "k8s/providers/hetzner/infrastructure/stalwart/server"
-	overlay1x               = "k8s/providers/hetzner/infrastructure/stalwart"
-	image1x                 = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:"
-	bookkeeperEnrollmentArg = "--bookkeeper-sandbox-enrollment-dir=/var/lib/stalwart/bookkeeper-sandbox-enrollment"
+	servingOverlay = "k8s/providers/hetzner/infrastructure/stalwart/server"
+	overlay1x      = "k8s/providers/hetzner/infrastructure/stalwart"
+	image1x        = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:"
 )
 
 func mailPod(t *testing.T, objects []map[string]any) map[string]any {
