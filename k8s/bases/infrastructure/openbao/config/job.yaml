@@ -1172,6 +1172,12 @@ spec:
               # a sign-in method to providers/hetzner/apps/openbao/;
               # scripts/tests/vault-email-credentials keeps the lists equal.
               bao policy write openbao-crossplane - <<'POLICY'
+              path "sys/policy/app-actual-budget-oidc-v1-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-actual-budget-oidc-v1-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/app-actual-budget-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1388,6 +1394,9 @@ spec:
               path "sys/policies/acl/vault-admin" {
                 capabilities = ["create", "read", "update"]
               }
+              path "auth/kubernetes/role/actual-budget-oidc-reader" {
+                capabilities = ["create", "read", "update"]
+              }
               path "auth/kubernetes/role/anthropic" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1443,6 +1452,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/github-broker" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/dex-actual-budget-oidc-reader" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/github-upstream" {

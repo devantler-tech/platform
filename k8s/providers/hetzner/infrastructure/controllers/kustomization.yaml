@@ -210,6 +210,13 @@ patches:
       kind: HelmRelease
       name: dex
       namespace: dex
+  - path: dex/patches/stage-actual-budget-oidc-client.yaml
+    target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: dex
+      namespace: dex
   # Prod-only fail-closed WireGuard encryption (egress strict mode) — see file.
   - path: cilium/patches/enforce-wireguard-strict-mode.yaml
   # Require relay replicas to use separate nodes in prod; local retains soft spread.

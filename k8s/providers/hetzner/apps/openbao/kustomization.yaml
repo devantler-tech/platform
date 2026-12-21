@@ -10,6 +10,7 @@ kind: Kustomization
 resources:
   # One file per policy. Each name is also granted, by name, in the Job's
   # `openbao-crossplane` policy; a test keeps the two lists equal.
+  - policy-app-actual-budget-oidc-v1-readonly.yaml
   - policy-app-actual-budget-readonly.yaml
   - policy-app-ascoachingogvaner-readonly.yaml
   - policy-app-ascoachingogvaner.yaml
@@ -35,6 +36,7 @@ resources:
   - policy-vault-admin.yaml
   # One file per Kubernetes sign-in role. Each is also granted, by path, in
   # the Job's `openbao-crossplane` policy; the same test keeps the two lists equal.
+  - auth-backend-role-actual-budget-oidc-reader.yaml
   - auth-backend-role-app-world-at-ruin.yaml
   - auth-backend-role-ascoachingogvaner.yaml
   - auth-backend-role-bookkeeper-dev.yaml
@@ -45,6 +47,7 @@ resources:
   - auth-backend-role-business-site-stalwart-calendar.yaml
   - auth-backend-role-portal-stalwart-calendar-seed.yaml
   - auth-backend-role-business-site.yaml
+  - auth-backend-role-dex-actual-budget-oidc-reader.yaml
   - auth-backend-role-github-upstream.yaml
   - auth-backend-role-umami-db-rotated.yaml
   - auth-backend-role-umami-db-rotator.yaml

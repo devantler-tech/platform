@@ -1,0 +1,23 @@
+---
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: app-actual-budget-oidc-v1-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: app-actual-budget-oidc-v1-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: app-actual-budget-oidc-v1-readonly
+    policy: |
+      path "secret/data/infrastructure/oidc/actual-budget-v1" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
