@@ -358,6 +358,13 @@ create a pending record and confirm the exact readback. The enrolled host and
 the separately approved promotion must verify the same pending generation
 before the predecessor can retire.
 
+The staging workflow records the Job and Pod identities and signed image digest
+in `agent-rotation-source.json`. While it holds the production deployment lock
+and the Job is running, `scripts/capture-agent-mail-staging.sh` verifies the
+running container before and after the read. The workflow supplies registry
+read access through memory-backed Docker configuration. Continue after
+`AGENT_MAIL_STAGE_TRANSFER=PASS` confirms the immutable pending record.
+
 Run the protected Rotate Agent Mail Credential workflow after Stalwart has
 staged the replacement and custody has verified the pending record. Supply the
 approved rotation, native account and predecessor, prior custody version,
