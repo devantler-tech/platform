@@ -67,10 +67,10 @@ EOF
   *) exit 1 ;;
 esac
 `
-	// Report the service UID without requiring the test process to run as that user.
+	// Report the service owner and group independently of the test process.
 	const stat = `#!/bin/bash
 case "$2" in
-  '%a:%u') printf '%s\n' "${BOOKING_TEST_DIRECTORY_METADATA:-700:2000}" ;;
+  '%a:%u:%g') printf '%s\n' "${BOOKING_TEST_DIRECTORY_METADATA:-700:2000:2000}" ;;
   '%a:%u:%h') printf '%s\n' "${BOOKING_TEST_FILE_METADATA:-600:2000:1}" ;;
   *) exit 1 ;;
 esac
@@ -124,7 +124,10 @@ exec /usr/bin/head "$@"
 		directory, readError            bool
 	}{
 		{name: "missing staging directory", stage: "staged-directory"},
-		{name: "unsafe directory metadata", directory: true, directoryMetadata: "750:2000", stage: "staged-directory-metadata"},
+		{name: "accept inherited staging group mode", directory: true, directoryMetadata: "2700:2000:2000", file: "verification.json", stage: "staged-size"},
+		{name: "refuse directory group access", directory: true, directoryMetadata: "2750:2000:2000", stage: "staged-directory-metadata"},
+		{name: "refuse different directory owner", directory: true, directoryMetadata: "2700:2001:2000", stage: "staged-directory-metadata"},
+		{name: "refuse inherited mode for a different group", directory: true, directoryMetadata: "2700:2000:2001", stage: "staged-directory-metadata"},
 		{name: "enrollment still pending", directory: true, file: "booking-enrollment.pending.json", content: "fixture pending", stage: "staged-pending"},
 		{name: "missing verification file", directory: true, stage: "staged-file"},
 		{name: "unsafe file metadata", directory: true, file: "verification.json", fileMetadata: "600:2000:2", stage: "staged-file-metadata"},

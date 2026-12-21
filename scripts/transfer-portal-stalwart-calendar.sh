@@ -58,7 +58,11 @@ projection_checks=$(
   path=$dir/verification.json
   # Fixed exit codes report which guard refused the transfer without exposing staging data.
   [ -d "$dir" ] && [ ! -L "$dir" ] || exit 31
-  [ "$(stat -c "%a:%u" -- "$dir")" = "700:2000" ] || exit 32
+  # A staged directory may inherit the mail volume's group without granting group access.
+  case "$(stat -c "%a:%u:%g" -- "$dir")" in
+    700:2000:* | 2700:2000:2000) ;;
+    *) exit 32 ;;
+  esac
   [ ! -e "$dir/booking-enrollment.pending.json" ] && [ ! -L "$dir/booking-enrollment.pending.json" ] || exit 33
   [ -f "$path" ] && [ ! -L "$path" ] || exit 34
   [ "$(stat -c "%a:%u:%h" -- "$path")" = "600:2000:1" ] || exit 35
