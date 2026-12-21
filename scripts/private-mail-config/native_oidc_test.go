@@ -5,6 +5,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -58,6 +59,79 @@ func TestNativeOIDCPlanKeepsStrictDirectoryAndIndependentRecovery(t *testing.T) 
 	}
 	if _, exists := recovery["Directory"]; exists {
 		t.Fatal("recovery baseline must not need the external provider")
+	}
+}
+
+func TestOIDCSetupOmitsAccountPasswords(t *testing.T) {
+	dir := bootstrapInputs(t)
+	for _, name := range []string{"administrator-password", "maintainer-password", "agent-password"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := loadDeploymentInputs(dir, deploymentNames{}); err == nil {
+		t.Fatal("local recovery accepted missing account passwords")
+	}
+	names := deploymentNames{
+		runtimeVersion:  runtimeVersionOption{value: "1.2.1"},
+		webHostname:     hostnameOption{value: "mail.platform.example.test"},
+		webmailHostname: hostnameOption{value: "webmail.platform.example.test"},
+		oidcIssuer:      oidcIssuerOption{value: "https://dex.platform.example.test"},
+	}
+	for _, test := range []struct {
+		name      string
+		populated bool
+	}{
+		{name: "fresh store"},
+		{name: "populated store", populated: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			v, err := loadDeploymentInputs(dir, names)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.populated {
+				v.accountIDs = map[string]string{v.Administrator: "a1", v.Maintainer: "a2", v.Agent: "a3"}
+			}
+			raw, err := render(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := planOperations(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			managed := map[string]bool{v.Administrator: false, v.Maintainer: false, v.Agent: false}
+			checkAccount := func(account map[string]any) {
+				name, _ := account["name"].(string)
+				if _, exists := managed[name]; !exists {
+					return
+				}
+				managed[name] = true
+				for key := range account {
+					if key == "credentials" || strings.HasPrefix(key, "credentials/") {
+						t.Fatal("OIDC setup would change account credentials")
+					}
+				}
+			}
+			for _, operation := range plan {
+				if operation.Object != "Account" {
+					continue
+				}
+				if test.populated {
+					checkAccount(operation.Value)
+					continue
+				}
+				for _, account := range operation.Value {
+					checkAccount(account.(map[string]any))
+				}
+			}
+			for name, declared := range managed {
+				if !declared {
+					t.Errorf("missing managed account %q", name)
+				}
+			}
+		})
 	}
 }
 
