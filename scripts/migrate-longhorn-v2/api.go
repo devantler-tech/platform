@@ -41,13 +41,17 @@ func commandContextActive(ctx context.Context) bool {
 }
 
 func execute(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {
+	return executeReader(ctx, bytes.NewReader(input), program, args...)
+}
+
+func executeReader(ctx context.Context, input io.Reader, program string, args ...string) ([]byte, error) {
 	if !commandContextActive(ctx) {
 		return nil, errors.New("external command context is inactive")
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program, args...)
-	cmd.Stdin = bytes.NewReader(input)
+	cmd.Stdin = input
 	// Host configuration and provider replies never enter public workflow logs:
 	// stderr is only classified, never returned or printed. Either output bound,
 	// cancellation or an incomplete pipe rejects all output, including conflicts.

@@ -168,8 +168,7 @@ func recoveredStorageObservationFixture(t *testing.T, base recoveredStorageFixtu
 }
 
 func TestRecoveredStorageObservationReadsCompleteInventoriesBetweenOwnerFences(t *testing.T) {
-	base := newRecoveredStorageFixture(t)
-	p, reads := recoveredStorageObservationFixture(t, base, "")
+	p, reads := recoveredStorageObservationFixture(t, newRecoveredStorageFixture(t), "")
 	before, err := encodeCNPGProofRecord(p.record)
 	if err != nil {
 		t.Fatal(err)
