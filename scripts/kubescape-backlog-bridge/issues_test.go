@@ -143,10 +143,7 @@ func TestUnchangedStateProducesNoWrites(t *testing.T) {
 		t.Fatal("control is inert: the substitution did not change the body")
 	}
 
-	ctrl, err := planWrites(themes, drifted, []surface{surfacePosture}, true, nil)
-	if err != nil {
-		t.Fatalf("control planWrites: %v", err)
-	}
+	ctrl := planPostureWrites(t, themes, drifted, true)
 
 	if len(ctrl.Actions) != 1 || ctrl.Actions[0].Kind != "update" {
 		t.Fatalf("control did not flip: want one update, got %+v", ctrl.Actions)
@@ -453,15 +450,23 @@ func TestAffectedSetChangeUpdatesTheSameIssue(t *testing.T) {
 	}
 }
 
+func planPostureWrites(t *testing.T, themes []theme, existing []backlogEntry, inputsComplete bool) plan {
+	t.Helper()
+
+	p, err := planWrites(themes, existing, []surface{surfacePosture}, inputsComplete, nil)
+	if err != nil {
+		t.Fatalf("plan posture writes (inputs complete: %t): %v", inputsComplete, err)
+	}
+
+	return p
+}
+
 // TestCloseRequiresInputsComplete is the destructive half's gate. A run that
 // cannot assert it examined every object must never mark a finding resolved.
 func TestCloseRequiresInputsComplete(t *testing.T) {
 	existing := []backlogEntry{trackedPosture(41, true)}
 
-	p, err := planWrites(nil, existing, []surface{surfacePosture}, false, nil)
-	if err != nil {
-		t.Fatalf("planWrites: %v", err)
-	}
+	p := planPostureWrites(t, nil, existing, false)
 
 	if !p.empty() {
 		t.Fatalf("a partial run planned writes: %+v", p.Actions)
@@ -470,10 +475,7 @@ func TestCloseRequiresInputsComplete(t *testing.T) {
 	// CONTROL — with the assertion supplied, and nothing else changed, the same
 	// input must close. Without this the test above would pass for a planner
 	// that never closes at all.
-	ctrl, err := planWrites(nil, existing, []surface{surfacePosture}, true, nil)
-	if err != nil {
-		t.Fatalf("control planWrites: %v", err)
-	}
+	ctrl := planPostureWrites(t, nil, existing, true)
 
 	if len(ctrl.Actions) != 1 || ctrl.Actions[0].Kind != "close" || ctrl.Actions[0].Number != 41 {
 		t.Fatalf("control did not flip: want one close of #41, got %+v", ctrl.Actions)
@@ -807,17 +809,23 @@ func TestWithheldCloseIsDisclosed(t *testing.T) {
 
 	// CONTROL — a run with nothing withheld must NOT emit the note, or the
 	// disclosure is unconditional boilerplate rather than a signal.
-	var ctrl bytes.Buffer
+	if ctrl := reconcileUnchangedPosture(t); strings.Contains(ctrl, "left OPEN") {
+		t.Errorf("the note fired with nothing withheld: %q", ctrl)
+	}
+}
 
-	ctrlStore := &fakeStore{entries: []backlogEntry{trackedPosture(41, true)}}
+func reconcileUnchangedPosture(t *testing.T) string {
+	t.Helper()
+
+	store := &fakeStore{entries: []backlogEntry{trackedPosture(41, true)}}
+
+	var out bytes.Buffer
 	if err := reconcile([]theme{postureTheme("C-0016", "apps/Deployment/web")},
-		[]surface{surfacePosture}, false, nil, ctrlStore, &ctrl); err != nil {
-		t.Fatalf("control reconcile: %v", err)
+		[]surface{surfacePosture}, false, nil, store, &out); err != nil {
+		t.Fatalf("reconcile unchanged posture: %v", err)
 	}
 
-	if strings.Contains(ctrl.String(), "left OPEN") {
-		t.Errorf("the note fired with nothing withheld: %q", ctrl.String())
-	}
+	return out.String()
 }
 
 // TestReconcileStopsAtFirstFailure covers EVERY mutating branch, not just
@@ -999,10 +1007,7 @@ func TestPartialInputWithholdsUpdate(t *testing.T) {
 	subset := postureTheme("C-0016", "db/StatefulSet/pg")
 	existing := []backlogEntry{trackedPosture(41, true)}
 
-	p, err := planWrites([]theme{subset}, existing, []surface{surfacePosture}, false, nil)
-	if err != nil {
-		t.Fatalf("planWrites: %v", err)
-	}
+	p := planPostureWrites(t, []theme{subset}, existing, false)
 
 	if !p.empty() {
 		t.Fatalf("a partial run planned writes: %+v", p.Actions)
@@ -1014,10 +1019,7 @@ func TestPartialInputWithholdsUpdate(t *testing.T) {
 
 	// CONTROL — the same input with the completeness assertion must update.
 	// Without it this test would pass for a planner that never updates at all.
-	ctrl, err := planWrites([]theme{subset}, existing, []surface{surfacePosture}, true, nil)
-	if err != nil {
-		t.Fatalf("control planWrites: %v", err)
-	}
+	ctrl := planPostureWrites(t, []theme{subset}, existing, true)
 
 	if len(ctrl.Actions) != 1 || ctrl.Actions[0].Kind != "update" || ctrl.Actions[0].Number != 41 {
 		t.Fatalf("control did not flip: want one update of #41, got %+v", ctrl.Actions)
@@ -1036,11 +1038,7 @@ func TestPartialInputWithholdsUpdate(t *testing.T) {
 func TestUnchangedThemeUnderPartialInputWithholdsNothing(t *testing.T) {
 	unchanged := postureTheme("C-0016", "apps/Deployment/web")
 
-	p, err := planWrites([]theme{unchanged},
-		[]backlogEntry{trackedPosture(41, true)}, []surface{surfacePosture}, false, nil)
-	if err != nil {
-		t.Fatalf("planWrites: %v", err)
-	}
+	p := planPostureWrites(t, []theme{unchanged}, []backlogEntry{trackedPosture(41, true)}, false)
 
 	if !p.empty() || p.WithheldUpdates != 0 {
 		t.Fatalf("want a silent no-op, got %+v withheld=%d", p.Actions, p.WithheldUpdates)
@@ -1108,10 +1106,7 @@ func TestAcceptedThemeClosesAsAcceptedNotAsGone(t *testing.T) {
 	// CONTROL — the same close with no acceptance recorded must carry the
 	// gone wording, so the assertion above is attributable to the accepted set
 	// and not to a planner that always says "accepted".
-	ctrl, err := planWrites(nil, existing, []surface{surfacePosture}, true, nil)
-	if err != nil {
-		t.Fatalf("control planWrites: %v", err)
-	}
+	ctrl := planPostureWrites(t, nil, existing, true)
 
 	if len(ctrl.Actions) != 1 || ctrl.Actions[0].Reason != closeComment {
 		t.Fatalf("control did not flip: want the gone wording, got %+v", ctrl.Actions)
@@ -1145,17 +1140,8 @@ func TestWithheldUpdateIsDisclosed(t *testing.T) {
 	// Only the component set changes: this theme renders exactly as the tracked
 	// entry, so no update is pending under the same partial-run gate. Without
 	// this, an implementation printing the note unconditionally stays green.
-	ctrlStore := &fakeStore{entries: []backlogEntry{trackedPosture(41, true)}}
-
-	var ctrl bytes.Buffer
-
-	if err := reconcile([]theme{postureTheme("C-0016", "apps/Deployment/web")},
-		[]surface{surfacePosture}, false, nil, ctrlStore, &ctrl); err != nil {
-		t.Fatalf("control reconcile: %v", err)
-	}
-
-	if strings.Contains(ctrl.String(), "left UNCHANGED") {
-		t.Errorf("the note fired with nothing withheld: %q", ctrl.String())
+	if ctrl := reconcileUnchangedPosture(t); strings.Contains(ctrl, "left UNCHANGED") {
+		t.Errorf("the note fired with nothing withheld: %q", ctrl)
 	}
 }
 
@@ -1179,10 +1165,7 @@ func TestAcceptedCloseCarriesTheNotPlannedDisposition(t *testing.T) {
 	// CONTROL — a genuinely gone finding must keep the completed disposition,
 	// so the assertion above is attributable to acceptance rather than to a
 	// planner that marks every close not-planned.
-	ctrl, err := planWrites(nil, existing, []surface{surfacePosture}, true, nil)
-	if err != nil {
-		t.Fatalf("control planWrites: %v", err)
-	}
+	ctrl := planPostureWrites(t, nil, existing, true)
 
 	if len(ctrl.Actions) != 1 || ctrl.Actions[0].Disposition != dispositionCompleted {
 		t.Fatalf("control did not flip: got %+v", ctrl.Actions)

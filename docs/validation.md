@@ -233,9 +233,9 @@ jobs. Both guard jobs retain unconditional steps; required CI and production dep
 independent guard job runs the native gateway receiver proof alongside the complete Go regression job, retaining
 its original command, container controls and deadline. Eleven independent manifest regressions run in the
 read-only `validate-manifest-regressions` PR matrix with the same pinned tools and inputs, alongside manifest
-validation. Its `contracts` and `native` groups use two isolated runners with fail-fast disabled; setting
-`max-parallel` to one retains an equivalent serial diagnostic path. The rollout fixture's independent mutation
-families use two isolated workers, retaining all cases, assertions and deadlines; foreground cases and
+validation. Its `contracts`, `native-storage`, and `native-mail` groups use three isolated runners with fail-fast
+disabled. Setting `max-parallel` to one retains an equivalent serial diagnostic path. The rollout fixture's
+independent mutation families use two isolated workers, retaining all cases, assertions and deadlines. Foreground cases and
 shared-input changes wait for them. Required CI refuses an unsuccessful or unexpectedly skipped selected family.
 Run `bash scripts/tests/test-policy-ci-job.sh` for routing and result-boundary controls and `bash
 scripts/tests/test-fixture-workers.sh` for worker failure and completion controls; see the [partition

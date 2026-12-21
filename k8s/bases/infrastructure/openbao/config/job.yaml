@@ -1154,7 +1154,8 @@ spec:
               # policy that has moved out of this Job, by name, under both API
               # paths, each Kubernetes sign-in role that has moved, by name,
               # the Database secrets engine: its mount (and the mount's tune
-              # path), its connection and its static roles, each by path, and
+              # path), its connection and its static roles, each by path,
+              # the Flux SOPS trial's isolated Transit mount and canary key, and
               # the maintainer's sign-in through Dex: the `oidc` method, its
               # config and its `admin` role.
               # It is not granted `database/static-creds/...`, so it cannot
@@ -1476,6 +1477,18 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "sys/mounts/database/tune" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/mounts/flux-sops" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/mounts/flux-sops/tune" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "flux-sops/keys/canary" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "flux-sops/keys/canary/config" {
                 capabilities = ["create", "read", "update"]
               }
               path "database/config/umami-postgres" {
