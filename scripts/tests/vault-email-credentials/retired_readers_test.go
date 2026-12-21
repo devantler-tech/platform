@@ -102,14 +102,14 @@ func TestUnusedInfrastructureReadersStayRetired(t *testing.T) {
 		if found.policy == "vault-seed-write" {
 			// DNS is written by the operator. The old Git credential area has
 			// no writer. Neither belongs to the automated seed policy.
-			for _, key := range []string{
-				"secret/data/infrastructure/dns/cloudflare",
-				"secret/metadata/infrastructure/dns/cloudflare",
-				"secret/data/infrastructure/git/value",
-				"secret/metadata/infrastructure/git/value",
+			for _, prefix := range []string{
+				"secret/data/infrastructure/dns/",
+				"secret/metadata/infrastructure/dns/",
+				"secret/data/infrastructure/git/",
+				"secret/metadata/infrastructure/git/",
 			} {
-				if covers(strings.TrimPrefix(found.path, "/"), key) {
-					t.Errorf("the seed policy must not reach %s through %q", key, found.path)
+				if reachesUnder(found.path, prefix) {
+					t.Errorf("the seed policy must not reach %s through %q", prefix, found.path)
 				}
 			}
 		}
