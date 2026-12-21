@@ -1,14 +1,4 @@
 # Dex starts with its existing clients while the staged credential is absent.
-# The publication marker rolls Dex when the projection first arrives.
-- op: add
-  path: /spec/valuesFrom/-
-  value:
-    kind: Secret
-    name: dex-actual-budget-oidc-v1
-    valuesKey: publication
-    targetPath: podAnnotations.actual-budget-oidc-v1-published
-    literal: true
-    optional: true
 - op: add
   path: /spec/values/envVars/-
   value:

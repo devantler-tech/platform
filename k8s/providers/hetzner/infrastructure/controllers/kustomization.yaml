@@ -217,6 +217,23 @@ patches:
       kind: HelmRelease
       name: dex
       namespace: dex
+  # Append to the shared Dex values references. The marker rolls Dex when the projection arrives.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: dex
+      namespace: dex
+    patch: |-
+      - op: add
+        path: /spec/valuesFrom/-
+        value:
+          kind: Secret
+          name: dex-actual-budget-oidc-v1
+          valuesKey: publication
+          targetPath: podAnnotations.actual-budget-oidc-v1-published
+          literal: true
+          optional: true
   # Prod-only fail-closed WireGuard encryption (egress strict mode) — see file.
   - path: cilium/patches/enforce-wireguard-strict-mode.yaml
   # Require relay replicas to use separate nodes in prod; local retains soft spread.
