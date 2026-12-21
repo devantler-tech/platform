@@ -1,0 +1,18 @@
+[Unit]
+Description=Renew the enrolled Platform recovery caller's public certificate
+
+[Service]
+Type=oneshot
+User=platform-recovery-issuer
+Environment=SSH_AUTH_SOCK=/run/platform-recovery-issuer-custody/signing.sock
+RuntimeDirectory=platform-recovery-issuer
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStart=/bin/bash /opt/platform-recovery-issuer/issue-trigger-certificate.sh /etc/platform-recovery-issuer/ca.pub /etc/platform-recovery-issuer/caller.pub /etc/platform-recovery-issuer/enrollment.json /run/platform-recovery-issuer/trigger-cert.pub --publish-public
+TimeoutStartSec=20s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX

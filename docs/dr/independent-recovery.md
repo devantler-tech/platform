@@ -77,24 +77,29 @@ Install the kit's [client profile](examples/independent-recovery/agent-ssh.conf)
 on the authorized caller host as `/etc/platform-recovery-agent/ssh_config`.
 Set the approved private address and install the independently verified
 runner host public key under the `platform-recovery` alias in its dedicated
-`known_hosts` file. The caller host's machine credential service supplies
-the public key and current certificate, and exposes the dedicated signing
-socket to the execution identity. Scope that machine identity to this
-runner and principal. Keep the signer and profile under the caller host
-administrator's control. The agent has one command with the digest as
-its input.
+`known_hosts` file. Install the enrolled public key as `trigger.pub`. The caller host's
+machine credential service exposes the dedicated signing socket to the execution
+identity. Scope that machine identity to this runner and principal. Install
+[`request-recovery.sh`](examples/independent-recovery/request-recovery.sh) on
+the authorized Linux caller as `/opt/platform-recovery-agent/request-recovery.sh`.
+Give that identity a mode-`0700` tmpfs directory at `/run/platform-recovery-agent`.
+Under `/etc/platform-recovery-agent`, the caller administrator installs the exact
+private HTTPS certificate URL in `issuer-url` and its transport CA in
+`issuer-ca.pem`. The agent has one command with the digest as its input.
 
 ```sh
 printf '%s\n' "$GENERATION_SHA256" |
-  ssh -F /etc/platform-recovery-agent/ssh_config platform-recovery
+  bash /opt/platform-recovery-agent/request-recovery.sh
 ```
 
-The client requires the pinned host key and uses the dedicated signing
-socket. The runner requires an authorized certificate. The client disables
-interactive prompts, agent forwarding and connection reuse. An authentication
-or transport failure produces a nonzero exit. If it arrives without a runner
-receipt, replay the same digest when the route and credential service are
-available. [OpenSSH client options](https://man.openbsd.org/ssh_config)
+The caller fetches only the current public certificate into a per-request
+directory on tmpfs and removes it when the SSH request ends. The pinned HTTPS
+route supplies the certificate. The runner independently checks its signing CA,
+principal, validity and source address. The client uses its own signing socket
+and requires the runner's pinned host key. It disables interactive prompts, agent
+forwarding and connection reuse. Repeat the same digest after restoring the route
+or issuer if certificate retrieval or the SSH connection fails.
+[OpenSSH client options](https://man.openbsd.org/ssh_config)
 
 ### Issue the caller's short-lived certificate
 
@@ -125,14 +130,27 @@ bash docs/dr/examples/independent-recovery/issue-trigger-certificate.sh \
 
 The helper asks the issuer socket to sign a certificate for the trigger
 principal and the enrolled IPv4 `/32`. The certificate expires five minutes
-after issuance and allows 30 seconds of clock skew at the start. The
-authorized caller host service installs only the signed public certificate
-at the client profile's volatile `CertificateFile` path. Deliver the renewal
-through the approved host-to-host channel before the agent connects. The
-agent invokes the same digest-only command and obtains neither signing socket's
-private key. The issuer can renew the certificate under the approved
-enrollment without altering recovery-stage approvals.
+after issuance and allows 30 seconds of clock skew at the start. Use the paired
+[service](examples/independent-recovery/platform-recovery-issuer.service) and
+[timer](examples/independent-recovery/platform-recovery-issuer.timer) on the
+approved independent issuer host to refresh it every minute. Install the service
+under a dedicated `platform-recovery-issuer` account with only that account's
+custody socket at the configured path. Install the exact approved enrollment and
+both pinned public keys under `/etc/platform-recovery-issuer`. The service
+publishes one public file by atomic replacement and does its signing over the
+local Unix socket. Configure the approved private HTTPS service to serve only
+`/run/platform-recovery-issuer/trigger-cert.pub` at the caller's enrolled URL with
+`Cache-Control: no-store`. Grant it read access to that file and keep the signing
+socket outside its account. The caller needs connectivity to that endpoint and to
+the runner. Place the issuer and its private route where they survive the outages
+for which agent initiation is required. Renewal grants no recovery-stage approval.
+[systemd timer options](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html)
 [OpenSSH certificate options](https://man.openbsd.org/ssh-keygen#CERTIFICATES)
+
+If the private publication endpoint is unavailable, the approved issuer can use
+the manual issuance command above and deliver the public certificate through the
+existing approved channel. The caller uses the same SSH profile and supplies its
+tmpfs copy with `-o CertificateFile=/run/platform-recovery-agent/trigger-cert.pub`.
 
 ### Prepare the offline runner kit
 

@@ -88,13 +88,14 @@ done
 diff -qr --no-dereference -- "$host" "$temp/second-host"
 diff -qr --no-dereference -- "$destination/scripts" "$host/opt/platform-recovery/scripts"
 examples="$destination/docs/dr/examples/independent-recovery"
-[[ -f "$examples/issue-trigger-certificate.sh" &&
+[[ -f "$examples/issue-trigger-certificate.sh" && -f "$examples/request-recovery.sh" &&
+  -f "$examples/platform-recovery-issuer.service" && -f "$examples/platform-recovery-issuer.timer" &&
   ! -e "$host/etc/platform-recovery/issue-trigger-certificate.sh" &&
   ! -e "$host/opt/platform-recovery/scripts/issue-trigger-certificate.sh" ]]
 ssh -G -F "$examples/agent-ssh.conf" platform-recovery >"$temp/client"
 for option in 'hostname runner.invalid' 'hostkeyalias platform-recovery' \
   'userknownhostsfile /etc/platform-recovery-agent/known_hosts' 'identityfile /etc/platform-recovery-agent/trigger.pub' \
-  'identityagent /run/platform-recovery-agent/identity.sock' 'certificatefile /run/platform-recovery-agent/trigger-cert.pub' \
+  'identityagent /run/platform-recovery-agent/identity.sock' \
   'batchmode yes' 'identitiesonly yes' 'forwardagent no' 'clearallforwardings yes'; do
   grep -Fxq "$option" "$temp/client"
 done

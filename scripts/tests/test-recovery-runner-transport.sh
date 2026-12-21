@@ -28,13 +28,14 @@ if [[ "$wireguard" == yes ]]; then
   runner_namespace=(nsenter --net=/run/netns/runner)
   caller_namespace=(nsenter --net=/run/netns/caller)
 fi
-listener='' peer='' ssh_listener='' signer='' issuer_signer=''
+listener='' peer='' ssh_listener='' signer='' issuer_signer='' tls_listener=''
 cleanup() {
   if [[ -n "$peer" ]]; then kill "$peer" 2>/dev/null || true; fi
   if [[ -n "$listener" ]]; then kill "$listener" 2>/dev/null || true; fi
   if [[ -n "$ssh_listener" ]]; then kill "$ssh_listener" 2>/dev/null || true; fi
   if [[ -n "$signer" ]]; then kill "$signer" 2>/dev/null || true; fi
   if [[ -n "$issuer_signer" ]]; then kill "$issuer_signer" 2>/dev/null || true; fi
+  if [[ -n "$tls_listener" ]]; then kill "$tls_listener" 2>/dev/null || true; fi
   rm -rf -- "$fixture"
 }
 trap cleanup EXIT
@@ -78,6 +79,11 @@ issue_fixture_certificates() {
     fi
   done
   mv "$fixture/issued/candidate.pub" "$fixture/caller-cert.pub"
+  install -d -m 755 "$fixture/public"
+  result=$(SSH_AUTH_SOCK="$fixture/issuer.sock" bash "$helper" "$fixture/issuer.pub" "$fixture/caller.pub" \
+    "$fixture/enrollment.json" "$fixture/public/trigger-cert.pub" --publish-public)
+  [[ "$result" == 'RECOVERY_TRIGGER_CERT=ISSUED' &&
+    $(stat -c %a "$fixture/public/trigger-cert.pub") == 644 ]]
   kill "$issuer_signer"
   wait "$issuer_signer" 2>/dev/null || true
   issuer_signer=''
@@ -117,8 +123,7 @@ configure_ssh() {
     -e "s/^  User .*/  User $ssh_user/" \
     -e "s|/etc/platform-recovery-agent/known_hosts|$fixture/known_hosts|" \
     -e "s|/etc/platform-recovery-agent/trigger.pub|$fixture/caller.pub|" \
-    -e "s|/run/platform-recovery-agent/|$fixture/|" \
-    -e 's/trigger-cert.pub/caller-cert.pub/' "$examples/agent-ssh.conf" >"$fixture/ssh_config"
+    -e "s|/run/platform-recovery-agent/|$fixture/|" "$examples/agent-ssh.conf" >"$fixture/ssh_config"
 
   "${caller_namespace[@]}" /usr/bin/ssh-agent -D -a "$fixture/identity.sock" >"$fixture/signer.log" 2>&1 &
   signer=$!
@@ -133,10 +138,49 @@ configure_ssh() {
 ssh_refuses() {
   local code=0 before=absent after=absent
   if [[ -e "$fixture/provider-writes" ]]; then before=$(sha256sum "$fixture/provider-writes"); fi
-  timeout 10s "${caller_namespace[@]}" ssh -F "$fixture/ssh_config" "$@" platform-recovery \
+  timeout 10s "${caller_namespace[@]}" ssh -F "$fixture/ssh_config" -o "CertificateFile=$fixture/caller-cert.pub" "$@" platform-recovery \
     <"$fixture/request" >"$fixture/ssh.stdout" 2>"$fixture/ssh.stderr" || code=$?
   if [[ -e "$fixture/provider-writes" ]]; then after=$(sha256sum "$fixture/provider-writes"); fi
   [[ "$code" == 255 && ! -s "$fixture/ssh.stdout" && "$before" == "$after" ]]
+}
+
+exercise_certificate_fetch() {
+  local result expected='{"status":"target_staged","generation_sha256":"'"$generation"'"}'
+  local url=https://127.0.0.1:24443/trigger-cert.pub
+  mkdir "$fixture/caller-runtime" "$fixture/caller-config"
+  cp "$fixture/ssh_config" "$fixture/caller-config/ssh_config"
+  sed -e "s|^config=.*|config=$fixture/caller-config|" -e "s|^runtime=.*|runtime=$fixture/caller-runtime|" \
+    "$examples/request-recovery.sh" >"$fixture/request-recovery.sh"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=fixture \
+    -addext subjectAltName=IP:127.0.0.1 -keyout "$fixture/tls.key" \
+    -out "$fixture/tls.pem" >"$fixture/https.log" 2>&1
+  (
+    cd "$fixture/public"
+    exec "${caller_namespace[@]}" openssl s_server -accept 127.0.0.1:24443 -WWW -quiet \
+      -cert "$fixture/tls.pem" -key "$fixture/tls.key"
+  ) >>"$fixture/https.log" 2>&1 &
+  tls_listener=$!
+  for _ in {1..100}; do
+    if "${caller_namespace[@]}" "$netcat" -z -w 1 127.0.0.1 24443; then break; fi
+    sleep .05
+  done
+  printf '%s\n' "$url" >"$fixture/caller-config/issuer-url"
+  cp "$fixture/tls.pem" "$fixture/caller-config/issuer-ca.pem"
+  local -a caller=("${caller_namespace[@]}" /bin/bash "$fixture/request-recovery.sh")
+  [[ $("${caller[@]}" <"$fixture/request") == "$expected" ]]
+  [[ $("${caller[@]}" <"$fixture/request") == "$expected" ]]
+  mv "$fixture/caller-config/issuer-ca.pem" "$fixture/unused-ca.pem"
+  if result=$("${caller[@]}" <"$fixture/request"); then fail "$LINENO"; fi
+  [[ "$result" == '{"status":"refused","reason":"trigger_certificate_unavailable"}' ]]
+  mv "$fixture/unused-ca.pem" "$fixture/caller-config/issuer-ca.pem"
+  printf 'invalid certificate\n' >"$fixture/public/trigger-cert.pub"
+  if result=$("${caller[@]}" <"$fixture/request"); then fail "$LINENO"; fi
+  [[ "$result" == '{"status":"refused","reason":"trigger_certificate_unavailable"}' ]]
+  printf '%s\n' 'http://127.0.0.1:24443/trigger-cert.pub' >"$fixture/caller-config/issuer-url"
+  if result=$("${caller[@]}" <"$fixture/request"); then fail "$LINENO"; fi
+  [[ "$result" == '{"status":"refused","reason":"caller_configuration"}' &&
+    $(<"$fixture/provider-writes") == create && -z $(ls -A "$fixture/caller-runtime") ]]
+  printf 'The caller fetched a public certificate over private TLS, then replayed one digest without another write.\n'
 }
 
 mkdir -- "$fixture/install" "$fixture/install/scripts" "$fixture/config"
@@ -230,7 +274,7 @@ if [[ "$wireguard" == yes ]]; then
   grep -Fq 'administratively prohibited' "$fixture/ssh.stderr"
   if ip netns exec target "$netcat" -z -w 2 10.76.0.1 2222 ||
     ip netns exec caller "$netcat" -z -w 2 198.51.100.1 2222; then fail "$LINENO"; fi
-  relay=("${caller_namespace[@]}" ssh -F "$fixture/ssh_config" platform-recovery)
+  relay=("${caller_namespace[@]}" ssh -F "$fixture/ssh_config" -o "CertificateFile=$fixture/caller-cert.pub" platform-recovery)
   disconnect=("${relay[@]}")
 fi
 request() { timeout 10s "${relay[@]}" <"$fixture/request"; }
@@ -258,6 +302,11 @@ wait_for -f "$fixture/completed"
 flock -w 5 "$fixture/worker.lock" true
 [[ $(request) == '{"status":"target_staged","generation_sha256":"'"$generation"'"}' ]]
 [[ $(<"$fixture/provider-writes") == create ]]
+
+if [[ "$wireguard" == yes ]]; then
+  stage=certificate_fetch
+  exercise_certificate_fetch
+fi
 
 stage=review_receipt
 for reason in flux_operator_rollout flux_controller_readiness; do

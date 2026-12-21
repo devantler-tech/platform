@@ -10,13 +10,17 @@ refuse() {
   exit 1
 }
 
-[[ $# == 4 ]] || refuse usage
+[[ $# == 4 || ( $# == 5 && "$5" == --publish-public ) ]] || refuse usage
 issuer=$1 caller=$2 enrollment=$3 output=$4
+directory_mode=700 certificate_mode=600
+if (( $# == 5 )); then
+  directory_mode=755 certificate_mode=644
+fi
 [[ -S "${SSH_AUTH_SOCK:-}" ]] || refuse signer
 [[ "$output" == /* && "${output##*/}" != '' && ! -L "$output" ]] || refuse destination
 directory=${output%/*}
 [[ -d "$directory" && ! -L "$directory" && -O "$directory" &&
-  $(stat -c %a -- "$directory") == 700 && (! -e "$output" || -f "$output") ]] || refuse destination
+  $(stat -c %a -- "$directory") == "$directory_mode" && (! -e "$output" || -f "$output") ]] || refuse destination
 [[ $(stat -f -c %T -- "$directory" 2>/dev/null) == tmpfs ]] || refuse destination
 
 [[ -f "$enrollment" && ! -L "$enrollment" ]] || refuse enrollment
@@ -51,5 +55,6 @@ key_id=platform-recovery-trigger-$(date -u +%Y%m%dT%H%M%SZ)
 ssh-keygen -q -U -s "$staging/issuer.pub" -I "$key_id" -n platform-recovery-trigger \
   -V '-30s:+5m' -O clear -O "source-address=$approved_ipv4/32" "$staging/caller.pub" \
   </dev/null >/dev/null 2>&1 || refuse signing
+chmod "$certificate_mode" -- "$staging/caller-cert.pub" || refuse destination
 mv -fT -- "$staging/caller-cert.pub" "$output" || refuse destination
 printf 'RECOVERY_TRIGGER_CERT=ISSUED\n'
