@@ -4,7 +4,7 @@ metadata:
   name: fleetdm-mysql-client-seed
   namespace: fleetdm
 spec:
-  schedule: "*/15 * * * *"
+  schedule: "*/5 * * * *"
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 120
@@ -105,7 +105,7 @@ spec:
                       expirationSeconds: 600
             - name: application-password
               secret:
-                secretName: mysql
+                secretName: fleetdm-mysql-client-seed-source
                 optional: true
                 defaultMode: 0440
                 items:

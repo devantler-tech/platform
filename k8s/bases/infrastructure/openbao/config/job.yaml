@@ -987,6 +987,12 @@ spec:
               # Dex grants, is a Crossplane Policy now
               # (providers/hetzner/apps/openbao/, monorepo#5328).
 
+              bao policy write fleetdm-mysql-client-seed - <<'POLICY'
+              path "secret/data/apps/fleetdm/mysql-client" {
+                capabilities = ["create", "read"]
+              }
+              POLICY
+
               bao policy write vault-seed-write - <<'POLICY'
               # Write access for seeding vault from PushSecrets.
               # Paths must be at least as specific as the read-only policies
@@ -1009,8 +1015,17 @@ spec:
               path "secret/data/infrastructure/velero/repository" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/data/apps/fleetdm/*" {
+              path "secret/data/apps/fleetdm/mysql" {
                 capabilities = ["create", "update", "read"]
+              }
+              path "secret/data/apps/fleetdm/redis" {
+                capabilities = ["create", "update", "read"]
+              }
+              path "secret/data/apps/fleetdm/server" {
+                capabilities = ["create", "update", "read"]
+              }
+              path "secret/data/apps/fleetdm/mysql-client" {
+                capabilities = ["read"]
               }
               path "secret/data/apps/wedding-app/*" {
                 capabilities = ["create", "update", "read"]
@@ -1085,7 +1100,13 @@ spec:
               path "secret/metadata/infrastructure/velero/repository" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/metadata/apps/fleetdm/*" {
+              path "secret/metadata/apps/fleetdm/mysql" {
+                capabilities = ["create", "update", "read"]
+              }
+              path "secret/metadata/apps/fleetdm/redis" {
+                capabilities = ["create", "update", "read"]
+              }
+              path "secret/metadata/apps/fleetdm/server" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/wedding-app/*" {
@@ -1242,12 +1263,6 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/app-fleetdm-readonly" {
-                capabilities = ["create", "read", "update"]
-              }
-              path "sys/policy/fleetdm-mysql-client-seed" {
-                capabilities = ["create", "read", "update"]
-              }
-              path "sys/policies/acl/fleetdm-mysql-client-seed" {
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policy/app-kagent-readonly" {
@@ -1469,9 +1484,6 @@ spec:
               path "auth/kubernetes/role/unifi" {
                 capabilities = ["create", "read", "update"]
               }
-              path "auth/kubernetes/role/fleetdm-mysql-client-seed" {
-                capabilities = ["create", "read", "update"]
-              }
               path "auth/kubernetes/role/wedding-app" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1541,6 +1553,19 @@ spec:
                 bound_service_account_namespaces=arc-runners \
                 policies=infra-arc-app-readonly \
                 ttl=1h
+
+              # Fleet waits in infrastructure, before the Crossplane application roles.
+              bao write auth/kubernetes/role/fleetdm-mysql-client-seed - <<'FLEET_MYSQL_SEED_ROLE'
+              {
+                "audience": "vault",
+                "bound_service_account_names": ["fleetdm-mysql-client-seed"],
+                "bound_service_account_namespaces": ["fleetdm"],
+                "token_policies": ["fleetdm-mysql-client-seed"],
+                "token_no_default_policy": true,
+                "token_ttl": 120,
+                "token_max_ttl": 120
+              }
+              FLEET_MYSQL_SEED_ROLE
 
               # The token role Crossplane's token is minted from. Its tokens are
               # orphans, so they outlive the short login that asks for them;
