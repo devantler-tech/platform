@@ -54,17 +54,15 @@ func main() {
 }
 
 func run(ctx context.Context, config relayConfig, client *http.Client, getenv func(string) string) (string, error) {
-	switch getenv("SES_RELAY_ROTATION_MODE") {
+	mode := getenv("SES_RELAY_ROTATION_MODE")
+	switch mode {
 	case "", "preflight":
 		if err := preflight(ctx, config, client); err != nil {
 			return "", err
 		}
 		return "Relay preflight passed. The current relay key is active and one replacement slot is free.", nil
-	case "stage":
-		if err := stageReplacement(ctx, config, client, getenv); err != nil {
-			return "", err
-		}
-		return "The replacement is staged and both relay keys are active.", nil
+	case "stage", "probe":
+		return runStagedRotation(ctx, config, client, getenv, mode)
 	default:
 		return "", errors.New("unknown relay rotation mode")
 	}

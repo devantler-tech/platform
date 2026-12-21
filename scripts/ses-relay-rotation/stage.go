@@ -13,15 +13,24 @@ import (
 const (
 	issuingKey = "issuing"
 	stagedKey  = "staged"
+	probedKey  = "probed"
 )
 
 type relayCandidate struct {
-	Phase       string `json:"phase"`
-	Region      string `json:"region"`
-	User        string `json:"iamUser"`
-	Predecessor string `json:"predecessor"`
-	Username    string `json:"username,omitempty"`
-	Password    string `json:"password,omitempty"`
+	Phase       string           `json:"phase"`
+	Region      string           `json:"region"`
+	User        string           `json:"iamUser"`
+	Predecessor string           `json:"predecessor"`
+	Username    string           `json:"username,omitempty"`
+	Password    string           `json:"password,omitempty"`
+	SMTP        smtpProbeReceipt `json:"smtp,omitzero"`
+}
+
+func (c relayCandidate) matches(user, region, predecessor string) bool {
+	validPhase := (c.Phase == stagedKey && c.SMTP == (smtpProbeReceipt{})) ||
+		(c.Phase == probedKey && c.SMTP.valid(c.SMTP.Sender))
+	return validPhase && c.User == user && c.Region == region &&
+		c.Predecessor == predecessor && c.Username != "" && c.Username != predecessor && c.Password != ""
 }
 
 type relayCandidateJournal interface {
@@ -34,24 +43,33 @@ type relayKeyIssuer interface {
 	CreateAccessKey(context.Context, *iam.CreateAccessKeyInput, ...func(*iam.Options)) (*iam.CreateAccessKeyOutput, error)
 }
 
-func stageReplacement(ctx context.Context, config relayConfig, client *http.Client, getenv func(string) string) error {
+func runStagedRotation(ctx context.Context, config relayConfig, client *http.Client, getenv func(string) string, mode string) (string, error) {
 	predecessor, err := config.currentKeyID()
 	if err != nil {
-		return err
+		return "", err
 	}
 	baoTokenFile := getenv("BAO_K8S_TOKEN_FILE")
 	if baoTokenFile == config.tokenFile {
-		return errors.New("relay staging requires a separate OpenBao token projection")
+		return "", errors.New("relay rotation requires a separate OpenBao token projection")
 	}
 	journal, err := openJournal(ctx, client, getenv("BAO_ADDR"), getenv("BAO_ROLE"), baoTokenFile)
 	if err != nil {
-		return err
+		return "", err
 	}
 	keys, err := verifiedIAM(ctx, config, client)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return stage(ctx, keys, journal, config.iamUser, config.region, predecessor)
+	if mode == "probe" {
+		if err := probe(ctx, keys, journal, config, predecessor, getenv("SES_RELAY_PROBE_SENDER"), sendProbe); err != nil {
+			return "", err
+		}
+		return "The staged credential has an SES SMTP acceptance receipt.", nil
+	}
+	if err := stage(ctx, keys, journal, config.iamUser, config.region, predecessor); err != nil {
+		return "", err
+	}
+	return "The replacement is staged and both relay keys are active.", nil
 }
 
 func stage(ctx context.Context, keys relayKeyIssuer, journal relayCandidateJournal, user, region, predecessor string) error {
@@ -60,9 +78,7 @@ func stage(ctx context.Context, keys relayKeyIssuer, journal relayCandidateJourn
 		return err
 	}
 	if version > 0 {
-		if candidate.Phase != stagedKey || candidate.User != user || candidate.Region != region ||
-			candidate.Predecessor != predecessor || candidate.Username == "" ||
-			candidate.Username == predecessor || candidate.Password == "" {
+		if !candidate.matches(user, region, predecessor) {
 			return errors.New("relay issuance is incomplete or bound to other input; reconciliation is required")
 		}
 		return verifyOverlap(ctx, keys, candidate)
