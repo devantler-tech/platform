@@ -400,6 +400,17 @@ The receipt stays in the memory-backed staging directory for the protected
 custody handoff. A failed stage leaves normal mail startup and the prior
 credential available.
 
+Render the staging or retirement Job with
+`scripts/render-agent-mail-rotation-job.sh` from the approved pre-maintenance
+StatefulSet snapshot. The protected caller verifies the exact signed serving
+image, fences the serving workload, verifies exclusive custody of the bound
+claim, and checks that the rotation network policy is active before launching
+one Job. Create its immutable input Secret with the name of the Job. Staging
+uses the approved request and makes its receipt available after a verified
+bootstrap shutdown. Retirement uses the verified promotion ticket and fails
+the Job if bootstrap cannot confirm retirement. Remove the maintenance Job and
+confirm that the store is released before resuming the serving workload.
+
 ## Drift check
 
 `private-mail-bootstrap check --api-key --url http://<host>:8080` reads the serving
