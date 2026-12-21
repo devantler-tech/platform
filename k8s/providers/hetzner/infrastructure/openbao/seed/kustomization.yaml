@@ -8,3 +8,6 @@ resources:
   - password-business-site-preview-db-web.yaml
   - external-secret-generated-business-site-preview-db-web.yaml
   - push-secret-business-site-preview-db-web.yaml
+  - password-openbao-oidc-admin-v1.yaml
+  - external-secret-generated-openbao-oidc-admin-v1.yaml
+  - push-secret-openbao-oidc-admin-v1.yaml
