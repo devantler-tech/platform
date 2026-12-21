@@ -49,10 +49,9 @@ case "${LONGHORN_V2_OPERATION:-}" in
       refuse 'the exact streaming recovery binding and worker are required'
     ;;
   retire-unstarted-v2-database-stream)
-    uid_re='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
     [[ "${LONGHORN_V2_DATABASE:-}" =~ ^(substrate-db|kagent-db)$ &&
-      "${LONGHORN_V2_CONFIRM:-}" =~ ^retire-unstarted-v2-database-stream:${LONGHORN_V2_DATABASE}:[1-9][0-9]{0,18}:[a-f0-9]{40}:${uid_re}$ ]] ||
-      refuse 'the exact unstarted streaming recovery journal is required'
+      "${LONGHORN_V2_CONFIRM:-}" =~ ^retire-unstarted-v2-database-stream:${LONGHORN_V2_DATABASE}:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]] ||
+      refuse 'the exact unstarted streaming recovery journal digest is required'
     ;;
   observe-rustfs-v2)
     [[ -z "${LONGHORN_V2_NODE:-}" && -z "${LONGHORN_V2_DATABASE:-}" &&
