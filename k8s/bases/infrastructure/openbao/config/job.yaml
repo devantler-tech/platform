@@ -997,9 +997,6 @@ spec:
               path "secret/data/infrastructure/dns/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/data/infrastructure/hcloud/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/data/infrastructure/oidc/*" {
                 capabilities = ["create", "update", "read"]
               }
@@ -1021,15 +1018,9 @@ spec:
               path "secret/data/apps/umami/*" {
                 capabilities = ["create", "update", "read"]
               }
-              # ZITADEL's master key and the portal's Dex client secret, each
-              # seeded by a create-only PushSecret (vault-seed), and the
-              # customer Dex's ZITADEL client, which the customer-identity
-              # setup CronJob issues and a PushSecret copies here. Exact keys
-              # only.
+              # ZITADEL's master key and the portal's Dex client secret are
+              # seeded by create-only PushSecrets. Grant only their exact keys.
               path "secret/data/apps/customer-identity/zitadel" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/apps/customer-identity/dex-zitadel-client" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/data/apps/customer-identity/portal-client" {
@@ -1085,9 +1076,6 @@ spec:
               path "secret/metadata/infrastructure/dns/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/metadata/infrastructure/hcloud/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/metadata/infrastructure/oidc/*" {
                 capabilities = ["create", "update", "read"]
               }
@@ -1107,9 +1095,6 @@ spec:
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/customer-identity/zitadel" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/customer-identity/dex-zitadel-client" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/customer-identity/portal-client" {
@@ -1149,6 +1134,10 @@ spec:
                 capabilities = ["create", "update", "read"]
               }
               POLICY
+
+              # Retire the unused Dex mirror after removing the writer's
+              # access. The customer-identity setup Job owns the live credential.
+              bao kv delete -mount=secret apps/customer-identity/dex-zitadel-client
 
               # Crossplane's access to OpenBao (platform#7304). This is the one
               # bootstrap step Crossplane cannot do itself: upbound-provider-vault
@@ -1612,5 +1601,8 @@ spec:
               # Its mount, the connection to Umami's PostgreSQL and the static
               # roles that rotate Umami's logins are Crossplane managed resources
               # now (providers/hetzner/apps/openbao/, monorepo#5328).
+
+              # Retire the unused Hetzner mirror after removing the seed grant.
+              bao kv delete -mount=secret infrastructure/hcloud/token
 
               echo "Vault configuration complete."
