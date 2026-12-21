@@ -17,6 +17,11 @@
 # preserve the scheduler contract and run with the shared role tooling.
 # Coding CLIs stay at their pinned versions.
 
+# The Claude Code release the Claude harness installs. kagent's Claude adapter
+# refuses to start unless Claude Code reports the release it was built for, so
+# the adapter build and the install below both read this one value.
+ARG CLAUDE_CODE_VERSION=2.1.290
+
 # kubectl, from the image the platform's own jobs and the cluster-reader proxy
 # run, pinned by digest.
 FROM docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa AS kubectl
@@ -65,7 +70,14 @@ WORKDIR /upstream/go
 
 FROM kagent-source AS native-claude
 COPY scheduled-invocation.patch /tmp/scheduled-invocation.patch
+# Upstream pins the adapter to the Claude Code its own image ships (2.1.285)
+# and exits at start on any other. That release cannot serve the lane's model,
+# so the pin moves to the release this image installs. The telemetry gate the
+# pin guards only delays a prompt and sends it anyway when it times out.
+ARG CLAUDE_CODE_VERSION
 RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/scheduled-invocation.patch && \
+    sed -i "s/PinnedClaudeVersion *= \"2\\.1\\.285\"/PinnedClaudeVersion = \"${CLAUDE_CODE_VERSION}\"/" harness/claude/config/config.go && \
+    grep -q "PinnedClaudeVersion = \"${CLAUDE_CODE_VERSION}\"" harness/claude/config/config.go && \
     CGO_ENABLED=0 go build -trimpath -o /kagent-claude ./harness/claude/cmd
 
 FROM kagent-source AS native-codex
@@ -199,7 +211,7 @@ COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/
 # is required", so every run fell to the fallback model. This is the first
 # release that serves the lane's model, from the place the base image takes
 # its own, and checked against the release's published checksum.
-ARG CLAUDE_CODE_VERSION=2.1.290
+ARG CLAUDE_CODE_VERSION
 ARG CLAUDE_CODE_AMD64_SHA256=b969a855d7da25b483c0962eac5c758b0044a153045ab834dda79ba2f040f397
 ARG CLAUDE_CODE_ARM64_SHA256=38493501b8d1d8d75a921734487c192557bc189f12becc31133c56f7f48f908b
 ARG TARGETARCH
