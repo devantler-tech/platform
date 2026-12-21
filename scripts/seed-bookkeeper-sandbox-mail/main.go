@@ -77,8 +77,7 @@ func publish(ctx context.Context, runID, since string) error {
 	if err != nil {
 		return err
 	}
-	var serving corev1.Pod
-	if err := kubeJSON(ctx, nil, &serving, "get", "pod", mailPod, "-o", "json"); err != nil || !enrollmentReady(&serving) {
+	if !verifyEnrollment(ctx) {
 		return errors.New("the running mail initializer has not confirmed the sandbox enrollment")
 	}
 	manifest, err := json.Marshal(cmd)
@@ -112,20 +111,53 @@ func publisherJob(runID, since string) (*batchv1.Job, error) {
 	return &job, nil
 }
 
-func enrollmentReady(pod *corev1.Pod) bool {
+func verifyEnrollment(ctx context.Context) bool {
+	var before corev1.Pod
+	if err := kubeJSON(ctx, nil, &before, "get", "pod", mailPod, "-o", "json"); err != nil {
+		return false
+	}
+	initializer := enrollmentInitializer(&before)
+	if initializer == "" {
+		return false
+	}
+	// Mail can serve even when this optional enrollment fails. Read only the
+	// current initializer's verdict and confirm its identity did not change.
+	log, err := kubeOutput(ctx, nil, "logs", mailPod, "--container=configure", "--tail=20", "--limit-bytes=4096")
+	if err != nil || !stagedEnrollment(log) {
+		return false
+	}
+	var after corev1.Pod
+	return kubeJSON(ctx, nil, &after, "get", "pod", mailPod, "-o", "json") == nil &&
+		after.UID == before.UID && enrollmentInitializer(&after) == initializer
+}
+
+func stagedEnrollment(log []byte) bool {
+	staged := false
+	for line := range bytes.Lines(log) {
+		verdict, ok := bytes.CutPrefix(line, []byte("BOOKKEEPER_SANDBOX_ENROLLMENT="))
+		if !ok {
+			continue
+		}
+		if staged || !bytes.Equal(verdict, []byte("STAGED\n")) {
+			return false
+		}
+		staged = true
+	}
+	return staged
+}
+
+func enrollmentInitializer(pod *corev1.Pod) string {
 	owner := metav1.GetControllerOf(pod)
 	if pod.Name != mailPod || pod.Namespace != namespace || pod.UID == "" || pod.DeletionTimestamp != nil ||
 		owner == nil || owner.APIVersion != "apps/v1" || owner.Kind != "StatefulSet" || owner.Name != namespace {
-		return false
+		return ""
 	}
 	if !slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool {
 		return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
-	}) || !slices.ContainsFunc(pod.Status.InitContainerStatuses, func(s corev1.ContainerStatus) bool {
-		return s.Name == "configure" && s.State.Terminated != nil && s.State.Terminated.ExitCode == 0
 	}) {
-		return false
+		return ""
 	}
-	return slices.ContainsFunc(pod.Spec.InitContainers, func(c corev1.Container) bool {
+	if !slices.ContainsFunc(pod.Spec.InitContainers, func(c corev1.Container) bool {
 		return c.Name == "configure" &&
 			enrollmentFlag(c.Args, "bookkeeper-sandbox-mailbox", "") &&
 			enrollmentFlag(c.Args, "bookkeeper-sandbox-enrollment-dir", "="+enrollmentDir) &&
@@ -136,7 +168,15 @@ func enrollmentReady(pod *corev1.Pod) bool {
 							!v.PersistentVolumeClaim.ReadOnly && v.PersistentVolumeClaim.ClaimName == storeClaim
 					})
 			})
-	})
+	}) {
+		return ""
+	}
+	for _, status := range pod.Status.InitContainerStatuses {
+		if status.Name == "configure" && status.State.Terminated != nil && status.State.Terminated.ExitCode == 0 {
+			return status.ContainerID
+		}
+	}
+	return ""
 }
 
 func enrollmentFlag(args []string, name, suffix string) bool {
@@ -187,15 +227,19 @@ func jobHasCondition(job *batchv1.Job, expected batchv1.JobConditionType) bool {
 }
 
 func kubeJSON(ctx context.Context, in []byte, out any, args ...string) error {
+	response, err := kubeOutput(ctx, in, args...)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(response, out)
+}
+
+func kubeOutput(ctx context.Context, in []byte, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "kubectl", append([]string{"--context=admin@prod", "--namespace=" + namespace, "--request-timeout=15s"}, args...)...)
 	if in != nil {
 		command.Stdin = bytes.NewReader(in)
 	}
-	response, err := command.Output()
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(response, out)
+	return command.Output()
 }
