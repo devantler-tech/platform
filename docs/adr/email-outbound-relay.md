@@ -9,8 +9,8 @@ Company Email first planned direct delivery from the cluster (#5481). That needs
 a stable sending address with matching reverse DNS, routed only for the Email
 server. On 2026-11-13 the maintainer switched to a hosted relay: *"Let's switch
 to a relay, but do a quick research to find the cheapest option that support my
-business. We should be able to change to a more advancced and expensive option
-later given it is just a relay, but no need to overcomplicatd things from the
+business. We should be able to change to a more [advanced] and expensive option
+later given it is just a relay, but no need to [overcomplicate] things from the
 start"*. No dedicated address is bought. Inbound mail, migration and recovery
 are unchanged.
 
