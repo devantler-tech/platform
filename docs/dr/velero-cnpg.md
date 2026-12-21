@@ -138,13 +138,6 @@ using its existing shared credential and a run-owned copy of only the dedicated
 keys. It can be rerun after a rotation without restoring shared tenant access.
 Wedding recovery uses the dedicated bucket. The predecessor catalogue was
 removed from the shared bucket on 26 October 2026 (#4481).
-Dispatch `Verify Wedding Shared Backup Coverage` on `main` with
-`confirm=verify-wedding-shared-backup-coverage`. The workflow lists the retired
-prefix using the shared credential in `umami` and reports `EMPTY` after a
-complete listing with zero objects. If objects reappear, a second pod in
-`wedding-app` lists the dedicated catalogue. The read-only comparison reports
-`COVERED` only when each shared object matches the dedicated copy or was
-provably removed there by the 30-day retention.
 `Verify Wedding Backup Cutover`
 is a main-only, protected production dispatch: confirm
 `verify-wedding-backup-cutover` to request a fresh online primary backup. It
@@ -163,7 +156,8 @@ listed zero shared objects. Existing Umami, Coroot and Velero backup records
 remained present, and all three consumers completed a fresh backup before the
 run succeeded. Independent readback found neither run-owned proof Pod nor
 ConfigMap in either namespace. The completed deletion workflow has been retired.
-Use **Verify Wedding Shared Backup Coverage** to confirm the prefix is still empty.
+The [independent verification](https://github.com/devantler-tech/platform/actions/runs/40358081478)
+reported the retired prefix empty.
 
 ## Velero
 
