@@ -46,13 +46,16 @@ func TestHistoricalRootDigestRequiresExactIndependentFileEvidence(t *testing.T) 
 		archiveTail []byte
 		changeMeta  bool
 		wrongSize   bool
+		stage       bool
 		held        bool
 	}{
 		{name: "stable", member: image},
+		{name: "stable staged stream", member: image, stage: true},
 		{name: "wrong member", member: "different.img", held: true},
 		{name: "extra member", member: image, extraMember: true, held: true},
 		{name: "trailing archive data", member: image, archiveTail: []byte{1}, held: true},
 		{name: "changed metadata", member: image, changeMeta: true, held: true},
+		{name: "staged stream with changed metadata", member: image, changeMeta: true, stage: true, held: true},
 		{name: "symlink", member: image, symlink: true, held: true},
 		{name: "wrong native size", member: image, wrongSize: true, held: true},
 	} {
@@ -126,7 +129,17 @@ func TestHistoricalRootDigestRequiresExactIndependentFileEvidence(t *testing.T) 
 				return &dataStream{items: []*common.Data{{Bytes: body[:8]}, {Bytes: body[8:]}}, err: io.EOF}, nil
 			}}
 			native := Native{API: api, Target: "10.0.0.4"}
-			got, err := native.historicalRootDigest(context.Background(), root, int64(len(content)))
+			var stage bytes.Buffer
+			var got string
+			var err error
+			if trial.stage {
+				got, err = native.readHistoricalRoot(context.Background(), root, int64(len(content)), &stage)
+				if !bytes.Equal(stage.Bytes(), content) {
+					t.Fatal("staging did not receive the exact logical image")
+				}
+			} else {
+				got, err = native.historicalRootDigest(context.Background(), root, int64(len(content)))
+			}
 			sum := sha256.Sum256(content)
 			if trial.held {
 				if err == nil || got != "" {

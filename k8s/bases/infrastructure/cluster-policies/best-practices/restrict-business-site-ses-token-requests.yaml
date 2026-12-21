@@ -1,0 +1,28 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: restrict-business-site-ses-token-requests
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - operations: [CREATE]
+        apiGroups: [""]
+        apiVersions: [v1]
+        resources: [serviceaccounts/token]
+        scope: Namespaced
+  matchConditions:
+    - name: business-site-ses-identity
+      expression: >
+        request.namespace == 'business-site' && request.name == 'business-site-ses'
+  validations:
+    - expression: >
+        request.userInfo.username.startsWith('system:node:') &&
+        'system:nodes' in request.userInfo.groups &&
+        has(object.spec.boundObjectRef) &&
+        object.spec.boundObjectRef.apiVersion == 'v1' &&
+        object.spec.boundObjectRef.kind == 'Pod' &&
+        size(object.spec.boundObjectRef.name) > 0 &&
+        size(object.spec.boundObjectRef.uid) > 0 &&
+        object.spec.audiences == ['sts.amazonaws.com']
+      message: Only kubelets may request Pod-bound STS tokens for the business site mail identity.

@@ -1,0 +1,29 @@
+# shellcheck shell=bash
+
+rehearsal_issuer_run_state() {
+  local id=$1 head=$2 response=$3 repo=$4 repo_id=$5 path=$6
+  [[ ${#response} -le 1048576 ]] || return 1
+  jq -er --arg repo "$repo" --argjson repo_id "$repo_id" --arg path "$path" --arg id "$id" --arg head "$head" '
+    select((.id|tostring) == $id and .repository.full_name == $repo and .repository.id == $repo_id and
+      .head_repository.full_name == $repo and .head_repository.id == $repo_id and .head_branch == "main" and
+      .path == $path and .event == "workflow_dispatch" and .run_attempt == 1 and
+      .actor.type == "Bot" and ((.actor.login == "botantler-1[bot]" and .actor.id == 185060876) or
+        (.actor.login == "botantler-2[bot]" and .actor.id == 296234498)) and
+      (.head_sha|test("\\A[a-f0-9]{40}\\z")) and ($head == "" or .head_sha == $head)) |
+    [.status,.head_sha,(.conclusion // "-")] | @tsv
+  ' <<<"$response"
+}
+
+rehearsal_session_recipient() {
+  local identity=$1 recipient
+  age-keygen -pq=false -o "$identity" 2>/dev/null &&
+    recipient=$(age-keygen -y "$identity" 2>/dev/null) &&
+    [[ $recipient =~ ^age1[a-z0-9]{58}$ ]] &&
+    printf '%s\n' "$recipient"
+}
+
+rehearsal_dispatch_session_issuer() {
+  local repo=$1 workflow=$2 run=$3
+  github --method POST "repos/$repo/actions/workflows/$workflow/dispatches" -f ref=main -f "inputs[platform_run]=$run" |
+    jq -er '.workflow_run_id | tostring | select(test("^[1-9][0-9]{6,15}$"))'
+}
