@@ -1,0 +1,177 @@
+---
+name: Publish SES Relay Preflight Image
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/publish-ses-relay-preflight.yaml
+      - .github/scripts/setup-supply-chain-tools.sh
+      - scripts/ses-relay-preflight-image/**
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type qualify-ses-relay-preflight to publish the fixed read-only image
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/devantler-tech/platform-ses-relay-preflight
+  # The exact reviewed head of #8196 contains preflight only. It has no issuance
+  # or handoff commands, and its image is built separately from the publisher.
+  SOURCE_SHA: 2f8c3ef18711c2c52b7678abed6e8babda7dc681
+  IMAGE_TAG: qualify-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  verify:
+    name: Verify the read-only qualification image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    outputs:
+      archive_sha: ${{ steps.build.outputs.archive_sha }}
+      image_id: ${{ steps.build.outputs.image_id }}
+      artifact_name: ${{ steps.build.outputs.artifact_name }}
+    steps:
+      - name: Confirm protected qualification dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == 'refs/heads/main' && "$GITHUB_REPOSITORY" == 'devantler-tech/platform' ]]
+          [[ "$CONFIRM" == 'qualify-ses-relay-preflight' ]]
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - name: Check out image assembly
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: image-build
+          persist-credentials: false
+      - name: Check out the exact reviewed preflight
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: devantler-tech/platform
+          ref: ${{ env.SOURCE_SHA }}
+          path: preflight-source
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: preflight-source/go.mod
+          cache: false
+      - name: Set up BuildKit
+        uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
+      - name: Test the preflight
+        env:
+          GOWORK: "off"
+          GOENV: "off"
+          GOTOOLCHAIN: local
+        run: |
+          go -C preflight-source test -mod=readonly -race -count=1 -timeout=90s ./scripts/ses-relay-rotation
+          go -C preflight-source vet -mod=readonly ./scripts/ses-relay-rotation
+      - name: Build and verify the image
+        id: build
+        run: |
+          set -euo pipefail
+          stage="${RUNNER_TEMP}/ses-relay-preflight"
+          archive="${RUNNER_TEMP}/ses-relay-preflight.tar"
+          image_ref="${IMAGE}:${IMAGE_TAG}"
+          bash image-build/scripts/ses-relay-preflight-image/stage.sh "$PWD/preflight-source" "$SOURCE_SHA" "$stage"
+          docker buildx build --platform linux/amd64 --load -t "$image_ref" \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/devantler-tech/platform" \
+            --label "org.opencontainers.image.revision=${SOURCE_SHA}" "$stage"
+          docker image inspect "$image_ref" |
+            jq -e 'length == 1 and (.[0] | .Os == "linux" and .Architecture == "amd64" and
+              .Config.User == "65532:65532" and .Config.Entrypoint == ["/usr/local/bin/ses-relay-preflight"])' >/dev/null
+          status=0
+          output="$(docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges "$image_ref" 2>&1)" || status=$?
+          [[ "$status" == 1 && "$output" == *'relay preflight requires a region, token file, IAM user and current key ID file'* ]]
+          docker save -o "$archive" "$image_ref"
+          {
+            printf 'archive_sha=%s\n' "$(sha256sum "$archive" | cut -d' ' -f1)"
+            printf 'image_id=%s\n' "$(docker image inspect --format '{{.Id}}' "$image_ref")"
+            printf 'artifact_name=ses-relay-preflight-%s-%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          } >> "$GITHUB_OUTPUT"
+      - name: Retain the verified image for this dispatch
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'devantler-tech/platform'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.build.outputs.artifact_name }}
+          path: ${{ runner.temp }}/ses-relay-preflight.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    name: Publish and sign the verified qualification image
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'devantler-tech/platform' && inputs.confirm == 'qualify-ses-relay-preflight'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      packages: write # Publish the verified image and its attestation to GHCR.
+      id-token: write # Sign with this protected workflow's identity.
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - name: Check out protected publisher helpers
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download this dispatch's verified image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.verify.outputs.artifact_name }}
+          path: ${{ runner.temp }}/ses-relay-preflight-verified
+      - name: Verify the image archive and source identity
+        env:
+          ARCHIVE_SHA: ${{ needs.verify.outputs.archive_sha }}
+          IMAGE_ID: ${{ needs.verify.outputs.image_id }}
+        run: |
+          set -euo pipefail
+          archive="${RUNNER_TEMP}/ses-relay-preflight-verified/ses-relay-preflight.tar"
+          [[ "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ && "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$ARCHIVE_SHA" "$archive" | sha256sum --check
+          docker load --input "$archive"
+          docker image inspect "${IMAGE}:${IMAGE_TAG}" |
+            jq -e --arg id "$IMAGE_ID" --arg revision "$SOURCE_SHA" \
+              'length == 1 and (.[0] | .Id == $id and .Config.Labels["org.opencontainers.image.revision"] == $revision)' >/dev/null
+      - name: Install checksum-verified supply-chain tools
+        run: bash .github/scripts/setup-supply-chain-tools.sh
+      - name: Inventory the verified image
+        run: syft "docker:${IMAGE}:${IMAGE_TAG}" --output "cyclonedx-json=${RUNNER_TEMP}/preflight-sbom.json"
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish and verify the signed image
+        run: |
+          set -euo pipefail
+          image_ref="${IMAGE}:${IMAGE_TAG}"
+          docker push "$image_ref"
+          digest_ref="$(docker image inspect --format '{{json .RepoDigests}}' "$image_ref" |
+            jq -er --arg prefix "${IMAGE}@sha256:" 'map(select(startswith($prefix))) | if length == 1 then .[0] else error("ambiguous digest") end')"
+          identity='https://github.com/devantler-tech/platform/.github/workflows/publish-ses-relay-preflight.yaml@refs/heads/main'
+          issuer='https://token.actions.githubusercontent.com'
+          cosign sign --yes "$digest_ref"
+          cosign verify --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$digest_ref" >/dev/null
+          cosign attest --yes --type cyclonedx --predicate "${RUNNER_TEMP}/preflight-sbom.json" "$digest_ref"
+          cosign verify-attestation --type cyclonedx --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$digest_ref" >/dev/null
+          printf 'Signed qualification image: %s\n' "$digest_ref"
+          anonymous_config="$(mktemp -d)"
+          if ! DOCKER_CONFIG="$anonymous_config" docker manifest inspect "$digest_ref" >/dev/null; then
+            echo '::error::The signed image is not readable from GHCR without registry credentials.'
+            exit 1
+          fi
