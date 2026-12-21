@@ -576,7 +576,6 @@ while IFS='|' read -r stuck_agent stuck_session; do
     grep -q "^[^|]*|${stuck_agent}|" || fail "the stuck run ${stuck_session} names an Agent with no schedule"
 done < <(yq '.spec.template.spec.containers[0].env[] | select(.name == "STUCK_RUNS") | .value' "${job}")
 
-
 # The CronJob frees a run that kagent left RUNNING past its deadline (#7977). It runs the shared
 # ConfigMap's second script with the schedule Job's identity, network label and no credential.
 release_job="$(yq -o=json -I=0 'select(.kind == "CronJob" and .metadata.name == "release-expired-runs")' "${work}/manifests.yaml")"
