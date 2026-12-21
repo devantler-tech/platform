@@ -55,6 +55,7 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
+                "$GITHUB_SERVER_URL" != https://github.com ||
                 "$GITHUB_REPOSITORY" != devantler-tech/platform ||
                 "$GITHUB_WORKFLOW_REF" != devantler-tech/platform/.github/workflows/rotate-agent-mail.yaml@refs/heads/main ||
                 "$GITHUB_ACTOR" != devantler || "$GITHUB_RUN_ATTEMPT" != 1 ||
@@ -96,12 +97,12 @@ jobs:
           kubectl_path="$RUNNER_TEMP/agent-mail-kubectl"
           curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 \
             --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
-            "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl" -o "$kubectl_path"
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" -o "$kubectl_path"
           printf '%s  %s\n' "$KUBECTL_SHA256" "$kubectl_path" | sha256sum --check
           age_archive="$RUNNER_TEMP/agent-mail-age.tar.gz"
           curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 \
             --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 \
-            "https://github.com/FiloSottile/age/releases/download/$AGE_VERSION/age-$AGE_VERSION-linux-amd64.tar.gz" -o "$age_archive"
+            "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz" -o "$age_archive"
           printf '%s  %s\n' "$AGE_SHA256" "$age_archive" | sha256sum --check
           mkdir -m 0700 "$tools"
           install -m 0755 "$kubectl_path" "$tools/kubectl"
@@ -194,7 +195,7 @@ jobs:
           dir="$RUNNER_TEMP/agent-mail-handoff"
           cosign sign-blob --yes --bundle "$dir/handoff.sigstore.json" "$dir/handoff.age"
           cosign verify-blob --bundle "$dir/handoff.sigstore.json" \
-            --certificate-identity https://github.com/devantler-tech/platform/.github/workflows/rotate-agent-mail.yaml@refs/heads/main \
+            --certificate-identity "${GITHUB_SERVER_URL}/${GITHUB_WORKFLOW_REF}" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-github-workflow-repository devantler-tech/platform \
             --certificate-github-workflow-ref refs/heads/main \
