@@ -156,9 +156,11 @@ Flux reconciliation.
 > scenario 3), Stalwart and Umami recovery, final Flux readiness, and the
 > Velero resource restore. With data recovery enabled, the workflow reserves
 > the encrypted mail claim and a fresh Umami archive before applying workloads.
-> Before waiting for `apps`, it copies Stalwart's store from a verified
-> pre-rebuild Velero backup, restores Umami from Barman, reads back both Umami
-> teams, and verifies a backup and WAL in the new archive. Velero reads its
+> Umami's Crossplane teams, users, memberships, and websites remain paused
+> while the workflow restores the database. The workflow resumes provisioning
+> after it reads back both teams and verifies a backup and WAL in the new
+> archive. It also copies Stalwart's store from a verified pre-rebuild Velero
+> backup before waiting for `apps`. Velero reads its
 > credentials from the restored vault and uses the same full backup for the
 > remaining resources. The workflow uses the fresh configs that
 > `ksail cluster create` writes on the runner.

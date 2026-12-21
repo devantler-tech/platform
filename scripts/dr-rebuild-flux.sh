@@ -58,11 +58,14 @@ dr_require_held_flux
 writer="umami-db-dr-$dr_run"
 archive="dr-umami-archive-$dr_run"
 dr_kube -n flux-system get configmap umami-rebuild-archive -o json |
-  jq -e --arg writer "$writer" '.data.umami_backup_server == $writer' >/dev/null ||
-  dr_fail 'The fresh cluster has no reserved Umami archive.'
-dr_kube get "validatingadmissionpolicybinding/$archive" -o json |
-  jq -e --arg archive "$archive" '.spec.policyName == $archive and .spec.validationActions == ["Deny"]' >/dev/null ||
-  dr_fail 'The fresh cluster has no Umami archive admission guard.'
+  jq -e --arg writer "$writer" --arg paused '"true"' '
+    .data.umami_backup_server == $writer and .data.umami_provisioning_paused == $paused' >/dev/null ||
+  dr_fail 'The fresh cluster has no reserved Umami archive or provisioning hold.'
+for policy in "$archive" "dr-umami-provisioning-$dr_run"; do
+  dr_kube get "validatingadmissionpolicybinding/$policy" -o json |
+    jq -e --arg policy "$policy" '.spec.policyName == $policy and .spec.validationActions == ["Deny"]' >/dev/null ||
+    dr_fail 'The fresh cluster is missing an Umami recovery admission guard.'
+done
 dr_kube -n private-mail get pvc email-data-encrypted-1x -o json |
   jq -e --arg run "dr-stalwart-$dr_run" '
     .metadata.deletionTimestamp == null and (.spec.volumeName // "") == "" and

@@ -26,13 +26,17 @@ dr_require_fresh_cluster
 run_id="$dr_run"
 writer="umami-db-dr-${run_id}"
 archive_policy="dr-umami-archive-${run_id}"
+provisioning_policy="dr-umami-provisioning-${run_id}"
+# Keep the quote characters through Flux substitution so YAML keeps the annotation a string.
+paused_value='"true"'
 recovered="umami-recovered-${run_id}"
 catalogue_job="umami-catalogue-${run_id}"
 proof_backup="umami-rebuild-proof-${run_id}"
 
 if [[ "$1" == prepare ]]; then
   dr_require_held_flux
-  k -n "$state_namespace" create configmap "$state_name" --from-literal="umami_backup_server=$writer" --dry-run=client -o json |
+  k -n "$state_namespace" create configmap "$state_name" --from-literal="umami_backup_server=$writer" \
+    --from-literal="umami_provisioning_paused=$paused_value" --dry-run=client -o json |
     jq '.metadata.labels["reconcile.fluxcd.io/watch"] = "Enabled"' |
     k create -f - >/dev/null
   # An older signed artifact can bring up Longhorn before publication validates
@@ -68,12 +72,47 @@ metadata:
 spec:
   policyName: ${archive_policy}
   validationActions: ["Deny"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ${provisioning_policy}
+  labels:
+    velero.io/exclude-from-backup: "true"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - operations: ["CREATE", "UPDATE"]
+        apiGroups: ["umami.m.crossplane.io"]
+        apiVersions: ["v1alpha1"]
+        resources: ["teams", "users", "teamusers", "websites"]
+  matchConditions:
+    - name: umami-rebuild-target
+      expression: 'request.namespace == "umami"'
+  validations:
+    - expression: 'has(object.metadata.annotations) && "crossplane.io/paused" in object.metadata.annotations && object.metadata.annotations["crossplane.io/paused"] == "true"'
+      message: Keep Umami provisioning paused until rebuild recovery verifies WAL in the new archive.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ${provisioning_policy}
+  labels:
+    velero.io/exclude-from-backup: "true"
+spec:
+  policyName: ${provisioning_policy}
+  validationActions: ["Deny"]
 EOF
   exit 0
 fi
 
-archive_binding="$(k -n "$state_namespace" get configmap "$state_name" -o jsonpath='{.data.umami_backup_server}')"
-[[ "$archive_binding" == "$writer" ]] || fail 'The fresh cluster is missing this rebuild archive destination.'
+state_uid="$(k -n "$state_namespace" get configmap "$state_name" -o json |
+  jq -er --arg writer "$writer" --arg paused "$paused_value" '
+    select(.metadata.deletionTimestamp == null and .data.umami_backup_server == $writer and
+      .data.umami_provisioning_paused == $paused) | .metadata.uid |
+    strings | select(test("^[a-f0-9-]{36}$"))')" ||
+  fail 'The fresh cluster is missing this rebuild archive reservation or provisioning hold.'
 
 umask 077
 work="$(mktemp -d "${RUNNER_TEMP:?}/umami-rebuild.XXXXXXXX")"
@@ -253,6 +292,15 @@ jq -e --arg id "$proof_id" 'any(.backups_list[]; .backup_id == $id and .status =
   fail 'The verified Umami backup was not found in the new archive destination.'
 "$work/restore" wal "$DR_RECOVERY_CUTOFF" "$run_id" "$writer" "$proof_wal" <"$work/observation" \
   3< <(k -n "$namespace" get secret umami-db-backup-r2 -o json)
+
+k -n "$state_namespace" patch configmap "$state_name" --type=json --patch "$(
+  jq -nc --arg uid "$state_uid" --arg writer "$writer" --arg paused "$paused_value" '[
+    {op:"test",path:"/metadata/uid",value:$uid},
+    {op:"test",path:"/data/umami_backup_server",value:$writer},
+    {op:"test",path:"/data/umami_provisioning_paused",value:$paused},
+    {op:"replace",path:"/data/umami_provisioning_paused",value:"\"false\""}
+  ]')" >/dev/null
+k delete "validatingadmissionpolicybinding/$provisioning_policy" "validatingadmissionpolicy/$provisioning_policy" >/dev/null
 
 # The clone is disposable, but its Longhorn volumes default to Retain.
 # Reclaim only the one bound volume whose claim belongs to this run's clone.
