@@ -49,7 +49,7 @@ spec:
             - name: check
               # Standalone builds use a pinned image. The server overlay also
               # keeps this in step with the image used for mail initialization.
-              image: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:07bde66fdd0614caf6419a220a6cc4a07d9f8ab741f83751c5e88c77ec780723
+              image: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:dca50dd2314a9097e07543b3358408fe98d84afc0700bb44f7db54a2f8147381
               imagePullPolicy: IfNotPresent
               command:
                 - /usr/local/bin/private-mail-bootstrap

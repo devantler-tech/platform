@@ -51,8 +51,9 @@ verify that deployment before treating the production lane as clean.
 On a first attempt, the heal stays idle when the deploy reports that the queue preflight refused
 the entry before the shared composite started. For a cancelled first attempt, a separate read-only
 job can prove the same by finding the exact deployment in GitHub's complete job list for that run
-and attempt. The record must show a cancelled job with no runner and no steps. The read uses no
-production lock. Missing or inconclusive evidence leaves recovery eligible. A rerun also stays
+and attempt. The record must show a cancelled job with no steps and consistent evidence that
+neither a runner nor a runner group was assigned. The read uses no production lock. Missing or
+conflicting evidence leaves recovery eligible. A rerun also stays
 eligible because its first attempt may have changed production.
 
 **Never hold production with an approval on the `prod` environment.** Every production job takes the

@@ -314,6 +314,11 @@ applies its permissions.
 Stalwart reaches the issuer through a private TLS relay that accepts only Dex's
 hostname. Stalwart verifies Dex's certificate directly.
 
+With GitHub sign-in selected, setup manages the mailbox records without reading
+account password files or rewriting stored credentials. The initializer uses a
+fresh credential for its temporary recovery server. The explicit local recovery
+path uses the separately managed account credentials.
+
 While GitHub sign-in is enabled, Stalwart sends normal password authentication
 to the external directory. For independent local administration, run setup with
 `--oidc-issuer` omitted. Setup selects the local directory and clears the
@@ -375,6 +380,18 @@ activation, also verify the maintainer's native client. A restored mailbox
 datastore retains the app-password record. When rebuilding from configuration
 alone, enroll a new app password and update the Keychain before relying on agent
 mail again.
+
+The protected bootstrap can stage a replacement for the declared agent mailbox
+with `--agent-rotation-staging-dir`. With the flag unset, enrollment is disabled.
+The staging directory must be a private tmpfs mount. The protected input
+`agent-rotation-request.json` supplies the rotation ID and, when available, the
+preceding credential ID. Initial enrollment without a preceding ID requires
+exactly one existing app password.
+
+Use the staged receipt only after the bootstrap reports `AGENT_MAIL_ENROLLMENT=STAGED`.
+The receipt stays in the memory-backed staging directory for the protected
+custody handoff. A failed stage leaves normal mail startup and the prior
+credential available.
 
 ## Drift check
 
