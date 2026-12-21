@@ -118,7 +118,7 @@ func TestRecoverableAgentRotation(t *testing.T) {
 			m := management{url: server.URL, client: server.Client()}
 			request := agentRotationApproval{
 				Rotation: rotation, Address: address, Account: account, Predecessor: predecessor,
-				CurrentVersion: 1, Recipient: identity.Recipient().String(),
+				CurrentVersion: 1, RecoveryRecipient: identity.Recipient().String(),
 			}
 			if err := m.enrollRecoverableAgentRotation(t.Context(), firstDir, dataDir, address, account, request); (err != nil) != tt.lost {
 				t.Fatal("unexpected initial issuance verdict")

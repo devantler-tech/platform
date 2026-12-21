@@ -19,6 +19,19 @@ agent_custody_private_file() {
     $(stat -c '%s' "$1" 2>/dev/null) -le "$2" ]]
 }
 
+agent_custody_stage_request() {
+  local workspace=$1 recovery_recipient identity="$1/receipt-identity"
+  agent_custody_private_file "$identity" 4096 || return 1
+  [[ $(stat -c '%h' "$identity" 2>/dev/null) == 1 ]] || return 1
+  recovery_recipient=$(age-keygen -y "$identity" 2>/dev/null) || return 1
+  [[ ${#recovery_recipient} == 1959 && "$recovery_recipient" =~ ^age1pq1[02-9ac-hj-np-z]+$ ]] || return 1
+  # The host recipient fingerprint stays in the approved OpenBao handoff.
+  # It does not identify the protected runner's checkpoint recovery key.
+  jq -ce --arg recoveryRecipient "$recovery_recipient" '
+    {rotation,account,predecessor,currentVersion,recoveryRecipient:$recoveryRecipient,address:"agents@devantler.tech"}
+  ' "$workspace/agent-rotation-approval.json" 2>/dev/null
+}
+
 agent_custody_read_approval() {
   agent_custody_private_file "$1" 4096 || fail
   jq -cesS '

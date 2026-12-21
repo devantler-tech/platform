@@ -447,8 +447,9 @@ rotation ID, approved recipient fingerprint and current OpenBao version. The
 run takes custody of the staged replacement in OpenBao and resumes serving mail.
 Before Stalwart issues the replacement, the worker records the exact pre-issue
 inventory on the encrypted store. It seals the one-time receipt to the approved
-post-quantum recipient before returning it to the protected runner. The existing
-production SOPS identity opens that receipt in runner memory.
+post-quantum recovery recipient before returning it to the protected runner. The
+existing production SOPS identity opens that receipt in runner memory. The
+approved host recipient fingerprint stays bound to the later host handoff.
 
 An interrupted transfer can resume with the same stage approval once mail is
 serving. An existing OpenBao record is read back. If no pending record has ever

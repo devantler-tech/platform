@@ -23,12 +23,12 @@ func agentRotationCheckpointName(rotation string) string {
 }
 
 type agentRotationApproval struct {
-	Rotation       string `json:"rotation"`
-	Address        string `json:"address"`
-	Account        string `json:"account"`
-	Predecessor    string `json:"predecessor"`
-	CurrentVersion uint64 `json:"currentVersion"`
-	Recipient      string `json:"recipient"`
+	Rotation          string `json:"rotation"`
+	Address           string `json:"address"`
+	Account           string `json:"account"`
+	Predecessor       string `json:"predecessor"`
+	CurrentVersion    uint64 `json:"currentVersion"`
+	RecoveryRecipient string `json:"recoveryRecipient"`
 }
 
 type agentRotationCheckpoint struct {
@@ -67,11 +67,11 @@ func (m management) stageRecoverableAgentRotation(ctx context.Context, inputDir,
 func (m management) enrollRecoverableAgentRotation(ctx context.Context, outputDir, dataDir, address, account string, request agentRotationApproval) error {
 	if request.Address != address || request.Account != account || !jmapIDPattern.MatchString(account) ||
 		!agentRotationID.MatchString(request.Rotation) || !jmapIDPattern.MatchString(request.Predecessor) ||
-		request.CurrentVersion >= (1<<32)-1 || len(request.Recipient) != 1959 {
+		request.CurrentVersion >= (1<<32)-1 || len(request.RecoveryRecipient) != 1959 {
 		return errConfiguration
 	}
-	recipient, err := age.ParseHybridRecipient(request.Recipient)
-	if err != nil || recipient.String() != request.Recipient {
+	recipient, err := age.ParseHybridRecipient(request.RecoveryRecipient)
+	if err != nil || recipient.String() != request.RecoveryRecipient {
 		return errConfiguration
 	}
 

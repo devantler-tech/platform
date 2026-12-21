@@ -41,6 +41,8 @@ readonly operation="$workspace/agent-rotation-operation.json"
 stage=dependencies
 [[ -r "$scripts/agent-mail-custody-common.shlib" && -x "$scripts/capture-agent-mail-staging.sh" &&
   -x "$scripts/read-agent-mail-retirement.sh" ]] || refuse
+# shellcheck source=scripts/agent-mail-custody-common.shlib
+source "$scripts/agent-mail-custody-common.shlib"
 
 namespaced() {
   "${kube[@]}" -n "$namespace" "$@"
@@ -112,8 +114,6 @@ vault_token() {
 
 preflight_stage() (
   fail() { exit 2; }
-  # shellcheck source=scripts/agent-mail-custody-common.shlib
-  source "$scripts/agent-mail-custody-common.shlib"
   agent_custody_start "$vault_origin" "$workspace/handoff.jwt" "$workspace"
   agent_custody_login email-agent-rotation-handoff-read
   version=$(jq -er .currentVersion "$input/agent-rotation-approval.json") || fail
@@ -168,15 +168,8 @@ if [[ "$phase" == stage ]]; then
   fi
   [[ "$custody_result" == NEW ]] || refuse
   stage=receipt-identity
-  [[ -f "$workspace/receipt-identity" && ! -L "$workspace/receipt-identity" &&
-    $(stat -c '%a:%h' "$workspace/receipt-identity" 2>/dev/null) == 600:1 ]] || refuse
-  recipient=$(age-keygen -y "$workspace/receipt-identity" 2>/dev/null) || refuse
-  [[ ${#recipient} == 1959 && "$recipient" =~ ^age1pq1[02-9ac-hj-np-z]+$ ]] || refuse
-  recipient_digest=$(printf '%s' "$recipient" | sha256sum) || refuse
-  jq -e --arg sha "${recipient_digest%% *}" '.recipientSha256 == $sha' "$workspace/agent-rotation-approval.json" >/dev/null || refuse
   file=agent-rotation-request.json
-  jq -ce --arg recipient "$recipient" '{rotation,account,predecessor,currentVersion,recipient:$recipient,address:"agents@devantler.tech"}' \
-    "$workspace/agent-rotation-approval.json" >"$workspace/$file" || refuse
+  agent_custody_stage_request "$workspace" >"$workspace/$file" || refuse
 else
   file=agent-rotation-retirement.json
   cp -- "$workspace/approval.json" "$workspace/agent-rotation-promotion.json" || refuse
