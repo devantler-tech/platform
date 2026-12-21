@@ -36,6 +36,9 @@ schemas/
 .github/actions/
 .github/scripts/
 
+# Kubescape replay verifies the reviewed publisher patch against its signed source.
+.github/kubescape/storage-replay.patch
+
 # The Go toolchain pin, the module graph and the shared package the programs
 # below import.
 go.mod
