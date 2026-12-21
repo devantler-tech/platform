@@ -19,8 +19,6 @@ resources:
   # Production-only controller and routes reconcile alongside the Gateway.
   - ../../../bases/infrastructure/controllers/khoist/
   - agents/
-  # Verify the copied sign-in with a separate Job that Flux can prune on rollback.
-  - agents/codex-subscription/job-probe.yaml
   # Re-adopt the retained release without activating a runner. Suspension does
   # not drain an installed scale set; runtime acceptance remains a separate gate.
   - retained-ksail-analysis/
@@ -120,11 +118,11 @@ resources:
   - cluster-policies/prioritise-database-pods.yaml
   - coroot/
   # Prod-only safety-net alerting: a Flux notification-controller Provider + Alert
-  # that posts Kustomization reconciliation errors to the SAME Slack webhook the
-  # Coroot integration uses (${alertmanager_webhook_url}). Re-instates the
-  # FluxKustomizationNotReady alert dropped in the Coroot migration (see
+  # that posts reconciliation errors to the in-cluster Alertmanager, where the
+  # platform alert publisher turns them into a GitHub issue (#4683). Re-instates
+  # the FluxKustomizationNotReady alert dropped in the Coroot migration (see
   # docs/dr/alerting.md) — event-driven, so nothing for the kubescape scan to
-  # flag. Prod-only, where that webhook is configured.
+  # flag. Prod-only, like the Alertmanager it posts to.
   - flux-notifications/
   # Longhorn CSI VolumeSnapshotClass for Velero CSI backups. Kept in this
   # `infrastructure` layer (not `infrastructure/controllers/`) so the
@@ -293,8 +291,8 @@ patches:
       kind: Gateway
       name: platform
       namespace: kube-system
-  # Prod-only Coroot tuning: hcloud-backed persistent storage + Slack webhook
-  # wiring. The CR it patches comes from ../../../bases/infrastructure/coroot/
+  # Prod-only Coroot tuning: hcloud-backed persistent storage + the platform
+  # project, with its notifications off (#4683). The CR it patches comes from ../../../bases/infrastructure/coroot/
   # (the `infrastructure` layer); the strategic-merge patch matches on the
   # embedded coroot.com/v1 Coroot/coroot identity, so no explicit target.
   - path: coroot/patches/enable-ha.yaml

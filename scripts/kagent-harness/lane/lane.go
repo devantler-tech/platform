@@ -10,6 +10,10 @@
 // it, and both happen before the event that ends the turn reaches kagent, which
 // may suspend the sandbox as soon as it has that event.
 //
+// The patch also hands kagent's Anthropic client the effort and the fallback
+// model the harness names (model.go): kagent's ModelConfig has no field for
+// either.
+//
 // The package is copied into kagent's module at the image build (Dockerfile,
 // native-lane stage), so it uses only the standard library and the A2A SDK
 // kagent pins.
@@ -40,7 +44,8 @@ const (
 	// memoryVariable names the folder of the role's memory for the turn's tools.
 	memoryVariable = "LANE_MEMORY_DIR"
 	// identityAttributes carries the compiled Agent identity lane-state selects
-	// a binding with; the native harness does not stamp it on its own process.
+	// a binding with and names in a run's report; the native harness does not
+	// stamp it on its own process.
 	identityAttributes = "OTEL_RESOURCE_ATTRIBUTES"
 )
 
@@ -50,6 +55,16 @@ type Role struct {
 	instructions string
 	origin       string
 	command      string
+	// agent is the Agent's compiled identity.
+	agent string
+}
+
+// identified is this process's environment with the Agent's compiled identity
+// in place of any other.
+func identified(agentID string) []string {
+	return append(slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		return strings.HasPrefix(entry, identityAttributes+"=")
+	}), identityAttributes+"=gen_ai.main_agent.id="+url.PathEscape(agentID))
 }
 
 // Bind resolves the role of the Agent with the compiled identity agentID from
@@ -71,9 +86,7 @@ func bind(ctx context.Context, command, agentID, skillsDirectory string) (*Role,
 	// lane-state owns the binding rules; it reads the identity as the Claude and
 	// Codex adapters stamp it on their child, and only this Agent's.
 	resolver := exec.CommandContext(ctx, command, "--resolve-binding")
-	resolver.Env = append(slices.DeleteFunc(os.Environ(), func(entry string) bool {
-		return strings.HasPrefix(entry, identityAttributes+"=")
-	}), identityAttributes+"=gen_ai.main_agent.id="+url.PathEscape(agentID))
+	resolver.Env = identified(agentID)
 	resolver.Stderr = os.Stderr
 	output, err := resolver.Output()
 	if err != nil {
@@ -101,7 +114,7 @@ func bind(ctx context.Context, command, agentID, skillsDirectory string) (*Role,
 	if instructions == "" {
 		return nil, fmt.Errorf("the %s role's skill has no instructions", role)
 	}
-	return &Role{instructions: instructions, origin: origin, command: command}, nil
+	return &Role{instructions: instructions, origin: origin, command: command, agent: agentID}, nil
 }
 
 // skillBody is a skill's text without its front matter, which describes the
@@ -145,8 +158,9 @@ func (r *Role) Wrap(inner a2asrv.AgentExecutor, logger *slog.Logger) a2asrv.Agen
 		inner:  inner,
 		logger: logger,
 		turns:  make(chan struct{}, 1),
+		// The session's report names the Agent by the identity it is given.
 		open: func(ctx context.Context) (hold, error) {
-			return openSession(ctx, r.command, r.origin, "--session")
+			return openSession(ctx, identified(r.agent), r.command, r.origin, "--session")
 		},
 	}
 }

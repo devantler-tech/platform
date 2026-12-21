@@ -264,8 +264,11 @@ func (n Native) readBlockLayout(ctx context.Context, mode blockLayoutMode) ([]by
 		}
 	}
 	if mode == rebuiltLayout || retained && ephemeralUUID == "" {
-		identity, ok := matchingEphemeralIdentity(ephemeralStatus, ephemeralPartition)
-		if !ok || !appendRow([]any{"ephemeral-container", identity.partitionUUID, identity.containerUUID}) {
+		identity, code := matchingEphemeralIdentity(ephemeralStatus, ephemeralPartition)
+		if code != "" {
+			return nil, BlockLayoutReport{}, nativeFailure{code: code}
+		}
+		if !appendRow([]any{"ephemeral-container", identity.partitionUUID, identity.containerUUID}) {
 			return nil, BlockLayoutReport{}, invalid
 		}
 		report.ephemeral = identity
@@ -367,16 +370,25 @@ func retainedEphemeralMatches(status *block.VolumeStatusSpec, ephemeral, raw, st
 		extentsDisjoint(ephemeral, raw) && extentsDisjoint(ephemeral, state) && retainedRawMatches(status, ephemeral)
 }
 
-func matchingEphemeralIdentity(status *block.VolumeStatusSpec, partition *block.DiscoveredVolumeSpec) (ephemeralIdentity, bool) {
-	if partition == nil || partition.Type != "partition" || partition.Name != "luks" ||
+// matchingEphemeralIdentity binds the LUKS header to the EPHEMERAL status. A
+// refusal returns the fixed failure code of its check, never device data.
+func matchingEphemeralIdentity(status *block.VolumeStatusSpec, partition *block.DiscoveredVolumeSpec) (ephemeralIdentity, string) {
+	switch {
+	case status == nil || partition == nil || partition.Type != "partition" || partition.Name != "luks" ||
 		!blockUUID.MatchString(partition.UUID) || !blockUUID.MatchString(partition.PartitionUUID) ||
-		partition.UUID == partition.PartitionUUID || partition.ParentDevPath == "" || !validPartitionExtent(partition) ||
-		!retainedRawMatches(status, partition) || status.EncryptionProvider != block.EncryptionProviderLUKS2 ||
-		!status.EncryptionLockedToState || !slices.Equal(status.ConfiguredEncryptionKeys, []string{"nodeID"}) ||
-		(status.UUID != "" && !strings.EqualFold(status.UUID, partition.UUID)) {
-		return ephemeralIdentity{}, false
+		partition.UUID == partition.PartitionUUID || partition.ParentDevPath == "" || !validPartitionExtent(partition):
+		return ephemeralIdentity{}, "ephemeral-partition"
+	case status.Size != partition.Size:
+		return ephemeralIdentity{}, "ephemeral-size"
+	case !retainedRawMatches(status, partition):
+		return ephemeralIdentity{}, "ephemeral-placement"
+	case status.EncryptionProvider != block.EncryptionProviderLUKS2 || !status.EncryptionLockedToState ||
+		!slices.Equal(status.ConfiguredEncryptionKeys, []string{"nodeID"}):
+		return ephemeralIdentity{}, "ephemeral-encryption"
+	case status.UUID != "" && !strings.EqualFold(status.UUID, partition.UUID):
+		return ephemeralIdentity{}, "ephemeral-uuid"
 	}
-	return ephemeralIdentity{partitionUUID: partition.PartitionUUID, containerUUID: partition.UUID}, true
+	return ephemeralIdentity{partitionUUID: partition.PartitionUUID, containerUUID: partition.UUID}, ""
 }
 
 func validStagedPartition(status *block.VolumeStatusSpec, stage, raw, state *block.DiscoveredVolumeSpec) bool {

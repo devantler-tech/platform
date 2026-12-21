@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Native Helm setup and render replay shared by the operator placement tests.
+
+die() {
+  printf 'UNKNOWN: %s\n' "$1" >&2
+  exit 2
+}
+
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  exit 1
+}
+
+operator_placement_init() {
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/$1-placement.XXXXXX")"
+  trap 'rm -rf -- "$scratch"' EXIT
+  flux_render_init "$scratch"
+  flux_render_ensure_renderer
+}
+
+operator_placement_prepare_release() {
+  local work_dir="$1" enabled="$2"
+  jq '.spec.values // {}' "$work_dir/release.json" >"$work_dir/values.json"
+  jq '{release:.}' "$work_dir/release.json" >"$work_dir/record.json"
+  if [[ "$enabled" == true ]]; then
+    # The placement component appends exactly one post-renderer patch.
+    jq 'del(.release.spec.postRenderers[0].kustomize.patches[-1])' \
+      "$work_dir/record.json" >"$work_dir/baseline.json"
+  else
+    cp "$work_dir/record.json" "$work_dir/baseline.json"
+  fi
+}
+
+operator_placement_render_variants() {
+  local work_dir="$1" mode="$2" label="$3" failure="$4"
+  local variant render_dir record
+  for variant in actual baseline; do
+    render_dir="$work_dir/$mode.$variant"
+    mkdir -p "$render_dir"
+    yq 'select(tag == "!!map") | select(.metadata.annotations["helm.sh/hook"] == null)' \
+      "$work_dir/$mode.wire.yaml" >"$render_dir/resources.yaml"
+    record="$work_dir/record.json"
+    [[ "$variant" != baseline ]] || record="$work_dir/baseline.json"
+    flux_render_apply_post_renderers "$record" "$render_dir" "$label" || fail "$failure"
+    yq ea -o=json -I=0 '[.] | map(select(. != null))' "$render_dir/resources.yaml" >"$render_dir.json"
+  done
+}

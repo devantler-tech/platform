@@ -28,6 +28,11 @@ case "${LONGHORN_V2_OPERATION:-}" in
       refuse 'the exact database proof observation is required'
     observation_input=scripts/resolve-prod-convergence
     ;;
+  observe-absent-provider-metadata)
+    [[ -z "${LONGHORN_V2_DATABASE:-}" &&
+      "${LONGHORN_V2_CONFIRM:-}" =~ ^observe-absent-provider-metadata:(spire|openbao)$ ]] ||
+      refuse 'the exact absent-provider observation is required'
+    ;;
   observe-retained-v2-capacity)
     [[ "${LONGHORN_V2_NODE:-}" == temporary-v2-1 && -z "${LONGHORN_V2_DATABASE:-}" &&
       "${LONGHORN_V2_CONFIRM:-}" == observe-retained-v2-capacity:temporary-v2-1 ]] ||
@@ -120,6 +125,10 @@ if [[ "$LONGHORN_V2_OPERATION" == resume-fleetdm-mysql-v2 ]]; then
 else
   storage_inputs=()
   case "$LONGHORN_V2_OPERATION" in
+    observe-absent-provider-metadata)
+      storage_inputs=(ksail.prod.yaml k8s talos scripts/resolve-prod-convergence
+        .github/workflows/ci.yaml .github/workflows/validate-main.yaml .github/actions/deploy-prod)
+      ;;
     observe-retained-v2-capacity)
       storage_inputs=(scripts/resolve-prod-convergence ksail.prod.yaml talos
         k8s/clusters/base k8s/clusters/prod k8s/bases/infrastructure/cluster-policies

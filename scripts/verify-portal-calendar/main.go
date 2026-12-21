@@ -37,8 +37,8 @@ const (
 	credentialTimeout    = 90 * time.Second
 	probeLogLimit        = 1024
 	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7"
-	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:267f4e9065654ce7011fd099cca8f15f6a84dc2420c0169ceae48ba02691e278"
-	stalwartRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:4a2345d7e516ef12f609891c91a58058e8bdd2f8c6d5cb02c6693b3bdc7eb8ab"
+	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:2248b9266ef81948b39de820176cffa758b42dccf772afffd2ae8941d4492ccf"
+	stalwartRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:e1407bde10d929d3ce6a415bd9b6c17526a7b11bb4a926debd12921319f3c626"
 
 	companyStripeProvider     = "company-stripe-test"
 	companyStripeRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:be509a1cdfd1f92e7b52443b4baa1fd9e4d8aa99663ab30157844c8f15c00489"
@@ -330,9 +330,19 @@ func probeFailure(ctx context.Context, kube dynamic.Interface, job *unstructured
 }
 
 func providerFailureMessage(provider, output string) error {
+	message := strings.TrimSuffix(output, "\n")
+	if provider == "stalwart" {
+		switch message {
+		case "could not verify Stalwart booking calendar":
+			return fmt.Errorf("%w: Stalwart booking calendar verification failed", errProviderCheckFailed)
+		case "could not confirm cleanup of the Stalwart test appointment":
+			return fmt.Errorf("%w: Stalwart test appointment cleanup unconfirmed", errProviderCheckFailed)
+		}
+		return errProviderCheckFailed
+	}
 	if provider == companyStripeProvider {
 		const prefix = "could not verify company Stripe Test mode: "
-		switch strings.TrimSuffix(output, "\n") {
+		switch message {
 		case prefix + "credential projection unavailable":
 			return fmt.Errorf("%w: credential projection unavailable", errProviderCheckFailed)
 		case prefix + "restricted test key rejected":
@@ -346,9 +356,24 @@ func providerFailureMessage(provider, output string) error {
 	banner := google
 	if provider == "icloud" {
 		banner = "could not verify iCloud Calendar free/busy: "
+		// Only return fixed iCloud verifier verdicts. The underlying error may contain private data.
+		for _, verdict := range [...]string{
+			"availability endpoint resolution failed",
+			"availability connection failed",
+			"availability access refused",
+			"availability report unsupported",
+			"availability report rejected",
+			"availability response unreadable",
+			"availability response invalid",
+			"expected busy interval absent",
+		} {
+			if message == banner+verdict {
+				return fmt.Errorf("%w: %s", errProviderCheckFailed, verdict)
+			}
+		}
 	}
 	// Match the complete verifier verdict. Never forward log content verbatim.
-	switch strings.TrimSuffix(output, "\n") {
+	switch message {
 	case banner + "credential projection unavailable":
 		return fmt.Errorf("%w: credential projection unavailable", errProviderCheckFailed)
 	case banner + "calendar configuration rejected":
@@ -362,10 +387,6 @@ func providerFailureMessage(provider, output string) error {
 	case google + "service-account key rejected":
 		if provider == "google" {
 			return fmt.Errorf("%w: service-account key rejected", errProviderCheckFailed)
-		}
-	case "could not verify iCloud Calendar free/busy: expected busy interval absent":
-		if provider == "icloud" {
-			return fmt.Errorf("%w: expected busy interval absent", errProviderCheckFailed)
 		}
 	}
 	return errProviderCheckFailed

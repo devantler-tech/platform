@@ -111,6 +111,9 @@ const CorootPrometheusReplayNamespacePrefix = "coroot-prometheus-replay-"
 // RustFSReplayNamespacePrefix identifies a run-owned RustFS recovery namespace.
 const RustFSReplayNamespacePrefix = "lh-rustfs-replay-"
 
+// HistoricalRootReplayNamespacePrefix identifies a run-owned historical snapshot recovery namespace.
+const HistoricalRootReplayNamespacePrefix = "longhorn-root-restore-"
+
 // ObserveOpenBaoAuditReplay reads every served namespaced kind and the exact
 // derived Kubescape records for one isolated audit replay invocation.
 func ObserveOpenBaoAuditReplay(ctx context.Context, client *http.Client, endpoint *url.URL, run, uid string) (Inventory, error) {
@@ -137,6 +140,14 @@ func ObserveRustFSReplay(ctx context.Context, client *http.Client, endpoint *url
 	return observeNamespaceWith(ctx, client, endpoint, RustFSReplayNamespacePrefix+run, uid, true)
 }
 
+// ObserveHistoricalRootReplay inventories one run-owned historical snapshot recovery namespace.
+func ObserveHistoricalRootReplay(ctx context.Context, client *http.Client, endpoint *url.URL, run, uid string) (Inventory, error) {
+	if !runPattern.MatchString(run) {
+		return Inventory{}, errors.New("an exact historical snapshot restore invocation is required")
+	}
+	return observeNamespaceWith(ctx, client, endpoint, HistoricalRootReplayNamespacePrefix+run, uid, true)
+}
+
 func observeNamespace(ctx context.Context, client *http.Client, endpoint *url.URL, namespace, uid string) (Inventory, error) {
 	return observeNamespaceWith(ctx, client, endpoint, namespace, uid, false)
 }
@@ -149,9 +160,10 @@ func observeNamespaceWith(ctx context.Context, client *http.Client, endpoint *ur
 	auditRun, auditReplay := strings.CutPrefix(namespace, openBaoAuditRestoreNamespacePrefix)
 	rustFSRun, rustFSReplay := strings.CutPrefix(namespace, RustFSReplayNamespacePrefix)
 	prometheusRun, prometheusReplay := strings.CutPrefix(namespace, CorootPrometheusReplayNamespacePrefix)
+	historicalRun, historicalReplay := strings.CutPrefix(namespace, HistoricalRootReplayNamespacePrefix)
 	recoveryNamespace := scanRecords && (emailRecoveryPattern.MatchString(namespace) ||
 		auditReplay && runPattern.MatchString(auditRun) || rustFSReplay && runPattern.MatchString(rustFSRun) ||
-		prometheusReplay && runPattern.MatchString(prometheusRun))
+		prometheusReplay && runPattern.MatchString(prometheusRun) || historicalReplay && runPattern.MatchString(historicalRun))
 	if client == nil || root.Scheme != "https" || root.Host == "" || root.Opaque != "" || root.ForceQuery || root.User != nil || root.RawQuery != "" || root.Fragment != "" || (root.Path != "" && root.Path != "/") || (!namespacePattern.MatchString(namespace) && !recoveryNamespace) || len(namespace) > 63 || uid == "" || len(uid) > 128 {
 		return Inventory{}, errors.New("fixed benchmark namespace and authenticated API root are required")
 	}

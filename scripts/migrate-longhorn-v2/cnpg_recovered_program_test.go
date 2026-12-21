@@ -40,9 +40,10 @@ func addRecoveredProgramFixture(pod object) {
 }
 
 func TestRecoveredSQLRejectsProducerSubstitutionInsideItsReadBracket(t *testing.T) {
+	baseline := newRecoveredStorageFixture(t)
 	for _, scenario := range []string{"before command", "before init image", "before restartable init", "after init container"} {
 		t.Run(scenario, func(t *testing.T) {
-			f := newRecoveredStorageFixture(t)
+			f := baseline.copyBindingObjects(t)
 			if scenario == "before restartable init" {
 				value(f.pod, "spec", "initContainers").([]any)[0].(object)["restartPolicy"] = "Always"
 			}

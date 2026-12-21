@@ -37,6 +37,7 @@ type step struct {
 }
 
 type job struct {
+	If          string            `yaml:"if"`
 	Uses        string            `yaml:"uses"`
 	With        map[string]any    `yaml:"with"`
 	Secrets     any               `yaml:"secrets"`
@@ -102,8 +103,11 @@ func TestProductionRecipientsMatchSOPS(t *testing.T) {
 	}
 	for _, path := range []string{
 		"k8s/clusters/prod/bootstrap/secret-variables-gateway-receiver.enc.yaml",
-		"k8s/providers/hetzner/apps/mail/server/secret-settings.enc.yaml",
+		"k8s/providers/hetzner/infrastructure/stalwart/server/secret-settings.enc.yaml",
 	} {
+		if _, err := os.Stat(filepath.Join("..", "..", path)); err != nil {
+			t.Fatalf("check encrypted source %s: %v", path, err)
+		}
 		var recipient string
 		for _, rule := range config.Rules {
 			matches, err := regexp.MatchString(rule.PathRegex, path)
@@ -687,6 +691,8 @@ func TestPinnedDownloadsPassOnlyOneURLToCurl(t *testing.T) {
 var operationName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 var secretReference = regexp.MustCompile(`(?i)\bsecrets\s*[.\[]`)
 
+const bookkeeperStripeSandboxWrapper = "verify-bookkeeper-stripe-sandbox.yaml"
+
 // Every caller is a thin dispatch wrapper: it passes only the named production
 // secrets, grants only contents: read, and names a reviewed program that exists.
 func TestCallersAreThinDispatchWrappers(t *testing.T) {
@@ -716,6 +722,9 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 		}
 		inputs, _ := dispatch["inputs"].(map[string]any)
 		for key := range inputs {
+			if name == bookkeeperStripeSandboxWrapper && key == "expected_head" {
+				continue // The exact guard and fixed reusable arguments are verified below.
+			}
 			if key != "confirm" && key != "operation" {
 				t.Fatalf("%s: dispatch input %q could steer the operation", name, key)
 			}
@@ -723,6 +732,21 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 		for _, j := range w.Jobs {
 			if j.Uses != reusableUses || len(j.Steps) != 0 || j.Environment != "" {
 				t.Fatalf("%s: job must only call %s", name, reusableUses)
+			}
+			if name == bookkeeperStripeSandboxWrapper {
+				head, _ := inputs["expected_head"].(map[string]any)
+				wantWith := map[string]any{
+					"operation":       "verify-bookkeeper-stripe-sandbox",
+					"confirm":         "${{ inputs.confirm }}",
+					"program":         "scripts/verify-bookkeeper-stripe-sandbox",
+					"timeout-minutes": 8,
+				}
+				if len(inputs) != 2 || head["type"] != "string" ||
+					head["required"] != false || head["default"] != "" ||
+					j.If != "${{ inputs.expected_head == '' || inputs.expected_head == github.sha }}" ||
+					!reflect.DeepEqual(j.With, wantWith) {
+					t.Fatal("the Bookkeeper commit input must only guard the fixed sandbox operation")
+				}
 			}
 			secrets, _ := j.Secrets.(map[string]any)
 			wantSecrets := map[string]any{
