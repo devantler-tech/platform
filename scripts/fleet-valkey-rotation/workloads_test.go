@@ -23,12 +23,12 @@ func TestFleetReadyReadsCurrentRolloutThroughKubernetesAPI(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/apis/apps/v1/namespaces/fleetdm/deployments/fleet":
-			fmt.Fprint(w, `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"uid":"fleet-uid","generation":4},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"fleet"}}},"status":{"observedGeneration":4,"replicas":1,"updatedReplicas":1,"availableReplicas":1,"readyReplicas":1}}`)
+			_, _ = fmt.Fprint(w, `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"uid":"fleet-uid","generation":4},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"fleet"}}},"status":{"observedGeneration":4,"replicas":1,"updatedReplicas":1,"availableReplicas":1,"readyReplicas":1}}`)
 		case "/apis/apps/v1/namespaces/fleetdm/replicasets":
 			if r.URL.Query().Get("labelSelector") != "app=fleet" {
 				t.Error("ReplicaSets were not scoped to the serving Deployment")
 			}
-			fmt.Fprint(w, `{"apiVersion":"apps/v1","kind":"ReplicaSetList","items":[{"metadata":{"uid":"replicaset-uid","ownerReferences":[{"kind":"Deployment","uid":"fleet-uid","controller":true}]}}]}`)
+			_, _ = fmt.Fprint(w, `{"apiVersion":"apps/v1","kind":"ReplicaSetList","items":[{"metadata":{"uid":"replicaset-uid","ownerReferences":[{"kind":"Deployment","uid":"fleet-uid","controller":true}]}}]}`)
 		case "/api/v1/namespaces/fleetdm/pods":
 			if r.URL.Query().Get("labelSelector") != "app=fleet" {
 				t.Error("pods were not scoped to the serving Deployment")
@@ -37,7 +37,7 @@ func TestFleetReadyReadsCurrentRolloutThroughKubernetesAPI(t *testing.T) {
 			if stalePod.Load() {
 				receipt = generationReceipt + "legacy\n"
 			}
-			fmt.Fprintf(w, `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"ownerReferences":[{"kind":"ReplicaSet","uid":"replicaset-uid","controller":true}]},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}],"initContainerStatuses":[{"name":"fleet-cache-credential-init","state":{"terminated":{"exitCode":0,"message":%q}}}]}}]}`, receipt)
+			_, _ = fmt.Fprintf(w, `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"ownerReferences":[{"kind":"ReplicaSet","uid":"replicaset-uid","controller":true}]},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}],"initContainerStatuses":[{"name":"fleet-cache-credential-init","state":{"terminated":{"exitCode":0,"message":%q}}}]}}]}`, receipt)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

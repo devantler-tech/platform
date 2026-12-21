@@ -170,7 +170,7 @@ func currentCacheEndpoints(slices []discoveryv1.EndpointSlice, serviceUID types.
 	for _, slice := range slices {
 		owner := metav1.GetControllerOf(&slice)
 		if owner == nil || owner.Kind != "Service" || owner.UID != serviceUID || slice.Labels[discoveryv1.LabelManagedBy] != "endpointslice-controller.k8s.io" {
-			return nil, errors.New("Valkey endpoint slice ownership is unconfirmed")
+			return nil, errors.New("unconfirmed Valkey endpoint slice ownership")
 		}
 		if len(slice.Endpoints) == 0 {
 			continue
@@ -188,21 +188,21 @@ func currentCacheEndpoints(slices []discoveryv1.EndpointSlice, serviceUID types.
 		for _, endpoint := range slice.Endpoints {
 			conditions := endpoint.Conditions
 			if conditions.Ready == nil || !*conditions.Ready || (conditions.Terminating != nil && *conditions.Terminating) || len(endpoint.Addresses) == 0 {
-				return nil, errors.New("Valkey endpoints have not converged")
+				return nil, errors.New("serving Valkey endpoints have not converged")
 			}
 			if endpoint.TargetRef == nil || endpoint.TargetRef.Kind != "Pod" || endpoint.TargetRef.Namespace != fleetNamespace {
-				return nil, errors.New("Valkey endpoint is not a Fleet cache pod")
+				return nil, errors.New("cannot confirm the Fleet cache pod for a Valkey endpoint")
 			}
 			for _, address := range endpoint.Addresses {
 				if net.ParseIP(address) == nil {
-					return nil, errors.New("Valkey endpoint does not have a pod IP")
+					return nil, errors.New("missing pod IP for a Valkey endpoint")
 				}
 				targets = append(targets, net.JoinHostPort(address, strconv.Itoa(int(port))))
 			}
 		}
 	}
 	if len(targets) == 0 {
-		return nil, errors.New("Valkey has no ready cache endpoints")
+		return nil, errors.New("no ready Valkey cache endpoints")
 	}
 	return targets, nil
 }
@@ -210,7 +210,7 @@ func currentCacheEndpoints(slices []discoveryv1.EndpointSlice, serviceUID types.
 func probeCacheEndpoint(ctx context.Context, target, password string) (bool, error) {
 	host, port, err := net.SplitHostPort(target)
 	if err != nil {
-		return false, errors.New("Valkey endpoint address is invalid")
+		return false, errors.New("invalid Valkey endpoint address")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -223,5 +223,5 @@ func probeCacheEndpoint(ctx context.Context, target, password string) (bool, err
 	if ctx.Err() == nil && strings.HasPrefix(string(output), authenticationError) {
 		return false, nil
 	}
-	return false, errors.New("Valkey authentication did not return a definitive result")
+	return false, errors.New("could not establish a definitive Valkey authentication result")
 }

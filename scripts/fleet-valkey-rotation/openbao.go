@@ -29,7 +29,7 @@ func openBaoLogin(ctx context.Context, client *http.Client, address, jwt string)
 		return nil, errors.New("invalid OpenBao service URL")
 	}
 	if jwt == "" {
-		return nil, errors.New("OpenBao workload identity token is missing")
+		return nil, errors.New("missing OpenBao workload identity token")
 	}
 	store := &openBaoStore{client: client, endpoint: endpoint}
 	var response struct {
@@ -41,7 +41,7 @@ func openBaoLogin(ctx context.Context, client *http.Client, address, jwt string)
 		return nil, fmt.Errorf("authenticate OpenBao workload: %w", err)
 	}
 	if response.Auth.ClientToken == "" {
-		return nil, errors.New("OpenBao did not issue a workload session")
+		return nil, errors.New("missing workload session in OpenBao login response")
 	}
 	store.token = response.Auth.ClientToken
 	return store, nil
@@ -76,7 +76,7 @@ func (s *openBaoStore) read(ctx context.Context) (credentialRevision, error) {
 
 func (s *openBaoStore) compareAndSet(ctx context.Context, revision credentialRevision) error {
 	if revision.version <= 0 {
-		return errors.New("Fleet cache credential update requires an existing KV version")
+		return errors.New("cannot update Fleet cache credentials without an existing KV version")
 	}
 	request := struct {
 		Options map[string]int    `json:"options"`
@@ -91,7 +91,7 @@ func (s *openBaoStore) compareAndSet(ctx context.Context, revision credentialRev
 		return fmt.Errorf("write Fleet cache credential with version check: %w", err)
 	}
 	if response.Data.Version != revision.version+1 {
-		return errors.New("OpenBao did not confirm the next Fleet cache credential version")
+		return errors.New("unconfirmed Fleet cache credential version in OpenBao response")
 	}
 	return nil
 }
@@ -118,16 +118,16 @@ func (s *openBaoStore) request(ctx context.Context, method, path string, body, r
 	}
 	res, err := s.client.Do(request)
 	if err != nil {
-		return errors.New("OpenBao request did not complete")
+		return errors.New("could not complete OpenBao request")
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("OpenBao returned HTTP %d", res.StatusCode)
+		return fmt.Errorf("unexpected HTTP %d from OpenBao", res.StatusCode)
 	}
 	const maxResponse = 64 * 1024
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponse+1))
 	if err != nil || len(data) > maxResponse || json.Unmarshal(data, response) != nil {
-		return errors.New("OpenBao returned an incomplete or invalid response")
+		return errors.New("incomplete or invalid OpenBao response")
 	}
 	return nil
 }

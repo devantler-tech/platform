@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"maps"
@@ -79,7 +78,7 @@ func (r rotator) reconcile(ctx context.Context, now time.Time) (rotationResult, 
 		return "", err
 	}
 	if last.After(now) {
-		return "", errors.New("Fleet cache credential completion is in the future")
+		return "", errors.New("stored Fleet cache rotation completion is in the future")
 	}
 	if phase == idle && !last.IsZero() && now.Sub(last) < r.period {
 		return notDue, nil
@@ -101,6 +100,8 @@ func (r rotator) reconcile(ctx context.Context, now time.Time) (rotationResult, 
 	}
 
 	next := credentialRevision{version: current.version, values: maps.Clone(current.values)}
+	// The cache projection derives the Valkey verifier from the private overlap
+	// credential only while the phase authorizes both credentials.
 	var result rotationResult
 	switch phase {
 	case idle:
@@ -111,7 +112,6 @@ func (r rotator) reconcile(ctx context.Context, now time.Time) (rotationResult, 
 		newPassword := hex.EncodeToString(password[:])
 		next.values[otherPasswordKey] = newPassword
 		next.values[otherGenerationKey] = hex.EncodeToString(generation[:])
-		next.values[secondaryDigestKey] = passwordDigest(newPassword)
 		next.values[phaseKey] = string(staged)
 		result = successorStaged
 	case staged:
@@ -119,11 +119,9 @@ func (r rotator) reconcile(ctx context.Context, now time.Time) (rotationResult, 
 		next.values[generationKey] = current.values[otherGenerationKey]
 		next.values[otherPasswordKey] = active
 		next.values[otherGenerationKey] = current.values[generationKey]
-		next.values[secondaryDigestKey] = passwordDigest(active)
 		next.values[phaseKey] = string(promoted)
 		result = successorPromoted
 	case promoted:
-		delete(next.values, secondaryDigestKey)
 		next.values[phaseKey] = string(retiring)
 		result = predecessorRemoved
 	case retiring:
@@ -147,9 +145,9 @@ func (rev credentialRevision) validate() (rotationPhase, time.Time, error) {
 	phase := rotationPhase(values[phaseKey])
 	active, activeGen := values[passwordKey], values[generationKey]
 	other, otherGen := values[otherPasswordKey], values[otherGenerationKey]
-	digest := values[secondaryDigestKey]
-	invalid := errors.New("Fleet cache credential state is incomplete or inconsistent")
-	if rev.version <= 0 || !validPassword(active) || !validOptionalGeneration(activeGen) || !validOptionalGeneration(otherGen) {
+	invalid := errors.New("stored Fleet cache credential state is incomplete or inconsistent")
+	// An existing manually managed overlap belongs to its current owner.
+	if rev.version <= 0 || values[secondaryDigestKey] != "" || !validPassword(active) || !validOptionalGeneration(activeGen) || !validOptionalGeneration(otherGen) {
 		return "", time.Time{}, invalid
 	}
 	last := time.Time{}
@@ -161,7 +159,7 @@ func (rev credentialRevision) validate() (rotationPhase, time.Time, error) {
 		}
 	}
 	if phase == idle {
-		if other != "" || otherGen != "" || digest != "" {
+		if other != "" || otherGen != "" {
 			return "", time.Time{}, invalid
 		}
 		return phase, last, nil
@@ -171,15 +169,11 @@ func (rev credentialRevision) validate() (rotationPhase, time.Time, error) {
 	}
 	switch phase {
 	case staged:
-		if otherGen != "" && digest == passwordDigest(other) {
+		if otherGen != "" {
 			return phase, last, nil
 		}
-	case promoted:
-		if activeGen != "" && digest == passwordDigest(other) {
-			return phase, last, nil
-		}
-	case retiring:
-		if activeGen != "" && digest == "" {
+	case promoted, retiring:
+		if activeGen != "" {
 			return phase, last, nil
 		}
 	}
@@ -194,9 +188,4 @@ func validOptionalGeneration(value string) bool {
 	return value == "" || (len(value) == 32 && strings.IndexFunc(value, func(r rune) bool {
 		return !strings.ContainsRune("0123456789abcdef", r)
 	}) < 0)
-}
-
-func passwordDigest(password string) string {
-	digest := sha256.Sum256([]byte(password))
-	return hex.EncodeToString(digest[:])
 }

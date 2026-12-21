@@ -23,11 +23,11 @@ func TestOpenBaoUsesWorkloadLoginAndRequiresExactVersion(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			fmt.Fprintf(w, `{"auth":{"client_token":%q}}`, roleToken)
+			_, _ = fmt.Fprintf(w, `{"auth":{"client_token":%q}}`, roleToken)
 		case r.URL.Path == cacheKVPath && r.Header.Get("X-Vault-Token") == roleToken:
 			switch r.Method {
 			case http.MethodGet:
-				fmt.Fprint(w, `{"data":{"metadata":{"version":12},"data":{"redis-password":"fixture-active","custom":"untouched"}}}`)
+				_, _ = fmt.Fprint(w, `{"data":{"metadata":{"version":12},"data":{"redis-password":"fixture-active","custom":"untouched"}}}`)
 			case http.MethodPost:
 				writes.Add(1)
 				var payload struct {
@@ -41,10 +41,10 @@ func TestOpenBaoUsesWorkloadLoginAndRequiresExactVersion(t *testing.T) {
 				}
 				if payload.Options["cas"] != 12 {
 					w.WriteHeader(http.StatusBadRequest)
-					fmt.Fprint(w, `{"errors":["fixture sensitive error content"]}`)
+					_, _ = fmt.Fprint(w, `{"errors":["fixture sensitive error content"]}`)
 					return
 				}
-				fmt.Fprint(w, `{"data":{"version":13}}`)
+				_, _ = fmt.Fprint(w, `{"data":{"version":13}}`)
 			default:
 				w.WriteHeader(http.StatusMethodNotAllowed)
 			}

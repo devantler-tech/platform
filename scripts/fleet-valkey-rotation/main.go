@@ -35,8 +35,8 @@ func main() {
 
 func runRotation(ctx context.Context, period time.Duration) (rotationResult, error) {
 	config, err := rest.InClusterConfig()
-	if err != nil || len(config.TLSClientConfig.CAFile) == 0 {
-		return "", errors.New("Kubernetes workload identity or CA is unavailable")
+	if err != nil || config.CAFile == "" {
+		return "", errors.New("cannot load Kubernetes workload identity or CA")
 	}
 	config.Timeout = 10 * time.Second
 	kube, err := dynamic.NewForConfig(config)

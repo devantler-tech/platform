@@ -37,13 +37,13 @@ func TestRetireOnlyAfterLiveHandoffAndResumeFromEachVersion(t *testing.T) {
 	reconcile(waiting, 1)
 	workloads.accepted[nextPassword] = true
 	reconcile(successorPromoted, 2)
-	if store.current.values[passwordKey] != nextPassword || store.current.values[generationKey] != nextGeneration || store.current.values[secondaryDigestKey] != passwordDigest(oldPassword) {
+	if store.current.values[passwordKey] != nextPassword || store.current.values[generationKey] != nextGeneration || store.current.values[otherPasswordKey] != oldPassword || store.current.values[phaseKey] != string(promoted) {
 		t.Fatal("promotion did not preserve overlap and atomically change the active generation")
 	}
 	reconcile(waiting, 2)
 	workloads.generation = nextGeneration
 	reconcile(predecessorRemoved, 3)
-	if store.current.values[secondaryDigestKey] != "" || store.current.values[otherPasswordKey] != oldPassword {
+	if store.current.values[phaseKey] != string(retiring) || store.current.values[otherPasswordKey] != oldPassword {
 		t.Fatal("retirement must preserve enough private state to verify a genuine rejection")
 	}
 	reconcile(waiting, 3)
@@ -58,10 +58,7 @@ func TestRetireOnlyAfterLiveHandoffAndResumeFromEachVersion(t *testing.T) {
 }
 
 func TestStopsWhenStateOrObservationIsUncertain(t *testing.T) {
-	const (
-		active = "fixture-active"
-		other  = "fixture-other"
-	)
+	const active = "fixture-active"
 	errProbe := errors.New("fixture cache transport failed")
 	errWrite := errors.New("fixture version conflict")
 	for _, test := range []struct {
@@ -72,7 +69,7 @@ func TestStopsWhenStateOrObservationIsUncertain(t *testing.T) {
 		wantError  error
 		attempts   int
 	}{
-		{name: "inconsistent overlap", values: map[string]string{passwordKey: active, secondaryDigestKey: passwordDigest(other)}},
+		{name: "manually managed overlap", values: map[string]string{passwordKey: active, secondaryDigestKey: "fixture-existing-digest"}},
 		{name: "malformed generation", values: map[string]string{passwordKey: active, generationKey: "malformed"}},
 		{name: "unknown phase", values: map[string]string{passwordKey: active, phaseKey: "lost"}},
 		{name: "unknown cache result", values: map[string]string{passwordKey: active}, probeError: errProbe, wantError: errProbe},
