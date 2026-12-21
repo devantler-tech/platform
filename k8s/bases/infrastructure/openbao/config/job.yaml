@@ -1296,6 +1296,9 @@ spec:
               path "sys/policy/email-agent-rotation-stage" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/email-agent-rotation-handoff-read" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/email-agent-rotation-promote" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1303,6 +1306,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/email-agent-rotation-stage" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/email-agent-rotation-handoff-read" {
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/email-agent-rotation-promote" {
@@ -1426,6 +1432,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/email-agent-rotation-stage" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/email-agent-rotation-handoff-read" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/email-agent-rotation-promote" {
