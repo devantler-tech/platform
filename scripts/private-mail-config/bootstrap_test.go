@@ -61,10 +61,14 @@ func TestOwnedBootstrapChild(_ *testing.T) {
 	if os.Getenv("STALWART_RECOVERY_MODE") != "1" {
 		return
 	}
-	if !strings.HasPrefix(os.Getenv("STALWART_RECOVERY_ADMIN"), "bootstrap:") {
+	credential, hasUser := strings.CutPrefix(os.Getenv("STALWART_RECOVERY_ADMIN"), "bootstrap:")
+	if !hasUser || len(credential) < 20 || credential == strings.Repeat("A", 40) {
 		os.Exit(3)
 	}
 	if err := os.WriteFile(os.Args[len(os.Args)-1]+".port", []byte(os.Getenv("STALWART_RECOVERY_MODE_PORT")), 0600); err != nil {
+		os.Exit(3)
+	}
+	if err := os.WriteFile(os.Args[len(os.Args)-1]+".credential", []byte(credential), 0600); err != nil {
 		os.Exit(3)
 	}
 	// Publish only the complete PID: the parent may observe a newly created
