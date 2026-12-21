@@ -209,7 +209,7 @@ func TestPreparationUsesServerImage(t *testing.T) {
 			}
 			decoder = yaml.NewDecoder(bytes.NewReader(out))
 			var deployment []byte
-			var persistentMySQL, internalCache bool
+			var persistentMySQL, internalCache, valkeyDeployment bool
 			for {
 				var doc map[string]any
 				if err := decoder.Decode(&doc); err == io.EOF {
@@ -250,6 +250,10 @@ func TestPreparationUsesServerImage(t *testing.T) {
 					spec, _ := doc["spec"].(map[string]any)
 					internalCache = spec["type"] == "ClusterIP"
 				}
+				if doc["kind"] == "Deployment" && metadata["name"] == "fleetdm-valkey" {
+					assertValkeyACLRecovery(t, doc)
+					valkeyDeployment = true
+				}
 				if doc["kind"] == "Deployment" && metadata["name"] == "fleet" {
 					if deployment != nil {
 						t.Fatal("multiple Fleet Deployments rendered")
@@ -260,7 +264,7 @@ func TestPreparationUsesServerImage(t *testing.T) {
 					}
 				}
 			}
-			if !persistentMySQL || !internalCache {
+			if !persistentMySQL || !internalCache || !valkeyDeployment {
 				t.Fatal("Fleet needs its Longhorn V2 MySQL volume on baseline workers and an internal Valkey service")
 			}
 			if deployment == nil {
@@ -271,7 +275,15 @@ func TestPreparationUsesServerImage(t *testing.T) {
 					Template struct {
 						Metadata struct{ Labels map[string]string }
 						Spec     struct {
-							Containers     []struct{ Name, Image string }
+							Containers []struct {
+								Name, Image string
+								Env         []struct {
+									Name      string
+									ValueFrom struct {
+										SecretKeyRef struct{ Name, Key string } `yaml:"secretKeyRef"`
+									} `yaml:"valueFrom"`
+								}
+							}
 							InitContainers []struct {
 								Name, Image string
 								Command     []string
@@ -290,10 +302,20 @@ func TestPreparationUsesServerImage(t *testing.T) {
 				}
 			}
 			var server, preparation string
+			var fleetReadsActiveCachePassword bool
 			for _, container := range result.Spec.Template.Spec.Containers {
 				if container.Name == "fleet" {
 					server = container.Image
+					for _, env := range container.Env {
+						if env.Name == "FLEET_REDIS_PASSWORD" {
+							ref := env.ValueFrom.SecretKeyRef
+							fleetReadsActiveCachePassword = ref.Name == "redis" && ref.Key == "redis-password"
+						}
+					}
 				}
+			}
+			if !fleetReadsActiveCachePassword {
+				t.Fatal("Fleet must still receive only the active cache password from its existing Secret")
 			}
 			for _, container := range result.Spec.Template.Spec.InitContainers {
 				if container.Name == "fleet-db-init" {

@@ -9,6 +9,7 @@ resources:
   # - http-route.yaml
   - external-secret-mysql.yaml
   - external-secret-redis.yaml
+  - external-secret-redis-acl.yaml
   - external-secret-server-key.yaml
   - cilium-network-policy.yaml
   - pod-disruption-budget.yaml
