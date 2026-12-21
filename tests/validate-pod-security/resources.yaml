@@ -3081,36 +3081,6 @@ spec:
         seccompProfile:
           type: Unconfined
 ---
-# The same Pod in the exempt namespace kubevirt: no check applies.
-apiVersion: v1
-kind: Pod
-metadata:
-  name: exempt-kubevirt
-  namespace: kubevirt
-spec:
-  containers:
-    - name: app
-      image: registry.k8s.io/pause:3.10
-      securityContext:
-        privileged: true
-        seccompProfile:
-          type: Unconfined
----
-# The same Pod in the exempt namespace cdi: no check applies.
-apiVersion: v1
-kind: Pod
-metadata:
-  name: exempt-cdi
-  namespace: cdi
-spec:
-  containers:
-    - name: app
-      image: registry.k8s.io/pause:3.10
-      securityContext:
-        privileged: true
-        seccompProfile:
-          type: Unconfined
----
 # The same Pod in the exempt namespace observability: no check applies.
 apiVersion: v1
 kind: Pod

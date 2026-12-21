@@ -66,8 +66,8 @@ func TestProductionAdmitsMailPortsFromItsLoadBalancerOnly(t *testing.T) {
 			pages++
 		case rule["fromEndpoints"] != nil:
 			checks++
-			if !reflect.DeepEqual(ports(rule), map[any]bool{"8080": true}) {
-				t.Fatal("the drift check may reach the management port only")
+			if !reflect.DeepEqual(ports(rule), map[any]bool{"8082": true}) {
+				t.Fatal("the drift check may reach only the private proxy")
 			}
 		default:
 			t.Fatalf("unexpected ingress source: %v", rule)
@@ -83,7 +83,7 @@ func TestProductionAdmitsMailPortsFromItsLoadBalancerOnly(t *testing.T) {
 			denied[port] = true
 		}
 	}
-	if !reflect.DeepEqual(denied, map[any]bool{"8080": true, "18080": true, "18081": true}) {
-		t.Fatalf("management, recovery and adapter listeners must stay denied, got %v", denied)
+	if !reflect.DeepEqual(denied, map[any]bool{"8080": true, "8082": true, "18080": true, "18081": true}) {
+		t.Fatalf("the private proxy and native management, recovery and adapter listeners need explicit denies, got %v", denied)
 	}
 }

@@ -49,6 +49,14 @@ func TestAgentMailRotationJobUsesFencedProductionStore(t *testing.T) {
 			claimCount := 0
 			for _, value := range sequence(t, pod["volumes"]) {
 				volume := mapping(t, value)
+				if volume["name"] == "private-inputs" {
+					for _, source := range sequence(t, mapping(t, volume["projected"])["sources"]) {
+						input := mapping(t, source)
+						if len(input) != 1 || input["secret"] == nil {
+							t.Fatal("only secret projections may reach the rotation worker")
+						}
+					}
+				}
 				if claim, ok := volume["persistentVolumeClaim"]; ok {
 					claimCount++
 					if mapping(t, claim)["claimName"] != "email-data-encrypted-1x" {
@@ -68,6 +76,52 @@ func TestAgentMailRotationJobUsesFencedProductionStore(t *testing.T) {
 			}
 		})
 	}
+	t.Run("admit only the reviewed calendar proof and leave it off the worker", func(t *testing.T) {
+		var projected map[string]any
+		for _, value := range sequence(t, spec["volumes"]) {
+			volume := mapping(t, value)
+			if volume["name"] == "private-inputs" {
+				projected = mapping(t, volume["projected"])
+				break
+			}
+		}
+		if projected == nil {
+			t.Fatal("the serving fixture must project its private inputs")
+		}
+		var sources []any
+		for _, value := range sequence(t, projected["sources"]) {
+			if mapping(t, value)["secret"] != nil {
+				sources = append(sources, value)
+			}
+		}
+		const proofName = "private-mail-portal-booking-proof-ab123cd456"
+		proof := map[string]any{
+			"name": proofName,
+			"items": []any{map[string]any{
+				"key": "portal-booking-proof-start", "path": "portal-booking-proof-start",
+			}},
+		}
+		projected["sources"] = append(sources, map[string]any{"configMap": proof})
+		renderJob := func() ([]byte, error) {
+			payload, err := json.Marshal(sts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), filepath.Join(root(), "scripts/render-agent-mail-rotation-job.sh"),
+				"stage", "24680", "0123456789abcdef0123456789abcdef", image, "email-data-encrypted-1x")
+			cmd.Stdin = bytes.NewReader(payload)
+			return cmd.Output()
+		}
+		output, err := renderJob()
+		if err != nil || len(output) == 0 || bytes.Contains(output, []byte(proofName)) {
+			t.Fatal("the job must render without mounting the serving calendar proof")
+		}
+		proof["name"] = "unreviewed-configuration"
+		output, err = renderJob()
+		if err == nil || len(output) != 0 {
+			t.Fatal("the renderer admitted an unreviewed ConfigMap")
+		}
+	})
 }
 
 func checkFailedBootstrapDoesNotPublishReceipt(t *testing.T, worker string) {

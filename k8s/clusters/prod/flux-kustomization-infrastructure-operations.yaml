@@ -59,6 +59,9 @@ spec:
       name: devantler-tech-provider-umami
     - apiVersion: pkg.crossplane.io/v1
       kind: Provider
+      name: loafoe-provider-zitadel
+    - apiVersion: pkg.crossplane.io/v1
+      kind: Provider
       name: provider-aws-iam
     - apiVersion: pkg.crossplane.io/v1
       kind: Provider

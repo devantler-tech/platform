@@ -218,7 +218,7 @@ jobs:
         # deploy-prod action; renovate keeps the pin current in all places.
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.216.59"
+          KSAIL_VERSION: "7.218.20"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh
@@ -268,10 +268,6 @@ jobs:
         run: ./scripts/run-ksail-prod.sh cluster create
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
-          # ksail env-expands ${WG_SERVER_PRIVATE_KEY} in the talos patches at
-          # load time (talos/control-planes/wireguard.yaml); an unset var
-          # renders an empty key and Talos rejects the whole machine config.
-          WG_SERVER_PRIVATE_KEY: ${{ secrets.WG_SERVER_PRIVATE_KEY }}
 
       - name: 🔓 Detach the root source from its pull secret
         # ksail.prod.yaml gives the root source no credential (#6272), so a

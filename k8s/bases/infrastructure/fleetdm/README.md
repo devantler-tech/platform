@@ -18,9 +18,8 @@ binds the forward to loopback by default. Check
 [the server's health endpoint](http://localhost:8080/healthz) before setup.
 
 The public [device endpoint](http-route.yaml) stays out of the production
-assembly until the enrollment rollout. Fleet starts in its free tier. The
-[license secret](external-secret-fleet-license.yaml) is available for a future
-Premium setup. Device enrollment and configuration are managed separately.
+assembly until the enrollment rollout. Fleet runs in the free tier. Device
+enrollment and configuration are managed separately.
 
 ## Data and credentials
 

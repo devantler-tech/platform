@@ -13,7 +13,7 @@
 #
 # WHAT IT CHECKS
 #
-# KSail names every autoscaler node `<pool>-<16 hex>`, and every pool name
+# The autoscaler names every node `<pool>-<1 to 16 hex>`, and every pool name
 # starts with `autoscale-`. A node whose name starts with `autoscale-` but whose
 # `<pool>` is not in DECLARED_POOLS is stranded. DECLARED_POOLS mirrors the
 # `pools` list in `ksail.prod.yaml`; scripts/tests/test-stranded-autoscaler-node-alerter.sh
@@ -30,8 +30,9 @@
 # list or fails the Job. A list with no nodes, a continuation token (a truncated
 # page), or a missing control-plane node is a broken read, never "nothing
 # stranded". This CronJob is on the `cronjob-failure-alert` watch list
-# (bases/components/coroot-cronjob-failure-alert), which alerts in Slack when
-# two runs in a row fail or no run has finished for an hour, so a broken sensor
+# (bases/components/coroot-cronjob-failure-alert). When two runs in a row fail
+# or no run has finished for an hour, that check fails its own Job and the alert
+# publisher opens the cronjob-failure GitHub issue (#4683), so a broken sensor
 # is reported rather than read as a clean cluster.
 #
 # TIME BUDGET. Every curl call caps both each attempt (--max-time) and its whole
@@ -41,9 +42,9 @@
 # the time the healthy peer needs.
 #
 # DELIVERY follows cron-job-crossplane-sync-alerter.yaml: POST to every
-# Alertmanager peer's v2 API, which fans out to Slack. Each alert carries an
-# `endsAt` of three missed runs, so it self-resolves once the node is gone and a
-# broken Job degrades to "the alert resolves", never to a stuck alert.
+# Alertmanager peer's v2 API, read by the platform alert publisher. Each alert
+# carries an `endsAt` of three missed runs, so it self-resolves once the node is
+# gone and a broken Job degrades to "the alert resolves", never to a stuck alert.
 #
 # READ-ONLY BY CONSTRUCTION. The ClusterRole grants `list` on nodes and Longhorn
 # nodes, and nothing else. This never cordons, drains or deletes; the removal procedure is

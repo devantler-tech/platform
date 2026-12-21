@@ -27,8 +27,8 @@ resources:
   # The private relay is selected by clusters that need it for Dex.
   - ../../../../../bases/infrastructure/stalwart/dex-relay
 patches:
-  # Production has retained credential custody. Never infer a fresh installation
-  # from missing records while an older backup is being restored.
+  # Production restores its retained credentials. Keep generation and seeding
+  # in the fresh-install base.
   - target:
       group: external-secrets.io
       version: v1alpha1
@@ -38,6 +38,30 @@ patches:
     patch: |-
       apiVersion: external-secrets.io/v1alpha1
       kind: PushSecret
+      metadata:
+        name: bootstrap-credential
+      $patch: delete
+  - target:
+      group: external-secrets.io
+      version: v1
+      kind: ExternalSecret
+      name: private-mail-generated-(admin|maintainer|agent)
+      namespace: private-mail
+    patch: |-
+      apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      metadata:
+        name: bootstrap-credential
+      $patch: delete
+  - target:
+      group: generators.external-secrets.io
+      version: v1alpha1
+      kind: Password
+      name: private-mail-(admin|maintainer|agent)
+      namespace: private-mail
+    patch: |-
+      apiVersion: generators.external-secrets.io/v1alpha1
+      kind: Password
       metadata:
         name: bootstrap-credential
       $patch: delete
