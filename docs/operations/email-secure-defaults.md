@@ -314,6 +314,11 @@ applies its permissions.
 Stalwart reaches the issuer through a private TLS relay that accepts only Dex's
 hostname. Stalwart verifies Dex's certificate directly.
 
+With GitHub sign-in selected, setup manages the mailbox records without reading
+account password files or rewriting stored credentials. The initializer uses a
+fresh credential for its temporary recovery server. The explicit local recovery
+path uses the separately managed account credentials.
+
 While GitHub sign-in is enabled, Stalwart sends normal password authentication
 to the external directory. For independent local administration, run setup with
 `--oidc-issuer` omitted. Setup selects the local directory and clears the

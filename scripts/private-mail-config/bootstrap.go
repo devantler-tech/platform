@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"flag"
 	"fmt"
 	"io"
@@ -176,7 +177,7 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 // The initializer owns this child, waits for it to flush, and never launches a
 // serving process. Kubernetes may start the separate server only on exit zero.
 func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (result error) {
-	v, err := loadInputs(inputDir)
+	v, err := loadDeploymentInputs(inputDir, runtime.names)
 	if err != nil {
 		return errConfiguration
 	}
@@ -184,7 +185,6 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		v.UseProxyClientIP = *runtime.proxyClientIP
 	}
 	v.mailProxySource = runtime.mailProxySource
-	runtime.names.apply(&v)
 	var bookingCalendar string
 	var bookingProofStart time.Time
 	if runtime.portalBookingAvailability != nil && v.portalBookingAccount {
@@ -249,7 +249,7 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		}
 	}()
 	planPath := filepath.Join(work, "plan.ndjson")
-	m := recoveryManagement(runtime.url, v.administratorPassword)
+	m := recoveryManagement(runtime.url, rand.Text())
 	stop, err := startRecovery(ctx, runtime, m, work)
 	if err != nil {
 		return errConfiguration
@@ -297,7 +297,7 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 	defer applyCancel()
 	cli := exec.CommandContext(applyCtx, runtime.cli, "apply", "--file", planPath, "--json")
 	cli.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + work, "TMPDIR=" + work,
-		"STALWART_URL=" + runtime.url, "STALWART_USER=bootstrap", "STALWART_PASSWORD=" + v.administratorPassword}
+		"STALWART_URL=" + runtime.url, "STALWART_USER=bootstrap", "STALWART_PASSWORD=" + m.password}
 	var output boundedOutput
 	cli.Stdout, cli.Stderr, cli.WaitDelay = &output, io.Discard, 5*time.Second
 	if cli.Run() != nil || validateApply(plan, output.Bytes()) != nil {
