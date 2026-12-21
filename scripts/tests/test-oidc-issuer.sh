@@ -16,6 +16,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 app="${root}/k8s/bases/infrastructure/oidc-issuer"
 readonly mail_issuer_patch='k8s/providers/hetzner/infrastructure/stalwart/server/patches/enable-native-oidc.yaml'
 readonly aws_identity_dir='k8s/providers/hetzner/infrastructure/operations/aws-workload-identity'
+readonly ses_identity_dir='k8s/providers/hetzner/infrastructure/operations/aws-ses-workload-identity'
 readonly site_sender_role='k8s/providers/hetzner/apps/business-site-ses/role.yaml'
 readonly issuer_mentions='oidc-issuer|oidc\.(\$\{[A-Za-z_]+[}:]|platform\.devantler\.tech)'
 # Under TMPDIR, so a local Docker VM that shares only the home folder can mount it.
@@ -129,6 +130,14 @@ aws_issuer_consumer() {
             name:"read-platform-issuer",
             policy:{Version:"2012-10-17", Statement:[{Effect:"Allow",Action:"iam:GetOpenIDConnectProvider",Resource:$arn}]}
           }]) | del(.spec.forProvider.inlinePolicy)
+        elif $name == "platform-workload-identity-ses-canary" then
+          select((.spec.forProvider.inlinePolicy | map(.policy |= fromjson)) == [{
+            name:"read-company-mail-identity",
+            policy:{Version:"2012-10-17", Statement:[{
+              Effect:"Allow", Action:["ses:GetEmailIdentity", "ses:ListTagsForResource"],
+              Resource:"arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech"
+            }]}
+          }]) | del(.spec.forProvider.inlinePolicy)
         else . end
       else
         select(.spec.forProvider.url == ("https://" + $host) and .spec.forProvider.clientIdList == ["sts.amazonaws.com"]) |
@@ -160,6 +169,9 @@ named_elsewhere() {
           ;;
         "$1/${aws_identity_dir}/role-canary.yaml")
           if aws_issuer_consumer "${file}" Role platform-workload-identity-iam-canary system:serviceaccount:crossplane-system:provider-aws-iam; then continue; fi
+          ;;
+        "$1/${ses_identity_dir}/role-ses-canary.yaml")
+          if aws_issuer_consumer "${file}" Role platform-workload-identity-ses-canary system:serviceaccount:crossplane-system:provider-aws-sesv2; then continue; fi
           ;;
         "$1/${aws_identity_dir}/validating-admission-policy-aws-workload-identity.yaml")
           if yq -N -o=json -I=0 '.' "${file}" 2>/dev/null |
@@ -263,6 +275,9 @@ done <<CASES
 ${site_sender_role}	.spec.forProvider.assumeRolePolicy |= (fromjson | .Statement[0].Condition.StringEquals["oidc.platform.devantler.tech:sub"] = "*" | tostring)
 ${site_sender_role}	.metadata.annotations.alternate = "oidc.platform.devantler.tech"
 ${aws_identity_dir}/role-canary.yaml	.spec.forProvider.inlinePolicy[0].policy |= (fromjson | .Statement[0].Action = "iam:*" | tostring)
+${ses_identity_dir}/role-ses-canary.yaml	.spec.forProvider.inlinePolicy[0].policy |= (fromjson | .Statement[0].Action += ["ses:SendEmail"] | tostring)
+${ses_identity_dir}/role-ses-canary.yaml	.spec.forProvider.inlinePolicy[0].policy |= (fromjson | .Statement[0].Resource = "*" | tostring)
+${ses_identity_dir}/role-ses-canary.yaml	.spec.forProvider.assumeRolePolicy |= (fromjson | .Statement[0].Condition.StringEquals["oidc.platform.devantler.tech:sub"] = "system:serviceaccount:crossplane-system:provider-aws-iam" | tostring)
 ${aws_identity_dir}/open-id-connect-provider.yaml	.spec.forProvider.clientIdList += ["unreviewed.example"]
 ${aws_identity_dir}/open-id-connect-provider-readback.yaml	.spec.managementPolicies += ["Update"]
 CASES

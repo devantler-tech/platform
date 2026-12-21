@@ -38,6 +38,8 @@ admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-aws-w
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-ci-identity-bindings 9baac5bff832cca4b818d12b00a5cd2d68d2265a0d6dd79a47099e93c2b2dece
 
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-ses-workload-identity-readback d97ad3ecb5e8e57e4cad6ffc6388741ab527b3e3365d4d1afb71c7a0a9e7b4b7
+
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||gateway-receiver ecb6472d5102c66eabfc8bbe0c6481303bfd09ebca267c3e548d5f557ef3934c
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||longhorn-benchmark-delete 136eefc7a5dbc638c20877020f72f7656a5ca9b0e2ced4e67eb57ba7c43ffcf4
@@ -45,6 +47,8 @@ admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||longhorn-benchmark-de
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-aws-workload-identity-issuer 6bdb79be69fb32ec8291c39067d26da8949e0acd920143d99fe5dfd8c55a5452
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-ci-identity-bindings 18a5069383d29a941c0d1c41f25d43398e435539b1f14eae7e66b971c422434e
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-ses-workload-identity-readback b6b47a3dcf25fed6f828f4c503c702f04e7f6c71147b19ad10a2fbacd224c179
 
 iam.aws.m.upbound.io/v1beta1|AccessKey|aws|business-site-smtp cc17084eb9206718d79facc21c80463d3bb10abadf739cb2d52f7ac8bf8376d0
 
@@ -63,6 +67,8 @@ iam.aws.m.upbound.io/v1beta1|Policy|aws|email-smtp-send b01b55a2656c6b091b7ccb2a
 iam.aws.m.upbound.io/v1beta1|Role|aws|eks-ci 234b4374d4f57ad5332aa537fc5608ecca339c2b0d971a74af025d79197aeea2
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|platform-workload-identity-iam-canary faa3f9b1030f163f44710b0f48050b7ccd4280ddace4152bca74096c448866b6
+
+iam.aws.m.upbound.io/v1beta1|Role|aws|platform-workload-identity-ses-canary e638b5d9b485ef5ae9ad6134dacc0f742171c2cd806be086ba431d39c6f5128c
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|ses-account-setup eff0ed78c345d438aa7d8b0337eb4ea5806dc44f73e564ec92ca2a5cebd6d9ea
 
