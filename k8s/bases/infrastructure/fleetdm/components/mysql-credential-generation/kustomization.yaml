@@ -1,0 +1,16 @@
+---
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - config-map-fleetdm-mysql-credential.yaml
+patches:
+  - target:
+      kind: ExternalSecret
+      name: mysql
+      namespace: fleetdm
+    path: patches/mysql-credential-source.yaml
+  - target:
+      kind: HelmRelease
+      name: fleetdm
+      namespace: fleetdm
+    path: patches/mysql-credential-init.yaml
