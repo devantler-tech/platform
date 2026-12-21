@@ -63,8 +63,12 @@ set -euo pipefail
 [[ "$*" == "buildx imagetools inspect $STAGING_REF --format {{.Manifest.Digest}}" ]]
 printf 'read\n' >>"$STAGING_TEST_TRACE"
 case "$STAGING_TEST_MODE" in
-  lag)
+  lag|drift)
     if [[ $(grep -c '^read$' "$STAGING_TEST_TRACE") == 2 ]]; then
+      if [[ "$STAGING_TEST_MODE" == drift ]]; then
+        printf 'sha256:%064d\n' 0
+        exit 0
+      fi
       printf '%s\n' "$STAGING_TEST_DIGEST"
       exit 0
     fi
@@ -99,6 +103,7 @@ staged_read() {
 }
 check staged_read lag 0 $'read\nsleep 1\nread'
 check staged_read missing 1 $'read\nsleep 1\nread\nsleep 2\nread\nsleep 4\nread'
+check staged_read drift 1 $'read\nsleep 1\nread'
 check staged_read denied 1 'read'
 check staged_read malformed 1 'read'
 
