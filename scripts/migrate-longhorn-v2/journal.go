@@ -35,6 +35,10 @@ type journal struct {
 	// Supersedes is the UID of the lost member's preparation receipt that a
 	// replacement member's receipt succeeds. That receipt is never changed.
 	Supersedes string `json:"supersedes,omitempty"`
+
+	// Older readers reject this field before adopting a journal whose host
+	// configuration requires the fixed EPHEMERAL recovery profile.
+	FixedStagingEphemeral bool `json:"fixedStagingEphemeral,omitempty"`
 }
 
 // validateJournal requires complete original identities and a known procedure
@@ -53,6 +57,9 @@ func validateJournal(j journal, target string) error {
 	}
 	if j.Supersedes != "" && (j.Schema != 2 || !inventoryBoot.MatchString(j.Supersedes)) {
 		return errors.New("only a temporary V1-slot receipt can supersede a lost member's receipt")
+	}
+	if j.FixedStagingEphemeral && (j.Schema != 2 || !j.StagingLayout || j.Phase == "evacuating") {
+		return errors.New("fixed EPHEMERAL sizing requires a drained V1 staging journal")
 	}
 	if j.Schema == 3 {
 		return validateRetainedPreparation(j)
@@ -145,7 +152,7 @@ func (p preparation) readRecord(ctx context.Context) (object, journal, error) {
 }
 
 func decodePreparationJournal(data []byte) (journal, error) {
-	fields := map[string][]string{"": {"schema", "target", "source", "ownerRun", "phase", "nodeUID", "providerID", "machineUUID", "longhornUID", "ephemeralUUID", "originalDisks", "temporarySelection", "nativeEmptyDigest", "originalBootID", "rawVolumeAbsent", "stagingLayout", "retainedRawUUID", "retainedExtentDigest", "preparedRawUUID", "supersedes"}}
+	fields := map[string][]string{"": {"schema", "target", "source", "ownerRun", "phase", "nodeUID", "providerID", "machineUUID", "longhornUID", "ephemeralUUID", "originalDisks", "temporarySelection", "nativeEmptyDigest", "originalBootID", "rawVolumeAbsent", "stagingLayout", "fixedStagingEphemeral", "retainedRawUUID", "retainedExtentDigest", "preparedRawUUID", "supersedes"}}
 	refused := errors.New("node-preparation journal cannot be decoded")
 	if len(data) == 0 || len(data) > 32<<10 || strictjson.Validate(data, fields) != nil {
 		return journal{}, refused
@@ -216,12 +223,9 @@ func (p *preparation) claimRecord(ctx context.Context, initial journal) error {
 }
 
 func (p preparation) checkOwner(ctx context.Context) error {
-	_, j, err := p.readRecord(ctx)
+	_, _, err := p.readOwnedRecord(ctx)
 	if err != nil {
 		return err
-	}
-	if j.OwnerRun != p.owner || j.Source != p.source {
-		return errors.New("node-preparation journal belongs to another workflow")
 	}
 	return sourceCurrent(ctx, p.c.run, p.source)
 }
@@ -238,16 +242,31 @@ func (p *preparation) advance(ctx context.Context, phase string) error {
 }
 
 func (p *preparation) advanceWithStage(ctx context.Context, phase, stagedUUID string) error {
-	cm, j, err := p.readRecord(ctx)
+	cm, j, err := p.readOwnedRecord(ctx)
 	if err != nil {
 		return err
 	}
-	if j.OwnerRun != p.owner || j.Source != p.source {
-		return errors.New("node-preparation journal ownership changed")
-	}
 	j.Phase = phase
 	j.PreparedRawUUID = stagedUUID
-	if err = validateJournal(j, p.target); err != nil {
+	return p.writeOwnedRecord(ctx, cm, j)
+}
+
+func (p preparation) readOwnedRecord(ctx context.Context) (object, journal, error) {
+	cm, j, err := p.readRecord(ctx)
+	if err != nil {
+		return nil, journal{}, err
+	}
+	if j.OwnerRun != p.owner || j.Source != p.source {
+		return nil, journal{}, errors.New("node-preparation journal belongs to another workflow")
+	}
+	if j.FixedStagingEphemeral != p.j.FixedStagingEphemeral {
+		return nil, journal{}, errors.New("node-preparation sizing identity changed")
+	}
+	return cm, j, nil
+}
+
+func (p *preparation) writeOwnedRecord(ctx context.Context, cm object, j journal) error {
+	if err := p.validateRecord(j); err != nil {
 		return err
 	}
 	b, err := json.Marshal(j)
