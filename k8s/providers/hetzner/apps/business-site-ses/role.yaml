@@ -1,0 +1,56 @@
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: Role
+metadata:
+  name: business-site-ses
+  namespace: aws
+  labels:
+    app.kubernetes.io/managed-by: ksail
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    description: Allows the business site to send from its verified mail address.
+    maxSessionDuration: 3600
+    assumeRolePolicy: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [{
+          "Effect": "Allow",
+          "Principal": {
+            "Federated": "arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech"
+          },
+          "Action": "sts:AssumeRoleWithWebIdentity",
+          "Condition": {
+            "StringEquals": {
+              "oidc.platform.devantler.tech:aud": "sts.amazonaws.com",
+              "oidc.platform.devantler.tech:sub": "system:serviceaccount:business-site:business-site-ses"
+            }
+          }
+        }]
+      }
+    # SES v2 maps SendEmail requests with Raw content to the raw send action.
+    inlinePolicy:
+      - name: send-business-site-mail
+        policy: |
+          {
+            "Version": "2012-10-17",
+            "Statement": [{
+              "Effect": "Allow",
+              "Action": "ses:SendRawEmail",
+              "Resource": "arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech",
+              "Condition": {
+                "StringEquals": {
+                  "ses:FromAddress": "no-reply@devantler.tech"
+                },
+                "StringEqualsIfExists": {
+                  "ses:FeedbackAddress": "no-reply@devantler.tech"
+                }
+              }
+            }]
+          }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
