@@ -320,8 +320,10 @@ Cosign bundle as an OCI referrer.
 
 Before assembling a fresh generation, take the applied Platform OCI
 digest and the serving Stalwart image digest from the approved deployment
-readback. From a Linux publisher with approved read-only GHCR access, use
-ORAS 1.5 and Cosign 3.1.6 to capture both images by digest.
+readback. From the independent Linux publisher, use ORAS 1.5 and Cosign
+3.1.6 to capture both images by digest. Public packages can be read
+anonymously. For a private package, configure an approved read-only GHCR
+credential helper or RAM-backed login before running the capture.
 
 ```sh
 bash scripts/capture-recovery-source-images.sh \
@@ -332,8 +334,7 @@ Supply a new absolute destination under an owner-only directory. The
 capture verifies each image's publisher, checks the local root manifest
 and OCI referrers against the registry, and publishes both layouts and
 their receipt together. A failed check leaves the destination available
-for a retry. The command uses the publisher's approved registry credential
-helper or RAM-backed login without accepting or outputting credentials.
+for a retry. The command requires only the digests and destination path.
 Use the captured layouts as inputs to the independent signing and mirror
 assembly steps below.
 The incident runner uses the assembled offline archive.
