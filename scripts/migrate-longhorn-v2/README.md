@@ -1059,6 +1059,17 @@ before removing its metadata. Each Kubernetes deletion uses a dry run and exact
 UID and resource version preconditions. Success requires provider absence, both
 metadata records gone and the original checkpoint still present.
 
+## Verify a retained Keeper staging disk
+
+Select `observe-coroot-keeper-stage-retirement` with
+`observe-coroot-keeper-stage-retirement:<ordinal>:<failed run ID>:<failed source commit>:<archive ConfigMap UID>`.
+The protected workflow verifies the failed first attempt, its immutable pre-copy
+record, the exact retained V2 claim and volume, and two detached observations
+with no consumer, attachment ticket, or running engine or frontend. The scope
+digest identifies the observed stage. A separate retirement workflow must
+recheck the serving Keeper members and protect the disk from reattachment
+before reclaiming it.
+
 ## Move the first Coroot ClickHouse member to V2
 
 1. Run `observe-coroot-v2-clickhouse` for the two serving provider-backed
