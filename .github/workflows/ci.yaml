@@ -82,15 +82,14 @@ jobs:
             exit 1
           fi
           printf 'KRO_API_BASE=%s\n' "$base" >>"$GITHUB_ENV"
-      - name: 🧩 Compile the committed WebApp and refusal controls
-        run: bash scripts/tests/test-webapp-compiler.sh
       - name: ⚙️ Install pinned Trivy for compiled workloads
         uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
           version: v0.74.0
           cache: true
-      - name: 🔬 Scan actual compiled identities and defaults
+      - name: 🔬 Compile and scan the committed WebApp
         run: |
+          : "${KRO_API_BASE:?missing compiled WebApp API base}"
           shellcheck scripts/tests/test-webapp-compiled-scan.sh
           bash scripts/tests/test-webapp-compiled-scan.sh
       - name: 🔏 Install reviewed public-image verification tools
