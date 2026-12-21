@@ -237,6 +237,8 @@ check flux-cannot-remove-retention "$retention" "$released_namespace" "$retained
 check kro-cannot-retain-other-namespace "$retention" "$(jq '.metadata.name="fixture"' <<<"$retained_namespace")" null "$kro" CREATE fail
 check kro-cannot-retain-other-kind "$retention" "$(jq '.kind="Service" | .metadata.namespace="business-site-dev"' <<<"$retained_namespace")" null "$kro" CREATE fail
 check kro-cannot-retain-unowned-practice "$retention" "$(jq 'del(.metadata.labels)' <<<"$retained_namespace")" null "$kro" CREATE fail
+check kro-cannot-delete-practice-without-retention "$retention" null "$reserved_namespace" "$kro" DELETE fail
+check retention-does-not-block-other-namespaces "$retention" null "$unrelated_namespace" "$kro" DELETE skip
 
 # The CLI's UPDATE adapter clones object into oldObject and drops subresources.
 # Feed the unmodified requests directly to the same pinned compiler/engine.

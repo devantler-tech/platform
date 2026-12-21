@@ -18,12 +18,19 @@ spec:
         apiVersions: ["*"]
         operations: [CREATE, UPDATE]
         resources: ["*"]
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [DELETE]
+        resources: [namespaces]
   matchConditions:
     - name: retention
       expression: >-
-        object.metadata.?annotations[?'kro.run/deletion-policy'].orValue('') == 'Orphaned' ||
-        (oldObject != null &&
-         oldObject.?metadata.?annotations[?'kro.run/deletion-policy'].orValue('') == 'Orphaned')
+        request.operation == 'DELETE'
+          ? oldObject.metadata.name == 'business-site-dev' &&
+            request.userInfo.username == 'system:serviceaccount:kro-system:kro'
+          : object.metadata.?annotations[?'kro.run/deletion-policy'].orValue('') == 'Orphaned' ||
+            (oldObject != null &&
+             oldObject.?metadata.?annotations[?'kro.run/deletion-policy'].orValue('') == 'Orphaned')
   variables:
     - name: policy
       expression: "object.metadata.?annotations[?'kro.run/deletion-policy'].orValue('')"
@@ -33,7 +40,8 @@ spec:
       expression: "object.metadata.?labels.orValue({})"
   validations:
     - expression: >-
-        variables.policy == variables.oldPolicy ||
+        request.operation != 'DELETE' &&
+        (variables.policy == variables.oldPolicy ||
         (request.userInfo.username == 'system:serviceaccount:kro-system:kro' &&
          request.kind.group == '' && request.kind.kind == 'Namespace' &&
          object.metadata.name == 'business-site-dev' &&
@@ -41,5 +49,5 @@ spec:
           (variables.labels[?'kro.run/instance-kind'].orValue('') == 'Tenant' &&
            variables.labels[?'kro.run/instance-name'].orValue('') == 'business-site-dev' &&
            variables.labels[?'kro.run/instance-namespace'].orValue('') == 'flux-system' &&
-           variables.labels[?'kro.run/node-id'].orValue('') == 'tenantNamespace')))
-      message: Only the Kro controller may change retention for the Business Site practice namespace.
+           variables.labels[?'kro.run/node-id'].orValue('') == 'tenantNamespace'))))
+      message: Kro must retain the practice namespace, and only its controller may change that retention policy.
