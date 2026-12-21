@@ -5,7 +5,19 @@ resources:
   - ../../../../bases/infrastructure/fleetdm/
   - role-port-forward.yaml
   - role-binding-port-forward.yaml
+  - rotation/
 patches:
+  - target:
+      kind: CiliumNetworkPolicy
+      name: allow-fleetdm
+      namespace: fleetdm
+    patch: |
+      - op: add
+        path: /spec/endpointSelector/matchExpressions
+        value:
+          - key: io.cilium.k8s.policy.serviceaccount
+            operator: NotIn
+            values: [fleetdm-valkey-rotator]
   - target:
       group: helm.toolkit.fluxcd.io
       version: v2
