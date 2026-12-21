@@ -203,9 +203,9 @@ func TestAdministrationExposesOnlyNormalManagement(t *testing.T) {
 	target := mapping(t, relaySecret["target"])
 	template := mapping(t, target["template"])
 	fields := mapping(t, template["data"])
-	if target["name"] != "private-mail-relay" || template["mergePolicy"] != "Replace" || len(fields) != 2 ||
-		stringField(t, fields, "username") == "" || stringField(t, fields, "password") == "" {
-		t.Fatal("the relay ExternalSecret must project exactly the SES login")
+	wantFields := map[string]any{"username": "{{ .username }}", "password": "{{ .password }}"}
+	if target["name"] != "private-mail-relay" || template["mergePolicy"] != "Replace" || !reflect.DeepEqual(fields, wantFields) {
+		t.Fatal("the relay ExternalSecret must project each SES login field from its matching source field")
 	}
 	route := object(t, objects, "HTTPRoute", "private-mail")
 	meta := mapping(t, route["metadata"])
