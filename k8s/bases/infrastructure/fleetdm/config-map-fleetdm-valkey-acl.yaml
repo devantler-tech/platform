@@ -74,7 +74,7 @@ data:
       valid_digest "$reload_password" || return 1
       status=0
       reply=$(VALKEYCLI_AUTH="$reload_password" timeout 5 valkey-cli -h 127.0.0.1 \
-        --user fleet-acl-reloader --raw -e ACL LOAD 2>/dev/null) || status=$?
+        --user fleet-acl-reloader --raw -e ACL LOAD 2>&1) || status=$?
       if [ "$status" -eq 0 ] && [ "$reply" = 'OK' ]; then return 0; fi
       # Only a server response rejecting the file permits a rollback. A lost
       # reply, a denied command, or a connection error is inconclusive.

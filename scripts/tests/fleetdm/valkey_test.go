@@ -193,7 +193,7 @@ func assertACLReload(t *testing.T, dir, entrypoint, primary, secondary string) {
 	// Stop the loop after its first iteration and test the file left after a
 	// rejected reload, then test successful acceptance on a restarted worker.
 	writeFixture(t, filepath.Join(dir, "sleep"), "#!/bin/sh\nexit 92\n", 0o700)
-	writeFixture(t, filepath.Join(dir, "valkey-cli"), "#!/bin/sh\n[ -n \"$VALKEYCLI_AUTH\" ] || exit 1\nif [ \"$RELOAD_RESULT\" = OK ]; then printf 'OK\\n'; else printf 'ERR invalid fixture ACL\\n'; exit 1; fi\n", 0o700)
+	writeFixture(t, filepath.Join(dir, "valkey-cli"), "#!/bin/sh\n[ -n \"$VALKEYCLI_AUTH\" ] || exit 1\nif [ \"$RELOAD_RESULT\" = OK ]; then printf 'OK\\n'; else printf 'ERR invalid fixture ACL\\n' >&2; exit 1; fi\n", 0o700)
 	publishProjection(t, dir, "..2026-overlap", primary, secondary, false)
 	for _, result := range []string{"ERROR", "OK"} {
 		runACLWatch(t, dir, entrypoint, "RELOAD_RESULT="+result)
@@ -237,7 +237,7 @@ func assertACLStartupRecovery(t *testing.T, script, primary string) {
 	}
 	writeFixture(t, filepath.Join(dir, "valkey-cli"), `#!/bin/sh
 if grep -qx bad-acl "$FIXTURE_DIR/users.acl"; then
-  printf 'ERR invalid fixture ACL\n'
+  printf 'ERR invalid fixture ACL\n' >&2
   exit 1
 fi
 cat "$FIXTURE_DIR/users.acl" > "$FIXTURE_DIR/live.acl" && printf 'OK\n'
