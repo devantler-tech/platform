@@ -6,6 +6,7 @@ resources:
   - mysql-client-seed/
   - role-port-forward.yaml
   - role-binding-port-forward.yaml
+  - rotation/
 patches:
   - target:
       kind: CiliumNetworkPolicy

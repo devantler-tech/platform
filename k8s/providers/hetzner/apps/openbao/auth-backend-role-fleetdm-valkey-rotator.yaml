@@ -1,0 +1,22 @@
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: fleetdm-valkey-rotator
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/fleetdm-valkey-rotator
+spec:
+  managementPolicies: [Observe, Create, Update, LateInitialize]
+  forProvider:
+    backend: kubernetes
+    roleName: fleetdm-valkey-rotator
+    audience: vault
+    boundServiceAccountNames: [fleetdm-valkey-rotator]
+    boundServiceAccountNamespaces: [fleetdm]
+    tokenPolicies: [fleetdm-valkey-rotator]
+    tokenTtl: 300
+    tokenMaxTtl: 300
+    tokenNoDefaultPolicy: true
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
