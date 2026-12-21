@@ -62,6 +62,40 @@
       }
     },
     {
+      "apiVersion": "iam.aws.m.upbound.io/v1beta1",
+      "kind": "Role",
+      "metadata": {
+        "labels": {
+          "app.kubernetes.io/managed-by": "ksail"
+        },
+        "name": "platform-workload-identity-ses-canary",
+        "namespace": "aws"
+      },
+      "spec": {
+        "forProvider": {
+          "assumeRolePolicy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n    \"Effect\": \"Allow\",\n    \"Principal\": {\n      \"Federated\": \"arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech\"\n    },\n    \"Action\": \"sts:AssumeRoleWithWebIdentity\",\n    \"Condition\": {\n      \"StringEquals\": {\n        \"oidc.platform.devantler.tech:aud\": \"sts.amazonaws.com\",\n        \"oidc.platform.devantler.tech:sub\": \"system:serviceaccount:crossplane-system:provider-aws-sesv2\"\n      }\n    }\n  }]\n}\n",
+          "description": "Read-only test of the Platform SES reconciler's workload identity.",
+          "inlinePolicy": [
+            {
+              "name": "read-company-mail-identity",
+              "policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n    \"Effect\": \"Allow\",\n    \"Action\": [\"ses:GetEmailIdentity\", \"ses:ListTagsForResource\"],\n    \"Resource\": \"arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech\"\n  }]\n}\n"
+            }
+          ],
+          "maxSessionDuration": 3600
+        },
+        "managementPolicies": [
+          "Observe",
+          "Create",
+          "Update",
+          "LateInitialize"
+        ],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
       "apiVersion": "rbac.authorization.k8s.io/v1",
       "kind": "Role",
       "metadata": {
@@ -596,6 +630,50 @@
     },
     {
       "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "restrict-ses-workload-identity-readback"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConditions": [
+          {
+            "expression": "request.userInfo.username == 'system:serviceaccount:aws:aws'",
+            "name": "aws-tenant"
+          }
+        ],
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                "sesv2.aws.m.upbound.io"
+              ],
+              "apiVersions": [
+                "*"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "resources": [
+                "emailidentities",
+                "emailidentitymailfromattributes"
+              ],
+              "scope": "Namespaced"
+            }
+          ]
+        },
+        "validations": [
+          {
+            "expression": "![object, oldObject].exists(resource, resource != null \u0026\u0026 (\n\n  resource.metadata.name == 'platform-ses-identity-readback' ||\n  resource.spec.?providerConfigRef.?name.orValue('') == 'ses-workload-identity-canary'\n))",
+            "message": "Only Platform may manage the SES workload identity readback."
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
       "kind": "ValidatingAdmissionPolicyBinding",
       "metadata": {
         "name": "restrict-aws-workload-identity-issuer"
@@ -603,6 +681,19 @@
       "spec": {
         "policyName": "restrict-aws-workload-identity-issuer",
         "validationActions": ["Deny"]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "restrict-ses-workload-identity-readback"
+      },
+      "spec": {
+        "policyName": "restrict-ses-workload-identity-readback",
+        "validationActions": [
+          "Deny"
+        ]
       }
     },
     {
@@ -617,6 +708,28 @@
           "source": "WebIdentity",
           "webIdentity": {
             "roleARN": "arn:aws:iam::939001610192:role/platform-workload-identity-iam-canary",
+            "tokenConfig": {
+              "fs": {
+                "path": "/var/run/secrets/sts.amazonaws.com/token"
+              },
+              "source": "Filesystem"
+            }
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "aws.m.upbound.io/v1beta1",
+      "kind": "ProviderConfig",
+      "metadata": {
+        "name": "ses-workload-identity-canary",
+        "namespace": "aws"
+      },
+      "spec": {
+        "credentials": {
+          "source": "WebIdentity",
+          "webIdentity": {
+            "roleARN": "arn:aws:iam::939001610192:role/platform-workload-identity-ses-canary",
             "tokenConfig": {
               "fs": {
                 "path": "/var/run/secrets/sts.amazonaws.com/token"
@@ -897,6 +1010,52 @@
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
+        }
+      }
+    },
+    {
+      "apiVersion": "sesv2.aws.m.upbound.io/v1beta1",
+      "kind": "EmailIdentity",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "devantler.tech"
+        },
+        "name": "platform-ses-identity-readback",
+        "namespace": "aws"
+      },
+      "spec": {
+        "forProvider": {
+          "region": "eu-central-1"
+        },
+        "managementPolicies": [
+          "Observe"
+        ],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "ses-workload-identity-canary"
+        }
+      }
+    },
+    {
+      "apiVersion": "sesv2.aws.m.upbound.io/v1beta1",
+      "kind": "EmailIdentityMailFromAttributes",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "devantler.tech"
+        },
+        "name": "platform-ses-identity-readback",
+        "namespace": "aws"
+      },
+      "spec": {
+        "forProvider": {
+          "region": "eu-central-1"
+        },
+        "managementPolicies": [
+          "Observe"
+        ],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "ses-workload-identity-canary"
         }
       }
     },
