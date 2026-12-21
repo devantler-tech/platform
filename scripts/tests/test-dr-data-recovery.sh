@@ -39,6 +39,89 @@ if GITHUB_WORKFLOW_REF=refs/heads/another DR_RESTORE_DATA=true bash scripts/run-
   exit 1
 fi
 
+kubectl kustomize k8s/bases/infrastructure/umami/configuration |
+  yq -o=json -I=0 '.' - |
+  jq -se --arg variable '${umami_provisioning_paused:="false"}' '
+    def provisioning: .apiVersion == "umami.m.crossplane.io/v1alpha1" and
+      (.kind == "Team" or .kind == "User" or .kind == "TeamUser" or .kind == "Website");
+    ([.[] | select(provisioning) | .kind] | unique) == ["Team", "TeamUser", "User", "Website"] and
+    all(.[]; .metadata.annotations["crossplane.io/paused"] == (if provisioning then $variable else null end))
+  ' >/dev/null
+kubectl kustomize k8s/clusters/prod |
+  yq -o=json -I=0 '.' - |
+  jq -se '
+    [.[] | select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and .kind == "Kustomization") |
+      select(any(.spec.postBuild.substituteFrom[]?; . == {
+        kind:"ConfigMap", name:"umami-rebuild-archive", optional:true
+      })) | .metadata.name] | sort == ["apps", "infrastructure"]
+  ' >/dev/null
+
+export REBUILD_FIXTURES="$scratch"
+cat >"$scratch/kubectl" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == --context && "$2" == admin@prod ]]
+shift 2
+case "$*" in
+  'get namespace kube-system '*)
+    printf '2026-12-20T08:00:00Z' ;;
+  '-n flux-system get fluxinstances.fluxcd.controlplane.io flux -o json')
+    printf '{"spec":{"sync":{"kind":"OCIRepository","url":"oci://ghcr.io/devantler-tech/platform/manifests","ref":"latest","path":"./clusters/dr-reserved-12345678-2"}}}' ;;
+  '-n flux-system get kustomizations.kustomize.toolkit.fluxcd.io -o json')
+    printf '{"items":[{"metadata":{"name":"flux-system"},"spec":{"path":"./clusters/dr-reserved-12345678-2"}}]}' ;;
+  '-n flux-system create configmap umami-rebuild-archive '*)
+    [[ "$6" == --from-literal=umami_backup_server=umami-db-dr-12345678-2 ]]
+    [[ "$7" == '--from-literal=umami_provisioning_paused="true"' ]]
+    jq -n --arg archive "${6#*=umami_backup_server=}" --arg paused "${7#*=umami_provisioning_paused=}" \
+      '{data:{umami_backup_server:$archive,umami_provisioning_paused:$paused}}' ;;
+  'create -f -')
+    manifest="$(cat)"
+    if [[ "$manifest" == '{'* ]]; then
+      printf '%s\n' "$manifest" >"$REBUILD_FIXTURES/umami-state"
+    else
+      printf '%s\n' "$manifest" >"$REBUILD_FIXTURES/umami.admission"
+    fi ;;
+  '-n flux-system get configmap umami-rebuild-archive -o json')
+    cat "$REBUILD_FIXTURES/umami-state" ;;
+  'get validatingadmissionpolicybinding/dr-umami-archive-12345678-2 -o json')
+    printf '{"spec":{"policyName":"dr-umami-archive-12345678-2","validationActions":["Deny"]}}' ;;
+  *)
+    printf 'Unexpected recovery action in fixture: %s\n' "$*" >&2
+    exit 1 ;;
+esac
+STUB
+chmod +x "$scratch/kubectl"
+bash scripts/dr-restore-umami.sh prepare
+jq -e '
+  .data == {umami_backup_server:"umami-db-dr-12345678-2",umami_provisioning_paused:"\"true\""} and
+  .metadata.labels["reconcile.fluxcd.io/watch"] == "Enabled"
+' "$scratch/umami-state" >/dev/null
+yq -o=json -I=0 '.' "$scratch/umami.admission" |
+  jq -se '
+    [.[] | select(.metadata.name == "dr-umami-provisioning-12345678-2")] |
+    [map(select(.kind == "ValidatingAdmissionPolicy"))[], map(select(.kind == "ValidatingAdmissionPolicyBinding"))[]] |
+    length == 2 and
+    .[0].spec.failurePolicy == "Fail" and
+    .[0].spec.matchConstraints.resourceRules == [{
+      operations:["CREATE","UPDATE"], apiGroups:["umami.m.crossplane.io"], apiVersions:["v1alpha1"],
+      resources:["teams","users","teamusers","websites"]
+    }] and
+    .[0].spec.matchConditions[0].expression == "request.namespace == \"umami\"" and
+    (.[0].spec.validations[0].expression | endswith("object.metadata.annotations[\"crossplane.io/paused\"] == \"true\"")) and
+    .[1].spec == {policyName:"dr-umami-provisioning-12345678-2", validationActions:["Deny"]}
+  ' >/dev/null
+if bash scripts/dr-rebuild-flux.sh enable >"$scratch/refused" 2>&1 ||
+  ! grep -Fq 'The fresh cluster is missing an Umami recovery admission guard.' "$scratch/refused"; then
+  echo 'The rebuild must keep Flux held when its provisioning guard is missing.' >&2
+  exit 1
+fi
+awk '
+  /"\$work\/restore" wal/ { wal = NR }
+  /patch configmap "\$state_name"/ { release = NR }
+  / delete "validatingadmissionpolicybinding\/\$provisioning_policy"/ { remove = NR }
+  END { if (!(wal && wal < release && release < remove)) exit 1 }
+' scripts/dr-restore-umami.sh
+
 backup_uid=1a1a1a1a-1234-1234-1234-123456789012
 source_uid=2a2a2a2a-1234-1234-1234-123456789012
 target_uid=3a3a3a3a-1234-1234-1234-123456789012

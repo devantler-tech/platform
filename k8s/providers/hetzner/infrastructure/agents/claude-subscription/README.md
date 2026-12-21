@@ -53,6 +53,8 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
   runs on Fable, and Claude Code moves it to Opus 5.5 only while Fable is overloaded or unavailable
   (`--fallback-model`). An allowance that runs out in the middle of a turn ends that turn; the next
   one runs on Opus 5.5. When the whole subscription's limit is spent, neither model runs.
+  Each turn's transcript says which model serves it: a `[lane]` line where the turn starts, with
+  the answer to the one-word question, and another before a reply that comes from another model.
 
 ## What cannot be prevented
 
