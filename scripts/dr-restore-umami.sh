@@ -299,7 +299,8 @@ k -n "$state_namespace" patch configmap "$state_name" --type=json --patch "$(
     {op:"test",path:"/data/umami_backup_server",value:$writer},
     {op:"test",path:"/data/umami_provisioning_paused",value:$paused},
     {op:"replace",path:"/data/umami_provisioning_paused",value:"\"false\""}
-  ]')" >/dev/null
+  ]'
+)" >/dev/null
 k delete "validatingadmissionpolicybinding/$provisioning_policy" "validatingadmissionpolicy/$provisioning_policy" >/dev/null
 
 # The clone is disposable, but its Longhorn volumes default to Retain.
