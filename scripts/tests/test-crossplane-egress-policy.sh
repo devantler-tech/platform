@@ -1622,9 +1622,9 @@ assert_egress_shape() {
       '.spec.egress[] | keys | map(select(. != "toPorts")) | .[]' \
       - <<<"${candidate_policy}"
   )" || fail 'Crossplane egress rule shapes could not be inspected'
-  expected_rules=$'toEntities\ntoFQDNs\ntoEndpoints\ntoEndpoints\ntoEndpoints'
+  expected_rules=$'toEntities\ntoFQDNs\ntoEndpoints\ntoEndpoints\ntoEndpoints\ntoEndpoints'
   [ "${actual_rules}" = "${expected_rules}" ] ||
-    fail 'Crossplane egress must contain only the reviewed Kubernetes API, HTTPS, DNS, OpenBao, and Umami rules'
+    fail 'Crossplane egress must contain only the reviewed Kubernetes API, HTTPS, DNS, OpenBao, Umami, and mail server rules'
 }
 
 dns_egress_contract() {
@@ -1690,6 +1690,23 @@ assert_umami_contract() {
     fail 'Crossplane Umami egress must remain the exact in-cluster API rule'
 }
 
+# The sixth rule reaches only the mail server's private adapter, in-cluster,
+# for devantler-tech-provider-stalwart (monorepo#5328). The mail server's own
+# ingress policy narrows it to that provider.
+expected_mail_egress='{"toEndpoints":[{"matchLabels":{"app":"private-mail","k8s:io.kubernetes.pod.namespace":"private-mail"}}],"toPorts":[{"ports":[{"port":"8082","protocol":"TCP"}]}]}'
+readonly expected_mail_egress
+
+assert_mail_contract() {
+  local candidate_policy="$1"
+  local actual_contract
+
+  actual_contract="$(
+    yq e -N -o=json -I=0 '.spec.egress[5]' - <<<"${candidate_policy}"
+  )" || fail 'Crossplane mail server egress could not be inspected'
+  [ "${actual_contract}" = "${expected_mail_egress}" ] ||
+    fail 'Crossplane mail server egress must remain the exact in-cluster adapter rule'
+}
+
 assert_no_unrestricted_egress "${policy}"
 assert_direct_https_contract "${policy}"
 assert_kube_api_contract "${policy}"
@@ -1698,6 +1715,7 @@ assert_dns_contract "${policy}"
 assert_policy_scope "${policy}"
 assert_openbao_contract "${policy}"
 assert_umami_contract "${policy}"
+assert_mail_contract "${policy}"
 
 # Prove the regression guard rejects scope, selector, resolver, transport,
 # proxy, and broad egress drift instead of merely checking that reviewed
@@ -1823,6 +1841,27 @@ umami_any_pod_policy="${policy/$'\n        app.kubernetes.io/name: umami-primary
   fail 'the Umami any-pod mutation must change the rendered policy'
 if (assert_umami_contract "${umami_any_pod_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject Umami egress to every pod in the namespace'
+fi
+
+mail_port_policy="${policy/port: \"8082\"/port: \"8080\"}"
+[ "${mail_port_policy}" != "${policy}" ] ||
+  fail 'the mail server port mutation must change the rendered policy'
+if (assert_mail_contract "${mail_port_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject mail server egress to the management listener'
+fi
+
+mail_namespace_policy="${policy/k8s:io.kubernetes.pod.namespace: private-mail/k8s:io.kubernetes.pod.namespace: kube-system}"
+[ "${mail_namespace_policy}" != "${policy}" ] ||
+  fail 'the mail server namespace mutation must change the rendered policy'
+if (assert_mail_contract "${mail_namespace_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject mail server egress to another namespace'
+fi
+
+mail_any_pod_policy="${policy/$'\n        app: private-mail'/}"
+[ "${mail_any_pod_policy}" != "${policy}" ] ||
+  fail 'the mail server any-pod mutation must change the rendered policy'
+if (assert_mail_contract "${mail_any_pod_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject mail server egress to every pod in the namespace'
 fi
 
 wrong_namespace_policy="${policy/namespace: crossplane-system/namespace: other-system}"

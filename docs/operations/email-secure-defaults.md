@@ -449,8 +449,11 @@ minutes past every hour. It notices a change made in the web interface that is
 still there at a run; a start before that run reverts the change unseen. The
 kustomization copies the setup's flags and the server's image digest onto it, so
 neither can differ. Its pods reach the server's management port through the
-`private-mail-management` Service, without DNS, and nothing else; no other source
-reaches that port. To run it now, and follow it to its one line:
+`private-mail-management` Service, without DNS, and nothing else. The only other
+source admitted to that Service is the Crossplane provider for the server's
+settings, `devantler-tech-provider-stalwart` (monorepo#5328). It is installed
+but manages no settings yet, so the setup and this check still own them. To run
+the check now, and follow it to its one line:
 
 ```sh
 job="private-mail-drift-check-$(date +%s)"

@@ -56,6 +56,9 @@ spec:
       name: devantler-tech-provider-healthchecks
     - apiVersion: pkg.crossplane.io/v1
       kind: Provider
+      name: devantler-tech-provider-stalwart
+    - apiVersion: pkg.crossplane.io/v1
+      kind: Provider
       name: devantler-tech-provider-umami
     - apiVersion: pkg.crossplane.io/v1
       kind: Provider
