@@ -14,7 +14,8 @@ import (
 func TestKeeperStageWorkflowConfirmation(t *testing.T) {
 	const op = "observe-coroot-keeper-stage-retirement"
 	const uid = "b5e7cc19-14cb-41aa-8d49-980285af0bed"
-	confirmation := op + ":0:431:" + strings.Repeat("a", 40) + ":" + uid
+	commitment := historicalCommitment(op, uid)
+	confirmation := op + ":0:431:" + strings.Repeat("a", 40) + ":" + commitment
 	workflow := migrationDispatchWorkflow(t)
 	step := migrationDispatchStep(t, valueObject(workflow, "jobs", "prepare"), "Require confirmed first attempt on main")
 	for _, trial := range []struct {
@@ -22,7 +23,8 @@ func TestKeeperStageWorkflowConfirmation(t *testing.T) {
 		allow                                            bool
 	}{
 		{"confirmed observer", confirmation, "refs/heads/main", "1", "", "", true},
-		{"invalid archive UID", strings.Replace(confirmation, uid, "wrong", 1), "refs/heads/main", "1", "", "", false},
+		{"raw archive UID", strings.Replace(confirmation, commitment, uid, 1), "refs/heads/main", "1", "", "", false},
+		{"invalid archive commitment", strings.Replace(confirmation, commitment, "wrong", 1), "refs/heads/main", "1", "", "", false},
 		{"invalid ordinal", strings.Replace(confirmation, ":0:", ":3:", 1), "refs/heads/main", "1", "", "", false},
 		{"reuse of another operation's input", strings.Replace(confirmation, op, "migrate-coroot-keeper-v2", 1), "refs/heads/main", "1", "", "", false},
 		{"branch dispatch", confirmation, "refs/heads/feature", "1", "", "", false},

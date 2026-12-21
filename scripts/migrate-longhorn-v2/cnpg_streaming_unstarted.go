@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -12,11 +14,11 @@ import (
 
 const retireUnstartedCNPGStreamOperation = "retire-unstarted-v2-database-stream"
 
-var cnpgUnstartedPattern = regexp.MustCompile(`^retire-unstarted-v2-database-stream:(substrate-db|kagent-db):([1-9][0-9]{0,18}):([a-f0-9]{40}):([a-f0-9-]{36})$`)
+var cnpgUnstartedPattern = regexp.MustCompile(`^retire-unstarted-v2-database-stream:(substrate-db|kagent-db):([1-9][0-9]{0,18}):([a-f0-9]{40}):([a-f0-9]{64})$`)
 var errCNPGUnstartedRecovery = errors.New("the exact database streaming checkpoint is not proven to have stopped before its copy")
 
 type cnpgUnstartedConfirmation struct {
-	database, run, source, uid string
+	database, run, source, journalDigest string
 }
 
 func authorizeCNPGUnstartedRecovery(getenv func(string) string) (cnpgUnstartedConfirmation, error) {
@@ -24,10 +26,10 @@ func authorizeCNPGUnstartedRecovery(getenv func(string) string) (cnpgUnstartedCo
 	fields := cnpgUnstartedPattern.FindStringSubmatch(confirmation)
 	if getenv("LONGHORN_V2_OPERATION") != retireUnstartedCNPGStreamOperation || getenv("LONGHORN_V2_NODE") != "" ||
 		len(fields) != 5 || getenv("LONGHORN_V2_DATABASE") != fields[1] || !validCanonicalRunID(fields[2]) ||
-		fields[2] == getenv("GITHUB_RUN_ID") || !isolationUID.MatchString(fields[4]) {
+		fields[2] == getenv("GITHUB_RUN_ID") {
 		return cnpgUnstartedConfirmation{}, errCNPGUnstartedRecovery
 	}
-	return cnpgUnstartedConfirmation{database: fields[1], run: fields[2], source: fields[3], uid: fields[4]}, authorizeWorkflow(getenv, confirmation)
+	return cnpgUnstartedConfirmation{database: fields[1], run: fields[2], source: fields[3], journalDigest: fields[4]}, authorizeWorkflow(getenv, confirmation)
 }
 
 type cnpgUnstartedAsset struct {
@@ -66,9 +68,10 @@ func bindCNPGUnstartedRecovery(cm object, prior cnpgUnstartedConfirmation) (cnpg
 	namespace := map[string]string{"substrate-db": "ate-system", "kagent-db": "kagent"}[prior.database]
 	id := benchmarkIdentity(cm)
 	encoded := text(cm, "data", "record")
+	digest := sha256.Sum256([]byte(id.UID + "\n" + encoded))
 	if namespace == "" || !validBenchmarkOwner(prior.run, prior.source) ||
 		!recoveredNativeObject(cm, "v1", "ConfigMap", cnpgStreamingRecoveryJournalNamespace) ||
-		id.Name != "lh-cnpg-stream-"+prior.database || id.UID != prior.uid ||
+		id.Name != "lh-cnpg-stream-"+prior.database || hex.EncodeToString(digest[:]) != prior.journalDigest ||
 		text(cm, "metadata", "annotations", cnpgStreamingRecoveryOwner) != prior.run+":"+prior.source ||
 		len(valueObject(cm, "data")) != 1 || len(encoded) > 24<<10 || json.Unmarshal([]byte(encoded), &record) != nil ||
 		record.Version != 1 || !record.validSourceBinding() || record.Run != prior.run || record.Source != prior.source || record.Database != prior.database ||

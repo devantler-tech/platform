@@ -23,9 +23,16 @@ func TestProtectedDownloadLifecycle(t *testing.T) {
 		lookupFailure  bool
 		unclearCreate  bool
 		wrongOwner     bool
+		responseStatus int
+		responseLength string
+		encoding       string
+		wantError      string
 	}{
 		{name: "scoped TLS fetch and exact UID retirement"},
-		{name: "blocks redirects", redirect: true},
+		{name: "blocks redirects", redirect: true, wantError: "BackupContents archive returned HTTP 302"},
+		{name: "reports denied object read", responseStatus: http.StatusForbidden, wantError: "BackupContents archive returned HTTP 403"},
+		{name: "reports oversized response", responseLength: "67108865", wantError: "BackupContents archive content length exceeds the transfer limit"},
+		{name: "reports unexpected encoding without disclosing it", encoding: "private-fixture-header", wantError: "BackupContents archive returned an unsupported content encoding"},
 		{name: "blocks different object", badObject: true},
 		{name: "cancellation after create still retires the request", cancelOnCreate: true},
 		{name: "failed first status read still retires the created request", lookupFailure: true},
@@ -46,6 +53,17 @@ func TestProtectedDownloadLifecycle(t *testing.T) {
 					w.Header().Set("Location", "/other")
 					w.WriteHeader(http.StatusFound)
 					return
+				}
+				if test.responseStatus != 0 {
+					w.WriteHeader(test.responseStatus)
+					_, _ = io.WriteString(w, "private-fixture-body")
+					return
+				}
+				if test.responseLength != "" {
+					w.Header().Set("Content-Length", test.responseLength)
+				}
+				if test.encoding != "" {
+					w.Header().Set("Content-Encoding", test.encoding)
 				}
 				_, _ = io.WriteString(w, "archive fixture")
 			}))
@@ -151,9 +169,12 @@ func TestProtectedDownloadLifecycle(t *testing.T) {
 				}
 				return nil
 			})
-			if (err != nil) != (test.redirect || test.badObject || test.cleanupFailure || test.cancelOnCreate ||
+			if (err != nil) != (test.wantError != "" || test.badObject || test.cleanupFailure || test.cancelOnCreate ||
 				test.lookupFailure || test.wrongOwner) {
 				t.Fatalf("unexpected result: %v", err)
+			}
+			if test.wantError != "" && err.Error() != test.wantError {
+				t.Fatalf("wrong archive response diagnostic: %v", err)
 			}
 			reads, deletes := 1, 1
 			if test.cancelOnCreate || test.unclearCreate {

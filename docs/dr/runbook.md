@@ -152,11 +152,18 @@ Flux reconciliation.
 > **One-button path:** run the **`DR - Rebuild Prod`** workflow
 > (`.github/workflows/dr-rebuild.yaml`, `workflow_dispatch`, confirmation
 > phrase `REBUILD-PROD`). It executes every step below from the CI runner —
-> cluster create, Flux convergence, the OpenBao raft-snapshot recovery
-> ([openbao.md](openbao.md) scenario 3), and then the Velero resource restore,
-> whose backup location reads its credentials from the restored vault — and
-> needs none of the (stale-after-rebuild) `KUBE_CONFIG`/`TALOS_CONFIG`
-> secrets, because `ksail cluster create` writes fresh configs on the runner.
+> cluster creation, OpenBao raft-snapshot recovery ([openbao.md](openbao.md)
+> scenario 3), Stalwart and Umami recovery, final Flux readiness, and the
+> Velero resource restore. With data recovery enabled, the workflow reserves
+> the encrypted mail claim and a fresh Umami archive before applying workloads.
+> Umami's Crossplane teams, users, memberships, and websites remain paused
+> while the workflow restores the database. The workflow resumes provisioning
+> after it reads back both teams and verifies a backup and WAL in the new
+> archive. It also copies Stalwart's store from a verified pre-rebuild Velero
+> backup before waiting for `apps`. Velero reads its
+> credentials from the restored vault and uses the same full backup for the
+> remaining resources. The workflow uses the fresh configs that
+> `ksail cluster create` writes on the runner.
 > The manual procedure below is the fallback when GitHub Actions itself is
 > unavailable.
 >
@@ -189,18 +196,14 @@ Flux reconciliation.
 >   printf 'Invalid platform manifest digest: %s\n' "${PLATFORM_MANIFEST_DIGEST:-<empty>}" >&2
 >   exit 1
 > }
-> ./scripts/run-ksail-prod.sh workload reconcile
+> kubectl --context admin@prod -n flux-system annotate \
+>   ocirepository.source.toolkit.fluxcd.io/flux-system \
+>   --overwrite --field-manager=flux-client-side-apply \
+>   "reconcile.fluxcd.io/requestedAt=manual-dr-$(date -u +%s)"
 > ./scripts/wait-for-platform-flux-revision.sh "${PLATFORM_MANIFEST_DIGEST}"
 >
-> # 5. Wait for Flux to settle
-> for k in bootstrap infrastructure-controllers infrastructure infrastructure-tenants infrastructure-services apps; do
->   kubectl --context admin@prod -n flux-system wait "kustomization/${k}" \
->     --for=condition=Ready --timeout=20m
-> done
-> CILIUM_ROLLOUT_REVISION_READY=true \
->   ./scripts/guard-cilium-homogeneous-device-rollout.sh --after-deploy
->
-> # 6. ONLY if the OpenBao raft-snapshot recovery was impossible (no snapshot
+> # 5. Complete OpenBao and Umami recovery before running the full Flux wait.
+> # ONLY if the OpenBao raft-snapshot recovery was impossible (no snapshot
 > #     in R2 — the vault came up fresh): re-feed the user-fed secrets that
 > #     SOPS deliberately does not seed (see the push-secret-seed-* files in
 > #     k8s/bases/infrastructure/openbao/seed/). Until then,
@@ -208,7 +211,12 @@ Flux reconciliation.
 > kubectl -n openbao exec openbao-0 -- \
 >   bao kv put secret/infrastructure/dns/cloudflare api_token=<cloudflare-token>
 >
-> # 5. DNS — normally NO manual step: external-dns (hetzner overlay,
+> ./scripts/run-ksail-prod.sh workload reconcile
+> bash scripts/wait-for-dr-flux-ready.sh
+> CILIUM_ROLLOUT_REVISION_READY=true \
+>   ./scripts/guard-cilium-homogeneous-device-rollout.sh --after-deploy
+>
+> # 6. DNS — normally NO manual step: external-dns (hetzner overlay,
 > #    policy: sync, gateway-httproute source) repoints the Cloudflare
 > #    records at the new load balancer automatically once the HTTPRoutes
 > #    are Ready and its Cloudflare token has re-synced from the vault.
@@ -218,7 +226,7 @@ Flux reconciliation.
 >   -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
 > # Fallback only: update A/AAAA records for ${domain} at your DNS provider.
 >
-> # 6. Restore Velero backups (apps + PVCs), after the OpenBao recovery
+> # 7. Restore Velero backups (apps + PVCs), after the OpenBao recovery
 > #    (openbao.md scenario 3). The restored vault can hold an older copy of
 > #    the backup bucket credential than the bootstrap Secret, so push that
 > #    again first: note the hash the first command shows, annotate, and go
@@ -267,7 +275,7 @@ Flux reconciliation.
 >     - flux-system
 > EOF
 >
-> # 7. (If any CNPG Cluster exists) restore from R2
+> # 8. Restore any remaining CNPG databases from R2
 > kubectl cnpg restore <new-cluster-name> \
 >   --backup <backup-name> \
 >   --target-time '<RFC3339-timestamp-or-omit-for-latest>'

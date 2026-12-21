@@ -25,6 +25,15 @@ case "${1:-} ${2:-}" in
   *) usage ;;
 esac
 
+if [[ "$1 $2" == "cluster create" && "${DR_RESTORE_DATA:-false}" == true ]]; then
+  # The protected rebuild seeds Flux separately so recovery can reserve the
+  # data destinations before Flux reconciles a signed Platform release.
+  # shellcheck source=scripts/dr-rebuild-context.shlib
+  source "$(dirname "${BASH_SOURCE[0]}")/dr-rebuild-context.shlib"
+  dr_require_workflow
+  exec ksail --config ksail.prod.yaml cluster create --gitops-engine None
+fi
+
 if [[ "$1 $2" != "workload push" ]]; then
   exec ksail --config ksail.prod.yaml "$1" "$2"
 fi

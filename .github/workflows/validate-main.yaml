@@ -70,18 +70,16 @@ jobs:
         run: |
           shellcheck scripts/validate-webapp-inputs.sh scripts/tests/test-webapp-inputs.sh
           bash scripts/tests/test-webapp-inputs.sh
-      - name: 🧩 Compile the committed WebApp and refusal controls
-        env:
-          # The merge group already judged the Tenant API against its base and
-          # deployed it, so on main this commit is the installed API.
-          KRO_API_BASE: HEAD
-        run: bash scripts/tests/test-webapp-compiler.sh
       - name: ⚙️ Install pinned Trivy for compiled workloads
         uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
           version: v0.74.0
           cache: true
-      - name: 🔬 Scan actual compiled identities and defaults
+      - name: 🔬 Compile and scan the committed WebApp
+        env:
+          # The merge group already judged the Tenant API against its base and
+          # deployed it, so on main this commit is the installed API.
+          KRO_API_BASE: HEAD
         run: |
           shellcheck scripts/tests/test-webapp-compiled-scan.sh
           bash scripts/tests/test-webapp-compiled-scan.sh

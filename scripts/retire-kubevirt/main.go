@@ -1,5 +1,5 @@
-// Command retire-kubevirt removes the reviewed orphaned KubeVirt API and RBAC
-// objects from production. Run apply mode through the protected workflow.
+// Command retire-kubevirt removes the reviewed orphaned KubeVirt API, RBAC, and
+// admission objects from production. Run apply mode through the protected workflow.
 package main
 
 import (
@@ -283,15 +283,7 @@ func plan(ctx context.Context, client dynamic.Interface) ([]candidate, error) {
 	return result, nil
 }
 
-func retire(ctx context.Context, client dynamic.Interface, apply bool) error {
-	objects, err := plan(ctx, client)
-	if err != nil {
-		return err
-	}
-	log.Printf("preflight found %d reviewed orphaned CRDs and RBAC objects", len(objects))
-	if !apply {
-		return nil
-	}
+func deleteCandidates(ctx context.Context, client dynamic.Interface, objects []candidate) error {
 	for _, item := range objects {
 		if item.resource == crdResource {
 			if err := checkInstances(ctx, client, item.object); err != nil {
@@ -319,6 +311,25 @@ func retire(ctx context.Context, client dynamic.Interface, apply bool) error {
 			return fmt.Errorf("wait for deletion of %s: %w", item.object.GetName(), err)
 		}
 	}
+	return nil
+}
+
+func retire(ctx context.Context, client dynamic.Interface, apply bool) error {
+	objects, err := plan(ctx, client)
+	if err != nil {
+		return err
+	}
+	admission, err := planAdmission(ctx, client)
+	if err != nil {
+		return err
+	}
+	log.Printf("preflight found %d reviewed orphaned CRDs and RBAC objects and %d admission objects", len(objects), len(admission))
+	if !apply {
+		return nil
+	}
+	if err := deleteCandidates(ctx, client, objects); err != nil {
+		return err
+	}
 	err = wait.PollUntilContextTimeout(ctx, 2*time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
 		registrations, err := readComplete(ctx, client, apiServices)
 		if err != nil {
@@ -341,7 +352,30 @@ func retire(ctx context.Context, client dynamic.Interface, apply bool) error {
 	if len(remaining) != 0 {
 		return fmt.Errorf("%d orphaned objects remain", len(remaining))
 	}
-	log.Print("KubeVirt CRDs, RBAC objects and API registrations have cleared")
+	// Remove admission only after the handler's RBAC is gone. Wait for the
+	// binding to disappear before deleting its policy.
+	for i := range admission {
+		current, err := planAdmission(ctx, client)
+		if err != nil {
+			return err
+		}
+		if !slices.EqualFunc(admission[i:], current, func(before, after candidate) bool {
+			return before.resource == after.resource && before.object.GetUID() == after.object.GetUID()
+		}) {
+			return fmt.Errorf("KubeVirt admission inventory changed since preflight")
+		}
+		if err := deleteCandidates(ctx, client, current[:1]); err != nil {
+			return err
+		}
+	}
+	admissionRemaining, err := planAdmission(ctx, client)
+	if err != nil {
+		return err
+	}
+	if len(admissionRemaining) != 0 {
+		return fmt.Errorf("%d orphaned admission objects remain", len(admissionRemaining))
+	}
+	log.Print("KubeVirt CRDs, RBAC objects, API registrations, and admission objects have cleared")
 	return nil
 }
 

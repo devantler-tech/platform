@@ -994,13 +994,7 @@ spec:
               path "secret/data/infrastructure/backup/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/data/infrastructure/dns/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/data/infrastructure/oidc/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/infrastructure/git/*" {
                 capabilities = ["create", "update", "read"]
               }
               # Velero's repository password, seeded once by a create-only
@@ -1073,13 +1067,7 @@ spec:
               path "secret/metadata/infrastructure/backup/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/metadata/infrastructure/dns/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/metadata/infrastructure/oidc/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/infrastructure/git/*" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/infrastructure/velero/repository" {

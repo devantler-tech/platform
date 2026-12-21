@@ -37,7 +37,7 @@ type bootstrapRuntime struct {
 	mailProxySource                    string
 	portalBookingAvailability          *bool
 	portalBookingEnrollmentDir         string
-	portalBookingEnrollmentWritten     *bool
+	portalBookingEnrollmentStage       *string
 	bookkeeperEnrollment               *bookkeeperEnrollmentRun
 	driftWriterUntil                   string
 	driftWriterStaged                  *bool
@@ -81,7 +81,7 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	if *bookingAvailability {
 		bookingAvailabilityVerified = new(bool)
 	}
-	var bookingEnrollmentWritten bool
+	bookingEnrollmentStage := "availability"
 	var bookkeeperEnrollment *bookkeeperEnrollmentRun
 	if *bookkeeperEnrollmentDir != "" {
 		bookkeeperEnrollment = &bookkeeperEnrollmentRun{dir: *bookkeeperEnrollmentDir}
@@ -95,7 +95,7 @@ func bootstrapCommand(args []string, log io.Writer) int {
 		dataDir: "/var/lib/stalwart", serverArgs: []string{"--config", "/etc/stalwart/config.json"},
 		startup: 2 * time.Minute, shutdown: 30 * time.Second,
 		proxyClientIP: proxy.value, mailProxySource: mailProxy.value, names: names, portalBookingAvailability: bookingAvailabilityVerified,
-		portalBookingEnrollmentDir: *bookingEnrollment, portalBookingEnrollmentWritten: &bookingEnrollmentWritten,
+		portalBookingEnrollmentDir: *bookingEnrollment, portalBookingEnrollmentStage: &bookingEnrollmentStage,
 		bookkeeperEnrollment: bookkeeperEnrollment,
 		driftWriterUntil:     driftWriterUntil, driftWriterStaged: &driftWriterStaged,
 	}
@@ -113,8 +113,8 @@ func bootstrapCommand(args []string, log io.Writer) int {
 		}
 	}
 	if *bookingEnrollment != "" {
-		verdict := "UNVERIFIED"
-		if bookingEnrollmentWritten {
+		verdict := "UNVERIFIED stage=" + bookingEnrollmentStage
+		if bookingEnrollmentStage == bookingEnrollmentStaged {
 			verdict = "STAGED"
 		}
 		if _, err := fmt.Fprintf(log, "PORTAL_BOOKING_ENROLLMENT=%s\n", verdict); err != nil {
@@ -334,8 +334,8 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 				m.reconcileBookingWorkingHours(ctx, owner) == nil &&
 				m.reconcileBookingAvailability(ctx, owner, booking, bookingCalendar) == nil
 			if *runtime.portalBookingAvailability && runtime.portalBookingEnrollmentDir != "" {
-				*runtime.portalBookingEnrollmentWritten = m.enrollPortalBooking(ctx, runtime.portalBookingEnrollmentDir,
-					v.webHostname, v.Domain, owner, booking, bookingProofStart) == nil
+				*runtime.portalBookingEnrollmentStage = m.enrollPortalBooking(ctx, runtime.portalBookingEnrollmentDir,
+					v.webHostname, v.Domain, owner, booking, bookingProofStart)
 			}
 		}
 		if enrollment := runtime.bookkeeperEnrollment; enrollment != nil && v.bookkeeperSandboxMailbox {
