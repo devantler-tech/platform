@@ -395,6 +395,8 @@ assert_workflow 'the queue deploy job has the name the script looks for' "$ci_wo
   "\${{ needs.changes.outputs.production == 'false' && '🚀 Nothing to deploy to Prod' || '${deploy_job}' }}"
 assert_workflow 'under the condition that skips its deploy' "$ci_workflow" \
   '.jobs.deploy-prod.steps[] | select(.uses == "./.github/actions/deploy-prod") | .if' "needs.changes.outputs.production != 'false'"
+assert_workflow 'only the non-publishing path uses the Arm64 runner' "$ci_workflow" '.jobs.deploy-prod."runs-on"' \
+  "\${{ needs.changes.outputs.production == 'false' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}"
 assert_workflow 'and runs only for the merge queue' "$ci_workflow" '.jobs.deploy-prod.if | contains("github.event_name == '"'"'merge_group'"'"'")' 'true'
 assert_equal 'the script names that job' 1 "$(grep -cFx -- "deploy_job='${deploy_job}'" "$script")"
 

@@ -103,7 +103,7 @@ func (j *corootClickHouseCutoverJournal) nextCutoverStep(ctx context.Context, di
 	var asset string
 	switch j.record.Phase {
 	case "planned":
-		if err := j.verifyEvictableOriginal(ctx); err != nil {
+		if err := j.verifyEvictableOriginal(ctx, disks); err != nil {
 			return err
 		}
 		asset = "pod-policy-created"
@@ -121,9 +121,9 @@ func (j *corootClickHouseCutoverJournal) nextCutoverStep(ctx context.Context, di
 		next.Phase = "fences-verified"
 		return j.advance(ctx, next)
 	case "fences-verified", "eviction-requested":
-		return j.stopOriginal(ctx)
+		return j.stopOriginal(ctx, disks)
 	case "clean-shutdown":
-		if err := j.stopOriginal(ctx); err != nil {
+		if err := j.stopOriginal(ctx, disks); err != nil {
 			return err
 		}
 		asset = "copy-isolation-created"

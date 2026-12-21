@@ -1628,6 +1628,7 @@ func TestMergeQueueContractGateIsEnforced(t *testing.T) {
         deploy-prod,
         validate-publication-contract,
         merge-group-queue-membership,
+        classify-cancelled-deploy,
       ]`
 	)
 
@@ -1706,7 +1707,8 @@ func TestMergeQueueContractGateIsEnforced(t *testing.T) {
 		},
 		"heal-prod-on-failure no longer requires the gate job": {
 			func(s string) string {
-				return strings.Replace(s, healNeeds, "    needs: [changes, deploy-prod, merge-group-queue-membership]", 1)
+				withoutGate := strings.Replace(healNeeds, "        validate-publication-contract,\n", "", 1)
+				return strings.Replace(s, healNeeds, withoutGate, 1)
 			},
 			"does not require validate-publication-contract",
 		},

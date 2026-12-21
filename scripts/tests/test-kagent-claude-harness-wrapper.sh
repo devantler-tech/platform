@@ -182,6 +182,15 @@ harness_image="$(yq '.spec.workload.image' "${root}/k8s/bases/infrastructure/age
 image_pattern="$(printf 'ghcr.io/devantler-tech/platform-kagent-$%s' '{{ matrix.artifact }}')"
 target_expression="$(printf '$%s' '{{ matrix.target }}')"
 planner="${context}/publish-matrix.sh"
+pin_consumers="$(awk '
+  /^FROM / { stage = $NF }
+  /^[[:space:]]*#/ { next }
+  /^ARG AGENT_PLUGINS_COMMIT=/ { print "plugin pin: " stage }
+  /(^FROM |[-,]from=)(ksail|tools)([,[:space:]]|$)/ { print "KSail: " stage }
+  /(^FROM |[-,]from=)(plugin|agent-plugin)([,[:space:]]|$)/ { print "plugin: " stage }
+' "${dockerfile}")"
+[[ "${pin_consumers}" == $'plugin pin: plugin\nplugin: agent-plugin\nKSail: tools\nKSail: native\nKSail: codex\nKSail: claude\nplugin: claude' ]] ||
+  fail 'update the publish matrix when the Dockerfile changes which targets consume the pins'
 publish_matrix="$(bash "${planner}")"
 pr_targets="$(yq '.jobs.build.strategy.matrix.target[]' "${publisher}" | LC_ALL=C sort)"
 publish_targets="$(jq -r '.include[] | [.target, .artifact] | join(":")' <<<"${publish_matrix}")"
@@ -205,6 +214,15 @@ selected_targets() {
   (cd "${matrix_fixture}" && bash "${planner}" "$@") | jq -er '.include | map(.target) | join(",")'
 }
 
+check_publish_change() {
+  local expected="$1" previous="$2"
+  shift 2
+  git -C "${matrix_fixture}" add -- "$@"
+  git -C "${matrix_fixture}" -c commit.gpgsign=false commit -qm 'change inputs'
+  [[ "$(selected_targets "${previous}" "$(git -C "${matrix_fixture}" rev-parse HEAD)")" == "${expected}" ]] ||
+    fail "unexpected publish targets for $* (expected ${expected})"
+}
+
 check_publish_paths() {
   local expected="$1" previous file
   shift
@@ -213,10 +231,7 @@ check_publish_paths() {
     mkdir -p "${matrix_fixture}/$(dirname "$file")"
     printf 'changed\n' >>"${matrix_fixture}/${file}"
   done
-  git -C "${matrix_fixture}" add -- "$@"
-  git -C "${matrix_fixture}" -c commit.gpgsign=false commit -qm 'change inputs'
-  [[ "$(selected_targets "${previous}" "$(git -C "${matrix_fixture}" rev-parse HEAD)")" == "${expected}" ]] ||
-    fail "unexpected publish targets for $*"
+  check_publish_change "${expected}" "${previous}" "$@"
 }
 
 check_publish_paths native,claude,codex scripts/kagent-harness/kubeconfig
@@ -229,6 +244,29 @@ check_publish_paths native scripts/kagent-harness/lane/lane.go
 check_publish_paths portfolio-memory scripts/kagent-harness/runtime-services/cmd/portfolio-memory/main.go
 check_publish_paths codex,portfolio-memory scripts/kagent-harness/codex-system.toml scripts/kagent-harness/runtime-services/go.mod
 check_publish_paths "${all_targets}" scripts/kagent-harness/kubeconfig scripts/kagent-harness/unclassified-input
+dockerfile_path=scripts/kagent-harness/Dockerfile
+fixture_dockerfile="${matrix_fixture}/${dockerfile_path}"
+cp "${dockerfile}" "${fixture_dockerfile}"
+git -C "${matrix_fixture}" add -- "${dockerfile_path}"
+git -C "${matrix_fixture}" -c commit.gpgsign=false commit -qm 'add release Dockerfile'
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+sed -E 's#^FROM (ghcr\.io/devantler-tech/ksail):[^ ]+ AS ksail$#FROM \1:v123.456.789@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef AS ksail#' \
+  "${dockerfile}" >"${fixture_dockerfile}"
+check_publish_change native,claude,codex "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+sed -E 's/^ARG AGENT_PLUGINS_COMMIT=[0-9a-f]{40}$/ARG AGENT_PLUGINS_COMMIT=0123456789abcdef0123456789abcdef01234567/' \
+  "${fixture_dockerfile}" >"${fixture_dockerfile}.new"
+mv "${fixture_dockerfile}.new" "${fixture_dockerfile}"
+check_publish_change claude,agent-plugin "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+cp "${dockerfile}" "${fixture_dockerfile}"
+check_publish_change native,claude,codex,agent-plugin "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+printf '\nRUN true\n' >>"${fixture_dockerfile}"
+check_publish_change "${all_targets}" "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+chmod +x "${fixture_dockerfile}"
+check_publish_change "${all_targets}" "${previous}" "${dockerfile_path}"
 check_publish_paths "${all_targets}" scripts/kagent-harness/Dockerfile
 check_publish_paths "${all_targets}" .github/workflows/publish-kagent-claude-harness.yaml
 [[ "$(selected_targets 0000000000000000000000000000000000000000 "$(git -C "${matrix_fixture}" rev-parse HEAD)")" == "${all_targets}" ]] ||
@@ -542,6 +580,7 @@ if [ "${STUB_CAPTURE_MCP:-}" = 1 ]; then
   done
 fi
 for fd in 3 4; do if (: >&"${fd}") 2>/dev/null; then echo "${fd}"; fi; done >"${STUB_DIR}/fds"
+if [ -n "${STUB_STREAM:-}" ]; then printf '%s\n' "${STUB_STREAM}"; exit 0; fi
 echo "line one"
 echo "token=${CLAUDE_CODE_OAUTH_TOKEN:-none}"
 echo "error ${CLAUDE_CODE_OAUTH_TOKEN:-none} end" >&2
@@ -876,6 +915,40 @@ for answer in '{"is_error":true,"result":"You'"'"'ve hit your Fable limit · res
     fail "a run whose model is at its limit did not move to the fallback: $(args "${probe_case}")"
   grep -q 'running on claude-opus-5-5' "${work}/${probe_case}/err" || fail 'a run moved to the fallback without saying so'
 done
+# The transcript says which model serves the run and how it was chosen: kagent keeps a run's text, not
+# its model. The line is added where Claude Code starts and before a main-thread reply from another
+# model, as text no model call produced, and the note it is read from does not outlive the run.
+init='{"type":"system","subtype":"init","session_id":"s-1","model":"MODEL"}'
+start='{"type":"stream_event","event":{"type":"message_start","message":{"model":"MODEL"}},"parent_tool_use_id":PARENT}'
+said() { grep -Fq "\"model\":\"<synthetic>\",\"content\":[{\"type\":\"text\",\"text\":\"\\n[lane] $2\\n\"}]},\"parent_tool_use_id\":null,\"session_id\":\"s-1\"}" "${work}/$1/out"; }
+note_gone() { [[ -z "$(find "${work}/tmp" -mindepth 1)" ]]; }
+mkdir -p "${work}/said-moved" "${work}/said-kept"
+printf '%s' '{"is_error":true,"result":"Usage \"limit\" reached sk-ant-oat01-Abc_def-0123456789abcdef"}' >"${work}/said-moved/probe"
+LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 STUB_STREAM="${init/MODEL/claude-opus-5-5}" \
+  call said-moved "${sign_in}" -p --model claude-fable-5-2
+eventually 'a run moved to the fallback did not say so in its transcript' said said-moved \
+  "the run starts on claude-opus-5-5 (asked for claude-fable-5-2; its allowance check answered 'error: Usage limit reached [redacted]', so the run moved to claude-opus-5-5)"
+printf '%s' '{"is_error":false,"result":"ok"}' >"${work}/said-kept/probe"
+stream="${init/MODEL/claude-fable-5-2}
+${start/MODEL/claude-fable-5-2}
+${start/MODEL/claude-haiku-5-5}
+${start/MODEL/claude-opus-5-5}
+{\"type\":\"assistant\",\"message\":{\"model\":\"claude-sonnet-5-5\",\"content\":[{\"type\":\"text\",\"text\":\"says \\\"model\\\":\\\"claude-x\\\"\"}]},\"parent_tool_use_id\":null}
+{\"type\":\"result\",\"subtype\":\"success\"}"
+stream="${stream/PARENT/null}"
+stream="${stream/PARENT/\"toolu_1\"}"
+stream="${stream/PARENT/null}"
+LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_STREAM="${stream}" call said-kept "${sign_in}" -p --model claude-fable-5-2
+eventually 'a run that kept its model did not say so in its transcript' said said-kept \
+  "the run starts on claude-fable-5-2 (asked for claude-fable-5-2; its allowance check answered 'ok'; claude-opus-5-5 is the fallback)"
+eventually 'a reply served by the fallback was not named in the transcript' said said-kept 'this reply is served by claude-opus-5-5'
+eventually 'a whole reply from another model was not named in the transcript' said said-kept 'this reply is served by claude-sonnet-5-5'
+[[ "$(grep -c '"<synthetic>"' "${work}/said-kept/out")" == 3 ]] ||
+  fail "the transcript named a model for a subagent's reply, the same model twice, or a model a reply only mentions: $(cat "${work}/said-kept/out")"
+named="$(grep -n 'served by claude-opus-5-5' "${work}/said-kept/out" | cut -d: -f1)"
+[[ "$(sed -n "$((named + 1))p" "${work}/said-kept/out")" == "$(printf '%s\n' "${stream}" | sed -n 4p)" ]] ||
+  fail "the model was not named right before the reply it serves: $(cat "${work}/said-kept/out")"
+eventually 'the note on how the model was chosen outlived the run' note_gone
 # Nothing is asked when the run already names the fallback, names no model, or has no fallback.
 LANE_FALLBACK_MODEL=claude-opus-5-5 call same "${sign_in}" -p --model claude-opus-5-5
 [[ "${status}" == 0 && ! -e "${work}/same/probe-args" && "$(args same)" == "-p|--model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
