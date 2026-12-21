@@ -498,14 +498,14 @@ mailboxes, find and read messages, download attachments, and mark handled
 receipts. The candidate rehearsal checks that company-mailbox access and
 message deletion are refused.
 
-Use `--bookkeeper-sandbox-fixture-until` in a protected rollout to seed the
-fictional receipt for the development collector. Give the initializer a UTC
-deadline no more than two hours ahead of startup. It checks the mailbox
-revision when importing and verifies the PDF before reporting
-`BOOKKEEPER_SANDBOX_FIXTURE=VERIFIED`. Repeating the rollout within that
-window can verify the existing receipt. The sandbox mailbox disables SMTP
-delivery and the collector keeps its read and mark permissions. An
-unverified fixture leaves mail service available.
+Use `--bookkeeper-sandbox-fixture` alongside the sandbox enrollment directory
+in a protected rollout to seed the fictional receipt for the development
+collector. The initializer checks the mailbox revision when importing and
+verifies the PDF before reporting `BOOKKEEPER_SANDBOX_FIXTURE=VERIFIED`.
+It records that verification on the mail volume so a restart can find the
+same receipt, and a later deletion does not cause a second import. The sandbox
+mailbox disables SMTP delivery and the collector keeps its read and mark
+permissions. An unverified fixture leaves mail service available.
 
 The optional `--bookkeeper-sandbox-enrollment-dir` writes a private receipt
 for one app password while the initializer owns the recovery process. The

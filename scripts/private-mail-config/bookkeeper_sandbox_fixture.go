@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -19,23 +21,31 @@ const bookkeeperFixturePDFDigest = "efa848ecff9aa1e8b84d4392621e255b6611807aac68
 const bookkeeperFixtureFilename = "synthetic-invoice-20261221-a.pdf"
 const bookkeeperFixtureInventoryLimit = 32
 const bookkeeperFixtureMailCapability = "urn:ietf:params:jmap:mail"
+const bookkeeperFixtureReceiptFile = "bookkeeper-sandbox-fixture.json"
 
 //go:embed bookkeeper-sandbox-receipt.eml
 var bookkeeperFixtureEmail []byte
 
+type bookkeeperFixtureReceipt struct {
+	AccountID        string `json:"accountId"`
+	MessageID        string `json:"messageId"`
+	AttachmentSHA256 string `json:"attachmentSha256"`
+}
+
 // seedBookkeeperFixture runs while bootstrap exclusively owns the mailbox store.
-// The caller supplies the sandbox account ID from the freshly verified plan.
-func (m management) seedBookkeeperFixture(parent context.Context, account, until string, now time.Time) error {
-	expiry, err := time.Parse(time.RFC3339, until)
-	if !jmapIDPattern.MatchString(account) || err != nil || expiry.UTC().Format(time.RFC3339) != until ||
-		!expiry.After(now) || expiry.Sub(now) > 2*time.Hour {
+// The caller supplies the verified sandbox account and its private enrollment directory.
+func (m management) seedBookkeeperFixture(parent context.Context, dir, account string) error {
+	if !jmapIDPattern.MatchString(account) {
 		return errConfiguration
 	}
-	deadline := now.Add(15 * time.Second)
-	if expiry.Before(deadline) {
-		deadline = expiry
+	expected := bookkeeperFixtureReceipt{
+		AccountID: account, MessageID: bookkeeperFixtureMessageID, AttachmentSHA256: bookkeeperFixturePDFDigest,
 	}
-	ctx, cancel := context.WithDeadline(parent, deadline)
+	seeded, err := readBookkeeperFixtureReceipt(dir, expected)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 
 	inboxes, err := m.bookkeeperFixtureCall(ctx, account, "Mailbox/get", map[string]any{"properties": []string{"id", "role"}})
@@ -63,10 +73,48 @@ func (m management) seedBookkeeperFixture(parent context.Context, account, until
 	if err != nil {
 		return err
 	}
-	if existing != nil {
-		return m.verifyBookkeeperFixture(ctx, account, inbox, existing)
+	if existing == nil {
+		// Once verified, removing the message never authorizes a second import.
+		if seeded {
+			return errConfiguration
+		}
+		if err := m.importBookkeeperFixture(ctx, account, inbox, state); err != nil {
+			return err
+		}
+		_, existing, err = m.bookkeeperFixtureSnapshot(ctx, account)
+		if err != nil || existing == nil {
+			return errConfiguration
+		}
 	}
+	if err := m.verifyBookkeeperFixture(ctx, account, inbox, existing); err != nil {
+		return err
+	}
+	if seeded {
+		return nil
+	}
+	return writePrivateEnrollment(filepath.Join(dir, bookkeeperFixtureReceiptFile), expected, false, 0600)
+}
 
+func readBookkeeperFixtureReceipt(dir string, expected bookkeeperFixtureReceipt) (bool, error) {
+	if !filepath.IsAbs(dir) {
+		return false, errConfiguration
+	}
+	info, err := os.Lstat(filepath.Join(dir, bookkeeperFixtureReceiptFile))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return false, errConfiguration
+	}
+	var receipt bookkeeperFixtureReceipt
+	raw, err := privateInput(dir, bookkeeperFixtureReceiptFile, 1024)
+	if err != nil || json.Unmarshal(raw, &receipt) != nil || receipt != expected {
+		return false, errConfiguration
+	}
+	return true, nil
+}
+
+func (m management) importBookkeeperFixture(ctx context.Context, account, inbox, state string) error {
 	body := bytes.ReplaceAll(bookkeeperFixtureEmail, []byte("\r\n"), []byte("\n"))
 	body = bytes.ReplaceAll(body, []byte("\n"), []byte("\r\n"))
 	raw, err := m.bookkeeperFixtureBlob(ctx, http.MethodPost, "/jmap/upload/"+account+"/", "message/rfc822", body, 4096)
@@ -91,11 +139,7 @@ func (m management) seedBookkeeperFixture(parent context.Context, account, until
 			"blobId": upload.BlobID, "mailboxIds": map[string]bool{inbox: true},
 		}},
 	})
-	_, existing, err = m.bookkeeperFixtureSnapshot(ctx, account)
-	if err != nil || existing == nil {
-		return errConfiguration
-	}
-	return m.verifyBookkeeperFixture(ctx, account, inbox, existing)
+	return nil
 }
 
 // bookkeeperFixtureSnapshot checks the complete, bounded sandbox account.

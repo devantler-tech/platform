@@ -39,8 +39,6 @@ type bootstrapRuntime struct {
 	portalBookingEnrollmentDir         string
 	portalBookingEnrollmentWritten     *bool
 	bookkeeperEnrollment               *bookkeeperEnrollmentRun
-	bookkeeperFixtureUntil             string
-	bookkeeperFixtureVerified          *bool
 	driftWriterUntil                   string
 	driftWriterStaged                  *bool
 	names                              deploymentNames
@@ -64,11 +62,11 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	bookingAvailability := f.Bool("portal-booking-availability", false, "share free/busy and prove access to the selected booking calendar")
 	bookingEnrollment := f.String("portal-booking-enrollment-dir", "", "private staging directory for a new portal credential")
 	bookkeeperEnrollmentDir := f.String("bookkeeper-sandbox-enrollment-dir", "", "private staging directory for a Bookkeeper sandbox credential")
-	bookkeeperFixtureUntil := f.String("bookkeeper-sandbox-fixture-until", "", "UTC deadline for importing the fictional receipt into the Bookkeeper sandbox")
+	bookkeeperFixture := f.Bool("bookkeeper-sandbox-fixture", false, "import the fictional receipt once into the enrolled Bookkeeper sandbox")
 	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*dir) ||
 		(*bookingEnrollment != "" && (!*bookingAvailability || !filepath.IsAbs(*bookingEnrollment))) ||
 		(*bookkeeperEnrollmentDir != "" && (!names.bookkeeperSandboxMailbox || !filepath.IsAbs(*bookkeeperEnrollmentDir))) ||
-		(*bookkeeperFixtureUntil != "" && !names.bookkeeperSandboxMailbox) {
+		(*bookkeeperFixture && *bookkeeperEnrollmentDir == "") {
 		_, _ = fmt.Fprintln(log, "Email bootstrap refused invalid arguments.")
 		return 2
 	}
@@ -88,9 +86,9 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	var bookingEnrollmentWritten bool
 	var bookkeeperEnrollment *bookkeeperEnrollmentRun
 	if *bookkeeperEnrollmentDir != "" {
-		bookkeeperEnrollment = &bookkeeperEnrollmentRun{dir: *bookkeeperEnrollmentDir}
+		bookkeeperEnrollment = &bookkeeperEnrollmentRun{dir: *bookkeeperEnrollmentDir, fixture: *bookkeeperFixture}
 	}
-	var driftWriterStaged, bookkeeperFixtureVerified bool
+	var driftWriterStaged bool
 	driftWriterUntil := os.Getenv(maildrift.WriterUntilEnv)
 	runtime := bootstrapRuntime{
 		agentRotationStagingDir: *agentRotation, agentRotationStaged: &agentRotationStaged,
@@ -100,9 +98,8 @@ func bootstrapCommand(args []string, log io.Writer) int {
 		startup: 2 * time.Minute, shutdown: 30 * time.Second,
 		proxyClientIP: proxy.value, mailProxySource: mailProxy.value, names: names, portalBookingAvailability: bookingAvailabilityVerified,
 		portalBookingEnrollmentDir: *bookingEnrollment, portalBookingEnrollmentWritten: &bookingEnrollmentWritten,
-		bookkeeperEnrollment:   bookkeeperEnrollment,
-		bookkeeperFixtureUntil: *bookkeeperFixtureUntil, bookkeeperFixtureVerified: &bookkeeperFixtureVerified,
-		driftWriterUntil: driftWriterUntil, driftWriterStaged: &driftWriterStaged,
+		bookkeeperEnrollment: bookkeeperEnrollment,
+		driftWriterUntil:     driftWriterUntil, driftWriterStaged: &driftWriterStaged,
 	}
 	if err := bootstrap(ctx, *dir, runtime); err != nil {
 		_, _ = fmt.Fprintln(log, "Email bootstrap failed; serving must remain stopped.", err)
@@ -135,9 +132,9 @@ func bootstrapCommand(args []string, log io.Writer) int {
 			return 2
 		}
 	}
-	if *bookkeeperFixtureUntil != "" {
+	if bookkeeperEnrollment != nil && bookkeeperEnrollment.fixture {
 		verdict := "UNVERIFIED"
-		if bookkeeperFixtureVerified {
+		if bookkeeperEnrollment.fixtureVerified {
 			verdict = "VERIFIED"
 		}
 		if _, err := fmt.Fprintf(log, "BOOKKEEPER_SANDBOX_FIXTURE=%s\n", verdict); err != nil {
@@ -331,7 +328,7 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 	}
 	// The initial plan denies every upload when there is no verified account ID.
 	// Bind the newly created maintainer before the first normal server starts.
-	if creatingMaintainer || bookingCalendar != "" || runtime.bookkeeperEnrollment != nil || runtime.bookkeeperFixtureUntil != "" {
+	if creatingMaintainer || bookingCalendar != "" || runtime.bookkeeperEnrollment != nil {
 		accounts, _, err := managedAccountIDs(inventory, v)
 		if err != nil {
 			return errConfiguration
@@ -353,12 +350,12 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 			}
 		}
 		if enrollment := runtime.bookkeeperEnrollment; enrollment != nil && v.bookkeeperSandboxMailbox {
+			account := accounts[bookkeeperSandboxName]
 			enrollment.staged = m.enrollBookkeeperSandbox(ctx, enrollment.dir, v.webHostname, v.Domain,
-				accounts[bookkeeperSandboxName]) == nil
-		}
-		if runtime.bookkeeperFixtureUntil != "" && runtime.bookkeeperFixtureVerified != nil && v.bookkeeperSandboxMailbox && profile.v1 {
-			*runtime.bookkeeperFixtureVerified = m.seedBookkeeperFixture(ctx, accounts[bookkeeperSandboxName],
-				runtime.bookkeeperFixtureUntil, time.Now()) == nil
+				account) == nil
+			if enrollment.staged && enrollment.fixture && profile.v1 {
+				enrollment.fixtureVerified = m.seedBookkeeperFixture(ctx, enrollment.dir, account) == nil
+			}
 		}
 	}
 	if runtime.driftWriterUntil != "" && runtime.driftWriterStaged != nil {
