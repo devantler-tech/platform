@@ -36,6 +36,8 @@ func main() {
 	var detachedVolume, detachedSnapshot string
 	var authorization error
 	switch operation {
+	case stageHistoricalRootOperation, publishHistoricalRootOperation, backupHistoricalRootOperation, restoreHistoricalRootOperation:
+		_, authorization = authorizeHistoricalRootArchive(os.Getenv, operation)
 	case "prepare-worker":
 		authorization = authorize(os.Getenv, target)
 	case "prepare-unused-temporary-worker":
@@ -160,6 +162,8 @@ func main() {
 		_, authorization = authorizeCorootKeeperOperation(os.Getenv, operation)
 	case observeKeeperTemplateOperation, adoptKeeperTemplateOperation:
 		_, authorization = authorizeKeeperTemplate(os.Getenv, operation)
+	case observeKeeperStageOperation:
+		_, authorization = authorizeKeeperStageObservation(os.Getenv)
 	case openBaoPairOperation:
 		_, _, authorization = authorizeOpenBaoPair(os.Getenv)
 	case openBaoPairResumeOperation:
@@ -235,6 +239,20 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Minute)
 	defer cancel()
+	if operation == observeKeeperStageOperation {
+		input, err := authorizeKeeperStageObservation(os.Getenv)
+		var digest string
+		if err == nil {
+			reader := client{context: "admin@prod", run: keeperStageReadCommand(input)}
+			digest, err = observeUnwrittenKeeperStage(ctx, reader, input, os.Getenv("GITHUB_SHA"))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("COROOT_KEEPER_PRECOPY_STAGE=VERIFIED detached=true scope=%s writes=0\n", digest)
+		return
+	}
 	if operation == observeActualBudgetResidualOperation {
 		receipt, err := observeActualBudgetResidual(ctx, os.Getenv)
 		if err != nil {
@@ -533,6 +551,27 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	if operation == stageHistoricalRootOperation || operation == publishHistoricalRootOperation ||
+		operation == backupHistoricalRootOperation || operation == restoreHistoricalRootOperation {
+		input, _ := authorizeHistoricalRootArchive(os.Getenv, operation)
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		run, source := os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA")
+		switch operation {
+		case stageHistoricalRootOperation:
+			err = runHistoricalRootArchive(ctx, c, run, source, input)
+		case publishHistoricalRootOperation:
+			err = runHistoricalRootPublication(ctx, c, run, source, input)
+		case backupHistoricalRootOperation:
+			err = runHistoricalRootBackup(ctx, c, run, source, input)
+		case restoreHistoricalRootOperation:
+			err = runHistoricalRootRestore(ctx, c, run, source, input)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
 	if operation == observeCNPGStreamOperation {
 		c := client{run: execute, context: "admin@prod"}

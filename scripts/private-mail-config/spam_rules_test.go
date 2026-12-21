@@ -370,6 +370,7 @@ func TestTheSetupPlansTheRulesAndSucceedsWithoutThem(t *testing.T) {
 				}
 			})
 			started := filepath.Join(t.TempDir(), "started")
+			server.recoveryCredential = started + ".credential"
 			server.tasks = tc.accepts
 			server.live = func() bool {
 				_, err := os.Stat(started)

@@ -372,6 +372,14 @@ If a run stops at an ambiguous operation, preserve the recorded claims
 and assets for recovery. A new run cannot overwrite the journal. Both
 original claims and the database primary stay on the serving path.
 
+`retire-unstarted-v2-database-stream` uses
+`retire-unstarted-v2-database-stream:<database>:<failed-run>:<source>:<journal-digest>`.
+Compute the lowercase SHA-256 digest privately from the journal's
+`metadata.uid`, one newline, and the exact `data.record` string with no
+added newline. Pass only the digest as the final field. The operation
+recomputes it from the live journal before it checks for an unused
+scratch claim and removes the recorded recovery assets.
+
 `repair-v1-reservation` selects the fixed original worker and requires
 `repair-longhorn-v1-reservation` on a first-attempt main dispatch. It admits the
 two identified missing V1 copies only when both surviving copies, the complete
@@ -634,6 +642,15 @@ and a fresh empty-storage read, the workflow applies the 144 GiB raw profile wit
 the selected worker. It checks the loaded configuration and repeats the native empty-storage
 read before recording reset intent. The profile retains a 40 GiB minimum for EPHEMERAL and
 keeps both encryption keys locked to STATE. Existing journals retain their recorded geometry.
+
+A replacement with a verified, already provisioned 144 GiB raw partition uses a fixed
+149 GiB EPHEMERAL maximum. The preparation journal records this profile before the machine
+configuration changes. A workflow revision predating the fixed-profile reader refuses the
+journal before taking ownership. If main is rolled back while that record exists, keep the
+owned cordon and capacity pins. Restore a reviewed revision that reads the fixed profile
+through the ordinary merge path. Use the existing read-only recovery observation for a
+recorded reset, then resume with the original preparation confirmation. Leave the journal
+and partition configuration intact while restoring the compatible workflow.
 
 An uncertain reset response never causes a second reset. A new boot and encrypted EPHEMERAL UUID,
 the exact encrypted raw size bound by the journal, loaded configuration and huge-page readiness
@@ -1058,6 +1075,24 @@ unused claim, and confirms that the same PV is released with the Retain policy
 before removing its metadata. Each Kubernetes deletion uses a dry run and exact
 UID and resource version preconditions. Success requires provider absence, both
 metadata records gone and the original checkpoint still present.
+
+## Verify a retained Keeper staging disk
+
+Select `observe-coroot-keeper-stage-retirement` with
+`observe-coroot-keeper-stage-retirement:<ordinal>:<failed run ID>:<failed source commit>:<archive commitment>`.
+Compute the lowercase SHA-256 commitment privately from two newline-terminated
+lines. The first is `observe-coroot-keeper-stage-retirement`. The second is
+the exact archive ConfigMap UID. For example, with the UID in `archive_uid`,
+use `printf '%s\n' observe-coroot-keeper-stage-retirement "$archive_uid" | sha256sum`
+and use the first field of the output. Submit the commitment alone as the final
+field.
+
+The protected workflow verifies the failed first attempt, its immutable pre-copy
+record, the exact retained V2 claim and volume, and two detached observations
+with no consumer, attachment ticket, or running engine or frontend. The scope
+digest identifies the observed stage. A separate retirement workflow must
+recheck the serving Keeper members and protect the disk from reattachment
+before reclaiming it.
 
 ## Move the first Coroot ClickHouse member to V2
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -50,27 +51,57 @@ func TestDriftWriterRequiresServingOnlyMemoryMount(t *testing.T) {
 	}
 }
 
-func TestDriftLookupReadsOnlyTheExerciseRegistration(t *testing.T) {
-	const exercise = "mail-drift-exercise-12345-12abcd3456abcd78"
-	const expiry = "2026-12-13T16:42:00Z"
-	const image = "fixture-image"
-	const pod = `{
+const fixtureDriftImage = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+func fixtureDriftPod(imageID string) []byte {
+	return fmt.Appendf(nil, `{
 		"metadata":{
 			"name":"private-mail-0","namespace":"private-mail","uid":"10000000-0000-0000-0000-000000000001",
 			"ownerReferences":[{"apiVersion":"apps/v1","kind":"StatefulSet","name":"private-mail",
 				"uid":"20000000-0000-0000-0000-000000000002","controller":true}]
 		},
-		"spec":{"containers":[{
-			"name":"private-mail","image":"fixture-image","command":["/usr/local/bin/stalwart"],
+		"spec":{
+		  "initContainers":[{"name":"configure","env":[{"name":%q,"value":"2026-12-13T16:50:00Z"}]}],
+		  "volumes":[{"name":%q,"emptyDir":{"medium":"Memory","sizeLimit":"1Mi"}}],
+		  "containers":[{
+			"name":"private-mail","image":%q,"command":["/usr/local/bin/stalwart"],
 			"args":["--config","/etc/stalwart/config.json"],
-			"env":[{"name":"STALWART_PUBLIC_URL","value":"https://stalwart.platform.devantler.tech"}]
+			"env":[{"name":"STALWART_PUBLIC_URL","value":"https://stalwart.platform.devantler.tech"}],
+			"volumeMounts":[{"name":%q,"mountPath":%q,"readOnly":true}]
 		}]},
 		"status":{"containerStatuses":[{
-			"name":"private-mail","ready":true,"containerID":"fixture-container","imageID":"fixture-image-id",
+			"name":"private-mail","ready":true,"containerID":"fixture-container","imageID":%q,
 			"state":{"running":{"startedAt":"2026-12-13T15:00:00Z"}}
 		}]}
-	}`
-	run := func(context.Context, ...string) ([]byte, error) { return []byte(pod), nil }
+	}`, maildrift.WriterUntilEnv, maildrift.WriterVolume, fixtureDriftImage,
+		maildrift.WriterVolume, maildrift.WriterDir, imageID)
+}
+
+func TestDriftPodRequiresThePinnedRunningImage(t *testing.T) {
+	for _, trial := range []struct {
+		name, imageID string
+		want          bool
+	}{
+		{name: "serving digest", imageID: fixtureDriftImage, want: true},
+		{name: "docker pullable reference", imageID: "docker-pullable://" + fixtureDriftImage, want: true},
+		{name: "different digest", imageID: fixtureDriftImage[:len(fixtureDriftImage)-1] + "b"},
+		{name: "different repository", imageID: strings.Replace(fixtureDriftImage, "platform-private-mail-bootstrap-candidate", "other", 1)},
+		{name: "missing running image"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			run := func(context.Context, ...string) ([]byte, error) { return fixtureDriftPod(trial.imageID), nil }
+			if _, err := readDriftPod(t.Context(), run, fixtureDriftImage); (err == nil) != trial.want {
+				t.Fatalf("unexpected serving image verification result: %v", err)
+			}
+		})
+	}
+}
+
+func TestDriftLookupReadsOnlyTheExerciseRegistration(t *testing.T) {
+	const exercise = "mail-drift-exercise-12345-12abcd3456abcd78"
+	const expiry = "2026-12-13T16:42:00Z"
+	const image = fixtureDriftImage
+	run := func(context.Context, ...string) ([]byte, error) { return fixtureDriftPod(image), nil }
 	binding, err := readDriftPod(t.Context(), run, image)
 	if err != nil {
 		t.Fatal(err)
@@ -95,13 +126,12 @@ func TestDriftLookupReadsOnlyTheExerciseRegistration(t *testing.T) {
 			list: "[" + strings.TrimSuffix(matching, "}") + `,"secret":"synthetic"}]`, wantErr: true},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
-			client := driftJMAP{run: run, image: image, binding: binding, clientID: exercise, expiresAt: expiresAt,
-				authorization: []byte("API_test_writer_fixture_only")}
-			client.send = func(_ context.Context, input []byte, _ ...string) ([]byte, error) {
-				_, curlData, found := strings.Cut(strings.TrimSpace(string(input)), "\ndata = ")
+			client := driftJMAP{run: run, image: image, binding: binding, clientID: exercise, expiresAt: expiresAt}
+			client.send = func(_ context.Context, input []byte, args ...string) ([]byte, error) {
+				curlData, found := strings.CutPrefix(strings.TrimSpace(string(input)), "data = ")
 				data, err := strconv.Unquote(curlData)
-				if !found || err != nil {
-					t.Fatal("expected a JMAP body in the curl input")
+				if !found || err != nil || !slices.Contains(args, maildrift.WriterConfig) {
+					t.Fatal("expected only the JMAP body over stdin and the pod writer configuration")
 				}
 				var request struct{ MethodCalls [][]json.RawMessage }
 				if json.Unmarshal([]byte(data), &request) != nil || len(request.MethodCalls) != 2 {

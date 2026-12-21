@@ -20,7 +20,6 @@ jobs:
     secrets:
       KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
       HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
-      EMAIL_DRIFT_WRITER_API_KEY: ${{ secrets.EMAIL_DRIFT_WRITER_API_KEY }}
     with:
       operation: verify-scheduled-mail-drift
       confirm: ${{ inputs.confirm }}

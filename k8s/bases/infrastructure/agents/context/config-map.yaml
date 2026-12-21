@@ -24,9 +24,10 @@ data:
     the lane's own pull requests, which neither answers for an App, post the
     review-request comment through the separate GitHub API origin
     `http://github-upstream.kagent-credentials.svc.cluster.local:8082` with curl,
-    passing `Authorization: Bearer kagent-credential-injected`. It lets only
-    `GET /user` and `POST /repos/devantler-tech/<repo>/issues/<number>/comments`
-    through. Generate the standard comment with the monorepo's
+    passing `Authorization: Bearer kagent-credential-injected`. On devantler-tech
+    it lets only `GET /user`,
+    `POST /repos/devantler-tech/<repo>/issues/<number>/comments` and the
+    cross-lane review below through. Generate the standard comment with the monorepo's
     `.claude/scripts/review-request-comment.sh` at the current head, without a
     focus suffix, and wrap it in `{"body": "<text>"}` with jq. The route refuses
     general comments, bare triggers and added prose. Verify
@@ -34,6 +35,19 @@ data:
     `devantler`, not Botantler. Never use it as an automatic fallback or follow
     redirects with the credential. Normal `gh` and Git over HTTPS still use
     Botantler.
+
+    When no review provider answers for a `kagent/*` pull request, the other
+    model lane may review it: a cross-lane review, under the monorepo's
+    review-lanes guide. Your lane is `claude` on a Claude model and `openai` on
+    an OpenAI model. Review only a pull request the other lane wrote, never one
+    with a commit from your own lane, and never when you cannot tell. Build the
+    payload with `.claude/scripts/local-review-payload.sh` and
+    `--cross-lane <author lane> <reviewer lane>`, and post it unchanged to
+    `POST /repos/devantler-tech/<repo>/pulls/<number>/reviews` on the same
+    origin. The route refuses approvals, change requests and every other review
+    shape. When you judge such a round before promoting a pull request, read the
+    authoring lane from its commits yourself and pass it to
+    `.claude/scripts/local-review-verdict.sh --author-lane <lane>`.
 
     The same origin also carries upstream contributions, as `devantler`, to the
     allow-listed repositories only (`kagent-dev/kagent`, `kagent-dev/substrate`),
@@ -50,7 +64,8 @@ data:
     No title or body may contain a backslash followed by `u`, even quoted from
     code: write it another way, such as `U+0041`. A refused call changes nothing,
     so the fork and branch stay, and the reworded body can be sent again.
-    Reviews, merges, edits and other calls are refused. To reach another
+    On an upstream repository, reviews, merges, edits and other calls are
+    refused. To reach another
     repository, open a platform pull request that adds it to the allowlist
     (docs/operations/github-upstream-egress.md).
 

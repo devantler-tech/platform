@@ -4,11 +4,54 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
 )
+
+func TestKeeperStageWorkflowConfirmation(t *testing.T) {
+	const op = "observe-coroot-keeper-stage-retirement"
+	const uid = "b5e7cc19-14cb-41aa-8d49-980285af0bed"
+	commitment := historicalCommitment(op, uid)
+	confirmation := op + ":0:431:" + strings.Repeat("a", 40) + ":" + commitment
+	workflow := migrationDispatchWorkflow(t)
+	step := migrationDispatchStep(t, valueObject(workflow, "jobs", "prepare"), "Require confirmed first attempt on main")
+	for _, trial := range []struct {
+		name, confirmation, ref, attempt, node, database string
+		allow                                            bool
+	}{
+		{"confirmed observer", confirmation, "refs/heads/main", "1", "", "", true},
+		{"raw archive UID", strings.Replace(confirmation, commitment, uid, 1), "refs/heads/main", "1", "", "", false},
+		{"invalid archive commitment", strings.Replace(confirmation, commitment, "wrong", 1), "refs/heads/main", "1", "", "", false},
+		{"invalid ordinal", strings.Replace(confirmation, ":0:", ":3:", 1), "refs/heads/main", "1", "", "", false},
+		{"reuse of another operation's input", strings.Replace(confirmation, op, "migrate-coroot-keeper-v2", 1), "refs/heads/main", "1", "", "", false},
+		{"branch dispatch", confirmation, "refs/heads/feature", "1", "", "", false},
+		{"second attempt", confirmation, "refs/heads/main", "2", "", "", false},
+		{"different node target", confirmation, "refs/heads/main", "1", "fixture-node", "", false},
+		{"different database target", confirmation, "refs/heads/main", "1", "", "fixture-db", false},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", text(step, "run"))
+			cmd.Env = []string{
+				"DISPATCH_REF=" + trial.ref, "GITHUB_RUN_ATTEMPT=" + trial.attempt, "LONGHORN_V2_OPERATION=" + op,
+				"LONGHORN_V2_NODE=" + trial.node, "LONGHORN_V2_DATABASE=" + trial.database, "LONGHORN_V2_CONFIRM=" + trial.confirmation,
+			}
+			output, err := cmd.CombinedOutput()
+			if trial.allow {
+				if err != nil {
+					t.Fatalf("the workflow rejected its own Keeper confirmation: %v: %s", err, output)
+				}
+				return
+			}
+			var rejected *exec.ExitError
+			if !errors.As(err, &rejected) || rejected.ExitCode() != 1 || len(output) != 0 {
+				t.Fatalf("expected rejection by the confirmation guard: %v: %s", err, output)
+			}
+		})
+	}
+}
 
 func TestManualMigrationValidationSharesTheProductionTurnWithoutNestedLocks(t *testing.T) {
 	workflow := migrationDispatchWorkflow(t)

@@ -6,7 +6,7 @@ name: Verify Portal Calendar or Stripe Test Mode
     inputs:
       confirm:
         description: >-
-          Type verify-portal-google-calendar, verify-portal-icloud-calendar,
+          Type verify-portal-google-calendar, verify-portal-icloud-calendar, verify-portal-icloud-calendar-acceptance,
           verify-portal-stalwart-calendar, or verify-company-stripe-test
         required: true
         type: string
@@ -39,6 +39,7 @@ jobs:
           case "$CONFIRM" in
             verify-portal-google-calendar) printf 'provider=google\n' >> "$GITHUB_OUTPUT" ;;
             verify-portal-icloud-calendar) printf 'provider=icloud\n' >> "$GITHUB_OUTPUT" ;;
+            verify-portal-icloud-calendar-acceptance) printf 'provider=icloud-acceptance\n' >> "$GITHUB_OUTPUT" ;;
             verify-portal-stalwart-calendar) printf 'provider=stalwart\n' >> "$GITHUB_OUTPUT" ;;
             verify-company-stripe-test) printf 'provider=company-stripe-test\n' >> "$GITHUB_OUTPUT" ;;
             *) exit 1 ;;

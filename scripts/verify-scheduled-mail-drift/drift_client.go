@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/devantler-tech/platform/internal/maildrift"
@@ -46,7 +47,8 @@ func readDriftPod(ctx context.Context, run executor, image string) (driftPodBind
 		status, ok := statusFor(observed.pod, "private-mail")
 		var publicURL struct{ Name, Value string }
 		if !ok || !status.Ready || status.State.Running == nil || status.ContainerID == "" || status.ImageID == "" ||
-			current.Image != image || !reflect.DeepEqual(current.Command, []string{"/usr/local/bin/stalwart"}) ||
+			current.Image != image || strings.TrimPrefix(status.ImageID, "docker-pullable://") != image ||
+			!reflect.DeepEqual(current.Command, []string{"/usr/local/bin/stalwart"}) ||
 			!reflect.DeepEqual(current.Args, []string{"--config", "/etc/stalwart/config.json"}) ||
 			len(current.Env) != 1 || len(current.EnvFrom) != 0 || strictJSON(current.Env[0], &publicURL) != nil ||
 			publicURL.Name != "STALWART_PUBLIC_URL" || publicURL.Value != "https://stalwart.platform.devantler.tech" {
@@ -138,19 +140,18 @@ func stagedDriftWriterExpiry(p pod) time.Time {
 }
 
 type driftJMAP struct {
-	run           executor
-	send          inputExecutor
-	image         string
-	binding       driftPodBinding
-	authorization []byte
-	clientID      string
-	expiresAt     time.Time
+	run       executor
+	send      inputExecutor
+	image     string
+	binding   driftPodBinding
+	clientID  string
+	expiresAt time.Time
 }
 
 func (client driftJMAP) request(ctx context.Context, calls [][]any) ([][]json.RawMessage, error) {
 	bad := errors.New("mail administration response could not be verified")
 	current, err := readDriftPod(ctx, client.run, client.image)
-	if err != nil || current != client.binding {
+	if err != nil || current != client.binding || current.stagedWriterExpiry.IsZero() {
 		return nil, bad
 	}
 	body, err := json.Marshal(map[string]any{
@@ -162,15 +163,8 @@ func (client driftJMAP) request(ctx context.Context, calls [][]any) ([][]json.Ra
 	}
 	var input bytes.Buffer
 	args := []string{"--context", "admin@prod", "--request-timeout=10s", "exec",
-		"-i", "-n", "private-mail", "private-mail-0", "-c", "private-mail", "--", "/usr/bin/curl", "--disable"}
-	if len(client.authorization) == 0 {
-		if current.stagedWriterExpiry.IsZero() {
-			return nil, bad
-		}
-		args = append(args, "--config", maildrift.WriterConfig)
-	} else {
-		_, _ = fmt.Fprintf(&input, "header = \"Authorization: Bearer %s\"\n", client.authorization)
-	}
+		"-i", "-n", "private-mail", "private-mail-0", "-c", "private-mail", "--", "/usr/bin/curl", "--disable",
+		"--config", maildrift.WriterConfig}
 	_, _ = fmt.Fprintf(&input, "data = %s\n", strconv.Quote(string(body)))
 	defer clear(input.Bytes())
 	args = append(args,
