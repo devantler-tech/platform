@@ -1,0 +1,29 @@
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: email-agent-rotation-retire-read
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/email-agent-rotation-retire-read
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: kubernetes
+    roleName: email-agent-rotation-retire-read
+    audience: vault
+    boundServiceAccountNames:
+      - email-agent-rotation-retire-read
+    boundServiceAccountNamespaces:
+      - private-mail
+    tokenPolicies:
+      - email-agent-rotation-retire-read
+    tokenTtl: 600
+    tokenMaxTtl: 600
+    tokenNoDefaultPolicy: true
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

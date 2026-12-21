@@ -29,6 +29,11 @@ name: Verify Paired Portal Restore Fixture
         required: false
         default: false
         type: boolean
+      expected_head:
+        description: "Signed Platform main commit selected by the rehearsal helper"
+        required: false
+        type: string
+        default: ""
 
 permissions: {}
 concurrency:
@@ -58,8 +63,13 @@ jobs:
           JOURNAL_BUCKET_SCOPE: ${{ inputs.removal_journal_bucket_scope }}
           JOURNAL_CONTROL_SCOPE: ${{ inputs.removal_journal_control_scope }}
           ISSUE_JOURNAL_SESSIONS: ${{ inputs.issue_journal_sessions }}
+          EXPECTED_HEAD: ${{ inputs.expected_head }}
         run: |
           set -euo pipefail
+          if [[ -n ${EXPECTED_HEAD} && ${EXPECTED_HEAD} != "${GITHUB_SHA}" ]]; then
+            printf '%s\n' 'PORTAL_REMOVAL_REHEARSAL_SOURCE=STALE'
+            exit 2
+          fi
           [[ ${GITHUB_RUN_ATTEMPT} == 1 && ${RELEASE_VERSION} =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ && ${RELEASE_SOURCE} =~ ^[0-9a-f]{40}$ ]]
           if [[ -n ${JOURNAL_BUCKET_SCOPE} || -n ${JOURNAL_CONTROL_SCOPE} || ${ISSUE_JOURNAL_SESSIONS} == true ]]; then
             [[ ${JOURNAL_BUCKET_SCOPE} =~ ^[0-9a-f]{64}$ && ${JOURNAL_CONTROL_SCOPE} =~ ^[0-9a-f]{64}$ ]]

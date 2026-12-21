@@ -542,6 +542,7 @@ if [ "${STUB_CAPTURE_MCP:-}" = 1 ]; then
   done
 fi
 for fd in 3 4; do if (: >&"${fd}") 2>/dev/null; then echo "${fd}"; fi; done >"${STUB_DIR}/fds"
+if [ -n "${STUB_STREAM:-}" ]; then printf '%s\n' "${STUB_STREAM}"; exit 0; fi
 echo "line one"
 echo "token=${CLAUDE_CODE_OAUTH_TOKEN:-none}"
 echo "error ${CLAUDE_CODE_OAUTH_TOKEN:-none} end" >&2
@@ -876,6 +877,40 @@ for answer in '{"is_error":true,"result":"You'"'"'ve hit your Fable limit · res
     fail "a run whose model is at its limit did not move to the fallback: $(args "${probe_case}")"
   grep -q 'running on claude-opus-5-5' "${work}/${probe_case}/err" || fail 'a run moved to the fallback without saying so'
 done
+# The transcript says which model serves the run and how it was chosen: kagent keeps a run's text, not
+# its model. The line is added where Claude Code starts and before a main-thread reply from another
+# model, as text no model call produced, and the note it is read from does not outlive the run.
+init='{"type":"system","subtype":"init","session_id":"s-1","model":"MODEL"}'
+start='{"type":"stream_event","event":{"type":"message_start","message":{"model":"MODEL"}},"parent_tool_use_id":PARENT}'
+said() { grep -Fq "\"model\":\"<synthetic>\",\"content\":[{\"type\":\"text\",\"text\":\"\\n[lane] $2\\n\"}]},\"parent_tool_use_id\":null,\"session_id\":\"s-1\"}" "${work}/$1/out"; }
+note_gone() { [[ -z "$(find "${work}/tmp" -mindepth 1)" ]]; }
+mkdir -p "${work}/said-moved" "${work}/said-kept"
+printf '%s' '{"is_error":true,"result":"Usage \"limit\" reached sk-ant-oat01-Abc_def-0123456789abcdef"}' >"${work}/said-moved/probe"
+LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 STUB_STREAM="${init/MODEL/claude-opus-5-5}" \
+  call said-moved "${sign_in}" -p --model claude-fable-5-2
+eventually 'a run moved to the fallback did not say so in its transcript' said said-moved \
+  "the run starts on claude-opus-5-5 (asked for claude-fable-5-2; its allowance check answered 'error: Usage limit reached [redacted]', so the run moved to claude-opus-5-5)"
+printf '%s' '{"is_error":false,"result":"ok"}' >"${work}/said-kept/probe"
+stream="${init/MODEL/claude-fable-5-2}
+${start/MODEL/claude-fable-5-2}
+${start/MODEL/claude-haiku-5-5}
+${start/MODEL/claude-opus-5-5}
+{\"type\":\"assistant\",\"message\":{\"model\":\"claude-sonnet-5-5\",\"content\":[{\"type\":\"text\",\"text\":\"says \\\"model\\\":\\\"claude-x\\\"\"}]},\"parent_tool_use_id\":null}
+{\"type\":\"result\",\"subtype\":\"success\"}"
+stream="${stream/PARENT/null}"
+stream="${stream/PARENT/\"toolu_1\"}"
+stream="${stream/PARENT/null}"
+LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_STREAM="${stream}" call said-kept "${sign_in}" -p --model claude-fable-5-2
+eventually 'a run that kept its model did not say so in its transcript' said said-kept \
+  "the run starts on claude-fable-5-2 (asked for claude-fable-5-2; its allowance check answered 'ok'; claude-opus-5-5 is the fallback)"
+eventually 'a reply served by the fallback was not named in the transcript' said said-kept 'this reply is served by claude-opus-5-5'
+eventually 'a whole reply from another model was not named in the transcript' said said-kept 'this reply is served by claude-sonnet-5-5'
+[[ "$(grep -c '"<synthetic>"' "${work}/said-kept/out")" == 3 ]] ||
+  fail "the transcript named a model for a subagent's reply, the same model twice, or a model a reply only mentions: $(cat "${work}/said-kept/out")"
+named="$(grep -n 'served by claude-opus-5-5' "${work}/said-kept/out" | cut -d: -f1)"
+[[ "$(sed -n "$((named + 1))p" "${work}/said-kept/out")" == "$(printf '%s\n' "${stream}" | sed -n 4p)" ]] ||
+  fail "the model was not named right before the reply it serves: $(cat "${work}/said-kept/out")"
+eventually 'the note on how the model was chosen outlived the run' note_gone
 # Nothing is asked when the run already names the fallback, names no model, or has no fallback.
 LANE_FALLBACK_MODEL=claude-opus-5-5 call same "${sign_in}" -p --model claude-opus-5-5
 [[ "${status}" == 0 && ! -e "${work}/same/probe-args" && "$(args same)" == "-p|--model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||

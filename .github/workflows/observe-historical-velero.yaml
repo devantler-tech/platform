@@ -1,0 +1,29 @@
+---
+name: Observe historical Velero snapshot metadata
+
+"on":
+  # checkov:skip=CKV_GHA_7:The fixed operation requires a typed confirmation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: observe-historical-velero"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  observe:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: observe-historical-velero
+      confirm: ${{ inputs.confirm }}
+      program: scripts/observe-historical-velero
+      # SHA-256 commitments to the exact backup UID/name and four DataUpload UIDs.
+      args: "fa0b4b131429067799bdfb4daaceeb4a2526e687de10843080097e6b480db98e fc27468cc9bc944fdc94f0bf60b68fd0c3deb63b8e9e2339bf7934c6e4cd60e6 21616cb324e29e1de92e8c62eef129a11526672b983e84957ec430747cee598d 15520045b8a0c86b794e940b59b6c067eafffe5fd1eb1b209c891933e3fe901d 71c0cc764c3a6b66eeac79143280bb71211bb5883eb62549326c398bdf368414"
+      timeout-minutes: 10

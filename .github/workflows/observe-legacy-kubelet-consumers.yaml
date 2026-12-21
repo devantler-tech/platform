@@ -1,0 +1,29 @@
+---
+name: Observe Legacy Kubelet Consumers
+
+# This operation reads the old Service, stored Pod templates and the running
+# metrics collector. The shared workflow owns credential handling and cleanup.
+"on":
+  # checkov:skip=CKV_GHA_7:The fixed observation requires an exact confirmation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: observe-legacy-kubelet-consumers"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  observe:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: observe-legacy-kubelet-consumers
+      confirm: ${{ inputs.confirm }}
+      program: scripts/observe-legacy-kubelet-consumers
+      timeout-minutes: 10
