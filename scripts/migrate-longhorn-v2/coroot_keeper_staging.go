@@ -53,7 +53,7 @@ func (j *corootKeeperJournal) prepareVolume(ctx context.Context, diskBindings []
 		out, err := j.c.kubectl(ctx, nil, "logs", r.StagePod.Name, "--namespace="+corootKeeperNamespace, "--container=verify")
 		count, matched := strings.CutPrefix(strings.TrimSpace(string(out)), "COROOT_KEEPER_DESTINATION=READY bytes=")
 		free, parseErr := strconv.ParseInt(count, 10, 64)
-		if err != nil || !matched || parseErr != nil || free <= 64<<20 || free > 2<<30 {
+		if err != nil || !matched || parseErr != nil || !validKeeperStageFreeBytes(free) {
 			return errCorootKeeperStaging
 		}
 		r.StagedFreeBytes = free
@@ -77,6 +77,10 @@ func (j *corootKeeperJournal) prepareVolume(ctx context.Context, diskBindings []
 	return waitReadyWithin(ctx, 2*time.Minute, func(ctx context.Context) error {
 		return verifyCorootKeeperDetach(ctx, j.c, r.Rebind, false)
 	})
+}
+
+func validKeeperStageFreeBytes(free int64) bool {
+	return free > 64<<20 && free <= 2<<30
 }
 
 func matchCorootKeeperStageClaim(current, desired object) bool {

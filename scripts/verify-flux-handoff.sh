@@ -22,6 +22,51 @@ live_metadata() {
   kubectl --context admin@prod --request-timeout=10s "$@" -o "go-template=${metadata}"
 }
 
+read_object_metadata() {
+  local version="$1" kind="$2" namespace="$3" name="$4" allow_missing="${5:-false}" resource
+  local -a args
+  resource="$(printf '%s' "${kind}" | tr '[:upper:]' '[:lower:]')" || return 1
+  if [[ "${version}" == */* ]]; then
+    resource+=".${version%/*}"
+  fi
+  args=(get "${resource}" "${name}")
+  if [[ "${namespace}" != "-" ]]; then
+    args+=(--namespace "${namespace}")
+  fi
+  if [[ "${allow_missing}" == true ]]; then
+    args+=(--ignore-not-found)
+  fi
+  live_metadata "${args[@]}"
+}
+
+wait_for_metadata_reads() {
+  local pid status=0
+  for pid in "$@"; do
+    wait "${pid}" || status=1
+  done
+  return "${status}"
+}
+
+read_settled_object_metadata() {
+  local version kind namespace name index=0
+  local -a workers=()
+  # A settled cohort needs one named read per object. Limit each cohort to
+  # two concurrent reads and join both even if one fails. Before publication,
+  # the live read, inventory check, and live re-read keep their original order.
+  while IFS=$'\t' read -r version kind namespace name _; do
+    index=$((index + 1))
+    read_object_metadata "${version}" "${kind}" "${namespace}" "${name}" >"${work}/metadata-${index}" &
+    workers+=("$!")
+    if ((${#workers[@]} == 2)); then
+      wait_for_metadata_reads "${workers[@]}"
+      workers=()
+    fi
+  done <"${work}/objects"
+  if ((${#workers[@]} > 0)); then
+    wait_for_metadata_reads "${workers[@]}"
+  fi
+}
+
 capture_inventories() {
   local allow_apps_health_failure="$1" revision source_info verified_production_source
   source_info="$(kubectl --context admin@prod --request-timeout=10s -n flux-system \
@@ -399,6 +444,10 @@ for cohort in "${cohorts[@]}"; do
     exit 1
   }
 
+  if [[ "${phase}" == after-reconcile ]]; then
+    read_settled_object_metadata
+  fi
+  index=0
   while IFS=$'\t' read -r version kind namespace name desired_protection; do
     case "${cohort}" in
       kagent-crds | substrate-crds)
@@ -412,15 +461,9 @@ for cohort in "${cohorts[@]}"; do
         fi
         ;;
     esac
-    resource="$(printf '%s' "${kind}" | tr '[:upper:]' '[:lower:]')"
     group=''
     if [[ "${version}" == */* ]]; then
       group="${version%/*}"
-      resource+=".${group}"
-    fi
-    args=(get "${resource}" "${name}")
-    if [[ "${namespace}" != "-" ]]; then
-      args+=(--namespace "${namespace}")
     fi
     inventory_id="${namespace/#-/}_${name}_${group}_${kind}"
     copied_sign_in=false
@@ -433,10 +476,12 @@ for cohort in "${cohorts[@]}"; do
     if [[ "${cohort}" == agents && "${copied_sign_in}" == false ]] || [[ "${cohort}" == infrastructure-tenants ]]; then
       may_be_new=true
     fi
-    if [[ "${phase}" == before-publish && "${may_be_new}" == true ]]; then
-      args+=(--ignore-not-found)
+    if [[ "${phase}" == before-publish ]]; then
+      result="$(read_object_metadata "${version}" "${kind}" "${namespace}" "${name}" "${may_be_new}")"
+    else
+      index=$((index + 1))
+      result="$(<"${work}/metadata-${index}")"
     fi
-    result="$(live_metadata "${args[@]}")"
     if [[ -z "${result}" && "${phase}" == before-publish && "${may_be_new}" == true ]]; then
       owners="$(inventory_owners "${inventory_id}")"
       if [[ -n "${owners}" ]]; then
@@ -446,7 +491,7 @@ for cohort in "${cohorts[@]}"; do
       # Flux saves the conditions of a running health check before the inventory it
       # applied, so an inventory read between those writes is the previous one.
       # The apply came first, so a live read after the inventory read shows it.
-      reread="$(live_metadata "${args[@]}")"
+      reread="$(read_object_metadata "${version}" "${kind}" "${namespace}" "${name}" "${may_be_new}")"
       if [[ -n "${reread}" ]]; then
         printf 'Object %s %s/%s appeared while its owner was verified\n' "${kind}" "${namespace}" "${name}" >&2
         exit 1
@@ -480,7 +525,7 @@ for cohort in "${cohorts[@]}"; do
       owners="$(inventory_owners "${inventory_id}" "${allow_apps_health_failure}")"
       # As above: an object a layer applied after the first live read must not
       # pass on an inventory read before that layer saved its new inventory.
-      reread="$(live_metadata "${args[@]}")"
+      reread="$(read_object_metadata "${version}" "${kind}" "${namespace}" "${name}" "${may_be_new}")"
       if [[ "${reread}" != "${result}" ]]; then
         printf 'The Flux owner changed while it was verified for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
         exit 1

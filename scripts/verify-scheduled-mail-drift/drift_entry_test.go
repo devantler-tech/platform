@@ -121,8 +121,8 @@ func TestScheduledMailDriftRequiresStagedWriterThroughCleanup(t *testing.T) {
 						"env":[{"name":"STALWART_PUBLIC_URL","value":"https://stalwart.platform.devantler.tech"}],
 						"volumeMounts":[{"name":%q,"mountPath":%q,"readOnly":true}]}]},
 				"status":{"containerStatuses":[{"name":"private-mail","ready":true,"containerID":"fixture-container",
-					"imageID":"fixture-image-id","state":{"running":{"startedAt":"2026-12-06T02:20:00Z"}}}]}
-			}`, maildrift.WriterUntilEnv, trial.until, maildrift.WriterVolume, image, maildrift.WriterVolume, maildrift.WriterDir)
+					"imageID":%q,"state":{"running":{"startedAt":"2026-12-06T02:20:00Z"}}}]}
+			}`, maildrift.WriterUntilEnv, trial.until, maildrift.WriterVolume, image, maildrift.WriterVolume, maildrift.WriterDir, image)
 			run := func(_ context.Context, args ...string) ([]byte, error) {
 				if args[3] == "logs" {
 					return []byte(maildrift.CapabilityLog + "\n" + driftClearLog), nil
