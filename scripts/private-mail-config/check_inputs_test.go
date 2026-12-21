@@ -53,6 +53,8 @@ type checkServer struct {
 	requests []string
 	// live is set when the server answers only then, as one that a setup starts.
 	live func() bool
+	// recoveryCredential identifies the throwaway credential written by the test initializer.
+	recoveryCredential string
 	// tasks says whether it accepts a task.
 	tasks bool
 }
@@ -149,7 +151,16 @@ func newStoredServerWithInputs(t *testing.T, v inputs, change func(storedObjects
 		s.users[user] = true
 		s.requests = append(s.requests, string(body))
 		s.mu.Unlock()
-		if password != v.administratorPassword {
+		expectedPassword := v.administratorPassword
+		if user == "bootstrap" && s.recoveryCredential != "" {
+			credential, err := os.ReadFile(s.recoveryCredential)
+			if err != nil || len(credential) < 20 {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			expectedPassword = string(credential)
+		}
+		if password != expectedPassword {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}

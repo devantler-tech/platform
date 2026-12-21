@@ -55,9 +55,10 @@ type inputs struct {
 	// implicitSubmission serves submission with implicit TLS on 465. Only the
 	// deployment's --hostname flag sets it; without it a stored listener is
 	// removed (implicitSubmissionRemoval).
-	implicitSubmission   bool
-	enforceMTASTS        bool
-	portalBookingAccount bool
+	implicitSubmission       bool
+	enforceMTASTS            bool
+	portalBookingAccount     bool
+	bookkeeperSandboxMailbox bool
 }
 
 // senderAuth declares the inbound sender checks. SPF and reverse-IP judge the
@@ -92,6 +93,8 @@ var relayUsernamePattern = regexp.MustCompile(`^AKIA[A-Z0-9]{16}$`)
 
 const portalBookingName = "portal-booking"
 const portalBookingDescription = "Managed portal appointment calendar service"
+const bookkeeperSandboxName = "bookkeeper-sandbox"
+const bookkeeperSandboxDescription = "Managed Bookkeeper synthetic receipt mailbox"
 
 // validRelayPassword accepts only an SES SMTP password: version byte 4 and a
 // 32-byte signature, Base64 encoded. A raw IAM secret key, or a truncated or
@@ -116,7 +119,7 @@ func render(v inputs) ([]byte, error) {
 	if v.BookkeeperReceiptRouting && !profile.v1 {
 		return nil, errConfiguration
 	}
-	if v.portalBookingAccount && !profile.v1 {
+	if (v.portalBookingAccount || v.bookkeeperSandboxMailbox) && !profile.v1 {
 		return nil, errConfiguration
 	}
 	if v.UseForwardedClientIP && v.UseProxyClientIP {
@@ -143,6 +146,9 @@ func render(v inputs) ([]byte, error) {
 	accountNames := []string{v.Maintainer, v.Agent, v.Administrator}
 	if v.portalBookingAccount {
 		accountNames = append(accountNames, portalBookingName)
+	}
+	if v.bookkeeperSandboxMailbox {
+		accountNames = append(accountNames, bookkeeperSandboxName)
 	}
 	agentAliases := v.AgentAliases
 	if v.AgentPreviousName != "" {
@@ -171,12 +177,15 @@ func render(v inputs) ([]byte, error) {
 			seen[name] = true
 		}
 	}
-	seen = map[string]bool{}
-	for _, password := range []string{v.administratorPassword, v.maintainerPassword, v.agentPassword} {
-		if !passwordPattern.MatchString(password) || seen[password] {
-			return nil, errConfiguration
+	manageAccountPasswords := v.oidcIssuer == ""
+	if manageAccountPasswords {
+		seen = map[string]bool{}
+		for _, password := range []string{v.administratorPassword, v.maintainerPassword, v.agentPassword} {
+			if !passwordPattern.MatchString(password) || seen[password] {
+				return nil, errConfiguration
+			}
+			seen[password] = true
 		}
-		seen[password] = true
 	}
 	if !relayUsernamePattern.MatchString(v.relayUsername) || !validRelayPassword(v.relayPassword) {
 		return nil, errConfiguration
@@ -198,7 +207,11 @@ func render(v inputs) ([]byte, error) {
 		return map[string]any{"description": description, "enable": true, "key": key, "match": match, "rate": map[string]any{"count": count, "period": period}}
 	}
 	account := func(name, password, role string) map[string]any {
-		return map[string]any{"@type": "User", "name": name, "domainId": "#domain", "credentials": map[string]any{"0": map[string]any{"@type": "Password", "secret": password}}, "roles": map[string]any{"@type": role}}
+		value := map[string]any{"@type": "User", "name": name, "domainId": "#domain", "roles": map[string]any{"@type": role}}
+		if manageAccountPasswords {
+			value["credentials"] = map[string]any{"0": map[string]any{"@type": "Password", "secret": password}}
+		}
+		return value
 	}
 	administrator := account(v.Administrator, v.administratorPassword, "Admin")
 	// Replaying the local baseline must recover its managed administrator even
@@ -227,7 +240,9 @@ func render(v inputs) ([]byte, error) {
 	} {
 		if id := v.accountIDs[item.name]; id != "" {
 			delete(item.value, "credentials")
-			item.value["credentials/0/secret"] = item.password
+			if manageAccountPasswords {
+				item.value["credentials/0/secret"] = item.password
+			}
 			accountUpdates = append(accountUpdates, map[string]any{"@type": "update", "object": "Account", "id": id, "value": item.value})
 		} else {
 			newAccounts[item.ref] = item.value
@@ -251,6 +266,27 @@ func render(v inputs) ([]byte, error) {
 			accountUpdates = append(accountUpdates, map[string]any{"@type": "update", "object": "Account", "id": id, "value": booking})
 		} else {
 			newAccounts["portalBooking"] = booking
+		}
+	}
+	if v.bookkeeperSandboxMailbox {
+		// A protected fixture import supplies this mailbox. Disabling mail
+		// delivery keeps messages sent to its address out of the sandbox.
+		mailbox := map[string]any{
+			"@type": "User", "name": bookkeeperSandboxName, "domainId": "#domain",
+			"description": bookkeeperSandboxDescription, "roles": map[string]any{"@type": "User"},
+			"permissions": map[string]any{
+				"@type": "Replace",
+				"enabledPermissions": map[string]bool{
+					"authenticate": true, "jmapMailboxGet": true, "jmapEmailQuery": true,
+					"jmapEmailGet": true, "jmapBlobGet": true, "jmapEmailUpdate": true,
+				},
+				"disabledPermissions": map[string]bool{"emailReceive": true},
+			},
+		}
+		if id := v.accountIDs[bookkeeperSandboxName]; id != "" {
+			accountUpdates = append(accountUpdates, map[string]any{"@type": "update", "object": "Account", "id": id, "value": mailbox})
+		} else {
+			newAccounts["bookkeeperSandbox"] = mailbox
 		}
 	}
 	agentID := v.accountIDs[v.Agent]
