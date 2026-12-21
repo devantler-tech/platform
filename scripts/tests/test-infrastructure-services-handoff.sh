@@ -99,7 +99,7 @@ check() {
 reject() {
   local result=0 evidence="${4:-}"
   check "$1" "$2" >"$scratch/verdict" 2>&1 || result=$?
-  if [[ "$result" -ne "$3" || ( -n "$evidence" && $(<"$scratch/verdict") != *"$evidence"* ) ]]; then
+  if [[ "$result" -ne "$3" ]] || [[ -n "$evidence" && $(<"$scratch/verdict") != *"$evidence"* ]]; then
     printf 'Unexpected result for %s %s (exit %s)\n' "$1" "$2" "$result" >&2
     cat "$scratch/verdict" >&2
     exit 1
