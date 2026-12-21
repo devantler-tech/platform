@@ -1,0 +1,21 @@
+# Dedicated Transit mount for the Flux SOPS trial. It is installed alongside
+# the app-layer OpenBao configuration after bootstrap has brought OpenBao up.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Mount
+metadata:
+  name: flux-sops
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: flux-sops
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    path: flux-sops
+    type: transit
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

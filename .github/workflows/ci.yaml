@@ -183,7 +183,7 @@ jobs:
 
   changes:
     name: 🔍 Detect Changes
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
       pull-requests: read # detect changed files
@@ -523,6 +523,7 @@ jobs:
               - 'scripts/tests/test-kubescape-self-hosted-scan-persistence.sh'
               - 'scripts/tests/test-kubescape-storage-hotfix.sh'
               - '.github/workflows/publish-kubescape-storage-hotfix.yaml'
+              - '.github/kubescape/storage-replay.patch'
               - 'scripts/tests/test-kyverno-background-hotfix.sh'
               - '.github/workflows/publish-kyverno-background-hotfix.yaml'
               - 'scripts/tests/test-coroot-node-agent-hotfix.sh'
@@ -676,6 +677,8 @@ jobs:
               - 'scripts/tests/test-openai-subscription-lane.sh'
               - 'scripts/tests/test-flux-strict-substitution.sh'
               - 'scripts/tests/test-verify-agent-flux-handoff.sh'
+              - 'scripts/tests/test-verify-flux-handoff-phase.sh'
+              - 'scripts/verify-flux-handoff-phase.sh'
               - 'scripts/verify-flux-handoff.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
@@ -1899,7 +1902,8 @@ jobs:
     name: ⚖️ Validate Cluster Policies (${{ matrix.suite }})
     needs: [changes]
     if: github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'
-    runs-on: ubuntu-latest
+    # The services suite exercises the published x64 contract-probe image.
+    runs-on: ${{ matrix.suite == 'services' && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -2830,25 +2834,6 @@ jobs:
           shellcheck scripts/tests/test-agentic-engineer-lane-store.sh
           bash scripts/tests/test-agentic-engineer-lane-store.sh
 
-      - name: 🔒 Validate the Agentic Engineer lane store lease
-        if: needs.changes.outputs.k8s == 'true'
-        # Runs the store's pinned rclone image with its own arguments: the lease a
-        # run takes on memory/ refuses every other run, even many at once, the
-        # store refuses a write there without its token, and after a restart the
-        # former holder can neither write nor release.
-        run: |
-          shellcheck scripts/tests/test-agentic-engineer-lane-store-lease.sh
-          bash scripts/tests/test-agentic-engineer-lane-store-lease.sh
-
-      - name: 🚪 Validate the lane store through Substrate's egress gateway
-        if: needs.changes.outputs.k8s == 'true'
-        # Runs the gateway image Substrate deploys in front of the store's pinned
-        # rclone: a WebDAV method that opens a connection gets no reply, and the
-        # run message's own helper reaches PROPFIND, MKCOL, LOCK and UNLOCK.
-        run: |
-          shellcheck scripts/tests/test-agentic-engineer-lane-store-gateway.sh
-          bash scripts/tests/test-agentic-engineer-lane-store-gateway.sh
-
       - name: 🔭 Validate the Agentic Engineer's read-only cluster view
         if: needs.changes.outputs.k8s == 'true'
         # Renders the lane: the proxy's account may only get and list what the
@@ -2875,22 +2860,6 @@ jobs:
           shellcheck scripts/tests/test-kagent-claude-harness-wrapper.sh scripts/kagent-harness/claude scripts/kagent-harness/codex scripts/kagent-harness/lane-*
           bash scripts/tests/test-kagent-claude-harness-wrapper.sh
 
-      - name: 🤖 Validate the Claude engineer lane
-        if: needs.changes.outputs.k8s == 'true'
-        # Checks the lane's rendered limits, and runs its sign-in store: signed in with
-        # the subscription at the set effort, no per-token route, and no schedule.
-        run: |
-          shellcheck scripts/tests/test-claude-engineer-lane.sh
-          bash scripts/tests/test-claude-engineer-lane.sh
-
-      - name: 🤖 Validate the OpenAI subscription lane
-        if: needs.changes.outputs.k8s == 'true'
-        # Checks the lane's rendered limits, and runs its sign-in store: the seed
-        # step takes a new sign-in once, and a run saves the one Codex refreshed.
-        run: |
-          shellcheck scripts/tests/test-openai-subscription-lane.sh
-          bash scripts/tests/test-openai-subscription-lane.sh
-
       - name: 🧩 Validate Flux strict substitution
         if: needs.changes.outputs.k8s == 'true'
         # Renders each cluster the way Flux applies it and fails on a `${name}` that
@@ -2899,11 +2868,13 @@ jobs:
           shellcheck -x scripts/tests/test-flux-strict-substitution.sh
           bash scripts/tests/test-flux-strict-substitution.sh
 
-      - name: 🤖 Validate agent Flux ownership handoff
+      - name: 🤖 Validate Flux ownership handoffs
         if: needs.changes.outputs.k8s == 'true'
         run: |
           shellcheck scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-flux-handoff.sh
+          shellcheck scripts/tests/test-verify-flux-handoff-phase.sh scripts/verify-flux-handoff-phase.sh
           bash scripts/tests/test-verify-agent-flux-handoff.sh
+          bash scripts/tests/test-verify-flux-handoff-phase.sh
 
       - name: 🔑 Validate the model proxies' Envoy bootstraps
         if: needs.changes.outputs.k8s == 'true'
@@ -3620,6 +3591,57 @@ jobs:
         run: |
           shellcheck scripts/summarize-sarif-findings.sh
           bash scripts/summarize-sarif-findings.sh "${RUNNER_TEMP}/kubescape.raw.sarif"
+
+  validate-agent-lane-runtime:
+    name: 🧪 Validate Agent Lane Runtime
+    needs: [changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'
+    # These container-backed tests need Go and the pinned YAML parser. They
+    # can run alongside manifest validation without its render or scan outputs.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: 📑 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🪞 Route Docker Hub pulls through the hosted registry cache
+        run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
+      - name: ⚙️ Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: 📌 Install the reviewed YAML parser
+        env:
+          GOBIN: ${{ runner.temp }}/platform-validation-tools
+        run: |
+          go install github.com/mikefarah/yq/v4@v4.54.1
+          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+          PATH="$GOBIN:$PATH" yq --version
+      - name: 🔒 Validate the Agentic Engineer lane store lease
+        # The store refuses a write without the lease token. A restart revokes
+        # the old holder's ability to write or release.
+        run: |
+          shellcheck scripts/tests/test-agentic-engineer-lane-store-lease.sh
+          bash scripts/tests/test-agentic-engineer-lane-store-lease.sh
+      - name: 🚪 Validate the lane store through Substrate's egress gateway
+        # The deployed gateway and store must refuse a WebDAV method that opens
+        # a connection and allow the run helper's PROPFIND, MKCOL, LOCK and UNLOCK.
+        run: |
+          shellcheck scripts/tests/test-agentic-engineer-lane-store-gateway.sh
+          bash scripts/tests/test-agentic-engineer-lane-store-gateway.sh
+      - name: 🤖 Validate the Claude engineer lane
+        # Check the rendered limits and exercise the subscription sign-in store.
+        run: |
+          shellcheck scripts/tests/test-claude-engineer-lane.sh
+          bash scripts/tests/test-claude-engineer-lane.sh
+      - name: 🤖 Validate the OpenAI subscription lane
+        # Check the rendered limits and prove the seed and refresh sign-in flows.
+        run: |
+          shellcheck scripts/tests/test-openai-subscription-lane.sh
+          bash scripts/tests/test-openai-subscription-lane.sh
 
   validate-manifest-regressions:
     name: 🧪 Validate Independent Manifest Regressions (${{ matrix.suite }})
@@ -4383,7 +4405,7 @@ jobs:
     name: 🧾 Wait for the production deployment turn
     needs: [changes]
     if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     permissions:
       contents: read
@@ -4436,7 +4458,8 @@ jobs:
         wait-for-production-turn,
       ]
     if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true'
-    runs-on: ubuntu-latest
+    # Use Arm64 for the queue preflight only when the production action is skipped.
+    runs-on: ${{ needs.changes.outputs.production == 'false' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     environment: prod
     # Shared with the CD workflow (cd.yaml) so a manual deploy and a
     # merge-queue deploy can never run against the prod cluster at once.
@@ -4560,6 +4583,59 @@ jobs:
           EVICTED_GROUP_CREATED_AT: ${{ github.event.merge_group.head_commit.timestamp }}
         run: scripts/merge-group-evicted.sh
 
+  classify-cancelled-deploy:
+    name: 🧾 Check if the cancelled deploy ever started
+    needs: [changes, deploy-prod]
+    if: >-
+      always() &&
+      github.event_name == 'merge_group' &&
+      github.run_attempt == 1 &&
+      needs.changes.outputs.k8s == 'true' &&
+      needs.changes.outputs.production != 'false' &&
+      needs.deploy-prod.result == 'cancelled'
+    # This read must be able to run while the production lane is held.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    outputs:
+      never_started: ${{ steps.receipt.outputs.never_started }}
+    steps:
+      - name: 🧾 Read the deployment's GitHub job record
+        id: receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs="$(timeout 20s gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100")"
+          # A partial page, ambiguous job or missing field cannot certify a skip.
+          # GitHub records started_at even when a queued job never gets a runner.
+          # It can also return the literal name expression for an unevaluated job.
+          job_id="$(jq --slurp --raw-output \
+            --arg sha "${GITHUB_SHA}" --argjson run "${GITHUB_RUN_ID}" \
+            --argjson attempt "${GITHUB_RUN_ATTEMPT}" \
+            --arg unresolved_name "needs.changes.outputs.production == 'false' && '🚀 Nothing to deploy to Prod' || '🚀 Deploy to Prod'" '
+              select(length == 1) | .[0]
+              | select((.jobs | type) == "array" and (.jobs | length) == .total_count)
+              | [.jobs[] | select(.name == "🚀 Deploy to Prod" or .name == $unresolved_name)]
+              | select(length == 1) | .[0]
+              | select(.run_id == $run and .run_attempt == $attempt and .head_sha == $sha
+                  and .status == "completed" and .conclusion == "cancelled"
+                  and has("runner_id") and (.runner_id == 0 or .runner_id == null)
+                  and has("runner_name") and (.runner_name == "" or .runner_name == null)
+                  and has("runner_group_id") and (.runner_group_id == 0 or .runner_group_id == null)
+                  and has("runner_group_name") and (.runner_group_name == "" or .runner_group_name == null)
+                  and (.steps | type) == "array" and (.steps | length) == 0
+                  and (.id | type) == "number" and .id > 0)
+              | .id' <<<"${jobs}")"
+          if [[ -n "${job_id}" ]]; then
+            printf 'GitHub job %s was cancelled before it received a runner.\n' "${job_id}"
+            printf 'never_started=true\n' >>"${GITHUB_OUTPUT}"
+          else
+            printf 'GitHub did not prove the cancelled deployment never started.\n'
+          fi
+
   heal-prod-on-failure:
     name: 🩹 Heal Prod (restore main after an unsuccessful or evicted merge-group deploy)
     needs:
@@ -4568,6 +4644,7 @@ jobs:
         deploy-prod,
         validate-publication-contract,
         merge-group-queue-membership,
+        classify-cancelled-deploy,
       ]
     # The deploy above runs on the SPECULATIVE merge ref, before the PR lands on
     # `main`. When it fails the merge group is ejected — but the OCI `latest` tag
@@ -4587,9 +4664,10 @@ jobs:
     # leaves prod on the same unmerged artifact (#3091); the membership job above
     # decides that case. It does NOT fire when the queue preflight refused the
     # entry before the composite ran: production was never touched, so a
-    # restore deploy would only hold the lock and a runner (#4937). Nor for a
-    # change that alters no production input: its deploy job publishes nothing. An empty or
-    # missing output keeps every other case on the heal path.
+    # restore deploy would only hold the lock and a runner (#4937). A cancelled
+    # first attempt stays idle only when GitHub proves it never received a runner
+    # (#6464). Empty, failed or missing evidence still triggers the heal. A change
+    # that alters no production input also has nothing to restore.
     if: >-
       always() &&
       github.event_name == 'merge_group' &&
@@ -4597,7 +4675,10 @@ jobs:
       needs.changes.outputs.production != 'false' &&
       needs.deploy-prod.outputs.stopped_before_production != 'true' &&
       (needs.deploy-prod.result == 'failure' ||
-       needs.deploy-prod.result == 'cancelled' ||
+       (needs.deploy-prod.result == 'cancelled' &&
+        (github.run_attempt != 1 ||
+         needs.classify-cancelled-deploy.result != 'success' ||
+         needs.classify-cancelled-deploy.outputs.never_started != 'true')) ||
        (needs.deploy-prod.result == 'success' &&
         needs.merge-group-queue-membership.outputs.evicted == 'true'))
     runs-on: ubuntu-latest
@@ -4807,6 +4888,7 @@ jobs:
         validate-independent-guards,
         test-publish-release-recovery,
         test-publish-release-recovery-disabled,
+        validate-agent-lane-runtime,
         validate-manifest-regressions,
         validate-go-regressions,
         validate-webapp-compiler,
@@ -4919,6 +5001,7 @@ jobs:
             ${{ needs.validate-independent-guards.result }}
             ${{ needs.test-publish-release-recovery.result }}
             ${{ needs.test-publish-release-recovery-disabled.result }}
+            ${{ needs.validate-agent-lane-runtime.result }}
             ${{ needs.validate-manifest-regressions.result }}
             ${{ needs.validate-go-regressions.result }}
             ${{ needs.validate-webapp-compiler.result }}
@@ -4973,16 +5056,18 @@ jobs:
             exit 1
           fi
 
-      - name: 🧪 Require selected manifest regressions
+      - name: 🧪 Require selected manifest and agent lane regressions
         env:
           EVENT_NAME: ${{ github.event_name }}
           SELECTED: ${{ needs.changes.outputs.k8s }}
           REGRESSION_RESULT: ${{ needs.validate-manifest-regressions.result }}
+          AGENT_LANE_RESULT: ${{ needs.validate-agent-lane-runtime.result }}
         run: |
-          case "$EVENT_NAME:$SELECTED:$REGRESSION_RESULT" in
-          pull_request:true:success | pull_request:false:skipped | merge_group:*:skipped) ;;
+          case "$EVENT_NAME:$SELECTED:$REGRESSION_RESULT:$AGENT_LANE_RESULT" in
+          pull_request:true:success:success | pull_request:false:skipped:skipped | merge_group:*:skipped:skipped) ;;
           *)
-            printf 'Manifest regressions did not meet their selection/result boundary: %s:%s:%s\n' "$EVENT_NAME" "$SELECTED" "$REGRESSION_RESULT" >&2
+            printf 'Unexpected regression results (event=%s, k8s=%s, manifests=%s, agent lanes=%s)\n' \
+              "$EVENT_NAME" "$SELECTED" "$REGRESSION_RESULT" "$AGENT_LANE_RESULT" >&2
             exit 1
             ;;
           esac
