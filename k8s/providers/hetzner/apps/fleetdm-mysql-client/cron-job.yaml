@@ -1,0 +1,113 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fleetdm-mysql-client-seed
+  namespace: fleetdm
+spec:
+  schedule: "*/15 * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 180
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: fleetdm-mysql-client-seed
+        spec:
+          serviceAccountName: fleetdm-mysql-client-seed
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: seed
+              image: quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              env:
+                - name: BAO_ADDR
+                  value: http://openbao-active.openbao.svc.cluster.local.:8200
+                - name: HOME
+                  value: /tmp
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
+              command:
+                - /bin/sh
+                - -euc
+                - |
+                  BAO_TOKEN=$(bao write -field=token auth/kubernetes/login \
+                    role=fleetdm-mysql-client-seed jwt=@/var/run/secrets/openbao/token 2>/dev/null) || {
+                      echo 'Fleet MySQL seed could not authenticate' >&2
+                      exit 1
+                    }
+                  export BAO_TOKEN
+                  target=apps/fleetdm/mysql-client
+
+                  seed_exists() {
+                    current=$(bao kv get -mount=secret -field=mysql-password "$target" 2>/dev/null) || return 1
+                    [ -n "$current" ]
+                  }
+
+                  # A restored or already rotated credential owns its record.
+                  if seed_exists; then
+                    echo 'Fleet MySQL application credential already exists'
+                    exit 0
+                  fi
+                  [ -s /seed/mysql-password ] || {
+                    echo 'Fleet MySQL application credential is unavailable' >&2
+                    exit 1
+                  }
+                  if bao kv put -mount=secret -cas=0 "$target" mysql-password=@/seed/mysql-password >/dev/null 2>&1; then
+                    if ! bao kv get -mount=secret -field=mysql-password "$target" 2>/dev/null | cmp -s - /seed/mysql-password; then
+                      echo 'Fleet MySQL application credential seed readback failed' >&2
+                      exit 1
+                    fi
+                    echo 'Fleet MySQL application credential seeded and verified'
+                  elif seed_exists; then
+                    echo 'Fleet MySQL application credential already exists'
+                  else
+                    echo 'Fleet MySQL application credential could not be seeded' >&2
+                    exit 1
+                  fi
+              volumeMounts:
+                - name: openbao-identity
+                  mountPath: /var/run/secrets/openbao
+                  readOnly: true
+                - name: application-password
+                  mountPath: /seed
+                  readOnly: true
+          volumes:
+            - name: openbao-identity
+              projected:
+                defaultMode: 0440
+                sources:
+                  - serviceAccountToken:
+                      path: token
+                      audience: vault
+                      expirationSeconds: 600
+            - name: application-password
+              secret:
+                secretName: mysql
+                optional: true
+                defaultMode: 0440
+                items:
+                  - key: mysql-password
+                    path: mysql-password

@@ -1,0 +1,18 @@
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: fleetdm-mysql-client-seed
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: fleetdm-mysql-client-seed
+spec:
+  managementPolicies: [Observe, Create, Update, LateInitialize]
+  forProvider:
+    name: fleetdm-mysql-client-seed
+    policy: |
+      path "secret/data/apps/fleetdm/mysql-client" {
+        capabilities = ["create", "read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
