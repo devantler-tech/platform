@@ -10,7 +10,7 @@ resources:
   - config-map-controller-proxy.yaml
   - deployment.yaml
   - persistent-volume-claim.yaml
-  - portfolio-memory-config.enc.yaml
+  - secret-portfolio-memory-config.enc.yaml
   - remote-mcp-server.yaml
   - service-account.yaml
   - service-controller-proxy.yaml
