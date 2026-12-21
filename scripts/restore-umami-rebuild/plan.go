@@ -147,7 +147,7 @@ func catalogueJob(run, image string, source archive) (object, error) {
 					"command":         []string{"barman-cloud-backup-list"},
 					"args":            []string{"--format", "json", "--endpoint-url", source.endpoint, source.path, source.server},
 					"env":             []object{secret("AWS_ACCESS_KEY_ID", "ACCESS_KEY_ID"), secret("AWS_SECRET_ACCESS_KEY", "SECRET_ACCESS_KEY"), secret("AWS_DEFAULT_REGION", "REGION")},
-					"securityContext": object{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": object{"drop": []string{"ALL"}}},
+					"securityContext": object{"runAsNonRoot": true, "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": object{"drop": []string{"ALL"}}},
 					"resources":       object{"requests": object{"cpu": "25m", "memory": "128Mi"}, "limits": object{"memory": "512Mi"}},
 				}},
 			}},
