@@ -54,24 +54,32 @@ func TestPreparationUsesServerImage(t *testing.T) {
 	for _, mode := range []struct {
 		name        string
 		mysqlActive bool
+		mysqlTLS    bool
 	}{
 		{name: "serving configuration"},
 		{name: "MySQL credential generation", mysqlActive: true},
+		{name: "MySQL credential generation and TLS", mysqlActive: true, mysqlTLS: true},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
-			testPreparationUsesServerImage(t, helmbin, kubectlbin, mode.mysqlActive)
+			testPreparationUsesServerImage(t, helmbin, kubectlbin, mode.mysqlActive, mode.mysqlTLS)
 		})
 	}
 }
 
-func testPreparationUsesServerImage(t *testing.T, helmbin, kubectlbin string, mysqlActive bool) {
+func testPreparationUsesServerImage(t *testing.T, helmbin, kubectlbin string, mysqlActive, mysqlTLS bool) {
 	t.Helper()
 	tree := filepath.Join("..", "..", "..", "k8s")
 	root := filepath.Join(tree, "bases", "infrastructure", "fleetdm")
 	production := filepath.Join(tree, "providers", "hetzner", "infrastructure")
-	if mysqlActive {
+	if mysqlActive || mysqlTLS {
 		dir := t.TempDir()
-		component := filepath.Join(root, "components", "mysql-credential-generation")
+		var components []string
+		if mysqlActive {
+			components = append(components, relativeOverlayPath(t, dir, filepath.Join(root, "components", "mysql-credential-generation")))
+		}
+		if mysqlTLS {
+			components = append(components, relativeOverlayPath(t, dir, filepath.Join(root, "components", "mysql-rotation-transport")))
+		}
 		overlay := struct {
 			APIVersion string `yaml:"apiVersion"`
 			Kind       string
@@ -81,7 +89,7 @@ func testPreparationUsesServerImage(t *testing.T, helmbin, kubectlbin string, my
 			APIVersion: "kustomize.config.k8s.io/v1beta1",
 			Kind:       "Kustomization",
 			Resources:  []string{relativeOverlayPath(t, dir, production)},
-			Components: []string{relativeOverlayPath(t, dir, component)},
+			Components: components,
 		}
 		data, err := yaml.Marshal(overlay)
 		if err != nil {
@@ -99,7 +107,8 @@ func testPreparationUsesServerImage(t *testing.T, helmbin, kubectlbin string, my
 	decoder := yaml.NewDecoder(bytes.NewReader(manifest))
 	var fleetRelease []byte
 	var aclScript, credentialScript, mysqlCredentialScript string
-	var mysqlProjectionFound bool
+	var mysqlStartupScript string
+	var mysqlProjectionFound, mysqlTLSCertificateFound bool
 	for {
 		var resource struct {
 			Kind     string
@@ -120,6 +129,12 @@ func testPreparationUsesServerImage(t *testing.T, helmbin, kubectlbin string, my
 		switch resource.Kind {
 		case "HTTPRoute":
 			t.Fatal("Fleet must stay off the public Gateway during setup")
+		case "Certificate":
+			if resource.Metadata.Name != "fleetdm-mysql-server" {
+				continue
+			}
+			mysqlTLSCertificateFound = true
+			assertMySQLServingCertificate(t, &document)
 		case "ExternalSecret":
 			if resource.Metadata.Name != "mysql" {
 				continue
@@ -159,6 +174,8 @@ func testPreparationUsesServerImage(t *testing.T, helmbin, kubectlbin string, my
 				credentialScript = config.Data["credential.sh"]
 			case "fleetdm-mysql-credential":
 				mysqlCredentialScript = config.Data["credential.sh"]
+			case "fleetdm-mysql-tls-bootstrap":
+				mysqlStartupScript = config.Data["start.sh"]
 			}
 		case "HelmRelease":
 			if resource.Metadata.Name != "fleetdm" || fleetRelease != nil {
@@ -172,6 +189,12 @@ func testPreparationUsesServerImage(t *testing.T, helmbin, kubectlbin string, my
 	}
 	if fleetRelease == nil || !mysqlProjectionFound {
 		t.Fatal("production infrastructure does not reconcile Fleet")
+	}
+	if mysqlTLSCertificateFound != mysqlTLS || (mysqlStartupScript != "") != mysqlTLS {
+		t.Fatal("Fleet MySQL certificate renewal must be selected by its rollout component")
+	}
+	if mysqlTLS {
+		assertMySQLStartupScripts(t, mysqlStartupScript)
 	}
 	if aclScript == "" || credentialScript == "" || (mysqlCredentialScript != "") != mysqlActive {
 		t.Fatal("production infrastructure is missing Fleet credential scripts")
@@ -305,6 +328,8 @@ func testPreparationUsesServerImage(t *testing.T, helmbin, kubectlbin string, my
 							Template struct {
 								Spec struct {
 									NodeSelector map[string]string `yaml:"nodeSelector"`
+									Containers   []renderedContainer
+									Volumes      []renderedCredentialVolume
 								}
 							}
 							VolumeClaimTemplates []struct {
@@ -322,10 +347,12 @@ func testPreparationUsesServerImage(t *testing.T, helmbin, kubectlbin string, my
 						t.Fatal(err)
 					}
 					claims := statefulSet.Spec.VolumeClaimTemplates
-					nodeSelector := statefulSet.Spec.Template.Spec.NodeSelector
+					pod := statefulSet.Spec.Template.Spec
+					nodeSelector := pod.NodeSelector
 					persistentMySQL = len(claims) == 1 &&
 						claims[0].Spec.StorageClassName == "longhorn-v2" &&
 						nodeSelector["platform.devantler.tech/baseline-worker"] == "true"
+					assertMySQLServingTransport(t, pod.Containers, pod.Volumes, mysqlTLS)
 				}
 				if doc["kind"] == "Service" && metadata["name"] == "fleetdm-valkey" {
 					spec, _ := doc["spec"].(map[string]any)

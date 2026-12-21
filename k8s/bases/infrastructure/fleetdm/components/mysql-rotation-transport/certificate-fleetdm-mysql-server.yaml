@@ -1,0 +1,25 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: fleetdm-mysql-server
+  namespace: fleetdm
+spec:
+  secretName: fleetdm-mysql-server
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages:
+    - server auth
+  dnsNames:
+    - fleetdm-mysql
+    - fleetdm-mysql.fleetdm
+    - fleetdm-mysql.fleetdm.svc
+    - fleetdm-mysql.fleetdm.svc.cluster.local
+  issuerRef:
+    name: fleetdm-mysql-ca
+    kind: Issuer
+    group: cert-manager.io

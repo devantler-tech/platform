@@ -1,0 +1,23 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: fleetdm-mysql-ca
+  namespace: fleetdm
+spec:
+  isCA: true
+  commonName: fleetdm-mysql-ca
+  secretName: fleetdm-mysql-ca
+  duration: 87600h
+  renewBefore: 8760h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Never
+  usages:
+    - cert sign
+    - crl sign
+  issuerRef:
+    name: fleetdm-mysql-selfsigned
+    kind: Issuer
+    group: cert-manager.io
