@@ -273,7 +273,8 @@ jq -e --arg selection "github.event_name == 'pull_request' && needs.changes.outp
     (($lanes["continue-on-error"] // false) == false) and
     ($workflow.jobs["ci-required-checks"].needs | index("validate-agent-lane-runtime") != null) and
     (["agentic-engineer-lane-store-lease", "agentic-engineer-lane-store-gateway",
-      "claude-engineer-lane", "openai-subscription-lane"] | all(.[]; . as $test |
+      "claude-engineer-lane", "openai-subscription-lane", "model-proxy-envoy-config",
+      "github-broker-gate", "oidc-issuer"] | all(.[]; . as $test |
       ("scripts/tests/test-" + $test + ".sh") as $script |
       ([$lanes.steps[] | select(.if == null and ((.["continue-on-error"] // false) == false) and
         .run == ("shellcheck " + $script + "\nbash " + $script + "\n"))] | length) == 1 and

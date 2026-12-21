@@ -141,6 +141,9 @@ func (j corootClickHouseCutoverJournal) openCopyGate(ctx context.Context, assets
 	if err := j.verifyCopyInputs(ctx, node, disks); err != nil {
 		return err
 	}
+	if err := j.verifyStageCopyHeadroom(ctx, disks); err != nil {
+		return err
+	}
 	if err := sourceCurrent(ctx, j.client.run, r.AttemptSource); err != nil {
 		return err
 	}

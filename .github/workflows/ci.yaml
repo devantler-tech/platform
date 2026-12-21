@@ -82,15 +82,14 @@ jobs:
             exit 1
           fi
           printf 'KRO_API_BASE=%s\n' "$base" >>"$GITHUB_ENV"
-      - name: 🧩 Compile the committed WebApp and refusal controls
-        run: bash scripts/tests/test-webapp-compiler.sh
       - name: ⚙️ Install pinned Trivy for compiled workloads
         uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
           version: v0.74.0
           cache: true
-      - name: 🔬 Scan actual compiled identities and defaults
+      - name: 🔬 Compile and scan the committed WebApp
         run: |
+          : "${KRO_API_BASE:?missing compiled WebApp API base}"
           shellcheck scripts/tests/test-webapp-compiled-scan.sh
           bash scripts/tests/test-webapp-compiled-scan.sh
       - name: 🔏 Install reviewed public-image verification tools
@@ -2876,32 +2875,6 @@ jobs:
           bash scripts/tests/test-verify-agent-flux-handoff.sh
           bash scripts/tests/test-verify-flux-handoff-phase.sh
 
-      - name: 🔑 Validate the model proxies' Envoy bootstraps
-        if: needs.changes.outputs.k8s == 'true'
-        # A proxy crash-looped on a bootstrap Envoy rejects at startup (#5905).
-        # Validates each with its Deployment's pinned Envoy image, and proves the
-        # check catches a bootstrap without its node identity.
-        run: |
-          shellcheck scripts/tests/test-model-proxy-envoy-config.sh
-          bash scripts/tests/test-model-proxy-envoy-config.sh
-
-      - name: 🔑 Validate the GitHub token broker's caller gate
-        if: needs.changes.outputs.k8s == 'true'
-        # Runs the gate's Envoy config in its pinned image with signed test
-        # tokens: only devantler-tech callers pass, refusals come before the
-        # rate limit, and no traffic can go around the gate (ADR 0020).
-        run: |
-          shellcheck scripts/tests/test-github-broker-gate.sh
-          bash scripts/tests/test-github-broker-gate.sh
-
-      - name: 🪪 Validate the public token issuer's proxy
-        if: needs.changes.outputs.k8s == 'true'
-        # Proves the proxy is dark and reaches only the API server, then runs its
-        # own image and proves it can answer only the issuer's two documents.
-        run: |
-          shellcheck scripts/tests/test-oidc-issuer.sh
-          bash scripts/tests/test-oidc-issuer.sh
-
       - name: 💾 Validate the Velero maintenance OOM alert
         if: needs.changes.outputs.k8s == 'true'
         # Replays an OOMKilled attempt plus a later successful retry against the
@@ -3642,6 +3615,29 @@ jobs:
         run: |
           shellcheck scripts/tests/test-openai-subscription-lane.sh
           bash scripts/tests/test-openai-subscription-lane.sh
+
+      - name: 🔑 Validate the model proxies' Envoy bootstraps
+        # A proxy crash-looped on a bootstrap Envoy rejects at startup (#5905).
+        # Validates each with its Deployment's pinned Envoy image, and proves the
+        # check catches a bootstrap without its node identity.
+        run: |
+          shellcheck scripts/tests/test-model-proxy-envoy-config.sh
+          bash scripts/tests/test-model-proxy-envoy-config.sh
+
+      - name: 🔑 Validate the GitHub token broker's caller gate
+        # Runs the gate's Envoy config in its pinned image with signed test
+        # tokens: only devantler-tech callers pass, refusals come before the
+        # rate limit, and no traffic can go around the gate (ADR 0020).
+        run: |
+          shellcheck scripts/tests/test-github-broker-gate.sh
+          bash scripts/tests/test-github-broker-gate.sh
+
+      - name: 🪪 Validate the public token issuer's proxy
+        # Proves the proxy is dark and reaches only the API server, then runs its
+        # own image and proves it can answer only the issuer's two documents.
+        run: |
+          shellcheck scripts/tests/test-oidc-issuer.sh
+          bash scripts/tests/test-oidc-issuer.sh
 
   validate-manifest-regressions:
     name: 🧪 Validate Independent Manifest Regressions (${{ matrix.suite }})
