@@ -103,8 +103,11 @@ func TestProductionRecipientsMatchSOPS(t *testing.T) {
 	}
 	for _, path := range []string{
 		"k8s/clusters/prod/bootstrap/secret-variables-gateway-receiver.enc.yaml",
-		"k8s/providers/hetzner/apps/mail/server/secret-settings.enc.yaml",
+		"k8s/providers/hetzner/infrastructure/stalwart/server/secret-settings.enc.yaml",
 	} {
+		if _, err := os.Stat(filepath.Join("..", "..", path)); err != nil {
+			t.Fatalf("check encrypted source %s: %v", path, err)
+		}
 		var recipient string
 		for _, rule := range config.Rules {
 			matches, err := regexp.MatchString(rule.PathRegex, path)
