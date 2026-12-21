@@ -72,6 +72,33 @@ const freshArchive = `{
   }
 }`
 
+func TestCatalogueJobRunsContainerAsNonRoot(t *testing.T) {
+	image := "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.9.0@sha256:" + strings.Repeat("a", 64)
+	args := []string{"catalogue", "2026-12-15T18:30:00Z", "12345-1", "umami-db", image}
+	var output bytes.Buffer
+	if err := run(args, strings.NewReader(freshArchive), &output); err != nil {
+		t.Fatal(err)
+	}
+	var job struct {
+		Spec struct {
+			Template struct {
+				Spec struct {
+					Containers []struct {
+						SecurityContext struct{ RunAsNonRoot bool }
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(output.Bytes(), &job); err != nil {
+		t.Fatal(err)
+	}
+	containers := job.Spec.Template.Spec.Containers
+	if len(containers) != 1 || !containers[0].SecurityContext.RunAsNonRoot {
+		t.Fatal("the catalogue container must explicitly set runAsNonRoot")
+	}
+}
+
 func TestPlanKeepsRecoveryClusterSeparateFromTheWriter(t *testing.T) {
 	const runID = "12345-1"
 	const backup = "20261215T170000"
