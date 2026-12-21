@@ -164,7 +164,7 @@ func requireMySQLAcceptance(ctx context.Context, session mysqlRotationSession, p
 		return err
 	}
 	if accepted != want {
-		return errors.New("Fleet MySQL did not confirm the intended credential overlap")
+		return errors.New("could not confirm the intended Fleet MySQL credential overlap")
 	}
 	return nil
 }

@@ -115,7 +115,7 @@ func (w kubernetesWorkloads) openMySQL(ctx context.Context, password string, tls
 
 func mysqlConnection(address, password string, tlsConfig *tls.Config) (*sql.DB, error) {
 	if tlsConfig == nil || tlsConfig.RootCAs == nil || tlsConfig.ServerName == "" || tlsConfig.InsecureSkipVerify {
-		return nil, errors.New("Fleet MySQL rotation requires an authenticated TLS connection")
+		return nil, errors.New("authenticated TLS is required for Fleet MySQL rotation")
 	}
 	config := mysql.NewConfig()
 	config.User, config.Passwd = mysqlUser, password
@@ -175,7 +175,7 @@ func mysqlIdentity(ctx context.Context, reader mysqlIdentityReader) (string, str
 	}
 	user, _, found := strings.Cut(account, "@")
 	if server == "" || !found || user != mysqlUser || readOnly {
-		return "", "", errors.New("Fleet MySQL connection did not reach its writable application account")
+		return "", "", errors.New("could not reach the writable Fleet MySQL application account")
 	}
 	return server, account, nil
 }
