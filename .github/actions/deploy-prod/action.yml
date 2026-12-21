@@ -219,6 +219,17 @@ runs:
         shellcheck scripts/tests/test-pvc-prune-safety.sh
         bash scripts/tests/test-pvc-prune-safety.sh
 
+    - name: 🧭 Recheck the recovery source before the live handoff
+      id: verify_recovery_before_handoff
+      # Main can advance while preparing a recovery. Refuse an obsolete source
+      # before the remaining live checks and retain the publisher's final check.
+      if: inputs.recovery-source-sha != ''
+      shell: bash
+      env:
+        RECOVERY_SOURCE_SHA: ${{ inputs.recovery-source-sha }}
+        GH_TOKEN: ${{ github.token }}
+      run: bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"
+
     - name: 🛑 Verify ARC drain recovery has no active pool
       # Read complete metadata lists before the mutable artifact can move.
       # No App key, JIT configuration or full Pod response is requested.
