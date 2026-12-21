@@ -42,7 +42,7 @@ type settingManifest struct {
 // Setting that differs would report drift the server does not have, and one
 // that may write could undo the startup apply.
 func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
-	paths, err := filepath.Glob(filepath.Join(observedSettingsDir, "observe-*.yaml"))
+	paths, err := filepath.Glob(filepath.Join(observedSettingsDir, "setting-*.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

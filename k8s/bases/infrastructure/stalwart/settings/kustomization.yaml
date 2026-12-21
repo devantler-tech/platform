@@ -2,17 +2,17 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - cluster-provider-config.yaml
-  - observe-data-retention.yaml
-  - observe-dkim-report-settings.yaml
-  - observe-dmarc-report-settings.yaml
-  - observe-dsn-report-settings.yaml
-  - observe-imap.yaml
-  - observe-mta-extensions.yaml
-  - observe-mta-outbound-strategy.yaml
-  - observe-security.yaml
-  - observe-sieve-system-interpreter.yaml
-  - observe-sieve-user-interpreter.yaml
-  - observe-spam-classifier.yaml
-  - observe-spam-pyzor.yaml
-  - observe-spf-report-settings.yaml
-  - observe-tls-report-settings.yaml
+  - setting-data-retention.yaml
+  - setting-dkim-report-settings.yaml
+  - setting-dmarc-report-settings.yaml
+  - setting-dsn-report-settings.yaml
+  - setting-imap.yaml
+  - setting-mta-extensions.yaml
+  - setting-mta-outbound-strategy.yaml
+  - setting-security.yaml
+  - setting-sieve-system-interpreter.yaml
+  - setting-sieve-user-interpreter.yaml
+  - setting-spam-classifier.yaml
+  - setting-spam-pyzor.yaml
+  - setting-spf-report-settings.yaml
+  - setting-tls-report-settings.yaml
