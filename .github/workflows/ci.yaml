@@ -1133,10 +1133,12 @@ jobs:
 
       - name: 🛟 Validate isolated Stage rehearsal workflows
         run: |
+          shellcheck .github/scripts/verify-stage-candidate-tree.sh
           shellcheck -x scripts/*stage-rehearsal*.sh scripts/stage-rehearsal-workflow.shlib scripts/tests/test-stage-rehearsal-*.sh
           bash scripts/tests/test-stage-rehearsal-cluster.sh
           bash scripts/tests/test-stage-rehearsal-lifecycle.sh
           bash scripts/tests/test-stage-rehearsal-backup.sh
+          bash scripts/tests/test-stage-rehearsal-graph.sh
 
       # Run on merge groups too: the manifest job below is PR-only.
       - name: 🔐 Validate Cilium SNI hostname coverage

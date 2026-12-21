@@ -5,7 +5,10 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=scripts/stage-rehearsal-workflow.shlib
 source scripts/stage-rehearsal-workflow.shlib
-if [[ $# != 2 || ! $2 =~ ^(upgrade|fresh)$ ]] || ! require_stage_rehearsal_workflow; then
+mode=${3:-standalone}
+if [[ $# -lt 2 || $# -gt 3 || ! $2 =~ ^(upgrade|fresh)$ ||
+  ( $mode != standalone && ( $2 != fresh || ! $mode =~ ^(prepare|verify)$ ) ) ]] ||
+  ! require_stage_rehearsal_workflow; then
   echo 'Stage storage setup requires the protected rehearsal workflow.' >&2
   exit 1
 fi
@@ -35,34 +38,48 @@ if [[ $(yq -r '.spec.ref.tag' "$operator") != 0.64.0 ]]; then
   exit 1
 fi
 version=$(yq -er '.spec.distribution.version' "$instance")
-bash scripts/render-stage-rehearsal-storage.sh bootstrap >"$work/bootstrap.yaml"
-bash scripts/render-stage-rehearsal-storage.sh controllers >"$work/controllers.yaml"
-bash scripts/render-stage-rehearsal-storage.sh storage >"$work/storage.yaml"
-
 apply_manifest() {
   "${kube[@]}" apply --server-side --field-manager=stage-rehearsal --request-timeout=30s -f "$1"
 }
 
-# Keep the root unsynced until the rehearsal supplies its own isolated source.
-helm upgrade --install flux-operator \
-  oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator@sha256:bfa2e5544943ae2430874f6cb3a25609c83e950207d34987b81b867a31503ca3 \
-  --kubeconfig "$work/kubeconfig.yaml" --kube-context "admin@$cluster_name" \
-  --create-namespace --namespace flux-system --wait --timeout 5m >"$work/operator.log" 2>&1
-apply_manifest "$instance"
-"${kube[@]}" -n flux-system wait fluxinstance/flux --for=condition=Ready --timeout=5m
-"${kube[@]}" -n flux-system get fluxinstance/flux --request-timeout=15s -o json |
-  jq -e --arg version "v$version" '
-    .spec.sync == null and (.status.lastAppliedRevision | startswith($version + "@"))
-  ' >/dev/null
+if [[ $mode != verify ]]; then
+  bash scripts/render-stage-rehearsal-storage.sh bootstrap >"$work/bootstrap.yaml"
+  bash scripts/render-stage-rehearsal-storage.sh controllers >"$work/controllers.yaml"
+  bash scripts/render-stage-rehearsal-storage.sh storage >"$work/storage.yaml"
 
-apply_manifest "$work/bootstrap.yaml"
-apply_manifest "$work/controllers.yaml"
+  # Keep the root unsynced until the rehearsal supplies its own isolated source.
+  helm upgrade --install flux-operator \
+    oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator@sha256:bfa2e5544943ae2430874f6cb3a25609c83e950207d34987b81b867a31503ca3 \
+    --kubeconfig "$work/kubeconfig.yaml" --kube-context "admin@$cluster_name" \
+    --create-namespace --namespace flux-system --wait --timeout 5m >"$work/operator.log" 2>&1
+  apply_manifest "$instance"
+  "${kube[@]}" -n flux-system wait fluxinstance/flux --for=condition=Ready --timeout=5m
+  "${kube[@]}" -n flux-system get fluxinstance/flux --request-timeout=15s -o json |
+    jq -e --arg version "v$version" '
+      .spec.sync == null and (.status.lastAppliedRevision | startswith($version + "@"))
+    ' >/dev/null
+fi
+
+# The full fresh rehearsal lets the candidate Flux stages create these objects.
+if [[ $mode == prepare ]]; then
+  "${kube[@]}" get helmreleases.helm.toolkit.fluxcd.io --all-namespaces --request-timeout=15s -o json |
+    jq -e '.items == []' >/dev/null
+  "${kube[@]}" get storageclasses.storage.k8s.io --request-timeout=15s -o json |
+    jq -e 'all(.items[]; .metadata.name | IN("longhorn-v2", "email-encrypted-v2") | not)' >/dev/null
+  exit 0
+fi
+if [[ $mode == standalone ]]; then
+  apply_manifest "$work/bootstrap.yaml"
+  apply_manifest "$work/controllers.yaml"
+fi
 yq -Nr 'select(.kind == "HelmRelease") | [.metadata.namespace, .metadata.name] | @tsv' \
   "$work/controllers.yaml" >"$work/controllers.tsv"
 while IFS=$'\t' read -r namespace release; do
   "${kube[@]}" -n "$namespace" wait "helmrelease/$release" --for=condition=Ready --timeout=12m
 done <"$work/controllers.tsv"
-apply_manifest "$work/storage.yaml"
+if [[ $mode == standalone ]]; then
+  apply_manifest "$work/storage.yaml"
+fi
 
 for attempt in {1..18}; do
   if "${kube[@]}" -n longhorn-system get nodes.longhorn.io --request-timeout=15s -o json |

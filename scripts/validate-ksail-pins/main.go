@@ -35,6 +35,7 @@ func deploymentVersion() (string, error) {
 		".github/workflows/validate-main.yaml", ".github/workflows/dr-rebuild.yaml",
 		".github/workflows/resize-control-planes.yaml",
 		".github/workflows/rehearse-stage-infrastructure.yaml",
+		".github/workflows/rehearse-stage-rebuild.yaml",
 	} {
 		data, err := os.ReadFile(path)
 		if err != nil {

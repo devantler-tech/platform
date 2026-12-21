@@ -2,18 +2,30 @@
 
 ## Stage rebuild preflight
 
-Dispatch **Stage Rebuild Preflight** from protected `main` to verify R2
-access. It obtains a short-lived R2 credential through GitHub workload identity
-and uses it to read the rehearsal prefix.
-
 Dispatch **Stage Infrastructure Rehearsal** once the Stage project inventory is
-clear. The workflow provisions one Talos control plane and three workers in the Stage
-environment. It installs the pinned Flux and storage controllers and verifies
+clear. The workflow provisions one Talos control plane and three Stage workers.
+It installs the pinned Flux and storage controllers and verifies
 that each worker has a distinct, schedulable encrypted Longhorn V2 disk.
 The `stage-infrastructure` artifact records the source commit, cluster identity,
 and storage result after the workflow verifies that the Stage project is empty
-again. The application restore requires separate Stalwart, Umami, and WAL
-evidence.
+again.
+
+Dispatch **Stage Application Recovery Rehearsal** from protected `main`.
+The retirement candidate must include the Kubernetes tree from that revision
+of `main`. The receipt records the protected and candidate Kubernetes trees.
+It seeds a private Stalwart draft and two Umami teams using run-scoped R2
+sessions. It applies the signed retirement candidate to the source cluster,
+checks the serving resource UIDs, and creates a fresh cluster. The candidate
+Flux graph installs the storage controllers and classes before the rehearsal
+restores either app. The graph must converge again, keep the same infrastructure
+object UIDs, and serve the restored data. The `stage-applications` artifact
+records both fresh graph digests, ownership, application results, WAL written
+under the new archive, and cleanup of the temporary clusters and fixture prefixes.
+
+The Stage graph uses resources prepared for the rehearsal. The receipt counts
+health checks that require production resources. The protected production
+rollout verifies those checks, the live ownership handoff, the Testkube run and
+the kagent schedule Job.
 
 ## Dedicated Wedding credential bootstrap proof
 

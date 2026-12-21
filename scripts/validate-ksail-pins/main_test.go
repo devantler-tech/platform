@@ -20,6 +20,7 @@ var workflowPinFixtures = []string{
 	".github/workflows/validate-main.yaml", ".github/workflows/dr-rebuild.yaml",
 	".github/workflows/resize-control-planes.yaml",
 	".github/workflows/rehearse-stage-infrastructure.yaml",
+	".github/workflows/rehearse-stage-rebuild.yaml",
 }
 
 // A new installation workflow must enter the independently exercised caller
