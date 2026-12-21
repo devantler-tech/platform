@@ -233,6 +233,7 @@ runs:
       id: verify_flux_handoff_protection
       shell: bash
       env:
+        RECOVERY_SOURCE_SHA: ${{ inputs.recovery-source-sha }}
         VERIFY_AGENT_HANDOFF: ${{ hashFiles('k8s/providers/hetzner/infrastructure/agents/annotations-transformer-flux-handoff.yaml') != '' }}
         VERIFY_TENANT_HANDOFF: ${{ hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != '' }}
         VERIFY_TESTKUBE_HANDOFF: ${{ hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != '' }}
@@ -355,6 +356,7 @@ runs:
       shell: bash
       env:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+        RECOVERY_SOURCE_SHA: ${{ inputs.recovery-source-sha }}
         VERIFY_AGENT_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.agents }}
         VERIFY_TENANT_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.tenants }}
         VERIFY_TESTKUBE_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.testkube }}

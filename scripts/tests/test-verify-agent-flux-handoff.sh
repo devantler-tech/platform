@@ -86,6 +86,11 @@ case "${1}" in
               handoff-testkube-unprotected) protection='<no value>' ;;
               handoff-testkube-unexpected-owner) stage=infrastructure-tenants ;;
               handoff-testkube-replaced) testkube_uid=replacement-uid ;;
+              handoff-testkube-rollback*)
+                if [[ "${ADOPTION_PHASE}" == before-publish ]]; then stage=infrastructure-operations; fi
+                if [[ "${ADOPTION_CASE}" == handoff-testkube-rollback-unprotected ]]; then protection='<no value>'; fi
+                if [[ "${ADOPTION_CASE}" == handoff-testkube-rollback-replaced ]]; then testkube_uid=replacement-uid; fi
+                ;;
             esac
             printf '%s|flux-system|%s|%s\n' "${testkube_uid}" "${stage}" "${protection}"
             ;;
@@ -182,13 +187,22 @@ case "${1}" in
             conditions:[{type:"SourceVerified",status:$signature,observedGeneration:$signature_generation},
                         {type:"Ready",status:"True",observedGeneration:1}]}}'
         ;;
+      *' get kustomization/infrastructure-operations '*)
+        [[ "${ADOPTION_CASE}" == handoff-testkube-rollback* ]]
+        if [[ ! -e "${STUB_READS}/operations-inventory" ]]; then
+          : >"${STUB_READS}/operations-inventory"
+          printf '%s\n' '{"metadata":{"name":"infrastructure-operations"},"status":{"inventory":{"entries":[{"id":"testkube_testkube_helm.toolkit.fluxcd.io_HelmRelease"}]}}}'
+        else
+          printf '%s\n' '{"metadata":{"name":"infrastructure-operations"},"status":{"inventory":{"entries":[]}}}'
+        fi
+        ;;
       *' get kustomizations.kustomize.toolkit.fluxcd.io '*)
         if [[ "${ADOPTION_CASE}" == handoff-* ]]; then
           jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
             "apps" as $previous |
             ($test|startswith("handoff-testkube-")) as $testkube |
             (if $testkube then "infrastructure-services" else "infrastructure-tenants" end) as $stage |
-            {items: ([$previous, $stage, "infrastructure", "infrastructure-controllers"] |
+            {items: ([$previous, $stage, "infrastructure", "infrastructure-controllers", "infrastructure-operations"] |
               map(. as $name | {
               metadata:{name:$name, namespace:"flux-system", generation:2},
               status:{observedGeneration:2,
@@ -197,7 +211,8 @@ case "${1}" in
                 conditions:[{type:"Ready", status:"True", observedGeneration:2}],
                 inventory:{entries:[
                   {id:"baseline"},
-                  (if $testkube and ($name==$stage or ($name==$previous and $test=="handoff-testkube-duplicate"))
+                  (if $testkube and ($name==$stage or ($name==$previous and $test=="handoff-testkube-duplicate") or
+                      ($name=="infrastructure-operations" and $test=="handoff-testkube-rollback-duplicate"))
                    then {id:"testkube_testkube_helm.toolkit.fluxcd.io_HelmRelease"} else empty end),
                   (if ($testkube|not) and (($name==$stage and $test!="handoff-missing") or
                       ($name==$previous and $test=="handoff-duplicate") or
@@ -509,6 +524,7 @@ verify() {
   mkdir "${work}/reads"
   local cohort="${4:-agents}"
   ADOPTION_PHASE="${1}" ADOPTION_CASE="${2}" ADOPTION_RACE="${3:-}" STUB_READS="${work}/reads" \
+    RECOVERY_SOURCE_SHA="${5:-}" \
     bash "${root}/scripts/verify-flux-handoff.sh" \
     "${1}" "${work}/snapshot" "${cohort}"
 }
@@ -528,6 +544,30 @@ done
 verify before-publish handoff-testkube-settled '' testkube
 verify before-publish handoff-testkube-valid '' testkube
 verify after-reconcile handoff-testkube-valid '' testkube
+if verify before-publish handoff-testkube-rollback '' testkube; then
+  printf 'Accepted the rollback Testkube owner outside signed recovery\n' >&2
+  exit 1
+fi
+recovery_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+verify before-publish handoff-testkube-rollback '' testkube "$recovery_sha"
+if verify after-reconcile handoff-testkube-rollback '' testkube; then
+  printf 'Accepted Testkube rollback without the recovery source after reconciliation\n' >&2
+  exit 1
+fi
+verify after-reconcile handoff-testkube-rollback '' testkube "$recovery_sha"
+[[ $(<"${work}/reads/inventory-retry-delays") == 5 ]]
+if verify before-publish handoff-testkube-rollback-unprotected '' testkube "$recovery_sha"; then
+  printf 'Accepted the rollback Testkube owner without pruning protection\n' >&2
+  exit 1
+fi
+verify before-publish handoff-testkube-rollback '' testkube "$recovery_sha"
+for bad in duplicate replaced; do
+  if verify after-reconcile "handoff-testkube-rollback-${bad}" '' testkube "$recovery_sha"; then
+    printf 'Accepted an unsafe Testkube rollback: %s\n' "$bad" >&2
+    exit 1
+  fi
+done
+verify before-publish handoff-testkube-valid '' testkube
 for bad in unprotected unexpected-owner; do
   if verify before-publish "handoff-testkube-${bad}" '' testkube; then
     printf 'Accepted an unsafe Testkube predecessor: %s\n' "${bad}" >&2
