@@ -84,9 +84,21 @@ spec:
             - {name: controller-trust, mountPath: /client-trust, readOnly: true}
       volumes:
         - name: memory-config
-          secret: {secretName: portfolio-memory-config, defaultMode: 0440}
+          secret:
+            secretName: portfolio-memory-config
+            defaultMode: 0440
+            items:
+              - {key: config.json, path: config.json}
         - name: proxy-config
-          configMap: {name: portfolio-memory-controller-proxy, defaultMode: 0440}
+          projected:
+            defaultMode: 0440
+            sources:
+              - configMap:
+                  name: portfolio-memory-controller-proxy
+              - secret:
+                  name: portfolio-memory-config
+                  items:
+                    - {key: controller-serving-sds.yaml, path: controller-serving-sds.yaml}
         - name: server-identity
           secret: {secretName: portfolio-memory-serving, defaultMode: 0440}
         - name: memory
