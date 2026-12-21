@@ -3,10 +3,51 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestPairedJournalHandoffAcceptsInstallationTokenFormats(t *testing.T) {
+	const prefix = "ghs_"
+	opaque := prefix + strings.Repeat("a", 36)
+	stateless := prefix + "1234_" + strings.Repeat("a", 40) + "." + strings.Repeat("Ab-_", 110) + "." + strings.Repeat("c", 30)
+
+	for _, test := range []struct {
+		name, token, wantStage string
+	}{
+		{"opaque", opaque, "workspace"},
+		{"stateless", stateless, "workspace"},
+		{"missing", "", "broker-token"},
+		{"short", prefix + "short", "broker-token"},
+		{"personal access token", "ghp_" + strings.Repeat("a", 36), "broker-token"},
+		{"line break", stateless + "\r\n", "broker-token"},
+		{"oversized", prefix + strings.Repeat("a", 1021), "broker-token"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			command := exec.CommandContext(t.Context(), "bash", "../prepare-paired-portal-rehearsal-session.sh", "receive")
+			// A fresh runner directory reaches the workspace guard without
+			// credentials, external commands or access to the issuer.
+			command.Env = []string{
+				"PATH=",
+				"GITHUB_EVENT_NAME=workflow_dispatch", "GITHUB_REPOSITORY=devantler-tech/platform",
+				"GITHUB_REF=refs/heads/main", "GITHUB_REF_PROTECTED=true",
+				"GITHUB_WORKFLOW_REF=devantler-tech/platform/.github/workflows/verify-paired-portal-restore-fixture.yaml@refs/heads/main",
+				"GITHUB_RUN_ATTEMPT=1", "RUNNER_ENVIRONMENT=github-hosted",
+				"GITHUB_SHA=" + strings.Repeat("a", 40), "GITHUB_RUN_ID=12345678901",
+				"RUNNER_TEMP=" + t.TempDir(),
+				"PORTAL_PAIRED_JOURNAL_BUCKET_SCOPE=" + strings.Repeat("b", 64),
+				"PORTAL_PAIRED_JOURNAL_CONTROL_SCOPE=" + strings.Repeat("c", 64),
+				"GH_TOKEN=" + test.token,
+			}
+			output, err := command.CombinedOutput()
+			if err == nil || string(output) != "PORTAL_REHEARSAL_HANDOFF=UNVERIFIED stage="+test.wantStage+"\n" {
+				t.Fatalf("want refusal stage %s, got %q (%v)", test.wantStage, output, err)
+			}
+		})
+	}
+}
 
 func TestReadPairedFixtureIssuedJournal(t *testing.T) {
 	const run = "12345678901"

@@ -26,14 +26,17 @@ existing read rules, so the manager generates secure browser API links. This
 does not change the manager URL used by internal storage clients.
 
 After deployment, the manual **Prove Longhorn UI Read Only** workflow checks
-successful API reads and JavaScript response types, plus denial of writes, duplicate-action bypasses, diagnostic
-downloads and unknown API paths. Dispatch it from reviewed `main` with the
-confirmation `prove-longhorn-ui-readonly`. It uses fixed requests from the
-existing auth proxy, changes no cluster or storage objects, and logs only a
-sanitized verdict with validated HTTP status codes for mismatches. Response
-headers and contents are never logged. Negative probes name an impossible resource and an unknown
-action, so a missing filter cannot change real data. This network proof is
-separate from observing sign-in and the dashboard in a browser.
+successful API reads and JavaScript response types, plus denial of writes,
+duplicate-action bypasses, diagnostic downloads and unknown API paths. Dispatch
+it from reviewed `main` with the confirmation `prove-longhorn-ui-readonly`. It
+uses fixed requests from the existing auth proxy and changes no cluster or
+storage objects. The production
+workflow logs the exit status and encrypts the sanitized verdict. Read it with
+`go run ./scripts/read-prod-operation-output <run-id>`. The verdict includes
+validated HTTP status codes for mismatches and omits response headers and bodies.
+Negative probes name an impossible resource and an unknown action, so a missing
+filter cannot change real data. This network proof is separate from observing
+sign-in and the dashboard in a browser.
 
 ```text
 Worker root filesystem: /var/lib/longhorn (bind-mounted into the kubelet by Talos)
@@ -164,7 +167,7 @@ When upgrading Talos nodes, **always use `--preserve`** to avoid wiping `/var/li
 talosctl upgrade --nodes <IP> --image <IMAGE> --preserve
 ```
 
-See [Longhorn Talos Linux Support](https://longhorn.io/docs/advanced-resources/os-distro-specific/talos-linux-support/#talos-linux-upgrades) for recovery steps if data is accidentally wiped.
+See [Longhorn Talos Linux Support](https://longhorn.io/docs/1.13.0/advanced-resources/os-distro-specific/talos-linux-support/#recovering-from-an-upgraded-node-without-preserving-data) for recovery steps if data is accidentally wiped.
 
 ## Scaling
 

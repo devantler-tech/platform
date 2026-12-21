@@ -4,6 +4,7 @@ The upstream Apache License 2.0 is included alongside this notice.
 
 Devantler Tech changed go/adk/cmd/main.go and added go/adk/internal/lane, so an
 Agent bound to a role store runs as its role with the role's memory held for
-each turn. The patch is scripts/kagent-harness/native-lane.patch and the package
+each turn. It also changed go/adk/pkg/models/anthropic.go, so every Anthropic
+model call asks for the effort and the fallback model the harness names. The patch is scripts/kagent-harness/native-lane.patch and the package
 with its tests is scripts/kagent-harness/lane in
 https://github.com/devantler-tech/platform.

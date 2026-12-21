@@ -203,7 +203,7 @@ Its costs, accepted with this choice:
   [releases](https://github.com/payloadcms/payload/releases).
 - Strapi: [Docker](https://docs.strapi.io/cms/installation/docker),
   [deployment requirements](https://docs.strapi.io/cms/deployment),
-  [self-hosted pricing](https://strapi.io/pricing-self-hosted),
+  [self-hosted plans and features](https://docs.strapi.io/cms/features),
   [licence](https://github.com/strapi/strapi/blob/develop/LICENSE).
 - Directus: [version 12 changes](https://directus.com/docs/releases/breaking-changes/version-12),
   [licensing](https://directus.com/docs/licensing/overview), [pricing](https://directus.com/pricing).

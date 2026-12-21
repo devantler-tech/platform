@@ -131,12 +131,59 @@ webui=$(jq -er .sha256 "$root/scripts/private-mail-config/webui-v1-pins.json")
 store=native-clients
 mkdir "$scratch/$store"
 native_args=(--web-hostname=stalwart.example.test --webmail-hostname=webmail.example.test)
-setup "${native_args[@]}" --portal-booking-account || fail 'local setup for native clients failed'
+bookkeeper_args=(--bookkeeper-sandbox-mailbox --bookkeeper-sandbox-enrollment-dir=/var/lib/stalwart/bookkeeper-sandbox-enrollment)
+setup "${native_args[@]}" "${bookkeeper_args[@]}" --portal-booking-account || fail 'local setup for native clients failed'
+grep -Fxq 'BOOKKEEPER_SANDBOX_ENROLLMENT=STAGED' "$scratch/setup.log" || fail 'Bookkeeper enrollment did not verify a credential'
 serve
 accounts=$(jmap '[["x:Account/query",{},"ids"],["x:Account/get",{"#ids":{"resultOf":"ids","name":"x:Account/query","path":"/ids"},"properties":["name"]},"accounts"]]')
 agent_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "agents").id' <<<"$accounts")
 owner_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "maintainer").id' <<<"$accounts")
 booking_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "portal-booking").id' <<<"$accounts")
+sandbox_id=$(jq -er '.methodResponses[1][1].list[] | select(.name == "bookkeeper-sandbox").id' <<<"$accounts")
+sandbox_permissions=$(jq -nc --arg id "$sandbox_id" '
+  [["x:Account/get",{ids:[$id],properties:["id","permissions"]},"sandbox-permissions"]]')
+jmap "$sandbox_permissions" | jq -e --arg id "$sandbox_id" '
+  .methodResponses[0] | .[0] == "x:Account/get" and (.[1].list | length == 1 and
+    (.[0] | .id == $id and .permissions."@type" == "Replace" and
+      .permissions.disabledPermissions.emailReceive == true and
+      .permissions.enabledPermissions.emailReceive != true))
+' >/dev/null || fail 'the sandbox mailbox permits incoming mail delivery'
+bookkeeper_receipt="$scratch/$store/bookkeeper-sandbox-enrollment/bookkeeper-sandbox-mail.json"
+jq -erj --arg id "$sandbox_id" '
+  select(.origin=="https://stalwart.example.test" and .accountId==$id and
+    .username=="bookkeeper-sandbox@example.test" and .verified==true) |
+  .password | select(startswith("app_"))
+' "$bookkeeper_receipt" >"$scratch/tmp/sandbox-app-password"
+sandbox_jmap() {
+  local body
+  body=$(jq -nc --argjson calls "$1" '
+    {using:["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:stalwart:jmap"],methodCalls:$calls}')
+  client_curl bookkeeper-sandbox "$scratch/tmp/sandbox-app-password" \
+    --fail --header 'Content-Type: application/json' --data "$body" http://127.0.0.1:8080/jmap
+}
+sandbox_boxes=$(jq -nc --arg sandbox "$sandbox_id" --arg owner "$owner_id" '
+  [["Mailbox/get",{accountId:$sandbox,properties:["id","role"]},"own"],
+   ["Mailbox/get",{accountId:$owner,properties:["id","role"]},"owner"],
+   ["x:Account/query",{},"admin"]]')
+sandbox_inbox=$(sandbox_jmap "$sandbox_boxes" | jq -er '
+  .methodResponses |
+  select(length==3 and .[0][0]=="Mailbox/get" and .[1][0]=="error" and
+    .[2][0]=="error" and .[2][1].type=="forbidden") | .[0][1].list[] | select(.role=="inbox").id')
+sandbox_seed=$(jq -nc --arg id "$sandbox_id" --arg inbox "$sandbox_inbox" '
+  [["Email/set",{accountId:$id,create:{fixture:{mailboxIds:{($inbox):true},subject:"Synthetic receipt fixture"}}},"seed"]]')
+sandbox_email=$(jmap "$sandbox_seed" | jq -er '.methodResponses[0][1].created.fixture.id')
+sandbox_access=$(jq -nc --arg id "$sandbox_id" --arg email "$sandbox_email" '
+  [["Email/get",{accountId:$id,ids:[$email],properties:["subject"]},"read"],
+   ["Email/set",{accountId:$id,update:{($email):{"keywords/$bk-sent-to-numina":true}}},"mark"],
+   ["Email/query",{accountId:$id,filter:{notKeyword:"$bk-sent-to-numina"}},"unmarked"],
+   ["Email/set",{accountId:$id,destroy:[$email]},"destroy"]]')
+sandbox_jmap "$sandbox_access" |
+  jq -e --arg email "$sandbox_email" '
+    .methodResponses | length==4 and .[0][1].list[0].subject=="Synthetic receipt fixture" and
+    (.[1][1].updated | has($email)) and .[2][1].ids==[] and
+    (.[3][1].destroyed // [])==[] and (.[3][0]=="error" or (.[3][1].notDestroyed | has($email)))
+  ' >/dev/null || fail 'the sandbox mailbox could not mark a synthetic receipt within its permissions'
+echo 'PASS: Bookkeeper marks synthetic mail and receives cross-account and deletion refusals'
 change Calendar '{"update":{"singleton":{"defaultHrefName":"stored-booking"}}}' ||
   fail 'fixture could not set the original calendar creation name'
 # Stalwart loads this setting at startup. Create the calendar with the old name
@@ -156,6 +203,38 @@ jmap "$agent_credential" |
 jmap_as maintainer maintainer '[["x:AppPassword/set",{"create":{"app":{"description":"Native mail fixture"}}},"app"]]' |
   jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/maintainer-app-password"
 owner_password="$scratch/tmp/maintainer-app-password"
+owner_mail() {
+  local body
+  body=$(jq -nc --argjson calls "$1" '
+    {using:["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],methodCalls:$calls}')
+  client_curl maintainer "$owner_password" --fail --header 'Content-Type: application/json' --data "$body" http://127.0.0.1:8080/jmap
+}
+inbox_lookup=$(jq -nc --arg account "$owner_id" '[
+  ["Mailbox/get",{accountId:$account,properties:["id","role"]},"mailboxes"]]')
+rollback_inbox=$(owner_mail "$inbox_lookup" | jq -er '
+  .methodResponses[0] | select(.[0]=="Mailbox/get") |
+  [.[1].list[] | select(.role=="inbox") | .id] | select(length==1) | .[0]') ||
+  fail 'the rollback fixture could not find the owner inbox'
+create_rollback_message=$(jq -nc --arg account "$owner_id" --arg inbox "$rollback_inbox" '[
+  ["Email/set",{accountId:$account,create:{fixture:{
+    mailboxIds:{($inbox):true},subject:"Synthetic OIDC rollback",
+    textBody:[{partId:"body",type:"text/plain"}],
+    bodyValues:{body:{value:"Stored before the OIDC switch."}}
+  }}},"create"]]')
+rollback_message=$(owner_mail "$create_rollback_message" | jq -er '
+  .methodResponses[0] | select(.[0]=="Email/set") | .[1].created.fixture.id | select(type=="string")') ||
+  fail 'the rollback fixture could not populate the owner inbox'
+rollback_lookup=$(jq -nc --arg account "$owner_id" --arg message "$rollback_message" '[
+  ["Email/get",{accountId:$account,ids:[$message],properties:["id","mailboxIds","subject","bodyValues"],
+    fetchTextBodyValues:true},"message"]]')
+rollback_readback() {
+  owner_mail "$rollback_lookup" | jq -ceS --arg message "$rollback_message" --arg inbox "$rollback_inbox" '
+    .methodResponses[0] | select(.[0]=="Email/get") | .[1].list |
+    select(length==1) | .[0] |
+    select(.id==$message and .mailboxIds=={($inbox):true} and
+      .subject=="Synthetic OIDC rollback" and any(.bodyValues[]; .value | contains("Stored before the OIDC switch.")))'
+}
+original_message=$(rollback_readback) || fail 'the original store did not return the synthetic message'
 list_calendars=$(jq -nc --arg id "$owner_id" '[["Calendar/get",{accountId:$id,properties:["id","isDefault"]},"owner"]]')
 calendar_id=$(calendar_as maintainer "$owner_password" "$list_calendars" |
   jq -erj '.methodResponses[0] | select(.[0]=="Calendar/get") | .[1].list[] | select(.isDefault==true).id')
@@ -173,10 +252,13 @@ printf '%s' "$calendar_id" >"$scratch/inputs/portal-booking-source-calendar"
 printf '%s' 2026-01-19T02:00:00Z >"$scratch/inputs/portal-booking-proof-start"
 mkdir "$scratch/tmp/booking-enrollment"
 stop
-setup "${native_args[@]}" --portal-booking-account --oidc-issuer=https://dex.example.test \
+setup "${native_args[@]}" "${bookkeeper_args[@]}" --portal-booking-account --oidc-issuer=https://dex.example.test \
   --portal-booking-availability --portal-booking-enrollment-dir=/tmp/booking-enrollment ||
   fail 'OIDC cutover and calendar enrollment for native clients failed'
 grep -Fxq 'PORTAL_BOOKING_ENROLLMENT=STAGED' "$scratch/setup.log" || fail 'native booking enrollment did not stage a credential'
+grep -Fxq 'BOOKKEEPER_SANDBOX_ENROLLMENT=STAGED' "$scratch/setup.log" || fail 'Bookkeeper enrollment did not verify its existing credential'
+jq -erj '.password' "$bookkeeper_receipt" | cmp -s - "$scratch/tmp/sandbox-app-password" ||
+  fail 'Bookkeeper enrollment replaced a credential during replay'
 jq -erj --arg owner "$owner_id" --arg booking "$booking_id" '
   select(.origin=="https://stalwart.example.test" and .accountId==$booking and .principalId==$owner and
     .accessProofStart=="2026-01-19T02:00:00Z" and .accessProofEnd=="2026-01-19T02:15:00Z") |
@@ -191,6 +273,7 @@ local_mail_session() {
 [ "$(local_mail_session maintainer "$scratch/tmp/maintainer-app-password")" = 200 ] || fail 'maintainer app password denied by JMAP'
 [ "$(local_mail_session maintainer "$scratch/tmp/agent-app-password")" = 401 ] || fail 'another account accepted the agent app password'
 [ "$(local_mail_session portal-booking "$scratch/tmp/booking-app-password")" = 200 ] || fail 'booking app password denied after OIDC replay'
+[ "$(local_mail_session bookkeeper-sandbox "$scratch/tmp/sandbox-app-password")" = 200 ] || fail 'sandbox app password denied after OIDC replay'
 booking_access=$(jq -nc --arg id "$booking_id" \
   '{using:["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:ietf:params:jmap:principals","urn:ietf:params:jmap:principals:availability"],methodCalls:[
     ["Principal/getAvailability",{accountId:$id,id:$id,utcStart:"2026-01-01T10:00:00Z",utcEnd:"2026-01-01T10:30:00Z",showDetails:false},"busy"],
@@ -281,8 +364,28 @@ agent_submission_status() {
 [ "$(agent_submission_status agents@example.test maintainer@example.test)" = 250 ] || fail 'SMTP rejected the agent submission'
 [ "$(agent_submission_status agents@example.test outside@example.invalid)" = 550 ] || fail 'SMTP did not refuse another recipient'
 [ "$(agent_submission_status maintainer@example.test maintainer@example.test)" = 501 ] || fail 'SMTP did not refuse another sender'
+oidc_message=$(rollback_readback) || fail 'OIDC activation hid the existing message'
+[ "$oidc_message" = "$original_message" ] || fail 'OIDC activation changed the existing message'
 stop
 echo 'PASS: app passwords preserve native mail and agent restrictions across OIDC activation'
+
+# Roll back only a copy of the stopped, populated OIDC store. The working
+# server stays isolated from the issuer during recovery and readback.
+cp -R "$scratch/$store" "$scratch/native-rollback"
+store=native-rollback
+setup "${native_args[@]}" --portal-booking-account || fail 'the populated copy could not return to local sign-in'
+serve
+jmap '[["x:Authentication/get",{"ids":["singleton"],"properties":["directoryId"]},"directory"]]' |
+  jq -e '.methodResponses[0] | .[0]=="x:Authentication/get" and
+    (.[1].list | length==1 and (.[0] | has("directoryId") and .directoryId==null))' >/dev/null ||
+  fail 'the populated copy did not restore local administration'
+restored_message=$(rollback_readback) || fail 'local sign-in could not read the rolled-back message'
+[ "$restored_message" = "$original_message" ] || fail 'rollback changed the stored owner message'
+client_curl agents "$scratch/tmp/agent-app-password" --fail http://127.0.0.1:8080/jmap/session |
+  jq -e --arg id "$agent_id" '.primaryAccounts["urn:ietf:params:jmap:mail"]==$id' >/dev/null ||
+  fail 'rollback did not keep the existing agent app password and mailbox'
+stop
+echo 'PASS: a copied populated OIDC store restores local administration and preserves its mailbox and app passwords'
 
 # A fresh store starts with GitHub sign-in configured before Stalwart creates
 # its default roles. Recovery reads those roles and returns to local sign-in
@@ -334,13 +437,42 @@ for scope in native-drift legacy-drift; do
   jmap "$key_request" | jq -erj '.methodResponses[0][1].created.drift.secret' >"$scratch/$scope/drift-api-key"
 done
 stop
-setup "${native_args[@]}" --oidc-issuer=https://dex.example.test || fail 'the native directory could not be configured for scoped readback'
-serve
+mkdir "$scratch/writer"
+writer_expiry=$(date -u -d '+15 minutes' '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -ju -v+15M '+%Y-%m-%dT%H:%M:%SZ')
+next_expiry=$(date -u -d '+16 minutes' '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -ju -v+16M '+%Y-%m-%dT%H:%M:%SZ')
+stage_writer() {
+  run --mount "type=bind,source=$scratch/writer,target=/run/private-mail-drift" \
+    --env "PLATFORM_MAIL_DRIFT_WRITER_UNTIL=$1" \
+    "$image" --hostname=mail.example.test "${native_args[@]}" --oidc-issuer=https://dex.example.test >"$scratch/setup.log" 2>&1 ||
+    fail 'the native directory could not be configured for scoped readback'
+  grep -Fxq 'MAIL_DRIFT_WRITER=STAGED' "$scratch/setup.log" || fail 'the bootstrap did not stage the scoped exercise writer'
+}
+stage_writer "$writer_expiry"
+cp "$scratch/writer/writer.conf" "$scratch/writer/previous.conf"
+stage_writer "$next_expiry"
+serve --mount "type=bind,source=$scratch/writer,target=/run/private-mail-drift,readonly"
 check_inputs=legacy-drift expect_check 1 'drift in Directory:' --api-key "${native_args[@]}" --oidc-issuer=https://dex.example.test
 check_inputs=native-drift expect_check 1 'Email sign-in drift:' --api-key "${native_args[@]}" --oidc-issuer=https://dex.example.test
+writer_jmap() {
+  printf '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["%s",%s,"writer"]]}' "$1" "$2" |
+    docker exec -i "$name" curl --disable --config /run/private-mail-drift/writer.conf \
+      --noproxy '*' --proto '=http' --silent --fail --max-time 5 --header 'Content-Type: application/json' \
+      --data-binary @- http://127.0.0.1:8080/jmap
+}
+writer_jmap 'x:OAuthClient/query' '{"filter":{"clientId":"drift-test-fixture-nonexistent"},"limit":2,"calculateTotal":true}' |
+  jq -e '.methodResponses[0] | .[0] == "x:OAuthClient/query" and .[1].total == 0' >/dev/null ||
+  fail 'the scoped exercise writer could not query registrations with OIDC enabled'
+writer_jmap 'x:Account/query' '{"limit":1}' |
+  jq -e '.methodResponses[0] | .[0] == "error" and .[1].type == "forbidden"' >/dev/null ||
+  fail 'the scoped exercise writer was not confined to OAuth registrations'
+previous_status=$(printf '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:OAuthClient/query",{"limit":1},"writer"]]}' |
+  docker exec -i "$name" curl --disable --config /run/private-mail-drift/previous.conf \
+    --noproxy '*' --proto '=http' --silent --max-time 5 --header 'Content-Type: application/json' \
+    --data-binary @- --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/jmap)
+[ "$previous_status" = 401 ] || [ "$previous_status" = 403 ] || fail 'the replaced exercise writer was still accepted'
 stop
 unset store
-echo 'PASS: native OIDC setup preserves local recovery and scoped directory readback'
+echo 'PASS: native OIDC setup preserves local recovery and scoped drift check and exercise access'
 
 legacy_settings='"domain":"example.test","hostname":"mail.example.test","maintainer":"maintainer","agent":"agentic-engineer","agentAliases":["agents"],"administrator":"operator"}'
 printf '{"runtimeVersion":"1.2.1",%s' "$legacy_settings" >"$scratch/inputs/settings.json"

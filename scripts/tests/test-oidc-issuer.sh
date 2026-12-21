@@ -15,6 +15,10 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 app="${root}/k8s/bases/infrastructure/oidc-issuer"
 readonly mail_issuer_patch='k8s/providers/hetzner/infrastructure/stalwart/server/patches/enable-native-oidc.yaml'
+readonly aws_identity_dir='k8s/providers/hetzner/infrastructure/operations/aws-workload-identity'
+readonly site_sender_role='k8s/providers/hetzner/apps/business-site-ses/role.yaml'
+readonly identity_sender_role='k8s/providers/hetzner/apps/customer-identity-ses/role.yaml'
+readonly issuer_mentions='oidc-issuer|oidc\.(\$\{[A-Za-z_]+[}:]|platform\.devantler\.tech)'
 # Under TMPDIR, so a local Docker VM that shares only the home folder can mount it.
 work="$(mktemp -d "${TMPDIR:-/tmp}/oidc-issuer.XXXXXX")"
 container=''
@@ -102,18 +106,68 @@ reason="$(check "${work}/app.json")" || fail 'the checks did not run'
 [[ -z "${reason}" ]] || fail "${reason}"
 grep -Fxq '  - ../../../bases/infrastructure/oidc-issuer/' "${root}/k8s/providers/hetzner/infrastructure/kustomization.yaml" ||
   fail 'the issuer is missing from production infrastructure'
-# Nothing outside the app may lead here, answer for this host, open the namespace or bind the account. So
-# nothing there names any of them, in whatever kind of file and however it is written. The token broker
-# verifies this issuer's tokens through three reviewed files. The exact mail setup patch uses a flag
-# with the same spelling to name Dex.
+# A cloud trust declaration consumes the issuer's tokens without publishing a route.
+# Only the reviewed issuer fields may name it, and each role names one STS audience and one subject.
+aws_issuer_consumer() {
+  local file="$1" kind="$2" name="$3" subject="${4:-}"
+  yq -N -o=json -I=0 'explode(.)' "${file}" 2>/dev/null |
+    jq -se --arg kind "${kind}" --arg name "${name}" --arg subject "${subject}" --arg mentions "${issuer_mentions}" '
+      def without_provider_name: del(.metadata.annotations["crossplane.io/external-name"]);
+      "oidc.platform.devantler.tech" as $host |
+      ("arn:aws:iam::939001610192:oidc-provider/" + $host) as $arn |
+      select(length == 1) | .[0] |
+      select(.apiVersion == "iam.aws.m.upbound.io/v1beta1" and .kind == $kind and
+        .metadata.name == $name and .metadata.namespace == "aws") |
+      if $kind == "Role" then
+        select((.spec.forProvider.assumeRolePolicy | fromjson) == {
+          Version:"2012-10-17", Statement:[{
+            Effect:"Allow", Principal:{Federated:$arn}, Action:"sts:AssumeRoleWithWebIdentity",
+            Condition:{StringEquals:{($host+":aud"):"sts.amazonaws.com",($host+":sub"):$subject}}
+          }]
+        }) | del(.spec.forProvider.assumeRolePolicy) |
+        if $name == "platform-workload-identity-iam-canary" then
+          select((.spec.forProvider.inlinePolicy | map(.policy |= fromjson)) == [{
+            name:"read-platform-issuer",
+            policy:{Version:"2012-10-17", Statement:[{Effect:"Allow",Action:"iam:GetOpenIDConnectProvider",Resource:$arn}]}
+          }]) | del(.spec.forProvider.inlinePolicy)
+        else . end
+      else
+        select(.spec.forProvider.url == ("https://" + $host) and .spec.forProvider.clientIdList == ["sts.amazonaws.com"]) |
+        del(.spec.forProvider.url) |
+        if $name == "platform-workload-identity-readback" then
+          select(.metadata.annotations["crossplane.io/external-name"] == $arn and .spec.managementPolicies == ["Observe"]) |
+          without_provider_name
+        else . end
+      end |
+      tostring | test($mentions) | not' >/dev/null 2>&1
+}
+
+# Files outside the app may refer to this issuer only through reviewed consumer settings.
+# Nothing there may answer for this host, open the namespace or bind its account.
 # named_elsewhere <root>: the files outside the app, below <root>/k8s, that name the issuer.
 named_elsewhere() {
   local broker="$1/k8s/bases/infrastructure/github-credentials" file want
-  grep -rlE 'oidc-issuer|oidc\.(\$\{[A-Za-z_]+[}:]|platform\.devantler\.tech)' "$1/k8s" |
+  grep -rlE "${issuer_mentions}" "$1/k8s" |
     while IFS= read -r file; do
+      want=''
       case "${file}" in
         "$1/k8s/bases/infrastructure/oidc-issuer/"* | \
           "$1/k8s/providers/hetzner/infrastructure/kustomization.yaml") continue ;;
+        "$1/${aws_identity_dir}/open-id-connect-provider.yaml")
+          if aws_issuer_consumer "${file}" OpenIDConnectProvider platform-workload-identity; then continue; fi
+          ;;
+        "$1/${aws_identity_dir}/open-id-connect-provider-readback.yaml")
+          if aws_issuer_consumer "${file}" OpenIDConnectProvider platform-workload-identity-readback; then continue; fi
+          ;;
+        "$1/${aws_identity_dir}/role-canary.yaml")
+          if aws_issuer_consumer "${file}" Role platform-workload-identity-iam-canary system:serviceaccount:crossplane-system:provider-aws-iam; then continue; fi
+          ;;
+        "$1/${site_sender_role}")
+          if aws_issuer_consumer "${file}" Role business-site-ses system:serviceaccount:business-site:business-site-ses; then continue; fi
+          ;;
+        "$1/${identity_sender_role}")
+          if aws_issuer_consumer "${file}" Role customer-identity-ses system:serviceaccount:customer-identity:customer-identity-ses; then continue; fi
+          ;;
         "$1/${mail_issuer_patch}")
           if yq -N -o=json -I=0 '.' "${file}" 2>/dev/null |
             jq -se --arg issuer "--oidc-issuer=https://dex.\${domain}" '. == [[
@@ -122,12 +176,10 @@ named_elsewhere() {
             ]]' >/dev/null; then
             continue
           fi
-          want=''
           ;;
         "${broker}/runtime/broker/config-map-gate.yaml") want='ConfigMap github-broker' ;;
         "${broker}/runtime/broker/deployment.yaml") want='Deployment github-broker' ;;
         "${broker}/cilium-network-policy.yaml") want='CiliumNetworkPolicy github-broker' ;;
-        *) want='' ;;
       esac
       [[ -n "${want}" && "$(yq -N '.kind + " " + .metadata.namespace' "${file}" 2>/dev/null)" == "${want}" ]] || printf '%s\n' "${file}"
     done
@@ -193,6 +245,23 @@ cp "${root}/${mail_issuer_patch}" "${mail_fixture}/${mail_issuer_patch}"
 printf '%s\n' '- op: add' '  path: /spec/hostnames/-' '  value: oidc.platform.devantler.tech' >>"${mail_fixture}/${mail_issuer_patch}"
 [[ -n "$(named_elsewhere "${mail_fixture}")" ]] || fail 'the mail setup patch may name the public token issuer'
 count=$((count + 1))
+
+# An approved AWS location cannot introduce an issuer reference outside the exact trust fields.
+while IFS=$'\t' read -r path mutation; do
+  [[ -f "${root}/${path}" ]] || continue
+  fixture="${work}/elsewhere-${count}"
+  mkdir -p "${fixture}/${path%/*}"
+  yq -N -o=json -I=0 '.' "${root}/${path}" | jq "${mutation}" >"${fixture}/${path}"
+  [[ -n "$(named_elsewhere "${fixture}")" ]] || fail "an AWS consumer may widen issuer trust: ${path}"
+  count=$((count + 1))
+done <<CASES
+${site_sender_role}	.spec.forProvider.assumeRolePolicy |= (fromjson | .Statement[0].Condition.StringEquals["oidc.platform.devantler.tech:sub"] = "*" | tostring)
+${site_sender_role}	.metadata.annotations.alternate = "oidc.platform.devantler.tech"
+${identity_sender_role}	.spec.forProvider.assumeRolePolicy |= (fromjson | .Statement[0].Condition.StringEquals["oidc.platform.devantler.tech:sub"] = "system:serviceaccount:business-site:business-site-ses" | tostring)
+${aws_identity_dir}/role-canary.yaml	.spec.forProvider.inlinePolicy[0].policy |= (fromjson | .Statement[0].Action = "iam:*" | tostring)
+${aws_identity_dir}/open-id-connect-provider.yaml	.spec.forProvider.clientIdList += ["unreviewed.example"]
+${aws_identity_dir}/open-id-connect-provider-readback.yaml	.spec.managementPolicies += ["Update"]
+CASES
 
 while IFS=$'\t' read -r mutation want; do
   jq "${mutation}" "${work}/app.json" >"${work}/mutant.json" || fail "the mutation does not apply: ${mutation}"

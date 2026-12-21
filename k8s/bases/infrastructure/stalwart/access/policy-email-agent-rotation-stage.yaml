@@ -1,0 +1,25 @@
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: email-agent-rotation-stage
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: email-agent-rotation-stage
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: email-agent-rotation-stage
+    policy: |
+      path "secret/data/infrastructure/email/agent-rotation/pending/+" {
+        capabilities = ["create", "read"]
+      }
+      path "auth/token/revoke-self" {
+        capabilities = ["update"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

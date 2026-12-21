@@ -1,0 +1,11 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: cloudflare-source
+userInfo:
+  username: system:serviceaccount:cloudflare:cloudflare
+  groups:
+    - system:serviceaccounts
+    - system:serviceaccounts:cloudflare
+    - system:authenticated

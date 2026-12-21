@@ -60,7 +60,7 @@ permissions: {}
 jobs:
   operate:
     name: ${{ inputs.operation }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.timeout-minutes }}
     environment: prod
     permissions:
@@ -211,8 +211,7 @@ jobs:
             if [[ "${PROD_OPERATION:-}" != verify-scheduled-mail-drift ||
                   "${GITHUB_WORKFLOW_REF:-}" != devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main ||
                   "${PROD_OPERATION_PROGRAM:-}" != scripts/verify-scheduled-mail-drift ||
-                  "${PROD_OPERATION_ARGS:-}" != verify-scheduled-mail-drift ||
-                  -z "${mail_drift_writer_key}" ]]; then
+                  "${PROD_OPERATION_ARGS:-}" != verify-scheduled-mail-drift ]]; then
               printf '%s\n' 'PROD_OPERATION=UNVERIFIED'
               exit 2
             fi
