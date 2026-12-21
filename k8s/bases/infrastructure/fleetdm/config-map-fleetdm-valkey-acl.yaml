@@ -17,6 +17,7 @@ data:
     token_file="$state/reload-password"
     candidate="$state/next.acl"
     backup="$state/previous.acl"
+    recovery="$state/recover.acl"
 
     digest_file() {
       checksum=$(sha256sum < "$1") || return 1
@@ -61,26 +62,47 @@ data:
       chmod 0400 "$candidate"
     }
 
+    load_acl() {
+      reload_password=$(cat "$token_file") || return 1
+      valid_digest "$reload_password" || return 1
+      reply=$(VALKEYCLI_AUTH="$reload_password" timeout 5 valkey-cli -h 127.0.0.1 \
+        --user fleet-acl-reloader -e ACL LOAD 2>/dev/null) || return 1
+      [ "$reply" = 'OK' ]
+    }
+
+    recover_acl() {
+      [ -f "$backup" ] || return 0
+      # Keep the working copy until Valkey confirms the rollback. A missing
+      # reply leaves the in-memory rules unknown, even when the file is fixed.
+      loaded_digest=''
+      rm -f "$recovery" || return 1
+      ln "$backup" "$recovery" || return 1
+      if [ "$recovery" -ef "$acl" ]; then
+        rm -f "$recovery" || return 1
+      else
+        mv -f "$recovery" "$acl" || return 1
+      fi
+      load_acl || return 1
+      loaded_digest=$(digest_file "$acl") || return 1
+      rm -f "$backup"
+    }
+
     reload_acl() {
-      # The candidate is complete before switching the file. A rejected load
-      # leaves Valkey's in-memory rules intact and restores the on-disk copy.
+      recover_acl || return 1
       write_acl || return 1
       next_digest=$(digest_file "$candidate") || return 1
       if [ "$next_digest" = "$loaded_digest" ]; then
         rm -f "$candidate"
         return
       fi
-      reload_password=$(cat "$token_file") || return 1
-      valid_digest "$reload_password" || return 1
-      rm -f "$backup" || return 1
-      cp "$acl" "$backup" || return 1
+      # Link the complete working file atomically before staging a replacement.
+      ln "$acl" "$backup" || return 1
       mv -f "$candidate" "$acl" || return 1
-      if reply=$(VALKEYCLI_AUTH="$reload_password" timeout 5 valkey-cli -h 127.0.0.1 \
-        --user fleet-acl-reloader -e ACL LOAD 2>/dev/null) && [ "$reply" = 'OK' ]; then
+      if load_acl; then
         loaded_digest=$next_digest
         rm -f "$backup"
       else
-        mv -f "$backup" "$acl" || return 1
+        recover_acl || return 1
         return 1
       fi
     }

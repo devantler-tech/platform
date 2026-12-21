@@ -135,6 +135,12 @@ func assertACLInit(t *testing.T, script string) {
 			}
 			assertACLContents(t, dir, primary, test.digest)
 			if test.digest == "" {
+				t.Run("interrupted file replacement", func(t *testing.T) {
+					assertACLStartupRecovery(t, script, primary, secondary)
+				})
+				t.Run("lost reload acknowledgement", func(t *testing.T) {
+					assertACLAmbiguousReload(t, script, primary, secondary)
+				})
 				assertACLReload(t, dir, entrypoint, primary, secondary)
 			}
 		})
@@ -163,23 +169,109 @@ func assertACLReload(t *testing.T, dir, entrypoint, primary, secondary string) {
 	t.Helper()
 	// Stop the loop after its first iteration and test the file left after a
 	// rejected reload, then test successful acceptance on a restarted worker.
-	writeFixture(t, filepath.Join(dir, "sleep"), "#!/bin/sh\nexit 1\n", 0o700)
+	writeFixture(t, filepath.Join(dir, "sleep"), "#!/bin/sh\nexit 92\n", 0o700)
 	writeFixture(t, filepath.Join(dir, "valkey-cli"), "#!/bin/sh\n[ -n \"$VALKEYCLI_AUTH\" ] || exit 1\n[ \"$RELOAD_RESULT\" = OK ] || exit 1\nprintf 'OK\\n'\n", 0o700)
 	publishProjection(t, dir, "..2026-overlap", primary, secondary, false)
 	for _, result := range []string{"ERROR", "OK"} {
-		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-		cmd := exec.CommandContext(ctx, "/bin/sh", entrypoint, "watch", dir, dir)
-		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "RELOAD_RESULT="+result)
-		output, err := cmd.CombinedOutput()
-		cancel()
-		if err == nil || ctx.Err() == context.DeadlineExceeded {
-			t.Fatalf("fixture did not complete a single ACL reload: %v: %s", err, output)
-		}
+		runACLWatch(t, dir, entrypoint, "RELOAD_RESULT="+result)
 		if result == "ERROR" {
 			assertACLContents(t, dir, primary, "")
 		} else {
 			assertACLContents(t, dir, primary, secondary)
 		}
+	}
+}
+
+func initACLWatchFixture(t *testing.T, script, primary string) (dir, entrypoint, workingACL string) {
+	t.Helper()
+	dir = t.TempDir()
+	entrypoint = filepath.Join(dir, "reconcile.sh")
+	writeFixture(t, entrypoint, script, 0o600)
+	chartInit := filepath.Join(dir, "chart-init")
+	writeFixture(t, chartInit, "#!/bin/sh\nexit 0\n", 0o700)
+	publishProjection(t, dir, "..2026-active", primary, "", false)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "/bin/sh", entrypoint, "init", dir, dir, chartInit).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ACL fixture init failed: %v: %s", err, output)
+	}
+	acl, err := os.ReadFile(filepath.Join(dir, "users.acl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, filepath.Join(dir, "sleep"), "#!/bin/sh\nexit 92\n", 0o700)
+	return dir, entrypoint, string(acl)
+}
+
+func assertACLStartupRecovery(t *testing.T, script, primary, secondary string) {
+	t.Helper()
+	dir, entrypoint, workingACL := initACLWatchFixture(t, script, primary)
+	writeFixture(t, filepath.Join(dir, "previous.acl"), workingACL, 0o400)
+	replacement := strings.Replace(workingACL, fmt.Sprintf("%x", sha256.Sum256([]byte(primary))), secondary, 1)
+	writeFixture(t, filepath.Join(dir, "next.acl"), replacement, 0o400)
+	if err := os.Rename(filepath.Join(dir, "next.acl"), filepath.Join(dir, "users.acl")); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, filepath.Join(dir, "valkey-cli"), `#!/bin/sh
+cat "$FIXTURE_DIR/users.acl" > "$FIXTURE_DIR/live.acl" && printf 'OK\n'
+`, 0o700)
+	publishProjection(t, dir, "..2026-invalid", primary, "invalid", false)
+	runACLWatch(t, dir, entrypoint)
+	assertACLRollback(t, dir, primary, workingACL)
+}
+
+func assertACLAmbiguousReload(t *testing.T, script, primary, secondary string) {
+	t.Helper()
+	dir, entrypoint, workingACL := initACLWatchFixture(t, script, primary)
+	writeFixture(t, filepath.Join(dir, "valkey-cli"), `#!/bin/sh
+case "$RELOAD_RESULT" in
+  lost-after-apply)
+    # Apply once, then leave Valkey on the replacement until a later retry.
+    [ ! -f "$FIXTURE_DIR/live.acl" ] || exit 1
+    cat "$FIXTURE_DIR/users.acl" > "$FIXTURE_DIR/live.acl" || exit 1
+    exit 1 ;;
+  *) cat "$FIXTURE_DIR/users.acl" > "$FIXTURE_DIR/live.acl" && printf 'OK\n' ;;
+esac
+`, 0o700)
+	publishProjection(t, dir, "..2026-candidate", primary, secondary, false)
+	runACLWatch(t, dir, entrypoint, "RELOAD_RESULT=lost-after-apply")
+	assertACLContents(t, dir, primary, "")
+	live, err := os.ReadFile(filepath.Join(dir, "live.acl"))
+	if err != nil || !strings.Contains(string(live), secondary) {
+		t.Fatal("the fixture did not apply the replacement before losing the response")
+	}
+	backup, err := os.ReadFile(filepath.Join(dir, "previous.acl"))
+	if err != nil || string(backup) != workingACL {
+		t.Fatal("a missing acknowledgement must preserve the confirmed ACL")
+	}
+	publishProjection(t, dir, "..2026-rolled-back", primary, "", false)
+	runACLWatch(t, dir, entrypoint)
+	assertACLRollback(t, dir, primary, workingACL)
+}
+
+func runACLWatch(t *testing.T, dir, entrypoint string, extraEnv ...string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/sh", entrypoint, "watch", dir, dir)
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "FIXTURE_DIR="+dir)
+	cmd.Env = append(cmd.Env, extraEnv...)
+	output, err := cmd.CombinedOutput()
+	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 92 {
+		t.Fatalf("fixture did not complete its ACL reload iteration: %v: %s", err, output)
+	}
+}
+
+func assertACLRollback(t *testing.T, dir, primary, workingACL string) {
+	t.Helper()
+	assertACLContents(t, dir, primary, "")
+	live, err := os.ReadFile(filepath.Join(dir, "live.acl"))
+	if err != nil || string(live) != workingACL {
+		t.Fatal("expected the confirmed ACL to be restored in Valkey")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "previous.acl")); !os.IsNotExist(err) {
+		t.Fatal("the recovery copy remains after Valkey confirmed restoration")
 	}
 }
 
