@@ -119,6 +119,8 @@ jobs:
       contents: read
       packages: write # Publish the verified image and its attestation to GHCR.
       id-token: write # Sign with this protected workflow's identity.
+    outputs:
+      digest_ref: ${{ steps.publish.outputs.digest_ref }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -157,6 +159,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish and verify the signed image
+        id: publish
         run: |
           set -euo pipefail
           image_ref="${IMAGE}:${IMAGE_TAG}"
@@ -170,8 +173,33 @@ jobs:
           cosign attest --yes --type cyclonedx --predicate "${RUNNER_TEMP}/preflight-sbom.json" "$digest_ref"
           cosign verify-attestation --type cyclonedx --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$digest_ref" >/dev/null
           printf 'Signed qualification image: %s\n' "$digest_ref"
+          printf 'digest_ref=%s\n' "$digest_ref" >> "$GITHUB_OUTPUT"
+
+  verify-pull:
+    name: Verify the signed image pulls without a registry credential
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - name: Pull the published digest
+        env:
+          DIGEST_REF: ${{ needs.publish.outputs.digest_ref }}
+        run: |
+          set -euo pipefail
+          digest_hash="${DIGEST_REF#"$IMAGE@sha256:"}"
+          [[ "$digest_hash" =~ ^[0-9a-f]{64}$ ]]
           anonymous_config="$(mktemp -d)"
-          if ! DOCKER_CONFIG="$anonymous_config" docker manifest inspect "$digest_ref" >/dev/null; then
-            echo '::error::The signed image is not readable from GHCR without registry credentials.'
+          trap 'rm -rf -- "$anonymous_config"' EXIT
+          printf '%s\n' '{"auths":{"ghcr.io":{}}}' > "$anonymous_config/config.json"
+          if ! docker --config "$anonymous_config" pull --platform linux/amd64 "$DIGEST_REF"; then
+            echo '::error::The signed digest could not be pulled anonymously. Check the package visibility before retrying this job.'
             exit 1
           fi
+          docker --config "$anonymous_config" image inspect "$DIGEST_REF" |
+            jq -e --arg revision "$SOURCE_SHA" \
+              'length == 1 and (.[0] | .Config.Labels["org.opencontainers.image.revision"] == $revision)' >/dev/null
