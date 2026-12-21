@@ -250,6 +250,8 @@ jq -e --arg selection "github.event_name == 'pull_request' && needs.changes.outp
   ($job.permissions == {contents: "read"}) and
   (($job["continue-on-error"] // false) == false) and
   (["🔐 Prove snapshot readback with pinned static tooling",
+    "🔏 Validate image-verifier liveness checker",
+    "🧪 Validate Cilium ExternalAuth cross-node probe",
     "🐤 Validate staged OpenBao standby repair",
     "🔐 Prove isolated snapshot recovery on the matching server",
     "🔒 Validate Crossplane provider egress policy",

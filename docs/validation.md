@@ -231,7 +231,7 @@ concurrently in isolated checkouts; every regression step selects exactly one de
 publication-generator regressions, repository guards and independent guards run in three independent required
 jobs. Both guard jobs retain unconditional steps; required CI and production deployment wait for all three. The
 independent guard job runs the native gateway receiver proof alongside the complete Go regression job, retaining
-its original command, container controls and deadline. Eleven independent manifest regressions run in the
+its original command, container controls and deadline. Thirteen independent manifest regressions run in the
 read-only `validate-manifest-regressions` PR matrix with the same pinned tools and inputs, alongside manifest
 validation. Its `contracts` and `native` groups use two isolated runners with fail-fast disabled; setting
 `max-parallel` to one retains an equivalent serial diagnostic path. The rollout fixture's independent mutation

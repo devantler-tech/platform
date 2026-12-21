@@ -2529,21 +2529,6 @@ jobs:
         # on the GitHub-hosted runner; no cluster or secrets required.
         run: bash scripts/tests/test-cilium-bandwidth-manager-component.sh
 
-      - name: 🔏 Validate image-verifier liveness checker
-        if: needs.changes.outputs.k8s == 'true'
-        # The checker asserts that containerd's image-verifier can enforce AT
-        # ALL (#2856). It runs here, inside the required job, rather than in its
-        # own workflow: a check that gates nothing is advisory, and this one
-        # guards a control whose failure mode is silence. Fakes talosctl and
-        # kubectl from fixtures — no cluster, no secrets. The second test pins
-        # the liveness workflow's daily schedule, so it cannot be switched off
-        # silently (#3336); it reads the workflow with yq and needs neither.
-        run: |
-          shellcheck scripts/validate-image-verifier-liveness.sh scripts/tests/test-validate-image-verifier-liveness.sh
-          shellcheck scripts/tests/test-validate-image-verifier-liveness-workflow.sh
-          bash scripts/tests/test-validate-image-verifier-liveness.sh
-          bash scripts/tests/test-validate-image-verifier-liveness-workflow.sh
-
       - name: 🔏 Validate compatibility-image verifier prerequisites
         if: needs.changes.outputs.k8s == 'true'
         run: |
@@ -2565,17 +2550,6 @@ jobs:
         run: |
           shellcheck scripts/probe-image-signature-enforcement.sh scripts/tests/test-probe-image-signature-enforcement.sh
           bash scripts/tests/test-probe-image-signature-enforcement.sh
-
-      - name: 🧪 Validate Cilium ExternalAuth cross-node probe
-        if: needs.changes.outputs.k8s == 'true'
-        # The probe needs prod and writes while it runs. Its offline test fakes kubectl
-        # and pins what makes dispatching it acceptable: no exec/patch and only
-        # run-scoped deletes, cleanup whenever anything was created, nothing created
-        # over leftovers, pods pinned to the right nodes, no address in the public
-        # log, and each conclusive verdict against a one-fixture control.
-        run: |
-          shellcheck scripts/probe-cilium-externalauth-crossnode.sh scripts/tests/test-probe-cilium-externalauth-crossnode.sh
-          bash scripts/tests/test-probe-cilium-externalauth-crossnode.sh
 
       - name: 🔐 Validate Cilium mutual-auth policy scope
         if: needs.changes.outputs.k8s == 'true'
@@ -3718,6 +3692,23 @@ jobs:
         run: |
           shellcheck scripts/tests/test-ksail-operator-startup-order.sh
           bash scripts/tests/test-ksail-operator-startup-order.sh
+      - name: 🔏 Validate image-verifier liveness checker
+        if: matrix.suite == 'contracts'
+        # The checker asserts that containerd's image-verifier can enforce AT
+        # ALL (#2856). It fakes talosctl and kubectl from fixtures. The second
+        # test uses yq to pin the required daily liveness schedule (#3336).
+        run: |
+          shellcheck scripts/validate-image-verifier-liveness.sh scripts/tests/test-validate-image-verifier-liveness.sh
+          shellcheck scripts/tests/test-validate-image-verifier-liveness-workflow.sh
+          bash scripts/tests/test-validate-image-verifier-liveness.sh
+          bash scripts/tests/test-validate-image-verifier-liveness-workflow.sh
+      - name: 🧪 Validate Cilium ExternalAuth cross-node probe
+        if: matrix.suite == 'contracts'
+        # The offline test fakes kubectl and checks dispatch, run-scoped
+        # cleanup, node identity, log redaction and conclusive verdicts.
+        run: |
+          shellcheck scripts/probe-cilium-externalauth-crossnode.sh scripts/tests/test-probe-cilium-externalauth-crossnode.sh
+          bash scripts/tests/test-probe-cilium-externalauth-crossnode.sh
       - name: 🔐 Prove snapshot readback with pinned static tooling
         if: matrix.suite == 'native'
         timeout-minutes: 5
