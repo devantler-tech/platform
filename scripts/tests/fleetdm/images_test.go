@@ -62,7 +62,7 @@ func TestPreparationUsesServerImage(t *testing.T) {
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(manifest))
 	var fleetRelease []byte
-	var aclScript string
+	var aclScript, credentialScript string
 	for {
 		var resource struct {
 			Kind     string
@@ -84,12 +84,16 @@ func TestPreparationUsesServerImage(t *testing.T) {
 		case "HTTPRoute":
 			t.Fatal("Fleet must stay off the public Gateway during setup")
 		case "ConfigMap":
-			if resource.Metadata.Name == "fleetdm-valkey-acl" {
+			if resource.Metadata.Name == "fleetdm-valkey-acl" || resource.Metadata.Name == "fleetdm-cache-credential" {
 				var config struct{ Data map[string]string }
 				if err := document.Decode(&config); err != nil {
 					t.Fatal(err)
 				}
-				aclScript = config.Data["reconcile.sh"]
+				if resource.Metadata.Name == "fleetdm-valkey-acl" {
+					aclScript = config.Data["reconcile.sh"]
+				} else {
+					credentialScript = config.Data["credential.sh"]
+				}
 			}
 		case "HelmRelease":
 			if resource.Metadata.Name != "fleetdm" || fleetRelease != nil {
@@ -104,8 +108,8 @@ func TestPreparationUsesServerImage(t *testing.T) {
 	if fleetRelease == nil {
 		t.Fatal("production infrastructure does not reconcile Fleet")
 	}
-	if aclScript == "" {
-		t.Fatal("production infrastructure is missing the Valkey ACL script")
+	if aclScript == "" || credentialScript == "" {
+		t.Fatal("production infrastructure is missing the cache credential scripts")
 	}
 	fleetRelease = bytes.ReplaceAll(fleetRelease, []byte("${domain}"), []byte("example.invalid"))
 	var release struct {
@@ -287,19 +291,8 @@ func TestPreparationUsesServerImage(t *testing.T) {
 					Template struct {
 						Metadata struct{ Labels map[string]string }
 						Spec     struct {
-							Containers []struct {
-								Name, Image string
-								Env         []struct {
-									Name      string
-									ValueFrom struct {
-										SecretKeyRef struct{ Name, Key string } `yaml:"secretKeyRef"`
-									} `yaml:"valueFrom"`
-								}
-							}
-							InitContainers []struct {
-								Name, Image string
-								Command     []string
-							} `yaml:"initContainers"`
+							Containers     []renderedContainer
+							InitContainers []renderedContainer `yaml:"initContainers"`
 						}
 					}
 				}
@@ -314,22 +307,17 @@ func TestPreparationUsesServerImage(t *testing.T) {
 				}
 			}
 			var server, preparation string
-			var fleetReadsActiveCachePassword bool
+			var running, capture renderedContainer
 			for _, container := range result.Spec.Template.Spec.Containers {
 				if container.Name == "fleet" {
 					server = container.Image
-					for _, env := range container.Env {
-						if env.Name == "FLEET_REDIS_PASSWORD" {
-							ref := env.ValueFrom.SecretKeyRef
-							fleetReadsActiveCachePassword = ref.Name == "redis" && ref.Key == "redis-password"
-						}
-					}
+					running = container
 				}
 			}
-			if !fleetReadsActiveCachePassword {
-				t.Fatal("Fleet must still receive only the active cache password from its existing Secret")
-			}
 			for _, container := range result.Spec.Template.Spec.InitContainers {
+				if container.Name == "fleet-cache-credential-init" {
+					capture = container
+				}
 				if container.Name == "fleet-db-init" {
 					preparation = container.Image
 					if strings.Join(container.Command, " ") != "fleet prepare db" {
@@ -340,6 +328,7 @@ func TestPreparationUsesServerImage(t *testing.T) {
 			if server == "" || preparation == "" || server != preparation {
 				t.Fatalf("migration/server release mismatch: preparation=%q server=%q", preparation, server)
 			}
+			assertFleetCacheGeneration(t, running, capture, credentialScript)
 			for _, image := range chartFleetImages {
 				if image != server {
 					t.Fatalf("charted Fleet workload image %q differs from server %q", image, server)

@@ -16,11 +16,13 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-type valkeyContainer struct {
-	Name, Image  string
-	Command      []string
-	Args         []string
-	VolumeMounts []struct {
+type renderedContainer struct {
+	Name, Image              string
+	Command                  []string
+	Args                     []string
+	TerminationMessagePolicy string `yaml:"terminationMessagePolicy"`
+	Env                      []struct{ Name string }
+	VolumeMounts             []struct {
 		Name      string
 		MountPath string `yaml:"mountPath"`
 		ReadOnly  bool   `yaml:"readOnly"`
@@ -41,8 +43,8 @@ func assertValkeyACLRecovery(t *testing.T, doc map[string]any, script string) {
 						}
 						ConfigMap struct{ Name string } `yaml:"configMap"`
 					}
-					InitContainers []valkeyContainer `yaml:"initContainers"`
-					Containers     []valkeyContainer
+					InitContainers []renderedContainer `yaml:"initContainers"`
+					Containers     []renderedContainer
 				}
 			}
 		}
@@ -66,7 +68,7 @@ func assertValkeyACLRecovery(t *testing.T, doc map[string]any, script string) {
 	if !projectsACL || !mountsScript {
 		t.Fatal("Valkey must mount its atomic ACL projection and the reconciliation script")
 	}
-	validate := func(container valkeyContainer, args ...string) {
+	validate := func(container renderedContainer, args ...string) {
 		t.Helper()
 		if !slices.Equal(container.Command, []string{"/bin/sh", "/valkey-acl/reconcile.sh"}) || !slices.Equal(container.Args, args) {
 			t.Fatalf("unexpected rendered command for %s", container.Name)
@@ -195,6 +197,11 @@ func publishProjection(t *testing.T, dir, revision, primary, secondary string, m
 	if secondary != "" {
 		writeFixture(t, filepath.Join(projected, "redis-secondary-password-sha256"), secondary, 0o600)
 	}
+	switchProjection(t, dir, revision)
+}
+
+func switchProjection(t *testing.T, dir, revision string) {
+	t.Helper()
 	link := filepath.Join(dir, "..data-tmp")
 	if err := os.Symlink(revision, link); err != nil {
 		t.Fatal(err)

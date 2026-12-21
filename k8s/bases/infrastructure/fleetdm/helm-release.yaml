@@ -30,6 +30,7 @@ spec:
                 name: fleet
                 annotations:
                   secret.reloader.stakater.com/reload: mysql,redis,fleetdm-server-key
+                  configmap.reloader.stakater.com/reload: fleetdm-cache-credential
               spec:
                 template:
                   spec:
@@ -40,6 +41,17 @@ spec:
                     volumes:
                       - name: fleet-home
                         emptyDir: {}
+                      - name: cache-credential-script
+                        configMap:
+                          name: fleetdm-cache-credential
+                      - name: cache-credential-source
+                        secret:
+                          secretName: redis
+                          defaultMode: 0400
+                      - name: cache-credential-snapshot
+                        emptyDir:
+                          medium: Memory
+                          sizeLimit: 1Mi
                     initContainers:
                       # Run migrations after Helm has created the database.
                       - name: fleet-db-init
@@ -69,11 +81,51 @@ spec:
                               secretKeyRef:
                                 name: mysql
                                 key: mysql-password
+                      - name: fleet-cache-credential-init
+                        image: fleetdm/fleet:v4.96.0
+                        command: ["/bin/sh", "/fleet-cache-config/credential.sh"]
+                        args: ["capture", "/fleet-cache-session", "/fleet-cache-source", "/dev/termination-log"]
+                        terminationMessagePolicy: File
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          readOnlyRootFilesystem: true
+                          runAsNonRoot: true
+                          runAsUser: 100
+                          runAsGroup: 101
+                          capabilities:
+                            drop: [ALL]
+                        resources:
+                          requests:
+                            cpu: 5m
+                            memory: 8Mi
+                          limits:
+                            cpu: 50m
+                            memory: 32Mi
+                        volumeMounts:
+                          - name: cache-credential-script
+                            mountPath: /fleet-cache-config
+                            readOnly: true
+                          - name: cache-credential-source
+                            mountPath: /fleet-cache-source
+                            readOnly: true
+                          - name: cache-credential-snapshot
+                            mountPath: /fleet-cache-session
                     containers:
                       - name: fleet
+                        command: ["/bin/sh", "/fleet-cache-config/credential.sh"]
+                        args: ["serve", "/fleet-cache-session", "/usr/bin/fleet", "serve"]
+                        env:
+                          - name: FLEET_REDIS_PASSWORD
+                            $patch: delete
                         volumeMounts:
                           - name: fleet-home
                             mountPath: /home/fleet
+                          - name: cache-credential-script
+                            mountPath: /fleet-cache-config
+                            readOnly: true
+                          - name: cache-credential-snapshot
+                            mountPath: /fleet-cache-session
+                            readOnly: true
           - target:
               kind: StatefulSet
               name: fleetdm-mysql
