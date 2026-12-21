@@ -59,14 +59,40 @@ EOF
 }
 EOF
     ;;
+  'exec private-mail-0')
+    printf 'fixture-only diagnostic\n' >&2
+    [[ -n "$BOOKING_TEST_STAGING" ]] || exit 1
+    /bin/sh -eu -c "${13}" "${14}" "$BOOKING_TEST_STAGING"
+    ;;
+  *) exit 1 ;;
+esac
+`
+	// Report the service UID without requiring the test process to run as that user.
+	const stat = `#!/bin/bash
+case "$2" in
+  '%a:%u') printf '700:2000\n' ;;
+  '%a:%u:%h') printf '600:2000:1\n' ;;
   *) exit 1 ;;
 esac
 `
 	if err := os.WriteFile(filepath.Join(dir, "kubectl"), []byte(kubectl), 0700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(stat), 0700); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("BOOKING_TEST_PIN", pin)
+	t.Setenv("BOOKING_TEST_STAGING", "")
+	requireRefusal := func(t *testing.T, stage string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "bash", filepath.Join(repositoryRoot(), "scripts/transfer-portal-stalwart-calendar.sh"), "http://127.0.0.1:38200", jwt, dir)
+		output, err := cmd.CombinedOutput()
+		refusal, ok := err.(*exec.ExitError)
+		if !ok || refusal.ExitCode() != 2 || strings.TrimSpace(string(output)) != "PORTAL_STALWART_TRANSFER=UNVERIFIED stage="+stage {
+			t.Fatalf("unexpected result before credential transfer: %s (%v)", output, err)
+		}
+	}
 	for _, tc := range []struct{ name, podImage, reportedImage, reportedID, stage string }{
 		{"runtime reports config digest in image", pin, digest, pin, "staged-projection"},
 		{"runtime reports pullable image ID", pin, digest, "docker-pullable://" + pin, "staged-projection"},
@@ -80,11 +106,36 @@ esac
 			t.Setenv("BOOKING_TEST_POD_IMAGE", tc.podImage)
 			t.Setenv("BOOKING_TEST_STATUS_IMAGE", tc.reportedImage)
 			t.Setenv("BOOKING_TEST_IMAGE_ID", tc.reportedID)
-			cmd := exec.CommandContext(t.Context(), "bash", filepath.Join(repositoryRoot(), "scripts/transfer-portal-stalwart-calendar.sh"), "http://127.0.0.1:38200", jwt, dir)
-			output, err := cmd.CombinedOutput()
-			if err == nil || strings.TrimSpace(string(output)) != "PORTAL_STALWART_TRANSFER=UNVERIFIED stage="+tc.stage {
-				t.Fatalf("unexpected result before credential transfer: %s (%v)", output, err)
+			requireRefusal(t, tc.stage)
+		})
+	}
+	t.Setenv("BOOKING_TEST_POD_IMAGE", pin)
+	t.Setenv("BOOKING_TEST_STATUS_IMAGE", pin)
+	t.Setenv("BOOKING_TEST_IMAGE_ID", pin)
+	for _, tc := range []struct {
+		name, file, content, stage string
+		directory                  bool
+	}{
+		{name: "missing staging directory", stage: "staged-directory"},
+		{name: "enrollment still pending", directory: true, file: "booking-enrollment.pending.json", content: "fixture pending", stage: "staged-pending"},
+		{name: "missing verification file", directory: true, stage: "staged-file"},
+		{name: "empty verification file", directory: true, file: "verification.json", stage: "staged-size"},
+		{name: "oversized verification file", directory: true, file: "verification.json", content: strings.Repeat("x", 16385), stage: "staged-size"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			staging := filepath.Join(t.TempDir(), "staging")
+			t.Setenv("BOOKING_TEST_STAGING", staging)
+			if tc.directory {
+				if err := os.Mkdir(staging, 0700); err != nil {
+					t.Fatal(err)
+				}
 			}
+			if tc.file != "" {
+				if err := os.WriteFile(filepath.Join(staging, tc.file), []byte(tc.content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			requireRefusal(t, tc.stage)
 		})
 	}
 }

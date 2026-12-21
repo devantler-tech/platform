@@ -56,9 +56,10 @@ projection_checks=$(
   cat <<'CHECKS'
   dir=$1
   path=$dir/verification.json
-  [ -d "$dir" ] && [ ! -L "$dir" ] && [ "$(stat -c "%a:%u" -- "$dir")" = "700:2000" ] || exit 1
-  [ -f "$path" ] && [ ! -L "$path" ] && [ "$(stat -c "%a:%u:%h" -- "$path")" = "600:2000:1" ] || exit 1
-  [ ! -e "$dir/booking-enrollment.pending.json" ] && [ ! -L "$dir/booking-enrollment.pending.json" ] || exit 1
+  # Fixed exit codes report which guard refused the transfer without exposing staging data.
+  [ -d "$dir" ] && [ ! -L "$dir" ] && [ "$(stat -c "%a:%u" -- "$dir")" = "700:2000" ] || exit 31
+  [ ! -e "$dir/booking-enrollment.pending.json" ] && [ ! -L "$dir/booking-enrollment.pending.json" ] || exit 32
+  [ -f "$path" ] && [ ! -L "$path" ] && [ "$(stat -c "%a:%u:%h" -- "$path")" = "600:2000:1" ] || exit 33
 CHECKS
 )
 read_projection=$(
@@ -79,7 +80,15 @@ stage='mail-identity'
 identity=$(mail_identity) || fail
 stage=staged-projection
 "${mail[@]}" exec private-mail-0 -c private-mail -- /usr/bin/sh -eu -c \
-  "$projection_checks"$'\n'"$read_projection" booking-credential "$enrollment" >"$projection" 2>/dev/null || fail
+  "$projection_checks"$'\n'"$read_projection" booking-credential "$enrollment" >"$projection" 2>/dev/null || {
+  case $? in
+    31) stage=staged-directory ;;
+    32) stage=staged-pending ;;
+    33) stage=staged-file ;;
+  esac
+  fail
+}
+stage=staged-size
 [[ -s "$projection" && $(wc -c <"$projection") -le 16384 ]] || fail
 stage='mail-identity'
 [[ $(mail_identity) == "$identity" ]] || fail
