@@ -24,7 +24,8 @@ case "${1}" in
         printf '%s\n' '---' 'apiVersion: vault.m.upbound.io/v1beta1' 'kind: ProviderConfig' \
           "metadata: {namespace: openbao, name: infrastructure-tenants, annotations: ${pruning}}"
       fi
-      if [[ "${ADOPTION_CASE}" == handoff-tenant-added* ]]; then
+      if [[ "${ADOPTION_CASE}" == handoff-tenant-added* ||
+        ("${ADOPTION_PHASE}" == before-publish && "${ADOPTION_RACE}" == parallel-*) ]]; then
         printf '%s\n' '---' 'apiVersion: v1' 'kind: Namespace' "metadata: {name: new-tenant, annotations: ${pruning}}"
       fi
     elif [[ "${2}" == */testkube/runtime ]]; then
@@ -53,19 +54,19 @@ case "${1}" in
             stage=apps
             if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then
               stage=infrastructure-tenants
-              if [[ "${ADOPTION_RACE}" == parallel-* ]]; then
-                for ((attempt = 0; attempt < 100; attempt++)); do
-                  [[ ! -e "${STUB_READS}/provider-started" ]] || break
-                  "${REAL_SLEEP}" 0.05
-                done
-                if [[ ! -e "${STUB_READS}/provider-started" ]]; then
-                  printf 'The second named read did not start alongside the first\n' >&2
-                  exit 1
-                fi
-                if [[ "${ADOPTION_RACE}" == parallel-first-read-fails ]]; then
-                  printf 'Forced first named read failure\n' >&2
-                  exit 1
-                fi
+            fi
+            if [[ "${ADOPTION_RACE}" == parallel-* ]]; then
+              for ((attempt = 0; attempt < 100; attempt++)); do
+                [[ ! -e "${STUB_READS}/provider-started" ]] || break
+                "${REAL_SLEEP}" 0.05
+              done
+              if [[ ! -e "${STUB_READS}/provider-started" ]]; then
+                printf 'The second named read did not start alongside the first\n' >&2
+                exit 1
+              fi
+              if [[ "${ADOPTION_RACE}" == parallel-first-read-fails ]]; then
+                printf 'Forced first named read failure\n' >&2
+                exit 1
               fi
             fi
             printf 'handoff-uid|flux-system|%s|disabled\n' "${stage}"
@@ -95,22 +96,33 @@ case "${1}" in
             printf '%s|flux-system|%s|%s\n' "${testkube_uid}" "${stage}" "${protection}"
             ;;
           *' get providerconfig.vault.m.upbound.io infrastructure-tenants '*)
+            if [[ "${ADOPTION_RACE}" == parallel-* ]]; then
+              if [[ "${ADOPTION_PHASE}" == before-publish && -e "${STUB_READS}/provider-started" ]]; then
+                if [[ ! -e "${STUB_READS}/provider-inventory-checked" ]]; then
+                  printf 'Re-read the absent ProviderConfig before checking its inventory\n' >&2
+                  exit 1
+                fi
+                : >"${STUB_READS}/provider-reread"
+              fi
+              : >"${STUB_READS}/provider-started"
+              if [[ "${ADOPTION_RACE}" == parallel-first-read-fails ]]; then
+                "${REAL_SLEEP}" 0.25
+              fi
+              : >"${STUB_READS}/provider-finished"
+            fi
             if [[ "${ADOPTION_PHASE}" == before-publish ]]; then
               [[ "${*}" == *' --ignore-not-found '* ]]
             else
-              if [[ "${ADOPTION_RACE}" == parallel-* ]]; then
-                : >"${STUB_READS}/provider-started"
-                if [[ "${ADOPTION_RACE}" == parallel-first-read-fails ]]; then
-                  "${REAL_SLEEP}" 0.25
-                fi
-                : >"${STUB_READS}/provider-finished"
-              fi
               printf 'tenant-provider-uid|flux-system|infrastructure-tenants|disabled\n'
             fi
             ;;
           *' get namespace new-tenant '*)
             if [[ "${ADOPTION_PHASE}" == before-publish ]]; then
               [[ "${*}" == *' --ignore-not-found '* ]]
+              if [[ "${ADOPTION_RACE}" == parallel-* && ! -e "${STUB_READS}/provider-reread" ]]; then
+                printf 'Read a third object before finishing the first pair\n' >&2
+                exit 1
+              fi
             else
               printf 'new-tenant-uid|flux-system|infrastructure-tenants|disabled\n'
             fi
@@ -198,6 +210,10 @@ case "${1}" in
         ;;
       *' get kustomizations.kustomize.toolkit.fluxcd.io '*)
         if [[ "${ADOPTION_CASE}" == handoff-* ]]; then
+          if [[ "${ADOPTION_PHASE}" == before-publish && "${ADOPTION_RACE}" == parallel-* ]]; then
+            [[ -e "${STUB_READS}/provider-finished" ]] || exit 1
+            : >"${STUB_READS}/provider-inventory-checked"
+          fi
           jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
             "apps" as $previous |
             ($test|startswith("handoff-testkube-")) as $testkube |
@@ -580,6 +596,21 @@ for bad in duplicate stale replaced; do
     exit 1
   fi
 done
+verify before-publish handoff-tenant-binding-new '' infrastructure-tenants
+verify before-publish handoff-tenant-binding-new parallel-reads infrastructure-tenants
+if [[ ! -e "${work}/reads/provider-reread" ]]; then
+  printf 'The handoff did not re-read the absent ProviderConfig after the inventory\n' >&2
+  exit 1
+fi
+cp "${work}/snapshot" "${work}/previous-snapshot"
+if verify before-publish handoff-tenant-binding-new parallel-first-read-fails infrastructure-tenants; then
+  printf 'Accepted a pre-publication handoff after a named object read failed\n' >&2
+  exit 1
+fi
+if [[ ! -e "${work}/reads/provider-finished" ]] || ! cmp -s "${work}/previous-snapshot" "${work}/snapshot"; then
+  printf 'A failed pre-publication read left a worker running or replaced the snapshot\n' >&2
+  exit 1
+fi
 verify before-publish handoff-tenant-binding-new '' infrastructure-tenants
 verify after-reconcile handoff-tenant-binding-new parallel-reads infrastructure-tenants
 if verify after-reconcile handoff-tenant-binding-new parallel-first-read-fails infrastructure-tenants; then

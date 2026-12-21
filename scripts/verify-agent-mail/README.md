@@ -10,7 +10,7 @@ variable or a file, and the output holds verdicts only. The maintainer stores
 the credential in this item using the hidden password prompt:
 
 ```sh
-security add-generic-password -U -s devantler-tech-agent-mail -a <the agents' address> -w
+security add-generic-password -U -s devantler-tech-agent-mail -a agents@devantler.tech -w
 ```
 
 With GitHub sign-in activated, use an app password issued for the agent account.
@@ -24,6 +24,21 @@ go run ./scripts/verify-agent-mail -require-app-password
 
 Omit that flag when verifying an installation still using the local directory
 and its ordinary password.
+
+For a protected rotation, pipe the handoff directly into
+`go run ./scripts/verify-agent-mail -install-app-password` on the agent host.
+The handoff has three lines in order. Supply the fresh random rotation ID as
+32 lowercase hex digits, the preceding credential verifier, and the replacement
+app password. Prepare the verifier with `-fingerprint-predecessor <rotation>`
+on the agent host. It derives a rotation-specific PBKDF2 verifier from the
+existing Keychain credential. Keep the handoff out of terminal output,
+command arguments, environment variables and files.
+
+The command tests all six submission controls before changing the existing
+agent item in the default macOS Keychain. It prints a receipt for the rotation
+only after reading back the replacement. An exact retry verifies the installed
+credential without rewriting it. The protected rotation can retire the
+preceding password after accepting the matching receipt.
 
 | Check | Passes when the server |
 | --- | --- |
