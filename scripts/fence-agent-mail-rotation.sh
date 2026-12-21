@@ -70,7 +70,7 @@ jq -nc --slurpfile approved "$private/input.json" --arg name "$policy" --arg nam
   {apiVersion:"v1",kind:"List",items:[
     {apiVersion:"admissionregistration.k8s.io/v1",kind:"ValidatingAdmissionPolicy",
      metadata:{name:$name,annotations:$annotations},
-     spec:{failurePolicy:"Fail",matchConstraints:{matchPolicy:"Exact",resourceRules:[
+     spec:{failurePolicy:"Fail",matchConstraints:{matchPolicy:"Exact",namespaceSelector:{},objectSelector:{},resourceRules:[
        {apiGroups:[""],apiVersions:["v1"],operations:["CREATE"],resources:["pods"],scope:"Namespaced"}]},
        matchConditions:[{name:"mail-claim",expression:(
          "request.namespace == " + ($namespace|@json) + " && has(object.spec.volumes) && " +
