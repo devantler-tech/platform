@@ -18,9 +18,13 @@ var platformStorageProviders = []string{
 }
 
 var platformStorageDatabases = []cnpgSource{
+	{Namespace: "business-site", Name: "business-site-portal-db"},
 	{Namespace: "observability", Name: "coroot-db"},
+	{Namespace: "customer-identity", Name: "customer-identity-db"},
 	{Namespace: "kagent", Name: "kagent-db"},
+	{Namespace: "business-site-dev", Name: "portal-preview-db"},
 	{Namespace: "ate-system", Name: "substrate-db"},
+	{Namespace: "testkube", Name: "testkube-db"},
 	{Namespace: "umami", Name: "umami-db"},
 	{Namespace: "wedding-app", Name: "wedding-db"},
 }
