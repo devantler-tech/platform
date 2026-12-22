@@ -1,0 +1,27 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: MtaInboundThrottle
+  name: mta-inbound-throttle-sender-ip-throttle
+  namespace: private-mail
+spec:
+  forProvider:
+    match:
+      description: Sender IP throttle
+    object: MtaInboundThrottle
+    value:
+      enable: true
+      key:
+        remoteIp: true
+      match:
+        else: "true"
+        match: {}
+      rate:
+        count: 5
+        period: 1000
+  managementPolicies:
+    - Observe

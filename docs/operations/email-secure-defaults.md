@@ -457,12 +457,11 @@ this check's read-only key and observes the settings in
 status whether the server differs from the declared value. It writes none of
 them, so the setup still sets them. This check stays the authority on drift. The
 `Setting`s cover the server's single settings objects, except the recipient
-rules, the sign-in directory and the few properties their files name as left
-out, because those depend on private inputs or on IDs the server assigns. They
-cover none of the lists, such as listeners, routes and accounts, and do not yet
-report an extra entry in a set, such as another trusted proxy address
-(devantler-tech/provider-stalwart#15). To run the check now, and follow it to
-its one line:
+rules, and each listener, route, limit and other list entry the setup declares,
+except accounts and the certificate. The few properties their files name as left
+out depend on private inputs or on the certificate's ID. A `Setting` does not
+notice an entry the setup does not declare, such as another listener. To run the
+check now, and follow it to its one line:
 
 ```sh
 job="private-mail-drift-check-$(date +%s)"

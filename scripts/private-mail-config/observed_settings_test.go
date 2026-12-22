@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -17,12 +18,22 @@ const observedSettingsDir = "../../k8s/bases/infrastructure/stalwart/settings"
 // observedSettings are the singleton objects the Stalwart provider observes
 // (monorepo#5328). The startup apply still writes them.
 var observedSettings = []string{
-	"Calendar", "DataRetention", "DkimReportSettings", "DmarcReportSettings",
+	"Authentication", "Calendar", "DataRetention", "DkimReportSettings", "DmarcReportSettings",
 	"DsnReportSettings", "Encryption", "Http", "Imap", "MtaExtensions",
 	"MtaOutboundStrategy", "MtaStageAuth", "MtaStageData", "MtaStageEhlo",
 	"MtaStageMail", "MtaSts", "Security", "SenderAuth", "SieveSystemInterpreter",
 	"SieveUserInterpreter", "SpamClassifier", "SpamPyzor", "SpamSettings",
 	"SpfReportSettings", "SystemSettings", "TlsReportSettings",
+}
+
+// observedLists are the types with several objects the provider observes, each
+// with the property its Settings find an object by. Every object the startup
+// apply declares of these types needs a Setting.
+var observedLists = map[string]string{
+	"Application": "description", "Directory": "description", "Domain": "name",
+	"MtaInboundThrottle": "description", "MtaRoute": "name", "MtaTlsStrategy": "name",
+	"NetworkListener": "name", "OAuthClient": "clientId", "SieveSystemScript": "name",
+	"Tracer": "@type",
 }
 
 type settingManifest struct {
@@ -35,19 +46,78 @@ type settingManifest struct {
 	Spec struct {
 		ManagementPolicies []string `json:"managementPolicies"`
 		ForProvider        struct {
-			Object string         `json:"object"`
-			Value  map[string]any `json:"value"`
+			Object     string            `json:"object"`
+			Match      map[string]string `json:"match"`
+			Value      map[string]any    `json:"value"`
+			References []struct {
+				Property string            `json:"property"`
+				Object   string            `json:"object"`
+				Match    map[string]string `json:"match"`
+			} `json:"references"`
 		} `json:"forProvider"`
 	} `json:"spec"`
 }
 
 // unobservedProperties are the properties the startup apply sets and a Setting
-// leaves out, because a manifest cannot hold them: an ID the server assigns, or
-// a value that depends on a private input.
+// leaves out, because a manifest cannot hold them: a value that depends on a
+// private input, or the ID of the certificate, which no text property names.
 var unobservedProperties = map[string][]string{
 	"Http":           {"allowedEndpoints"},
+	"MtaRoute":       {"authSecret", "authUsername"},
 	"MtaStageData":   {"script"},
-	"SystemSettings": {"defaultCertificateId", "defaultDomainId"},
+	"SystemSettings": {"defaultCertificateId"},
+}
+
+// settingKey names a Setting's object: the type, and for one of several objects
+// what its match says.
+func settingKey(object, match string) string { return object + "/" + match }
+
+// planned returns what the startup apply declares, by settingKey for the
+// types in observedLists and by type for a singleton, and the name each object
+// of those types has within the plan, which "#name" refers to.
+func planned(ops map[string]operation) (values map[string]map[string]any, names map[string]string) {
+	values, names = map[string]map[string]any{}, map[string]string{}
+	for object, op := range ops {
+		property, list := observedLists[object]
+		if !list {
+			if op.Type == "update" {
+				values[object] = op.Value
+			}
+			continue
+		}
+		for name, item := range op.Value {
+			value, _ := item.(map[string]any)
+			match, _ := value[property].(string)
+			values[settingKey(object, match)], names[settingKey(object, match)] = value, name
+		}
+	}
+	return values, names
+}
+
+// declared returns the key and every property of a Setting: its value, what it
+// matches on and what it refers to, written as the startup apply writes it.
+func declared(t *testing.T, path string, manifest settingManifest, names map[string]string) (string, map[string]any) {
+	t.Helper()
+	p := manifest.Spec.ForProvider
+	key, value := p.Object, map[string]any{}
+	for property, v := range p.Value {
+		value[property] = v
+	}
+	if p.Match != nil {
+		property := observedLists[p.Object]
+		if len(p.Match) != 1 || p.Match[property] == "" {
+			t.Errorf("%s: match = %v, want only %q", path, p.Match, property)
+		}
+		key, value[property] = settingKey(p.Object, p.Match[property]), p.Match[property]
+	}
+	for _, r := range p.References {
+		name := names[settingKey(r.Object, r.Match[observedLists[r.Object]])]
+		if len(r.Match) != 1 || name == "" {
+			t.Errorf("%s: %s refers to a %s the startup apply does not declare", path, r.Property, r.Object)
+		}
+		value[r.Property] = "#" + name
+	}
+	return key, value
 }
 
 // overlay is the production overlay of the mail server.
@@ -163,7 +233,12 @@ func observedPaths(t *testing.T) []string {
 // that may write could undo the startup apply.
 func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 	deployment, domain := observedDeployment(t)
-	ops := planObjectsFor(t, deployment)
+	plan, names := planned(planObjectsFor(t, deployment))
+	expected := slices.Clone(observedSettings)
+	for key := range names {
+		expected = append(expected, key)
+	}
+	sort.Strings(expected)
 	var seen []string
 	for _, path := range observedPaths(t) {
 		raw, err := os.ReadFile(path)
@@ -177,7 +252,8 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 			t.Fatalf("%s: %v", path, err)
 		}
 		object := manifest.Spec.ForProvider.Object
-		seen = append(seen, object)
+		key, value := declared(t, path, manifest, names)
+		seen = append(seen, key)
 		if manifest.APIVersion != "stalwart.m.crossplane.io/v1alpha1" || manifest.Kind != "Setting" || manifest.Metadata.Namespace != "private-mail" {
 			t.Errorf("%s: not a Setting in private-mail", path)
 		}
@@ -188,22 +264,22 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 		if !reflect.DeepEqual(manifest.Spec.ManagementPolicies, []string{"Observe"}) {
 			t.Errorf("%s: managementPolicies = %v, want only Observe", path, manifest.Spec.ManagementPolicies)
 		}
-		op, ok := ops[object]
-		if !ok || op.Type != "update" {
-			t.Errorf("%s: the startup apply does not update %s", path, object)
+		planned, ok := plan[key]
+		if !ok {
+			t.Errorf("%s: the startup apply does not declare %s", path, key)
 			continue
 		}
 		for _, property := range unobservedProperties[object] {
-			if _, ok := op.Value[property]; !ok {
+			if _, ok := planned[property]; !ok {
 				t.Errorf("%s: the startup apply no longer sets %s", path, property)
 			}
-			delete(op.Value, property)
+			delete(planned, property)
 		}
-		want, err := yaml.Marshal(op.Value)
+		want, err := yaml.Marshal(planned)
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := yaml.Marshal(manifest.Spec.ForProvider.Value)
+		got, err := yaml.Marshal(value)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -212,7 +288,7 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 		}
 	}
 	sort.Strings(seen)
-	if !reflect.DeepEqual(seen, observedSettings) {
-		t.Errorf("observed settings = %v, want %v", seen, observedSettings)
+	if !reflect.DeepEqual(seen, expected) {
+		t.Errorf("observed settings = %v, want %v", seen, expected)
 	}
 }

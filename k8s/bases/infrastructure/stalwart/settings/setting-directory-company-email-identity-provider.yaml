@@ -1,0 +1,33 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: Directory
+  name: directory-company-email-identity-provider
+  namespace: private-mail
+spec:
+  forProvider:
+    match:
+      description: Company Email identity provider
+    object: Directory
+    value:
+      '@type': Oidc
+      acceptedAudiences:
+        company-mail-admin: true
+        company-mail-webmail: true
+      allowIdTokenClaims: false
+      allowInvalidCerts: false
+      claimGroups: null
+      claimName: null
+      claimUsername: mail_account
+      issuerUrl: https://dex.${domain}
+      lenientIssuerMatch: false
+      opaqueTokenValidation: none
+      skipAudienceValidation: false
+      unscopedTokens: reject
+      usernameDomain: null
+  managementPolicies:
+    - Observe

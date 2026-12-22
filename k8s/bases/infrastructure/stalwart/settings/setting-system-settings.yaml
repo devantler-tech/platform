@@ -1,7 +1,7 @@
 # Observed by devantler-tech-provider-stalwart, never written: the startup apply
 # still sets this value (monorepo#5328). Kept equal to it by
 # scripts/private-mail-config/observed_settings_test.go.
-# defaultDomainId and defaultCertificateId are left out: the server assigns the IDs.
+# defaultCertificateId is left out: no text property names the certificate.
 apiVersion: stalwart.m.crossplane.io/v1alpha1
 kind: Setting
 metadata:
@@ -12,6 +12,11 @@ metadata:
 spec:
   forProvider:
     object: SystemSettings
+    references:
+      - property: defaultDomainId
+        object: Domain
+        match:
+          name: devantler.tech
     value:
       defaultHostname: mail.devantler.tech
       proxyTrustedNetworks: {}
