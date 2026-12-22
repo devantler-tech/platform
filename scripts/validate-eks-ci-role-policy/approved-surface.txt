@@ -80,7 +80,7 @@ iam.aws.m.upbound.io/v1beta1|User|aws|business-site-smtp 5b06960fbcf3b7f24b3fb6c
 
 iam.aws.m.upbound.io/v1beta1|User|aws|email-smtp 917329c780cc4e875d4de862a8a678a78fc37870894168c67cd0ed700cff2e15
 
-kro.run/v1alpha1|ResourceGraphDefinition||tenant.kro.run 01b9c641e8c951009b50af719651b66b29263bb6cecf8a15a555cbe29c4bd99c
+kro.run/v1alpha1|ResourceGraphDefinition||tenant.kro.run b07372f7f2b4c8d483c241745e325837fb1e47f972c414c4b71d8f57db125cb8
 
 kro.run/v1alpha1|Tenant|flux-system|business-site 68322b06598b2053e01d028c0ab34af0c05b6cdc40b0ebd390ca101c8526edf3
 

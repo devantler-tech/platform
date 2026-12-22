@@ -335,24 +335,20 @@ func TestCommittedTenant(t *testing.T) {
 		assertDefaultSubjectTrustsOnlyOwnRelease(t, source, "tenant-fixture")
 		writeTenantFixture(t, "default", objects)
 	})
-	t.Run("source-only", func(t *testing.T) {
-		input := instance("source-only-fixture", map[string]interface{}{
+	// A project can exist before its first release: with its application off it has
+	// no source either, which could never become ready (#7926).
+	t.Run("application-off-has-no-source", func(t *testing.T) {
+		input := instance("application-off-fixture", map[string]interface{}{
 			"source": map[string]interface{}{"reconcileApplication": false},
 		})
 		if err := admit(input); err != nil {
-			t.Fatalf("valid source-only input must be admitted: %v", err)
+			t.Fatalf("a Tenant with its application off must be admitted: %v", err)
 		}
 		objects, ignored := desiredTenant(t, engine, &definition, input)
 		assertTenantChildren(t, objects, ignored, false)
 		t.Run("controller-ownership", func(t *testing.T) {
 			assertTenantNetworkFloor(ctx, t, config, root, objects)
 		})
-		source := objects["ociRepository"]
-		ref, _, _ := unstructured.NestedMap(source.Object, "spec", "ref")
-		if !reflect.DeepEqual(ref, releaseRef()) {
-			t.Fatalf("source-only tenant must still follow every stable release: %v", ref)
-		}
-		assertTenantIdentity(t, source, defaultTenantSubject)
 	})
 	// The own-release alternative is built from the tenant name, regex-escaped. A
 	// name carrying `.` must not become a wildcard. The graph refuses such a name at
@@ -520,7 +516,7 @@ func TestCommittedTenant(t *testing.T) {
 			}
 		}
 	})
-	t.Run("source-only-can-activate", func(t *testing.T) {
+	t.Run("application-off-can-activate", func(t *testing.T) {
 		input := instance("activation-fixture", map[string]interface{}{
 			"source": map[string]interface{}{"reconcileApplication": false},
 		})
@@ -537,8 +533,9 @@ func TestCommittedTenant(t *testing.T) {
 		assertTenantChildren(t, objects, ignored, true)
 		ref, _, _ := unstructured.NestedMap(objects["ociRepository"].Object, "spec", "ref")
 		if !reflect.DeepEqual(ref, releaseRef()) {
-			t.Fatal("activation must not change the selected source")
+			t.Fatal("activation must follow every stable release")
 		}
+		assertTenantIdentity(t, objects["ociRepository"], defaultTenantSubject)
 	})
 	t.Run("upgrade-clears-stored-digest-pin", func(t *testing.T) {
 		key := client.ObjectKey{Name: compiled.CRD.Name}
@@ -748,12 +745,12 @@ func desiredTenant(t *testing.T, engine *gecompiler.Compiler, definition *kroapi
 func assertTenantChildren(t *testing.T, objects map[string]*unstructured.Unstructured, ignored []string, reconcile bool) {
 	t.Helper()
 	assertTenantControllerMetadata(t, objects)
-	want := []string{"defaultDeny", "ociRepository", "roleBinding", "serviceAccount", "tenantNamespace"}
+	want := []string{"defaultDeny", "roleBinding", "serviceAccount", "tenantNamespace"}
 	wantIgnored := []string{"externalDnsGateway", "externalDnsHttproutes", "externalDnsNamespaces", "limitRange", "resourceQuota", "webAppBinding"}
 	if reconcile {
-		want = append(want, "kustomization")
+		want = append(want, "kustomization", "ociRepository")
 	} else {
-		wantIgnored = append(wantIgnored, "kustomization")
+		wantIgnored = append(wantIgnored, "kustomization", "ociRepository")
 	}
 	slices.Sort(want)
 	slices.Sort(wantIgnored)
