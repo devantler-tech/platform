@@ -1,0 +1,31 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+# The script has its own ${...}, so Flux fills in nothing here.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+    crossplane.io/external-name: SieveSystemScript
+  name: sieve-system-script-reply-threading
+  namespace: private-mail
+spec:
+  forProvider:
+    match:
+      name: reply-threading
+    object: SieveSystemScript
+    value:
+      contents: |-
+        require ["variables", "regex", "vnd.stalwart.expressions"];
+
+        if allof (
+          not exists "References",
+          string :regex "${header.message-id[*].raw}" "^ ?<[!-;=?-~]{1,900}>$"
+        ) {
+          set :replace " " "" "id" "${header.message-id.raw}";
+          eval "add_header('References', id)";
+        }
+      isActive: true
+  managementPolicies:
+    - Observe
