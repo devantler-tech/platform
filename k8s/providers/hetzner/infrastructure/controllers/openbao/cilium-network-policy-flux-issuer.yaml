@@ -1,0 +1,17 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-flux-sops-issuer-discovery
+  namespace: openbao
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: openbao
+      app.kubernetes.io/instance: openbao
+  egress:
+    - toFQDNs:
+        - matchName: oidc.${domain}
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
