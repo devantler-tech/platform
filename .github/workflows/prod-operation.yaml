@@ -52,15 +52,13 @@ name: Production Operation
         required: true
       HCLOUD_TOKEN:
         required: true
-      EMAIL_DRIFT_WRITER_API_KEY:
-        required: false
 
 permissions: {}
 
 jobs:
   operate:
     name: ${{ inputs.operation }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.timeout-minutes }}
     environment: prod
     permissions:
@@ -182,7 +180,6 @@ jobs:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           KEEP_HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
-          EMAIL_DRIFT_WRITER_API_KEY: ${{ inputs.operation == 'verify-scheduled-mail-drift' && github.workflow_ref == 'devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main' && secrets.EMAIL_DRIFT_WRITER_API_KEY || '' }}
         run: |
           set +x
           set -euo pipefail
@@ -192,9 +189,9 @@ jobs:
             exit 2
           fi
           readonly output_recipient
-          mail_drift_writer_key="${EMAIL_DRIFT_WRITER_API_KEY:-}"
           unset EMAIL_DRIFT_WRITER_API_KEY
-          if [[ "${PROD_OPERATION:-}" == verify-scheduled-mail-drift || -n "${mail_drift_writer_key}" ]]; then
+          if [[ "${PROD_OPERATION:-}" == verify-scheduled-mail-drift ||
+                "${GITHUB_WORKFLOW_REF:-}" == devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main ]]; then
             if [[ "${PROD_OPERATION:-}" != verify-scheduled-mail-drift ||
                   "${GITHUB_WORKFLOW_REF:-}" != devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main ||
                   "${PROD_OPERATION_PROGRAM:-}" != scripts/verify-scheduled-mail-drift ||
@@ -248,9 +245,6 @@ jobs:
           trap 'cancel_operation 143' TERM
           set +e
           (
-            if [[ -n "${mail_drift_writer_key}" ]]; then
-              export EMAIL_DRIFT_WRITER_API_KEY="${mail_drift_writer_key}"
-            fi
             exec env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STATE \
               "${RUNNER_TEMP}/prod-operation" ${operation_args[@]+"${operation_args[@]}"}
           ) >"${capture_pipe}" 2>&1 &

@@ -59,6 +59,9 @@ resources:
   - secret-backend-static-role-umami.yaml
   - secret-backend-static-role-umami-blue.yaml
   - secret-backend-static-role-umami-green.yaml
+  # The Flux SOPS trial gets an isolated mount and a rotating canary key.
+  - mount-flux-sops.yaml
+  - secret-backend-key-flux-sops-canary.yaml
   # The maintainer's sign-in through Dex: the OIDC method and its one role.
   # Each OpenBao path they write is also granted in the Job's
   # `openbao-crossplane` policy; the same test keeps the two lists equal.

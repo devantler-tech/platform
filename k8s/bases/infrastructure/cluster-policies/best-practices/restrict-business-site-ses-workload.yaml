@@ -1,0 +1,61 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: business-site-ses-workload
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - operations: [CREATE, UPDATE]
+        apiGroups: [apps]
+        apiVersions: [v1]
+        resources: [deployments, replicasets]
+        scope: Namespaced
+      - operations: [CREATE, UPDATE]
+        apiGroups: [""]
+        apiVersions: [v1]
+        resources: [pods, pods/ephemeralcontainers]
+        scope: Namespaced
+  matchConditions:
+    - name: business-site-namespace
+      expression: request.namespace == 'business-site'
+  variables:
+    - name: pod
+      expression: request.resource.resource == 'pods'
+    - name: podSpec
+      expression: "variables.pod ? object.spec : object.spec.template.spec"
+    - name: oldPodSpec
+      expression: "oldObject == null ? null : (variables.pod ? oldObject.spec : oldObject.spec.template.spec)"
+    - name: account
+      expression: "'business-site-ses'"
+    - name: usesMailIdentity
+      expression: >
+        variables.podSpec.?serviceAccountName.orValue('') == variables.account ||
+        variables.podSpec.?serviceAccount.orValue('') == variables.account ||
+        (variables.oldPodSpec != null &&
+          (variables.oldPodSpec.?serviceAccountName.orValue('') == variables.account ||
+           variables.oldPodSpec.?serviceAccount.orValue('') == variables.account))
+    - name: actor
+      expression: request.userInfo.username
+    - name: owners
+      expression: object.metadata.?ownerReferences.orValue([])
+    - name: metadataUpdate
+      expression: >
+        request.operation == 'UPDATE' && variables.podSpec == variables.oldPodSpec &&
+        variables.owners == oldObject.metadata.?ownerReferences.orValue([])
+  validations:
+    - expression: >-
+        !variables.usesMailIdentity || variables.metadataUpdate ||
+        (request.resource.resource == 'deployments' && object.metadata.name == 'business-site' &&
+          variables.actor == 'system:serviceaccount:kro-system:kro' &&
+          object.metadata.?labels[?'kro.run/instance-kind'].orValue('') == 'WebApp' &&
+          object.metadata.?labels[?'kro.run/instance-name'].orValue('') == 'business-site') ||
+        (request.resource.resource == 'replicasets' &&
+          variables.actor in ['system:serviceaccount:kube-system:deployment-controller', 'system:kube-controller-manager'] &&
+          variables.owners.exists(o, o.?controller.orValue(false) &&
+            o.apiVersion == 'apps/v1' && o.kind == 'Deployment' && o.name == 'business-site')) ||
+        (variables.pod &&
+          variables.actor in ['system:serviceaccount:kube-system:replicaset-controller', 'system:kube-controller-manager'] &&
+          variables.owners.exists(o, o.?controller.orValue(false) &&
+            o.apiVersion == 'apps/v1' && o.kind == 'ReplicaSet' && o.name.startsWith('business-site-')))
+      message: The business site mail identity is reserved to the production WebApp and its workload controllers.

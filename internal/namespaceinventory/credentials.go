@@ -72,7 +72,15 @@ func LoadEmailRecoveryClient(getenv func(string) string) (*http.Client, *url.URL
 func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Addr, originalRun string) (*http.Client, *url.URL, error) {
 	operation, confirmation := "benchmark-v1", "benchmark-longhorn-storage"
 	database := ""
+	workflow := ".github/workflows/prepare-longhorn-v2-node.yaml"
 	switch {
+	case getenv("LONGHORN_V2_OPERATION") == HistoricalRootRestoreOperation:
+		operation, confirmation = HistoricalRootRestoreOperation, getenv("LONGHORN_V2_CONFIRM")
+		fields := historicalRootRestoreConfirm.FindStringSubmatch(confirmation)
+		if originalRun != "" || fields == nil || fields[1] == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected historical snapshot restore admission dispatch is unverified")
+		}
+		workflow = HistoricalRootArchiveWorkflow
 	case getenv("LONGHORN_V2_OPERATION") == "backup-v2-database-stream":
 		operation, confirmation = "backup-v2-database-stream", getenv("LONGHORN_V2_CONFIRM")
 		database = getenv("LONGHORN_V2_DATABASE")
@@ -220,7 +228,7 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 	for key, want := range map[string]string{
 		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
 		"GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted",
-		"GITHUB_WORKFLOW_REF":   "devantler-tech/platform/.github/workflows/prepare-longhorn-v2-node.yaml@refs/heads/main",
+		"GITHUB_WORKFLOW_REF":   "devantler-tech/platform/" + workflow + "@refs/heads/main",
 		"LONGHORN_V2_CONFIRM":   confirmation,
 		"LONGHORN_V2_OPERATION": operation,
 	} {
@@ -234,6 +242,8 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 	}
 	var scope directCreateScope
 	switch operation {
+	case HistoricalRootRestoreOperation:
+		scope = directCreateScope(historicalRootReplayScopePrefix + getenv("GITHUB_RUN_ID"))
 	case "backup-v2-database-stream":
 		scope = directSubstrateStream
 		if database == "kagent-db" {
@@ -374,6 +384,16 @@ var corootPrometheusReplayConfirm = regexp.MustCompile(`^replay-coroot-prometheu
 
 const openBaoAuditReplayScopePrefix = "openbao-audit-replay:"
 const corootPrometheusReplayScopePrefix = "coroot-prometheus-replay:"
+
+const (
+	// HistoricalRootArchiveWorkflow owns the protected archive operations.
+	HistoricalRootArchiveWorkflow = ".github/workflows/archive-longhorn-v1-root-snapshot.yaml"
+	// HistoricalRootRestoreOperation admits only the isolated restore dry-runs.
+	HistoricalRootRestoreOperation  = "restore-longhorn-v1-root-snapshot"
+	historicalRootReplayScopePrefix = "historical-root-replay:"
+)
+
+var historicalRootRestoreConfirm = regexp.MustCompile(`^restore-longhorn-v1-root-snapshot:([1-9][0-9]{0,18}):[a-f0-9]{40}$`)
 
 var rustFSReplayConfirm = regexp.MustCompile(`^replay-rustfs-v2:([1-9][0-9]{0,18}):[a-f0-9]{64}$`)
 var rustFSReplayRecoveryConfirm = regexp.MustCompile(`^recover-rustfs-v2-replay:([1-9][0-9]{0,18}):[a-f0-9]{40}:[a-f0-9]{64}$`)
@@ -588,6 +608,7 @@ func (scope directCreateScope) permits(path string) bool {
 			openBaoAuditReplayScopePrefix:     openBaoAuditRestoreNamespacePrefix,
 			corootPrometheusReplayScopePrefix: CorootPrometheusReplayNamespacePrefix,
 			rustFSReplayScopePrefix:           RustFSReplayNamespacePrefix,
+			historicalRootReplayScopePrefix:   HistoricalRootReplayNamespacePrefix,
 		} {
 			run, exact := strings.CutPrefix(string(scope), prefix)
 			if exact && runPattern.MatchString(run) && path == "/api/v1/namespaces/"+namespace+run+"/pods" {

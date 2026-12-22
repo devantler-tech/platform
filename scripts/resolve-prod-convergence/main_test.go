@@ -593,6 +593,42 @@ func TestResolveJudgesMergedChangesAsTheQueueDid(t *testing.T) {
 	}
 }
 
+func TestResolveRecognizesPROnlyManifestRegressionChanges(t *testing.T) {
+	t.Parallel()
+	workflow := strings.Replace(fixtureWorkflow, "              - 'k8s/**'", "              - 'k8s/**'\n              - '.github/workflows/ci.yaml'", 1) + `
+  validate-manifest-regressions:
+    needs: [changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'
+    permissions:
+      contents: read
+    strategy:
+      max-parallel: 1
+    steps:
+      - run: make test
+  deploy-prod:
+    steps:
+      - run: make deploy
+`
+	f := newFixture(t)
+	writeFile(t, f.dir, productioninputs.CIWorkflow, workflow)
+	writeFile(t, f.dir, productioninputs.Path, "k8s/\n.github/workflows/\n")
+	base := commitAll(t, f.dir, "workflow with separate PR checks")
+	prOnly := strings.Replace(workflow, "max-parallel: 1", "max-parallel: 2", 1)
+	writeFile(t, f.dir, productioninputs.CIWorkflow, prOnly)
+	commitAll(t, f.dir, "run the PR checks concurrently")
+
+	cfg, stub := configFor(f), stubFor(t, verifiedAttestation(base))
+	if got := resolve(cfg, stub.runner()); got.verdict != converged {
+		t.Fatalf("PR scheduling alone = %s (%s), want %s", got.verdict, got.detail, converged)
+	}
+	writeFile(t, f.dir, "k8s/app.yaml", "replicas: 3\n")
+	writeFile(t, f.dir, productioninputs.CIWorkflow, strings.Replace(prOnly, "max-parallel: 2", "max-parallel: 3", 1))
+	commitAll(t, f.dir, "run more PR checks and change a production manifest")
+	if got := resolve(cfg, stub.runner()); got.verdict != behind {
+		t.Fatalf("PR scheduling with a manifest change = %s (%s), want %s", got.verdict, got.detail, behind)
+	}
+}
+
 // A history that does not lead to main one change at a time could hide a change
 // that selected a deploy, so it is never judged.
 func TestResolveRefusesAHistoryItCannotWalk(t *testing.T) {
