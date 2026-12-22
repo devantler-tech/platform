@@ -15,7 +15,7 @@ spec:
     kind: Deployment
     name: provider-aws-iam-4bf9ba921648
   updatePolicy:
-    updateMode: Recreate
+    updateMode: InPlaceOrRecreate
   resourcePolicy:
     containerPolicies:
       - containerName: "*"

@@ -1074,11 +1074,7 @@ spec:
                   "kind": "Deployment",
                   "name": string(object.metadata.name)
                 }),
-                "updatePolicy": dyn({
-                  "updateMode": string(object.metadata.namespace) == "crossplane-system" &&
-                    (string(object.metadata.name).startsWith("provider-aws-iam-") ||
-                     string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-")) ? "Recreate" : "InPlaceOrRecreate"
-                }),
+                "updatePolicy": dyn({"updateMode": "InPlaceOrRecreate"}),
                 "resourcePolicy": dyn({
                   "containerPolicies": [
                     {
@@ -1205,7 +1201,7 @@ assert_reviewed_generation_variant_rejected \
   'an unreviewed owner deletion permission must stay rejected'
 assert_reviewed_generation_variant_rejected \
   'generating-policy-unbound-apps-kind' \
-  "${auto_vpa_generating_policy_fixture/\"InPlaceOrRecreate\"/\"InPlaceOrRecreate\", \"kind\": \"Deployment\"}" \
+  "${auto_vpa_generating_policy_fixture/\"updateMode\": \"InPlaceOrRecreate\"/\"updateMode\": \"InPlaceOrRecreate\", \"kind\": \"Deployment\"}" \
   'an apps kind literal outside the targetRef head must stay rejected'
 assert_reviewed_generation_variant_rejected \
   'generating-policy-unbound-target-ref' \
@@ -1275,8 +1271,6 @@ assert_reviewed_generation_variant_rejected \
 # AWS providers (#7922).
 auto_vpa_catalog_ceiling_fixture="$(sed \
   -e '/"memory": string/,/startsWith("upbound-/d' \
-  -e '/"updateMode": string/,/startsWith("upbound-/d' \
-  -e 's/"updatePolicy": dyn({$/&"updateMode": "InPlaceOrRecreate"/' \
   -e 's/"cpu": "3",$/"cpu": "3", "memory": "6Gi"/' \
   <<<"${auto_vpa_generating_policy_fixture}")"
 assert_reviewed_generation_variant_rejected \

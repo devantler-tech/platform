@@ -15,7 +15,7 @@ spec:
     kind: Deployment
     name: upbound-provider-aws-sesv2-7ace4b7eec15
   updatePolicy:
-    updateMode: Recreate
+    updateMode: InPlaceOrRecreate
   resourcePolicy:
     containerPolicies:
       - containerName: "*"

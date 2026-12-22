@@ -124,7 +124,7 @@ kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-tenants 
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 3a8fd7f2958d7f002cf566c616d54b21750f030a6c87f722733e5fd10f829331
 
-policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment 1bd90b97cae43bda675bb9ad496379d05c660633c8c26ff1af38a8575e90347f
+policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment 0be223bfdb302614171cd7e426dce883a2892597d4e113e05885b88bbb841903
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-statefulset 9c6102c5ef036bc490daf9797c2c2555ab9b5fa6d881b65bbda79dea231bb345
 

@@ -3,15 +3,15 @@
 # policies/best-practices/auto-vpa-generating-policy.yaml at
 # 8a36995dcf62df42448f494e024681533ebbe48a (#5408).
 # Keep this consumer's existing <name>-deployment naming and namespace exclusion.
-# Two settings differ for the two AWS providers in crossplane-system (#7922).
-# Memory is capped at 640Mi: they settle at about 520Mi, but the
-# recommendation keeps a start-up peak of about 930Mi, which no worker has free
-# when a pod is recreated. The limit stays four times the request, so the peak
-# still fits. The mode is Recreate: with InPlaceOrRecreate the updater (1.7.1)
-# skips a Pending pod, so one that is too large to schedule keeps its old request
-# for good. With Recreate it is evicted and comes back at the capped request.
+# The one sizing change is the 640Mi memory ceiling for the two AWS providers in
+# crossplane-system (#7922). They settle at about 520Mi, but the recommendation
+# keeps a start-up peak of about 930Mi, which no worker has free when a pod is
+# recreated. The limit stays four times the request, so the peak still fits.
+# The ceiling applies when a pod is created. The updater never lists a pod that has
+# no node, so one that is already unschedulable keeps its request until its
+# Deployment rolls out a new pod.
 # The upstream required-UID expression is inlined so the existing closed producer
-# contract still permits no CEL variables.
+# contract still permits no CEL variables. Update modes are unchanged.
 # scripts/tests/crossplane-egress-policy-rules.yaml pins the complete resulting expression.
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
@@ -81,11 +81,7 @@ spec:
                   "kind": "Deployment",
                   "name": string(object.metadata.name)
                 }),
-                "updatePolicy": dyn({
-                  "updateMode": string(object.metadata.namespace) == "crossplane-system" &&
-                    (string(object.metadata.name).startsWith("provider-aws-iam-") ||
-                     string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-")) ? "Recreate" : "InPlaceOrRecreate"
-                }),
+                "updatePolicy": dyn({"updateMode": "InPlaceOrRecreate"}),
                 "resourcePolicy": dyn({
                   "containerPolicies": [
                     {
