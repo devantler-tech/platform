@@ -164,15 +164,3 @@ rules:
       - secretbackendconnections
       - secretbackendstaticroles
     verbs: ["get", "list", "watch"]
-  # provider-stalwart (the mail server's settings, monorepo#5328): a Setting's
-  # status is the only place that says whether the server differs from Git.
-  # The provider configs hold a secretRef only. A Setting holds a settings
-  # object's value as written in this repository, so no Setting here may carry
-  # a secret inline.
-  - apiGroups: ["stalwart.m.crossplane.io"]
-    resources:
-      - clusterproviderconfigs
-      - providerconfigs
-      - providerconfigusages
-      - settings
-    verbs: ["get", "list", "watch"]
