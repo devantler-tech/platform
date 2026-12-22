@@ -6,8 +6,8 @@ import (
 	"github.com/devantler-tech/platform/internal/emailreaderinputs"
 )
 
-// credentialMode selects only a declared credential set. Legacy modes remain
-// available to the one-time copy workflow and retained-history recovery.
+// credentialMode selects a declared credential set. Legacy modes support
+// retained-history recovery.
 func credentialMode(requested string) (string, []string, bool) {
 	mode := map[string]string{
 		"image": "image", "collect": "collect", "verify": "verify", "fixture": "fixture",

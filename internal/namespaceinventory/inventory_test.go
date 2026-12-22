@@ -87,6 +87,7 @@ const testAuditNamespace = openBaoAuditRestoreNamespacePrefix + testAuditRun
 const testKubescapeReplayNamespace = KubescapeReplayNamespacePrefix + testAuditRun
 const testRustFSReplayNamespace = RustFSReplayNamespacePrefix + testAuditRun
 const testPrometheusReplayNamespace = CorootPrometheusReplayNamespacePrefix + testAuditRun
+const testHistoricalRootReplayNamespace = HistoricalRootReplayNamespacePrefix + testAuditRun
 
 func TestAuditReplayInventoryEnforcesItsOwnNamespaceAndNativeCoverage(t *testing.T) {
 	result, err := observeFixtureInNamespace(t, "scan records", testAuditNamespace)
@@ -166,6 +167,29 @@ func TestKubescapeReplayInventoryUsesOnlyItsExactNamespace(t *testing.T) {
 		result, err := observeFixtureInNamespace(t, failure, testKubescapeReplayNamespace)
 		if err == nil || len(result.Bindings()) != 0 {
 			t.Fatalf("an incomplete Kubescape inventory was admitted: %s", failure)
+		}
+	}
+}
+
+func TestHistoricalRootReplayInventoryRequiresItsOwnNamespaceAndCompleteReads(t *testing.T) {
+	result, err := observeFixtureInNamespace(t, "scan records", testHistoricalRootReplayNamespace)
+	if err != nil || len(result.Bindings()) != 2 || len(result.scanRecords) != 3 {
+		t.Fatalf("the exact historical restore namespace inventory is incomplete: %v", err)
+	}
+	for _, failure := range []string{"namespace replaced", "full Secret response", "remote deletable API", "scan records from another service"} {
+		result, err := observeFixtureInNamespace(t, failure, testHistoricalRootReplayNamespace)
+		if err == nil || len(result.Bindings()) != 0 {
+			t.Fatalf("an incomplete historical restore namespace inventory was admitted: %s", failure)
+		}
+	}
+	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("an out-of-scope historical restore namespace started an API request")
+		return nil, errors.New("outside the historical restore invocation")
+	})}
+	endpoint := &url.URL{Scheme: "https", Host: "reviewed.invalid"}
+	for _, run := range []string{"", "01234567890", "../production", testPrometheusReplayNamespace, testHistoricalRootReplayNamespace} {
+		if _, err := ObserveHistoricalRootReplay(t.Context(), client, endpoint, run, "uid"); err == nil {
+			t.Fatal("a foreign historical restore invocation was accepted")
 		}
 	}
 }
@@ -560,6 +584,11 @@ func observeFixtureInNamespace(t *testing.T, failure, namespace string) (Invento
 		client.Transport = directAPIPeer{host: endpoint.Host, transport: client.Transport,
 			createScope: directCreateScope(corootPrometheusRecoveryScopePrefix + testAuditRun)}
 		result, err = ObserveCorootPrometheusReplay(ctx, &client, endpoint, testAuditRun, "namespace-uid")
+	case testHistoricalRootReplayNamespace:
+		client := *server.Client()
+		client.Transport = directAPIPeer{host: endpoint.Host, transport: client.Transport,
+			createScope: directCreateScope(historicalRootReplayScopePrefix + testAuditRun)}
+		result, err = ObserveHistoricalRootReplay(ctx, &client, endpoint, testAuditRun, "namespace-uid")
 	default:
 		result, err = Observe(ctx, server.Client(), endpoint, testNamespace, "namespace-uid")
 	}
