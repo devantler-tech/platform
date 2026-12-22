@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
@@ -13,13 +14,14 @@ import (
 const observedSettingsDir = "../../k8s/bases/infrastructure/stalwart/settings"
 
 // observedSettings are the singleton objects the Stalwart provider observes
-// (monorepo#5328). Each has the same value on every deployment, so its Setting
-// can be a plain manifest. The startup apply still writes them.
+// (monorepo#5328). The startup apply still writes them.
 var observedSettings = []string{
-	"DataRetention", "DkimReportSettings", "DmarcReportSettings", "DsnReportSettings",
-	"Imap", "MtaExtensions", "MtaOutboundStrategy", "Security",
-	"SieveSystemInterpreter", "SieveUserInterpreter", "SpamClassifier", "SpamPyzor",
-	"SpfReportSettings", "TlsReportSettings",
+	"Calendar", "DataRetention", "DkimReportSettings", "DmarcReportSettings",
+	"DsnReportSettings", "Encryption", "Http", "Imap", "MtaExtensions",
+	"MtaOutboundStrategy", "MtaStageAuth", "MtaStageData", "MtaStageEhlo",
+	"MtaStageMail", "MtaSts", "Security", "SenderAuth", "SieveSystemInterpreter",
+	"SieveUserInterpreter", "SpamClassifier", "SpamPyzor", "SpamSettings",
+	"SpfReportSettings", "SystemSettings", "TlsReportSettings",
 }
 
 type settingManifest struct {
@@ -38,6 +40,45 @@ type settingManifest struct {
 	} `json:"spec"`
 }
 
+// unobservedProperties are the properties the startup apply sets and a Setting
+// leaves out, because a manifest cannot hold them: an ID the server assigns, or
+// a value that depends on a private input.
+var unobservedProperties = map[string][]string{
+	"Http":           {"allowedEndpoints"},
+	"MtaStageData":   {"script"},
+	"SystemSettings": {"defaultCertificateId", "defaultDomainId"},
+}
+
+// observedDeployment is the production fixture with the flags the hetzner
+// overlay gives the startup apply, for a cluster whose ${domain} is the
+// fixture's.
+func observedDeployment(t *testing.T) inputs {
+	t.Helper()
+	const overlay = "../../k8s/providers/hetzner/infrastructure/stalwart/"
+	for path, flags := range map[string][]string{
+		"server/patches/name-mail-server.yaml":         {"--web-hostname=stalwart.${domain}", "--mta-sts-enforce"},
+		"server/patches/trust-mail-load-balancer.yaml": {"--mail-proxy-source="},
+		"server/patches/enable-native-oidc.yaml":       {"--oidc-issuer=https://dex.${domain}"},
+	} {
+		raw, err := os.ReadFile(filepath.Join(overlay, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, flag := range flags {
+			if !strings.Contains(string(raw), "value: "+flag) {
+				t.Errorf("%s no longer passes %s: update this fixture and the Settings", path, flag)
+			}
+		}
+	}
+	v := productionFixture()
+	v.RuntimeVersion = "1.2.1"
+	v.Hostname = "mail." + v.Domain
+	v.webHostname, v.webmailHostname = "stalwart."+v.Domain, "mail."+v.Domain
+	v.oidcIssuer, v.nativeOIDCInstalled = "https://dex."+v.Domain, true
+	v.enforceMTASTS = true
+	return v
+}
+
 // The provider's Settings and the startup apply declare the same values. A
 // Setting that differs would report drift the server does not have, and one
 // that may write could undo the startup apply.
@@ -46,7 +87,8 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ops := planObjects(t)
+	deployment := observedDeployment(t)
+	ops := planObjectsFor(t, deployment)
 	var seen []string
 	for _, path := range paths {
 		raw, err := os.ReadFile(path)
@@ -54,6 +96,8 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 			t.Fatal(err)
 		}
 		var manifest settingManifest
+		// Flux fills in ${domain} on the cluster.
+		raw = []byte(strings.ReplaceAll(string(raw), "${domain}", deployment.Domain))
 		if err := yaml.Unmarshal(raw, &manifest); err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
@@ -73,6 +117,12 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 		if !ok || op.Type != "update" {
 			t.Errorf("%s: the startup apply does not update %s", path, object)
 			continue
+		}
+		for _, property := range unobservedProperties[object] {
+			if _, ok := op.Value[property]; !ok {
+				t.Errorf("%s: the startup apply no longer sets %s", path, property)
+			}
+			delete(op.Value, property)
 		}
 		want, err := yaml.Marshal(op.Value)
 		if err != nil {
