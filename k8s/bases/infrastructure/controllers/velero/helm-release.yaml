@@ -279,7 +279,7 @@ spec:
       # the pod template with the ConfigMap so Helm owns the rollout. A separate
       # reload can leave an intermediate pod terminating during the upgrade.
       podLabels:
-        platform.devantler.tech/node-agent-config-generation: config-cb31fa4e793f9317
+        platform.devantler.tech/node-agent-config-generation: config-f25abc9f0e9090f1
       # C-0211 non-privilege fields for the node-agent DaemonSet's STORED
       # template (#3522). Kyverno's add-baseline-context-optin-* rules supply
       # these at admission, but Kubescape scores the stored spec, so the
