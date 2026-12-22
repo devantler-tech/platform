@@ -40,7 +40,10 @@ data:
     model lane may review it: a cross-lane review, under the monorepo's
     review-lanes guide. Your lane is `claude` on a Claude model and `openai` on
     an OpenAI model. Review only a pull request the other lane wrote, never one
-    with a commit from your own lane, and never when you cannot tell. Build the
+    with a commit from your own lane, and never when you cannot tell. The `openai`
+    lane may also review a Dependabot or Renovate draft that the `claude` lane
+    adapted, but only when every condition the guide sets for an adapted
+    dependency draft holds. Build the
     payload with `.claude/scripts/local-review-payload.sh` and
     `--cross-lane <author lane> <reviewer lane>`, and post it unchanged to
     `POST /repos/devantler-tech/<repo>/pulls/<number>/reviews` on the same
