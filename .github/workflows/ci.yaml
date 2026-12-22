@@ -27,6 +27,11 @@ jobs:
           # A speculative merge group's base may not yet be readable by SHA.
           fetch-depth: 2
           persist-credentials: false
+      - name: Check that the witnessed merge group still exists
+        if: github.event_name == 'merge_group'
+        env:
+          QUEUE_RECEIPT: ${{ needs.changes.outputs.queue_receipt }}
+        run: bash .github/scripts/refuse-replaced-validation.sh
       - name: 🪞 Route Docker Hub pulls through the hosted registry cache
         # Docker Hub refuses some anonymous pulls from shared runner IPs (#7900).
         # The daemon tries Google's Docker Hub cache first and falls back to
@@ -279,6 +284,8 @@ jobs:
               - 'tests/production-policy-failure-actions.json'
               - '.github/scripts/setup-ksail.sh'
               - '.github/scripts/kyverno-version.sh'
+              - '.github/scripts/refuse-replaced-validation.sh'
+              - 'scripts/tests/test-refuse-replaced-validation.sh'
               - 'scripts/tests/test-webapp-container-security.sh'
               - 'scripts/validate-webapp-inputs.sh'
               - 'scripts/validate-webapp-inputs/**'
@@ -1080,6 +1087,11 @@ jobs:
         run: |
           shellcheck scripts/tests/test-policy-ci-job.sh
           bash scripts/tests/test-policy-ci-job.sh
+
+      - name: 🧾 Validate replaced merge-group refusal
+        run: |
+          shellcheck .github/scripts/refuse-replaced-validation.sh scripts/tests/test-refuse-replaced-validation.sh
+          bash scripts/tests/test-refuse-replaced-validation.sh
 
       - name: 🧩 Validate compiler-job result boundary
         run: |
@@ -3998,6 +4010,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Check that the witnessed merge group still exists
+        env:
+          QUEUE_RECEIPT: ${{ needs.changes.outputs.queue_receipt }}
+        run: bash .github/scripts/refuse-replaced-validation.sh
 
       - name: ⚖️ Read Kyverno CLI version for WebApp admission
         id: webapp-kyverno-version
