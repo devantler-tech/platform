@@ -53,8 +53,6 @@ require (
 	k8s.io/component-helpers v0.37.3
 )
 
-require k8s.io/api v0.37.3
-
 require (
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.3
 	github.com/aws/aws-sdk-go-v2/service/sesv2 v1.80.0
