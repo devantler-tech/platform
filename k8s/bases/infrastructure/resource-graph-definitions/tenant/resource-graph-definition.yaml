@@ -144,6 +144,10 @@ spec:
         kind: Namespace
         metadata:
           name: "${schema.metadata.name == schema.spec.name + '-dev' ? schema.metadata.name : schema.spec.name}"
+          annotations:
+            # The operator practice database lives here. Preserve the Namespace
+            # when its separate workload preview Tenant is removed.
+            kro.run/deletion-policy: "${schema.metadata.name == 'business-site-dev' && schema.spec.name == 'business-site' ? 'Orphaned' : 'Delete'}"
           labels:
             app.kubernetes.io/managed-by: kro
             pod-security.kubernetes.io/enforce: restricted

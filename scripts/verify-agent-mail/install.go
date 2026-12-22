@@ -27,6 +27,10 @@ type agentPasswordStore struct {
 // Derive a password verifier for this rotation only. The rotation ID supplies
 // the fresh random salt, while the verifier travels in the private handoff.
 func predecessorFingerprint(rotation, password string) (string, error) {
+	return rotationCredentialFingerprint(rotation, password, "")
+}
+
+func rotationCredentialFingerprint(rotation, password, purpose string) (string, error) {
 	if !rotationIDPattern.MatchString(rotation) {
 		return "", errors.New("invalid rotation")
 	}
@@ -34,6 +38,7 @@ func predecessorFingerprint(rotation, password string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	salt = append(salt, purpose...)
 	const iterations = 600_000
 	proof, err := pbkdf2.Key(sha256.New, password, salt, iterations, sha256.Size)
 	if err != nil {

@@ -18,6 +18,7 @@ server. [Mail access policies](access/)
 | [Encrypted storage](encrypted-storage) | Encrypted storage classes and claims |
 | [Access](access) | OpenBao grants for aliases, drift checks, and encrypted storage |
 | [Drift check](drift-check) | Management access and scheduled configuration verification |
+| [Settings](settings) | Settings the Crossplane provider observes, read-only |
 | [Dex relay](dex-relay) | Optional private path to the configured issuer |
 
 [Bulwark webmail](../../../providers/hetzner/apps/bulwark) has its own deployment.

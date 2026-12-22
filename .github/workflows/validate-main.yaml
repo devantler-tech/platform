@@ -417,7 +417,7 @@ jobs:
         if: >-
           !cancelled() &&
           steps.normalize-sarif.outputs.sarif == 'ready'
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/kubescape.sarif
           # MUST match ci.yaml's category: Code Scanning dedupes and closes per
@@ -553,7 +553,7 @@ jobs:
     name: 🧭 Observe Production Convergence
     needs: [await-idle-merge-queue]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.await-idle-merge-queue.outputs.observe == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     concurrency:
       group: prod-deploy
       cancel-in-progress: false

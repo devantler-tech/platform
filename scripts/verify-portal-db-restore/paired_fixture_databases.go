@@ -26,12 +26,15 @@ func (k client) planPairedFixtureDatabases(run, image string, hold pairedFixture
 	if !k.pairedFixtureHoldActive(run, namespace, hold) || k.ctx.Err() != nil {
 		return nil, errRefused
 	}
-	items := []object{
-		pairedFixtureDatabaseConnectivity(run, namespace),
+	items := append([]object{pairedFixtureDatabaseConnectivity(run, namespace)}, pairedFixtureDatabases(run, namespace, image)...)
+	return object{"apiVersion": "v1", "kind": "List", "items": items}, nil
+}
+
+func pairedFixtureDatabases(run, namespace, image string) []object {
+	return []object{
 		pairedFixtureDatabase(run, namespace, image, "portal-restore", databaseName, databaseOwner),
 		pairedFixtureDatabase(run, namespace, image, "identity-restore", "zitadel", "zitadel"),
 	}
-	return object{"apiVersion": "v1", "kind": "List", "items": items}, nil
 }
 
 func pairedFixtureDatabaseConnectivity(run, namespace string) object {

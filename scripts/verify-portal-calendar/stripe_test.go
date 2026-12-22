@@ -20,7 +20,7 @@ func TestCompanyStripeProbeProjectsOnlyTheTwoTestInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertFixtureJob(t, resources[0], provider, name, "business-site-company-stripe-test-verifier")
+	assertFixtureJob(t, resources[0], provider, provider, name, "business-site-company-stripe-test-verifier")
 	projection := resources[1].Object
 	store, _, _ := unstructured.NestedString(projection, "spec", "secretStoreRef", "name")
 	refresh, _, _ := unstructured.NestedString(projection, "spec", "refreshPolicy")

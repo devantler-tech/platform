@@ -118,15 +118,21 @@ one_jwt() {
 method="$(one_jwt AuthBackend oidc)"
 role="$(one_jwt AuthBackendRole admin)"
 
-# These two are the only sign-in objects in the jwt group, and the admin role
-# is the only object that hands out `vault-admin`.
+# Allow the two human sign-in objects and the dedicated Flux workload mount and
+# role. The human admin role is still the sole issuer of `vault-admin`.
 jq -e -s '
-  ([.[] | select(.apiVersion | startswith("jwt.vault.m.upbound.io/"))] | length) == 2 and
+  ([.[] | select(.apiVersion | startswith("jwt.vault.m.upbound.io/")) |
+    .kind + "/" + .metadata.namespace + "/" + .metadata.name] | sort) == [
+      "AuthBackend/openbao/flux-sops",
+      "AuthBackend/openbao/oidc",
+      "AuthBackendRole/openbao/admin",
+      "AuthBackendRole/openbao/flux-system-flux-sops-canary"
+    ] and
   ([.[] | select([.spec.forProvider.tokenPolicies[]?, .spec.initProvider.tokenPolicies[]?] | index("vault-admin"))]
-    | map(.kind + "/" + .metadata.name)) == ["AuthBackendRole/admin"]
+    | map(.kind + "/" + .metadata.namespace + "/" + .metadata.name)) == ["AuthBackendRole/openbao/admin"]
 ' < <(printf '%s\n---\n%s\n---\n%s\n---\n%s\n---\n%s\n---\n%s\n' "${apps}" "${tenants}" "${provider}" "${mail}" "${broker}" "${replacement}" |
   yq eval -o=json -I=0 '.' -) >/dev/null ||
-  fail 'only the oidc method and its admin role may sign anyone in as vault-admin'
+  fail 'JWT sign-in must use the approved inventory, with vault-admin reserved for the human admin role'
 
 # Each object's spec is pinned as an exact set, down to every field of
 # forProvider, so a field this contract does not name fails it rather than

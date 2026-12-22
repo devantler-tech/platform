@@ -1,5 +1,20 @@
 # DR restore drill
 
+## Stage rebuild preflight
+
+Dispatch **Stage Rebuild Preflight** from protected `main` to verify R2
+access. It obtains a short-lived R2 credential through GitHub workload identity
+and uses it to read the rehearsal prefix.
+
+Dispatch **Stage Infrastructure Rehearsal** once the Stage project inventory is
+clear. The workflow provisions one Talos control plane and three workers in the Stage
+environment. It installs the pinned Flux and storage controllers and verifies
+that each worker has a distinct, schedulable encrypted Longhorn V2 disk.
+The `stage-infrastructure` artifact records the source commit, cluster identity,
+and storage result after the workflow verifies that the Stage project is empty
+again. The application restore requires separate Stalwart, Umami, and WAL
+evidence.
+
 ## Dedicated Wedding credential bootstrap proof
 
 Dispatch **Verify Wedding Backup Bootstrap** from `main` with
@@ -257,6 +272,14 @@ bucket name. Confirm in the storage provider's inventory that the control
 bucket exists, is in the same EU account, is separate from the rehearsal
 journal, and is approved for the probe. Record its name as `controlBucket`
 in the private rehearsal custody before dispatch.
+
+Before creating the fixture namespace, the protected workflow checks that the
+eligible baseline workers have room for both database pods. It uses their CPU
+and memory requests and available pod slots. A refusal marked
+`capacity-insufficient` means the current snapshot has fewer than two slots.
+`capacity-evidence` means the workflow could not verify the snapshot. Repeat
+the protected run once worker capacity or access has recovered. Kubernetes
+still checks placement and volume binding when the fixture starts.
 
 An authorized operator or agent can run
 `bash scripts/dispatch-portal-removal-rehearsal.sh --run <request-id> <release-version> <release-source>`.

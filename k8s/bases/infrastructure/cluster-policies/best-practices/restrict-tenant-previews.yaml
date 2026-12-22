@@ -51,5 +51,9 @@ spec:
     - expression: >-
         !variables.preview || request.operation != 'CREATE' ||
         !dyn(resource.List('v1', 'namespaces', '',
-          {'kubernetes.io/metadata.name': object.metadata.name}).items).exists(n, n.metadata.name == object.metadata.name)
-      message: A preview Tenant cannot adopt an existing namespace.
+          {'kubernetes.io/metadata.name': object.metadata.name}).items).exists(n,
+            n.metadata.name == object.metadata.name &&
+            (n.metadata.?labels[?'platform.devantler.tech/purpose'].orValue('') != 'business-site-practice' ||
+             n.metadata.?labels[?'pod-security.kubernetes.io/enforce'].orValue('') != 'restricted' ||
+             n.metadata.?annotations[?'kustomize.toolkit.fluxcd.io/prune'].orValue('') != 'disabled'))
+      message: A preview Tenant can reuse only the retained restricted practice namespace.
