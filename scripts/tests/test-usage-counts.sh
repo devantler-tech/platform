@@ -56,7 +56,7 @@ check() {
     elif one("NetworkPolicy").spec != {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]} then "the namespace is not closed by default"
     elif ($route.rules | length) != 1 or $route.rules[0].matches != [{"method": "POST", "path": {"type": "Exact", "value": "/v1/metrics"}}]
       then "the route publishes more than one path"
-    elif ($route.rules[0].filters[0].requestHeaderModifier.remove | contains(["X-Forwarded-For", "User-Agent", "Cookie"]) | not)
+    elif (["CF-Connecting-IP", "CF-Connecting-IPv6", "CF-IPCountry", "Cookie", "Forwarded", "True-Client-IP", "User-Agent", "X-Envoy-External-Address", "X-Forwarded-For", "X-Real-Ip"] - $route.rules[0].filters[0].requestHeaderModifier.remove) != []
       then "the collector sees who sent a count"
     else empty end' "$1"
 }
@@ -74,7 +74,7 @@ refuses() {
 refuses 'a way out' 'map(if .kind == "CiliumNetworkPolicy" then .spec.egress = [{"toEntities": ["world"]}] else . end)'
 refuses 'another reader' 'map(if .kind == "CiliumNetworkPolicy" then .spec.ingress[1].fromEndpoints = [{}] else . end)'
 refuses 'another path' 'map(if .kind == "HTTPRoute" then .spec.rules[0].matches[0].path.type = "PathPrefix" else . end)'
-refuses 'sender addresses' 'map(if .kind == "HTTPRoute" then .spec.rules[0].filters[0].requestHeaderModifier.remove -= ["X-Forwarded-For"] else . end)'
+refuses 'sender addresses' 'map(if .kind == "HTTPRoute" then .spec.rules[0].filters[0].requestHeaderModifier.remove -= ["CF-Connecting-IP"] else . end)'
 refuses 'an unpinned image' 'map(if .kind == "Deployment" then .spec.template.spec.containers[0].image |= sub("@.*"; "") else . end)'
 refuses 'Flux substitution' 'map(if .kind == "ConfigMap" then del(.metadata.annotations) else . end)'
 
@@ -113,11 +113,13 @@ curl --silent --fail --max-time 2 --output /dev/null "${read_url}" || {
   fail 'the collector did not start'
 }
 
-# Counted: one with free text everywhere, which comes first because the first description is the one
-# shown; two hundred plain ones, many at the same moment; one failure; and four with additions.
+# Counted: one with free text everywhere and a clock far ahead, which comes first because the first
+# description is the one shown and the first clock is the one that could block later counts; two hundred
+# plain ones, many at the same moment; one failure; and two with additions.
 send 200 . '.resourceMetrics[0] |= (.schemaUrl = "http://leaked" | .scopeMetrics[0] |= (.schemaUrl = "http://leaked" |
   .scope = {name: "leaked", version: "leaked", attributes: [{key: "x", value: {stringValue: "leaked"}}]} |
-  .metrics[0].unit = "leaked" | .metrics[0].description = "leaked"))'
+  .metrics[0].unit = "leaked" | .metrics[0].description = "leaked" |
+  .metrics[0].sum.dataPoints[0] |= (.startTimeUnixNano = "8999999999999999999" | .timeUnixNano = "9000000000000000000")))'
 # Read at once: a later count would replace the description.
 sleep 3
 curl --silent --fail --max-time 5 "${read_url}" >"${work}/first"
@@ -130,12 +132,12 @@ for _ in $(seq 1 20); do
 done
 for pid in "${pids[@]}"; do wait "${pid}" || fail 'a plain count was refused'; done
 send 200 '.outcome = "error" | .error_class = "cluster"'
-send 200 '.path = "/home/jane/leaked"'
 send 200 . '.resourceMetrics[0].resource.attributes = [{key: "host.name", value: {stringValue: "leaked"}}]'
 send 200 . "${point}.exemplars = [{asInt: \"1\", timeUnixNano: \"5\", filteredAttributes: [{key: \"k\", value: {stringValue: \"leaked\"}}]}]"
-send 200 . "${point} |= (.timeUnixNano = \"9000000000000000000\" | .startTimeUnixNano = \"8999999999999999999\")"
 
 # Dropped: the sender still sees 200, so that KSail never waits or retries.
+send 200 '.path = "/home/jane/leaked"'
+send 200 . "${point}.attributes += [{key: \"os\", value: {stringValue: \"leaked\"}}]"
 for key in schema version os arch interface operation distribution provider gitops experimental outcome error_class duration; do
   send 200 ".${key} = \"Leaked value\""
   send 200 "del(.${key})"
@@ -155,7 +157,7 @@ grep -v '^#' "${work}/answer" | sort >"${work}/metrics"
 labels() { printf 'ksail_operations_total{arch="amd64",distribution="talos",duration="1-5m",error_class="%s",experimental="false",gitops="flux",interface="cli",operation="cluster.create",os="linux",outcome="%s",provider="docker",schema="1",version="7.219.17"} %s\n' "$@"; }
 {
   labels cluster error 1
-  labels none ok 205
+  labels none ok 203
 } | sort >"${work}/want"
 diff "${work}/want" "${work}/metrics" >&2 || fail 'the totals are not exactly the valid counts'
 if grep -qi leaked "${work}/answer"; then fail 'free text from a sender came out'; fi
@@ -167,4 +169,4 @@ if grep -q $'\terror\t' "${work}/log"; then
 fi
 
 completed=1
-printf 'PASS: usage counts: 206 valid counts kept, 33 changed ones dropped, no free text came out\n'
+printf 'PASS: usage counts: 204 valid counts kept, 35 changed ones dropped, no free text came out\n'

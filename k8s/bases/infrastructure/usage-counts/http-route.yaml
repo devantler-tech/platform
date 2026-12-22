@@ -24,8 +24,13 @@ spec:
           requestHeaderModifier:
             remove:
               - Authorization
+              - CF-Connecting-IP
+              - CF-Connecting-IPv6
+              - CF-IPCountry
               - Cookie
               - Forwarded
+              - True-Client-IP
+              - X-Envoy-External-Address
               - X-Forwarded-For
               - X-Real-Ip
               - User-Agent

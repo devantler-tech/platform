@@ -1,19 +1,24 @@
-# Anyone can send to this address, so nothing in a request is trusted. A count is kept only when every
-# value is on the lists of devantler-tech/ksail ADR 0012. Every other text a sender can add is removed.
+# Anyone can send to this address, so nothing in a request is trusted. A count is kept only when it has
+# exactly the values of devantler-tech/ksail ADR 0012, each from its list. Only the command name is
+# checked by its form (lowercase words), because the list grows. Every other text is removed.
 #
 # The order matters:
 #   filter               drops everything but one finished command with allowed values
 #   batch                orders the counts, so that none is lost. Its successor is not stable yet
-#   transform            sets this server's time and clears the remaining free text
+#   transform            sets this server's clock and clears the remaining free text
 #   delta_to_cumulative  adds the counts up. The limit stops a sender from creating endless series
 #
 # Each copy keeps its totals in memory. Read them with this query, never with increase(): that skips
 # the first count of every new series, and shows a command that ran once as never used.
 #
 #   sum by (operation) (
-#     last_over_time(ksail_operations_total[7d]) -
-#     (last_over_time(ksail_operations_total[1h] offset 7d) or last_over_time(ksail_operations_total[7d]) * 0)
+#     last_over_time(ksail_operations_total[7d]) - (
+#       (last_over_time(ksail_operations_total[1h] offset 7d) <= last_over_time(ksail_operations_total[7d]))
+#       or last_over_time(ksail_operations_total[7d]) * 0
+#     )
 #   )
+#
+# The comparison starts from zero again after a restart.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -39,6 +44,8 @@ data:
           - metric.type == METRIC_DATA_TYPE_SUM and metric.aggregation_temporality != AGGREGATION_TEMPORALITY_DELTA
           - metric.type == METRIC_DATA_TYPE_SUM and metric.is_monotonic != true
           - datapoint.value_int != 1
+          # Also refuses a value that is sent twice: the checks below see only the first.
+          - Len(datapoint.attributes) != 13
           - datapoint.attributes["schema"] != "1"
           - not IsMatch(datapoint.attributes["version"], "^[0-9]{1,5}[.][0-9]{1,5}[.][0-9]{1,5}$")
           - not IsMatch(datapoint.attributes["os"], "^(darwin|linux|windows|other)$")
@@ -57,6 +64,8 @@ data:
       transform:
         error_mode: propagate
         metric_statements:
+          # Counts that start before the latest one are dropped, so a sender's clock must not matter.
+          - set(datapoint.start_time, Now())
           - set(datapoint.time, Now())
           - keep_keys(resource.attributes, [])
           - set(resource.schema_url, "")
