@@ -38,7 +38,7 @@ func TestClaimIsNamespaceBoundAndPreservesForeignAnnotations(t *testing.T) {
 		t.Fatal("foreign annotation lost")
 	}
 	var j journal
-	if json.Unmarshal([]byte(a[journalKey]), &j) != nil || j.NamespaceUID != "ns-1" || j.HRUID != "hr-1" || j.ESOUID != "eso-1" || j.Phase != "fenced" {
+	if json.Unmarshal([]byte(a[journalKey]), &j) != nil || j.NamespaceUID != "ns-1" || j.HelmReleaseUID != "hr-1" || j.ExternalSecretUID != "eso-1" || j.Phase != "fenced" {
 		t.Fatal("identity missing")
 	}
 }

@@ -919,15 +919,6 @@ spec:
               # Crossplane Policy now (providers/hetzner/apps/openbao/,
               # monorepo#5328).
 
-              # The one-time mailbox history copy was removed from the platform
-              # (#5481); drop its role and the read policy only that role held.
-              # Deleting an absent one succeeds, so re-runs are no-ops, and a
-              # restored snapshot cannot bring the grant back. No workload can
-              # read the two sign-ins it used; they stay in OpenBao until the
-              # maintainer deletes them.
-              bao delete auth/kubernetes/role/email-history-import
-              bao policy delete infra-icloud-readonly
-
               # Retire the separate portal preview (#7511). Soft deletion
               # leaves the retired credential version recoverable in KV v2.
               bao delete auth/kubernetes/role/business-site-preview-dex
@@ -994,13 +985,7 @@ spec:
               path "secret/data/infrastructure/backup/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/data/infrastructure/dns/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/data/infrastructure/oidc/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/infrastructure/git/*" {
                 capabilities = ["create", "update", "read"]
               }
               # Velero's repository password, seeded once by a create-only
@@ -1073,13 +1058,7 @@ spec:
               path "secret/metadata/infrastructure/backup/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/metadata/infrastructure/dns/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/metadata/infrastructure/oidc/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/infrastructure/git/*" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/infrastructure/velero/repository" {
@@ -1148,7 +1127,8 @@ spec:
               # policy that has moved out of this Job, by name, under both API
               # paths, each Kubernetes sign-in role that has moved, by name,
               # the Database secrets engine: its mount (and the mount's tune
-              # path), its connection and its static roles, each by path, and
+              # path), its connection and its static roles, each by path,
+              # the Flux SOPS trial's isolated Transit mount and canary key, and
               # the maintainer's sign-in through Dex: the `oidc` method, its
               # config and its `admin` role.
               # It is not granted `database/static-creds/...`, so it cannot
@@ -1286,6 +1266,12 @@ spec:
               path "sys/policies/acl/business-site-smtp-seed" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/flux-sops-canary-decrypt" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/flux-sops-canary-decrypt" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/portal-stalwart-calendar-seed" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1295,6 +1281,9 @@ spec:
               path "sys/policy/email-agent-rotation-stage" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/email-agent-rotation-handoff-read" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/email-agent-rotation-promote" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1302,6 +1291,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/email-agent-rotation-stage" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/email-agent-rotation-handoff-read" {
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/email-agent-rotation-promote" {
@@ -1427,6 +1419,9 @@ spec:
               path "auth/kubernetes/role/email-agent-rotation-stage" {
                 capabilities = ["create", "read", "update"]
               }
+              path "auth/kubernetes/role/email-agent-rotation-handoff-read" {
+                capabilities = ["create", "read", "update"]
+              }
               path "auth/kubernetes/role/email-agent-rotation-promote" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1472,6 +1467,18 @@ spec:
               path "sys/mounts/database/tune" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/mounts/flux-sops" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/mounts/flux-sops/tune" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "flux-sops/keys/canary" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "flux-sops/keys/canary/config" {
+                capabilities = ["create", "read", "update"]
+              }
               path "database/config/umami-postgres" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1497,6 +1504,21 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/oidc/role/admin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/auth/flux-sops" {
+                capabilities = ["update", "sudo"]
+              }
+              path "sys/mounts/auth/flux-sops" {
+                capabilities = ["read"]
+              }
+              path "sys/mounts/auth/flux-sops/tune" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/flux-sops/config" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/flux-sops/role/flux-system_flux-sops-canary" {
                 capabilities = ["create", "read", "update"]
               }
               POLICY

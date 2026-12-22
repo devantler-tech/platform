@@ -33,23 +33,30 @@ agent_custody_login email-agent-rotation-promote
 stage=pending
 agent_custody_request GET "$pending" || fail
 [[ "$status" == 200 ]] || fail
-jq -cesS --slurpfile approved "$work/approval.json" '
-  def matches($pattern): type == "string" and test("\\A" + $pattern + "\\z");
-  select(length == 1) | first | .data |
-  select(.metadata.version == 1 and .metadata.destroyed == false and .metadata.deletion_time == "") |
-  .data | $approved[0] as $request |
-  select(keys == ["account","address","currentVersion","password","predecessor","recipientSha256","replacement","rotation"]
-    and .address == "agents@devantler.tech"
-    and .account == $request.account and .rotation == $request.rotation and .predecessor == $request.predecessor
-    and .recipientSha256 == $request.recipientSha256 and .currentVersion == $request.currentVersion
-    and (.replacement | matches("[a-z012379]{1,13}")) and .replacement != .predecessor
-    and (.password | matches("app_[A-Za-z0-9_-]{16,120}"))) |
-  $request + {pendingVersion:1, replacement:.replacement, replacementPassword:.password}
-' "$work/response.json" >"$work/expected.json" 2>/dev/null || fail
+agent_custody_read_pending
+jq -ce 'del(.address,.password) + {replacementPassword:.password}' \
+  "$work/verified-pending.json" >"$work/expected.json" 2>/dev/null || fail
 
 stage=host-receipt
 "$verifier" -verify-install-receipt "$work/expected.json" <"$work/receipt.json" >"$work/verdict" 2>/dev/null || fail
 [[ $(cat "$work/verdict") == AGENT_MAIL_RECEIPT=PASS ]] || fail
+
+stage=promotion
+jq -ce --slurpfile receipt "$work/receipt.json" '
+  . as $expected |
+  {options:{cas:$expected.currentVersion},
+   data: (del(.replacementPassword,.currentVersion)
+    + {address:"agents@devantler.tech",priorVersion:$expected.currentVersion,
+       password:$expected.replacementPassword,installReceipt:$receipt[0]})}
+' "$work/expected.json" >"$work/write.json" 2>/dev/null || fail
+
+matches_committed_promotion() {
+  jq -es --slurpfile written "$work/write.json" '
+    select(length == 1) | first | .data | $written[0] as $expected |
+    .metadata.version == ($expected.options.cas + 1) and .metadata.destroyed == false and .metadata.deletion_time == ""
+    and .data == $expected.data
+  ' "$work/response.json" >/dev/null 2>&1
+}
 
 stage='current-version'
 agent_custody_request GET "$current" || fail
@@ -58,6 +65,12 @@ case "$status" in
     [[ "$version" == 0 ]] || fail
     ;;
   200)
+    # A previous dispatch can stop after its write committed. Confirming the
+    # exact successor is read-only and still requires the approved host receipt.
+    if matches_committed_promotion; then
+      printf '%s\n' 'AGENT_MAIL_PROMOTION=PASS'
+      exit 0
+    fi
     jq -es --slurpfile approved "$work/approval.json" '
       select(length == 1) | first | .data | $approved[0] as $request |
       .metadata.version == $request.currentVersion and .metadata.version > 0
@@ -70,21 +83,10 @@ case "$status" in
 esac
 
 stage=promotion
-jq -ce --slurpfile receipt "$work/receipt.json" '
-  . as $expected |
-  {options:{cas:$expected.currentVersion},
-   data: (del(.replacementPassword,.currentVersion)
-    + {address:"agents@devantler.tech",priorVersion:$expected.currentVersion,
-       password:$expected.replacementPassword,installReceipt:$receipt[0]})}
-' "$work/expected.json" >"$work/write.json" 2>/dev/null || fail
 # Read the exact successor even when the response to the conditional write is lost.
 agent_custody_request POST "$current" --data-binary "@$work/write.json" || true
 stage=readback
 agent_custody_request GET "$current" || fail
 [[ "$status" == 200 ]] || fail
-jq -es --slurpfile written "$work/write.json" '
-  select(length == 1) | first | .data | $written[0] as $expected |
-  .metadata.version == ($expected.options.cas + 1) and .metadata.destroyed == false and .metadata.deletion_time == ""
-  and .data == $expected.data
-' "$work/response.json" >/dev/null 2>&1 || fail
+matches_committed_promotion || fail
 printf '%s\n' 'AGENT_MAIL_PROMOTION=PASS'

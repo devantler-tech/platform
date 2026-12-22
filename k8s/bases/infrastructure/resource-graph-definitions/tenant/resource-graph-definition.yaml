@@ -144,6 +144,10 @@ spec:
         kind: Namespace
         metadata:
           name: "${schema.metadata.name == schema.spec.name + '-dev' ? schema.metadata.name : schema.spec.name}"
+          annotations:
+            # The operator practice database lives here. Preserve the Namespace
+            # when its separate workload preview Tenant is removed.
+            kro.run/deletion-policy: "${schema.metadata.name == 'business-site-dev' && schema.spec.name == 'business-site' ? 'Orphaned' : 'Delete'}"
           labels:
             app.kubernetes.io/managed-by: kro
             pod-security.kubernetes.io/enforce: restricted
@@ -269,7 +273,12 @@ spec:
               defaultRequest:
                 cpu: ${schema.spec.limitRange.defaultRequestCPU}
                 memory: ${schema.spec.limitRange.defaultRequestMemory}
+    # A project can be registered before its first release. With its application
+    # off it gets no source: one without a release never becomes ready and reads
+    # as a production fault (#7926). A preview keeps its source.
     - id: ociRepository
+      includeWhen:
+        - ${schema.spec.source.reconcileApplication || schema.metadata.name == schema.spec.name + '-dev'}
       template:
         apiVersion: source.toolkit.fluxcd.io/v1
         kind: OCIRepository

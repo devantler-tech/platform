@@ -103,9 +103,28 @@ func TestStagingLayoutRequiresTheLargerEncryptedPartition(t *testing.T) {
 	}
 	rawPartition := valueObject(raw, "spec", "provisioning", "partitionSpec")
 	rawPartition["minSize"], rawPartition["maxSize"] = float64(144<<30), float64(144<<30)
-	valueObject(ephemeral, "spec", "provisioning", "partitionSpec")["maxSize"] = float64(152 << 30)
+	ephemeralPartition := valueObject(ephemeral, "spec", "provisioning", "partitionSpec")
+	ephemeralPartition["maxSize"] = float64(152 << 30)
 	if err := verifyStagingLayout(raw, ephemeral); err != nil {
 		t.Fatal(err)
+	}
+	if err := verifyStagingResetLayout(raw, ephemeral, true); err == nil {
+		t.Fatal("relative EPHEMERAL sizing accepted a reset beside the preserved raw partition")
+	}
+	ephemeralPartition["maxSize"] = float64(149 << 30)
+	delete(ephemeralPartition, "negativeMaxSize")
+	if err := verifyStagingResetLayout(raw, ephemeral, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyStagingLayout(raw, ephemeral); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyStagingResetLayout(raw, ephemeral, false); err == nil {
+		t.Fatal("absolute EPHEMERAL sizing accepted before the raw partition was reserved")
+	}
+	ephemeralPartition["maxSize"] = float64(150 << 30)
+	if err := verifyStagingLayout(raw, ephemeral); err == nil {
+		t.Fatal("unreviewed absolute EPHEMERAL sizing accepted")
 	}
 	if err := verifyDesiredLayout(raw, ephemeral); err == nil {
 		t.Fatal("staging layout accepted for a permanent worker")
