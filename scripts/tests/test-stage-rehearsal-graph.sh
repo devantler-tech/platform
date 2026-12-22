@@ -74,7 +74,10 @@ cat >>"$fixture/apps.yaml" <<'YAML'
     - {apiVersion: postgresql.cnpg.io/v1, kind: Cluster, name: umami-db, namespace: other}
     - {apiVersion: pkg.crossplane.io/v1, kind: Provider, name: production-only}
 YAML
-printf 'resources: [%s]\n' "$(IFS=,; echo "${fixture_stages[*]}")" >"$fixture/kustomization.yaml"
+printf 'resources: [%s]\n' "$(
+  IFS=,
+  echo "${fixture_stages[*]}"
+)" >"$fixture/kustomization.yaml"
 cat >"$scratch/resources/infrastructure/database.yaml" <<'YAML'
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
