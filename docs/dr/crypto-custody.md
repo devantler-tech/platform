@@ -273,9 +273,10 @@ key, the agents' and Crossplane's tokens are refused and GitHub's callers go on.
 
 AWS IAM retrieves public signing keys from the issuer's discovery endpoint.
 After recovery, confirm the endpoint publishes the recovered cluster's keys
-and check that the IAM workload identity readback reconciles. The AWS tenant
-uses its existing provider configuration while the readback exercises identity
-issuance and renewal.
+and check that the IAM and SES workload identity readbacks reconcile. The SES
+readbacks observe the existing company mail identity and its MAIL FROM settings
+through the SES provider. Verify both providers across session renewal before
+switching the AWS tenant's active provider configurations.
 
 A leaked signing key lets its holder mint service-account tokens, including
 ones the federation accepts, so it is the same cluster-rebuild event as a
