@@ -22,6 +22,8 @@
     {
       "filename": [
         ".cspell.json",
+        ".github/workflows/publish-inference-gateway.yaml",
+        ".mega-linter.yml",
         "scripts/**/Dockerfile",
         "scripts/prepare-paired-portal-restore-source.sh",
         "scripts/validate-eks-ci-role-policy/approved-surface-history.md",
@@ -30,11 +32,21 @@
       "words": ["distroless"]
     },
     {
-      "filename": [".cspell.json", "scripts/retire-arc-pool/**/*.go"],
+      "filename": [
+        ".cspell.json",
+        "scripts/retire-arc-pool/**/*.go",
+        "scripts/verify-portal-calendar/main_test.go"
+      ],
       "words": ["ARSUID", "ESOUID", "HRUID"]
     },
     {
-      "filename": [".cspell.json", "scripts/migrate-longhorn-v2/**/*.{go,sh}"],
+      "filename": [
+        ".cspell.json",
+        "scripts/migrate-longhorn-v2/**/*.{go,sh}",
+        "scripts/prepare-paired-portal-restore-source.sh",
+        "scripts/tests/test-umami-retention.sh",
+        "tests/testkube/runner-values.yaml"
+      ],
       "words": [
         "CEPUID",
         "PGCONNECT_TIMEOUT",
@@ -44,14 +56,20 @@
       ]
     },
     {
-      "filename": [".cspell.json", "**/*.sh", "**/*.shlib"],
+      "filename": [
+        "**/*.sh",
+        "**/*.shlib",
+        ".cspell.json",
+        "scripts/kagent-harness/lane-redact"
+      ],
       "words": ["Eeuo", "getline", "RSTART", "todateiso8601"]
     },
     {
       "filename": [
         ".cspell.json",
         ".github/workflows/publish-kyverno-*.yaml",
-        "scripts/prove-kyverno-cache-recovery/**/*.go"
+        "scripts/prove-kyverno-cache-recovery/**/*.go",
+        "scripts/tests/test-kyverno-background-hotfix.sh"
       ],
       "words": ["gpol", "ivpol"]
     },
