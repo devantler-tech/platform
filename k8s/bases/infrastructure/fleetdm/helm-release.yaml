@@ -112,6 +112,55 @@ spec:
                             mountPath: /var/run/mysqld
                           - name: tmp
                             mountPath: /tmp
+          - target:
+              kind: Deployment
+              name: fleetdm-valkey
+            patch: |
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: fleetdm-valkey
+              spec:
+                template:
+                  spec:
+                    initContainers:
+                      - name: fleetdm-valkey-init
+                        command: ["/bin/sh", "-ec"]
+                        args:
+                          - |
+                            if [ ! -s "$4" ]; then
+                              echo 'Missing Fleet Valkey active password' >&2
+                              exit 1
+                            fi
+                            "$1"
+                            [ -f "$2" ] || exit 0
+                            secondary_digest=$(cat "$2")
+                            case "$secondary_digest" in
+                              ''|*[!0-9a-f]*)
+                                echo 'Invalid Fleet Valkey secondary ACL digest' >&2
+                                exit 1
+                                ;;
+                            esac
+                            if [ "$(wc -c < "$2")" -ne 64 ]; then
+                              echo 'Invalid Fleet Valkey secondary ACL digest length' >&2
+                              exit 1
+                            fi
+                            acl="$3"
+                            if [ "$(wc -l < "$acl")" -ne 1 ] || ! grep -Eq '^user default on #[0-9a-f]{64} ' "$acl"; then
+                              echo 'Unexpected Fleet Valkey ACL from chart init' >&2
+                              exit 1
+                            fi
+                            umask 077
+                            next_acl=$(mktemp "$acl.XXXXXX")
+                            trap 'rm -f "$next_acl"' 0
+                            printf '%s #%s\n' "$(cat "$acl")" "$secondary_digest" > "$next_acl"
+                            chmod 0400 "$next_acl"
+                            mv -f "$next_acl" "$acl"
+                          - fleet-valkey-init
+                          - /scripts/init.sh
+                          - /valkey-users-secret/redis-secondary-password-sha256
+                          - /etc/valkey/users.acl
+                          - /valkey-users-secret/redis-password
   values:
     hostName: fleetdm.${domain}
     replicas: 1
@@ -157,7 +206,8 @@ spec:
     valkey:
       auth:
         enabled: true
-        usersExistingSecret: redis
+        # Fleet still receives just the active password in its existing redis Secret.
+        usersExistingSecret: redis-acl
         aclUsers:
           default:
             permissions: "~* &* +@all"
