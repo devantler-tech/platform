@@ -10,6 +10,8 @@ fi
 
 phase="$1"
 snapshot="$2"
+readonly testkube_id='testkube_testkube_helm.toolkit.fluxcd.io_HelmRelease'
+readonly testkube_rollback_owner=infrastructure-operations
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
@@ -381,6 +383,7 @@ case "${3:-agents}" in
 esac
 
 for cohort in "${cohorts[@]}"; do
+  rollback_owner=''
   case "${cohort}" in
     kagent-crds)
       source=k8s/bases/infrastructure/controllers/kagent
@@ -411,6 +414,11 @@ for cohort in "${cohorts[@]}"; do
       source=k8s/providers/hetzner/infrastructure/testkube/runtime
       stage=infrastructure-services
       previous_owner=apps
+      # The deploy action verifies this checkout against signed main before
+      # supplying the recovery source to the handoff checks.
+      if [[ "${RECOVERY_SOURCE_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+        rollback_owner="${testkube_rollback_owner}"
+      fi
       ;;
   esac
   if [[ "${phase}" == after-reconcile && "${cohort}" != substrate-crds ]]; then
@@ -427,6 +435,34 @@ for cohort in "${cohorts[@]}"; do
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" \
       --for="jsonpath={.status.lastAppliedRevision}=${revision}" --timeout=5m
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" --for=condition=Ready --timeout=5m
+    # A retried recovery can already see the restored owner label, so every
+    # signed recovery needs proof from Operations, whatever the snapshot shows.
+    if [[ -z "${rollback_owner}" && "${cohort}" == testkube && -s "${snapshot}" ]] &&
+      awk -F '\t' -v owner="${testkube_rollback_owner}" '
+        $1 ~ /^helm\.toolkit\.fluxcd\.io\// && $2 == "HelmRelease" && $3 == "testkube/testkube" && $5 == owner {found=1}
+        END {exit !found}
+      ' "${snapshot}"; then
+      printf 'The Testkube rollback requires a verified recovery source\n' >&2
+      exit 1
+    fi
+    if [[ -n "${rollback_owner}" ]]; then
+      # Operations can still be assessing its independent health checks.
+      # Attempting the restored revision proves that its earlier apply has ended,
+      # and the inventory then shows whether it still holds Testkube.
+      deadline=$((SECONDS + 1200))
+      until kubectl --context admin@prod --request-timeout=10s -n flux-system get "kustomization/${rollback_owner}" -o json |
+        jq -e --arg owner "${rollback_owner}" --arg id "${testkube_id}" --arg revision "${revision}" '
+          .metadata.name == $owner and .metadata.deletionTimestamp == null and
+          .status.lastAttemptedRevision == $revision and
+          (.status.inventory.entries | type == "array") and all(.status.inventory.entries[]; .id != $id)
+        ' >/dev/null; do
+        if ((SECONDS >= deadline)); then
+          printf 'Infrastructure operations did not relinquish Testkube on rollback\n' >&2
+          exit 1
+        fi
+        sleep 5
+      done
+    fi
     kubectl --context admin@prod --request-timeout=10s -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io -o json |
       jq -er --arg revision "${revision}" --arg stage "${stage}" --arg previous "${previous_owner}" '
         def settled($name):
@@ -517,6 +553,10 @@ for cohort in "${cohorts[@]}"; do
       printf 'Missing live identity for %s %s/%s\n' "${kind}" "${namespace}" "${name}" >&2
       exit 1
     fi
+    permitted_previous="${previous_owner}"
+    if [[ -n "${rollback_owner}" && "${inventory_id}" == "${testkube_id}" && "${owner}" == "${rollback_owner}" ]]; then
+      permitted_previous="${rollback_owner}"
+    fi
     if [[ "${phase}" == before-publish && "${copied_sign_in}" == true &&
       "${owner_namespace}" == '<no value>' && "${owner}" == '<no value>' ]]; then
       if ! verify_first_codex_sign_in_adoption "${uid}"; then
@@ -525,7 +565,7 @@ for cohort in "${cohorts[@]}"; do
       fi
     elif [[ "${owner_namespace}" != flux-system ||
       ("${owner}" != "${stage}" && ("${phase}" != before-publish ||
-      "${owner}" != "${previous_owner}")) ]]; then
+      "${owner}" != "${permitted_previous}")) ]]; then
       printf 'Unexpected Flux owner for %s %s/%s during %s\n' "${kind}" "${namespace}" "${name}" "${phase}" >&2
       exit 1
     fi
@@ -558,7 +598,7 @@ for cohort in "${cohorts[@]}"; do
         exit 1
       fi
     fi
-    printf '%s\t%s\t%s\t%s\n' "${version}" "${kind}" "${namespace}/${name}" "${uid}" >>"${work}/uids"
+    printf '%s\t%s\t%s\t%s\t%s\n' "${version}" "${kind}" "${namespace}/${name}" "${uid}" "${owner}" >>"${work}/uids"
   done
 done
 
