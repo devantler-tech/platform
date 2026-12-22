@@ -693,6 +693,7 @@ jobs:
               - 'scripts/tests/test-github-broker-gate.sh'
               - 'scripts/tests/github-broker-gate.reviewed.json'
               - 'scripts/tests/test-oidc-issuer.sh'
+              - 'scripts/tests/test-usage-counts.sh'
               - 'talos/**'
               - 'scripts/select-velero-rebuild-backups.jq'
               - 'scripts/tests/test-velero-data-mover-resources.sh'
@@ -3649,6 +3650,13 @@ jobs:
         run: |
           shellcheck scripts/tests/test-oidc-issuer.sh
           bash scripts/tests/test-oidc-issuer.sh
+
+      - name: 📊 Validate the anonymous usage counts
+        # Runs the collector's own image and configuration: valid counts are kept once, changed
+        # ones are dropped, and no free text from a sender comes out.
+        run: |
+          shellcheck scripts/tests/test-usage-counts.sh
+          bash scripts/tests/test-usage-counts.sh
 
   validate-manifest-regressions:
     name: 🧪 Validate Independent Manifest Regressions (${{ matrix.suite }})
