@@ -1,0 +1,15 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: agent-mail-rotation-isolated
+  namespace: private-mail
+spec:
+  endpointSelector:
+    matchLabels:
+      platform.devantler.tech/agent-mail-rotation-job: "true"
+  ingressDeny:
+    - fromEntities:
+        - all
+  egressDeny:
+    - toEntities:
+        - all

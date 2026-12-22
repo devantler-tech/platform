@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -447,33 +446,21 @@ func TestAbsentExceptionsFlagFiltersNothing(t *testing.T) {
 // End-to-end through the real CLI surface: the same input reports a finding
 // without -exceptions and reports nothing with it.
 func TestExceptionsFlagChangesTheReportEndToEnd(t *testing.T) {
-	dir := t.TempDir()
-	posture := filepath.Join(dir, "posture.json")
-	writeBare(t, posture, postureDoc("app", "Deployment", "api", map[string]string{"C-0036": "failed"}))
+	with, without := runReportsWithAndWithoutExceptions(t,
+		exceptionsDoc(policyDoc("admission-controllers", []string{"C-0036"}, `{"kind":".*"}`)),
+		postureDoc("app", "Deployment", "api", map[string]string{"C-0036": "failed"}),
+	)
 
-	exceptions := filepath.Join(dir, "exceptions.json")
-	writeRaw(t, exceptions, exceptionsDoc(policyDoc("admission-controllers", []string{"C-0036"}, `{"kind":".*"}`)))
-
-	var without bytes.Buffer
-	if err := run([]string{"-posture", posture}, &without); err != nil {
-		t.Fatalf("without exceptions: %v", err)
+	if !strings.Contains(without, "C-0036") {
+		t.Fatalf("guard: the baseline must report the control, got %q", without)
 	}
 
-	if !strings.Contains(without.String(), "C-0036") {
-		t.Fatalf("guard: the baseline must report the control, got %q", without.String())
+	if strings.Contains(with, "C-0036") {
+		t.Errorf("the accepted control must not be reported, got %q", with)
 	}
 
-	var with bytes.Buffer
-	if err := run([]string{"-posture", posture, "-exceptions", exceptions}, &with); err != nil {
-		t.Fatalf("with exceptions: %v", err)
-	}
-
-	if strings.Contains(with.String(), "C-0036") {
-		t.Errorf("the accepted control must not be reported, got %q", with.String())
-	}
-
-	if !strings.Contains(with.String(), "nothing to file") {
-		t.Errorf("want an explicit empty report, got %q", with.String())
+	if !strings.Contains(with, "nothing to file") {
+		t.Errorf("want an explicit empty report, got %q", with)
 	}
 }
 

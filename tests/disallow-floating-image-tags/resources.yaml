@@ -298,3 +298,19 @@ spec:
       containers:
         - name: example
           image: nginx:stable
+---
+apiVersion: v1
+kind: ReplicationController
+metadata:
+  name: pinned-replication-controller
+  namespace: default
+spec:
+  replicas: 1
+  selector: { app: pinned }
+  template:
+    metadata:
+      labels: { app: pinned }
+    spec:
+      containers:
+        - name: app
+          image: nginx:1.27.0

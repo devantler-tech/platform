@@ -1,0 +1,68 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: business-site-ses-projection
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - operations: [CREATE, UPDATE]
+        apiGroups: [apps]
+        apiVersions: [v1]
+        resources: [deployments]
+        scope: Namespaced
+  matchConditions:
+    - name: business-site-webapp
+      expression: >
+        request.namespace == 'business-site' &&
+        object.metadata.name == 'business-site' &&
+        request.userInfo.username == 'system:serviceaccount:kro-system:kro' &&
+        object.metadata.?labels[?'kro.run/instance-kind'].orValue('') == 'WebApp' &&
+        object.metadata.?labels[?'kro.run/instance-name'].orValue('') == 'business-site' &&
+        object.metadata.?labels[?'kro.run/node-id'].orValue('') == 'deployment' &&
+        object.spec.template.spec.containers.exists(c, c.name == 'business-site')
+  variables:
+    - name: volumes
+      expression: object.spec.template.spec.?volumes.orValue([])
+    - name: existing
+      expression: variables.volumes.filter(v, v.name == 'ses-identity')
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        # The projected sources form an atomic list, so write the complete
+        # dedicated volume and preserve the other volumes.
+        expression: >-
+          (has(object.spec.template.spec.volumes) ? [] :
+            [JSONPatch{op: 'add', path: '/spec/template/spec/volumes', value: []}]) +
+          [JSONPatch{
+            op: size(variables.existing) > 0 ? 'replace' : 'add',
+            path: '/spec/template/spec/volumes/' +
+              (size(variables.existing) > 0 ? string(variables.volumes.indexOf(variables.existing[0])) : '-'),
+            value: Object.spec.template.spec.volumes{
+              name: 'ses-identity',
+              projected: Object.spec.template.spec.volumes.projected{
+                defaultMode: 288,
+                sources: [Object.spec.template.spec.volumes.projected.sources{
+                  serviceAccountToken: Object.spec.template.spec.volumes.projected.sources.serviceAccountToken{
+                    audience: 'sts.amazonaws.com', expirationSeconds: 3600, path: 'token'
+                  }
+                }]
+              }
+            }
+          }]
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{template: Object.spec.template{
+            spec: Object.spec.template.spec{
+              serviceAccountName: 'business-site-ses',
+              automountServiceAccountToken: false,
+              containers: [Object.spec.template.spec.containers{
+                name: 'business-site',
+                volumeMounts: [Object.spec.template.spec.containers.volumeMounts{
+                  name: 'ses-identity', mountPath: '/run/ses-identity', readOnly: true
+                }]
+              }]
+            }
+          }}}

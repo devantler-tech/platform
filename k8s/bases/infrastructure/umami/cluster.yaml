@@ -189,3 +189,6 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: umami-db
+        # A protected rebuild assigns a new archive before recovering data.
+        # The original archive remains a recovery source for later rebuilds.
+        serverName: ${umami_backup_server:=umami-db}

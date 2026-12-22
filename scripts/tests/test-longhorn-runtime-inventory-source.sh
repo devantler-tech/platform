@@ -147,12 +147,15 @@ git -C "$upstream" commit -qm restore-clickhouse-placement
 current="$(git -C "$upstream" rev-parse HEAD)"
 
 export LONGHORN_V2_OPERATION=retire-unstarted-v2-database-stream LONGHORN_V2_DATABASE=substrate-db
-cleanup_confirmation="retire-unstarted-v2-database-stream:substrate-db:12345678901:$original:3a123456-1111-4444-8444-111111111111"
+cleanup_prefix="retire-unstarted-v2-database-stream:substrate-db:12345678901:$original"
+cleanup_confirmation="$cleanup_prefix:$retirement_digest"
 export LONGHORN_V2_CONFIRM="$cleanup_confirmation"
 [[ "$(select_source)" == "$current" ]]
 [[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
 printf 'PASS: unstarted database cleanup follows an unrelated signed change\n'
 git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+export LONGHORN_V2_CONFIRM="$cleanup_prefix:3a123456-1111-4444-8444-111111111111"
+must_refuse "unstarted database cleanup with a raw journal identity"
 export LONGHORN_V2_CONFIRM=retire-unstarted-v2-database-stream:substrate-db
 must_refuse "unstarted database cleanup without the exact old run and journal identity"
 export LONGHORN_V2_CONFIRM="$cleanup_confirmation"
@@ -229,6 +232,25 @@ git -C "$upstream" commit -qm change-retained-worker-layout
 must_refuse "retained disk observation after a Talos worker layout change"
 git -C "$upstream" rm -q -- talos/workers/storage.yaml
 git -C "$upstream" commit -qm restore-retained-worker-layout
+unset LONGHORN_V2_NODE
+current="$(git -C "$upstream" rev-parse HEAD)"
+
+export LONGHORN_V2_OPERATION=observe-attached-v2-capacity LONGHORN_V2_NODE=temporary-v1-1
+export LONGHORN_V2_CONFIRM="observe-attached-v2-capacity:temporary-v1-1:123:$original:49"
+[[ "$(select_source)" == "$current" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+printf 'PASS: attached disk observation follows an unrelated signed change\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+export LONGHORN_V2_NODE=temporary-v1-2
+must_refuse "attached disk observation with a mismatched worker"
+export LONGHORN_V2_NODE=temporary-v1-1
+mkdir -p "$upstream/talos/workers"
+printf 'changed attached disk worker layout\n' >"$upstream/talos/workers/storage.yaml"
+git -C "$upstream" add -- talos/workers/storage.yaml
+git -C "$upstream" commit -qm change-attached-worker-layout
+must_refuse "attached disk observation after a Talos worker layout change"
+git -C "$upstream" rm -q -- talos/workers/storage.yaml
+git -C "$upstream" commit -qm restore-attached-worker-layout
 unset LONGHORN_V2_NODE
 current="$(git -C "$upstream" rev-parse HEAD)"
 

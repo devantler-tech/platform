@@ -20,13 +20,18 @@ resources:
   - best-practices/propagate-reloader-to-flagger-primary.yaml
   - best-practices/require-homepage-href-for-non-root-routes.yaml
   - best-practices/restrict-business-site-preview-namespace.yaml
+  - best-practices/restrict-business-site-ses-token-requests.yaml
+  - best-practices/bind-business-site-ses-token-request-policy.yaml
   - best-practices/restrict-github-team-external-identity.yaml
   - best-practices/restrict-github-team-management.yaml
   - best-practices/restrict-arc-openbao-listener.yaml
   - best-practices/restrict-arc-openbao-listener-settings.yaml
   - best-practices/restrict-arc-retirement.yaml
   - best-practices/restrict-explicit-dns-records.yaml
+  - best-practices/restrict-business-site-ses-workload.yaml
+  - best-practices/bind-business-site-ses-workload-policy.yaml
   - best-practices/restrict-homepage-service-groups.yaml
+  - best-practices/restrict-kro-deletion-policy.yaml
   - best-practices/restrict-tenant-issuer-refs.yaml
   - best-practices/restrict-tenant-image-repositories.yaml
   - best-practices/restrict-tenant-network-policies.yaml
@@ -58,7 +63,6 @@ resources:
   - flux/enforce-flux-best-practices.yaml
   - flux/helm-release-enable-tests.yaml
   - flux/helm-release-install-crds.yaml
-  - flux/helm-release-remediation-retries.yaml
   # Adopted from upstream kyverno/policies (Apache-2.0) and owned here since
   # platform#4257: the upstream paths stopped resolving, so the nightly sync was
   # retired. The upstream files are kept verbatim; the platform changes stay in

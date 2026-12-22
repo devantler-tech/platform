@@ -296,7 +296,7 @@ var expectedRenderedHashes = map[resourceIdentity]string{
 	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRole", name: "kro-tenant-rgd"}:                          "a15e9abd1023e11564a3b329c64b216a299a2e70c24b92d8c3af237c985b565c",
 	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRoleBinding", name: "oidc-cluster-reader"}:              "7d896404f02d6418c289065d73f9ad79345217d76c8d89eadca2c06e6066b487",
 	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRoleBinding", name: "oidc-view"}:                        "4d07ba3a995cfc139351b4227739efeba9348777f7fe47ac69b87d08e70bd45f",
-	{apiVersion: "kro.run/v1alpha1", kind: "ResourceGraphDefinition", name: "tenant.kro.run"}:                          "605ae7ab2e5291fe4a52d1627bfa62f0cf113f47b4164b9657702ba5f603f77a",
+	{apiVersion: "kro.run/v1alpha1", kind: "ResourceGraphDefinition", name: "tenant.kro.run"}:                          "b85e77a19c0a65e7106155c249d41b48b34e128f6cf95fd34a1a4301f0fc4714",
 }
 
 // fingerprint returns the SHA-256 identity used for byte-exact source checks.
