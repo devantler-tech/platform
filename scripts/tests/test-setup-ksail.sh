@@ -56,7 +56,7 @@ done
 printf '%s %s\n' "${retry}" "${url}" >>"${TEST_RETRY_LOG}"
 
 case "${url}" in
-  */ksail_7.178.25_linux_amd64.tar.gz | */releases/assets/1)
+  */ksail_7.178.25_linux_amd64.tar.gz | */releases/assets/1 | */ksail_7.178.25_linux_arm64.tar.gz | */releases/assets/3)
     cp "${TEST_FIXTURE_DIR}/ksail.tar.gz" "${output}"
     ;;
   */releases/tags/v7.178.25)
@@ -83,12 +83,21 @@ cat >"${fake_bin}/ksail" <<'FAKE_KSAIL'
 exit 0
 FAKE_KSAIL
 
+cat >"${fake_bin}/uname" <<'FAKE_UNAME'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$#" == 1 && "$1" == -m ]]
+printf '%s\n' "${TEST_MACHINE_ARCH}"
+FAKE_UNAME
+chmod +x "${fake_bin}/uname"
+
 chmod +x \
   "${fake_bin}/curl" \
   "${fake_bin}/sudo" \
   "${fake_bin}/ksail"
 
 run_installer() {
+  local machine_arch="${1:-x86_64}"
   if output=$(
     cd "${repo_root}" &&
       PATH="${fake_bin}:${PATH}" \
@@ -99,7 +108,7 @@ run_installer() {
         TEST_AUTH_MARKER="${test_root}/authenticated" \
         TEST_INSTALL_MARKER="${test_root}/installed" \
         TEST_RETRY_LOG="${test_root}/retries" \
-        .github/scripts/setup-ksail.sh 2>&1
+        TEST_MACHINE_ARCH="${machine_arch}" .github/scripts/setup-ksail.sh 2>&1
   ); then
     status=0
   else
@@ -207,5 +216,32 @@ for url_suffix in \
       ;;
   esac
 done
+
+for target in x86_64:amd64:1 aarch64:arm64:3; do
+  IFS=: read -r machine arch asset_id <<<"${target}"
+  asset="ksail_7.178.25_linux_${arch}.tar.gz"
+  printf '{"assets":[{"name":"%s","id":%s,"digest":"sha256:%s"},{"name":"ksail_7.178.25_checksums.txt","id":2}]}\n' \
+    "${asset}" "${asset_id}" "${digest}" >"${fixture_dir}/release.json"
+  printf '%s  %s\n' "${digest}" "${asset}" >"${fixture_dir}/checksums.txt"
+  run_installer "${machine}"
+  if [ "${status}" -ne 0 ] || [ ! -e "${test_root}/installed" ]; then
+    printf 'setup-ksail.sh did not install the verified archive for %s:\n%s\n' "${machine}" "${output}" >&2
+    exit 1
+  fi
+  rm -f "${test_root}/installed"
+done
+
+# The Arm64 archive must have its own entry in both sources.
+printf '%s  ksail_7.178.25_linux_amd64.tar.gz\n' "${digest}" >"${fixture_dir}/checksums.txt"
+run_installer aarch64
+assert_rejected_before_install 'no published checksum for ksail_7.178.25_linux_arm64.tar.gz'
+
+rm -f "${test_root}/retries"
+run_installer riscv64
+assert_rejected_before_install 'unsupported KSail runner architecture: riscv64'
+if [ -e "${test_root}/retries" ]; then
+  printf 'setup-ksail.sh downloaded release assets for an unsupported architecture\n' >&2
+  exit 1
+fi
 
 printf 'setup-ksail dual-source verification tests passed\n'

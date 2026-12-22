@@ -1,0 +1,33 @@
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: RUN_RESOURCE_NAME
+  namespace: business-site
+spec:
+  refreshPolicy: CreatedOnce
+  secretStoreRef:
+    name: business-site-icloud-calendar
+    kind: SecretStore
+  target:
+    name: RUN_RESOURCE_NAME
+    creationPolicy: Owner
+    immutable: true
+    template:
+      engineVersion: v2
+      mergePolicy: Replace
+      data:
+        icloud-calendar.json: >-
+          {{- $enrollment := mustFromJson .enrollment -}}
+          {{- $markers := mustFromJson .markers -}}
+          {{- dict "personalAvailability" $enrollment.personalAvailability
+              "busyStart" $enrollment.busyStart "busyEnd" $enrollment.busyEnd
+              "movedOccurrence" $markers.movedOccurrence "allDay" $markers.allDay | mustToJson -}}
+  data:
+    - secretKey: enrollment
+      remoteRef:
+        key: apps/business-site/portal-calendar-icloud
+        property: verification-json
+    - secretKey: markers
+      remoteRef:
+        key: apps/business-site/portal-calendar-icloud
+        property: acceptance-markers-json

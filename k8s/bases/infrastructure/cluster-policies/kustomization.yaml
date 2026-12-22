@@ -20,13 +20,18 @@ resources:
   - best-practices/propagate-reloader-to-flagger-primary.yaml
   - best-practices/require-homepage-href-for-non-root-routes.yaml
   - best-practices/restrict-business-site-preview-namespace.yaml
+  - best-practices/restrict-business-site-ses-token-requests.yaml
+  - best-practices/bind-business-site-ses-token-request-policy.yaml
   - best-practices/restrict-github-team-external-identity.yaml
   - best-practices/restrict-github-team-management.yaml
   - best-practices/restrict-arc-openbao-listener.yaml
   - best-practices/restrict-arc-openbao-listener-settings.yaml
   - best-practices/restrict-arc-retirement.yaml
   - best-practices/restrict-explicit-dns-records.yaml
+  - best-practices/restrict-business-site-ses-workload.yaml
+  - best-practices/bind-business-site-ses-workload-policy.yaml
   - best-practices/restrict-homepage-service-groups.yaml
+  - best-practices/restrict-kro-deletion-policy.yaml
   - best-practices/restrict-tenant-issuer-refs.yaml
   - best-practices/restrict-tenant-image-repositories.yaml
   - best-practices/restrict-tenant-network-policies.yaml
@@ -44,6 +49,10 @@ resources:
   # Cloudflare object.
   - best-practices/restrict-cloudflare-apply-management-policies.yaml
   - best-practices/restrict-cloudflare-prune-management-policies.yaml
+  - best-practices/bind-customer-identity-ses-token-request-policy.yaml
+  - best-practices/bind-customer-identity-ses-workload-policy.yaml
+  - best-practices/restrict-customer-identity-ses-token-requests.yaml
+  - best-practices/restrict-customer-identity-ses-workload.yaml
   - best-practices/set-observability-dns-ndots.yaml
   - best-practices/validate-host-restrictions.yaml
   - best-practices/validate-pdb-drain-safe.yaml

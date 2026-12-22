@@ -78,7 +78,7 @@ manual_dr_guard_after_line="$(printf '%s\n' "${manual_dr_guard_calls}" | sed -n 
 # The literal is copied from the runbook and must not expand in this test shell.
 # shellcheck disable=SC2016
 manual_dr_push_line="$(grep -nF 'PLATFORM_MANIFEST_DIGEST="$(docker buildx imagetools inspect' "${dr_runbook}" | cut -d: -f1)"
-manual_dr_converged_line="$(grep -nF '>     --for=condition=Ready --timeout=20m' "${dr_runbook}" | cut -d: -f1)"
+manual_dr_converged_line="$(grep -nFx '> bash scripts/wait-for-dr-flux-ready.sh' "${dr_runbook}" | cut -d: -f1)"
 readonly manual_dr_guard_before_line manual_dr_guard_after_line manual_dr_push_line manual_dr_converged_line
 
 ((manual_dr_guard_before_line < manual_dr_push_line)) ||
@@ -519,8 +519,8 @@ run_guard --after-deploy true
 [[ "$(<"${state_dir}/replicas")" == '0' ]] ||
   fail 'an unowned manual autoscaler suspension must remain untouched'
 
-if grep -Ev '(^kustomize[[:space:]]|(^|[[:space:]])--context admin@prod([[:space:]]|$))' "${state_dir}/commands" |
-  grep -q .; then
+if grep -Ev '(^$|^kustomize[[:space:]]|(^|[[:space:]])--context admin@prod([[:space:]]|$))' \
+  "${state_dir}/commands" >/dev/null; then
   fail 'every autoscaler read and mutation must pin the admin@prod context'
 fi
 grep -Fq '.status.replicas' "${state_dir}/commands" ||

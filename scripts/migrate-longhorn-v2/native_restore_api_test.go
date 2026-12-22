@@ -55,16 +55,11 @@ func TestNativeRestoreJournalThroughKubectl(t *testing.T) {
 					}
 				}
 				if r.Method == http.MethodGet {
+					if response := nativeJournalDiscovery(r.URL.Path); response != nil {
+						write(http.StatusOK, response)
+						return
+					}
 					switch r.URL.Path {
-					case "/api":
-						write(200, object{"apiVersion": "v1", "kind": "APIVersions", "versions": []any{"v1"}})
-						return
-					case "/apis":
-						write(200, object{"apiVersion": "v1", "kind": "APIGroupList", "groups": []any{}})
-						return
-					case "/api/v1":
-						write(200, object{"apiVersion": "v1", "kind": "APIResourceList", "groupVersion": "v1", "resources": []any{object{"name": "configmaps", "singularName": "configmap", "namespaced": true, "kind": "ConfigMap", "verbs": []any{"get", "patch"}}}})
-						return
 					case "/api/v1/namespaces/longhorn-system/configmaps/" + nativeSeedJournal:
 						write(200, source)
 						return
@@ -132,15 +127,7 @@ func TestNativeRestoreJournalThroughKubectl(t *testing.T) {
 				write(200, journal)
 			}))
 			defer server.Close()
-			config := object{"apiVersion": "v1", "kind": "Config", "current-context": "admin@prod",
-				"clusters": []any{object{"name": "fixture", "cluster": object{"server": server.URL}}},
-				"contexts": []any{object{"name": "admin@prod", "context": object{"cluster": "fixture", "user": "fixture"}}},
-				"users":    []any{object{"name": "fixture", "user": object{}}}}
-			configPath := filepath.Join(t.TempDir(), "config")
-			if err := os.WriteFile(configPath, []byte(marshal(config)), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("KUBECONFIG", configPath)
+			configureNativeJournalKubectl(t, server.URL)
 			c := client{context: "admin@prod", run: func(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {
 				if program == "git" && input == nil && strings.Join(args, " ") == "ls-remote --exit-code https://github.com/devantler-tech/platform.git refs/heads/main" {
 					return fmt.Appendf(nil, "%s\trefs/heads/main\n", before.Source), nil
@@ -172,4 +159,40 @@ func TestNativeRestoreJournalThroughKubectl(t *testing.T) {
 			}
 		})
 	}
+}
+
+// nativeJournalDiscovery describes the ConfigMap resources exposed by the journal fixtures.
+func nativeJournalDiscovery(path string) object {
+	switch path {
+	case "/api":
+		return object{"apiVersion": "v1", "kind": "APIVersions", "versions": []any{"v1"}}
+	case "/apis":
+		return object{"apiVersion": "v1", "kind": "APIGroupList", "groups": []any{}}
+	case "/api/v1":
+		return object{"apiVersion": "v1", "kind": "APIResourceList", "groupVersion": "v1", "resources": []any{object{
+			"name": "configmaps", "singularName": "configmap", "namespaced": true, "kind": "ConfigMap", "verbs": []any{"get", "patch"},
+		}}}
+	default:
+		return nil
+	}
+}
+
+// configureNativeJournalKubectl confines kubectl to the test's local HTTP server.
+func configureNativeJournalKubectl(t *testing.T, endpoint string) {
+	t.Helper()
+	config := object{
+		"apiVersion": "v1", "kind": "Config", "current-context": "admin@prod",
+		"clusters": []any{object{"name": "fixture", "cluster": object{"server": endpoint}}},
+		"contexts": []any{object{"name": "admin@prod", "context": object{"cluster": "fixture", "user": "fixture"}}},
+		"users":    []any{object{"name": "fixture", "user": object{}}},
+	}
+	configBody, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(configPath, configBody, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KUBECONFIG", configPath)
 }

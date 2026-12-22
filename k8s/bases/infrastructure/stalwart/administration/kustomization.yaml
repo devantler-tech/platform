@@ -11,6 +11,9 @@ resources:
   - external-secret-generated-agent.yaml
   - push-secret-agent.yaml
   - external-secret-agent.yaml
+  - service-account-agent-rotation-promote.yaml
+  - service-account-agent-rotation-retire-read.yaml
+  - service-account-agent-rotation-stage.yaml
   - external-secret-relay.yaml
   # The receiving aliases, from their single OpenBao source (#5481).
   - external-secret-aliases.yaml
@@ -22,6 +25,6 @@ patches:
   - path: patches/isolate-administration.yaml
 images:
   - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
-    # Stalwart 1.2.1 bootstrap signed from 62238ca7 in publication run 49483246805.
+    # Stalwart 1.2.1 bootstrap signed from d1328e10 in publication run 50719265392.
     newName: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate
-    digest: sha256:b7b9aea3ec81bfcd6d3a6b12ae6fbc4fe10c072de21cf91415e34655ff94e9f7
+    digest: sha256:dca50dd2314a9097e07543b3358408fe98d84afc0700bb44f7db54a2f8147381
