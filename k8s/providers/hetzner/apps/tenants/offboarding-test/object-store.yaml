@@ -1,0 +1,28 @@
+# Backups of a hosted project go under hosted-projects/<project>. The bucket
+# deletes everything in that folder 29 days after it was written, so the
+# backups of a removed project expire by themselves, as the hosting agreement
+# promises. The recovery window stays below that age.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: offboarding-test
+  namespace: offboarding-test
+spec:
+  retentionPolicy: 27d
+  configuration:
+    destinationPath: s3://${r2_bucket}/hosted-projects/offboarding-test
+    endpointURL: ${r2_endpoint}
+    s3Credentials:
+      accessKeyId:
+        name: offboarding-test-backup-r2
+        key: ACCESS_KEY_ID
+      secretAccessKey:
+        name: offboarding-test-backup-r2
+        key: SECRET_ACCESS_KEY
+      region:
+        name: offboarding-test-backup-r2
+        key: REGION
+    wal:
+      compression: gzip
+    data:
+      compression: gzip

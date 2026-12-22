@@ -1,0 +1,37 @@
+# The test project's database, with one table of made-up rows. It is removed
+# with the project, so nothing protects it from deletion.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: offboarding-test
+  namespace: offboarding-test
+spec:
+  # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
+  instances: 1
+  enablePDB: false
+  storage:
+    size: 1Gi
+    storageClass: longhorn-v2
+  affinity:
+    nodeSelector:
+      platform.devantler.tech/baseline-worker: "true"
+  bootstrap:
+    initdb:
+      database: project
+      owner: project
+      postInitApplicationSQL:
+        - CREATE TABLE example_orders (id integer PRIMARY KEY, item text NOT NULL)
+        - INSERT INTO example_orders VALUES (1, 'example one'), (2, 'example two')
+        - ALTER TABLE example_orders OWNER TO project
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: offboarding-test
