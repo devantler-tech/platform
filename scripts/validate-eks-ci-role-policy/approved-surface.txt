@@ -48,6 +48,8 @@ admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-custo
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-flux-sops-canary-token f7f083a3c33939ee96d9eead5ff6815d334400602a324a8d5d19d448268a03bd
 
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-ses-workload-identity-readback d97ad3ecb5e8e57e4cad6ffc6388741ab527b3e3365d4d1afb71c7a0a9e7b4b7
+
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||business-site-ses-workload acfe3bc034844d5b1df212b5b08f0a6ee133ea523d3db2d2b2735195aa998249
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||customer-identity-ses-workload 6e964f4a34e5d650c5007d4a9a657e1afdbca5c1c7963af96539a32a74766d62
@@ -65,6 +67,8 @@ admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-ci-identity-
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-customer-identity-ses-token-requests a39e4149b9aa76540ae6b9b517214c167b2840bc9dc796a1299dab0afc104f77
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-flux-sops-canary-token ae63af3bc8c8f2322af486a1bedd7c9ec849d9d4a8e787138b4b6e9d5f694de4
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-ses-workload-identity-readback b6b47a3dcf25fed6f828f4c503c702f04e7f6c71147b19ad10a2fbacd224c179
 
 iam.aws.m.upbound.io/v1beta1|AccessKey|aws|business-site-smtp cc17084eb9206718d79facc21c80463d3bb10abadf739cb2d52f7ac8bf8376d0
 
@@ -84,6 +88,8 @@ iam.aws.m.upbound.io/v1beta1|Role|aws|eks-ci 234b4374d4f57ad5332aa537fc5608ecca3
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|platform-workload-identity-iam-canary faa3f9b1030f163f44710b0f48050b7ccd4280ddace4152bca74096c448866b6
 
+iam.aws.m.upbound.io/v1beta1|Role|aws|platform-workload-identity-ses-canary e638b5d9b485ef5ae9ad6134dacc0f742171c2cd806be086ba431d39c6f5128c
+
 iam.aws.m.upbound.io/v1beta1|Role|aws|ses-account-setup eff0ed78c345d438aa7d8b0337eb4ea5806dc44f73e564ec92ca2a5cebd6d9ea
 
 iam.aws.m.upbound.io/v1beta1|UserPolicyAttachment|aws|business-site-smtp-send 7754f3bb28a5182e770ad590d197fcc8d34fbf5aa62c56a4d22df8f33f6c3e2c
@@ -99,6 +105,8 @@ kro.run/v1alpha1|ResourceGraphDefinition||tenant.kro.run b07372f7f2b4c8d483c2417
 kro.run/v1alpha1|Tenant|flux-system|business-site 68322b06598b2053e01d028c0ab34af0c05b6cdc40b0ebd390ca101c8526edf3
 
 kro.run/v1alpha1|Tenant|flux-system|business-site-dev f39697232f017e5a4b976978ec02f86bc38cf70aceaa7a65fff89fc317258c57
+
+kro.run/v1alpha1|Tenant|flux-system|offboarding-test bd8b2e3b7834178fb4b353f62afdd4f4e7add8cdc1bbbad71eab952365e8e13c
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|cloudflare|cloudflare e689ffa6200857bdf82e00aebaf72a250b62786195c20cca05b812889f607bd9
 

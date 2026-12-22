@@ -78,6 +78,22 @@
     },
     {
       "customType": "regex",
+      "description": "Keep the backup tool images in the recovery scripts and the disaster-recovery workflow in step with the OpenBao backup manifests (#8242). scripts/refresh-email-recovery-backup.sh accepts the backup job only when its images equal these copies, so an update that moves the manifests alone fails CI and can never merge. The OpenBao image is left out: its scan exceptions pin one reviewed version, so a new one is a change of its own. scripts/tests/backup-tool-image-pins fails when a copy is not listed here.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/dr-rebuild\\.yaml$/",
+        "/^scripts/openbao-backup-recovery/host\\.go$/",
+        "/^scripts/refresh-email-recovery-backup\\.sh$/",
+        "/^scripts/remove-previous-velero-location\\.sh$/",
+        "/^scripts/verify-wedding-backup-bootstrap/main\\.go$/",
+        "/^scripts/verify-wedding-backup-denial\\.sh$/"
+      ],
+      "matchStrings": [
+        "(?<depName>docker\\.io/library/busybox|quay\\.io/minio/aistor/mc):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "description": "Track the flux-operator OCI chart tag in its OCIRepository via the docker datasource. The dedicated manager preserves update discovery after the migration from HelmRepository/chart.spec to OCIRepository/chartRef.",
       "managerFilePatterns": [
         "/^k8s/bases/infrastructure/controllers/flux-operator/oci-repository\\.ya?ml$/"
@@ -320,9 +336,9 @@
       "automerge": false
     },
     {
-      "description": "Renovate checks the release-age wait twice, and for a digest update the two checks disagree (#6586, upstream renovatebot/renovate#45236). When it looks up updates it ages a Docker Hub digest against its tag's last push, so the 7-day wait is applied there and an under-age digest gets no branch, because internalChecksFilter defaults to strict. When it then sets the branch status it reads a release timestamp that a digest update never carries, and the default timestamp-required behaviour reports renovate/stability-days as pending forever, so digest PRs opened after the wait never become mergeable. timestamp-optional ends only that second, timestamp-less check. It is limited to tagged Docker Hub images, where the lookup check has a date to apply: a digest pinned with no tag (matchCurrentValue excludes it) and every other registry keep the default, so no update gains a shorter wait. The repository-wide minimumReleaseAge is unchanged. Remove this rule once Renovate dates digest updates at the branch stage.",
+      "description": "Renovate checks the release-age wait twice, and for a digest update the two checks disagree (#6586, upstream renovatebot/renovate#45236). When it looks up updates it ages a Docker Hub digest against its tag's last push, so the 7-day wait is applied there and an under-age digest gets no branch, because internalChecksFilter defaults to strict. When it then sets the branch status it reads a release timestamp that a digest update never carries, and the default timestamp-required behaviour reports renovate/stability-days as pending forever, so digest PRs opened after the wait never become mergeable. timestamp-optional ends only that second, timestamp-less check. It is limited to tagged Docker Hub images, where the lookup check has a date to apply: a digest pinned with no tag (matchCurrentValue excludes it) and every other registry keep the default, so no update gains a shorter wait. The mail image's Caddy base is named because its Dockerfile writes it without the docker.io prefix. The repository-wide minimumReleaseAge is unchanged. Remove this rule once Renovate dates digest updates at the branch stage.",
       "matchDatasources": ["docker"],
-      "matchPackageNames": ["docker.io/**"],
+      "matchPackageNames": ["docker.io/**", "caddy"],
       "matchUpdateTypes": ["digest"],
       "matchCurrentValue": "/.+/",
       "minimumReleaseAgeBehaviour": "timestamp-optional"
