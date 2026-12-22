@@ -1205,7 +1205,7 @@ assert_reviewed_generation_variant_rejected \
   'an unreviewed owner deletion permission must stay rejected'
 assert_reviewed_generation_variant_rejected \
   'generating-policy-unbound-apps-kind' \
-  "${auto_vpa_generating_policy_fixture/\"updateMode\": \"InPlaceOrRecreate\"/\"updateMode\": \"InPlaceOrRecreate\", \"kind\": \"Deployment\"}" \
+  "${auto_vpa_generating_policy_fixture/\"InPlaceOrRecreate\"/\"InPlaceOrRecreate\", \"kind\": \"Deployment\"}" \
   'an apps kind literal outside the targetRef head must stay rejected'
 assert_reviewed_generation_variant_rejected \
   'generating-policy-unbound-target-ref' \
