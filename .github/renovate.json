@@ -78,6 +78,22 @@
     },
     {
       "customType": "regex",
+      "description": "Keep the backup tool images in the recovery scripts and the disaster-recovery workflow in step with the OpenBao backup manifests (#8242). scripts/refresh-email-recovery-backup.sh accepts the backup job only when its images equal these copies, so an update that moves the manifests alone fails CI and can never merge. The OpenBao image is left out: its scan exceptions pin one reviewed version, so a new one is a change of its own. scripts/tests/backup-tool-image-pins fails when a copy is not listed here.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/dr-rebuild\\.yaml$/",
+        "/^scripts/openbao-backup-recovery/host\\.go$/",
+        "/^scripts/refresh-email-recovery-backup\\.sh$/",
+        "/^scripts/remove-previous-velero-location\\.sh$/",
+        "/^scripts/verify-wedding-backup-bootstrap/main\\.go$/",
+        "/^scripts/verify-wedding-backup-denial\\.sh$/"
+      ],
+      "matchStrings": [
+        "(?<depName>docker\\.io/library/busybox|quay\\.io/minio/aistor/mc):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "description": "Track the flux-operator OCI chart tag in its OCIRepository via the docker datasource. The dedicated manager preserves update discovery after the migration from HelmRepository/chart.spec to OCIRepository/chartRef.",
       "managerFilePatterns": [
         "/^k8s/bases/infrastructure/controllers/flux-operator/oci-repository\\.ya?ml$/"
