@@ -35,10 +35,6 @@ metadata:
     # annotations from the workload's own metadata, not from its pod template.
     secret.reloader.stakater.com/reload: github-broker-apps
     configmap.reloader.stakater.com/reload: github-broker-gate
-    # A token exchange waits for GitHub, so 6% of requests pass the default 500 ms
-    # objective without a fault. Over 3 days 99.9% finished within 2.5 s, so a real
-    # slowdown still opens an incident (platform#7944).
-    coroot.com/slo-latency-threshold: 2.5s
 spec:
   # Two replicas with the PDB keep one broker serving through a node drain.
   # Without its App keys (placeholders after a rebuild from an empty OpenBao)
