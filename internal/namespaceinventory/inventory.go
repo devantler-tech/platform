@@ -111,6 +111,9 @@ const CorootPrometheusReplayNamespacePrefix = "coroot-prometheus-replay-"
 // RustFSReplayNamespacePrefix identifies a run-owned RustFS recovery namespace.
 const RustFSReplayNamespacePrefix = "lh-rustfs-replay-"
 
+// KubescapeReplayNamespacePrefix identifies a run-owned Kubescape recovery namespace.
+const KubescapeReplayNamespacePrefix = "lh-kubescape-replay-"
+
 // HistoricalRootReplayNamespacePrefix identifies a run-owned historical snapshot recovery namespace.
 const HistoricalRootReplayNamespacePrefix = "longhorn-root-restore-"
 
@@ -140,6 +143,14 @@ func ObserveRustFSReplay(ctx context.Context, client *http.Client, endpoint *url
 	return observeNamespaceWith(ctx, client, endpoint, RustFSReplayNamespacePrefix+run, uid, true)
 }
 
+// ObserveKubescapeReplay inventories the exact isolated namespace before removal.
+func ObserveKubescapeReplay(ctx context.Context, client *http.Client, endpoint *url.URL, run, uid string) (Inventory, error) {
+	if !runPattern.MatchString(run) {
+		return Inventory{}, errors.New("an exact Kubescape replay invocation is required")
+	}
+	return observeNamespaceWith(ctx, client, endpoint, KubescapeReplayNamespacePrefix+run, uid, true)
+}
+
 // ObserveHistoricalRootReplay inventories one run-owned historical snapshot recovery namespace.
 func ObserveHistoricalRootReplay(ctx context.Context, client *http.Client, endpoint *url.URL, run, uid string) (Inventory, error) {
 	if !runPattern.MatchString(run) {
@@ -157,11 +168,13 @@ func observeNamespaceWith(ctx context.Context, client *http.Client, endpoint *ur
 		return Inventory{}, errors.New("authenticated API root is required")
 	}
 	root := *endpoint
+	kubescapeRun, kubescapeReplay := strings.CutPrefix(namespace, KubescapeReplayNamespacePrefix)
 	auditRun, auditReplay := strings.CutPrefix(namespace, openBaoAuditRestoreNamespacePrefix)
 	rustFSRun, rustFSReplay := strings.CutPrefix(namespace, RustFSReplayNamespacePrefix)
 	prometheusRun, prometheusReplay := strings.CutPrefix(namespace, CorootPrometheusReplayNamespacePrefix)
 	historicalRun, historicalReplay := strings.CutPrefix(namespace, HistoricalRootReplayNamespacePrefix)
 	recoveryNamespace := scanRecords && (emailRecoveryPattern.MatchString(namespace) ||
+		kubescapeReplay && runPattern.MatchString(kubescapeRun) ||
 		auditReplay && runPattern.MatchString(auditRun) || rustFSReplay && runPattern.MatchString(rustFSRun) ||
 		prometheusReplay && runPattern.MatchString(prometheusRun) || historicalReplay && runPattern.MatchString(historicalRun))
 	if client == nil || root.Scheme != "https" || root.Host == "" || root.Opaque != "" || root.ForceQuery || root.User != nil || root.RawQuery != "" || root.Fragment != "" || (root.Path != "" && root.Path != "/") || (!namespacePattern.MatchString(namespace) && !recoveryNamespace) || len(namespace) > 63 || uid == "" || len(uid) > 128 {
