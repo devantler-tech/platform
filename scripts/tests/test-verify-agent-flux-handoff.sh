@@ -201,12 +201,14 @@ case "${1}" in
         ;;
       *' get kustomization/infrastructure-operations '*)
         [[ "${ADOPTION_CASE}" == handoff-testkube-rollback* ]]
-        if [[ ! -e "${STUB_READS}/operations-inventory" ]]; then
-          : >"${STUB_READS}/operations-inventory"
-          printf '%s\n' '{"metadata":{"name":"infrastructure-operations"},"status":{"inventory":{"entries":[{"id":"testkube_testkube_helm.toolkit.fluxcd.io_HelmRelease"}]}}}'
-        else
-          printf '%s\n' '{"metadata":{"name":"infrastructure-operations"},"status":{"inventory":{"entries":[]}}}'
-        fi
+        # An older revision without the entry, the restored revision before its
+        # prune, then the finished handback. Only the last one is proof.
+        printf 'read\n' >>"${STUB_READS}/operations-inventory"
+        jq -cn --argjson read "$(wc -l <"${STUB_READS}/operations-inventory")" --arg revision "${revision}" '
+          {metadata:{name:"infrastructure-operations"},
+           status:{
+             lastAttemptedRevision:(if $read == 1 then "latest@sha256:older" else $revision end),
+             inventory:{entries:(if $read == 2 then [{id:"testkube_testkube_helm.toolkit.fluxcd.io_HelmRelease"}] else [] end)}}}'
         ;;
       *' get kustomizations.kustomize.toolkit.fluxcd.io '*)
         if [[ "${ADOPTION_CASE}" == handoff-* ]]; then
@@ -571,7 +573,11 @@ if verify after-reconcile handoff-testkube-rollback '' testkube; then
   exit 1
 fi
 verify after-reconcile handoff-testkube-rollback '' testkube "$recovery_sha"
-[[ $(<"${work}/reads/inventory-retry-delays") == 5 ]]
+[[ $(<"${work}/reads/inventory-retry-delays") == $'5\n5' ]]
+# A retried recovery can first see the destination label, before Operations finishes.
+verify before-publish handoff-testkube-settled '' testkube "$recovery_sha"
+verify after-reconcile handoff-testkube-rollback '' testkube "$recovery_sha"
+[[ $(<"${work}/reads/inventory-retry-delays") == $'5\n5' ]]
 if verify before-publish handoff-testkube-rollback-unprotected '' testkube "$recovery_sha"; then
   printf 'Accepted the rollback Testkube owner without pruning protection\n' >&2
   exit 1

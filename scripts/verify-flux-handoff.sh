@@ -435,21 +435,25 @@ for cohort in "${cohorts[@]}"; do
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" \
       --for="jsonpath={.status.lastAppliedRevision}=${revision}" --timeout=5m
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" --for=condition=Ready --timeout=5m
-    if [[ "${cohort}" == testkube && -s "${snapshot}" ]] &&
+    # A retried recovery can already see the restored owner label, so every
+    # signed recovery needs proof from Operations, whatever the snapshot shows.
+    if [[ -z "${rollback_owner}" && "${cohort}" == testkube && -s "${snapshot}" ]] &&
       awk -F '\t' -v owner="${testkube_rollback_owner}" '
         $1 ~ /^helm\.toolkit\.fluxcd\.io\// && $2 == "HelmRelease" && $3 == "testkube/testkube" && $5 == owner {found=1}
         END {exit !found}
       ' "${snapshot}"; then
-      if [[ -z "${rollback_owner}" ]]; then
-        printf 'The Testkube rollback requires a verified recovery source\n' >&2
-        exit 1
-      fi
+      printf 'The Testkube rollback requires a verified recovery source\n' >&2
+      exit 1
+    fi
+    if [[ -n "${rollback_owner}" ]]; then
       # Operations can still be assessing its independent health checks.
-      # Only its inventory release is needed for the Testkube handback.
+      # Attempting the restored revision proves that its earlier apply has ended,
+      # and the inventory then shows whether it still holds Testkube.
       deadline=$((SECONDS + 1200))
       until kubectl --context admin@prod --request-timeout=10s -n flux-system get "kustomization/${rollback_owner}" -o json |
-        jq -e --arg owner "${rollback_owner}" --arg id "${testkube_id}" '
+        jq -e --arg owner "${rollback_owner}" --arg id "${testkube_id}" --arg revision "${revision}" '
           .metadata.name == $owner and .metadata.deletionTimestamp == null and
+          .status.lastAttemptedRevision == $revision and
           (.status.inventory.entries | type == "array") and all(.status.inventory.entries[]; .id != $id)
         ' >/dev/null; do
         if ((SECONDS >= deadline)); then
