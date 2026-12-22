@@ -461,6 +461,7 @@ namespace holding an OCIRepository or GitRepository (`scripts/validate-alert-cov
 
 When hosting for a project ends, follow
 [Offboard a hosted project](operations/offboard-hosted-project.md): export for the customer on
-request, remove the tenant through Git and delete what production does not prune, delete the
-project's database backups in R2 in the same sitting, check, and send the confirmation. Removing
-the tenant directory alone leaves its data in the cluster and in R2.
+request, remove the tenant through Git and delete what production does not prune, check that the
+project's database backups expire, and send the confirmation. A hosted project's database backs up
+to `s3://${r2_bucket}/hosted-projects/<project>`, where the bucket deletes every object after 29
+days. Removing the tenant directory alone can leave its data in the cluster.
