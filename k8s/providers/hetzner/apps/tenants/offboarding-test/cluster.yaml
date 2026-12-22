@@ -59,3 +59,6 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: offboarding-test
+        # CNPG refuses to archive into a folder that already holds backups. Raise
+        # this number whenever the database has to be created again.
+        serverName: offboarding-test-1
