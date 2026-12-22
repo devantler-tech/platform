@@ -46,6 +46,8 @@
 #   the console is undone: the sign-in page says it is the client portal and
 #   that the portal is invitation-only. ZITADEL has no Danish, so English is
 #   its only language, and public organization registration stays off;
+# - the emails ZITADEL sends the Customers organization's users: every text comes
+#   from config-map-zitadel-mail-texts.yaml, so an edit in the console is undone;
 # - the Customers sign-in footer's native website link, preserving its other
 #   privacy, terms and support settings. Ordinary navigation never signs out.
 # - the portal's service account: the machine user business-portal, with only
@@ -227,6 +229,9 @@ spec:
                 - name: branding
                   mountPath: /run/branding
                   readOnly: true
+                - name: mail-texts
+                  mountPath: /run/mail-texts
+                  readOnly: true
               resources:
                 requests:
                   cpu: 10m
@@ -253,6 +258,7 @@ spec:
                   mail_relay_mode=${ZITADEL_MAIL_RELAY_MODE:-off}
                   admin_password_file=${ADMIN_PASSWORD_FILE:-/run/first-admin/password}
                   branding_dir=${BRANDING_DIR:-/run/branding}
+                  mail_texts_file=${MAIL_TEXTS_FILE:-/run/mail-texts/mail-texts.jq}
                   kube_api_dir=${KUBE_API_DIR:-/run/kube-api}
                   namespace=customer-identity
                   client_secret_name=customer-dex-zitadel-client
@@ -1645,6 +1651,24 @@ spec:
                     changes+=("set the sign-in texts of $(org_label "$customers_org_id")")
                   fi
 
+                  # The emails ZITADEL sends customers. A write replaces every text of one
+                  # email, and ZITADEL stores nothing when the texts already match.
+                  reconcile_mail_texts() {
+                    local messages message path desired current
+                    messages=$(jq -nc -f "$mail_texts_file") || fail "cannot read the customer email texts"
+                    while IFS= read -r message; do
+                      path=$(jq -er '.path' <<<"$message")
+                      desired=$(jq -cS '.texts' <<<"$message")
+                      current=$(api_org=$customers_org_id api GET "/management/v1/text/message/$path/en" |
+                        jq -cS '.customText // {} | {title, preHeader, subject, greeting, text, buttonText, footerText}')
+                      if [[ $current != "$desired" ]]; then
+                        api_org=$customers_org_id api PUT "/management/v1/text/message/$path/en" "$desired" >/dev/null
+                        changes+=("set the $path email of $(org_label "$customers_org_id")")
+                      fi
+                    done < <(jq -c '.[]' <<<"$messages")
+                  }
+                  reconcile_mail_texts
+
                   # Login V1 renders the native Help link in a new tab. Relabel
                   # that slot explicitly; changing it never invokes logout. The
                   # privacy API replaces settings, so retain every other field.
@@ -2154,3 +2178,7 @@ spec:
                     path: logo-dark.png
                   - key: icon.png
                     path: icon.png
+            # The customer emails' texts.
+            - name: mail-texts
+              configMap:
+                name: zitadel-mail-texts

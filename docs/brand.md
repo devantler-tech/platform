@@ -42,6 +42,9 @@ repository. Each page embeds the files it needs in its own ConfigMap:
   holds both wordmarks and the icon as PNG, because email clients do not show SVG. The setup
   CronJob owns ZITADEL's whole label policy (colours, logos, icon, no font or watermark), so an
   edit in its console is undone on the next run.
+  [`zitadel-mail-texts`](../k8s/bases/apps/customer-identity/config-map-zitadel-mail-texts.yaml)
+  gives its invitation, password and email-check messages the same design as the portal's emails,
+  and the same CronJob keeps them in place.
   ![ZITADEL sign-in in light mode](images/zitadel-branding/login-light.png)
   ![ZITADEL sign-in in dark mode](images/zitadel-branding/login-dark.png)
 
