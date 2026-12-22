@@ -10,6 +10,14 @@ import (
 )
 
 func TestProductionRecoveryCannotSeedFromRegeneratedCredentialCaches(t *testing.T) {
+	bootstrap := map[string]bool{
+		"Password/private-mail-admin":                      true,
+		"Password/private-mail-agent":                      true,
+		"Password/private-mail-maintainer":                 true,
+		"ExternalSecret/private-mail-generated-admin":      true,
+		"ExternalSecret/private-mail-generated-agent":      true,
+		"ExternalSecret/private-mail-generated-maintainer": true,
+	}
 	for _, test := range []struct {
 		path string
 		seed bool
@@ -26,11 +34,12 @@ func TestProductionRecoveryCannotSeedFromRegeneratedCredentialCaches(t *testing.
 			}
 			decoder := yaml.NewDecoder(bytes.NewReader(raw))
 			seeded, readers := map[string]bool{}, map[string]bool{}
+			generators := map[string]bool{}
 			wanted := map[string]bool{"infrastructure/email/admin": true, "infrastructure/email/maintainer": true, "infrastructure/email/agent": true}
 			for {
 				var object struct {
 					Kind     string
-					Metadata struct{ Namespace string }
+					Metadata struct{ Name, Namespace string }
 					Spec     struct {
 						UpdatePolicy   string `yaml:"updatePolicy"`
 						DeletionPolicy string `yaml:"deletionPolicy"`
@@ -52,6 +61,13 @@ func TestProductionRecoveryCannotSeedFromRegeneratedCredentialCaches(t *testing.
 				if object.Metadata.Namespace != "private-mail" {
 					continue
 				}
+				key := object.Kind + "/" + object.Metadata.Name
+				if bootstrap[key] {
+					if !test.seed {
+						t.Fatalf("retained-credential production still prepares bootstrap object %s", key)
+					}
+					generators[key] = true
+				}
 				for _, data := range object.Spec.Data {
 					if object.Kind == "PushSecret" && wanted[data.Match.RemoteRef.RemoteKey] {
 						if !test.seed {
@@ -69,6 +85,9 @@ func TestProductionRecoveryCannotSeedFromRegeneratedCredentialCaches(t *testing.
 			}
 			if len(readers) != 3 || test.seed && len(seeded) != 3 || !test.seed && len(seeded) != 0 {
 				t.Fatal("credential modes lost their complete durable readers or fresh initialization")
+			}
+			if test.seed && len(generators) != len(bootstrap) {
+				t.Fatal("fresh initialization lost a credential generator or generated cache")
 			}
 		})
 	}

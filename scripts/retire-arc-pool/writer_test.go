@@ -237,11 +237,11 @@ func TestOpeningWriterBarrierRequiresTheCompletedExactMissingCreateDenial(t *tes
 					status["conditions"] = append(conditions, map[string]any{"type": "Stalled", "status": "True"})
 				case "bound-missing-identity":
 					if missing == "hr" {
-						j.HRUID = "previous-hr"
-						j.Baseline.HRUID = j.HRUID
+						j.HelmReleaseUID = "previous-hr"
+						j.Baseline.HelmReleaseUID = j.HelmReleaseUID
 					} else {
-						j.ESOUID = "previous-eso"
-						j.Baseline.ESOUID = j.ESOUID
+						j.ExternalSecretUID = "previous-eso"
+						j.Baseline.ExternalSecretUID = j.ExternalSecretUID
 					}
 					patch, _ := record(s, j)
 					applyRecord(t, &s, patch)

@@ -841,7 +841,7 @@
       "kind": "Secret",
       "metadata": {
         "annotations": {
-          "kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent"
+          "kustomize.toolkit.fluxcd.io/ssa": "Merge"
         },
         "name": "brokered-github-token",
         "namespace": "agentic-engineer"
@@ -1035,6 +1035,11 @@
             "apiVersion": "pkg.crossplane.io/v1",
             "kind": "Provider",
             "name": "devantler-tech-provider-healthchecks"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "devantler-tech-provider-stalwart"
           },
           {
             "apiVersion": "pkg.crossplane.io/v1",

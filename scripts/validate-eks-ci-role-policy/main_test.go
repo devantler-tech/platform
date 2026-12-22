@@ -60,6 +60,41 @@ func fixtureWorkflowJobs(t *testing.T, path string, contents []byte) map[string]
 	return jobs
 }
 
+func requireValidationError(t *testing.T, validator string, err error, want string) {
+	t.Helper()
+	if want == "" {
+		t.Fatal("fixture must identify the rejecting rule")
+	}
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("%s() error = %v, want containing %q", validator, err, want)
+	}
+}
+
+type authorizationMutation struct {
+	name      string
+	role      []byte
+	boundary  []byte
+	rendered  []byte
+	wantError string
+}
+
+func testAuthorizationMutations(t *testing.T, role, boundary []byte, tests []authorizationMutation) {
+	t.Helper()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// A fixture can replace either source document. Omitted documents use the committed bytes.
+			if tt.role == nil {
+				tt.role = role
+			}
+			if tt.boundary == nil {
+				tt.boundary = boundary
+			}
+			err := validateAuthorization(tt.role, tt.boundary, tt.rendered)
+			requireValidationError(t, "validateAuthorization", err, tt.wantError)
+		})
+	}
+}
+
 func clusterReaderSecretBoundaryViolations(manifest []byte) ([]string, error) {
 	var role struct {
 		AggregationRule *struct {
@@ -271,9 +306,7 @@ spec:
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := validateRendered([]byte(tt.manifest))
-			if err == nil || !strings.Contains(err.Error(), "unresolved Flux substitution in authorization resource") {
-				t.Fatalf("validateRendered() error = %v, want unresolved authorization substitution", err)
-			}
+			requireValidationError(t, "validateRendered", err, "unresolved Flux substitution in authorization resource")
 		})
 	}
 }
@@ -933,9 +966,7 @@ subjects:
 			if errorContains == "" {
 				errorContains = "unapproved rendered authorization surface"
 			}
-			if err == nil || !strings.Contains(err.Error(), errorContains) {
-				t.Fatalf("validateRendered() error = %v, want %q", err, errorContains)
-			}
+			requireValidationError(t, "validateRendered", err, errorContains)
 			// A one-document render differs from the committed ledger whatever
 			// it selects, so the mismatch alone proves nothing: every fixture
 			// document must itself be in the surface.
@@ -1255,15 +1286,7 @@ spec:
 		t.Run(tt.name, func(t *testing.T) {
 			document := fixtureDocument(t, tt.name, []byte(tt.manifest))
 			err := validateAuthorizationIsolation(document, identityOf(document))
-			if err == nil {
-				t.Fatal("validateAuthorizationIsolation() error = nil, want fail-closed rejection")
-			}
-			if tt.wantErr == "" {
-				t.Fatal("fixture declares no wantErr, so the rejecting rule is unattributed")
-			}
-			if !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("validateAuthorizationIsolation() error = %q, want it to contain %q", err, tt.wantErr)
-			}
+			requireValidationError(t, "validateAuthorizationIsolation", err, tt.wantErr)
 		})
 	}
 }
@@ -1425,10 +1448,7 @@ func TestValidateAuthorizationRejectsDeferredPrivilegeMutations(t *testing.T) {
 		t.Fatal("committed render is missing the admin_email substitution source")
 	}
 
-	tests := []struct {
-		name     string
-		rendered []byte
-	}{
+	tests := []authorizationMutation{
 		{name: "authorization substitution source", rendered: mutatedEmail},
 		{
 			name: "embedded IAM template",
@@ -1476,14 +1496,10 @@ spec:
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := validateAuthorization(role, boundary, tt.rendered)
-			if err == nil || !strings.Contains(err.Error(), "unapproved rendered authorization surface") {
-				t.Fatalf("validateAuthorization() error = %v, want authorization surface rejection", err)
-			}
-		})
+	for i := range tests {
+		tests[i].wantError = "unapproved rendered authorization surface"
 	}
+	testAuthorizationMutations(t, role, boundary, tests)
 }
 
 // TestWorkflowValidatesAuthorizationBeforeMergeGroupDeploy pins deployment order.
@@ -1708,47 +1724,29 @@ func TestValidateAuthorizationRejectsSourceAndRenderedMutations(t *testing.T) {
 		t.Fatalf("close rendered document encoder: %v", err)
 	}
 
-	tests := []struct {
-		name      string
-		role      []byte
-		boundary  []byte
-		rendered  []byte
-		wantError string
-	}{
+	replaceRole := func(name, original, replacement string) authorizationMutation {
+		return authorizationMutation{
+			name:      name,
+			role:      bytes.Replace(role, []byte(original), []byte(replacement), 1),
+			rendered:  rendered,
+			wantError: "role manifest fingerprint",
+		}
+	}
+
+	testAuthorizationMutations(t, role, boundary, []authorizationMutation{
 		{
 			name:      "missing rendered boundary",
-			role:      role,
-			boundary:  boundary,
 			rendered:  missingBoundary.Bytes(),
 			wantError: "missing rendered authorization resource",
 		},
-		{
-			name: "expanded EKS grant",
-			role: bytes.Replace(
-				role,
-				[]byte(`"eks:DescribeClusterVersions"`),
-				[]byte(`"eks:DeleteCluster"`),
-				1,
-			),
-			boundary:  boundary,
-			rendered:  rendered,
-			wantError: "role manifest fingerprint",
-		},
-		{
-			name: "unreviewed role management surface",
-			role: bytes.Replace(
-				role,
-				[]byte("\n  providerConfigRef:"),
-				[]byte("\n  initProvider:\n    managedPolicyArns:\n      - arn:aws:iam::aws:policy/AdministratorAccess\n  providerConfigRef:"),
-				1,
-			),
-			boundary:  boundary,
-			rendered:  rendered,
-			wantError: "role manifest fingerprint",
-		},
+		replaceRole("expanded EKS grant", `"eks:DescribeClusterVersions"`, `"eks:DeleteCluster"`),
+		replaceRole(
+			"unreviewed role management surface",
+			"\n  providerConfigRef:",
+			"\n  initProvider:\n    managedPolicyArns:\n      - arn:aws:iam::aws:policy/AdministratorAccess\n  providerConfigRef:",
+		),
 		{
 			name: "expanded permissions boundary",
-			role: role,
 			boundary: bytes.Replace(
 				boundary,
 				[]byte(`"sts:GetCallerIdentity"`),
@@ -1760,15 +1758,11 @@ func TestValidateAuthorizationRejectsSourceAndRenderedMutations(t *testing.T) {
 		},
 		{
 			name:      "duplicate rendered role",
-			role:      role,
-			boundary:  boundary,
 			rendered:  duplicateRendered,
 			wantError: "duplicate rendered authorization resource",
 		},
 		{
-			name:     "additional rendered IAM resource",
-			role:     role,
-			boundary: boundary,
+			name: "additional rendered IAM resource",
 			rendered: append(append([]byte{}, rendered...), []byte(`---
 apiVersion: iam.aws.m.upbound.io/v1beta1
 kind: Role
@@ -1778,16 +1772,7 @@ metadata:
 `)...),
 			wantError: "unapproved rendered authorization surface",
 		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := validateAuthorization(tt.role, tt.boundary, tt.rendered)
-			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
-				t.Fatalf("validateAuthorization() error = %v, want containing %q", err, tt.wantError)
-			}
-		})
-	}
+	})
 }
 
 // awsServiceAccountSubject names the aws/aws service account directly. Two of
@@ -1911,9 +1896,7 @@ func TestValidateAuthorizationRejectsBindingsThatIncludeAWSServiceAccountIdentit
 			// Assert the identity-specific error, not the aggregate surface hash: appending ANY
 			// document moves the aggregate, so that error alone cannot show the identity was
 			// detected (#2806).
-			if err == nil || !strings.Contains(err.Error(), awsIdentityGrantError) {
-				t.Fatalf("validateAuthorization() error = %v, want %q", err, awsIdentityGrantError)
-			}
+			requireValidationError(t, "validateAuthorization", err, awsIdentityGrantError)
 		})
 	}
 }
@@ -1941,9 +1924,7 @@ subjects:
 `
 	mutated := append(append([]byte{}, rendered...), []byte(borrowed)...)
 	err := validateAuthorization(role, boundary, mutated)
-	if err == nil || !strings.Contains(err.Error(), awsIdentityGrantError) {
-		t.Fatalf("validateAuthorization() error = %v, want %q", err, awsIdentityGrantError)
-	}
+	requireValidationError(t, "validateAuthorization", err, awsIdentityGrantError)
 }
 
 // TestValidateAuthorizationIdentityErrorIgnoresUnrelatedBindings is the negative control for
@@ -1976,9 +1957,7 @@ func TestValidateAuthorizationIdentityErrorIgnoresUnrelatedBindings(t *testing.T
 	for _, binding := range unrelated {
 		mutated := append(append([]byte{}, rendered...), []byte(binding.manifest())...)
 		err := validateAuthorization(role, boundary, mutated)
-		if err == nil || !strings.Contains(err.Error(), "unapproved rendered authorization surface") {
-			t.Fatalf("validateAuthorization() error = %v, want the aggregate surface mismatch", err)
-		}
+		requireValidationError(t, "validateAuthorization", err, "unapproved rendered authorization surface")
 		if strings.Contains(err.Error(), awsIdentityGrantError) {
 			t.Fatalf("validateAuthorization() reported an aws/aws identity grant for an unrelated binding: %v", err)
 		}
@@ -2009,8 +1988,8 @@ func TestWorkflowRunsValidatorForAuthorizationChanges(t *testing.T) {
 		"KUBECTL_VERSION: \"v1.36.2\"",
 		"go test ./scripts/validate-eks-ci-role-policy",
 		"go run ./scripts/validate-eks-ci-role-policy .",
-		"ksail workload validate",
-		"ksail --config ksail.prod.yaml workload validate",
+		"bash scripts/validate-workload-overlays.sh",
+		"needs.validate-rendered-workloads.result",
 		"ksail workload scan --framework nsa",
 	} {
 		if !strings.Contains(contract, required) {

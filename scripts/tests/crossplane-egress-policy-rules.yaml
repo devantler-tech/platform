@@ -67,7 +67,8 @@ rules:
                 {'matchName': 'api.ui.com'},
                 {'matchName': 'healthchecks.io'},
                 {'matchName': 'api.anthropic.com'},
-                {'matchName': 'api.cloudflare.com'}
+                {'matchName': 'api.cloudflare.com'},
+                {'matchName': 'accounts.devantler.tech'}
               ],
               'toPorts': [{'ports': [
                 {'port': '443', 'protocol': 'TCP'}
@@ -96,6 +97,7 @@ rules:
                   {'matchName': 'healthchecks.io'},
                   {'matchName': 'api.anthropic.com'},
                   {'matchName': 'api.cloudflare.com'},
+                  {'matchName': 'accounts.devantler.tech'},
                   {'matchPattern': '*.cluster.local'}
                 ]}
               }]
@@ -116,6 +118,15 @@ rules:
               }}],
               'toPorts': [{'ports': [
                 {'port': '3000', 'protocol': 'TCP'}
+              ]}]
+            },
+            {
+              'toEndpoints': [{'matchLabels': {
+                'k8s:io.kubernetes.pod.namespace': 'private-mail',
+                'app': 'private-mail'
+              }}],
+              'toPorts': [{'ports': [
+                {'port': '8082', 'protocol': 'TCP'}
               ]}]
             }
           ]

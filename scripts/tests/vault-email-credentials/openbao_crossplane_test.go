@@ -45,6 +45,11 @@ type openbaoDocument struct {
 			Path                          string   `yaml:"path"`
 			Type                          string   `yaml:"type"`
 			DBName                        string   `yaml:"dbName"`
+			AutoRotatePeriod              int      `yaml:"autoRotatePeriod"`
+			MinDecryptionVersion          int      `yaml:"minDecryptionVersion"`
+			DeletionAllowed               bool     `yaml:"deletionAllowed"`
+			Exportable                    bool     `yaml:"exportable"`
+			AllowPlaintextBackup          bool     `yaml:"allowPlaintextBackup"`
 		} `yaml:"forProvider"`
 	} `yaml:"spec"`
 }
@@ -162,9 +167,9 @@ func crossplaneOpenBao(t *testing.T) (map[string]string, map[string]crossplaneRo
 
 // crossplaneSecretsEngines reads the secrets engines Crossplane manages in
 // OpenBao: each Mount, and each database connection and static role inside a
-// managed mount. It returns the managed mount paths, and every OpenBao path
+// managed mount, and each Transit key. It returns the managed mount paths and every OpenBao path
 // the provider writes for them: a mount and its tune path, a connection's
-// config path, a static role's path. Each external name must be that path, so
+// config path, a static role's path, a Transit key and its config path. Each external name must be that path, so
 // it adopts what the Job wrote, and none may claim Delete: deleting a mount
 // deletes every role in it.
 func crossplaneSecretsEngines(t *testing.T) (map[string]bool, []string) {
@@ -194,6 +199,16 @@ func crossplaneSecretsEngines(t *testing.T) (map[string]bool, []string) {
 			path = forProvider.Backend + "/static-roles/" + forProvider.Name
 			backends[document.resource] = forProvider.Backend
 			databases[document.resource] = forProvider.Backend + "/" + forProvider.DBName
+		case isKind(document, "transit", "SecretBackendKey"):
+			path = forProvider.Backend + "/keys/" + forProvider.Name
+			paths = append(paths, path+"/config")
+			backends[document.resource] = forProvider.Backend
+			if path == "flux-sops/keys/canary" &&
+				(forProvider.Type != "aes256-gcm96" || forProvider.AutoRotatePeriod != 2592000 ||
+					forProvider.MinDecryptionVersion != 1 || forProvider.DeletionAllowed ||
+					forProvider.Exportable || forProvider.AllowPlaintextBackup) {
+				t.Fatalf("%s: Flux SOPS canary key must rotate every 30 days, retain prior versions and forbid deletion and export", document.resource)
+			}
 		case isKind(document, "vault", "Policy"), isKind(document, "kubernetes", "AuthBackendRole"),
 			isKind(document, "jwt", "AuthBackend"), isKind(document, "jwt", "AuthBackendRole"):
 			// crossplaneOpenBao and crossplaneSignInMethods read these.

@@ -1,7 +1,8 @@
 # Egress for the prune-protected-orphan alert's pods only. While Coroot runs,
 # the namespace-wide allow-coroot policy also selects these pods (Cilium allow
 # rules are additive); this policy is what keeps the check reachable once
-# controllers/coroot/ — and allow-coroot with it — is retired.
+# controllers/coroot/ — and allow-coroot with it — is retired. The check reports
+# through its Job result (#4683), so it needs no egress beyond the kube API.
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -17,15 +18,7 @@ spec:
     # state ConfigMap.
     - toEntities:
         - kube-apiserver
-    # The Slack incoming webhook, pinned by FQDN rather than world:443.
-    - toFQDNs:
-        - matchName: "hooks.slack.com"
-      toPorts:
-        - ports:
-            - port: "443"
-              protocol: TCP
-    # DNS resolution; rules.dns engages Cilium's L7 DNS proxy so the toFQDNs
-    # allow-list above can be enforced.
+    # DNS resolution: the script reaches the API as kubernetes.default.svc.
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: kube-system
@@ -36,6 +29,3 @@ spec:
               protocol: UDP
             - port: "53"
               protocol: TCP
-          rules:
-            dns:
-              - matchPattern: "*"

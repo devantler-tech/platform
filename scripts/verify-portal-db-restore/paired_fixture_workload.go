@@ -291,10 +291,17 @@ func (k client) waitForHeldFixtureDeployment(binding pairedRestoreBinding, workl
 	k.ctx = ctx
 	namespace := pairedRestoreNamespace + binding.Run
 	for ctx.Err() == nil {
-		if !k.matchesPairedRestoreBinding(binding) {
+		bindingMatches := k.matchesPairedRestoreBinding(binding)
+		if ctx.Err() != nil {
+			break
+		}
+		if !bindingMatches {
 			return workload.diagnostic("ready-hold")
 		}
 		live, err := k.get(namespace, "deployments.apps", workload.deployment)
+		if ctx.Err() != nil {
+			break
+		}
 		if err != nil || !matchesPairedResource(live, "apps/v1", "Deployment", binding.Run, namespace, workload.deployment) ||
 			!revision.matches(live) || !reflect.DeepEqual(live["spec"], spec) || ready(live, "ReplicaFailure") {
 			return workload.diagnostic("ready-state")

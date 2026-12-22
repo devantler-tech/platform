@@ -75,10 +75,24 @@ lane_state_build="$(sed -n '/^RUN CGO_ENABLED=0 go build -trimpath -o \/lane-sta
 [[ -n "${lane_state_files}" && "${lane_state_build}" == "${lane_state_files}" ]] ||
   fail 'the lane-state build does not compile exactly its non-test files'
 # The native harness is rebuilt with the role lane: the patch changes only kagent's entrypoint, which
-# imports the lane from where the stage copies it, takes the role's instructions and wraps every turn.
+# imports the lane from where the stage copies it, takes the role's instructions and wraps every turn,
+# its Anthropic client, which takes the effort and the fallback model the harness names, and the
+# Anthropic reply handling, which tells the lane the model each reply names so the turn's transcript
+# can say which model served it.
 native_patch="${context}/native-lane.patch"
-[[ "$(grep '^diff --git ' "${native_patch}")" == 'diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go' ]] ||
-  fail 'the native lane patch changes more than kagent'"'"'s native entrypoint'
+[[ "$(grep '^diff --git ' "${native_patch}" | paste -sd ' ' -)" == 'diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go diff --git a/go/adk/pkg/models/anthropic.go b/go/adk/pkg/models/anthropic.go diff --git a/go/adk/pkg/models/anthropic_adk.go b/go/adk/pkg/models/anthropic_adk.go' ]] ||
+  fail 'the native lane patch changes more than kagent'"'"'s native entrypoint, Anthropic client and reply handling'
+served_calls="$(grep -c "^+[[:space:]]*lane\.Served(string" "${native_patch}" || true)"
+[[ "${served_calls}" == 2 ]] ||
+  fail 'the native Anthropic replies, streamed and whole, do not both tell the lane the model they name'
+grep -Fq 'lane.ServedFallback(e.ContentBlock.Type, e.ContentBlock.RawJSON())' "${native_patch}" ||
+  fail 'the native Anthropic replies, streamed and whole, do not tell the lane each model that served them'
+for line in '+	effort, fallback, err := lane.ModelSettings()' \
+  '+		opts = append(opts, option.WithJSONSet("output_config.effort", effort))' \
+  '+			option.WithHeaderAdd("anthropic-beta", lane.FallbackBeta),' \
+  '+			option.WithJSONSet("fallbacks", []map[string]string{{"model": fallback}}),'; do
+  grep -Fxq -- "${line}" "${native_patch}" || fail 'the native Anthropic client does not take the effort and fallback model of the lane'
+done
 for source in "${dockerfile}:COPY lane/ ./adk/internal/lane/" "${native_patch}:"'+	"github.com/kagent-dev/kagent/go/adk/internal/lane"'; do
   grep -Fxq "${source#*:}" "${source%%:*}" ||
     fail 'the native entrypoint does not import the lane from where the image build puts it'
@@ -175,6 +189,15 @@ harness_image="$(yq '.spec.workload.image' "${root}/k8s/bases/infrastructure/age
 image_pattern="$(printf 'ghcr.io/devantler-tech/platform-kagent-$%s' '{{ matrix.artifact }}')"
 target_expression="$(printf '$%s' '{{ matrix.target }}')"
 planner="${context}/publish-matrix.sh"
+pin_consumers="$(awk '
+  /^FROM / { stage = $NF }
+  /^[[:space:]]*#/ { next }
+  /^ARG AGENT_PLUGINS_COMMIT=/ { print "plugin pin: " stage }
+  /(^FROM |[-,]from=)(ksail|tools)([,[:space:]]|$)/ { print "KSail: " stage }
+  /(^FROM |[-,]from=)(plugin|agent-plugin)([,[:space:]]|$)/ { print "plugin: " stage }
+' "${dockerfile}")"
+[[ "${pin_consumers}" == $'plugin pin: plugin\nplugin: agent-plugin\nKSail: tools\nKSail: native\nKSail: codex\nKSail: claude\nplugin: claude' ]] ||
+  fail 'update the publish matrix when the Dockerfile changes which targets consume the pins'
 publish_matrix="$(bash "${planner}")"
 pr_targets="$(yq '.jobs.build.strategy.matrix.target[]' "${publisher}" | LC_ALL=C sort)"
 publish_targets="$(jq -r '.include[] | [.target, .artifact] | join(":")' <<<"${publish_matrix}")"
@@ -198,6 +221,15 @@ selected_targets() {
   (cd "${matrix_fixture}" && bash "${planner}" "$@") | jq -er '.include | map(.target) | join(",")'
 }
 
+check_publish_change() {
+  local expected="$1" previous="$2"
+  shift 2
+  git -C "${matrix_fixture}" add -- "$@"
+  git -C "${matrix_fixture}" -c commit.gpgsign=false commit -qm 'change inputs'
+  [[ "$(selected_targets "${previous}" "$(git -C "${matrix_fixture}" rev-parse HEAD)")" == "${expected}" ]] ||
+    fail "unexpected publish targets for $* (expected ${expected})"
+}
+
 check_publish_paths() {
   local expected="$1" previous file
   shift
@@ -206,10 +238,7 @@ check_publish_paths() {
     mkdir -p "${matrix_fixture}/$(dirname "$file")"
     printf 'changed\n' >>"${matrix_fixture}/${file}"
   done
-  git -C "${matrix_fixture}" add -- "$@"
-  git -C "${matrix_fixture}" -c commit.gpgsign=false commit -qm 'change inputs'
-  [[ "$(selected_targets "${previous}" "$(git -C "${matrix_fixture}" rev-parse HEAD)")" == "${expected}" ]] ||
-    fail "unexpected publish targets for $*"
+  check_publish_change "${expected}" "${previous}" "$@"
 }
 
 check_publish_paths native,claude,codex scripts/kagent-harness/kubeconfig
@@ -222,6 +251,29 @@ check_publish_paths native scripts/kagent-harness/lane/lane.go
 check_publish_paths portfolio-memory scripts/kagent-harness/runtime-services/cmd/portfolio-memory/main.go
 check_publish_paths codex,portfolio-memory scripts/kagent-harness/codex-system.toml scripts/kagent-harness/runtime-services/go.mod
 check_publish_paths "${all_targets}" scripts/kagent-harness/kubeconfig scripts/kagent-harness/unclassified-input
+dockerfile_path=scripts/kagent-harness/Dockerfile
+fixture_dockerfile="${matrix_fixture}/${dockerfile_path}"
+cp "${dockerfile}" "${fixture_dockerfile}"
+git -C "${matrix_fixture}" add -- "${dockerfile_path}"
+git -C "${matrix_fixture}" -c commit.gpgsign=false commit -qm 'add release Dockerfile'
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+sed -E 's#^FROM (ghcr\.io/devantler-tech/ksail):[^ ]+ AS ksail$#FROM \1:v123.456.789@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef AS ksail#' \
+  "${dockerfile}" >"${fixture_dockerfile}"
+check_publish_change native,claude,codex "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+sed -E 's/^ARG AGENT_PLUGINS_COMMIT=[0-9a-f]{40}$/ARG AGENT_PLUGINS_COMMIT=0123456789abcdef0123456789abcdef01234567/' \
+  "${fixture_dockerfile}" >"${fixture_dockerfile}.new"
+mv "${fixture_dockerfile}.new" "${fixture_dockerfile}"
+check_publish_change claude,agent-plugin "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+cp "${dockerfile}" "${fixture_dockerfile}"
+check_publish_change native,claude,codex,agent-plugin "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+printf '\nRUN true\n' >>"${fixture_dockerfile}"
+check_publish_change "${all_targets}" "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+chmod +x "${fixture_dockerfile}"
+check_publish_change "${all_targets}" "${previous}" "${dockerfile_path}"
 check_publish_paths "${all_targets}" scripts/kagent-harness/Dockerfile
 check_publish_paths "${all_targets}" .github/workflows/publish-kagent-claude-harness.yaml
 [[ "$(selected_targets 0000000000000000000000000000000000000000 "$(git -C "${matrix_fixture}" rev-parse HEAD)")" == "${all_targets}" ]] ||
@@ -503,6 +555,17 @@ STUB
 # waits on request so the test can see what has been passed on by then.
 cat >"${work}/real-claude" <<'STUB'
 #!/bin/sh
+# The wrapper's question to the model about its allowance: answered from ${STUB_DIR}/probe.
+if [ "${LANE_PROBE:-}" = 1 ]; then
+  printf '%s\n' "$@" >"${STUB_DIR:?}/probe-args"
+  cat >"${STUB_DIR}/probe-stdin"
+  ls -A | wc -l | tr -d ' ' >"${STUB_DIR}/probe-folder"
+  echo "$$" >"${STUB_DIR}/probe-pid"
+  env >"${STUB_DIR}/probe-env"
+  while [ -e "${STUB_DIR}/probe-wait" ]; do sleep 0.1; done
+  cat "${STUB_DIR}/probe" 2>/dev/null
+  exit "${STUB_PROBE_EXIT:-0}"
+fi
 env >"${STUB_DIR:?}/env"
 for last; do :; done
 cp -p "${last}" "${STUB_DIR}/settings" 2>/dev/null
@@ -524,6 +587,7 @@ if [ "${STUB_CAPTURE_MCP:-}" = 1 ]; then
   done
 fi
 for fd in 3 4; do if (: >&"${fd}") 2>/dev/null; then echo "${fd}"; fi; done >"${STUB_DIR}/fds"
+if [ -n "${STUB_STREAM:-}" ]; then printf '%s\n' "${STUB_STREAM}"; exit 0; fi
 echo "line one"
 echo "token=${CLAUDE_CODE_OAUTH_TOKEN:-none}"
 echo "error ${CLAUDE_CODE_OAUTH_TOKEN:-none} end" >&2
@@ -537,7 +601,18 @@ echo "last line"
 cat >"${STUB_DIR}/stdin"
 exit "${STUB_EXIT:-0}"
 STUB
-chmod +x "${work}/bin/curl" "${work}/bin/lane-redact" "${work}/real-claude"
+# The stub timeout records its bound and runs the command, so the test does not need GNU coreutils.
+cat >"${work}/bin/timeout" <<'STUB'
+#!/bin/sh
+# GNU timeout puts the command in a group of its own unless it is told --foreground.
+group=own
+if [ "$1" = --foreground ]; then group=shared; shift; fi
+printf '%s\n' "${group}" >"${STUB_DIR:?}/probe-group"
+printf '%s\n' "$1" >"${STUB_DIR}/probe-bound"
+shift
+exec "$@"
+STUB
+chmod +x "${work}/bin/curl" "${work}/bin/lane-redact" "${work}/bin/timeout" "${work}/real-claude"
 sign_in=sk-ant-oat01-Abc_def-0123456789abcdef
 # Everything that could choose another provider, key or address than the subscription's.
 billing=(ANTHROPIC_API_KEY=kagent-credential-injected ANTHROPIC_AUTH_TOKEN=leftover ANTHROPIC_BASE_URL=http://proxy.test
@@ -806,10 +881,97 @@ no_settings_copy || fail "a refused run left its copy of kagent's settings behin
 call sources "${sign_in}" -p --setting-sources project --strict-mcp-config --model x --setting-sources user,project,local
 [[ "$(args sources)" == "-p|--model|x|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
   fail "a signed-in run reads the settings of another folder: $(args sources)"
+# The fallback model is the harness's. The wrapper first asks the model kagent names one question,
+# signed in, from an empty folder, with no tools and one turn. While that model answers, or fails for any reason but a
+# limit, the run keeps it and gets the fallback for an overloaded model. Only an answer that names a
+# limit moves the run to the fallback. A value that is not a model name starts nothing, and a run
+# cannot name a fallback itself.
+round=0
+probe_args='-p|--model|claude-fable-5-2|--output-format|json|--tools||--max-turns|1|--strict-mcp-config|--setting-sources|project|'
+kept="-p|--model|claude-fable-5-2|--fallback-model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|"
+for answer in '{"is_error":false,"result":"ok"}' '{"is_error":true,"result":"API Error: 500"}' '' 'not json' \
+  '{"is_error":false,"result":"there is no limit"}' '{"is_error":true,"result":"limit"} {"is_error":true,"result":"limit"}'; do
+  # A directory of its own for each answer: a run's redactor may still be writing to the last one.
+  round=$((round + 1))
+  probe_case="fallback-${round}"
+  mkdir -p "${work}/${probe_case}"
+  printf '%s' "${answer}" >"${work}/${probe_case}/probe"
+  KAGENT_SCHEDULED_INVOCATION=proof LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 \
+    call "${probe_case}" "${sign_in}" -p --model claude-fable-5-2
+  ! grep -q '^KAGENT_SCHEDULED_INVOCATION=' "${work}/${probe_case}/probe-env" ||
+    fail "the question about the allowance was given the scheduler's proof of the invocation"
+  grep -q '^KAGENT_SCHEDULED_INVOCATION=proof$' "${work}/${probe_case}/env" ||
+    fail "the run lost the scheduler's proof of the invocation to the question about the allowance"
+  [[ "${status}" == 0 && "$(args "${probe_case}")" == "${kept}" ]] ||
+    fail "a run whose model answered '${answer}' did not keep it with the fallback: $(args "${probe_case}")"
+  [[ "$(tr '\n' '|' <"${work}/${probe_case}/probe-args")" == "${probe_args}" ]] ||
+    fail "the allowance was asked about with other arguments: $(tr '\n' '|' <"${work}/${probe_case}/probe-args")"
+  [[ "$(cat "${work}/${probe_case}/probe-folder")" == 0 ]] || fail 'the question about the allowance was not asked from an empty folder'
+  [[ "$(cat "${work}/${probe_case}/probe-bound")" == 120 ]] || fail 'the question about the allowance has no time limit'
+  [[ "$(cat "${work}/${probe_case}/probe-group")" == shared ]] || fail "the question about the allowance left the run's process group"
+  [[ "$(cat "${work}/${probe_case}/stdin")" == input ]] || fail "the question about the allowance took the run's input"
+done
+for answer in '{"is_error":true,"result":"You'"'"'ve hit your Fable limit · resets 3:45pm"}' \
+  '[{"type":"system"},{"type":"result","is_error":true,"result":"Usage limit reached"}]'; do
+  round=$((round + 1))
+  probe_case="limited-${round}"
+  mkdir -p "${work}/${probe_case}"
+  printf '%s' "${answer}" >"${work}/${probe_case}/probe"
+  LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 call "${probe_case}" "${sign_in}" -p --model claude-fable-5-2 --resume s
+  [[ "${status}" == 0 && "$(args "${probe_case}")" == "-p|--model|claude-opus-5-5|--resume|s|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+    fail "a run whose model is at its limit did not move to the fallback: $(args "${probe_case}")"
+  grep -q 'running on claude-opus-5-5' "${work}/${probe_case}/err" || fail 'a run moved to the fallback without saying so'
+done
+# The transcript says which model serves the run and how it was chosen: kagent keeps a run's text, not
+# its model. The line is added where Claude Code starts and before a main-thread reply from another
+# model, as text no model call produced, and the note it is read from does not outlive the run.
+init='{"type":"system","subtype":"init","session_id":"s-1","model":"MODEL"}'
+start='{"type":"stream_event","event":{"type":"message_start","message":{"model":"MODEL"}},"parent_tool_use_id":PARENT}'
+said() { grep -Fq "\"model\":\"<synthetic>\",\"content\":[{\"type\":\"text\",\"text\":\"\\n[lane] $2\\n\"}]},\"parent_tool_use_id\":null,\"session_id\":\"s-1\"}" "${work}/$1/out"; }
+note_gone() { [[ -z "$(find "${work}/tmp" -mindepth 1)" ]]; }
+mkdir -p "${work}/said-moved" "${work}/said-kept"
+printf '%s' '{"is_error":true,"result":"Usage \"limit\" reached sk-ant-oat01-Abc_def-0123456789abcdef"}' >"${work}/said-moved/probe"
+LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 STUB_STREAM="${init/MODEL/claude-opus-5-5}" \
+  call said-moved "${sign_in}" -p --model claude-fable-5-2
+eventually 'a run moved to the fallback did not say so in its transcript' said said-moved \
+  "the run starts on claude-opus-5-5 (asked for claude-fable-5-2; its allowance check answered 'error: Usage limit reached [redacted]', so the run moved to claude-opus-5-5)"
+printf '%s' '{"is_error":false,"result":"ok"}' >"${work}/said-kept/probe"
+stream="${init/MODEL/claude-fable-5-2}
+${start/MODEL/claude-fable-5-2}
+${start/MODEL/claude-haiku-5-5}
+${start/MODEL/claude-opus-5-5}
+{\"type\":\"assistant\",\"message\":{\"model\":\"claude-sonnet-5-5\",\"content\":[{\"type\":\"text\",\"text\":\"says \\\"model\\\":\\\"claude-x\\\"\"}]},\"parent_tool_use_id\":null}
+{\"type\":\"result\",\"subtype\":\"success\"}"
+stream="${stream/PARENT/null}"
+stream="${stream/PARENT/\"toolu_1\"}"
+stream="${stream/PARENT/null}"
+LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_STREAM="${stream}" call said-kept "${sign_in}" -p --model claude-fable-5-2
+eventually 'a run that kept its model did not say so in its transcript' said said-kept \
+  "the run starts on claude-fable-5-2 (asked for claude-fable-5-2; its allowance check answered 'ok'; claude-opus-5-5 is the fallback)"
+eventually 'a reply served by the fallback was not named in the transcript' said said-kept 'this reply is served by claude-opus-5-5'
+eventually 'a whole reply from another model was not named in the transcript' said said-kept 'this reply is served by claude-sonnet-5-5'
+[[ "$(grep -c '"<synthetic>"' "${work}/said-kept/out")" == 3 ]] ||
+  fail "the transcript named a model for a subagent's reply, the same model twice, or a model a reply only mentions: $(cat "${work}/said-kept/out")"
+named="$(grep -n 'served by claude-opus-5-5' "${work}/said-kept/out" | cut -d: -f1)"
+[[ "$(sed -n "$((named + 1))p" "${work}/said-kept/out")" == "$(printf '%s\n' "${stream}" | sed -n 4p)" ]] ||
+  fail "the model was not named right before the reply it serves: $(cat "${work}/said-kept/out")"
+eventually 'the note on how the model was chosen outlived the run' note_gone
+# Nothing is asked when the run already names the fallback, names no model, or has no fallback.
+LANE_FALLBACK_MODEL=claude-opus-5-5 call same "${sign_in}" -p --model claude-opus-5-5
+[[ "${status}" == 0 && ! -e "${work}/same/probe-args" && "$(args same)" == "-p|--model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+  fail "a run on the fallback model was changed: $(args same)"
+LANE_FALLBACK_MODEL=claude-opus-5-5 call unnamed "${sign_in}" -p
+[[ "${status}" == 0 && ! -e "${work}/unnamed/probe-args" && "$(args unnamed)" == "-p|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+  fail "a run that names no model was changed: $(args unnamed)"
+[[ ! -e "${work}/sources/probe-args" ]] || fail 'a harness without a fallback asked about the allowance'
+for given in claude- 'claude-opus 5' gpt-6 --model 'claude-x --tools=Write'; do
+  LANE_FALLBACK_MODEL="${given}" call bad-fallback "${sign_in}" -p --model x
+  [[ "${status}" != 0 && ! -e "${work}/bad-fallback/env" ]] || fail "a run started with the fallback ${given}"
+done
 refused=0
 for given in "--settings=${work}/given.json" "--settings ${work}/given.json --settings ${work}/given.json" --settings --setting-sources \
   -- '--tools Write' '--allowedTools Write' '--add-dir /data' '--setting-sources=project' '--mcp-debug' '--model' 'a-prompt' '--bare' \
-  '--resume --tools=Write --resume x' '--resume --tools=Write' '--model --' '--resume x --resume y' '--plugin-dir -x' '--settings -x'; do
+  '--fallback-model claude-opus-5-5' '--resume --tools=Write --resume x' '--resume --tools=Write' '--model --' '--resume x --resume y' '--plugin-dir -x' '--settings -x'; do
   refused=$((refused + 1))
   # shellcheck disable=SC2086 # the words are the arguments
   call "settings-${refused}" "${sign_in}" -p ${given}
@@ -925,6 +1087,30 @@ kill -TERM -- "-${group}" 2>/dev/null || fail 'the run has no group of its own'
 wait "${group}" 2>/dev/null || true
 eventually 'the last words of a run that was cancelled were lost' grep -qx 'last words' "${work}/group/out"
 grep -Fxq "  trap '' HUP INT TERM" "${wrapper}" || fail 'a cancel of the group ends the watch'
+
+# A cancel of the group while the allowance is being asked about ends the question too.
+mkdir -p "${work}/asking"
+: >"${work}/asking/probe-wait"
+set -m
+LANE_FALLBACK_MODEL=claude-opus-5-5 call asking "${sign_in}" -p --model claude-fable-5-2 &
+asking=$!
+set +m
+eventually 'the allowance was not asked about' test -s "${work}/asking/probe-pid"
+asked="$(cat "${work}/asking/probe-pid")"
+kill -TERM -- "-${asking}" 2>/dev/null || fail 'the run has no group of its own'
+wait "${asking}" 2>/dev/null || true
+question_gone() { ! kill -0 "${asked}" 2>/dev/null; }
+eventually 'a cancelled run left its question about the allowance running' question_gone
+[[ ! -e "${work}/asking/args" ]] || fail 'a run that was cancelled while it asked about the allowance started'
+rm -f "${work}/asking/probe-wait"
+# The cancel ends the group at once; the wrapper removes the folder as it ends.
+folder_gone() {
+  local left
+  for left in "${work}/tmp"/lane-probe.*; do
+    [[ ! -e "${left}" ]] || return 1
+  done
+}
+eventually 'a cancel while the allowance was asked about left its empty folder behind' folder_gone
 
 # The long form is a prompt run too, and a call that is none never reads the sign-in or keeps a key.
 call long-form "${sign_in}" --print
