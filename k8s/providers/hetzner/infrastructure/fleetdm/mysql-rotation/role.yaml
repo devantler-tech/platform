@@ -1,0 +1,28 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fleetdm-mysql-rotator
+  namespace: fleetdm
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [fleet]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [pods]
+    resourceNames: [fleetdm-mysql-0]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [services]
+    resourceNames: [fleetdm-mysql]
+    verbs: [get]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list]

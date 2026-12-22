@@ -42,6 +42,10 @@ type openbaoDocument struct {
 			BoundServiceAccountNames      []string `yaml:"boundServiceAccountNames"`
 			BoundServiceAccountNamespaces []string `yaml:"boundServiceAccountNamespaces"`
 			TokenPolicies                 []string `yaml:"tokenPolicies"`
+			Audience                      string   `yaml:"audience"`
+			TokenTTL                      int      `yaml:"tokenTtl"`
+			TokenMaxTTL                   int      `yaml:"tokenMaxTtl"`
+			TokenNoDefaultPolicy          bool     `yaml:"tokenNoDefaultPolicy"`
 			Path                          string   `yaml:"path"`
 			Type                          string   `yaml:"type"`
 			DBName                        string   `yaml:"dbName"`
@@ -97,6 +101,36 @@ func openbaoDocuments(t *testing.T) []openbaoDocument {
 		}
 	}
 	return documents
+}
+
+func TestFleetMySQLRotatorOnlyUpdatesItsSeededApplicationRecord(t *testing.T) {
+	const name = "fleetdm-mysql-rotator"
+	const expectedPolicy = `path "secret/data/apps/fleetdm/mysql-client" { capabilities = ["read", "update"] }`
+	var policyFound, roleFound bool
+	for _, doc := range openbaoDocuments(t) {
+		if doc.Metadata.Name != name {
+			continue
+		}
+		spec := doc.Spec.ForProvider
+		switch {
+		case isKind(doc, "vault", "Policy"):
+			policyFound = true
+			if !slices.Equal(strings.Fields(spec.Policy), strings.Fields(expectedPolicy)) {
+				t.Fatal("Fleet MySQL rotation should only read and update its existing application credential")
+			}
+		case isKind(doc, "kubernetes", "AuthBackendRole"):
+			roleFound = true
+			if !slices.Equal(spec.BoundServiceAccountNamespaces, []string{"fleetdm"}) ||
+				!slices.Equal(spec.BoundServiceAccountNames, []string{name}) ||
+				!slices.Equal(spec.TokenPolicies, []string{name}) ||
+				spec.Audience != "vault" || spec.TokenTTL != 120 || spec.TokenMaxTTL != 120 || !spec.TokenNoDefaultPolicy {
+				t.Fatal("Fleet MySQL rotation should receive only its short-lived projected workload permission")
+			}
+		}
+	}
+	if !policyFound || !roleFound {
+		t.Fatal("Fleet MySQL rotation is missing its OpenBao policy or workload role")
+	}
 }
 
 // isKind reports whether a document is the given kind in the given

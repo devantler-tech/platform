@@ -1,0 +1,42 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fleetdm-mysql-tls-bootstrap
+  namespace: fleetdm
+data:
+  start.sh: |
+    #!/bin/sh
+    set -eu
+
+    # The MySQL image runs the mounted initdb script on an empty data directory.
+    # Only use init-file once the MySQL system tables exist, because mysqld's
+    # initialization mode does not support account management statements.
+    if [ -d /var/lib/mysql/mysql ]; then
+      set -- --init-file=/fleet-mysql-tls-bootstrap/reload.sql "$@"
+    fi
+    exec /usr/local/bin/docker-entrypoint.sh mysqld "$@"
+  reload.sql: |
+    CREATE DATABASE IF NOT EXISTS fleet_tls_support;
+    CREATE USER IF NOT EXISTS 'fleet_certificate_reload'@'localhost' ACCOUNT LOCK;
+    ALTER USER 'fleet_certificate_reload'@'localhost' ACCOUNT LOCK;
+    GRANT CONNECTION_ADMIN ON *.* TO 'fleet_certificate_reload'@'localhost';
+    GRANT EVENT ON fleet_tls_support.* TO 'fleet_certificate_reload'@'localhost';
+    CREATE DEFINER='fleet_certificate_reload'@'localhost' EVENT IF NOT EXISTS fleet_tls_support.refresh_serving_certificate
+      ON SCHEDULE EVERY 1 MINUTE DO ALTER INSTANCE RELOAD TLS;
+    ALTER DEFINER='fleet_certificate_reload'@'localhost' EVENT fleet_tls_support.refresh_serving_certificate
+      ON SCHEDULE EVERY 1 MINUTE ENABLE DO ALTER INSTANCE RELOAD TLS;
+    -- Older backups may lack the chart's current application account.
+    -- Keep startup viable without creating an account or changing its password.
+    DROP PROCEDURE IF EXISTS fleet_tls_support.grant_application_password_rotation;
+    delimiter $$
+    CREATE PROCEDURE fleet_tls_support.grant_application_password_rotation()
+      SQL SECURITY INVOKER
+      BEGIN
+        IF EXISTS (SELECT 1 FROM mysql.user WHERE User = 'fleet_server' AND Host = '%') THEN
+          GRANT APPLICATION_PASSWORD_ADMIN ON *.* TO 'fleet_server'@'%';
+        END IF;
+      END$$
+    delimiter ;
+    CALL fleet_tls_support.grant_application_password_rotation();
+    DROP PROCEDURE fleet_tls_support.grant_application_password_rotation;
