@@ -46,6 +46,8 @@ data:
           - metric.type == METRIC_DATA_TYPE_SUM and metric.aggregation_temporality != AGGREGATION_TEMPORALITY_DELTA
           - metric.type == METRIC_DATA_TYPE_SUM and metric.is_monotonic != true
           - datapoint.value_int != 1
+          # A first count that is flagged as "no value" would hide all later ones.
+          - datapoint.flags != 0
           # Also refuses a value that is sent twice: the checks below see only the first.
           - Len(datapoint.attributes) != 13
           # Thousands of empty items in these fields would fill the memory.

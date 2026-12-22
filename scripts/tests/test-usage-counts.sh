@@ -134,6 +134,8 @@ for _ in $(seq 1 20); do
   pids+=("$!")
 done
 for pid in "${pids[@]}"; do wait "${pid}" || fail 'a plain count was refused'; done
+# The flagged count is dropped. It comes first, because it would then hide the real one.
+send 200 '.outcome = "error" | .error_class = "cluster"' "${point}.flags = 1"
 send 200 '.outcome = "error" | .error_class = "cluster"'
 send 200 . '.resourceMetrics[0].resource.attributes = [{key: "host.name", value: {stringValue: "leaked"}}]'
 
@@ -173,4 +175,4 @@ if grep -q $'\terror\t' "${work}/log"; then
 fi
 
 completed=1
-printf 'PASS: usage counts: 203 valid counts kept, 37 changed ones dropped, no free text came out\n'
+printf 'PASS: usage counts: 203 valid counts kept, 38 changed ones dropped, no free text came out\n'
