@@ -20,7 +20,7 @@
 # The Claude Code release the Claude harness installs. kagent's Claude adapter
 # refuses to start unless Claude Code reports the release it was built for, so
 # the adapter build and the install below both read this one value.
-ARG CLAUDE_CODE_VERSION=2.1.290
+ARG CLAUDE_CODE_VERSION=2.1.354
 
 # kubectl, from the image the platform's own jobs and the cluster-reader proxy
 # run, pinned by digest.
@@ -210,14 +210,14 @@ ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
 RUN test "$(kubectl config view -o jsonpath='{.contexts[0].context.cluster}')" = prod
 
 COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/
-# The base image ships Claude Code 2.1.285, which answers a request for
-# claude-fable-5-2 with "does not support this model; version 2.1.290 or newer
-# is required", so every run fell to the fallback model. This is the first
-# release that serves the lane's model, from the place the base image takes
-# its own, and checked against the release's published checksum.
+# The base image ships Claude Code 2.1.285, which is too old for the lane's
+# models: a model it does not support is refused, so every run falls to the
+# fallback model. Claude Opus 5.6 needs 2.1.354 or later, the release installed
+# here, from the place the base image takes its own, and checked against the
+# release's published checksum.
 ARG CLAUDE_CODE_VERSION
-ARG CLAUDE_CODE_AMD64_SHA256=b969a855d7da25b483c0962eac5c758b0044a153045ab834dda79ba2f040f397
-ARG CLAUDE_CODE_ARM64_SHA256=38493501b8d1d8d75a921734487c192557bc189f12becc31133c56f7f48f908b
+ARG CLAUDE_CODE_AMD64_SHA256=2bc73f664d12b392fbe6d492e6b947734dc0b23d8b957749bef34c728a02b092
+ARG CLAUDE_CODE_ARM64_SHA256=d2d5cae70e2ccbcf85a6fa04b40b302c92d4aa22b26926f2162a3ddf9a72bc93
 ARG TARGETARCH
 RUN case "${TARGETARCH}" in \
         amd64) platform="linux-x64-musl"; checksum="${CLAUDE_CODE_AMD64_SHA256}" ;; \
