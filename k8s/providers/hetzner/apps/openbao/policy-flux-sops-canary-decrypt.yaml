@@ -1,0 +1,22 @@
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: flux-sops-canary-decrypt
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: flux-sops-canary-decrypt
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: flux-sops-canary-decrypt
+    policy: |
+      path "flux-sops/decrypt/canary" {
+        capabilities = ["update"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

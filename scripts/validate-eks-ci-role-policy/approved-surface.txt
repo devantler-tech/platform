@@ -44,6 +44,8 @@ admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-ci-id
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-customer-identity-ses-token-requests 9777bd7cd48735fd7a1023ff5581e94a01814e993f6599671cfd48b43c515390
 
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-flux-sops-canary-token f7f083a3c33939ee96d9eead5ff6815d334400602a324a8d5d19d448268a03bd
+
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||business-site-ses-workload acfe3bc034844d5b1df212b5b08f0a6ee133ea523d3db2d2b2735195aa998249
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||customer-identity-ses-workload 6e964f4a34e5d650c5007d4a9a657e1afdbca5c1c7963af96539a32a74766d62
@@ -57,6 +59,8 @@ admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-business-sit
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-ci-identity-bindings 18a5069383d29a941c0d1c41f25d43398e435539b1f14eae7e66b971c422434e
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-customer-identity-ses-token-requests a39e4149b9aa76540ae6b9b517214c167b2840bc9dc796a1299dab0afc104f77
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-flux-sops-canary-token ae63af3bc8c8f2322af486a1bedd7c9ec849d9d4a8e787138b4b6e9d5f694de4
 
 iam.aws.m.upbound.io/v1beta1|AccessKey|aws|business-site-smtp cc17084eb9206718d79facc21c80463d3bb10abadf739cb2d52f7ac8bf8376d0
 

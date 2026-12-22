@@ -1,0 +1,31 @@
+# Flux derives the login role from the namespace and ServiceAccount name.
+apiVersion: jwt.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: flux-system-flux-sops-canary
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/flux-sops/role/flux-system_flux-sops-canary
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: flux-sops
+    roleName: flux-system_flux-sops-canary
+    roleType: jwt
+    userClaim: sub
+    boundSubject: system:serviceaccount:flux-system:flux-sops-canary
+    boundAudiences:
+      - https://openbao-arc.openbao.svc.cluster.local:8204
+    tokenPolicies:
+      - flux-sops-canary-decrypt
+    tokenType: batch
+    tokenNoDefaultPolicy: true
+    tokenTtl: 120
+    tokenMaxTtl: 120
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
