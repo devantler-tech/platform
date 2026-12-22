@@ -19,20 +19,15 @@
 
 set -uo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/tests/lib/helm-guard-assertions.shlib
+source "$(dirname "${BASH_SOURCE[0]}")/lib/helm-guard-assertions.shlib" || exit 1
+repo_root="$(helm_guard_fixture_root)" || exit 1
 guard="$repo_root/scripts/guard-helm-post-renderers.sh"
-scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
-
-for tool in git helm jq kubectl yq; do
-  command -v "$tool" >/dev/null 2>&1 || {
-    printf 'FAIL: %s is required\n' "$tool" >&2
-    exit 1
-  }
-done
-
-failures=0
-assertions=0
+initialize_helm_guard_fixture
+HELM_SHIM_REAL="$(command -v helm)" || {
+  printf 'FAIL: helm is required\n' >&2
+  exit 1
+}
 
 if [ -z "${CONTROLLER_HELM:-}" ]; then
   export CONTROLLER_HELM="$scratch/controller-helm"
@@ -43,7 +38,6 @@ fi
 # records each pull. Every other subcommand runs the real helm.
 mkdir -p "$scratch/bin" "$scratch/charts"
 export HELM_SHIM_REAL HELM_SHIM_CHARTS="$scratch/charts" HELM_SHIM_LOG="$scratch/pulls.log"
-HELM_SHIM_REAL="$(command -v helm)"
 cat >"$scratch/bin/helm" <<'EOF'
 #!/usr/bin/env bash
 if [ "${1:-}" = version ] && [ -n "${HELM_SHIM_VERSION:-}" ]; then
@@ -158,36 +152,6 @@ run_guard() { # <tree> [guard-args...]
   else
     GUARD_RC=$?
   fi
-}
-
-ok() { printf '  ok   %s\n' "$1"; }
-bad() {
-  printf '  FAIL %s\n' "$1"
-  printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
-  failures=$((failures + 1))
-}
-
-assert_rc() { # <label> <expected-rc>
-  assertions=$((assertions + 1))
-  if [ "$2" = "$GUARD_RC" ]; then ok "$1 (exit $GUARD_RC)"; else bad "$1: expected exit $2, got $GUARD_RC"; fi
-}
-
-assert_contains() { # <label> <needle>
-  assertions=$((assertions + 1))
-  # A here-string, not a pipe: under pipefail an early `grep -q` match SIGPIPEs the writer.
-  if grep -qF -- "$2" <<<"$GUARD_OUT"; then ok "$1"; else bad "$1: output did not contain '$2'"; fi
-}
-
-assert_not_contains() { # <label> <needle>
-  assertions=$((assertions + 1))
-  if grep -qF -- "$2" <<<"$GUARD_OUT"; then bad "$1: output contained '$2'"; else ok "$1"; fi
-}
-
-assert_pulls() { # <label> <expected-count>
-  assertions=$((assertions + 1))
-  local count
-  count="$(grep -c . "$HELM_SHIM_LOG")"
-  if [ "$count" = "$2" ]; then ok "$1 ($count pull(s))"; else bad "$1: expected $2 chart pull(s), got $count: $(tr '\n' ' ' <"$HELM_SHIM_LOG")"; fi
 }
 
 assert_pulled() { # <label> <ref|repo|version>
