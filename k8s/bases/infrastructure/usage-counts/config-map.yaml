@@ -1,0 +1,83 @@
+# Anyone can send to this address, so nothing in a request is trusted. A count is kept only when every
+# value is on the lists of devantler-tech/ksail ADR 0012. Every other text a sender can add is removed.
+#
+# The order matters:
+#   filter               drops everything but one finished command with allowed values
+#   batch                orders the counts, so that none is lost. Its successor is not stable yet
+#   transform            sets this server's time and clears the remaining free text
+#   delta_to_cumulative  adds the counts up. The limit stops a sender from creating endless series
+#
+# Each copy keeps its totals in memory. Read them with this query, never with increase(): that skips
+# the first count of every new series, and shows a command that ran once as never used.
+#
+#   sum by (operation) (
+#     last_over_time(ksail_operations_total[7d]) -
+#     (last_over_time(ksail_operations_total[1h] offset 7d) or last_over_time(ksail_operations_total[7d]) * 0)
+#   )
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: usage-counts
+  namespace: usage-counts
+  annotations:
+    # The $ signs belong to regular expressions.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4318
+            max_request_body_size: 16384
+    processors:
+      filter:
+        error_mode: propagate
+        metric_conditions:
+          - metric.name != "ksail.operations"
+          - metric.type != METRIC_DATA_TYPE_SUM
+          - metric.type == METRIC_DATA_TYPE_SUM and metric.aggregation_temporality != AGGREGATION_TEMPORALITY_DELTA
+          - metric.type == METRIC_DATA_TYPE_SUM and metric.is_monotonic != true
+          - datapoint.value_int != 1
+          - datapoint.attributes["schema"] != "1"
+          - not IsMatch(datapoint.attributes["version"], "^[0-9]{1,5}[.][0-9]{1,5}[.][0-9]{1,5}$")
+          - not IsMatch(datapoint.attributes["os"], "^(darwin|linux|windows|other)$")
+          - not IsMatch(datapoint.attributes["arch"], "^(amd64|arm64|other)$")
+          - not IsMatch(datapoint.attributes["interface"], "^(cli|tui|vscode|mcp|desktop|web|other)$")
+          - not IsMatch(datapoint.attributes["operation"], "^[a-z][a-z0-9-]{0,30}([.][a-z][a-z0-9-]{0,30}){0,4}$")
+          - not IsMatch(datapoint.attributes["distribution"], "^(none|other|vanilla|k3s|talos|vcluster|kwok|eks|gke|aks)$")
+          - not IsMatch(datapoint.attributes["provider"], "^(none|other|docker|hetzner|omni|aws|gcp|azure|kubernetes)$")
+          - not IsMatch(datapoint.attributes["gitops"], "^(none|other|flux|argocd)$")
+          - not IsBool(datapoint.attributes["experimental"])
+          - not IsMatch(datapoint.attributes["outcome"], "^(ok|error|cancelled|other)$")
+          - not IsMatch(datapoint.attributes["error_class"], "^(none|other|usage|config|docker|provider|network|timeout|cluster|internal)$")
+          - not IsMatch(datapoint.attributes["duration"], "^(<1s|1-10s|10-60s|1-5m|>5m)$")
+      batch:
+        timeout: 1s
+      transform:
+        error_mode: propagate
+        metric_statements:
+          - set(datapoint.time, Now())
+          - keep_keys(resource.attributes, [])
+          - set(resource.schema_url, "")
+          - set(scope.schema_url, "")
+          - set(scope.name, "")
+          - set(scope.version, "")
+          - keep_keys(scope.attributes, [])
+          - set(metric.unit, "")
+          - set(metric.description, "")
+          - keep_keys(datapoint.attributes, ["schema", "version", "os", "arch", "interface", "operation", "distribution", "provider", "gitops", "experimental", "outcome", "error_class", "duration"])
+      delta_to_cumulative:
+        max_stale: 720h
+        max_streams: 5000
+    exporters:
+      prometheus:
+        endpoint: 0.0.0.0:9464
+        metric_expiration: 720h
+        without_scope_info: true
+    service:
+      pipelines:
+        metrics:
+          receivers: [otlp]
+          processors: [filter, batch, transform, delta_to_cumulative]
+          exporters: [prometheus]

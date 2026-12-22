@@ -1,0 +1,41 @@
+# The public address for the counts, https://usage.${domain}: one path, to send. Every other path and
+# method ends here (404). The route removes the headers that could identify a sender before the
+# collector sees them, and no access log is kept.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: usage-counts
+  namespace: usage-counts
+spec:
+  parentRefs:
+    - name: platform
+      namespace: kube-system
+      sectionName: https
+  hostnames:
+    - usage.${domain}
+  rules:
+    - matches:
+        - method: POST
+          path:
+            type: Exact
+            value: /v1/metrics
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - Authorization
+              - Cookie
+              - Forwarded
+              - X-Forwarded-For
+              - X-Real-Ip
+              - User-Agent
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: max-age=63072000; includeSubDomains; preload
+              - name: X-Content-Type-Options
+                value: nosniff
+      backendRefs:
+        - name: usage-counts
+          port: 80
