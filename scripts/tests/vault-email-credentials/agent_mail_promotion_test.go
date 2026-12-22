@@ -76,7 +76,7 @@ printf '%s\n' 'AGENT_MAIL_RECEIPT=PASS'
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
-		name, failure                        string
+		name, failure, activeRecord          string
 		prior, active                        int
 		wrongPrior, wrongPending, wrongProof bool
 		loseResponse, race                   bool
@@ -85,7 +85,11 @@ printf '%s\n' 'AGENT_MAIL_RECEIPT=PASS'
 		{name: "create first active record", writes: 1},
 		{name: "replace the exact predecessor", prior: 3, active: 3, writes: 1},
 		{name: "recover after interrupted response", prior: 3, active: 3, loseResponse: true, writes: 1},
-		{name: "replay after promotion", prior: 3, active: 4, failure: "current-version"},
+		{name: "retry after committing the initial record", active: 1, activeRecord: "exact"},
+		{name: "retry after committing the replacement", prior: 3, active: 4, activeRecord: "exact"},
+		{name: "different receipt at the next version", prior: 3, active: 4, activeRecord: "different-receipt", failure: "current-version"},
+		{name: "identical record in a later generation", prior: 3, active: 5, activeRecord: "exact", failure: "current-version"},
+		{name: "different record at the next version", prior: 3, active: 4, failure: "current-version"},
 		{name: "missing noninitial record", prior: 3, failure: "current-version"},
 		{name: "current predecessor changed", prior: 3, active: 3, wrongPrior: true, failure: "current-version"},
 		{name: "unapproved pending record", prior: 3, active: 3, wrongPending: true, failure: "pending"},
@@ -140,6 +144,16 @@ printf '%s\n' 'AGENT_MAIL_RECEIPT=PASS'
 			active := map[string]any{"account": "agent", "address": "agents@devantler.tech", "replacement": "old1"}
 			if tt.wrongPrior {
 				active["replacement"] = "other1"
+			}
+			if tt.activeRecord != "" {
+				for key, value := range want {
+					active[key] = value
+				}
+				if tt.activeRecord == "different-receipt" {
+					active["installReceipt"] = map[string]any{
+						"payload": "other-payload", "publicKey": "fixture-key", "signature": "fixture-proof",
+					}
+				}
 			}
 			version, writes, reads, revoked := tt.active, 0, 0, false
 			var mutex sync.Mutex

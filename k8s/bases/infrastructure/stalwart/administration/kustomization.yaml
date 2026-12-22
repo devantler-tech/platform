@@ -11,6 +11,7 @@ resources:
   - external-secret-generated-agent.yaml
   - push-secret-agent.yaml
   - external-secret-agent.yaml
+  - service-account-agent-rotation-handoff-read.yaml
   - service-account-agent-rotation-promote.yaml
   - service-account-agent-rotation-retire-read.yaml
   - service-account-agent-rotation-stage.yaml
