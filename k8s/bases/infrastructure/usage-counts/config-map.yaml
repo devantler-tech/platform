@@ -15,12 +15,12 @@
 #
 #   sum by (operation) (
 #     last_over_time(ksail_operations_total[7d]) - (
-#       (last_over_time(ksail_operations_total[1h] offset 7d) <= last_over_time(ksail_operations_total[7d]))
+#       (last_over_time(ksail_operations_total[1d] offset 7d) unless resets(ksail_operations_total[7d]) > 0)
 #       or last_over_time(ksail_operations_total[7d]) * 0
 #     )
 #   )
 #
-# The comparison starts from zero again after a restart.
+# After a restart it counts from zero again, so the result can be too low for a week.
 apiVersion: v1
 kind: ConfigMap
 metadata:
