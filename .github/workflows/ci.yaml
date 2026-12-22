@@ -27,6 +27,11 @@ jobs:
           # A speculative merge group's base may not yet be readable by SHA.
           fetch-depth: 2
           persist-credentials: false
+      - name: Check that the witnessed merge group still exists
+        if: github.event_name == 'merge_group'
+        env:
+          QUEUE_RECEIPT: ${{ needs.changes.outputs.queue_receipt }}
+        run: bash .github/scripts/refuse-replaced-validation.sh
       - name: 🪞 Route Docker Hub pulls through the hosted registry cache
         # Docker Hub refuses some anonymous pulls from shared runner IPs (#7900).
         # The daemon tries Google's Docker Hub cache first and falls back to
@@ -261,7 +266,6 @@ jobs:
               - 'scripts/tests/vault-email-credentials/**'
               - 'scripts/prepare-email-credentials.sh'
               - '.github/workflows/verify-email-credential-custody.yaml'
-              - '.github/workflows/copy-email-credential-custody.yaml'
               - 'scripts/tests/test-private-mail-server.sh'
               - 'scripts/tests/test-private-mail-configuration.sh'
               - 'scripts/private-mail-config/**'
@@ -279,6 +283,8 @@ jobs:
               - 'tests/production-policy-failure-actions.json'
               - '.github/scripts/setup-ksail.sh'
               - '.github/scripts/kyverno-version.sh'
+              - '.github/scripts/refuse-replaced-validation.sh'
+              - 'scripts/tests/test-refuse-replaced-validation.sh'
               - 'scripts/tests/test-webapp-container-security.sh'
               - 'scripts/validate-webapp-inputs.sh'
               - 'scripts/validate-webapp-inputs/**'
@@ -543,6 +549,7 @@ jobs:
               # so both halves re-run when either changes.
               - 'scripts/guard-cert-approver-image-pin.sh'
               - 'scripts/tests/test-guard-cert-approver-image-pin.sh'
+              - 'scripts/tests/lib/guard-assertions.shlib'
               # The Trivy dispositions and the local CI-equivalent scan are one
               # contract: a path-scoped ignore is inert unless both callers load it.
               - '.mega-linter.yml'
@@ -695,6 +702,7 @@ jobs:
               - 'scripts/tests/test-velero-maintenance-oom-alert.sh'
               - 'scripts/tests/test-velero-backup-result-alert.sh'
               - 'scripts/tests/test-cnpg-backup-alert.sh'
+              - 'scripts/tests/test-hosted-backup-retention.sh'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               - 'scripts/tests/test-umami-retention.sh'
               # That test also asserts the alerting runbook points at the alert's
@@ -763,6 +771,8 @@ jobs:
               - 'scripts/guard-controller-helm-profile.sh'
               - 'scripts/tests/test-controller-helm-profile.sh'
               - 'scripts/tests/test-guard-helm-post-renderers.sh'
+              - 'scripts/tests/lib/guard-assertions.shlib'
+              - 'scripts/tests/lib/helm-fixture.sh'
               - 'scripts/tests/test-kubescape-storage-placement.sh'
               - 'scripts/tests/test-kubescape-runtime-rules-switch.sh'
               - 'scripts/generate-kubescape-rule-schema.sh'
@@ -1081,6 +1091,11 @@ jobs:
           shellcheck scripts/tests/test-policy-ci-job.sh
           bash scripts/tests/test-policy-ci-job.sh
 
+      - name: 🧾 Validate replaced merge-group refusal
+        run: |
+          shellcheck .github/scripts/refuse-replaced-validation.sh scripts/tests/test-refuse-replaced-validation.sh
+          bash scripts/tests/test-refuse-replaced-validation.sh
+
       - name: 🧩 Validate compiler-job result boundary
         run: |
           shellcheck scripts/tests/test-webapp-compiler.sh scripts/tests/test-webapp-compiler-wiring.sh
@@ -1375,9 +1390,9 @@ jobs:
           tool_dir="$(mktemp -d "$RUNNER_TEMP/flux-profile.XXXXXX")"
           archive="$tool_dir/flux-operator.tar.gz"
           curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 \
-            https://github.com/controlplaneio-fluxcd/flux-operator/releases/download/v0.64.0/flux-operator_0.64.0_linux_amd64.tar.gz \
+            https://github.com/controlplaneio-fluxcd/flux-operator/releases/download/v0.64.1/flux-operator_0.64.1_linux_amd64.tar.gz \
             --output "$archive"
-          printf '%s  %s\n' 003ea10201e5151f9e8df42bf78738bf3ef14f9afaa1e357417b024d0b6cc8ae "$archive" | sha256sum --check
+          printf '%s  %s\n' 39aad05fe29c29eb6b3aed2a63a9b213c88d38a261c797ec49af23b85264ae5e "$archive" | sha256sum --check
           tar -xzf "$archive" -C "$tool_dir" flux-operator
           FLUX_OPERATOR_BIN="$tool_dir/flux-operator" bash scripts/tests/test-controller-helm-profile.sh
 
@@ -1815,7 +1830,7 @@ jobs:
     if: >-
       needs.changes.outputs.k8s == 'true' &&
       (github.event_name == 'pull_request' || github.event_name == 'merge_group')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
     steps:
@@ -1834,12 +1849,12 @@ jobs:
         shell: bash
         env:
           KUBECTL_VERSION: "v1.36.2"
-          KUBECTL_SHA256: "1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82"
+          KUBECTL_SHA256: "c957eb8c4bea27a3bb35b269edd9082e27f027f7b76b20b5bf4afebc726c6d3e"
         run: |
           set -euo pipefail
           kubectl_path="$RUNNER_TEMP/kubectl"
           curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 \
-            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
+            "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/arm64/kubectl" \
             -o "$kubectl_path"
           printf '%s  %s\n' "$KUBECTL_SHA256" "$kubectl_path" | sha256sum --check
           sudo install "$kubectl_path" /usr/local/bin/kubectl
@@ -2101,7 +2116,7 @@ jobs:
     name: 🔬 Validate Nested RGD Templates
     needs: [changes]
     if: github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
     steps:
@@ -2303,6 +2318,7 @@ jobs:
         run: |
           bash -n scripts/update-vendored-operators.sh
           shellcheck scripts/update-vendored-operators.sh \
+            scripts/tests/lib/guard-assertions.shlib \
             scripts/guard-cert-approver-image-pin.sh \
             scripts/tests/test-guard-cert-approver-image-pin.sh
           go test ./scripts/annotate-vendored-checkov
@@ -2878,6 +2894,13 @@ jobs:
         run: |
           shellcheck -x scripts/tests/test-cnpg-backup-alert.sh
           bash scripts/tests/test-cnpg-backup-alert.sh
+
+      - name: 🗓️ Validate the recovery window of hosted databases
+        if: needs.changes.outputs.k8s == 'true'
+        # The bucket deletes hosted projects' backups after 29 days (#7926).
+        run: |
+          shellcheck scripts/tests/test-hosted-backup-retention.sh
+          bash scripts/tests/test-hosted-backup-retention.sh
 
       - name: 🔁 Validate the reconcile-CronJob failure alert
         if: needs.changes.outputs.k8s == 'true'
@@ -3509,7 +3532,7 @@ jobs:
           !cancelled() &&
           steps.normalize-sarif.outputs.sarif == 'ready' &&
           github.event.pull_request.head.repo.full_name == github.repository
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/kubescape.sarif
           # Distinguishes these alerts from the CodeQL and zizmor analyses that
@@ -3868,7 +3891,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@e815485d891ad8c07420b6e0abb2e83a6c5864e7 # v26.21.20
+        uses: devantler-tech/.github/actions/validate-naming@c1b899d8d7169adb849e3765f2722b7f19fec533 # v26.21.23
 
       - name: Confirm naming validation completed
         env:
@@ -3885,7 +3908,7 @@ jobs:
     # caught before deploy. It needs no real secrets and runs on fork PRs too
     # (issue #2477).
     if: (github.event_name == 'pull_request' && needs.changes.outputs.talos == 'true') || github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
     steps:
@@ -3899,6 +3922,8 @@ jobs:
           # Download through the authenticated asset API first (#5942).
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          # Verify the pinned archive used by the x64 production jobs as well.
+          .github/scripts/setup-talosctl.sh --verify-amd64
           .github/scripts/setup-talosctl.sh
 
       - name: ⚙️ Setup Go for version compatibility validation
@@ -3966,7 +3991,7 @@ jobs:
     if: >-
       github.event_name == 'merge_group' &&
       needs.changes.outputs.k8s == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
     steps:
@@ -3990,7 +4015,7 @@ jobs:
     if: >-
       github.event_name == 'merge_group' &&
       needs.changes.outputs.k8s == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
     steps:
@@ -3998,6 +4023,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Check that the witnessed merge group still exists
+        env:
+          QUEUE_RECEIPT: ${{ needs.changes.outputs.queue_receipt }}
+        run: bash .github/scripts/refuse-replaced-validation.sh
 
       - name: ⚖️ Read Kyverno CLI version for WebApp admission
         id: webapp-kyverno-version
@@ -4099,7 +4129,7 @@ jobs:
     # not change pull no chart. It runs on the merge-group revision too, and deploy-prod needs
     # it: a chart bump and a post-renderer change can each pass alone and fail combined.
     if: (github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true') || github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # Changed releases pull their charts from upstream registries; a stalled registry fails
     # this job instead of holding the merge group.
     timeout-minutes: 15
@@ -4127,16 +4157,16 @@ jobs:
         run: |
           install_dir="$(mktemp -d)"
           cd "$install_dir"
-          archive="helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          archive="helm-${HELM_VERSION}-linux-arm64.tar.gz"
           curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$archive" "https://get.helm.sh/${archive}"
           curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$archive.sha256sum" "https://get.helm.sh/${archive}.sha256sum"
           sha256sum --check "$archive.sha256sum"
           tar -xzf "$archive"
-          echo "$install_dir/linux-amd64" >> "$GITHUB_PATH"
+          echo "$install_dir/linux-arm64" >> "$GITHUB_PATH"
 
       - name: 🧩 Validate the post-renderer guard
         run: |
-          shellcheck -x scripts/build-controller-helm.sh scripts/guard-controller-helm-profile.sh scripts/prepare-helm-render-input-capture.sh scripts/flux-render.shlib scripts/guard-helm-post-renderers.sh scripts/tests/test-guard-helm-post-renderers.sh
+          shellcheck -x scripts/build-controller-helm.sh scripts/guard-controller-helm-profile.sh scripts/prepare-helm-render-input-capture.sh scripts/flux-render.shlib scripts/guard-helm-post-renderers.sh scripts/tests/test-guard-helm-post-renderers.sh scripts/tests/lib/helm-fixture.sh
           controller_helm="$RUNNER_TEMP/controller-helm"
           bash scripts/build-controller-helm.sh "$controller_helm"
           echo "CONTROLLER_HELM=$controller_helm" >> "$GITHUB_ENV"
@@ -4383,7 +4413,7 @@ jobs:
         # The fixture suite pulls no chart: a stand-in packages its fixture charts, and the
         # renderer built here renders them.
         run: |
-          shellcheck -x scripts/flux-render.shlib scripts/prepare-helm-render-input-capture.sh scripts/guard-pdb-selector-match.sh scripts/tests/test-guard-pdb-selector-match.sh
+          shellcheck -x scripts/flux-render.shlib scripts/prepare-helm-render-input-capture.sh scripts/guard-pdb-selector-match.sh scripts/tests/test-guard-pdb-selector-match.sh scripts/tests/lib/helm-fixture.sh
           controller_helm="$RUNNER_TEMP/controller-helm"
           bash scripts/build-controller-helm.sh "$controller_helm"
           echo "CONTROLLER_HELM=$controller_helm" >> "$GITHUB_ENV"
@@ -4557,7 +4587,7 @@ jobs:
     # fails this job visibly and writes no answer, so the heal never runs on a
     # guess. It is not part of the required checks: it gates nothing.
     if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false' && needs.deploy-prod.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # The check polls until the PR merges, or leaves and the queue drains (at most 120
     # reads, 30s apart).
     timeout-minutes: 75
@@ -4992,7 +5022,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@e815485d891ad8c07420b6e0abb2e83a6c5864e7 # v26.21.20
+        uses: devantler-tech/.github/actions/aggregate-job-checks@c1b899d8d7169adb849e3765f2722b7f19fec533 # v26.21.23
         with:
           check-workflow-startup: "true"
           job-results: >-

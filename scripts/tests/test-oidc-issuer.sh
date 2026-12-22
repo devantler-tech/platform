@@ -172,6 +172,15 @@ named_elsewhere() {
         "$1/${aws_identity_dir}/role-canary.yaml")
           if aws_issuer_consumer "${file}" Role platform-workload-identity-iam-canary system:serviceaccount:crossplane-system:provider-aws-iam; then continue; fi
           ;;
+        "$1/${aws_identity_dir}/validating-admission-policy-aws-workload-identity.yaml")
+          if yq -N -o=json -I=0 '.' "${file}" 2>/dev/null |
+            jq -se --arg mentions "${issuer_mentions}" '
+              length == 1 and (.[0] |
+                .kind == "ValidatingAdmissionPolicy" and .metadata.name == "restrict-aws-workload-identity-issuer" and
+                [.spec.variables[] | select(.name == "issuerHost")] ==
+                  [{name: "issuerHost", expression: ("\u0027oidc.platform.devantler.tech\u0027")}] and
+                ([del(.spec.variables[0]) | .. | strings | select(test($mentions))] | length == 0))' >/dev/null; then continue; fi
+          ;;
         "$1/${site_sender_role}")
           if aws_issuer_consumer "${file}" Role business-site-ses system:serviceaccount:business-site:business-site-ses; then continue; fi
           ;;
@@ -186,6 +195,23 @@ named_elsewhere() {
             ]]' >/dev/null; then
             continue
           fi
+          ;;
+        "$1/k8s/providers/hetzner/apps/openbao/auth-backend-flux-sops.yaml")
+          if yq -N -o=json -I=0 '.' "${file}" 2>/dev/null |
+            jq -se --arg issuer 'https://oidc.${domain}' '
+              length == 1 and (.[0] | .kind == "AuthBackend" and .apiVersion == "jwt.vault.m.upbound.io/v1alpha1" and
+                .metadata.namespace == "openbao" and .metadata.name == "flux-sops" and
+                .spec.forProvider == {type: "jwt", path: "flux-sops", boundIssuer: $issuer, oidcDiscoveryUrl: $issuer} and
+                ([del(.spec.forProvider) | .. | strings | select(contains($issuer))] | length == 0))' >/dev/null; then continue; fi
+          ;;
+        "$1/k8s/providers/hetzner/infrastructure/controllers/openbao/cilium-network-policy-flux-issuer.yaml")
+          if yq -N -o=json -I=0 '.' "${file}" 2>/dev/null |
+            jq -se --arg issuer 'oidc.${domain}' '
+              length == 1 and (.[0] | .kind == "CiliumNetworkPolicy" and .apiVersion == "cilium.io/v2" and .metadata.namespace == "openbao" and
+                .metadata.name == "allow-flux-sops-issuer-discovery" and .spec == {
+                  endpointSelector: {matchLabels: {"app.kubernetes.io/name": "openbao", "app.kubernetes.io/instance": "openbao"}},
+                  egress: [{toFQDNs: [{matchName: $issuer}], toPorts: [{ports: [{port: "443", protocol: "TCP"}]}]}]
+                } and ([del(.spec.egress) | .. | strings | select(contains($issuer))] | length == 0))' >/dev/null; then continue; fi
           ;;
         "${broker}/runtime/broker/config-map-gate.yaml") want='ConfigMap github-broker' ;;
         "${broker}/runtime/broker/deployment.yaml") want='Deployment github-broker' ;;

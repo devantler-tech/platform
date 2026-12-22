@@ -33,6 +33,35 @@
       }
     },
     {
+      "apiVersion": "iam.aws.m.upbound.io/v1beta1",
+      "kind": "Role",
+      "metadata": {
+        "labels": {
+          "app.kubernetes.io/managed-by": "ksail"
+        },
+        "name": "platform-workload-identity-iam-canary",
+        "namespace": "aws"
+      },
+      "spec": {
+        "forProvider": {
+          "assumeRolePolicy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n    \"Effect\": \"Allow\",\n    \"Principal\": {\n      \"Federated\": \"arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech\"\n    },\n    \"Action\": \"sts:AssumeRoleWithWebIdentity\",\n    \"Condition\": {\n      \"StringEquals\": {\n        \"oidc.platform.devantler.tech:aud\": \"sts.amazonaws.com\",\n        \"oidc.platform.devantler.tech:sub\": \"system:serviceaccount:crossplane-system:provider-aws-iam\"\n      }\n    }\n  }]\n}\n",
+          "description": "Read-only test of the Platform IAM reconciler's workload identity.",
+          "inlinePolicy": [
+            {
+              "name": "read-platform-issuer",
+              "policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n    \"Effect\": \"Allow\",\n    \"Action\": \"iam:GetOpenIDConnectProvider\",\n    \"Resource\": \"arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech\"\n  }]\n}\n"
+            }
+          ],
+          "maxSessionDuration": 3600
+        },
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
       "apiVersion": "rbac.authorization.k8s.io/v1",
       "kind": "Role",
       "metadata": {
@@ -523,6 +552,82 @@
       }
     },
     {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "restrict-aws-workload-identity-issuer"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConditions": [
+          {
+            "expression": "request.userInfo.username == 'system:serviceaccount:aws:aws'",
+            "name": "aws-tenant"
+          }
+        ],
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": ["iam.aws.m.upbound.io"],
+              "apiVersions": ["*"],
+              "operations": ["CREATE", "UPDATE", "DELETE"],
+              "resources": ["openidconnectproviders"],
+              "scope": "Namespaced"
+            }
+          ]
+        },
+        "validations": [
+          {
+            "expression": "![object, oldObject].exists(provider, provider != null && (\n\n  provider.metadata.name in ['platform-workload-identity', 'platform-workload-identity-readback'] ||\n  provider.spec.?providerConfigRef.?name.orValue('') == 'iam-workload-identity-canary' ||\n  [provider.spec.?forProvider.?url.orValue(''), provider.spec.?initProvider.?url.orValue('')]\n    .exists(url, url.matches('(?i)^https?://([^/@?#]*@)?' + variables.issuerPattern)) ||\n  provider.metadata.?annotations[?'crossplane.io/external-name'].orValue('').matches(\n    '(?i)^arn:[^:]+:iam::[0-9]{12}:oidc-provider/' + variables.issuerPattern)\n))",
+            "message": "Only Platform may manage its AWS workload identity issuer and readback."
+          }
+        ],
+        "variables": [
+          {
+            "expression": "'oidc.platform.devantler.tech'",
+            "name": "issuerHost"
+          },
+          {
+            "expression": "variables.issuerHost.replace('.', '[.]') + '[.]?([:/?#]|$)'",
+            "name": "issuerPattern"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "restrict-aws-workload-identity-issuer"
+      },
+      "spec": {
+        "policyName": "restrict-aws-workload-identity-issuer",
+        "validationActions": ["Deny"]
+      }
+    },
+    {
+      "apiVersion": "aws.m.upbound.io/v1beta1",
+      "kind": "ProviderConfig",
+      "metadata": {
+        "name": "iam-workload-identity-canary",
+        "namespace": "aws"
+      },
+      "spec": {
+        "credentials": {
+          "source": "WebIdentity",
+          "webIdentity": {
+            "roleARN": "arn:aws:iam::939001610192:role/platform-workload-identity-iam-canary",
+            "tokenConfig": {
+              "fs": {
+                "path": "/var/run/secrets/sts.amazonaws.com/token"
+              },
+              "source": "Filesystem"
+            }
+          }
+        }
+      }
+    },
+    {
       "apiVersion": "cilium.io/v2",
       "kind": "CiliumNetworkPolicy",
       "metadata": {
@@ -697,6 +802,47 @@
           "matchLabels": {
             "app.kubernetes.io/name": "github-token-refresher"
           }
+        }
+      }
+    },
+    {
+      "apiVersion": "iam.aws.m.upbound.io/v1beta1",
+      "kind": "OpenIDConnectProvider",
+      "metadata": {
+        "name": "platform-workload-identity",
+        "namespace": "aws"
+      },
+      "spec": {
+        "forProvider": {
+          "clientIdList": ["sts.amazonaws.com"],
+          "url": "https://oidc.platform.devantler.tech"
+        },
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
+      "apiVersion": "iam.aws.m.upbound.io/v1beta1",
+      "kind": "OpenIDConnectProvider",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech"
+        },
+        "name": "platform-workload-identity-readback",
+        "namespace": "aws"
+      },
+      "spec": {
+        "forProvider": {
+          "clientIdList": ["sts.amazonaws.com"],
+          "url": "https://oidc.platform.devantler.tech"
+        },
+        "managementPolicies": ["Observe"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "iam-workload-identity-canary"
         }
       }
     },
@@ -1039,6 +1185,11 @@
           {
             "apiVersion": "pkg.crossplane.io/v1",
             "kind": "Provider",
+            "name": "devantler-tech-provider-stalwart"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
             "name": "devantler-tech-provider-umami"
           },
           {
@@ -1079,8 +1230,20 @@
           {
             "apiVersion": "postgresql.cnpg.io/v1",
             "kind": "Cluster",
+            "name": "business-site-portal-db",
+            "namespace": "business-site"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
             "name": "coroot-db",
             "namespace": "observability"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "customer-identity-db",
+            "namespace": "customer-identity"
           },
           {
             "apiVersion": "postgresql.cnpg.io/v1",
@@ -1091,8 +1254,20 @@
           {
             "apiVersion": "postgresql.cnpg.io/v1",
             "kind": "Cluster",
+            "name": "portal-preview-db",
+            "namespace": "business-site-dev"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
             "name": "substrate-db",
             "namespace": "ate-system"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "testkube-db",
+            "namespace": "testkube"
           },
           {
             "apiVersion": "postgresql.cnpg.io/v1",

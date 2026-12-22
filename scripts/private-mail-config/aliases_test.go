@@ -37,6 +37,19 @@ func aliasInputs(t *testing.T, settings string, inventory map[string]any) (strin
 	return input, filepath.Join(dir, "plan.ndjson")
 }
 
+func readMailTestPlan(t *testing.T, path string) ([]byte, []operation) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := planOperations(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw, ops
+}
+
 func nativeAlias(name string) map[string]any {
 	return map[string]any{"name": name, "domainId": "domain", "enabled": true, "description": nil}
 }
@@ -70,14 +83,7 @@ func TestConfiguredAliasesBecomeOnlyTheMaintainerReceivingSet(t *testing.T) {
 	if command([]string{"--input-dir", input, "--output-file", output}, &log) != 0 {
 		t.Fatalf("approved aliases refused: %s", &log)
 	}
-	raw, err := os.ReadFile(output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ops, err := planOperations(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, ops := readMailTestPlan(t, output)
 	want := map[string]any{
 		"0": map[string]any{"name": "former-a", "domainId": "#domain", "enabled": true, "description": nil},
 		"1": map[string]any{"name": "former-b", "domainId": "#domain", "enabled": true, "description": nil},
@@ -118,14 +124,7 @@ func TestAgentRenameKeepsOneAccountAndOneAddress(t *testing.T) {
 		if command([]string{"--input-dir", input, "--output-file", output}, &log) != 0 {
 			t.Fatalf("could not plan or replay the agent rename: %s", &log)
 		}
-		raw, err := os.ReadFile(output)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ops, err := planOperations(raw)
-		if err != nil {
-			t.Fatal(err)
-		}
+		raw, ops := readMailTestPlan(t, output)
 		found := false
 		for _, op := range ops {
 			if op.Object == "Account" && op.Type == "create" && op.Value["agents"] != nil {
@@ -168,14 +167,7 @@ func TestAgentRenameCanRestoreThePreviousPrimaryAndAlias(t *testing.T) {
 		if command([]string{"--input-dir", input, "--output-file", output}, &log) != 0 {
 			t.Fatalf("could not restore or replay the previous agent configuration: %s", &log)
 		}
-		raw, err := os.ReadFile(output)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ops, err := planOperations(raw)
-		if err != nil {
-			t.Fatal(err)
-		}
+		raw, ops := readMailTestPlan(t, output)
 		var restored bool
 		for _, op := range ops {
 			if op.Object == "Account" && op.Type == "create" && op.Value["agents"] != nil {
@@ -201,14 +193,7 @@ func TestAgentAliasUpdatesExistingAccountWithoutChangingRecipientScope(t *testin
 	if command([]string{"--input-dir", input, "--output-file", output}, &log) != 0 {
 		t.Fatalf("approved agent alias refused: %s", &log)
 	}
-	raw, err := os.ReadFile(output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ops, err := planOperations(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw, ops := readMailTestPlan(t, output)
 	aliasFound := false
 	for _, op := range ops {
 		if op.Object == "Account" && op.Type == "create" && op.Value["agents"] != nil {

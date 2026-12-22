@@ -1,0 +1,19 @@
+---
+# Read the registered issuer through the same provider pod that reconciles IAM.
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: OpenIDConnectProvider
+metadata:
+  name: platform-workload-identity-readback
+  namespace: aws
+  annotations:
+    crossplane.io/external-name: arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech
+spec:
+  managementPolicies:
+    - Observe
+  forProvider:
+    url: https://oidc.platform.devantler.tech
+    clientIdList:
+      - sts.amazonaws.com
+  providerConfigRef:
+    kind: ProviderConfig
+    name: iam-workload-identity-canary

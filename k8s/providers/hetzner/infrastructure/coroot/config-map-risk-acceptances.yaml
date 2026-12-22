@@ -235,6 +235,12 @@ data:
         "reason": "cloudflare#128: provider revision names rotate; a singleton remains off the serving path and prevents duplicate Cloudflare writes"
       },
       {
+        "application_pattern": "^crossplane-system:Deployment:devantler-tech-provider-stalwart-[0-9a-f]{12}\\z",
+        "category": "Availability",
+        "type": "single-instance-app",
+        "reason": "monorepo#5328: provider revision names rotate; a singleton remains off the serving path and prevents duplicate mail server settings writes"
+      },
+      {
         "application_pattern": "^crossplane-system:Deployment:loafoe-provider-zitadel-[0-9a-f]{12}\\z",
         "category": "Availability",
         "type": "single-instance-app",
