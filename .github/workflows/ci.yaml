@@ -549,6 +549,7 @@ jobs:
               # so both halves re-run when either changes.
               - 'scripts/guard-cert-approver-image-pin.sh'
               - 'scripts/tests/test-guard-cert-approver-image-pin.sh'
+              - 'scripts/tests/lib/guard-assertions.shlib'
               # The Trivy dispositions and the local CI-equivalent scan are one
               # contract: a path-scoped ignore is inert unless both callers load it.
               - '.mega-linter.yml'
@@ -769,6 +770,8 @@ jobs:
               - 'scripts/guard-controller-helm-profile.sh'
               - 'scripts/tests/test-controller-helm-profile.sh'
               - 'scripts/tests/test-guard-helm-post-renderers.sh'
+              - 'scripts/tests/lib/guard-assertions.shlib'
+              - 'scripts/tests/lib/helm-fixture.sh'
               - 'scripts/tests/test-kubescape-storage-placement.sh'
               - 'scripts/tests/test-kubescape-runtime-rules-switch.sh'
               - 'scripts/generate-kubescape-rule-schema.sh'
@@ -2314,6 +2317,7 @@ jobs:
         run: |
           bash -n scripts/update-vendored-operators.sh
           shellcheck scripts/update-vendored-operators.sh \
+            scripts/tests/lib/guard-assertions.shlib \
             scripts/guard-cert-approver-image-pin.sh \
             scripts/tests/test-guard-cert-approver-image-pin.sh
           go test ./scripts/annotate-vendored-checkov
@@ -4154,7 +4158,7 @@ jobs:
 
       - name: 🧩 Validate the post-renderer guard
         run: |
-          shellcheck -x scripts/build-controller-helm.sh scripts/guard-controller-helm-profile.sh scripts/prepare-helm-render-input-capture.sh scripts/flux-render.shlib scripts/guard-helm-post-renderers.sh scripts/tests/test-guard-helm-post-renderers.sh
+          shellcheck -x scripts/build-controller-helm.sh scripts/guard-controller-helm-profile.sh scripts/prepare-helm-render-input-capture.sh scripts/flux-render.shlib scripts/guard-helm-post-renderers.sh scripts/tests/test-guard-helm-post-renderers.sh scripts/tests/lib/helm-fixture.sh
           controller_helm="$RUNNER_TEMP/controller-helm"
           bash scripts/build-controller-helm.sh "$controller_helm"
           echo "CONTROLLER_HELM=$controller_helm" >> "$GITHUB_ENV"
@@ -4401,7 +4405,7 @@ jobs:
         # The fixture suite pulls no chart: a stand-in packages its fixture charts, and the
         # renderer built here renders them.
         run: |
-          shellcheck -x scripts/flux-render.shlib scripts/prepare-helm-render-input-capture.sh scripts/guard-pdb-selector-match.sh scripts/tests/test-guard-pdb-selector-match.sh
+          shellcheck -x scripts/flux-render.shlib scripts/prepare-helm-render-input-capture.sh scripts/guard-pdb-selector-match.sh scripts/tests/test-guard-pdb-selector-match.sh scripts/tests/lib/helm-fixture.sh
           controller_helm="$RUNNER_TEMP/controller-helm"
           bash scripts/build-controller-helm.sh "$controller_helm"
           echo "CONTROLLER_HELM=$controller_helm" >> "$GITHUB_ENV"
