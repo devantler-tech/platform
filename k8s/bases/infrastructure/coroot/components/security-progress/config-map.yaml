@@ -1643,7 +1643,7 @@ data:
                           "queries": [
                             {
                               "datasource": "",
-                              "query": "topk(20, sum by (operation) (last_over_time(ksail_operations_total[7d]) - (last_over_time(ksail_operations_total[1h] offset 7d) or last_over_time(ksail_operations_total[7d]) * 0)))",
+                              "query": "topk(20, sum by (operation) (last_over_time(ksail_operations_total[7d]) - ((last_over_time(ksail_operations_total[1h] offset 7d) <= last_over_time(ksail_operations_total[7d])) or last_over_time(ksail_operations_total[7d]) * 0)))",
                               "legend": "{{operation}}",
                               "color": ""
                             }
@@ -1671,7 +1671,7 @@ data:
                           "queries": [
                             {
                               "datasource": "",
-                              "query": "sum by (distribution) (last_over_time(ksail_operations_total[7d]) - (last_over_time(ksail_operations_total[1h] offset 7d) or last_over_time(ksail_operations_total[7d]) * 0))",
+                              "query": "sum by (distribution) (last_over_time(ksail_operations_total[7d]) - ((last_over_time(ksail_operations_total[1h] offset 7d) <= last_over_time(ksail_operations_total[7d])) or last_over_time(ksail_operations_total[7d]) * 0))",
                               "legend": "{{distribution}}",
                               "color": ""
                             }
@@ -1699,7 +1699,7 @@ data:
                           "queries": [
                             {
                               "datasource": "",
-                              "query": "sum by (provider) (last_over_time(ksail_operations_total[7d]) - (last_over_time(ksail_operations_total[1h] offset 7d) or last_over_time(ksail_operations_total[7d]) * 0))",
+                              "query": "sum by (provider) (last_over_time(ksail_operations_total[7d]) - ((last_over_time(ksail_operations_total[1h] offset 7d) <= last_over_time(ksail_operations_total[7d])) or last_over_time(ksail_operations_total[7d]) * 0))",
                               "legend": "{{provider}}",
                               "color": ""
                             }
@@ -1727,7 +1727,7 @@ data:
                           "queries": [
                             {
                               "datasource": "",
-                              "query": "topk(10, sum by (version) (last_over_time(ksail_operations_total[7d]) - (last_over_time(ksail_operations_total[1h] offset 7d) or last_over_time(ksail_operations_total[7d]) * 0)))",
+                              "query": "topk(10, sum by (version) (last_over_time(ksail_operations_total[7d]) - ((last_over_time(ksail_operations_total[1h] offset 7d) <= last_over_time(ksail_operations_total[7d])) or last_over_time(ksail_operations_total[7d]) * 0)))",
                               "legend": "{{version}}",
                               "color": ""
                             }
@@ -1755,7 +1755,7 @@ data:
                           "queries": [
                             {
                               "datasource": "",
-                              "query": "sum by (os) (last_over_time(ksail_operations_total[7d]) - (last_over_time(ksail_operations_total[1h] offset 7d) or last_over_time(ksail_operations_total[7d]) * 0))",
+                              "query": "sum by (os) (last_over_time(ksail_operations_total[7d]) - ((last_over_time(ksail_operations_total[1h] offset 7d) <= last_over_time(ksail_operations_total[7d])) or last_over_time(ksail_operations_total[7d]) * 0))",
                               "legend": "{{os}}",
                               "color": ""
                             }
@@ -1789,7 +1789,7 @@ data:
                           "queries": [
                             {
                               "datasource": "",
-                              "query": "topk(20, sum by (operation) (last_over_time(ksail_operations_total{outcome=\"error\"}[7d]) - (last_over_time(ksail_operations_total{outcome=\"error\"}[1h] offset 7d) or last_over_time(ksail_operations_total{outcome=\"error\"}[7d]) * 0)) > 0)",
+                              "query": "topk(20, sum by (operation) (last_over_time(ksail_operations_total{outcome=\"error\"}[7d]) - ((last_over_time(ksail_operations_total{outcome=\"error\"}[1h] offset 7d) <= last_over_time(ksail_operations_total{outcome=\"error\"}[7d])) or last_over_time(ksail_operations_total{outcome=\"error\"}[7d]) * 0)) > 0)",
                               "legend": "{{operation}}",
                               "color": ""
                             }
@@ -1817,7 +1817,7 @@ data:
                           "queries": [
                             {
                               "datasource": "",
-                              "query": "topk(20, 100 * sum by (operation) (last_over_time(ksail_operations_total{outcome=\"error\"}[7d]) - (last_over_time(ksail_operations_total{outcome=\"error\"}[1h] offset 7d) or last_over_time(ksail_operations_total{outcome=\"error\"}[7d]) * 0)) / (sum by (operation) (last_over_time(ksail_operations_total[7d]) - (last_over_time(ksail_operations_total[1h] offset 7d) or last_over_time(ksail_operations_total[7d]) * 0)) >= 10))",
+                              "query": "topk(20, 100 * sum by (operation) (last_over_time(ksail_operations_total{outcome=\"error\"}[7d]) - ((last_over_time(ksail_operations_total{outcome=\"error\"}[1h] offset 7d) <= last_over_time(ksail_operations_total{outcome=\"error\"}[7d])) or last_over_time(ksail_operations_total{outcome=\"error\"}[7d]) * 0)) / (sum by (operation) (last_over_time(ksail_operations_total[7d]) - ((last_over_time(ksail_operations_total[1h] offset 7d) <= last_over_time(ksail_operations_total[7d])) or last_over_time(ksail_operations_total[7d]) * 0)) >= 10))",
                               "legend": "{{operation}}",
                               "color": ""
                             }
@@ -1845,7 +1845,7 @@ data:
                           "queries": [
                             {
                               "datasource": "",
-                              "query": "sum by (error_class) (last_over_time(ksail_operations_total{outcome=\"error\"}[7d]) - (last_over_time(ksail_operations_total{outcome=\"error\"}[1h] offset 7d) or last_over_time(ksail_operations_total{outcome=\"error\"}[7d]) * 0))",
+                              "query": "sum by (error_class) (last_over_time(ksail_operations_total{outcome=\"error\"}[7d]) - ((last_over_time(ksail_operations_total{outcome=\"error\"}[1h] offset 7d) <= last_over_time(ksail_operations_total{outcome=\"error\"}[7d])) or last_over_time(ksail_operations_total{outcome=\"error\"}[7d]) * 0))",
                               "legend": "{{error_class}}",
                               "color": ""
                             }
@@ -1879,7 +1879,7 @@ data:
                           "queries": [
                             {
                               "datasource": "",
-                              "query": "sum by (job) (last_over_time(ksail_operations_total[1d]) - (last_over_time(ksail_operations_total[1h] offset 1d) or last_over_time(ksail_operations_total[1d]) * 0))",
+                              "query": "sum by (job) (last_over_time(ksail_operations_total[1d]) - ((last_over_time(ksail_operations_total[1h] offset 1d) <= last_over_time(ksail_operations_total[1d])) or last_over_time(ksail_operations_total[1d]) * 0))",
                               "legend": "commands",
                               "color": ""
                             }
