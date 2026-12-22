@@ -1,0 +1,41 @@
+- op: add
+  path: /spec/postRenderers/0/kustomize/patches/-
+  value:
+    target:
+      kind: StatefulSet
+      name: fleetdm-mysql
+    patch: |
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: fleetdm-mysql
+      spec:
+        template:
+          spec:
+            volumes:
+              - name: mysql-serving-tls
+                secret:
+                  secretName: fleetdm-mysql-server
+                  defaultMode: 0440
+              - name: mysql-tls-bootstrap
+                configMap:
+                  name: fleetdm-mysql-tls-bootstrap
+            containers:
+              - name: mysql
+                command: ["/bin/sh", "/fleet-mysql-tls-bootstrap/start.sh"]
+                args:
+                  - --event-scheduler=ON
+                  - --ssl-ca=/fleet-mysql-tls/ca.crt
+                  - --ssl-cert=/fleet-mysql-tls/tls.crt
+                  - --ssl-key=/fleet-mysql-tls/tls.key
+                volumeMounts:
+                  - name: mysql-serving-tls
+                    mountPath: /fleet-mysql-tls
+                    readOnly: true
+                  - name: mysql-tls-bootstrap
+                    mountPath: /fleet-mysql-tls-bootstrap
+                    readOnly: true
+                  - name: mysql-tls-bootstrap
+                    mountPath: /docker-entrypoint-initdb.d/40-fleet-tls-reload.sql
+                    subPath: reload.sql
+                    readOnly: true
