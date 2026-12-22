@@ -218,7 +218,7 @@ expect 'unparseable-kustomization-is-exit-2' 2 "$broken" 'invalid-overlay-provid
 # --- 8. COULD-NOT-CHECK: no providers directory ----------------------------
 no_providers="$scratch/no-providers"
 mkdir -p "$no_providers/bases"
-expect 'missing-providers-dir-is-exit-2' 2 "$no_providers" 'providers'
+expect 'missing-providers-dir-is-exit-2' 2 "$no_providers" 'no providers directory'
 
 # --- 9. COULD-NOT-CHECK: premised skip on a namespace-less resource --------
 no_namespace="$scratch/no-namespace"
