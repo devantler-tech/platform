@@ -1,0 +1,144 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fleetdm-valkey-acl
+  namespace: fleetdm
+data:
+  reconcile.sh: |
+    #!/bin/sh
+    set -eu
+    umask 077
+
+    mode=$1
+    projection=$2
+    state=$3
+    acl="$state/users.acl"
+    token_file="$state/reload-password"
+    candidate="$state/next.acl"
+    backup="$state/previous.acl"
+    recovery="$state/recover.acl"
+
+    digest_file() {
+      checksum=$(sha256sum < "$1") || return 1
+      printf '%s\n' "$checksum" | cut -d ' ' -f 1
+    }
+
+    valid_digest() {
+      case "$1" in
+        ''|*[!0-9a-f]*) return 1 ;;
+      esac
+      [ "$(printf '%s' "$1" | wc -c)" -eq 64 ]
+    }
+
+    write_acl() {
+      # Use one kubelet projection and check it did not move while reading the keys.
+      revision=$(readlink "$projection/..data") || return 1
+      case "$revision" in
+        */*) return 1 ;;
+        ..[0-9]*) ;;
+        *) return 1 ;;
+      esac
+      projected="$projection/$revision"
+      [ -s "$projected/redis-password" ] || return 1
+      primary=$(digest_file "$projected/redis-password") || return 1
+      valid_digest "$primary" || return 1
+      overlap=''
+      secondary_file="$projected/redis-secondary-password-sha256"
+      required="$projected/redis-overlap-required"
+      if [ -f "$secondary_file" ]; then
+        secondary=$(cat "$secondary_file") || return 1
+        if [ "$(wc -c < "$secondary_file")" -eq 64 ] && valid_digest "$secondary"; then
+          if [ "$secondary" != "$primary" ]; then
+            overlap=" #$secondary"
+          elif [ -f "$required" ]; then
+            return 1
+          fi
+        elif [ "$mode" != init ] || [ -f "$required" ]; then
+          return 1
+        fi
+      elif [ -f "$required" ]; then
+        return 1
+      fi
+      [ "$(readlink "$projection/..data")" = "$revision" ] || return 1
+      reload_digest=$(digest_file "$token_file") || return 1
+      valid_digest "$reload_digest" || return 1
+      rm -f "$candidate" || return 1
+      printf 'user default on #%s%s ~* &* +@all -acl -config|set -config|rewrite\nuser fleet-acl-reloader on #%s -@all +acl|load\n' \
+        "$primary" "$overlap" "$reload_digest" > "$candidate" || return 1
+      chmod 0400 "$candidate"
+    }
+
+    load_acl() {
+      reload_password=$(cat "$token_file") || return 1
+      valid_digest "$reload_password" || return 1
+      status=0
+      reply=$(VALKEYCLI_AUTH="$reload_password" timeout 5 valkey-cli -h 127.0.0.1 \
+        --user fleet-acl-reloader --raw -e ACL LOAD 2>&1) || status=$?
+      if [ "$status" -eq 0 ] && [ "$reply" = 'OK' ]; then return 0; fi
+      # Only a server response rejecting the file permits a rollback. A lost
+      # reply, a denied command, or a connection error is inconclusive.
+      case "$reply" in 'ERR '*) return 2 ;; esac
+      return 1
+    }
+
+    confirm_current_acl() {
+      loaded_digest=$(digest_file "$acl") || return 1
+      rm -f "$backup"
+    }
+
+    resolve_replacement() {
+      [ -f "$backup" ] || return 0
+      # Re-confirm the selected file first. The worker may have died after it
+      # was applied, and restoring an older file could re-enable access.
+      if load_acl; then
+        confirm_current_acl
+        return
+      else
+        result=$?
+      fi
+      [ "$result" -eq 2 ] || return 1
+      [ ! "$backup" -ef "$acl" ] || return 1
+      rm -f "$recovery" || return 1
+      ln "$backup" "$recovery" || return 1
+      mv -f "$recovery" "$acl" || return 1
+      load_acl || return 1
+      confirm_current_acl || return 1
+      return 1
+    }
+
+    reload_acl() {
+      resolve_replacement || return 1
+      write_acl || return 1
+      next_digest=$(digest_file "$candidate") || return 1
+      if [ "$next_digest" = "$loaded_digest" ]; then
+        rm -f "$candidate"
+        return
+      fi
+      # Link the complete working file atomically before staging a replacement.
+      ln "$acl" "$backup" || return 1
+      mv -f "$candidate" "$acl" || return 1
+      resolve_replacement
+    }
+
+    case "$mode" in
+      init)
+        "$4"
+        reload_password=$(od -An -v -N32 -tx1 /dev/urandom | tr -d ' \n')
+        valid_digest "$reload_password"
+        printf '%s' "$reload_password" > "$token_file"
+        write_acl || { echo 'Fleet Valkey credential projection is invalid' >&2; exit 1; }
+        mv -f "$candidate" "$acl"
+        ;;
+      watch)
+        # A restarted worker must confirm a load even if the file is unchanged.
+        loaded_digest=''
+        while true; do
+          if ! reload_acl; then
+            echo 'Fleet Valkey ACL update did not succeed' >&2
+          fi
+          sleep 10
+        done
+        ;;
+      *) exit 2 ;;
+    esac

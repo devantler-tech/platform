@@ -1,0 +1,18 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-fleetdm-valkey-rotator
+  namespace: openbao
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: openbao
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: fleetdm
+            io.cilium.k8s.policy.serviceaccount: fleetdm-valkey-rotator
+      toPorts:
+        - ports:
+            - port: "8200"
+              protocol: TCP
