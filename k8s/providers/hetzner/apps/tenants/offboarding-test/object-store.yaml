@@ -1,14 +1,15 @@
 # Backups of a hosted project go under hosted-projects/<project>. The bucket
 # deletes everything in that folder 29 days after it was written, so the
 # backups of a removed project expire by themselves, as the hosting agreement
-# promises. The recovery window stays below that age.
+# promises. The rule covers running projects too, so the recovery window stays a
+# week below that age (scripts/tests/test-hosted-backup-retention.sh).
 apiVersion: barmancloud.cnpg.io/v1
 kind: ObjectStore
 metadata:
   name: offboarding-test
   namespace: offboarding-test
 spec:
-  retentionPolicy: 27d
+  retentionPolicy: 21d
   configuration:
     destinationPath: s3://${r2_bucket}/hosted-projects/offboarding-test
     endpointURL: ${r2_endpoint}
