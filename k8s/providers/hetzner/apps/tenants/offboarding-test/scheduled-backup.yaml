@@ -12,4 +12,4 @@ spec:
   pluginConfiguration:
     name: barman-cloud.cloudnative-pg.io
   cluster:
-    name: offboarding-test
+    name: offboarding-test-db

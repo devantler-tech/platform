@@ -3,7 +3,9 @@
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
-  name: offboarding-test
+  # Never the project name alone: CNPG would share the project's own service
+  # account, which gets no API token, and the database could not start.
+  name: offboarding-test-db
   namespace: offboarding-test
 spec:
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql

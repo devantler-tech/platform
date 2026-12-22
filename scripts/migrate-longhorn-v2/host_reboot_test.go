@@ -100,7 +100,7 @@ func hostMaintenanceDatabaseFixtures() []object {
 		{"ate-system", "substrate-db", 2}, {"kagent", "kagent-db", 2},
 		{"customer-identity", "customer-identity-db", 2}, {"business-site", "business-site-portal-db", 2},
 		{"business-site-dev", "portal-preview-db", 1}, {"testkube", "testkube-db", 1},
-		{"offboarding-test", "offboarding-test", 1},
+		{"offboarding-test", "offboarding-test-db", 1},
 	} {
 		db := resource(selected.name)
 		db["metadata"].(object)["namespace"] = selected.namespace
@@ -159,7 +159,7 @@ func TestLegacyPreRebootJournalBindsNewDatabasesBeforeMovingTheWorker(t *testing
 	delete(r.Databases, "business-site/business-site-portal-db")
 	delete(r.Databases, "business-site-dev/portal-preview-db")
 	delete(r.Databases, "testkube/testkube-db")
-	delete(r.Databases, "offboarding-test/offboarding-test")
+	delete(r.Databases, "offboarding-test/offboarding-test-db")
 	encoded, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)

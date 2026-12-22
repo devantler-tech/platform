@@ -8,11 +8,11 @@ metadata:
 spec:
   endpointSelector:
     matchLabels:
-      cnpg.io/cluster: offboarding-test
+      cnpg.io/cluster: offboarding-test-db
   ingress:
     - fromEndpoints:
         - matchLabels:
-            cnpg.io/cluster: offboarding-test
+            cnpg.io/cluster: offboarding-test-db
       toPorts:
         - ports:
             - port: "5432"
@@ -31,7 +31,7 @@ spec:
   egress:
     - toEndpoints:
         - matchLabels:
-            cnpg.io/cluster: offboarding-test
+            cnpg.io/cluster: offboarding-test-db
       toPorts:
         - ports:
             - port: "5432"

@@ -66,7 +66,7 @@ var hostDatabases = map[string]struct {
 	// and set hostRebootRecordVersion back to 5, but only while no worker holds a
 	// version 6 record: such a record binds this database and would not validate
 	// without it.
-	"offboarding-test/offboarding-test": {instances: 1, sinceVersion: 6},
+	"offboarding-test/offboarding-test-db": {instances: 1, sinceVersion: 6},
 }
 
 // hostDatabaseReductions are member reductions a database's manifest declares

@@ -179,7 +179,7 @@ func TestFiveDatabasePreRebootJournalBindsNewOwnersBeforeDrain(t *testing.T) {
 	delete(r.Databases, "business-site/business-site-portal-db")
 	delete(r.Databases, "business-site-dev/portal-preview-db")
 	delete(r.Databases, "testkube/testkube-db")
-	delete(r.Databases, "offboarding-test/offboarding-test")
+	delete(r.Databases, "offboarding-test/offboarding-test-db")
 	if r.validate(h.target) != nil || len(r.Databases) != 5 {
 		t.Fatal("the original five-owner journal cannot be read")
 	}

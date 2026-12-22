@@ -6,7 +6,7 @@ metadata:
 spec:
   endpointSelector:
     matchLabels:
-      cnpg.io/cluster: offboarding-test
+      cnpg.io/cluster: offboarding-test-db
   ingress:
     - fromEndpoints:
         - matchLabels:
