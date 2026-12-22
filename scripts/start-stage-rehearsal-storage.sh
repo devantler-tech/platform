@@ -7,7 +7,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source scripts/stage-rehearsal-workflow.shlib
 mode=${3:-standalone}
 if [[ $# -lt 2 || $# -gt 3 || ! $2 =~ ^(upgrade|fresh)$ ||
-  ( $mode != standalone && ( $2 != fresh || ! $mode =~ ^(prepare|verify)$ ) ) ]] ||
+  ($mode != standalone && ($2 != fresh || ! $mode =~ ^(prepare|verify)$)) ]] ||
   ! require_stage_rehearsal_workflow; then
   echo 'Stage storage setup requires the protected rehearsal workflow.' >&2
   exit 1

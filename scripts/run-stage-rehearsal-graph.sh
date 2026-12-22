@@ -7,7 +7,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source scripts/stage-rehearsal-workflow.shlib
 scope=${4:-applications}
 if [[ $# -lt 3 || $# -gt 4 || ! $2 =~ ^(upgrade|fresh)$ || ! -d $3/k8s ||
-  ( $scope != applications && ( $2 != fresh || $scope != infrastructure ) ) ]] ||
+  ($scope != applications && ($2 != fresh || $scope != infrastructure)) ]] ||
   ! require_stage_rehearsal_workflow; then
   echo 'Usage: run-stage-rehearsal-graph.sh <workspace> <upgrade|fresh> <candidate checkout> [infrastructure]' >&2
   exit 1
