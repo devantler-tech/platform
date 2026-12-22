@@ -120,37 +120,15 @@ static_crossplane_policy_inventory() {
       (
         select(
           .apiVersion == "cilium.io/v2" and
-          .kind == "CiliumNetworkPolicy" and
-          .metadata.namespace == "crossplane-system"
+          ((.kind == "CiliumNetworkPolicy" and .metadata.namespace == "crossplane-system") or
+           .kind == "CiliumClusterwideNetworkPolicy")
         ) |
+        .kind as $kind |
         (.spec, .specs[]?) as $rule |
         select(
           (((($rule.egress // []) | length > 0) or
             (($rule.egressDeny // []) | length > 0)) and
-           (($rule.endpointSelector.matchLabels."k8s:io.kubernetes.pod.namespace" == null or
-             $rule.endpointSelector.matchLabels."k8s:io.kubernetes.pod.namespace" ==
-               "crossplane-system") and
-            ([$rule.endpointSelector.matchExpressions[]? |
-              select(.key == "k8s:io.kubernetes.pod.namespace") |
-              select(
-                (.operator == "In" and
-                 (((.values // []) | any_c(. == "crossplane-system")) | not)) or
-                (.operator == "NotIn" and
-                 ((.values // []) | any_c(. == "crossplane-system"))) or
-                .operator == "DoesNotExist"
-              )] | length == 0)))
-        )
-      ),
-      (
-        select(
-          .apiVersion == "cilium.io/v2" and
-          .kind == "CiliumClusterwideNetworkPolicy"
-        ) |
-        (.spec, .specs[]?) as $rule |
-        select(
-          (((($rule.egress // []) | length > 0) or
-            (($rule.egressDeny // []) | length > 0)) and
-           $rule.nodeSelector == null and
+           ($kind != "CiliumClusterwideNetworkPolicy" or $rule.nodeSelector == null) and
            (($rule.endpointSelector.matchLabels."k8s:io.kubernetes.pod.namespace" == null or
              $rule.endpointSelector.matchLabels."k8s:io.kubernetes.pod.namespace" ==
                "crossplane-system") and
