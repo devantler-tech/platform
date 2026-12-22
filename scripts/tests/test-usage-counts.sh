@@ -79,6 +79,9 @@ refuses 'an unpinned image' 'map(if .kind == "Deployment" then .spec.template.sp
 refuses 'Flux substitution' 'map(if .kind == "ConfigMap" then del(.metadata.annotations) else . end)'
 
 jq -r '.[] | select(.kind == "ConfigMap") | .data["config.yaml"]' "${work}/app.json" >"${work}/config.yaml"
+# Without groupbyattrs, a sender can fill the memory with empty entity references.
+[[ "$(yq -r '.service.pipelines.metrics.processors | join(" ")' "${work}/config.yaml")" == 'filter batch transform groupbyattrs delta_to_cumulative' ]] ||
+  fail 'the processing steps or their order changed'
 image="$(jq -r '.[] | select(.kind == "Deployment") | .spec.template.spec.containers[0].image' "${work}/app.json")"
 # The configuration goes in through the environment, because the container's disk is read-only as in production.
 USAGE_CONFIG="$(cat "${work}/config.yaml")"
@@ -115,7 +118,7 @@ curl --silent --fail --max-time 2 --output /dev/null "${read_url}" || {
 
 # Counted: one with free text everywhere and a clock far ahead, which comes first because the first
 # description is the one shown and the first clock is the one that could block later counts; two hundred
-# plain ones, many at the same moment; one failure; and two with additions.
+# plain ones, many at the same moment; one failure; and one with a sender description.
 send 200 . '.resourceMetrics[0] |= (.schemaUrl = "http://leaked" | .scopeMetrics[0] |= (.schemaUrl = "http://leaked" |
   .scope = {name: "leaked", version: "leaked", attributes: [{key: "x", value: {stringValue: "leaked"}}]} |
   .metrics[0].unit = "leaked" | .metrics[0].description = "leaked" |
@@ -133,10 +136,11 @@ done
 for pid in "${pids[@]}"; do wait "${pid}" || fail 'a plain count was refused'; done
 send 200 '.outcome = "error" | .error_class = "cluster"'
 send 200 . '.resourceMetrics[0].resource.attributes = [{key: "host.name", value: {stringValue: "leaked"}}]'
-send 200 . "${point}.exemplars = [{asInt: \"1\", timeUnixNano: \"5\", filteredAttributes: [{key: \"k\", value: {stringValue: \"leaked\"}}]}]"
 
 # Dropped: the sender still sees 200, so that KSail never waits or retries.
 send 200 '.path = "/home/jane/leaked"'
+send 200 . "${point}.exemplars = [{asInt: \"1\", timeUnixNano: \"5\", filteredAttributes: [{key: \"k\", value: {stringValue: \"leaked\"}}]}]"
+send 200 . "${metric}.metadata = [{key: \"k\", value: {stringValue: \"leaked\"}}]"
 send 200 . "${point}.attributes += [{key: \"os\", value: {stringValue: \"leaked\"}}]"
 for key in schema version os arch interface operation distribution provider gitops experimental outcome error_class duration; do
   send 200 ".${key} = \"Leaked value\""
@@ -149,7 +153,7 @@ send 200 . "${metric}.name = \"leaked\""
 send 200 . "${metric}.sum.aggregationTemporality = 2"
 send 200 . "${metric}.sum.isMonotonic = false"
 send 200 . "${metric} |= (.gauge = {dataPoints: .sum.dataPoints} | del(.sum))"
-send 400 ".path = (\"x\" * 20000)"
+send 400 ".path = (\"x\" * 2000)"
 
 sleep 4
 curl --silent --fail --max-time 5 "${read_url}" >"${work}/answer"
@@ -157,7 +161,7 @@ grep -v '^#' "${work}/answer" | sort >"${work}/metrics"
 labels() { printf 'ksail_operations_total{arch="amd64",distribution="talos",duration="1-5m",error_class="%s",experimental="false",gitops="flux",interface="cli",operation="cluster.create",os="linux",outcome="%s",provider="docker",schema="1",version="7.219.17"} %s\n' "$@"; }
 {
   labels cluster error 1
-  labels none ok 203
+  labels none ok 202
 } | sort >"${work}/want"
 diff "${work}/want" "${work}/metrics" >&2 || fail 'the totals are not exactly the valid counts'
 if grep -qi leaked "${work}/answer"; then fail 'free text from a sender came out'; fi
@@ -169,4 +173,4 @@ if grep -q $'\terror\t' "${work}/log"; then
 fi
 
 completed=1
-printf 'PASS: usage counts: 204 valid counts kept, 35 changed ones dropped, no free text came out\n'
+printf 'PASS: usage counts: 203 valid counts kept, 37 changed ones dropped, no free text came out\n'

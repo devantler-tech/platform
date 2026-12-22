@@ -6,6 +6,8 @@
 #   filter               drops everything but one finished command with allowed values
 #   batch                orders the counts, so that none is lost. Its successor is not stable yet
 #   transform            sets this server's clock and clears the remaining free text
+#   groupbyattrs         builds a new, empty sender description, because the filter cannot check its
+#                        entity references
 #   delta_to_cumulative  adds the counts up. The limit stops a sender from creating endless series
 #
 # Each copy keeps its totals in memory. Read them with this query, never with increase(): that skips
@@ -34,7 +36,7 @@ data:
         protocols:
           http:
             endpoint: 0.0.0.0:4318
-            max_request_body_size: 16384
+            max_request_body_size: 2048
     processors:
       filter:
         error_mode: propagate
@@ -46,6 +48,9 @@ data:
           - datapoint.value_int != 1
           # Also refuses a value that is sent twice: the checks below see only the first.
           - Len(datapoint.attributes) != 13
+          # Thousands of empty items in these fields would fill the memory.
+          - Len(datapoint.exemplars) != 0
+          - Len(metric.metadata) != 0
           - datapoint.attributes["schema"] != "1"
           - not IsMatch(datapoint.attributes["version"], "^[0-9]{1,5}[.][0-9]{1,5}[.][0-9]{1,5}$")
           - not IsMatch(datapoint.attributes["os"], "^(darwin|linux|windows|other)$")
@@ -76,6 +81,7 @@ data:
           - set(metric.unit, "")
           - set(metric.description, "")
           - keep_keys(datapoint.attributes, ["schema", "version", "os", "arch", "interface", "operation", "distribution", "provider", "gitops", "experimental", "outcome", "error_class", "duration"])
+      groupbyattrs: {}
       delta_to_cumulative:
         max_stale: 720h
         max_streams: 5000
@@ -88,5 +94,5 @@ data:
       pipelines:
         metrics:
           receivers: [otlp]
-          processors: [filter, batch, transform, delta_to_cumulative]
+          processors: [filter, batch, transform, groupbyattrs, delta_to_cumulative]
           exporters: [prometheus]
