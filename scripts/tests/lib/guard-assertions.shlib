@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Assertions shared by the rendered Helm guard fixtures.
-# Each suite captures its own guard output and chart pull log.
+# Assertions shared by the manifest and rendered Helm guard suites.
+# Each suite captures its own guard output; Helm suites also keep a chart pull log.
 
 helm_guard_fixture_root() (
   cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd

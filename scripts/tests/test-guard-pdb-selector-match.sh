@@ -17,8 +17,8 @@
 
 set -uo pipefail
 
-# shellcheck source=scripts/tests/lib/helm-guard-assertions.shlib
-source "$(dirname "${BASH_SOURCE[0]}")/lib/helm-guard-assertions.shlib" || exit 1
+# shellcheck source=scripts/tests/lib/guard-assertions.shlib
+source "$(dirname "${BASH_SOURCE[0]}")/lib/guard-assertions.shlib" || exit 1
 repo_root="$(helm_guard_fixture_root)" || exit 1
 guard="$repo_root/scripts/guard-pdb-selector-match.sh"
 initialize_helm_guard_fixture

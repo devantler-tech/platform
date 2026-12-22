@@ -543,6 +543,7 @@ jobs:
               # so both halves re-run when either changes.
               - 'scripts/guard-cert-approver-image-pin.sh'
               - 'scripts/tests/test-guard-cert-approver-image-pin.sh'
+              - 'scripts/tests/lib/guard-assertions.shlib'
               # The Trivy dispositions and the local CI-equivalent scan are one
               # contract: a path-scoped ignore is inert unless both callers load it.
               - '.mega-linter.yml'
@@ -763,7 +764,7 @@ jobs:
               - 'scripts/guard-controller-helm-profile.sh'
               - 'scripts/tests/test-controller-helm-profile.sh'
               - 'scripts/tests/test-guard-helm-post-renderers.sh'
-              - 'scripts/tests/lib/helm-guard-assertions.shlib'
+              - 'scripts/tests/lib/guard-assertions.shlib'
               - 'scripts/tests/lib/helm-fixture.sh'
               - 'scripts/tests/test-kubescape-storage-placement.sh'
               - 'scripts/tests/test-kubescape-runtime-rules-switch.sh'
@@ -2305,6 +2306,7 @@ jobs:
         run: |
           bash -n scripts/update-vendored-operators.sh
           shellcheck scripts/update-vendored-operators.sh \
+            scripts/tests/lib/guard-assertions.shlib \
             scripts/guard-cert-approver-image-pin.sh \
             scripts/tests/test-guard-cert-approver-image-pin.sh
           go test ./scripts/annotate-vendored-checkov
