@@ -148,6 +148,49 @@ func TestV2RuntimeRequiresAnExactBindingForTheRetainedReserve(t *testing.T) {
 	}
 }
 
+func TestV2RuntimeRequiresTheAttachedDiskBindingOnItsOriginalWorker(t *testing.T) {
+	pools, err := configuredMigrationPools(poolConfigFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, managers := v2ReadinessFixture()
+	i := slices.IndexFunc(s.nodes, func(node object) bool {
+		return text(node, "metadata", "labels", migrationPoolLabel) == "v1"
+	})
+	if i < 0 {
+		t.Fatal("the runtime fixture has no V1-born worker")
+	}
+	worker := text(s.nodes[i], "metadata", "name")
+	storage, err := indexed(s.storageNodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := storage[worker]
+	const manager, diskUUID = "manager-for-attached-worker", "bound-attached-disk"
+	spec := attachedRegistrationDiskSpec(false)
+	valueObject(node, "spec", "disks")[temporaryAttachedDiskName] = spec
+	statuses := valueObject(node, "status", "diskStatus")
+	valueObject(statuses, "longhorn-v2")["instanceManagerName"] = manager
+	statuses[temporaryAttachedDiskName] = object{"diskUUID": diskUUID, "diskPath": text(spec, "path"),
+		"diskType": "block", "diskDriver": "aio", "instanceManagerName": manager, "conditions": readyConditions(),
+		"storageMaximum": float64(55 * recoveryGiB), "storageScheduled": float64(0), "scheduledReplica": object{}}
+	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
+		t.Fatal("an unbound attached disk qualified")
+	}
+	binding := cnpgRecoveryDiskBinding{Selection: "temporary-v1-1", Node: worker, NodeUID: text(node, "metadata", "uid"),
+		DiskName: temporaryAttachedDiskName, DiskUUID: diskUUID, InstanceManager: manager}
+	s.attached = map[string]cnpgRecoveryDiskBinding{worker: binding}
+	if err := verifyV2Runtime(s, managers, pools, runtimeStockImage); err != nil {
+		t.Fatal("the exact held attached disk did not qualify", err)
+	}
+	binding.DiskUUID = text(statuses, "longhorn-v2", "diskUUID")
+	valueObject(statuses, temporaryAttachedDiskName)["diskUUID"] = binding.DiskUUID
+	s.attached[worker] = binding
+	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
+		t.Fatal("the new disk duplicated the primary disk UID")
+	}
+}
+
 // Ready disk identities, original redundancy and effective SPDK ownership,
 // executable arguments and reservations are all required for storage readiness.
 func TestV2RuntimeRequiresRealRawDisksAndReservedReactors(t *testing.T) {

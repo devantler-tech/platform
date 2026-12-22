@@ -219,6 +219,17 @@ runs:
         shellcheck scripts/tests/test-pvc-prune-safety.sh
         bash scripts/tests/test-pvc-prune-safety.sh
 
+    - name: 🧭 Recheck the recovery source before the live handoff
+      id: verify_recovery_before_handoff
+      # Main can advance while preparing a recovery. Refuse an obsolete source
+      # before the remaining live checks and retain the publisher's final check.
+      if: inputs.recovery-source-sha != ''
+      shell: bash
+      env:
+        RECOVERY_SOURCE_SHA: ${{ inputs.recovery-source-sha }}
+        GH_TOKEN: ${{ github.token }}
+      run: bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"
+
     - name: 🛑 Verify ARC drain recovery has no active pool
       # Read complete metadata lists before the mutable artifact can move.
       # No App key, JIT configuration or full Pod response is requested.
@@ -229,20 +240,39 @@ runs:
         bash scripts/retire-arc-pool.sh before-publish
         go run ./scripts/guard-arc-recovery before-publish
 
-    - name: Verify agent handoff protection
-      if: hashFiles('k8s/providers/hetzner/infrastructure/agents/annotations-transformer-flux-handoff.yaml') != ''
+    - name: Verify Flux handoff protection
+      id: verify_flux_handoff_protection
       shell: bash
-      run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/agent-handoff-uids"
-
-    - name: Verify infrastructure tenant handoff protection
-      if: hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != ''
-      shell: bash
-      run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
-
-    - name: Verify Testkube handoff protection
-      if: hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != ''
-      shell: bash
-      run: bash scripts/verify-flux-handoff.sh before-publish "${RUNNER_TEMP}/testkube-uids" testkube
+      env:
+        VERIFY_AGENT_HANDOFF: ${{ hashFiles('k8s/providers/hetzner/infrastructure/agents/annotations-transformer-flux-handoff.yaml') != '' }}
+        VERIFY_TENANT_HANDOFF: ${{ hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != '' }}
+        VERIFY_TESTKUBE_HANDOFF: ${{ hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != '' }}
+      run: |
+        # Warm the same runner's Go cache while the larger read-only handoffs run.
+        # The publisher still invokes both runtime checks at their required gates.
+        warmup_pid=''
+        finish_warmup() {
+          [[ -n "${warmup_pid}" ]] || return 0
+          if jobs -pr | grep -Fxq -- "${warmup_pid}"; then
+            kill -TERM "${warmup_pid}" 2>/dev/null || true
+          fi
+          if wait "${warmup_pid}"; then
+            echo 'Longhorn publication build cache is warm.'
+          fi
+          warmup_pid=''
+        }
+        if [[ "${VERIFY_AGENT_HANDOFF}" == true || "${VERIFY_TENANT_HANDOFF}" == true ]]; then
+          timeout --kill-after=5s 55s go build -p 2 -o /dev/null ./scripts/migrate-longhorn-v2 >/dev/null 2>&1 &
+          warmup_pid="$!"
+          trap finish_warmup EXIT
+        fi
+        bash scripts/verify-flux-handoff-phase.sh before-publish
+        finish_warmup
+        {
+          printf 'agents=%s\n' "${VERIFY_AGENT_HANDOFF}"
+          printf 'tenants=%s\n' "${VERIFY_TENANT_HANDOFF}"
+          printf 'testkube=%s\n' "${VERIFY_TESTKUBE_HANDOFF}"
+        } >>"${GITHUB_OUTPUT}"
 
     - name: 🛡️ Suspend autoscaling for gated Cilium rollout
       id: cilium_rollout_gate
@@ -351,26 +381,14 @@ runs:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
       run: ./scripts/wait-for-platform-flux-revision.sh "${PLATFORM_MANIFEST_DIGEST}"
 
-    - name: Verify the new agent Flux owners
-      if: hashFiles('k8s/providers/hetzner/infrastructure/agents/annotations-transformer-flux-handoff.yaml') != ''
+    - name: Verify the new Flux owners
       shell: bash
       env:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
-      run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/agent-handoff-uids"
-
-    - name: Verify infrastructure tenant ownership
-      if: hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != ''
-      shell: bash
-      env:
-        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
-      run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/infrastructure-tenant-uids" infrastructure-tenants
-
-    - name: Verify Testkube Flux ownership
-      if: hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != ''
-      shell: bash
-      env:
-        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
-      run: bash scripts/verify-flux-handoff.sh after-reconcile "${RUNNER_TEMP}/testkube-uids" testkube
+        VERIFY_AGENT_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.agents }}
+        VERIFY_TENANT_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.tenants }}
+        VERIFY_TESTKUBE_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.testkube }}
+      run: bash scripts/verify-flux-handoff-phase.sh after-reconcile
 
     - name: 🧪 Verify Longhorn CSI registration for the signed runtime
       # The CSI DaemonSet is created by the driver's deployment, outside the
@@ -408,7 +426,7 @@ runs:
         WEDDING_BACKUP_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
         # Approved encrypted input and its bootstrap resource membership.
         WEDDING_BACKUP_CIPHER_SHA256: 9ac44dc8988ff562ef82d9eb35e98d1ed10f6822bce6448285eaeb0d7a0ec082
-        WEDDING_BACKUP_BOOTSTRAP_SHA256: abee61b314b650f4f23e7d3182872d424f20f2fb678ce8251b26d003d8363f0a
+        WEDDING_BACKUP_BOOTSTRAP_SHA256: 28b85d5e2e2578aead226cf537e78e9ebd22b2027ff777ecc7a6edfde6ddaf36
       run: |
         if [[ "${WEDDING_BACKUP_VERIFY}" == "false" || -z "${WEDDING_BACKUP_VERIFY}" ]]; then
           exit 0

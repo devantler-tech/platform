@@ -447,7 +447,11 @@ lane_must_be_on
 # a stop of the whole group must not end them before they have passed it on.
 lane_pipes="$(mktemp -d "${TMPDIR:-/tmp}/lane.XXXXXX")"
 mkfifo "${lane_pipes}/out" "${lane_pipes}/err"
-(trap '' INT TERM; lane-redact --stream <"${lane_pipes}/out" &)
+# How the model was chosen, for the transcript: the redactor reads this file
+# when Claude Code starts, and removes it when the run's output ends. A run
+# without the note is still a run: the transcript then names the model alone.
+lane_note="$(mktemp "${TMPDIR:-/tmp}/lane-note.XXXXXX")" || lane_note=""
+(trap '' INT TERM; lane-redact --stream "${lane_note}" <"${lane_pipes}/out" &)
 (trap '' INT TERM; lane-redact <"${lane_pipes}/err" >&2 &)
 exec 3>"${lane_pipes}/out" 4>"${lane_pipes}/err"
 rm -r "${lane_pipes}"
@@ -489,12 +493,16 @@ lane_limited() {
       --tools "" --max-turns 1 --strict-mcp-config --setting-sources project 2>/dev/null)" || :
   rmdir "${lane_probe_dir}" 2>/dev/null || :
   trap - HUP INT TERM
+  lane_probe_answer="$(printf '%s' "${lane_probe}" | jq -rjs 'if length == 1 then (.[0] | if type == "array" then last else . end |
+    if type == "object" then (if .is_error == true then "error: " else "" end) + ((.result // "") | tostring | .[0:200]) else "not an answer" end)
+    else "no answer" end' 2>/dev/null | tr '\n\r\t' '   ')" || :
   printf '%s' "${lane_probe}" | jq -es 'length == 1 and (.[0] | if type == "array" then last else . end |
     type == "object" and .is_error == true and ((.result // "") | tostring | test("limit"; "i")))' >/dev/null 2>&1
 }
 if [ -n "${lane_fallback}" ] && [ -n "${lane_model}" ] && [ "${lane_model}" != "${lane_fallback}" ]; then
   if lane_limited "${lane_model}"; then
     echo "claude: the allowance for ${lane_model} is used up; running on ${lane_fallback}" >&2
+    printf '%s\n' "asked for ${lane_model}; its allowance check answered '${lane_probe_answer:-no answer}', so the run moved to ${lane_fallback}" >"${lane_note:-/dev/null}" || :
     lane_left=$#
     lane_swap=0
     while [ "${lane_left}" -gt 0 ]; do
@@ -510,6 +518,7 @@ if [ -n "${lane_fallback}" ] && [ -n "${lane_model}" ] && [ "${lane_model}" != "
       set -- "$@" "${lane_arg}"
     done
   else
+    printf '%s\n' "asked for ${lane_model}; its allowance check answered '${lane_probe_answer:-no answer}'; ${lane_fallback} is the fallback" >"${lane_note:-/dev/null}" || :
     set -- "$@" --fallback-model "${lane_fallback}"
   fi
 fi

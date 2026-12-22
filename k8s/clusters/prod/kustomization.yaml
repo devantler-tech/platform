@@ -59,6 +59,11 @@ patches:
       spec:
         # Give the retained Umami bootstrap Job its full recovery window.
         timeout: 30m
+        # The shared memory backend reads its sealed Agent bindings in this layer.
+        decryption:
+          provider: sops
+          secretRef:
+            name: sops-age
   - target:
       group: kustomize.toolkit.fluxcd.io
       version: v1
@@ -72,6 +77,25 @@ patches:
           kind: Secret
           name: variables-gateway-receiver
           optional: false
+      - op: add
+        path: /spec/postBuild/substituteFrom/-
+        value:
+          kind: ConfigMap
+          name: umami-rebuild-archive
+          optional: true
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      version: v1
+      kind: Kustomization
+      name: infrastructure-services
+      namespace: flux-system
+    patch: |
+      - op: add
+        path: /spec/postBuild/substituteFrom/-
+        value:
+          kind: ConfigMap
+          name: umami-rebuild-archive
+          optional: true
 
 replacements:
   # Point apps / infrastructure / infrastructure-controllers Flux Kustomizations

@@ -295,7 +295,8 @@ func TestElasticEvacuationKeepsAReadyEndpointForServicesOnTheTarget(t *testing.T
 		"different service UID", "foreign manager", "different address family", "different port", "stale peer IP",
 		"nonserving endpoint", "unready pod", "peer cordoned", "external local policy", "missing endpoint inventory",
 		"missing baseline", "foreign baseline", "only replacement", "replacement pending", "all endpoints removed",
-		"service replaced", "unrelated idle service", "unrecorded route with a ready peer",
+		"service replaced", "unrelated idle service", "unrelated null endpoints", "recorded route with null endpoints",
+		"missing endpoints field", "malformed endpoints field", "unrecorded route with a ready peer",
 	} {
 		t.Run(fault, func(t *testing.T) {
 			e := elasticEvacuationFixture()
@@ -332,6 +333,18 @@ func TestElasticEvacuationKeepsAReadyEndpointForServicesOnTheTarget(t *testing.T
 			offTarget := makeEndpoint(peer)
 			first, second := makeSlice("agent-original", makeEndpoint(original)), makeSlice("agent-peer", offTarget)
 			e.DaemonSets, e.Storage.pods, e.Services, e.EndpointSlices = []object{daemon}, []object{original, peer}, []object{svc}, []object{first, second}
+			if fault == "unrelated null endpoints" {
+				idle := resource("idle-canary")
+				valueObject(idle, "metadata")["namespace"] = namespace
+				idle["spec"] = object{"type": "ClusterIP"}
+				idleSlice := makeSlice("idle-canary")
+				valueObject(idleSlice, "metadata", "labels")["kubernetes.io/service-name"] = "idle-canary"
+				owner := elasticController(idleSlice)
+				owner["name"], owner["uid"] = "idle-canary", text(idle, "metadata", "uid")
+				idleSlice["endpoints"] = nil
+				e.Services = append(e.Services, idle)
+				e.EndpointSlices = append(e.EndpointSlices, idleSlice)
+			}
 			if fault != "unrecorded route with a ready peer" && fault != "internal node-local service" && fault != "internal local service with an external IP" {
 				nodes, err := indexed(e.Storage.nodes)
 				if err != nil {
@@ -373,6 +386,13 @@ func TestElasticEvacuationKeepsAReadyEndpointForServicesOnTheTarget(t *testing.T
 				svc["spec"] = object{"type": "LoadBalancer", "externalTrafficPolicy": "Local"}
 			case "missing endpoint inventory":
 				e.EndpointSlices = nil
+			case "recorded route with null endpoints":
+				e.Storage.pods, e.EndpointSlices = []object{peer}, []object{second}
+				second["endpoints"] = nil
+			case "missing endpoints field":
+				delete(second, "endpoints")
+			case "malformed endpoints field":
+				second["endpoints"] = object{"ready": true}
 			case "missing baseline":
 				delete(valueObject(e.Storage.nodes[0], "metadata", "annotations"), elasticServiceBaselineAnnotation)
 			case "foreign baseline":
@@ -397,7 +417,8 @@ func TestElasticEvacuationKeepsAReadyEndpointForServicesOnTheTarget(t *testing.T
 					e.Services = append(e.Services, idle)
 				}
 			}
-			accepted := fault == "" || fault == "internal node-local service" || fault == "only replacement" || fault == "unrelated idle service"
+			accepted := fault == "" || fault == "internal node-local service" || fault == "only replacement" ||
+				fault == "unrelated idle service" || fault == "unrelated null endpoints"
 			if err := verifyElasticEvacuation(e); (err == nil) != accepted {
 				t.Fatalf("unexpected service continuity decision: %v", err)
 			}

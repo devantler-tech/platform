@@ -129,3 +129,16 @@ spec:
         - ports:
             - port: "3000"
               protocol: TCP
+    # The mail server's private adapter, in-cluster, for
+    # devantler-tech-provider-stalwart's management of the server's settings
+    # (monorepo#5328). The adapter forwards only authenticated API calls to
+    # the management listener; the mail server's own ingress policy admits
+    # only that provider's pods from this namespace.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: private-mail
+            app: private-mail
+      toPorts:
+        - ports:
+            - port: "8082"
+              protocol: TCP

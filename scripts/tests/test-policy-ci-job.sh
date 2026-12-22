@@ -41,17 +41,24 @@ cat >"${work}/partition.jq" <<'JQ'
       ([$suites[] | select($step.if == ("matrix.suite == \u0027" + . + "\u0027"))] | length) == 1) and
     all($suites[]; . as $suite |
       ([$checks[] | select(.if == ("matrix.suite == \u0027" + $suite + "\u0027"))] | length) > 0);
+  .jobs["validate-manifest-regressions"] as $manifest |
+  "🪞 Route Docker Hub pulls through the hosted registry cache" as $registry |
   partition(.jobs["validate-cluster-policies"];
     ["fixtures", "tenant", "services", "placement", "storage", "observability"];
     ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
      "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI"]; 3;
     "${{ matrix.suite == 'services' && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}") and
   (.jobs["validate-cluster-policies"].strategy["max-parallel"] == 3) and
-  partition(.jobs["validate-manifest-regressions"];
-    ["contracts", "native"];
+  ([$manifest.steps[] | select(.name == $registry)] as $steps |
+    ($steps | length) == 1 and
+    $steps[0].if == "matrix.suite != 'contracts'" and
+    $steps[0].run == "bash scripts/tests/lib/configure-hosted-registry-cache.sh" and
+    (($steps[0]["continue-on-error"] // false) == false)) and
+  partition(($manifest | .steps |= map(select(.name != $registry)));
+    ["contracts", "native-storage", "native-mail"];
     ["📑 Checkout", "⚙️ Setup Go", "📌 Install the reviewed YAML parser",
      "⚖️ Read Kyverno CLI version", "⚖️ Install Kyverno CLI", "⚙️ Setup KSail",
-     "📥 Restore kubeconform schema cache"]; 2; "ubuntu-latest")
+     "📥 Restore kubeconform schema cache"]; 3; "ubuntu-latest")
 JQ
 
 # partition_result distinguishes a rejected matrix from an unreadable routing observation.
@@ -99,10 +106,10 @@ reject_partition "repeated regression" \
 
 echo 'PASS: the policy matrix preserves one scheduled copy of every regression; 8 broken routings refused'
 
-# Both isolated manifest groups must remain present even when a sibling fails.
+# All isolated manifest groups must remain present even when a sibling fails.
 # One worker is the equivalent serial control; neither mode may omit a check.
 job=validate-manifest-regressions
-for workers in 1 2; do
+for workers in 1 2 3; do
   jq --argjson workers "$workers" '.jobs["validate-manifest-regressions"].strategy["max-parallel"] = $workers' \
     "${work}/workflow.json" >"${work}/serial-control.json"
   partition_result "${work}/serial-control.json" || {
@@ -116,13 +123,15 @@ reject_partition "duplicate manifest suite" \
 reject_partition "unknown manifest suite" ".jobs[\"$job\"].strategy.matrix.suite += [\"unknown\"]"
 reject_partition "manifest early cancellation" ".jobs[\"$job\"].strategy[\"fail-fast\"] = true"
 reject_partition "manifest ignored failure" ".jobs[\"$job\"][\"continue-on-error\"] = true"
-reject_partition "manifest worker overflow" ".jobs[\"$job\"].strategy[\"max-parallel\"] = 3"
+reject_partition "manifest worker overflow" ".jobs[\"$job\"].strategy[\"max-parallel\"] = 4"
 reject_partition "manifest zero workers" ".jobs[\"$job\"].strategy[\"max-parallel\"] = 0"
 reject_partition "unselected manifest regression" \
   "(.jobs[\"$job\"].steps[] | select(.if != null) | .if) = \"matrix.suite == 'unknown'\""
 reject_partition "repeated manifest regression" \
   "(.jobs[\"$job\"].steps[] | select(.if != null)) |= del(.if)"
-echo 'PASS: both manifest worker limits retain complete routing; 9 broken routings refused'
+reject_partition "missing registry routing for one native suite" \
+  "(.jobs[\"$job\"].steps[] | select(.name == \"🪞 Route Docker Hub pulls through the hosted registry cache\") | .if) = \"matrix.suite == 'native-storage'\""
+echo 'PASS: serial and parallel manifest workers retain complete routing and reject 10 broken routings'
 
 # The two fixed guard jobs use separate checkouts and remain required for every
 # event. A serial diagnostic dependency may order them, but no path selection,
@@ -246,10 +255,13 @@ echo 'PASS: selected policy validation must succeed; intentional non-selection i
 jq -e --arg selection "github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'" '
   . as $workflow |
   .jobs["validate-manifest-regressions"] as $job |
+  [$job.strategy.matrix.suite[] | "matrix.suite == \u0027" + . + "\u0027"] as $suites |
   ($job.needs == ["changes"]) and ($job.if == $selection) and
   ($job.permissions == {contents: "read"}) and
   (($job["continue-on-error"] // false) == false) and
   (["🔐 Prove snapshot readback with pinned static tooling",
+    "🔏 Validate image-verifier liveness checker",
+    "🧪 Validate Cilium ExternalAuth cross-node probe",
     "🐤 Validate staged OpenBao standby repair",
     "🔐 Prove isolated snapshot recovery on the matching server",
     "🔒 Validate Crossplane provider egress policy",
@@ -262,39 +274,60 @@ jq -e --arg selection "github.event_name == 'pull_request' && needs.changes.outp
     "🔁 Validate KSail startup layer ordering"] | all(.[];
       . as $name |
       ([$job.steps[] | select(.name == $name and
-        (.if == "matrix.suite == '\''contracts'\''" or .if == "matrix.suite == '\''native'\''") and
+        (.if as $condition | ($suites | index($condition)) != null) and
         ((.["continue-on-error"] // false) == false) and
         (.run | type == "string" and length > 0))] | length) == 1 and
       ([$workflow.jobs.validate.steps[]? | select(.name == $name)] | length) == 0)) and
-  (.jobs["ci-required-checks"].needs | index("validate-manifest-regressions") != null)
+  (.jobs["ci-required-checks"].needs | index("validate-manifest-regressions") != null) and
+  (.jobs["validate-agent-lane-runtime"] as $lanes |
+    $lanes.needs == ["changes"] and $lanes.if == $selection and
+    $lanes["runs-on"] == "ubuntu-latest" and $lanes.permissions == {contents: "read"} and
+    (($lanes["continue-on-error"] // false) == false) and
+    ($workflow.jobs["ci-required-checks"].needs | index("validate-agent-lane-runtime") != null) and
+    (["agentic-engineer-lane-store-lease", "agentic-engineer-lane-store-gateway",
+      "claude-engineer-lane", "openai-subscription-lane", "model-proxy-envoy-config",
+      "github-broker-gate", "oidc-issuer"] | all(.[]; . as $test |
+      ("scripts/tests/test-" + $test + ".sh") as $script |
+      ([$lanes.steps[] | select(.if == null and ((.["continue-on-error"] // false) == false) and
+        .run == ("shellcheck " + $script + "\nbash " + $script + "\n"))] | length) == 1 and
+      ([$workflow.jobs.validate.steps[] | select((.run // "") | contains($script))] | length) == 0)))
 ' "${work}/workflow.json" >/dev/null
-regression_step="$(jq -c '[.steps[] | select(.name == "🧪 Require selected manifest regressions")]' <<<"${gate}")"
+regression_step="$(jq -c '[.steps[] | select(.name == "🧪 Require selected manifest and agent lane regressions")]' <<<"${gate}")"
 jq -e 'length == 1 and .[0].env == {
   EVENT_NAME: "${{ github.event_name }}",
   SELECTED: "${{ needs.changes.outputs.k8s }}",
-  REGRESSION_RESULT: "${{ needs.validate-manifest-regressions.result }}"
+  REGRESSION_RESULT: "${{ needs.validate-manifest-regressions.result }}",
+  AGENT_LANE_RESULT: "${{ needs.validate-agent-lane-runtime.result }}"
 } and (.[0] | has("if") | not)
   and ((.[0]["continue-on-error"] // false) == false)
   and (.[0].run | type == "string" and length > 0)' <<<"${regression_step}" >/dev/null
 jq -r '.[0].run' <<<"${regression_step}" >"${work}/regression-gate.sh"
 for event in pull_request merge_group; do
   for selected in true false unknown ''; do
-    for result in success failure cancelled skipped pending unknown ''; do
-      expected=1 actual=0
-      case "$event:$selected:$result" in
-        pull_request:true:success | pull_request:false:skipped | merge_group:*:skipped) expected=0 ;;
-      esac
-      EVENT_NAME="$event" SELECTED="$selected" REGRESSION_RESULT="$result" \
-        bash -e "${work}/regression-gate.sh" >"${work}/regression-output" 2>&1 || actual=$?
-      if [ "$actual" -ne "$expected" ]; then
-        printf 'FAIL: manifest regressions event=%s selected=%s result=%s expected=%s actual=%s\n' \
-          "$event" "$selected" "$result" "$expected" "$actual" >&2
-        exit 1
-      fi
+    accepted=''
+    case "$event:$selected" in
+      pull_request:true) accepted=success ;;
+      pull_request:false | merge_group:*) accepted=skipped ;;
+    esac
+    for changed in REGRESSION_RESULT AGENT_LANE_RESULT; do
+      for result in success failure cancelled skipped pending unknown ''; do
+        expected=1 actual=0
+        if [[ -n "$accepted" && "$result" == "$accepted" ]]; then
+          expected=0
+        fi
+        env "EVENT_NAME=$event" "SELECTED=$selected" "REGRESSION_RESULT=$accepted" \
+          "AGENT_LANE_RESULT=$accepted" "$changed=$result" \
+          bash -e "${work}/regression-gate.sh" >"${work}/regression-output" 2>&1 || actual=$?
+        if [ "$actual" -ne "$expected" ]; then
+          printf 'FAIL: regression job %s event=%s selected=%s result=%s expected=%s actual=%s\n' \
+            "$changed" "$event" "$selected" "$result" "$expected" "$actual" >&2
+          exit 1
+        fi
+      done
     done
   done
 done
-echo 'PASS: all eleven manifest regressions run once and selected non-success outcomes are refused'
+echo 'PASS: the manifest and agent lane jobs run their selected regressions once and each required verdict is enforced'
 
 jq -e '
   .jobs["validate-repository-guards"] as $guards |

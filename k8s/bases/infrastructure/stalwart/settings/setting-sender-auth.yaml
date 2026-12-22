@@ -1,0 +1,55 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+# The checks trust the client address the mail load balancer reports
+# (--mail-proxy-source).
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: SenderAuth
+  name: sender-auth
+  namespace: private-mail
+spec:
+  forProvider:
+    object: SenderAuth
+    value:
+      arcVerify:
+        else: disable
+        match:
+          "0":
+            if: listener == 'smtp-inbound'
+            then: relaxed
+      dkimStrict: true
+      dkimVerify:
+        else: disable
+        match:
+          "0":
+            if: listener == 'smtp-inbound'
+            then: relaxed
+      dmarcVerify:
+        else: disable
+        match:
+          "0":
+            if: listener == 'smtp-inbound'
+            then: strict
+      reverseIpVerify:
+        else: disable
+        match:
+          "0":
+            if: listener == 'smtp-inbound'
+            then: relaxed
+      spfEhloVerify:
+        else: disable
+        match:
+          "0":
+            if: listener == 'smtp-inbound'
+            then: relaxed
+      spfFromVerify:
+        else: disable
+        match:
+          "0":
+            if: listener == 'smtp-inbound'
+            then: relaxed
+  managementPolicies:
+    - Observe
