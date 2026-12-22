@@ -464,4 +464,6 @@ When hosting for a project ends, follow
 request, remove the tenant through Git and delete what production does not prune, check that the
 project's database backups expire, and send the confirmation. A hosted project's database backs up
 to `s3://${r2_bucket}/hosted-projects/<project>`, where the bucket deletes every object after 29
-days. Removing the tenant directory alone can leave its data in the cluster.
+days, for running projects too. So its `ObjectStore` keeps a `retentionPolicy` of at most `21d`, which
+`scripts/tests/test-hosted-backup-retention.sh` checks. Removing the tenant directory alone can leave
+its data in the cluster.

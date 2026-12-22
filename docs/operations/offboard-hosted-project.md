@@ -19,10 +19,10 @@ running, which step 2 covers. [#7926](https://github.com/devantler-tech/platform
 this procedure.
 
 **Dates.** Write the end date `E` in the ticket. Every step below happens on or before `E + 30
-days`; only the backup copies expire later. Velero's backups of the namespace at the `default` location keep 14 days
-and expire by themselves. That is **not** true everywhere: Velero deletes nothing in the read-only
-`previous` location, and the namespace's Kopia repository stays until repository maintenance clears
-it. Step 5 checks both and says what to do. Write `D` for the day the platform data is deleted and
+days`; only the backup copies expire later. Velero's backups of the namespace at the `default` location
+keep 14 days and expire by themselves. That is **not** true everywhere: Velero deletes nothing in the
+read-only `previous` location, and the namespace's Kopia repository stays until repository maintenance
+clears it. Step 5 checks both and says what to do. Write `D` for the day the platform data is deleted and
 `V` for the day the last backup copy is gone; `V` must be no later than `D + 30 days` (section 9
 counts the backup period from the platform deletion, not from the end).
 
