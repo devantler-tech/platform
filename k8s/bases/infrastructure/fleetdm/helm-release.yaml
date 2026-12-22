@@ -30,6 +30,7 @@ spec:
                 name: fleet
                 annotations:
                   secret.reloader.stakater.com/reload: mysql,redis,fleetdm-server-key
+                  configmap.reloader.stakater.com/reload: fleetdm-cache-credential
               spec:
                 template:
                   spec:
@@ -40,6 +41,17 @@ spec:
                     volumes:
                       - name: fleet-home
                         emptyDir: {}
+                      - name: cache-credential-script
+                        configMap:
+                          name: fleetdm-cache-credential
+                      - name: cache-credential-source
+                        secret:
+                          secretName: redis
+                          defaultMode: 0400
+                      - name: cache-credential-snapshot
+                        emptyDir:
+                          medium: Memory
+                          sizeLimit: 1Mi
                     initContainers:
                       # Run migrations after Helm has created the database.
                       - name: fleet-db-init
@@ -69,11 +81,51 @@ spec:
                               secretKeyRef:
                                 name: mysql
                                 key: mysql-password
+                      - name: fleet-cache-credential-init
+                        image: fleetdm/fleet:v4.96.0
+                        command: ["/bin/sh", "/fleet-cache-config/credential.sh"]
+                        args: ["capture", "/fleet-cache-session", "/fleet-cache-source", "/dev/termination-log"]
+                        terminationMessagePolicy: File
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          readOnlyRootFilesystem: true
+                          runAsNonRoot: true
+                          runAsUser: 100
+                          runAsGroup: 101
+                          capabilities:
+                            drop: [ALL]
+                        resources:
+                          requests:
+                            cpu: 5m
+                            memory: 8Mi
+                          limits:
+                            cpu: 50m
+                            memory: 32Mi
+                        volumeMounts:
+                          - name: cache-credential-script
+                            mountPath: /fleet-cache-config
+                            readOnly: true
+                          - name: cache-credential-source
+                            mountPath: /fleet-cache-source
+                            readOnly: true
+                          - name: cache-credential-snapshot
+                            mountPath: /fleet-cache-session
                     containers:
                       - name: fleet
+                        command: ["/bin/sh", "/fleet-cache-config/credential.sh"]
+                        args: ["serve", "/fleet-cache-session", "/usr/bin/fleet", "serve"]
+                        env:
+                          - name: FLEET_REDIS_PASSWORD
+                            $patch: delete
                         volumeMounts:
                           - name: fleet-home
                             mountPath: /home/fleet
+                          - name: cache-credential-script
+                            mountPath: /fleet-cache-config
+                            readOnly: true
+                          - name: cache-credential-snapshot
+                            mountPath: /fleet-cache-session
+                            readOnly: true
           - target:
               kind: StatefulSet
               name: fleetdm-mysql
@@ -112,6 +164,69 @@ spec:
                             mountPath: /var/run/mysqld
                           - name: tmp
                             mountPath: /tmp
+          - target:
+              kind: Deployment
+              name: fleetdm-valkey
+            patch: |
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: fleetdm-valkey
+                annotations:
+                  configmap.reloader.stakater.com/reload: fleetdm-valkey-acl
+              spec:
+                template:
+                  spec:
+                    automountServiceAccountToken: false
+                    volumes:
+                      - name: acl-scripts
+                        configMap:
+                          name: fleetdm-valkey-acl
+                    initContainers:
+                      - name: fleetdm-valkey-init
+                        command: ["/bin/sh", "/valkey-acl/reconcile.sh"]
+                        args: ["init", "/valkey-users-secret", "/etc/valkey", "/scripts/init.sh"]
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          readOnlyRootFilesystem: true
+                          runAsNonRoot: true
+                          runAsUser: 1000
+                          runAsGroup: 1000
+                          seccompProfile:
+                            type: RuntimeDefault
+                          capabilities:
+                            drop: [ALL]
+                        volumeMounts:
+                          - name: acl-scripts
+                            mountPath: /valkey-acl
+                            readOnly: true
+                    containers:
+                      - name: acl-reloader
+                        image: docker.io/valkey/valkey:9.0.1
+                        command: ["/bin/sh", "/valkey-acl/reconcile.sh"]
+                        args: ["watch", "/valkey-users-secret", "/etc/valkey"]
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          readOnlyRootFilesystem: true
+                          runAsNonRoot: true
+                          capabilities:
+                            drop: [ALL]
+                        resources:
+                          requests:
+                            cpu: 5m
+                            memory: 16Mi
+                          limits:
+                            cpu: 50m
+                            memory: 64Mi
+                        volumeMounts:
+                          - name: acl-scripts
+                            mountPath: /valkey-acl
+                            readOnly: true
+                          - name: valkey-users-secret
+                            mountPath: /valkey-users-secret
+                            readOnly: true
+                          - name: valkey-acl
+                            mountPath: /etc/valkey
   values:
     hostName: fleetdm.${domain}
     replicas: 1
@@ -157,7 +272,8 @@ spec:
     valkey:
       auth:
         enabled: true
-        usersExistingSecret: redis
+        # Fleet still receives just the active password in its existing redis Secret.
+        usersExistingSecret: redis-acl
         aclUsers:
           default:
             permissions: "~* &* +@all"
