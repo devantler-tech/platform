@@ -253,6 +253,10 @@ envoy_json="$(yq '.data["envoy.yaml"]' "${config_map}" | yq -o=json -I=0 '.')"
     names: [.transport_socket.typed_config.common_tls_context.validation_context.match_typed_subject_alt_names[].matcher.exact]}]' \
   <<<"${envoy_json}")" == '[{"name":"openai","addresses":["api.openai.com:443"],"sni":"api.openai.com","names":["api.openai.com"]},{"name":"anthropic","addresses":["api.anthropic.com:443"],"sni":"api.anthropic.com","names":["api.anthropic.com"]},{"name":"github-upstream","addresses":["api.github.com:443"],"sni":"api.github.com","names":["api.github.com"]}]' ]] ||
   fail 'a provider'"'"'s cluster connects to or verifies another host'
+# Envoy's own default for upstreams is TLS 1.2 at most, without P-384, which cannot verify the P-384
+# certificates Anthropic moves to in January 2027.
+[[ "$(jq -c '[.static_resources.clusters[].transport_socket.typed_config.common_tls_context.tls_params.tls_maximum_protocol_version] | unique' \
+  <<<"${envoy_json}")" == '["TLSv1_3"]' ]] || fail 'a provider'"'"'s cluster does not allow TLS 1.3'
 [[ "$(yq -o=json -I=0 '[.spec.template.spec.containers[] | select(.name == "envoy") | .ports[] | [.name, .containerPort]]' \
   "${deployment}")" == '[["openai",8080],["anthropic",8081],["github-upstream",8082]]' ]] ||
   fail 'the Envoy container does not name each provider'"'"'s port'
