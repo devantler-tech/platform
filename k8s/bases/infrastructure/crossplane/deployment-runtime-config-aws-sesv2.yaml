@@ -12,6 +12,12 @@ spec:
     spec:
       selector: {}
       template:
+        metadata:
+          annotations:
+            # Changing this value rolls out a new pod. The one it replaces could not
+            # be scheduled, and the autoscaler never resizes a pod without a node, so
+            # it kept a request from before the 640Mi ceiling (#7922).
+            platform.devantler.tech/rollout: "2026-12-22-memory-ceiling"
         spec:
           # validate-pod-security's require-seccomp-profile asserts the POD-level
           # path, and Crossplane's package manager creates this Deployment
