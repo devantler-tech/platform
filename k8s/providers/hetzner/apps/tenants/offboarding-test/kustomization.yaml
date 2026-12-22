@@ -7,3 +7,6 @@ resources:
   - cluster.yaml
   - scheduled-backup.yaml
   - cilium-network-policy.yaml
+  - cilium-network-policy-coroot.yaml
+  - external-secret-coroot-monitor.yaml
+  - password-coroot-monitor.yaml

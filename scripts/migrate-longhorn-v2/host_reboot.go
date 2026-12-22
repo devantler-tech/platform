@@ -62,6 +62,8 @@ var hostDatabases = map[string]struct {
 	"business-site/business-site-portal-db":      {instances: 2, sinceVersion: 3},
 	previewCNPGNamespace + "/" + previewCNPGName: {instances: 1, sinceVersion: 4},
 	"testkube/testkube-db":                       {instances: 1, sinceVersion: 5},
+	// Temporary: the offboarding test project (#7926). Remove it with the project.
+	"offboarding-test/offboarding-test": {instances: 1, sinceVersion: 6},
 }
 
 // hostDatabaseReductions are member reductions a database's manifest declares
@@ -87,7 +89,7 @@ func reviewedMembers(db object, key string, steady float64) float64 {
 	return steady
 }
 
-const hostRebootRecordVersion = 5
+const hostRebootRecordVersion = 6
 
 var hostSystemID = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 
