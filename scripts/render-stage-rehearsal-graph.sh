@@ -65,6 +65,8 @@ jq -en --slurpfile production "$scratch/production.jsonl" --slurpfile stage "$sc
   --slurpfile graph "$scratch/graph.json" '
     def id: [(.apiVersion | split("/") | if length==1 then "" else .[0] end),
       .kind, (.metadata.namespace // ""), .metadata.name];
+    # A health check names its resource without metadata.
+    def reference_id: {apiVersion,kind,metadata:{name,namespace}} | id;
     def safe:
       (.metadata.name | type == "string" and length > 0) and
       (.status == null and .metadata.uid == null and .metadata.managedFields == null) and
@@ -96,13 +98,13 @@ jq -en --slurpfile production "$scratch/production.jsonl" --slurpfile stage "$sc
           apiVersion,kind,metadata:{name:$name,namespace:"flux-system"},
           spec:(.spec | {
             interval,retryInterval,timeout,dependsOn,wait,prune,force,deletionPolicy,healthCheckExprs,
-            healthChecks:[.healthChecks[]? as $check | select(any($objects[]; .id == ($check | id))) | $check],
+            healthChecks:[.healthChecks[]? as $check | select(any($objects[]; .id == ($check | reference_id))) | $check],
             sourceRef:{kind:"OCIRepository",name:"stage-rehearsal-source"}, path:("./"+$name)
           } | with_entries(select(.value != null)))
         }
       ],
       excludedHealthChecks:[$graph[0][] | .metadata.name as $name | .spec.healthChecks[]? as $check |
-        select(all($objects[]; .id != ($check | id))) | {stage:$name, check:$check}]
+        select(all($objects[]; .id != ($check | reference_id))) | {stage:$name, check:$check}]
     }
   ' >"$scratch/projected.json"
 

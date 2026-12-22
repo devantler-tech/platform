@@ -11,14 +11,15 @@ jq -n '{
   ownership:[
     {id:["apps","StatefulSet","private-mail","private-mail"],uid:"mail",owner:"infrastructure-services"},
     {id:["","PersistentVolumeClaim","private-mail","email-data-encrypted-1x"],uid:"claim",owner:"infrastructure-services"},
-    {id:["batch","CronJob","healthchecks","alert-publisher-heartbeat"],uid:"heartbeat",owner:"infrastructure-services"}
+    {id:["batch","CronJob","healthchecks","alert-publisher-heartbeat"],uid:"heartbeat",owner:"infrastructure-services"},
+    {id:["postgresql.cnpg.io","Cluster","umami","umami-db"],uid:"database",owner:"infrastructure",pruneProtected:false}
   ]
 }' >"$scratch/before.json"
 jq '
   .sourceRevision = "candidate" | .artifactDigest = "after" |
   .stages |= map(select(. != "infrastructure-services")) |
-  .ownership |= map(.pruneProtected = true |
-    .owner = (if .id[1] == "CronJob" then "infrastructure-operations" else "apps" end)) |
+  .ownership |= map(if .owner == "infrastructure-services" then .pruneProtected = true |
+    .owner = (if .id[1] == "CronJob" then "infrastructure-operations" else "apps" end) else . end) |
   .excludedHealthChecks = []
 ' "$scratch/before.json" >"$scratch/after.json"
 jq -es -f scripts/verify-stage-graph-handoff.jq "$scratch/before.json" "$scratch/after.json" |
@@ -32,6 +33,64 @@ for change in '.ownership[0].uid = "recreated"' '.kubeSystemUID = "fresh"' '.own
     exit 1
   fi
 done
+
+# Umami's database keeps its owner during the upgrade, so it is compared directly.
+for change in '.ownership[3].uid = "recreated"' 'del(.ownership[3])'; do
+  jq "$change" "$scratch/after.json" >"$scratch/invalid.json"
+  if jq -es -f scripts/verify-stage-graph-handoff.jq "$scratch/before.json" "$scratch/invalid.json" >/dev/null; then
+    echo "The Stage verifier accepted an upgrade that replaced the Umami database: $change" >&2
+    exit 1
+  fi
+done
+
+# Render a small graph. A health check stays when Stage has its resource, and is
+# reported as excluded when it does not.
+fixture="$scratch/checkout/k8s/clusters/prod"
+mkdir -p "$fixture" "$scratch/resources/infrastructure" "$scratch/artifact"
+fixture_stages=()
+for layer in bootstrap infrastructure-controllers infrastructure apps; do
+  for name in "$layer" "$layer-tests"; do
+    mkdir -p "$fixture/$name"
+    printf 'resources: []\n' >"$fixture/$name/kustomization.yaml"
+    dependencies='[]'
+    if [[ $name == *-tests ]]; then dependencies="[{name: $layer}]"; fi
+    cat >"$fixture/$name.yaml" <<YAML
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata: {name: $name, namespace: flux-system}
+spec:
+  interval: 1m
+  prune: true
+  path: clusters/prod/$name
+  dependsOn: $dependencies
+  sourceRef: {kind: OCIRepository, name: flux-system}
+YAML
+    fixture_stages+=("$name.yaml")
+  done
+done
+cat >>"$fixture/apps.yaml" <<'YAML'
+  healthChecks:
+    - {apiVersion: postgresql.cnpg.io/v1, kind: Cluster, name: umami-db, namespace: umami}
+    - {apiVersion: postgresql.cnpg.io/v1, kind: Cluster, name: umami-db, namespace: other}
+    - {apiVersion: pkg.crossplane.io/v1, kind: Provider, name: production-only}
+YAML
+printf 'resources: [%s]\n' "$(IFS=,; echo "${fixture_stages[*]}")" >"$fixture/kustomization.yaml"
+cat >"$scratch/resources/infrastructure/database.yaml" <<'YAML'
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata: {name: umami-db, namespace: umami}
+YAML
+bash scripts/render-stage-rehearsal-graph.sh "$scratch/checkout" "$scratch/resources" "$scratch/artifact" \
+  >"$scratch/rendered.json"
+jq -e '
+  [.dependencyContract[] | select(.name == "apps") | .healthChecks[] | [.kind,.namespace,.name]]
+    == [["Cluster","umami","umami-db"]] and
+  ([.excludedHealthChecks[] | [.stage,.check.kind,.check.namespace,.check.name]] | sort)
+    == ([["apps","Cluster","other","umami-db"],["apps","Provider",null,"production-only"]] | sort)
+' "$scratch/rendered.json" >/dev/null || {
+  echo 'The Stage graph did not keep exactly the health checks for its own resources.' >&2
+  exit 1
+}
 
 digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 revision=0123456789abcdef0123456789abcdef01234567
@@ -158,6 +217,7 @@ if bash .github/scripts/verify-stage-candidate-tree.sh \
 fi
 
 echo 'PASS: Stage graph handoff preserves workload and storage UIDs on the same cluster'
+echo 'PASS: the rehearsal graph keeps the health checks for its own resources'
 echo 'PASS: Stage graph convergence binds the source and all test layers to the intended artifact'
 echo 'PASS: the fresh graph owns the storage stack before recovery and preserves it afterward'
 echo 'PASS: the Stage candidate includes the protected Kubernetes tree'

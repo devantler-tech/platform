@@ -8,8 +8,10 @@
     (.[0].owner == "apps" or .[0].owner == "infrastructure-operations")) |
   .[0]
 ] as $moved |
+[$before, $after | [.ownership[] | select(.id == ["postgresql.cnpg.io","Cluster","umami","umami-db"]) | .uid]] as $databases |
 select(length == 2 and
   $before.kubeSystemUID == $after.kubeSystemUID and
+  ($databases[0] | length) == 1 and $databases[0] == $databases[1] and
   $before.artifactDigest != $after.artifactDigest and
   $before.sourceRevision != $after.sourceRevision and
   ($before.stages | index("infrastructure-services")) != null and
