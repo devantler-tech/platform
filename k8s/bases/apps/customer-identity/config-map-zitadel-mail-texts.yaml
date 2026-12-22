@@ -51,7 +51,7 @@ data:
         greeting: "Hi {{.FirstName}}",
         text: (card($title; $body) | gsub("(?<end></(p|div|td|table)>)"; "\(.end)\n")),
         buttonText: $button,
-        footerText: "Devantler Tech · CVR 46830385 · ned@devantler.tech"}};
+        footerText: "Devantler Tech · CVR 46830385 · devantler.tech"}};
     def invitation($path; $facts):
       message($path; "Welcome to your client portal"; "Get started";
         ("You are invited to the Devantler Tech client portal, where we keep your projects, proposals and orders." | p)
