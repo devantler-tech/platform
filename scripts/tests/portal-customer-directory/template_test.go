@@ -408,10 +408,54 @@ func TestInvoiceKeyReadsOnlyItsRecordAndMayBeAbsent(t *testing.T) {
 	}
 }
 
-// Merge skips any absent record, so every input except the invoice key keeps a
-// plain reference: its absence still fails the render, and External Secrets
+// The portal's live Stripe key and webhook secret follow the invoice key's
+// rules: one namespaced reader of the whole record, and an absent or malformed
+// record leaves both files empty.
+func TestLiveStripeFilesReadOnlyTheirRecordAndMayBeAbsent(t *testing.T) {
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
+	const record = "apps/business-site/stripe"
+	readers := 0
+	for _, item := range field(t, doc, "spec", "data").([]any) {
+		entry := item.(map[string]any)
+		key, _ := entry["secretKey"].(string)
+		if key != "stripe_record" && field(t, entry, "remoteRef", "key") != record {
+			continue
+		}
+		readers++
+		_, namesProperty := entry["remoteRef"].(map[string]any)["property"]
+		if key != "stripe_record" || field(t, entry, "remoteRef", "key") != record || namesProperty ||
+			field(t, entry, "sourceRef", "storeRef", "name") != "openbao" ||
+			field(t, entry, "sourceRef", "storeRef", "kind") != "SecretStore" {
+			t.Errorf("%s does not read the whole live Stripe record through the tenant's namespaced store", key)
+		}
+	}
+	if readers != 1 {
+		t.Fatalf("want exactly one reader of the live Stripe record, got %d", readers)
+	}
+	const complete = `{"api-key":"rk_live_fixture","webhook-secret":"whsec_fixture","tax-rate-id":"txr_fixture"}`
+	for file, want := range map[string]string{"stripe-api-key": "rk_live_fixture", "stripe-webhook-secret": "whsec_fixture"} {
+		source, ok := field(t, doc, "spec", "target", "template", "data", file).(string)
+		if !ok {
+			t.Fatalf("%s is not reserved", file)
+		}
+		if got, err := execute(source, map[string]string{"stripe_record": complete}); err != nil || got != want {
+			t.Errorf("%s reads the wrong property (%v)", file, err)
+		}
+		if got, err := execute(source, map[string]string{}); err != nil || got != "" {
+			t.Errorf("an absent record must leave %s empty (%v)", file, err)
+		}
+		for _, malformed := range []string{`{}`, `null`, `"text"`, `["text"]`, "text", `{"api_key":"a","webhook_secret":"b"}`, `{"api-key":null,"webhook-secret":1}`} {
+			if got, err := execute(source, map[string]string{"stripe_record": malformed}); err != nil || got != "" {
+				t.Errorf("%s with record %s rendered %d bytes (%v), want none", file, malformed, len(got), err)
+			}
+		}
+	}
+}
+
+// Merge skips any absent record, so every input except the invoice key and the
+// live Stripe record keeps a plain reference: its absence still fails the render, and External Secrets
 // keeps the last good Secret instead of writing an incomplete one.
-func TestOnlyTheInvoiceKeyMayBeAbsent(t *testing.T) {
+func TestOnlyTheBillingRecordsMayBeAbsent(t *testing.T) {
 	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	templates, ok := field(t, doc, "spec", "target", "template", "data").(map[string]any)
 	if !ok {
@@ -424,6 +468,8 @@ func TestOnlyTheInvoiceKeyMayBeAbsent(t *testing.T) {
 	}
 	inputs["company_stripe_key"], inputs["company_stripe_webhook_secret"], inputs["company_stripe_tax_rate"] = "rk_test_fixture", "whsec_fixture", "txr_fixture"
 	inputs["numina_record"] = `{"api-key":"numi_fixture"}`
+	inputs["stripe_record"] = `{"api-key":"rk_live_fixture","webhook-secret":"whsec_fixture"}`
+	optional := map[string]bool{"numina_record": true, "stripe_record": true}
 	renderAll := func(inputs map[string]string) error {
 		for file, source := range templates {
 			if _, err := execute(source.(string), inputs); err != nil {
@@ -439,10 +485,10 @@ func TestOnlyTheInvoiceKeyMayBeAbsent(t *testing.T) {
 		without := maps.Clone(inputs)
 		delete(without, key)
 		err := renderAll(without)
-		if key == "numina_record" && err != nil {
-			t.Errorf("an absent invoice key must not fail the runtime Secret: %v", err)
+		if optional[key] && err != nil {
+			t.Errorf("an absent %s must not fail the runtime Secret: %v", key, err)
 		}
-		if key != "numina_record" && err == nil {
+		if !optional[key] && err == nil {
 			t.Errorf("an absent %s would silently publish an incomplete runtime Secret", key)
 		}
 	}
