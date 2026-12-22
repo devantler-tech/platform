@@ -219,6 +219,11 @@ check preview-with-webapp "$preview_parent" "$(jq '.spec.webApp=true' <<<"$previ
 check preview-with-external-dns "$preview_parent" "$(jq '.spec.externalDns=true' <<<"$preview_tenant")" null "$flux" CREATE fail
 check preview-with-application "$preview_parent" "$(jq '.spec.source.reconcileApplication=true' <<<"$preview_tenant")" "$preview_tenant" "$flux" UPDATE fail
 check preview-namespace-collision "$preview_parent" "$preview_tenant" null "$flux" CREATE fail '' '[]' '' "[$reserved_namespace]"
+retained_namespace="$(jq '.metadata.labels["platform.devantler.tech/purpose"]="business-site-practice" | .metadata.annotations["kustomize.toolkit.fluxcd.io/prune"]="disabled"' <<<"$reserved_namespace")"
+check rollback-to-retained-practice "$preview_parent" "$preview_tenant" null "$flux" CREATE pass '' '[]' '' "[$retained_namespace]"
+check rollback-without-retention "$preview_parent" "$preview_tenant" null "$flux" CREATE fail '' '[]' '' "[$(jq 'del(.metadata.annotations)' <<<"$retained_namespace")]"
+check rollback-without-restrictions "$preview_parent" "$preview_tenant" null "$flux" CREATE fail '' '[]' '' "[$(jq 'del(.metadata.labels["pod-security.kubernetes.io/enforce"])' <<<"$retained_namespace")]"
+check rollback-by-tenant "$preview_parent" "$preview_tenant" null "$tenant" CREATE fail '' '[]' '' "[$retained_namespace]"
 check preview-unrelated-namespace "$preview_parent" "$preview_tenant" null "$flux" CREATE pass '' '[]' '' "[$unrelated_namespace]"
 check preview-namespace-read-refused "$preview_parent" "$preview_tenant" null "$flux" CREATE error '' '[]' forbidden
 check preview-namespace-read-failed "$preview_parent" "$preview_tenant" null "$flux" CREATE error '' '[]' servererror
