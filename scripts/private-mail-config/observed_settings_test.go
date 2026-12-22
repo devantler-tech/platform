@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -49,55 +50,129 @@ var unobservedProperties = map[string][]string{
 	"SystemSettings": {"defaultCertificateId", "defaultDomainId"},
 }
 
-// observedDeployment is the production fixture with the flags the hetzner
-// overlay gives the startup apply, for a cluster whose ${domain} is the
-// fixture's.
-func observedDeployment(t *testing.T) inputs {
+// overlay is the production overlay of the mail server.
+const overlay = "../../k8s/providers/hetzner/infrastructure/stalwart/"
+
+// load decodes the YAML file at path into v.
+func load(t *testing.T, path string, v any) {
 	t.Helper()
-	const overlay = "../../k8s/providers/hetzner/infrastructure/stalwart/"
-	for path, flags := range map[string][]string{
-		"server/patches/name-mail-server.yaml":         {"--web-hostname=stalwart.${domain}", "--mta-sts-enforce"},
-		"server/patches/trust-mail-load-balancer.yaml": {"--mail-proxy-source="},
-		"server/patches/enable-native-oidc.yaml":       {"--oidc-issuer=https://dex.${domain}"},
-	} {
-		raw, err := os.ReadFile(filepath.Join(overlay, path))
-		if err != nil {
-			t.Fatal(err)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(raw, v); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+}
+
+// startupArguments returns the arguments that the JSON patches a kustomization
+// lists add to the startup apply, with the cluster's ${domain} filled in.
+func startupArguments(t *testing.T, dir, domain string) []string {
+	t.Helper()
+	var kustomization struct {
+		Patches []struct {
+			Path string `json:"path"`
+		} `json:"patches"`
+	}
+	load(t, filepath.Join(dir, "kustomization.yaml"), &kustomization)
+	var arguments []string
+	for _, patch := range kustomization.Patches {
+		var content any
+		if patch.Path == "" {
+			continue
 		}
-		for _, flag := range flags {
-			if !strings.Contains(string(raw), "value: "+flag) {
-				t.Errorf("%s no longer passes %s: update this fixture and the Settings", path, flag)
+		load(t, filepath.Join(dir, patch.Path), &content)
+		operations, _ := content.([]any) // a strategic merge patch is a map
+		// The container's place can change within a patch that removes another,
+		// so any init container counts once the patch has named configure. The
+		// setup's own flags refuse an argument that is not theirs.
+		configures := false
+		for _, item := range operations {
+			op, _ := item.(map[string]any)
+			path, _ := op["path"].(string)
+			value, _ := op["value"].(string)
+			if !strings.HasPrefix(path, "/spec/template/spec/initContainers/") {
+				continue
+			}
+			if op["op"] == "test" && strings.HasSuffix(path, "/name") && value == "configure" {
+				configures = true
+			}
+			if configures && op["op"] == "add" && strings.HasSuffix(path, "/args/-") {
+				arguments = append(arguments, strings.ReplaceAll(value, "${domain}", domain))
 			}
 		}
 	}
-	v := productionFixture()
-	v.RuntimeVersion = "1.2.1"
-	v.Hostname = "mail." + v.Domain
-	v.webHostname, v.webmailHostname = "stalwart."+v.Domain, "mail."+v.Domain
-	v.oidcIssuer, v.nativeOIDCInstalled = "https://dex."+v.Domain, true
-	v.enforceMTASTS = true
-	return v
+	return arguments
+}
+
+// observedDeployment is the production fixture with the arguments the hetzner
+// overlay gives the startup apply, and production's ${domain}. The mail domain
+// is another one: the parent of the mail server's hostname.
+func observedDeployment(t *testing.T) (v inputs, domain string) {
+	t.Helper()
+	var cluster struct {
+		Data struct {
+			Domain string `json:"domain"`
+		} `json:"data"`
+	}
+	load(t, "../../k8s/clusters/prod/bootstrap/config-map.yaml", &cluster)
+	domain = cluster.Data.Domain
+	arguments := append(startupArguments(t, overlay+"server", domain), startupArguments(t, overlay, domain)...)
+	var names deploymentNames
+	var mailProxy mailProxySourceOption
+	f := flag.NewFlagSet("private-mail-config", flag.ContinueOnError)
+	names.register(f)
+	f.Var(&mailProxy, "mail-proxy-source", "")
+	if err := f.Parse(arguments); err != nil || f.NArg() != 0 {
+		t.Fatalf("the overlay's arguments %v: %v", arguments, err)
+	}
+	v = productionFixture()
+	names.apply(&v)
+	_, v.Domain, _ = strings.Cut(v.Hostname, ".")
+	v.mailProxySource, v.nativeOIDCInstalled = mailProxy.value, true
+	return v, domain
+}
+
+// observedPaths returns the Setting files the kustomization deploys, which
+// must be all of them.
+func observedPaths(t *testing.T) []string {
+	t.Helper()
+	var kustomization struct {
+		Resources []string `json:"resources"`
+	}
+	load(t, filepath.Join(observedSettingsDir, "kustomization.yaml"), &kustomization)
+	var deployed []string
+	for _, resource := range kustomization.Resources {
+		if strings.HasPrefix(resource, "setting-") {
+			deployed = append(deployed, filepath.Join(observedSettingsDir, resource))
+		}
+	}
+	sort.Strings(deployed)
+	files, err := filepath.Glob(filepath.Join(observedSettingsDir, "setting-*.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(deployed, files) {
+		t.Errorf("the kustomization deploys %v, but the Settings are %v", deployed, files)
+	}
+	return deployed
 }
 
 // The provider's Settings and the startup apply declare the same values. A
 // Setting that differs would report drift the server does not have, and one
 // that may write could undo the startup apply.
 func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
-	paths, err := filepath.Glob(filepath.Join(observedSettingsDir, "setting-*.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	deployment := observedDeployment(t)
+	deployment, domain := observedDeployment(t)
 	ops := planObjectsFor(t, deployment)
 	var seen []string
-	for _, path := range paths {
+	for _, path := range observedPaths(t) {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var manifest settingManifest
 		// Flux fills in ${domain} on the cluster.
-		raw = []byte(strings.ReplaceAll(string(raw), "${domain}", deployment.Domain))
+		raw = []byte(strings.ReplaceAll(string(raw), "${domain}", domain))
 		if err := yaml.Unmarshal(raw, &manifest); err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}

@@ -15,6 +15,6 @@ spec:
       maxAge: 604800000
       mode: enforce
       mxHosts:
-        mail.${domain}: true
+        mail.devantler.tech: true
   managementPolicies:
     - Observe

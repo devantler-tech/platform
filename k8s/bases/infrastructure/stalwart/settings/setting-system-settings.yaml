@@ -13,7 +13,7 @@ spec:
   forProvider:
     object: SystemSettings
     value:
-      defaultHostname: mail.${domain}
+      defaultHostname: mail.devantler.tech
       proxyTrustedNetworks: {}
       services:
         caldav:
