@@ -104,7 +104,8 @@ jobs:
 
       - name: Request a temporary session for the source archive writes
         id: seed_archive
-        uses: ./.github/actions/request-stage-recovery-session
+        # The self-repository form ($/) fails the pinned actionlint 1.7.12.
+        uses: ./.github/actions/request-stage-recovery-session # zizmor: ignore[self-repository]
         with:
           phase: seed
 
@@ -166,7 +167,8 @@ jobs:
           bash scripts/start-stage-rehearsal-storage.sh "$STAGE_DIRECTORY" fresh verify
 
       - name: Request a temporary session for the restore and new WAL
-        uses: ./.github/actions/request-stage-recovery-session
+        # The self-repository form ($/) fails the pinned actionlint 1.7.12.
+        uses: ./.github/actions/request-stage-recovery-session # zizmor: ignore[self-repository]
         with:
           phase: restore
 
@@ -235,7 +237,8 @@ jobs:
       - name: Request a temporary session for archive cleanup
         id: cleanup_session
         if: ${{ always() && steps.cleanup.outputs.required == 'true' }}
-        uses: ./.github/actions/request-stage-recovery-session
+        # The self-repository form ($/) fails the pinned actionlint 1.7.12.
+        uses: ./.github/actions/request-stage-recovery-session # zizmor: ignore[self-repository]
         with:
           phase: restore
 
