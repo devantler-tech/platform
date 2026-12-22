@@ -25,7 +25,9 @@ def projection:
       any(.[]; .key == "portal-company-stripe-webhook-secret" and .path == .key) and
       (length == 10 or any(.[]; .key == "numina-api-key" and .path == .key)) and
       (length < 13 or (any(.[]; .key == "stripe-api-key" and .path == .key) and
-        any(.[]; .key == "stripe-webhook-secret" and .path == .key))))));
+        any(.[]; .key == "stripe-webhook-secret" and .path == .key)))))) and
+  (.secretName != "business-site-runtime" or (.items | length == 13 or
+    (any(.[]; .key == "stripe-api-key" or .key == "stripe-webhook-secret") | not)));
 def spec:
   only(["name", "image", "host", "port", "replicas", "probePath",
     "cpuRequest", "memoryRequest", "cpuLimit", "memoryLimit", "args",

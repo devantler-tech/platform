@@ -366,6 +366,11 @@ func TestCommittedWebApp(t *testing.T) {
 			refused(t, withProjection("business-site-runtime", append(slices.Clone(invoicing), cardKey, another)))
 			refused(t, withProjection("business-site-runtime", append(slices.Clone(items), another, cardKey, cardSecret)))
 			refused(t, withProjection("business-site-runtime", append(slices.Clone(cards), another)))
+			refused(t, withProjection("business-site-runtime", []interface{}{cardKey}))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(items[1:]), cardSecret)))
+			if err := admit(withProjection("another-secret", []interface{}{cardKey, cardSecret})); err != nil {
+				t.Fatal(err)
+			}
 			items[8].(map[string]interface{})["path"] = "another-path"
 			refused(t, withProjection("business-site-runtime", items))
 		})

@@ -55,6 +55,12 @@ expect_mutation invalid '.spec.secretProjections[0].items[11] = {key:"another-ke
 expect_mutation invalid '.spec.secretProjections[0].items[12].path = "another-path"' "$cards"
 expect_mutation invalid '.spec.secretProjections[0].secretName = "another-secret"' "$cards"
 expect_mutation invalid '.spec.secretProjections[0].items += [{key:"k8",path:"p8"}]' "$cards"
+# A smaller selection cannot hold a live Stripe file either.
+expect_mutation invalid '.spec.secretProjections[0].items |= .[11:12]' "$cards"
+expect_mutation invalid '.spec.secretProjections[0].items |= .[11:13]' "$cards"
+expect_mutation invalid '.spec.secretProjections[0].items[0] = {key:"stripe-api-key",path:"stripe-api-key"}' "$company"
+expect_mutation invalid '.spec.secretProjections[0].items[0] = {key:"stripe-webhook-secret",path:"p0"}' "$invoicing"
+expect_mutation valid '.spec.secretProjections[0].secretName = "another-secret" | .spec.secretProjections[0].items |= .[11:13]' "$cards"
 for mutation in \
   '.spec.args = null' \
   '.spec.args = [true]' \
