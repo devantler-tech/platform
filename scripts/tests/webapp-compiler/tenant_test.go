@@ -484,6 +484,17 @@ func TestCommittedTenant(t *testing.T) {
 						t.Fatal(err)
 					}
 					objects, _ := desiredTenant(t, engine, &definition, input)
+					// A project committed with its app off and no preview has no package source.
+					reconcile, set, _ := unstructured.NestedBool(input.Object, "spec", "source", "reconcileApplication")
+					if set && !reconcile && input.GetName() != name+"-dev" {
+						if objects["ociRepository"] != nil || objects["kustomization"] != nil {
+							t.Fatalf("committed tenant %s has its app off but still gets a package source", name)
+						}
+						return
+					}
+					if objects["ociRepository"] == nil {
+						t.Fatalf("committed tenant %s (%s) has no package source", name, mode)
+					}
 					matcher := compiledSubject(t, objects["ociRepository"])
 					// Each tenant trusts only the workflow it releases from (#6306):
 					// cd.yaml, and publish-runtime.yaml for business-site.
