@@ -61,6 +61,7 @@ func TestProviderWorkflowUsesSignedMainAfterQueueing(t *testing.T) {
 	}
 
 	assertCompanyStripeDispatch(t, job.Steps[dispatch].Run)
+	assertStalwartRuntimeDispatch(t, job.Steps[dispatch].Run)
 	if out, err := runCalendarWorkflowSource(t, job.Steps[source].Run, workflow, original, original, ""); err != nil || out != "sha="+original+"\n" {
 		t.Fatalf("the workflow can no longer select main when it has not moved: %q, %v", out, err)
 	}
@@ -94,6 +95,30 @@ func TestProviderWorkflowUsesSignedMainAfterQueueing(t *testing.T) {
 	}
 	if _, err := runCalendarWorkflowSource(t, job.Steps[recheck].Run, workflow, original, current, "advanced-again"); err == nil {
 		t.Fatal("the verifier could use credentials after main moved again")
+	}
+}
+
+func assertStalwartRuntimeDispatch(t *testing.T, run string) {
+	t.Helper()
+	for _, digest := range []string{"", "latest", fixtureDigest()} {
+		output := filepath.Join(t.TempDir(), "output")
+		if err := os.WriteFile(output, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), "bash", "-c", run)
+		cmd.Env = append(os.Environ(),
+			"GITHUB_EVENT_NAME=workflow_dispatch", "RUNNER_ENVIRONMENT=github-hosted",
+			"GITHUB_ACTOR=devantler", "CONFIRM=verify-portal-stalwart-calendar",
+			"STALWART_IMAGE_DIGEST="+digest, "GITHUB_OUTPUT="+output)
+		dispatchErr := cmd.Run()
+		result, readErr := os.ReadFile(output)
+		var want string
+		if digest == fixtureDigest() {
+			want = "provider=stalwart\nruntime_digest=" + digest + "\n"
+		}
+		if readErr != nil || string(result) != want || (dispatchErr == nil) != (want != "") {
+			t.Fatal("protected Stalwart dispatch did not require a valid approved digest")
+		}
 	}
 }
 

@@ -38,7 +38,6 @@ const (
 	probeLogLimit        = 1024
 	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7"
 	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:09644217786d488d76f0ef363eed79c83a7c63bde9effe4d51a9a8091e7ab28e"
-	stalwartRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:e1407bde10d929d3ce6a415bd9b6c17526a7b11bb4a926debd12921319f3c626"
 
 	iCloudAcceptanceProvider  = "icloud-acceptance"
 	companyStripeProvider     = "company-stripe-test"
@@ -79,7 +78,7 @@ type providerCheck struct {
 	projection string
 }
 
-func selectProviderCheck(provider string) (providerCheck, error) {
+func selectProviderCheck(provider, stalwartDigest string) (providerCheck, error) {
 	switch provider {
 	case "google":
 		return providerCheck{provider, googleRuntimeImage, googleProjectionYAML}, nil
@@ -88,7 +87,11 @@ func selectProviderCheck(provider string) (providerCheck, error) {
 	case iCloudAcceptanceProvider:
 		return providerCheck{provider, iCloudRuntimeImage, iCloudAcceptanceProjectionYAML}, nil
 	case "stalwart":
-		return providerCheck{provider, stalwartRuntimeImage, stalwartProjectionYAML}, nil
+		image := "ghcr.io/devantler-tech/business-site@" + stalwartDigest
+		if !runtimeImage.MatchString(image) {
+			return providerCheck{}, errors.New("the Stalwart check requires the approved serving image digest")
+		}
+		return providerCheck{provider, image, stalwartProjectionYAML}, nil
 	case companyStripeProvider:
 		return providerCheck{provider, companyStripeRuntimeImage, companyStripeProjectionYAML}, nil
 	default:
@@ -129,6 +132,7 @@ func main() {
 	}
 	if os.Args[1] == "stalwart" {
 		fmt.Println("Stalwart availability, appointment creation and cleanup verified")
+		fmt.Printf("Serving Business Site digest verified before and after the check: %s\n", os.Getenv("STALWART_IMAGE_DIGEST"))
 		return
 	}
 	if os.Args[1] == iCloudAcceptanceProvider {
@@ -144,7 +148,7 @@ func run() error {
 		os.Getenv("GITHUB_RUN_ATTEMPT") != "1" || os.Getenv("KUBECONFIG") == "" {
 		return errors.New("portal provider check requires a protected first-attempt dispatch")
 	}
-	check, err := selectProviderCheck(os.Args[1])
+	check, err := selectProviderCheck(os.Args[1], os.Getenv("STALWART_IMAGE_DIGEST"))
 	if err != nil {
 		return err
 	}
@@ -170,7 +174,19 @@ func run() error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(signalCtx, 5*time.Minute)
 	defer cancel()
-	return verifyProvider(ctx, kube, strictSecretMetadata(metadataClient), boundedProbeLogs(metadataClient), os.Getenv("GITHUB_RUN_ID"), check, credentialTimeout)
+	if check.provider == "stalwart" {
+		if err := verifyStalwartServingImage(ctx, kube, check.image); err != nil {
+			return err
+		}
+	}
+	err = verifyProvider(ctx, kube, strictSecretMetadata(metadataClient), boundedProbeLogs(metadataClient), os.Getenv("GITHUB_RUN_ID"), check, credentialTimeout)
+	if err != nil {
+		return err
+	}
+	if check.provider == "stalwart" {
+		return verifyStalwartServingImage(ctx, kube, check.image)
+	}
+	return nil
 }
 
 func productionConfig(path string) (*rest.Config, error) {

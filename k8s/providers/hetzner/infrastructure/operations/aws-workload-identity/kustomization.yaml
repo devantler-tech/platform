@@ -1,0 +1,10 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - validating-admission-policy-aws-workload-identity.yaml
+  - validating-admission-policy-binding-aws-workload-identity.yaml
+  - open-id-connect-provider.yaml
+  - role-canary.yaml
+  - provider-config-canary.yaml
+  - open-id-connect-provider-readback.yaml
