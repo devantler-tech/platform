@@ -219,6 +219,17 @@ runs:
         shellcheck scripts/tests/test-pvc-prune-safety.sh
         bash scripts/tests/test-pvc-prune-safety.sh
 
+    - name: 🧭 Recheck the recovery source before the live handoff
+      id: verify_recovery_before_handoff
+      # Main can advance while preparing a recovery. Refuse an obsolete source
+      # before the remaining live checks and retain the publisher's final check.
+      if: inputs.recovery-source-sha != ''
+      shell: bash
+      env:
+        RECOVERY_SOURCE_SHA: ${{ inputs.recovery-source-sha }}
+        GH_TOKEN: ${{ github.token }}
+      run: bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"
+
     - name: 🛑 Verify ARC drain recovery has no active pool
       # Read complete metadata lists before the mutable artifact can move.
       # No App key, JIT configuration or full Pod response is requested.
@@ -237,7 +248,26 @@ runs:
         VERIFY_TENANT_HANDOFF: ${{ hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != '' }}
         VERIFY_TESTKUBE_HANDOFF: ${{ hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != '' }}
       run: |
+        # Warm the same runner's Go cache while the larger read-only handoffs run.
+        # The publisher still invokes both runtime checks at their required gates.
+        warmup_pid=''
+        finish_warmup() {
+          [[ -n "${warmup_pid}" ]] || return 0
+          if jobs -pr | grep -Fxq -- "${warmup_pid}"; then
+            kill -TERM "${warmup_pid}" 2>/dev/null || true
+          fi
+          if wait "${warmup_pid}"; then
+            echo 'Longhorn publication build cache is warm.'
+          fi
+          warmup_pid=''
+        }
+        if [[ "${VERIFY_AGENT_HANDOFF}" == true || "${VERIFY_TENANT_HANDOFF}" == true ]]; then
+          timeout --kill-after=5s 55s go build -p 2 -o /dev/null ./scripts/migrate-longhorn-v2 >/dev/null 2>&1 &
+          warmup_pid="$!"
+          trap finish_warmup EXIT
+        fi
         bash scripts/verify-flux-handoff-phase.sh before-publish
+        finish_warmup
         {
           printf 'agents=%s\n' "${VERIFY_AGENT_HANDOFF}"
           printf 'tenants=%s\n' "${VERIFY_TENANT_HANDOFF}"

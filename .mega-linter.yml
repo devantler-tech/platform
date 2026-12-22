@@ -350,6 +350,9 @@ YAML_YAMLLINT_FILTER_REGEX_EXCLUDE: k8s/.*
 # The bare GitHub API origin in the broker fixture is a protocol identifier.
 # Check the published REST documentation for that exact origin. API paths
 # remain subject to the normal link check.
+# MegaLinter ended the paced repository scan before Lychee could report results.
+# Give this scan eight minutes so the existing link verdict can finish.
+SPELL_LYCHEE_TIMEOUT_SECONDS: 480
 SPELL_LYCHEE_CLI_EXECUTABLE:
   - bash
   - ./scripts/check-lychee-links.sh

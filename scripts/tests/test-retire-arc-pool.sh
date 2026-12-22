@@ -5,15 +5,21 @@ set -euo pipefail
 repo_root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$repo_root"
 scratch=$(mktemp -d)
-cleanup() {
+workers=()
+report_fixture_failure() {
   local code=$?
   if [[ "$code" != 0 && -n "${ARC_TEST_STATE:-}" ]]; then
     printf 'Native fixture failed: %s (exit %s)\n' "${ARC_TEST_STATE##*/}" "$code" >&2
     if [[ -f "$ARC_TEST_STATE/error" ]]; then cat "$ARC_TEST_STATE/error" >&2; fi
   fi
+}
+cleanup() {
+  if ((${#workers[@]} > 0)); then wait "${workers[@]}" 2>/dev/null || true; fi
   rm -rf "$scratch"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir "$scratch/bin"
 go build -o "$scratch/planner" ./scripts/retire-arc-pool
 export ARC_TEST_PLANNER="$scratch/planner" ARC_TEST_REPO="$repo_root"
@@ -232,216 +238,247 @@ refused() {
     }
   fi
 }
-fixture outside
-GITHUB_ACTIONS=false
-refused outside
-GITHUB_ACTIONS=true
-[[ ! -f "$ARC_TEST_STATE/commands" ]]
-fixture reader
-ARC_TEST_ADMIN=false
-refused reader
-fixture denied-read
-ARC_TEST_READ_FAILURE=true
-refused denied-read
-[[ ! -f "$ARC_TEST_STATE/metadata-paths" ]]
-fixture empty-scale-set-read-failure
-: >"$ARC_TEST_STATE/hr.json"
-: >"$ARC_TEST_STATE/eso.json"
-ARC_TEST_ARS_READ_FAILURE=true
-refused empty-scale-set-read-failure
-grep -q 'object-read' "$ARC_TEST_STATE/error"
-if grep -Eq '^patch |^delete ' "$ARC_TEST_STATE/commands"; then
-  printf 'Failed orphan lookup allowed a mutation.\n' >&2
-  exit 1
-fi
-fixture empty-secret-read-failure
-: >"$ARC_TEST_STATE/hr.json"
-: >"$ARC_TEST_STATE/eso.json"
-ARC_TEST_METADATA_FAILURE=true
-refused empty-secret-read-failure
-grep -q 'secret-metadata-transport' "$ARC_TEST_STATE/error"
-if grep -Eq '^patch |^delete ' "$ARC_TEST_STATE/commands"; then
-  printf 'Failed credential lookup allowed a mutation.\n' >&2
-  exit 1
-fi
-fixture empty-lingering-secret
-: >"$ARC_TEST_STATE/hr.json"
-: >"$ARC_TEST_STATE/eso.json"
-ARC_TEST_LINGERING_SECRET=true
-refused empty-lingering-secret
-grep -q 'lingering-generated-credential' "$ARC_TEST_STATE/error"
-grep -q '/secrets/arc-github-app$' "$ARC_TEST_STATE/metadata-paths"
-if grep -Eq '^patch |^delete |(^| )get secrets?( |$)' "$ARC_TEST_STATE/commands"; then
-  printf 'Empty-install refusal mutated or read a full credential.\n' >&2
-  exit 1
-fi
-for parent in absent retained; do
-  baseline_fixture "unbound-orphan-$parent"
-  jq 'del(.metadata.annotations."platform.devantler.tech/arc-retirement")' "$ARC_TEST_STATE/ns.json" >"$ARC_TEST_STATE/next.json"
-  mv "$ARC_TEST_STATE/next.json" "$ARC_TEST_STATE/ns.json"
+verify_admission_boundaries() {
+  fixture outside
+  GITHUB_ACTIONS=false
+  refused outside
+  GITHUB_ACTIONS=true
+  [[ ! -f "$ARC_TEST_STATE/commands" ]]
+  fixture reader
+  ARC_TEST_ADMIN=false
+  refused reader
+  fixture denied-read
+  ARC_TEST_READ_FAILURE=true
+  refused denied-read
+  [[ ! -f "$ARC_TEST_STATE/metadata-paths" ]]
+  fixture empty-scale-set-read-failure
   : >"$ARC_TEST_STATE/hr.json"
-  if [[ "$parent" == absent ]]; then : >"$ARC_TEST_STATE/eso.json"; fi
-  refused "unbound-orphan-$parent"
-  grep -q 'unbound-orphan-scale-set' "$ARC_TEST_STATE/error"
-  grep -q 'get autoscalingrunnerset platform-linux' "$ARC_TEST_STATE/commands"
-  [[ -s "$ARC_TEST_STATE/ars.json" ]]
+  : >"$ARC_TEST_STATE/eso.json"
+  ARC_TEST_ARS_READ_FAILURE=true
+  refused empty-scale-set-read-failure
+  grep -q 'object-read' "$ARC_TEST_STATE/error"
   if grep -Eq '^patch |^delete ' "$ARC_TEST_STATE/commands"; then
-    printf 'Unbound orphan was mutated.\n' >&2
+    printf 'Failed orphan lookup allowed a mutation.\n' >&2
     exit 1
   fi
-done
-fixture empty
-: >"$ARC_TEST_STATE/hr.json"
-: >"$ARC_TEST_STATE/eso.json"
-run_native before-publish
-grep -q '/secrets/arc-github-app$' "$ARC_TEST_STATE/metadata-paths"
-if [[ -s "$ARC_TEST_STATE/proxy-pid" ]] && kill -0 "$(cat "$ARC_TEST_STATE/proxy-pid")" 2>/dev/null; then
-  printf 'Empty-install proxy survived success.\n' >&2
-  exit 1
-fi
-fixture failed-metadata
-ARC_TEST_METADATA_FAILURE=true
-refused failed-metadata
-[[ -s "$ARC_TEST_STATE/eso.json" && -s "$ARC_TEST_STATE/hr.json" ]]
-fixture inert-admission
-ARC_TEST_INERT_ADMISSION=true
-refused inert-admission
-if grep -q '^delete ' "$ARC_TEST_STATE/commands"; then
-  printf 'Inert admission allowed deletion.\n' >&2
-  exit 1
-fi
-fixture replaced-release
-ARC_TEST_REPLACE=hr
-refused replaced-release
-if grep -q '^delete ' "$ARC_TEST_STATE/commands"; then
-  printf 'Replaced release was deleted.\n' >&2
-  exit 1
-fi
-jq -e '.metadata.uid=="replacement-hr"' "$ARC_TEST_STATE/hr.json" >/dev/null
-fixture replaced-credential
-ARC_TEST_REPLACE=eso
-refused replaced-credential
-if grep -q 'delete.*externalsecrets' "$ARC_TEST_STATE/commands"; then
-  printf 'Replaced credential sync was deleted.\n' >&2
-  exit 1
-fi
-jq -e '.metadata.uid=="replacement-eso"' "$ARC_TEST_STATE/eso.json" >/dev/null
-fixture full
-run_native before-publish
-jq -e '.metadata.annotations.foreign=="preserve" and (.metadata.annotations."platform.devantler.tech/arc-retirement"|fromjson|.phase=="absent" and .controllerPodUIDs==["old-1"])' "$ARC_TEST_STATE/ns.json" >/dev/null
-[[ ! -s "$ARC_TEST_STATE/hr.json" && ! -s "$ARC_TEST_STATE/eso.json" ]]
-if kill -0 "$(cat "$ARC_TEST_STATE/proxy-pid")" 2>/dev/null; then
-  printf 'Owned proxy survived success.\n' >&2
-  exit 1
-fi
-run_native after-reconcile
-jq -e '.metadata.annotations."platform.devantler.tech/arc-retirement"|fromjson|.phase=="restored"' "$ARC_TEST_STATE/ns.json" >/dev/null
-first_ticket=$(jq -r '.[0].status.lastHandledReconcileAt' "$ARC_TEST_STATE/layers.json")
-run_native after-reconcile
-[[ "$(jq -r '.[0].status.lastHandledReconcileAt' "$ARC_TEST_STATE/layers.json")" != "$first_ticket" ]]
-ARC_TEST_NO_ACK=true
-rm -f "$ARC_TEST_STATE/source-proof-read"
-if timeout 15s bash scripts/retire-arc-pool.sh after-reconcile >"$ARC_TEST_STATE/output" 2>"$ARC_TEST_STATE/error"; then
-  printf 'Unacknowledged fresh request passed.\n' >&2
-  exit 1
-else
-  code=$?
-  [[ "$code" == 124 ]] || {
-    printf 'Fresh-request timeout was not exercised (exit %s).\n' "$code" >&2
-    exit 1
-  }
-fi
-[[ -s "$ARC_TEST_STATE/source-proof-read" || -f "$ARC_TEST_STATE/source-proof-read" ]]
-if kill -0 "$(cat "$ARC_TEST_STATE/proxy-pid")" 2>/dev/null; then
-  printf 'Retry proxy survived termination.\n' >&2
-  exit 1
-fi
-ARC_TEST_NO_ACK=false
-run_native before-publish
-jq -e '.metadata.annotations."platform.devantler.tech/arc-retirement"|fromjson|.phase=="restored"' "$ARC_TEST_STATE/ns.json" >/dev/null
-if grep -Eq 'delete.*(pod|node|ephemeralrunner)|(^| )get secrets?( |$)' "$ARC_TEST_STATE/commands"; then
-  printf 'Recovery touched jobs, capacity or a full Secret.\n' >&2
-  exit 1
-fi
-fixture foreign
-jq '.metadata.annotations."platform.devantler.tech/arc-retirement"="{\"version\":1,\"owner\":{\"run\":\"456\",\"attempt\":\"1\",\"sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"namespaceUID\":\"ns-1\",\"hrUID\":\"hr-1\",\"esoUID\":\"eso-1\",\"phase\":\"fenced\",\"controllerUID\":\"\",\"controllerPodUIDs\":[],\"controllerTicket\":\"\"}"' "$ARC_TEST_STATE/ns.json" >"$ARC_TEST_STATE/next.json"
-mv "$ARC_TEST_STATE/next.json" "$ARC_TEST_STATE/ns.json"
-refused live-foreign-attempt
-if grep -q '^patch ' "$ARC_TEST_STATE/commands"; then
-  printf 'Foreign live attempt was mutated.\n' >&2
-  exit 1
-fi
-baseline_fixture interrupted-opening
-run_native before-publish
-jq -e '.metadata.annotations."platform.devantler.tech/arc-retirement"|fromjson|.phase=="absent" and .baseline.hrUID=="hr-1" and .baseline.arsUID=="ars-1" and .baseline.esoUID=="eso-1" and .baseline.maximum==0' "$ARC_TEST_STATE/ns.json" >/dev/null
-for late in hr eso ars; do
-  baseline_fixture "late-$late"
-  ARC_TEST_LATE=$late
-  mv "$ARC_TEST_STATE/$late.json" "$ARC_TEST_STATE/late-$late.json"
-  timeout 40s bash scripts/retire-arc-pool.sh before-publish >"$ARC_TEST_STATE/output" 2>"$ARC_TEST_STATE/error"
-  jq -e '.metadata.annotations."platform.devantler.tech/arc-retirement"|fromjson|.phase=="absent" and .hrUID=="hr-1" and .esoUID=="eso-1" and .baseline.arsUID=="ars-1"' "$ARC_TEST_STATE/ns.json" >/dev/null
-  [[ ! -s "$ARC_TEST_STATE/hr.json" && ! -s "$ARC_TEST_STATE/eso.json" && ! -s "$ARC_TEST_STATE/ars.json" ]]
-  if [[ "$late" == ars ]] && ! grep -q 'delete.*autoscalingrunnersets/platform-linux' "$ARC_TEST_STATE/commands"; then
-    printf 'Bound orphan was not finalized.\n' >&2
+  fixture empty-secret-read-failure
+  : >"$ARC_TEST_STATE/hr.json"
+  : >"$ARC_TEST_STATE/eso.json"
+  ARC_TEST_METADATA_FAILURE=true
+  refused empty-secret-read-failure
+  grep -q 'secret-metadata-transport' "$ARC_TEST_STATE/error"
+  if grep -Eq '^patch |^delete ' "$ARC_TEST_STATE/commands"; then
+    printf 'Failed credential lookup allowed a mutation.\n' >&2
     exit 1
   fi
-done
-baseline_fixture replaced-scale-set
-ARC_TEST_REPLACE=ars
-refused replaced-scale-set
-if grep -q 'delete.*autoscalingrunnersets' "$ARC_TEST_STATE/commands"; then
-  printf 'Replaced scale set was deleted.\n' >&2
-  exit 1
-fi
-jq -e '.metadata.uid=="replacement-ars"' "$ARC_TEST_STATE/ars.json" >/dev/null
-for runtime in legacy current; do
-  for missing in hr eso; do
-    baseline_fixture "never-created-$runtime-$missing"
-    if [[ "$runtime" == current ]]; then
-      image='ghcr.io/fluxcd/kustomize-controller:v1.9.6@sha256:2ebeaa341da77d52b6abbbba5efcee0450d47f8b42f0e6f33b08f9020262d606'
-      image_id='ghcr.io/fluxcd/kustomize-controller@sha256:2ebeaa341da77d52b6abbbba5efcee0450d47f8b42f0e6f33b08f9020262d606'
-      jq --arg image "$image" '.spec.template.spec.containers[0].image=$image' "$ARC_TEST_STATE/flux-controller.json" >"$ARC_TEST_STATE/next.json"
-      mv "$ARC_TEST_STATE/next.json" "$ARC_TEST_STATE/flux-controller.json"
-      jq --arg image "$image_id" 'map(.imageID=$image)' "$ARC_TEST_STATE/flux-pods.json" >"$ARC_TEST_STATE/next.json"
-      mv "$ARC_TEST_STATE/next.json" "$ARC_TEST_STATE/flux-pods.json"
-    else
-      image='ghcr.io/fluxcd/kustomize-controller:v1.8.5@sha256:70e2a25edeee82690e68662409fb1b60f7d3084c93435e8ab5337a6e0244ffed'
+  fixture empty-lingering-secret
+  : >"$ARC_TEST_STATE/hr.json"
+  : >"$ARC_TEST_STATE/eso.json"
+  ARC_TEST_LINGERING_SECRET=true
+  refused empty-lingering-secret
+  grep -q 'lingering-generated-credential' "$ARC_TEST_STATE/error"
+  grep -q '/secrets/arc-github-app$' "$ARC_TEST_STATE/metadata-paths"
+  if grep -Eq '^patch |^delete |(^| )get secrets?( |$)' "$ARC_TEST_STATE/commands"; then
+    printf 'Empty-install refusal mutated or read a full credential.\n' >&2
+    exit 1
+  fi
+  for parent in absent retained; do
+    baseline_fixture "unbound-orphan-$parent"
+    jq 'del(.metadata.annotations."platform.devantler.tech/arc-retirement")' "$ARC_TEST_STATE/ns.json" >"$ARC_TEST_STATE/next.json"
+    mv "$ARC_TEST_STATE/next.json" "$ARC_TEST_STATE/ns.json"
+    : >"$ARC_TEST_STATE/hr.json"
+    if [[ "$parent" == absent ]]; then : >"$ARC_TEST_STATE/eso.json"; fi
+    refused "unbound-orphan-$parent"
+    grep -q 'unbound-orphan-scale-set' "$ARC_TEST_STATE/error"
+    grep -q 'get autoscalingrunnerset platform-linux' "$ARC_TEST_STATE/commands"
+    [[ -s "$ARC_TEST_STATE/ars.json" ]]
+    if grep -Eq '^patch |^delete ' "$ARC_TEST_STATE/commands"; then
+      printf 'Unbound orphan was mutated.\n' >&2
+      exit 1
     fi
-    rm "$ARC_TEST_STATE/$missing.json"
-    run_native before-publish
-    jq -e --arg image "$image" '.metadata.annotations."platform.devantler.tech/arc-retirement"|fromjson|.phase=="absent" and .baseline.writer.flux.podUIDs==["flux-pod-1","flux-pod-2"] and .baseline.writer.flux.image==$image' "$ARC_TEST_STATE/ns.json" >/dev/null
   done
-done
-baseline_fixture generic-source-failure
-rm "$ARC_TEST_STATE/eso.json"
-ARC_TEST_SOURCE_FAILURE=generic
-export ARC_RETIREMENT_REMAINING=1
-refused generic-source-failure
-unset ARC_RETIREMENT_REMAINING
-grep -q 'quiesced-source-writer-timeout' "$ARC_TEST_STATE/error"
-if grep -q '^delete ' "$ARC_TEST_STATE/commands"; then
-  printf 'Generic source failure allowed deletion.\n' >&2
-  exit 1
-fi
-baseline_fixture unacknowledged-writer
-ARC_TEST_NO_ACK=true
-if timeout 15s bash scripts/retire-arc-pool.sh before-publish >"$ARC_TEST_STATE/output" 2>"$ARC_TEST_STATE/error"; then
-  printf 'Unacknowledged source writer allowed retirement.\n' >&2
-  exit 1
-else
-  code=$?
-  [[ "$code" == 124 ]] || {
-    printf 'Writer timeout was not exercised (exit %s).\n' "$code" >&2
+  fixture empty
+  : >"$ARC_TEST_STATE/hr.json"
+  : >"$ARC_TEST_STATE/eso.json"
+  run_native before-publish
+  grep -q '/secrets/arc-github-app$' "$ARC_TEST_STATE/metadata-paths"
+  if [[ -s "$ARC_TEST_STATE/proxy-pid" ]] && kill -0 "$(cat "$ARC_TEST_STATE/proxy-pid")" 2>/dev/null; then
+    printf 'Empty-install proxy survived success.\n' >&2
     exit 1
-  }
-fi
-[[ -f "$ARC_TEST_STATE/source-proof-read" ]]
-if grep -q '^delete ' "$ARC_TEST_STATE/commands"; then
-  printf 'Unacknowledged writer allowed deletion.\n' >&2
-  exit 1
-fi
-if [[ -s "$ARC_TEST_STATE/proxy-pid" ]] && kill -0 "$(cat "$ARC_TEST_STATE/proxy-pid")" 2>/dev/null; then
-  printf 'Writer timeout retained its proxy.\n' >&2
-  exit 1
-fi
+  fi
+  fixture failed-metadata
+  ARC_TEST_METADATA_FAILURE=true
+  refused failed-metadata
+  [[ -s "$ARC_TEST_STATE/eso.json" && -s "$ARC_TEST_STATE/hr.json" ]]
+  fixture inert-admission
+  ARC_TEST_INERT_ADMISSION=true
+  refused inert-admission
+  if grep -q '^delete ' "$ARC_TEST_STATE/commands"; then
+    printf 'Inert admission allowed deletion.\n' >&2
+    exit 1
+  fi
+  fixture replaced-release
+  ARC_TEST_REPLACE=hr
+  refused replaced-release
+  if grep -q '^delete ' "$ARC_TEST_STATE/commands"; then
+    printf 'Replaced release was deleted.\n' >&2
+    exit 1
+  fi
+  jq -e '.metadata.uid=="replacement-hr"' "$ARC_TEST_STATE/hr.json" >/dev/null
+  fixture replaced-credential
+  ARC_TEST_REPLACE=eso
+  refused replaced-credential
+  if grep -q 'delete.*externalsecrets' "$ARC_TEST_STATE/commands"; then
+    printf 'Replaced credential sync was deleted.\n' >&2
+    exit 1
+  fi
+  jq -e '.metadata.uid=="replacement-eso"' "$ARC_TEST_STATE/eso.json" >/dev/null
+}
+
+verify_retirement_and_restoration() {
+  fixture full
+  run_native before-publish
+  jq -e '.metadata.annotations.foreign=="preserve" and (.metadata.annotations."platform.devantler.tech/arc-retirement"|fromjson|.phase=="absent" and .controllerPodUIDs==["old-1"])' "$ARC_TEST_STATE/ns.json" >/dev/null
+  [[ ! -s "$ARC_TEST_STATE/hr.json" && ! -s "$ARC_TEST_STATE/eso.json" ]]
+  if kill -0 "$(cat "$ARC_TEST_STATE/proxy-pid")" 2>/dev/null; then
+    printf 'Owned proxy survived success.\n' >&2
+    exit 1
+  fi
+  run_native after-reconcile
+  jq -e '.metadata.annotations."platform.devantler.tech/arc-retirement"|fromjson|.phase=="restored"' "$ARC_TEST_STATE/ns.json" >/dev/null
+  first_ticket=$(jq -r '.[0].status.lastHandledReconcileAt' "$ARC_TEST_STATE/layers.json")
+  run_native after-reconcile
+  [[ "$(jq -r '.[0].status.lastHandledReconcileAt' "$ARC_TEST_STATE/layers.json")" != "$first_ticket" ]]
+  ARC_TEST_NO_ACK=true
+  rm -f "$ARC_TEST_STATE/source-proof-read"
+  if timeout 15s bash scripts/retire-arc-pool.sh after-reconcile >"$ARC_TEST_STATE/output" 2>"$ARC_TEST_STATE/error"; then
+    printf 'Unacknowledged fresh request passed.\n' >&2
+    exit 1
+  else
+    code=$?
+    [[ "$code" == 124 ]] || {
+      printf 'Fresh-request timeout was not exercised (exit %s).\n' "$code" >&2
+      exit 1
+    }
+  fi
+  [[ -s "$ARC_TEST_STATE/source-proof-read" || -f "$ARC_TEST_STATE/source-proof-read" ]]
+  if kill -0 "$(cat "$ARC_TEST_STATE/proxy-pid")" 2>/dev/null; then
+    printf 'Retry proxy survived termination.\n' >&2
+    exit 1
+  fi
+  ARC_TEST_NO_ACK=false
+  run_native before-publish
+  jq -e '.metadata.annotations."platform.devantler.tech/arc-retirement"|fromjson|.phase=="restored"' "$ARC_TEST_STATE/ns.json" >/dev/null
+  if grep -Eq 'delete.*(pod|node|ephemeralrunner)|(^| )get secrets?( |$)' "$ARC_TEST_STATE/commands"; then
+    printf 'Recovery touched jobs, capacity or a full Secret.\n' >&2
+    exit 1
+  fi
+  fixture foreign
+  jq '.metadata.annotations."platform.devantler.tech/arc-retirement"="{\"version\":1,\"owner\":{\"run\":\"456\",\"attempt\":\"1\",\"sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"namespaceUID\":\"ns-1\",\"hrUID\":\"hr-1\",\"esoUID\":\"eso-1\",\"phase\":\"fenced\",\"controllerUID\":\"\",\"controllerPodUIDs\":[],\"controllerTicket\":\"\"}"' "$ARC_TEST_STATE/ns.json" >"$ARC_TEST_STATE/next.json"
+  mv "$ARC_TEST_STATE/next.json" "$ARC_TEST_STATE/ns.json"
+  refused live-foreign-attempt
+  if grep -q '^patch ' "$ARC_TEST_STATE/commands"; then
+    printf 'Foreign live attempt was mutated.\n' >&2
+    exit 1
+  fi
+}
+
+verify_interrupted_openings() {
+  baseline_fixture interrupted-opening
+  run_native before-publish
+  jq -e '.metadata.annotations."platform.devantler.tech/arc-retirement"|fromjson|.phase=="absent" and .baseline.hrUID=="hr-1" and .baseline.arsUID=="ars-1" and .baseline.esoUID=="eso-1" and .baseline.maximum==0' "$ARC_TEST_STATE/ns.json" >/dev/null
+  for late in hr eso ars; do
+    baseline_fixture "late-$late"
+    ARC_TEST_LATE=$late
+    mv "$ARC_TEST_STATE/$late.json" "$ARC_TEST_STATE/late-$late.json"
+    timeout 40s bash scripts/retire-arc-pool.sh before-publish >"$ARC_TEST_STATE/output" 2>"$ARC_TEST_STATE/error"
+    jq -e '.metadata.annotations."platform.devantler.tech/arc-retirement"|fromjson|.phase=="absent" and .hrUID=="hr-1" and .esoUID=="eso-1" and .baseline.arsUID=="ars-1"' "$ARC_TEST_STATE/ns.json" >/dev/null
+    [[ ! -s "$ARC_TEST_STATE/hr.json" && ! -s "$ARC_TEST_STATE/eso.json" && ! -s "$ARC_TEST_STATE/ars.json" ]]
+    if [[ "$late" == ars ]] && ! grep -q 'delete.*autoscalingrunnersets/platform-linux' "$ARC_TEST_STATE/commands"; then
+      printf 'Bound orphan was not finalized.\n' >&2
+      exit 1
+    fi
+  done
+  baseline_fixture replaced-scale-set
+  ARC_TEST_REPLACE=ars
+  refused replaced-scale-set
+  if grep -q 'delete.*autoscalingrunnersets' "$ARC_TEST_STATE/commands"; then
+    printf 'Replaced scale set was deleted.\n' >&2
+    exit 1
+  fi
+  jq -e '.metadata.uid=="replacement-ars"' "$ARC_TEST_STATE/ars.json" >/dev/null
+  for runtime in legacy current; do
+    for missing in hr eso; do
+      baseline_fixture "never-created-$runtime-$missing"
+      if [[ "$runtime" == current ]]; then
+        image='ghcr.io/fluxcd/kustomize-controller:v1.9.6@sha256:2ebeaa341da77d52b6abbbba5efcee0450d47f8b42f0e6f33b08f9020262d606'
+        image_id='ghcr.io/fluxcd/kustomize-controller@sha256:2ebeaa341da77d52b6abbbba5efcee0450d47f8b42f0e6f33b08f9020262d606'
+        jq --arg image "$image" '.spec.template.spec.containers[0].image=$image' "$ARC_TEST_STATE/flux-controller.json" >"$ARC_TEST_STATE/next.json"
+        mv "$ARC_TEST_STATE/next.json" "$ARC_TEST_STATE/flux-controller.json"
+        jq --arg image "$image_id" 'map(.imageID=$image)' "$ARC_TEST_STATE/flux-pods.json" >"$ARC_TEST_STATE/next.json"
+        mv "$ARC_TEST_STATE/next.json" "$ARC_TEST_STATE/flux-pods.json"
+      else
+        image='ghcr.io/fluxcd/kustomize-controller:v1.8.5@sha256:70e2a25edeee82690e68662409fb1b60f7d3084c93435e8ab5337a6e0244ffed'
+      fi
+      rm "$ARC_TEST_STATE/$missing.json"
+      run_native before-publish
+      jq -e --arg image "$image" '.metadata.annotations."platform.devantler.tech/arc-retirement"|fromjson|.phase=="absent" and .baseline.writer.flux.podUIDs==["flux-pod-1","flux-pod-2"] and .baseline.writer.flux.image==$image' "$ARC_TEST_STATE/ns.json" >/dev/null
+    done
+  done
+  baseline_fixture generic-source-failure
+  rm "$ARC_TEST_STATE/eso.json"
+  ARC_TEST_SOURCE_FAILURE=generic
+  export ARC_RETIREMENT_REMAINING=1
+  refused generic-source-failure
+  unset ARC_RETIREMENT_REMAINING
+  grep -q 'quiesced-source-writer-timeout' "$ARC_TEST_STATE/error"
+  if grep -q '^delete ' "$ARC_TEST_STATE/commands"; then
+    printf 'Generic source failure allowed deletion.\n' >&2
+    exit 1
+  fi
+  baseline_fixture unacknowledged-writer
+  ARC_TEST_NO_ACK=true
+  if timeout 15s bash scripts/retire-arc-pool.sh before-publish >"$ARC_TEST_STATE/output" 2>"$ARC_TEST_STATE/error"; then
+    printf 'Unacknowledged source writer allowed retirement.\n' >&2
+    exit 1
+  else
+    code=$?
+    [[ "$code" == 124 ]] || {
+      printf 'Writer timeout was not exercised (exit %s).\n' "$code" >&2
+      exit 1
+    }
+  fi
+  [[ -f "$ARC_TEST_STATE/source-proof-read" ]]
+  if grep -q '^delete ' "$ARC_TEST_STATE/commands"; then
+    printf 'Unacknowledged writer allowed deletion.\n' >&2
+    exit 1
+  fi
+  if [[ -s "$ARC_TEST_STATE/proxy-pid" ]] && kill -0 "$(cat "$ARC_TEST_STATE/proxy-pid")" 2>/dev/null; then
+    printf 'Writer timeout retained its proxy.\n' >&2
+    exit 1
+  fi
+}
+
+# Each suite creates its own API state and uses the same read-only planner.
+# Join every suite before cleanup or reporting a successful required check.
+suites=(verify_admission_boundaries verify_retirement_and_restoration verify_interrupted_openings)
+for suite in "${suites[@]}"; do
+  (
+    trap report_fixture_failure EXIT
+    "$suite"
+  ) >"$scratch/$suite.log" 2>&1 &
+  workers+=("$!")
+done
+
+status=0
+for index in "${!workers[@]}"; do
+  if ! wait "${workers[index]}"; then
+    printf 'Native ARC fixture suite failed: %s\n' "${suites[index]}" >&2
+    status=1
+  fi
+  cat "$scratch/${suites[index]}.log"
+done
+workers=()
+if ((status != 0)); then exit "$status"; fi
+
 printf 'Native ARC retirement: protected context, full partial-install retirement, durable restoration, foreign-attempt refusal, read failures and proxy cleanup passed.\n'

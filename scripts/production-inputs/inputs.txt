@@ -57,6 +57,7 @@ scripts/judge-openbao-quorum/
 scripts/migrate-longhorn-v2/
 scripts/production-inputs/
 scripts/recover-private-mail-probes/
+scripts/restore-umami-rebuild/
 scripts/retire-arc-pool/
 scripts/validate-flux-force-safety/
 scripts/validate-matcher-efficacy/
@@ -69,6 +70,10 @@ scripts/check-flux-orphaned-objects.sh
 scripts/check-flux-prune-failures.sh
 scripts/cosign-failure-lib.shlib
 scripts/detach-flux-root-pull-secret.sh
+scripts/dr-rebuild-context.shlib
+scripts/dr-rebuild-flux.sh
+scripts/dr-restore-stalwart.sh
+scripts/dr-restore-umami.sh
 scripts/guard-cilium-homogeneous-device-rollout.sh
 scripts/guard-coroot-baseline-context.sh
 scripts/guard-github-bootstrap-isolation.sh
@@ -85,6 +90,7 @@ scripts/resync-velero-external-secrets.sh
 scripts/retire-arc-pool.sh
 scripts/run-ksail-prod.sh
 scripts/seed-openbao-recovery-credential.sh
+scripts/select-stalwart-rebuild-snapshot.jq
 scripts/select-velero-rebuild-backups.jq
 scripts/tests/kyverno-api-responses.yaml
 scripts/tests/production-authorization-rules.yaml
@@ -102,6 +108,7 @@ scripts/verify-prod-recovery-source.sh
 scripts/verify-published-evidence.sh
 scripts/verify-talos-schematic-readback.sh
 scripts/verify-wedding-backup-staging.mjs
+scripts/wait-for-dr-flux-ready.sh
 scripts/wait-for-platform-flux-revision.sh
 scripts/wait-for-prod-api-stability.sh
 scripts/wedding-backup-io.mjs

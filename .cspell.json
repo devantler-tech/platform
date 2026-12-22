@@ -12,6 +12,44 @@
   "language": "en,en-GB",
   "overrides": [
     {
+      "filename": [".cspell.json", "scripts/retire-kubevirt/**"],
+      "words": [
+        "instancetype",
+        "virtio",
+        "virtualmachineclusterinstancetypes",
+        "virtualmachineclusterpreferences"
+      ]
+    },
+    {
+      "filename": [
+        ".cspell.json",
+        "scripts/migrate-longhorn-v2/**",
+        "scripts/remove-previous-velero-location.sh",
+        "scripts/tests/**",
+        "scripts/verify-email-data-recovery/**"
+      ],
+      "words": ["datadownloads"]
+    },
+    {
+      "filename": [
+        ".cspell.json",
+        "scripts/observe-historical-velero/**",
+        "scripts/retire-kubevirt/**",
+        "scripts/tests/**",
+        "tests/chart-rendered-rbac-policy/**"
+      ],
+      "words": ["volumesnapshotcontents", "volumesnapshots"]
+    },
+    {
+      "filename": [
+        ".cspell.json",
+        "docs/dr/**",
+        "scripts/tests/**",
+        "tests/chart-rendered-rbac-policy/**"
+      ],
+      "words": ["scheduledbackups"]
+    },
+    {
       "filename": [
         ".cspell.json",
         "**/go.mod",

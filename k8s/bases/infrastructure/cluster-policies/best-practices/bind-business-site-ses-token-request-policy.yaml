@@ -1,0 +1,7 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: restrict-business-site-ses-token-requests
+spec:
+  policyName: restrict-business-site-ses-token-requests
+  validationActions: [Deny]

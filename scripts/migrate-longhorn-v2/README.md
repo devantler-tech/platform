@@ -372,6 +372,14 @@ If a run stops at an ambiguous operation, preserve the recorded claims
 and assets for recovery. A new run cannot overwrite the journal. Both
 original claims and the database primary stay on the serving path.
 
+`retire-unstarted-v2-database-stream` uses
+`retire-unstarted-v2-database-stream:<database>:<failed-run>:<source>:<journal-digest>`.
+Compute the lowercase SHA-256 digest privately from the journal's
+`metadata.uid`, one newline, and the exact `data.record` string with no
+added newline. Pass only the digest as the final field. The operation
+recomputes it from the live journal before it checks for an unused
+scratch claim and removes the recorded recovery assets.
+
 `repair-v1-reservation` selects the fixed original worker and requires
 `repair-longhorn-v1-reservation` on a first-attempt main dispatch. It admits the
 two identified missing V1 copies only when both surviving copies, the complete
@@ -596,6 +604,81 @@ turn, this read can follow a signed descendant of the dispatch revision if the
 reviewed storage and workflow inputs match. The workflow authenticates the
 active production artifact and records both revisions with the read result.
 Registration has its own confirmation, current-main gate and native checks.
+
+After the paid reserve has been registered, the protected
+`attach-v2-capacity` operation can acquire one 57 GB blank Hetzner disk on an
+enrolled `temporary-v1-1` or `temporary-v1-2` worker in an approved temporary
+capacity window. Select the worker and confirm `attach-v2-capacity:<worker>:57`.
+The operation rechecks the approved monthly unit rate, the empty provider slot,
+the enrolled worker and the signed deployment. It records an immutable intent
+before its single provider request. An ambiguous response leaves the intent in
+place. Inspect that run and provider state before replacing the intent or
+attempting another allocation.
+
+To qualify the attached raw disk, select `observe-attached-v2-capacity` and
+the same worker. Use
+`observe-attached-v2-capacity:<worker>:<completed run>:<source SHA>:<provider GB>`.
+The provider volume's attachment-run and attachment-source labels must match
+that run and source. An interrupted acquisition requires its original exact
+immutable intent. The observer resolves the handle from a complete provider
+page and the accepted worker, excludes current CSI sources and provider volumes
+still bearing CSI custody labels, and checks the same native device before and
+after the provider and Kubernetes reads. Its report contains
+geometry and a digest. The read does not purchase, attach, format or register
+any device.
+
+Use the blank-device digest from that protected observation to confirm
+`prepare-attached-v2-capacity:<worker>:<acquisition run>:<source SHA>:<observation digest>`.
+The preparation operation brackets the exact provider slot and blank disk,
+records its own immutable intent, and applies one Talos raw-volume
+configuration with reboot disabled. The volume uses LUKS2 with the worker's
+existing STATE salt. Readback requires the same worker boot, unchanged system
+volumes, matching provider attachment, exact configuration and the unlocked
+partition on the intended parent disk. If apply or readback ends without a
+receipt, use
+`observe-prepared-attached-v2-capacity:<worker>:<preparation run>:<source SHA>`.
+The observer requires a terminal original attempt and reads the encrypted
+device twice against the original immutable intent and its pre-write system
+layout. It returns the preparation digest without repeating the Talos patch.
+
+Register one prepared device with
+`register-attached-v2-capacity:<worker>:<preparation run>:<source SHA>:<preparation digest>`.
+The operation rechecks the original preparation, provider attachment and live
+encrypted partition. An interrupted attempt also requires the original
+pre-write layout to match. It registers the disk with scheduling disabled and seals
+its identity after Longhorn reports the expected empty block disk and usable
+capacity. Registration requires at least 56 GiB of usable space and reserves
+room for filesystem initialization before the full 35 GiB copy. The disk stays
+in its worker's original failure domain. Placement admission and application
+performance require separate protected checks.
+
+Enable one sealed disk with
+`enable-attached-v2-capacity:<worker>:<registration run>:<source SHA>`.
+Use `registrationRun` and `registrationSource` from the registration result.
+A retry that verifies an existing seal reports the original registration identity.
+The operation rechecks provider custody and all reviewed disks, then tests
+whether the planned 35 GiB Coroot recovery can fit across the three existing
+worker domains. It may include a second sealed disk in that calculation and
+changes only the selected worker. The result reports whether the current
+enabled disks can already place the recovery. The recovery itself rechecks
+capacity immediately before allocation.
+An interrupted enable leaves a pending scheduling marker. Recovery workflows
+hold until a new protected enable run verifies that the earlier run ended and
+disables the same disk before rechecking capacity. Disabling scheduling preserves
+replicas already placed there. The disk qualifies as enabled only after the
+protected check records verified scheduling on the same Longhorn Node.
+
+Keep the attached-disk recovery readers deployed during a storage rollback.
+Before reverting to a release whose readers require the original disk layout,
+withdraw each sealed disk with
+`withdraw-attached-v2-capacity:<worker>:<registration run>:<source SHA>`.
+It disables scheduling first. If there are replicas, backing images or
+unaccounted storage on the disk, leave the compatible release active, use a
+reviewed evacuation, and retry after checking redundancy. The withdrawal
+removes only the empty Longhorn registration and reads back the original
+layout. It retains the registration receipt and encrypted provider disk.
+Finish any interrupted registration under the compatible release so it can be
+withdrawn using its verified seal.
 
 Filesystem and CSI recovery probes follow separately under platform#5809.
 They must verify restored bytes, persistence after reattachment and owned scratch
@@ -1071,7 +1154,14 @@ metadata records gone and the original checkpoint still present.
 ## Verify a retained Keeper staging disk
 
 Select `observe-coroot-keeper-stage-retirement` with
-`observe-coroot-keeper-stage-retirement:<ordinal>:<failed run ID>:<failed source commit>:<archive ConfigMap UID>`.
+`observe-coroot-keeper-stage-retirement:<ordinal>:<failed run ID>:<failed source commit>:<archive commitment>`.
+Compute the lowercase SHA-256 commitment privately from two newline-terminated
+lines. The first is `observe-coroot-keeper-stage-retirement`. The second is
+the exact archive ConfigMap UID. For example, with the UID in `archive_uid`,
+use `printf '%s\n' observe-coroot-keeper-stage-retirement "$archive_uid" | sha256sum`
+and use the first field of the output. Submit the commitment alone as the final
+field.
+
 The protected workflow verifies the failed first attempt, its immutable pre-copy
 record, the exact retained V2 claim and volume, and two detached observations
 with no consumer, attachment ticket, or running engine or frontend. The scope
