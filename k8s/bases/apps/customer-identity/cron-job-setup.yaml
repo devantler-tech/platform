@@ -1651,24 +1651,6 @@ spec:
                     changes+=("set the sign-in texts of $(org_label "$customers_org_id")")
                   fi
 
-                  # The emails ZITADEL sends customers. A write replaces every text of one
-                  # email, and ZITADEL stores nothing when the texts already match.
-                  reconcile_mail_texts() {
-                    local messages message path desired current
-                    messages=$(jq -nc -f "$mail_texts_file") || fail "cannot read the customer email texts"
-                    while IFS= read -r message; do
-                      path=$(jq -er '.path' <<<"$message")
-                      desired=$(jq -cS '.texts' <<<"$message")
-                      current=$(api_org=$customers_org_id api GET "/management/v1/text/message/$path/en" |
-                        jq -cS '.customText // {} | {title, preHeader, subject, greeting, text, buttonText, footerText}')
-                      if [[ $current != "$desired" ]]; then
-                        api_org=$customers_org_id api PUT "/management/v1/text/message/$path/en" "$desired" >/dev/null
-                        changes+=("set the $path email of $(org_label "$customers_org_id")")
-                      fi
-                    done < <(jq -c '.[]' <<<"$messages")
-                  }
-                  reconcile_mail_texts
-
                   # Login V1 renders the native Help link in a new tab. Relabel
                   # that slot explicitly; changing it never invokes logout. The
                   # privacy API replaces settings, so retain every other field.
@@ -1711,6 +1693,25 @@ spec:
                       changes+=("kept the website link on the shared sign-in")
                     fi
                   fi
+
+                  # --- The customer emails ---------------------------------------------------------
+                  # The emails ZITADEL sends customers. A write replaces every text of one
+                  # email, and ZITADEL stores nothing when the texts already match.
+                  reconcile_mail_texts() {
+                    local messages message path desired current
+                    messages=$(jq -nc -f "$mail_texts_file") || fail "cannot read the customer email texts"
+                    while IFS= read -r message; do
+                      path=$(jq -er '.path' <<<"$message")
+                      desired=$(jq -cS '.texts' <<<"$message")
+                      current=$(api_org=$customers_org_id api GET "/management/v1/text/message/$path/en" |
+                        jq -cS '.customText // {} | {title, preHeader, subject, greeting, text, buttonText, footerText}')
+                      if [[ $current != "$desired" ]]; then
+                        api_org=$customers_org_id api PUT "/management/v1/text/message/$path/en" "$desired" >/dev/null
+                        changes+=("set the $path email of $(org_label "$customers_org_id")")
+                      fi
+                    done < <(jq -c '.[]' <<<"$messages")
+                  }
+                  reconcile_mail_texts
 
                   # --- The portal's service account ------------------------------------------------
                   # The portal's operator page creates, reads and deactivates customers through
