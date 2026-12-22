@@ -9,8 +9,8 @@
 # footer, and it keeps HTML in those texts. So the design below lives in the
 # text. ZITADEL escapes the {{.Name}} values before it fills them in.
 #
-# - ZITADEL v4 refuses Danish message texts, so each email holds both
-#   languages, Danish first, stored as its English text.
+# - The emails are in English, like the sign-in pages: ZITADEL v4 refuses Danish
+#   message texts. The portal's own emails follow the customer's language.
 # - ZITADEL sends HTML only, without a plain-text part.
 # - ZITADEL does not wrap lines, and mail servers refuse lines over 998 bytes, so
 #   the program breaks the text after every closed element.
@@ -25,64 +25,54 @@ metadata:
   namespace: customer-identity
 data:
   mail-texts.jq: |
-    # Every line is Danish with the English beneath it, so each fact and the
-    # button appear once.
-    def english: "<br><span lang='en' style='color:#53655a;font-size:14px;line-height:1.45'>" + . + "</span>";
-    def p($da; $en): "<p style='margin:0 0 16px'>" + $da + ($en | english) + "</p>";
+    def p: "<p style='margin:0 0 16px'>" + . + "</p>";
     def fact($label; $value):
       "<p style='margin:0 0 12px;padding:10px 14px;background:#f0f7f2;border-left:3px solid #15803d;word-break:break-word'>"
       + "<span style='color:#53655a;font-size:13px'>" + $label + "</span><br><strong>" + $value + "</strong></p>";
-    def code: fact("Kode, hvis siden beder om den · Code, if asked for"; "{{.Code}}");
+    def code: fact("Code, if the page asks for it"; "{{.Code}}");
     def steps:
       "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' border='0' style='margin:18px 0 6px'>"
       + (to_entries | map("<tr><td width='38' valign='top' style='padding:0 0 12px'>"
           + "<div style='width:26px;height:26px;border-radius:13px;background:#0a0d0b;color:#39ff14;font-size:14px;line-height:26px;font-weight:700;text-align:center'>"
-          + "\(.key + 1)</div></td><td valign='top' style='padding:1px 0 12px;font-size:16px;line-height:1.5;color:#152b1c'>\(.value[0])\(.value[1] | english)</td></tr>") | add)
+          + "\(.key + 1)</div></td><td valign='top' style='padding:1px 0 12px;font-size:16px;line-height:1.5;color:#152b1c'>\(.value)</td></tr>") | add)
       + "</table>";
     # The dark title panel and the white card under it.
-    def card($da; $en; $body):
+    def card($title; $body):
       "<div style='text-align:left;font-size:16px;line-height:1.5;color:#152b1c'>"
       + "<div style='padding:24px 26px;background:#0a0d0b linear-gradient(120deg,#0a0d0b 62%,#0f3a1a);border-top:4px solid #39ff14;border-radius:12px 12px 0 0'>"
-      + "<div style='color:#ffffff;font-size:24px;line-height:1.25;font-weight:700'>" + $da + "</div>"
-      + "<div lang='en' style='margin-top:6px;color:#b1c1b6;font-size:15px;line-height:1.4'>" + $en + "</div></div>"
+      + "<div style='color:#ffffff;font-size:24px;line-height:1.25;font-weight:700'>" + $title + "</div></div>"
       + "<div style='padding:24px 26px 8px;background:#ffffff;border:1px solid #d5e3d9;border-top:0;border-radius:0 0 12px 12px'>"
       + $body + "</div></div>";
-    def message($path; $da; $en; $button; $body):
+    def message($path; $title; $button; $body):
       {path: $path, texts: {
-        title: "\($da) · \($en)",
-        preHeader: $da,
-        subject: "\($da) · \($en)",
-        greeting: "Hej {{.FirstName}}",
-        text: (card($da; $en; $body) | gsub("(?<end></(p|div|td|table)>)"; "\(.end)\n")),
+        title: $title,
+        preHeader: $title,
+        subject: $title,
+        greeting: "Hi {{.FirstName}}",
+        text: (card($title; $body) | gsub("(?<end></(p|div|td|table)>)"; "\(.end)\n")),
         buttonText: $button,
         footerText: "Devantler Tech · CVR 46830385 · ned@devantler.tech"}};
     def invitation($path; $facts):
-      message($path; "Velkommen til din kundeportal"; "Welcome to your client portal"; "Kom i gang · Get started";
-        p("Du er inviteret til kundeportalen hos Devantler Tech. Her samler vi dine projekter, tilbud og ordrer.";
-          "You are invited to the Devantler Tech client portal, where we keep your projects, proposals and orders.")
+      message($path; "Welcome to your client portal"; "Get started";
+        ("You are invited to the Devantler Tech client portal, where we keep your projects, proposals and orders." | p)
         + $facts
-        + ([["Tryk på knappen nedenfor, og vælg en adgangskode.", "Press the button below and choose a password."],
-            ["Sæt totrinslogin op med en godkendelsesapp på din telefon.", "Set up two-step sign-in with an authenticator app on your phone."],
-            ["Log ind på portal.devantler.tech, og se dit arbejdsområde.", "Sign in at portal.devantler.tech to see your workspace."]] | steps)
-        + p("Linket virker i en begrænset periode. Skriv til ned@devantler.tech, hvis det er udløbet, eller hvis du ikke har ventet denne mail.";
-            "The link works for a limited time. Write to ned@devantler.tech if it has expired or you did not expect this email."));
+        + (["Press the button below and choose a password.",
+            "Set up two-step sign-in with an authenticator app on your phone.",
+            "Sign in at portal.devantler.tech to see your workspace."] | steps)
+        + ("The link works for a limited time. Write to ned@devantler.tech if it has expired or you did not expect this email." | p));
 
     [
-      invitation("init"; fact("Brugernavn · Username"; "{{.PreferredLoginName}}") + code),
+      invitation("init"; fact("Username"; "{{.PreferredLoginName}}") + code),
       invitation("invite_user"; ""),
-      message("passwordreset"; "Nulstil din adgangskode"; "Reset your password"; "Vælg ny adgangskode · Set a new password";
-        p("Vi har fået en anmodning om at nulstille din adgangskode. Tryk på knappen nedenfor for at vælge en ny.";
-          "We received a request to reset your password. Press the button below to choose a new one.")
+      message("passwordreset"; "Reset your password"; "Set a new password";
+        ("We received a request to reset your password. Press the button below to choose a new one." | p)
         + code
-        + p("Har du ikke bedt om det, kan du se bort fra denne mail. Din adgangskode er ikke ændret.";
-            "If you did not ask for this, you can ignore this email. Your password has not changed.")),
-      message("verifyemail"; "Bekræft din e-mailadresse"; "Confirm your email address"; "Bekræft e-mail · Confirm email";
-        p("Tryk på knappen nedenfor for at bekræfte, at denne e-mailadresse er din.";
-          "Press the button below to confirm that this email address is yours.")
+        + ("If you did not ask for this, you can ignore this email. Your password has not changed." | p)),
+      message("verifyemail"; "Confirm your email address"; "Confirm email";
+        ("Press the button below to confirm that this email address is yours." | p)
         + code
-        + p("Har du ikke tilføjet adressen, kan du se bort fra denne mail."; "If you did not add this address, you can ignore this email.")),
-      message("password_change"; "Din adgangskode er ændret"; "Your password has changed"; "Åbn din konto · Open your account";
-        p("Adgangskoden til din konto hos Devantler Tech er lige blevet ændret."; "The password for your Devantler Tech account has just been changed.")
-        + p("Var det ikke dig, så nulstil adgangskoden med det samme på login-siden, og skriv til ned@devantler.tech.";
-            "If this was not you, reset the password at once from the sign-in page and write to ned@devantler.tech."))
+        + ("If you did not add this address, you can ignore this email." | p)),
+      message("password_change"; "Your password has changed"; "Open your account";
+        ("The password for your Devantler Tech account has just been changed." | p)
+        + ("If this was not you, reset the password at once from the sign-in page and write to ned@devantler.tech." | p))
     ]

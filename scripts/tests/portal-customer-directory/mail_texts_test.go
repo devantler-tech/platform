@@ -78,15 +78,15 @@ func renderLikeZITADEL(t *testing.T, texts mailTexts, args map[string]string) st
 	return html.UnescapeString(page)
 }
 
-func TestCustomerEmailsAreCompleteInBothLanguages(t *testing.T) {
+func TestCustomerEmailsAreComplete(t *testing.T) {
 	declared := declaredMailTexts(t)
 	args := map[string]string{"FirstName": `<img src=x onerror=alert(1)>`, "PreferredLoginName": "client@example.invalid", "Code": "ABC123"}
 	for path, wants := range map[string][]string{
-		"init":            {"Velkommen til din kundeportal", "Welcome to your client portal", "client@example.invalid", "ABC123", "Kom i gang · Get started"},
-		"invite_user":     {"Velkommen til din kundeportal", "Welcome to your client portal"},
-		"passwordreset":   {"Nulstil din adgangskode", "Reset your password", "ABC123"},
-		"verifyemail":     {"Bekræft din e-mailadresse", "Confirm your email address", "ABC123"},
-		"password_change": {"Din adgangskode er ændret", "Your password has changed"},
+		"init":            {"Welcome to your client portal", "client@example.invalid", "ABC123", "Get started"},
+		"invite_user":     {"Welcome to your client portal"},
+		"passwordreset":   {"Reset your password", "ABC123"},
+		"verifyemail":     {"Confirm your email address", "ABC123"},
+		"password_change": {"Your password has changed"},
 	} {
 		texts, ok := declared[path]
 		if !ok {
@@ -94,7 +94,7 @@ func TestCustomerEmailsAreCompleteInBothLanguages(t *testing.T) {
 			continue
 		}
 		page := renderLikeZITADEL(t, texts, args)
-		for _, want := range append(wants, "Hej &lt;img", "CVR 46830385", "<div style='") {
+		for _, want := range append(wants, "Hi &lt;img", "CVR 46830385", "<div style='") {
 			if !strings.Contains(page, want) {
 				t.Errorf("%s: the email lacks %q", path, want)
 			}
@@ -104,10 +104,6 @@ func TestCustomerEmailsAreCompleteInBothLanguages(t *testing.T) {
 		}
 		if strings.Count(texts.Text, "<div") != strings.Count(texts.Text, "</div>") {
 			t.Errorf("%s: unbalanced markup", path)
-		}
-		// Each English line stands beneath its Danish one, in the title, the paragraphs and the steps.
-		if strings.Count(texts.Text, "<br><span lang='en'") < strings.Count(texts.Text, "<p style='margin:0 0 16px'>") || strings.Contains(texts.Text, ".You ") {
-			t.Errorf("%s: an English line runs on from the Danish one", path)
 		}
 		// ZITADEL sends these lines as they are, and SMTP allows 998 bytes in one.
 		for line := range strings.SplitSeq(page, "\n") {
