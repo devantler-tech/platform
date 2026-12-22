@@ -108,7 +108,10 @@ for _ in $(seq 1 30); do
   curl --silent --fail --max-time 2 --output /dev/null "${read_url}" && break
   sleep 1
 done
-curl --silent --fail --max-time 2 --output /dev/null "${read_url}" || { docker logs "${container}" >&2; fail 'the collector did not start'; }
+curl --silent --fail --max-time 2 --output /dev/null "${read_url}" || {
+  docker logs "${container}" >&2
+  fail 'the collector did not start'
+}
 
 # Counted: one with free text everywhere, which comes first because the first description is the one
 # shown; two hundred plain ones, many at the same moment; one failure; and four with additions.
@@ -150,12 +153,18 @@ sleep 4
 curl --silent --fail --max-time 5 "${read_url}" >"${work}/answer"
 grep -v '^#' "${work}/answer" | sort >"${work}/metrics"
 labels() { printf 'ksail_operations_total{arch="amd64",distribution="talos",duration="1-5m",error_class="%s",experimental="false",gitops="flux",interface="cli",operation="cluster.create",os="linux",outcome="%s",provider="docker",schema="1",version="7.219.17"} %s\n' "$@"; }
-{ labels cluster error 1; labels none ok 205; } | sort >"${work}/want"
+{
+  labels cluster error 1
+  labels none ok 205
+} | sort >"${work}/want"
 diff "${work}/want" "${work}/metrics" >&2 || fail 'the totals are not exactly the valid counts'
 if grep -qi leaked "${work}/answer"; then fail 'free text from a sender came out'; fi
 docker logs "${container}" >"${work}/log" 2>&1
 if grep -qi leaked "${work}/log"; then fail 'free text from a sender reached the log'; fi
-if grep -q $'\terror\t' "${work}/log"; then cat "${work}/log" >&2; fail 'the collector reported an error'; fi
+if grep -q $'\terror\t' "${work}/log"; then
+  cat "${work}/log" >&2
+  fail 'the collector reported an error'
+fi
 
 completed=1
 printf 'PASS: usage counts: 206 valid counts kept, 33 changed ones dropped, no free text came out\n'
