@@ -97,8 +97,10 @@ A kagent draft is opened by an App, so CodeRabbit skips it and Cursor Bugbot
 does not serve it. When Codex is also out of quota, no provider can review it.
 One model lane may then review a draft that the other model lane wrote: Claude
 reviews OpenAI's work, and OpenAI reviews Claude's. A lane never reviews its own
-work. The monorepo's review-lanes guide holds the rule, including how a run
-tells which lane wrote a pull request.
+work. The OpenAI lane may also review a Dependabot or Renovate draft that the
+Claude lane adapted. The monorepo's review-lanes guide holds the rules, including
+how a run tells which lane wrote a pull request and when an adapted draft
+qualifies.
 
 Build the payload with the monorepo's `.claude/scripts/local-review-payload.sh`
 and its `--cross-lane <author lane> <reviewer lane>` option, and post it as it
@@ -129,8 +131,8 @@ because every lane posts as the same account. Dismissing, editing or deleting a 
 The route also cannot see whether the target is a kagent draft, so a well-formed
 review can reach any devantler-tech pull request the token covers. Such a review
 is a disclosed comment that cannot approve or block. It never counts as a round,
-because a pull request that no kagent lane wrote has no authoring lane to pass
-as `--author-lane`.
+because a pull request that no kagent lane wrote or adapted has no authoring lane
+to pass as `--author-lane`.
 
 ## Upstream contributions
 
