@@ -24,7 +24,7 @@ ARG CLAUDE_CODE_VERSION=2.1.354
 
 # kubectl, from the image the platform's own jobs and the cluster-reader proxy
 # run, pinned by digest.
-FROM docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa AS kubectl
+FROM docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887 AS kubectl
 
 # Go's own release, pinned by digest; Renovate moves it. It must be at least
 # the highest `go` line of devantler-tech/monorepo's Go guards (1.26.11 today).
