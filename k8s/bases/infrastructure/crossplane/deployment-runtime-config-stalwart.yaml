@@ -43,6 +43,11 @@ spec:
               args:
                 - --server-url=http://private-mail-management.private-mail.svc.cluster.local:8080
                 - --allow-http
+              # One request at a time. The mail server refuses an account's requests
+              # above a small number in flight with HTTP 400, and the provider's
+              # default checks ten resources at once, so the first checks after a
+              # rollout failed with that answer (provider-stalwart#13).
+                - --max-reconcile-rate=1
               # Kubescape C-0017 (immutable container filesystem) + the hardening
               # set Kyverno injects at admission (Kubescape scans this stored spec,
               # not the live pod). A native provider writes no files: unlike the
