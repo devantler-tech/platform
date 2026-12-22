@@ -273,7 +273,12 @@ spec:
               defaultRequest:
                 cpu: ${schema.spec.limitRange.defaultRequestCPU}
                 memory: ${schema.spec.limitRange.defaultRequestMemory}
+    # A project can be registered before its first release. With its application
+    # off it gets no source: one without a release never becomes ready and reads
+    # as a production fault (#7926). A preview keeps its source.
     - id: ociRepository
+      includeWhen:
+        - ${schema.spec.source.reconcileApplication || schema.metadata.name == schema.spec.name + '-dev'}
       template:
         apiVersion: source.toolkit.fluxcd.io/v1
         kind: OCIRepository
