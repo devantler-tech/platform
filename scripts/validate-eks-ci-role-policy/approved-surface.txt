@@ -86,6 +86,8 @@ kro.run/v1alpha1|Tenant|flux-system|business-site 68322b06598b2053e01d028c0ab34a
 
 kro.run/v1alpha1|Tenant|flux-system|business-site-dev f39697232f017e5a4b976978ec02f86bc38cf70aceaa7a65fff89fc317258c57
 
+kro.run/v1alpha1|Tenant|flux-system|offboarding-test bd8b2e3b7834178fb4b353f62afdd4f4e7add8cdc1bbbad71eab952365e8e13c
+
 kustomize.toolkit.fluxcd.io/v1|Kustomization|cloudflare|cloudflare e689ffa6200857bdf82e00aebaf72a250b62786195c20cca05b812889f607bd9
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|apps 6ab22c8a1703a8bfa1755b55c4ceccdf26b94af4ed510ba48251e673b95fefb9

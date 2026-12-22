@@ -1,0 +1,15 @@
+# A temporary hosted project with no customer data, used to run
+# docs/operations/offboard-hosted-project.md once from start to end (#7926).
+# It publishes no package, so its app is off and its source stays not ready.
+# Delete this directory as step 2 of that run.
+apiVersion: kro.run/v1alpha1
+kind: Tenant
+metadata:
+  name: offboarding-test
+  namespace: flux-system
+spec:
+  name: offboarding-test
+  externalDns: false
+  webApp: false
+  source:
+    reconcileApplication: false
