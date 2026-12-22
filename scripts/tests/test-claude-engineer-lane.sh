@@ -84,7 +84,7 @@ object Harness claude-subscription | holds 'the harness does not use the pinned 
     "LANE_MEMORY_STORE_BINDINGS": $bindings
   }' --arg image "${image}" --arg pluginImage "${plugin_image}" --arg signIn "${store}/token" --arg switch "${switch}" --argjson bindings "${bindings}"
 object ModelConfig claude-subscription | holds 'the model is not the approved one on its own address, with a key that is none' \
-  '.spec == {"provider": "Anthropic", "model": "claude-fable-5-2", "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key"}'
+  '.spec == {"provider": "Anthropic", "model": "claude-opus-5-6", "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key"}'
 placeholder="$(yq -o=json -I=0 '.spec' "${root}/k8s/providers/hetzner/infrastructure/agents/shared/external-secret-model-placeholder.yaml")"
 holds 'the key kagent requires is not a random one' '.dataFrom[0].sourceRef.generatorRef.kind == "Password" and (has("data") | not) and (has("secretStoreRef") | not)' <<<"${placeholder}"
 # shellcheck disable=SC2016 # $-names are jq arguments.
