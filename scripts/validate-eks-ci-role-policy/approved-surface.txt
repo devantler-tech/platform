@@ -48,6 +48,8 @@ admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-custo
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-flux-sops-canary-token f7f083a3c33939ee96d9eead5ff6815d334400602a324a8d5d19d448268a03bd
 
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-ses-workload-identity-readback d97ad3ecb5e8e57e4cad6ffc6388741ab527b3e3365d4d1afb71c7a0a9e7b4b7
+
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||business-site-ses-workload acfe3bc034844d5b1df212b5b08f0a6ee133ea523d3db2d2b2735195aa998249
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||customer-identity-ses-workload 6e964f4a34e5d650c5007d4a9a657e1afdbca5c1c7963af96539a32a74766d62
@@ -66,6 +68,8 @@ admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-customer-ide
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-flux-sops-canary-token ae63af3bc8c8f2322af486a1bedd7c9ec849d9d4a8e787138b4b6e9d5f694de4
 
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-ses-workload-identity-readback b6b47a3dcf25fed6f828f4c503c702f04e7f6c71147b19ad10a2fbacd224c179
+
 iam.aws.m.upbound.io/v1beta1|AccessKey|aws|business-site-smtp cc17084eb9206718d79facc21c80463d3bb10abadf739cb2d52f7ac8bf8376d0
 
 iam.aws.m.upbound.io/v1beta1|AccessKey|aws|email-smtp 50e046c1a931106f24ce0236bc1e39363285d8b4289c622a00e2f09ea28748fc
@@ -83,6 +87,8 @@ iam.aws.m.upbound.io/v1beta1|Policy|aws|email-smtp-send b01b55a2656c6b091b7ccb2a
 iam.aws.m.upbound.io/v1beta1|Role|aws|eks-ci 234b4374d4f57ad5332aa537fc5608ecca339c2b0d971a74af025d79197aeea2
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|platform-workload-identity-iam-canary faa3f9b1030f163f44710b0f48050b7ccd4280ddace4152bca74096c448866b6
+
+iam.aws.m.upbound.io/v1beta1|Role|aws|platform-workload-identity-ses-canary e638b5d9b485ef5ae9ad6134dacc0f742171c2cd806be086ba431d39c6f5128c
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|ses-account-setup eff0ed78c345d438aa7d8b0337eb4ea5806dc44f73e564ec92ca2a5cebd6d9ea
 

@@ -3,5 +3,6 @@ kind: Kustomization
 resources:
   - ../github-credentials/
   - ../openbao/replacement-observer/
-  # The AWS identity readback runs outside the deployment readiness gate.
+  # The AWS identity readbacks run outside the deployment readiness gate.
   - aws-workload-identity/
+  - aws-ses-workload-identity/
