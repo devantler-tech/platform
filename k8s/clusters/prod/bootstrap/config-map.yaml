@@ -34,6 +34,10 @@ data:
   velero_backup_wffc_pvc_storage_class: longhorn-wffc
   # V2 upload intermediates use one replica and are deleted after use.
   velero_backup_v2_pvc_storage_class: longhorn-backup-v2
+  # Per-volume transfer pods are tied to one node. The node-agent's own modest
+  # tier lets them make room on a full node by preempting default-priority
+  # workloads, never databases or platform infrastructure.
+  velero_data_mover_priority_class: hcloud-volume-workload
   # --- Critical controllers (2 replicas for HA; the require-replica-floor minimum) ---
   # With VPA updateMode=InPlaceOrRecreate, single-replica services get 502s during
   # eviction. The replica-floor (#1898/#1900) wants 2 so a maxUnavailable: 1 PDB +
