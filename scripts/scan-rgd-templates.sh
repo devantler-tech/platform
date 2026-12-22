@@ -35,6 +35,23 @@ fail() {
   exit 1
 }
 
+flux_kustomizations() {
+  jq -c "$@" '
+    def resources:
+      if type == "object" and (.kind // "") == "List"
+      then .items[]? | resources
+      else .
+      end;
+    [
+      .[]
+      | resources
+      | select(type == "object"
+        and ((.apiVersion // "") | startswith("kustomize.toolkit.fluxcd.io/"))
+        and (.kind // "") == "Kustomization")
+    ]
+  '
+}
+
 command -v yq >/dev/null 2>&1 || fail "yq is required to extract RGD templates"
 command -v trivy >/dev/null 2>&1 || fail "trivy is required to scan RGD templates"
 command -v jq >/dev/null 2>&1 || fail "jq is required to compare RGD template findings"
@@ -262,21 +279,8 @@ if [ "${#REMOTE_RESOURCE_PATHS[@]}" -gt 0 ]; then
     remote_documents="$(yq -o=json -I=0 '.' "${REMOTE_RESOURCE_PATHS[$remote_index]}" | jq -cs '.')"
     jq -e 'length > 0 and all(.[]; type == "object")' <<<"$remote_documents" >/dev/null ||
       fail "remote Kustomize resource does not contain only mapping documents: ${REMOTE_RESOURCE_URLS[$remote_index]}"
-    remote_flux_kustomization_count="$(jq '
-      def resources:
-        if type == "object" and (.kind // "") == "List"
-        then .items[]? | resources
-        else .
-        end;
-      [
-        .[]
-        | resources
-        | select(type == "object"
-          and ((.apiVersion // "") | startswith("kustomize.toolkit.fluxcd.io/"))
-          and (.kind // "") == "Kustomization")
-      ] | length
-    ' <<<"$remote_documents")"
-    [ "$remote_flux_kustomization_count" -eq 0 ] || fail \
+    remote_flux_documents="$(flux_kustomizations <<<"$remote_documents")"
+    [ "$remote_flux_documents" = '[]' ] || fail \
       "remote Kustomize resource declares a Flux Kustomization whose rendered controls cannot be validated: ${REMOTE_RESOURCE_URLS[$remote_index]}"
     protected_remote_kinds="$(jq -r --argjson generated "$rgd_selectors_json" '
       def resources:
@@ -432,28 +436,32 @@ replacement_entries_json() {
   printf '%s\n' "$normalized"
 }
 
-protected_flux_patch_targets() {
-  local patch_entries_json="$1" targeted_flux flux_patch_entry flux_patch_body
-  local flux_patch_documents protected_flux_patch_kinds
-  targeted_flux="$(jq -r --argjson generated "$rgd_selectors_json" --argjson definition_groups "$rgd_definition_groups_json" '
+protected_flux_target_kinds() {
+  jq -r --argjson generated "$rgd_selectors_json" --argjson definition_groups "$rgd_definition_groups_json" '
     def selector_matches($value; $pattern):
       ($pattern == "")
       or (try ($value | test("^(" + $pattern + ")$")) catch false);
-    [
-      .[]?
-      | select(type == "object" and (.target | type) == "object")
-      | .target
-    ]
-    | .[] as $target
+
+    . as $target
     | select(
-        (selector_matches("ResourceGraphDefinition"; ($target.kind // ""))
+        ($target | type) != "object"
+        or (selector_matches("ResourceGraphDefinition"; ($target.kind // ""))
           and any($definition_groups[]; selector_matches(.; ($target.group // ""))))
         or any($generated[];
           selector_matches(.kind; ($target.kind // ""))
           and selector_matches(.group; ($target.group // ""))
           and selector_matches(.version; ($target.version // ""))))
-    | if ($target.kind // "") == "" then "missing kind" else $target.kind end
-  ' <<<"$patch_entries_json")"
+    | if ($target | type) == "object" then
+        if ($target.kind // "") == "" then "missing kind" else $target.kind end
+      else "invalid selector" end
+  '
+}
+
+protected_flux_patch_targets() {
+  local patch_entries_json="$1" targeted_flux flux_patch_entry flux_patch_body
+  local flux_patch_documents protected_flux_patch_kinds
+  targeted_flux="$(jq -c '.[]? | select(type == "object" and (.target | type) == "object") | .target' \
+    <<<"$patch_entries_json" | protected_flux_target_kinds)"
   if [ -n "$targeted_flux" ]; then
     printf '%s\n' "$targeted_flux"
     return 0
@@ -994,44 +1002,27 @@ done < <(
 # Flux applies spec.patches after the ordinary Kustomize build. Inspect those CRs separately from
 # build files so they cannot mutate a reviewed RGD or generated instance after its evidence is sealed.
 while IFS= read -r candidate; do
-  candidate_documents="$(yq -o=json -I=0 '.' "$candidate" | jq -cs '.')"
+  flux_documents="$(yq -o=json -I=0 '.' "$candidate" | flux_kustomizations --slurp)"
+  [ "$flux_documents" != '[]' ] || continue
   encrypted_flux_count="$(jq '
-    def resources:
-      if type == "object" and (.kind // "") == "List"
-      then .items[]? | resources
-      else .
-      end;
     [
       .[]
-      | resources
-      | select(type == "object"
-        and ((.apiVersion // "") | startswith("kustomize.toolkit.fluxcd.io/"))
-        and (.kind // "") == "Kustomization")
       | select(
           (.sops != null)
           or ([.. | strings | select(startswith("ENC["))] | length > 0))
     ] | length
-  ' <<<"$candidate_documents")"
+  ' <<<"$flux_documents")"
   [ "$encrypted_flux_count" -eq 0 ] || fail \
     "SOPS-encrypted Flux Kustomizations cannot be validated from ciphertext: $candidate"
 
   flux_substitution_override_count="$(jq '
-    def resources:
-      if type == "object" and (.kind // "") == "List"
-      then .items[]? | resources
-      else .
-      end;
     [
-    .[]
-    | resources
-    | select(type == "object"
-      and ((.apiVersion // "") | startswith("kustomize.toolkit.fluxcd.io/"))
-      and (.kind // "") == "Kustomization")
-    | .spec.commonMetadata.annotations
-    | select(type == "object" and has("kustomize.toolkit.fluxcd.io/substitute"))
-    | .["kustomize.toolkit.fluxcd.io/substitute"]
-    | select(. != "disabled")
-  ] | length' <<<"$candidate_documents")"
+      .[].spec.commonMetadata.annotations
+      | select(type == "object" and has("kustomize.toolkit.fluxcd.io/substitute"))
+      | .["kustomize.toolkit.fluxcd.io/substitute"]
+      | select(. != "disabled")
+    ] | length
+  ' <<<"$flux_documents")"
   [ "$flux_substitution_override_count" -eq 0 ] || fail \
     "Flux Kustomization must not override the substitution opt-out: $candidate"
 
@@ -1039,38 +1030,8 @@ while IFS= read -r candidate; do
   # selected API group. A UniFi-only group cannot mutate a sealed RGD/generated API, but
   # an absent or matching group still can. Definition groups come from the scanned RGDs,
   # and their entire kind family remains protected across API versions.
-  targeted_flux="$(jq -r --argjson generated "$rgd_selectors_json" --argjson definition_groups "$rgd_definition_groups_json" '
-    def selector_matches($value; $pattern):
-      ($pattern == "")
-      or (try ($value | test("^(" + $pattern + ")$")) catch false);
-    def resources:
-      if type == "object" and (.kind // "") == "List"
-      then .items[]? | resources
-      else .
-      end;
-    [
-      .[] |
-      resources |
-      select(type == "object"
-        and ((.apiVersion // "") | startswith("kustomize.toolkit.fluxcd.io/"))
-        and (.kind // "") == "Kustomization") |
-      .spec.patches[]? |
-      select(type == "object" and .target != null) |
-      .target
-    ]
-    | .[] as $target
-    | select(
-        ($target | type) != "object"
-        or (selector_matches("ResourceGraphDefinition"; ($target.kind // ""))
-          and any($definition_groups[]; selector_matches(.; ($target.group // ""))))
-        or any($generated[];
-          selector_matches(.kind; ($target.kind // ""))
-          and selector_matches(.group; ($target.group // ""))
-          and selector_matches(.version; ($target.version // ""))))
-    | if ($target | type) == "object" then
-        if ($target.kind // "") == "" then "missing kind" else $target.kind end
-      else "invalid selector" end
-  ' <<<"$candidate_documents")"
+  targeted_flux="$(jq -c '.[].spec.patches[]? | select(type == "object" and .target != null) | .target' \
+    <<<"$flux_documents" | protected_flux_target_kinds)"
   [ -z "$targeted_flux" ] || fail \
     "Flux Kustomization targets or ambiguously selects a ResourceGraphDefinition/generated instance ($targeted_flux): $candidate"
 
@@ -1105,19 +1066,9 @@ while IFS= read -r candidate; do
     [ -z "$protected_flux_patch_kinds" ] || fail \
       "Flux Kustomization targetless patch declares an RGD definition or generated instance ($protected_flux_patch_kinds): $candidate"
   done < <(jq -c '
-    def resources:
-      if type == "object" and (.kind // "") == "List"
-      then .items[]? | resources
-      else .
-      end;
-    .[]
-    | resources
-    | select(type == "object"
-      and ((.apiVersion // "") | startswith("kustomize.toolkit.fluxcd.io/"))
-      and (.kind // "") == "Kustomization")
-    | .spec.patches[]?
+    .[].spec.patches[]?
     | select(type == "object" and (.target // null) == null)
-  ' <<<"$candidate_documents")
+  ' <<<"$flux_documents")
 done < <(printf '%s\n' "${K8S_RESOURCE_PATHS[@]}")
 
 : >"$WORK/content.tsv"

@@ -36,6 +36,36 @@ func TestRustFSRechecksNativeDiskRegistration(t *testing.T) {
 	if err := c.verifyRustFSRegisteredDisks(t.Context(), storage); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("attached disk on its own worker", func(t *testing.T) {
+		withAttached := storage
+		const index = 1
+		disk := storage.Disks[index]
+		if attachedTemporaryPoolRole(disk.Selection) != "v1" {
+			t.Fatal("fixture requires an attached-capacity worker")
+		}
+		disk.DiskName, disk.DiskUUID = temporaryAttachedDiskName, rustFSFixtureUID(52)
+		withAttached.Disks = append(withAttached.Disks, disk)
+		node := nodes[index]
+		spec := valueObject(node, "spec", "disks")
+		status := valueObject(node, "status", "diskStatus")
+		annotations := valueObject(node, "metadata", "annotations")
+		spec[disk.DiskName] = attachedRegistrationDiskSpec(true)
+		status[disk.DiskName] = object{"diskUUID": disk.DiskUUID, "instanceManagerName": disk.InstanceManager,
+			"conditions": []any{object{"type": "Ready", "status": "True"}}}
+		annotations[attachedRegistrationOwner] = rustFSFixtureUID(54)
+		defer func() {
+			delete(spec, disk.DiskName)
+			delete(status, disk.DiskName)
+			delete(annotations, attachedRegistrationOwner)
+		}()
+		if err := c.verifyRustFSRegisteredDisks(t.Context(), withAttached); err != nil {
+			t.Fatal(err)
+		}
+		delete(annotations, attachedRegistrationOwner)
+		if err := c.verifyRustFSRegisteredDisks(t.Context(), withAttached); err == nil {
+			t.Fatal("the additional disk without its own registration must be refused")
+		}
+	})
 	delete(valueObject(nodes[0], "spec", "disks"), "longhorn-v2")
 	if err := c.verifyRustFSRegisteredDisks(t.Context(), storage); err == nil {
 		t.Fatal("a stale Replica disk ID must not replace a live registration")

@@ -13,25 +13,21 @@ import (
 	"github.com/devantler-tech/platform/internal/maildrift"
 )
 
-const (
-	driftOperation = "verify-scheduled-mail-drift"
-	driftWriterEnv = "EMAIL_DRIFT_WRITER_API_KEY"
-)
+const driftOperation = "verify-scheduled-mail-drift"
 
 var driftRunID = regexp.MustCompile(`^[0-9]{5,20}$`)
 
-func runDriftEntry(ctx context.Context, env func(string) string, writer []byte, run executor, send inputExecutor,
+func runDriftEntry(ctx context.Context, env func(string) string, run executor, send inputExecutor,
 	pause func(context.Context) error, now func() time.Time, out io.Writer,
 ) int {
-	defer clear(writer)
 	if env("GITHUB_REPOSITORY") != "devantler-tech/platform" || env("GITHUB_EVENT_NAME") != "workflow_dispatch" ||
 		env("GITHUB_REF") != "refs/heads/main" || env("GITHUB_RUN_ATTEMPT") != "1" ||
 		env("GITHUB_ACTOR") != "devantler" || env("GITHUB_TRIGGERING_ACTOR") != "devantler" ||
 		env("RUNNER_ENVIRONMENT") != "github-hosted" ||
 		env("GITHUB_WORKFLOW_REF") != "devantler-tech/platform/.github/workflows/verify-scheduled-mail-drift.yaml@refs/heads/main" ||
 		env("PROD_OPERATION") != driftOperation || env("PROD_OPERATION_CONFIRM") != driftOperation ||
-		!driftRunID.MatchString(env("GITHUB_RUN_ID")) || len(writer) != 0 && !maildrift.ValidWriterKey(writer) {
-		_, _ = io.WriteString(out, "MAIL_DRIFT_EXERCISE=UNVERIFIED stage=dispatch-or-writer-key\n")
+		!driftRunID.MatchString(env("GITHUB_RUN_ID")) {
+		_, _ = io.WriteString(out, "MAIL_DRIFT_EXERCISE=UNVERIFIED stage=dispatch\n")
 		return 3
 	}
 	var nonce [8]byte
@@ -40,7 +36,7 @@ func runDriftEntry(ctx context.Context, env func(string) string, writer []byte, 
 		return 3
 	}
 	clientID := fmt.Sprintf("%s%s-%x", maildrift.ClientPrefix, env("GITHUB_RUN_ID"), nonce)
-	if err := collectScheduledMailDrift(ctx, clientID, writer, run, send, pause, now); err != nil {
+	if err := collectScheduledMailDrift(ctx, clientID, run, send, pause, now); err != nil {
 		_, _ = fmt.Fprintf(out, "MAIL_DRIFT_EXERCISE=UNVERIFIED: %v\n", err)
 		return 1
 	}
@@ -59,7 +55,7 @@ func nextDriftWindow(now time.Time) time.Time {
 	return tick
 }
 
-func collectScheduledMailDrift(ctx context.Context, clientID string, writer []byte, run executor, send inputExecutor,
+func collectScheduledMailDrift(ctx context.Context, clientID string, run executor, send inputExecutor,
 	pause func(context.Context) error, now func() time.Time,
 ) error {
 	target := nextDriftWindow(now())
@@ -78,11 +74,11 @@ func collectScheduledMailDrift(ctx context.Context, clientID string, writer []by
 		return err
 	}
 	observationDeadline := target.Add(2 * time.Minute)
-	if len(writer) == 0 && !binding.stagedWriterExpiry.After(observationDeadline.Add(driftCleanupTimeout)) {
+	if !binding.stagedWriterExpiry.After(observationDeadline.Add(driftCleanupTimeout)) {
 		return errors.New("serving mail exercise writer is not verified through observation and cleanup")
 	}
 	client := driftJMAP{
-		run: run, send: send, image: image, binding: binding, authorization: writer,
+		run: run, send: send, image: image, binding: binding,
 		clientID: clientID, expiresAt: target.Add(5 * time.Minute),
 	}
 	return exerciseMailDrift(ctx, driftControl{

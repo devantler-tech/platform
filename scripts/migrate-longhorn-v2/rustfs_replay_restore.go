@@ -129,15 +129,19 @@ func (j *rustFSReplayJournal) observeAllocation(ctx context.Context, c client, p
 }
 
 func rustFSReplayAllocationMatches(run string, claim, pv, volume, desired object, reclaim string) bool {
-	namespace := rustFSReplayNamespacePrefix + run
+	return filesystemReplayAllocationMatches(run, rustFSReplayNamespacePrefix+run, rustFSReplayClaim, rustFSReplayOwner,
+		claim, pv, volume, desired, reclaim)
+}
+
+func filesystemReplayAllocationMatches(run, namespace, claimName, owner string, claim, pv, volume, desired object, reclaim string) bool {
 	id := benchmarkIdentity(claim)
 	name := "pvc-" + id.UID
 	size := text(desired, "spec", "resources", "requests", "storage")
 	bytes := providerVolumeBytes(size)
 	return validCanonicalRunID(run) && bytes > 0 && (reclaim == "Retain" || reclaim == "Delete") &&
 		recoveredNativeObject(claim, "v1", "PersistentVolumeClaim", namespace) &&
-		stageResourceMatches(id, rustFSReplayClaim, namespace) &&
-		text(claim, "metadata", "labels", rustFSReplayOwner) == run &&
+		stageResourceMatches(id, claimName, namespace) &&
+		text(claim, "metadata", "labels", owner) == run &&
 		text(claim, "metadata", "labels", "velero.io/exclude-from-backup") == "true" &&
 		text(claim, "status", "phase") == "Bound" && text(claim, "status", "capacity", "storage") == size &&
 		text(claim, "spec", "resources", "requests", "storage") == size &&
@@ -151,7 +155,7 @@ func rustFSReplayAllocationMatches(run string, claim, pv, volume, desired object
 		text(pv, "spec", "csi", "volumeHandle") == name &&
 		text(pv, "spec", "claimRef", "uid") == id.UID && text(pv, "spec", "claimRef", "name") == id.Name &&
 		text(pv, "spec", "claimRef", "namespace") == namespace &&
-		recoveredNativeObject(volume, "longhorn.io/v1beta2", "Volume", rustFSReplayJournalNamespace) &&
+		recoveredNativeObject(volume, "longhorn.io/v1beta2", "Volume", "longhorn-system") &&
 		text(volume, "metadata", "name") == name && text(volume, "spec", "dataEngine") == "v2" &&
 		text(volume, "spec", "size") == strconv.FormatUint(bytes, 10) &&
 		text(volume, "status", "kubernetesStatus", "pvcName") == id.Name &&

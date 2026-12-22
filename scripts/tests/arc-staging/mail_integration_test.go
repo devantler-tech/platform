@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"text/template"
 )
 
 const mailRepository = "ghcr.io/devantler-tech/platform-private-mail-bootstrap"
@@ -91,14 +92,43 @@ func TestPrivateMailCredentialsHaveExactSeedAndReadAuthorization(t *testing.T) {
 	equal(t, mailField[string](t, relay, "spec", "updatePolicy"), "Replace")
 	equal(t, mailField[string](t, relay, "spec", "deletionPolicy"), "None")
 	relayData := mailField[[]any](t, relay, "spec", "data")
-	equal(t, len(relayData), 2)
-	pushed := map[string]string{}
-	for _, entry := range relayData {
-		equal(t, mailField[string](t, entry, "match", "remoteRef", "remoteKey"), "infrastructure/email/ses-smtp")
-		pushed[mailField[string](t, entry, "match", "secretKey")] = mailField[string](t, entry, "match", "remoteRef", "property")
+	equal(t, len(relayData), 1)
+	equal(t, mailField[string](t, relayData[0], "match", "secretKey"), "relay-login")
+	remote := mailField[map[string]any](t, relayData[0], "match", "remoteRef")
+	equal(t, len(remote), 1)
+	equal(t, mailField[string](t, remote, "remoteKey"), "infrastructure/email/ses-smtp")
+	templates := mailField[map[string]any](t, relay, "spec", "template", "data")
+	equal(t, len(templates), 1)
+	renderRelay := template.Must(template.New("relay").Option("missingkey=error").Funcs(template.FuncMap{
+		"toJson": func(value string) (string, error) {
+			encoded, err := json.Marshal(value)
+			return string(encoded), err
+		},
+	}).Parse(mailField[string](t, templates, "relay-login")))
+	source := map[string]string{
+		"username":                       "fixture-user",
+		"attribute.ses_smtp_password_v4": "fixture-smtp-password",
+		"password":                       "unrelated-fixture-key",
 	}
-	equal(t, pushed["username"], "username")
-	equal(t, pushed["attribute.ses_smtp_password_v4"], "password")
+	var rendered strings.Builder
+	if err := renderRelay.Execute(&rendered, source); err != nil {
+		t.Fatal(err)
+	}
+	var pair map[string]string
+	if err := json.Unmarshal([]byte(rendered.String()), &pair); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(pair, map[string]string{"username": "fixture-user", "password": "fixture-smtp-password"}) {
+		t.Fatal("the complete record must contain only the SMTP username and password")
+	}
+	delete(source, "attribute.ses_smtp_password_v4")
+	rendered.Reset()
+	if err := renderRelay.Execute(&rendered, source); err != nil {
+		t.Fatal(err)
+	}
+	if json.Valid([]byte(rendered.String())) {
+		t.Fatal("an incomplete source pair must produce no record for the provider to write")
+	}
 }
 
 // Match the first node rule exactly as declared, including catch-all precedence.

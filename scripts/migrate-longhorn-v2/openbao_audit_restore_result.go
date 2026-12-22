@@ -38,17 +38,50 @@ type filesystemRestorePayload struct {
 	Bytes, MaxBytes                       uint64
 }
 
+func uniqueFilesystemRestoreTransfer(restore object, pod, claim benchmarkResource, payload filesystemRestorePayload,
+	transfers []object, refused error,
+) (benchmarkResource, error) {
+	var zero, selected benchmarkResource
+	if !recoveredStorageInventory(transfers, "velero.io/v1", "PodVolumeRestore", "velero") {
+		return zero, refused
+	}
+	parent := benchmarkIdentity(restore)
+	for _, transfer := range transfers {
+		labels, spec := valueObject(transfer, "metadata", "labels"), valueObject(transfer, "spec")
+		if !controlledBy(transfer, restore) && text(labels, "velero.io/restore-name") != parent.Name &&
+			text(labels, "velero.io/restore-uid") != parent.UID && text(spec, "pod", "uid") != pod.UID &&
+			text(labels, "velero.io/pvc-uid") != claim.UID {
+			continue
+		}
+		if selected != zero || !filesystemRestoredPayload(transfer, restore, pod, claim, payload) {
+			return zero, refused
+		}
+		selected = benchmarkIdentity(transfer)
+	}
+	if selected == zero {
+		return zero, refused
+	}
+	return selected, nil
+}
+
 func filesystemRestoredPayload(transfer, restore object, pod, claim benchmarkResource, source filesystemRestorePayload) bool {
+	if !filesystemRestorePayloadMatches(transfer, restore, pod, claim, source) || cleanVeleroResult(transfer) != nil {
+		return false
+	}
+	done, doneOK := nativeObservationUint(value(transfer, "status", "progress", "bytesDone"))
+	total, totalOK := nativeObservationUint(value(transfer, "status", "progress", "totalBytes"))
+	return doneOK && totalOK && done == total && done > 0 && done <= source.MaxBytes
+}
+
+func filesystemRestorePayloadMatches(transfer, restore object, pod, claim benchmarkResource, source filesystemRestorePayload) bool {
 	parent := benchmarkIdentity(restore)
 	owners, _ := value(transfer, "metadata", "ownerReferences").([]any)
 	if !recoveredNativeObject(transfer, "velero.io/v1", "PodVolumeRestore", "velero") ||
-		len(owners) != 1 || !controlledBy(transfer, restore) || cleanVeleroResult(transfer) != nil {
+		len(owners) != 1 || !controlledBy(transfer, restore) {
 		return false
 	}
 	labels, spec := valueObject(transfer, "metadata", "labels"), valueObject(transfer, "spec")
 	size, sizeOK := nativeObservationUint(value(spec, "snapshotSize"))
-	done, doneOK := nativeObservationUint(value(transfer, "status", "progress", "bytesDone"))
-	total, totalOK := nativeObservationUint(value(transfer, "status", "progress", "totalBytes"))
 	return text(labels, "velero.io/restore-name") == parent.Name && text(labels, "velero.io/restore-uid") == parent.UID &&
 		text(labels, "velero.io/pod-uid") == pod.UID && text(labels, "velero.io/pvc-uid") == claim.UID &&
 		text(spec, "pod", "kind") == "Pod" && text(spec, "pod", "name") == pod.Name &&
@@ -56,6 +89,5 @@ func filesystemRestoredPayload(transfer, restore object, pod, claim benchmarkRes
 		text(spec, "sourceNamespace") == source.Namespace && text(spec, "volume") == source.Volume &&
 		text(spec, "backupStorageLocation") == source.Location && text(spec, "uploaderType") == "kopia" &&
 		absentOrEmptyString(value(spec, "repoIdentifier")) && text(spec, "snapshotID") == source.Snapshot &&
-		sizeOK && size == source.Bytes && size > 0 && size <= source.MaxBytes &&
-		doneOK && totalOK && done == total && done > 0 && done <= source.MaxBytes
+		sizeOK && size == source.Bytes && size > 0 && size <= source.MaxBytes
 }
