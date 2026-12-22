@@ -62,6 +62,7 @@ func TestPreparationUsesServerImage(t *testing.T) {
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(manifest))
 	var fleetRelease []byte
+	var aclScript string
 	for {
 		var resource struct {
 			Kind     string
@@ -82,6 +83,14 @@ func TestPreparationUsesServerImage(t *testing.T) {
 		switch resource.Kind {
 		case "HTTPRoute":
 			t.Fatal("Fleet must stay off the public Gateway during setup")
+		case "ConfigMap":
+			if resource.Metadata.Name == "fleetdm-valkey-acl" {
+				var config struct{ Data map[string]string }
+				if err := document.Decode(&config); err != nil {
+					t.Fatal(err)
+				}
+				aclScript = config.Data["reconcile.sh"]
+			}
 		case "HelmRelease":
 			if resource.Metadata.Name != "fleetdm" || fleetRelease != nil {
 				t.Fatal("expected one Fleet HelmRelease under production infrastructure")
@@ -94,6 +103,9 @@ func TestPreparationUsesServerImage(t *testing.T) {
 	}
 	if fleetRelease == nil {
 		t.Fatal("production infrastructure does not reconcile Fleet")
+	}
+	if aclScript == "" {
+		t.Fatal("production infrastructure is missing the Valkey ACL script")
 	}
 	fleetRelease = bytes.ReplaceAll(fleetRelease, []byte("${domain}"), []byte("example.invalid"))
 	var release struct {
@@ -209,7 +221,7 @@ func TestPreparationUsesServerImage(t *testing.T) {
 			}
 			decoder = yaml.NewDecoder(bytes.NewReader(out))
 			var deployment []byte
-			var persistentMySQL, internalCache bool
+			var persistentMySQL, internalCache, valkeyDeployment bool
 			for {
 				var doc map[string]any
 				if err := decoder.Decode(&doc); err == io.EOF {
@@ -250,6 +262,10 @@ func TestPreparationUsesServerImage(t *testing.T) {
 					spec, _ := doc["spec"].(map[string]any)
 					internalCache = spec["type"] == "ClusterIP"
 				}
+				if doc["kind"] == "Deployment" && metadata["name"] == "fleetdm-valkey" {
+					assertValkeyACLRecovery(t, doc, aclScript)
+					valkeyDeployment = true
+				}
 				if doc["kind"] == "Deployment" && metadata["name"] == "fleet" {
 					if deployment != nil {
 						t.Fatal("multiple Fleet Deployments rendered")
@@ -260,7 +276,7 @@ func TestPreparationUsesServerImage(t *testing.T) {
 					}
 				}
 			}
-			if !persistentMySQL || !internalCache {
+			if !persistentMySQL || !internalCache || !valkeyDeployment {
 				t.Fatal("Fleet needs its Longhorn V2 MySQL volume on baseline workers and an internal Valkey service")
 			}
 			if deployment == nil {
@@ -271,7 +287,15 @@ func TestPreparationUsesServerImage(t *testing.T) {
 					Template struct {
 						Metadata struct{ Labels map[string]string }
 						Spec     struct {
-							Containers     []struct{ Name, Image string }
+							Containers []struct {
+								Name, Image string
+								Env         []struct {
+									Name      string
+									ValueFrom struct {
+										SecretKeyRef struct{ Name, Key string } `yaml:"secretKeyRef"`
+									} `yaml:"valueFrom"`
+								}
+							}
 							InitContainers []struct {
 								Name, Image string
 								Command     []string
@@ -290,10 +314,20 @@ func TestPreparationUsesServerImage(t *testing.T) {
 				}
 			}
 			var server, preparation string
+			var fleetReadsActiveCachePassword bool
 			for _, container := range result.Spec.Template.Spec.Containers {
 				if container.Name == "fleet" {
 					server = container.Image
+					for _, env := range container.Env {
+						if env.Name == "FLEET_REDIS_PASSWORD" {
+							ref := env.ValueFrom.SecretKeyRef
+							fleetReadsActiveCachePassword = ref.Name == "redis" && ref.Key == "redis-password"
+						}
+					}
 				}
+			}
+			if !fleetReadsActiveCachePassword {
+				t.Fatal("Fleet must still receive only the active cache password from its existing Secret")
 			}
 			for _, container := range result.Spec.Template.Spec.InitContainers {
 				if container.Name == "fleet-db-init" {

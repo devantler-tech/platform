@@ -112,6 +112,69 @@ spec:
                             mountPath: /var/run/mysqld
                           - name: tmp
                             mountPath: /tmp
+          - target:
+              kind: Deployment
+              name: fleetdm-valkey
+            patch: |
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: fleetdm-valkey
+                annotations:
+                  configmap.reloader.stakater.com/reload: fleetdm-valkey-acl
+              spec:
+                template:
+                  spec:
+                    automountServiceAccountToken: false
+                    volumes:
+                      - name: acl-scripts
+                        configMap:
+                          name: fleetdm-valkey-acl
+                    initContainers:
+                      - name: fleetdm-valkey-init
+                        command: ["/bin/sh", "/valkey-acl/reconcile.sh"]
+                        args: ["init", "/valkey-users-secret", "/etc/valkey", "/scripts/init.sh"]
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          readOnlyRootFilesystem: true
+                          runAsNonRoot: true
+                          runAsUser: 1000
+                          runAsGroup: 1000
+                          seccompProfile:
+                            type: RuntimeDefault
+                          capabilities:
+                            drop: [ALL]
+                        volumeMounts:
+                          - name: acl-scripts
+                            mountPath: /valkey-acl
+                            readOnly: true
+                    containers:
+                      - name: acl-reloader
+                        image: docker.io/valkey/valkey:9.0.1
+                        command: ["/bin/sh", "/valkey-acl/reconcile.sh"]
+                        args: ["watch", "/valkey-users-secret", "/etc/valkey"]
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          readOnlyRootFilesystem: true
+                          runAsNonRoot: true
+                          capabilities:
+                            drop: [ALL]
+                        resources:
+                          requests:
+                            cpu: 5m
+                            memory: 16Mi
+                          limits:
+                            cpu: 50m
+                            memory: 64Mi
+                        volumeMounts:
+                          - name: acl-scripts
+                            mountPath: /valkey-acl
+                            readOnly: true
+                          - name: valkey-users-secret
+                            mountPath: /valkey-users-secret
+                            readOnly: true
+                          - name: valkey-acl
+                            mountPath: /etc/valkey
   values:
     hostName: fleetdm.${domain}
     replicas: 1
@@ -157,7 +220,8 @@ spec:
     valkey:
       auth:
         enabled: true
-        usersExistingSecret: redis
+        # Fleet still receives just the active password in its existing redis Secret.
+        usersExistingSecret: redis-acl
         aclUsers:
           default:
             permissions: "~* &* +@all"
