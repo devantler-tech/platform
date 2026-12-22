@@ -17,6 +17,10 @@ metadata:
     # Restart on a change to the refreshers, the Envoy configuration or the
     # Anthropic federation's identifiers.
     reloader.stakater.com/auto: "true"
+    # A model call takes 0.5-2.5 s by nature, so the default 500 ms objective kept
+    # an incident open for days. Over 3 days 99.8% finished within 2.5 s, so a real
+    # slowdown still opens one (platform#7944).
+    coroot.com/slo-latency-threshold: 2.5s
 spec:
   replicas: 1
   selector:
