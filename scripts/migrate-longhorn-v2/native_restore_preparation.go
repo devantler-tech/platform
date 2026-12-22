@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -9,6 +10,8 @@ import (
 
 const nativeRestoreUnusedProfile = "unused-stage-144"
 const nativeRestoreRetainedProfile = "retained-stage-144"
+
+var nativeRestorePreparationName = regexp.MustCompile("^longhorn-v2-prepare-(temporary-(?:v1-[12]|v2-1))(?:-(" + longhornmigration.NodeSuffix + "))?$")
 
 // These native identities must be derived by the read-only prepared-journal
 // observer. A caller-supplied receipt alone is not physical layout evidence.
@@ -21,11 +24,11 @@ type nativeRestorePreparationReceipt struct {
 }
 
 func (p nativeRestorePreparationReceipt) selection() string {
-	selection, ok := strings.CutPrefix(p.Journal.Name, "longhorn-v2-prepare-")
-	if !ok || !inventoryTemporarySelection.MatchString(selection) {
+	parts := nativeRestorePreparationName.FindStringSubmatch(p.Journal.Name)
+	if parts == nil || parts[1] == "temporary-v2-1" && parts[2] != "" {
 		return ""
 	}
-	return selection
+	return parts[1]
 }
 
 func (p nativeRestorePreparationReceipt) mapper(target string) (string, error) {
@@ -37,6 +40,11 @@ func (p nativeRestorePreparationReceipt) mapper(target string) (string, error) {
 		!nativeRestoreUID(p.ProviderID) || !nativeRestoreUID(p.MachineUUID) || !nativeRestoreUID(p.LonghornUID) || !nativeRestoreUID(p.DiskUUID) ||
 		p.Activation.Name != longhornmigration.ActivationJournal || p.Activation.Namespace != "longhorn-system" ||
 		!nativeRestoreUID(p.Activation.UID) || !seedSHA256.MatchString(p.ActivationSHA256) {
+		return "", errNativeRestoreEvidence
+	}
+	original := longhornmigration.PreparationJournal(selection, target, false)
+	replacement := longhornmigration.PreparationJournal(selection, target, true)
+	if p.Journal.Name != original && p.Journal.Name != replacement {
 		return "", errNativeRestoreEvidence
 	}
 	profile := nativeRestoreUnusedProfile

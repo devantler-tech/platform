@@ -365,12 +365,25 @@ running container before and after the read. The workflow supplies registry
 read access through memory-backed Docker configuration. Continue after
 `AGENT_MAIL_STAGE_TRANSFER=PASS` confirms the immutable pending record.
 
+Run the protected Rotate Agent Mail Credential workflow after Stalwart has
+staged the replacement and custody has verified the pending record. Supply the
+approved rotation, native account and predecessor, prior custody version,
+temporary public Age recipient, and host receipt key fingerprint. The workflow
+checks the current custody version and confirms the immutable pending record
+matches those inputs before sealing the replacement. Its one-day artifact
+contains the ciphertext and Sigstore bundle. Match the GitHub run ID and signed
+revision to the local approval before installing the handoff. The local
+approval holds the predecessor verifier on the Mac.
+
 The protected promotion runner uses `scripts/promote-agent-mail-custody.sh`
 with its own projected identity and the verifier built from the reviewed
 revision. It checks the signed host receipt against the approved request and
 the exact pending credential. It uses the approved prior version for the
 conditional write and confirms the successor in OpenBao. The active record
-retains the verified receipt for subsequent retirement.
+retains the verified receipt for subsequent retirement. If the dispatch stops
+after OpenBao commits the write, submit the same approval and receipt in a new
+protected dispatch. It confirms the exact successor without creating another
+version.
 
 A protected retirement workflow must hold the production deployment lock while
 using `scripts/read-agent-mail-retirement.sh` to read the current generation.
@@ -558,6 +571,9 @@ Run **Seed Website Mail or Booking Credential** with `seed-portal-stalwart-calen
 after the mail rollout is Ready. The protected workflow moves the staged record
 into OpenBao and removes the staging file after matching the stored record. Run
 the protected Stalwart calendar verification separately before enabling booking.
+Supply the digest of the approved serving Business Site release. The verifier
+checks the serving replicas against that digest before projecting the calendar
+credential and again after appointment cleanup.
 
 ## Recover portal booking enrollment
 
