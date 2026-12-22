@@ -64,14 +64,7 @@ func TestReplayUpdatesOnlyTheManagedCredentialValue(t *testing.T) {
 	if command([]string{"--input-dir", input, "--output-file", output}, &log) != 0 {
 		t.Fatal("complete owned account census was refused")
 	}
-	raw, err := os.ReadFile(output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ops, err := planOperations(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, ops := readMailTestPlan(t, output)
 	want := map[string]string{"existing-admin": strings.Repeat("A", 40), "existing-human": strings.Repeat("B", 40), "existing-agent": strings.Repeat("C", 40)}
 	seen := map[string]bool{}
 	for _, op := range ops {
@@ -110,14 +103,7 @@ func TestFirstAccountCreationCannotOverwriteAConcurrentAccount(t *testing.T) {
 	if command([]string{"--input-dir", input, "--output-file", output}, &log) != 0 {
 		t.Fatal("complete empty account census was refused")
 	}
-	raw, err := os.ReadFile(output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ops, err := planOperations(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, ops := readMailTestPlan(t, output)
 	created := 0
 	wantNames := map[string]string{"administrator": "operator", "maintainer": "maintainer", "agents": "agents"}
 	for _, op := range ops {
@@ -151,14 +137,7 @@ func TestPartialRecoveryCreatesOnlyItsMissingAccount(t *testing.T) {
 	if command([]string{"--input-dir", input, "--output-file", output}, &log) != 0 {
 		t.Fatal("partially recovered account census was refused")
 	}
-	raw, err := os.ReadFile(output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ops, err := planOperations(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, ops := readMailTestPlan(t, output)
 	created, updated := 0, 0
 	for _, op := range ops {
 		if op.Object != "Account" {

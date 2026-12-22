@@ -187,6 +187,23 @@ named_elsewhere() {
             continue
           fi
           ;;
+        "$1/k8s/providers/hetzner/apps/openbao/auth-backend-flux-sops.yaml")
+          if yq -N -o=json -I=0 '.' "${file}" 2>/dev/null |
+            jq -se --arg issuer 'https://oidc.${domain}' '
+              length == 1 and (.[0] | .kind == "AuthBackend" and .apiVersion == "jwt.vault.m.upbound.io/v1alpha1" and
+                .metadata.namespace == "openbao" and .metadata.name == "flux-sops" and
+                .spec.forProvider == {type: "jwt", path: "flux-sops", boundIssuer: $issuer, oidcDiscoveryUrl: $issuer} and
+                ([del(.spec.forProvider) | .. | strings | select(contains($issuer))] | length == 0))' >/dev/null; then continue; fi
+          ;;
+        "$1/k8s/providers/hetzner/infrastructure/controllers/openbao/cilium-network-policy-flux-issuer.yaml")
+          if yq -N -o=json -I=0 '.' "${file}" 2>/dev/null |
+            jq -se --arg issuer 'oidc.${domain}' '
+              length == 1 and (.[0] | .kind == "CiliumNetworkPolicy" and .apiVersion == "cilium.io/v2" and .metadata.namespace == "openbao" and
+                .metadata.name == "allow-flux-sops-issuer-discovery" and .spec == {
+                  endpointSelector: {matchLabels: {"app.kubernetes.io/name": "openbao", "app.kubernetes.io/instance": "openbao"}},
+                  egress: [{toFQDNs: [{matchName: $issuer}], toPorts: [{ports: [{port: "443", protocol: "TCP"}]}]}]
+                } and ([del(.spec.egress) | .. | strings | select(contains($issuer))] | length == 0))' >/dev/null; then continue; fi
+          ;;
         "${broker}/runtime/broker/config-map-gate.yaml") want='ConfigMap github-broker' ;;
         "${broker}/runtime/broker/deployment.yaml") want='Deployment github-broker' ;;
         "${broker}/cilium-network-policy.yaml") want='CiliumNetworkPolicy github-broker' ;;

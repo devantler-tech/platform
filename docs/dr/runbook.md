@@ -390,7 +390,9 @@ is Ready. A rebuild reads
 3. Dispatch **Sync Flux SOPS Key** on `main` with `sync-flux-sops-key`. The cluster
    now holds both keys.
 4. In one PR, replace the old public key with the new one in `.sops.yaml` and in every
-   other file that is not encrypted (`git grep -l` the old public key). Leave the
+   other file that is not encrypted (`git grep -l` the old public key). Update
+   `productionSHA256` in `internal/recipient/production.go` using the SHA-256 digest
+   of the new public recipient without a trailing newline. Leave the
    `sops:` block of each `*.enc.yaml` file alone: `sops updatekeys` rewrites a file's
    recipients and their key envelopes together, and skips a file whose recipients
    already match. Then re-encrypt every encrypted file under `k8s/`, excluding
