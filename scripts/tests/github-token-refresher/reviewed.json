@@ -1084,8 +1084,20 @@
           {
             "apiVersion": "postgresql.cnpg.io/v1",
             "kind": "Cluster",
+            "name": "business-site-portal-db",
+            "namespace": "business-site"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
             "name": "coroot-db",
             "namespace": "observability"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "customer-identity-db",
+            "namespace": "customer-identity"
           },
           {
             "apiVersion": "postgresql.cnpg.io/v1",
@@ -1096,8 +1108,20 @@
           {
             "apiVersion": "postgresql.cnpg.io/v1",
             "kind": "Cluster",
+            "name": "portal-preview-db",
+            "namespace": "business-site-dev"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
             "name": "substrate-db",
             "namespace": "ate-system"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "testkube-db",
+            "namespace": "testkube"
           },
           {
             "apiVersion": "postgresql.cnpg.io/v1",

@@ -25,14 +25,7 @@ func TestSelectedRuntimeEmitsItsNativeSchema(t *testing.T) {
 			if command([]string{"--input-dir", input, "--output-file", output}, &log) != 0 {
 				t.Fatalf("reviewed runtime schema refused: %s", &log)
 			}
-			raw, err := os.ReadFile(output)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ops, err := planOperations(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
+			_, ops := readMailTestPlan(t, output)
 			domainFlag, listenerFlag, appFlag, interval, aliasFlag := "isEnabled", "tlsImplicit", "enabled", "autoUpdateFrequency", "enabled"
 			if version != "0.16.27" {
 				domainFlag, listenerFlag, appFlag, interval, aliasFlag = "enable", "implicitTls", "enable", "autoUpdateInterval", "enable"

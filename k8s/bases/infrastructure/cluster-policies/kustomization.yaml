@@ -63,7 +63,6 @@ resources:
   - flux/enforce-flux-best-practices.yaml
   - flux/helm-release-enable-tests.yaml
   - flux/helm-release-install-crds.yaml
-  - flux/helm-release-remediation-retries.yaml
   # Adopted from upstream kyverno/policies (Apache-2.0) and owned here since
   # platform#4257: the upstream paths stopped resolving, so the nightly sync was
   # retired. The upstream files are kept verbatim; the platform changes stay in

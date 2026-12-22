@@ -455,11 +455,14 @@ settings, `devantler-tech-provider-stalwart` (monorepo#5328). It signs in with
 this check's read-only key and observes the settings in
 `k8s/bases/infrastructure/stalwart/settings`: each `Setting` there reports in its
 status whether the server differs from the declared value. It writes none of
-them, so the setup still sets them. This check stays the authority on drift: a
-`Setting` compares only the fields its declaration names, so it does not report
-a branch added to an expression on the server (provider-stalwart#12), and it
-covers none of the other settings. To run the check now, and follow it to its
-one line:
+them, so the setup still sets them. This check stays the authority on drift. The
+`Setting`s cover the server's single settings objects, except the recipient
+rules, the sign-in directory and the few properties their files name as left
+out, because those depend on private inputs or on IDs the server assigns. They
+cover none of the lists, such as listeners, routes and accounts, and do not yet
+report an extra entry in a set, such as another trusted proxy address
+(devantler-tech/provider-stalwart#15). To run the check now, and follow it to
+its one line:
 
 ```sh
 job="private-mail-drift-check-$(date +%s)"

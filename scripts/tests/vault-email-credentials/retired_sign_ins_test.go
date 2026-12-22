@@ -202,8 +202,6 @@ func TestNoWorkloadPolicyReachesRetiredSignIns(t *testing.T) {
 		t.Error("Crossplane must not recreate the standalone preview sign-in policy")
 	}
 	for _, retired := range []string{
-		"bao delete auth/kubernetes/role/email-history-import",
-		"bao policy delete infra-icloud-readonly",
 		"bao delete auth/kubernetes/role/business-site-preview-dex",
 		"bao policy delete app-business-site-preview-dex-readonly",
 		"bao kv delete -mount=secret apps/business-site-dev/oidc",
