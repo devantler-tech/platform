@@ -138,6 +138,8 @@ fi
 
 "${kube[@]}" -n "$namespace" rollout status statefulset/private-mail --timeout=6m
 if [[ $phase == seed ]]; then
+  # The container shell expands its own recovery credential.
+  # shellcheck disable=SC2016
   "${kube[@]}" -n "$namespace" exec -i private-mail-0 -c private-mail -- /bin/sh -euc '
     cat >/tmp/stage-fixture.jsonl
     export HOME=/tmp STALWART_URL=http://127.0.0.1:8080 STALWART_USER=bootstrap
