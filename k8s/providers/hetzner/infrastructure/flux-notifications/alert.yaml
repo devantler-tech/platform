@@ -269,10 +269,6 @@ spec:
     - kind: OCIRepository
       name: "*"
       namespace: longhorn-system
-    # Temporary: the offboarding test project (#7926). Remove it with the project.
-    - kind: OCIRepository
-      name: "*"
-      namespace: offboarding-test
     - kind: OCIRepository
       name: "*"
       namespace: testkube

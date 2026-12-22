@@ -536,8 +536,7 @@ gh run view "$run_id" --repo devantler-tech/platform --log |
 # leaves alone. Wedding no longer uses this credential.
 consumers=(velero/velero-r2-credentials umami/umami-db-backup-r2
   observability/coroot-db-backup-r2 business-site/business-site-portal-db-backup-r2
-  customer-identity/customer-identity-db-backup-r2
-  offboarding-test/offboarding-test-backup-r2) # the last one leaves with the test project (#7926)
+  customer-identity/customer-identity-db-backup-r2)
 sync_state() { # <namespace> <resource> <name>: "<hash> <Ready>"
   kubectl -n "$1" get "$2" "$3" \
     -o jsonpath='{.status.syncedResourceVersion} {.status.conditions[?(@.type=="Ready")].status}'
