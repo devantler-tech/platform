@@ -88,7 +88,13 @@ journal past 51. The journal still reads up to 64, the bound before routes had
 their own share, so an older journal stays readable; no observation adds work
 while the journal holds 64. The journal is also bounded at 128 KiB, write
 attempts at 32 per UTC day across all routes, eight per route and six per
-operation, and uncertainty at seven days. Confirmed operation receipts are
+operation, and uncertainty at seven days. One of the 32 is held each day for
+every route that has not attempted a write yet, and repeats share the rest. So
+several flapping routes cannot stop a route that first fires later that day.
+What does not fit waits for the next UTC day in order, and the run keeps failing
+with exit 3 until then, so the heartbeat still shows the backlog.
+
+Confirmed operation receipts are
 retained for a rolling eight days, which touch nine UTC days of the write
 budget, so the journal keeps up to 305 receipts: nine days of 32 writes, plus
 one earlier write per route. A full share or outbox refuses that route's
