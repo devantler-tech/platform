@@ -470,10 +470,10 @@ flux_selector_may_match() {
 flux_field_path_is_protected() {
   local field_path="${1//\//.}"
   case "$field_path" in
-  spec | spec.patches | spec.patches.* | spec.commonMetadata | spec.commonMetadata.* | sops | sops.*)
-    return 0
-    ;;
-  *) return 1 ;;
+    spec | spec.patches | spec.patches.* | spec.commonMetadata | spec.commonMetadata.* | sops | sops.*)
+      return 0
+      ;;
+    *) return 1 ;;
   esac
 }
 
@@ -688,7 +688,7 @@ walk_kustomization() {
     # protected object, and ordinary manifest validation owns that malformed-build diagnostic.
     [ -n "$child_kustomization" ] || continue
     kustomization_consumes_protected "$child_kustomization" "$ancestry" && return 0
-  done < <(BUILD_FILE="$kustomization_file" awk -F '\t' '$1 == ENVIRON["BUILD_FILE"] { print $2 }' \
+  done < <(BUILD_FILE="$kustomization_file" awk -F '\t' '$1 == ENVIRON["BUILD_FILE"] { print substr($0, length($1) + 2) }' \
     "$KUSTOMIZATION_ENTRIES")
   return 1
 }
@@ -1224,8 +1224,8 @@ for relative_path in "${RGD_PATHS[@]}"; do
 
   count="$(yq -r '.spec.resources | length' "$source_file")"
   case "$count" in
-  '' | *[!0-9]*) fail "could not count templates in $source_file" ;;
-  0) fail "RGD contains no templates: $source_file" ;;
+    '' | *[!0-9]*) fail "could not count templates in $source_file" ;;
+    0) fail "RGD contains no templates: $source_file" ;;
   esac
 
   resource_count=0
@@ -1300,13 +1300,13 @@ jq -r '
 while IFS=$'\t' read -r finding_target finding_id finding_severity \
   finding_start_line finding_end_line; do
   case "$finding_target" in
-  /* | ../* | */../*) fail "Trivy returned an unsafe finding target: $finding_target" ;;
+    /* | ../* | */../*) fail "Trivy returned an unsafe finding target: $finding_target" ;;
   esac
   case "$finding_start_line" in
-  '' | *[!0-9]*) fail "Trivy finding $finding_id on $finding_target has no source range" ;;
+    '' | *[!0-9]*) fail "Trivy finding $finding_id on $finding_target has no source range" ;;
   esac
   case "$finding_end_line" in
-  '' | *[!0-9]*) fail "Trivy finding $finding_id on $finding_target has no source range" ;;
+    '' | *[!0-9]*) fail "Trivy finding $finding_id on $finding_target has no source range" ;;
   esac
   [ "$finding_start_line" -le "$finding_end_line" ] || fail \
     "Trivy finding $finding_id on $finding_target has an inverted source range"
