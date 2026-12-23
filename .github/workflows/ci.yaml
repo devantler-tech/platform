@@ -7,6 +7,12 @@ name: CI
 
 permissions: {}
 
+env:
+  # With | instead of a comma, Go also turns to the module's own repository when the proxy does not
+  # answer. One dropped download otherwise takes a change out of the merge queue. go.sum still
+  # decides which content is accepted.
+  GOPROXY: "https://proxy.golang.org|direct"
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
