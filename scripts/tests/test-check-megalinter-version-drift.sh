@@ -57,7 +57,7 @@ expect() {
     failures=$((failures + 1))
     return
   fi
-  if [ -n "$want_msg" ] && ! printf '%s' "$out" | grep -qF "$want_msg"; then
+  if [ -n "$want_msg" ] && ! grep -qF "$want_msg" <<<"$out"; then
     printf 'FAIL: %s — exit %d correct but message lacked %q\n%s\n' "$desc" "$rc" "$want_msg" "$out" >&2
     failures=$((failures + 1))
     return
@@ -138,7 +138,7 @@ out="$(DRIFT_REPO_ROOT="$scratch/fakerepo" PATH="$scratch/bin:$PATH" "$script" 2
 if [ "$rc" -ne 2 ]; then
   printf 'FAIL: in-repo managed workflow — expected exit 2, got %d\n%s\n' "$rc" "$out" >&2
   failures=$((failures + 1))
-elif ! printf '%s' "$out" | grep -qF 'no longer'; then
+elif ! grep -qF 'no longer' <<<"$out"; then
   printf 'FAIL: in-repo managed workflow — exit 2 but message did not explain provenance\n%s\n' \
     "$out" >&2
   failures=$((failures + 1))
@@ -151,7 +151,7 @@ fi
 # the assertion above would pass just as well if the guard refused for some unrelated reason.
 rm "$scratch/fakerepo/.github/workflows/validate-go-project.yaml"
 out="$(DRIFT_REPO_ROOT="$scratch/fakerepo" PATH="$scratch/bin:$PATH" "$script" 2>&1)" && rc=0 || rc=$?
-if printf '%s' "$out" | grep -qF 'no longer'; then
+if grep -qF 'no longer' <<<"$out"; then
   printf 'FAIL: provenance refusal fired with no in-repo workflow present\n%s\n' "$out" >&2
   failures=$((failures + 1))
 else
@@ -259,7 +259,7 @@ if [ "$rc" -ne 2 ]; then
   printf 'FAIL: tainted-only candidate — expected exit 2, got %d (its log was trusted)\n%s\n' \
     "$rc" "$out" >&2
   failures=$((failures + 1))
-elif ! printf '%s' "$out" | grep -qF 'CANNOT VERIFY'; then
+elif ! grep -qF 'CANNOT VERIFY' <<<"$out"; then
   printf 'FAIL: tainted-only candidate — exit 2 but not a fail-closed refusal\n%s\n' "$out" >&2
   failures=$((failures + 1))
 else
@@ -414,7 +414,7 @@ if [ "$rc" -eq 1 ]; then
 elif [ "$rc" -ne 2 ]; then
   printf 'FAIL: stale evidence — expected exit 2, got %d\n%s\n' "$rc" "$out" >&2
   failures=$((failures + 1))
-elif ! printf '%s' "$out" | grep -qF 'evidence cutoff'; then
+elif ! grep -qF 'evidence cutoff' <<<"$out"; then
   printf 'FAIL: stale evidence — exit 2 but the refusal does not name the cutoff\n%s\n' "$out" >&2
   failures=$((failures + 1))
 else
@@ -448,7 +448,7 @@ run_live
 if [ "$rc" -ne 2 ]; then
   printf 'FAIL: mixed refusals — expected exit 2, got %d\n%s\n' "$rc" "$out" >&2
   failures=$((failures + 1))
-elif printf '%s' "$out" | grep -qF 'predates the'; then
+elif grep -qF 'predates the' <<<"$out"; then
   printf 'FAIL: mixed refusals — blamed the cutoff, but a fresh candidate was refused for provenance\n%s\n' \
     "$out" >&2
   failures=$((failures + 1))
@@ -465,7 +465,7 @@ run_live
 if [ "$rc" -ne 2 ]; then
   printf 'FAIL: control — stale-only candidate should still refuse, got %d\n%s\n' "$rc" "$out" >&2
   failures=$((failures + 1))
-elif ! printf '%s' "$out" | grep -qF 'predates the'; then
+elif ! grep -qF 'predates the' <<<"$out"; then
   printf 'FAIL: control — stale-only candidate no longer names the cutoff as the reason\n%s\n' \
     "$out" >&2
   failures=$((failures + 1))

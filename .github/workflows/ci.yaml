@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -131,6 +133,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -201,6 +205,8 @@ jobs:
       # on pull requests. The deploy job publishes unless this is an explicit
       # "false" (#5077).
       production: ${{ steps.production-inputs.outputs.production }}
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1002,6 +1008,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # checkout repository
+    # With | instead of a comma, Go also turns to the module's own repository when the proxy does not
+    # answer. One dropped download otherwise takes a change out of the merge queue. Checksums still
+    # decide which content is accepted. The other jobs that set this do so for the same reason.
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1564,6 +1575,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1680,6 +1693,8 @@ jobs:
     permissions:
       contents: read # checkout repository
       packages: read # read the manifests artifact's signature from GHCR
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1846,6 +1861,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1946,6 +1963,8 @@ jobs:
         suite: [fixtures, tenant, services, placement, storage, observability]
     permissions:
       contents: read
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2182,6 +2201,8 @@ jobs:
     permissions:
       contents: read # checkout repository
       security-events: write # upload the Kubescape SARIF to Code Scanning
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -3707,6 +3728,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -3954,6 +3977,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -4061,6 +4086,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -4176,6 +4203,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -4481,6 +4510,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
