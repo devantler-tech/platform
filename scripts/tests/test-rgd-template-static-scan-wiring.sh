@@ -13,6 +13,15 @@ readonly SETUP_TRIVY="aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c
 readonly BEHAVIORAL_RUN=$'shellcheck scripts/scan-rgd-templates.sh scripts/tests/test-rgd-template-static-scan.sh\nbash scripts/tests/test-rgd-template-static-scan.sh\n'
 readonly WIRING_RUN=$'shellcheck scripts/tests/test-rgd-template-static-scan-wiring.sh\nbash scripts/tests/test-rgd-template-static-scan-wiring.sh\n'
 readonly YAML_PARSER_INSTALL='bash .github/scripts/setup-yq.sh'
+# The heal job takes its scripts from main, so it keeps this install until setup-yq.sh is there.
+HEAL_YAML_PARSER_INSTALL="$(
+  cat <<'EOF'
+go install github.com/mikefarah/yq/v4@v4.54.1
+printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+PATH="$GOBIN:$PATH" yq --version
+EOF
+)"
+readonly HEAL_YAML_PARSER_INSTALL
 
 fail() {
   echo "FAIL: $*" >&2
@@ -67,13 +76,13 @@ check_scanner_go "$dr_workflow_json" rebuild go.mod DR
 # An ambient runner parser may assign different coordinates to identical YAML. Every route must
 # install and select the reviewed parser in this job, after Go setup and before the actual scan.
 check_scanner_parser() {
-  local workflow="$1" job="$2" label="$3"
+  local workflow="$1" job="$2" label="$3" install="${4:-$YAML_PARSER_INSTALL}"
   jq -e --arg job "$job" --arg behavior_run "$BEHAVIORAL_RUN" \
-    --arg install "$YAML_PARSER_INSTALL" '
+    --arg install "$install" '
     .jobs[$job].steps as $steps
     | [$steps | to_entries[] | select(.value.run == $behavior_run) | .key] as $scans
     | [$steps | to_entries[] | select(
-        .value.run == $install
+        ((.value.run // "") | rtrimstr("\n")) == $install
         and (.value | has("if") | not)
         and (.value["continue-on-error"] // false) == false
       ) | .key] as $parsers
@@ -87,7 +96,7 @@ check_scanner_parser() {
 }
 check_scanner_parser "$ci_workflow_json" validate-rgd-templates PR
 check_scanner_parser "$ci_workflow_json" validate-rgd-templates-merge-group merge-group
-check_scanner_parser "$ci_workflow_json" heal-prod-on-failure heal
+check_scanner_parser "$ci_workflow_json" heal-prod-on-failure heal "$HEAL_YAML_PARSER_INSTALL"
 check_scanner_parser "$main_workflow_json" validate-rgd-templates main
 check_scanner_parser "$cd_workflow_json" validate-rgd-templates CD
 check_scanner_parser "$dr_workflow_json" rebuild DR
@@ -324,12 +333,12 @@ if [ "${RGD_WIRING_SKIP_ABLATIONS:-false}" != "true" ]; then
 
     parser_ablation_index=0
     for mutation in \
-      'del(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | contains("setup-yq.sh")))' \
-      '.jobs[strenv(GO_JOB)].steps |= (map(select(((.run // "") | contains("setup-yq.sh")) | not)) + map(select((.run // "") | contains("setup-yq.sh"))))' \
-      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | contains("setup-yq.sh"))).if = false' \
-      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | contains("setup-yq.sh"))).continue-on-error = true' \
-      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | contains("setup-yq.sh"))).run = "go install github.com/mikefarah/yq/v4@latest # setup-yq.sh"' \
-      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | contains("setup-yq.sh"))).run += " || true"'; do
+      'del(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | test("setup-yq\\.sh|mikefarah/yq")))' \
+      '.jobs[strenv(GO_JOB)].steps |= (map(select(((.run // "") | test("setup-yq\\.sh|mikefarah/yq")) | not)) + map(select((.run // "") | test("setup-yq\\.sh|mikefarah/yq"))))' \
+      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | test("setup-yq\\.sh|mikefarah/yq"))).if = false' \
+      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | test("setup-yq\\.sh|mikefarah/yq"))).continue-on-error = true' \
+      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | test("setup-yq\\.sh|mikefarah/yq"))).run = "go install github.com/mikefarah/yq/v4@latest # setup-yq.sh"' \
+      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | test("setup-yq\\.sh|mikefarah/yq"))).run += " || true"'; do
       parser_ablation_index=$((parser_ablation_index + 1))
       parser_fixture="${ablation_work}/parser-${workflow_kind}-${go_job}-${parser_ablation_index}.yaml"
       cp "$go_workflow" "$parser_fixture"
