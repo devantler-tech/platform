@@ -54,12 +54,7 @@
           ],
           "maxSessionDuration": 3600
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -88,12 +83,7 @@
           ],
           "maxSessionDuration": 3600
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -112,18 +102,10 @@
       },
       "rules": [
         {
-          "apiGroups": [
-            ""
-          ],
-          "resourceNames": [
-            "brokered-github-credentials"
-          ],
-          "resources": [
-            "secrets"
-          ],
-          "verbs": [
-            "patch"
-          ]
+          "apiGroups": [""],
+          "resourceNames": ["brokered-github-credentials"],
+          "resources": ["secrets"],
+          "verbs": ["patch"]
         }
       ]
     },
@@ -152,11 +134,7 @@
     },
     {
       "apiVersion": "v1",
-      "data": [
-        "alive.sh",
-        "fresh.sh",
-        "refresh.sh"
-      ],
+      "data": ["alive.sh", "fresh.sh", "refresh.sh"],
       "kind": "ConfigMap",
       "metadata": {
         "annotations": {
@@ -168,11 +146,7 @@
     },
     {
       "apiVersion": "v1",
-      "data": [
-        "alive.sh",
-        "fresh.sh",
-        "refresh.sh"
-      ],
+      "data": ["alive.sh", "fresh.sh", "refresh.sh"],
       "kind": "ConfigMap",
       "metadata": {
         "annotations": {
@@ -307,9 +281,7 @@
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
                   "capabilities": {
-                    "drop": [
-                      "ALL"
-                    ]
+                    "drop": ["ALL"]
                   },
                   "readOnlyRootFilesystem": true,
                   "runAsNonRoot": true
@@ -513,9 +485,7 @@
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
                   "capabilities": {
-                    "drop": [
-                      "ALL"
-                    ]
+                    "drop": ["ALL"]
                   },
                   "readOnlyRootFilesystem": true,
                   "runAsNonRoot": true
@@ -627,27 +597,17 @@
         "matchConstraints": {
           "resourceRules": [
             {
-              "apiGroups": [
-                "iam.aws.m.upbound.io"
-              ],
-              "apiVersions": [
-                "*"
-              ],
-              "operations": [
-                "CREATE",
-                "UPDATE",
-                "DELETE"
-              ],
-              "resources": [
-                "openidconnectproviders"
-              ],
+              "apiGroups": ["iam.aws.m.upbound.io"],
+              "apiVersions": ["*"],
+              "operations": ["CREATE", "UPDATE", "DELETE"],
+              "resources": ["openidconnectproviders"],
               "scope": "Namespaced"
             }
           ]
         },
         "validations": [
           {
-            "expression": "![object, oldObject].exists(provider, provider != null \u0026\u0026 (\n\n  provider.metadata.name in ['platform-workload-identity', 'platform-workload-identity-readback'] ||\n  provider.spec.?providerConfigRef.?name.orValue('') == 'iam-workload-identity-canary' ||\n  [provider.spec.?forProvider.?url.orValue(''), provider.spec.?initProvider.?url.orValue('')]\n    .exists(url, url.matches('(?i)^https?://([^/@?#]*@)?' + variables.issuerPattern)) ||\n  provider.metadata.?annotations[?'crossplane.io/external-name'].orValue('').matches(\n    '(?i)^arn:[^:]+:iam::[0-9]{12}:oidc-provider/' + variables.issuerPattern)\n))",
+            "expression": "![object, oldObject].exists(provider, provider != null && (\n\n  provider.metadata.name in ['platform-workload-identity', 'platform-workload-identity-readback'] ||\n  provider.spec.?providerConfigRef.?name.orValue('') == 'iam-workload-identity-canary' ||\n  [provider.spec.?forProvider.?url.orValue(''), provider.spec.?initProvider.?url.orValue('')]\n    .exists(url, url.matches('(?i)^https?://([^/@?#]*@)?' + variables.issuerPattern)) ||\n  provider.metadata.?annotations[?'crossplane.io/external-name'].orValue('').matches(\n    '(?i)^arn:[^:]+:iam::[0-9]{12}:oidc-provider/' + variables.issuerPattern)\n))",
             "message": "Only Platform may manage its AWS workload identity issuer and readback."
           }
         ],
@@ -680,17 +640,9 @@
         "matchConstraints": {
           "resourceRules": [
             {
-              "apiGroups": [
-                "sesv2.aws.m.upbound.io"
-              ],
-              "apiVersions": [
-                "*"
-              ],
-              "operations": [
-                "CREATE",
-                "UPDATE",
-                "DELETE"
-              ],
+              "apiGroups": ["sesv2.aws.m.upbound.io"],
+              "apiVersions": ["*"],
+              "operations": ["CREATE", "UPDATE", "DELETE"],
               "resources": [
                 "emailidentities",
                 "emailidentitymailfromattributes"
@@ -701,7 +653,7 @@
         },
         "validations": [
           {
-            "expression": "![object, oldObject].exists(resource, resource != null \u0026\u0026 (\n\n  resource.metadata.name == 'platform-ses-identity-readback' ||\n  resource.spec.?providerConfigRef.?name.orValue('') == 'ses-workload-identity-canary'\n))",
+            "expression": "![object, oldObject].exists(resource, resource != null && (\n\n  resource.metadata.name == 'platform-ses-identity-readback' ||\n  resource.spec.?providerConfigRef.?name.orValue('') == 'ses-workload-identity-canary'\n))",
             "message": "Only Platform may manage the SES workload identity readback."
           }
         ]
@@ -715,9 +667,7 @@
       },
       "spec": {
         "policyName": "restrict-aws-workload-identity-issuer",
-        "validationActions": [
-          "Deny"
-        ]
+        "validationActions": ["Deny"]
       }
     },
     {
@@ -728,9 +678,7 @@
       },
       "spec": {
         "policyName": "restrict-ses-workload-identity-readback",
-        "validationActions": [
-          "Deny"
-        ]
+        "validationActions": ["Deny"]
       }
     },
     {
@@ -804,9 +752,7 @@
             ]
           },
           {
-            "toEntities": [
-              "kube-apiserver"
-            ],
+            "toEntities": ["kube-apiserver"],
             "toPorts": [
               {
                 "ports": [
@@ -895,9 +841,7 @@
             ]
           },
           {
-            "toEntities": [
-              "kube-apiserver"
-            ],
+            "toEntities": ["kube-apiserver"],
             "toPorts": [
               {
                 "ports": [
@@ -1051,9 +995,7 @@
         },
         "ingress": [
           {
-            "fromEntities": [
-              "ingress"
-            ],
+            "fromEntities": ["ingress"],
             "toPorts": [
               {
                 "ports": [
@@ -1309,62 +1251,43 @@
         "driftDetection": {
           "ignore": [
             {
-              "paths": [
-                "/spec/replicas",
-                "/spec/template",
-                "/metadata/labels"
-              ],
+              "paths": ["/spec/replicas", "/spec/template", "/metadata/labels"],
               "target": {
                 "kind": "Deployment"
               }
             },
             {
-              "paths": [
-                "/spec/replicas",
-                "/spec/template",
-                "/metadata/labels"
-              ],
+              "paths": ["/spec/replicas", "/spec/template", "/metadata/labels"],
               "target": {
                 "kind": "StatefulSet"
               }
             },
             {
-              "paths": [
-                "/spec/template",
-                "/metadata/labels"
-              ],
+              "paths": ["/spec/template", "/metadata/labels"],
               "target": {
                 "kind": "DaemonSet"
               }
             },
             {
-              "paths": [
-                "/webhooks"
-              ],
+              "paths": ["/webhooks"],
               "target": {
                 "kind": "ValidatingWebhookConfiguration"
               }
             },
             {
-              "paths": [
-                "/webhooks"
-              ],
+              "paths": ["/webhooks"],
               "target": {
                 "kind": "MutatingWebhookConfiguration"
               }
             },
             {
-              "paths": [
-                "/spec/caBundle"
-              ],
+              "paths": ["/spec/caBundle"],
               "target": {
                 "kind": "APIService"
               }
             },
             {
-              "paths": [
-                "/spec/conversion/webhook/clientConfig/caBundle"
-              ],
+              "paths": ["/spec/conversion/webhook/clientConfig/caBundle"],
               "target": {
                 "kind": "CustomResourceDefinition"
               }
@@ -1450,17 +1373,10 @@
       },
       "spec": {
         "forProvider": {
-          "clientIdList": [
-            "sts.amazonaws.com"
-          ],
+          "clientIdList": ["sts.amazonaws.com"],
           "url": "https://oidc.platform.devantler.tech"
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -1479,14 +1395,10 @@
       },
       "spec": {
         "forProvider": {
-          "clientIdList": [
-            "sts.amazonaws.com"
-          ],
+          "clientIdList": ["sts.amazonaws.com"],
           "url": "https://oidc.platform.devantler.tech"
         },
-        "managementPolicies": [
-          "Observe"
-        ],
+        "managementPolicies": ["Observe"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "iam-workload-identity-canary"
@@ -1506,24 +1418,13 @@
       "spec": {
         "forProvider": {
           "backend": "kubernetes",
-          "boundServiceAccountNames": [
-            "github-broker"
-          ],
-          "boundServiceAccountNamespaces": [
-            "github-broker"
-          ],
+          "boundServiceAccountNames": ["github-broker"],
+          "boundServiceAccountNamespaces": ["github-broker"],
           "roleName": "github-broker",
-          "tokenPolicies": [
-            "infra-github-broker"
-          ],
+          "tokenPolicies": ["infra-github-broker"],
           "tokenTtl": 3600
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -1543,26 +1444,15 @@
       "spec": {
         "forProvider": {
           "backend": "kubernetes",
-          "boundServiceAccountNames": [
-            "openbao-replacement-observer"
-          ],
-          "boundServiceAccountNamespaces": [
-            "openbao"
-          ],
+          "boundServiceAccountNames": ["openbao-replacement-observer"],
+          "boundServiceAccountNamespaces": ["openbao"],
           "roleName": "openbao-replacement-observer",
           "tokenMaxTtl": 300,
           "tokenNoDefaultPolicy": true,
-          "tokenPolicies": [
-            "openbao-replacement-observer"
-          ],
+          "tokenPolicies": ["openbao-replacement-observer"],
           "tokenTtl": 300
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -1583,9 +1473,7 @@
         "forProvider": {
           "region": "eu-central-1"
         },
-        "managementPolicies": [
-          "Observe"
-        ],
+        "managementPolicies": ["Observe"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "ses-workload-identity-canary"
@@ -1606,9 +1494,7 @@
         "forProvider": {
           "region": "eu-central-1"
         },
-        "managementPolicies": [
-          "Observe"
-        ],
+        "managementPolicies": ["Observe"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "ses-workload-identity-canary"
@@ -1630,12 +1516,7 @@
           "name": "infra-github-broker",
           "policy": "path \"secret/data/infrastructure/github/apps/botantler-1\" {\n  capabilities = [\"read\"]\n}\npath \"secret/data/infrastructure/github/apps/botantler-2\" {\n  capabilities = [\"read\"]\n}\n"
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -1657,12 +1538,7 @@
           "name": "openbao-replacement-observer",
           "policy": "path \"sys/storage/raft/configuration\" {\n  capabilities = [\"read\"]\n}\npath \"auth/token/revoke-self\" {\n  capabilities = [\"update\"]\n}\n"
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -1680,18 +1556,10 @@
       },
       "rules": [
         {
-          "apiGroups": [
-            ""
-          ],
-          "resourceNames": [
-            "brokered-github-token"
-          ],
-          "resources": [
-            "secrets"
-          ],
-          "verbs": [
-            "patch"
-          ]
+          "apiGroups": [""],
+          "resourceNames": ["brokered-github-token"],
+          "resources": ["secrets"],
+          "verbs": ["patch"]
         }
       ]
     },
@@ -1741,18 +1609,10 @@
       },
       "rules": [
         {
-          "apiGroups": [
-            ""
-          ],
-          "resourceNames": [
-            "brokered-github-credentials"
-          ],
-          "resources": [
-            "secrets"
-          ],
-          "verbs": [
-            "patch"
-          ]
+          "apiGroups": [""],
+          "resourceNames": ["brokered-github-credentials"],
+          "resources": ["secrets"],
+          "verbs": ["patch"]
         }
       ]
     },
@@ -1880,12 +1740,12 @@
         "healthCheckExprs": [
           {
             "apiVersion": "pkg.crossplane.io/v1",
-            "current": "has(status.conditions) \u0026\u0026 status.conditions.exists(c, c.type == 'Healthy' \u0026\u0026 c.status == 'True')",
+            "current": "has(status.conditions) && status.conditions.exists(c, c.type == 'Healthy' && c.status == 'True')",
             "kind": "Provider"
           },
           {
             "apiVersion": "postgresql.cnpg.io/v1",
-            "current": "has(status.conditions) \u0026\u0026 status.conditions.exists(c, c.type == 'Ready' \u0026\u0026 c.status == 'True') \u0026\u0026 has(status.readyInstances) \u0026\u0026 status.readyInstances \u003e= spec.instances \u0026\u0026 (!((has(spec.plugins) \u0026\u0026 spec.plugins.exists(p,\n\n      (!has(p.enabled) || p.enabled) \u0026\u0026 has(p.isWALArchiver) \u0026\u0026 p.isWALArchiver)) ||\n   (has(spec.backup) \u0026\u0026 has(spec.backup.barmanObjectStore))) ||\n status.conditions.exists(c, c.type == 'ContinuousArchiving' \u0026\u0026 c.status == 'True'))",
+            "current": "has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True') && has(status.readyInstances) && status.readyInstances >= spec.instances && (!((has(spec.plugins) && spec.plugins.exists(p,\n\n      (!has(p.enabled) || p.enabled) && has(p.isWALArchiver) && p.isWALArchiver)) ||\n   (has(spec.backup) && has(spec.backup.barmanObjectStore))) ||\n status.conditions.exists(c, c.type == 'ContinuousArchiving' && c.status == 'True'))",
             "kind": "Cluster"
           }
         ],
