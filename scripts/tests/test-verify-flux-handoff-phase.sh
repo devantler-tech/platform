@@ -90,8 +90,8 @@ done
 deploy_handoff() (
   cd "${work}"
   export VERIFY_AGENT_HANDOFF=false VERIFY_TENANT_HANDOFF=false VERIFY_TESTKUBE_HANDOFF=true
-  export REQUIRE_OVERLAP=false GITHUB_OUTPUT="${work}/outputs"
-  timeout 8s bash -euo pipefail ./deploy-handoff.sh
+  export REQUIRE_OVERLAP=false
+  GITHUB_OUTPUT="${work}/outputs" timeout 8s bash -euo pipefail ./deploy-handoff.sh
 )
 
 deploy_handoff
