@@ -1,0 +1,17 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-explicit-dns-records-tenant-ownership-name
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-explicit-dns-records.yaml
+resources:
+  - resources.yaml
+variables: ../restrict-explicit-dns-records-create/values.yaml
+results:
+  # A mark on a record that is not approved is refused, beside an approved one.
+  - policy: restrict-explicit-dns-records
+    resources:
+      - ascoachingogvaner/ownership
+    kind: DNSEndpoint
+    result: fail

@@ -211,6 +211,24 @@ spec:
             "targets": dyn(["10 20 443 dav.simply.com."])
           }
         ]
+    # The ownership records external-dns needs before it takes over
+    # ascoachingogvaner.dk's existing mail, calendar and contacts records. The
+    # tenant declares them once, in an `ownership` DNSEndpoint, and removes it
+    # again: external-dns then keeps the records and never deletes them. Only
+    # records declared above are named. A mark on any other record would let
+    # external-dns delete that record.
+    - name: ascoachingogvanerOwnershipNames
+      expression: >-
+        [
+          "_externaldns-mx.ascoachingogvaner.dk",
+          "_externaldns-txt.ascoachingogvaner.dk",
+          "_externaldns-cname._dmarc.ascoachingogvaner.dk",
+          "_externaldns-cname.simplycom1._domainkey.ascoachingogvaner.dk",
+          "_externaldns-cname.simplycom2._domainkey.ascoachingogvaner.dk",
+          "_externaldns-srv._autodiscover._tcp.ascoachingogvaner.dk",
+          "_externaldns-srv._caldavs._tcp.ascoachingogvaner.dk",
+          "_externaldns-srv._carddavs._tcp.ascoachingogvaner.dk"
+        ]
     # The devantler.tech zone's own records that no product owns: the mail
     # domain's DMARC, KSail's documentation and the domain-ownership proofs.
     # devantler-tech/cloudflare declares them in one DNSEndpoint, `zone`, in
@@ -291,6 +309,17 @@ spec:
         (object.metadata.namespace == 'ascoachingogvaner' &&
          object.metadata.name == 'calendar' &&
          object.?spec.?endpoints.orValue([]) == variables.ascoachingogvanerCalendarEndpoints) ||
+        (object.metadata.namespace == 'ascoachingogvaner' &&
+         object.metadata.name == 'ownership' &&
+         object.?spec.?endpoints.orValue([]).size() > 0 &&
+         object.?spec.?endpoints.orValue([]).all(e,
+           e.?dnsName.orValue('') in variables.ascoachingogvanerOwnershipNames &&
+           e == {
+             "dnsName": dyn(e.?dnsName.orValue('')),
+             "recordType": dyn("TXT"),
+             "recordTTL": dyn(3600),
+             "targets": dyn(["heritage=external-dns,external-dns/owner=ascoachingogvaner,external-dns/resource=crd/ascoachingogvaner/mail"])
+           })) ||
         (object.metadata.namespace == 'cloudflare' &&
          object.metadata.name == 'zone' &&
          object.?spec.?endpoints.orValue([]) == variables.cloudflareZoneEndpoints)
