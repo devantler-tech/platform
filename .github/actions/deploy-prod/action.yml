@@ -444,7 +444,7 @@ runs:
         WEDDING_BACKUP_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
         # Approved encrypted input and its bootstrap resource membership.
         WEDDING_BACKUP_CIPHER_SHA256: 9ac44dc8988ff562ef82d9eb35e98d1ed10f6822bce6448285eaeb0d7a0ec082
-        WEDDING_BACKUP_BOOTSTRAP_SHA256: 28b85d5e2e2578aead226cf537e78e9ebd22b2027ff777ecc7a6edfde6ddaf36
+        WEDDING_BACKUP_BOOTSTRAP_SHA256: ae35ecbfb6acca8dde8d4acbb2e217d90b3f71f9bc4c73fa9c2accd454d7e9d5
       run: |
         if [[ "${WEDDING_BACKUP_VERIFY}" == "false" || -z "${WEDDING_BACKUP_VERIFY}" ]]; then
           exit 0
