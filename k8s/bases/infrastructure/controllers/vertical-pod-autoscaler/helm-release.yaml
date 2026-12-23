@@ -34,10 +34,6 @@ spec:
       extraArgs:
         leader-elect: true
         leader-elect-resource-namespace: vertical-pod-autoscaler
-        # The chart floors every pod at 100Mi, which hides the 64Mi minAllowed the
-        # VPAs set and reserves memory that small controllers never use (#7922).
-        # The floor is per pod and is split between its containers.
-        pod-recommendation-min-memory-mb: 64
       podDisruptionBudget:
         # Drain-safe PDB pattern (#1880/#1882): maxUnavailable: 1 never
         # deadlocks a node drain regardless of replica count, and at the
