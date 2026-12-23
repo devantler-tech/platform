@@ -9,11 +9,6 @@ name: Publish SES Relay Preflight Image
       - .github/scripts/setup-supply-chain-tools.sh
       - scripts/ses-relay-preflight-image/**
   workflow_dispatch:
-    inputs:
-      confirm:
-        description: Type qualify-ses-relay-preflight to publish the fixed read-only image
-        required: true
-        type: string
 
 permissions: {}
 
@@ -38,12 +33,9 @@ jobs:
     steps:
       - name: Confirm protected qualification dispatch
         if: github.event_name == 'workflow_dispatch'
-        env:
-          CONFIRM: ${{ inputs.confirm }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == 'refs/heads/main' && "$GITHUB_REPOSITORY" == 'devantler-tech/platform' ]]
-          [[ "$CONFIRM" == 'qualify-ses-relay-preflight' ]]
       - name: Harden runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -111,7 +103,7 @@ jobs:
 
   publish:
     name: Publish and sign the verified qualification image
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'devantler-tech/platform' && inputs.confirm == 'qualify-ses-relay-preflight'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'devantler-tech/platform'
     needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 12
