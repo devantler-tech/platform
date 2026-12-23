@@ -1621,6 +1621,13 @@ spec:
                     },
                     passwordText: {description:
                       "Enter your password or use the reset link. Indtast din adgangskode, eller brug linket til at nulstille den."},
+                    initializeUserText: {
+                      description: ("Enter the code from the email \"Welcome to your client portal\" and choose a password. " +
+                        "No code? Press Send a new code at the bottom. " +
+                        "Indtast koden fra e-mailen \"Welcome to your client portal\", og vælg en adgangskode. " +
+                        "Har du ingen kode? Tryk på Send ny kode nederst."),
+                      resendButtonText: "Send a new code / Send ny kode"
+                    },
                     initPasswordText: {description:
                       "Enter the code from your email and set a new password. Indtast koden fra din e-mail, og vælg en ny adgangskode."},
                     passwordResetDoneText: {description:
