@@ -352,6 +352,7 @@ runs:
         HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
         FLUX_CONTROL_PLANE_BASELINE_FILE: ${{ runner.temp }}/flux-control-plane-baseline
         MAIL_PROBE_ROLLOUT_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+        KSAIL_PROD_TRACES: "true"
       # Through the wrapper, not the bare command: a deploy that changes the Flux
       # control plane restarts the controllers this reconcile runs through, which
       # cancels the reconcile the deploy itself triggered (#3478). The wrapper
@@ -513,6 +514,7 @@ runs:
       shell: bash
       env:
         HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
+        KSAIL_PROD_TRACES: "true"
       run: ./scripts/run-ksail-prod.sh cluster update
 
     - name: ⏳ Wait for the production Kubernetes API to stabilize
