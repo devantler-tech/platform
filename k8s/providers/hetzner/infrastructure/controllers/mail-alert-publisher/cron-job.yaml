@@ -164,7 +164,7 @@ spec:
                   mountPath: /credentials
           containers:
             - name: publish
-              image: ghcr.io/devantler-tech/platform-alert-publisher@sha256:b2ef2f896e272f71affac851e833423b53da69486b6cfddea3c01eafa904e886
+              image: ghcr.io/devantler-tech/platform-alert-publisher@sha256:328685abdc00b9e466805a12c04fe3e5cd0409a7285ebac96be975dfbfbcb106
               args:
                 - --enabled
                 - --state-dir
