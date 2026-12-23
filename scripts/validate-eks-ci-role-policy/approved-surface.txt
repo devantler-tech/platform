@@ -116,7 +116,7 @@ kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-controll
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-operations 456f18762fc2c261e2480fb7dda861a81325868d673304819cad0cb5469b1377
 
-kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-services 15177d282e09e407442e73becfd7c2c35590202ff13a4f77d20d3522910e7c47
+kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-services cefd70a68646d68265be7ba5af859b18fba5a96b82f1cf455014aecb62129ee2
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-tenants 2d3c7eddbd6cee598675358b846ec06b09ba562e9054c3c9ada493a215667f7b
 
@@ -395,3 +395,5 @@ v1|ConfigMap|flux-system|variables-cluster 818152e148931b6c7f56e241ec26d9c965ee4
 v1|Secret|flux-system|variables-cluster d8b7e9e6520a3ae461a0c2df087492fab697464682176608baa1d1bac96046a6
 
 v1|Secret|flux-system|variables-gateway-receiver 3e2d50ab3ff7914ab3e6cc5291b05fcc7e4ebbac733db355c9cd5f4a58409494
+
+v1|Secret|flux-system|variables-private-mail 9b502ca45f41b912b25de733b47d823f1862466f61d848b2bb451fe290c70a30
