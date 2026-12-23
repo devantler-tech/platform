@@ -120,7 +120,7 @@ func runtimeObservationFixture(t *testing.T, fault string) (client, map[string]i
 		if index == 10 || index == 11 {
 			value(item, "metadata").(object)["name"] = path[strings.LastIndex(path, "/")+1:]
 			item["apiVersion"], item["kind"] = api, kind
-			item["value"] = "docker.io/longhornio/longhorn-instance-manager:v1.13.0"
+			item["value"] = "docker.io/longhornio/longhorn-instance-manager:v1.13.1"
 			if index == 11 {
 				item["value"] = `{"v1":"6","v2":"6"}`
 			}

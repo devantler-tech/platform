@@ -8,9 +8,11 @@ import (
 	"strings"
 )
 
-// v2ManagerImage is qualified against the reviewed Longhorn 1.13.0 chart;
-// matching unreviewed live declarations cannot establish image provenance.
-const v2ManagerImage = runtimeStockImage
+// v2ManagerImage is the reviewed V2 instance manager. It trails the chart's own
+// default: a manager upgrade leaves running V2 instance managers on their image
+// until the separate, one-node-at-a-time engine upgrade. Move it only with that
+// step. Unreviewed live declarations cannot establish image provenance.
+const v2ManagerImage = runtimeStockRepository + ":v1.13.0"
 
 // verifyV2Settings binds coexistence and effective SPDK configuration to the
 // reviewed profile before either registration or subsequent storage acceptance.

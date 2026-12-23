@@ -107,7 +107,7 @@ func qualifyNativeRestoreV2ManagerIdentity(target nativeRestoreTarget, storage, 
 }
 
 func nativeRestoreStockImage(image string) bool {
-	return image == runtimeStockImage || image == strings.TrimPrefix(runtimeStockImage, "docker.io/")
+	return image == v2ManagerImage || image == strings.TrimPrefix(v2ManagerImage, "docker.io/")
 }
 
 func nativeRestoreV2EmptyList(raw any) bool {

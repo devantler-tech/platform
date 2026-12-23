@@ -21,10 +21,10 @@ func nativeRestoreManagerObjects(target nativeRestoreTarget, name, managerUID, p
 	}
 	im := object{"apiVersion": "longhorn.io/v1beta2", "kind": "InstanceManager", "metadata": object{"name": name, "namespace": "longhorn-system", "uid": managerUID, "resourceVersion": "7", "labels": labels(),
 		"ownerReferences": []any{object{"apiVersion": "longhorn.io/v1beta2", "kind": "Node", "name": target.Name, "uid": target.Preparation.LonghornUID, "blockOwnerDeletion": true}}},
-		"spec": object{"nodeID": target.Name, "image": runtimeStockImage, "type": "aio", "dataEngine": "v2"}, "status": object{"currentState": "running", "ownerID": target.Name}}
+		"spec": object{"nodeID": target.Name, "image": v2ManagerImage, "type": "aio", "dataEngine": "v2"}, "status": object{"currentState": "running", "ownerID": target.Name}}
 	pod := object{"apiVersion": "v1", "kind": "Pod", "metadata": object{"name": name, "namespace": "longhorn-system", "uid": podUID, "resourceVersion": "9", "labels": labels(),
 		"ownerReferences": []any{object{"apiVersion": "longhorn.io/v1beta2", "kind": "InstanceManager", "name": name, "uid": managerUID, "controller": true, "blockOwnerDeletion": true}}},
-		"spec": object{"nodeName": target.Name, "serviceAccountName": "longhorn-service-account", "restartPolicy": "Never", "containers": []any{object{"name": "instance-manager", "image": runtimeStockImage, "securityContext": object{"privileged": true}}}},
+		"spec": object{"nodeName": target.Name, "serviceAccountName": "longhorn-service-account", "restartPolicy": "Never", "containers": []any{object{"name": "instance-manager", "image": v2ManagerImage, "securityContext": object{"privileged": true}}}},
 		"status": object{"phase": "Running", "conditions": []any{object{"type": "Ready", "status": "True"}}, "containerStatuses": []any{object{"name": "instance-manager", "ready": true, "started": true, "restartCount": float64(0),
 			"imageID": "docker.io/longhornio/longhorn-instance-manager@sha256:fc9e1c15e81988b04c146866ce7010b6df3a70f88302809bf53e19b27d1658a3", "containerID": "containerd://" + strings.Repeat(containerHex, 64), "state": object{"running": object{"startedAt": "2026-11-16T12:00:00Z"}}}}}}
 	return im, pod
