@@ -113,7 +113,9 @@ k8s_root="${SOURCE_ROOT}/k8s"
 [ -d "$k8s_root" ] || fail "Kubernetes source directory is missing: $k8s_root"
 WORK="$(mktemp -d)"
 REMOTE_WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK" "$REMOTE_WORK"' EXIT
+# Trivy scans everything in WORK, so the file index stays outside it.
+INDEX_WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK" "$REMOTE_WORK" "$INDEX_WORK"' EXIT
 
 KUSTOMIZATION_PATHS=()
 while IFS= read -r kustomization_file; do
@@ -125,39 +127,67 @@ done < <(
 )
 readonly KUSTOMIZATION_PATHS
 
+# Starting yq and jq again for each of the more than 1,700 files took minutes. Read many files in
+# one yq process instead, as one JSON line per document with the name of its file.
+index_documents() {
+  yq -o=json -I=0 '{"file": filename, "document": .}' "$@"
+}
+
+# One line per local or remote entry: the build file, a tab and the entry.
+readonly KUSTOMIZATION_ENTRIES="${INDEX_WORK}/kustomization-entries.tsv"
+# The build files that can change a resource. A build file without any of these fields only lists
+# resources, so the mutation checks have nothing to read in it.
+readonly MUTATING_KUSTOMIZATIONS="${INDEX_WORK}/mutating-kustomizations.txt"
+: >"$KUSTOMIZATION_ENTRIES"
+: >"$MUTATING_KUSTOMIZATIONS"
+if [ "${#KUSTOMIZATION_PATHS[@]}" -gt 0 ]; then
+  index_documents "${KUSTOMIZATION_PATHS[@]}" >"${INDEX_WORK}/kustomizations.jsonl" ||
+    fail "could not read the Kustomizations below $k8s_root"
+  jq -r '
+    select((.document | type) != "object" or (.document | . as $document | any(
+      "images", "namespace", "commonLabels", "labels", "commonAnnotations", "namePrefix",
+      "nameSuffix", "replicas", "patches", "patchesJson6902", "patchesStrategicMerge",
+      "replacements", "configurations", "transformers";
+      . as $field | $document | has($field))))
+    | .file
+  ' "${INDEX_WORK}/kustomizations.jsonl" | LC_ALL=C sort -u >"$MUTATING_KUSTOMIZATIONS"
+  jq -r '
+    .file as $file
+    | .document
+    | (.resources[]?, .components[]?, .bases[]?)
+    | select(type == "string")
+    | "\($file)\t\(.)"
+  ' "${INDEX_WORK}/kustomizations.jsonl" >"$KUSTOMIZATION_ENTRIES" || fail "could not read the Kustomization resources below $k8s_root"
+fi
+
 # This scanner proves committed source inputs. An intentional remote resource therefore needs an
 # exact URL and content digest in the reviewed baseline; every other non-local entry fails closed.
 # Download in the main shell so a fetch/digest error cannot be lost inside the aggregation subshell.
 REMOTE_RESOURCE_URLS=()
 REMOTE_RESOURCE_PATHS=()
 remote_resource_index=0
-if [ "${#KUSTOMIZATION_PATHS[@]}" -gt 0 ]; then
-  for kustomization_file in "${KUSTOMIZATION_PATHS[@]}"; do
-    while IFS= read -r resource_path; do
-      [ -n "$resource_path" ] || continue
-      resource_file="${kustomization_file%/*}/${resource_path}"
-      [ -e "$resource_file" ] && continue
-      expected_remote_sha="$(awk -F '\t' -v url="$resource_path" '
+while IFS=$'\t' read -r kustomization_file resource_path; do
+  [ -n "$resource_path" ] || continue
+  resource_file="${kustomization_file%/*}/${resource_path}"
+  [ -e "$resource_file" ] && continue
+  expected_remote_sha="$(awk -F '\t' -v url="$resource_path" '
         $1 == url { print $2 }
       ' "$REMOTE_BASELINE")"
-      [[ "$expected_remote_sha" =~ ^[0-9a-f]{64}$ ]] || fail \
-        "Kustomization resource is not a local path or reviewed remote ($resource_path): $kustomization_file"
-      remote_resource_index=$((remote_resource_index + 1))
-      remote_resource_file="${REMOTE_WORK}/remote-resource-${remote_resource_index}.yaml"
-      curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
-        --connect-timeout 10 --max-time 60 \
-        --max-filesize "$MAX_REMOTE_RESOURCE_BYTES" \
-        --retry 3 --retry-all-errors "$resource_path" --output "$remote_resource_file" || fail \
-        "could not fetch reviewed remote Kustomize resource: $resource_path"
-      actual_remote_sha="$(sha256_file "$remote_resource_file")"
-      [ "$actual_remote_sha" = "$expected_remote_sha" ] || fail \
-        "remote Kustomize resource digest changed ($resource_path): expected $expected_remote_sha, got $actual_remote_sha"
-      REMOTE_RESOURCE_URLS+=("$resource_path")
-      REMOTE_RESOURCE_PATHS+=("$remote_resource_file")
-    done < <(yq -o=json -I=0 '(.resources[]?, .components[]?, .bases[]?)' "$kustomization_file" |
-      jq -r 'select(type == "string")')
-  done
-fi
+  [[ "$expected_remote_sha" =~ ^[0-9a-f]{64}$ ]] || fail \
+    "Kustomization resource is not a local path or reviewed remote ($resource_path): $kustomization_file"
+  remote_resource_index=$((remote_resource_index + 1))
+  remote_resource_file="${REMOTE_WORK}/remote-resource-${remote_resource_index}.yaml"
+  curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
+    --connect-timeout 10 --max-time 60 \
+    --max-filesize "$MAX_REMOTE_RESOURCE_BYTES" \
+    --retry 3 --retry-all-errors "$resource_path" --output "$remote_resource_file" || fail \
+    "could not fetch reviewed remote Kustomize resource: $resource_path"
+  actual_remote_sha="$(sha256_file "$remote_resource_file")"
+  [ "$actual_remote_sha" = "$expected_remote_sha" ] || fail \
+    "remote Kustomize resource digest changed ($resource_path): expected $expected_remote_sha, got $actual_remote_sha"
+  REMOTE_RESOURCE_URLS+=("$resource_path")
+  REMOTE_RESOURCE_PATHS+=("$remote_resource_file")
+done <"$KUSTOMIZATION_ENTRIES"
 readonly REMOTE_RESOURCE_URLS
 readonly REMOTE_RESOURCE_PATHS
 
@@ -170,21 +200,41 @@ while IFS= read -r candidate; do
 done < <(
   {
     find "$k8s_root" -type f \( -name '*.yaml' -o -name '*.yml' \) -print
-    if [ "${#KUSTOMIZATION_PATHS[@]}" -gt 0 ]; then
-      for kustomization_file in "${KUSTOMIZATION_PATHS[@]}"; do
-        while IFS= read -r resource_path; do
-          [ -n "$resource_path" ] || continue
-          resource_file="${kustomization_file%/*}/${resource_path}"
-          [ -f "$resource_file" ] || continue
-          resource_dir="$(cd "$(dirname "$resource_file")" && pwd)"
-          printf '%s/%s\n' "$resource_dir" "$(basename "$resource_file")"
-        done < <(yq -o=json -I=0 '(.resources[]?, .components[]?, .bases[]?)' "$kustomization_file" |
-          jq -r 'select(type == "string")')
-      done
-    fi
+    while IFS=$'\t' read -r kustomization_file resource_path; do
+      [ -n "$resource_path" ] || continue
+      resource_file="${kustomization_file%/*}/${resource_path}"
+      [ -f "$resource_file" ] || continue
+      resource_dir="$(cd "$(dirname "$resource_file")" && pwd)"
+      printf '%s/%s\n' "$resource_dir" "$(basename "$resource_file")"
+    done <"$KUSTOMIZATION_ENTRIES"
   } | LC_ALL=C sort -u
 )
 readonly K8S_RESOURCE_PATHS
+
+RESOURCE_INDEX="${INDEX_WORK}/resource-index.jsonl"
+INDEXED_PATHS="${INDEX_WORK}/indexed-paths.txt"
+readonly RESOURCE_INDEX INDEXED_PATHS
+index_documents "${K8S_RESOURCE_PATHS[@]}" >"$RESOURCE_INDEX" ||
+  fail "could not read the Kubernetes resources below $k8s_root"
+jq -r '.file' "$RESOURCE_INDEX" | LC_ALL=C sort -u >"$INDEXED_PATHS"
+
+# List the files that hold a document of interest. The kinds come from parsed YAML, never from its
+# text, so quotes, escapes and anchors cannot hide one. A file the index does not name is listed
+# too, and the check that follows reads every listed file itself.
+write_paths_of_documents() {
+  local output="$1" condition="$2"
+  shift 2
+  jq -r "$@" "select(.document | type == \"object\" and ($condition)) | .file" \
+    "$RESOURCE_INDEX" >"${output}.found" || fail "could not select Kubernetes resources"
+  {
+    cat "${output}.found"
+    printf '%s\n' "${K8S_RESOURCE_PATHS[@]}" | LC_ALL=C comm -23 - "$INDEXED_PATHS"
+  } | LC_ALL=C sort -u >"$output"
+}
+
+readonly LIST_OR_RGD_PATHS="${INDEX_WORK}/list-or-rgd-paths.txt"
+write_paths_of_documents "$LIST_OR_RGD_PATHS" \
+  '(.kind // "") | IN("List", "ResourceGraphDefinition")'
 
 # Discover by resource kind across every provider as well as the shared base. The tree contains
 # sibling resources, so a filename glob alone would scan unrelated manifests; conversely, rooting
@@ -249,7 +299,7 @@ while IFS= read -r candidate; do
   schema_kind="$(yq -r '.spec.schema.kind // ""' "$candidate")"
   [ -n "$schema_kind" ] || fail "RGD does not declare spec.schema.kind: $candidate"
   RGD_KINDS+=("$schema_kind")
-done < <(printf '%s\n' "${K8S_RESOURCE_PATHS[@]}")
+done <"$LIST_OR_RGD_PATHS"
 
 [ "${#RGD_PATHS[@]}" -gt 0 ] || fail "no ResourceGraphDefinitions found below $k8s_root"
 readonly RGD_PATHS
@@ -331,7 +381,15 @@ while IFS= read -r candidate; do
   ' <<<"$candidate_documents")"
   [ -z "$protected_list_kinds" ] || fail \
     "Kubernetes List contains a generated RGD instance that cannot be baselined safely ($protected_list_kinds): $candidate"
-done < <(printf '%s\n' "${K8S_RESOURCE_PATHS[@]}")
+done <"$LIST_OR_RGD_PATHS"
+
+readonly GENERATED_INSTANCE_PATHS="${INDEX_WORK}/generated-instance-paths.txt"
+# shellcheck disable=SC2016 # These are jq variables.
+write_paths_of_documents "$GENERATED_INSTANCE_PATHS" \
+  '. as $document | any($generated[];
+    .kind == ($document.kind // "")
+    and ((.group + "/" + .version) == ($document.apiVersion // "")))' \
+  --argjson generated "$rgd_selectors_json"
 
 PROTECTED_RESOURCE_PATHS=()
 for relative_path in "${RGD_PATHS[@]}"; do
@@ -349,7 +407,7 @@ while IFS= read -r candidate; do
     ] | length
   ' <<<"$candidate_documents")"
   [ "$generated_document_count" -eq 0 ] || PROTECTED_RESOURCE_PATHS+=("$candidate")
-done < <(printf '%s\n' "${K8S_RESOURCE_PATHS[@]}")
+done <"$GENERATED_INSTANCE_PATHS"
 readonly PROTECTED_RESOURCE_PATHS
 
 normalize_resource_path() {
@@ -412,10 +470,10 @@ flux_selector_may_match() {
 flux_field_path_is_protected() {
   local field_path="${1//\//.}"
   case "$field_path" in
-    spec | spec.patches | spec.patches.* | spec.commonMetadata | spec.commonMetadata.* | sops | sops.*)
-      return 0
-      ;;
-    *) return 1 ;;
+  spec | spec.patches | spec.patches.* | spec.commonMetadata | spec.commonMetadata.* | sops | sops.*)
+    return 0
+    ;;
+  *) return 1 ;;
   esac
 }
 
@@ -581,7 +639,24 @@ protected_flux_patch_fields() {
   fi
 }
 
+# Many build files share the same bases. Remember each answer, one path per line, so that a shared
+# base is walked once.
+CONSUMING_KUSTOMIZATIONS=$'\n'
+PLAIN_KUSTOMIZATIONS=$'\n'
 kustomization_consumes_protected() {
+  local kustomization_file="$1"
+  # A build file inside a cycle never gets an answer, so the walk still finds the cycle.
+  [[ "$CONSUMING_KUSTOMIZATIONS" != *$'\n'"$kustomization_file"$'\n'* ]] || return 0
+  [[ "$PLAIN_KUSTOMIZATIONS" != *$'\n'"$kustomization_file"$'\n'* ]] || return 1
+  if walk_kustomization "$@"; then
+    CONSUMING_KUSTOMIZATIONS+="$kustomization_file"$'\n'
+    return 0
+  fi
+  PLAIN_KUSTOMIZATIONS+="$kustomization_file"$'\n'
+  return 1
+}
+
+walk_kustomization() {
   local kustomization_file="$1" ancestry="${2:-}"
   local resource_path resource_file protected_path child_kustomization candidate_name
 
@@ -613,8 +688,8 @@ kustomization_consumes_protected() {
     # protected object, and ordinary manifest validation owns that malformed-build diagnostic.
     [ -n "$child_kustomization" ] || continue
     kustomization_consumes_protected "$child_kustomization" "$ancestry" && return 0
-  done < <(yq -o=json -I=0 '(.resources[]?, .components[]?, .bases[]?)' "$kustomization_file" |
-    jq -r 'select(type == "string")')
+  done < <(BUILD_FILE="$kustomization_file" awk -F '\t' '$1 == ENVIRON["BUILD_FILE"] { print $2 }' \
+    "$KUSTOMIZATION_ENTRIES")
   return 1
 }
 
@@ -993,14 +1068,14 @@ while IFS= read -r kustomization_file; do
       fail "$legacy_patch_failure ($protected_legacy_kinds)"
     fi
   done < <(yq -o=json -I=0 '.patchesStrategicMerge[]?' "$kustomization_file" | jq -c '.')
-done < <(
-  if [ "${#KUSTOMIZATION_PATHS[@]}" -gt 0 ]; then
-    printf '%s\n' "${KUSTOMIZATION_PATHS[@]}"
-  fi
-)
+done <"$MUTATING_KUSTOMIZATIONS"
 
 # Flux applies spec.patches after the ordinary Kustomize build. Inspect those CRs separately from
 # build files so they cannot mutate a reviewed RGD or generated instance after its evidence is sealed.
+readonly LIST_OR_FLUX_PATHS="${INDEX_WORK}/list-or-flux-paths.txt"
+write_paths_of_documents "$LIST_OR_FLUX_PATHS" \
+  '(.kind // "") == "List" or ((.kind // "") == "Kustomization"
+    and ((.apiVersion // "") | startswith("kustomize.toolkit.fluxcd.io/")))'
 while IFS= read -r candidate; do
   flux_documents="$(yq -o=json -I=0 '.' "$candidate" | flux_kustomizations --slurp)"
   [ "$flux_documents" != '[]' ] || continue
@@ -1069,7 +1144,7 @@ while IFS= read -r candidate; do
     .[].spec.patches[]?
     | select(type == "object" and (.target // null) == null)
   ' <<<"$flux_documents")
-done < <(printf '%s\n' "${K8S_RESOURCE_PATHS[@]}")
+done <"$LIST_OR_FLUX_PATHS"
 
 : >"$WORK/content.tsv"
 
@@ -1140,7 +1215,7 @@ while IFS= read -r candidate; do
     yq -o=json -I=0 'select(tag == "!!map")' "$candidate" |
       jq -cS 'select(.kind != null)'
   )
-done < <(printf '%s\n' "${K8S_RESOURCE_PATHS[@]}")
+done <"$GENERATED_INSTANCE_PATHS"
 
 template_count=0
 for relative_path in "${RGD_PATHS[@]}"; do
@@ -1149,8 +1224,8 @@ for relative_path in "${RGD_PATHS[@]}"; do
 
   count="$(yq -r '.spec.resources | length' "$source_file")"
   case "$count" in
-    '' | *[!0-9]*) fail "could not count templates in $source_file" ;;
-    0) fail "RGD contains no templates: $source_file" ;;
+  '' | *[!0-9]*) fail "could not count templates in $source_file" ;;
+  0) fail "RGD contains no templates: $source_file" ;;
   esac
 
   resource_count=0
@@ -1225,13 +1300,13 @@ jq -r '
 while IFS=$'\t' read -r finding_target finding_id finding_severity \
   finding_start_line finding_end_line; do
   case "$finding_target" in
-    /* | ../* | */../*) fail "Trivy returned an unsafe finding target: $finding_target" ;;
+  /* | ../* | */../*) fail "Trivy returned an unsafe finding target: $finding_target" ;;
   esac
   case "$finding_start_line" in
-    '' | *[!0-9]*) fail "Trivy finding $finding_id on $finding_target has no source range" ;;
+  '' | *[!0-9]*) fail "Trivy finding $finding_id on $finding_target has no source range" ;;
   esac
   case "$finding_end_line" in
-    '' | *[!0-9]*) fail "Trivy finding $finding_id on $finding_target has no source range" ;;
+  '' | *[!0-9]*) fail "Trivy finding $finding_id on $finding_target has no source range" ;;
   esac
   [ "$finding_start_line" -le "$finding_end_line" ] || fail \
     "Trivy finding $finding_id on $finding_target has an inverted source range"
