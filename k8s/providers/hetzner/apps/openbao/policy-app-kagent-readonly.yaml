@@ -1,4 +1,4 @@
-# The shared External Secrets role projects the two kagent federation records and the
+# The shared External Secrets role projects the kagent federation record and the
 # Claude and OpenAI subscriptions' sign-in records.
 #
 # Moved out of the vault-config Job (platform#7304). The external name adopts
@@ -20,9 +20,6 @@ spec:
   forProvider:
     name: app-kagent-readonly
     policy: |
-      path "secret/data/apps/kagent/anthropic-federation" {
-        capabilities = ["read"]
-      }
       path "secret/data/apps/kagent/anthropic-federation-ids" {
         capabilities = ["read"]
       }
