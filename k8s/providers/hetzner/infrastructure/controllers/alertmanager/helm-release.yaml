@@ -30,7 +30,7 @@ spec:
   chart:
     spec:
       chart: alertmanager
-      version: 2.5.3
+      version: 2.6.0
       sourceRef:
         kind: HelmRepository
         name: prometheus-community
