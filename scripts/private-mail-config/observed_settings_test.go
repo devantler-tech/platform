@@ -65,9 +65,8 @@ type settingManifest struct {
 // leaves out, because a manifest cannot hold them: a value that depends on a
 // private input.
 var unobservedProperties = map[string][]string{
-	"Http":         {"allowedEndpoints"},
-	"MtaRoute":     {"authSecret", "authUsername"},
-	"MtaStageData": {"script"},
+	"Http":     {"allowedEndpoints"},
+	"MtaRoute": {"authSecret", "authUsername"},
 }
 
 // textAt returns the text at a dotted path, or "" if there is none.

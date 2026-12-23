@@ -1,7 +1,8 @@
 # Observed by devantler-tech-provider-stalwart, never written: the startup apply
 # still sets this value (monorepo#5328). Kept equal to it by
 # scripts/private-mail-config/observed_settings_test.go.
-# script is left out: it depends on a private input of the startup apply.
+# script runs reply-threading for a signed-in sender. The startup apply's optional
+# receipt routing would change it and that script; production does not use it.
 apiVersion: stalwart.m.crossplane.io/v1alpha1
 kind: Setting
 metadata:
@@ -34,5 +35,11 @@ spec:
       dkimSignDomain:
         else: "false"
         match: {}
+      script:
+        else: "false"
+        match:
+          "0":
+            if: authenticated_as != ''
+            then: "'reply-threading'"
   managementPolicies:
     - Observe
