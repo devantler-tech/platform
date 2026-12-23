@@ -10,7 +10,7 @@ processing agreement:
 
 The last promise keeps itself. A hosted project's database backups go to its own bucket,
 `<project>-db-backups`, and the bucket deletes every object 29 days after it was written. Velero's
-daily backups expire after 14 days. Nobody deletes a backup by hand (step 5 covers the
+daily backups expire after 14 days and are deleted at most 7 days later. Nobody deletes a backup by hand (step 5 covers the
 places where Velero's copies do not expire).
 
 Why a runbook and no automation: removing a tenant is rare, runs once per customer and needs
@@ -20,7 +20,7 @@ this procedure.
 
 **Dates.** Write the end date `E` in the ticket. Every step below happens on or before `E + 30
 days`; only the backup copies expire later. Velero's backups of the namespace at the `default` location
-keep 14 days and expire by themselves. That is **not** true everywhere: Velero deletes nothing in the
+keep 14 days, and Velero deletes them at most 7 days after that. That is **not** true everywhere: Velero deletes nothing in the
 read-only `previous` location, and the namespace's Kopia repository stays until repository maintenance
 clears it. Step 5 checks both and says what to do. Write `D` for the day the platform data is deleted and
 `V` for the day the last backup copy is gone; `V` must be no later than `D + 30 days` (section 9
@@ -204,7 +204,10 @@ handled in step 5.
 
 Velero backs up the whole namespace daily to the `default` location, volumes of the database
 included (file-system backup and the data mover), so it holds a copy of the database for up to
-14 days. Those backups expire by themselves. Two other places do not:
+14 days, and Velero deletes an expired backup at most 7 days later. The nightly backups made from 9 to
+23 December 2026 are an exception: Velero cannot delete them until
+[#8304](https://github.com/devantler-tech/platform/issues/8304) is solved. List the records as in point 1
+and check that none of those is left. Two other places do not expire by themselves:
 
 1. **The read-only `previous` location.** Velero deletes nothing there; its backups stay listed
    until the one-time cleanup of [#7762](https://github.com/devantler-tech/platform/issues/7762)

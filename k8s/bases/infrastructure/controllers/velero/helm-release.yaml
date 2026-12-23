@@ -204,6 +204,16 @@ spec:
       # ~24x. (Applies to newly-created BackupRepositories; existing ones keep
       # their stored frequency until recreated.)
       defaultRepoMaintainFrequency: 24h
+      # How often Velero tries to delete expired backups. At the default of 1h,
+      # a backup it cannot unpack is retried every hour, and each failed try
+      # leaves about 340 MB of unpacked files in the server's /tmp until the pod
+      # restarts. That fills the node's disk within days (#8304). At 168h the
+      # tries happen when the server starts, with an empty /tmp, and then once
+      # a week. Do not go higher: an expired backup may stay up to 7 more days,
+      # and docs/operations/offboard-hosted-project.md promises that a removed
+      # project's copies are gone within 30. Remove this once no backup that
+      # cannot be unpacked is left.
+      garbageCollectionFrequency: 168h
       repositoryMaintenanceJob:
         repositoryConfigData:
           global:

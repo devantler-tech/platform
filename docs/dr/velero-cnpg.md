@@ -168,7 +168,8 @@ reported the retired prefix empty.
   (`r2_recovery_bucket`), prefix `r2_recovery_prefix_velero`
   (`velero-recovery`); `previous` → the shared bucket, prefix
   `r2_prefix_velero` (`velero/<env>`), read-only.
-- Daily schedule `daily-full` at 02:17, 14-day TTL, all namespaces except
+- Daily schedule `daily-full` at 02:17, 14-day TTL (expired backups are deleted
+  when the server starts and then weekly), all namespaces except
   `kube-system`, `velero`, `flux-system` and the disposable `longhorn-benchmark`.
   A rebuild creates `flux-system` from Git and the cluster bootstrap, so no
   restore uses an archived copy. Kubescape's workload configuration scans are
