@@ -96,12 +96,15 @@ run keeps failing with exit 3 until then, so the heartbeat still shows the
 backlog.
 
 A route that used its own eight writes waits differently. A recovery never takes
-the eighth, so the last write always reports a condition that needs attention.
+the eighth, not even when GitHub refused it and it is tried again, so the last
+write always reports a condition that needs attention.
 After that, only the newest state of the route waits for the next UTC day. The
-issue is already open and shows the condition, so the run names the route and
-succeeds. One noisy route then no longer looks like a broken publisher. If GitHub
-refused the last write, or someone closed the issue while the condition is still
-firing, the run still fails.
+journal records the state of each route's last confirmed update. When that update
+shows a condition on an open issue, the run names the route and succeeds, so one
+noisy route no longer looks like a broken publisher. Otherwise the run still
+fails: GitHub refused the last write, someone closed the issue while the
+condition is still firing, or the journal has no confirmed state yet. An image
+built before the journal recorded that state refuses the newer journal.
 
 Confirmed operation receipts are
 retained for a rolling eight days, which touch nine UTC days of the write

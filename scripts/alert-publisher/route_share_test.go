@@ -480,3 +480,69 @@ func TestARefusedLastWriteStillFailsTheRun(t *testing.T) {
 		t.Fatal("an unpublished condition was reported as shown", err)
 	}
 }
+
+// A recovery GitHub refuses must not take the last write when it is retried:
+// the next condition would then wait a day behind an update that says recovered.
+func TestARefusedRecoveryNeverTakesTheLastWrite(t *testing.T) {
+	clock := fixtureTime
+	store := &memoryJournal{}
+	api := &fakeGitHub{}
+	p := &publisher{api: api, store: store, now: func() time.Time { return clock }}
+	observe := func(state string) error {
+		clock = clock.Add(time.Minute)
+		return p.runAll(context.Background(), []observation{{Route: "cnpg-degraded", State: state, ObservedAt: clock, Complete: true}})
+	}
+	// Five confirmed updates end on a condition. The recovery is refused twice,
+	// which leaves one write.
+	for i := range maxRouteAttempts - 3 {
+		if err := observe([]string{"firing", "healthy"}[i%2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	api.fail = &retryError{after: clock}
+	if err := observe("healthy"); !errors.As(err, new(*retryError)) {
+		t.Fatal("a refused write was not reported", err)
+	}
+	if err := p.runAll(context.Background(), nil); !errors.As(err, new(*retryError)) {
+		t.Fatal("a refused write was not reported", err)
+	}
+	api.fail = nil
+	before := len(api.comments)
+	if err := p.runAll(context.Background(), nil); !errors.As(err, new(*heldError)) || len(api.comments) != before {
+		t.Fatal("a retried recovery took the last write", err)
+	}
+	// The condition returns and replaces the waiting recovery.
+	if err := observe("firing"); err != nil {
+		t.Fatal("the last write did not report the condition", err)
+	}
+	s := journalOf(t, store)
+	if len(api.comments) != before+1 || !strings.Contains(api.comments[before].Body, "actionable condition") || len(s.Pending) != 0 || s.Routes["cnpg-degraded"].Shown != "firing" {
+		t.Fatalf("the issue does not end on the condition: %+v", s)
+	}
+	if err := observe("healthy"); !errors.As(err, new(*heldError)) {
+		t.Fatal("a held recovery failed the run", err)
+	}
+}
+
+// Success needs proof that the issue shows a condition. A journal whose last
+// confirmed update says recovered, or that recorded none, still fails the run.
+func TestAUsedShareWithoutAShownConditionFailsTheRun(t *testing.T) {
+	for _, shown := range []string{"healthy", ""} {
+		t.Run("shown "+shown, func(t *testing.T) {
+			id := strings.Repeat("a", 32)
+			s := journal{Version: 1, AttemptDay: fixtureTime.Format("2006-01-02"), AttemptCount: maxRouteAttempts, Routes: map[string]routeState{
+				"cnpg-degraded": {ObservedAt: fixtureTime.Add(-time.Minute), State: "healthy", Episode: id, Issue: 1, Attempts: maxRouteAttempts, Shown: shown},
+			}}
+			store := &memoryJournal{}
+			if err := (memorySession{store}).Save(context.Background(), s); err != nil {
+				t.Fatal(err)
+			}
+			api := &fakeGitHub{}
+			p := &publisher{api: api, store: store, now: func() time.Time { return fixtureTime }}
+			err := p.runAll(context.Background(), []observation{{Route: "cnpg-degraded", State: "firing", ObservedAt: fixtureTime, Complete: true}})
+			if errors.As(err, new(*heldError)) || !errors.As(err, new(*retryError)) || api.writes != 0 {
+				t.Fatal("an unseen condition was reported as shown", err)
+			}
+		})
+	}
+}

@@ -311,7 +311,7 @@ func TestFullJournalFitsTheStorageBound(t *testing.T) {
 	for route := range routes {
 		attempts := min(budget, maxRouteAttempts)
 		budget -= attempts
-		s.Routes[route] = routeState{ObservedAt: stamp, State: "unknown", Episode: id, Issue: 999999999, Attempts: attempts}
+		s.Routes[route] = routeState{ObservedAt: stamp, State: "unknown", Episode: id, Issue: 999999999, Attempts: attempts, Shown: "unknown"}
 		if len(route) > len(longest) {
 			longest = route
 		}
