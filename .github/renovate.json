@@ -83,7 +83,6 @@
         "/^\\.github/workflows/dr-rebuild\\.yaml$/",
         "/^scripts/openbao-backup-recovery/host\\.go$/",
         "/^scripts/refresh-email-recovery-backup\\.sh$/",
-        "/^scripts/remove-previous-velero-location\\.sh$/",
         "/^scripts/verify-wedding-backup-bootstrap/main\\.go$/",
         "/^scripts/verify-wedding-backup-denial\\.sh$/"
       ],

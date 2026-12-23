@@ -171,21 +171,17 @@ if ! yq -N -o=json -I0 '
   fail 'the rendered nightly backup must select the dedicated daily volume policy'
 fi
 # Every backup goes to `default`, the recovery bucket, reached only with the
-# `cloud` key of Velero's repository Secret. The former location stays
-# read-only with the shared credential.
+# `cloud` key of Velero's repository Secret. No other location exists.
 if ! yq -N -o=json -I0 '
   select(.kind == "HelmRelease" and .metadata.namespace == "velero" and .metadata.name == "velero") |
   .spec.values.configuration.backupStorageLocation
 ' "${rendered_controllers}" | jq -e -s '
-  length == 1 and (.[0] | length) == 2 and
+  length == 1 and (.[0] | length) == 1 and
   (.[0][0] | .name == "default" and .default == true and (has("accessMode") | not) and
     .bucket == "${r2_recovery_bucket}" and .prefix == "${r2_recovery_prefix_velero}" and
-    .credential == {name: "velero-repo-credentials", key: "cloud"}) and
-  (.[0][1] | .name == "previous" and .accessMode == "ReadOnly" and (has("default") | not) and
-    .bucket == "${r2_bucket}" and .prefix == "${r2_prefix_velero}" and
-    .credential == {name: "velero-r2-credentials", key: "cloud"})
+    .credential == {name: "velero-repo-credentials", key: "cloud"})
 ' >/dev/null; then
-  fail 'Velero must back up only to the recovery bucket through its repository Secret, and keep the former location read-only'
+  fail 'Velero must back up only to the recovery bucket through its repository Secret'
 fi
 # That Secret is written by exactly one ExternalSecret, which replaces its data
 # with the generated repository password and the recovery bucket credential in
