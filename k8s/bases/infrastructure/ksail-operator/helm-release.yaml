@@ -43,6 +43,7 @@ spec:
       # 200Mi, so six times the request still gives a 384Mi limit at 64Mi.
       resources:
         limits:
+          cpu: "1"
           memory: 768Mi
       # Image tag comes from the chart default (v<appVersion>, per ksail #5168,
       # first shipped in chart 7.41.2) -> ghcr.io/devantler-tech/ksail:v7.41.2,
