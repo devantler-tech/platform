@@ -34,8 +34,43 @@ if [[ "$1 $2" == "cluster create" && "${DR_RESTORE_DATA:-false}" == true ]]; the
   exec ksail --config ksail.prod.yaml cluster create --gitops-engine None
 fi
 
+# Send the command's trace to our own Coroot. The deploy sets KSAIL_PROD_TRACES. Coroot
+# has no public address for traces, so this opens a private connection for as long as
+# the command runs. Tracing only observes: when any part fails, the command runs without it.
+trace_to_coroot() {
+  local address="" key
+  forward_log="$(mktemp)" || return 1
+  key="$(kubectl --context admin@prod --request-timeout=10s --namespace observability \
+    get secret coroot-api-key --output go-template='{{index .data "api-key" | base64decode}}' 2>/dev/null)" || return 1
+  [[ -n "${key}" ]] || return 1
+  echo "::add-mask::${key}"
+  kubectl --context admin@prod --namespace observability \
+    port-forward service/coroot-coroot :8080 >"${forward_log}" 2>&1 &
+  forward_pid=$!
+  for _ in {1..20}; do
+    address="$(sed -n 's/^Forwarding from \(127\.0\.0\.1:[0-9]*\) .*/\1/p' "${forward_log}")"
+    [[ -z "${address}" ]] || break
+    sleep 0.5
+  done
+  [[ -n "${address}" ]] || return 1
+  export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="http://${address}/v1/traces"
+  export OTEL_EXPORTER_OTLP_TRACES_HEADERS="x-api-key=${key}"
+}
+
+stop_trace() {
+  [[ -z "${forward_pid}" ]] || kill "${forward_pid}" 2>/dev/null || true
+  [[ -z "${forward_log}" ]] || rm -f "${forward_log}"
+}
+
 if [[ "$1 $2" != "workload push" ]]; then
-  exec ksail --config ksail.prod.yaml "$1" "$2"
+  if [[ "${KSAIL_PROD_TRACES:-false}" != true ]]; then
+    exec ksail --config ksail.prod.yaml "$1" "$2"
+  fi
+  forward_pid="" forward_log=""
+  trap stop_trace EXIT
+  trace_to_coroot || echo "::notice::Coroot is not reachable, so this command is not traced."
+  ksail --config ksail.prod.yaml "$1" "$2"
+  exit
 fi
 
 if [[ -z "${GHCR_TOKEN:-}" ]]; then
