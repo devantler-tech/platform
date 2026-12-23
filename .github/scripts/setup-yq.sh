@@ -7,7 +7,7 @@ set -euo pipefail
 #
 # Update the version AND both SHA-256 pins together, from the named release.
 # renovate: datasource=github-releases depName=mikefarah/yq extractVersion=^v(?<version>.+)$
-YQ_VERSION="4.54.1"
+YQ_VERSION="4.55.1"
 # yq_linux_amd64
 YQ_SHA256="8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea5f"
 # yq_linux_arm64
