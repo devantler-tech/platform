@@ -189,7 +189,7 @@ the database is deleted, so the bucket is empty 30 days later at the latest.
 
    Expect `True` and the expiry rule among the rules.
 4. Ask the maintainer to revoke the project's backup key in the Cloudflare dashboard. The expiry rule
-   does not need it.
+   does not need it. Remove the `app-<project>-readonly` policy, which was the only reader of the key.
 5. **Keep the bucket and its rule until the bucket is empty.** Removing the rule first would keep the
    backups for good. After `V`, remove both manifests from devantler-tech/cloudflare, then ask the
    maintainer to delete the empty bucket in the dashboard: Crossplane never deletes a bucket.

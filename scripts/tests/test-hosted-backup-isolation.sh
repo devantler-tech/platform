@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Every hosted project backs up its database to its own bucket with its own key,
 # so one project can never reach another project's backups (#8236). The common
-# backup key opens every shared consumer's backups and must stay out of a
-# project's directory. No cluster policy covers this: the platform applies these
+# backup key opens every shared consumer's backups. That key and every other
+# project's key must stay out of a project's directory. No cluster policy covers this: the platform applies these
 # directories itself, and platform-applied secrets may read any path.
 #
 # The bucket deletes every object 29 days after it was written, for running
@@ -35,6 +35,12 @@ backup_findings() {
           (if .kind == "ExternalSecret" then "(^|/)infrastructure(/backup(/.*)?)?/?$" else "(^|/)infrastructure/backup(/|$)" end) as $common
           | select([.. | strings | select(test($common + "|r2_recovery_credential"))] | length > 0)
           | "\($project)/\($name): reads the common backup key, want apps/\($project)/backup/r2"
+        ),
+        (
+          select(.kind == "ExternalSecret")
+          | [.. | strings | capture("(^|/)apps/(?<owner>[^/]+)").owner | select(. != $project)]
+          | unique[]
+          | "\($project)/\($name): reads secrets of \(.), want apps/\($project)/"
         ),
         (
           select(.kind == "ObjectStore")
@@ -102,6 +108,10 @@ store s3://wedding-db-backups/cnpg/wedding-db 'retentionPolicy: 30d' | expect re
 secret apps/case/backup/r2 | expect allowed 'its own key' case
 printf 'kind: Kustomization\nspec:\n  dependsOn:\n    - name: infrastructure\n' | expect allowed 'a dependency on the platform' case
 secret infrastructure/backup/r2 | expect refused 'the common key' case
+secret apps/other/backup/r2 | expect refused "another project's key" case
+secret secret/data/apps/other/backup/r2 | expect refused "another project's key by its full path" case
+secret apps/case-2/backup/r2 | expect refused "a longer project name's key" case
+secret apps/wedding-app/backup/r2 | expect refused 'the Wedding key left in a copied manifest' case
 secret secret/data/infrastructure/backup/r2 | expect refused 'the common key by its full path' case
 secret infrastructure | expect refused 'every platform secret' case
 # shellcheck disable=SC2016 # As above.
