@@ -251,7 +251,9 @@ bao kv put -mount=secret infrastructure/anthropic/federation \
 The model proxy's own IDs come from the provider: the `model-proxy-anthropic-federation` PushSecret in
 namespace `anthropic` keeps them in OpenBao at `secret/apps/kagent/anthropic-federation-ids`. If a rebuild
 restores a snapshot without that record (from before 23 December 2026), nothing waits for it: once the
-provider is signed in, the push writes it, and the proxy's Claude access follows within about two hours.
+provider is signed in, the push writes it within an hour. Reloader does not restart a pod for a Secret that is
+new, so wait until `ExternalSecret/anthropic-federation` in namespace `kagent-credentials` is `SecretSynced`,
+which can take another hour, and then restart the model proxy as in step 4.
 
 **The token broker's gate pins the same public key**, as `local_jwks` of the
 `platform` provider in `k8s/bases/infrastructure/github-credentials/runtime/broker/config-map-gate.yaml`,
