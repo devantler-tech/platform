@@ -31,25 +31,38 @@ backup_findings() {
     jq -r --arg project "$project" '
       select(type == "object")
       | (.metadata.name // "") as $name
+      # Every text value, so that inline patches count too.
+      | [.. | strings] as $texts
+      | [$texts[] | select(test("(^|\\n)[^#\\n]*retentionPolicy"))] as $patchedWindows
       | (
-          (if .kind == "ExternalSecret" then "(^|/)infrastructure(/backup(/.*)?)?/?$" else "(^|/)infrastructure/backup(/|$)" end) as $common
-          | select([.. | strings | select(test($common + "|r2_recovery_credential"))] | length > 0)
+          select(
+            ($texts | any(test("infrastructure/backup(/|\\b)|r2_recovery_credential")))
+            or (.kind == "ExternalSecret" and ($texts | any(test("(^|/)infrastructure/?$"))))
+          )
           | "\($project)/\($name): reads the common backup key, want apps/\($project)/backup/r2"
         ),
         (
-          select(.kind == "ExternalSecret")
-          | [.. | strings | capture("(^|/)apps/(?<owner>[^/]+)").owner | select(. != $project)]
+          (if .kind == "ExternalSecret" then "apps/([^/\\s]+)" else "apps/([^/\\s]+)/backup" end) as $path
+          | [$texts[] | scan($path)[0] | select(. != $project)]
           | unique[]
           | "\($project)/\($name): reads secrets of \(.), want apps/\($project)/"
         ),
         (
-          select(.kind == "ObjectStore")
           # The Wedding bucket predates the naming rule and deletes nothing by age.
-          | select(($project == "wedding-app" and .spec.configuration.destinationPath == "s3://wedding-db-backups/cnpg/wedding-db") | not)
+          (if $project == "wedding-app" then "wedding-db-backups" else "\($project)-db-backups" end) as $bucket
+          | [$texts[] | scan("s3://([^/\\s\"\u0027]*)")[0] | select(. != $bucket)]
+          | unique[]
+          | "\($project)/\($name): backs up to the bucket \"\(.)\", want \($bucket)"
+        ),
+        (
+          select($patchedWindows != [])
+          | "\($project)/\($name): sets retentionPolicy in a patch, want it in the ObjectStore"
+        ),
+        (
+          select(.kind == "ObjectStore" and $project != "wedding-app")
           | (
-              (.spec.configuration.destinationPath // "") as $path
-              | select($path | test("^s3://\($project)-db-backups(/|$)") | not)
-              | "\($project)/\($name): backs up to \"\($path)\", want s3://\($project)-db-backups/"
+              select((.spec.configuration.destinationPath // "") | startswith("s3://") | not)
+              | "\($project)/\($name): names no bucket, want s3://\($project)-db-backups/"
             ),
             (
               (.spec.retentionPolicy // "") as $window
@@ -66,7 +79,7 @@ findings="$(backup_findings "$root/k8s")" || {
   exit 1
 }
 if [[ -n "$findings" ]]; then
-  printf 'FAIL: hosted projects must back up on their own (docs/TENANTS.md, section 9):\n%s\n' "$findings" >&2
+  printf 'FAIL: hosted projects must back up on their own (docs/TENANTS.md, section 10):\n%s\n' "$findings" >&2
   exit 1
 fi
 printf 'PASS: every hosted project backs up with its own bucket, key and window\n'
@@ -123,5 +136,15 @@ secret infrastructure/backup/r2 | expect allowed "Devantler Tech's own portal" b
   printf -- '---\n'
   secret infrastructure/backup/r2
 } | expect refused 'the common key in a later document' case
+patch() { # <value set by an inline patch> [field]
+  printf 'kind: Kustomization\npatches:\n  - target: {kind: ExternalSecret}\n    patch: |\n      - op: replace\n        path: %s\n        value: %s\n' "${2:-/spec/value}" "$1"
+}
+patch apps/case/backup/r2 | expect allowed 'a patch to its own key' case
+patch s3://case-db-backups/case-db | expect allowed 'a patch to its own bucket' case
+patch infrastructure/backup/r2 | expect refused 'a patch to the common key' case
+patch apps/other/backup/r2 | expect refused "a patch to another project's key" case
+patch s3://other-db-backups/case | expect refused "a patch to another project's bucket" case
+patch 30d /spec/retentionPolicy | expect refused 'a patched window' case
+printf 'kind: ObjectStore\nmetadata: {name: db}\nspec: {retentionPolicy: 7d}\n' | expect refused 'no bucket' case
 printf 'kind: ObjectStore\n  bad: [\n' | expect error 'an unreadable manifest' case
 printf 'PASS: shared buckets, shared keys and windows the bucket would cut short are refused\n'
