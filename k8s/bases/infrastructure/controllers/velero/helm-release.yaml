@@ -20,7 +20,7 @@ spec:
   upgrade:
     crds: CreateReplace
   timeout: 15m
-  # https://github.com/vmware-tanzu/helm-charts/blob/main/charts/velero/values.yaml
+  # https://github.com/velero-io/helm-chart/blob/main/values.yaml
   values:
     # Disable the bundled `velero install --crds-only` upgrade hook. The chart
     # ships its CRDs under crds/, and this HelmRelease already sets

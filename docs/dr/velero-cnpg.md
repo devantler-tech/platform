@@ -162,7 +162,7 @@ reported the retired prefix empty.
 ## Velero
 
 - Chart: `vmware-tanzu/velero` (HelmRepository at
-  `https://vmware-tanzu.github.io/helm-charts`), Velero 1.18.
+  `https://velero-io.github.io/helm-chart`), Velero 1.18.
 - Namespace: `velero`.
 - BackupStorageLocations: `default` → the recovery bucket
   (`r2_recovery_bucket`), prefix `r2_recovery_prefix_velero`
