@@ -19,7 +19,7 @@ cat >"${tmp_dir}/kubectl" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"${FAKE_CALLS}"
 case "$*" in
-  *"get secret coroot-api-key"*)
+  *"get secret coroot-api-key"*"{{.data.${EXPECTED_FIELD} | base64decode}}"*)
     [[ "${FAKE_SECRET:-present}" == present ]] || exit 1
     printf 'fixture-value'
     ;;
@@ -33,6 +33,10 @@ case "$*" in
 esac
 EOF
 chmod +x "${tmp_dir}/ksail" "${tmp_dir}/kubectl"
+# The field name comes from the manifest that gives Coroot the same key.
+EXPECTED_FIELD="$(yq -er '.spec.apiKeySecret.key' \
+  "${repo_root}/k8s/providers/hetzner/infrastructure/coroot/patches/enable-ha.yaml")"
+export EXPECTED_FIELD
 export PATH="${tmp_dir}:${PATH}" FAKE_CALLS="${tmp_dir}/calls" FAKE_FORWARD_PID="${tmp_dir}/pid"
 
 fail() {
@@ -63,7 +67,7 @@ FAKE_KSAIL_EXIT=7 run >/dev/null || code=$?
 
 for broken in FAKE_SECRET=gone FAKE_FORWARD=down; do
   output="$(export "${broken?}" && run)" || fail "${broken} failed the command"
-  [[ "${output}" == *'is not traced'*'ran --config'*'endpoint=none'* ]] || fail "${broken} was not handled"
+  [[ "${output}" == *'No trace of this command'*'ran --config'*'endpoint=none'* ]] || fail "${broken} was not handled"
 done
 
 printf 'PASS: tracing never changes the deploy\n'

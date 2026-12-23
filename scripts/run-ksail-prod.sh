@@ -40,8 +40,8 @@ fi
 trace_to_coroot() {
   local address="" key
   forward_log="$(mktemp)" || return 1
-  key="$(kubectl --context admin@prod --request-timeout=10s --namespace observability \
-    get secret coroot-api-key --output go-template='{{index .data "api-key" | base64decode}}' 2>/dev/null)" || return 1
+  key="$(timeout 20 kubectl --context admin@prod --request-timeout=10s --namespace observability \
+    get secret coroot-api-key --output go-template='{{.data.key | base64decode}}' 2>/dev/null)" || return 1
   [[ -n "${key}" ]] || return 1
   echo "::add-mask::${key}"
   kubectl --context admin@prod --namespace observability \
@@ -68,7 +68,7 @@ if [[ "$1 $2" != "workload push" ]]; then
   fi
   forward_pid="" forward_log=""
   trap stop_trace EXIT
-  trace_to_coroot || echo "::notice::Coroot is not reachable, so this command is not traced."
+  trace_to_coroot || echo "::notice::No trace of this command: Coroot or its key could not be read."
   ksail --config ksail.prod.yaml "$1" "$2"
   exit
 fi
