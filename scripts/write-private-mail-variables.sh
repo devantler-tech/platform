@@ -7,6 +7,9 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
+# sops looks elsewhere on macOS; this is where AGENTS.md keeps the key.
+export SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-${HOME}/.config/sops/age/keys.txt}"
+
 readonly source_file=k8s/providers/hetzner/infrastructure/stalwart/server/secret-settings.enc.yaml
 readonly target_file=k8s/clusters/prod/bootstrap/secret-variables-private-mail.enc.yaml
 
