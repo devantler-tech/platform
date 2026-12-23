@@ -12,13 +12,7 @@ readonly DR_WORKFLOW="${RGD_WIRING_DR_WORKFLOW:-${REPO_ROOT}/.github/workflows/d
 readonly SETUP_TRIVY="aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567"
 readonly BEHAVIORAL_RUN=$'shellcheck scripts/scan-rgd-templates.sh scripts/tests/test-rgd-template-static-scan.sh\nbash scripts/tests/test-rgd-template-static-scan.sh\n'
 readonly WIRING_RUN=$'shellcheck scripts/tests/test-rgd-template-static-scan-wiring.sh\nbash scripts/tests/test-rgd-template-static-scan-wiring.sh\n'
-YAML_PARSER_INSTALL="$(
-  cat <<'EOF'
-go install github.com/mikefarah/yq/v4@v4.54.1
-printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-EOF
-)"
-readonly YAML_PARSER_INSTALL
+readonly YAML_PARSER_INSTALL='bash .github/scripts/setup-yq.sh'
 
 fail() {
   echo "FAIL: $*" >&2
@@ -79,8 +73,7 @@ check_scanner_parser() {
     .jobs[$job].steps as $steps
     | [$steps | to_entries[] | select(.value.run == $behavior_run) | .key] as $scans
     | [$steps | to_entries[] | select(
-        ((.value.run // "") | startswith($install))
-        and ((.value.env.GOBIN // "") | test("^\\$\\{\\{ runner.temp \\}\\}/[a-z-]+$"))
+        .value.run == $install
         and (.value | has("if") | not)
         and (.value["continue-on-error"] // false) == false
       ) | .key] as $parsers
@@ -331,12 +324,12 @@ if [ "${RGD_WIRING_SKIP_ABLATIONS:-false}" != "true" ]; then
 
     parser_ablation_index=0
     for mutation in \
-      'del(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | contains("go install github.com/mikefarah/yq/v4@")))' \
-      '.jobs[strenv(GO_JOB)].steps |= (map(select(((.run // "") | contains("go install github.com/mikefarah/yq/v4@")) | not)) + map(select((.run // "") | contains("go install github.com/mikefarah/yq/v4@"))))' \
-      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | contains("go install github.com/mikefarah/yq/v4@"))).if = false' \
-      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | contains("go install github.com/mikefarah/yq/v4@"))).continue-on-error = true' \
-      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | contains("go install github.com/mikefarah/yq/v4@"))).run |= sub("v4.54.1"; "v4.54.3")' \
-      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | contains("go install github.com/mikefarah/yq/v4@"))).run |= sub("GITHUB_PATH"; "IGNORED_PATH")'; do
+      'del(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | contains("setup-yq.sh")))' \
+      '.jobs[strenv(GO_JOB)].steps |= (map(select(((.run // "") | contains("setup-yq.sh")) | not)) + map(select((.run // "") | contains("setup-yq.sh"))))' \
+      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | contains("setup-yq.sh"))).if = false' \
+      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | contains("setup-yq.sh"))).continue-on-error = true' \
+      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | contains("setup-yq.sh"))).run = "go install github.com/mikefarah/yq/v4@latest # setup-yq.sh"' \
+      '(.jobs[strenv(GO_JOB)].steps[] | select((.run // "") | contains("setup-yq.sh"))).run += " || true"'; do
       parser_ablation_index=$((parser_ablation_index + 1))
       parser_fixture="${ablation_work}/parser-${workflow_kind}-${go_job}-${parser_ablation_index}.yaml"
       cp "$go_workflow" "$parser_fixture"

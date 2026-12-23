@@ -44,10 +44,8 @@ jobs:
           cache: false
       - name: 📌 Install reviewed YAML parser
         env:
-          GOBIN: ${{ runner.temp }}/webapp-compiler-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
       - name: 🔒 Validate confined WebApp source inputs
         run: |
           shellcheck scripts/validate-webapp-inputs.sh scripts/tests/test-webapp-inputs.sh
@@ -303,6 +301,8 @@ jobs:
               - 'scripts/tests/test-setup-ksail.sh'
               - '.github/scripts/setup-talosctl.sh'
               - 'scripts/tests/test-setup-talosctl.sh'
+              - '.github/scripts/setup-yq.sh'
+              - 'scripts/tests/test-setup-yq.sh'
               - '.github/scripts/setup-supply-chain-tools.sh'
               - 'scripts/tests/test-setup-supply-chain-tools.sh'
               - '.github/scripts/release-asset-download.shlib'
@@ -1951,11 +1951,8 @@ jobs:
 
       - name: 📌 Install the reviewed YAML parser
         env:
-          GOBIN: ${{ runner.temp }}/platform-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: ⚖️ Read Kyverno CLI version
         id: kyverno-version
@@ -2137,11 +2134,8 @@ jobs:
 
       - name: 📌 Install the reviewed YAML parser
         env:
-          GOBIN: ${{ runner.temp }}/platform-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: ⚙️ Setup Trivy for nested RGD templates
         uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
@@ -2194,11 +2188,8 @@ jobs:
       - name: 📌 Install the reviewed YAML parser
         if: needs.changes.outputs.k8s == 'true'
         env:
-          GOBIN: ${{ runner.temp }}/platform-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: 🔐 Validate KSail installer integrity guard
         if: needs.changes.outputs.k8s == 'true'
@@ -2217,6 +2208,12 @@ jobs:
         run: |
           shellcheck -x .github/scripts/setup-talosctl.sh scripts/tests/test-setup-talosctl.sh
           bash scripts/tests/test-setup-talosctl.sh
+
+      - name: 🔐 Validate YAML parser installer integrity guard
+        if: needs.changes.outputs.k8s == 'true'
+        run: |
+          shellcheck -x .github/scripts/setup-yq.sh scripts/tests/test-setup-yq.sh
+          bash scripts/tests/test-setup-yq.sh
 
       - name: 🔐 Validate supply-chain tool integrity
         if: needs.changes.outputs.k8s == 'true'
@@ -3603,11 +3600,8 @@ jobs:
           cache: false
       - name: 📌 Install the reviewed YAML parser
         env:
-          GOBIN: ${{ runner.temp }}/platform-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
       - name: 🔒 Validate the Agentic Engineer lane store lease
         # The store refuses a write without the lease token. A restart revokes
         # the old holder's ability to write or release.
@@ -3695,11 +3689,8 @@ jobs:
           cache: false
       - name: 📌 Install the reviewed YAML parser
         env:
-          GOBIN: ${{ runner.temp }}/platform-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
       - name: 🩺 Validate declarative Coroot application health
         if: matrix.suite == 'contracts'
         # Check the bounded offline matcher before the expensive native proofs.
@@ -3849,11 +3840,8 @@ jobs:
       - name: 📌 Install the reviewed YAML parser
         if: needs.changes.outputs.k8s == 'true'
         env:
-          GOBIN: ${{ runner.temp }}/platform-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: 🔐 Validate production deploy path controls
         # Pure local tests with fake commands: no SOPS key, registry
@@ -4055,10 +4043,8 @@ jobs:
 
       - name: 📌 Install reviewed YAML parser for resolved WebApp admission
         env:
-          GOBIN: ${{ runner.temp }}/webapp-admission-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: ⚖️ Install Kyverno CLI for WebApp admission
         uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
@@ -4815,11 +4801,8 @@ jobs:
 
       - name: 📌 Install reviewed YAML parser for nested RGD templates
         env:
-          GOBIN: ${{ runner.temp }}/rgd-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: 🔬 Validate nested RGD workload templates on main
         # `main` may have advanced after the speculative merge-group scan. Re-run the complete
