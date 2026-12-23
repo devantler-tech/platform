@@ -1271,6 +1271,7 @@ jobs:
       # keep an accepted access, a wrong bucket or a network failure from passing
       # as isolation. The runtime test also runs them in the pinned images and
       # feeds the pinned mc's own output for a refused request through the proof.
+      # It restarts Docker, so no step after it may use Docker while it can still be running.
       - name: 💒 Validate Wedding backup denial proof
         background: true
         run: |
@@ -2009,6 +2010,16 @@ jobs:
           shellcheck scripts/tests/test-tenant-route-hostname-boundary.sh
           bash scripts/tests/test-tenant-route-hostname-boundary.sh
 
+      # Nearly all of this proof's time is spent waiting out deadlines, so it runs beside the
+      # other service checks. The job still waits for it and fails with it.
+      - name: ⚖️ Validate data product rollout verdicts
+        if: matrix.suite == 'services'
+        background: true
+        run: |
+          shellcheck -x scripts/verify-data-product-rollout.sh scripts/tests/test-data-product-rollout.sh scripts/tests/lib/fixture-workers.shlib scripts/tests/test-fixture-workers.sh
+          bash scripts/tests/test-fixture-workers.sh
+          bash scripts/tests/test-data-product-rollout.sh
+
       - name: ⚖️ Validate cluster policies (services)
         if: matrix.suite == 'services'
         run: |
@@ -2020,9 +2031,6 @@ jobs:
           bash scripts/tests/test-data-product-controller-trial.sh
           shellcheck scripts/tests/test-data-product-publisher-host.sh
           bash scripts/tests/test-data-product-publisher-host.sh
-          shellcheck -x scripts/verify-data-product-rollout.sh scripts/tests/test-data-product-rollout.sh scripts/tests/lib/fixture-workers.shlib scripts/tests/test-fixture-workers.sh
-          bash scripts/tests/test-fixture-workers.sh
-          bash scripts/tests/test-data-product-rollout.sh
           shellcheck scripts/tests/test-data-product-runtime-digests.sh
           bash scripts/tests/test-data-product-runtime-digests.sh
           shellcheck -x scripts/tests/test-oauth2-proxy-sso-redirects.sh
@@ -2239,6 +2247,7 @@ jobs:
 
       - name: 🔐 Validate changing the OpenBao keys
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         # The new unseal key is stored before OpenBao uses it, a failed step is
         # undone or reported as unconfirmed, the old root token must be refused
         # afterwards, and no key or token is printed or passed as an argument.
@@ -2277,6 +2286,7 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         # After OpenBao is restored, a rebuild resyncs Velero's ExternalSecrets
         # that refresh and waits until each has synced again and is Ready.
+        background: true
         run: |
           shellcheck -x scripts/resync-velero-external-secrets.sh scripts/tests/test-resync-velero-external-secrets.sh
           bash scripts/tests/test-resync-velero-external-secrets.sh
@@ -2400,6 +2410,7 @@ jobs:
         # runs with no standing access. If one of those stops holding, the finding stays
         # suppressed while its reason is gone and the count never moves — so assert the
         # premises rather than the prose.
+        background: true
         run: |
           shellcheck scripts/tests/test-trivyignore-first-party-rbac-boundary.sh
           bash scripts/tests/test-trivyignore-first-party-rbac-boundary.sh
@@ -2508,6 +2519,7 @@ jobs:
 
       - name: 🔒 Validate Umami admin password rotation
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         timeout-minutes: 4
         env:
           UMAMI_PROVISIONER_IMAGE_PROOF: "true"
@@ -2521,6 +2533,7 @@ jobs:
         # see a missing icon, a non-https link, or a group name that collides with
         # a service group. The tests prove each check fires; the validator gates
         # the real ConfigMap (#2909).
+        background: true
         run: |
           shellcheck scripts/validate-homepage-bookmarks.sh scripts/tests/test-validate-homepage-bookmarks.sh
           go test ./scripts/validate-homepage-bookmarks
@@ -2608,6 +2621,7 @@ jobs:
         # (#3404, #3407). The per-policy test above checks one document's shape;
         # this renders every Flux entrypoint and requires each deny-only direction
         # of every clusterwide policy to state enableDefaultDeny explicitly (#3408).
+        background: true
         run: |
           shellcheck scripts/guard-cilium-clusterwide-default-deny.sh scripts/tests/test-guard-cilium-clusterwide-default-deny.sh
           bash scripts/guard-cilium-clusterwide-default-deny.sh .
@@ -2781,6 +2795,7 @@ jobs:
         # boundary, the fail-soft reader and the absence of every Slack route are
         # pinned by behaviour, with the publisher's schedule and its Healthchecks
         # heartbeat.
+        background: true
         run: |
           shellcheck -x scripts/tests/test-platform-alert-observations.sh
           bash scripts/tests/test-platform-alert-observations.sh
@@ -2846,6 +2861,7 @@ jobs:
         # live-health check reads, only the egress gateway reaches it, and the
         # harness kubeconfig names it. Then runs the proxy's own image and proves
         # it refuses every method but GET and HEAD, other hosts and exec.
+        background: true
         run: |
           shellcheck scripts/tests/test-agentic-engineer-cluster-reader.sh
           bash scripts/tests/test-agentic-engineer-cluster-reader.sh
@@ -2859,6 +2875,7 @@ jobs:
 
       - name: 🧠 Validate the kagent harness plugin wrapper
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         # Runs the image's real `claude` wrapper against a stub Claude Code: a
         # prompt run gets the whole agentic-engineering plugin once, every other
         # call passes through, and the plugin is pinned by commit.
@@ -2870,12 +2887,14 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         # Renders each cluster the way Flux applies it and fails on a `${name}` that
         # no substitution source defines: strict substitution fails the whole layer.
+        background: true
         run: |
           shellcheck -x scripts/tests/test-flux-strict-substitution.sh
           bash scripts/tests/test-flux-strict-substitution.sh
 
       - name: 🤖 Validate Flux ownership handoffs
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         run: |
           shellcheck scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-flux-handoff.sh
           shellcheck scripts/tests/test-verify-flux-handoff-phase.sh scripts/verify-flux-handoff-phase.sh
@@ -2928,6 +2947,7 @@ jobs:
         # real grant and retention scripts: old rows gone, new rows and definition
         # tables kept, dry run deletes nothing, least-privilege login, plus a
         # negative control (a cutoff of 0 months) that must fail (#7915).
+        background: true
         run: |
           shellcheck scripts/tests/test-umami-retention.sh
           bash scripts/tests/test-umami-retention.sh
@@ -3045,6 +3065,7 @@ jobs:
         # Flux source at all is cannot-check, never a clean pass. The unifi source now
         # follows its signed release artifact (ADR 0019), so the tree may hold no
         # GitRepository; the guard still proves it read the tree's other Flux sources.
+        background: true
         run: |
           bash scripts/guard-gitrepository-commit-pin.sh k8s
           bash scripts/tests/test-guard-gitrepository-commit-pin.sh
@@ -3147,12 +3168,14 @@ jobs:
         # Renaming without updating both fails nothing — the manifests build, the
         # provider runs, and a C-0015 finding just reappears days later. Those two
         # lists are synced by hand, so one-updated-one-forgotten is the realistic drift.
+        background: true
         run: |
           bash scripts/guard-crossplane-provider-name-parity.sh k8s
           bash scripts/tests/test-guard-crossplane-provider-name-parity.sh
 
       - name: 📌 Validate unverified Crossplane providers are digest-pinned
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         # Only first-party and Upbound provider packages have a signature check.
         # Any other publisher's package must be pinned by digest, so the bytes that
         # were reviewed are the bytes the cluster installs (#4189).
@@ -3181,6 +3204,7 @@ jobs:
         # walks each provider's kustomize graph and pins its verdict in all three
         # directions, including the two anti-vacuity cases where a matcher that
         # matched nothing would otherwise look like a healthy tree.
+        background: true
         run: |
           bash scripts/guard-limitrange-premise.sh k8s
           bash scripts/tests/test-guard-limitrange-premise.sh
@@ -3235,6 +3259,7 @@ jobs:
         # Use the pinned native scanner installed above. The regression must
         # prove both admission enforcement and the exact scanner disposition,
         # including the unexcepted mirror and genuine-credential controls.
+        background: true
         run: |
           shellcheck scripts/tests/test-arc-listener-public-content.sh
           bash scripts/tests/test-arc-listener-public-content.sh
@@ -3337,6 +3362,7 @@ jobs:
 
       - name: 🚨 Validate Coroot alert remediations
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         run: |
           shellcheck scripts/tests/test-coroot-alert-remediation.sh
           bash scripts/tests/test-coroot-alert-remediation.sh
@@ -3611,18 +3637,21 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: bash .github/scripts/setup-yq.sh
       - name: 🔒 Validate the Agentic Engineer lane store lease
+        background: true
         # The store refuses a write without the lease token. A restart revokes
         # the old holder's ability to write or release.
         run: |
           shellcheck scripts/tests/test-agentic-engineer-lane-store-lease.sh
           bash scripts/tests/test-agentic-engineer-lane-store-lease.sh
       - name: 🚪 Validate the lane store through Substrate's egress gateway
+        background: true
         # The deployed gateway and store must refuse a WebDAV method that opens
         # a connection and allow the run helper's PROPFIND, MKCOL, LOCK and UNLOCK.
         run: |
           shellcheck scripts/tests/test-agentic-engineer-lane-store-gateway.sh
           bash scripts/tests/test-agentic-engineer-lane-store-gateway.sh
       - name: 🤖 Validate the Claude engineer lane
+        background: true
         # Check the rendered limits and exercise the subscription sign-in store.
         run: |
           shellcheck scripts/tests/test-claude-engineer-lane.sh
@@ -3764,8 +3793,11 @@ jobs:
         env:
           LONGHORN_UI_NATIVE_TEST: "1"
         run: go test -race -count=1 -v ./scripts/tests/longhorn-ui-readonly
+      # The long independent proofs of this suite run beside the shorter ones; the job still
+      # waits for each of them and fails with it.
       - name: 🐤 Validate staged OpenBao standby repair
         if: matrix.suite == 'contracts'
+        background: true
         run: |
           shellcheck scripts/tests/test-openbao-standby-canary.sh
           shellcheck scripts/tests/test-openbao-strategy-transition.sh
@@ -3780,6 +3812,7 @@ jobs:
           go test -count=1 -v ./scripts/openbao-backup-recovery
       - name: 🔒 Validate Crossplane provider egress policy
         if: matrix.suite == 'contracts'
+        background: true
         run: bash scripts/tests/test-crossplane-egress-policy.sh
       - name: ✉️ Verify Email credential custody against pinned OpenBao
         if: matrix.suite == 'native-mail'
