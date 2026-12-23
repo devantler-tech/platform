@@ -1271,6 +1271,7 @@ jobs:
       # keep an accepted access, a wrong bucket or a network failure from passing
       # as isolation. The runtime test also runs them in the pinned images and
       # feeds the pinned mc's own output for a refused request through the proof.
+      # It restarts Docker, so no step after it may use Docker while it can still be running.
       - name: 💒 Validate Wedding backup denial proof
         background: true
         run: |
@@ -2012,6 +2013,16 @@ jobs:
           shellcheck scripts/tests/test-tenant-route-hostname-boundary.sh
           bash scripts/tests/test-tenant-route-hostname-boundary.sh
 
+      # Nearly all of this proof's time is spent waiting out deadlines, so it runs beside the
+      # other service checks. The job still waits for it and fails with it.
+      - name: ⚖️ Validate data product rollout verdicts
+        if: matrix.suite == 'services'
+        background: true
+        run: |
+          shellcheck -x scripts/verify-data-product-rollout.sh scripts/tests/test-data-product-rollout.sh scripts/tests/lib/fixture-workers.shlib scripts/tests/test-fixture-workers.sh
+          bash scripts/tests/test-fixture-workers.sh
+          bash scripts/tests/test-data-product-rollout.sh
+
       - name: ⚖️ Validate cluster policies (services)
         if: matrix.suite == 'services'
         run: |
@@ -2023,9 +2034,6 @@ jobs:
           bash scripts/tests/test-data-product-controller-trial.sh
           shellcheck scripts/tests/test-data-product-publisher-host.sh
           bash scripts/tests/test-data-product-publisher-host.sh
-          shellcheck -x scripts/verify-data-product-rollout.sh scripts/tests/test-data-product-rollout.sh scripts/tests/lib/fixture-workers.shlib scripts/tests/test-fixture-workers.sh
-          bash scripts/tests/test-fixture-workers.sh
-          bash scripts/tests/test-data-product-rollout.sh
           shellcheck scripts/tests/test-data-product-runtime-digests.sh
           bash scripts/tests/test-data-product-runtime-digests.sh
           shellcheck -x scripts/tests/test-oauth2-proxy-sso-redirects.sh
@@ -2242,6 +2250,7 @@ jobs:
 
       - name: 🔐 Validate changing the OpenBao keys
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         # The new unseal key is stored before OpenBao uses it, a failed step is
         # undone or reported as unconfirmed, the old root token must be refused
         # afterwards, and no key or token is printed or passed as an argument.
@@ -2511,6 +2520,7 @@ jobs:
 
       - name: 🔒 Validate Umami admin password rotation
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         timeout-minutes: 4
         env:
           UMAMI_PROVISIONER_IMAGE_PROOF: "true"
@@ -2862,6 +2872,7 @@ jobs:
 
       - name: 🧠 Validate the kagent harness plugin wrapper
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         # Runs the image's real `claude` wrapper against a stub Claude Code: a
         # prompt run gets the whole agentic-engineering plugin once, every other
         # call passes through, and the plugin is pinned by commit.
@@ -2879,6 +2890,7 @@ jobs:
 
       - name: 🤖 Validate Flux ownership handoffs
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         run: |
           shellcheck scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-flux-handoff.sh
           shellcheck scripts/tests/test-verify-flux-handoff-phase.sh scripts/verify-flux-handoff-phase.sh
@@ -3156,6 +3168,7 @@ jobs:
 
       - name: 📌 Validate unverified Crossplane providers are digest-pinned
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         # Only first-party and Upbound provider packages have a signature check.
         # Any other publisher's package must be pinned by digest, so the bytes that
         # were reviewed are the bytes the cluster installs (#4189).
@@ -3279,6 +3292,7 @@ jobs:
 
       - name: ✉️ Prove the disabled mail service's preparation runtime
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         timeout-minutes: 8
         run: |
           shellcheck scripts/tests/test-private-mail-server.sh
@@ -3340,6 +3354,7 @@ jobs:
 
       - name: 🚨 Validate Coroot alert remediations
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         run: |
           shellcheck scripts/tests/test-coroot-alert-remediation.sh
           bash scripts/tests/test-coroot-alert-remediation.sh
@@ -3617,18 +3632,21 @@ jobs:
           printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
           PATH="$GOBIN:$PATH" yq --version
       - name: 🔒 Validate the Agentic Engineer lane store lease
+        background: true
         # The store refuses a write without the lease token. A restart revokes
         # the old holder's ability to write or release.
         run: |
           shellcheck scripts/tests/test-agentic-engineer-lane-store-lease.sh
           bash scripts/tests/test-agentic-engineer-lane-store-lease.sh
       - name: 🚪 Validate the lane store through Substrate's egress gateway
+        background: true
         # The deployed gateway and store must refuse a WebDAV method that opens
         # a connection and allow the run helper's PROPFIND, MKCOL, LOCK and UNLOCK.
         run: |
           shellcheck scripts/tests/test-agentic-engineer-lane-store-gateway.sh
           bash scripts/tests/test-agentic-engineer-lane-store-gateway.sh
       - name: 🤖 Validate the Claude engineer lane
+        background: true
         # Check the rendered limits and exercise the subscription sign-in store.
         run: |
           shellcheck scripts/tests/test-claude-engineer-lane.sh
@@ -3773,8 +3791,11 @@ jobs:
         env:
           LONGHORN_UI_NATIVE_TEST: "1"
         run: go test -race -count=1 -v ./scripts/tests/longhorn-ui-readonly
+      # The long independent proofs of this suite run beside the shorter ones; the job still
+      # waits for each of them and fails with it.
       - name: 🐤 Validate staged OpenBao standby repair
         if: matrix.suite == 'contracts'
+        background: true
         run: |
           shellcheck scripts/tests/test-openbao-standby-canary.sh
           shellcheck scripts/tests/test-openbao-strategy-transition.sh
@@ -3789,6 +3810,7 @@ jobs:
           go test -count=1 -v ./scripts/openbao-backup-recovery
       - name: 🔒 Validate Crossplane provider egress policy
         if: matrix.suite == 'contracts'
+        background: true
         run: bash scripts/tests/test-crossplane-egress-policy.sh
       - name: ✉️ Verify Email credential custody against pinned OpenBao
         if: matrix.suite == 'native-mail'
