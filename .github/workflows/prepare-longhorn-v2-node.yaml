@@ -72,6 +72,7 @@ name: Prepare Longhorn V2 Migration
             resume-fleetdm-mysql-v2-template,
             release-fleetdm-mysql-v2-template,
             stage-coroot-clickhouse-v2,
+            archive-unused-coroot-clickhouse-stage,
             migrate-coroot-clickhouse-v2,
             resume-coroot-clickhouse-v2,
             rollback-coroot-clickhouse-v2,
@@ -372,6 +373,11 @@ jobs:
             stage-coroot-clickhouse-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^stage-coroot-clickhouse-v2:[01]:[a-f0-9]{64}$ ]]
+              ;;
+            archive-unused-coroot-clickhouse-stage)
+              uuid='[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}'
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^archive-unused-coroot-clickhouse-stage:[01]:[1-9][0-9]{0,18}:${uuid}:${uuid}$ ]]
               ;;
             migrate-coroot-clickhouse-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
