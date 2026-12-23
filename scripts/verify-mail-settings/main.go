@@ -45,7 +45,8 @@ const (
 	maxResponse       = 8 << 20
 )
 
-// accountName is what scripts/write-private-mail-variables.sh accepts.
+// accountName bounds a name. scripts/write-private-mail-variables.sh, which writes
+// them, is stricter about dots.
 var accountName = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,31}$`)
 
 // errDiffers says the check ran in full and the mail server does not match.
