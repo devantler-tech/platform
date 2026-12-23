@@ -199,7 +199,7 @@ published_images="$(bash "${context}/publish-matrix.sh" | jq -c '[.include[] | "
 # The tag moves only to the digest whose signature was verified, so it must come last.
 # shellcheck disable=SC2016 # literal lines of the workflow, not expansions
 [[ "$(yq '.jobs.publish.steps[-1].run' "${publisher}")" == *'imagetools create --tag "${IMAGE}:main" "${IMAGE}@${DIGEST}"'* &&
-  "$(yq '.jobs.publish.steps[-2].run' "${publisher}")" == *'cosign verify'* ]] ||
+"$(yq '.jobs.publish.steps[-2].run' "${publisher}")" == *'cosign verify'* ]] ||
   fail 'the main tag does not move right after the signature is verified'
 # The lane's Harness runs this image, pinned by digest as kagent requires; the built-in image has
 # neither the tools nor the whole plugin.
