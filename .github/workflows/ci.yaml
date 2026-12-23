@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -203,6 +205,8 @@ jobs:
       # on pull requests. The deploy job publishes unless this is an explicit
       # "false" (#5077).
       production: ${{ steps.production-inputs.outputs.production }}
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -914,6 +918,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: "\U0001F6E1️ Harden runner"
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -1570,6 +1576,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1686,6 +1694,8 @@ jobs:
     permissions:
       contents: read # checkout repository
       packages: read # read the manifests artifact's signature from GHCR
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -4045,6 +4055,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -4160,6 +4172,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -4465,6 +4479,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
