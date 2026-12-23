@@ -6,7 +6,7 @@ This repository is public so that you can read it. It is not open source, and no
 copy, change, distribute or use its contents, beyond what the law or the GitHub Terms of Service allow.
 
 Third-party material keeps its own copyright and license, and this notice does not restrict it. That
-includes the Kyverno sample policies (Apache-2.0) and every file that carries, or sits beside, its own
-license or notice.
+includes the Kyverno sample policies ([Apache-2.0](schemas/api.kagent.dev/LICENSE)) and every file that
+carries, or sits beside, its own license or notice.
 
 To ask for permission, open an issue in this repository.
