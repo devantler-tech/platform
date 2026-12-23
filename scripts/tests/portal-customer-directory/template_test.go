@@ -663,7 +663,7 @@ func TestCardBillingStartsOnlyWithACompleteLiveRecord(t *testing.T) {
 	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	source := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
 	const on = `{"defaultVariant":"on","variants":[{"name":"on","value":true}]}`
-	const key, webhook, rate = "rk_live_fixtureKey", "whsec_fixtureSecret", "txr_fixtureRate"
+	const key, webhook, rate = "rk_live_fixture", "whsec_fixtureSecret", "txr_fixtureRate"
 	for name, record := range map[string]string{
 		"values":           stripeRecord(key, webhook, rate),
 		"values with LF":   stripeRecord(key+"\n", webhook+"\n", rate),
