@@ -133,10 +133,6 @@ restore from the dedicated bucket alone had succeeded, and the shared
 destination had been observed refusing the dedicated credential (protected
 `main` run 37234932425; see restore-drill.md). The shared credential can read
 every shared consumer's backups, so it must not return to a tenant namespace.
-The temporary project `offboarding-test` (#7926) is the one time-limited
-exception: it runs only this platform's own database with made-up rows, no app
-and no customer code, and its copy of the credential goes when the project is
-removed. A real hosted project gets its own bucket and credential (#8236).
 `Verify Wedding Backup Denial` runs in the platform's observability namespace,
 using its existing shared credential and a run-owned copy of only the dedicated
 keys. It can be rerun after a rotation without restoring shared tenant access.
