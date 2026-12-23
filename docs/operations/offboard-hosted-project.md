@@ -10,7 +10,8 @@ processing agreement:
 
 The last promise keeps itself. A hosted project's database backups go to its own bucket,
 `<project>-db-backups`, and the bucket deletes every object 29 days after it was written. Velero's
-daily backups expire after 14 days. Nobody deletes a backup by hand (step 5 covers the places where Velero's copies do not expire).
+daily backups expire after 14 days. Nobody deletes a backup by hand (step 5 covers the
+places where Velero's copies do not expire).
 
 Why a runbook and no automation: removing a tenant is rare, runs once per customer and needs
 judgement at each step. The thing that goes wrong silently is a prune opt-out that keeps the tenant
