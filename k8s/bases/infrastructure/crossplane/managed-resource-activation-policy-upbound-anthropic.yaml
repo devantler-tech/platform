@@ -1,0 +1,15 @@
+# Activates only the upbound-provider-anthropic kinds the anthropic tenant will
+# use, out of all it ships. WorkspaceServiceAccount is the fifth: it holds a
+# service account's role in a workspace, which our own provider keeps on the
+# ServiceAccount itself.
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: upbound-anthropic
+spec:
+  activate:
+    - workspaces.organization.anthropic.m.upbound.io
+    - serviceaccounts.organization.anthropic.m.upbound.io
+    - workspaceserviceaccounts.organization.anthropic.m.upbound.io
+    - federationissuers.organization.anthropic.m.upbound.io
+    - federationrules.organization.anthropic.m.upbound.io

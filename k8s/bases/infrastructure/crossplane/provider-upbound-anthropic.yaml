@@ -1,0 +1,20 @@
+# Upbound's official Crossplane provider for the Anthropic Admin API. It
+# replaces devantler-tech-provider-anthropic (provider-anthropic.yaml), because
+# an official provider is preferred wherever a usable one exists
+# (platform#7417, provider-anthropic#11).
+#
+# It is installed without a sign-in and without any object of its kinds: a new
+# provider deploys alone (AGENTS.md). A later change moves the sign-in and the
+# tenant's objects over and removes our own provider.
+#
+# The name is the one Crossplane derives from the package (`<org>-<repo>`), as
+# guard-crossplane-provider-name-parity.sh requires. Its package is verified
+# against Upbound's build identity by check-upbound-package-signatures.sh.
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: upbound-provider-anthropic
+spec:
+  package: xpkg.upbound.io/upbound/provider-anthropic:v0.2.0
+  runtimeConfigRef:
+    name: upbound-provider-anthropic

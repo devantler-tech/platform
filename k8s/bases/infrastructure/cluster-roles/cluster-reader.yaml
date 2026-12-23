@@ -132,6 +132,17 @@ rules:
       - wgpolicyk8s.io
     resources: ["*"]
     verbs: ["get", "list", "watch"]
+  # upbound-provider-anthropic (platform#7417): only the five kinds the
+  # platform uses. They hold names, IDs, roles and public keys; other kinds in
+  # this group name secrets.
+  - apiGroups: ["organization.anthropic.m.upbound.io"]
+    resources:
+      - federationissuers
+      - federationrules
+      - serviceaccounts
+      - workspaces
+      - workspaceserviceaccounts
+    verbs: ["get", "list", "watch"]
   # upbound-provider-vault (OpenBao's configuration, platform#7304): only the
   # kinds the platform uses, not whole groups. The ProviderConfig holds a
   # secretRef only, a Policy holds policy text, an AuthBackendRole names who

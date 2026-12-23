@@ -12,6 +12,7 @@ var platformStorageProviders = []string{
 	"provider-aws-iam",
 	"provider-upjet-github",
 	"provider-upjet-unifi",
+	"upbound-provider-anthropic",
 	"upbound-provider-aws-sesv2",
 	"upbound-provider-family-aws",
 	"upbound-provider-vault",

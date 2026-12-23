@@ -74,6 +74,9 @@ spec:
       name: provider-upjet-unifi
     - apiVersion: pkg.crossplane.io/v1
       kind: Provider
+      name: upbound-provider-anthropic
+    - apiVersion: pkg.crossplane.io/v1
+      kind: Provider
       name: upbound-provider-aws-sesv2
     - apiVersion: pkg.crossplane.io/v1
       kind: Provider
