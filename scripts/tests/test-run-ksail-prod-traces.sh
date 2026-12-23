@@ -70,4 +70,28 @@ for broken in FAKE_SECRET=gone FAKE_FORWARD=down; do
   [[ "${output}" == *'No trace of this command'*'ran --config'*'endpoint=none'* ]] || fail "${broken} was not handled"
 done
 
-printf 'PASS: tracing never changes the deploy\n'
+# The API wait is shortened only when KSail printed nothing but "No changes detected".
+cat >"${tmp_dir}/ksail" <<'EOF'
+#!/usr/bin/env bash
+printf '%b' "${FAKE_KSAIL_OUTPUT}"
+[[ -z "${FAKE_KSAIL_STDERR:-}" ]] || printf '%b' "${FAKE_KSAIL_STDERR}" >&2
+exit "${FAKE_KSAIL_EXIT:-0}"
+EOF
+export GITHUB_OUTPUT="${tmp_dir}/github-output"
+config="⏳ Load config...\n► loading ksail config\n► '/work/ksail.prod.yaml' found\n✔ config loaded\n\n  ✓ No stray floating IPs labelled for this cluster\n"
+none='\033[36mℹ No changes detected\033[0m\n'
+unchanged() {
+  : >"${GITHUB_OUTPUT}"
+  code=0
+  FAKE_KSAIL_OUTPUT="$1" run >/dev/null 2>&1 || code=$?
+  grep -Fxq 'unchanged=true' "${GITHUB_OUTPUT}"
+}
+unchanged "${config}${none}" || fail 'an update without changes was not recognised'
+if unchanged "${config}ℹ Detected 1 configuration changes:\n✔ applied 1 changes successfully\n"; then fail 'a change was missed'; fi
+if unchanged "${config}✔ distribution upgraded to pinned version v1.2.3\n${none}"; then fail 'an upgrade before the last line was missed'; fi
+if unchanged "${config}"; then fail 'missing output counted as no change'; fi
+if FAKE_KSAIL_STDERR='⚠ something\n' unchanged "${config}${none}"; then fail 'a warning was ignored'; fi
+if FAKE_KSAIL_EXIT=7 unchanged "${config}${none}"; then fail 'a failed update counted as no change'; fi
+[[ "${code}" == 7 ]] || fail "a failed update returned ${code}, expected 7"
+
+printf 'PASS: tracing never changes the deploy, and only a real no-change update shortens the API wait\n'

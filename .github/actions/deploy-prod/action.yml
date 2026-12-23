@@ -529,6 +529,9 @@ runs:
         !cancelled() &&
         steps.cluster_update.outcome != 'skipped'
       shell: bash
+      env:
+        # Nothing restarts when the update changed nothing, so a short check is enough then.
+        PROD_API_STABILITY_CONSECUTIVE_SUCCESSES: ${{ steps.cluster_update.outcome == 'success' && steps.cluster_update.outputs.unchanged == 'true' && '3' || '20' }}
       run: ./scripts/wait-for-prod-api-stability.sh
 
     - name: 🧾 Read back the Talos boot image on every node
