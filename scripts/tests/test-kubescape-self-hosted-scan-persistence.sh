@@ -112,12 +112,12 @@ readonly scanner_cpu_request
 scanner_cpu_limit="$(yq -er '.spec.values.kubescape.resources.limits.cpu' "${helm_release}")" ||
   fail 'the Kubescape scanner CPU limit is missing'
 readonly scanner_cpu_limit
-[[ "${scanner_cpu_limit}" == "2" ]] ||
-  fail 'the Kubescape scanner must retain the reviewed 8:1 CPU burst ratio'
+[[ "${scanner_cpu_limit}" == "4" ]] ||
+  fail 'the Kubescape scanner must retain the reviewed 16:1 CPU burst ratio'
 
 # Vulnerability scans need a separate burst envelope from posture scans. Keep
-# the idle request unchanged: VPA preserves this 20:1 ratio, giving kubevuln
-# one core at the 50m floor instead of squeezing bursts into half a core.
+# the idle request unchanged: VPA preserves this 40:1 ratio, giving kubevuln
+# one core at the 25m floor instead of squeezing bursts into half a core.
 kubevuln_cpu_request="$(yq -er '.spec.values.kubevuln.resources.requests.cpu' "${helm_release}")" ||
   fail 'the kubevuln CPU request is missing'
 readonly kubevuln_cpu_request
@@ -127,8 +127,8 @@ readonly kubevuln_cpu_request
 kubevuln_cpu_limit="$(yq -er '.spec.values.kubevuln.resources.limits.cpu' "${helm_release}")" ||
   fail 'the kubevuln CPU limit is missing'
 readonly kubevuln_cpu_limit
-[[ "${kubevuln_cpu_limit}" == "1" ]] ||
-  fail 'kubevuln must retain the reviewed 20:1 CPU burst ratio'
+[[ "${kubevuln_cpu_limit}" == "2" ]] ||
+  fail 'kubevuln must retain the reviewed 40:1 CPU burst ratio'
 
 # The chart hashes one shared cluster seed for both default schedules, so its
 # nominally different posture/vulnerability defaults render to the same cron
@@ -220,7 +220,7 @@ rendered_scanner_cpu_limit="$(yq ea -er '
   .resources.limits.cpu
 ' "${rendered_chart}")" || fail 'the rendered Kubescape scanner CPU limit is missing'
 readonly rendered_scanner_cpu_limit
-[[ "${rendered_scanner_cpu_limit}" == "2" ]] ||
+[[ "${rendered_scanner_cpu_limit}" == "4" ]] ||
   fail 'the rendered Kubescape scanner does not retain the reviewed CPU burst ceiling'
 
 rendered_kubevuln_cpu_request="$(yq ea -er '

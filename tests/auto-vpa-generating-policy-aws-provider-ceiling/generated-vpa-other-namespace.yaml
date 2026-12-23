@@ -24,7 +24,7 @@ spec:
           - memory
         controlledValues: RequestsAndLimits
         minAllowed:
-          cpu: 50m
+          cpu: 25m
           memory: 64Mi
         maxAllowed:
           cpu: "3"
