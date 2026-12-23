@@ -47,8 +47,9 @@ spec:
     # these annotations; without them nothing reads the agent's endpoint. Its
     # tetragon_events_total counter shows which workload and program the exported
     # events come from, which is what sizing the log volume needs (#6143). The
-    # agent uses host networking, and Coroot's network policy already lets its
-    # collector reach the nodes.
+    # agent uses host networking, so the collector also needs port 2112 open in
+    # the nodes' own firewall: talos/{control-planes,workers}/
+    # allow-internal-nodepod-ingress.yaml.
     podAnnotations:
       coroot.com/scrape-metrics: "true"
       coroot.com/metrics-port: "2112"

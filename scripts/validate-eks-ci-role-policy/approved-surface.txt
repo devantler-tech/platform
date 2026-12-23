@@ -192,7 +192,7 @@ rbac.authorization.k8s.io/v1|ClusterRole||crossplane-provider-unhealthy-alert cd
 
 rbac.authorization.k8s.io/v1|ClusterRole||crossplane-sync-alerter 7e4b64e1e366b822b0925e25567645e6e5774ce75f95f7239cfd06a1247d7ece
 
-rbac.authorization.k8s.io/v1|ClusterRole||crossplane-sync-exporter ea5abc61a0822c61c0b799795a7d3204f708dd83c880fea74db6fa8368402a6d
+rbac.authorization.k8s.io/v1|ClusterRole||crossplane-sync-exporter 113759081e90ec434363cbbe109e2b47bc2f7c845f7e3624943d4533519d9f32
 
 rbac.authorization.k8s.io/v1|ClusterRole||events:kubelet-serving-cert-approver ca51b403be9a351caf8ad19088bcd8a4fd299a63a91707b1b9d35672f85d9753
 
