@@ -3,8 +3,15 @@
 # policies/best-practices/auto-vpa-generating-policy.yaml at
 # 8a36995dcf62df42448f494e024681533ebbe48a (#5408).
 # Keep this consumer's existing <name>-deployment naming and namespace exclusion.
+# The one sizing change is the 640Mi memory ceiling for the two AWS providers in
+# crossplane-system (#7922). They settle at about 520Mi, but the recommendation
+# keeps a start-up peak of about 930Mi, which no worker has free when a pod is
+# recreated. The limit stays four times the request, so the peak still fits.
+# The ceiling applies when a pod is created. The updater never lists a pod that has
+# no node, so one that is already unschedulable keeps its request until its
+# Deployment rolls out a new pod.
 # The upstream required-UID expression is inlined so the existing closed producer
-# contract still permits no CEL variables. Sizing and update modes are unchanged.
+# contract still permits no CEL variables. Update modes are unchanged.
 # scripts/tests/crossplane-egress-policy-rules.yaml pins the complete resulting expression.
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
@@ -34,7 +41,7 @@ spec:
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]
         resources: ["deployments"]
-    # PLATFORM ADDITION (the only change from the catalog file): prod ships
+    # PLATFORM ADDITION: prod ships
     # static VPAs for the controllers in these namespaces
     # (k8s/providers/hetzner/infrastructure/vertical-pod-autoscalers/), so a
     # generated one would put a second VPA on each of those pods.
@@ -82,7 +89,12 @@ spec:
                       "controlledResources": dyn(["cpu", "memory"]),
                       "controlledValues": dyn("RequestsAndLimits"),
                       "minAllowed": dyn({"cpu": "50m", "memory": "64Mi"}),
-                      "maxAllowed": dyn({"cpu": "3", "memory": "6Gi"})
+                      "maxAllowed": dyn({
+                        "cpu": "3",
+                        "memory": string(object.metadata.namespace) == "crossplane-system" &&
+                          (string(object.metadata.name).startsWith("provider-aws-iam-") ||
+                           string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-")) ? "640Mi" : "6Gi"
+                      })
                     }
                   ]
                 })

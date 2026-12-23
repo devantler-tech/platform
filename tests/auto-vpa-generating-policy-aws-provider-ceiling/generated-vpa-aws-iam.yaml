@@ -1,0 +1,31 @@
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: provider-aws-iam-4bf9ba921648-deployment
+  namespace: crossplane-system
+  ownerReferences:
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: provider-aws-iam-4bf9ba921648
+      uid: 00000000-0000-4000-8000-000000000002
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: provider-aws-iam-4bf9ba921648
+  updatePolicy:
+    updateMode: InPlaceOrRecreate
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledResources:
+          - cpu
+          - memory
+        controlledValues: RequestsAndLimits
+        minAllowed:
+          cpu: 50m
+          memory: 64Mi
+        maxAllowed:
+          cpu: "3"
+          memory: 640Mi

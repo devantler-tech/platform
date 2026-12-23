@@ -24,6 +24,29 @@ func connectArchive(source archive) (*s3.Client, func(), error) {
 	if credential == nil {
 		return nil, nil, errors.New("the Umami archive credential pipe is missing")
 	}
+	credentials, err := readArchiveCredentials(credential, source.useSessionToken)
+	if closeErr := credential.Close(); closeErr != nil {
+		return nil, nil, errors.New("cannot close the Umami archive credential pipe")
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	client := s3.New(s3.Options{
+		Region: "auto", BaseEndpoint: aws.String(source.endpoint), UsePathStyle: true,
+		Credentials: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+			return credentials, nil
+		}),
+		HTTPClient: &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}},
+		Retryer: aws.NopRetryer{},
+	})
+	return client, transport.CloseIdleConnections, nil
+}
+
+func readArchiveCredentials(credential io.Reader, useSessionToken bool) (aws.Credentials, error) {
 	var secret struct {
 		APIVersion string            `json:"apiVersion"`
 		Kind       string            `json:"kind"`
@@ -32,30 +55,19 @@ func connectArchive(source archive) (*s3.Client, func(), error) {
 	}
 	decoder := json.NewDecoder(io.LimitReader(credential, 16384))
 	decoded := decoder.Decode(&secret) == nil && errors.Is(decoder.Decode(new(json.RawMessage)), io.EOF)
-	if err := credential.Close(); err != nil {
-		return nil, nil, errors.New("cannot close the Umami archive credential pipe")
-	}
 	if !decoded ||
 		secret.APIVersion != "v1" || secret.Kind != "Secret" || secret.Metadata.Name != archiveSecret || secret.Metadata.Namespace != namespace ||
 		secret.Metadata.DeletionTimestamp != nil || string(secret.Data["REGION"]) != "auto" ||
-		len(secret.Data["ACCESS_KEY_ID"]) == 0 || len(secret.Data["SECRET_ACCESS_KEY"]) == 0 {
-		return nil, nil, errors.New("the expected Umami archive credential is unavailable")
+		len(secret.Data["ACCESS_KEY_ID"]) == 0 || len(secret.Data["SECRET_ACCESS_KEY"]) == 0 || useSessionToken && len(secret.Data[sessionKey]) == 0 {
+		return aws.Credentials{}, errors.New("the expected Umami archive credential is unavailable")
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	client := s3.New(s3.Options{
-		Region: "auto", BaseEndpoint: aws.String(source.endpoint), UsePathStyle: true,
-		Credentials: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
-			return aws.Credentials{
-				AccessKeyID: string(secret.Data["ACCESS_KEY_ID"]), SecretAccessKey: string(secret.Data["SECRET_ACCESS_KEY"]), Source: "Umami rebuild",
-			}, nil
-		}),
-		HTTPClient: &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}},
-		Retryer: aws.NopRetryer{},
-	})
-	return client, transport.CloseIdleConnections, nil
+	result := aws.Credentials{
+		AccessKeyID: string(secret.Data["ACCESS_KEY_ID"]), SecretAccessKey: string(secret.Data["SECRET_ACCESS_KEY"]), Source: "Umami rebuild",
+	}
+	if useSessionToken {
+		result.SessionToken = string(secret.Data[sessionKey])
+	}
+	return result, nil
 }
 
 func verifyArchivedWAL(ctx context.Context, source archive, wal string, list listArchiveObjects) error {

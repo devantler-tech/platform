@@ -35,6 +35,13 @@ for name in enable-longhorn-v2 label-nodes mount-longhorn-data reserve-ephemeral
   cmp "talos/workers/$name.yaml" "$upgrade/talos/workers/$name.yaml"
 done
 
+# A rehearsal checks this pin only after it has created paid servers.
+platform_operator=$(yq -er '.spec.ref.tag' k8s/bases/infrastructure/controllers/flux-operator/oci-repository.yaml)
+if ! grep -qF "\"\$operator\") != $platform_operator ]]" scripts/start-stage-rehearsal-storage.sh; then
+  echo "Pin the Stage Flux Operator chart to $platform_operator, with the digest of that chart." >&2
+  exit 1
+fi
+
 mkdir "$scratch/bin"
 export PATH="$scratch/bin:$PATH"
 touch "$upgrade/kubeconfig.yaml"

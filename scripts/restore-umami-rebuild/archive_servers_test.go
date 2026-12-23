@@ -2,13 +2,41 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
+
+func TestReadArchiveCredentialsUsesOnlyTheDeclaredSession(t *testing.T) {
+	for _, test := range []struct {
+		name, session, want string
+		useSession, refuse  bool
+	}{
+		{name: "static", session: "unused"},
+		{name: "temporary", useSession: true, session: "mock-short-lived-token", want: "mock-short-lived-token"},
+		{name: "missing", useSession: true, refuse: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			secret := object{"apiVersion": "v1", "kind": "Secret",
+				"metadata": identity{Name: archiveSecret, Namespace: namespace},
+				"data":     map[string][]byte{"ACCESS_KEY_ID": []byte("example"), "SECRET_ACCESS_KEY": []byte("example"), "REGION": []byte("auto"), sessionKey: []byte(test.session)},
+			}
+			input, err := json.Marshal(secret)
+			if err != nil {
+				t.Fatal(err)
+			}
+			credentials, err := readArchiveCredentials(strings.NewReader(string(input)), test.useSession)
+			if (err != nil) != test.refuse || credentials.SessionToken != test.want {
+				t.Fatal("resolved the wrong credential for the archive's session selector")
+			}
+		})
+	}
+}
 
 func TestArchiveServersEnumeratesHistoricalUmamiPrefixesOnly(t *testing.T) {
 	const root = "cnpg/umami-db/"

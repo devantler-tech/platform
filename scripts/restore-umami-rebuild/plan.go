@@ -15,6 +15,7 @@ const (
 	namespace     = "umami"
 	clusterName   = "umami-db"
 	archiveSecret = "umami-db-backup-r2"
+	sessionKey    = "SESSION_TOKEN"
 )
 
 type identity struct {
@@ -60,9 +61,10 @@ type observation struct {
 				DestinationPath string `json:"destinationPath"`
 				EndpointURL     string `json:"endpointURL"`
 				S3Credentials   struct {
-					AccessKeyID     secretKey `json:"accessKeyId"`
-					SecretAccessKey secretKey `json:"secretAccessKey"`
-					Region          secretKey `json:"region"`
+					AccessKeyID     secretKey  `json:"accessKeyId"`
+					SecretAccessKey secretKey  `json:"secretAccessKey"`
+					Region          secretKey  `json:"region"`
+					SessionToken    *secretKey `json:"sessionToken"`
 				} `json:"s3Credentials"`
 			} `json:"configuration"`
 		} `json:"spec"`
@@ -72,6 +74,7 @@ type observation struct {
 type archive struct {
 	name, endpoint, path, server, image, size, storageClass string
 	clusterUID, storeUID                                    string
+	useSessionToken                                         bool
 }
 
 var (
@@ -106,13 +109,14 @@ func bindArchive(input observation, cutoff time.Time) (archive, error) {
 	keys := conf.S3Credentials
 	if writer.Name != archivePlugin || !writer.IsWALArchiver || writer.Enabled != nil && !*writer.Enabled || writer.Parameters["barmanObjectName"] != store.Metadata.Name ||
 		!serverName.MatchString(server) || !r2Endpoint.MatchString(conf.EndpointURL) || !r2Path.MatchString(conf.DestinationPath) ||
-		keys.AccessKeyID != (secretKey{archiveSecret, "ACCESS_KEY_ID"}) || keys.SecretAccessKey != (secretKey{archiveSecret, "SECRET_ACCESS_KEY"}) || keys.Region != (secretKey{archiveSecret, "REGION"}) {
+		keys.AccessKeyID != (secretKey{archiveSecret, "ACCESS_KEY_ID"}) || keys.SecretAccessKey != (secretKey{archiveSecret, "SECRET_ACCESS_KEY"}) ||
+		keys.Region != (secretKey{archiveSecret, "REGION"}) || keys.SessionToken != nil && *keys.SessionToken != (secretKey{archiveSecret, sessionKey}) {
 		return archive{}, errors.New("cannot bind the reviewed Barman archive for Umami recovery")
 	}
 	return archive{
 		name: store.Metadata.Name, endpoint: conf.EndpointURL, path: conf.DestinationPath, server: server,
 		image: cluster.Spec.ImageName, size: cluster.Spec.Storage.Size, storageClass: cluster.Spec.Storage.StorageClass,
-		clusterUID: cluster.Metadata.UID, storeUID: store.Metadata.UID,
+		clusterUID: cluster.Metadata.UID, storeUID: store.Metadata.UID, useSessionToken: keys.SessionToken != nil,
 	}, nil
 }
 
@@ -134,6 +138,10 @@ func catalogueJob(run, image string, source archive) (object, error) {
 	secret := func(env, key string) object {
 		return object{"name": env, "valueFrom": object{"secretKeyRef": secretKey{archiveSecret, key}}}
 	}
+	credentials := []object{secret("AWS_ACCESS_KEY_ID", "ACCESS_KEY_ID"), secret("AWS_SECRET_ACCESS_KEY", "SECRET_ACCESS_KEY"), secret("AWS_DEFAULT_REGION", "REGION")}
+	if source.useSessionToken {
+		credentials = append(credentials, secret("AWS_SESSION_TOKEN", sessionKey))
+	}
 	return object{
 		"apiVersion": "batch/v1", "kind": "Job",
 		"metadata": recoveryMetadata("umami-catalogue-"+run, run, source),
@@ -146,7 +154,7 @@ func catalogueJob(run, image string, source archive) (object, error) {
 					"name": "catalogue", "image": image,
 					"command":         []string{"barman-cloud-backup-list"},
 					"args":            []string{"--format", "json", "--endpoint-url", source.endpoint, source.path, source.server},
-					"env":             []object{secret("AWS_ACCESS_KEY_ID", "ACCESS_KEY_ID"), secret("AWS_SECRET_ACCESS_KEY", "SECRET_ACCESS_KEY"), secret("AWS_DEFAULT_REGION", "REGION")},
+					"env":             credentials,
 					"securityContext": object{"runAsNonRoot": true, "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": object{"drop": []string{"ALL"}}},
 					"resources":       object{"requests": object{"cpu": "25m", "memory": "128Mi"}, "limits": object{"memory": "512Mi"}},
 				}},

@@ -1082,7 +1082,12 @@ spec:
                       "controlledResources": dyn(["cpu", "memory"]),
                       "controlledValues": dyn("RequestsAndLimits"),
                       "minAllowed": dyn({"cpu": "50m", "memory": "64Mi"}),
-                      "maxAllowed": dyn({"cpu": "3", "memory": "6Gi"})
+                      "maxAllowed": dyn({
+                        "cpu": "3",
+                        "memory": string(object.metadata.namespace) == "crossplane-system" &&
+                          (string(object.metadata.name).startsWith("provider-aws-iam-") ||
+                           string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-")) ? "640Mi" : "6Gi"
+                      })
                     }
                   ]
                 })
@@ -1262,7 +1267,17 @@ assert_reviewed_generation_variant_rejected \
 
 # The other two catalog policies, and the reviewed one written on one line,
 # pass: only whitespace may differ from the catalog.
-auto_vpa_statefulset_fixture="${auto_vpa_generating_policy_fixture/auto-vpa-deployment/auto-vpa-statefulset}"
+# They keep one memory ceiling: only the Deployment policy lowers it for the two
+# AWS providers (#7922).
+auto_vpa_catalog_ceiling_fixture="$(sed \
+  -e '/"memory": string/,/startsWith("upbound-/d' \
+  -e 's/"cpu": "3",$/"cpu": "3", "memory": "6Gi"/' \
+  <<<"${auto_vpa_generating_policy_fixture}")"
+assert_reviewed_generation_variant_rejected \
+  'auto-vpa-generating-policy-without-provider-ceiling' \
+  "${auto_vpa_catalog_ceiling_fixture}" \
+  'the Deployment policy without the AWS provider ceiling is not the reviewed one'
+auto_vpa_statefulset_fixture="${auto_vpa_catalog_ceiling_fixture/auto-vpa-deployment/auto-vpa-statefulset}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/resources: \[\"deployments\"\]/resources: [\"statefulsets\"]}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/\"-deployment\"/\"-statefulset\"}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture//\"kind\": \"Deployment\"/\"kind\": \"StatefulSet\"}"
@@ -1271,7 +1286,7 @@ assert_helm_rules_accept \
   'auto-vpa-generating-policy-statefulset' \
   "${auto_vpa_statefulset_fixture}" \
   'the catalog StatefulSet auto-vpa GeneratingPolicy is the reviewed exception'
-auto_vpa_daemonset_fixture="${auto_vpa_generating_policy_fixture/auto-vpa-deployment/auto-vpa-daemonset}"
+auto_vpa_daemonset_fixture="${auto_vpa_catalog_ceiling_fixture/auto-vpa-deployment/auto-vpa-daemonset}"
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/resources: \[\"deployments\"\]/resources: [\"daemonsets\"]}"
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"-deployment\"/\"-daemonset\"}"
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture//\"kind\": \"Deployment\"/\"kind\": \"DaemonSet\"}"
