@@ -1055,6 +1055,11 @@ spec:
               path "secret/data/infrastructure/email/ses-smtp" {
                 capabilities = ["create", "update", "read"]
               }
+              # The model proxy's Anthropic IDs, pushed from the FederationRule's
+              # connection Secret (platform#7417). Exact key only.
+              path "secret/data/apps/kagent/anthropic-federation-ids" {
+                capabilities = ["create", "update", "read"]
+              }
               path "secret/metadata/infrastructure/backup/*" {
                 capabilities = ["create", "update", "read"]
               }
@@ -1110,6 +1115,9 @@ spec:
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/infrastructure/email/ses-smtp" {
+                capabilities = ["create", "update", "read"]
+              }
+              path "secret/metadata/apps/kagent/anthropic-federation-ids" {
                 capabilities = ["create", "update", "read"]
               }
               POLICY

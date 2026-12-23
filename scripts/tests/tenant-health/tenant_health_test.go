@@ -112,6 +112,34 @@ func TestInfrastructureTenantCredentialsMustReconcile(t *testing.T) {
 	})
 }
 
+// After a rebuild the provider cannot sign in until a manual step in the Claude
+// Console, so the push of the model proxy's IDs may wait without failing the
+// deploy. No other PushSecret may.
+func TestOnlyTheModelProxyIDsMayWaitForTheirSource(t *testing.T) {
+	spec := tenantStage(t, "infrastructure-tenants")
+	found := false
+	for _, object := range tenantStageResources(t, spec) {
+		if object["kind"] != "PushSecret" {
+			continue
+		}
+		metadata, _ := object["metadata"].(map[string]any)
+		name, _ := metadata["name"].(string)
+		want := "InProgress"
+		if name == "model-proxy-anthropic-federation" {
+			want, found = "Current", true
+		}
+		object["status"] = map[string]any{
+			"conditions": []any{map[string]any{"type": "Ready", "status": "False"}},
+		}
+		if result := healthOf(t, spec, "external-secrets.io", "PushSecret", object); result != want {
+			t.Errorf("PushSecret %s with Ready=False: got %s, want %s", name, result, want)
+		}
+	}
+	if !found {
+		t.Fatal("the stage must render the push of the model proxy's IDs")
+	}
+}
+
 func TestPlatformServiceAccessMustReconcile(t *testing.T) {
 	testInfrastructureCredentials(t, "infrastructure-services", []infrastructureCredential{
 		{"external-secrets.io", "ExternalSecret", "umami", "umami-provider-credentials"},
@@ -169,17 +197,17 @@ func testInfrastructureCredentials(t *testing.T, stage string, checks []infrastr
 					metadata["namespace"] != check.namespace || metadata["name"] != check.name {
 					continue
 				}
-				pending := map[string]any{"status": map[string]any{}}
+				pending := map[string]any{"metadata": metadata, "status": map[string]any{}}
 				if result := healthOf(t, spec, check.apiGroup, check.kind, pending); result != "InProgress" {
 					t.Errorf("before the controller reports status: got %s, want InProgress", result)
 				}
-				unready := map[string]any{"status": map[string]any{
+				unready := map[string]any{"metadata": metadata, "status": map[string]any{
 					"conditions": []any{map[string]any{"type": "Ready", "status": "False"}},
 				}}
 				if result := healthOf(t, spec, check.apiGroup, check.kind, unready); result != "InProgress" {
 					t.Errorf("with Ready=False: got %s, want InProgress", result)
 				}
-				ready := map[string]any{"status": map[string]any{
+				ready := map[string]any{"metadata": metadata, "status": map[string]any{
 					"conditions": []any{map[string]any{"type": "Ready", "status": "True"}},
 				}}
 				if result := healthOf(t, spec, check.apiGroup, check.kind, ready); result != "Current" {
