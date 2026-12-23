@@ -145,8 +145,19 @@ spec:
       # deployed for is unchanged. Redaction filters were the alternative; they
       # keep arguments but only for argument spellings someone has enumerated in
       # advance, which leaves the unbounded residual this is meant to remove.
+      #
+      # The other two filters only remove details that another event already
+      # holds; they drop no event (#6143). Every process writes one event when
+      # it starts and one when it exits, and each repeated the pod, container,
+      # namespaces, user IDs and capabilities of both the process and its
+      # parent. Now only the start event of the process itself carries them.
+      # `exec_id` links an exit, or a parent, to that start event. Exit events
+      # keep the pod's name, namespace and workload, so they stay searchable.
+      # This halves the size of a start and exit pair (about 14 KB to 6 KB).
       fieldFilters: |-
         {"fields": "process.arguments,parent.arguments", "action": "EXCLUDE"}
+        {"fields": "parent.pod,parent.cap,parent.ns,parent.process_credentials", "action": "EXCLUDE"}
+        {"event_set": ["PROCESS_EXIT"], "fields": "process.cap,process.ns,process.process_credentials,process.pod.container,process.pod.pod_labels", "action": "EXCLUDE"}
       prometheus:
         enabled: true
         # The default labels include the pod that ran the process, which adds a
