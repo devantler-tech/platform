@@ -27,10 +27,12 @@ var observedSettings = []string{
 }
 
 // observedLists are the types with several objects the provider observes, each
-// with the property its Settings find an object by. Every object the startup
-// apply declares of these types needs a Setting.
+// with the property its Settings find an object by, where a dot looks inside a
+// property. Every object the startup apply declares of these types needs a
+// Setting.
 var observedLists = map[string]string{
-	"Application": "description", "Directory": "description", "Domain": "name",
+	"Application": "description", "Certificate": "certificate.filePath",
+	"Directory": "description", "Domain": "name",
 	"MtaInboundThrottle": "description", "MtaRoute": "name", "MtaTlsStrategy": "name",
 	"NetworkListener": "name", "OAuthClient": "clientId", "SieveSystemScript": "name",
 	"Tracer": "@type",
@@ -60,12 +62,36 @@ type settingManifest struct {
 
 // unobservedProperties are the properties the startup apply sets and a Setting
 // leaves out, because a manifest cannot hold them: a value that depends on a
-// private input, or the ID of the certificate, which no text property names.
+// private input.
 var unobservedProperties = map[string][]string{
-	"Http":           {"allowedEndpoints"},
-	"MtaRoute":       {"authSecret", "authUsername"},
-	"MtaStageData":   {"script"},
-	"SystemSettings": {"defaultCertificateId"},
+	"Http":         {"allowedEndpoints"},
+	"MtaRoute":     {"authSecret", "authUsername"},
+	"MtaStageData": {"script"},
+}
+
+// textAt returns the text at a dotted path, or "" if there is none.
+func textAt(value map[string]any, path string) string {
+	first, rest, nested := strings.Cut(path, ".")
+	if inner, ok := value[first].(map[string]any); nested && ok {
+		return textAt(inner, rest)
+	}
+	text, _ := value[path].(string)
+	return text
+}
+
+// setTextAt sets the text at a dotted path, making the objects it is in.
+func setTextAt(value map[string]any, path, text string) {
+	first, rest, nested := strings.Cut(path, ".")
+	if !nested {
+		value[first] = text
+		return
+	}
+	inner, ok := value[first].(map[string]any)
+	if !ok {
+		inner = map[string]any{}
+		value[first] = inner
+	}
+	setTextAt(inner, rest, text)
 }
 
 // settingKey names a Setting's object: the type, and for one of several objects
@@ -87,7 +113,7 @@ func planned(ops map[string]operation) (values map[string]map[string]any, names 
 		}
 		for name, item := range op.Value {
 			value, _ := item.(map[string]any)
-			match, _ := value[property].(string)
+			match := textAt(value, property)
 			values[settingKey(object, match)], names[settingKey(object, match)] = value, name
 		}
 	}
@@ -105,10 +131,13 @@ func declared(t *testing.T, path string, manifest settingManifest, names map[str
 	}
 	if p.Match != nil {
 		property := observedLists[p.Object]
-		if len(p.Match) != 1 || p.Match[property] == "" {
-			t.Errorf("%s: match = %v, want only %q", path, p.Match, property)
+		if p.Match[property] == "" {
+			t.Errorf("%s: match = %v, want %q", path, p.Match, property)
 		}
-		key, value[property] = settingKey(p.Object, p.Match[property]), p.Match[property]
+		key = settingKey(p.Object, p.Match[property])
+		for matched, text := range p.Match {
+			setTextAt(value, matched, text)
+		}
 	}
 	for _, r := range p.References {
 		name := names[settingKey(r.Object, r.Match[observedLists[r.Object]])]
