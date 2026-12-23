@@ -49,6 +49,16 @@ case "${1}" in
         [[ "${ADOPTION_PHASE}" == after-reconcile ]]
         ;;
       *' go-template='*'metadata.uid'*)
+        # Arguments: --context admin@prod --request-timeout=10s get <type> <name> ...
+        if [[ "${5}" =~ \.v[0-9] ]]; then
+          # The cluster does not serve the rendered API version yet.
+          if [[ "${ADOPTION_RACE}" == version-unserved ]]; then
+            printf 'error: the server does not have a resource type\n' >&2
+            exit 1
+          fi
+        elif [[ "${5}" == *.* ]]; then
+          printf '%s\n' "${5}" >>"${STUB_READS}/reads-without-version"
+        fi
         case "${*}" in
           *' handoff-example '*)
             stage=apps
@@ -76,7 +86,7 @@ case "${1}" in
             if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then stage=infrastructure; fi
             printf 'token-minter-uid|flux-system|%s|disabled\n' "${stage}"
             ;;
-          *' get helmrelease.helm.toolkit.fluxcd.io testkube '*)
+          *' get helmrelease.v2.helm.toolkit.fluxcd.io testkube '* | *' get helmrelease.helm.toolkit.fluxcd.io testkube '*)
             stage=apps
             testkube_uid=testkube-uid
             protection=disabled
@@ -95,7 +105,7 @@ case "${1}" in
             esac
             printf '%s|flux-system|%s|%s\n' "${testkube_uid}" "${stage}" "${protection}"
             ;;
-          *' get providerconfig.vault.m.upbound.io infrastructure-tenants '*)
+          *' get providerconfig.v1beta1.vault.m.upbound.io infrastructure-tenants '*)
             if [[ "${ADOPTION_RACE}" == parallel-* ]]; then
               if [[ "${ADOPTION_PHASE}" == before-publish && -e "${STUB_READS}/provider-started" ]]; then
                 if [[ ! -e "${STUB_READS}/provider-inventory-checked" ]]; then
@@ -562,6 +572,18 @@ done
 verify before-publish handoff-testkube-settled '' testkube
 verify before-publish handoff-testkube-valid '' testkube
 verify after-reconcile handoff-testkube-valid '' testkube
+# Naming the API version spares kubectl a full discovery download per read.
+if [[ -e "${work}/reads/reads-without-version" ]]; then
+  printf 'Read a type without its API version\n' >&2
+  exit 1
+fi
+# A version the cluster does not serve yet is read by its group instead.
+verify before-publish handoff-testkube-valid version-unserved testkube
+verify after-reconcile handoff-testkube-valid version-unserved testkube
+if [[ "$(<"${work}/reads/reads-without-version")" != helmrelease.helm.toolkit.fluxcd.io ]]; then
+  printf 'Did not read an unserved API version by its group\n' >&2
+  exit 1
+fi
 if verify before-publish handoff-testkube-rollback '' testkube; then
   printf 'Accepted the rollback Testkube owner outside signed recovery\n' >&2
   exit 1
