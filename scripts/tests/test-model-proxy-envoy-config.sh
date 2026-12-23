@@ -113,6 +113,9 @@ printf 'model-proxy bootstrap: OK\n'
 [[ "$(yq -o=json -I=0 'select(.kind == "ExternalSecret") | [.metadata.name, .spec.target.name, ([.spec.data[].secretKey] | sort)]' \
   "${proxy_dir}/external-secret-anthropic-federation.yaml")" == '["anthropic-federation","anthropic-federation",["FEDERATION_RULE_ID","ORGANIZATION_ID","SERVICE_ACCOUNT_ID","WORKSPACE_ID"]]' ]] ||
   fail 'anthropic: the anthropic-federation Secret does not hold the four identifiers the exchange names'
+[[ "$(yq -o=json -I=0 '[.spec.data[] | .remoteRef.key] | unique' "${proxy_dir}/external-secret-anthropic-federation.yaml")" ==
+  "$(yq -o=json -I=0 '[.spec.data[] | .match.remoteRef.remoteKey]' "${root}/k8s/bases/infrastructure/tenants/anthropic/push-secret-model-proxy-ids.yaml")" ]] ||
+  fail 'anthropic: the four identifiers do not come from the record the provider writes'
 
 # The refresher, run for one provider against a stand-in token endpoint, over two passes of its
 # outer loop with the same identity token, as when nothing rotates. The stand-in curl records each

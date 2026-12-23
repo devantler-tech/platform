@@ -344,9 +344,6 @@ if grep -Eq '^[[:space:]]*bao policy write app-kagent-readonly([[:space:]]|$)' <
 fi
 expected_kagent_policy="$(
   cat <<'POLICY'
-path "secret/data/apps/kagent/anthropic-federation" {
-  capabilities = ["read"]
-}
 path "secret/data/apps/kagent/anthropic-federation-ids" {
   capabilities = ["read"]
 }
@@ -359,7 +356,7 @@ path "secret/data/apps/kagent/openai-sign-in" {
 POLICY
 )"
 [[ "${kagent_policy}" == "${expected_kagent_policy}" ]] ||
-  fail 'the OpenBao kagent policy must grant read access to exactly the four active records'
+  fail 'the OpenBao kagent policy must grant read access to exactly the three active records'
 
 # The OpenBao rule above grants the projection access to the record. Only the
 # lane may reference the sign-in store itself.
