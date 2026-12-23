@@ -256,7 +256,11 @@
     {
       "description": "Move digest-only updates of Docker Hub images in one daily PR. A digest update rebuilds the same tag, and each separate PR takes its own merge-queue turn and usually a full production deploy. The curl-jq image and images from other registries stay separate, because a later rule turns automerge off for curl-jq and several of the others, and one of those would hold the whole group. Vulnerability updates ignore the schedule.",
       "matchDatasources": ["docker"],
-      "matchPackageNames": ["docker.io/**", "caddy", "!docker.io/badouralix/curl-jq"],
+      "matchPackageNames": [
+        "docker.io/**",
+        "caddy",
+        "!docker.io/badouralix/curl-jq"
+      ],
       "matchUpdateTypes": ["digest"],
       "groupName": "image digests",
       "schedule": ["before 6am"]
