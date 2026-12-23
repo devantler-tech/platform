@@ -248,8 +248,10 @@ bao kv put -mount=secret infrastructure/anthropic/federation \
   organization_id=<organization ID> federation_rule_id=<fdrl_… rule ID>
 ```
 
-The model proxy's own IDs need no hand step: the provider writes them, and the `model-proxy-anthropic-federation`
-PushSecret in namespace `anthropic` keeps them in OpenBao at `secret/apps/kagent/anthropic-federation-ids`.
+The model proxy's own IDs come from the provider: the `model-proxy-anthropic-federation` PushSecret in
+namespace `anthropic` keeps them in OpenBao at `secret/apps/kagent/anthropic-federation-ids`. If a rebuild
+restores a snapshot without that record (from before 23 December 2026), nothing waits for it: once the
+provider is signed in, the push writes it, and the proxy's Claude access follows within about two hours.
 
 **The token broker's gate pins the same public key**, as `local_jwks` of the
 `platform` provider in `k8s/bases/infrastructure/github-credentials/runtime/broker/config-map-gate.yaml`,

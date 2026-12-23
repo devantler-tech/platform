@@ -112,31 +112,38 @@ func TestInfrastructureTenantCredentialsMustReconcile(t *testing.T) {
 	})
 }
 
-// After a rebuild the provider cannot sign in until a manual step in the Claude
-// Console, so the push of the model proxy's IDs may wait without failing the
-// deploy. No other PushSecret may.
+// Only the model proxy's Anthropic IDs may wait without failing a stage. After a
+// rebuild the provider signs in only after a manual step in the Claude Console,
+// and the stage that reads the IDs runs before the one that writes them.
 func TestOnlyTheModelProxyIDsMayWaitForTheirSource(t *testing.T) {
-	spec := tenantStage(t, "infrastructure-tenants")
-	found := false
-	for _, object := range tenantStageResources(t, spec) {
-		if object["kind"] != "PushSecret" {
-			continue
-		}
-		metadata, _ := object["metadata"].(map[string]any)
-		name, _ := metadata["name"].(string)
-		want := "InProgress"
-		if name == "model-proxy-anthropic-federation" {
-			want, found = "Current", true
-		}
-		object["status"] = map[string]any{
-			"conditions": []any{map[string]any{"type": "Ready", "status": "False"}},
-		}
-		if result := healthOf(t, spec, "external-secrets.io", "PushSecret", object); result != want {
-			t.Errorf("PushSecret %s with Ready=False: got %s, want %s", name, result, want)
-		}
-	}
-	if !found {
-		t.Fatal("the stage must render the push of the model proxy's IDs")
+	for _, check := range []struct{ stage, kind, exempt string }{
+		{"infrastructure", "ExternalSecret", "kagent-credentials/anthropic-federation"},
+		{"infrastructure-tenants", "PushSecret", "anthropic/model-proxy-anthropic-federation"},
+	} {
+		t.Run(check.stage, func(t *testing.T) {
+			spec := tenantStage(t, check.stage)
+			found := false
+			for _, object := range tenantStageResources(t, spec) {
+				if object["kind"] != check.kind {
+					continue
+				}
+				metadata, _ := object["metadata"].(map[string]any)
+				name := fmt.Sprintf("%v/%v", metadata["namespace"], metadata["name"])
+				want := "InProgress"
+				if name == check.exempt {
+					want, found = "Current", true
+				}
+				object["status"] = map[string]any{
+					"conditions": []any{map[string]any{"type": "Ready", "status": "False"}},
+				}
+				if result := healthOf(t, spec, "external-secrets.io", check.kind, object); result != want {
+					t.Errorf("%s %s with Ready=False: got %s, want %s", check.kind, name, result, want)
+				}
+			}
+			if !found {
+				t.Fatalf("the stage must render %s %s", check.kind, check.exempt)
+			}
+		})
 	}
 }
 
