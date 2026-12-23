@@ -1081,7 +1081,7 @@ spec:
                       "containerName": dyn("*"),
                       "controlledResources": dyn(["cpu", "memory"]),
                       "controlledValues": dyn("RequestsAndLimits"),
-                      "minAllowed": dyn({"cpu": "50m", "memory": "64Mi"}),
+                      "minAllowed": dyn({"cpu": "25m", "memory": "64Mi"}),
                       "maxAllowed": dyn({
                         "cpu": "3",
                         "memory": string(object.metadata.namespace) == "crossplane-system" &&
@@ -1291,7 +1291,7 @@ auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/resources: \[\"deployme
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"-deployment\"/\"-daemonset\"}"
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture//\"kind\": \"Deployment\"/\"kind\": \"DaemonSet\"}"
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\[\"cpu\", \"memory\"\]/[\"cpu\"]}"
-auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"cpu\": \"50m\", \"memory\": \"64Mi\"/\"cpu\": \"50m\"}"
+auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"cpu\": \"25m\", \"memory\": \"64Mi\"/\"cpu\": \"25m\"}"
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"cpu\": \"3\", \"memory\": \"6Gi\"/\"cpu\": \"1\"}"
 assert_helm_rules_accept \
   'auto-vpa-generating-policy-daemonset' \

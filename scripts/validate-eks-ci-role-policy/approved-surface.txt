@@ -120,11 +120,11 @@ kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-services
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-tenants 2d3c7eddbd6cee598675358b846ec06b09ba562e9054c3c9ada493a215667f7b
 
-policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 3a8fd7f2958d7f002cf566c616d54b21750f030a6c87f722733e5fd10f829331
+policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 15bf805e8941fb799a60eea08bc9421811b18647f6bbe6e4f32d3afbe20cacc2
 
-policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment 0be223bfdb302614171cd7e426dce883a2892597d4e113e05885b88bbb841903
+policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment cd008948db007d26d5ea19adb261e83c05eca1d1193e061cd1112d13b5f73330
 
-policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-statefulset 9c6102c5ef036bc490daf9797c2c2555ab9b5fa6d881b65bbda79dea231bb345
+policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-statefulset fc108f9d51fd0c9afa7f440779e31708f884d1cba0610548e2b0b9647e608b82
 
 policies.kyverno.io/v1|MutatingPolicy||helm-release-enable-tests 3ed7808e984aaf48a555d8fa973c19a3e9b0a5f3d7d05ae482453fe6b3d2c6c1
 

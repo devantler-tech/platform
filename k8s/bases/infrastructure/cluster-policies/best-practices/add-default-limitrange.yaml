@@ -70,7 +70,7 @@ spec:
                   cpu: 500m
                   memory: 512Mi
                 defaultRequest:
-                  # Below the auto-vpa-* minAllowed CPU floor (50m) on purpose:
+                  # Below the auto-vpa-* minAllowed CPU floor (25m) on purpose:
                   # idle controllers start lower until VPA right-sizes them.
                   cpu: 15m
                   memory: 128Mi
