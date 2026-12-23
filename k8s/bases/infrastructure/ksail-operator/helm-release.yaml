@@ -39,6 +39,11 @@ spec:
       # exposes neither a PDB nor a topologySpread value). leaderElection stays on
       # (chart default) -- do not disable it while replicas > 1.
       replicas: ${ksail_operator_replicas:=2}
+      # VPA scales the limit with the request. The operator has peaked at about
+      # 180Mi, so four times the request keeps a 256Mi limit at the 64Mi floor.
+      resources:
+        limits:
+          memory: 512Mi
       # Image tag comes from the chart default (v<appVersion>, per ksail #5168,
       # first shipped in chart 7.41.2) -> ghcr.io/devantler-tech/ksail:v7.41.2,
       # which is cosign-signed (ksail #5165) so prod Talos image verification
