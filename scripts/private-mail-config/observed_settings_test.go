@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -188,48 +189,54 @@ func load(t *testing.T, path string, v any) {
 	}
 }
 
-// startupArguments returns the arguments that the JSON patches a kustomization
-// lists add to the startup apply, with the cluster's ${domain} filled in.
-func startupArguments(t *testing.T, dir, domain string) []string {
+// startupArguments returns the arguments of the startup apply in the manifests
+// built for production, with the cluster's ${domain} filled in. Building them
+// counts every layer that sets an argument, not only the production overlay.
+func startupArguments(t *testing.T, domain string) []string {
 	t.Helper()
-	var kustomization struct {
-		Patches []struct {
-			Path string `json:"path"`
-		} `json:"patches"`
+	built, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", overlay).Output()
+	if err != nil {
+		t.Fatalf("build %s: %v", overlay, err)
 	}
-	load(t, filepath.Join(dir, "kustomization.yaml"), &kustomization)
-	var arguments []string
-	for _, patch := range kustomization.Patches {
-		var content any
-		if patch.Path == "" {
+	for _, document := range strings.Split(string(built), "\n---\n") {
+		var workload struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Spec struct {
+				Template struct {
+					Spec struct {
+						InitContainers []struct {
+							Name string   `json:"name"`
+							Args []string `json:"args"`
+						} `json:"initContainers"`
+					} `json:"spec"`
+				} `json:"template"`
+			} `json:"spec"`
+		}
+		// Other kinds have other shapes, so only the kind counts until it matches.
+		if !strings.Contains("\n"+document, "\nkind: StatefulSet\n") {
 			continue
 		}
-		load(t, filepath.Join(dir, patch.Path), &content)
-		operations, _ := content.([]any) // a strategic merge patch is a map
-		// The container's place can change within a patch that removes another,
-		// so any init container counts once the patch has named configure. The
-		// setup's own flags refuse an argument that is not theirs.
-		configures := false
-		for _, item := range operations {
-			op, _ := item.(map[string]any)
-			path, _ := op["path"].(string)
-			value, _ := op["value"].(string)
-			if !strings.HasPrefix(path, "/spec/template/spec/initContainers/") {
-				continue
-			}
-			if op["op"] == "test" && strings.HasSuffix(path, "/name") && value == "configure" {
-				configures = true
-			}
-			if configures && op["op"] == "add" && strings.HasSuffix(path, "/args/-") {
-				arguments = append(arguments, strings.ReplaceAll(value, "${domain}", domain))
+		if err := yaml.Unmarshal([]byte(document), &workload); err != nil {
+			t.Fatal(err)
+		}
+		if workload.Metadata.Name != "private-mail" {
+			continue
+		}
+		for _, container := range workload.Spec.Template.Spec.InitContainers {
+			if container.Name == "configure" && len(container.Args) != 0 {
+				return strings.Split(strings.ReplaceAll(strings.Join(container.Args, "\n"), "${domain}", domain), "\n")
 			}
 		}
 	}
-	return arguments
+	t.Fatal("the production manifests give the startup apply no arguments")
+	return nil
 }
 
-// observedDeployment is the production fixture with the arguments the hetzner
-// overlay gives the startup apply, and production's ${domain}. The mail domain
+// observedDeployment is the production fixture with the arguments production
+// gives the startup apply, and production's ${domain}. The mail domain
 // is another one: the parent of the mail server's hostname.
 func observedDeployment(t *testing.T) (v inputs, domain string) {
 	t.Helper()
@@ -240,17 +247,22 @@ func observedDeployment(t *testing.T) (v inputs, domain string) {
 	}
 	load(t, "../../k8s/clusters/prod/bootstrap/config-map.yaml", &cluster)
 	domain = cluster.Data.Domain
-	arguments := append(startupArguments(t, overlay+"server", domain), startupArguments(t, overlay, domain)...)
+	arguments := startupArguments(t, domain)
 	var names deploymentNames
+	var proxy proxyOption
 	var mailProxy mailProxySourceOption
 	f := flag.NewFlagSet("private-mail-config", flag.ContinueOnError)
 	names.register(f)
+	f.Var(&proxy, "proxy-client-ip", "")
 	f.Var(&mailProxy, "mail-proxy-source", "")
 	if err := f.Parse(arguments); err != nil || f.NArg() != 0 {
-		t.Fatalf("the overlay's arguments %v: %v", arguments, err)
+		t.Fatalf("the startup apply's arguments %v: %v", arguments, err)
 	}
 	v = productionFixture()
 	names.apply(&v)
+	if proxy.value != nil {
+		v.UseProxyClientIP = *proxy.value
+	}
 	_, v.Domain, _ = strings.Cut(v.Hostname, ".")
 	v.mailProxySource, v.nativeOIDCInstalled = mailProxy.value, true
 	return v, domain
