@@ -96,6 +96,8 @@ func (e *executor) Execute(ctx context.Context, execCtx *a2asrv.ExecutorContext)
 			return
 		}
 		defer func() { <-e.turns }()
+		// A reply that arrived outside a turn belongs to no turn's note.
+		takeServed()
 
 		held, err := e.open(ctx)
 		if err != nil {
@@ -139,6 +141,14 @@ func (e *executor) Execute(ctx context.Context, execCtx *a2asrv.ExecutorContext)
 			// kagent may suspend the sandbox as soon as it has the event that ends
 			// the turn, so the memory is saved or released before it is passed on.
 			if !ended && endsTurn(event, err) {
+				// The transcript names the models that served the turn, ahead of
+				// the event that ends it.
+				if note := servedNote(takeServed()); note != "" {
+					if !yield(a2a.NewStatusUpdateEvent(execCtx, a2a.TaskStateWorking,
+						a2a.NewMessageForTask(a2a.MessageRoleAgent, execCtx, a2a.NewTextPart(note))), nil) {
+						return
+					}
+				}
 				state, _ := stateOf(event)
 				completed := err == nil && state == a2a.TaskStateCompleted
 				refusal := ""

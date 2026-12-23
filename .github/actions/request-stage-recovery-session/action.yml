@@ -1,0 +1,59 @@
+---
+name: Request a Stage recovery session
+description: Bind a short-lived R2 session to the protected Stage run
+inputs:
+  phase:
+    description: Rehearsal phase
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Authenticate to request the fixture session
+      id: issuer
+      uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
+      with:
+        domain: sts.platform.devantler.tech
+        scope: devantler-tech/cloudflare
+        identity: stage-recovery-session-dispatch
+
+    - name: Request the phase session
+      id: request
+      shell: bash
+      env:
+        GH_TOKEN: ${{ steps.issuer.outputs.token }}
+        STAGE_PHASE: ${{ inputs.phase }}
+      run: timeout 9m bash scripts/stage-recovery-session.sh request "$STAGE_PHASE"
+
+    - name: Authorize only this issuer run and recipient
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.request.outputs.name }}
+        path: ${{ steps.request.outputs.authorization }}
+        if-no-files-found: error
+        retention-days: 1
+        overwrite: false
+
+    - name: Verify issuance and select the encrypted artifact
+      id: session
+      shell: bash
+      env:
+        GH_TOKEN: ${{ steps.issuer.outputs.token }}
+        STAGE_PHASE: ${{ inputs.phase }}
+      run: timeout 9m bash scripts/stage-recovery-session.sh await "$STAGE_PHASE"
+
+    - name: Download the exact encrypted session
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        github-token: ${{ steps.issuer.outputs.token }}
+        repository: devantler-tech/cloudflare
+        run-id: ${{ steps.session.outputs.issuer-run }}
+        artifact-ids: ${{ steps.session.outputs.artifact-id }}
+        path: ${{ runner.temp }}/stage-recovery-${{ inputs.phase }}
+        digest-mismatch: error
+
+    - name: Verify the encrypted session
+      shell: bash
+      env:
+        STAGE_PHASE: ${{ inputs.phase }}
+      run: bash scripts/stage-recovery-session.sh verify "$STAGE_PHASE"

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,41 +36,156 @@ func (s memorySession) Save(_ context.Context, v journal) error {
 }
 func (s memorySession) Close() {}
 
+// flapper produces alternating transitions, so every event is one write.
+type flapper struct {
+	fired map[string]bool
+	tick  int
+}
+
+func (f *flapper) next(clock time.Time, names ...string) []observation {
+	f.tick++
+	var events []observation
+	for _, name := range names {
+		state := "firing"
+		if f.fired[name] {
+			state = "healthy"
+		}
+		f.fired[name] = !f.fired[name]
+		events = append(events, observation{Route: name, State: state, ObservedAt: clock.Add(-time.Hour + time.Duration(f.tick)*time.Second), Complete: true})
+	}
+	return events
+}
+
 // Writes at the same time each UTC day put nine days of the write budget
-// inside one rolling eight-day receipt window.
+// inside one rolling eight-day receipt window. Only a day on which every route
+// writes can spend the whole budget.
 func TestNineUTCDaysOfWritesNeverOverflowReceipts(t *testing.T) {
 	start := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	clock := start
 	store := &memoryJournal{}
 	api := &fakeGitHub{}
 	p := &publisher{api: api, store: store, now: func() time.Time { return clock }}
-	flapping := []string{"cnpg-backup", "cnpg-degraded", "crossplane-sync", "flux-reconciliation"}
-	if len(flapping)*maxRouteAttempts != maxDailyAttempts {
-		t.Fatal("the schedule must spend the whole daily budget")
-	}
+	all := slices.Sorted(maps.Keys(routes))
 	const days = 10
 	for day := range days {
 		clock = start.AddDate(0, 0, day)
-		for run := range maxRouteAttempts {
-			state := "firing"
-			if run%2 == 1 {
-				state = "healthy"
+		flap := &flapper{fired: map[string]bool{}}
+		for name, state := range journalOf(t, store).Routes {
+			flap.fired[name] = state.State == "firing"
+		}
+		if err := p.runAll(context.Background(), flap.next(clock, all...)); err != nil {
+			t.Fatalf("day %d first writes: %v", day, err)
+		}
+		for left := maxDailyAttempts - len(all); left > 0; {
+			names := all[:min(left, 5)]
+			if err := p.runAll(context.Background(), flap.next(clock, names...)); err != nil {
+				t.Fatalf("day %d repeats: %v", day, err)
 			}
-			var events []observation
-			for _, route := range flapping {
-				events = append(events, observation{Route: route, State: state, ObservedAt: clock.Add(-time.Hour + time.Duration(run)*time.Second), Complete: true})
-			}
-			if err := p.runAll(context.Background(), events); err != nil {
-				t.Fatalf("day %d run %d: %v", day, run, err)
-			}
+			left -= len(names)
 		}
 	}
+	s := journalOf(t, store)
+	if api.writes != days*maxDailyAttempts || len(s.Pending) != 0 || len(s.Receipts) != 9*maxDailyAttempts {
+		t.Fatalf("writes=%d pending=%d receipts=%d", api.writes, len(s.Pending), len(s.Receipts))
+	}
+}
+
+func journalOf(t *testing.T, store *memoryJournal) journal {
+	t.Helper()
 	s, err := memorySession{store}.Read(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if api.writes != days*maxDailyAttempts || len(s.Pending) != 0 || len(s.Receipts) != 9*maxDailyAttempts {
-		t.Fatalf("writes=%d pending=%d receipts=%d", api.writes, len(s.Pending), len(s.Receipts))
+	return s
+}
+
+// On 18 December 2026 flapping routes spent the day's 32 writes by 13:14 UTC,
+// and every route that fired later waited for midnight (#7969).
+func TestFlappingRoutesCannotSilenceARouteThatFiresLater(t *testing.T) {
+	clock := time.Date(2026, 12, 18, 13, 0, 0, 0, time.UTC)
+	store := &memoryJournal{}
+	api := &fakeGitHub{}
+	p := &publisher{api: api, store: store, now: func() time.Time { return clock }}
+	busy := []string{"cnpg-backup", "cnpg-degraded", "crossplane-sync", "stranded-volume-attach"}
+	flap := &flapper{fired: map[string]bool{}}
+	deferred := false
+	for range maxRouteAttempts + 1 {
+		err := p.runAll(context.Background(), flap.next(clock, busy...))
+		if err != nil && !errors.As(err, new(*retryError)) {
+			t.Fatal(err)
+		}
+		deferred = deferred || err != nil
+	}
+	if !deferred || len(journalOf(t, store).Pending) == 0 {
+		t.Fatal("the flapping routes never ran out of shared budget")
+	}
+	quiet := []string{}
+	for _, name := range slices.Sorted(maps.Keys(routes)) {
+		if !slices.Contains(busy, name) {
+			quiet = append(quiet, name)
+		}
+	}
+	for _, name := range quiet {
+		before := len(api.issues)
+		// The backlog of the flapping routes keeps the run visibly failing.
+		if err := p.runAll(context.Background(), flap.next(clock, name)); !errors.As(err, new(*retryError)) {
+			t.Fatalf("the backlog was not reported beside %s: %v", name, err)
+		}
+		if len(api.issues) != before+1 || !strings.Contains(api.issues[before].Body, routes[name]) {
+			t.Fatalf("%s fired for the first time today and was not published", name)
+		}
+	}
+	s := journalOf(t, store)
+	if api.writes != maxDailyAttempts || s.AttemptCount != maxDailyAttempts {
+		t.Fatalf("the daily budget changed: writes=%d count=%d", api.writes, s.AttemptCount)
+	}
+	for name, state := range s.Routes {
+		if state.Attempts > maxRouteAttempts {
+			t.Fatalf("%s exceeded its own share: %d", name, state.Attempts)
+		}
+	}
+	// The next UTC day starts a new budget and drains the backlog in order.
+	clock = time.Date(2026, 12, 19, 0, 1, 0, 0, time.UTC)
+	want := map[string][]string{}
+	for _, op := range s.Pending {
+		want[op.Route] = append(want[op.Route], op.marker())
+	}
+	if err := p.runAll(context.Background(), nil); err != nil {
+		t.Fatal("the backlog did not drain the next day", err)
+	}
+	if len(journalOf(t, store).Pending) != 0 {
+		t.Fatal("deferred work was left behind")
+	}
+	for name, markers := range want {
+		at := -1
+		for _, marker := range markers {
+			next := slices.IndexFunc(api.comments, func(c remoteComment) bool { return strings.Contains(c.Body, marker) })
+			if next <= at {
+				t.Fatalf("%s resumed out of order", name)
+			}
+			at = next
+		}
+	}
+}
+
+// An unconfirmed write used the route's held write: it is never handed back,
+// and the writes held for the other routes stay held.
+func TestAnUnconfirmedWriteUsesTheHeldWrite(t *testing.T) {
+	s := &journal{Routes: map[string]routeState{"cnpg-backup": {Attempts: 1}}, AttemptCount: maxDailyAttempts - maxRoutes + 1}
+	if budgetAllows(s, "cnpg-backup") {
+		t.Fatal("a repeat used a write held for another route")
+	}
+	if !budgetAllows(s, "cnpg-degraded") {
+		t.Fatal("a route could not use its own held write")
+	}
+	s.AttemptCount--
+	if !budgetAllows(s, "cnpg-backup") {
+		t.Fatal("a repeat could not use the shared budget")
+	}
+	// A journal written before routes were counted can already be full.
+	s.AttemptCount = maxDailyAttempts
+	if budgetAllows(s, "cnpg-degraded") {
+		t.Fatal("a held write exceeded the daily budget")
 	}
 }
 

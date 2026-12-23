@@ -84,7 +84,7 @@ func (c client) readRustFSCopyPreflight(ctx context.Context, completedStage, run
 	}
 	activation := temporaryV2Activation{c: c, source: source, owner: run, pools: c.inventoryPools}
 	storage, err := activation.observeRecoveryStorage(ctx, nil)
-	if err != nil || len(storage.Disks) != 3 ||
+	if err != nil || len(storage.Targets) != len(temporaryV2Selections) ||
 		!slices.ContainsFunc(storage.Disks, func(d cnpgRecoveryDiskBinding) bool { return d.Node == stage.Node }) {
 		return zero, errors.Join(err, errRustFSCopy)
 	}

@@ -67,6 +67,7 @@ resources:
   # prod-only ConfigMap, and the patch below rewires the HelmRelease.
   - velero/
   - openbao/transport/
+  - openbao/cilium-network-policy-flux-issuer.yaml
   - openbao/config-map-v2-template-adoption.yaml
   - mail-alert-publisher/
 components:

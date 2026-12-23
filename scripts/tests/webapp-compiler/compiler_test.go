@@ -327,7 +327,7 @@ func TestCommittedWebApp(t *testing.T) {
 				t.Fatalf("expected actual API validation refusal, not success or an operational error: %v", err)
 			}
 		}
-		t.Run("admits the extra company test credential and invoice key files only for the runtime projection", func(t *testing.T) {
+		t.Run("admits the extra company test credential, invoice key and live card files only for the runtime projection", func(t *testing.T) {
 			keys := []string{"disclosure", "portal-settings", "portal-client-secret", "portal-database-ca",
 				"smtp-username", "smtp-password", "portal-zitadel-token", "portal-stalwart-booking",
 				"portal-company-stripe-key", "portal-company-stripe-webhook-secret"}
@@ -354,6 +354,23 @@ func TestCommittedWebApp(t *testing.T) {
 			refused(t, withProjection("business-site-runtime", append(slices.Clone(items), map[string]interface{}{"key": "another-key", "path": "another-key"})))
 			refused(t, withProjection("business-site-runtime", append(slices.Clone(items), map[string]interface{}{"key": "numina-api-key", "path": "another-path"})))
 			refused(t, withProjection("business-site-runtime", append(slices.Clone(invoicing), map[string]interface{}{"key": "another-key", "path": "another-key"})))
+			cardKey := map[string]interface{}{"key": "stripe-api-key", "path": "stripe-api-key"}
+			cardSecret := map[string]interface{}{"key": "stripe-webhook-secret", "path": "stripe-webhook-secret"}
+			another := map[string]interface{}{"key": "another-key", "path": "another-key"}
+			cards := append(slices.Clone(invoicing), cardKey, cardSecret)
+			if err := admit(withProjection("business-site-runtime", cards)); err != nil {
+				t.Fatal(err)
+			}
+			refused(t, withProjection("another-secret", cards))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(invoicing), cardKey)))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(invoicing), cardKey, another)))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(items), another, cardKey, cardSecret)))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(cards), another)))
+			refused(t, withProjection("business-site-runtime", []interface{}{cardKey}))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(items[1:]), cardSecret)))
+			if err := admit(withProjection("another-secret", []interface{}{cardKey, cardSecret})); err != nil {
+				t.Fatal(err)
+			}
 			items[8].(map[string]interface{})["path"] = "another-path"
 			refused(t, withProjection("business-site-runtime", items))
 		})
