@@ -5,6 +5,7 @@ resources:
   - setting-application-stalwart-web-interface.yaml
   - setting-authentication.yaml
   - setting-calendar.yaml
+  - setting-certificate-mail-tls.yaml
   - setting-data-retention.yaml
   - setting-directory-company-email-identity-provider.yaml
   - setting-dkim-report-settings.yaml
