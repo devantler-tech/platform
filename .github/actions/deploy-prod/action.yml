@@ -349,6 +349,15 @@ runs:
       shell: bash
       run: ./scripts/reassert-flux-root-verify.sh
 
+    - name: 🔥 Start compiling the checks that follow the deploy
+      # The deployment waits for Flux next, so this runner has time to fill its
+      # own build cache. A failed or slow build changes nothing: each check
+      # compiles its program itself then.
+      shell: bash
+      run: |
+        nohup timeout --kill-after=5s 5m go build -o /dev/null \
+          ./scripts/gateway-receiver-binding ./scripts/guard-arc-recovery ./scripts/retire-arc-pool >/dev/null 2>&1 &
+
     - name: 🔁 Trigger Flux reconciliation
       id: reconcile
       shell: bash
@@ -625,7 +634,8 @@ runs:
       shell: bash
       run: ./scripts/verify-gateway-routes-applied.sh
 
-    - name: Restore or install and verify the reviewed Gateway receiver state
+    - name: Restore or install the reviewed Gateway receiver state
+      id: gateway_receiver
       if: >-
         !cancelled() &&
         steps.wait_flux_revision.outcome == 'success' &&
@@ -639,7 +649,14 @@ runs:
       run: |
         go run ./scripts/gateway-receiver-binding restore-disabled --context admin@prod
         go run ./scripts/gateway-receiver-binding apply-selected --context admin@prod
-        go run ./scripts/gateway-receiver-binding verify --context admin@prod
+        # The verification only reads, so it runs beside the next check. The step
+        # after that one waits for its result and fails without a recorded pass.
+        result="${RUNNER_TEMP}/gateway-receiver-verify"
+        rm -f "${result}.exit"
+        nohup bash -c '
+          go run ./scripts/gateway-receiver-binding verify --context admin@prod
+          printf "%s\n" "$?" >"$1.exit.new" && mv "$1.exit.new" "$1.exit"
+        ' verify "${result}" >"${result}.log" 2>&1 &
 
     - name: Remove an unselected Gateway receiver fence after a failed convergence
       # Flux prunes the bindings but not the fields they installed, and the step
@@ -730,3 +747,19 @@ runs:
           --image-digest "${image_digest}" "${runtime_args[@]}" \
           --chart-digest "${chart_digest}" --root-digest "${PLATFORM_MANIFEST_DIGEST}" \
           --root-verify-file "${root_verify_file}" --deployment-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}"
+
+    - name: 🚦 Verify the reviewed Gateway receiver state
+      if: "!cancelled() && steps.gateway_receiver.outcome == 'success'"
+      shell: bash
+      run: |
+        result="${RUNNER_TEMP}/gateway-receiver-verify"
+        # The verification stops itself after 90 seconds, plus its compile time.
+        for ((second = 0; second < 180; second++)); do
+          [[ ! -e "${result}.exit" ]] || break
+          sleep 1
+        done
+        cat "${result}.log"
+        if [[ "$(cat "${result}.exit" 2>/dev/null)" != 0 ]]; then
+          echo '::error::The Gateway receiver verification did not pass.'
+          exit 1
+        fi
