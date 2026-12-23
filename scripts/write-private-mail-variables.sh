@@ -16,7 +16,7 @@ readonly target_file=k8s/clusters/prod/bootstrap/secret-variables-private-mail.e
 if ! encrypted="$(
   sops decrypt --extract '["stringData"]["settings.json"]' "${source_file}" |
     jq -e '
-      def name: if type == "string" and test("^[a-z][a-z0-9._-]{0,31}$") then . else error("invalid name") end;
+      def name: if type == "string" and test("^[a-z][a-z0-9._-]{0,31}\\z") then . else error("invalid name") end;
       {
         apiVersion: "v1",
         kind: "Secret",
@@ -33,5 +33,10 @@ if ! encrypted="$(
   exit 1
 fi
 
-printf '%s\n' "${encrypted}" >"${target_file}"
+# Replace the file only once the new one is complete.
+staged="$(mktemp "${target_file%/*}/.variables-private-mail.XXXXXX")"
+trap 'rm -f "${staged}"' EXIT
+printf '%s\n' "${encrypted}" >"${staged}"
+chmod 644 "${staged}"
+mv "${staged}" "${target_file}"
 echo "Wrote ${target_file}"

@@ -90,8 +90,9 @@ patches:
       name: infrastructure-services
       namespace: flux-system
     patch: |
-      # The account names in the mail server's Settings. Not optional: without
-      # them the Settings would name an empty account.
+      # The account names in the mail server's Settings. Not optional: a missing
+      # Secret must stop this stage, as a missing variables-cluster does. The
+      # script that writes the names refuses an empty one.
       - op: add
         path: /spec/postBuild/substituteFrom/-
         value:

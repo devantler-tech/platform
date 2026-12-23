@@ -5,7 +5,8 @@
 // fills into them, and prints no value of either. It never contacts the mail
 // server, so the result is as old as the provider's last observation, normally
 // at most its five-minute poll interval. A change made on the server since then
-// is not seen.
+// is not seen. Git holds the account names only encrypted, so for them it shows
+// that the server matches the deployed Secret, not that this Secret is current.
 //
 // Exit status, which is all the public log shows: 0 when every Setting in Git
 // is deployed, observed and matches, 1 when at least one differs from the
