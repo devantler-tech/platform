@@ -1,0 +1,30 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: MtaInboundThrottle
+  name: mta-inbound-throttle-submission-per-account
+  namespace: private-mail
+spec:
+  forProvider:
+    match:
+      description: Submission per account
+    object: MtaInboundThrottle
+    value:
+      enable: true
+      key:
+        authenticatedAs: true
+      match:
+        else: "false"
+        match:
+          "0":
+            if: (listener == 'submission' || listener == 'submissions')
+            then: "true"
+      rate:
+        count: 100
+        period: 3600000
+  managementPolicies:
+    - Observe

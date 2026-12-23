@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Assertions shared by the manifest and rendered Helm guard suites.
+# Each suite captures its own guard output; Helm suites also keep a chart pull log.
+
+helm_guard_fixture_root() (
+  cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd
+)
+
+initialize_helm_guard_fixture() {
+  local tool
+  scratch="$(mktemp -d)" || exit 1
+  trap 'rm -rf "$scratch"' EXIT
+
+  for tool in git jq kubectl yq; do
+    command -v "$tool" >/dev/null 2>&1 || {
+      printf 'FAIL: %s is required\n' "$tool" >&2
+      exit 1
+    }
+  done
+  failures=0
+  assertions=0
+}
+
+ok() { printf '  ok   %s\n' "$1"; }
+
+bad() {
+  printf '  FAIL %s\n' "$1"
+  printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
+  failures=$((failures + 1))
+}
+
+assert_rc() {
+  assertions=$((assertions + 1))
+  if [ "$2" = "$GUARD_RC" ]; then
+    ok "$1 (exit $GUARD_RC)"
+  else
+    bad "$1: expected exit $2, got $GUARD_RC"
+  fi
+}
+
+assert_contains() {
+  assertions=$((assertions + 1))
+  # A here-string lets grep stop at a match without interrupting an output pipe.
+  if grep -qF -- "$2" <<<"$GUARD_OUT"; then
+    ok "$1"
+  else
+    bad "$1: output did not contain '$2'"
+  fi
+}
+
+assert_not_contains() {
+  assertions=$((assertions + 1))
+  if grep -qF -- "$2" <<<"$GUARD_OUT"; then
+    bad "$1: output contained '$2'"
+  else
+    ok "$1"
+  fi
+}
+
+assert_pulls() {
+  assertions=$((assertions + 1))
+  local count
+  count="$(grep -c . "$HELM_SHIM_LOG")"
+  if [ "$count" = "$2" ]; then
+    ok "$1 ($count pull(s))"
+  else
+    bad "$1: expected $2 chart pull(s), got $count: $(tr '\n' ' ' <"$HELM_SHIM_LOG")"
+  fi
+}

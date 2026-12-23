@@ -133,18 +133,15 @@ restore from the dedicated bucket alone had succeeded, and the shared
 destination had been observed refusing the dedicated credential (protected
 `main` run 37234932425; see restore-drill.md). The shared credential can read
 every shared consumer's backups, so it must not return to a tenant namespace.
+The temporary project `offboarding-test` (#7926) is the one time-limited
+exception: it runs only this platform's own database with made-up rows, no app
+and no customer code, and its copy of the credential goes when the project is
+removed. A real hosted project gets its own bucket and credential (#8236).
 `Verify Wedding Backup Denial` runs in the platform's observability namespace,
 using its existing shared credential and a run-owned copy of only the dedicated
 keys. It can be rerun after a rotation without restoring shared tenant access.
 Wedding recovery uses the dedicated bucket. The predecessor catalogue was
 removed from the shared bucket on 26 October 2026 (#4481).
-Dispatch `Verify Wedding Shared Backup Coverage` on `main` with
-`confirm=verify-wedding-shared-backup-coverage`. The workflow lists the retired
-prefix using the shared credential in `umami` and reports `EMPTY` after a
-complete listing with zero objects. If objects reappear, a second pod in
-`wedding-app` lists the dedicated catalogue. The read-only comparison reports
-`COVERED` only when each shared object matches the dedicated copy or was
-provably removed there by the 30-day retention.
 `Verify Wedding Backup Cutover`
 is a main-only, protected production dispatch: confirm
 `verify-wedding-backup-cutover` to request a fresh online primary backup. It
@@ -163,7 +160,8 @@ listed zero shared objects. Existing Umami, Coroot and Velero backup records
 remained present, and all three consumers completed a fresh backup before the
 run succeeded. Independent readback found neither run-owned proof Pod nor
 ConfigMap in either namespace. The completed deletion workflow has been retired.
-Use **Verify Wedding Shared Backup Coverage** to confirm the prefix is still empty.
+The [independent verification](https://github.com/devantler-tech/platform/actions/runs/40358081478)
+reported the retired prefix empty.
 
 ## Velero
 
@@ -307,6 +305,10 @@ CSI snapshots need cluster-wide plumbing that the hetzner overlay adds:
   projects `umami-db-backup-r2`, which the `Cluster` in
   `k8s/bases/infrastructure/umami/cluster.yaml` references (with a
   `ScheduledBackup` in `scheduled-backup.yaml`).
+  The restoring rebuild records a server name for the new archive and
+  chooses a backup completed before the rebuild from the retained Umami
+  archives. It verifies both Umami teams, a completed backup and its WAL in the new
+  archive before it waits for `apps` to become Ready.
 - When the next CNPG-backed app lands, choose its isolation boundary explicitly.
   A shared platform consumer can copy the Umami projection and use a distinct
   `s3://${r2_bucket}/cnpg/<app>` prefix. A tenant-isolated database needs the

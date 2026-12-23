@@ -1,0 +1,30 @@
+# loafoe/provider-zitadel: a native Go Crossplane provider for ZITADEL. It
+# takes over the customer sign-in service's settings from the setup CronJob's
+# API calls (platform#7306, monorepo#5328). ZITADEL runs in this cluster, so its
+# managed resources will live in the platform beside it, not in a tenant
+# repository.
+#
+# The name is the one Crossplane derives from the package (<org>-<repo>), as
+# scripts/guard-crossplane-provider-name-parity.sh requires.
+#
+# Pinned by digest, because no check here verifies this publisher's signature
+# (scripts/guard-unverified-provider-digest-pin.sh): the digest makes the
+# reviewed bytes the ones that run. Before it was pinned, v0.5.4 was checked to
+# carry a keyless cosign signature from loafoe/provider-zitadel's release
+# workflow at refs/tags/v0.5.4, and a wrong identity was refused. Renovate
+# updates the tag and the digest together.
+#
+# The package declares Crossplane's safe-start capability
+# (loafoe/provider-zitadel#51), so only the kinds
+# managed-resource-activation-policy-zitadel.yaml names get CRDs.
+#
+# No provider config, credential or managed resource comes with it: a new
+# Crossplane provider deploys alone.
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: loafoe-provider-zitadel
+spec:
+  package: ghcr.io/loafoe/provider-zitadel:v0.5.4@sha256:3e69a103e88c111563a46c7d9303edc9934408baae3b3f1a8a80679e395a78ce
+  runtimeConfigRef:
+    name: provider-zitadel

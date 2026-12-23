@@ -6,7 +6,17 @@ if [ -z "${KSAIL_VERSION:-}" ]; then
   exit 1
 fi
 
-asset_name="ksail_${KSAIL_VERSION}_linux_amd64.tar.gz"
+machine_arch=$(uname -m)
+case "${machine_arch}" in
+  x86_64) archive_arch=amd64 ;;
+  aarch64) archive_arch=arm64 ;;
+  *)
+    printf '::error::unsupported KSail runner architecture: %s\n' "${machine_arch}" >&2
+    exit 1
+    ;;
+esac
+
+asset_name="ksail_${KSAIL_VERSION}_linux_${archive_arch}.tar.gz"
 api_url="https://api.github.com/repos/devantler-tech/ksail/releases/tags/v${KSAIL_VERSION}"
 tarball="${RUNNER_TEMP:-/tmp}/${asset_name}"
 checksums="${RUNNER_TEMP:-/tmp}/ksail_${KSAIL_VERSION}_checksums.txt"

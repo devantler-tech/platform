@@ -112,6 +112,28 @@ spec:
                             mountPath: /var/run/mysqld
                           - name: tmp
                             mountPath: /tmp
+          # The chart probes with `valkey-cli ping` and no password. Valkey refuses it, but the
+          # command still exits 0, so the probe proved little and logged an error every time.
+          # `reset` needs no password, and `grep` fails unless the server answers it.
+          - target:
+              kind: Deployment
+              name: fleetdm-valkey
+            patch: |
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: fleetdm-valkey
+              spec:
+                template:
+                  spec:
+                    containers:
+                      - name: fleetdm-valkey
+                        startupProbe:
+                          exec:
+                            command: ["sh", "-c", "valkey-cli reset | grep -qx RESET"]
+                        livenessProbe:
+                          exec:
+                            command: ["sh", "-c", "valkey-cli reset | grep -qx RESET"]
   values:
     hostName: fleetdm.${domain}
     replicas: 1

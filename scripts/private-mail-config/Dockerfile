@@ -1,5 +1,5 @@
 FROM ghcr.io/stalwartlabs/cli:1.0.13@sha256:9a1e07307d6f890a193322c4b737fc0868405f0f8486a19922cbf362f43884fd AS cli
-FROM caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b AS client-proxy
+FROM caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7 AS client-proxy
 # This adapter only binds an unprivileged port. The upstream binary's effective
 # file capability prevents exec when the container drops every capability.
 RUN setcap -r /usr/bin/caddy && test -z "$(getcap /usr/bin/caddy)"

@@ -371,6 +371,9 @@ printf '%s\n' "${rendered_apps}" |
         .matchName=="stalwart.${domain}" or ((.matchName // .matchPattern // "")|endswith("icloud.com"))))]==[
         {toFQDNs:[{matchName:"stalwart.${domain}"},{matchName:"caldav.icloud.com"},{matchPattern:"p*-caldav.icloud.com"}],
          toPorts:[{ports:[{port:"443",protocol:"TCP"}]}]}] and
+      [.egress[]|select(any(.toFQDNs[]?;((.matchName // .matchPattern // "")|endswith("numina.app"))))]==[
+        {toFQDNs:[{matchName:"api.numina.app"}],
+         toPorts:[{ports:[{port:"443",protocol:"TCP"}]}]}] and
       [.egress[]|select(any(.toEndpoints[]?;.matchLabels["k8s:io.kubernetes.pod.namespace"]=="business-site-dev"))]==[
         {toEndpoints:[{matchLabels:{"k8s:io.kubernetes.pod.namespace":"business-site-dev","cnpg.io/cluster":"portal-preview-db"}}],
          toPorts:[{ports:[{port:"5432",protocol:"TCP"}]}]}

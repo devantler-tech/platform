@@ -43,6 +43,15 @@ spec:
     # This applies only to the DaemonSet; the operator keeps ordinary priority.
     # Do not lower resource requests to make the scheduling refusal disappear.
     priorityClassName: platform-critical
+    # Coroot's cluster agent collects metrics only from pods that ask for it with
+    # these annotations; without them nothing reads the agent's endpoint. Its
+    # tetragon_events_total counter shows which workload and program the exported
+    # events come from, which is what sizing the log volume needs (#6143). The
+    # agent uses host networking, and Coroot's network policy already lets its
+    # collector reach the nodes.
+    podAnnotations:
+      coroot.com/scrape-metrics: "true"
+      coroot.com/metrics-port: "2112"
     # CRDs (TracingPolicy, ...) are rendered by the chart and applied by Flux
     # (the helm.toolkit.fluxcd.io/crds label above) at release install, instead
     # of the chart default of the operator installing them at runtime. This
@@ -139,9 +148,13 @@ spec:
         {"fields": "process.arguments,parent.arguments", "action": "EXCLUDE"}
       prometheus:
         enabled: true
+        # The default labels include the pod that ran the process, which adds a
+        # new set of series for every pod ever started. Workload and program
+        # answer the question; Coroot adds the agent's own pod as `pod`, which
+        # identifies the node.
+        metricsLabelFilter: namespace,workload,binary
         # The prometheus-operator ServiceMonitor CRD left with
-        # kube-prometheus-stack. The agent metrics endpoint (:2112) stays up;
-        # Coroot's node-agent observes the pod instead of a ServiceMonitor.
+        # kube-prometheus-stack. The podAnnotations above replace it.
         serviceMonitor:
           enabled: false
     tetragonOperator:

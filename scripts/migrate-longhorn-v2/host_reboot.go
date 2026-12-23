@@ -61,9 +61,38 @@ var hostDatabases = map[string]struct {
 	"customer-identity/customer-identity-db":     {instances: 2, sinceVersion: 3},
 	"business-site/business-site-portal-db":      {instances: 2, sinceVersion: 3},
 	previewCNPGNamespace + "/" + previewCNPGName: {instances: 1, sinceVersion: 4},
+	"testkube/testkube-db":                       {instances: 1, sinceVersion: 5},
+	// Temporary: the offboarding test project (#7926). Remove it with the project
+	// and set hostRebootRecordVersion back to 5, but only while no worker holds a
+	// version 6 record: such a record binds this database and would not validate
+	// without it.
+	"offboarding-test/offboarding-test-db": {instances: 1, sinceVersion: 6},
 }
 
-const hostRebootRecordVersion = 4
+// hostDatabaseReductions are member reductions a database's manifest declares
+// and documents while its missing member cannot be rebuilt.
+var hostDatabaseReductions = map[string]float64{
+	// One member until its second copy is rebuilt on Longhorn V2 (#5842).
+	"business-site/business-site-portal-db": 1,
+}
+
+// reviewedMembers returns the member count of the database's current reviewed
+// state: a V2 standby transition, the streaming standby stage, a documented
+// reduction, or else its steady profile.
+func reviewedMembers(db object, key string, steady float64) float64 {
+	if transition, transitioning := cnpgStandbyTransition(db); transitioning {
+		return float64(transition.Instances)
+	}
+	if cnpgStreamingStandbyStage(db) {
+		return 3
+	}
+	if reduced, ok := hostDatabaseReductions[key]; ok && value(db, "spec", "instances") == reduced {
+		return reduced
+	}
+	return steady
+}
+
+const hostRebootRecordVersion = 6
 
 var hostSystemID = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 
@@ -243,9 +272,10 @@ func (h hostMemoryReboot) databases(ctx context.Context, expected map[string]hos
 	for _, db := range items {
 		key := text(db, "metadata", "namespace") + "/" + text(db, "metadata", "name")
 		profile, known := hostDatabases[key]
+		instances := reviewedMembers(db, key, profile.instances)
 		if !known || result[key].UID != "" ||
 			text(db, "metadata", "uid") == "" || text(db, "metadata", "resourceVersion") == "" || value(db, "metadata", "deletionTimestamp") != nil ||
-			value(db, "spec", "instances") != profile.instances || !hostSystemID.MatchString(text(db, "status", "systemID")) {
+			value(db, "spec", "instances") != instances || !hostSystemID.MatchString(text(db, "status", "systemID")) {
 			return nil, errHostDatabaseRoster
 		}
 		result[key] = hostDatabaseIdentity{UID: text(db, "metadata", "uid"), SystemID: text(db, "status", "systemID")}
@@ -255,10 +285,10 @@ func (h hostMemoryReboot) databases(ctx context.Context, expected map[string]hos
 			ready = float64(0)
 		}
 		phase := text(db, "status", "phase")
-		if (ready != profile.instances-1 && ready != profile.instances) || phase == "" {
+		if (ready != instances-1 && ready != instances) || phase == "" {
 			return nil, errHostDatabaseRoster
 		}
-		recovering = recovering || ready != profile.instances || phase != "Cluster in healthy state"
+		recovering = recovering || ready != instances || phase != "Cluster in healthy state"
 	}
 	for key, identity := range expected {
 		if result[key] != identity {

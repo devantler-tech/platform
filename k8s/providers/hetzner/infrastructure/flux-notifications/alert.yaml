@@ -9,8 +9,9 @@
 # four top-level health gates (bootstrap → infrastructure-controllers →
 # infrastructure → apps) wait on their children, so a failed controller / app
 # surfaces as its parent Kustomization going NotReady → an error event here →
-# Slack. Event-driven (no polling pod, so nothing for the kubescape scan to
-# flag) and posting to the same channel as the Coroot alerts.
+# Alertmanager → the platform alert publisher's flux-reconciliation GitHub
+# issue (#4683). Event-driven (no polling pod, so nothing for the kubescape scan
+# to flag).
 #
 # HelmRelease is watched DIRECTLY rather than left to that parent-Kustomization
 # gate, because a failing HelmRelease can be INVISIBLE to it. With Helm
@@ -70,7 +71,7 @@ metadata:
   namespace: flux-system
 spec:
   providerRef:
-    name: slack
+    name: alertmanager
   eventSeverity: error
   eventSources:
     - kind: Kustomization
@@ -268,6 +269,10 @@ spec:
     - kind: OCIRepository
       name: "*"
       namespace: longhorn-system
+    # Temporary: the offboarding test project (#7926). Remove it with the project.
+    - kind: OCIRepository
+      name: "*"
+      namespace: offboarding-test
     - kind: OCIRepository
       name: "*"
       namespace: testkube

@@ -91,7 +91,7 @@ func hostRebootAPI(t *testing.T) (*hostRebootFixture, hostMemoryReboot) {
 }
 
 func hostMaintenanceDatabaseFixtures() []object {
-	databases := make([]object, 0, 8)
+	databases := make([]object, 0, 10)
 	for i, selected := range []struct {
 		namespace, name string
 		instances       float64
@@ -99,7 +99,8 @@ func hostMaintenanceDatabaseFixtures() []object {
 		{"observability", "coroot-db", 3}, {"umami", "umami-db", 3}, {"wedding-app", "wedding-db", 3},
 		{"ate-system", "substrate-db", 2}, {"kagent", "kagent-db", 2},
 		{"customer-identity", "customer-identity-db", 2}, {"business-site", "business-site-portal-db", 2},
-		{"business-site-dev", "portal-preview-db", 1},
+		{"business-site-dev", "portal-preview-db", 1}, {"testkube", "testkube-db", 1},
+		{"offboarding-test", "offboarding-test-db", 1},
 	} {
 		db := resource(selected.name)
 		db["metadata"].(object)["namespace"] = selected.namespace
@@ -115,7 +116,7 @@ func hostMaintenanceDatabaseFixtures() []object {
 func TestHostRebootRecordsEveryDeclaredDatabase(t *testing.T) {
 	f, h := hostRebootAPI(t)
 	r, err := h.initialize(context.Background())
-	if err != nil || r.Version != 4 || len(r.Databases) != 8 {
+	if err != nil || r.Version != 6 || len(r.Databases) != 10 {
 		t.Fatalf("current database roster was not bound: version=%d databases=%d err=%v", r.Version, len(r.Databases), err)
 	}
 	preview := valueObject(f.databases[7], "status")
@@ -157,6 +158,8 @@ func TestLegacyPreRebootJournalBindsNewDatabasesBeforeMovingTheWorker(t *testing
 	delete(r.Databases, "customer-identity/customer-identity-db")
 	delete(r.Databases, "business-site/business-site-portal-db")
 	delete(r.Databases, "business-site-dev/portal-preview-db")
+	delete(r.Databases, "testkube/testkube-db")
+	delete(r.Databases, "offboarding-test/offboarding-test-db")
 	encoded, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +167,7 @@ func TestLegacyPreRebootJournalBindsNewDatabasesBeforeMovingTheWorker(t *testing
 	valueObject(f.base.cm, "data")["record"] = string(encoded)
 	f.afterDrain = func() {
 		var current hostRebootRecord
-		if json.Unmarshal([]byte(text(f.base.cm, "data", "record")), &current) != nil || current.Version != 4 || len(current.Databases) != 8 {
+		if json.Unmarshal([]byte(text(f.base.cm, "data", "record")), &current) != nil || current.Version != 6 || len(current.Databases) != 10 {
 			t.Fatal("the worker drained before the journal bound the current database roster")
 		}
 	}

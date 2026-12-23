@@ -16,17 +16,19 @@
 #      reset the fresh vault (scale down + delete data PVCs), and let the
 #      vault-config Job's automated snapshot-restore path bring the old vault
 #      back (docs/dr/openbao.md scenario 2/3)
-#   4. Optionally refresh the KUBE_CONFIG / TALOS_CONFIG environment secrets
+#   4. (restore=true) recover Umami and verify a completed backup in the new
+#      archive, then wait for the full Flux deployment to be Ready.
+#   5. Optionally refresh the KUBE_CONFIG / TALOS_CONFIG environment secrets
 #      (requires a DR_GH_ADMIN_TOKEN secret with environment-secrets write;
 #      without it the step prints the manual Scenario 9 instructions)
-#   5. Lock the rebuilt vault's keys in the recovery bucket
-#   6. (restore=true) Velero resource restore from the newest Completed
+#   6. Lock the rebuilt vault's keys in the recovery bucket
+#   7. (restore=true) Velero resource restore from the newest Completed
 #      backup synced from R2. It runs after step 3 and waits until Velero's
 #      ExternalSecrets have synced from the restored vault, so its backup
-#      location uses the restored vault's credentials. It runs after steps 4
-#      and 5, so a failure here, such as no eligible backup yet, cannot leave
+#      location uses the restored vault's credentials. It runs after credential
+#      refresh and key locking, so a failure here cannot leave
 #      the deploy credentials stale or the keys unlocked.
-#   7. (restore=false) give the new vault, which stays, the recovery bucket's
+#   8. (restore=false) give the new vault, which stays, the recovery bucket's
 #      credential, so its snapshots are mirrored and Velero's backup location
 #      validates; the summary says what is left to do
 #
@@ -34,8 +36,8 @@
 #   * Per-app PVC data (actual-budget) is NOT rehydrated into
 #     already-running pods — Velero skips existing resources. Recover an app's
 #     data with the per-app reset dance (runbook Scenario 5).
-#   * CNPG databases (umami-db) recover from their own barman backups —
-#     see runbook Scenario 5 for the cnpg restore command.
+#   * Other CNPG databases recover from their own Barman backups. See runbook
+#     Scenario 5 for database-specific restoration.
 #   * DNS needs no manual step: external-dns (policy: sync) repoints the
 #     Cloudflare records at the new load balancer once HTTPRoutes are Ready.
 name: DR - Rebuild Prod
@@ -218,7 +220,7 @@ jobs:
         # deploy-prod action; renovate keeps the pin current in all places.
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.216.59"
+          KSAIL_VERSION: "7.218.20"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh
@@ -245,6 +247,7 @@ jobs:
           umask 077
           echo "${SOPS_AGE_KEY}" > ~/.config/sops/age/keys.txt
           chmod 600 ~/.config/sops/age/keys.txt
+          printf 'SOPS_AGE_KEY_FILE=%s\n' "$HOME/.config/sops/age/keys.txt" >> "$GITHUB_ENV"
 
       - name: 🧭 Verify the validated recovery still matches main
         id: verify_recovery_source
@@ -260,6 +263,7 @@ jobs:
         run: go run ./scripts/production-inputs restrict
 
       - name: 🏗️ Create cluster
+        id: create_cluster
         # From-zero provisioning: Hetzner servers, Talos boot, CCM, CSI. Writes
         # a fresh kubeconfig (~/.kube/config, context admin@prod) and
         # talosconfig (~/.talos/config) on this runner — every later step uses
@@ -268,10 +272,23 @@ jobs:
         run: ./scripts/run-ksail-prod.sh cluster create
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
-          # ksail env-expands ${WG_SERVER_PRIVATE_KEY} in the talos patches at
-          # load time (talos/control-planes/wireguard.yaml); an unset var
-          # renders an empty key and Talos rejects the whole machine config.
-          WG_SERVER_PRIVATE_KEY: ${{ secrets.WG_SERVER_PRIVATE_KEY }}
+          DR_RESTORE_DATA: ${{ inputs.restore }}
+
+      - name: 🧰 Bootstrap Flux with workloads held
+        id: install_rebuild_flux
+        if: ${{ inputs.restore }}
+        timeout-minutes: 35
+        run: bash scripts/dr-rebuild-flux.sh install
+
+      - name: 🗂️ Reserve a new Umami archive for this rebuild
+        id: reserve_umami
+        if: ${{ inputs.restore }}
+        run: bash scripts/dr-restore-umami.sh prepare
+
+      - name: 🗂️ Reserve the Stalwart mail claim for this rebuild
+        id: reserve_stalwart
+        if: ${{ inputs.restore }}
+        run: bash scripts/dr-restore-stalwart.sh prepare
 
       - name: 🔓 Detach the root source from its pull secret
         # ksail.prod.yaml gives the root source no credential (#6272), so a
@@ -294,6 +311,12 @@ jobs:
         # converges. Reverted and successfully proven canaries remain disarmed.
         run: bash scripts/guard-longhorn-ui-baseline-context.sh before-publish
 
+      - name: 🔁 Enable the signed Flux workload source
+        id: enable_workloads
+        if: ${{ inputs.restore }}
+        timeout-minutes: 30
+        run: bash scripts/dr-rebuild-flux.sh enable
+
       - name: 📦 Publish evidenced manifests to GHCR
         id: publish_platform_manifest
         uses: ./.github/actions/deploy-prod/publish-platform-manifests
@@ -302,12 +325,16 @@ jobs:
           ghcr-token: ${{ github.token }}
           hcloud-token: ${{ secrets.HCLOUD_TOKEN }}
 
-      - name: 🔁 Trigger Flux reconciliation
-        id: reconcile
-        run: ./scripts/run-ksail-prod.sh workload reconcile
-        env:
-          GITHUB_ACTOR: ${{ github.actor }}
-          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+      - name: 🔁 Request the new Flux source artifact
+        # Flux applies the new revision through its dependency graph. The
+        # full KSail wait belongs after recovery, since app readiness can
+        # require the data restored below.
+        id: trigger_flux
+        run: |
+          kubectl --context admin@prod -n flux-system annotate \
+            ocirepository.source.toolkit.fluxcd.io/flux-system \
+            --overwrite --field-manager=flux-client-side-apply \
+            "reconcile.fluxcd.io/requestedAt=dr-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
       - name: ⏳ Wait for the newly published Flux revision
         id: wait_flux_revision
@@ -315,41 +342,11 @@ jobs:
           PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
         run: ./scripts/wait-for-platform-flux-revision.sh "${PLATFORM_MANIFEST_DIGEST}"
 
-      - name: ⏳ Wait for Flux to settle
-        id: wait_flux
+      - name: ⏳ Wait for OpenBao bootstrap before restoring data
+        if: ${{ inputs.restore }}
         run: |
-          for k in bootstrap infrastructure-controllers infrastructure infrastructure-tenants infrastructure-services apps; do
-            echo "Waiting for Kustomization ${k}..."
-            kubectl -n flux-system wait "kustomization/${k}" \
-              --for=condition=Ready --timeout=35m
-          done
-          echo "✅ All Flux Kustomizations Ready — fresh platform converged."
-
-      - name: 🧢 Cap the Talos-bootstrapped CoreDNS
-        # Talos applies CoreDNS before Flux creates the kube-system LimitRange, and
-        # Flux owns no CoreDNS Deployment on prod, so a fresh cluster's CoreDNS pods
-        # would keep running without a CPU limit (#3567). Restarts CoreDNS only when
-        # a running pod lacks one, and touches no other workload. A failure is a
-        # posture gap, never a reason to skip the restores below, so it only warns.
-        continue-on-error: true
-        run: ./scripts/restart-uncapped-talos-coredns.sh
-
-      - name: 🧪 Verify the Longhorn UI baseline canary
-        id: verify_longhorn_ui_baseline
-        if: steps.longhorn_ui_baseline.outputs.rollout_required == 'true'
-        run: bash scripts/guard-longhorn-ui-baseline-context.sh after-reconcile
-
-      - name: 🧾 Record the successful Longhorn UI canary proof
-        if: steps.longhorn_ui_baseline.outputs.rollout_required == 'true'
-        env:
-          LONGHORN_UI_BASELINE_PROOF_PATCH: ${{ steps.verify_longhorn_ui_baseline.outputs.proof_patch }}
-        run: kubectl --context admin@prod patch deployment longhorn-ui --namespace longhorn-system --type json --patch "${LONGHORN_UI_BASELINE_PROOF_PATCH}"
-
-      - name: 🛡️ Reassert or release the Cilium rollout gate
-        if: always() && steps.wait_flux.outcome == 'success'
-        env:
-          CILIUM_ROLLOUT_REVISION_READY: ${{ steps.wait_flux_revision.outcome == 'success' }}
-        run: ./scripts/guard-cilium-homogeneous-device-rollout.sh --after-deploy
+          kubectl --context admin@prod -n openbao wait --for=create job/vault-config --timeout=15m
+          kubectl --context admin@prod -n openbao wait --for=condition=Complete job/vault-config --timeout=20m
 
       - name: 🔑 Give the fresh OpenBao the snapshot bucket credential
         id: seed_recovery_credential
@@ -468,7 +465,7 @@ jobs:
                   sizeLimit: 8Mi
             initContainers:
               - name: install-tools
-                image: docker.io/library/busybox:1.38.0-musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+                image: docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
                 command: ["/bin/sh", "-ec", "cp /bin/busybox /tools/busybox; /tools/busybox --install -s /tools"]
                 securityContext:
                   allowPrivilegeEscalation: false
@@ -758,6 +755,55 @@ jobs:
             exit 1
           fi
 
+      - name: 💾 Restore Umami and verify backup in its new archive
+        id: restore_umami
+        if: ${{ inputs.restore }}
+        timeout-minutes: 90
+        run: bash scripts/dr-restore-umami.sh restore
+
+      - name: 💾 Restore Stalwart to the encrypted serving claim
+        id: restore_stalwart
+        if: ${{ inputs.restore }}
+        timeout-minutes: 125
+        run: bash scripts/dr-restore-stalwart.sh restore
+
+      - name: 🔁 Reconcile all Flux workloads
+        id: reconcile
+        run: ./scripts/run-ksail-prod.sh workload reconcile
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+
+      - name: ⏳ Verify final Flux readiness
+        id: wait_flux
+        run: bash scripts/wait-for-dr-flux-ready.sh
+
+      - name: 🧢 Cap the Talos-bootstrapped CoreDNS
+        # Talos applies CoreDNS before Flux creates the kube-system LimitRange, and
+        # Flux owns no CoreDNS Deployment on prod, so a fresh cluster's CoreDNS pods
+        # would keep running without a CPU limit (#3567). Restarts CoreDNS only when
+        # a running pod lacks one, and touches no other workload. A failure is a
+        # posture gap, never a reason to skip the restores below, so it only warns.
+        continue-on-error: true
+        run: ./scripts/restart-uncapped-talos-coredns.sh
+
+      - name: 🧪 Verify the Longhorn UI baseline canary
+        id: verify_longhorn_ui_baseline
+        if: steps.longhorn_ui_baseline.outputs.rollout_required == 'true'
+        run: bash scripts/guard-longhorn-ui-baseline-context.sh after-reconcile
+
+      - name: 🧾 Record the successful Longhorn UI canary proof
+        if: steps.longhorn_ui_baseline.outputs.rollout_required == 'true'
+        env:
+          LONGHORN_UI_BASELINE_PROOF_PATCH: ${{ steps.verify_longhorn_ui_baseline.outputs.proof_patch }}
+        run: kubectl --context admin@prod patch deployment longhorn-ui --namespace longhorn-system --type json --patch "${LONGHORN_UI_BASELINE_PROOF_PATCH}"
+
+      - name: 🛡️ Reassert or release the Cilium rollout gate
+        if: always() && steps.wait_flux.outcome == 'success'
+        env:
+          CILIUM_ROLLOUT_REVISION_READY: ${{ steps.wait_flux_revision.outcome == 'success' }}
+        run: ./scripts/guard-cilium-homogeneous-device-rollout.sh --after-deploy
+
       - name: 🔑 Refresh CI deploy credentials (KUBE_CONFIG / TALOS_CONFIG)
         env:
           DR_GH_ADMIN_TOKEN: ${{ secrets.DR_GH_ADMIN_TOKEN }}
@@ -802,41 +848,19 @@ jobs:
           fi
 
       - name: 💾 Restore the newest completed full Velero backup
+        id: restore_velero
         if: ${{ inputs.restore }}
-        # Runs after the OpenBao restore. Velero reads its backup location's
-        # credentials through ExternalSecrets in its namespace, so it must use
-        # the restored vault's values, not a fresh vault's. It also runs after
-        # the credential refresh and the lock, which a failure here would
-        # otherwise skip.
+        # Restore the other objects from the same backup that supplied the
+        # verified Stalwart data. Existing resources keep their current state.
+        env:
+          BACKUP: ${{ steps.restore_stalwart.outputs.backup }}
+          BACKUP_UID: ${{ steps.restore_stalwart.outputs.backup_uid }}
         run: |
           set -euo pipefail
-          echo "Resyncing Velero's ExternalSecrets from the restored vault..."
-          # Asks each ExternalSecret that refreshes to sync again with a value
-          # unique to this run, and waits until each has synced since and is
-          # Ready (scripts/resync-velero-external-secrets.sh).
-          bash scripts/resync-velero-external-secrets.sh "velero-restore-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-
-          echo "Waiting for the BackupStorageLocation to be Available (Velero syncs old backups from R2)..."
-          # Velero resource names are fully qualified throughout: CNPG also
-          # defines a `backups` resource and kubectl resolves the unqualified
-          # name to backups.postgresql.cnpg.io on this cluster (the CI restore
-          # drill's first run failed exactly this way — see #1995).
-          kubectl -n velero wait backupstoragelocations.velero.io/default \
-            --for=jsonpath='{.status.phase}'=Available --timeout=15m
-
-          # Backup CRs are synced from the R2 bucket by Velero's backup-sync
-          # controller; give it a moment to populate after the BSL goes ready.
-          BACKUP=""
-          for i in $(seq 1 30); do
-            candidates=$(kubectl -n velero get backups.velero.io -o json |
-              jq -e --arg cutoff "${DR_RECOVERY_CUTOFF:?}" -f scripts/select-velero-rebuild-backups.jq)
-            BACKUP=$(jq -r '.full // empty' <<<"${candidates}")
-            [ -n "${BACKUP}" ] && break
-            echo "  ...no completed full backup synced yet (${i}/30)"
-            sleep 10
-          done
-          if [ -z "${BACKUP}" ]; then
-            echo "::error::The backup location has no eligible full backup completed before this rebuild."
+          if [[ ! "$BACKUP" =~ ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$ ||
+            ! "$BACKUP_UID" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ||
+            "$(kubectl -n velero get "backups.velero.io/$BACKUP" -o jsonpath='{.metadata.uid}')" != "$BACKUP_UID" ]]; then
+            echo "::error::The Velero backup verified during Stalwart recovery is no longer available."
             exit 1
           fi
           echo "Restoring platform resources from backup: ${BACKUP}"
@@ -857,7 +881,7 @@ jobs:
               - flux-system
           EOF
           phase=""
-          for i in $(seq 1 180); do
+          for ((attempt = 0; attempt < 180; attempt++)); do
             phase=$(kubectl -n velero get restores.velero.io "dr-rebuild-${GITHUB_RUN_ID}" -o jsonpath='{.status.phase}' 2>/dev/null || true)
             case "${phase}" in
               Completed) break ;;
@@ -937,6 +961,7 @@ jobs:
         if: always()
         env:
           RESTORED: ${{ inputs.restore }}
+          UMAMI_RECOVERED: ${{ steps.restore_umami.outcome }}
           KEYS_LOCKED: ${{ steps.lock_rebuilt_vault_keys.outcome }}
           NEW_VAULT_SEEDED: ${{ steps.seed_new_vault_recovery_credential.outcome }}
         run: |
@@ -944,6 +969,9 @@ jobs:
           IP=$(kubectl -n kube-system get svc cilium-gateway-platform -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null)
           echo "## DR rebuild summary"
           echo "- Load balancer IP: ${IP:-<pending>}"
+          if [ "${RESTORED}" = "true" ]; then
+            echo "- Umami restore and new archive verification: ${UMAMI_RECOVERED}"
+          fi
           # Without a restore the cluster keeps a new vault, so these show as
           # annotations on the run page, not only in this log.
           if [ "${RESTORED}" != "true" ]; then
@@ -961,7 +989,7 @@ jobs:
             fi
           fi
           echo "- DNS: external-dns (policy: sync) repoints the Cloudflare records automatically once HTTPRoutes are Ready — verify with: kubectl -n external-dns logs deploy/external-dns"
-          echo "- CNPG databases (umami-db): recover from barman/R2 per docs/dr/runbook.md Scenario 5 (kubectl cnpg restore)."
+          echo "- Other CNPG databases: recover from Barman/R2 per docs/dr/runbook.md Scenario 5."
           echo "- Per-app PVC data (actual-budget): already-running pods keep their fresh volumes; use the per-app reset dance from runbook Scenario 5 if old data is needed."
           kubectl get kustomizations.kustomize.toolkit.fluxcd.io -A -o wide
           kubectl get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded 2>/dev/null | head -30

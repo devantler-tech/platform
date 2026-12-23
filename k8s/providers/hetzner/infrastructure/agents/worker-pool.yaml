@@ -26,6 +26,17 @@ spec:
       configRef:
         name: gvisor-default
   template:
+    # The pool is capacity, one worker per concurrent run, not replicas of
+    # one service, so it is exempt from the 3-pod replica ceiling. The
+    # operator puts these labels on the Deployment and its pods (platform#6903).
+    labels:
+      platform.devantler.tech/replica-ceiling: exempt
+    # A worker answers at the speed of its agent run, so 4% of requests pass the
+    # default 500 ms objective without a fault. Over 3 days 99.9% finished within
+    # 2.5 s, so a real slowdown still opens an incident (platform#7944). The
+    # operator copies annotations to the Deployment, where Coroot reads them.
+    annotations:
+      coroot.com/slo-latency-threshold: 2.5s
     serviceAccountName: agentic-engineer-worker
     resources:
       requests:

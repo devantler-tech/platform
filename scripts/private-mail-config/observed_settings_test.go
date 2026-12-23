@@ -1,0 +1,294 @@
+package main
+
+import (
+	"flag"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+
+	"sigs.k8s.io/yaml"
+)
+
+const observedSettingsDir = "../../k8s/bases/infrastructure/stalwart/settings"
+
+// observedSettings are the singleton objects the Stalwart provider observes
+// (monorepo#5328). The startup apply still writes them.
+var observedSettings = []string{
+	"Authentication", "Calendar", "DataRetention", "DkimReportSettings", "DmarcReportSettings",
+	"DsnReportSettings", "Encryption", "Http", "Imap", "MtaExtensions",
+	"MtaOutboundStrategy", "MtaStageAuth", "MtaStageData", "MtaStageEhlo",
+	"MtaStageMail", "MtaSts", "Security", "SenderAuth", "SieveSystemInterpreter",
+	"SieveUserInterpreter", "SpamClassifier", "SpamPyzor", "SpamSettings",
+	"SpfReportSettings", "SystemSettings", "TlsReportSettings",
+}
+
+// observedLists are the types with several objects the provider observes, each
+// with the property its Settings find an object by. Every object the startup
+// apply declares of these types needs a Setting.
+var observedLists = map[string]string{
+	"Application": "description", "Directory": "description", "Domain": "name",
+	"MtaInboundThrottle": "description", "MtaRoute": "name", "MtaTlsStrategy": "name",
+	"NetworkListener": "name", "OAuthClient": "clientId", "SieveSystemScript": "name",
+	"Tracer": "@type",
+}
+
+type settingManifest struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Metadata   struct {
+		Namespace   string            `json:"namespace"`
+		Annotations map[string]string `json:"annotations"`
+	} `json:"metadata"`
+	Spec struct {
+		ManagementPolicies []string `json:"managementPolicies"`
+		ForProvider        struct {
+			Object     string            `json:"object"`
+			Match      map[string]string `json:"match"`
+			Value      map[string]any    `json:"value"`
+			References []struct {
+				Property string            `json:"property"`
+				Object   string            `json:"object"`
+				Match    map[string]string `json:"match"`
+			} `json:"references"`
+		} `json:"forProvider"`
+	} `json:"spec"`
+}
+
+// unobservedProperties are the properties the startup apply sets and a Setting
+// leaves out, because a manifest cannot hold them: a value that depends on a
+// private input, or the ID of the certificate, which no text property names.
+var unobservedProperties = map[string][]string{
+	"Http":           {"allowedEndpoints"},
+	"MtaRoute":       {"authSecret", "authUsername"},
+	"MtaStageData":   {"script"},
+	"SystemSettings": {"defaultCertificateId"},
+}
+
+// settingKey names a Setting's object: the type, and for one of several objects
+// what its match says.
+func settingKey(object, match string) string { return object + "/" + match }
+
+// planned returns what the startup apply declares, by settingKey for the
+// types in observedLists and by type for a singleton, and the name each object
+// of those types has within the plan, which "#name" refers to.
+func planned(ops map[string]operation) (values map[string]map[string]any, names map[string]string) {
+	values, names = map[string]map[string]any{}, map[string]string{}
+	for object, op := range ops {
+		property, list := observedLists[object]
+		if !list {
+			if op.Type == "update" {
+				values[object] = op.Value
+			}
+			continue
+		}
+		for name, item := range op.Value {
+			value, _ := item.(map[string]any)
+			match, _ := value[property].(string)
+			values[settingKey(object, match)], names[settingKey(object, match)] = value, name
+		}
+	}
+	return values, names
+}
+
+// declared returns the key and every property of a Setting: its value, what it
+// matches on and what it refers to, written as the startup apply writes it.
+func declared(t *testing.T, path string, manifest settingManifest, names map[string]string) (string, map[string]any) {
+	t.Helper()
+	p := manifest.Spec.ForProvider
+	key, value := p.Object, map[string]any{}
+	for property, v := range p.Value {
+		value[property] = v
+	}
+	if p.Match != nil {
+		property := observedLists[p.Object]
+		if len(p.Match) != 1 || p.Match[property] == "" {
+			t.Errorf("%s: match = %v, want only %q", path, p.Match, property)
+		}
+		key, value[property] = settingKey(p.Object, p.Match[property]), p.Match[property]
+	}
+	for _, r := range p.References {
+		name := names[settingKey(r.Object, r.Match[observedLists[r.Object]])]
+		if len(r.Match) != 1 || name == "" {
+			t.Errorf("%s: %s refers to a %s the startup apply does not declare", path, r.Property, r.Object)
+		}
+		value[r.Property] = "#" + name
+	}
+	return key, value
+}
+
+// overlay is the production overlay of the mail server.
+const overlay = "../../k8s/providers/hetzner/infrastructure/stalwart/"
+
+// load decodes the YAML file at path into v.
+func load(t *testing.T, path string, v any) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(raw, v); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+}
+
+// startupArguments returns the arguments that the JSON patches a kustomization
+// lists add to the startup apply, with the cluster's ${domain} filled in.
+func startupArguments(t *testing.T, dir, domain string) []string {
+	t.Helper()
+	var kustomization struct {
+		Patches []struct {
+			Path string `json:"path"`
+		} `json:"patches"`
+	}
+	load(t, filepath.Join(dir, "kustomization.yaml"), &kustomization)
+	var arguments []string
+	for _, patch := range kustomization.Patches {
+		var content any
+		if patch.Path == "" {
+			continue
+		}
+		load(t, filepath.Join(dir, patch.Path), &content)
+		operations, _ := content.([]any) // a strategic merge patch is a map
+		// The container's place can change within a patch that removes another,
+		// so any init container counts once the patch has named configure. The
+		// setup's own flags refuse an argument that is not theirs.
+		configures := false
+		for _, item := range operations {
+			op, _ := item.(map[string]any)
+			path, _ := op["path"].(string)
+			value, _ := op["value"].(string)
+			if !strings.HasPrefix(path, "/spec/template/spec/initContainers/") {
+				continue
+			}
+			if op["op"] == "test" && strings.HasSuffix(path, "/name") && value == "configure" {
+				configures = true
+			}
+			if configures && op["op"] == "add" && strings.HasSuffix(path, "/args/-") {
+				arguments = append(arguments, strings.ReplaceAll(value, "${domain}", domain))
+			}
+		}
+	}
+	return arguments
+}
+
+// observedDeployment is the production fixture with the arguments the hetzner
+// overlay gives the startup apply, and production's ${domain}. The mail domain
+// is another one: the parent of the mail server's hostname.
+func observedDeployment(t *testing.T) (v inputs, domain string) {
+	t.Helper()
+	var cluster struct {
+		Data struct {
+			Domain string `json:"domain"`
+		} `json:"data"`
+	}
+	load(t, "../../k8s/clusters/prod/bootstrap/config-map.yaml", &cluster)
+	domain = cluster.Data.Domain
+	arguments := append(startupArguments(t, overlay+"server", domain), startupArguments(t, overlay, domain)...)
+	var names deploymentNames
+	var mailProxy mailProxySourceOption
+	f := flag.NewFlagSet("private-mail-config", flag.ContinueOnError)
+	names.register(f)
+	f.Var(&mailProxy, "mail-proxy-source", "")
+	if err := f.Parse(arguments); err != nil || f.NArg() != 0 {
+		t.Fatalf("the overlay's arguments %v: %v", arguments, err)
+	}
+	v = productionFixture()
+	names.apply(&v)
+	_, v.Domain, _ = strings.Cut(v.Hostname, ".")
+	v.mailProxySource, v.nativeOIDCInstalled = mailProxy.value, true
+	return v, domain
+}
+
+// observedPaths returns the Setting files the kustomization deploys, which
+// must be all of them.
+func observedPaths(t *testing.T) []string {
+	t.Helper()
+	var kustomization struct {
+		Resources []string `json:"resources"`
+	}
+	load(t, filepath.Join(observedSettingsDir, "kustomization.yaml"), &kustomization)
+	var deployed []string
+	for _, resource := range kustomization.Resources {
+		if strings.HasPrefix(resource, "setting-") {
+			deployed = append(deployed, filepath.Join(observedSettingsDir, resource))
+		}
+	}
+	sort.Strings(deployed)
+	files, err := filepath.Glob(filepath.Join(observedSettingsDir, "setting-*.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(deployed, files) {
+		t.Errorf("the kustomization deploys %v, but the Settings are %v", deployed, files)
+	}
+	return deployed
+}
+
+// The provider's Settings and the startup apply declare the same values. A
+// Setting that differs would report drift the server does not have, and one
+// that may write could undo the startup apply.
+func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
+	deployment, domain := observedDeployment(t)
+	plan, names := planned(planObjectsFor(t, deployment))
+	expected := slices.Clone(observedSettings)
+	for key := range names {
+		expected = append(expected, key)
+	}
+	sort.Strings(expected)
+	var seen []string
+	for _, path := range observedPaths(t) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var manifest settingManifest
+		// Flux fills in ${domain} on the cluster.
+		raw = []byte(strings.ReplaceAll(string(raw), "${domain}", domain))
+		if err := yaml.Unmarshal(raw, &manifest); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		object := manifest.Spec.ForProvider.Object
+		key, value := declared(t, path, manifest, names)
+		seen = append(seen, key)
+		if manifest.APIVersion != "stalwart.m.crossplane.io/v1alpha1" || manifest.Kind != "Setting" || manifest.Metadata.Namespace != "private-mail" {
+			t.Errorf("%s: not a Setting in private-mail", path)
+		}
+		if manifest.Metadata.Annotations["crossplane.io/external-name"] != object {
+			t.Errorf("%s: the external name must be the object, or the provider creates instead of adopting", path)
+		}
+		// Nothing may write or delete until the startup apply stops owning it.
+		if !reflect.DeepEqual(manifest.Spec.ManagementPolicies, []string{"Observe"}) {
+			t.Errorf("%s: managementPolicies = %v, want only Observe", path, manifest.Spec.ManagementPolicies)
+		}
+		planned, ok := plan[key]
+		if !ok {
+			t.Errorf("%s: the startup apply does not declare %s", path, key)
+			continue
+		}
+		for _, property := range unobservedProperties[object] {
+			if _, ok := planned[property]; !ok {
+				t.Errorf("%s: the startup apply no longer sets %s", path, property)
+			}
+			delete(planned, property)
+		}
+		want, err := yaml.Marshal(planned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := yaml.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != string(want) {
+			t.Errorf("%s: value differs from the startup apply\n got: %s\nwant: %s", path, got, want)
+		}
+	}
+	sort.Strings(seen)
+	if !reflect.DeepEqual(seen, expected) {
+		t.Errorf("observed settings = %v, want %v", seen, expected)
+	}
+}

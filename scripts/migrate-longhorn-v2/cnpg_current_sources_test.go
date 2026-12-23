@@ -28,7 +28,7 @@ func TestCurrentMigrationDatabaseRoster(t *testing.T) {
 }
 
 func TestOlderPostRequestDatabaseJournalsKeepTheirOriginalScope(t *testing.T) {
-	for _, version := range []int{1, 2, 3} {
+	for _, version := range []int{1, 2, 3, 4, 5} {
 		for _, phase := range []string{"reboot-requested", "returning", "recovered"} {
 			f, h := hostRebootAPI(t)
 			r, err := h.initialize(context.Background())
@@ -62,7 +62,7 @@ func TestOlderPostRequestDatabaseJournalsKeepTheirOriginalScope(t *testing.T) {
 }
 
 func TestAddedDatabaseOwnersBlockDisruptionOnRecoveryOrReplacement(t *testing.T) {
-	for _, index := range []int{5, 6, 7} {
+	for _, index := range []int{5, 6, 7, 8, 9} {
 		for _, fault := range []string{"recovering", "replaced cluster", "replaced system"} {
 			f, h := hostRebootAPI(t)
 			if _, err := h.initialize(context.Background()); err != nil {
@@ -178,6 +178,8 @@ func TestFiveDatabasePreRebootJournalBindsNewOwnersBeforeDrain(t *testing.T) {
 	delete(r.Databases, "customer-identity/customer-identity-db")
 	delete(r.Databases, "business-site/business-site-portal-db")
 	delete(r.Databases, "business-site-dev/portal-preview-db")
+	delete(r.Databases, "testkube/testkube-db")
+	delete(r.Databases, "offboarding-test/offboarding-test-db")
 	if r.validate(h.target) != nil || len(r.Databases) != 5 {
 		t.Fatal("the original five-owner journal cannot be read")
 	}
@@ -188,7 +190,7 @@ func TestFiveDatabasePreRebootJournalBindsNewOwnersBeforeDrain(t *testing.T) {
 	valueObject(f.base.cm, "data")["record"] = string(raw)
 	f.afterDrain = func() {
 		var current hostRebootRecord
-		if json.Unmarshal([]byte(text(f.base.cm, "data", "record")), &current) != nil || current.Version != 4 || len(current.Databases) != 8 {
+		if json.Unmarshal([]byte(text(f.base.cm, "data", "record")), &current) != nil || current.Version != 6 || len(current.Databases) != 10 {
 			t.Fatal("drain began without binding the current database roster")
 		}
 		for owner, identity := range r.Databases {

@@ -141,7 +141,7 @@ func (a temporaryV2Activation) registrationTargets(ctx context.Context, s invent
 	}
 	result := map[string]temporaryV2Binding{}
 	for _, selection := range temporaryV2Selections {
-		name, _, err := resolveTemporaryInventoryTarget(selection, s.nodes, a.pools)
+		name, _, err := resolveTemporaryAssignedTarget(selection, s.nodes, a.pools, recordedAssignment(expected))
 		if err != nil {
 			return nil, fmt.Errorf("temporary raw registration held [stage=pool-selection]: %w", err)
 		}

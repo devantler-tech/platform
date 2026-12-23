@@ -1,0 +1,64 @@
+---
+# Stored without Delete: Flux may prune it, the Cloudflare object is kept.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: Zone
+metadata:
+  name: observing
+  namespace: cloudflare
+spec:
+  managementPolicies: [Observe]
+  forProvider: {}
+---
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: R2Bucket
+metadata:
+  name: retained
+  namespace: cloudflare
+spec:
+  managementPolicies: [Observe, Create, Update, LateInitialize]
+  forProvider: {}
+---
+# Stored with the CRD's "*" default.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: DNSRecord
+metadata:
+  name: omitted
+  namespace: cloudflare
+spec:
+  forProvider: {}
+---
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: AccountToken
+metadata:
+  name: with-delete
+  namespace: cloudflare
+spec:
+  managementPolicies: [Observe, Delete]
+  forProvider: {}
+---
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: R2BucketLock
+metadata:
+  name: empty
+  namespace: cloudflare
+spec:
+  managementPolicies: []
+  forProvider: {}
+---
+apiVersion: cloudflare.m.crossplane.io/v1beta1
+kind: Zone
+metadata:
+  name: beta-wildcard
+  namespace: cloudflare
+spec:
+  managementPolicies: ["*"]
+  forProvider: {}
+---
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: Zone
+metadata:
+  name: other-namespace
+  namespace: other
+spec:
+  managementPolicies: ["*"]
+  forProvider: {}

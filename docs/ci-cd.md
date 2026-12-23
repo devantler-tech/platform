@@ -44,6 +44,10 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
 
 - **`ci.yaml`** — runs on `pull_request` (static manifest validation + Kubescape scan, no cluster) and `merge_group` (deploys prod via the Hetzner provider). Concurrency is shared with `cd.yaml` so a manual deploy and a merge-queue deploy can never run against the prod cluster at the same time.
 - **`cd.yaml`** — runs on `workflow_dispatch` (manual). Deploys to the production Hetzner cluster using `ksail --config ksail.prod.yaml`. Covers direct pushes to `main`, which bypass the merge queue and so are not deployed by `ci.yaml`.
+- **`resize-control-planes.yaml`** — runs on `workflow_dispatch` with a Hetzner server type. It replaces the
+  control planes one at a time on that type (`cluster update --yes`, which the deploy never passes), after a
+  plan check that allows no other change needing consent. Dispatch it with the merge queue empty, then enqueue
+  the pull request that writes the same type to `ksail.prod.yaml`. The steps are in the workflow's header.
 - **`validate-main.yaml`** — runs on every push to `main` and repeats the gates a direct push would otherwise
   skip. Its `Observe Production Convergence` job takes the `prod-deploy` lock, reads whether production runs
   what `main` says, and redeploys `main` when production is behind. A job takes its lock before it gets a
@@ -91,9 +95,12 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   Recovery and rebuild validate the whole checkout first. A queued change that matches the `k8s` filter
   publishes unless the `changes` job answers `production=false`: it touches no listed path (#5077). Its deploy
   job still waits behind every validator and takes the production lock, then skips only the publishing step. A
-  missing or failed answer deploys, and so does a change to the classifier, its list, the Go module files
-  or `ci.yaml`. The post-merge observer (`scripts/resolve-prod-convergence`) judges production by the same
-  rule. **When a change makes the deploy read a new file, add its path to the list in the same change.** `go
+  missing or failed answer deploys, and so does a change to the classifier, its list or the Go module files.
+  The steps and matrix strategy of the existing pull-request-only manifest regression job can change
+  without a deployment when the rest of the workflow and the other production inputs match. Required CI
+  still checks the job on the pull request. The post-merge observer (`scripts/resolve-prod-convergence`)
+  uses the same comparison. **When a change makes the deploy read a new file, add its path to the list in
+  the same change.** `go
   test ./scripts/production-inputs` fails when the list misses a script, sourced library, Go package or imported
   JavaScript module the deploy can reach, or a file a root configuration such as `ksail.prod.yaml` names; when
   the list names a path that no longer exists; and when a reachable script starts reading files out of Git
@@ -108,7 +115,6 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
 - `HCLOUD_TOKEN` — Hetzner Cloud API token (read/write), used by the KSail Hetzner provider and by the Hetzner CCM / CSI at runtime.
 - `KUBE_CONFIG` — kubeconfig for the prod cluster (must contain the `admin@prod` context).
 - `TALOS_CONFIG` — talosconfig for the prod cluster, used by `ksail cluster update`.
-- `WG_SERVER_PRIVATE_KEY` — WireGuard private key for the control-plane `wg0` listener, expanded into `talos/control-planes/wireguard.yaml` when KSail renders machine config.
 - `DR_GH_ADMIN_TOKEN` — optional, DR only: lets `dr-rebuild.yaml` refresh the `KUBE_CONFIG` / `TALOS_CONFIG` environment secrets after a rebuild.
 - `RECOVERY_R2_ACCESS_KEY_ID` / `RECOVERY_R2_SECRET_ACCESS_KEY` — the recovery bucket's credential, which
   OpenBao also holds at its own key, `recovery/r2-credential` (the `vault-config` Job copies it there

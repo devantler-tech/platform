@@ -86,6 +86,9 @@ func (f *blockLayoutFixture) List(ctx context.Context, kind resource.Kind, optio
 			if f.mode == "rebuilt conflicting status" {
 				eph.TypedSpec().UUID = "12345678-1234-4234-8234-000000000047"
 			}
+			if f.mode == "rebuilt unlocked" {
+				eph.TypedSpec().EncryptionLockedToState = false
+			}
 		}
 		result.Items = []resource.Resource{eph, raw}
 		if f.closed {
@@ -123,6 +126,8 @@ func (f *blockLayoutFixture) List(ctx context.Context, kind resource.Kind, optio
 			switch f.mode {
 			case "rebuilt different parent":
 				p.ParentDevPath = "/dev/sdb"
+			case "rebuilt different size":
+				p.Size = 151 << 30
 			case "rebuilt missing header":
 				p.UUID = ""
 			case "rebuilt changing header":
@@ -212,8 +217,11 @@ func (f *blockLayoutFixture) List(ctx context.Context, kind resource.Kind, optio
 }
 
 func TestRebuiltEphemeralRequiresStableLUKSIdentityForTheSameGPTPartition(t *testing.T) {
-	for _, mode := range []string{"stable", "conflicting status", "different parent", "missing header",
-		"changing header", "duplicate label", "wrong GPT"} {
+	refusals := map[string]string{"conflicting status": "ephemeral-uuid", "different parent": "ephemeral-placement",
+		"different size": "ephemeral-size", "unlocked": "ephemeral-encryption", "missing header": "ephemeral-partition",
+		"changing header": "block-change", "duplicate label": "block-shape", "wrong GPT": "block-shape"}
+	for _, mode := range []string{"stable", "conflicting status", "different parent", "different size", "unlocked",
+		"missing header", "changing header", "duplicate label", "wrong GPT"} {
 		t.Run(mode, func(t *testing.T) {
 			f := &blockLayoutFixture{t: t, mode: "rebuilt " + mode}
 			n := Native{API: fileAPI{}, Target: "10.0.0.8", Blocks: f}
@@ -230,6 +238,12 @@ func TestRebuiltEphemeralRequiresStableLUKSIdentityForTheSameGPTPartition(t *tes
 			}
 			if err == nil || identity != "" {
 				t.Fatal("uncertain ephemeral identity was accepted")
+			}
+			if code := FailureCode(err); code != refusals[mode] {
+				t.Fatalf("refusal reported %q, want %q", code, refusals[mode])
+			}
+			if strings.Contains(err.Error(), rebuiltLUKS) || strings.Contains(err.Error(), rebuiltGPT) || strings.Contains(err.Error(), "/dev/") {
+				t.Fatal("refusal exposed a device identity")
 			}
 		})
 	}

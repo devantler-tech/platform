@@ -235,7 +235,8 @@ func TestConcurrentR2PublishersCannotBothSendTheSameIncident(t *testing.T) {
 	store := r2FixtureStore(t, f)
 	attachR2Fixture(store, &synchronizedR2Reads{base: f, ready: make(chan struct{})})
 	api := &fakeGitHub{}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// Long enough that the engine may still start an operation.
+	ctx, cancel := context.WithTimeout(context.Background(), operationReserve+15*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
 	for range 2 {

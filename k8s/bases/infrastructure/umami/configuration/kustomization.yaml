@@ -30,3 +30,11 @@ resources:
   - website-ksail-docs.yaml
   - website-wedding.yaml
   - website-ascoachingogvaner.yaml
+patches:
+  - target:
+      group: umami.m.crossplane.io
+      kind: Team|User|TeamUser|Website
+    patch: |
+      - op: add
+        path: /metadata/annotations/crossplane.io~1paused
+        value: '${umami_provisioning_paused:="false"}'
