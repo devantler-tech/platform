@@ -4800,9 +4800,13 @@ jobs:
           cache: true
 
       - name: 📌 Install reviewed YAML parser for nested RGD templates
+        # This job checks out main, so it can use setup-yq.sh only once that script is on main.
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/setup-yq.sh
+          GOBIN: ${{ runner.temp }}/rgd-validation-tools
+        run: |
+          go install github.com/mikefarah/yq/v4@v4.54.1
+          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+          PATH="$GOBIN:$PATH" yq --version
 
       - name: 🔬 Validate nested RGD workload templates on main
         # `main` may have advanced after the speculative merge-group scan. Re-run the complete
