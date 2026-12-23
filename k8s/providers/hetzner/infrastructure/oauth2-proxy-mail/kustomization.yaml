@@ -2,8 +2,9 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 components:
-  - ../../../../../bases/components/helmrelease-drift-detection
-  - ../../../../../bases/components/helmrelease-flux-defaults
+  - ../../../../bases/components/annotations-transformers
+  - ../../../../bases/components/helmrelease-drift-detection
+  - ../../../../bases/components/helmrelease-flux-defaults
 resources:
   - password-browser-client.yaml
   - password-browser-cookie.yaml
