@@ -68,7 +68,7 @@ $pod.containers[0] as $container |
   ($container.securityContext | restricted),
   ($container.securityContext.allowPrivilegeEscalation == false and $container.securityContext.readOnlyRootFilesystem == true),
   (($container.securityContext.privileged // false) == false and $container.securityContext.capabilities == {drop:["ALL"]}),
-  ($container.resources.requests == {cpu:"5m",memory:"32Mi"} and $container.resources.limits == {cpu:"100m",memory:"64Mi"}),
+  ($container.resources.requests == {cpu:"5m",memory:"32Mi"} and $container.resources.limits == {cpu:"200m",memory:"64Mi"}),
   ($container.readinessProbe | probe),
   ($container.livenessProbe | probe),
   ($pod.topologySpreadConstraints == [{maxSkew:1,topologyKey:"kubernetes.io/hostname",
