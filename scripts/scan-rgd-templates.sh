@@ -134,7 +134,7 @@ readonly KUSTOMIZATION_PATHS
 # applies them. No manifest needs a merge key, so refuse every one instead of missing its fields.
 index_documents() {
   local merged
-  merged="$(yq -N '... | select(tag == "!!merge") | filename' "$@" | LC_ALL=C sort -u)" || return 1
+  merged="$(yq -N '... | select(tag == "!!merge" or . == "<<") | filename' "$@" | LC_ALL=C sort -u)" || return 1
   [ -z "$merged" ] || fail "YAML merge keys can hide fields from this check: ${merged//$'\n'/, }"
   yq -o=json -I=0 '{"file": filename, "document": .}' "$@"
 }

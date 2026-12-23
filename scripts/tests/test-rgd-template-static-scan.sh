@@ -417,7 +417,7 @@ rm -f "$WORK/$PROVIDER_PROBE"
 for merged_fields in \
   'patches: [{target: {kind: ResourceGraphDefinition}, patch: "[]"}]' \
   'resources: ["https://example.invalid/unreviewed.yaml"]'; do
-  printf 'resources: []\n<<: {%s}\n' "$merged_fields" >"$WORK/$PROVIDER_PROBE"
+  printf 'resources: []\n! <<: {%s}\n' "$merged_fields" >"$WORK/$PROVIDER_PROBE"
   expect_rejected "a build file that merges ${merged_fields%%:*}" "YAML merge keys can hide fields" \
     "$PROVIDER_PROBE"
 done
