@@ -483,7 +483,11 @@ reach another's backups. Before the database goes live:
    window would lose backups the database still needs.
 4. **Name the database `<project>-db`**, never exactly `<project>`: it would share the project's service
    account, which gets no API token, and never start.
-5. **Restore once** into a scratch database with only this key, and check that the key is refused for
+5. **Register the database** in `hostDatabases` in `scripts/migrate-longhorn-v2/host_reboot.go`. Without
+   it, the storage maintenance tool refuses to restart a server. The test project of
+   [#8246](https://github.com/devantler-tech/platform/pull/8246) is a working example of this and of the
+   priority class, monitoring and network policy CI asks for. Only its backup used the common key.
+6. **Restore once** into a scratch database with only this key, and check that the key is refused for
    another bucket ([restore drill](dr/restore-drill.md)).
 
 `scripts/tests/test-hosted-backup-isolation.sh` refuses the common backup key, a bucket with another
