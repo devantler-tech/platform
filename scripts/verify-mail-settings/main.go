@@ -1,9 +1,11 @@
 // Command verify-mail-settings checks that the live mail server matches the
-// Setting resources in Git. It reads only those resources: their live spec must
-// equal the manifest in this checkout, and their status must say that the server
-// matches that spec. It never contacts the mail server and reads no Secret, so
-// the result is as old as the provider's last observation, normally at most its
-// five-minute poll interval. A change made on the server since then is not seen.
+// Setting resources in Git. Their live spec must equal the manifest in this
+// checkout, and their status must say that the server matches that spec. It
+// reads those resources and the one Secret that holds the account names Flux
+// fills into them, and prints no value of either. It never contacts the mail
+// server, so the result is as old as the provider's last observation, normally
+// at most its five-minute poll interval. A change made on the server since then
+// is not seen.
 //
 // Exit status, which is all the public log shows: 0 when every Setting in Git
 // is deployed, observed and matches, 1 when at least one differs from the
@@ -11,7 +13,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -38,8 +40,12 @@ const (
 	settingsDirectory = "k8s/bases/infrastructure/stalwart/settings"
 	variablesFile     = "k8s/clusters/prod/bootstrap/config-map.yaml"
 	settingsPath      = "/apis/stalwart.m.crossplane.io/v1alpha1/namespaces/private-mail/settings"
+	namesPath         = "/api/v1/namespaces/flux-system/secrets/variables-private-mail"
 	maxResponse       = 8 << 20
 )
+
+// accountName is what scripts/write-private-mail-variables.sh accepts.
+var accountName = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,31}$`)
 
 // errDiffers says the check ran in full and the mail server does not match.
 var errDiffers = errors.New("the mail server does not match Git")
@@ -96,11 +102,6 @@ func run() error {
 		return errors.New("the mail settings check requires its protected first-attempt dispatch")
 	}
 
-	want, err := declared(settingsDirectory, variablesFile)
-	if err != nil {
-		return err
-	}
-
 	config, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		&clientcmd.ClientConfigLoadingRules{ExplicitPath: kubeconfig},
 		&clientcmd.ConfigOverrides{CurrentContext: "admin@prod"},
@@ -118,6 +119,16 @@ func run() error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+
+	names, err := readNames(ctx, client, config.Host)
+	if err != nil {
+		return err
+	}
+
+	want, err := declared(settingsDirectory, variablesFile, names)
+	if err != nil {
+		return err
+	}
 
 	live, err := read(ctx, client, config.Host)
 	if err != nil {
@@ -137,9 +148,10 @@ func specDefaults() map[string]any {
 }
 
 // declared returns the full spec of every Setting in Git by name, with the
-// one variable Flux fills in there. A Setting that uses another variable does
-// not equal its live spec, so it is reported as unknown until this reads it too.
-func declared(directory, variables string) (map[string]map[string]any, error) {
+// variables Flux fills in there: the domain and the private account names. A
+// Setting that uses another variable does not equal its live spec, so it is
+// reported as unknown until this reads it too.
+func declared(directory, variables string, names map[string]string) (map[string]map[string]any, error) {
 	raw, err := os.ReadFile(variables)
 	if err != nil {
 		return nil, errors.New("no production variables found")
@@ -157,6 +169,12 @@ func declared(directory, variables string) (map[string]map[string]any, error) {
 		return nil, errors.New("no Setting manifests found")
 	}
 
+	pairs := []string{"${domain}", config.Data["domain"]}
+	for key, value := range names {
+		pairs = append(pairs, "${"+key+"}", value)
+	}
+
+	filled := strings.NewReplacer(pairs...)
 	settings := make(map[string]map[string]any, len(files))
 
 	for _, file := range files {
@@ -170,7 +188,7 @@ func declared(directory, variables string) (map[string]map[string]any, error) {
 			setting
 		}
 
-		raw = bytes.ReplaceAll(raw, []byte("${domain}"), []byte(config.Data["domain"]))
+		raw = []byte(filled.Replace(string(raw)))
 		if err := yaml.Unmarshal(raw, &manifest, exactNumbers); err != nil || manifest.Kind != "Setting" ||
 			manifest.Metadata.Name == "" || manifest.Spec["forProvider"] == nil {
 			return nil, fmt.Errorf("%s is not a Setting", filepath.Base(file))
@@ -196,32 +214,68 @@ func exactNumbers(decoder *json.Decoder) *json.Decoder {
 	return decoder
 }
 
-func read(ctx context.Context, client *http.Client, host string) ([]setting, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(host, "/")+settingsPath, nil)
+// get decodes the object at path into v. Its errors carry no content.
+func get(ctx context.Context, client *http.Client, host, path string, v any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(host, "/")+path, nil)
 	if err != nil {
-		return nil, errors.New("could not construct the Setting request")
+		return errors.New("could not construct the request")
 	}
 
 	req.Header.Set("Accept", "application/json")
 
 	response, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New("could not read the Settings")
+		return errors.New("no answer")
 	}
 	// Closing releases the transport. The result comes from the decoded body.
 	defer func() { _ = response.Body.Close() }()
 
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the Setting request returned HTTP %d", response.StatusCode)
+		return fmt.Errorf("HTTP %d", response.StatusCode)
 	}
 
+	if exactNumbers(json.NewDecoder(io.LimitReader(response.Body, maxResponse))).Decode(v) != nil {
+		return errors.New("the answer is incomplete")
+	}
+
+	return nil
+}
+
+func read(ctx context.Context, client *http.Client, host string) ([]setting, error) {
 	var list settingList
-	if err := exactNumbers(json.NewDecoder(io.LimitReader(response.Body, maxResponse))).Decode(&list); err != nil ||
-		list.Kind != "SettingList" || list.Metadata.Continue != "" {
+	if err := get(ctx, client, host, settingsPath, &list); err != nil {
+		return nil, fmt.Errorf("could not read the Settings: %w", err)
+	}
+
+	if list.Kind != "SettingList" || list.Metadata.Continue != "" {
 		return nil, errors.New("the Setting list is incomplete")
 	}
 
 	return list.Items, nil
+}
+
+// readNames returns the private account names by the variable that Flux fills
+// them in for.
+func readNames(ctx context.Context, client *http.Client, host string) (map[string]string, error) {
+	var secret struct {
+		Kind string            `json:"kind"`
+		Data map[string][]byte `json:"data"`
+	}
+	if err := get(ctx, client, host, namesPath, &secret); err != nil {
+		return nil, fmt.Errorf("could not read the account names: %w", err)
+	}
+
+	names := make(map[string]string, len(secret.Data))
+
+	for _, key := range []string{"private_mail_agent", "private_mail_maintainer"} {
+		if secret.Kind != "Secret" || !accountName.Match(secret.Data[key]) {
+			return nil, fmt.Errorf("the account name %s is missing or invalid", key)
+		}
+
+		names[key] = string(secret.Data[key])
+	}
+
+	return names, nil
 }
 
 // verify compares the live Settings with those in Git. Anything it cannot

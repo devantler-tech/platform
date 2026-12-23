@@ -107,18 +107,72 @@ func TestUnknownIsNeverAResult(t *testing.T) {
 	}
 }
 
+func TestAccountNamesAreReadOrRefused(t *testing.T) {
+	const secret = `{"kind":"Secret","data":{"private_mail_agent":"YWdlbnQ=","private_mail_maintainer":"b3duZXI="}}`
+
+	for name, test := range map[string]struct {
+		status int
+		body   string
+		valid  bool
+	}{
+		"both names": {http.StatusOK, secret, true},
+		"forbidden":  {http.StatusForbidden, secret, false},
+		"not a Secret": {
+			http.StatusOK, strings.Replace(secret, `"Secret"`, `"Status"`, 1), false,
+		},
+		"a name missing": {
+			http.StatusOK, strings.Replace(secret, "private_mail_agent", "other", 1), false,
+		},
+		"an invalid name": {
+			http.StatusOK, strings.Replace(secret, "YWdlbnQ=", "QmFkIE5hbWU=", 1), false,
+		},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if got := r.Method + " " + r.URL.Path; got != "GET "+namesPath {
+				t.Errorf("unexpected request %q", got)
+			}
+
+			w.WriteHeader(test.status)
+
+			if _, err := io.WriteString(w, test.body); err != nil {
+				t.Errorf("write fixture response: %v", err)
+			}
+		}))
+		names, err := readNames(t.Context(), server.Client(), server.URL)
+		server.Close()
+
+		if (err == nil) != test.valid {
+			t.Errorf("%s: got %v", name, err)
+		}
+
+		if test.valid && (names["private_mail_agent"] != "agent" || names["private_mail_maintainer"] != "owner") {
+			t.Errorf("%s: got %v", name, names)
+		}
+
+		if err != nil && strings.Contains(err.Error(), "Bad Name") {
+			t.Errorf("%s: the error shows a private value", name)
+		}
+	}
+}
+
 func TestDeclaredReadsEverySettingInGit(t *testing.T) {
-	settings, err := declared("../../"+settingsDirectory, "../../"+variablesFile)
-	if err != nil || len(settings) < 45 {
+	names := map[string]string{"private_mail_agent": "agent", "private_mail_maintainer": "owner"}
+
+	settings, err := declared("../../"+settingsDirectory, "../../"+variablesFile, names)
+	if err != nil || len(settings) < 46 {
 		t.Fatalf("got %d Settings, %v", len(settings), err)
 	}
 
 	raw, err := json.Marshal(settings)
-	if err != nil || strings.Contains(string(raw), "${domain}") {
-		t.Fatalf("the domain is not filled in: %v", err)
+	if err != nil || strings.Contains(string(raw), "${domain}") || strings.Contains(string(raw), "${private_") {
+		t.Fatalf("a variable is not filled in: %v", err)
 	}
 
-	if _, err := declared(t.TempDir(), "../../"+variablesFile); err == nil {
+	if !strings.Contains(string(raw), "'agent@devantler.tech'") || !strings.Contains(string(raw), "'owner@devantler.tech'") {
+		t.Fatal("the account names are not filled in")
+	}
+
+	if _, err := declared(t.TempDir(), "../../"+variablesFile, names); err == nil {
 		t.Fatal("an empty directory passed")
 	}
 
@@ -127,7 +181,7 @@ func TestDeclaredReadsEverySettingInGit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := declared("../../"+settingsDirectory, variables); err == nil {
+	if _, err := declared("../../"+settingsDirectory, variables, names); err == nil {
 		t.Fatal("variables without a domain passed")
 	}
 }
