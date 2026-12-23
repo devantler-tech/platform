@@ -2369,7 +2369,6 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         # Check the reviewed paths and prove that the controls still report
         # findings on an unreviewed file.
-        background: true
         run: |
           shellcheck scripts/tests/test-trivyignore-scoped-boundary.sh
           bash scripts/tests/test-trivyignore-scoped-boundary.sh
