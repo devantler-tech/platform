@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -42,6 +43,7 @@ func TestProve(t *testing.T) {
 		location  string
 		namespace bool
 		status    map[string]any
+		cancelled bool
 		wantErr   string
 		created   bool
 	}{
@@ -66,6 +68,10 @@ func TestProve(t *testing.T) {
 			name: "something was restored", backups: good, wantErr: "restored an object", created: true,
 			status: map[string]any{"phase": "Completed", "progress": map[string]any{"itemsRestored": 1}},
 		},
+		{
+			name: "a cancelled run still cleans up", backups: good, wantErr: "context canceled", created: true,
+			status: map[string]any{"phase": "InProgress"}, cancelled: true,
+		},
 		{name: "window start", now: time.Date(2026, 12, 24, 1, 30, 0, 0, time.UTC), backups: good, wantErr: "refused between"},
 		{name: "window end", now: time.Date(2026, 12, 24, 5, 45, 0, 0, time.UTC), backups: good, wantErr: "refused between"},
 		{name: "the namespace exists", backups: good, namespace: true, wantErr: "would not be empty"},
@@ -83,6 +89,8 @@ func TestProve(t *testing.T) {
 				location = "default"
 			}
 			const base = "/apis/velero.io/v1/namespaces/velero/"
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			var request, proofRestore *unstructured.Unstructured
 			deleted := false
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) {
@@ -114,6 +122,9 @@ func TestProve(t *testing.T) {
 					response = proofRestore
 				case proofRestore != nil && path == "GET "+base+"restores/"+proofRestore.GetName():
 					response = proofRestore
+					if tt.cancelled {
+						cancel()
+					}
 					if deleted {
 						status, response = http.StatusNotFound, missing
 					}
@@ -144,7 +155,7 @@ func TestProve(t *testing.T) {
 				now = day
 			}
 
-			proved, err := prove(t.Context(), kube, now)
+			proved, err := prove(ctx, kube, now)
 			if tt.wantErr == "" && (err != nil || proved != newest) {
 				t.Fatalf("got %q, %v; want %s proved", proved, err, newest)
 			}
