@@ -64,6 +64,14 @@ spec:
       runAsNonRoot: true
       seLinuxOptions: {}
     replicaCount: ${cert_manager_replicas:=2}
+    # VPA scales the limit with the request, so a wide ratio leaves room for short bursts.
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
     podDisruptionBudget:
       enabled: true
       # Stays minAvailable: 1 (NOT the maxUnavailable house pattern): ksail
@@ -88,6 +96,14 @@ spec:
             app.kubernetes.io/instance: cert-manager
     webhook:
       replicaCount: ${cert_manager_replicas:=2}
+      # VPA scales the limit with the request, so a wide ratio leaves room for short bursts.
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
       securityContext:
         fsGroupChangePolicy: OnRootMismatch
       containerSecurityContext:
@@ -119,6 +135,14 @@ spec:
               app.kubernetes.io/instance: cert-manager
     cainjector:
       replicaCount: ${cert_manager_replicas:=2}
+      # VPA scales the limit with the request, so a wide ratio leaves room for short bursts.
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
       # Cilium intentionally copies Gateway TLS Secrets into this managed
       # namespace so agents do not need cross-namespace Secret reads. The copies
       # retain cert-manager.io/certificate-name, whose Certificate exists only

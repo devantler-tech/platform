@@ -53,6 +53,14 @@ spec:
       # on a node drain/failure -- not double-reconciliation. Drain safety comes
       # from the standalone maxUnavailable: 1 PDB (pod-disruption-budget.yaml).
       replicaCount: 2
+      # VPA scales the limit with the request, so a wide ratio leaves room for short bursts.
+      resources:
+        requests:
+          cpu: 256m
+          memory: 128Mi
+        limits:
+          cpu: "2"
+          memory: 1Gi
       # Spread the 2 HA replicas across nodes so a single node failure cannot
       # take out both. ScheduleAnyway (soft) so a single-node local/CI cluster
       # still schedules both pods -- matching the velero/ksail-operator posture.

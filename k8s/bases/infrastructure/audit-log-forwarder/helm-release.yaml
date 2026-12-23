@@ -143,6 +143,7 @@ spec:
       # Wide request:limit ratio (8:1) so auto-vpa's ratio-preserving
       # resize keeps burst headroom for audit-log spikes.
       limits:
+        cpu: "1"
         memory: 512Mi
     config:
       extensions:

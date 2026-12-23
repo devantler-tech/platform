@@ -204,14 +204,19 @@ spec:
       # 50m and therefore the limit to 120m. Coroot measured the scanner pinned
       # at that ceiling for long stretches, with >2 seconds/second CPU delay and
       # sustained CFS throttling. Preserve VPA request ownership but widen the
-      # authored ratio to 8:1: the 50m floor yields a 400m effective limit while
+      # authored ratio to 16:1: a 50m request yields an 800m effective limit while
       # idle CPU still reserves only the right-sized request. CPU is compressible
       # and namespace quota covers requests rather than limits.
       resources:
         requests:
           cpu: 250m
         limits:
-          cpu: "2"
+          cpu: "4"
+    operator:
+      # VPA scales the limit with the request, so a wide ratio leaves room for bursts.
+      resources:
+        limits:
+          cpu: 600m
     # Force the scheduled posture scan to run LOCAL-ONLY. REQUIRED — this is the
     # only thing keeping the scan off the cloud-submit path now that
     # capabilities.kubescapeOffline is disabled (see the note there). The chart
@@ -304,8 +309,8 @@ spec:
         backingStorage: 10Gi
     # Keep the idle reservation small while allowing vulnerability scans to
     # burst. VPA scales limits with requests: the former 10:1 CPU ratio squeezed
-    # scans against their limit despite spare node capacity. A 20:1 ratio gives
-    # one core at the 50m floor without raising the idle request (#4389).
+    # scans against their limit despite spare node capacity. A 40:1 ratio gives
+    # one core at a 25m request without raising the idle request (#4389).
     kubevuln:
       image:
         # Chart 1.42.0 defaults kubevuln to v0.3.578, which embeds dependency
@@ -327,7 +332,7 @@ spec:
           cpu: 50m
           memory: 256Mi
         limits:
-          cpu: "1"
+          cpu: "2"
           memory: 1Gi
   # Drop all capabilities and pin a CONTAINER-level seccompProfile on the four
   # kubescape-operator Deployments. Post-rendered rather than set through
