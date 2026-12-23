@@ -203,6 +203,7 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	}{
 		{"without a stored key", nil, decided, ""},
 		{"with a stored key", map[string]string{"numina_record": numinaRecord("numi_fixture")}, append(slices.Clone(decided), "PORTAL_INVOICE_BILLING_FLAG"), liveCompany},
+		{"with a complete live Stripe record", map[string]string{"stripe_record": stripeRecord("rk_live_fixture", "whsec_fixture", "txr_fixture")}, append(slices.Clone(decided), "PORTAL_CARD_BILLING_FLAG"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := map[string]string{}
@@ -644,6 +645,74 @@ func TestInvoiceBillingStartsOnlyWithAWellFormedKey(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if renderWithInputs(t, source, map[string]string{"numina_record": record}) != without {
 				t.Fatal("a malformed key changed the portal settings")
+			}
+		})
+	}
+}
+
+// stripeRecord is the live card record as External Secrets reads it whole.
+func stripeRecord(key, webhook, taxRate string) string {
+	record, err := json.Marshal(map[string]string{"api-key": key, "webhook-secret": webhook, "tax-rate-id": taxRate})
+	if err != nil {
+		panic(err)
+	}
+	return string(record)
+}
+
+func TestCardBillingStartsOnlyWithACompleteLiveRecord(t *testing.T) {
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
+	source := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
+	const on = `{"defaultVariant":"on","variants":[{"name":"on","value":true}]}`
+	const key, webhook, rate = "rk_live_fixture", "whsec_fixtureSecret", "txr_fixtureRate"
+	for name, record := range map[string]string{
+		"values":           stripeRecord(key, webhook, rate),
+		"values with LF":   stripeRecord(key+"\n", webhook+"\n", rate),
+		"values with CRLF": stripeRecord(key+"\r\n", webhook+"\r\n", rate),
+	} {
+		t.Run(name, func(t *testing.T) {
+			settings := renderWithInputs(t, source, map[string]string{"stripe_record": record})
+			for _, expected := range []string{
+				"PORTAL_STRIPE_KEY_FILE=/run/webapp-inputs/stripe-api-key\n",
+				"PORTAL_STRIPE_WEBHOOK_SECRET_FILE=/run/webapp-inputs/stripe-webhook-secret\n",
+				"PORTAL_STRIPE_TAX_RATE=" + rate + "\n",
+				"PORTAL_CARD_BILLING_FLAG=" + on + "\n",
+			} {
+				if strings.Count(settings, expected) != 1 {
+					t.Errorf("card settings do not hold %q once", expected)
+				}
+			}
+			if strings.Contains(settings, key) || strings.Contains(settings, webhook) {
+				t.Error("the settings file must name the key files, never carry their values")
+			}
+		})
+	}
+	without := render(t, source)
+	if strings.Contains(without, "PORTAL_STRIPE_") || strings.Contains(without, "PORTAL_CARD_BILLING_FLAG") {
+		t.Fatal("card billing is on without a stored record")
+	}
+	for name, record := range map[string]string{
+		"empty record":         `{}`,
+		"not a JSON record":    key,
+		"JSON list":            `["` + key + `"]`,
+		"JSON null":            `null`,
+		"only the key":         `{"api-key":"` + key + `"}`,
+		"no tax rate":          `{"api-key":"` + key + `","webhook-secret":"` + webhook + `"}`,
+		"nested key":           `{"api-key":["` + key + `"],"webhook-secret":"` + webhook + `","tax-rate-id":"` + rate + `"}`,
+		"test key":             stripeRecord("rk_test_fixture", webhook, rate),
+		"full secret key":      stripeRecord("sk_live_fixture", webhook, rate),
+		"prefix only":          stripeRecord("rk_live_", webhook, rate),
+		"leading space":        stripeRecord(" "+key, webhook, rate),
+		"empty webhook":        stripeRecord(key, "", rate),
+		"key as webhook":       stripeRecord(key, key, rate),
+		"empty tax rate":       stripeRecord(key, webhook, ""),
+		"tax rate line ending": stripeRecord(key, webhook, rate+"\n"),
+		"injected key":         stripeRecord(key+"\nPORTAL_X_FLAG="+on, webhook, rate),
+		"injected webhook":     stripeRecord(key, webhook+"\n#", rate),
+		"injected tax rate":    stripeRecord(key, webhook, rate+"\nPORTAL_X_FLAG="+on),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if renderWithInputs(t, source, map[string]string{"stripe_record": record}) != without {
+				t.Fatal("an incomplete or malformed record changed the portal settings")
 			}
 		})
 	}
