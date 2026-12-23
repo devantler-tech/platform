@@ -164,6 +164,10 @@ func declared(t *testing.T, path string, manifest settingManifest, names map[str
 		if len(r.Match) != 1 || name == "" {
 			t.Errorf("%s: %s refers to a %s the startup apply does not declare", path, r.Property, r.Object)
 		}
+		// The provider refuses a property that is in both.
+		if _, both := value[r.Property]; both {
+			t.Errorf("%s: value or match also sets %s, which references fill", path, r.Property)
+		}
 		value[r.Property] = "#" + name
 	}
 	return key, value
