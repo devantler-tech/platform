@@ -8,10 +8,9 @@ processing agreement:
 - Copies in backups are deleted at the latest 30 days after that.
 - The deletion is confirmed to the customer by email.
 
-The last promise keeps itself. A hosted project's database backups go to the folder
-`hosted-projects/<project>/` in the backup bucket, and the bucket deletes every object there 29 days
-after it was written. Velero's daily backups expire after 14 days. Nobody deletes a backup by hand
-(step 5 covers the places where Velero's copies do not expire).
+The last promise keeps itself. A hosted project's database backups go to its own bucket,
+`<project>-db-backups`, and the bucket deletes every object 29 days after it was written. Velero's
+daily backups expire after 14 days. Nobody deletes a backup by hand (step 5 covers the places where Velero's copies do not expire).
 
 Why a runbook and no automation: removing a tenant is rare, runs once per customer and needs
 judgement at each step. The thing that goes wrong silently is a prune opt-out that keeps the tenant
@@ -47,10 +46,8 @@ Record in the ticket (no secrets):
 - Whether the tenant is a kro `Tenant` (it has a `tenant.yaml` of `kind: Tenant`) or hand-copied
   (step 2 differs).
 - Every CloudNativePG database: its Cluster name and the `destinationPath` of its ObjectStore. The
-  path is the exact backup location, for example `s3://${r2_bucket}/hosted-projects/<project>`. The bucket is
-  a Flux substitution: its real name is the `r2_bucket` value in
-  `k8s/bases/bootstrap/config-map.yaml` (the shared bucket). Record the resolved bucket name and the
-  prefix. A tenant with a dedicated bucket writes that bucket's literal name in the path instead.
+  path is the exact backup location, for example `s3://<project>-db-backups/<database>`
+  ([TENANTS.md, section 10](../TENANTS.md#10-backups-of-a-hosted-projects-database)).
 - Every public hostname the tenant served.
 - Whether the tenant declared its own `external-dns` and its own OpenBao policy and role.
 
@@ -173,27 +170,31 @@ Deleting a namespace does not remove everything. Check each item and delete what
 
 ## 4. Check that the database backups expire
 
-The bucket's expiry rule for `hosted-projects/` (`deploy/r2-bucket-lifecycles.yaml` in
-devantler-tech/cloudflare) deletes each object 29 days after it was written. The last one is written
-on the day the database is deleted, so the folder is empty 30 days later at the latest.
+The project's own bucket deletes each object 29 days after it was written
+(`deploy/r2-bucket-lifecycles.yaml` in devantler-tech/cloudflare). The last one is written on the day
+the database is deleted, so the bucket is empty 30 days later at the latest.
 
-1. The `destinationPath` recorded in step 0 must start with `s3://<bucket>/hosted-projects/`. If it does
-   not, the backups never expire: ask the maintainer on the ticket to delete exactly that folder, and
-   do not continue to step 7 before it is empty.
+1. The `destinationPath` recorded in step 0 must start with `s3://<project>-db-backups/`. If it does
+   not, the backups may never expire: ask the maintainer on the ticket to delete exactly that folder,
+   and do not continue to step 7 before it is empty.
 2. Nothing may write there any more. The database Cluster and its `ScheduledBackup` are gone (step 2);
    confirm that `kubectl get cluster.postgresql.cnpg.io -A` no longer shows the Cluster.
 3. The rule must be in effect:
 
    ```sh
-   kubectl -n cloudflare get r2bucketlifecycle.cloudflare.m.crossplane.io platform-backups \
+   kubectl -n cloudflare get r2bucketlifecycle.cloudflare.m.crossplane.io <project>-db-backups \
      -o custom-columns=SYNCED:'.status.conditions[?(@.type=="Synced")].status',RULES:.status.atProvider.ruleIds
    ```
 
-   Expect `True` and `expire-hosted-projects` among the rules.
+   Expect `True` and the expiry rule among the rules.
+4. Ask the maintainer to revoke the project's backup key in the Cloudflare dashboard. The expiry rule
+   does not need it.
+5. **Keep the bucket and its rule until the bucket is empty.** Removing the rule first would keep the
+   backups for good. After `V`, remove both manifests from devantler-tech/cloudflare, then ask the
+   maintainer to delete the empty bucket in the dashboard: Crossplane never deletes a bucket.
 
-To delete the backups sooner on request, ask the maintainer on the ticket to delete that one folder in
-the Cloudflare dashboard. The bucket holds other databases' backups beside it, so name the full folder,
-trailing slash included.
+To delete the backups sooner on request, ask the maintainer on the ticket to empty that one bucket in
+the dashboard. Give its full name.
 
 This covers the database archives only. Velero's copies of the namespace, volumes included, are
 handled in step 5.
@@ -251,7 +252,7 @@ an assumption.
 | No volumes | the volume listing in step 3 | none for the tenant's namespace; no `Released` volume left; the Hetzner or Longhorn volume is deleted as well |
 | No secrets | OpenBao `apps/<tenant>/` path listing | empty |
 | No DNS | each hostname, on public DNS | no record to the platform |
-| Database backups expire | step 4 | the folder is under `hosted-projects/`, no Cluster writes to it, and the rule is in effect |
+| Database backups expire | step 4 | the backups are in the project's own bucket, no Cluster writes to it, the rule is in effect and the key is revoked |
 | Orphan alert (partial) | the optional Job in step 2.6 | Succeeded, tenant not named; it cannot see a leftover kro namespace, so it proves nothing alone |
 | Velero | step 5 | no record at `previous` holds the namespace, `kopia/<tenant>/` is empty or its removal is dated, `V` is set |
 

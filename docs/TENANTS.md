@@ -462,8 +462,29 @@ namespace holding an OCIRepository or GitRepository (`scripts/validate-alert-cov
 When hosting for a project ends, follow
 [Offboard a hosted project](operations/offboard-hosted-project.md): export for the customer on
 request, remove the tenant through Git and delete what production does not prune, check that the
-project's database backups expire, and send the confirmation. A hosted project's database backs up
-to `s3://${r2_bucket}/hosted-projects/<project>`, where the bucket deletes every object after 29
-days, for running projects too. So its `ObjectStore` keeps a `retentionPolicy` of at most `21d`, which
-`scripts/tests/test-hosted-backup-retention.sh` checks. Removing the tenant directory alone can leave
-its data in the cluster.
+project's database backups expire, and send the confirmation. Removing the tenant directory alone can
+leave its data in the cluster.
+
+## 10. Backups of a hosted project's database
+
+Each hosted project backs up its database to its own bucket with its own key, so one project can never
+reach another's backups. Before the database goes live:
+
+1. **Bucket.** In [devantler-tech/cloudflare](https://github.com/devantler-tech/cloudflare), declare
+   `<project>-db-backups` in `deploy/r2-buckets.yaml` and a rule in `deploy/r2-bucket-lifecycles.yaml`
+   that deletes every object in it after 29 days.
+2. **Key.** The operator creates an R2 key that can read and write objects in that bucket only, and
+   stores it in OpenBao at `apps/<project>/backup/r2` as `access_key_id` and `secret_access_key`. This is
+   the only manual step. The key goes nowhere else.
+3. **Manifests.** In the project's directory, copy the `ExternalSecret` and the `ObjectStore` from
+   `wedding-app` (`external-secret-db-backup-dedicated.yaml`, `object-store-dedicated.yaml`) and set the
+   project's names, the path from step 2, `destinationPath: s3://<project>-db-backups/<database>` and
+   `retentionPolicy: 21d` or less. The bucket deletes by age for running projects too, so a longer
+   window would lose backups the database still needs.
+4. **Name the database `<project>-db`**, never exactly `<project>`: it would share the project's service
+   account, which gets no API token, and never start.
+5. **Restore once** into a scratch database with only this key, and check that the key is refused for
+   another bucket ([restore drill](dr/restore-drill.md)).
+
+`scripts/tests/test-hosted-backup-isolation.sh` refuses the common backup key, a bucket with another
+name and a longer window in a project's directory.
