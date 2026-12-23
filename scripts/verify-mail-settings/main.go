@@ -1,27 +1,32 @@
 // Command verify-mail-settings checks that the live mail server matches the
-// Setting resources in Git, by reading only the resources' own status. It never
-// contacts the mail server and reads no Secret.
+// Setting resources in Git. It reads only those resources: their live spec must
+// equal the manifest in this checkout, and their status must say that the server
+// matches that spec. It never contacts the mail server and reads no Secret.
 //
 // Exit status, which is all the public log shows: 0 when every Setting in Git
-// is observed and matches, 1 when at least one differs, 2 when that is unknown.
+// is deployed, observed and matches, 1 when at least one differs from the
+// server, 2 when that is unknown.
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	"sigs.k8s.io/yaml"
 )
 
 const (
@@ -29,6 +34,7 @@ const (
 	workflow  = "devantler-tech/platform/.github/workflows/" + operation + ".yaml@refs/heads/main"
 
 	settingsDirectory = "k8s/bases/infrastructure/stalwart/settings"
+	variablesFile     = "k8s/clusters/prod/bootstrap/config-map.yaml"
 	settingsPath      = "/apis/stalwart.m.crossplane.io/v1alpha1/namespaces/private-mail/settings"
 	maxResponse       = 8 << 20
 )
@@ -47,6 +53,9 @@ type setting struct {
 		Name       string `json:"name"`
 		Generation int64  `json:"generation"`
 	} `json:"metadata"`
+	Spec struct {
+		ForProvider map[string]any `json:"forProvider"`
+	} `json:"spec"`
 	Status struct {
 		Conditions []condition `json:"conditions"`
 		AtProvider struct {
@@ -87,7 +96,7 @@ func run() error {
 		return errors.New("the mail settings check requires its protected first-attempt dispatch")
 	}
 
-	want, err := declared(settingsDirectory)
+	want, err := declared(settingsDirectory, variablesFile)
 	if err != nil {
 		return err
 	}
@@ -118,14 +127,28 @@ func run() error {
 	return verify(want, live, os.Stdout)
 }
 
-// declared returns the names of the Settings in Git.
-func declared(directory string) ([]string, error) {
+// declared returns spec.forProvider of every Setting in Git by name, with the
+// one variable Flux fills in there. A Setting that uses another variable does
+// not equal its live spec, so it is reported as unknown until this reads it too.
+func declared(directory, variables string) (map[string]map[string]any, error) {
+	raw, err := os.ReadFile(variables)
+	if err != nil {
+		return nil, errors.New("no production variables found")
+	}
+
+	var config struct {
+		Data map[string]string `json:"data"`
+	}
+	if err := yaml.Unmarshal(raw, &config); err != nil || config.Data["domain"] == "" {
+		return nil, errors.New("the production variables name no domain")
+	}
+
 	files, err := filepath.Glob(filepath.Join(directory, "setting-*.yaml"))
 	if err != nil || len(files) == 0 {
 		return nil, errors.New("no Setting manifests found")
 	}
 
-	names := make([]string, 0, len(files))
+	settings := make(map[string]map[string]any, len(files))
 
 	for _, file := range files {
 		raw, err := os.ReadFile(file)
@@ -134,19 +157,24 @@ func declared(directory string) ([]string, error) {
 		}
 
 		var manifest struct {
-			Kind     string
-			Metadata struct{ Name string }
+			Kind string `json:"kind"`
+			setting
 		}
-		if err := yaml.Unmarshal(raw, &manifest); err != nil || manifest.Kind != "Setting" || manifest.Metadata.Name == "" {
+
+		raw = bytes.ReplaceAll(raw, []byte("${domain}"), []byte(config.Data["domain"]))
+		if err := yaml.Unmarshal(raw, &manifest); err != nil || manifest.Kind != "Setting" ||
+			manifest.Metadata.Name == "" || len(manifest.Spec.ForProvider) == 0 {
 			return nil, fmt.Errorf("%s is not a Setting", filepath.Base(file))
 		}
 
-		names = append(names, manifest.Metadata.Name)
+		if settings[manifest.Metadata.Name] != nil {
+			return nil, fmt.Errorf("%s repeats a name", filepath.Base(file))
+		}
+
+		settings[manifest.Metadata.Name] = manifest.Spec.ForProvider
 	}
 
-	slices.Sort(names)
-
-	return names, nil
+	return settings, nil
 }
 
 func read(ctx context.Context, client *http.Client, host string) ([]setting, error) {
@@ -177,25 +205,27 @@ func read(ctx context.Context, client *http.Client, host string) ([]setting, err
 	return list.Items, nil
 }
 
-// verify compares the live Settings with the names in Git. Anything it cannot
+// verify compares the live Settings with those in Git. Anything it cannot
 // tell outranks a difference: a partial answer is not a result.
-func verify(want []string, live []setting, output io.Writer) error {
+func verify(want map[string]map[string]any, live []setting, output io.Writer) error {
 	var unknown, different []string
 
 	byName := make(map[string]setting, len(live))
 	for _, item := range live {
 		byName[item.Metadata.Name] = item
-		if !slices.Contains(want, item.Metadata.Name) {
+		if want[item.Metadata.Name] == nil {
 			unknown = append(unknown, item.Metadata.Name+": not in Git")
 		}
 	}
 
-	for _, name := range want {
+	for _, name := range slices.Sorted(maps.Keys(want)) {
 		item, found := byName[name]
 
 		switch observed := item.Status.AtProvider; {
 		case !found:
 			unknown = append(unknown, name+": not in the cluster")
+		case !reflect.DeepEqual(item.Spec.ForProvider, want[name]):
+			unknown = append(unknown, name+": the cluster has another spec than Git")
 		case !current(item, "Synced") || !current(item, "Ready"):
 			unknown = append(unknown, name+": not observed")
 		case len(observed.Differs) != 0:
