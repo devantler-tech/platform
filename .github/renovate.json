@@ -391,6 +391,12 @@
       "automerge": false
     },
     {
+      "description": "The Velero server image (k8s/bases/infrastructure/controllers/velero/helm-release.yaml). Patch releases get their own pull request, so a minor that waits for its chart does not hide them: 1.18.5 went unproposed behind the parked 1.19.0 (#8285). NOT automerged: the Longhorn migration tools (scripts/migrate-longhorn-v2, #5582) accept one exact server version, and CI does not compare it with this pin. Placed last so it overrides the minor/patch automerge defaults above.",
+      "matchPackageNames": ["velero/velero"],
+      "separateMinorPatch": true,
+      "automerge": false
+    },
+    {
       "description": "kubelet-serving-cert-approver is vendored as a complete upstream manifest. Keep Renovate visibility through the updater version, but require a reviewed whole-bundle refresh with matching source commit, digest and image. The ghcr.io name covers the kustomization images: pin (tag + digest): a tag or digest update there fails CI's image-pin guard until the updater's version and cert_approver_image_digest move with it. automerge:false placed last so it overrides the major/minor/patch automerge defaults above.",
       "matchPackageNames": [
         "alex1989hu/kubelet-serving-cert-approver",
