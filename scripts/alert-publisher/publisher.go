@@ -153,6 +153,15 @@ func decodeObservation(r io.Reader) (observation, error) {
 	return v, nil
 }
 
+// heldError reports routes that used their own share of the day's writes. Their
+// issue already shows the condition and their newest state follows the next UTC
+// day, so nothing an operator must act on is missing.
+type heldError struct{ routes []string }
+
+func (e *heldError) Error() string {
+	return "daily write share used; the newest state waits for the next UTC day: " + strings.Join(e.routes, ", ")
+}
+
 type routeState struct {
 	ObservedAt time.Time `json:"observedAt"`
 	State      string    `json:"state"`
@@ -325,6 +334,14 @@ func (p *publisher) runAll(ctx context.Context, events []observation) error {
 		old.State = e.State
 		old.ObservedAt = e.ObservedAt
 		if changed && (e.State == "firing" || old.Episode != "") {
+			if i := heldOperation(&s, e.Route, now); i >= 0 {
+				// Only the newest waiting state is worth a write tomorrow.
+				s.Pending[i].State = e.State
+				s.Pending[i].CreatedAt = now
+				s.Routes[e.Route] = old
+				recorded = true
+				continue
+			}
 			if len(s.Pending) >= maxPending || pendingFor(s.Pending, e.Route) >= maxRoutePending {
 				refuse(errFull, e.Route)
 				continue
@@ -385,6 +402,32 @@ func budgetAllows(s *journal, name string) bool {
 	return s.AttemptCount+held < maxDailyAttempts
 }
 
+// shareUsed reports whether a route's own share leaves no write for a state
+// today. A recovery never takes the last one, so the last write of a used share
+// always reports a condition that still needs attention.
+func shareUsed(attempts int, state string) bool {
+	return attempts >= maxRouteAttempts || state == "healthy" && attempts == maxRouteAttempts-1
+}
+
+// heldOperation returns the index of the route's operation that waits only for
+// its share of the next UTC day, or -1. It was never attempted, so nobody has
+// seen the state it carries.
+func heldOperation(s *journal, route string, now time.Time) int {
+	if s.AttemptDay != now.Format("2006-01-02") {
+		return -1
+	}
+	for i, op := range slices.Backward(s.Pending) {
+		if op.Route != route {
+			continue
+		}
+		if op.Attempts == 0 && shareUsed(s.Routes[route].Attempts, op.State) {
+			return i
+		}
+		break
+	}
+	return -1
+}
+
 func pendingFor(pending []operation, route string) int {
 	n := 0
 	for _, op := range pending {
@@ -436,14 +479,16 @@ func worse(current, next error) error {
 		switch {
 		case err == nil:
 			return 0
-		case errors.Is(err, errStore) || errors.Is(err, errFull):
-			return 4
-		case errors.Is(err, errQuarantined):
-			return 3
-		case errors.Is(err, errAmbiguous):
-			return 2
-		default:
+		case errors.As(err, new(*heldError)):
 			return 1
+		case errors.Is(err, errStore) || errors.Is(err, errFull):
+			return 5
+		case errors.Is(err, errQuarantined):
+			return 4
+		case errors.Is(err, errAmbiguous):
+			return 3
+		default:
+			return 2
 		}
 	}
 	if rank(next) > rank(current) {
@@ -460,6 +505,7 @@ func worse(current, next error) error {
 // always proceeds. The next run continues whatever this one leaves.
 func (p *publisher) drain(ctx context.Context, session journalSession, s *journal) error {
 	var outcome error
+	var held heldError
 	blocked := map[string]bool{}
 	for {
 		i := nextOperation(s.Pending, blocked)
@@ -577,6 +623,11 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			}
 		}
 		route := s.Routes[op.Route]
+		if op.Attempts == 0 && op.Issue > 0 && shareUsed(route.Attempts, op.State) {
+			held.routes = append(held.routes, op.Route)
+			skip(&held)
+			continue
+		}
 		if !budgetAllows(s, op.Route) {
 			skip(&retryError{after: now.Truncate(24 * time.Hour).Add(24 * time.Hour)})
 			continue

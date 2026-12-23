@@ -91,8 +91,17 @@ attempts at 32 per UTC day across all routes, eight per route and six per
 operation, and uncertainty at seven days. One of the 32 is held each day for
 every route that has not attempted a write yet, and repeats share the rest. So
 several flapping routes cannot stop a route that first fires later that day.
-What does not fit waits for the next UTC day in order, and the run keeps failing
-with exit 3 until then, so the heartbeat still shows the backlog.
+What does not fit the shared budget waits for the next UTC day in order, and the
+run keeps failing with exit 3 until then, so the heartbeat still shows the
+backlog.
+
+A route that used its own eight writes waits differently. A recovery never takes
+the eighth, so the last write always reports a condition that needs attention.
+After that, only the newest state of the route waits for the next UTC day. The
+issue is already open and shows the condition, so the run names the route and
+succeeds. One noisy route then no longer looks like a broken publisher. If GitHub
+refused the last write, or someone closed the issue while the condition is still
+firing, the run still fails.
 
 Confirmed operation receipts are
 retained for a rolling eight days, which touch nine UTC days of the write
@@ -125,7 +134,8 @@ actionable condition still needs tracking. The command never closes a remediatio
 issue.
 
 Exit 0 means processing completed, including an initial healthy or duplicate
-observation that required no publication. Exit 2 means invalid input, deployment
+observation that required no publication, and a route waiting only because it
+used its own daily share. Exit 2 means invalid input, deployment
 facts or storage; exit 3 retains deferred or unconfirmed work; exit 4 requires
 operator reconciliation. A refused observation still fails the run after the
 other routes are recorded and published. Only journaled object receipts prove
