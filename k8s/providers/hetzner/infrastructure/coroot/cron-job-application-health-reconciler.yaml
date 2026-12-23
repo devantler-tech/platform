@@ -168,8 +168,10 @@ spec:
                 requests:
                   cpu: 10m
                   memory: 32Mi
+                # A run needs about 5 CPU seconds and must end within 55. At 100m a
+                # quarter of the runs were stopped at the deadline.
                 limits:
-                  cpu: 100m
+                  cpu: 500m
                   memory: 128Mi
               command:
                 - /bin/sh
