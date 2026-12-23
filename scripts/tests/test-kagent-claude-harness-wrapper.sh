@@ -180,6 +180,27 @@ manager="$(jq -c '[.customManagers[] | select(.depNameTemplate == "devantler-tec
   | select(any(.matchStrings[]; startswith("ARG AGENT_PLUGINS_COMMIT=")))] | length' \
   "${root}/.github/renovate.json")"
 [[ "${manager}" == 1 ]] || fail 'Renovate does not move the plugin commit'
+# Every published image that a manifest pins must follow the main tag, or it stays old unnoticed (#6254).
+image_manager="$(jq -c '[.customManagers[] | select(.currentValueTemplate == "main" and .datasourceTemplate == "docker")]' \
+  "${root}/.github/renovate.json")"
+[[ "$(jq 'length' <<<"${image_manager}")" == 1 ]] || fail 'Renovate does not move the published kagent images'
+image_files="$(jq -r '.[0].managerFilePatterns[0] | ltrimstr("/") | rtrimstr("/")' <<<"${image_manager}")"
+image_match="$(jq -r '.[0].matchStrings[0]' <<<"${image_manager}")"
+followed="$(cd "${root}" && git ls-files k8s | while IFS= read -r file; do
+  jq -rRs --arg file "${file}" --arg files "${image_files}" --arg match "${image_match}" '
+    select($file | test($files)) | match($match; "g") | $file + " " + .string' "${file}"
+done | LC_ALL=C sort)"
+pinned="$(cd "${root}" && git grep -oE 'ghcr\.io/devantler-tech/platform-kagent-(native-harness|claude-harness|codex-harness|agentic-engineering-plugin|portfolio-memory)@sha256:[0-9a-f]{64}' -- k8s |
+  sed 's/:ghcr/ ghcr/' | LC_ALL=C sort)"
+[[ -n "${pinned}" && "${followed}" == "${pinned}" ]] || fail 'Renovate does not follow every pinned kagent image'
+published_images="$(bash "${context}/publish-matrix.sh" | jq -c '[.include[] | "ghcr.io/devantler-tech/platform-kagent-" + .artifact] | sort')"
+[[ "$(jq -c '[.packageRules[] | select(any(.matchPackageNames[]?; startswith("ghcr.io/devantler-tech/platform-kagent-"))) | .matchPackageNames | sort] | unique' \
+  "${root}/.github/renovate.json")" == "[${published_images}]" ]] || fail 'the Renovate rules do not name every published kagent image'
+# The tag moves only to the digest whose signature was verified, so it must come last.
+# shellcheck disable=SC2016 # literal lines of the workflow, not expansions
+[[ "$(yq '.jobs.publish.steps[-1].run' "${publisher}")" == *'imagetools create --tag "${IMAGE}:main" "${IMAGE}@${DIGEST}"'* &&
+  "$(yq '.jobs.publish.steps[-2].run' "${publisher}")" == *'cosign verify'* ]] ||
+  fail 'the main tag does not move right after the signature is verified'
 # The lane's Harness runs this image, pinned by digest as kagent requires; the built-in image has
 # neither the tools nor the whole plugin.
 command -v yq >/dev/null || fail 'yq is required'

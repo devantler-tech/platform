@@ -162,6 +162,16 @@
     },
     {
       "customType": "regex",
+      "description": "Move the kagent harness, plugin and memory images to the newest published one (#6254). The manifests pin a digest without a tag, so this manager supplies the tag: the publish workflow points main at an image only after its signature is verified. It also reads the plugin's oci: references, which the kubernetes manager does not see.",
+      "managerFilePatterns": ["/^k8s/.+/agents/.+\\.ya?ml$/"],
+      "matchStrings": [
+        "(?<depName>ghcr\\.io/devantler-tech/platform-kagent-[a-z-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "currentValueTemplate": "main",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "description": "Track the Kubernetes version pinned for the prod cluster in ksail.prod.yaml (kubernetesVersion), resolved from the authoritative kubernetes/kubernetes GitHub releases. This pin is the version's ONLY home in the repo, so Renovate edits ksail.prod.yaml to bump it. KSail/Talos own this pin and the docker system-test runs off ksail.yaml (which has no kubernetesVersion), so the built-in kubernetes/flux managers — scoped to k8s/** — never see it; a custom manager is the only way to track it. The v regex literal sits outside the capture group and extractVersionTemplate strips the leading v from the vX.Y.Z release tags, so the resolved version matches the captured X.Y.Z while the file keeps its v prefix. Renovate opens the PR automatically — the same flow as every other dependency, with no Dependency Dashboard approval gate. It is NOT automerged (see the matching packageRule): CI never validates this prod pin, and a Kubernetes minor/major can exceed the pinned Talos version's supported Kubernetes ceiling, so each bump is reviewed and promoted in lockstep with Talos.",
       "managerFilePatterns": ["/^ksail\\.prod\\.ya?ml$/"],
       "matchStrings": ["kubernetesVersion:\\s*v(?<currentValue>[0-9.]+)"],
@@ -409,6 +419,33 @@
       "description": "The kagent lane's harness image bakes the agentic-engineering plugin in at an agent-plugins commit (custom manager above). minimumReleaseAge is 0 days because a branch head's age is its newest commit's, so a main branch that moves daily would never be proposed. Not automerged: the image publishes from main and a new plugin changes how the lane works, so each bump is read like any other plugin release, and the Harness only moves when its pinned digest is updated after publishing.",
       "matchDatasources": ["github-digest"],
       "matchPackageNames": ["devantler-tech/agent-plugins"],
+      "minimumReleaseAge": "0 days",
+      "automerge": false
+    },
+    {
+      "description": "The kagent images are tracked by the custom manager above. The kubernetes manager also finds the image: lines, but without a tag it has nothing to look up.",
+      "matchManagers": ["kubernetes"],
+      "matchFileNames": ["k8s/**/agents/**"],
+      "matchPackageNames": [
+        "ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin",
+        "ghcr.io/devantler-tech/platform-kagent-claude-harness",
+        "ghcr.io/devantler-tech/platform-kagent-codex-harness",
+        "ghcr.io/devantler-tech/platform-kagent-native-harness",
+        "ghcr.io/devantler-tech/platform-kagent-portfolio-memory"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "One publication can rebuild several kagent images, so they move in one pull request. minimumReleaseAge is 0 days because a digest of a moving tag has no release date and would wait forever. Not automerged: the rollout replaces the agents' running environment, so each one is read first.",
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": [
+        "ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin",
+        "ghcr.io/devantler-tech/platform-kagent-claude-harness",
+        "ghcr.io/devantler-tech/platform-kagent-codex-harness",
+        "ghcr.io/devantler-tech/platform-kagent-native-harness",
+        "ghcr.io/devantler-tech/platform-kagent-portfolio-memory"
+      ],
+      "groupName": "kagent images",
       "minimumReleaseAge": "0 days",
       "automerge": false
     },
