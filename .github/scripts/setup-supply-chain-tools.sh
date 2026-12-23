@@ -10,7 +10,7 @@ COSIGN_VERSION="3.1.6"
 # cosign_checksums.txt: cosign-linux-amd64
 COSIGN_SHA256="318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
 # renovate: datasource=github-releases depName=anchore/syft extractVersion=^v(?<version>.+)$
-SYFT_VERSION="1.57.2"
+SYFT_VERSION="1.58.0"
 # syft_1.57.2_checksums.txt: syft_1.57.2_linux_amd64.tar.gz
 SYFT_SHA256="ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b"
 # Not tracked by Renovate: this Trivy runs the paired scanner-exception checks,
