@@ -22,15 +22,6 @@ case "${group}" in
   *) exit 2 ;;
 esac
 touch "${RUNNER_TEMP}/${phase}.${group}.started"
-if [[ "${REQUIRE_BUILD_OVERLAP:-false}" == true ]]; then
-  build_ready=publication-build.status
-  if [[ "${HOLD_BUILD:-false}" == true ]]; then build_ready=publication-build.overlapped; fi
-  for ((attempt = 0; attempt < 200; attempt++)); do
-    [[ -f "${RUNNER_TEMP}/${build_ready}" ]] && break
-    sleep 0.02
-  done
-  ((attempt < 200))
-fi
 if [[ "${REQUIRE_OVERLAP}" == true ]]; then
   # A serial caller cannot start the other two checks before this one returns.
   for ((attempt = 0; attempt < 200; attempt++)); do
@@ -87,52 +78,61 @@ fi
 test ! -e "${RUNNER_TEMP}/before-publish.agents.started"
 printf 'Flux handoff phases overlap selected checks and wait for every result.\n'
 
+# The deploy selects only the handoff that still moves resources, and passes a
+# refusal on.
+action="${root}/.github/actions/deploy-prod/action.yml"
+step_run() { step="$1" yq -er '.runs.steps[] | select(.id == strenv(step) or .name == strenv(step)) | .run' "${action}"; }
+step_run verify_flux_handoff_protection >"${work}/deploy-handoff.sh"
+for selection in VERIFY_AGENT_HANDOFF VERIFY_TENANT_HANDOFF; do
+  [[ "$(name="${selection}" yq -r '.runs.steps[] | select(.id == "verify_flux_handoff_protection") | .env[strenv(name)]' "${action}")" == false ]]
+done
+
+deploy_handoff() (
+  cd "${work}"
+  export VERIFY_AGENT_HANDOFF=false VERIFY_TENANT_HANDOFF=false VERIFY_TESTKUBE_HANDOFF=true
+  export REQUIRE_OVERLAP=false
+  GITHUB_OUTPUT="${work}/outputs" timeout 8s bash -euo pipefail ./deploy-handoff.sh
+)
+
+deploy_handoff
+test -f "${RUNNER_TEMP}/before-publish.testkube.finished"
+test ! -e "${RUNNER_TEMP}/before-publish.agents.started"
+grep -Fxq 'testkube=true' "${work}/outputs"
+rm "${work}/outputs"
+if FAIL_GROUP=testkube deploy_handoff; then
+  printf 'The deploy step succeeded despite an ownership refusal\n' >&2
+  exit 1
+fi
+test ! -e "${work}/outputs"
+
+# The compile runs beside later steps, and neither its failure nor its time can
+# fail the deploy.
 mkdir "${work}/bin"
 cat >"${work}/bin/go" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "$*" == 'build -p 2 -o /dev/null ./scripts/migrate-longhorn-v2' ]]
-trap 'touch "${RUNNER_TEMP}/publication-build.stopped"; exit 143' TERM
-trap 'printf "%s\n" "$?" >"${RUNNER_TEMP}/publication-build.status"' EXIT
+[[ "$*" == 'build -o /dev/null ./scripts/migrate-longhorn-v2' ]]
 touch "${RUNNER_TEMP}/publication-build.started"
 for ((attempt = 0; attempt < 200; attempt++)); do
-  [[ -f "${RUNNER_TEMP}/before-publish.agents.started" ]] && break
+  [[ -f "${RUNNER_TEMP}/publication-build.release" ]] && break
   sleep 0.02
 done
-((attempt < 200))
-touch "${RUNNER_TEMP}/publication-build.overlapped"
-if [[ "${HOLD_BUILD:-false}" == true ]]; then sleep 300; fi
+touch "${RUNNER_TEMP}/publication-build.finished"
 exit 19
 STUB
 chmod +x "${work}/bin/go"
-yq -r '.runs.steps[] | select(.id == "verify_flux_handoff_protection") | .run' \
-  "${root}/.github/actions/deploy-prod/action.yml" >"${work}/deploy-handoff.sh"
-
-deploy_handoff() (
-  cd "${work}"
+step_run publication_build >"${work}/start-build.sh"
+step_run '🔥 Wait for the publication check to compile' >"${work}/wait-build.sh"
+(
   export PATH="${work}/bin:${PATH}" GITHUB_OUTPUT="${work}/outputs"
-  timeout 8s bash -euo pipefail ./deploy-handoff.sh
+  cd "${work}"
+  bash -euo pipefail ./start-build.sh
+  test ! -e "${RUNNER_TEMP}/publication-build.finished"
+  touch "${RUNNER_TEMP}/publication-build.release"
+  PUBLICATION_BUILD_PID="$(sed -n 's/^pid=//p' "${work}/outputs")"
+  [[ "${PUBLICATION_BUILD_PID}" =~ ^[0-9]+$ ]]
+  export PUBLICATION_BUILD_PID
+  bash -euo pipefail ./wait-build.sh
 )
-
-export VERIFY_TENANT_HANDOFF=false VERIFY_TESTKUBE_HANDOFF=false REQUIRE_OVERLAP=false
-rm -f "${RUNNER_TEMP}"/before-publish.agents.{started,finished}
-VERIFY_AGENT_HANDOFF=true REQUIRE_BUILD_OVERLAP=true deploy_handoff
-test -f "${RUNNER_TEMP}/publication-build.overlapped"
-grep -Fxq '19' "${RUNNER_TEMP}/publication-build.status"
-grep -Fxq 'agents=true' "${work}/outputs"
-
-rm -f "${RUNNER_TEMP}"/before-publish.agents.{started,finished} \
-  "${RUNNER_TEMP}"/publication-build.{started,overlapped,stopped,status} "${work}/outputs"
-if VERIFY_AGENT_HANDOFF=true REQUIRE_BUILD_OVERLAP=true HOLD_BUILD=true FAIL_GROUP=agents deploy_handoff; then
-  printf 'The deploy step succeeded despite an ownership refusal\n' >&2
-  exit 1
-else
-  [[ "$?" == 1 ]]
-fi
-test -f "${RUNNER_TEMP}/publication-build.stopped"
-test ! -e "${work}/outputs"
-
-rm -f "${RUNNER_TEMP}/publication-build.started"
-VERIFY_AGENT_HANDOFF=false deploy_handoff
-test ! -e "${RUNNER_TEMP}/publication-build.started"
-printf 'Build warm-up overlaps the ownership check and keeps its failure behavior.\n'
+test -f "${RUNNER_TEMP}/publication-build.finished"
+printf 'The publication check compiles beside the setup steps and cannot fail them.\n'
