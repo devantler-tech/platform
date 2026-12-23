@@ -14,5 +14,6 @@ spec:
     - mounts.vault.vault.m.upbound.io
     - secretbackendconnections.database.vault.m.upbound.io
     - secretbackendstaticroles.database.vault.m.upbound.io
+    - secretbackendkeys.transit.vault.m.upbound.io
     - authbackends.jwt.vault.m.upbound.io
     - authbackendroles.jwt.vault.m.upbound.io

@@ -113,7 +113,7 @@ func temporaryRegistrationState(storage object, journalUID, selection string) (b
 
 // Recovery has already verified the optional disk receipt and native runtime.
 // Activation callers still require the original single-disk registration.
-func temporaryRecoveryRegistrationState(storage object, journalUID, selection string, reserve *cnpgRecoveryDiskBinding) (bool, error) {
+func temporaryRecoveryRegistrationState(storage object, journalUID, selection string, additional *cnpgRecoveryDiskBinding) (bool, error) {
 	if value(storage, "metadata", "deletionTimestamp") != nil || !noInstanceManagerCPUOverride(storage) {
 		return false, errTemporaryActivation
 	}
@@ -126,17 +126,21 @@ func temporaryRecoveryRegistrationState(storage object, journalUID, selection st
 		return false, errTemporaryActivation
 	}
 	disks := valueObject(storage, "spec", "disks")
-	if reserve == nil || reserve.Selection != selection {
+	if additional == nil || additional.Selection != selection {
 		if reviewedBlockDisksFor(disks, temporaryRawID(selection)) {
 			return true, nil
 		}
 		return false, errTemporaryActivation
 	}
-	if selection != temporaryReserveSelection || reserve.DiskName != temporaryReserveDiskName ||
-		reserve.Node != text(storage, "metadata", "name") || reserve.NodeUID != text(storage, "metadata", "uid") ||
-		text(storage, "metadata", "annotations", temporaryReserveOwner) == "" || len(disks) != 2 ||
+	extraRawID, _, valid := recoveryAdditionalDiskLayout(*additional)
+	extraOwner := temporaryReserveOwner
+	if additional.DiskName == temporaryAttachedDiskName {
+		extraOwner = attachedRegistrationOwner
+	}
+	if !valid || additional.Node != text(storage, "metadata", "name") || additional.NodeUID != text(storage, "metadata", "uid") ||
+		text(storage, "metadata", "annotations", extraOwner) == "" || len(disks) != 2 ||
 		!reviewedBlockDisk(disks["longhorn-v2"], blockDisksFor(temporaryRawID(selection))["longhorn-v2"].(object)) ||
-		!reviewedReserveDisk(disks[temporaryReserveDiskName]) {
+		!reviewedAdditionalRecoveryDisk(disks[additional.DiskName], extraRawID) {
 		return false, errTemporaryActivation
 	}
 	return true, nil

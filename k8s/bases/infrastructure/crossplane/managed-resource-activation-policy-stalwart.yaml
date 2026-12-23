@@ -1,0 +1,10 @@
+# Activates the one kind devantler-tech-provider-stalwart serves: a `Setting`
+# holds the chosen properties of one of the mail server's singleton settings
+# objects (monorepo#5328).
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: stalwart
+spec:
+  activate:
+    - settings.stalwart.m.crossplane.io

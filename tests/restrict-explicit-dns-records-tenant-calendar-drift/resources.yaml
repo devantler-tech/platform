@@ -1,0 +1,18 @@
+---
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: calendar
+  namespace: ascoachingogvaner
+spec:
+  endpoints:
+    - dnsName: _caldavs._tcp.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: SRV
+      targets:
+        - 10 20 443 dav.example.com.
+    - dnsName: _carddavs._tcp.ascoachingogvaner.dk
+      recordTTL: 3600
+      recordType: SRV
+      targets:
+        - 10 20 443 dav.simply.com.

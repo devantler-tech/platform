@@ -147,8 +147,23 @@ for stage in infrastructure apps; do
   [[ "${actual}" == "${expected}" ]] ||
     fail "production ${stage} must render ${expected} Umami bootstrap Jobs, got ${actual}"
 done
-grep -Fq -- '--for=condition=Ready --timeout=35m' "${dr_rebuild_workflow}" ||
+grep -Fq -- '--for=condition=Ready --timeout=35m' "${root_dir}/scripts/wait-for-dr-flux-ready.sh" ||
   fail 'DR must wait longer than the infrastructure Flux recovery window'
+yq -o=json '.jobs.rebuild.steps' "${dr_rebuild_workflow}" |
+  jq -e '
+    def position($step): [.[].id] | index($step);
+    def step($id): .[] | select(.id == $id);
+    def full_wait: "./scripts/run-ksail-prod.sh workload reconcile";
+    ([.[] | select((.run // "") | contains(full_wait)) | .id] == ["reconcile"]) and
+    (step("trigger_flux").run | contains("ocirepository.source.toolkit.fluxcd.io/flux-system")) and
+    position("trigger_flux") < position("wait_flux_revision") and
+    position("wait_flux_revision") < position("reseed_recovery_credential") and
+    position("reseed_recovery_credential") < position("restore_umami") and
+    position("restore_umami") < position("reconcile") and
+    position("reconcile") < position("wait_flux") and
+    (step("restore_umami").if | contains("inputs.restore")) and
+    (step("reconcile").if == null) and (step("wait_flux").if == null)
+  ' >/dev/null || fail 'a restoring rebuild must verify Umami after OpenBao and before full Flux readiness'
 
 jq -e '.spec | has("ttlSecondsAfterFinished") | not' <<<"${job_json}" >/dev/null ||
   fail 'bootstrap Job must remain completed so Flux cannot recreate it after TTL cleanup'

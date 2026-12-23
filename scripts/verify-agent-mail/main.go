@@ -14,7 +14,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -25,36 +24,43 @@ const (
 	// The Keychain item the maintainer creates once; its account is the agents'
 	// address and its password the account's.
 	keychainService = "devantler-tech-agent-mail"
+	agentMailbox    = "agents@devantler.tech"
 	maintainer      = "ned@devantler.tech"
 	// example.com publishes a null MX, so nothing could be delivered there even
 	// if the server wrongly accepted it.
 	stranger = "nobody@example.com"
 )
 
-var addressPattern = regexp.MustCompile(`^[a-z0-9._-]{1,64}@devantler\.tech$`)
-
 type credential struct{ address, password string }
 
 // keychain reads the item through the system's own tool, which is the only
 // program its access list names.
 func keychain(ctx context.Context) (credential, error) {
+	return readKeychainCredential(ctx, "")
+}
+
+func readKeychainCredential(ctx context.Context, requiredPath string) (credential, error) {
 	refused := errors.New("keychain")
-	attributes, err := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", keychainService).Output()
-	if err != nil {
-		return credential{}, refused
-	}
-	address := ""
-	for _, line := range strings.Split(string(attributes), "\n") {
-		if value, found := strings.CutPrefix(strings.TrimSpace(line), `"acct"<blob>="`); found {
-			address = strings.TrimSuffix(value, `"`)
+	// Match the single agent mailbox even when other accounts have items with
+	// the same service name. Updating an item can change lookup order.
+	args := []string{"find-generic-password", "-s", keychainService, "-a", agentMailbox}
+	if requiredPath != "" {
+		attributes, err := exec.CommandContext(ctx, "/usr/bin/security", args...).Output()
+		header, _, _ := strings.Cut(string(attributes), "\n")
+		if err != nil || header != fmt.Sprintf("keychain: %q", requiredPath) {
+			return credential{}, refused
 		}
 	}
-	password, err := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", keychainService, "-w").Output()
+	args = append(args, "-w")
+	if requiredPath != "" {
+		args = append(args, requiredPath)
+	}
+	password, err := exec.CommandContext(ctx, "/usr/bin/security", args...).Output()
 	if err != nil {
 		return credential{}, refused
 	}
-	found := credential{address, strings.TrimRight(string(password), "\r\n")}
-	if !addressPattern.MatchString(found.address) || found.address == maintainer || len(found.password) < 16 {
+	found := credential{agentMailbox, strings.TrimRight(string(password), "\r\n")}
+	if len(found.password) < 16 {
 		return credential{}, refused
 	}
 	return found, nil
@@ -71,9 +77,48 @@ func submissionServer(ctx context.Context) (net.Conn, error) {
 func main() {
 	send := flag.Bool("send", false, "also submit one marked test message to the maintainer")
 	requireAppPassword := flag.Bool("require-app-password", false, "require a Stalwart app password in the Keychain")
+	install := flag.Bool("install-app-password", false, "verify and install a staged agent app password from stdin")
+	fingerprint := flag.String("fingerprint-predecessor", "", "derive the current Keychain credential verifier for a fresh rotation ID")
+	signedHandoff := flag.String("install-signed-handoff", "", "private directory holding the signed and encrypted agent handoff")
+	approval := flag.String("rotation-approval", "", "locally retained approved rotation and protected producer")
+	receiptExpectation := flag.String("verify-install-receipt", "", "approved host and pending record expected in a receipt on stdin")
+	printReceiptKey := flag.Bool("print-receipt-key-fingerprint", false, "derive the public fingerprint of a temporary receipt seed from stdin")
 	flag.Parse()
 	ctx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer stop()
+	if *fingerprint != "" {
+		if *receiptExpectation != "" || *printReceiptKey || *signedHandoff != "" || *approval != "" || *install || *send ||
+			*requireAppPassword || flag.NArg() != 0 {
+			fmt.Println("AGENT_MAIL_PREDECESSOR=UNVERIFIED stage=arguments")
+			os.Exit(2)
+		}
+		os.Exit(writePredecessorFingerprint(ctx, *fingerprint, os.Stdout, keychain))
+	}
+	if *receiptExpectation != "" || *printReceiptKey {
+		if (*receiptExpectation != "" && *printReceiptKey) || *signedHandoff != "" || *approval != "" || *install || *send ||
+			*requireAppPassword || flag.NArg() != 0 {
+			fmt.Println("AGENT_MAIL_RECEIPT=UNVERIFIED stage=arguments")
+			os.Exit(2)
+		}
+		if *printReceiptKey {
+			os.Exit(printReceiptKeyFingerprint(os.Stdin, os.Stdout))
+		}
+		os.Exit(verifyInstallReceiptCommand(*receiptExpectation, os.Stdin, os.Stdout))
+	}
+	if *signedHandoff != "" || *approval != "" {
+		if *signedHandoff == "" || *approval == "" || *install || *send || *requireAppPassword || flag.NArg() != 0 {
+			fmt.Println("AGENT_MAIL_INSTALL=UNVERIFIED stage=arguments")
+			os.Exit(2)
+		}
+		os.Exit(installSignedOnHost(ctx, *approval, *signedHandoff, os.Stdin, os.Stdout))
+	}
+	if *install {
+		if *send || flag.NArg() != 0 {
+			fmt.Println("AGENT_MAIL_INSTALL=UNVERIFIED stage=arguments")
+			os.Exit(2)
+		}
+		os.Exit(installOnHost(ctx, os.Stdin, os.Stdout))
+	}
 	account, err := keychain(ctx)
 	if err != nil {
 		fmt.Println("AGENT_MAIL=UNVERIFIED stage=keychain")

@@ -1,0 +1,21 @@
+apiVersion: jwt.vault.m.upbound.io/v1alpha1
+kind: AuthBackend
+metadata:
+  name: flux-sops
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: flux-sops
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    path: flux-sops
+    type: jwt
+    boundIssuer: https://oidc.${domain}
+    oidcDiscoveryUrl: https://oidc.${domain}
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

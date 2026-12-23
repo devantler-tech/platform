@@ -43,7 +43,9 @@ var routes = map[string]string{
 
 // Bounds of the journal. Each route also has its own share of the outbox and
 // of the daily write budget, so one blocked or flapping route cannot use up
-// what the other routes need.
+// what the other routes need. One write a day is also held for every route
+// that has not attempted one yet, so several flapping routes together cannot
+// silence a route that fires for the first time that day.
 const (
 	maxRoutes        = 17
 	maxDailyAttempts = 32
@@ -363,6 +365,26 @@ func (p *publisher) runAll(ctx context.Context, events []observation) error {
 	return errors.Join(append(all, err)...)
 }
 
+// budgetAllows reports whether a route may attempt a write today. Only a route
+// that has not attempted one yet may use the write held for it; repeats share
+// what is left. The caller has already reset the counts for the current day.
+func budgetAllows(s *journal, name string) bool {
+	attempts := s.Routes[name].Attempts
+	if s.AttemptCount >= maxDailyAttempts || attempts >= maxRouteAttempts {
+		return false
+	}
+	if attempts == 0 {
+		return true
+	}
+	held := 0
+	for route := range routes {
+		if s.Routes[route].Attempts == 0 {
+			held++
+		}
+	}
+	return s.AttemptCount+held < maxDailyAttempts
+}
+
 func pendingFor(pending []operation, route string) int {
 	n := 0
 	for _, op := range pending {
@@ -555,7 +577,7 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			}
 		}
 		route := s.Routes[op.Route]
-		if s.AttemptCount >= maxDailyAttempts || route.Attempts >= maxRouteAttempts {
+		if !budgetAllows(s, op.Route) {
 			skip(&retryError{after: now.Truncate(24 * time.Hour).Add(24 * time.Hour)})
 			continue
 		}

@@ -1,12 +1,51 @@
 diff --git a/cmd/dex/config.go b/cmd/dex/config.go
-index 7b17a95..2b71f90 100644
+index 7b17a95..d41a2ad 100644
 --- a/cmd/dex/config.go
 +++ b/cmd/dex/config.go
 @@ -21,0 +22 @@ import (
 +	"github.com/dexidp/dex/server/tokens"
-@@ -262,0 +264,2 @@ type OAuth2 struct {
+@@ -142,0 +144,3 @@ func (c Config) Validate() error {
++		if client.SecretEnvOptional && (client.Public || client.SecretEnv == "" || client.Secret != "") {
++			return fmt.Errorf("staticClients: client %q: secretEnvOptional requires a confidential client with a secretEnv", client.ID)
++		}
+@@ -262,0 +267,2 @@ type OAuth2 struct {
 +	// MailAdministration is the optional, single-mailbox WebUI token profile.
 +	MailAdministration *tokens.MailAdministration `json:"mailAdministration,omitempty"`
+diff --git a/cmd/dex/config_test.go b/cmd/dex/config_test.go
+index 130445c..8ba413b 100644
+--- a/cmd/dex/config_test.go
++++ b/cmd/dex/config_test.go
+@@ -55,0 +56,30 @@ func TestValidConfiguration(t *testing.T) {
++func TestStaticClientSecretEnvOptionalRequiresConfidentialClient(t *testing.T) {
++	configuration := Config{
++		Issuer:  "http://127.0.0.1:5556/dex",
++		Storage: Storage{Type: "sqlite3", Config: &sql.SQLite3{File: "examples/dex.db"}},
++		Web:     Web{HTTP: "127.0.0.1:5556"},
++	}
++	for _, fixture := range []struct {
++		name   string
++		client storage.Client
++		valid  bool
++	}{
++		{name: "confidential env client", client: storage.Client{SecretEnv: "DEX_FIXTURE_SECRET"}, valid: true},
++		{name: "public client", client: storage.Client{Public: true, SecretEnv: "DEX_FIXTURE_SECRET"}},
++		{name: "no env binding"},
++		{name: "literal secret also supplied", client: storage.Client{SecretEnv: "DEX_FIXTURE_SECRET", Secret: "fixture"}},
++	} {
++		t.Run(fixture.name, func(t *testing.T) {
++			fixture.client.ID = "deferred"
++			fixture.client.SecretEnvOptional = true
++			configuration.StaticClients = []storage.Client{fixture.client}
++			err := configuration.Validate()
++			if fixture.valid {
++				require.NoError(t, err)
++			} else {
++				require.ErrorContains(t, err, "secretEnvOptional requires a confidential client with a secretEnv")
++			}
++		})
++	}
++}
++
 diff --git a/cmd/dex/serve.go b/cmd/dex/serve.go
 index 271a904..1ba2057 100644
 --- a/cmd/dex/serve.go
@@ -1792,4 +1831,77 @@ index 0201e4a..c70f064 100644
 +	}
 +	return nil
 +}
++
+diff --git a/storage/memory/static_test.go b/storage/memory/static_test.go
+index 49e0b28..15b63d0 100644
+--- a/storage/memory/static_test.go
++++ b/storage/memory/static_test.go
+@@ -4,0 +5 @@ import (
++	"errors"
+@@ -96,0 +98,36 @@ func TestStaticClients(t *testing.T) {
++func TestStaticClientWithOptionalSecretIsDeferred(t *testing.T) {
++	ctx := t.Context()
++	backing := New(slog.New(slog.DiscardHandler))
++	existing := storage.Client{ID: "existing", Secret: "existing-fixture"}
++	deferred := storage.Client{ID: "deferred", SecretEnv: "DEX_FIXTURE_SECRET", SecretEnvOptional: true}
++	if err := backing.CreateClient(ctx, storage.Client{ID: deferred.ID, Secret: "backing-fixture"}); err != nil {
++		t.Fatal(err)
++	}
++
++	for _, blank := range []string{"", " \t"} {
++		deferred.Secret = blank
++		s := storage.WithStaticClients(backing, []storage.Client{existing, deferred})
++		if _, err := s.GetClient(ctx, deferred.ID); !errors.Is(err, storage.ErrNotFound) {
++			t.Fatalf("deferred client must remain unavailable even with a backing record: %v", err)
++		}
++		if err := s.DeleteClient(ctx, deferred.ID); err == nil {
++			t.Fatal("a deferred client must still reserve its static ID")
++		}
++		clients, err := s.ListClients(ctx)
++		if err != nil || len(clients) != 1 || clients[0].ID != existing.ID {
++			t.Fatalf("existing client must remain available while deferred client stays hidden: %v", err)
++		}
++	}
++
++	deferred.Secret = "projected-fixture"
++	s := storage.WithStaticClients(backing, []storage.Client{existing, deferred})
++	client, err := s.GetClient(ctx, deferred.ID)
++	if err != nil || client.Secret != deferred.Secret {
++		t.Fatalf("the projected credential should enable the static client: %v", err)
++	}
++	clients, err := s.ListClients(ctx)
++	if err != nil || len(clients) != 2 {
++		t.Fatalf("both configured clients should be listed after projection: %v", err)
++	}
++}
++
+diff --git a/storage/static.go b/storage/static.go
+index 386b2b2..00b0b7e 100644
+--- a/storage/static.go
++++ b/storage/static.go
+@@ -35,0 +36,3 @@ func (s staticClientsStorage) GetClient(ctx context.Context, id string) (Client,
++		if client.staticRegistrationDeferred() {
++			return Client{}, ErrNotFound
++		}
+@@ -40,0 +44,4 @@ func (s staticClientsStorage) GetClient(ctx context.Context, id string) (Client,
++func (c Client) staticRegistrationDeferred() bool {
++	return c.SecretEnvOptional && strings.TrimSpace(c.Secret) == ""
++}
++
+@@ -60 +67,7 @@ func (s staticClientsStorage) ListClients(ctx context.Context) ([]Client, error)
+-	return append(clients[:n], s.clients...), nil
++	clients = clients[:n]
++	for _, client := range s.clients {
++		if !s.clientsByID[client.ID].staticRegistrationDeferred() {
++			clients = append(clients, client)
++		}
++	}
++	return clients, nil
+diff --git a/storage/storage.go b/storage/storage.go
+index 84976c5..3502264 100644
+--- a/storage/storage.go
++++ b/storage/storage.go
+@@ -169,0 +170,3 @@ type Client struct {
++	// SecretEnvOptional keeps a static confidential client disabled until SecretEnv is populated.
++	SecretEnvOptional bool `json:"secretEnvOptional,omitempty"`
 +

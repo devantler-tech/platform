@@ -47,7 +47,7 @@ resources:
   - secret-portal-zitadel-token.yaml
   - secret-crossplane-zitadel-token.yaml
   - config-map-zitadel-branding.yaml
-  - push-secret-dex-zitadel-client.yaml
+  - config-map-zitadel-mail-texts.yaml
   - push-secret-portal-zitadel-token.yaml
   - cron-job-setup.yaml
   - role-cronjob-failure-alert.yaml
