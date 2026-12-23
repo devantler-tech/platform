@@ -1,7 +1,9 @@
 // Command verify-mail-settings checks that the live mail server matches the
 // Setting resources in Git. It reads only those resources: their live spec must
 // equal the manifest in this checkout, and their status must say that the server
-// matches that spec. It never contacts the mail server and reads no Secret.
+// matches that spec. It never contacts the mail server and reads no Secret, so
+// the result is as old as the provider's last observation, normally at most its
+// five-minute poll interval. A change made on the server since then is not seen.
 //
 // Exit status, which is all the public log shows: 0 when every Setting in Git
 // is deployed, observed and matches, 1 when at least one differs from the
@@ -53,9 +55,7 @@ type setting struct {
 		Name       string `json:"name"`
 		Generation int64  `json:"generation"`
 	} `json:"metadata"`
-	Spec struct {
-		ForProvider map[string]any `json:"forProvider"`
-	} `json:"spec"`
+	Spec   map[string]any `json:"spec"`
 	Status struct {
 		Conditions []condition `json:"conditions"`
 		AtProvider struct {
@@ -127,7 +127,16 @@ func run() error {
 	return verify(want, live, os.Stdout)
 }
 
-// declared returns spec.forProvider of every Setting in Git by name, with the
+// specDefaults are the fields the Setting CRD fills in when a manifest leaves
+// them out. managementPolicies says whether the provider may write.
+func specDefaults() map[string]any {
+	return map[string]any{
+		"managementPolicies": []any{"*"},
+		"providerConfigRef":  map[string]any{"kind": "ClusterProviderConfig", "name": "default"},
+	}
+}
+
+// declared returns the full spec of every Setting in Git by name, with the
 // one variable Flux fills in there. A Setting that uses another variable does
 // not equal its live spec, so it is reported as unknown until this reads it too.
 func declared(directory, variables string) (map[string]map[string]any, error) {
@@ -163,7 +172,7 @@ func declared(directory, variables string) (map[string]map[string]any, error) {
 
 		raw = bytes.ReplaceAll(raw, []byte("${domain}"), []byte(config.Data["domain"]))
 		if err := yaml.Unmarshal(raw, &manifest, exactNumbers); err != nil || manifest.Kind != "Setting" ||
-			manifest.Metadata.Name == "" || len(manifest.Spec.ForProvider) == 0 {
+			manifest.Metadata.Name == "" || manifest.Spec["forProvider"] == nil {
 			return nil, fmt.Errorf("%s is not a Setting", filepath.Base(file))
 		}
 
@@ -171,7 +180,9 @@ func declared(directory, variables string) (map[string]map[string]any, error) {
 			return nil, fmt.Errorf("%s repeats a name", filepath.Base(file))
 		}
 
-		settings[manifest.Metadata.Name] = manifest.Spec.ForProvider
+		spec := specDefaults()
+		maps.Copy(spec, manifest.Spec)
+		settings[manifest.Metadata.Name] = spec
 	}
 
 	return settings, nil
@@ -232,7 +243,7 @@ func verify(want map[string]map[string]any, live []setting, output io.Writer) er
 		switch observed := item.Status.AtProvider; {
 		case !found:
 			unknown = append(unknown, name+": not in the cluster")
-		case !reflect.DeepEqual(item.Spec.ForProvider, want[name]):
+		case !reflect.DeepEqual(item.Spec, want[name]):
 			unknown = append(unknown, name+": the cluster has another spec than Git")
 		case !current(item, "Synced") || !current(item, "Ready"):
 			unknown = append(unknown, name+": not observed")
@@ -256,7 +267,7 @@ func verify(want map[string]map[string]any, live []setting, output io.Writer) er
 		return fmt.Errorf("%w: %d of %d Settings differ", errDiffers, len(different), len(want))
 	}
 
-	if _, err := fmt.Fprintf(output, "All %d Settings match the mail server.\n", len(want)); err != nil {
+	if _, err := fmt.Fprintf(output, "All %d Settings matched the mail server when last observed.\n", len(want)); err != nil {
 		return fmt.Errorf("write the result: %w", err)
 	}
 

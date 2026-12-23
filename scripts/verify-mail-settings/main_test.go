@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-const healthy = `{"metadata":{"name":"imap","generation":2},"spec":{"forProvider":{"object":"Imap","value":{"n":9007199254740993,"off":null}}},"status":{"conditions":[` +
+const healthy = `{"metadata":{"name":"imap","generation":2},"spec":{"forProvider":{"object":"Imap","value":{"n":9007199254740993,"off":null}},"managementPolicies":["Observe"],"providerConfigRef":{"kind":"ClusterProviderConfig","name":"default"}},"status":{"conditions":[` +
 	`{"type":"Synced","status":"True","observedGeneration":2},{"type":"Ready","status":"True"}],"atProvider":{}}}`
 
 func check(t *testing.T, status int, body string, want ...string) (string, error) {
@@ -40,7 +40,11 @@ func check(t *testing.T, status int, body string, want ...string) (string, error
 
 	settings := map[string]map[string]any{}
 	for _, name := range want {
-		settings[name] = map[string]any{"object": "Imap", "value": map[string]any{"n": json.Number("9007199254740993"), "off": nil}}
+		settings[name] = specDefaults()
+		settings[name]["managementPolicies"] = []any{"Observe"}
+		settings[name]["forProvider"] = map[string]any{
+			"object": "Imap", "value": map[string]any{"n": json.Number("9007199254740993"), "off": nil},
+		}
 	}
 
 	err = verify(settings, live, &output)
@@ -54,7 +58,7 @@ func list(items ...string) string {
 
 func TestMatchingSettingsPass(t *testing.T) {
 	output, err := check(t, http.StatusOK, list(healthy), "imap")
-	if err != nil || output != "All 1 Settings match the mail server.\n" {
+	if err != nil || output != "All 1 Settings matched the mail server when last observed.\n" {
 		t.Fatalf("got %q, %v", output, err)
 	}
 }
@@ -91,6 +95,8 @@ func TestUnknownIsNeverAResult(t *testing.T) {
 		"never observed":       {http.StatusOK, list(healthy[:strings.Index(healthy, `,"status"`)] + `}`), []string{"imap"}},
 		"another value live":   {http.StatusOK, list(strings.Replace(healthy, "740993", "740992", 1)), []string{"imap"}},
 		"older spec and drift": {http.StatusOK, list(strings.Replace(differs, "740993", "740992", 1)), []string{"imap"}},
+		"other policies live":  {http.StatusOK, list(strings.Replace(healthy, `["Observe"]`, `["*"]`, 1)), []string{"imap"}},
+		"other server live":    {http.StatusOK, list(strings.Replace(healthy, `"name":"default"`, `"name":"other"`, 1)), []string{"imap"}},
 		"value lost live":      {http.StatusOK, list(strings.Replace(healthy, `,"off":null`, ``, 1)), []string{"imap"}},
 		"observation failed":   {http.StatusOK, list(strings.Replace(healthy, `"Synced","status":"True"`, `"Synced","status":"False"`, 1)), []string{"imap"}},
 		"older spec observed":  {http.StatusOK, list(strings.Replace(healthy, `"generation":2`, `"generation":3`, 1)), []string{"imap"}},
