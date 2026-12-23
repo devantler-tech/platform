@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -22,7 +23,7 @@ func TestProfileApplicationPreservesItsObservedBoundary(t *testing.T) {
 		{"recover-active", false, false, 0, 0},
 		{"gateway-lag", false, false, 0, 0},
 		{"active", true, false, 0, 20},
-		{"active-probe-failure", true, true, 0, 1},
+		{"active-probe-failure", true, true, 0, 5},
 		{"provider-replaced", false, true, 0, 0},
 		{"receiver-replaced", false, true, 0, 0},
 		{"missing-binding", false, true, 0, 0},
@@ -31,6 +32,7 @@ func TestProfileApplicationPreservesItsObservedBoundary(t *testing.T) {
 			t.Chdir(filepath.Join("..", ".."))
 			_, b := providerFixture()
 			phase, pauses, settles, writes, probes, providerReads, receiverReads := 0, 0, 0, 0, 0, 0, 0
+			var probing sync.Mutex
 			c := receiverClient{context: "admin@prod"}
 			c.command = func(_ context.Context, _ []byte, args ...string) ([]byte, error) {
 				kind := ""
@@ -124,11 +126,14 @@ func TestProfileApplicationPreservesItsObservedBoundary(t *testing.T) {
 				}
 				return id, nil
 			}, func(_ context.Context, ip string) error {
+				probing.Lock()
+				defer probing.Unlock()
 				probes++
 				if ip != "192.0.2.1" {
-					t.Fatal("public sampling changed its bound provider target")
+					t.Error("public sampling changed its bound provider target")
 				}
-				if tc.name == "active-probe-failure" {
+				// Only one round of the first batch fails.
+				if tc.name == "active-probe-failure" && probes == 3 {
 					return errors.New("public-route")
 				}
 				return nil

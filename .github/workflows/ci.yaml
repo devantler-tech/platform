@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,10 +46,8 @@ jobs:
           cache: false
       - name: 📌 Install reviewed YAML parser
         env:
-          GOBIN: ${{ runner.temp }}/webapp-compiler-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
       - name: 🔒 Validate confined WebApp source inputs
         run: |
           shellcheck scripts/validate-webapp-inputs.sh scripts/tests/test-webapp-inputs.sh
@@ -92,7 +92,10 @@ jobs:
         with:
           version: v0.74.0
           cache: true
+      # Runs beside the hosted runtime check below. The job still waits for it and
+      # fails with it.
       - name: 🔬 Compile and scan the committed WebApp
+        background: true
         run: |
           : "${KRO_API_BASE:?missing compiled WebApp API base}"
           shellcheck scripts/tests/test-webapp-compiled-scan.sh
@@ -130,6 +133,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -200,6 +205,8 @@ jobs:
       # on pull requests. The deploy job publishes unless this is an explicit
       # "false" (#5077).
       production: ${{ steps.production-inputs.outputs.production }}
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -303,6 +310,8 @@ jobs:
               - 'scripts/tests/test-setup-ksail.sh'
               - '.github/scripts/setup-talosctl.sh'
               - 'scripts/tests/test-setup-talosctl.sh'
+              - '.github/scripts/setup-yq.sh'
+              - 'scripts/tests/test-setup-yq.sh'
               - '.github/scripts/setup-supply-chain-tools.sh'
               - 'scripts/tests/test-setup-supply-chain-tools.sh'
               - '.github/scripts/release-asset-download.shlib'
@@ -999,6 +1008,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # checkout repository
+    # With | instead of a comma, Go also turns to the module's own repository when the proxy does not
+    # answer. One dropped download otherwise takes a change out of the merge queue. Checksums still
+    # decide which content is accepted. The other jobs that set this do so for the same reason.
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1207,7 +1221,10 @@ jobs:
       - name: 🛑 Validate inactive ARC staging boundaries
         run: go test ./scripts/tests/arc-staging
 
+      # The background steps in this job compile or wait for containers while the
+      # short checks go on. The job still waits for each of them and fails with it.
       - name: 🔐 Validate ARC transport proof boundaries
+        background: true
         run: |
           set -euo pipefail
           native_hubble="$(mktemp -d)"
@@ -1224,6 +1241,7 @@ jobs:
           bash scripts/tests/test-verify-arc-transport.sh
 
       - name: 🛑 Validate ARC recovery metadata proof
+        background: true
         run: |
           go test -race ./scripts/guard-arc-recovery ./scripts/retire-arc-pool
           shellcheck scripts/retire-arc-pool.sh scripts/tests/test-retire-arc-pool.sh
@@ -1264,7 +1282,9 @@ jobs:
       # keep an accepted access, a wrong bucket or a network failure from passing
       # as isolation. The runtime test also runs them in the pinned images and
       # feeds the pinned mc's own output for a refused request through the proof.
+      # It restarts Docker, so no step after it may use Docker while it can still be running.
       - name: 💒 Validate Wedding backup denial proof
+        background: true
         run: |
           shellcheck scripts/verify-wedding-backup-denial.sh scripts/verify-wedding-backup-denial-pod.sh scripts/tests/test-verify-wedding-backup-denial.sh
           bash scripts/tests/test-verify-wedding-backup-denial.sh
@@ -1555,6 +1575,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1671,6 +1693,8 @@ jobs:
     permissions:
       contents: read # checkout repository
       packages: read # read the manifests artifact's signature from GHCR
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1837,6 +1861,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1888,7 +1914,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.222.2"
+          KSAIL_VERSION: "7.223.6"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -1937,6 +1963,8 @@ jobs:
         suite: [fixtures, tenant, services, placement, storage, observability]
     permissions:
       contents: read
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1951,11 +1979,8 @@ jobs:
 
       - name: 📌 Install the reviewed YAML parser
         env:
-          GOBIN: ${{ runner.temp }}/platform-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: ⚖️ Read Kyverno CLI version
         id: kyverno-version
@@ -2004,6 +2029,16 @@ jobs:
           shellcheck scripts/tests/test-tenant-route-hostname-boundary.sh
           bash scripts/tests/test-tenant-route-hostname-boundary.sh
 
+      # Nearly all of this proof's time is spent waiting out deadlines, so it runs beside the
+      # other service checks. The job still waits for it and fails with it.
+      - name: ⚖️ Validate data product rollout verdicts
+        if: matrix.suite == 'services'
+        background: true
+        run: |
+          shellcheck -x scripts/verify-data-product-rollout.sh scripts/tests/test-data-product-rollout.sh scripts/tests/lib/fixture-workers.shlib scripts/tests/test-fixture-workers.sh
+          bash scripts/tests/test-fixture-workers.sh
+          bash scripts/tests/test-data-product-rollout.sh
+
       - name: ⚖️ Validate cluster policies (services)
         if: matrix.suite == 'services'
         run: |
@@ -2015,9 +2050,6 @@ jobs:
           bash scripts/tests/test-data-product-controller-trial.sh
           shellcheck scripts/tests/test-data-product-publisher-host.sh
           bash scripts/tests/test-data-product-publisher-host.sh
-          shellcheck -x scripts/verify-data-product-rollout.sh scripts/tests/test-data-product-rollout.sh scripts/tests/lib/fixture-workers.shlib scripts/tests/test-fixture-workers.sh
-          bash scripts/tests/test-fixture-workers.sh
-          bash scripts/tests/test-data-product-rollout.sh
           shellcheck scripts/tests/test-data-product-runtime-digests.sh
           bash scripts/tests/test-data-product-runtime-digests.sh
           shellcheck -x scripts/tests/test-oauth2-proxy-sso-redirects.sh
@@ -2137,11 +2169,8 @@ jobs:
 
       - name: 📌 Install the reviewed YAML parser
         env:
-          GOBIN: ${{ runner.temp }}/platform-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: ⚙️ Setup Trivy for nested RGD templates
         uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
@@ -2172,6 +2201,8 @@ jobs:
     permissions:
       contents: read # checkout repository
       security-events: write # upload the Kubescape SARIF to Code Scanning
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2194,11 +2225,8 @@ jobs:
       - name: 📌 Install the reviewed YAML parser
         if: needs.changes.outputs.k8s == 'true'
         env:
-          GOBIN: ${{ runner.temp }}/platform-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: 🔐 Validate KSail installer integrity guard
         if: needs.changes.outputs.k8s == 'true'
@@ -2218,6 +2246,12 @@ jobs:
           shellcheck -x .github/scripts/setup-talosctl.sh scripts/tests/test-setup-talosctl.sh
           bash scripts/tests/test-setup-talosctl.sh
 
+      - name: 🔐 Validate YAML parser installer integrity guard
+        if: needs.changes.outputs.k8s == 'true'
+        run: |
+          shellcheck -x .github/scripts/setup-yq.sh scripts/tests/test-setup-yq.sh
+          bash scripts/tests/test-setup-yq.sh
+
       - name: 🔐 Validate supply-chain tool integrity
         if: needs.changes.outputs.k8s == 'true'
         run: |
@@ -2234,6 +2268,7 @@ jobs:
 
       - name: 🔐 Validate changing the OpenBao keys
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         # The new unseal key is stored before OpenBao uses it, a failed step is
         # undone or reported as unconfirmed, the old root token must be refused
         # afterwards, and no key or token is printed or passed as an argument.
@@ -2272,6 +2307,7 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         # After OpenBao is restored, a rebuild resyncs Velero's ExternalSecrets
         # that refresh and waits until each has synced again and is Ready.
+        background: true
         run: |
           shellcheck -x scripts/resync-velero-external-secrets.sh scripts/tests/test-resync-velero-external-secrets.sh
           bash scripts/tests/test-resync-velero-external-secrets.sh
@@ -2395,6 +2431,7 @@ jobs:
         # runs with no standing access. If one of those stops holding, the finding stays
         # suppressed while its reason is gone and the count never moves — so assert the
         # premises rather than the prose.
+        background: true
         run: |
           shellcheck scripts/tests/test-trivyignore-first-party-rbac-boundary.sh
           bash scripts/tests/test-trivyignore-first-party-rbac-boundary.sh
@@ -2503,6 +2540,7 @@ jobs:
 
       - name: 🔒 Validate Umami admin password rotation
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         timeout-minutes: 4
         env:
           UMAMI_PROVISIONER_IMAGE_PROOF: "true"
@@ -2516,6 +2554,7 @@ jobs:
         # see a missing icon, a non-https link, or a group name that collides with
         # a service group. The tests prove each check fires; the validator gates
         # the real ConfigMap (#2909).
+        background: true
         run: |
           shellcheck scripts/validate-homepage-bookmarks.sh scripts/tests/test-validate-homepage-bookmarks.sh
           go test ./scripts/validate-homepage-bookmarks
@@ -2603,6 +2642,7 @@ jobs:
         # (#3404, #3407). The per-policy test above checks one document's shape;
         # this renders every Flux entrypoint and requires each deny-only direction
         # of every clusterwide policy to state enableDefaultDeny explicitly (#3408).
+        background: true
         run: |
           shellcheck scripts/guard-cilium-clusterwide-default-deny.sh scripts/tests/test-guard-cilium-clusterwide-default-deny.sh
           bash scripts/guard-cilium-clusterwide-default-deny.sh .
@@ -2776,6 +2816,7 @@ jobs:
         # boundary, the fail-soft reader and the absence of every Slack route are
         # pinned by behaviour, with the publisher's schedule and its Healthchecks
         # heartbeat.
+        background: true
         run: |
           shellcheck -x scripts/tests/test-platform-alert-observations.sh
           bash scripts/tests/test-platform-alert-observations.sh
@@ -2841,6 +2882,7 @@ jobs:
         # live-health check reads, only the egress gateway reaches it, and the
         # harness kubeconfig names it. Then runs the proxy's own image and proves
         # it refuses every method but GET and HEAD, other hosts and exec.
+        background: true
         run: |
           shellcheck scripts/tests/test-agentic-engineer-cluster-reader.sh
           bash scripts/tests/test-agentic-engineer-cluster-reader.sh
@@ -2854,6 +2896,7 @@ jobs:
 
       - name: 🧠 Validate the kagent harness plugin wrapper
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         # Runs the image's real `claude` wrapper against a stub Claude Code: a
         # prompt run gets the whole agentic-engineering plugin once, every other
         # call passes through, and the plugin is pinned by commit.
@@ -2865,12 +2908,14 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         # Renders each cluster the way Flux applies it and fails on a `${name}` that
         # no substitution source defines: strict substitution fails the whole layer.
+        background: true
         run: |
           shellcheck -x scripts/tests/test-flux-strict-substitution.sh
           bash scripts/tests/test-flux-strict-substitution.sh
 
       - name: 🤖 Validate Flux ownership handoffs
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         run: |
           shellcheck scripts/tests/test-verify-agent-flux-handoff.sh scripts/verify-flux-handoff.sh
           shellcheck scripts/tests/test-verify-flux-handoff-phase.sh scripts/verify-flux-handoff-phase.sh
@@ -2923,6 +2968,7 @@ jobs:
         # real grant and retention scripts: old rows gone, new rows and definition
         # tables kept, dry run deletes nothing, least-privilege login, plus a
         # negative control (a cutoff of 0 months) that must fail (#7915).
+        background: true
         run: |
           shellcheck scripts/tests/test-umami-retention.sh
           bash scripts/tests/test-umami-retention.sh
@@ -3040,6 +3086,7 @@ jobs:
         # Flux source at all is cannot-check, never a clean pass. The unifi source now
         # follows its signed release artifact (ADR 0019), so the tree may hold no
         # GitRepository; the guard still proves it read the tree's other Flux sources.
+        background: true
         run: |
           bash scripts/guard-gitrepository-commit-pin.sh k8s
           bash scripts/tests/test-guard-gitrepository-commit-pin.sh
@@ -3142,12 +3189,14 @@ jobs:
         # Renaming without updating both fails nothing — the manifests build, the
         # provider runs, and a C-0015 finding just reappears days later. Those two
         # lists are synced by hand, so one-updated-one-forgotten is the realistic drift.
+        background: true
         run: |
           bash scripts/guard-crossplane-provider-name-parity.sh k8s
           bash scripts/tests/test-guard-crossplane-provider-name-parity.sh
 
       - name: 📌 Validate unverified Crossplane providers are digest-pinned
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         # Only first-party and Upbound provider packages have a signature check.
         # Any other publisher's package must be pinned by digest, so the bytes that
         # were reviewed are the bytes the cluster installs (#4189).
@@ -3176,6 +3225,7 @@ jobs:
         # walks each provider's kustomize graph and pins its verdict in all three
         # directions, including the two anti-vacuity cases where a matcher that
         # matched nothing would otherwise look like a healthy tree.
+        background: true
         run: |
           bash scripts/guard-limitrange-premise.sh k8s
           bash scripts/tests/test-guard-limitrange-premise.sh
@@ -3220,7 +3270,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.222.2"
+          KSAIL_VERSION: "7.223.6"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh
@@ -3230,6 +3280,7 @@ jobs:
         # Use the pinned native scanner installed above. The regression must
         # prove both admission enforcement and the exact scanner disposition,
         # including the unexcepted mirror and genuine-credential controls.
+        background: true
         run: |
           shellcheck scripts/tests/test-arc-listener-public-content.sh
           bash scripts/tests/test-arc-listener-public-content.sh
@@ -3332,6 +3383,7 @@ jobs:
 
       - name: 🚨 Validate Coroot alert remediations
         if: needs.changes.outputs.k8s == 'true'
+        background: true
         run: |
           shellcheck scripts/tests/test-coroot-alert-remediation.sh
           bash scripts/tests/test-coroot-alert-remediation.sh
@@ -3603,24 +3655,24 @@ jobs:
           cache: false
       - name: 📌 Install the reviewed YAML parser
         env:
-          GOBIN: ${{ runner.temp }}/platform-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
       - name: 🔒 Validate the Agentic Engineer lane store lease
+        background: true
         # The store refuses a write without the lease token. A restart revokes
         # the old holder's ability to write or release.
         run: |
           shellcheck scripts/tests/test-agentic-engineer-lane-store-lease.sh
           bash scripts/tests/test-agentic-engineer-lane-store-lease.sh
       - name: 🚪 Validate the lane store through Substrate's egress gateway
+        background: true
         # The deployed gateway and store must refuse a WebDAV method that opens
         # a connection and allow the run helper's PROPFIND, MKCOL, LOCK and UNLOCK.
         run: |
           shellcheck scripts/tests/test-agentic-engineer-lane-store-gateway.sh
           bash scripts/tests/test-agentic-engineer-lane-store-gateway.sh
       - name: 🤖 Validate the Claude engineer lane
+        background: true
         # Check the rendered limits and exercise the subscription sign-in store.
         run: |
           shellcheck scripts/tests/test-claude-engineer-lane.sh
@@ -3676,6 +3728,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -3695,11 +3749,8 @@ jobs:
           cache: false
       - name: 📌 Install the reviewed YAML parser
         env:
-          GOBIN: ${{ runner.temp }}/platform-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
       - name: 🩺 Validate declarative Coroot application health
         if: matrix.suite == 'contracts'
         # Check the bounded offline matcher before the expensive native proofs.
@@ -3719,7 +3770,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.222.2"
+          KSAIL_VERSION: "7.223.6"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh
@@ -3765,8 +3816,11 @@ jobs:
         env:
           LONGHORN_UI_NATIVE_TEST: "1"
         run: go test -race -count=1 -v ./scripts/tests/longhorn-ui-readonly
+      # The long independent proofs of this suite run beside the shorter ones; the job still
+      # waits for each of them and fails with it.
       - name: 🐤 Validate staged OpenBao standby repair
         if: matrix.suite == 'contracts'
+        background: true
         run: |
           shellcheck scripts/tests/test-openbao-standby-canary.sh
           shellcheck scripts/tests/test-openbao-strategy-transition.sh
@@ -3781,6 +3835,7 @@ jobs:
           go test -count=1 -v ./scripts/openbao-backup-recovery
       - name: 🔒 Validate Crossplane provider egress policy
         if: matrix.suite == 'contracts'
+        background: true
         run: bash scripts/tests/test-crossplane-egress-policy.sh
       - name: ✉️ Verify Email credential custody against pinned OpenBao
         if: matrix.suite == 'native-mail'
@@ -3849,11 +3904,8 @@ jobs:
       - name: 📌 Install the reviewed YAML parser
         if: needs.changes.outputs.k8s == 'true'
         env:
-          GOBIN: ${{ runner.temp }}/platform-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: 🔐 Validate production deploy path controls
         # Pure local tests with fake commands: no SOPS key, registry
@@ -3925,6 +3977,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -4032,6 +4086,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -4055,10 +4111,8 @@ jobs:
 
       - name: 📌 Install reviewed YAML parser for resolved WebApp admission
         env:
-          GOBIN: ${{ runner.temp }}/webapp-admission-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: ⚖️ Install Kyverno CLI for WebApp admission
         uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
@@ -4149,6 +4203,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -4454,6 +4510,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -4815,11 +4873,8 @@ jobs:
 
       - name: 📌 Install reviewed YAML parser for nested RGD templates
         env:
-          GOBIN: ${{ runner.temp }}/rgd-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: 🔬 Validate nested RGD workload templates on main
         # `main` may have advanced after the speculative merge-group scan. Re-run the complete
@@ -4832,7 +4887,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.222.2"
+          KSAIL_VERSION: "7.223.6"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 

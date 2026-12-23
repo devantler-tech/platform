@@ -71,6 +71,16 @@ runs:
       shell: bash
       run: go run ./scripts/production-inputs restrict
 
+    - name: 🔥 Start compiling the publication check
+      id: publication_build
+      # The publisher runs this Go program at its required gates. Compiling it
+      # beside the setup steps fills this runner's own build cache in time.
+      # A failed or slow build changes nothing: the publisher compiles it then.
+      shell: bash
+      run: |
+        nohup timeout --kill-after=5s 90s go build -o /dev/null ./scripts/migrate-longhorn-v2 >/dev/null 2>&1 &
+        printf 'pid=%s\n' "$!" >>"${GITHUB_OUTPUT}"
+
     - name: ⚙️ Setup KSail
       # Install the KSail CLI from the release tarball and verify the
       # downloaded asset against GitHub's published release checksum before
@@ -80,7 +90,7 @@ runs:
       shell: bash
       env:
         # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-        KSAIL_VERSION: "7.222.2"
+        KSAIL_VERSION: "7.223.6"
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         .github/scripts/setup-ksail.sh
@@ -245,35 +255,31 @@ runs:
       shell: bash
       env:
         RECOVERY_SOURCE_SHA: ${{ inputs.recovery-source-sha }}
-        VERIFY_AGENT_HANDOFF: ${{ hashFiles('k8s/providers/hetzner/infrastructure/agents/annotations-transformer-flux-handoff.yaml') != '' }}
-        VERIFY_TENANT_HANDOFF: ${{ hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != '' }}
+        # The agents and the infrastructure tenants changed Flux owner between
+        # 12 and 14 December 2026, and every object has had one settled owner
+        # since. Their prune protection stays. Set these to "true" again for a
+        # pull request that moves either group to another Flux Kustomization.
+        VERIFY_AGENT_HANDOFF: "false"
+        VERIFY_TENANT_HANDOFF: "false"
         VERIFY_TESTKUBE_HANDOFF: ${{ hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != '' }}
       run: |
-        # Warm the same runner's Go cache while the larger read-only handoffs run.
-        # The publisher still invokes both runtime checks at their required gates.
-        warmup_pid=''
-        finish_warmup() {
-          [[ -n "${warmup_pid}" ]] || return 0
-          if jobs -pr | grep -Fxq -- "${warmup_pid}"; then
-            kill -TERM "${warmup_pid}" 2>/dev/null || true
-          fi
-          if wait "${warmup_pid}"; then
-            echo 'Longhorn publication build cache is warm.'
-          fi
-          warmup_pid=''
-        }
-        if [[ "${VERIFY_AGENT_HANDOFF}" == true || "${VERIFY_TENANT_HANDOFF}" == true ]]; then
-          timeout --kill-after=5s 55s go build -p 2 -o /dev/null ./scripts/migrate-longhorn-v2 >/dev/null 2>&1 &
-          warmup_pid="$!"
-          trap finish_warmup EXIT
-        fi
         bash scripts/verify-flux-handoff-phase.sh before-publish
-        finish_warmup
         {
           printf 'agents=%s\n' "${VERIFY_AGENT_HANDOFF}"
           printf 'tenants=%s\n' "${VERIFY_TENANT_HANDOFF}"
           printf 'testkube=%s\n' "${VERIFY_TESTKUBE_HANDOFF}"
         } >>"${GITHUB_OUTPUT}"
+
+    - name: 🔥 Wait for the publication check to compile
+      shell: bash
+      env:
+        PUBLICATION_BUILD_PID: ${{ steps.publication_build.outputs.pid }}
+      # Two builds at once would compile the same packages twice.
+      run: |
+        for ((second = 0; second < 100; second++)); do
+          kill -0 "${PUBLICATION_BUILD_PID}" 2>/dev/null || break
+          sleep 1
+        done
 
     - name: 🛡️ Suspend autoscaling for gated Cilium rollout
       id: cilium_rollout_gate
@@ -342,6 +348,15 @@ runs:
       # green deploy therefore always ran it, and the step summary says what it did.
       shell: bash
       run: ./scripts/reassert-flux-root-verify.sh
+
+    - name: 🔥 Start compiling the checks that follow the deploy
+      # The deployment waits for Flux next, so this runner has time to fill its
+      # own build cache. A failed or slow build changes nothing: each check
+      # compiles its program itself then.
+      shell: bash
+      run: |
+        nohup timeout --kill-after=5s 5m go build -o /dev/null \
+          ./scripts/gateway-receiver-binding ./scripts/guard-arc-recovery ./scripts/retire-arc-pool >/dev/null 2>&1 &
 
     - name: 🔁 Trigger Flux reconciliation
       id: reconcile
@@ -529,6 +544,9 @@ runs:
         !cancelled() &&
         steps.cluster_update.outcome != 'skipped'
       shell: bash
+      env:
+        # Nothing restarts when the update changed nothing, so a short check is enough then.
+        PROD_API_STABILITY_CONSECUTIVE_SUCCESSES: ${{ steps.cluster_update.outcome == 'success' && steps.cluster_update.outputs.unchanged == 'true' && '3' || '20' }}
       run: ./scripts/wait-for-prod-api-stability.sh
 
     - name: 🧾 Read back the Talos boot image on every node
@@ -616,7 +634,8 @@ runs:
       shell: bash
       run: ./scripts/verify-gateway-routes-applied.sh
 
-    - name: Restore or install and verify the reviewed Gateway receiver state
+    - name: Restore or install the reviewed Gateway receiver state
+      id: gateway_receiver
       if: >-
         !cancelled() &&
         steps.wait_flux_revision.outcome == 'success' &&
@@ -630,7 +649,14 @@ runs:
       run: |
         go run ./scripts/gateway-receiver-binding restore-disabled --context admin@prod
         go run ./scripts/gateway-receiver-binding apply-selected --context admin@prod
-        go run ./scripts/gateway-receiver-binding verify --context admin@prod
+        # The verification only reads, so it runs beside the next check. The step
+        # after that one waits for its result and fails without a recorded pass.
+        result="${RUNNER_TEMP}/gateway-receiver-verify"
+        rm -f "${result}.exit"
+        nohup bash -c '
+          go run ./scripts/gateway-receiver-binding verify --context admin@prod
+          printf "%s\n" "$?" >"$1.exit.new" && mv "$1.exit.new" "$1.exit"
+        ' verify "${result}" >"${result}.log" 2>&1 &
 
     - name: Remove an unselected Gateway receiver fence after a failed convergence
       # Flux prunes the bindings but not the fields they installed, and the step
@@ -721,3 +747,19 @@ runs:
           --image-digest "${image_digest}" "${runtime_args[@]}" \
           --chart-digest "${chart_digest}" --root-digest "${PLATFORM_MANIFEST_DIGEST}" \
           --root-verify-file "${root_verify_file}" --deployment-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}"
+
+    - name: 🚦 Verify the reviewed Gateway receiver state
+      if: "!cancelled() && steps.gateway_receiver.outcome == 'success'"
+      shell: bash
+      run: |
+        result="${RUNNER_TEMP}/gateway-receiver-verify"
+        # The verification stops itself after 90 seconds, plus its compile time.
+        for ((second = 0; second < 180; second++)); do
+          [[ ! -e "${result}.exit" ]] || break
+          sleep 1
+        done
+        cat "${result}.log"
+        if [[ "$(cat "${result}.exit" 2>/dev/null)" != 0 ]]; then
+          echo '::error::The Gateway receiver verification did not pass.'
+          exit 1
+        fi

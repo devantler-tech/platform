@@ -573,7 +573,7 @@ func TestTokensOutliveTheirUse(t *testing.T) {
 	const lifetime = 3600
 	use := map[string]int64{
 		"agentic-engineer": 300, // the gateway keeps a credential for five minutes (agentgateway v1.7.0)
-		// provider-upjet-github v0.23.0 keeps a client for 30 minutes (tfSetupCacheTTL).
+		// provider-upjet-github v0.24.0 keeps a client for 30 minutes (tfSetupCacheTTL).
 		"crossplane-github": 1800,
 	}
 	for _, w := range workloads {
@@ -585,7 +585,7 @@ func TestTokensOutliveTheirUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(provider, []byte("provider-upjet-github:v0.23.0@sha256:")) {
+	if !bytes.Contains(provider, []byte("provider-upjet-github:v0.24.0@sha256:")) {
 		t.Error("the provider moved: read its client cache (internal/clients/github.go, tfSetupCacheTTL) again before changing this")
 	}
 }

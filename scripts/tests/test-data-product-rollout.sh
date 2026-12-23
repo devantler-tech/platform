@@ -6,7 +6,7 @@ readonly script="${root_dir}/scripts/verify-data-product-rollout.sh"
 # shellcheck source=scripts/tests/lib/fixture-workers.shlib
 source "${root_dir}/scripts/tests/lib/fixture-workers.shlib"
 scratch="$(mktemp -d)"
-fixture_pool_init "$scratch" 2
+fixture_pool_init "$scratch" 4
 # cleanup joins pending workers before deleting shared scratch and preserves the original failure.
 cleanup() {
   local result=$? workers_result=0
@@ -530,7 +530,7 @@ expected_urls=11
 # run_case exercises one fixture and checks its verdict, cleanup and sanitized output.
 # run_case drains independent mutations before exercising a foreground verifier scenario.
 run_case() {
-  # Foreground cases and shared-input changes never overlap the two workers.
+  # Foreground cases and shared-input changes never overlap the workers.
   # The child deliberately reads its own exported flag; the parent stays unset.
   # shellcheck disable=SC2031
   if [[ ${FIXTURE_POOL_WORKER:-0} != 1 ]]; then fixture_pool_drain; fi

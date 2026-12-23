@@ -187,6 +187,8 @@ const (
 	fenceSettle = 20 * time.Second
 	// Two hosts per round, one connection each.
 	fenceProbeRounds = 20
+	// Rounds that run at the same time.
+	fenceProbeBatch = 5
 )
 
 // sameReceiver ignores resource versions: routes landing during the wait update
