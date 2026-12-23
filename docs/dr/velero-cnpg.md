@@ -171,7 +171,9 @@ reported the retired prefix empty.
 - Daily schedule `daily-full` at 02:17, 14-day TTL, all namespaces except
   `kube-system`, `velero`, `flux-system` and the disposable `longhorn-benchmark`.
   A rebuild creates `flux-system` from Git and the cluster bootstrap, so no
-  restore uses an archived copy. Long-term retention is enforced by R2 object
+  restore uses an archived copy. Kubescape's workload configuration scans are
+  left out too: their names can be too long for Velero to unpack, which stops
+  the whole restore. Kubescape computes them again. Long-term retention is enforced by R2 object
   lock + lifecycle rules (configured on the bucket) so even a misconfigured
   Velero cannot delete history beyond the 30-day governance window.
 - HA: `velero_replicas` (prod = 1, leader-elected), hostname topologySpread,
