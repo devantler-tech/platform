@@ -21,7 +21,7 @@ var observedSettings = []string{
 	"Authentication", "Calendar", "DataRetention", "DkimReportSettings", "DmarcReportSettings",
 	"DsnReportSettings", "Encryption", "Http", "Imap", "MtaExtensions",
 	"MtaOutboundStrategy", "MtaStageAuth", "MtaStageData", "MtaStageEhlo",
-	"MtaStageMail", "MtaSts", "Security", "SenderAuth", "SieveSystemInterpreter",
+	"MtaStageMail", "MtaStageRcpt", "MtaSts", "Security", "SenderAuth", "SieveSystemInterpreter",
 	"SieveUserInterpreter", "SpamClassifier", "SpamPyzor", "SpamSettings",
 	"SpfReportSettings", "SystemSettings", "TlsReportSettings",
 }
@@ -287,6 +287,8 @@ func observedPaths(t *testing.T) []string {
 func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 	deployment, domain := observedDeployment(t)
 	plan, names := planned(planObjectsFor(t, deployment))
+	filled := strings.NewReplacer("${domain}", domain,
+		"${private_mail_agent}", deployment.Agent, "${private_mail_maintainer}", deployment.Maintainer)
 	expected := slices.Clone(observedSettings)
 	for key := range names {
 		expected = append(expected, key)
@@ -299,8 +301,8 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 			t.Fatal(err)
 		}
 		var manifest settingManifest
-		// Flux fills in ${domain} on the cluster.
-		raw = []byte(strings.ReplaceAll(string(raw), "${domain}", domain))
+		// Flux fills these in on the cluster.
+		raw = []byte(filled.Replace(string(raw)))
 		if err := yaml.Unmarshal(raw, &manifest); err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}

@@ -25,6 +25,7 @@ resources:
   - setting-mta-stage-data.yaml
   - setting-mta-stage-ehlo.yaml
   - setting-mta-stage-mail.yaml
+  - setting-mta-stage-rcpt.yaml
   - setting-mta-sts.yaml
   - setting-mta-tls-strategy-ses-tls.yaml
   - setting-network-listener-client-proxy.yaml
