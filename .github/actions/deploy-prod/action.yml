@@ -71,6 +71,16 @@ runs:
       shell: bash
       run: go run ./scripts/production-inputs restrict
 
+    - name: 🔥 Start compiling the publication check
+      id: publication_build
+      # The publisher runs this Go program at its required gates. Compiling it
+      # beside the setup steps fills this runner's own build cache in time.
+      # A failed or slow build changes nothing: the publisher compiles it then.
+      shell: bash
+      run: |
+        nohup timeout --kill-after=5s 90s go build -o /dev/null ./scripts/migrate-longhorn-v2 >/dev/null 2>&1 &
+        printf 'pid=%s\n' "$!" >>"${GITHUB_OUTPUT}"
+
     - name: ⚙️ Setup KSail
       # Install the KSail CLI from the release tarball and verify the
       # downloaded asset against GitHub's published release checksum before
@@ -245,35 +255,31 @@ runs:
       shell: bash
       env:
         RECOVERY_SOURCE_SHA: ${{ inputs.recovery-source-sha }}
-        VERIFY_AGENT_HANDOFF: ${{ hashFiles('k8s/providers/hetzner/infrastructure/agents/annotations-transformer-flux-handoff.yaml') != '' }}
-        VERIFY_TENANT_HANDOFF: ${{ hashFiles('k8s/bases/infrastructure/tenants/annotations-transformer-flux-handoff.yaml') != '' }}
+        # The agents and the infrastructure tenants changed Flux owner between
+        # 12 and 14 December 2026, and every object has had one settled owner
+        # since. Their prune protection stays. Set these to "true" again for a
+        # pull request that moves either group to another Flux Kustomization.
+        VERIFY_AGENT_HANDOFF: "false"
+        VERIFY_TENANT_HANDOFF: "false"
         VERIFY_TESTKUBE_HANDOFF: ${{ hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != '' }}
       run: |
-        # Warm the same runner's Go cache while the larger read-only handoffs run.
-        # The publisher still invokes both runtime checks at their required gates.
-        warmup_pid=''
-        finish_warmup() {
-          [[ -n "${warmup_pid}" ]] || return 0
-          if jobs -pr | grep -Fxq -- "${warmup_pid}"; then
-            kill -TERM "${warmup_pid}" 2>/dev/null || true
-          fi
-          if wait "${warmup_pid}"; then
-            echo 'Longhorn publication build cache is warm.'
-          fi
-          warmup_pid=''
-        }
-        if [[ "${VERIFY_AGENT_HANDOFF}" == true || "${VERIFY_TENANT_HANDOFF}" == true ]]; then
-          timeout --kill-after=5s 55s go build -p 2 -o /dev/null ./scripts/migrate-longhorn-v2 >/dev/null 2>&1 &
-          warmup_pid="$!"
-          trap finish_warmup EXIT
-        fi
         bash scripts/verify-flux-handoff-phase.sh before-publish
-        finish_warmup
         {
           printf 'agents=%s\n' "${VERIFY_AGENT_HANDOFF}"
           printf 'tenants=%s\n' "${VERIFY_TENANT_HANDOFF}"
           printf 'testkube=%s\n' "${VERIFY_TESTKUBE_HANDOFF}"
         } >>"${GITHUB_OUTPUT}"
+
+    - name: 🔥 Wait for the publication check to compile
+      shell: bash
+      env:
+        PUBLICATION_BUILD_PID: ${{ steps.publication_build.outputs.pid }}
+      # Two builds at once would compile the same packages twice.
+      run: |
+        for ((second = 0; second < 100; second++)); do
+          kill -0 "${PUBLICATION_BUILD_PID}" 2>/dev/null || break
+          sleep 1
+        done
 
     - name: 🛡️ Suspend autoscaling for gated Cilium rollout
       id: cilium_rollout_gate
