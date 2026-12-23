@@ -129,7 +129,13 @@ readonly KUSTOMIZATION_PATHS
 
 # Starting yq and jq again for each of the more than 1,700 files took minutes. Read many files in
 # one yq process instead, as one JSON line per document with the name of its file.
+#
+# yq leaves the fields of an inline merge (`<<: {patches: [...]}`) out of that JSON, while Kustomize
+# applies them. No manifest needs a merge key, so refuse every one instead of missing its fields.
 index_documents() {
+  local merged
+  merged="$(yq -N '... | select(tag == "!!merge") | filename' "$@" | LC_ALL=C sort -u)" || return 1
+  [ -z "$merged" ] || fail "YAML merge keys can hide fields from this check: ${merged//$'\n'/, }"
   yq -o=json -I=0 '{"file": filename, "document": .}' "$@"
 }
 
@@ -156,6 +162,7 @@ if [ "${#KUSTOMIZATION_PATHS[@]}" -gt 0 ]; then
     | .document
     | (.resources[]?, .components[]?, .bases[]?)
     | select(type == "string")
+    | if test("[[:cntrl:]]") then error("control character in an entry of \($file)") else . end
     | "\($file)\t\(.)"
   ' "${INDEX_WORK}/kustomizations.jsonl" >"$KUSTOMIZATION_ENTRIES" || fail "could not read the Kustomization resources below $k8s_root"
 fi

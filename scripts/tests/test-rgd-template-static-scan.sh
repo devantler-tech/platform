@@ -413,6 +413,29 @@ expect_rejected "a provider overlay patch targeting an RGD" \
   "Kustomization targets or ambiguously selects" "ResourceGraphDefinition"
 rm -f "$WORK/$PROVIDER_PROBE"
 
+# Kustomize applies the fields of an inline YAML merge, but the file index does not show them.
+for merged_fields in \
+  'patches: [{target: {kind: ResourceGraphDefinition}, patch: "[]"}]' \
+  'resources: ["https://example.invalid/unreviewed.yaml"]'; do
+  printf 'resources: []\n<<: {%s}\n' "$merged_fields" >"$WORK/$PROVIDER_PROBE"
+  expect_rejected "a build file that merges ${merged_fields%%:*}" "YAML merge keys can hide fields" \
+    "$PROVIDER_PROBE"
+done
+rm -f "$WORK/$PROVIDER_PROBE"
+readonly MERGED_KIND_PROBE="k8s/providers/probe/infrastructure/merged-kind.yaml"
+printf 'apiVersion: kro.run/v1alpha1\n<<: {kind: ResourceGraphDefinition}\n' >"$WORK/$MERGED_KIND_PROBE"
+expect_rejected "a resource that merges its kind" "YAML merge keys can hide fields" "$MERGED_KIND_PROBE"
+rm -f "$WORK/$MERGED_KIND_PROBE"
+
+# An entry is read line by line and split on tabs, so one with a control character could name
+# another file than Kustomize reads.
+for control_entry in 'a\nb' '\ta'; do
+  printf 'resources: ["%s"]\n' "$control_entry" >"$WORK/$PROVIDER_PROBE"
+  expect_rejected "a build file entry with a control character" "control character in an entry" \
+    "could not read the Kustomization resources"
+done
+rm -f "$WORK/$PROVIDER_PROBE"
+
 # A Kustomize selector may omit kind and still match every resource satisfying its remaining
 # fields. Such a selector must not bypass the provider-overlay guard merely because `.target.kind`
 # is absent.
