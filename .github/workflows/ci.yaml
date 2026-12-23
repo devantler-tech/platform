@@ -2289,6 +2289,7 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         # After OpenBao is restored, a rebuild resyncs Velero's ExternalSecrets
         # that refresh and waits until each has synced again and is Ready.
+        background: true
         run: |
           shellcheck -x scripts/resync-velero-external-secrets.sh scripts/tests/test-resync-velero-external-secrets.sh
           bash scripts/tests/test-resync-velero-external-secrets.sh
@@ -2368,6 +2369,7 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         # Check the reviewed paths and prove that the controls still report
         # findings on an unreviewed file.
+        background: true
         run: |
           shellcheck scripts/tests/test-trivyignore-scoped-boundary.sh
           bash scripts/tests/test-trivyignore-scoped-boundary.sh
@@ -2412,6 +2414,7 @@ jobs:
         # runs with no standing access. If one of those stops holding, the finding stays
         # suppressed while its reason is gone and the count never moves — so assert the
         # premises rather than the prose.
+        background: true
         run: |
           shellcheck scripts/tests/test-trivyignore-first-party-rbac-boundary.sh
           bash scripts/tests/test-trivyignore-first-party-rbac-boundary.sh
@@ -2534,6 +2537,7 @@ jobs:
         # see a missing icon, a non-https link, or a group name that collides with
         # a service group. The tests prove each check fires; the validator gates
         # the real ConfigMap (#2909).
+        background: true
         run: |
           shellcheck scripts/validate-homepage-bookmarks.sh scripts/tests/test-validate-homepage-bookmarks.sh
           go test ./scripts/validate-homepage-bookmarks
@@ -2621,6 +2625,7 @@ jobs:
         # (#3404, #3407). The per-policy test above checks one document's shape;
         # this renders every Flux entrypoint and requires each deny-only direction
         # of every clusterwide policy to state enableDefaultDeny explicitly (#3408).
+        background: true
         run: |
           shellcheck scripts/guard-cilium-clusterwide-default-deny.sh scripts/tests/test-guard-cilium-clusterwide-default-deny.sh
           bash scripts/guard-cilium-clusterwide-default-deny.sh .
@@ -2794,6 +2799,7 @@ jobs:
         # boundary, the fail-soft reader and the absence of every Slack route are
         # pinned by behaviour, with the publisher's schedule and its Healthchecks
         # heartbeat.
+        background: true
         run: |
           shellcheck -x scripts/tests/test-platform-alert-observations.sh
           bash scripts/tests/test-platform-alert-observations.sh
@@ -2859,6 +2865,7 @@ jobs:
         # live-health check reads, only the egress gateway reaches it, and the
         # harness kubeconfig names it. Then runs the proxy's own image and proves
         # it refuses every method but GET and HEAD, other hosts and exec.
+        background: true
         run: |
           shellcheck scripts/tests/test-agentic-engineer-cluster-reader.sh
           bash scripts/tests/test-agentic-engineer-cluster-reader.sh
@@ -2884,6 +2891,7 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         # Renders each cluster the way Flux applies it and fails on a `${name}` that
         # no substitution source defines: strict substitution fails the whole layer.
+        background: true
         run: |
           shellcheck -x scripts/tests/test-flux-strict-substitution.sh
           bash scripts/tests/test-flux-strict-substitution.sh
@@ -2943,6 +2951,7 @@ jobs:
         # real grant and retention scripts: old rows gone, new rows and definition
         # tables kept, dry run deletes nothing, least-privilege login, plus a
         # negative control (a cutoff of 0 months) that must fail (#7915).
+        background: true
         run: |
           shellcheck scripts/tests/test-umami-retention.sh
           bash scripts/tests/test-umami-retention.sh
@@ -3060,6 +3069,7 @@ jobs:
         # Flux source at all is cannot-check, never a clean pass. The unifi source now
         # follows its signed release artifact (ADR 0019), so the tree may hold no
         # GitRepository; the guard still proves it read the tree's other Flux sources.
+        background: true
         run: |
           bash scripts/guard-gitrepository-commit-pin.sh k8s
           bash scripts/tests/test-guard-gitrepository-commit-pin.sh
@@ -3162,6 +3172,7 @@ jobs:
         # Renaming without updating both fails nothing — the manifests build, the
         # provider runs, and a C-0015 finding just reappears days later. Those two
         # lists are synced by hand, so one-updated-one-forgotten is the realistic drift.
+        background: true
         run: |
           bash scripts/guard-crossplane-provider-name-parity.sh k8s
           bash scripts/tests/test-guard-crossplane-provider-name-parity.sh
@@ -3197,6 +3208,7 @@ jobs:
         # walks each provider's kustomize graph and pins its verdict in all three
         # directions, including the two anti-vacuity cases where a matcher that
         # matched nothing would otherwise look like a healthy tree.
+        background: true
         run: |
           bash scripts/guard-limitrange-premise.sh k8s
           bash scripts/tests/test-guard-limitrange-premise.sh
@@ -3251,6 +3263,7 @@ jobs:
         # Use the pinned native scanner installed above. The regression must
         # prove both admission enforcement and the exact scanner disposition,
         # including the unexcepted mirror and genuine-credential controls.
+        background: true
         run: |
           shellcheck scripts/tests/test-arc-listener-public-content.sh
           bash scripts/tests/test-arc-listener-public-content.sh
@@ -3292,7 +3305,6 @@ jobs:
 
       - name: ✉️ Prove the disabled mail service's preparation runtime
         if: needs.changes.outputs.k8s == 'true'
-        background: true
         timeout-minutes: 8
         run: |
           shellcheck scripts/tests/test-private-mail-server.sh
