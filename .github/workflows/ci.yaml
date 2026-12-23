@@ -92,7 +92,10 @@ jobs:
         with:
           version: v0.74.0
           cache: true
+      # Runs beside the hosted runtime check below. The job still waits for it and
+      # fails with it.
       - name: 🔬 Compile and scan the committed WebApp
+        background: true
         run: |
           : "${KRO_API_BASE:?missing compiled WebApp API base}"
           shellcheck scripts/tests/test-webapp-compiled-scan.sh
@@ -1207,7 +1210,10 @@ jobs:
       - name: 🛑 Validate inactive ARC staging boundaries
         run: go test ./scripts/tests/arc-staging
 
+      # The background steps in this job compile or wait for containers while the
+      # short checks go on. The job still waits for each of them and fails with it.
       - name: 🔐 Validate ARC transport proof boundaries
+        background: true
         run: |
           set -euo pipefail
           native_hubble="$(mktemp -d)"
@@ -1224,6 +1230,7 @@ jobs:
           bash scripts/tests/test-verify-arc-transport.sh
 
       - name: 🛑 Validate ARC recovery metadata proof
+        background: true
         run: |
           go test -race ./scripts/guard-arc-recovery ./scripts/retire-arc-pool
           shellcheck scripts/retire-arc-pool.sh scripts/tests/test-retire-arc-pool.sh
@@ -1265,6 +1272,7 @@ jobs:
       # as isolation. The runtime test also runs them in the pinned images and
       # feeds the pinned mc's own output for a refused request through the proof.
       - name: 💒 Validate Wedding backup denial proof
+        background: true
         run: |
           shellcheck scripts/verify-wedding-backup-denial.sh scripts/verify-wedding-backup-denial-pod.sh scripts/tests/test-verify-wedding-backup-denial.sh
           bash scripts/tests/test-verify-wedding-backup-denial.sh

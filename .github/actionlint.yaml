@@ -20,7 +20,12 @@
 #
 # REMOVE THIS once actionlint ships support for the key; tracked per-repo on the
 # rollout epic devantler-tech/monorepo#2453.
+#
+# `background` on a step is a documented key too, and v1.7.12 does not know it
+# either. GitHub runs the step beside the ones after it, waits for it before the
+# job ends, and fails the job when it fails. Remove this one the same way.
 paths:
   .github/workflows/**:
     ignore:
       - 'unexpected key "queue" for "concurrency" section'
+      - 'unexpected key "background" for step to run shell command'
