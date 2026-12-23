@@ -79,19 +79,37 @@ func textAt(value map[string]any, path string) string {
 	return text
 }
 
-// setTextAt sets the text at a dotted path, making the objects it is in.
-func setTextAt(value map[string]any, path, text string) {
+// setTextAt sets the text at a dotted path, making the objects it is in. It
+// reports false, and changes nothing there, if value already holds another.
+func setTextAt(value map[string]any, path, text string) bool {
 	first, rest, nested := strings.Cut(path, ".")
+	held, found := value[first]
 	if !nested {
+		if found && held != any(text) {
+			return false
+		}
 		value[first] = text
-		return
+		return true
 	}
-	inner, ok := value[first].(map[string]any)
-	if !ok {
-		inner = map[string]any{}
-		value[first] = inner
+	if !found {
+		held = map[string]any{}
+		value[first] = held
 	}
-	setTextAt(inner, rest, text)
+	inner, ok := held.(map[string]any)
+	return ok && setTextAt(inner, rest, text)
+}
+
+// A match never hides a value that contradicts it.
+func TestAMatchCannotReplaceAValue(t *testing.T) {
+	for path, want := range map[string]bool{
+		"protocol": false, "useTls": false, "certificate.filePath": false, "protocol.name": false,
+		"name": true, "certificate.@type": true, "privateKey.filePath": true,
+	} {
+		value := map[string]any{"protocol": "smtp", "useTls": true, "certificate": map[string]any{"@type": "File", "filePath": "/other"}}
+		if got := setTextAt(value, path, "File"); got != want {
+			t.Errorf("setTextAt(%q) = %t, want %t", path, got, want)
+		}
+	}
 }
 
 // settingKey names a Setting's object: the type, and for one of several objects
@@ -136,7 +154,9 @@ func declared(t *testing.T, path string, manifest settingManifest, names map[str
 		}
 		key = settingKey(p.Object, p.Match[property])
 		for matched, text := range p.Match {
-			setTextAt(value, matched, text)
+			if !setTextAt(value, matched, text) {
+				t.Errorf("%s: value contradicts match %s", path, matched)
+			}
 		}
 	}
 	for _, r := range p.References {
