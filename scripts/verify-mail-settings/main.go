@@ -162,7 +162,7 @@ func declared(directory, variables string) (map[string]map[string]any, error) {
 		}
 
 		raw = bytes.ReplaceAll(raw, []byte("${domain}"), []byte(config.Data["domain"]))
-		if err := yaml.Unmarshal(raw, &manifest); err != nil || manifest.Kind != "Setting" ||
+		if err := yaml.Unmarshal(raw, &manifest, exactNumbers); err != nil || manifest.Kind != "Setting" ||
 			manifest.Metadata.Name == "" || len(manifest.Spec.ForProvider) == 0 {
 			return nil, fmt.Errorf("%s is not a Setting", filepath.Base(file))
 		}
@@ -175,6 +175,14 @@ func declared(directory, variables string) (map[string]map[string]any, error) {
 	}
 
 	return settings, nil
+}
+
+// exactNumbers keeps numbers as written: two large integers can round to the
+// same float64, and would then compare as equal.
+func exactNumbers(decoder *json.Decoder) *json.Decoder {
+	decoder.UseNumber()
+
+	return decoder
 }
 
 func read(ctx context.Context, client *http.Client, host string) ([]setting, error) {
@@ -197,7 +205,7 @@ func read(ctx context.Context, client *http.Client, host string) ([]setting, err
 	}
 
 	var list settingList
-	if err := json.NewDecoder(io.LimitReader(response.Body, maxResponse)).Decode(&list); err != nil ||
+	if err := exactNumbers(json.NewDecoder(io.LimitReader(response.Body, maxResponse))).Decode(&list); err != nil ||
 		list.Kind != "SettingList" || list.Metadata.Continue != "" {
 		return nil, errors.New("the Setting list is incomplete")
 	}

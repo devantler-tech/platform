@@ -6,11 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
-const healthy = `{"metadata":{"name":"imap","generation":2},"spec":{"forProvider":{"object":"Imap","value":{"n":3,"off":null}}},"status":{"conditions":[` +
+const healthy = `{"metadata":{"name":"imap","generation":2},"spec":{"forProvider":{"object":"Imap","value":{"n":9007199254740993,"off":null}}},"status":{"conditions":[` +
 	`{"type":"Synced","status":"True","observedGeneration":2},{"type":"Ready","status":"True"}],"atProvider":{}}}`
 
 func check(t *testing.T, status int, body string, want ...string) (string, error) {
@@ -38,7 +40,7 @@ func check(t *testing.T, status int, body string, want ...string) (string, error
 
 	settings := map[string]map[string]any{}
 	for _, name := range want {
-		settings[name] = map[string]any{"object": "Imap", "value": map[string]any{"n": 3.0, "off": nil}}
+		settings[name] = map[string]any{"object": "Imap", "value": map[string]any{"n": json.Number("9007199254740993"), "off": nil}}
 	}
 
 	err = verify(settings, live, &output)
@@ -87,8 +89,8 @@ func TestUnknownIsNeverAResult(t *testing.T) {
 		"missing beside drift": {http.StatusOK, list(differs), []string{"http", "imap"}},
 		"not in Git":           {http.StatusOK, list(healthy), []string{}},
 		"never observed":       {http.StatusOK, list(healthy[:strings.Index(healthy, `,"status"`)] + `}`), []string{"imap"}},
-		"another value live":   {http.StatusOK, list(strings.Replace(healthy, `"n":3`, `"n":4`, 1)), []string{"imap"}},
-		"older spec and drift": {http.StatusOK, list(strings.Replace(differs, `"n":3`, `"n":4`, 1)), []string{"imap"}},
+		"another value live":   {http.StatusOK, list(strings.Replace(healthy, "740993", "740992", 1)), []string{"imap"}},
+		"older spec and drift": {http.StatusOK, list(strings.Replace(differs, "740993", "740992", 1)), []string{"imap"}},
 		"value lost live":      {http.StatusOK, list(strings.Replace(healthy, `,"off":null`, ``, 1)), []string{"imap"}},
 		"observation failed":   {http.StatusOK, list(strings.Replace(healthy, `"Synced","status":"True"`, `"Synced","status":"False"`, 1)), []string{"imap"}},
 		"older spec observed":  {http.StatusOK, list(strings.Replace(healthy, `"generation":2`, `"generation":3`, 1)), []string{"imap"}},
@@ -114,7 +116,12 @@ func TestDeclaredReadsEverySettingInGit(t *testing.T) {
 		t.Fatal("an empty directory passed")
 	}
 
-	if _, err := declared("../../"+settingsDirectory, "main.go"); err == nil {
+	variables := filepath.Join(t.TempDir(), "variables.yaml")
+	if err := os.WriteFile(variables, []byte("data: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := declared("../../"+settingsDirectory, variables); err == nil {
 		t.Fatal("variables without a domain passed")
 	}
 }
