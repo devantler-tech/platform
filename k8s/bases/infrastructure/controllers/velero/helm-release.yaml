@@ -11,7 +11,7 @@ spec:
   chart:
     spec:
       chart: velero
-      version: 12.2.5
+      version: 12.2.6
       sourceRef:
         kind: HelmRepository
         name: vmware-tanzu
@@ -20,7 +20,7 @@ spec:
   upgrade:
     crds: CreateReplace
   timeout: 15m
-  # https://github.com/vmware-tanzu/helm-charts/blob/main/charts/velero/values.yaml
+  # https://github.com/velero-io/helm-chart/blob/main/values.yaml
   values:
     # Disable the bundled `velero install --crds-only` upgrade hook. The chart
     # ships its CRDs under crds/, and this HelmRelease already sets
@@ -342,6 +342,17 @@ spec:
             - flux-system
             # Disposable storage trials use their own explicitly owned backup.
             - longhorn-benchmark
+          # Velero unpacks a backup into one file per object, named after the
+          # object plus `.json`, before it restores from it or deletes it. A
+          # name of more than 250 characters does not fit the 255-byte limit
+          # on a file name, and one such object stops the whole restore or
+          # deletion (velero-io/velero#8434). Kubescape joins a workload, its
+          # role and its binding into these names, up to 253 characters. The
+          # scans are computed again, and Kubescape's own volume, which stores
+          # them, is still in the backup.
+          excludedNamespaceScopedResources:
+            - workloadconfigurationscans.spdx.softwarecomposition.kubescape.io
+            - workloadconfigurationscansummaries.spdx.softwarecomposition.kubescape.io
           # If Velero takes a CSI snapshot, upload its data to R2. Filesystem
           # backups use Kopia directly from mounted volumes.
           snapshotMoveData: true
@@ -370,4 +381,5 @@ spec:
         cpu: 25m
         memory: 128Mi
       limits:
+        cpu: "1"
         memory: 2Gi

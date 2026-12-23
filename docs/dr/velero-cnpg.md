@@ -133,10 +133,6 @@ restore from the dedicated bucket alone had succeeded, and the shared
 destination had been observed refusing the dedicated credential (protected
 `main` run 37234932425; see restore-drill.md). The shared credential can read
 every shared consumer's backups, so it must not return to a tenant namespace.
-The temporary project `offboarding-test` (#7926) is the one time-limited
-exception: it runs only this platform's own database with made-up rows, no app
-and no customer code, and its copy of the credential goes when the project is
-removed. A real hosted project gets its own bucket and credential (#8236).
 `Verify Wedding Backup Denial` runs in the platform's observability namespace,
 using its existing shared credential and a run-owned copy of only the dedicated
 keys. It can be rerun after a rotation without restoring shared tenant access.
@@ -166,7 +162,7 @@ reported the retired prefix empty.
 ## Velero
 
 - Chart: `vmware-tanzu/velero` (HelmRepository at
-  `https://vmware-tanzu.github.io/helm-charts`), Velero 1.18.
+  `https://velero-io.github.io/helm-chart`), Velero 1.18.
 - Namespace: `velero`.
 - BackupStorageLocations: `default` → the recovery bucket
   (`r2_recovery_bucket`), prefix `r2_recovery_prefix_velero`
@@ -175,7 +171,9 @@ reported the retired prefix empty.
 - Daily schedule `daily-full` at 02:17, 14-day TTL, all namespaces except
   `kube-system`, `velero`, `flux-system` and the disposable `longhorn-benchmark`.
   A rebuild creates `flux-system` from Git and the cluster bootstrap, so no
-  restore uses an archived copy. Long-term retention is enforced by R2 object
+  restore uses an archived copy. Kubescape's workload configuration scans are
+  left out too: their names can be too long for Velero to unpack, which stops
+  the whole restore. Kubescape computes them again. Long-term retention is enforced by R2 object
   lock + lifecycle rules (configured on the bucket) so even a misconfigured
   Velero cannot delete history beyond the 30-day governance window.
 - HA: `velero_replicas` (prod = 1, leader-elected), hostname topologySpread,

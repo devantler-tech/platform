@@ -852,6 +852,7 @@ jobs:
               - 'scripts/dr-rebuild-context.shlib'
               - 'scripts/use-prod-stable-api-endpoint.sh'
               - 'scripts/tests/test-use-prod-stable-api-endpoint.sh'
+              - 'scripts/tests/test-run-ksail-prod-traces.sh'
               - 'scripts/verify-gateway-routes-applied.sh'
               - 'scripts/tests/test-verify-gateway-routes-applied.sh'
               - 'docs/dr/runbook.md'
@@ -3863,6 +3864,7 @@ jobs:
             scripts/run-ksail-prod.sh \
             scripts/use-prod-stable-api-endpoint.sh \
             scripts/wait-for-prod-api-stability.sh \
+            scripts/tests/test-run-ksail-prod-traces.sh \
             scripts/tests/test-use-prod-stable-api-endpoint.sh \
             scripts/tests/test-wait-for-prod-api-stability.sh
           shellcheck \
@@ -3870,8 +3872,10 @@ jobs:
             scripts/dr-rebuild-context.shlib \
             scripts/use-prod-stable-api-endpoint.sh \
             scripts/wait-for-prod-api-stability.sh \
+            scripts/tests/test-run-ksail-prod-traces.sh \
             scripts/tests/test-use-prod-stable-api-endpoint.sh \
             scripts/tests/test-wait-for-prod-api-stability.sh
+          bash scripts/tests/test-run-ksail-prod-traces.sh
           bash scripts/tests/test-use-prod-stable-api-endpoint.sh
           bash scripts/tests/test-wait-for-prod-api-stability.sh
           # Required CI rejects every non-success result from this job.
@@ -3901,7 +3905,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@c1b899d8d7169adb849e3765f2722b7f19fec533 # v26.21.23
+        uses: devantler-tech/.github/actions/validate-naming@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
 
       - name: Confirm naming validation completed
         env:
@@ -5032,7 +5036,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@c1b899d8d7169adb849e3765f2722b7f19fec533 # v26.21.23
+        uses: devantler-tech/.github/actions/aggregate-job-checks@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
         with:
           check-workflow-startup: "true"
           job-results: >-

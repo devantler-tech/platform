@@ -78,7 +78,7 @@ spec:
                       "containerName": dyn("*"),
                       "controlledResources": dyn(["cpu"]),
                       "controlledValues": dyn("RequestsAndLimits"),
-                      "minAllowed": dyn({"cpu": "50m"}),
+                      "minAllowed": dyn({"cpu": "25m"}),
                       "maxAllowed": dyn({"cpu": "1"})
                     }
                   ]

@@ -468,6 +468,31 @@ if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaces += ["longhorn-benchm
   jq -e '. == {full: "full-1"}' >/dev/null; then
   fail 'rebuild must admit a qualifying full archive with its reviewed exclusions'
 fi
+# Velero cannot unpack an object whose name plus `.json` exceeds 255 bytes, and
+# one such object stops every restore from that backup. The nightly backup must
+# leave out exactly the scans that reach that length, and a rebuild must accept
+# those exclusions and no others.
+if ! yq -N -o=json -I0 '
+  select(.kind == "HelmRelease" and .metadata.namespace == "velero" and .metadata.name == "velero") |
+  .spec.values.schedules."daily-full".template.excludedNamespaceScopedResources
+' "${rendered_controllers}" | jq -e -s '. == [[
+  "workloadconfigurationscans.spdx.softwarecomposition.kubescape.io",
+  "workloadconfigurationscansummaries.spdx.softwarecomposition.kubescape.io"]]' >/dev/null; then
+  fail 'the nightly backup must leave out exactly the Kubescape scans whose names Velero cannot unpack'
+fi
+if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaceScopedResources += [
+    "workloadconfigurationscans.spdx.softwarecomposition.kubescape.io",
+    "workloadconfigurationscansummaries.spdx.softwarecomposition.kubescape.io"]' <<<"${rebuild_backups}" |
+  jq -e --arg cutoff "${rebuild_cutoff}" -f "${rebuild_selector}" |
+  jq -e '. == {full: "full-1"}' >/dev/null; then
+  fail 'rebuild must admit a full archive that leaves out the Kubescape scans'
+fi
+if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaceScopedResources += [
+    "vulnerabilitymanifests.spdx.softwarecomposition.kubescape.io"]' <<<"${rebuild_backups}" |
+  jq -e --arg cutoff "${rebuild_cutoff}" -f "${rebuild_selector}" |
+  jq -e '. == {full: null}' >/dev/null; then
+  fail 'rebuild must reject a full archive that leaves out any other resource'
+fi
 # Velero writes a namespace labelled velero.io/exclude-from-backup into the
 # backup's own exclusions, so a proof that ran overnight leaves its name there.
 if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaces += ["longhorn-benchmark",

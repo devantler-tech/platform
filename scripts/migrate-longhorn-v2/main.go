@@ -164,6 +164,8 @@ func main() {
 		_, authorization = authorizeFleetDMTemplateHandback(os.Getenv)
 	case corootClickHouseStageOperation:
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
+	case corootClickHouseStageArchiveOperation:
+		_, authorization = authorizeCorootClickHouseStageArchive(os.Getenv)
 	case corootClickHouseCutoverOperation, corootClickHouseResumeOperation, corootClickHouseRollbackOperation:
 		_, authorization = authorizeCorootClickHouseCutover(os.Getenv)
 	case corootApplicationStageOperation, corootApplicationRecoverStage:
@@ -1043,6 +1045,19 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("FLEETDM_MYSQL_V2_TEMPLATE=ACTIVE application=HEALTHY servingPod=UNCHANGED fluxRelease=HELD")
+		return
+	}
+	if operation == corootClickHouseStageArchiveOperation {
+		input, err := authorizeCorootClickHouseStageArchive(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = archiveCorootClickHouseStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), input)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("COROOT_CLICKHOUSE_UNUSED_STAGE=ARCHIVED originalStorage=RETAINED stageStorage=RETAINED")
 		return
 	}
 	if operation == corootClickHouseStageOperation {

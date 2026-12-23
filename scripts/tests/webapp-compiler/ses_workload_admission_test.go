@@ -137,6 +137,36 @@ func TestBusinessSiteSESWorkloadAdmission(t *testing.T) {
 		t.Fatalf("the real Deployment admission did not bind the workload identity: %v", err)
 	}
 	checkSESProjection(t, active.Spec.Template.Spec)
+
+	refused := func(err error) bool {
+		return apierrors.IsInvalid(err) && strings.Contains(err.Error(), guard.Name)
+	}
+	denied := func(err error) {
+		t.Helper()
+		if !refused(err) {
+			t.Fatalf("expected the workload admission policy to refuse the operation: %v", err)
+		}
+	}
+	forged := base(namespace)
+	forged.Spec.Template.Spec.ServiceAccountName = accountName
+	data, err := json.Marshal(map[string]appsv1.DeploymentSpec{"spec": forged.Spec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The API server refreshes validating and mutating policies on separate
+	// timers, so an active mutation does not prove that the guard is enforced.
+	// Wait for its own refusal before relying on any later verdict.
+	if err := wait.PollUntilContextCancel(ctx, 100*time.Millisecond, true, func(ctx context.Context) (bool, error) {
+		_, err := api.AppsV1().Deployments(namespace).Patch(ctx, namespace, types.MergePatchType,
+			data, metav1.PatchOptions{DryRun: []string{metav1.DryRunAll}})
+		if err != nil && !refused(err) {
+			return false, err
+		}
+		return refused(err), nil
+	}); err != nil {
+		t.Fatalf("the workload admission policy did not refuse a forged identity: %v", err)
+	}
+
 	repeat, err := deployments.Patch(ctx, namespace, types.ApplyPatchType, patch, metav1.PatchOptions{FieldManager: "kro"})
 	if err != nil {
 		t.Fatal(err)
@@ -164,21 +194,6 @@ func TestBusinessSiteSESWorkloadAdmission(t *testing.T) {
 			t.Fatalf("the projection affected an unrelated Deployment: %v", err)
 		}
 	}
-	denied := func(err error) {
-		t.Helper()
-		if !apierrors.IsInvalid(err) || !strings.Contains(err.Error(), guard.Name) {
-			t.Fatalf("expected the workload admission policy to refuse the operation: %v", err)
-		}
-	}
-	forged := base(namespace)
-	forged.Spec.Template.Spec.ServiceAccountName = accountName
-	data, err := json.Marshal(map[string]appsv1.DeploymentSpec{"spec": forged.Spec})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = api.AppsV1().Deployments(namespace).Patch(ctx, namespace, types.MergePatchType,
-		data, metav1.PatchOptions{DryRun: []string{metav1.DryRunAll}})
-	denied(err)
 	controller := true
 	replica := &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "business-site-fixture", OwnerReferences: []metav1.OwnerReference{{

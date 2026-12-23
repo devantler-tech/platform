@@ -1,8 +1,8 @@
 diff --git a/csi/deployment.go b/csi/deployment.go
-index fce03d6..97f853c 100644
+index cea12cac8526659e5692e003cb5d3747ecfacbdd..bacaabb65249c066e5ea021bcecd98848b226622 100644
 --- a/csi/deployment.go
 +++ b/csi/deployment.go
-@@ -431,6 +431,10 @@ func NewPluginDeployment(namespace, serviceAccount, nodeDriverRegistrarImage, li
+@@ -425,6 +425,10 @@ func NewPluginDeployment(namespace, serviceAccount, nodeDriverRegistrarImage, li
  						{
  							Name: types.CSIPluginName,
  							SecurityContext: &corev1.SecurityContext{
@@ -15,7 +15,7 @@ index fce03d6..97f853c 100644
  									Add: []corev1.Capability{
 diff --git a/csi/deployment_host_identity_test.go b/csi/deployment_host_identity_test.go
 new file mode 100644
-index 0000000..06a307c
+index 0000000000000000000000000000000000000000..06a307c178d94610e399c2dbd3318a6a8d74e03d
 --- /dev/null
 +++ b/csi/deployment_host_identity_test.go
 @@ -0,0 +1,37 @@

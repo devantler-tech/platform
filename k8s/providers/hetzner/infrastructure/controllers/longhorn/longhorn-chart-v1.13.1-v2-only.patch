@@ -1,5 +1,5 @@
 diff --git a/chart/README.md b/chart/README.md
-index 551ffaac28997988be1db16e35b95436e1be9428..9926f4578c79c68185c419f8cb051ad98a6bcd07 100644
+index 6fb019e7b2063f0428572e1ba20005892ad87753..0f3933232dac125ec99db6485aa514aa8b43f461 100644
 --- a/chart/README.md
 +++ b/chart/README.md
 @@ -22,7 +22,36 @@ Longhorn is 100% open source software. Project source code is spread across a nu
@@ -30,7 +30,7 @@ index 551ffaac28997988be1db16e35b95436e1be9428..9926f4578c79c68185c419f8cb051ad9
 +  dataEngine: v2
 +```
 +
-+The chart rejects the stock manager repository and unresolved or conflicting engine settings, including when upgrade hooks are disabled. The Platform manager repository requires a published `v1.13.0-platform.<run>` tag. Daemon, global manager and pre-upgrade commands receive the capability explicitly. The manager separately checks live storage and runtime before starting. V2 nodes still require their normal V2 disk, CPU, kernel, NVMe/TCP and memory/hugepage prerequisites.
++The chart rejects the stock manager repository and unresolved or conflicting engine settings, including when upgrade hooks are disabled. The Platform manager repository requires a published `v1.13.1-platform.<run>` tag. Daemon, global manager and pre-upgrade commands receive the capability explicitly. The manager separately checks live storage and runtime before starting. V2 nodes still require their normal V2 disk, CPU, kernel, NVMe/TCP and memory/hugepage prerequisites.
 +
 +For an existing installation, retain iSCSI throughout migration. Move or restore every V1 volume and retained snapshot that must be kept, prove V2 recovery, and retire V1 engines, replicas and instance-manager runtime before selecting V2-only mode. This value does not convert existing data, snapshots or immutable StorageClass parameters. Remove host iSCSI dependencies only after the V2-only rollout is verified on every node.
 +
@@ -40,7 +40,7 @@ index 551ffaac28997988be1db16e35b95436e1be9428..9926f4578c79c68185c419f8cb051ad9
  
  ## Upgrading to Kubernetes v1.25+
  
-@@ -342,6 +371,7 @@ For more details, see the [ocp-readme](https://github.com/longhorn/longhorn/blob
+@@ -343,6 +372,7 @@ For more details, see the [ocp-readme](https://github.com/longhorn/longhorn/blob
  | Key | Default | Description |
  |-----|---------|-------------|
  | annotations | `{}` | Annotation for the Longhorn Manager DaemonSet pods. This setting is optional. |
@@ -49,7 +49,7 @@ index 551ffaac28997988be1db16e35b95436e1be9428..9926f4578c79c68185c419f8cb051ad9
  | defaultBackupStore.backupTarget | `nil` | Endpoint used to access the default backupstore. (Options: "NFS", "CIFS", "AWS", "GCP", "AZURE") |
  | defaultBackupStore.backupTargetCredentialSecret | `nil` | Name of the Kubernetes secret associated with the default backup target. |
 diff --git a/chart/README.md.gotmpl b/chart/README.md.gotmpl
-index 727a6ac4b96fcb0c8366fd22175600b426c7fd7f..5065e4178e9d9d79f7ce5508e58ca2a602203fad 100644
+index 727a6ac4b96fcb0c8366fd22175600b426c7fd7f..7a8ca6262e9d1ba327c65d1449af5872451619f2 100644
 --- a/chart/README.md.gotmpl
 +++ b/chart/README.md.gotmpl
 @@ -22,7 +22,36 @@ Longhorn is 100% open source software. Project source code is spread across a nu
@@ -80,7 +80,7 @@ index 727a6ac4b96fcb0c8366fd22175600b426c7fd7f..5065e4178e9d9d79f7ce5508e58ca2a6
 +  dataEngine: v2
 +```
 +
-+The chart rejects the stock manager repository and unresolved or conflicting engine settings, including when upgrade hooks are disabled. The Platform manager repository requires a published `v1.13.0-platform.<run>` tag. Daemon, global manager and pre-upgrade commands receive the capability explicitly. The manager separately checks live storage and runtime before starting. V2 nodes still require their normal V2 disk, CPU, kernel, NVMe/TCP and memory/hugepage prerequisites.
++The chart rejects the stock manager repository and unresolved or conflicting engine settings, including when upgrade hooks are disabled. The Platform manager repository requires a published `v1.13.1-platform.<run>` tag. Daemon, global manager and pre-upgrade commands receive the capability explicitly. The manager separately checks live storage and runtime before starting. V2 nodes still require their normal V2 disk, CPU, kernel, NVMe/TCP and memory/hugepage prerequisites.
 +
 +For an existing installation, retain iSCSI throughout migration. Move or restore every V1 volume and retained snapshot that must be kept, prove V2 recovery, and retire V1 engines, replicas and instance-manager runtime before selecting V2-only mode. This value does not convert existing data, snapshots or immutable StorageClass parameters. Remove host iSCSI dependencies only after the V2-only rollout is verified on every node.
 +
@@ -91,7 +91,7 @@ index 727a6ac4b96fcb0c8366fd22175600b426c7fd7f..5065e4178e9d9d79f7ce5508e58ca2a6
  ## Upgrading to Kubernetes v1.25+
  
 diff --git a/chart/questions.yaml b/chart/questions.yaml
-index 120da852bfff00c27811a502b8115e5513b0ebd5..5b58a560dc6b87b760187c7168bfcb2ffa40cf97 100644
+index 4181a848b13b3035d4a2b043cc6b0cf1add49d4b..6a008fe32f5a5a66e42ecd0b68691d4d5230d88d 100644
 --- a/chart/questions.yaml
 +++ b/chart/questions.yaml
 @@ -2,6 +2,15 @@ categories:
@@ -111,7 +111,7 @@ index 120da852bfff00c27811a502b8115e5513b0ebd5..5b58a560dc6b87b760187c7168bfcb2f
      default: 'true'
      description: Use default Longhorn images
 diff --git a/chart/templates/_helpers.tpl b/chart/templates/_helpers.tpl
-index db6b9350e94dccca7a147330ed6300015bb69fa3..95f1aa2eb0452e5ae70aee01deae90859a8f9864 100644
+index db6b9350e94dccca7a147330ed6300015bb69fa3..a9f15849f25d1cb8e55bc80c8e7ec6028e8b2438 100644
 --- a/chart/templates/_helpers.tpl
 +++ b/chart/templates/_helpers.tpl
 @@ -89,3 +89,31 @@ When .Values.global.timezone is set, this snippet renders a TZ env var.
@@ -140,8 +140,8 @@ index db6b9350e94dccca7a147330ed6300015bb69fa3..95f1aa2eb0452e5ae70aee01deae9085
 +  {{- end -}}
 +  {{- if eq $managerRepository "devantler-tech/platform-longhorn-manager" -}}
 +    {{- $managerTag := toString .Values.image.longhorn.manager.tag -}}
-+    {{- if not (regexMatch `^v1\.13\.0-platform\.[1-9][0-9]{0,11}(@sha256:[a-f0-9]{64})?$` $managerTag) -}}
-+      {{- fail "v2-only requires a published v1.13.0-platform.<run> tag for the Platform manager" -}}
++    {{- if not (regexMatch `^v1\.13\.1-platform\.[1-9][0-9]{0,11}(@sha256:[a-f0-9]{64})?$` $managerTag) -}}
++      {{- fail "v2-only requires a published v1.13.1-platform.<run> tag for the Platform manager" -}}
 +    {{- end -}}
 +  {{- end -}}
 +{{- end -}}
@@ -187,7 +187,7 @@ index 664471fc0c5dc08ff047ad47735d7c5df3ff59b3..32ff26a1f6f8fc7432736c8f1ec8d592
        volumes:
        - name: go-cover-dir
 diff --git a/chart/templates/deployment-global-manager.yaml b/chart/templates/deployment-global-manager.yaml
-index 46385acd4e164b53197e875f68feb7325bb82b5d..7d5ad21bb48e0eb71ba63df52b61e645faa357ed 100644
+index 65db5f7b7bc39783231d372d946de2e548376914..1b715a45e35f0e5af306feeb09b8e1c27874f0a5 100644
 --- a/chart/templates/deployment-global-manager.yaml
 +++ b/chart/templates/deployment-global-manager.yaml
 @@ -30,6 +30,10 @@ spec:
@@ -245,7 +245,7 @@ index 0000000000000000000000000000000000000000..db5629dc450920863218854f554d5fae
 @@ -0,0 +1 @@
 +{{- include "longhorn.validateDataEngineMode" . -}}
 diff --git a/chart/values.yaml b/chart/values.yaml
-index 4d57d3c159fc355ea9be0ca5081ca0fa0f6448ba..b7422f04e0f4c6b7c816d2d2f1eca8fb3997ee8d 100644
+index ffcdad0bb2027558fbfbd9b85d4fb9d90cd4b728..ef3f31258f395da1b281b7ba9a0f04053bb5ac39 100644
 --- a/chart/values.yaml
 +++ b/chart/values.yaml
 @@ -1,6 +1,8 @@
@@ -259,7 +259,7 @@ index 4d57d3c159fc355ea9be0ca5081ca0fa0f6448ba..b7422f04e0f4c6b7c816d2d2f1eca8fb
    imageRegistry: ""
 diff --git a/scripts/test-data-engine-mode-chart.sh b/scripts/test-data-engine-mode-chart.sh
 new file mode 100644
-index 0000000000000000000000000000000000000000..93722a7fa14c005956793b9538f4c28f1fac863b
+index 0000000000000000000000000000000000000000..7f4fa1bd78ded3bd9e699ec575fffede6733b678
 --- /dev/null
 +++ b/scripts/test-data-engine-mode-chart.sh
 @@ -0,0 +1,111 @@
@@ -309,16 +309,16 @@ index 0000000000000000000000000000000000000000..93722a7fa14c005956793b9538f4c28f
 +platform_manager=(--set image.longhorn.manager.registry=ghcr.io --set image.longhorn.manager.repository=devantler-tech/platform-longhorn-manager)
 +expect_failure "${v2[@]}" --set image.longhorn.manager.repository=devantler-tech/platform-longhorn-manager
 +expect_failure "${v2[@]}" "${platform_manager[@]}"
-+for tag in latest v1.13.0-platform.0 v1.13.0-platform.1@sha256:deadbeef; do
++for tag in latest v1.13.1-platform.0 v1.13.1-platform.1@sha256:deadbeef; do
 +  expect_failure "${v2[@]}" "${platform_manager[@]}" --set-string "image.longhorn.manager.tag=$tag"
 +done
 +render "${v2[@]}" --set image.longhorn.manager.registry=registry.example --set image.longhorn.manager.repository=compatible/longhorn-manager >"$chart_scratch/custom.yaml"
-+grep -q 'image: registry.example/compatible/longhorn-manager:v1.13.0' "$chart_scratch/custom.yaml"
-+manager=("${platform_manager[@]}" --set image.longhorn.manager.tag=v1.13.0-platform.1)
++grep -q 'image: registry.example/compatible/longhorn-manager:v1.13.1' "$chart_scratch/custom.yaml"
++manager=("${platform_manager[@]}" --set image.longhorn.manager.tag=v1.13.1-platform.1)
 +v2+=("${manager[@]}")
 +render "${v2[@]}" >"$chart_scratch/v2.yaml"
-+grep -q 'image: ghcr.io/devantler-tech/platform-longhorn-manager:v1.13.0-platform.1' "$chart_scratch/v2.yaml"
-+pinned_tag="v1.13.0-platform.1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
++grep -q 'image: ghcr.io/devantler-tech/platform-longhorn-manager:v1.13.1-platform.1' "$chart_scratch/v2.yaml"
++pinned_tag="v1.13.1-platform.1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 +render "${v2[@]}" --set-string "image.longhorn.manager.tag=$pinned_tag" >"$chart_scratch/pinned.yaml"
 +grep -Fq "image: ghcr.io/devantler-tech/platform-longhorn-manager:$pinned_tag" "$chart_scratch/pinned.yaml"
 +if [[ "$(grep -c -- '--data-engine-mode' "$chart_scratch/v2.yaml" || true)" != 3 ]]; then

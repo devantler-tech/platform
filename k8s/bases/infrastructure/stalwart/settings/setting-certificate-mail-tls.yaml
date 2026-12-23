@@ -1,0 +1,23 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+# Both properties are paths in the mail server's pod, not contents.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: Certificate
+  name: certificate-mail-tls
+  namespace: private-mail
+spec:
+  forProvider:
+    object: Certificate
+    match:
+      certificate.@type: File
+      certificate.filePath: /etc/stalwart/tls/tls.crt
+    value:
+      privateKey:
+        "@type": File
+        filePath: /etc/stalwart/tls/tls.key
+  managementPolicies:
+    - Observe

@@ -12,6 +12,11 @@ def completed:
 # Velero excludes CSI snapshot objects from the normal resource listing.
 def volume_snapshot: "volumesnapshots.snapshot.storage.k8s.io";
 def volume_snapshot_content: "volumesnapshotcontents.snapshot.storage.k8s.io";
+# The nightly backup leaves these out: their names can be too long for Velero to
+# unpack, and Kubescape computes them again.
+def kubescape_scans:
+  "workloadconfigurationscans.spdx.softwarecomposition.kubescape.io",
+  "workloadconfigurationscansummaries.spdx.softwarecomposition.kubescape.io";
 def only_excludes($approved): ((. // []) - $approved) == [];
 def includes_all: (. // []) | . == [] or . == ["*"];
 
@@ -42,7 +47,7 @@ def full:
   (.spec.includedNamespaceScopedResources | includes_all) and
   (.spec.includedClusterScopedResources | includes_all) and
   (.spec.excludedResources | only_excludes([volume_snapshot, volume_snapshot_content])) and
-  (.spec.excludedNamespaceScopedResources | only_excludes([volume_snapshot])) and
+  (.spec.excludedNamespaceScopedResources | only_excludes([volume_snapshot, kubescape_scans])) and
   (.spec.excludedClusterScopedResources | only_excludes([volume_snapshot_content])) and
   reviewed_volume_policy;
 
