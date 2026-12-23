@@ -32,6 +32,13 @@ spec:
     deschedulingInterval: 30m
     # A standby survives a node drain; only the lease holder may evict pods.
     replicas: 2
+    # VPA scales the limit with the request. The chart sets both to 256Mi, which
+    # would leave a 64Mi limit under a peak of about 83Mi, so keep a 1:4 ratio.
+    resources:
+      requests:
+        memory: 64Mi
+      limits:
+        memory: 256Mi
     leaderElection:
       enabled: true
       resourceLock: leases
