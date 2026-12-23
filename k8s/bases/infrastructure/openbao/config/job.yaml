@@ -318,9 +318,9 @@ spec:
               cpu: 10m
               memory: 32Mi
             limits:
-              # CPU limit for kubescape C-0270; generous so OpenBao init/config
-              # work never throttles.
-              cpu: 200m
+              # CPU limit for kubescape C-0270. One CPU, because
+              # starting `bao` is CPU-bound, and every deploy waits for this Job.
+              cpu: "1"
               memory: 64Mi
           command:
             - /bin/sh
@@ -586,9 +586,9 @@ spec:
               cpu: 10m
               memory: 64Mi
             limits:
-              # CPU limit for kubescape C-0270; generous so the kubectl step
-              # never throttles.
-              cpu: 250m
+              # CPU limit for kubescape C-0270. One CPU, because
+              # starting kubectl is CPU-bound, and every deploy waits for this Job.
+              cpu: "1"
               memory: 256Mi
           command:
             - /bin/sh
@@ -647,9 +647,9 @@ spec:
               cpu: 10m
               memory: 32Mi
             limits:
-              # CPU limit for kubescape C-0270; generous so OpenBao init/config
-              # work never throttles.
-              cpu: 200m
+              # CPU limit for kubescape C-0270. One CPU, because
+              # starting `bao` is CPU-bound, and every deploy waits for this Job.
+              cpu: "1"
               memory: 64Mi
           command:
             - /bin/sh
