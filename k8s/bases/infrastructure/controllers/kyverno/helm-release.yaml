@@ -358,6 +358,11 @@ spec:
       podAnnotations:
         platform.devantler.tech/restart-generation: "3"
     cleanupController:
+      # VPA scales the limit with the request. The controller has peaked at about
+      # 113Mi, so four times the chart's 64Mi request keeps the limit clear of it.
+      resources:
+        limits:
+          memory: 256Mi
       replicas: ${kyverno_cleanup_replicas:=1}
       # Same drain-safe PDB flip as the reportsController above.
       podDisruptionBudget:
