@@ -37,7 +37,7 @@ jobs:
 
       - name: Prepare the disposable runner environment
         env:
-          KSAIL_VERSION: "7.223.1"
+          KSAIL_VERSION: "7.223.6"
           GITHUB_TOKEN: ${{ github.token }}
         run: bash tests/testkube/prepare-runner-environment.sh
 
