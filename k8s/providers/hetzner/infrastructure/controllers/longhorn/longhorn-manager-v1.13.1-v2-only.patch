@@ -631,6 +631,32 @@ index 1f34be33f833bab13522c5c1f98bfbaaf02d7823..cbdffdf3e4e97b503bae7442ac9ef9d6
  
  	logger := logrus.StandardLogger()
  
+diff --git a/controller/backing_image_manager_test.go b/controller/backing_image_manager_test.go
+index 6559c98ca377a9cb2ca5949f604f62993cf3216c..9f2f79a5cc56faa491dc428cf1040749be52191e 100644
+--- a/controller/backing_image_manager_test.go
++++ b/controller/backing_image_manager_test.go
+@@ -47,7 +47,7 @@ func newStartingAtFixture(t *testing.T) *startingAtFixture {
+ 	lh := lhfake.NewSimpleClientset() // nolint: staticcheck
+ 	factories := util.NewInformerFactories(TestNamespace, kube, lh, controller.NoResyncPeriodFunc())
+ 	return &startingAtFixture{
+-		ds:        datastore.NewDataStoreForGlobal(TestNamespace, lh, kube, apiextensionsfake.NewClientset(), factories),
++		ds:        datastore.NewDataStoreForGlobal(TestNamespace, lh, kube, apiextensionsfake.NewClientset(), factories, types.DataEngineModeV1Capable),
+ 		kube:      kube,
+ 		lh:        lh,
+ 		factories: factories,
+diff --git a/controller/backup_controller_test.go b/controller/backup_controller_test.go
+index e65358bb763fab6ef0852c9b4f7ee1a8519b7b1b..a0dea41bd6a23f8356b0d53b5088efaa8d30d409 100644
+--- a/controller/backup_controller_test.go
++++ b/controller/backup_controller_test.go
+@@ -29,7 +29,7 @@ import (
+ 
+ func newTestBackupController(lhClient *lhfake.Clientset, kubeClient *fake.Clientset, extensionsClient *apiextensionsfake.Clientset,
+ 	informerFactories *util.InformerFactories, controllerID string) (*BackupController, error) {
+-	ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories)
++	ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories, types.DataEngineModeV1Capable)
+ 
+ 	logger := logrus.StandardLogger()
+ 	proxyConnCounter := util.NewAtomicCounter()
 diff --git a/controller/backup_target_controller_test.go b/controller/backup_target_controller_test.go
 index b4594efd8f5f8ae0a0d9618908a86f98f322bf24..00805068b8ee1a94a7bb3c96b6a0e5c0e233e589 100644
 --- a/controller/backup_target_controller_test.go
@@ -764,10 +790,10 @@ index 0000000000000000000000000000000000000000..4514d46d899147803a52a927f0bb2409
 +	}
 +}
 diff --git a/controller/engine_controller.go b/controller/engine_controller.go
-index 9e4807586818e7747dc37341e1564b25afe283e4..007423920dc72b9579c4d95ecb81c619ae2758e2 100644
+index 9cbc331b9837e0d4c82c161a2ac1b63f28194488..cb3856f1417c936843140646d98a13b903b83e9c 100644
 --- a/controller/engine_controller.go
 +++ b/controller/engine_controller.go
-@@ -1172,15 +1172,8 @@ func (m *EngineMonitor) refresh(engine *longhorn.Engine) error {
+@@ -1204,15 +1204,8 @@ func (m *EngineMonitor) refresh(engine *longhorn.Engine) error {
  		engine.Status.CurrentSize = volumeInfo.Size
  		engine.Status.IsExpanding = volumeInfo.IsExpanding
  
@@ -785,7 +811,7 @@ index 9e4807586818e7747dc37341e1564b25afe283e4..007423920dc72b9579c4d95ecb81c619
  		}
  
  		// The rebuild failure will be handled by ec.startRebuilding()
-@@ -2276,6 +2269,9 @@ func (ec *EngineController) startRebuilding(e *longhorn.Engine, replicaName, add
+@@ -2514,6 +2507,9 @@ func (ec *EngineController) startRebuilding(e *longhorn.Engine, replicaName, add
  	defer func() {
  		err = errors.Wrapf(err, "failed to start rebuild for %v of %v", replicaName, e.Name)
  	}()
@@ -793,9 +819,9 @@ index 9e4807586818e7747dc37341e1564b25afe283e4..007423920dc72b9579c4d95ecb81c619
 +		return err
 +	}
  
- 	log := ec.logger.WithFields(logrus.Fields{"volume": e.Spec.VolumeName, "engine": e.Name})
+ 	log := ec.logger.WithFields(logrus.Fields{"volume": e.Spec.VolumeName, "engine": e.Name, "replica": replicaName, "address": addr})
  
-@@ -2510,6 +2506,10 @@ func (ec *EngineController) runRebuild(rc *rebuildContext) {
+@@ -2787,6 +2783,10 @@ func (ec *EngineController) runRebuild(rc *rebuildContext, rebuildingEngineName
  	if rc.cleanupProxy != rc.rebuildProxy {
  		defer rc.cleanupProxy.Close()
  	}
@@ -806,7 +832,7 @@ index 9e4807586818e7747dc37341e1564b25afe283e4..007423920dc72b9579c4d95ecb81c619
  
  	if rc.autoCleanup {
  		allowSnapshotPurge, err := ec.snapshotConcurrentLimiter.CanStartSnapshotPurge(rc.cleanupProxy, rc.currentEngine, ec.ds)
-@@ -2535,7 +2535,7 @@ func (ec *EngineController) runRebuild(rc *rebuildContext) {
+@@ -2818,7 +2818,7 @@ func (ec *EngineController) runRebuild(rc *rebuildContext, rebuildingEngineName
  		// TODO: Before calling ReplicaAdd for the v2 frontend path, fetch the
  		// latest size/currentSize from currentEngine and pass them through once
  		// the proxy API consumes those fields for EngineFrontend-based rebuild.
@@ -815,7 +841,7 @@ index 9e4807586818e7747dc37341e1564b25afe283e4..007423920dc72b9579c4d95ecb81c619
  		switch {
  		case replicaAddErr == nil:
  			// ok
-@@ -2556,12 +2556,12 @@ func (ec *EngineController) runRebuild(rc *rebuildContext) {
+@@ -2839,12 +2839,12 @@ func (ec *EngineController) runRebuild(rc *rebuildContext, rebuildingEngineName
  			if rc.engine.Spec.NodeID != "" {
  				ec.eventRecorder.Eventf(rc.engine, corev1.EventTypeNormal, constant.EventReasonRebuilding,
  					"Start rebuilding replica %v with Address %v for restore engine %v and volume %v", rc.replicaName, rc.addr, rc.engine.Name, rc.engine.Spec.VolumeName)
@@ -830,7 +856,7 @@ index 9e4807586818e7747dc37341e1564b25afe283e4..007423920dc72b9579c4d95ecb81c619
  		}
  	}
  
-@@ -2869,6 +2869,9 @@ func (ec *EngineController) Upgrade(e *longhorn.Engine, log *logrus.Entry) (err
+@@ -3170,6 +3170,9 @@ func (ec *EngineController) Upgrade(e *longhorn.Engine, log *logrus.Entry) (err
  }
  
  func (ec *EngineController) UpgradeEngineInstance(e *longhorn.Engine, log *logrus.Entry) error {
@@ -840,6 +866,28 @@ index 9e4807586818e7747dc37341e1564b25afe283e4..007423920dc72b9579c4d95ecb81c619
  	frontend := e.Spec.Frontend
  	if e.Spec.DisableFrontend {
  		frontend = longhorn.VolumeFrontendEmpty
+diff --git a/controller/engine_controller_test.go b/controller/engine_controller_test.go
+index 703e6b6bf649be258441f9bb980f6d0b78b1744a..c8788eea9f8ee085882478df56a8a4cdb448e54a 100644
+--- a/controller/engine_controller_test.go
++++ b/controller/engine_controller_test.go
+@@ -703,7 +703,7 @@ func TestHandleRebuildFailure(t *testing.T) {
+ 			ec := &EngineController{
+ 				baseController: newBaseController("longhorn-engine", logrus.New()),
+ 				controllerID:   TestNode1,
+-				ds:             datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories),
++				ds:             datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories, types.DataEngineModeV1Capable),
+ 				eventRecorder:  record.NewFakeRecorder(100),
+ 				backoff:        flowcontrol.NewBackOff(time.Second*10, time.Minute*5),
+ 			}
+@@ -804,7 +804,7 @@ func TestSyncSnapshotCRs(t *testing.T) {
+ 			logger.Out = io.Discard
+ 			ec := &EngineController{
+ 				baseController: newBaseController("longhorn-engine", logger),
+-				ds:             datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories),
++				ds:             datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories, types.DataEngineModeV1Capable),
+ 			}
+ 
+ 			volume := &longhorn.Volume{ObjectMeta: metav1.ObjectMeta{Name: TestVolumeName, Namespace: TestNamespace}}
 diff --git a/controller/engine_frontend_capability.go b/controller/engine_frontend_capability.go
 new file mode 100644
 index 0000000000000000000000000000000000000000..a1b488a04d1f94570e573b3ecf16142faddd6ec9
@@ -947,10 +995,10 @@ index 0000000000000000000000000000000000000000..f980bf6eca35e4edc7c688fdf15d71cf
 +	}
 +}
 diff --git a/controller/engine_frontend_controller_test.go b/controller/engine_frontend_controller_test.go
-index 2f70c8f2f4dac39cdeed87ac57e72550e5650246..e08edad639e3de319b6d260bd6fababc753ffd9b 100644
+index 6ce359dad0361fe302e8786b6027a2a3e74eca53..2e9e171ca55e4026482eba9fabac22e59366ddd3 100644
 --- a/controller/engine_frontend_controller_test.go
 +++ b/controller/engine_frontend_controller_test.go
-@@ -372,7 +372,7 @@ func newTestEngineFrontendController(
+@@ -386,7 +386,7 @@ func newTestEngineFrontendController(
  	informerFactories *util.InformerFactories,
  	controllerID string,
  ) (*EngineFrontendController, error) {
@@ -960,7 +1008,7 @@ index 2f70c8f2f4dac39cdeed87ac57e72550e5650246..e08edad639e3de319b6d260bd6fababc
  	efc, err := NewEngineFrontendController(
  		logrus.StandardLogger(),
 diff --git a/controller/engine_image_controller_test.go b/controller/engine_image_controller_test.go
-index fc0f83be15223ad1c69f0a6f67683ce8dfca0822..acd332263789058794f811677a60599f187b1907 100644
+index f9cbfd276a9e5fdd05ed9c9e479ddc973b5edd40..246ddcc1704135d68062d3ff1d42f3b5e971b673 100644
 --- a/controller/engine_image_controller_test.go
 +++ b/controller/engine_image_controller_test.go
 @@ -55,7 +55,7 @@ func newTestEngineImageController(lhClient *lhfake.Clientset, kubeClient *fake.C
@@ -1118,10 +1166,10 @@ index 0000000000000000000000000000000000000000..8969a3f5dfcbef34e336340888f0638f
 +	}
 +}
 diff --git a/controller/instance_handler.go b/controller/instance_handler.go
-index 7a5727e07759022d0cde8234953fcdb9b2bb86f6..34763639e007a5a6378c31ad28acb826ffb09465 100644
+index 59edd1f05fb4417da74feb20c5974f4cb1aebe83..75052cd5d566a68ba0f297b8847d979b89ea0cf5 100644
 --- a/controller/instance_handler.go
 +++ b/controller/instance_handler.go
-@@ -584,6 +584,12 @@ func (h *InstanceHandler) createInstance(instanceName string, dataEngine longhor
+@@ -620,6 +620,12 @@ func (h *InstanceHandler) createInstance(instanceName string, dataEngine longhor
  	if !types.ErrorIsNotFound(err) && !isStoppedV2Engine {
  		return errors.Wrapf(err, "Failed to get instance process %v", instanceName)
  	}
@@ -1135,7 +1183,7 @@ index 7a5727e07759022d0cde8234953fcdb9b2bb86f6..34763639e007a5a6378c31ad28acb826
  	logrus.Infof("Creating instance %v", instanceName)
  	if _, err := h.instanceManagerHandler.CreateInstance(obj); err != nil {
 diff --git a/controller/instance_handler_test.go b/controller/instance_handler_test.go
-index ff9986adf99c37c25bec42359ffa3c69f7345129..08ef907139cd51117119d084e524c4d8c6cc9b2f 100644
+index b62bc76da351a6b2458eec6ec030ceb2572a20ce..209a62a3128ad42be449d2f46b367e291e8c2ee1 100644
 --- a/controller/instance_handler_test.go
 +++ b/controller/instance_handler_test.go
 @@ -666,7 +666,7 @@ func (s *TestSuite) TestReconcileInstanceState(c *C) {
@@ -1147,7 +1195,7 @@ index ff9986adf99c37c25bec42359ffa3c69f7345129..08ef907139cd51117119d084e524c4d8
  	fakeRecorder := record.NewFakeRecorder(100)
  	return NewInstanceHandler(ds, &MockInstanceManagerHandler{}, fakeRecorder)
  }
-@@ -710,6 +710,7 @@ func (s *TestSuite) TestReconcileInstanceStateClearsStaleV2InstanceManager(c *C)
+@@ -809,6 +809,7 @@ func (s *TestSuite) TestReconcileInstanceStateKeepsInstanceCreationFailureTransi
  func (s *TestSuite) TestCreateInstanceRecordsFailedStartingEvent(c *C) {
  	fakeRecorder := record.NewFakeRecorder(5)
  	h := &InstanceHandler{
@@ -1155,7 +1203,7 @@ index ff9986adf99c37c25bec42359ffa3c69f7345129..08ef907139cd51117119d084e524c4d8
  		instanceManagerHandler: &failingCreateInstanceManagerHandler{
  			createErr: fmt.Errorf("engine frontend create failed"),
  		},
-@@ -861,6 +862,7 @@ func (s *TestSuite) TestCreateInstanceReapsStaleStoppedV1Record(c *C) {
+@@ -960,6 +961,7 @@ func (s *TestSuite) TestCreateInstanceReapsStaleStoppedV1Record(c *C) {
  			getErr:      tc.getErr,
  		}
  		h := &InstanceHandler{
@@ -1163,7 +1211,7 @@ index ff9986adf99c37c25bec42359ffa3c69f7345129..08ef907139cd51117119d084e524c4d8
  			instanceManagerHandler: stub,
  			eventRecorder:          record.NewFakeRecorder(10),
  		}
-@@ -929,6 +931,7 @@ func (s *TestSuite) TestCreateInstanceRecoversFromStaleStoppedV1Record(c *C) {
+@@ -1028,6 +1030,7 @@ func (s *TestSuite) TestCreateInstanceRecoversFromStaleStoppedV1Record(c *C) {
  		instance: &longhorn.InstanceProcess{Status: longhorn.InstanceProcessStatus{State: longhorn.InstanceStateStopped}},
  	}
  	h := &InstanceHandler{
@@ -1172,10 +1220,10 @@ index ff9986adf99c37c25bec42359ffa3c69f7345129..08ef907139cd51117119d084e524c4d8
  		eventRecorder:          record.NewFakeRecorder(10),
  	}
 diff --git a/controller/instance_manager_controller.go b/controller/instance_manager_controller.go
-index 86ac3ad3a172c2ee9a65764961b114eaa91702f4..8efb876d3625ff7f4c10ed597182a5a593489c9b 100644
+index 8aa279ed2367116a0423e3df4f1c9f58d8053ac2..fe5a9040e57656997ea42b2f27ece65c87b13e4f 100644
 --- a/controller/instance_manager_controller.go
 +++ b/controller/instance_manager_controller.go
-@@ -1918,6 +1918,9 @@ func (imc *InstanceManagerController) cleanupInstanceManagerPod(imName string) e
+@@ -1920,6 +1920,9 @@ func (imc *InstanceManagerController) cleanupInstanceManagerPod(imName string) e
  }
  
  func (imc *InstanceManagerController) createInstanceManagerPod(im *longhorn.InstanceManager) error {
@@ -1186,7 +1234,7 @@ index 86ac3ad3a172c2ee9a65764961b114eaa91702f4..8efb876d3625ff7f4c10ed597182a5a5
  
  	tolerations, err := imc.ds.GetSettingTaintToleration()
 diff --git a/controller/instance_manager_controller_test.go b/controller/instance_manager_controller_test.go
-index 9b5344086cb6003aa5a4df9e1035c77c20aeef07..076253f550e1fd7853d3018127e7ed0b44b969ae 100644
+index 960e5a64c06f627a49c7891824628b48ab54c121..5eae01aeb5b85425679b8df5d9579dc501c837e6 100644
 --- a/controller/instance_manager_controller_test.go
 +++ b/controller/instance_manager_controller_test.go
 @@ -182,7 +182,7 @@ func fakeInstanceManagerVersionUpdater(im *longhorn.InstanceManager) error {
@@ -1199,10 +1247,10 @@ index 9b5344086cb6003aa5a4df9e1035c77c20aeef07..076253f550e1fd7853d3018127e7ed0b
  	logger := logrus.StandardLogger()
  
 diff --git a/controller/instance_manager_live_upgrade_test.go b/controller/instance_manager_live_upgrade_test.go
-index e2bf9fcaa833419230bd43bd6814114191d6e42b..d46b09f2a330cdc21d25b2fdbefb81c2d151c756 100644
+index 6847c4527119eeafabbd9379495a70259d37a9f6..5c3cfe9d849c4b0cad1991e5b7191afc0c5afac1 100644
 --- a/controller/instance_manager_live_upgrade_test.go
 +++ b/controller/instance_manager_live_upgrade_test.go
-@@ -47,7 +47,7 @@ func newInstanceManagerUpgrade(name, nodeID, targetImage string, state longhorn.
+@@ -57,7 +57,7 @@ func newInstanceManagerUpgrade(name, nodeID, targetImage string, state longhorn.
  
  func newTestInstanceManagerUpgradeController(lhClient *lhfake.Clientset, kubeClient *fake.Clientset, extensionsClient *apiextensionsfake.Clientset,
  	informerFactories *util.InformerFactories, controllerID string) (*InstanceManagerUpgradeController, error) {
@@ -1211,7 +1259,7 @@ index e2bf9fcaa833419230bd43bd6814114191d6e42b..d46b09f2a330cdc21d25b2fdbefb81c2
  
  	imuc, err := NewInstanceManagerUpgradeController(logrus.StandardLogger(), ds, scheme.Scheme, kubeClient, TestNamespace, controllerID, util.NewAtomicCounter())
  	if err != nil {
-@@ -63,7 +63,7 @@ func newTestInstanceManagerUpgradeController(lhClient *lhfake.Clientset, kubeCli
+@@ -73,7 +73,7 @@ func newTestInstanceManagerUpgradeController(lhClient *lhfake.Clientset, kubeCli
  
  func newTestInstanceManagerUpgradeControlController(lhClient *lhfake.Clientset, kubeClient *fake.Clientset, extensionsClient *apiextensionsfake.Clientset,
  	informerFactories *util.InformerFactories, controllerID string) (*InstanceManagerUpgradeControlController, error) {
@@ -1220,7 +1268,7 @@ index e2bf9fcaa833419230bd43bd6814114191d6e42b..d46b09f2a330cdc21d25b2fdbefb81c2
  
  	imuc, err := NewInstanceManagerUpgradeControlController(logrus.StandardLogger(), ds, scheme.Scheme, kubeClient, TestNamespace, controllerID)
  	if err != nil {
-@@ -86,7 +86,7 @@ func (s *TestSuite) TestGetNodeV2InstanceManager(c *C) {
+@@ -96,7 +96,7 @@ func (s *TestSuite) TestGetNodeV2InstanceManager(c *C) {
  
  	imIndexer := informerFactories.LhInformerFactory.Longhorn().V1beta2().InstanceManagers().Informer().GetIndexer()
  	pIndexer := informerFactories.KubeInformerFactory.Core().V1().Pods().Informer().GetIndexer()
@@ -1229,7 +1277,7 @@ index e2bf9fcaa833419230bd43bd6814114191d6e42b..d46b09f2a330cdc21d25b2fdbefb81c2
  
  	nodeIM := newInstanceManager("im-node", longhorn.InstanceManagerStateRunning, TestNode1, TestNode1, TestIP1, nil, nil, nil, longhorn.DataEngineTypeV2, TestInstanceManagerImage, false)
  	otherNodeIM := newInstanceManager("im-other-node", longhorn.InstanceManagerStateRunning, TestNode2, TestNode2, TestIP2, nil, nil, nil, longhorn.DataEngineTypeV2, TestInstanceManagerImage, false)
-@@ -161,7 +161,7 @@ func (s *TestSuite) TestGetNodeV2InstanceManagerPrefersRunningSourceIM(c *C) {
+@@ -171,7 +171,7 @@ func (s *TestSuite) TestGetNodeV2InstanceManagerPrefersRunningSourceIM(c *C) {
  	informerFactories := util.NewInformerFactories(TestNamespace, kubeClient, lhClient, 30*time.Second)
  
  	pIndexer := informerFactories.KubeInformerFactory.Core().V1().Pods().Informer().GetIndexer()
@@ -1239,7 +1287,7 @@ index e2bf9fcaa833419230bd43bd6814114191d6e42b..d46b09f2a330cdc21d25b2fdbefb81c2
  	sourceIM := newInstanceManager("im-source", longhorn.InstanceManagerStateRunning, TestNode1, TestNode1, TestIP1, nil, nil, nil, longhorn.DataEngineTypeV2, TestInstanceManagerImage, false)
  	newDefaultIM := newInstanceManager("im-new-default", longhorn.InstanceManagerStateUpgrading, TestNode1, TestNode1, "", nil, nil, nil, longhorn.DataEngineTypeV2, TestExtraInstanceManagerImage, false)
 diff --git a/controller/kubernetes_pod_controller_test.go b/controller/kubernetes_pod_controller_test.go
-index 4cd170dcf9f5af532d1156d7ee34ffa2632e4157..497f5e9497984b34347bb69a33fbef2d09f7718d 100644
+index 976d40491ee32c920573a858e13fefa2c2e9b6bf..873d28de782021e0d825a9b18f9a736d1256e97b 100644
 --- a/controller/kubernetes_pod_controller_test.go
 +++ b/controller/kubernetes_pod_controller_test.go
 @@ -36,7 +36,7 @@ import (
@@ -1265,18 +1313,10 @@ index 66eff4a9cb04f9487bf6539b298c848c863ecaca..d186015b4de2f8c26a156d0a9fc09531
  	logger := logrus.StandardLogger()
  	kc, err := NewKubernetesPVController(logger, ds, scheme.Scheme, kubeClient)
 diff --git a/controller/monitor/disk_monitor_test.go b/controller/monitor/disk_monitor_test.go
-index b56ab5229b543cab78335b97cb0b7b5eb2ec579d..f54355d43402bf0d11593dc4f47c15f1da8ed0e2 100644
+index e05f3d453cb29c43c8a86ef820ea26864f1c560a..086dea9d9cb9f730d8287ef6bf2456a0ef02fdba 100644
 --- a/controller/monitor/disk_monitor_test.go
 +++ b/controller/monitor/disk_monitor_test.go
-@@ -15,6 +15,7 @@ import (
- 	spdkdisk "github.com/longhorn/longhorn-spdk-engine/pkg/spdk"
- 
- 	"github.com/longhorn/longhorn-manager/datastore"
-+	"github.com/longhorn/longhorn-manager/types"
- 	"github.com/longhorn/longhorn-manager/util"
- 
- 	longhorn "github.com/longhorn/longhorn-manager/k8s/pkg/apis/longhorn/v1beta2"
-@@ -53,7 +54,7 @@ func newTestDiskMonitor(t *testing.T, getDiskConfig GetDiskConfigHandler, genera
+@@ -58,7 +58,7 @@ func newTestDiskMonitor(t *testing.T, getDiskConfig GetDiskConfigHandler, genera
  	lhClient := lhfake.NewSimpleClientset() // nolint: staticcheck
  	extensionsClient := apiextensionsfake.NewSimpleClientset()
  	informerFactories := util.NewInformerFactories(testNamespace, kubeClient, lhClient, 0)
@@ -1285,6 +1325,27 @@ index b56ab5229b543cab78335b97cb0b7b5eb2ec579d..f54355d43402bf0d11593dc4f47c15f1
  
  	m, err := NewFakeDiskMonitor(logrus.StandardLogger(), ds, testNodeName, func(string) {})
  	require.NoError(t, err)
+diff --git a/controller/monitor/disk_utils_test.go b/controller/monitor/disk_utils_test.go
+index e8f84363fced7ec9ecb87456f49b38cfedd38b7c..6a8ca5700e981bceef6801f6c98dad6d51403a4e 100644
+--- a/controller/monitor/disk_utils_test.go
++++ b/controller/monitor/disk_utils_test.go
+@@ -15,6 +15,7 @@ import (
+ 	lhns "github.com/longhorn/go-common-libs/ns"
+ 
+ 	"github.com/longhorn/longhorn-manager/datastore"
++	"github.com/longhorn/longhorn-manager/types"
+ 	"github.com/longhorn/longhorn-manager/util"
+ 
+ 	lhfake "github.com/longhorn/longhorn-manager/k8s/pkg/client/clientset/versioned/fake"
+@@ -55,7 +56,7 @@ func TestGenerateFilesystemTypeDiskConfigKeepsReplicas(t *testing.T) {
+ 	kubeClient := kubefake.NewSimpleClientset()
+ 	lhClient := lhfake.NewSimpleClientset() // nolint: staticcheck
+ 	informerFactories := util.NewInformerFactories(testNamespace, kubeClient, lhClient, 0)
+-	ds := datastore.NewDataStoreForGlobal(testNamespace, lhClient, kubeClient, apiextensionsfake.NewSimpleClientset(), informerFactories)
++	ds := datastore.NewDataStoreForGlobal(testNamespace, lhClient, kubeClient, apiextensionsfake.NewSimpleClientset(), informerFactories, types.DataEngineModeV1Capable)
+ 
+ 	diskPath := t.TempDir()
+ 	replicaData := filepath.Join(diskPath, util.ReplicaDirectory, "vol-1-6b63f803", "volume-head-000.img")
 diff --git a/controller/monitor/environment_check_monitor.go b/controller/monitor/environment_check_monitor.go
 index 328abd12fe9de49e1105694b3c4ace76aba1750c..fa09ab3279c943bbeb4057aecfd0939a4eb19140 100644
 --- a/controller/monitor/environment_check_monitor.go
@@ -1600,7 +1661,7 @@ index 0000000000000000000000000000000000000000..ae2db59bcf9e6056dfc549778a983e3a
 +	}
 +}
 diff --git a/controller/node_controller.go b/controller/node_controller.go
-index e07a79a569a8d2d33e02d80f5b0df4377833faa4..bf9a86e3e505cd688457d2f6d226927506e8d522 100644
+index 929cc7a5b218de580b61e59334d18ef8cb689fec..7b90f0084ce2bbe37fd0faba8f53cd6f8cc4013c 100644
 --- a/controller/node_controller.go
 +++ b/controller/node_controller.go
 @@ -1084,7 +1084,11 @@ func (nc *NodeController) getImTypeDataEngines(node *longhorn.Node) map[longhorn
@@ -1627,10 +1688,10 @@ index e07a79a569a8d2d33e02d80f5b0df4377833faa4..bf9a86e3e505cd688457d2f6d2269275
  		ObjectMeta: metav1.ObjectMeta{
  			Name: imName,
 diff --git a/controller/node_controller_test.go b/controller/node_controller_test.go
-index 4c5cc4872c24e90afb89a406e35c2fc66359f8cc..680dfcdcc5b7b360b5d572218ba34d53d2a94ae2 100644
+index a073226e21eab3497b17410cd4d7072708d48458..5a8b9102388cb15bb1831b040dd3c31d75f0df2e 100644
 --- a/controller/node_controller_test.go
 +++ b/controller/node_controller_test.go
-@@ -2606,7 +2606,7 @@ func (s *NodeControllerSuite) initTest(c *C, fixture *NodeControllerFixture) {
+@@ -2611,7 +2611,7 @@ func (s *NodeControllerSuite) initTest(c *C, fixture *NodeControllerFixture) {
  
  func newTestNodeController(lhClient *lhfake.Clientset, kubeClient *fake.Clientset, extensionsClient *apiextensionsfake.Clientset,
  	informerFactories *util.InformerFactories, eventRecorder *record.FakeRecorder, controllerID string) (*NodeController, error) {
@@ -1695,8 +1756,30 @@ index 412de61743c3e52198b7e8765152bba88ba97151..16c0738646b77518bcba11cb58305ece
  
  	logger := logrus.StandardLogger()
  	c, err := NewShardGroupController(logger, ds, scheme.Scheme, kubeClient, controllerID, TestNamespace)
+diff --git a/controller/share_manager_controller_test.go b/controller/share_manager_controller_test.go
+index acb6a9e2af278958b1295bdf70d0221f35fa0c75..c5d1a507a0e74e8d4e3ab62f2493dee9865468fb 100644
+--- a/controller/share_manager_controller_test.go
++++ b/controller/share_manager_controller_test.go
+@@ -253,7 +253,7 @@ func (s *TestSuite) TestSyncShareManagerVolumePodRecreateBackoff(c *C) {
+ 		extensionsClient := apiextensionsfake.NewSimpleClientset() // nolint: staticcheck
+ 		informerFactories := util.NewInformerFactories(TestNamespace, kubeClient, lhClient, 0)
+ 		lhInformers := informerFactories.LhInformerFactory.Longhorn().V1beta2()
+-		ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories)
++		ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories, types.DataEngineModeV1Capable)
+ 
+ 		smc, err := NewShareManagerController(logrus.StandardLogger(), ds, scheme.Scheme, kubeClient, TestNamespace, TestOwnerID1, "")
+ 		c.Assert(err, IsNil)
+@@ -302,7 +302,7 @@ func (s *TestSuite) TestEnqueueShareManagerForVolumeAttachment(c *C) {
+ 	lhClient := lhfake.NewSimpleClientset()                    // nolint: staticcheck
+ 	extensionsClient := apiextensionsfake.NewSimpleClientset() // nolint: staticcheck
+ 	informerFactories := util.NewInformerFactories(TestNamespace, kubeClient, lhClient, 0)
+-	ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories)
++	ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories, types.DataEngineModeV1Capable)
+ 
+ 	smc, err := NewShareManagerController(logrus.StandardLogger(), ds, scheme.Scheme, kubeClient, TestNamespace, TestOwnerID1, "")
+ 	c.Assert(err, IsNil)
 diff --git a/controller/snapshot_controller_test.go b/controller/snapshot_controller_test.go
-index 5d6bb0cb21c55b5a6b9d193ad5deaa6824b5fe40..12335e00e52e997bf7e0325f18ec3641cd6ffe25 100644
+index 2b28a377829a11bf29ba294912bde7c07e1dd371..e64aab4e04b69bbf2ff37d11175e3319dd648585 100644
 --- a/controller/snapshot_controller_test.go
 +++ b/controller/snapshot_controller_test.go
 @@ -67,7 +67,7 @@ func newSnapshotControllerFixture(c *C) *snapshotControllerFixture {
@@ -1735,10 +1818,10 @@ index 5a319dce5fc093dc0414d11a5dd7d548e2c8f1f0..438dd8b1b24f7a00b5acd79c161d4980
  	logger := logrus.StandardLogger()
  	logrus.SetLevel(logrus.DebugLevel)
 diff --git a/controller/system_backup_controller_test.go b/controller/system_backup_controller_test.go
-index 3e3fb04f0dba7bee36d6334ae82a50a228b9fbba..dbf029455d0a2bfe1a5dfe5d9e5865fb9393cbbb 100644
+index 899b5bc319dcacb49f6bc790f62084249a378276..9143d5440d2c9c0f710021f50bd3f569d00ccf3f 100644
 --- a/controller/system_backup_controller_test.go
 +++ b/controller/system_backup_controller_test.go
-@@ -430,7 +430,7 @@ func (s *TestSuite) TestReconcileSystemBackup(c *C) {
+@@ -862,7 +862,7 @@ func (s *TestSuite) TestReconcileSystemBackup(c *C) {
  
  func newFakeSystemBackupController(lhClient *lhfake.Clientset, kubeClient *fake.Clientset, extensionsClient *apiextensionsfake.Clientset,
  	informerFactories *util.InformerFactories, controllerID string) (*SystemBackupController, error) {
@@ -2169,7 +2252,7 @@ index db74e845a5933e2f838787eb95965fc129bc1aac..dbb15f36a818718400a4020de8316155
  	job := &batchv1.Job{
  		ObjectMeta: metav1.ObjectMeta{
 diff --git a/controller/system_restore_controller_test.go b/controller/system_restore_controller_test.go
-index 531eed46d5a1dec502d3754240845e3bbacb3038..9502b48eeb360bf7978b830250fc443dd1cb1778 100644
+index f02d472de148abdc8d759ac5acc62ecb2479c0d4..3de67dfac49afea066ecb5097f6311c49a4ca0f8 100644
 --- a/controller/system_restore_controller_test.go
 +++ b/controller/system_restore_controller_test.go
 @@ -182,7 +182,7 @@ func (s *TestSuite) TestReconcileSystemRestore(c *C) {
@@ -3218,10 +3301,10 @@ index ddff8dbb800fada19a8371fdf3b734a7403b6cfe..de80de814a5fbcc13459fb25def114c0
  		if tc.expectState != longhorn.SystemRestoreStateCompleted && tc.expectState != longhorn.SystemRestoreStateError {
  			doneChs = append(doneChs, doneCh)
 diff --git a/controller/volume_attachment_controller_test.go b/controller/volume_attachment_controller_test.go
-index 60e41345b8ee1ffafbc49e6748de973426c2c24b..c46c8506f6a93e4d95dfd7828f8a4a5b937614da 100644
+index 6fc234faf76ec56640dc4237cf05dd88e04ecb69..2f2e749927101a17a092e28d4c3492820983417e 100644
 --- a/controller/volume_attachment_controller_test.go
 +++ b/controller/volume_attachment_controller_test.go
-@@ -430,7 +430,7 @@ func (s *TestSuite) TestIsVolumeAvailableOnNodeV2RequiresReadyEngineFrontend(c *
+@@ -431,7 +431,7 @@ func (s *TestSuite) TestIsVolumeAvailableOnNodeV2RequiresReadyEngineFrontend(c *
  
  	informerFactories := util.NewInformerFactories(TestNamespace, kubeClient, lhClient, 0)
  
@@ -3230,7 +3313,7 @@ index 60e41345b8ee1ffafbc49e6748de973426c2c24b..c46c8506f6a93e4d95dfd7828f8a4a5b
  	logger := logrus.StandardLogger()
  
  	volumeIndexer := informerFactories.LhInformerFactory.Longhorn().V1beta2().Volumes().Informer().GetIndexer()
-@@ -509,7 +509,7 @@ func (s *TestSuite) runVolumeAttachmentTestCase(c *C, tc *volumeAttachmentTestCa
+@@ -510,7 +510,7 @@ func (s *TestSuite) runVolumeAttachmentTestCase(c *C, tc *volumeAttachmentTestCa
  
  	informerFactories := util.NewInformerFactories(TestNamespace, kubeClient, lhClient, 0)
  
@@ -3239,11 +3322,24 @@ index 60e41345b8ee1ffafbc49e6748de973426c2c24b..c46c8506f6a93e4d95dfd7828f8a4a5b
  	logger := logrus.StandardLogger()
  
  	volumeIndexer := informerFactories.LhInformerFactory.Longhorn().V1beta2().Volumes().Informer().GetIndexer()
+diff --git a/controller/volume_clone_controller_test.go b/controller/volume_clone_controller_test.go
+index 4ac7a2b50353d59c7d4f56137918ea7e5f394fe8..4a4fcf577133904a1a578e9dda658a5f86231b0e 100644
+--- a/controller/volume_clone_controller_test.go
++++ b/controller/volume_clone_controller_test.go
+@@ -98,7 +98,7 @@ func newTestCloneVolumes(c *C, tc cloneRetryTestCase) (src, dst *longhorn.Volume
+ 
+ func newTestVolumeCloneController(lhClient *lhfake.Clientset, kubeClient *fake.Clientset, extensionsClient *apiextensionsfake.Clientset,
+ 	informerFactories *util.InformerFactories, controllerID string) (*VolumeCloneController, error) {
+-	ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories)
++	ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories, types.DataEngineModeV1Capable)
+ 
+ 	vcc, err := NewVolumeCloneController(logrus.StandardLogger(), ds, scheme.Scheme, kubeClient, controllerID, TestNamespace)
+ 	if err != nil {
 diff --git a/controller/volume_controller_test.go b/controller/volume_controller_test.go
-index a9d72c19dc293d273e672c14cf98a1875fe78ab7..0baa90fabafdf79dc2846653f3523a76fd01bc83 100644
+index 0d711ad591fadfc312c8d80b37cf5537156e00bc..9814db319c54ceaf19d9644991aab325287fe6f1 100644
 --- a/controller/volume_controller_test.go
 +++ b/controller/volume_controller_test.go
-@@ -58,7 +58,7 @@ func initSettingsNameValue(name, value string) *longhorn.Setting {
+@@ -59,7 +59,7 @@ func initSettingsNameValue(name, value string) *longhorn.Setting {
  
  func newTestVolumeController(lhClient *lhfake.Clientset, kubeClient *fake.Clientset, extensionsClient *apiextensionsfake.Clientset,
  	informerFactories *util.InformerFactories, controllerID string) (*VolumeController, error) {
@@ -3252,7 +3348,43 @@ index a9d72c19dc293d273e672c14cf98a1875fe78ab7..0baa90fabafdf79dc2846653f3523a76
  
  	proxyConnCounter := util.NewAtomicCounter()
  
-@@ -2939,7 +2939,7 @@ func (s *TestSuite) TestCleanupAutoBalancedReplicasSkipsUnstableNodeIfItWorsensB
+@@ -3107,7 +3107,7 @@ func (s *TestSuite) TestCleanupAutoBalancedReplicasSkipsUnstableNodeIfItWorsensB
+ 		c.Assert(informerFactories.KubeInformerFactory.Core().V1().Nodes().Informer().GetIndexer().Add(node), IsNil)
+ 	}
+ 
+-	ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories)
++	ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories, types.DataEngineModeV1Capable)
+ 	vc := &VolumeController{
+ 		baseController: newBaseController("test-volume", logrus.StandardLogger()),
+ 		ds:             ds,
+@@ -3183,7 +3183,7 @@ func (s *TestSuite) TestCleanupReplicaInNotReadyEnvSkipsReplicaWithoutInstanceMa
+ 	}
+ 	c.Assert(informerFactories.LhInformerFactory.Longhorn().V1beta2().InstanceManagers().Informer().GetIndexer().Add(im), IsNil)
+ 
+-	ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories)
++	ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories, types.DataEngineModeV1Capable)
+ 	vc := &VolumeController{
+ 		baseController: newBaseController("test-volume", logrus.StandardLogger()),
+ 		ds:             ds,
+@@ -4364,7 +4364,7 @@ func (s *TestSuite) TestReplicaAutoBalanceWithUnavailableManager(c *C) {
+ 		}
+ 		c.Assert(informerFactories.LhInformerFactory.Longhorn().V1beta2().EngineImages().Informer().GetIndexer().Add(engineImage), IsNil)
+ 
+-		ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories)
++		ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories, types.DataEngineModeV1Capable)
+ 		queue := &delayRecordingQueue{
+ 			TypedRateLimitingInterface: workqueue.NewTypedRateLimitingQueue[any](workqueue.DefaultTypedControllerRateLimiter[any]()),
+ 			delayed:                    map[any]time.Duration{},
+@@ -4654,7 +4654,7 @@ func (s *TestSuite) TestReplicaAutoBalanceBestEffortZone(c *C) {
+ 			c.Assert(informerFactories.LhInformerFactory.Longhorn().V1beta2().Settings().Informer().GetIndexer().Add(setting), IsNil)
+ 		}
+ 
+-		ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories)
++		ds := datastore.NewDataStoreForGlobal(TestNamespace, lhClient, kubeClient, extensionsClient, informerFactories, types.DataEngineModeV1Capable)
+ 		vc := &VolumeController{
+ 			baseController: newBaseController("test-volume", logrus.StandardLogger()),
+ 			ds:             ds,
+@@ -4772,7 +4772,7 @@ func (s *TestSuite) TestCleanupAutoBalancedReplicasWithUnavailableManager(c *C)
  		c.Assert(informerFactories.KubeInformerFactory.Core().V1().Nodes().Informer().GetIndexer().Add(node), IsNil)
  	}
  
@@ -4900,10 +5032,10 @@ index 36a6996c42028229e8ffb80339c3277ecda30522..da9a1c4e939fe44326b84aa23613f781
  	stopCh := make(chan struct{})
  	defer close(stopCh)
 diff --git a/datastore/longhorn.go b/datastore/longhorn.go
-index 4f3a96efe03b9069e0f93389e5c00ed4570abaf7..942fa87f5b78f5fb941cb0635ebaeb37f9660951 100644
+index 57a91e6228ea8c0410dbe3fdc8152446a9df8dc0..a983f90309fbda3025de9584b28601d058134578 100644
 --- a/datastore/longhorn.go
 +++ b/datastore/longhorn.go
-@@ -60,6 +60,16 @@ func (s *DataStore) UpdateCustomizedSettings(defaultImages map[types.SettingName
+@@ -61,6 +61,16 @@ func (s *DataStore) UpdateCustomizedSettings(defaultImages map[types.SettingName
  	if err != nil {
  		return err
  	}
@@ -4920,7 +5052,7 @@ index 4f3a96efe03b9069e0f93389e5c00ed4570abaf7..942fa87f5b78f5fb941cb0635ebaeb37
  
  	customizedDefaultSettings, err := types.GetCustomizedDefaultSettings(defaultSettingCM)
  	if err != nil {
-@@ -105,6 +115,9 @@ func (s *DataStore) UpdateCustomizedSettings(defaultImages map[types.SettingName
+@@ -106,6 +116,9 @@ func (s *DataStore) UpdateCustomizedSettings(defaultImages map[types.SettingName
  
  func (s *DataStore) createNonExistingSettingCRsWithDefaultSetting(configMapResourceVersion string) error {
  	for _, sName := range types.SettingNameList {
@@ -4930,7 +5062,7 @@ index 4f3a96efe03b9069e0f93389e5c00ed4570abaf7..942fa87f5b78f5fb941cb0635ebaeb37
  		if _, err := s.GetSettingExactRO(sName); err != nil && apierrors.IsNotFound(err) {
  			definition, ok := types.GetSettingDefinition(sName)
  			if !ok {
-@@ -132,6 +145,9 @@ func (s *DataStore) filterCustomizedDefaultSettings(customizedDefaultSettings ma
+@@ -133,6 +146,9 @@ func (s *DataStore) filterCustomizedDefaultSettings(customizedDefaultSettings ma
  	availableCustomizedDefaultSettings := make(map[string]string)
  
  	for name, value := range customizedDefaultSettings {
@@ -4940,7 +5072,7 @@ index 4f3a96efe03b9069e0f93389e5c00ed4570abaf7..942fa87f5b78f5fb941cb0635ebaeb37
  		if !s.shouldApplyCustomizedSettingValue(types.SettingName(name), value, defaultSettingCMResourceVersion) {
  			continue
  		}
-@@ -518,6 +534,9 @@ func convertDataEngineValuesToJSONString(values map[longhorn.DataEngineType]any)
+@@ -526,6 +542,9 @@ func convertDataEngineValuesToJSONString(values map[longhorn.DataEngineType]any)
  
  func (s *DataStore) syncSettingCRsWithCustomizedDefaultSettings(customizedDefaultSettings map[string]string, defaultSettingCMResourceVersion string) error {
  	for _, sName := range types.SettingNameList {
@@ -4950,7 +5082,7 @@ index 4f3a96efe03b9069e0f93389e5c00ed4570abaf7..942fa87f5b78f5fb941cb0635ebaeb37
  		definition, ok := types.GetSettingDefinition(sName)
  		if !ok {
  			return fmt.Errorf("BUG: setting %v is not defined", sName)
-@@ -620,6 +639,9 @@ func (s *DataStore) ValidateSetting(name, value string) (err error) {
+@@ -628,6 +647,9 @@ func (s *DataStore) ValidateSetting(name, value string) (err error) {
  	if err := types.ValidateSetting(name, value); err != nil {
  		return err
  	}
@@ -4960,7 +5092,7 @@ index 4f3a96efe03b9069e0f93389e5c00ed4570abaf7..942fa87f5b78f5fb941cb0635ebaeb37
  
  	switch types.SettingName(name) {
  	case types.SettingNamePriorityClass:
-@@ -7526,8 +7548,11 @@ func IsSupportedVolumeSize(dataEngine longhorn.DataEngineType, fsType string, vo
+@@ -7569,8 +7591,11 @@ func IsSupportedVolumeSize(dataEngine longhorn.DataEngineType, fsType string, vo
  	return true
  }
  
@@ -4973,7 +5105,7 @@ index 4f3a96efe03b9069e0f93389e5c00ed4570abaf7..942fa87f5b78f5fb941cb0635ebaeb37
  	dataEngineSetting := types.SettingNameV1DataEngine
  	if types.IsDataEngineV2(dataEngine) {
  		dataEngineSetting = types.SettingNameV2DataEngine
-@@ -7535,7 +7560,7 @@ func (s *DataStore) IsDataEngineEnabled(dataEngine longhorn.DataEngineType) (boo
+@@ -7578,7 +7603,7 @@ func (s *DataStore) IsDataEngineEnabled(dataEngine longhorn.DataEngineType) (boo
  
  	enabled, err := s.GetSettingAsBool(dataEngineSetting)
  	if err != nil {
@@ -4982,7 +5114,7 @@ index 4f3a96efe03b9069e0f93389e5c00ed4570abaf7..942fa87f5b78f5fb941cb0635ebaeb37
  	}
  
  	return enabled, nil
-@@ -7545,18 +7570,20 @@ func (s *DataStore) GetDataEngines() map[longhorn.DataEngineType]struct{} {
+@@ -7588,18 +7613,20 @@ func (s *DataStore) GetDataEngines() map[longhorn.DataEngineType]struct{} {
  	dataEngines := map[longhorn.DataEngineType]struct{}{}
  
  	for _, setting := range []types.SettingName{types.SettingNameV1DataEngine, types.SettingNameV2DataEngine} {
@@ -5010,10 +5142,10 @@ index 4f3a96efe03b9069e0f93389e5c00ed4570abaf7..942fa87f5b78f5fb941cb0635ebaeb37
  	}
  
 diff --git a/datastore/longhorn_test.go b/datastore/longhorn_test.go
-index 8ab4f3c448b76ebfe07fca2c35477b606cc6ecc6..4b2b9d28e326ba3246ea806076e7ce4fdb7cdfff 100644
+index cc82ca1d9f7c4e0f8ff9fabea68ba24444fb10c6..db9a535e741fee43fbc18446e3610aeea4145c87 100644
 --- a/datastore/longhorn_test.go
 +++ b/datastore/longhorn_test.go
-@@ -225,7 +225,7 @@ func TestGetVolumeCurrentEngineFrontendReturnsErrorWhenMissing(t *testing.T) {
+@@ -226,7 +226,7 @@ func TestGetVolumeCurrentEngineFrontendReturnsErrorWhenMissing(t *testing.T) {
  	kubeClient := fake.NewSimpleClientset()                    // nolint: staticcheck
  	extensionsClient := apiextensionsfake.NewSimpleClientset() // nolint: staticcheck
  	informerFactories := util.NewInformerFactories(testNamespace, kubeClient, lhClient, 0)
@@ -5022,7 +5154,7 @@ index 8ab4f3c448b76ebfe07fca2c35477b606cc6ecc6..4b2b9d28e326ba3246ea806076e7ce4f
  
  	stopCh := make(chan struct{})
  	defer close(stopCh)
-@@ -363,7 +363,7 @@ func TestValidateSettingBlocksV2IMUpgradeStartTimeWhenActiveIMUExistsWithoutIMUC
+@@ -364,7 +364,7 @@ func TestValidateSettingBlocksV2IMUpgradeStartTimeWhenActiveIMUExistsWithoutIMUC
  			extensionsClient := apiextensionsfake.NewSimpleClientset() // nolint:staticcheck
  			informerFactories := util.NewInformerFactories(testNamespace, kubeClient, lhClient, 0)
  
@@ -5031,7 +5163,7 @@ index 8ab4f3c448b76ebfe07fca2c35477b606cc6ecc6..4b2b9d28e326ba3246ea806076e7ce4f
  			imuIndexer := informerFactories.LhInformerFactory.Longhorn().V1beta2().InstanceManagerUpgrades().Informer().GetIndexer()
  
  			imu := &longhorn.InstanceManagerUpgrade{
-@@ -396,7 +396,7 @@ func TestValidateSettingRejectsUnsupportedV2InstanceManagerLiveUpgrade(t *testin
+@@ -397,7 +397,7 @@ func TestValidateSettingRejectsUnsupportedV2InstanceManagerLiveUpgrade(t *testin
  	kubeClient := fake.NewSimpleClientset()                    // nolint:staticcheck
  	extensionsClient := apiextensionsfake.NewSimpleClientset() // nolint:staticcheck
  	informerFactories := util.NewInformerFactories(testNamespace, kubeClient, lhClient, 0)
@@ -5040,7 +5172,7 @@ index 8ab4f3c448b76ebfe07fca2c35477b606cc6ecc6..4b2b9d28e326ba3246ea806076e7ce4f
  	settingIndexer := informerFactories.LhInformerFactory.Longhorn().V1beta2().Settings().Informer().GetIndexer()
  
  	currentVersion := &longhorn.Setting{
-@@ -427,7 +427,7 @@ func TestGetSettingValueExistedByDataEngineAllowsEmptyValue(t *testing.T) {
+@@ -428,7 +428,7 @@ func TestGetSettingValueExistedByDataEngineAllowsEmptyValue(t *testing.T) {
  	kubeClient := fake.NewSimpleClientset()                    // nolint:staticcheck
  	extensionsClient := apiextensionsfake.NewSimpleClientset() // nolint:staticcheck
  	informerFactories := util.NewInformerFactories(testNamespace, kubeClient, lhClient, 0)
@@ -5111,7 +5243,7 @@ index 0000000000000000000000000000000000000000..93ea5c5c4af1d82fdc32a0f70fdcd352
 +	}
 +}
 diff --git a/manager/volume.go b/manager/volume.go
-index 59138650455e98da42f74052a7b52ed0fe859869..950dc29731a2d06b760e219b7d91f1d7caf97833 100644
+index 674fc66f7e0aaec61b08ba1a738f43597353c373..afe81a76e16fb244b13dd2325b51fe43b3d330dc 100644
 --- a/manager/volume.go
 +++ b/manager/volume.go
 @@ -51,6 +51,10 @@ func (m *VolumeManager) GetCurrentNodeID() string {
@@ -6165,6 +6297,19 @@ index b22409b99ae2b60b5f926020b2b0aea678977891..d68b448a55caee43ba5f23f6dbe7dd7e
  	oldReplica, ok := oldObj.(*longhorn.Replica)
  	if !ok {
  		return werror.NewInvalidError(fmt.Sprintf("%v is not a *longhorn.Replica", oldObj), "")
+diff --git a/webhook/resources/snapshot/validator_test.go b/webhook/resources/snapshot/validator_test.go
+index 34ffa62d517016d18b76fd0e44d4eaaa4fc1ca65..57cd78d5f30086e45e658e8a2337b480c76eedaf 100644
+--- a/webhook/resources/snapshot/validator_test.go
++++ b/webhook/resources/snapshot/validator_test.go
+@@ -30,7 +30,7 @@ func newTestDataStore(t *testing.T, volumes ...*longhorn.Volume) *datastore.Data
+ 	extensionsClient := apiextensionsfake.NewSimpleClientset() // nolint: staticcheck
+ 
+ 	informerFactories := util.NewInformerFactories(testNamespace, kubeClient, lhClient, 0)
+-	ds := datastore.NewDataStoreForGlobal(testNamespace, lhClient, kubeClient, extensionsClient, informerFactories)
++	ds := datastore.NewDataStoreForGlobal(testNamespace, lhClient, kubeClient, extensionsClient, informerFactories, types.DataEngineModeV1Capable)
+ 
+ 	volumeIndexer := informerFactories.LhInformerFactory.Longhorn().V1beta2().Volumes().Informer().GetIndexer()
+ 	for _, volume := range volumes {
 diff --git a/webhook/resources/snapshotgroup/mutator_test.go b/webhook/resources/snapshotgroup/mutator_test.go
 index 2b89b4c26f7737962d5ddd3652b9eca7320434a3..0e2746f3921c6c988c27f451a8f859f5ecb1ef13 100644
 --- a/webhook/resources/snapshotgroup/mutator_test.go
@@ -6300,7 +6445,7 @@ index 0000000000000000000000000000000000000000..d41dacb0e80cd137934581509f02135e
 +	}
 +}
 diff --git a/webhook/resources/volume/validator.go b/webhook/resources/volume/validator.go
-index ce1f31caa1e8cbdf3dee09e7dc00d98c535df290..8d12534d90a442d9040b74af303d18bba073fef1 100644
+index bfee580343ce363b4f5eceb145f4f7aff1171eb2..e370e14e2cdb4fa87989b69b3ec88ca46f30c0af 100644
 --- a/webhook/resources/volume/validator.go
 +++ b/webhook/resources/volume/validator.go
 @@ -57,9 +57,12 @@ func (v *volumeValidator) Resource() admission.Resource {
@@ -6332,10 +6477,10 @@ index ce1f31caa1e8cbdf3dee09e7dc00d98c535df290..8d12534d90a442d9040b74af303d18bb
  	if !ok {
  		return werror.NewInvalidError(fmt.Sprintf("oldObj %v is not a longhorn.Volume", oldObj), "")
 diff --git a/webhook/resources/volume/validator_test.go b/webhook/resources/volume/validator_test.go
-index 9b2f7ecf63da23ae32552331a975901460e1ef72..662b559e37dc9fe547db081a8f227cf3c2c8eb1e 100644
+index 9e6d8aa31625b70487526c10c8f866ce31a520e9..a3201bc521057e1d255070f09d9622e051054ee6 100644
 --- a/webhook/resources/volume/validator_test.go
 +++ b/webhook/resources/volume/validator_test.go
-@@ -184,7 +184,7 @@ func newLinkedCloneTestDataStore(t *testing.T, volumes []*longhorn.Volume, snaps
+@@ -186,7 +186,7 @@ func newLinkedCloneTestDataStore(t *testing.T, volumes []*longhorn.Volume, snaps
  	extensionsClient := apiextensionsfake.NewSimpleClientset() // nolint: staticcheck
  
  	informerFactories := util.NewInformerFactories(linkedCloneTestNamespace, kubeClient, lhClient, 0)
