@@ -122,11 +122,21 @@ func TestDexKeepsMailAndPlatformClientsOnTheirOwnConnector(t *testing.T) {
 	if administration["connectorID"] != "github-mail" {
 		t.Fatal("mail administrators must sign in through the mail connector")
 	}
+	// Dex starts without a connector that a client names, and only that
+	// client's sign-in fails.
+	connectors, _ := config["connectors"].([]any)
+	var connectorIDs []any
+	for _, entry := range connectors {
+		connectorIDs = append(connectorIDs, mapping(t, entry)["id"])
+	}
+	if !reflect.DeepEqual(connectorIDs, []any{"github", "github-mail"}) {
+		t.Fatalf("Dex must define the platform and mail connectors, got %v", connectorIDs)
+	}
 	wantConnector := map[string]string{
 		"public-client": "github", "kubectl": "github",
 		"company-mail-browser": "github-mail", "company-mail-admin": "github-mail", "company-mail-webmail": "github-mail",
 	}
-	const mail, stalwart = `^https://mail\.[^/:]+`, `^https://stalwart\.[^/:]+`
+	const mail, stalwart = `^https://mail\.\$\{domain\}`, `^https://stalwart\.\$\{domain\}`
 	callbacks := map[string][]*regexp.Regexp{
 		"company-mail-browser": {
 			regexp.MustCompile(mail + `/oauth2/callback$`), regexp.MustCompile(mail + `:443/oauth2/callback$`),
@@ -159,6 +169,13 @@ func TestDexKeepsMailAndPlatformClientsOnTheirOwnConnector(t *testing.T) {
 		}
 		if client["trustedPeers"] != nil {
 			t.Errorf("mail client %q must not trust another client's tokens", id)
+		}
+		if id == "company-mail-browser" {
+			if client["secretEnv"] != "DEX_MAIL_BROWSER_CLIENT_SECRET" || client["public"] != nil {
+				t.Errorf("client %q must authenticate with its own credential", id)
+			}
+		} else if client["public"] != true {
+			t.Errorf("client %q has no credential, so Dex refuses it unless it is public", id)
 		}
 		uris, _ := client["redirectURIs"].([]any)
 		used := map[*regexp.Regexp]bool{}
