@@ -195,7 +195,6 @@ patches:
   - path: kyverno/patches/enable-user-namespaces.yaml
   # Prod-only: the Sigstore cache must not hold an overflow node (#5655).
   - path: kyverno/patches/allow-sigstore-cache-eviction.yaml
-  - path: oauth2-proxy/patches/protect-helm-release-handoff.yaml
   # Prod-only: run Dex on the source-built, signed distribution — see file.
   - path: dex/patches/run-source-built-image.yaml
   - path: dex/patches/company-mail-identity-values.yaml

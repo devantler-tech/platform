@@ -174,13 +174,20 @@ for cluster in "${clusters[@]}"; do
       named("Password") as $generators |
       named("ExternalSecret") as $secrets |
       ([.[] | select(.kind == "HelmRelease" and .metadata.namespace == $ns and .metadata.name == $ns)]) as $releases |
-      ($releases[0].spec.valuesFrom // []) as $references |
-      ($references != []) as $active |
+      $releases[0].spec.values as $values |
+      [$values.extraEnv[]? | select(.name == "OAUTH2_PROXY_COOKIE_SECRET")] as $keyEnv |
+      $values.deploymentAnnotations["secret.reloader.stakater.com/reload"] as $reload |
+      ($keyEnv != []) as $active |
       ($generators | length) == 1 and ($secrets | length) == 1 and ($releases | length) == 1 and
       $releases[0].metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] == "disabled" and
-      (($active | not) or
-        ($references == [{kind:"Secret",name:$name,valuesKey:"cookie-secret",targetPath:"config.cookieSecret"}] and
-          ($releases[0].spec.values.config | has("cookieSecret") | not))) and
+      (if $active then
+        $keyEnv == [{name:"OAUTH2_PROXY_COOKIE_SECRET",valueFrom:{secretKeyRef:{name:$name,key:"cookie-secret"}}}] and
+        $reload == $name and ($values.config | has("cookieSecret") | not) and
+        $values.config.requiredSecretKeys == ["client-id","client-secret"]
+      else
+        $reload == null and ($values.config.cookieSecret | type == "string" and length > 0) and
+        ($values.config | has("requiredSecretKeys") | not)
+      end) and
       ($generators[0] |
         .apiVersion == "generators.external-secrets.io/v1alpha1" and
         .spec.length == 32 and .spec.encoding == "base64url" and .spec.secretKeys == ["cookie-secret"]) and
@@ -188,13 +195,17 @@ for cluster in "${clusters[@]}"; do
         .apiVersion == "external-secrets.io/v1" and .spec.refreshPolicy == "Periodic" and
         .spec.refreshInterval == (if $active then "720h" else "15m" end) and
         .spec.target.name == $name and .spec.target.creationPolicy == "Owner" and
-        .spec.target.template.mergePolicy == "Merge" and
-        .spec.target.template.metadata.labels["reconcile.fluxcd.io/watch"] == "Enabled" and
+        (if $active then
+          .spec.target.template == null
+        else
+          .spec.target.template.mergePolicy == "Merge" and
+          .spec.target.template.metadata.labels["reconcile.fluxcd.io/watch"] == "Enabled"
+        end) and
         .spec.dataFrom == [{sourceRef:{generatorRef:{
           apiVersion:"generators.external-secrets.io/v1alpha1",kind:"Password",name:$name
         }}}])
     ' "${cluster_work}/all.json" >/dev/null ||
-      fail "prod: the sign-in key generator, refresh cadence and Helm reference must match the rollout stage"
+      fail "prod: the sign-in key generator, refresh cadence, Secret reference and reload annotation must match the rollout stage"
   fi
 
   # Client preview is an operator mode in the regular portal.
@@ -256,7 +267,7 @@ for cluster in "${clusters[@]}"; do
   if grep -Eq '^[[:space:]]*redirect_url[[:space:]]*=' <<<"${o2p_config}" ||
     grep -Eq 'redirect[-_]url' <<<"$(yq eval -N '.extraArgs // ""' - <<<"${o2p}")" ||
     grep -qx 'OAUTH2_PROXY_REDIRECT_URL' <<<"$(yq eval -N '.extraEnv[]?.name // ""' - <<<"${o2p}")"; then
-    fail "${cluster}: oauth2-proxy sets a fixed redirect_url, so every login finishes on one host and returns the user to a path on a host that serves no app. Remove it from k8s/bases/infrastructure/controllers/oauth2-proxy/helm-release.yaml; oauth2-proxy then finishes each login on the host it started from"
+    fail "${cluster}: oauth2-proxy sets a fixed redirect_url, so every login finishes on one host and returns the user to a path on a host that serves no app. Remove it from k8s/bases/infrastructure/controllers/oauth2-proxy/release/helm-release.yaml; oauth2-proxy then finishes each login on the host it started from"
   fi
   value_end='[[:space:]]*(#.*)?$'
   grep -Eq "^[[:space:]]*cookie_secure[[:space:]]*=[[:space:]]*true${value_end}" <<<"${o2p_config}" ||
@@ -302,7 +313,7 @@ for cluster in "${clusters[@]}"; do
     [[ -z "${o2p_existing_config}" ]] || echo config.existingConfig
     [[ "${o2p_alpha_config}" == false ]] || echo alphaConfig.enabled
     [[ "${o2p_env_from_count}" == 0 ]] || echo envFrom
-    [[ "${cluster}" == prod || "${o2p_values_from_count}" == 0 ]] || echo spec.valuesFrom
+    [[ "${o2p_values_from_count}" == 0 ]] || echo spec.valuesFrom
     [[ "${o2p_post_renderer_count}" == 0 ]] || echo spec.postRenderers
     { grep -Eo '(^|[^[:alnum:]_])(alpha-)?config([[:space:]]*:|=)' <<<"${o2p_args}" || true; } | sed 's/.*/extraArgs --config or --alpha-config/'
     { grep -Eo 'cookie[-_](name|secure|domains?|path)' <<<"${o2p_args}" || true; } | sed 's/^/extraArgs /'
