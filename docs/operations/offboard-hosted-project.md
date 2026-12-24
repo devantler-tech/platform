@@ -206,7 +206,7 @@ included (file-system backup and the data mover), so it holds a copy of the data
 14 days, and Velero deletes an expired backup at most 7 days later. The nightly backups made from 9 to
 23 December 2026 are an exception: Velero cannot delete them by itself
 ([#8304](https://github.com/devantler-tech/platform/issues/8304)). The `Remove Unpackable Backups` workflow
-removes those that have expired. List the records as in point 1 and check that none of those is left. The
+removes them. List the records as in point 1 and check that none of those is left. The
 namespace's Kopia repository does not expire by itself.
 
 The volume data of a namespace lives under

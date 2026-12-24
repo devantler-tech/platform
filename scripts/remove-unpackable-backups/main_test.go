@@ -27,10 +27,11 @@ import (
 
 const (
 	stuck    = "velero-daily-full-20261209021726"
-	expired  = "velero-daily-full-20261210021727"
-	waiting  = "velero-daily-full-20261223021710"
+	second   = "velero-daily-full-20261210021727"
+	last     = "velero-daily-full-20261223021710"
 	newest   = "velero-daily-full-20261224021722"
 	previous = "velero-daily-full-20261208021725"
+	manual   = "before-upgrade-20261215"
 )
 
 var day = time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
@@ -78,8 +79,8 @@ type world struct {
 	asked   bool
 }
 
-// healthy has two expired backups of the range, one still waiting, one at the
-// earlier location and a good newest one.
+// healthy has three backups of the range, the last not expired, one at the earlier
+// location, one made by hand and a good newest one.
 func healthy() *world {
 	w := &world{now: day, bucket: &fakeStore{objects: map[string][]byte{}}}
 	w.objects = append(w.objects, object{
@@ -93,9 +94,10 @@ func healthy() *world {
 	})
 	for name, facts := range map[string][3]string{
 		stuck:    {"default", "Deleting", "2026-12-23T02:17:26Z"},
-		expired:  {"default", "Completed", "2026-12-24T02:17:27Z"},
-		waiting:  {"default", "Completed", "2027-01-06T02:17:10Z"},
+		second:   {"default", "Completed", "2026-12-24T02:17:27Z"},
+		last:     {"default", "Completed", "2027-01-06T02:17:10Z"},
 		previous: {"previous", "Completed", "2026-12-22T02:17:25Z"},
+		manual:   {"default", "Completed", "2026-12-23T02:17:25Z"},
 		newest:   {"default", "Completed", "2027-01-07T02:17:22Z"},
 	} {
 		w.objects = append(w.objects,
@@ -284,7 +286,7 @@ func labelsOf(item object) map[string]string {
 	return result
 }
 
-func TestRemoveExpired(t *testing.T) {
+func TestRemoveAll(t *testing.T) {
 	pollInterval, pollLimit = time.Millisecond, 200*time.Millisecond
 	set := func(kind, name string, value any, fields ...string) func(*world) {
 		return func(w *world) {
@@ -300,9 +302,9 @@ func TestRemoveExpired(t *testing.T) {
 		wantErr string
 		touched bool // archives may have been removed
 	}{
-		{name: "both expired backups go", want: []string{stuck, expired}, touched: true},
+		{name: "every backup of the range goes, expired or not", want: []string{stuck, second, last}, touched: true},
 		{
-			name: "Velero removed the archive before it failed", want: []string{stuck, expired}, touched: true,
+			name: "Velero removed the archive before it failed", want: []string{stuck, second, last}, touched: true,
 			change: func(w *world) {
 				delete(w.bucket.objects, folder(stuck)+stuck+".tar.gz")
 				w.objects = slices.DeleteFunc(w.objects, func(item object) bool { return item["metadata"].(object)["name"] == stuck+"-copy" })
@@ -313,12 +315,12 @@ func TestRemoveExpired(t *testing.T) {
 			change: func(w *world) { delete(w.bucket.objects, folder(stuck)+stuck+".tar.gz") },
 		},
 		{name: "unmoved snapshots", change: set("Backup", stuck, false, "spec", "snapshotMoveData"), wantErr: "moved false"},
-		{name: "nothing has expired", change: func(w *world) {
-			set("Backup", stuck, "2027-01-01T00:00:00Z", "status", "expiration")(w)
-			set("Backup", expired, "2027-01-01T00:00:00Z", "status", "expiration")(w)
+		{name: "none of the range is left", change: func(w *world) {
+			w.objects = slices.DeleteFunc(w.objects, func(item object) bool {
+				return item["kind"] == "Backup" && unpackable.MatchString(item["metadata"].(object)["name"].(string))
+			})
 		}},
-		{name: "an expired backup of the range elsewhere stays", change: set("Backup", expired, "previous", "spec", "storageLocation"), want: []string{stuck}, touched: true},
-		{name: "no expiration", change: set("Backup", expired, "", "status", "expiration"), wantErr: "expires"},
+		{name: "a backup of the range elsewhere stays", change: set("Backup", second, "previous", "spec", "storageLocation"), want: []string{stuck, last}, touched: true},
 		{name: "window start", change: func(w *world) { w.now = time.Date(2026, 12, 24, 1, 30, 0, 0, time.UTC) }, wantErr: "refused between"},
 		{name: "window end", change: func(w *world) { w.now = time.Date(2026, 12, 24, 5, 45, 0, 0, time.UTC) }, wantErr: "refused between"},
 		{name: "another bucket", change: set("BackupStorageLocation", "default", "other", "spec", "objectStorage", "bucket"), wantErr: "not the reviewed one"},
@@ -343,7 +345,7 @@ func TestRemoveExpired(t *testing.T) {
 		{name: "another data mover", change: set("DataUpload", stuck+"-copy", "other", "spec", "datamover"), wantErr: "not a complete Velero copy"},
 		{name: "an archive that cannot be replaced", change: func(w *world) { w.bucket.stubborn = true }, wantErr: "was not replaced", touched: true},
 		{name: "Velero fails", change: func(w *world) { w.velero = "fails" }, wantErr: "the deletion failed", touched: true},
-		{name: "reads fail while Velero works", change: func(w *world) { w.refused = 3 }, want: []string{stuck, expired}, touched: true},
+		{name: "reads fail while Velero works", change: func(w *world) { w.refused = 3 }, want: []string{stuck, second, last}, touched: true},
 		{name: "objects are left", change: func(w *world) { w.velero = "keeps objects" }, wantErr: "3 objects of the backup are still", touched: true},
 		{name: "records are left", change: func(w *world) { w.velero = "keeps records" }, wantErr: "1 datauploads of the backup are left", touched: true},
 	}
@@ -355,7 +357,7 @@ func TestRemoveExpired(t *testing.T) {
 			}
 			kube := w.client(t)
 			before := maps.Clone(w.bucket.objects)
-			removed, err := removeExpired(t.Context(), kube,
+			removed, err := removeAll(t.Context(), kube,
 				func(context.Context, dynamic.Interface) (store, error) { return w.bucket, nil }, func() time.Time { return w.now })
 			if (tt.wantErr == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tt.wantErr)) {
 				t.Fatalf("got error %v, want %q", err, tt.wantErr)
@@ -367,18 +369,18 @@ func TestRemoveExpired(t *testing.T) {
 				t.Fatal("the bucket changed")
 			}
 			for _, key := range w.bucket.replaced {
-				if key != folder(stuck)+stuck+".tar.gz" && key != folder(expired)+expired+".tar.gz" {
-					t.Fatalf("replaced an object that is not an expired backup's archive: %s", key)
+				if key != folder(stuck)+stuck+".tar.gz" && key != folder(second)+second+".tar.gz" && key != folder(last)+last+".tar.gz" {
+					t.Fatalf("replaced an object that is not the archive of a backup of the range: %s", key)
 				}
 			}
 			for key := range before {
-				if !strings.HasPrefix(key, folder(stuck)) && !strings.HasPrefix(key, folder(expired)) {
+				if !strings.HasPrefix(key, folder(stuck)) && !strings.HasPrefix(key, folder(second)) && !strings.HasPrefix(key, folder(last)) {
 					if _, kept := w.bucket.objects[key]; !kept {
 						t.Fatalf("lost %s", key)
 					}
 				}
 			}
-			for _, name := range []string{waiting, previous, newest} {
+			for _, name := range []string{manual, previous, newest} {
 				if tt.name == "no good backup yet" && name == newest {
 					continue
 				}
@@ -399,7 +401,7 @@ func TestRerunAfterFailure(t *testing.T) {
 	kube := w.client(t)
 	open := func(context.Context, dynamic.Interface) (store, error) { return w.bucket, nil }
 	now := func() time.Time { return w.now }
-	if removed, err := removeExpired(t.Context(), kube, open, now); err == nil || len(removed) != 0 {
+	if removed, err := removeAll(t.Context(), kube, open, now); err == nil || len(removed) != 0 {
 		t.Fatalf("got %v, %v; want a failure", removed, err)
 	}
 	if got := unpack(t, w.bucket.objects[folder(stuck)+stuck+".tar.gz"]); len(got) != 1 {
@@ -408,15 +410,15 @@ func TestRerunAfterFailure(t *testing.T) {
 	w.find("Backup", stuck)["status"].(object)["phase"] = "Deleting"
 
 	w.velero, w.now = "", w.now.Add(time.Hour)
-	removed, err := removeExpired(t.Context(), kube, open, now)
-	if err != nil || !slices.Equal(removed, []string{stuck, expired}) {
-		t.Fatalf("got %v, %v; want both backups removed by the second run", removed, err)
+	removed, err := removeAll(t.Context(), kube, open, now)
+	if err != nil || !slices.Equal(removed, []string{stuck, second, last}) {
+		t.Fatalf("got %v, %v; want all three removed by the second run", removed, err)
 	}
 }
 
 func TestUnpackableRange(t *testing.T) {
 	for name, want := range map[string]bool{
-		previous: false, stuck: true, "velero-daily-full-20261219021705": true, waiting: true, newest: false,
+		previous: false, stuck: true, "velero-daily-full-20261219021705": true, last: true, newest: false,
 		"velero-daily-full-20261130021715": false, "velero-daily-full-20270109021700": false, "x" + stuck: false, stuck + "-1": false,
 	} {
 		if got := unpackable.MatchString(name); got != want {
