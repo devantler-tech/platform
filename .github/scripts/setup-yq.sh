@@ -9,9 +9,9 @@ set -euo pipefail
 # renovate: datasource=github-releases depName=mikefarah/yq extractVersion=^v(?<version>.+)$
 YQ_VERSION="4.55.1"
 # yq_linux_amd64
-YQ_SHA256="8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea5f"
+YQ_SHA256="6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9"
 # yq_linux_arm64
-YQ_ARM64_SHA256="189088da0c6429ec5178dfaab1a114805f6cab0b61b165ab236efedf1d57a71b"
+YQ_ARM64_SHA256="69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9"
 
 : "${RUNNER_TEMP:?RUNNER_TEMP must name the runner temporary directory}"
 : "${GITHUB_PATH:?GITHUB_PATH must name the runner path file}"
