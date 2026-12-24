@@ -1184,6 +1184,12 @@ spec:
               path "sys/policies/acl/app-bookkeeper-dev-readonly" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/bookkeeper-sandbox-mail-seed" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/bookkeeper-sandbox-mail-seed" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/app-bookkeeper-prod-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1401,6 +1407,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/bookkeeper-dev" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/bookkeeper-sandbox-mail-seed" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/bookkeeper-prod" {
