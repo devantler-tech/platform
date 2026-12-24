@@ -6,6 +6,41 @@ import (
 	"testing"
 )
 
+func TestSandboxReceiptProjectionUsesTheStagedMailbox(t *testing.T) {
+	objects := render(t)
+	const namespace = "business-site-dev"
+	collector := object(t, objects, "CronJob", namespace, "bookkeeper")
+	if field(t, collector, "spec", "suspend") != true {
+		t.Fatal("the sandbox receipt collector must stay suspended during credential adoption")
+	}
+
+	projection := object(t, objects, "ExternalSecret", namespace, "bookkeeper")
+	if field(t, projection, "spec", "secretStoreRef", "name") != "bookkeeper" ||
+		field(t, projection, "spec", "secretStoreRef", "kind") != "SecretStore" ||
+		field(t, projection, "spec", "target", "name") != "bookkeeper" {
+		t.Fatal("the receipt projection must use the sandbox's store and mounted Secret")
+	}
+	data, _ := field(t, projection, "spec", "data").([]any)
+	records := map[string]string{
+		"mail-user":      "apps/bookkeeper/dev-mailbox",
+		"mail-password":  "apps/bookkeeper/dev-mailbox",
+		"numina-api-key": "apps/bookkeeper/dev",
+		"since":          "apps/bookkeeper/dev-mailbox",
+	}
+	for _, entry := range data {
+		item, _ := entry.(map[string]any)
+		key, _ := field(t, item, "secretKey").(string)
+		if records[key] == "" || field(t, item, "remoteRef", "key") != records[key] ||
+			field(t, item, "remoteRef", "property") != key {
+			t.Fatalf("unexpected sandbox receipt input %q", key)
+		}
+		delete(records, key)
+	}
+	if len(records) != 0 {
+		t.Fatalf("sandbox receipt inputs are missing: %v", records)
+	}
+}
+
 // Crossplane writes the collectors' OpenBao policies and sign-in roles
 // (monorepo#5328); vault-email-credentials checks that the Job no longer does.
 func TestReconciledSecretRolesCannotCrossEnvironments(t *testing.T) {

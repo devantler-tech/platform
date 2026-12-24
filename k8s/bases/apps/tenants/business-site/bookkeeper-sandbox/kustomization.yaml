@@ -4,11 +4,13 @@ resources:
   # Rendered from deploy/bookkeeper/dev at Business Site v3.77.0.
   # Source: 0ed0df27e9b925c29a2af89de7819c1fe3093309
   # Published package: sha256:8af6e4bfa206391dbbd6800dc540485f7cf92ba6ae1379f8ff723506d988f9a5
-  # Render the reviewed release and put each object in its kind-named file.
-  # See README.md for the credential follow-up required before any job runs.
   - cron-job.yaml
   - cilium-network-policy.yaml
-  # Platform-owned projection for the independent, read-only Stripe check.
+  # Platform-owned store and identity, also used by the independent Stripe check.
   - service-account.yaml
   - secret-store.yaml
-  - external-secret.yaml
+  - external-secret-stripe-sandbox.yaml
+  # Receipt ExternalSecret rendered from bookkeeper/dev/credentials at Business Site v3.115.3.
+  # Source: 6baef22d7663da435de0de938ce8456feef5a203
+  # Published package: sha256:83550b6b2a6e36e76442255ecb30454dd8606ff3dff7b07cf26d82cea26f948c
+  - external-secret-bookkeeper.yaml
