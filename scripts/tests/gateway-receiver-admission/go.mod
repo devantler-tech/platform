@@ -1,6 +1,6 @@
 module github.com/devantler-tech/platform/scripts/tests/gateway-receiver-admission
 
-go 1.27.0
+go 1.27.5
 
 require (
 	k8s.io/api v0.38.0
