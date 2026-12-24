@@ -34,6 +34,34 @@ func TestPairedFixtureCapacity(t *testing.T) {
 			Overhead: v1.ResourceList{v1.ResourceMemory: resource.MustParse("32Mi")},
 		},
 	}
+	// A pod shrunk in place: its container runs at the new request, while the
+	// pod-level status still reports the old one.
+	shrunk := v1.Pod{
+		Spec: v1.PodSpec{
+			NodeName: first.Name,
+			Containers: []v1.Container{{
+				Name:      "app",
+				Resources: v1.ResourceRequirements{Requests: v1.ResourceList{v1.ResourceMemory: resource.MustParse("64Mi")}},
+			}},
+		},
+		Status: v1.PodStatus{
+			Phase:              v1.PodRunning,
+			AllocatedResources: v1.ResourceList{v1.ResourceMemory: resource.MustParse("64Mi")},
+			Resources:          &v1.ResourceRequirements{Requests: v1.ResourceList{v1.ResourceMemory: resource.MustParse("128Mi")}},
+			ContainerStatuses: []v1.ContainerStatus{{
+				Name:               "app",
+				AllocatedResources: v1.ResourceList{v1.ResourceMemory: resource.MustParse("64Mi")},
+				Resources:          &v1.ResourceRequirements{Requests: v1.ResourceList{v1.ResourceMemory: resource.MustParse("64Mi")}},
+			}},
+		},
+	}
+	// The shrink is still under way: the container has not given its memory back.
+	shrinking := *shrunk.DeepCopy()
+	shrinking.Status.ContainerStatuses[0].Resources.Requests[v1.ResourceMemory] = resource.MustParse("128Mi")
+	// A request set on the pod itself counts with the pod-level status.
+	podLevel := *shrunk.DeepCopy()
+	podLevel.Spec.Resources = &v1.ResourceRequirements{Requests: v1.ResourceList{v1.ResourceMemory: resource.MustParse("64Mi")}}
+	roomy := fixtureCapacityNode(first.Name, "100m", "576Mi", "3")
 	terminated := pod
 	terminated.Status.Phase = v1.PodSucceeded
 	running := pod
@@ -52,6 +80,9 @@ func TestPairedFixtureCapacity(t *testing.T) {
 		{name: "completed workloads free their slots", nodes: []v1.Node{first}, pods: map[string]v1.PodList{first.Name: {Items: []v1.Pod{terminated}}}, wantWorkers: 1, wantSlots: 2},
 		{name: "one fitting pod cannot admit the fixture", nodes: []v1.Node{second}, wantPhase: "capacity-insufficient"},
 		{name: "init requests and overhead count", nodes: []v1.Node{first}, pods: map[string]v1.PodList{first.Name: {Items: []v1.Pod{running}}}, wantPhase: "capacity-insufficient"},
+		{name: "a pod shrunk in place counts at its new size", nodes: []v1.Node{roomy}, pods: map[string]v1.PodList{first.Name: {Items: []v1.Pod{shrunk}}}, wantWorkers: 1, wantSlots: 2},
+		{name: "a pod still shrinking counts at its old size", nodes: []v1.Node{roomy}, pods: map[string]v1.PodList{first.Name: {Items: []v1.Pod{shrinking}}}, wantPhase: "capacity-insufficient"},
+		{name: "a pod-level request counts at its reported size", nodes: []v1.Node{roomy}, pods: map[string]v1.PodList{first.Name: {Items: []v1.Pod{podLevel}}}, wantPhase: "capacity-insufficient"},
 		{name: "fragmented resources cannot be pooled", nodes: []v1.Node{memoryOnly, cpuOnly}, wantPhase: "capacity-insufficient"},
 		{name: "pod limit can block otherwise sufficient resources", nodes: []v1.Node{podLimit}, wantPhase: "capacity-insufficient"},
 		{name: "cordoned workers contribute no slots", nodes: []v1.Node{cordoned}, wantPhase: "capacity-insufficient"},

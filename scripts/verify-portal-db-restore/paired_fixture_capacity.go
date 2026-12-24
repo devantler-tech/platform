@@ -105,7 +105,11 @@ func (k client) pairedFixtureWorkerHeadroom(node v1.Node) (v1.ResourceList, erro
 		}
 		requests := podresource.PodRequests(&pod, podresource.PodResourcesOptions{
 			UseStatusResources: true,
-			InPlacePodLevelResourcesVerticalScalingEnabled: pod.Status.Resources != nil,
+			// Count like the cluster's 1.36 scheduler. After a pod is shrunk in
+			// place, its pod-level status keeps reporting the old request. This
+			// newer library would use it for every pod; the scheduler uses it
+			// only when the pod itself sets a request.
+			InPlacePodLevelResourcesVerticalScalingEnabled: pod.Spec.Resources != nil,
 			UseDRANodeAllocatableResourceClaimStatus:       true,
 		})
 		requests[v1.ResourcePods] = *resource.NewQuantity(1, resource.DecimalSI)
