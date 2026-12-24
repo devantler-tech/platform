@@ -727,6 +727,7 @@ jobs:
               - 'scripts/tests/test-hosted-backup-isolation.sh'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               - 'scripts/tests/test-umami-retention.sh'
+              - 'scripts/tests/test-umami-usage-report.sh'
               # That test also asserts the alerting runbook points at the alert's
               # manifest, so a runbook-only edit must still run it.
               - 'docs/dr/alerting.md'
@@ -3009,6 +3010,16 @@ jobs:
         run: |
           shellcheck scripts/tests/test-umami-retention.sh
           bash scripts/tests/test-umami-retention.sh
+
+      - name: 📊 Validate the website-usage report
+        if: needs.changes.outputs.k8s == 'true'
+        # Runs the manifest's real scripts against a disposable PostgreSQL with
+        # fictional events: right totals, no other website, no small counts, no
+        # strange names, a column-limited login and loud failures (#8380).
+        background: true
+        run: |
+          shellcheck scripts/tests/test-umami-usage-report.sh
+          bash scripts/tests/test-umami-usage-report.sh
 
       - name: 💾 Validate Velero data-mover resources
         if: needs.changes.outputs.k8s == 'true'
