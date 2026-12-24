@@ -10,7 +10,7 @@ func recoveryEndpointFixture(t *testing.T) ([]object, object, object) {
 	t.Helper()
 	var endpoints []object
 	var cep object
-	for path, target := range map[string]any{"testdata/synthetic-endpoint-get-cilium-1.20.5.json": &endpoints, "testdata/synthetic-cep-cilium-1.20.5.json": &cep} {
+	for path, target := range map[string]any{"testdata/synthetic-endpoint-get-cilium-1.20.6.json": &endpoints, "testdata/synthetic-cep-cilium-1.20.6.json": &cep} {
 		b, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)

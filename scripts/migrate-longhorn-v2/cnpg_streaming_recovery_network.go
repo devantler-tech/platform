@@ -141,7 +141,7 @@ func readCNPGStreamingStandbyIdentity(ctx context.Context, c client, binding cnp
 	return ident, nil
 }
 
-// The v1.20.5 cilium-dbg JSON serializes the native eBPF map key and value.
+// The v1.20.6 cilium-dbg JSON serializes the native eBPF map key and value.
 // Both supported agent architectures are little-endian. Require a fully
 // specified identity, protocol and destination port in the sole allow entry.
 // A deny entry cannot supply that positive witness.

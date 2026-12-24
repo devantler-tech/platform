@@ -104,7 +104,7 @@ func fixtureConfiguration(t *testing.T, listenerPort, backendPort int) []byte {
 	policy := patches[0].Value.RequestHeaderModifier
 	var added []any
 	for _, h := range policy.Set {
-		// Cilium 1.20.5 translates HTTPRoute set with this exact Envoy action.
+		// Cilium 1.20.6 translates HTTPRoute set with this exact Envoy action.
 		added = append(added, map[string]any{"header": map[string]any{"key": h.Name, "value": h.Value}, "append_action": "OVERWRITE_IF_EXISTS_OR_ADD"})
 	}
 	socket := func(port int) map[string]any {
@@ -154,7 +154,7 @@ func TestClientIdentityFixtureUsesTheAuditedControllerRelease(t *testing.T) {
 			}
 		}
 	}
-	if err := yaml.Unmarshal(data, &release); err != nil || release.Spec.Chart.Spec.Version != "1.20.5" {
+	if err := yaml.Unmarshal(data, &release); err != nil || release.Spec.Chart.Spec.Version != "1.20.6" {
 		t.Fatal("reaudit controller header translation and Envoy pin before updating this proof")
 	}
 	if len(release.Spec.ValuesFrom) != 0 || release.Spec.Values.Envoy.Image != nil || (release.Spec.Values.GatewayAPI.XffNumTrustedHops != nil && *release.Spec.Values.GatewayAPI.XffNumTrustedHops != 0) {
@@ -197,7 +197,7 @@ func testNativeGatewayIdentity(t *testing.T, fenced bool) {
 	}
 	var pins nativePins
 	data, err := os.ReadFile("pins.json")
-	if err != nil || json.Unmarshal(data, &pins) != nil || pins.Cilium != "1.20.5" || pins.Image != "quay.io/cilium/cilium-envoy@sha256:bdef13043ebaa7b9dcd8e3a86be41080bb5369e017cd759a12daf89e2b8fafe7" {
+	if err != nil || json.Unmarshal(data, &pins) != nil || pins.Cilium != "1.20.6" || pins.Image != "quay.io/cilium/cilium-envoy@sha256:1e8c95f83ea8b4837790e8277d0cacf585e8dfca29bcb0807967bc1a2c6e8411" {
 		t.Fatal("native proof must use the audited Cilium Envoy pin")
 	}
 	if got := strings.TrimSpace(string(run("info", "--format", "{{.OSType}}"))); got != "linux" {

@@ -1,4 +1,4 @@
-// Synthetic native Cilium v1.20.5 endpoint configuration. No agent connection
+// Synthetic native Cilium v1.20.6 endpoint configuration. No agent connection
 // or production state is used. Run from the verified source's vendor tree.
 package main
 

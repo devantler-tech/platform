@@ -12,7 +12,7 @@ import (
 
 // Native Parse and RulesToPolicyEntries output for the scoped deny policy.
 //
-//go:embed testdata/storage-copy-deny-cilium-1.20.5.json
+//go:embed testdata/storage-copy-deny-cilium-1.20.6.json
 var storageCopyNativeDenyEntries []byte
 
 type storageCopyIsolationScope struct {

@@ -58,7 +58,7 @@ func TestRecoveryCiliumAgentRefusesAmbiguousOrRollingObservations(t *testing.T) 
 			p["status"].(object)["containerStatuses"] = append(list, list[0])
 		},
 		"mutable declared image": func(p, _, _ object) {
-			value(p, "spec", "containers").([]any)[0].(object)["image"] = "quay.io/cilium/cilium:v1.20.5"
+			value(p, "spec", "containers").([]any)[0].(object)["image"] = "quay.io/cilium/cilium:v1.20.6"
 		},
 		"DaemonSet generation pending": func(_, d, _ object) { d["metadata"].(object)["generation"] = float64(8) },
 		"DaemonSet rollout pending":    func(_, d, _ object) { d["status"].(object)["updatedNumberScheduled"] = float64(2) },
@@ -66,7 +66,7 @@ func TestRecoveryCiliumAgentRefusesAmbiguousOrRollingObservations(t *testing.T) 
 		"missing misscheduled counter": func(_, d, _ object) { delete(d["status"].(object), "numberMisscheduled") },
 		"null unavailable counter":     func(_, d, _ object) { d["status"].(object)["numberUnavailable"] = nil },
 		"Pod image differs from DaemonSet": func(p, _, _ object) {
-			p["spec"].(object)["containers"] = []any{object{"name": "cilium-agent", "image": "quay.io/cilium/cilium:v1.20.5@sha256:" + strings.Repeat("e", 64)}}
+			p["spec"].(object)["containers"] = []any{object{"name": "cilium-agent", "image": "quay.io/cilium/cilium:v1.20.6@sha256:" + strings.Repeat("e", 64)}}
 		},
 		"node unready":               func(_, _ object, n object) { n["status"].(object)["conditions"] = []any{} },
 		"missing node boot identity": func(_, _ object, n object) { value(n, "status", "nodeInfo").(object)["bootID"] = "" },

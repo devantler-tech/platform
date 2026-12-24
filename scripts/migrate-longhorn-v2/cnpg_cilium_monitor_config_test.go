@@ -8,7 +8,7 @@ import (
 
 func monitorOptionsFixture(t *testing.T) []byte {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/synthetic-endpoint-options-cilium-1.20.5.json")
+	raw, err := os.ReadFile("testdata/synthetic-endpoint-options-cilium-1.20.6.json")
 	if err != nil {
 		t.Fatal(err)
 	}

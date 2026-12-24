@@ -1,4 +1,4 @@
-// Synthetic Cilium v1.20.5 exported-model fixtures. No live agent, Kubernetes
+// Synthetic Cilium v1.20.6 exported-model fixtures. No live agent, Kubernetes
 // client, network connection, or production state is used by this program.
 // Run from the verified Cilium checkout with:
 // GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local go run -mod=vendor /tmp/longhorn-v2-cilium-endpoint-fixture-generator-5582.go
@@ -103,8 +103,8 @@ func main() {
 		panic(err)
 	}
 	// endpoint get uses an array even when one endpoint identifier is supplied.
-	writeJSON("synthetic-endpoint-get-cilium-1.20.5.json", []*models.Endpoint{endpoint})
-	writeJSON("synthetic-cep-cilium-1.20.5.json", cep)
+	writeJSON("synthetic-endpoint-get-cilium-1.20.6.json", []*models.Endpoint{endpoint})
+	writeJSON("synthetic-cep-cilium-1.20.6.json", cep)
 }
 
 func writeJSON(name string, value any) {

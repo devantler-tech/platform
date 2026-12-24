@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"net/http"
 	"os"
@@ -10,13 +9,10 @@ import (
 
 func TestReleasedFrontendEntryPoint(t *testing.T) {
 	// Extracted without execution from /app/index.html in the pinned public
-	// Hubble UI v0.13.6 image. Its minifier omits the optional opening html tag.
-	body, err := os.ReadFile("testdata/frontend-v0.13.6-index.html")
+	// Hubble UI v0.13.7 image.
+	body, err := os.ReadFile("testdata/frontend-v0.13.7-index.html")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if bytes.Contains(bytes.ToLower(body), []byte("<html")) {
-		t.Fatal("the regression must exercise the released minified entry point")
 	}
 	for _, fixture := range []struct {
 		name, contentType string

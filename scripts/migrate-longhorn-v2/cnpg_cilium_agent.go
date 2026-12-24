@@ -5,10 +5,10 @@ import (
 	"time"
 )
 
-// Published quay.io/cilium/cilium v1.20.5 OCI index and its Linux children.
+// Published quay.io/cilium/cilium v1.20.6 OCI index and its Linux children.
 // Native runtime/version output alone cannot authorize an arbitrary executable.
-const recoveryAgentIndex = "sha256:aa72499f075ad729947ea91b026218aceba24f1a8e4534bf36b8368c7c561526"
-const recoveryAgentImage = "quay.io/cilium/cilium:v1.20.5@" + recoveryAgentIndex
+const recoveryAgentIndex = "sha256:1c74d06a0214bb81b427a4b1f975834664348aad8519b0a1b070b90a0db6fee7"
+const recoveryAgentImage = "quay.io/cilium/cilium:v1.20.6@" + recoveryAgentIndex
 
 func recoveryAgentExecutable(imageID, os, arch string) bool {
 	if os != "linux" {
@@ -17,9 +17,9 @@ func recoveryAgentExecutable(imageID, os, arch string) bool {
 	var child string
 	switch arch {
 	case "amd64":
-		child = "sha256:a54ced05354670afb7fecd075e91130dff5cca16518da7ff3d1ef093c5c2d0ae"
+		child = "sha256:516fe85eea284bf84b52e164afe37dc867276c96153d9b532c6989ecf5cd8e37"
 	case "arm64":
-		child = "sha256:dc2a1862e29de053e588980e121acb8b2e534206e9b3047ef5386f8c1eb13c29"
+		child = "sha256:b0e4bb265560019358c3615300a070686b3e19ad3ff7493ce3d654de3a0f3fe4"
 	default:
 		return false
 	}
