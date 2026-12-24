@@ -38,7 +38,7 @@ assert_rejected() {
     printf '%s\n' "${output}" >&2
     exit 1
   fi
-  if ! printf '%s\n' "${output}" | grep -qF "rule \"${expected_rule}\""; then
+  if ! grep -qF "rule \"${expected_rule}\"" <<<"${output}"; then
     printf 'FAIL: fixture %s was refused, but not by rule %s\n' "${name}" "${expected_rule}" >&2
     printf '%s\n' "${output}" >&2
     exit 1

@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -142,6 +143,66 @@ func TestFullGoRegressionsRunIndependently(t *testing.T) {
 	deploy := workflow.Jobs["deploy-prod"]
 	if deploy.Continue != nil || strings.Contains(deploy.If, "always(") || strings.Contains(deploy.If, "cancelled(") || strings.Contains(deploy.If, "failure(") {
 		t.Fatal("deployment must not bypass failed or skipped dependencies")
+	}
+}
+
+// The job starts from packages that main compiled. Go may report a stored result
+// instead of running a test, so the suite must refuse stored results itself.
+func TestFullGoSuiteRefusesStoredResults(t *testing.T) {
+	const command = "go test -parallel 8 -timeout 20m ./..."
+	type environment struct {
+		Env  map[string]string `yaml:"env"`
+		Jobs map[string]struct {
+			Env   map[string]string `yaml:"env"`
+			Steps []struct {
+				Run  string            `yaml:"run"`
+				Uses string            `yaml:"uses"`
+				Env  map[string]string `yaml:"env"`
+				With map[string]string `yaml:"with"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	savers := make(map[string]int)
+	found := false
+	files, err := filepath.Glob("../../.github/workflows/*.y*ml")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no workflows found: %v", err)
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if filepath.Base(file) != "ci.yaml" && !strings.Contains(string(data), "go-tests-v1") {
+			continue
+		}
+		var workflow environment
+		if err := yaml.Unmarshal(data, &workflow); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		for name, job := range workflow.Jobs {
+			for _, step := range job.Steps {
+				if strings.HasPrefix(step.With["key"], "go-tests-v1") && !strings.HasPrefix(step.Uses, "actions/cache/restore@") {
+					savers[filepath.Base(file)+" "+name]++
+				}
+				if strings.TrimSpace(step.Run) != command {
+					continue
+				}
+				found = true
+				if step.Env["GOFLAGS"] != "-count=1" || len(step.Env) != 1 {
+					t.Errorf("the complete suite must run with GOFLAGS=-count=1 alone, not %v", step.Env)
+				}
+				if job.Env["GOFLAGS"] != "" || workflow.Env["GOFLAGS"] != "" {
+					t.Error("no other GOFLAGS may apply to the complete suite")
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("the complete suite was not found")
+	}
+	if len(savers) != 1 || savers["validate-main.yaml share-compiled-go-tests"] != 1 {
+		t.Errorf("only main's compile job may save the shared packages, not %v", savers)
 	}
 }
 

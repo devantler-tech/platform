@@ -58,9 +58,9 @@ spec:
               resources:
                 requests:
                   cpu: 10m
-                  memory: 64Mi
+                  memory: 128Mi
                 limits:
-                  memory: 256Mi
+                  memory: 512Mi
               # The provider's only credential: this pod's own identity token,
               # which it exchanges with Anthropic for a short-lived access token
               # (the path is the provider's default --identity-token-file).

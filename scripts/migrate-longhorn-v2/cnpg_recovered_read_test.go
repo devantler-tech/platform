@@ -10,9 +10,10 @@ import (
 )
 
 func TestRecoveredFilesystemReadBindsFixedCommandsAndProducer(t *testing.T) {
+	baseline := newRecoveredStorageFixture(t)
 	for _, scenario := range []string{"original", "different process", "partial walk", "command failed", "different mount", "same-device nested mount"} {
 		t.Run(scenario, func(t *testing.T) {
-			f := newRecoveredStorageFixture(t)
+			f := baseline.copyBindingObjects(t)
 			mount := `{"filesystems":[{"target":"/var/lib/postgresql/data","fsroot":"/","fstype":"ext4","maj:min":"253:0","id":60,"vfs-options":"rw,relatime"}]}`
 			directories := "64768 10 directory\n64768 11 directory\n64768 12 directory\n64768 13 directory\n"
 			walk := "d 64768 11\nd 64768 12\nf 64768 14\nd 64768 13\n"

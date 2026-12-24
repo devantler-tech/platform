@@ -8,10 +8,10 @@
 # GH_TOKEN is a placeholder, not a credential: gh sends it in the Authorization
 # header and Substrate's gateway replaces it with the role's GitHub token.
 #
-# The model is the ModelConfig's, Claude Fable 5.2. The image adds what kagent has
-# no field for to every model call: medium effort. No fallback model is named:
-# Anthropic takes only Claude Fable 5.1, Claude Opus 5 and Claude Opus 4.8 as
-# fallbacks of Fable 5.2, and rejects every call that names another model.
+# The model is the ModelConfig's, Claude Opus 5.6. The image adds what kagent has
+# no field for to every model call: medium effort. No fallback model is named.
+# One set here must be Claude Opus 5.5, Claude Opus 5 or Claude Opus 4.8:
+# Anthropic rejects every Opus 5.6 call that names another model.
 apiVersion: api.kagent.dev/v1alpha3
 kind: Harness
 metadata:
@@ -20,7 +20,7 @@ metadata:
 spec:
   kagent: {}
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-native-harness@sha256:c6c0c6635e01aa707a2e2047b51e1d22f25dd779455bf6844119ce6e5e7b1a6e
+    image: ghcr.io/devantler-tech/platform-kagent-native-harness@sha256:fa150f8d594d59e8ca2b54a569babb477c93ef5f0139efd54da1d83d30690e93
   substrate:
     workerPoolRef:
       name: agent-workers

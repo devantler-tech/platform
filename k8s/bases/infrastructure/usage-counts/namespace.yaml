@@ -1,0 +1,8 @@
+# Receives the anonymous usage counts that KSail users choose to send (devantler-tech/ksail ADR 0012).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: usage-counts
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

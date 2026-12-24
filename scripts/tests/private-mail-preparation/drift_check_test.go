@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 )
 
 const driftCheck = "private-mail-drift-check"
+const bookkeeperEnrollmentArg = "--bookkeeper-sandbox-enrollment-dir=/var/lib/stalwart/bookkeeper-sandbox-enrollment"
 
 func TestMailAlertJournalPreflightAllowsVolumeProvisioning(t *testing.T) {
 	objects := render(t, "k8s/providers/hetzner/infrastructure/controllers")
@@ -117,14 +119,16 @@ func TestDriftCheckPodIsRestricted(t *testing.T) {
 	}
 }
 
-// The check declares its own plan, so any flag the setup does not have, or has
-// and the check lacks, is reported as drift that nobody made.
+// The check uses the same account declaration as setup. Credential enrollment
+// runs only during setup.
 func TestDriftCheckDeclaresWhatTheSetupDeclares(t *testing.T) {
 	objects := render(t, productionInfrastructure)
 	pod, check := driftCheckPod(t, objects)
 	setup := mailContainer(t, objects, "initContainers", "configure")
-	if args := sequence(t, setup["args"]); !reflect.DeepEqual(check["args"], args) {
-		t.Fatalf("the check must run with the setup's flags\n check: %v\n setup: %v", check["args"], args)
+	setupArgs := sequence(t, setup["args"])
+	checkArgs := sequence(t, check["args"])
+	if slices.Contains(checkArgs, any(bookkeeperEnrollmentArg)) || !slices.Equal(setupArgs, append(slices.Clone(checkArgs), bookkeeperEnrollmentArg)) {
+		t.Fatalf("the check must run with the shared flags and enrollment must run only at setup\n check: %v\n setup: %v", checkArgs, setupArgs)
 	}
 	// Execute the initializer's wrapper against synthetic inputs and a recorder
 	// so it can only add the two bootstrap-only flags under the intended condition.
@@ -307,11 +311,12 @@ func TestDriftCheckKeyUsesOneNamespacedStore(t *testing.T) {
 	}
 }
 
-// Only the check's pods may reach the private proxy, and they may reach nothing
-// else. The expected rules are whole, so that an added peer, port or rule, or a
+// Only the check's pods and the settings provider's pods may reach the private
+// proxy, and the check's pods may reach nothing else. The expected rules are whole, so that an added peer, port or rule, or a
 // dropped deny, is a failure.
 func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	const oidcEgress = "private-mail-oidc-egress"
+	const rotationIsolation = "agent-mail-rotation-isolated"
 	objects := render(t, productionInfrastructure)
 	policies := map[string]map[string]any{}
 	for _, item := range objects {
@@ -320,9 +325,16 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 			policies[stringField(t, metadata, "name")] = mapping(t, item["spec"])
 		}
 	}
-	if len(policies) != 4 || policies["private-mail"] == nil || policies[driftCheck] == nil ||
-		policies[oidcEgress] == nil || policies["private-mail-dex-relay"] == nil {
-		t.Fatalf("the mail namespace needs the server, drift check, Dex egress and Dex relay policies, got %d", len(policies))
+	if len(policies) != 5 || policies["private-mail"] == nil || policies[driftCheck] == nil ||
+		policies[oidcEgress] == nil || policies["private-mail-dex-relay"] == nil || policies[rotationIsolation] == nil {
+		t.Fatalf("the mail namespace needs the server, drift check, Dex egress, Dex relay and rotation isolation policies, got %d", len(policies))
+	}
+	if want := map[string]any{
+		"endpointSelector": map[string]any{"matchLabels": map[string]any{"platform.devantler.tech/agent-mail-rotation-job": "true"}},
+		"ingressDeny":      []any{map[string]any{"fromEntities": []any{"all"}}},
+		"egressDeny":       []any{map[string]any{"toEntities": []any{"all"}}},
+	}; !reflect.DeepEqual(policies[rotationIsolation], want) {
+		t.Fatal("only the temporary credential rotation workers must be isolated from the network")
 	}
 
 	tcp := func(ports ...string) any {
@@ -335,11 +347,19 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	pods := func(app string) any {
 		return []any{map[string]any{"matchLabels": map[string]any{"k8s:io.kubernetes.pod.namespace": "private-mail", "app": app}}}
 	}
-	notIn := func(key, value string) any {
-		return []any{map[string]any{"key": key, "operator": "NotIn", "values": []any{value}}}
+	notIn := func(key string, values ...string) any {
+		var list []any
+		for _, value := range values {
+			list = append(list, value)
+		}
+		return []any{map[string]any{"key": key, "operator": "NotIn", "values": list}}
 	}
 	notPods := []any{"world", "host", "remote-node", "kube-apiserver", "ingress", "health", "init", "unmanaged"}
 	otherNamespaces := map[string]any{"matchExpressions": notIn("k8s:io.kubernetes.pod.namespace", "private-mail")}
+	// The server admits one more namespace than the check may reach: Crossplane's,
+	// for the settings provider alone.
+	const settingsProvider = "devantler-tech-provider-stalwart"
+	unadmittedNamespaces := map[string]any{"matchExpressions": notIn("k8s:io.kubernetes.pod.namespace", "private-mail", "crossplane-system")}
 	if want := map[string]any{
 		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": "private-mail"}},
 		"egress": []any{
@@ -372,8 +392,11 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	if want := append(webIngress("8081"),
 		map[string]any{"fromCIDR": []any{"10.0.1.250/32"}, "toPorts": tcp("1025", "1587", "1465", "1993")},
 		map[string]any{"fromEndpoints": pods(driftCheck), "toPorts": tcp("8082")},
+		map[string]any{"fromEndpoints": []any{map[string]any{"matchLabels": map[string]any{
+			"k8s:io.kubernetes.pod.namespace": "crossplane-system", "pkg.crossplane.io/provider": settingsProvider,
+		}}}, "toPorts": tcp("8082")},
 	); !reflect.DeepEqual(server["ingress"], want) {
-		t.Fatalf("only check pods may reach the private proxy\n got: %v\nwant: %v", server["ingress"], want)
+		t.Fatalf("only check pods and the settings provider may reach the private proxy\n got: %v\nwant: %v", server["ingress"], want)
 	}
 	// Without its denies the port is open to the node's own processes, which
 	// Cilium always admits, and to whatever a namespace-wide policy grants.
@@ -381,14 +404,18 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 		map[string]any{"fromEntities": []any{"all"}, "toPorts": tcp("8080", "18080", "18081")},
 		map[string]any{"fromEntities": notPods, "toPorts": tcp("8082")},
 		map[string]any{"fromEndpoints": []any{
-			otherNamespaces,
+			unadmittedNamespaces,
 			map[string]any{
 				"matchLabels":      map[string]any{"k8s:io.kubernetes.pod.namespace": "private-mail"},
 				"matchExpressions": notIn("k8s:app", driftCheck),
 			},
+			map[string]any{
+				"matchLabels":      map[string]any{"k8s:io.kubernetes.pod.namespace": "crossplane-system"},
+				"matchExpressions": notIn("k8s:pkg.crossplane.io/provider", settingsProvider),
+			},
 		}, "toPorts": tcp("8082")},
 	}; !reflect.DeepEqual(server["ingressDeny"], want) {
-		t.Fatalf("every source but the check's pods must stay denied\n got: %v\nwant: %v", server["ingressDeny"], want)
+		t.Fatalf("every source but the check's and the settings provider's pods must stay denied\n got: %v\nwant: %v", server["ingressDeny"], want)
 	}
 }
 

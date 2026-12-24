@@ -138,7 +138,7 @@ any() {
 rendered="$(mktemp)"
 kubectl kustomize "${longhorn_dir}" >"${rendered}" || fail 'the Longhorn controller layer must render'
 
-if yq -r '
+cluster_writers="$(yq -r '
   select(.kind == "ClusterRole")
   | select([.rules[]?
       | select([.apiGroups[]? | select(test("^(apps|\\*)$"))] | length > 0)
@@ -146,9 +146,9 @@ if yq -r '
       | select([.verbs[]? | select(test("^(create|delete|deletecollection|patch|update|\\*)$"))] | length > 0)
     ] | length > 0)
   | .metadata.name
-' "${rendered}" | grep -q .; then
+' "${rendered}")" || fail 'the rendered cluster roles must be readable'
+[[ -z "${cluster_writers}" ]] ||
   fail 'the Longhorn layer must not grant Kyverno cluster-wide Deployment writes'
-fi
 
 role_query() { yq -r "select(.kind == \"Role\" and .metadata.name == \"${grant_name}\") | $1" "${rendered}"; }
 [[ "$(role_query '.metadata.namespace')" == 'longhorn-system' ]] ||

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/devantler-tech/platform/internal/longhorninventory"
+	"github.com/devantler-tech/platform/internal/longhornmigration"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 )
 
@@ -30,6 +31,7 @@ func authorizeTemporaryReserveObservation(getenv func(string) string) error {
 }
 
 var reserveWorkflowAttempt = regexp.MustCompile(`^repos/devantler-tech/platform/actions/runs/[1-9][0-9]{0,18}/attempts/1$`)
+var reservePreparationReceipt = regexp.MustCompile(`^longhorn-v2-prepare-temporary-(v1-[12](-` + longhornmigration.NodeSuffix + `)?|v2-1)$`)
 
 func temporaryReserveReadCommand(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {
 	if input != nil || !temporaryReserveReadAllowed(program, args) {
@@ -64,8 +66,10 @@ func temporaryReserveReadAllowed(program string, args []string) bool {
 			if args[4] == temporaryActivationJournal {
 				return slices.Equal(args[5:], []string{"--output=json", "--namespace=longhorn-system", "--ignore-not-found"})
 			}
-			return slices.Contains(temporaryV2Selections[:], strings.TrimPrefix(args[4], "longhorn-v2-prepare-")) &&
-				strings.HasPrefix(args[4], "longhorn-v2-prepare-") && slices.Equal(args[5:], []string{"--output=json", "--namespace=longhorn-system"})
+			// A replacement in either convertible slot has a worker-suffixed
+			// receipt. The activation binding still verifies its exact identity.
+			return reservePreparationReceipt.MatchString(args[4]) &&
+				slices.Equal(args[5:], []string{"--output=json", "--namespace=longhorn-system"})
 		case "settings.longhorn.io":
 			if len(args) != 7 || !slices.Equal(args[5:], []string{"--output=json", "--namespace=longhorn-system"}) {
 				return false
