@@ -42,6 +42,8 @@ no secrets. It checks the following:
   every post-renderer, with and without the two patches. Only `hostUsers` may
   differ in the chart's workload, and the PVC and both containers must stay
   identical.
+- The app signs in through its own Dex client, and Dex and the app use the same
+  stored credential and callback address.
 - The local overlay is unaffected, and removing both patches and adding them
   back reproduces the committed render exactly.
 
