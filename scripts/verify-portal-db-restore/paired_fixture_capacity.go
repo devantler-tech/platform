@@ -160,7 +160,7 @@ func fixturePodRequests(pod *v1.Pod) v1.ResourceList {
 			}
 		}
 	}
-	return podresource.PodRequests(counted, podresource.PodResourcesOptions{UseDRANodeAllocatableResourceClaimStatus: true})
+	return podresource.PodRequests(counted, podresource.PodResourcesOptions{UseExtraNodeAllocatableResources: true})
 }
 
 func subtractFixtureRequests(headroom, requests v1.ResourceList) {
