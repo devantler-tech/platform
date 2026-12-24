@@ -229,6 +229,16 @@ cp -R "$scratch" "$oidc_scratch"
 native_oidc_proof &
 oidc_proof=$!
 
+# The migration section below needs the deployed version. Its download takes seconds or
+# minutes, so it starts now.
+dockerfile="$root/scripts/private-mail-config/Dockerfile"
+old_server="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/stalwart:[^ ]+)$/\1/p' "$dockerfile")"
+old_cli="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/cli:[^ ]+) AS cli$/\1/p' "$dockerfile")"
+docker pull --quiet "$old_cli" >/dev/null &
+cli_download=$!
+docker pull --quiet "$old_server" >/dev/null &
+server_download=$!
+
 bookkeeper_args=(--bookkeeper-sandbox-mailbox --bookkeeper-sandbox-enrollment-dir=/var/lib/stalwart/bookkeeper-sandbox-enrollment)
 setup "${native_args[@]}" "${bookkeeper_args[@]}" --portal-booking-account || fail 'local setup for native clients failed'
 grep -Fxq 'BOOKKEEPER_SANDBOX_ENROLLMENT=STAGED' "$scratch/setup.log" || fail 'Bookkeeper enrollment did not verify a credential'
@@ -668,13 +678,12 @@ echo 'PASS: the migration refuses a marked store, a used volume and a store of 1
 
 # A store of the deployed version: its pinned server, CLI, interface and rules, and this
 # revision's setup.
-dockerfile="$root/scripts/private-mail-config/Dockerfile"
-old_server="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/stalwart:[^ ]+)$/\1/p' "$dockerfile")"
-old_cli="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/cli:[^ ]+) AS cli$/\1/p' "$dockerfile")"
 old_rules="$(sed -nE 's/^ADD --checksum=sha256:[0-9a-f]{64} (https:.*spam-filter-rules\.json\.gz) .*/\1/p' "$dockerfile")"
 old_rules_file="$(sed -nE 's/.*--output (.*)$/\1/p' "$dockerfile")"
 mkdir -p "$scratch/old/data" "$scratch/old/share" "$scratch/old/webui" "$scratch/old/migrated"
 docker run --rm --network none "${isolated[@]}" --entrypoint /bin/cat "$image" /usr/local/bin/private-mail-bootstrap >"$scratch/old/bootstrap"
+wait "$cli_download" || fail "the deployed version's CLI image did not download"
+wait "$server_download" || fail "the deployed version's server image did not download"
 extract="$(docker create "$old_cli")"
 docker cp "$extract:/usr/local/bin/stalwart-cli" "$scratch/old/stalwart-cli" >/dev/null
 docker rm "$extract" >/dev/null
