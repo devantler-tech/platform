@@ -1,36 +1,22 @@
 # Bookkeeper sandbox activation
 
 This package installs the suspended Bookkeeper receipt CronJob and the separate
-credential projection for the Stripe fee scan.
+credential projection for its Stripe import.
 
-## Stripe fee scan
+## Stripe import
 
 The development reader projects one restricted Stripe sandbox key with the
 `rk_test_` prefix into a dedicated Secret. Verify synchronization through
-ExternalSecret status before running the reviewed Bookkeeper candidate.
+ExternalSecret status before using it.
 
 ```sh
 kubectl -n business-site-dev wait --for=condition=Ready \
   secretstore/bookkeeper externalsecret/bookkeeper-stripe-sandbox --timeout=90s
 ```
 
-Dispatch **Verify Bookkeeper Stripe Sandbox** from protected Platform main after
-the projection is ready and the sandbox contains the synthetic fee dated
-December 13, 2026 UTC. The scan covers December 13 from 00:00 UTC up to, but
-excluding, December 14 at 00:00 UTC. The verifier builds the signed, current
-Bookkeeper candidate and sends the sandbox key over standard input to a
-disposable scanner container. The operation succeeds only after seeing the one expected fee
-and zero drafts. It uses no mailbox or Numina credentials and runs on demand.
-Track acceptance on [Bookkeeper #25](https://github.com/devantler-tech/bookkeeper/issues/25).
-
-If the run stopped at the stale-source guard before it loaded credentials,
-run `bash scripts/dispatch-bookkeeper-stripe-sandbox-retry.sh <stale-run-id>`
-from the Platform checkout. The helper reports pending validation of current
-signed main and binds a single new first-attempt dispatch to the validated
-revision. Repeat the command with the same run ID to check progress or
-retrieve an existing sandbox job. If the dispatch guard skipped a run
-because main moved, the helper can retry once the new revision passes the
-same checks. Use `--verify-only` to check eligibility without dispatching.
+The key is kept for a trial of `sync-stripe`, Bookkeeper's import of Stripe
+payments, against a Numina test company. Nothing uses it yet. Track the trial on
+[Bookkeeper #25](https://github.com/devantler-tech/bookkeeper/issues/25).
 
 ## Receipt collector
 
