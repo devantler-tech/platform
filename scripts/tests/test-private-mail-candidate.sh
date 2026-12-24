@@ -696,7 +696,7 @@ chmod 755 "$scratch/old/bootstrap" "$scratch/old/stalwart-cli"
 bash "$root/scripts/private-mail-config/stage-webui.sh" "$scratch/old/webui" 0.16.27 >/dev/null
 cp "$scratch/old/webui/webui.zip" "$scratch/old/share/webui-$(jq -er .sha256 "$root/scripts/private-mail-config/webui-pins.json").zip"
 # The command derives them from the reviewed release only.
-curl --disable --fail --silent --show-error --location --max-time 60 --proto '=https' --proto-redir '=https' --output "$scratch/old/rules.json.gz" "$old_rules"
+curl --disable --fail --silent --show-error --location --max-time 60 --retry 3 --retry-delay 5 --proto '=https' --proto-redir '=https' --output "$scratch/old/rules.json.gz" "$old_rules"
 docker run --rm --network none "${isolated[@]}" --mount "type=bind,source=$scratch/old,target=/old" \
   --entrypoint /old/bootstrap "$old_server" spam-rules --input /old/rules.json.gz --output "/old/share/$(basename "$old_rules_file")" >/dev/null
 old() {
