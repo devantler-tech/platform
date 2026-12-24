@@ -16,22 +16,6 @@ spec:
     crds: Create
   upgrade:
     crds: CreateReplace
-  postRenderStrategy: nohooks
-  postRenderers:
-    - kustomize:
-        patches:
-          # One copy each: MinIO keeps its files on one disk, and the API server embeds its message
-          # queue. A node drain delays a test run, and no customer uses this service.
-          - target:
-              kind: Deployment
-              name: testkube-api-server|testkube-minio-testkube
-            patch: |
-              apiVersion: apps/v1
-              kind: Deployment
-              metadata:
-                name: any
-                labels:
-                  platform.devantler.tech/replica-floor: exempt
   values:
     installCRDs: true
     mongodb:
