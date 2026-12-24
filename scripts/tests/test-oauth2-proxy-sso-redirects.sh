@@ -267,7 +267,7 @@ for cluster in "${clusters[@]}"; do
   if grep -Eq '^[[:space:]]*redirect_url[[:space:]]*=' <<<"${o2p_config}" ||
     grep -Eq 'redirect[-_]url' <<<"$(yq eval -N '.extraArgs // ""' - <<<"${o2p}")" ||
     grep -qx 'OAUTH2_PROXY_REDIRECT_URL' <<<"$(yq eval -N '.extraEnv[]?.name // ""' - <<<"${o2p}")"; then
-    fail "${cluster}: oauth2-proxy sets a fixed redirect_url, so every login finishes on one host and returns the user to a path on a host that serves no app. Remove it from k8s/bases/infrastructure/controllers/oauth2-proxy/helm-release.yaml; oauth2-proxy then finishes each login on the host it started from"
+    fail "${cluster}: oauth2-proxy sets a fixed redirect_url, so every login finishes on one host and returns the user to a path on a host that serves no app. Remove it from k8s/bases/infrastructure/controllers/oauth2-proxy/release/helm-release.yaml; oauth2-proxy then finishes each login on the host it started from"
   fi
   value_end='[[:space:]]*(#.*)?$'
   grep -Eq "^[[:space:]]*cookie_secure[[:space:]]*=[[:space:]]*true${value_end}" <<<"${o2p_config}" ||
