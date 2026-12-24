@@ -1,0 +1,18 @@
+---
+# Longhorn volumes are thin: a block stays allocated on the disk after its file is deleted, until the file
+# system is trimmed. Without this job a volume that rewrites its files only grows, up to its full size.
+#
+# Only volumes that ask for it are trimmed, through two labels on their claim. Do not switch to the
+# `default` group: it holds every volume, and trimming fails on the encrypted ones, which would fail the job.
+apiVersion: longhorn.io/v1beta2
+kind: RecurringJob
+metadata:
+  name: filesystem-trim
+  namespace: longhorn-system
+spec:
+  name: filesystem-trim
+  task: filesystem-trim
+  # After the nightly backups, one volume at a time.
+  cron: "40 4 * * *"
+  concurrency: 1
+  retain: 0
