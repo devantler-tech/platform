@@ -2,7 +2,7 @@
 # log, once a week (platform#8380). Agents may read logs, so they can judge which
 # features are used without a login to Umami.
 #
-# What it prints: totals per page and per event for the last 7 and 28 days, for
+# What it prints: totals per page and per event for the last 28 days, for
 # devantler.tech and ksail.devantler.tech. The other websites in Umami belong to a
 # client and to wedding guests and are never read.
 #
@@ -14,7 +14,9 @@
 #
 # Anyone on the internet can send Umami a page address or an event name, so the log
 # shows only plain ones. A name that is used fewer than 5 times, holds other
-# characters or looks like an identifier is counted under "(other)".
+# characters or looks like an identifier is counted under "(other)". There is one period
+# only: a second one that overlaps it would reveal small counts by subtraction. The names
+# can still be made up, so the totals are a hint and not proof of use.
 #
 # A failed run is reported by cronjob-failure-alert
 # (components/coroot-cronjob-failure-alert/). How to read it: docs/operations/umami.md.
@@ -33,7 +35,7 @@ spec:
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 1800
-  # The log of a retained Job is the report, so keep the last four weeks.
+  # The log of a retained Job is the report.
   successfulJobsHistoryLimit: 4
   failedJobsHistoryLimit: 1
   jobTemplate:
@@ -178,7 +180,7 @@ spec:
                   cat /credentials/pgpass >"$PGPASSFILE"
                   echo "report date: $(date -u +%F)"
                   echo "note: devantler.tech counts only visitors who said yes to statistics, and both sites skip visitors who block them."
-                  echo "note: compare pages and events with each other. This is not the number of visitors."
+                  echo "note: compare pages and events with each other. This is not the number of visitors. Anyone can send made-up events."
                   # The ids are those of configuration/website-*.yaml. event_type 1 is a
                   # page view and 2 a named event.
                   psql -X --no-password -v ON_ERROR_STOP=1 -At <<'SQL'
@@ -187,10 +189,9 @@ spec:
                       ('2f8d150e-c6f0-4a90-ab77-431c9ef9dc59'::uuid, 'devantler.tech'),
                       ('27f83d6b-8ce4-4239-9387-eabc7f57cd68'::uuid, 'ksail.devantler.tech')
                   ),
-                  period (days) AS (VALUES (7), (28)),
                   kind (type, label) AS (VALUES (1, 'page'), (2, 'event')),
                   used AS (
-                    SELECT site.domain, period.days, kind.label,
+                    SELECT site.domain, kind.label,
                       CASE kind.type
                         WHEN 1 THEN regexp_replace(e.url_path, '(.)/+$', '\1')
                         ELSE e.event_name
@@ -199,11 +200,12 @@ spec:
                     FROM website_event e
                     JOIN site ON site.id = e.website_id
                     JOIN kind ON kind.type = e.event_type
-                    JOIN period ON e.created_at >= now() - make_interval(days => period.days)
-                    GROUP BY 1, 2, 3, 4
+                    -- A sender can choose the time of an event, also one in the future.
+                    WHERE e.created_at BETWEEN now() - interval '28 days' AND now()
+                    GROUP BY 1, 2, 3
                   ),
                   shown AS (
-                    SELECT domain, days, label,
+                    SELECT domain, label,
                       CASE
                         WHEN uses >= 5
                           AND name ~ (CASE label
@@ -216,18 +218,18 @@ spec:
                       END AS name,
                       sum(uses) AS uses
                     FROM used
-                    GROUP BY 1, 2, 3, 4
+                    GROUP BY 1, 2, 3
                   )
-                  SELECT format('site=%s days=%s %s=%s uses=%s',
-                    site.domain, period.days, kind.label, coalesce(shown.name, '(none recorded)'),
+                  SELECT format('site=%s days=28 %s=%s uses=%s',
+                    site.domain, kind.label, coalesce(shown.name, '(none recorded)'),
                     CASE
                       WHEN shown.uses IS NULL THEN '0'
                       WHEN shown.uses < 5 THEN 'fewer than 5'
                       ELSE shown.uses::text
                     END)
-                  FROM site CROSS JOIN period CROSS JOIN kind
+                  FROM site CROSS JOIN kind
                   LEFT JOIN shown
-                    ON (shown.domain, shown.days, shown.label) = (site.domain, period.days, kind.label)
-                  ORDER BY site.domain, period.days, kind.type, shown.uses DESC NULLS LAST, shown.name;
+                    ON (shown.domain, shown.label) = (site.domain, kind.label)
+                  ORDER BY site.domain, kind.type, shown.uses DESC NULLS LAST, shown.name;
                   SQL
                   echo "usage report done"
