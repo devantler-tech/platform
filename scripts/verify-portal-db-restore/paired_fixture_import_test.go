@@ -36,6 +36,7 @@ func TestPairedFixtureImportRefusesStaleOrUntrustedInputs(t *testing.T) {
 		{fault: "foreign primary"},
 		{fault: "binding changed after first import", writes: 1},
 		{fault: "runtime role cannot connect", writes: 2, want: refusal{"fixture-import-runtime-connect"}},
+		{fault: "runtime grant fails", writes: 2, want: refusal{"fixture-import-runtime-connect"}},
 	} {
 		t.Run(test.fault, func(t *testing.T) {
 			k, input, dir, writes := pairedImportFixture(t, test.fault)
@@ -124,6 +125,9 @@ func pairedImportFixtureExec(t *testing.T, f *pairedReplayEvidenceFixture, fault
 			*writes = append(*writes, "portal connect")
 			if fault == "runtime role cannot connect" {
 				return []byte("f\n"), nil
+			}
+			if fault == "runtime grant fails" {
+				return nil, errors.New("exit status 1")
 			}
 			return []byte("t\n"), nil
 		}
