@@ -173,7 +173,7 @@ dex_client="$(yq -r '.[] | select(.path == "/spec/values/config/staticClients/-"
 app_secret="$(yq -r '.spec.target.name' "${app_credential}")"
 app_source="$(yq -o=json -I=0 '.spec.data' "${app_credential}")"
 [[ "$(yq '.spec.data | length' "${app_credential}")" == 1 &&
-  "${app_source}" == "$(yq -o=json -I=0 '.spec.data' "${dex_credential}")" ]] ||
+"${app_source}" == "$(yq -o=json -I=0 '.spec.data' "${dex_credential}")" ]] ||
   fail 'Actual Budget and Dex must read the same stored credential'
 yq -o=json '.' "${dex_patch}" | jq -e \
   --arg secret "$(yq -r '.spec.target.name' "${dex_credential}")" '
