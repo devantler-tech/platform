@@ -1,0 +1,157 @@
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: coroot
+  namespace: observability
+  labels:
+    app.kubernetes.io/part-of: coroot
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: coroot-with-search-domain
+  namespace: observability
+  labels:
+    app.kubernetes.io/part-of: coroot
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  dnsConfig:
+    searches:
+      - example.internal
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: coroot-with-empty-options
+  namespace: observability
+  labels:
+    app.kubernetes.io/part-of: coroot
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  dnsConfig:
+    options: []
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: coroot-with-own-options
+  namespace: observability
+  labels:
+    app.kubernetes.io/part-of: coroot
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  dnsConfig:
+    options:
+      - name: single-request-reopen
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: part-of-coroot-only
+  namespace: observability
+  labels:
+    app.kubernetes.io/part-of: coroot
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unlabelled
+  namespace: observability
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: coroot-elsewhere
+  namespace: other
+  labels:
+    app.kubernetes.io/part-of: coroot
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: coroot-db
+  namespace: observability
+  labels:
+    cnpg.io/cluster: coroot-db
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: coroot-db-with-own-options
+  namespace: observability
+  labels:
+    cnpg.io/cluster: coroot-db
+spec:
+  dnsConfig:
+    options:
+      - name: single-request-reopen
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: other-database
+  namespace: observability
+  labels:
+    cnpg.io/cluster: other-db
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: coroot-db-elsewhere
+  namespace: other
+  labels:
+    cnpg.io/cluster: coroot-db
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
