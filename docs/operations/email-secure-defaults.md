@@ -470,7 +470,10 @@ this check's read-only key and observes the settings in
 status whether the server differs from the declared value. It writes none of
 them, so the setup still sets them. This check stays the authority on drift. The
 `Setting`s cover the server's single settings objects, and each listener, route,
-limit, certificate and other list entry the setup declares, except accounts.
+limit, certificate, account and other list entry the setup declares. The
+administrator's account is not covered, because Flux does not know its private
+name. The maintainer's receiving aliases come from the list in OpenBao. The
+provider does not check for aliases on the agent's account.
 Flux fills the two private account names into the recipient rules from an
 encrypted Secret; after a name changes, run
 `scripts/write-private-mail-variables.sh` and commit the file it writes. The

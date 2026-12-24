@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,7 +34,7 @@ var observedSettings = []string{
 // property. Every object the startup apply declares of these types needs a
 // Setting.
 var observedLists = map[string]string{
-	"Application": "description", "Certificate": "certificate.filePath",
+	"Account": "name", "Application": "description", "Certificate": "certificate.filePath",
 	"Directory": "description", "Domain": "name",
 	"MtaInboundThrottle": "description", "MtaRoute": "name", "MtaTlsStrategy": "name",
 	"NetworkListener": "name", "OAuthClient": "clientId", "SieveSystemScript": "name",
@@ -62,6 +64,7 @@ type settingManifest struct {
 				Property string `json:"property"`
 				Name     string `json:"name"`
 				Key      string `json:"key"`
+				Format   string `json:"format"`
 			} `json:"secretRefs"`
 		} `json:"forProvider"`
 	} `json:"spec"`
@@ -71,6 +74,48 @@ type settingManifest struct {
 // leaves out: the server hides a password, so the provider cannot compare it.
 var unobservedProperties = map[string][]string{
 	"MtaRoute": {"authSecret"},
+}
+
+// plannedAccounts returns what the startup apply declares for each account, by
+// settingKey, on a server that has them all. A later update of an account
+// replaces the properties it names.
+func plannedAccounts(t *testing.T, v inputs) map[string]map[string]any {
+	t.Helper()
+	v.accountIDs = maps.Clone(v.accountIDs)
+	for _, name := range []string{v.Administrator, v.Maintainer, v.Agent, portalBookingName, bookkeeperSandboxName} {
+		if v.accountIDs[name] == "" {
+			v.accountIDs[name] = "id-" + name
+		}
+	}
+	plan, err := render(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := planOperations(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]map[string]any{}
+	for _, op := range ops {
+		if op.Object != "Account" {
+			continue
+		}
+		if op.Type != "update" || op.ID == "" {
+			t.Fatalf("the startup apply has a %s of accounts, want only updates", op.Type)
+		}
+		if byID[op.ID] == nil {
+			byID[op.ID] = map[string]any{}
+		}
+		maps.Copy(byID[op.ID], op.Value)
+	}
+	accounts := map[string]map[string]any{}
+	for name, id := range v.accountIDs {
+		if byID[id] == nil {
+			t.Fatalf("the startup apply does not declare the account with ID %s", id)
+		}
+		accounts[settingKey("Account", name)] = byID[id]
+	}
+	return accounts
 }
 
 // textAt returns the text at a dotted path, or "" if there is none.
@@ -163,10 +208,36 @@ func declared(t *testing.T, path string, manifest settingManifest, names, accoun
 			}
 		}
 	}
+	for _, r := range p.SecretRefs {
+		text := secrets[r.Name+"/"+r.Key]
+		if text == "" {
+			t.Errorf("%s: %s comes from a Secret the startup apply does not read", path, r.Property)
+		}
+		// The provider refuses a property that is set twice.
+		if _, both := value[r.Property]; both {
+			t.Errorf("%s: value or match also sets %s, which secretRefs fill", path, r.Property)
+		}
+		value[r.Property] = text
+		if r.Format == "JSON" {
+			var structured map[string]any
+			if err := json.Unmarshal([]byte(text), &structured); err != nil {
+				t.Fatalf("%s: %s: %v", path, r.Property, err)
+			}
+			value[r.Property] = structured
+		}
+	}
 	for _, r := range p.References {
 		if r.Placeholder != "" {
-			id := accountIDs[r.Match["name"]]
-			if r.Object != "Account" || len(r.Match) != 1 || id == "" {
+			id := ""
+			switch r.Object {
+			case "Account":
+				id = accountIDs[r.Match["name"]]
+			case "Domain":
+				if name := names[settingKey(r.Object, r.Match["name"])]; name != "" {
+					id = "#" + name
+				}
+			}
+			if len(r.Match) != 1 || id == "" {
 				t.Errorf("%s: %s refers to a %s the startup apply does not know", path, r.Property, r.Object)
 			}
 			value[r.Property] = placed(t, path, value[r.Property], r.Placeholder, id)
@@ -182,24 +253,13 @@ func declared(t *testing.T, path string, manifest settingManifest, names, accoun
 		}
 		value[r.Property] = "#" + name
 	}
-	for _, r := range p.SecretRefs {
-		text := secrets[r.Name+"/"+r.Key]
-		if text == "" {
-			t.Errorf("%s: %s comes from a Secret the startup apply does not read", path, r.Property)
-		}
-		// The provider refuses a property that is set twice.
-		if _, both := value[r.Property]; both {
-			t.Errorf("%s: value, match or references also set %s, which secretRefs fill", path, r.Property)
-		}
-		value[r.Property] = text
-	}
 	return key, value
 }
 
 // placed returns value with id in place of placeholder, as the provider does.
 func placed(t *testing.T, path string, value any, placeholder, id string) any {
 	t.Helper()
-	raw, err := yaml.Marshal(value)
+	raw, err := json.Marshal(value)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +267,7 @@ func placed(t *testing.T, path string, value any, placeholder, id string) any {
 		t.Errorf("%s: the placeholder %s is not in the value, so the provider refuses it", path, placeholder)
 	}
 	var out any
-	if err := yaml.Unmarshal([]byte(strings.ReplaceAll(string(raw), placeholder, id)), &out); err != nil {
+	if err := json.Unmarshal([]byte(strings.ReplaceAll(string(raw), placeholder, id)), &out); err != nil {
 		t.Fatalf("%s: %v", path, err)
 	}
 	return out
@@ -340,13 +400,25 @@ func observedPaths(t *testing.T) []string {
 // that may write could undo the startup apply.
 func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 	deployment, domain := observedDeployment(t)
+	deployment.MaintainerAliases = []string{"former-a", "former-b"}
+	aliasesSecret, aliases := renderedAliases(t, deployment.Maintainer, "former-a@"+deployment.Domain+",former-b@"+deployment.Domain)
 	plan, names := planned(planObjectsFor(t, deployment))
 	filled := strings.NewReplacer("${domain}", domain,
 		"${private_mail_agent}", deployment.Agent, "${private_mail_maintainer}", deployment.Maintainer)
-	secrets := map[string]string{"private-mail-relay/username": deployment.relayUsername}
+	secrets := map[string]string{
+		"private-mail-relay/username": deployment.relayUsername,
+		aliasesSecret:                 aliases,
+	}
 	expected := slices.Clone(observedSettings)
 	for key := range names {
 		expected = append(expected, key)
+	}
+	for key, value := range plannedAccounts(t, deployment) {
+		// The administrator's name is private and Flux has no variable for it.
+		if key == settingKey("Account", deployment.Administrator) {
+			continue
+		}
+		plan[key], expected = value, append(expected, key)
 	}
 	sort.Strings(expected)
 	var seen []string

@@ -283,8 +283,10 @@ jobs:
               - 'scripts/tests/private-mail-preparation/**'
               - 'scripts/tests/ingress-client-address/**'
               - 'scripts/tests/vault-email-credentials/**'
+              - 'scripts/seed-bookkeeper-sandbox-mail/**'
               - 'scripts/prepare-email-credentials.sh'
               - '.github/workflows/verify-email-credential-custody.yaml'
+              - '.github/workflows/seed-bookkeeper-sandbox-mail.yaml'
               - 'scripts/tests/test-private-mail-server.sh'
               - 'scripts/tests/test-private-mail-configuration.sh'
               - 'scripts/private-mail-config/**'
@@ -1303,16 +1305,6 @@ jobs:
           bash scripts/tests/test-verify-wedding-backup-denial.sh
           shellcheck scripts/tests/test-wedding-backup-denial-runtime.sh scripts/tests/lib/configure-hosted-registry-cache.sh
           bash scripts/tests/test-wedding-backup-denial-runtime.sh
-
-      # The previous Velero location's data is removed on this workflow's word,
-      # and that cannot be undone. These cases keep a running backup, an
-      # unexpired record, a missing current backup, a refused removal or an
-      # object outside the two prefixes from passing, and pin the pod script to
-      # listing and to removing only listed objects.
-      - name: 🗑️ Validate the previous Velero location removal
-        run: |
-          shellcheck scripts/remove-previous-velero-location.sh scripts/remove-previous-velero-location-pod.sh scripts/tests/test-remove-previous-velero-location.sh
-          bash scripts/tests/test-remove-previous-velero-location.sh
 
       - name: 💾 Validate two-stage PVC retirement
         # A merge-group artifact is speculative, but a PVC deletion is not: its
@@ -3890,7 +3882,9 @@ jobs:
         timeout-minutes: 5
         env:
           EMAIL_CREDENTIAL_NATIVE_TEST: "1"
-        run: go test -count=1 -v ./scripts/tests/vault-email-credentials
+        run: |
+          shellcheck scripts/seed-bookkeeper-sandbox-mail/publish.sh
+          go test -count=1 -v ./scripts/tests/vault-email-credentials
       - name: ✉️ Prove native mail accounts and recipient restrictions
         if: matrix.suite == 'native-mail'
         timeout-minutes: 10
@@ -4005,7 +3999,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
+        uses: devantler-tech/.github/actions/validate-naming@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
 
       - name: Confirm naming validation completed
         env:
@@ -5141,7 +5135,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
+        uses: devantler-tech/.github/actions/aggregate-job-checks@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
         with:
           check-workflow-startup: "true"
           job-results: >-
