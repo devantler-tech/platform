@@ -326,6 +326,24 @@ misconfigurations:
       (Crossplane's ZITADEL token, platform#7306). So the identity cannot
       list or watch the namespace's Secrets, cannot read any other Secret, and cannot create or
       delete one.
+  - id: KSV-0048
+    paths:
+      - k8s/bases/infrastructure/controllers/khoist/role.yaml
+    statement: &khoist_deploy >-
+      This is a namespaced Role in the data-product-controller namespace, bound only to the
+      data-product-controller-deploy ServiceAccount that Helm uses to install KHoist (platform#6428).
+      Helm stores its release records as Secrets, and it must list and create the chart's Services
+      and Deployments, which RBAC cannot limit by name. So this identity can read and change every
+      Secret, Service and Deployment in that one namespace. It replaces helm-controller's own
+      cluster-wide access for this release, runs no Pod, and grants no wildcard and no exec.
+  - id: KSV-0056
+    paths:
+      - k8s/bases/infrastructure/controllers/khoist/role.yaml
+    statement: *khoist_deploy
+  - id: KSV-0113
+    paths:
+      - k8s/bases/infrastructure/controllers/khoist/role.yaml
+    statement: *khoist_deploy
   - id: KSV-0113
     paths:
       - k8s/providers/hetzner/infrastructure/agents/shared/github-token/role.yaml

@@ -110,6 +110,10 @@ readonly reviewed_pairs=(
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-engine-image.yaml"
   "KSV-0049:k8s/bases/infrastructure/controllers/prune-protected-orphan-alert/role.yaml"
   "KSV-0053:k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml"
+  # Premises asserted in section 7 below.
+  "KSV-0048:k8s/bases/infrastructure/controllers/khoist/role.yaml"
+  "KSV-0056:k8s/bases/infrastructure/controllers/khoist/role.yaml"
+  "KSV-0113:k8s/bases/infrastructure/controllers/khoist/role.yaml"
 )
 while IFS= read -r pair; do
   [ -n "$pair" ] || continue
@@ -390,6 +394,26 @@ assert_single_rule_role KSV-0113 'k8s/bases/infrastructure/github-credentials/cr
   'brokered-github-credentials' 'patch'
 readonly war_role='k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml'
 assert_single_rule_role KSV-0053 "$war_role" world-at-ruin '/pods/portforward,pods/exec' '' 'create'
+
+# 7. KHoist's deploy Role stays in its own namespace, bound to its one account, without a wildcard
+#    or an exec-family subresource, and that account's cluster-wide role reaches none of the
+#    dispositioned kinds.
+if ! khoist="$(kubectl kustomize "$repo_root/k8s/providers/hetzner/infrastructure/khoist" | yq ea -o=json '[.]' | jq -c .)" ||
+  ! jq -e '
+    def names: [.subjects[]? | "\(.kind)/\(.namespace)/\(.name)"];
+    "data-product-controller-deploy" as $n |
+    ([.[] | select(.kind == "Role" and .metadata.name == $n)] |
+      length == 1 and .[0].metadata.namespace == "data-product-controller" and
+      all(.[0].rules[]; all(.apiGroups[], .resources[], .verbs[]; . != "*") and all(.resources[]; contains("/") | not))) and
+    ([.[] | select(.kind == "RoleBinding" or .kind == "ClusterRoleBinding") | select(.roleRef.kind == "Role" and .roleRef.name == $n)] |
+      length == 1 and .[0].metadata.namespace == "data-product-controller" and
+      (.[0] | names) == ["ServiceAccount/data-product-controller/\($n)"]) and
+    all(.[] | select(.kind == "ClusterRole") | .rules[];
+      all(.apiGroups[], .resources[], .verbs[]; . != "*") and
+      all(.resources[]; IN("secrets", "services", "deployments", "pods") | not))' <<<"$khoist" >/dev/null; then
+  printf 'PREMISE BROKEN: the KHoist deploy account reaches beyond its reviewed Role; the KSV-0048, KSV-0056 and KSV-0113 dispositions assume one namespaced binding, no wildcard and no exec\n' >&2
+  status=1
+fi
 
 # The World at Ruin exception is owner-only: every binding of the role names exactly one subject,
 # the owner's OIDC user. A ServiceAccount or group subject would extend exec beyond the owner.
