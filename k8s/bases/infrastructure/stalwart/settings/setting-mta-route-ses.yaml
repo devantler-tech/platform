@@ -2,8 +2,8 @@
 # still sets this value (monorepo#5328). Kept equal to it by
 # scripts/private-mail-config/observed_settings_test.go.
 # The user name comes from the Secret the startup apply reads it from. The
-# password, authSecret, is left out: the server hides it, so nothing can
-# compare it.
+# password stays in that Secret too: the server reads it from a file its pod
+# mounts (../administration/patches/serve-after-initialization.yaml).
 apiVersion: stalwart.m.crossplane.io/v1alpha1
 kind: Setting
 metadata:
@@ -19,6 +19,9 @@ spec:
     value:
       '@type': Relay
       allowInvalidCerts: false
+      authSecret:
+        '@type': File
+        filePath: /etc/private-mail-relay/password
       host: email-smtp.eu-central-1.amazonaws.com
       implicitTls: false
       port: 587
