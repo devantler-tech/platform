@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -42,6 +43,7 @@ func TestProve(t *testing.T) {
 		restores  settled
 		location  string
 		namespace bool
+		records   int
 		status    map[string]any
 		cancelled bool
 		wantErr   string
@@ -68,6 +70,26 @@ func TestProve(t *testing.T) {
 			name: "something was restored", backups: good, wantErr: "restored an object", created: true,
 			status: map[string]any{"phase": "Completed", "progress": map[string]any{"itemsRestored": 1}},
 		},
+		{
+			name: "only the volume copy records were counted", backups: good, records: 4, created: true,
+			status: map[string]any{"phase": "Completed", "progress": map[string]any{"itemsRestored": 4}},
+		},
+		{
+			name: "an object was restored beside the volume copy records", backups: good, records: 4,
+			wantErr: "restored an object", created: true,
+			status: map[string]any{"phase": "Completed", "progress": map[string]any{"itemsRestored": 5}},
+		},
+		{
+			name: "a volume copy record is missing", backups: good, records: 4,
+			wantErr: "does not hold all", created: true,
+			status: map[string]any{"phase": "Completed", "progress": map[string]any{"itemsRestored": 3}},
+		},
+		{
+			name: "an unpack failure is named before missing records", backups: good, records: 4,
+			wantErr: "did not unpack", created: true,
+			status: map[string]any{"phase": "PartiallyFailed", "errors": 1},
+		},
+		{name: "the volume copy records cannot be counted", backups: good, records: -1, wantErr: "count the volume copy records"},
 		{
 			name: "a cancelled run still cleans up", backups: good, wantErr: "context canceled", created: true,
 			status: map[string]any{"phase": "InProgress"}, cancelled: true,
@@ -111,6 +133,18 @@ func TestProve(t *testing.T) {
 					response = list("Backup", location, tt.backups)
 				case path == "GET "+base+"restores":
 					response = list("Restore", "", tt.restores)
+				case path == "GET /apis/velero.io/v2alpha1/namespaces/velero/datauploads":
+					if got := r.URL.Query().Get("labelSelector"); got != "velero.io/backup-name="+newest {
+						t.Errorf("counted the volume copy records of %q", got)
+					}
+					uploads := settled{}
+					for i := range tt.records {
+						uploads[fmt.Sprintf("%s-%d", newest, i)] = "Completed"
+					}
+					response = list("DataUpload", "", uploads)
+					if tt.records < 0 {
+						status, response = http.StatusNotFound, missing
+					}
 				case path == "POST "+base+"restores" && request == nil:
 					request = &unstructured.Unstructured{}
 					if err := json.NewDecoder(r.Body).Decode(request); err != nil {

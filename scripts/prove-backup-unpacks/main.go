@@ -3,8 +3,9 @@
 // Velero writes every object of a backup to a file before it restores any of
 // them, so an object name that does not fit a file name stops the whole
 // restore (platform#8304). This asks for a restore of a namespace that does not
-// exist: Velero unpacks everything, matches nothing and changes nothing. The
-// temporary Restore is removed afterwards.
+// exist: Velero unpacks everything, matches nothing and changes nothing. It still
+// counts the backup's own volume copy records, which it reads but never creates.
+// The temporary Restore is removed afterwards.
 package main
 
 import (
@@ -37,9 +38,10 @@ const (
 )
 
 var (
-	backups    = schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "backups"}
-	restores   = schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "restores"}
-	namespaces = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
+	backups     = schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "backups"}
+	restores    = schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "restores"}
+	dataUploads = schema.GroupVersionResource{Group: "velero.io", Version: "v2alpha1", Resource: "datauploads"}
+	namespaces  = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
 
 	nightly = regexp.MustCompile(`^velero-daily-full-[0-9]{14}$`)
 
@@ -93,6 +95,11 @@ func prove(ctx context.Context, kube dynamic.Interface, now time.Time) (backup s
 		return "", err
 	}
 
+	records, err := volumeRecords(ctx, kube, backup)
+	if err != nil {
+		return "", err
+	}
+
 	client := kube.Resource(restores).Namespace(veleroNamespace)
 	created, err := client.Create(ctx, proof(backup, now), metav1.CreateOptions{})
 	if err != nil {
@@ -100,7 +107,19 @@ func prove(ctx context.Context, kube dynamic.Interface, now time.Time) (backup s
 	}
 	defer func() { err = errors.Join(err, remove(ctx, kube, created)) }()
 
-	return backup, observe(ctx, kube, created)
+	return backup, observe(ctx, kube, created, records)
+}
+
+// volumeRecords counts the DataUploads of a backup, one for each volume copied
+// from a snapshot. Velero processes them in every restore, whatever the restore
+// selects: it counts each one as restored and then skips creating it.
+func volumeRecords(ctx context.Context, kube dynamic.Interface, backup string) (int64, error) {
+	list, err := kube.Resource(dataUploads).Namespace(veleroNamespace).List(ctx,
+		metav1.ListOptions{LabelSelector: "velero.io/backup-name=" + backup})
+	if err != nil {
+		return 0, fmt.Errorf("count the volume copy records of %s: %w", backup, err)
+	}
+	return int64(len(list.Items)), nil
 }
 
 // preflight returns the newest nightly backup once nothing else is running. The
@@ -164,7 +183,7 @@ func proof(backup string, now time.Time) *unstructured.Unstructured {
 	}}
 }
 
-func observe(ctx context.Context, kube dynamic.Interface, created *unstructured.Unstructured) error {
+func observe(ctx context.Context, kube dynamic.Interface, created *unstructured.Unstructured, records int64) error {
 	waiting, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	var last *unstructured.Unstructured
@@ -191,14 +210,17 @@ func observe(ctx context.Context, kube dynamic.Interface, created *unstructured.
 	restored := number("progress", "itemsRestored")
 	reason, _, _ := unstructured.NestedString(status, "failureReason")
 	invalid, _, _ := unstructured.NestedStringSlice(status, "validationErrors")
-	fmt.Printf("restore=%s phase=%s errors=%d warnings=%d restored=%d reason=%q validation=%q\n",
-		last.GetName(), phase(last), failed, warned, restored, reason, invalid)
-	if restored != 0 {
+	fmt.Printf("restore=%s phase=%s errors=%d warnings=%d restored=%d records=%d reason=%q validation=%q\n",
+		last.GetName(), phase(last), failed, warned, restored, records, reason, invalid)
+	if restored > records {
 		return errors.New("the proof restore restored an object")
 	}
 	// An empty backup only warns, so a warning is not a proof either.
 	if phase(last) != "Completed" || failed != 0 || warned != 0 {
 		return errors.New("the backup did not unpack cleanly; the Velero log names the cause")
+	}
+	if restored != records {
+		return errors.New("the backup does not hold all of its volume copy records")
 	}
 	return nil
 }
