@@ -54,12 +54,7 @@
           ],
           "maxSessionDuration": 3600
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -88,12 +83,7 @@
           ],
           "maxSessionDuration": 3600
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -112,18 +102,10 @@
       },
       "rules": [
         {
-          "apiGroups": [
-            ""
-          ],
-          "resourceNames": [
-            "brokered-github-credentials"
-          ],
-          "resources": [
-            "secrets"
-          ],
-          "verbs": [
-            "patch"
-          ]
+          "apiGroups": [""],
+          "resourceNames": ["brokered-github-credentials"],
+          "resources": ["secrets"],
+          "verbs": ["patch"]
         }
       ]
     },
@@ -152,11 +134,7 @@
     },
     {
       "apiVersion": "v1",
-      "data": [
-        "alive.sh",
-        "fresh.sh",
-        "refresh.sh"
-      ],
+      "data": ["alive.sh", "fresh.sh", "refresh.sh"],
       "kind": "ConfigMap",
       "metadata": {
         "annotations": {
@@ -168,11 +146,7 @@
     },
     {
       "apiVersion": "v1",
-      "data": [
-        "alive.sh",
-        "fresh.sh",
-        "refresh.sh"
-      ],
+      "data": ["alive.sh", "fresh.sh", "refresh.sh"],
       "kind": "ConfigMap",
       "metadata": {
         "annotations": {
@@ -307,9 +281,7 @@
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
                   "capabilities": {
-                    "drop": [
-                      "ALL"
-                    ]
+                    "drop": ["ALL"]
                   },
                   "readOnlyRootFilesystem": true,
                   "runAsNonRoot": true
@@ -513,9 +485,7 @@
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
                   "capabilities": {
-                    "drop": [
-                      "ALL"
-                    ]
+                    "drop": ["ALL"]
                   },
                   "readOnlyRootFilesystem": true,
                   "runAsNonRoot": true
@@ -627,20 +597,10 @@
         "matchConstraints": {
           "resourceRules": [
             {
-              "apiGroups": [
-                "iam.aws.m.upbound.io"
-              ],
-              "apiVersions": [
-                "*"
-              ],
-              "operations": [
-                "CREATE",
-                "UPDATE",
-                "DELETE"
-              ],
-              "resources": [
-                "openidconnectproviders"
-              ],
+              "apiGroups": ["iam.aws.m.upbound.io"],
+              "apiVersions": ["*"],
+              "operations": ["CREATE", "UPDATE", "DELETE"],
+              "resources": ["openidconnectproviders"],
               "scope": "Namespaced"
             }
           ]
@@ -680,17 +640,9 @@
         "matchConstraints": {
           "resourceRules": [
             {
-              "apiGroups": [
-                "sesv2.aws.m.upbound.io"
-              ],
-              "apiVersions": [
-                "*"
-              ],
-              "operations": [
-                "CREATE",
-                "UPDATE",
-                "DELETE"
-              ],
+              "apiGroups": ["sesv2.aws.m.upbound.io"],
+              "apiVersions": ["*"],
+              "operations": ["CREATE", "UPDATE", "DELETE"],
               "resources": [
                 "emailidentities",
                 "emailidentitymailfromattributes"
@@ -715,9 +667,7 @@
       },
       "spec": {
         "policyName": "restrict-aws-workload-identity-issuer",
-        "validationActions": [
-          "Deny"
-        ]
+        "validationActions": ["Deny"]
       }
     },
     {
@@ -728,9 +678,7 @@
       },
       "spec": {
         "policyName": "restrict-ses-workload-identity-readback",
-        "validationActions": [
-          "Deny"
-        ]
+        "validationActions": ["Deny"]
       }
     },
     {
@@ -804,9 +752,7 @@
             ]
           },
           {
-            "toEntities": [
-              "kube-apiserver"
-            ],
+            "toEntities": ["kube-apiserver"],
             "toPorts": [
               {
                 "ports": [
@@ -895,9 +841,7 @@
             ]
           },
           {
-            "toEntities": [
-              "kube-apiserver"
-            ],
+            "toEntities": ["kube-apiserver"],
             "toPorts": [
               {
                 "ports": [
@@ -1051,9 +995,7 @@
         },
         "ingress": [
           {
-            "fromEntities": [
-              "ingress"
-            ],
+            "fromEntities": ["ingress"],
             "toPorts": [
               {
                 "ports": [
@@ -1308,62 +1250,43 @@
         "driftDetection": {
           "ignore": [
             {
-              "paths": [
-                "/spec/replicas",
-                "/spec/template",
-                "/metadata/labels"
-              ],
+              "paths": ["/spec/replicas", "/spec/template", "/metadata/labels"],
               "target": {
                 "kind": "Deployment"
               }
             },
             {
-              "paths": [
-                "/spec/replicas",
-                "/spec/template",
-                "/metadata/labels"
-              ],
+              "paths": ["/spec/replicas", "/spec/template", "/metadata/labels"],
               "target": {
                 "kind": "StatefulSet"
               }
             },
             {
-              "paths": [
-                "/spec/template",
-                "/metadata/labels"
-              ],
+              "paths": ["/spec/template", "/metadata/labels"],
               "target": {
                 "kind": "DaemonSet"
               }
             },
             {
-              "paths": [
-                "/webhooks"
-              ],
+              "paths": ["/webhooks"],
               "target": {
                 "kind": "ValidatingWebhookConfiguration"
               }
             },
             {
-              "paths": [
-                "/webhooks"
-              ],
+              "paths": ["/webhooks"],
               "target": {
                 "kind": "MutatingWebhookConfiguration"
               }
             },
             {
-              "paths": [
-                "/spec/caBundle"
-              ],
+              "paths": ["/spec/caBundle"],
               "target": {
                 "kind": "APIService"
               }
             },
             {
-              "paths": [
-                "/spec/conversion/webhook/clientConfig/caBundle"
-              ],
+              "paths": ["/spec/conversion/webhook/clientConfig/caBundle"],
               "target": {
                 "kind": "CustomResourceDefinition"
               }
@@ -1448,17 +1371,10 @@
       },
       "spec": {
         "forProvider": {
-          "clientIdList": [
-            "sts.amazonaws.com"
-          ],
+          "clientIdList": ["sts.amazonaws.com"],
           "url": "https://oidc.platform.devantler.tech"
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -1477,14 +1393,10 @@
       },
       "spec": {
         "forProvider": {
-          "clientIdList": [
-            "sts.amazonaws.com"
-          ],
+          "clientIdList": ["sts.amazonaws.com"],
           "url": "https://oidc.platform.devantler.tech"
         },
-        "managementPolicies": [
-          "Observe"
-        ],
+        "managementPolicies": ["Observe"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "iam-workload-identity-canary"
@@ -1504,24 +1416,13 @@
       "spec": {
         "forProvider": {
           "backend": "kubernetes",
-          "boundServiceAccountNames": [
-            "github-broker"
-          ],
-          "boundServiceAccountNamespaces": [
-            "github-broker"
-          ],
+          "boundServiceAccountNames": ["github-broker"],
+          "boundServiceAccountNamespaces": ["github-broker"],
           "roleName": "github-broker",
-          "tokenPolicies": [
-            "infra-github-broker"
-          ],
+          "tokenPolicies": ["infra-github-broker"],
           "tokenTtl": 3600
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -1541,26 +1442,15 @@
       "spec": {
         "forProvider": {
           "backend": "kubernetes",
-          "boundServiceAccountNames": [
-            "openbao-replacement-observer"
-          ],
-          "boundServiceAccountNamespaces": [
-            "openbao"
-          ],
+          "boundServiceAccountNames": ["openbao-replacement-observer"],
+          "boundServiceAccountNamespaces": ["openbao"],
           "roleName": "openbao-replacement-observer",
           "tokenMaxTtl": 300,
           "tokenNoDefaultPolicy": true,
-          "tokenPolicies": [
-            "openbao-replacement-observer"
-          ],
+          "tokenPolicies": ["openbao-replacement-observer"],
           "tokenTtl": 300
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -1581,9 +1471,7 @@
         "forProvider": {
           "region": "eu-central-1"
         },
-        "managementPolicies": [
-          "Observe"
-        ],
+        "managementPolicies": ["Observe"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "ses-workload-identity-canary"
@@ -1604,9 +1492,7 @@
         "forProvider": {
           "region": "eu-central-1"
         },
-        "managementPolicies": [
-          "Observe"
-        ],
+        "managementPolicies": ["Observe"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "ses-workload-identity-canary"
@@ -1651,12 +1537,7 @@
           "name": "infra-github-broker",
           "policy": "path \"secret/data/infrastructure/github/apps/botantler-1\" {\n  capabilities = [\"read\"]\n}\npath \"secret/data/infrastructure/github/apps/botantler-2\" {\n  capabilities = [\"read\"]\n}\n"
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -1678,12 +1559,7 @@
           "name": "openbao-replacement-observer",
           "policy": "path \"sys/storage/raft/configuration\" {\n  capabilities = [\"read\"]\n}\npath \"auth/token/revoke-self\" {\n  capabilities = [\"update\"]\n}\n"
         },
-        "managementPolicies": [
-          "Observe",
-          "Create",
-          "Update",
-          "LateInitialize"
-        ],
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
@@ -1701,18 +1577,10 @@
       },
       "rules": [
         {
-          "apiGroups": [
-            ""
-          ],
-          "resourceNames": [
-            "brokered-github-token"
-          ],
-          "resources": [
-            "secrets"
-          ],
-          "verbs": [
-            "patch"
-          ]
+          "apiGroups": [""],
+          "resourceNames": ["brokered-github-token"],
+          "resources": ["secrets"],
+          "verbs": ["patch"]
         }
       ]
     },
@@ -1762,18 +1630,10 @@
       },
       "rules": [
         {
-          "apiGroups": [
-            ""
-          ],
-          "resourceNames": [
-            "brokered-github-credentials"
-          ],
-          "resources": [
-            "secrets"
-          ],
-          "verbs": [
-            "patch"
-          ]
+          "apiGroups": [""],
+          "resourceNames": ["brokered-github-credentials"],
+          "resources": ["secrets"],
+          "verbs": ["patch"]
         }
       ]
     },
