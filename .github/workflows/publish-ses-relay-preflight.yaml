@@ -12,11 +12,15 @@ name: Publish SES Relay Preflight Image
 
 permissions: {}
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   IMAGE: ghcr.io/devantler-tech/platform-ses-relay-preflight
-  # The exact reviewed head of #8196 contains preflight only. It has no issuance
+  # The merge commit of #8196 contains preflight only. It has no issuance
   # or handoff commands, and its image is built separately from the publisher.
-  SOURCE_SHA: 2f8c3ef18711c2c52b7678abed6e8babda7dc681
+  SOURCE_SHA: f4d1e7c32b5e19f72ae138c09b457e8e081001ee
   IMAGE_TAG: qualify-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
@@ -30,6 +34,7 @@ jobs:
       archive_sha: ${{ steps.build.outputs.archive_sha }}
       image_id: ${{ steps.build.outputs.image_id }}
       artifact_name: ${{ steps.build.outputs.artifact_name }}
+      image_tag: ${{ steps.build.outputs.image_tag }}
     steps:
       - name: Confirm protected qualification dispatch
         if: github.event_name == 'workflow_dispatch'
@@ -90,6 +95,7 @@ jobs:
             printf 'archive_sha=%s\n' "$(sha256sum "$archive" | cut -d' ' -f1)"
             printf 'image_id=%s\n' "$(docker image inspect --format '{{.Id}}' "$image_ref")"
             printf 'artifact_name=ses-relay-preflight-%s-%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            printf 'image_tag=%s\n' "$IMAGE_TAG"
           } >> "$GITHUB_OUTPUT"
       - name: Retain the verified image for this dispatch
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'devantler-tech/platform'
@@ -111,6 +117,9 @@ jobs:
       contents: read
       packages: write # Publish the verified image and its attestation to GHCR.
       id-token: write # Sign with this protected workflow's identity.
+    env:
+      # A retry of this job alone must use the tag inside the saved archive.
+      IMAGE_TAG: ${{ needs.verify.outputs.image_tag }}
     outputs:
       digest_ref: ${{ steps.publish.outputs.digest_ref }}
     steps:
@@ -135,6 +144,7 @@ jobs:
           set -euo pipefail
           archive="${RUNNER_TEMP}/ses-relay-preflight-verified/ses-relay-preflight.tar"
           [[ "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ && "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$IMAGE_TAG" =~ ^qualify-${GITHUB_RUN_ID}-[1-9][0-9]*$ ]]
           printf '%s  %s\n' "$ARCHIVE_SHA" "$archive" | sha256sum --check
           docker load --input "$archive"
           docker image inspect "${IMAGE}:${IMAGE_TAG}" |
