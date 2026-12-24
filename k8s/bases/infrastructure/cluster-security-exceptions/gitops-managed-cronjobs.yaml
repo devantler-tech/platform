@@ -56,6 +56,8 @@
 #                                                   value (platform)
 #   * umami/umami-retention                       — deletes Umami visitor statistics older than 12 months
 #                                                   (platform)
+#   * umami/umami-usage-report                    — writes weekly page and event totals of our own
+#                                                   websites to its log (platform)
 #
 # SCOPE — deliberately namespace-scoped, NOT cluster-wide. C-0026 is a "watch for
 # unexpected CronJobs" control, so it is exempted ONLY in the platform-infrastructure

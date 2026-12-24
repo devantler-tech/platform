@@ -1,0 +1,233 @@
+# Writes how often each page and named event of our own two websites was used to its
+# log, once a week (platform#8380). Agents may read logs, so they can judge which
+# features are used without a login to Umami.
+#
+# What it prints: totals per page and per event for the last 7 and 28 days, for
+# devantler.tech and ksail.devantler.tech. The other websites in Umami belong to a
+# client and to wedding guests and are never read.
+#
+# What it cannot print: the run logs in as `umami_usage_report`, a CloudNativePG
+# managed role (cluster.yaml) that may read five columns of `website_event` and nothing
+# else. Visitors, sessions, visits, titles, query strings and referrers are out of
+# its reach. A managed role cannot carry grants, so the `grant` init container applies
+# them with the cluster's superuser login on every run and does nothing else.
+#
+# Anyone on the internet can send Umami a page address or an event name, so the log
+# shows only plain ones. A name that is used fewer than 5 times, holds other
+# characters or looks like an identifier is counted under "(other)".
+#
+# A failed run is reported by cronjob-failure-alert
+# (components/coroot-cronjob-failure-alert/). How to read it: docs/operations/umami.md.
+#
+# Flux must not substitute the shell variables in the scripts below.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: umami-usage-report
+  namespace: umami
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+spec:
+  # Mondays at 05:00 UTC: after the retention job, clear of the base backups.
+  schedule: "0 5 * * 1"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  # The log of a retained Job is the report, so keep the last four weeks.
+  successfulJobsHistoryLimit: 4
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      # The next run is a week away, so retry through a database failover.
+      backoffLimit: 3
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app: umami-usage-report
+        spec:
+          restartPolicy: Never
+          serviceAccountName: umami-usage-report
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            # 0440 so the non-root process can read it; libpq insists on 0600,
+            # so each script copies it into the in-memory runtime volume first.
+            - name: grant-auth
+              secret:
+                secretName: umami-db-superuser
+                defaultMode: 288
+                items:
+                  - key: pgpass
+                    path: pgpass
+            - name: report-auth
+              secret:
+                secretName: umami-db-usage-report
+                defaultMode: 288
+                items:
+                  - key: pgpass
+                    path: pgpass
+            - name: runtime
+              emptyDir:
+                medium: Memory
+                sizeLimit: 1Mi
+          initContainers:
+            - name: grant
+              image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                - name: PGHOST
+                  value: umami-db-rw
+                - name: PGDATABASE
+                  value: umami
+                - name: PGUSER
+                  value: postgres
+                - name: PGPASSFILE
+                  value: /runtime/pgpass
+                - name: PGSSLMODE
+                  value: require
+                - name: PGCONNECT_TIMEOUT
+                  value: "10"
+                - name: PGOPTIONS
+                  value: -c lock_timeout=10s -c statement_timeout=60s
+              volumeMounts:
+                - name: grant-auth
+                  mountPath: /credentials
+                  readOnly: true
+                - name: runtime
+                  mountPath: /runtime
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  umask 077
+                  trap 'rm -f "$PGPASSFILE"' EXIT
+                  cat /credentials/pgpass >"$PGPASSFILE"
+                  psql -X --no-password -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+                  GRANT USAGE ON SCHEMA public TO umami_usage_report;
+                  GRANT SELECT (website_id, created_at, event_type, event_name, url_path)
+                    ON TABLE website_event TO umami_usage_report;
+                  SQL
+          containers:
+            - name: report
+              image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                - name: PGHOST
+                  value: umami-db-rw
+                - name: PGDATABASE
+                  value: umami
+                - name: PGUSER
+                  value: umami_usage_report
+                - name: PGPASSFILE
+                  value: /runtime/pgpass
+                - name: PGSSLMODE
+                  value: require
+                - name: PGCONNECT_TIMEOUT
+                  value: "10"
+                - name: PGOPTIONS
+                  value: -c lock_timeout=10s -c statement_timeout=300s
+              volumeMounts:
+                - name: report-auth
+                  mountPath: /credentials
+                  readOnly: true
+                - name: runtime
+                  mountPath: /runtime
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  umask 077
+                  trap 'rm -f "$PGPASSFILE"' EXIT
+                  cat /credentials/pgpass >"$PGPASSFILE"
+                  echo "report date: $(date -u +%F)"
+                  echo "note: devantler.tech counts only visitors who said yes to statistics, and both sites skip visitors who block them."
+                  echo "note: compare pages and events with each other. This is not the number of visitors."
+                  # The ids are those of configuration/website-*.yaml. event_type 1 is a
+                  # page view and 2 a named event.
+                  psql -X --no-password -v ON_ERROR_STOP=1 -At <<'SQL'
+                  WITH site (id, domain) AS (
+                    VALUES
+                      ('2f8d150e-c6f0-4a90-ab77-431c9ef9dc59'::uuid, 'devantler.tech'),
+                      ('27f83d6b-8ce4-4239-9387-eabc7f57cd68'::uuid, 'ksail.devantler.tech')
+                  ),
+                  period (days) AS (VALUES (7), (28)),
+                  kind (type, label) AS (VALUES (1, 'page'), (2, 'event')),
+                  used AS (
+                    SELECT site.domain, period.days, kind.label,
+                      CASE kind.type
+                        WHEN 1 THEN regexp_replace(e.url_path, '(.)/+$', '\1')
+                        ELSE e.event_name
+                      END AS name,
+                      count(*) AS uses
+                    FROM website_event e
+                    JOIN site ON site.id = e.website_id
+                    JOIN kind ON kind.type = e.event_type
+                    JOIN period ON e.created_at >= now() - make_interval(days => period.days)
+                    GROUP BY 1, 2, 3, 4
+                  ),
+                  shown AS (
+                    SELECT domain, days, label,
+                      CASE
+                        WHEN uses >= 5
+                          AND name ~ (CASE label
+                            WHEN 'page' THEN '^/[A-Za-z0-9._/-]{0,120}$'
+                            ELSE '^[a-z0-9-]{1,60}$'
+                          END)
+                          AND name !~* '[0-9a-f]{12}|[0-9]{6}'
+                        THEN name
+                        ELSE '(other)'
+                      END AS name,
+                      sum(uses) AS uses
+                    FROM used
+                    GROUP BY 1, 2, 3, 4
+                  )
+                  SELECT format('site=%s days=%s %s=%s uses=%s',
+                    site.domain, period.days, kind.label, coalesce(shown.name, '(none recorded)'),
+                    CASE
+                      WHEN shown.uses IS NULL THEN '0'
+                      WHEN shown.uses < 5 THEN 'fewer than 5'
+                      ELSE shown.uses::text
+                    END)
+                  FROM site CROSS JOIN period CROSS JOIN kind
+                  LEFT JOIN shown
+                    ON (shown.domain, shown.days, shown.label) = (site.domain, period.days, kind.label)
+                  ORDER BY site.domain, period.days, kind.type, shown.uses DESC NULLS LAST, shown.name;
+                  SQL
+                  echo "usage report done"
