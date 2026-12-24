@@ -1,0 +1,29 @@
+---
+name: Prove the Tenant WebApp Boundary
+
+# Every write is a server-side dry run, so this changes nothing in production.
+"on":
+  # checkov:skip=CKV_GHA_7:The protected workflow checks the typed confirmation for this fixed operation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: prove-tenant-webapp-boundary"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  prove:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: prove-tenant-webapp-boundary
+      confirm: ${{ inputs.confirm }}
+      program: scripts/prove-tenant-webapp-boundary
+      args: dry-run
+      timeout-minutes: 10
