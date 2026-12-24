@@ -16,7 +16,11 @@ readonly target_file=k8s/clusters/prod/bootstrap/secret-variables-private-mail.e
 if ! encrypted="$(
   sops decrypt --extract '["stringData"]["settings.json"]' "${source_file}" |
     jq -e '
-      def name: if type == "string" and test("^[a-z][a-z0-9._-]{0,31}\\z") then . else error("invalid name") end;
+      # Flux fills a name into YAML without quotes, where some words are not text.
+      def name:
+        if type == "string" and test("^[a-z][a-z0-9._-]{0,31}\\z") and (test("[.][.]|[.]\\z") | not)
+          and (IN("true", "false", "null", "yes", "no", "on", "off", "y", "n") | not)
+        then . else error("invalid name") end;
       {
         apiVersion: "v1",
         kind: "Secret",

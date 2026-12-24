@@ -53,9 +53,10 @@ type settingManifest struct {
 			Match      map[string]string `json:"match"`
 			Value      map[string]any    `json:"value"`
 			References []struct {
-				Property string            `json:"property"`
-				Object   string            `json:"object"`
-				Match    map[string]string `json:"match"`
+				Property    string            `json:"property"`
+				Placeholder string            `json:"placeholder"`
+				Object      string            `json:"object"`
+				Match       map[string]string `json:"match"`
 			} `json:"references"`
 		} `json:"forProvider"`
 	} `json:"spec"`
@@ -65,7 +66,6 @@ type settingManifest struct {
 // leaves out, because a manifest cannot hold them: a value that depends on a
 // private input.
 var unobservedProperties = map[string][]string{
-	"Http":     {"allowedEndpoints"},
 	"MtaRoute": {"authSecret", "authUsername"},
 }
 
@@ -140,7 +140,7 @@ func planned(ops map[string]operation) (values map[string]map[string]any, names 
 
 // declared returns the key and every property of a Setting: its value, what it
 // matches on and what it refers to, written as the startup apply writes it.
-func declared(t *testing.T, path string, manifest settingManifest, names map[string]string) (string, map[string]any) {
+func declared(t *testing.T, path string, manifest settingManifest, names, accountIDs map[string]string) (string, map[string]any) {
 	t.Helper()
 	p := manifest.Spec.ForProvider
 	key, value := p.Object, map[string]any{}
@@ -160,6 +160,14 @@ func declared(t *testing.T, path string, manifest settingManifest, names map[str
 		}
 	}
 	for _, r := range p.References {
+		if r.Placeholder != "" {
+			id := accountIDs[r.Match["name"]]
+			if r.Object != "Account" || len(r.Match) != 1 || id == "" {
+				t.Errorf("%s: %s refers to a %s the startup apply does not know", path, r.Property, r.Object)
+			}
+			value[r.Property] = placed(t, path, value[r.Property], r.Placeholder, id)
+			continue
+		}
 		name := names[settingKey(r.Object, r.Match[observedLists[r.Object]])]
 		if len(r.Match) != 1 || name == "" {
 			t.Errorf("%s: %s refers to a %s the startup apply does not declare", path, r.Property, r.Object)
@@ -171,6 +179,23 @@ func declared(t *testing.T, path string, manifest settingManifest, names map[str
 		value[r.Property] = "#" + name
 	}
 	return key, value
+}
+
+// placed returns value with id in place of placeholder, as the provider does.
+func placed(t *testing.T, path string, value any, placeholder, id string) any {
+	t.Helper()
+	raw, err := yaml.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), placeholder) {
+		t.Errorf("%s: the placeholder %s is not in the value, so the provider refuses it", path, placeholder)
+	}
+	var out any
+	if err := yaml.Unmarshal([]byte(strings.ReplaceAll(string(raw), placeholder, id)), &out); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return out
 }
 
 // overlay is the production overlay of the mail server.
@@ -264,6 +289,9 @@ func observedDeployment(t *testing.T) (v inputs, domain string) {
 	}
 	_, v.Domain, _ = strings.Cut(v.Hostname, ".")
 	v.mailProxySource, v.nativeOIDCInstalled = mailProxy.value, true
+	// The upload rule names the maintainer's account by the ID it has on a
+	// server that is set up already.
+	v.accountIDs = map[string]string{v.Maintainer: "b1"}
 	return v, domain
 }
 
@@ -318,7 +346,7 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 			t.Fatalf("%s: %v", path, err)
 		}
 		object := manifest.Spec.ForProvider.Object
-		key, value := declared(t, path, manifest, names)
+		key, value := declared(t, path, manifest, names, deployment.accountIDs)
 		seen = append(seen, key)
 		if manifest.APIVersion != "stalwart.m.crossplane.io/v1alpha1" || manifest.Kind != "Setting" || manifest.Metadata.Namespace != "private-mail" {
 			t.Errorf("%s: not a Setting in private-mail", path)
