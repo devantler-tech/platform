@@ -58,15 +58,19 @@ type settingManifest struct {
 				Object      string            `json:"object"`
 				Match       map[string]string `json:"match"`
 			} `json:"references"`
+			SecretRefs []struct {
+				Property string `json:"property"`
+				Name     string `json:"name"`
+				Key      string `json:"key"`
+			} `json:"secretRefs"`
 		} `json:"forProvider"`
 	} `json:"spec"`
 }
 
 // unobservedProperties are the properties the startup apply sets and a Setting
-// leaves out, because a manifest cannot hold them: a value that depends on a
-// private input.
+// leaves out: the server hides a password, so the provider cannot compare it.
 var unobservedProperties = map[string][]string{
-	"MtaRoute": {"authSecret", "authUsername"},
+	"MtaRoute": {"authSecret"},
 }
 
 // textAt returns the text at a dotted path, or "" if there is none.
@@ -140,7 +144,7 @@ func planned(ops map[string]operation) (values map[string]map[string]any, names 
 
 // declared returns the key and every property of a Setting: its value, what it
 // matches on and what it refers to, written as the startup apply writes it.
-func declared(t *testing.T, path string, manifest settingManifest, names, accountIDs map[string]string) (string, map[string]any) {
+func declared(t *testing.T, path string, manifest settingManifest, names, accountIDs, secrets map[string]string) (string, map[string]any) {
 	t.Helper()
 	p := manifest.Spec.ForProvider
 	key, value := p.Object, map[string]any{}
@@ -177,6 +181,17 @@ func declared(t *testing.T, path string, manifest settingManifest, names, accoun
 			t.Errorf("%s: value or match also sets %s, which references fill", path, r.Property)
 		}
 		value[r.Property] = "#" + name
+	}
+	for _, r := range p.SecretRefs {
+		text := secrets[r.Name+"/"+r.Key]
+		if text == "" {
+			t.Errorf("%s: %s comes from a Secret the startup apply does not read", path, r.Property)
+		}
+		// The provider refuses a property that is set twice.
+		if _, both := value[r.Property]; both {
+			t.Errorf("%s: value, match or references also set %s, which secretRefs fill", path, r.Property)
+		}
+		value[r.Property] = text
 	}
 	return key, value
 }
@@ -328,6 +343,7 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 	plan, names := planned(planObjectsFor(t, deployment))
 	filled := strings.NewReplacer("${domain}", domain,
 		"${private_mail_agent}", deployment.Agent, "${private_mail_maintainer}", deployment.Maintainer)
+	secrets := map[string]string{"private-mail-relay/username": deployment.relayUsername}
 	expected := slices.Clone(observedSettings)
 	for key := range names {
 		expected = append(expected, key)
@@ -346,7 +362,7 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 			t.Fatalf("%s: %v", path, err)
 		}
 		object := manifest.Spec.ForProvider.Object
-		key, value := declared(t, path, manifest, names, deployment.accountIDs)
+		key, value := declared(t, path, manifest, names, deployment.accountIDs, secrets)
 		seen = append(seen, key)
 		if manifest.APIVersion != "stalwart.m.crossplane.io/v1alpha1" || manifest.Kind != "Setting" || manifest.Metadata.Namespace != "private-mail" {
 			t.Errorf("%s: not a Setting in private-mail", path)

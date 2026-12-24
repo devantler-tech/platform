@@ -727,6 +727,7 @@ jobs:
               - 'scripts/tests/test-hosted-backup-isolation.sh'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               - 'scripts/tests/test-umami-retention.sh'
+              - 'scripts/tests/test-umami-usage-report.sh'
               # That test also asserts the alerting runbook points at the alert's
               # manifest, so a runbook-only edit must still run it.
               - 'docs/dr/alerting.md'
@@ -1374,32 +1375,6 @@ jobs:
           shellcheck scripts/tests/test-flux-kustomization-prune.sh
           bash scripts/tests/test-flux-kustomization-prune.sh
 
-      - name: 🔐 Validate directly-invoked scripts are tracked executable
-        # A script a workflow runs as ./scripts/<name> must be tracked 100755, because
-        # CI clones from git and the tracked mode is what the runner gets. Caught live on
-        # #3530, where a promotion gate was committed 100644 and died "permission denied"
-        # BEFORE verifying anything — present, reviewed green, and inert. Nothing that runs
-        # could see it: shellcheck was clean, bash <file> passed, and the script own suite
-        # passed, because none of them exec the file. The class has been introduced three
-        # times, twice via an awk-into-tmp-and-mv idiom that drops the bit while leaving the
-        # content byte-correct. The guard derives the requirement from the invocation, so a
-        # script that moves behind an interpreter stops needing the bit, and finding NO
-        # direct invocation is cannot-check rather than a clean pass.
-        #
-        # Run in the repository guards job, unconditionally, for the same reason the PVC
-        # check above does: the manifest job is pull_request-only, so hosting the guard
-        # there left the merge group — the event that actually gates main — running none
-        # of it. Unconditional also removes the path filter as a way to skip the check,
-        # which is the failure mode the guard exists to catch, one level up.
-        run: |
-          shellcheck scripts/guard-tracked-exec-bit.sh
-          shellcheck scripts/tests/test-guard-tracked-exec-bit.sh
-          bash scripts/guard-tracked-exec-bit.sh .
-          bash scripts/tests/test-guard-tracked-exec-bit.sh
-          shellcheck scripts/guard-test-script-exec-bit.sh scripts/tests/test-guard-test-script-exec-bit.sh
-          bash scripts/guard-test-script-exec-bit.sh .
-          bash scripts/tests/test-guard-test-script-exec-bit.sh
-
       - name: 🔐 Validate the documentation tenant scope
         run: |
           shellcheck scripts/tests/test-khoist-documentation-tenant.sh
@@ -1451,21 +1426,6 @@ jobs:
           shellcheck -x scripts/tests/test-registry-auth-lib.sh
           bash scripts/tests/test-registry-auth-lib.sh
 
-      # The enforcement probe's negative control only proves anything while it stays unsigned.
-      # One added signing step would silently turn a refusal test into a no-op, so this runs
-      # unconditionally, on every PR and merge group, like the checks above (#3336). The
-      # verification script both the publisher and the probe call is tested here too: a
-      # fake curl stands in for the registry, so no credential or network is involved.
-      - name: 🔐 Validate the unsigned probe image stays unsigned
-        run: |
-          shellcheck scripts/guard-unsigned-probe-image-publisher.sh
-          shellcheck scripts/tests/test-guard-unsigned-probe-image-publisher.sh
-          shellcheck scripts/verify-image-unsigned.sh
-          shellcheck scripts/tests/test-verify-image-unsigned.sh
-          bash scripts/guard-unsigned-probe-image-publisher.sh .
-          bash scripts/tests/test-guard-unsigned-probe-image-publisher.sh
-          bash scripts/tests/test-verify-image-unsigned.sh
-
       - name: 🔐 Validate proposed Crossplane package signature checks
         run: |
           go test ./scripts/collect-first-party-packages
@@ -1478,19 +1438,6 @@ jobs:
 
       - name: 🔐 Validate OCI chart source readiness contracts
         run: go test ./scripts/tests/oci-chart-sources
-
-      # Discovers OCIRepositories by KIND and URL, at any nesting depth, and requires
-      # cosign with exactly one identity on every devantler-tech GHCR artifact (#3558).
-      # It also refuses a subject that trusts the shared reusable publishers (#6266).
-      # Unconditional, like the guards above.
-      - name: 🔐 Validate every devantler-tech OCIRepository verifies
-        run: |
-          shellcheck -x scripts/guard-oci-repository-verify.sh
-          shellcheck scripts/tests/test-guard-oci-repository-verify.sh
-          shellcheck scripts/tenant-source-constructors.lib.sh scripts/tests/test-tenant-source-constructors.sh
-          bash scripts/tests/test-tenant-source-constructors.sh
-          bash scripts/tests/test-guard-oci-repository-verify.sh
-          ./scripts/guard-oci-repository-verify.sh
 
       # Dropping a framework from the Kubescape gate REMOVES findings, so the
       # compliance score RISES and every check stays green — a coverage
@@ -1651,6 +1598,60 @@ jobs:
         run: |
           shellcheck scripts/tests/test-authorization-gate-diagnostics.sh
           bash scripts/tests/test-authorization-gate-diagnostics.sh
+
+      - name: 🔐 Validate directly-invoked scripts are tracked executable
+        # A script a workflow runs as ./scripts/<name> must be tracked 100755, because
+        # CI clones from git and the tracked mode is what the runner gets. Caught live on
+        # #3530, where a promotion gate was committed 100644 and died "permission denied"
+        # BEFORE verifying anything — present, reviewed green, and inert. Nothing that runs
+        # could see it: shellcheck was clean, bash <file> passed, and the script own suite
+        # passed, because none of them exec the file. The class has been introduced three
+        # times, twice via an awk-into-tmp-and-mv idiom that drops the bit while leaving the
+        # content byte-correct. The guard derives the requirement from the invocation, so a
+        # script that moves behind an interpreter stops needing the bit, and finding NO
+        # direct invocation is cannot-check rather than a clean pass.
+        #
+        # Run in a job that always runs, for the same reason the PVC check in the
+        # repository guards job does: the manifest job is pull_request-only, so hosting the guard
+        # there left the merge group — the event that actually gates main — running none
+        # of it. Unconditional also removes the path filter as a way to skip the check,
+        # which is the failure mode the guard exists to catch, one level up.
+        run: |
+          shellcheck scripts/guard-tracked-exec-bit.sh
+          shellcheck scripts/tests/test-guard-tracked-exec-bit.sh
+          bash scripts/guard-tracked-exec-bit.sh .
+          bash scripts/tests/test-guard-tracked-exec-bit.sh
+          shellcheck scripts/guard-test-script-exec-bit.sh scripts/tests/test-guard-test-script-exec-bit.sh
+          bash scripts/guard-test-script-exec-bit.sh .
+          bash scripts/tests/test-guard-test-script-exec-bit.sh
+
+      # The enforcement probe's negative control only proves anything while it stays unsigned.
+      # One added signing step would silently turn a refusal test into a no-op, so this runs
+      # unconditionally, on every PR and merge group, like the checks above (#3336). The
+      # verification script both the publisher and the probe call is tested here too: a
+      # fake curl stands in for the registry, so no credential or network is involved.
+      - name: 🔐 Validate the unsigned probe image stays unsigned
+        run: |
+          shellcheck scripts/guard-unsigned-probe-image-publisher.sh
+          shellcheck scripts/tests/test-guard-unsigned-probe-image-publisher.sh
+          shellcheck scripts/verify-image-unsigned.sh
+          shellcheck scripts/tests/test-verify-image-unsigned.sh
+          bash scripts/guard-unsigned-probe-image-publisher.sh .
+          bash scripts/tests/test-guard-unsigned-probe-image-publisher.sh
+          bash scripts/tests/test-verify-image-unsigned.sh
+
+      # Discovers OCIRepositories by KIND and URL, at any nesting depth, and requires
+      # cosign with exactly one identity on every devantler-tech GHCR artifact (#3558).
+      # It also refuses a subject that trusts the shared reusable publishers (#6266).
+      # Unconditional, like the guards above.
+      - name: 🔐 Validate every devantler-tech OCIRepository verifies
+        run: |
+          shellcheck -x scripts/guard-oci-repository-verify.sh
+          shellcheck scripts/tests/test-guard-oci-repository-verify.sh
+          shellcheck scripts/tenant-source-constructors.lib.sh scripts/tests/test-tenant-source-constructors.sh
+          bash scripts/tests/test-tenant-source-constructors.sh
+          bash scripts/tests/test-guard-oci-repository-verify.sh
+          ./scripts/guard-oci-repository-verify.sh
 
   validate-publication-contract:
     name: 🖋️ Validate Publication Contract
@@ -1855,6 +1856,31 @@ jobs:
           trap 'rm -rf "$DOCKER_CONFIG"' EXIT
           printf '%s' "$REGISTRY_TOKEN" | cosign login ghcr.io -u "$REGISTRY_USER" --password-stdin
           bash scripts/check-first-party-package-signatures.sh
+
+  validate-upbound-packages:
+    name: 🔐 Verify Upbound Packages
+    # Its own job because it paces its registry requests and takes about four minutes.
+    # A production deployment waits for this, so it runs beside the other checks.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
+    steps:
+      - name: 📑 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The check resolves each package digest with the pinned `go tool crane`.
+      - name: ⚙️ Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: 🔏 Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: 🔐 Verify proposed Upbound Crossplane packages
         # The Upbound AWS providers run with the platform's AWS CI identity.
@@ -2984,6 +3010,16 @@ jobs:
         run: |
           shellcheck scripts/tests/test-umami-retention.sh
           bash scripts/tests/test-umami-retention.sh
+
+      - name: 📊 Validate the website-usage report
+        if: needs.changes.outputs.k8s == 'true'
+        # Runs the manifest's real scripts against a disposable PostgreSQL with
+        # fictional events: right totals, no other website, no small counts, no
+        # strange names, a column-limited login and loud failures (#8380).
+        background: true
+        run: |
+          shellcheck scripts/tests/test-umami-usage-report.sh
+          bash scripts/tests/test-umami-usage-report.sh
 
       - name: 💾 Validate Velero data-mover resources
         if: needs.changes.outputs.k8s == 'true'
@@ -4566,6 +4602,7 @@ jobs:
         validate-eks-authorization,
         validate-publication-contract,
         validate-matcher-efficacy,
+        validate-upbound-packages,
         validate-talos,
         validate-root-verify-merge-group,
         validate-rgd-templates-merge-group,
@@ -5007,6 +5044,7 @@ jobs:
         validate-flux-bridge,
         validate-rgd-templates,
         validate-matcher-efficacy,
+        validate-upbound-packages,
         validate-eks-authorization,
         validate,
         validate-cluster-policies,
@@ -5120,6 +5158,7 @@ jobs:
             ${{ needs.validate-flux-bridge.result }}
             ${{ needs.validate-rgd-templates.result }}
             ${{ needs.validate-matcher-efficacy.result }}
+            ${{ needs.validate-upbound-packages.result }}
             ${{ needs.validate-eks-authorization.result }}
             ${{ needs.validate.result }}
             ${{ needs.validate-cluster-policies.result }}
