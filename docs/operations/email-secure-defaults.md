@@ -541,7 +541,11 @@ Flux fills the three private account names into the `Setting`s from an
 encrypted Secret; after a name changes, run
 `scripts/write-private-mail-variables.sh` and commit the file it writes. The
 provider reads the relay's user name from the `private-mail-relay` Secret, as the
-setup does. Only the relay's password is left out, because the server hides it. A
+setup does. The relay's password is in the same Secret, and the server reads it from
+a file. The settings hold only the file's path. After the login changes, restart the
+server: its setup writes the new user name, and a settings reload alone would pair
+the old name with the new password. Then check that a message is delivered. Until
+then a message the relay refuses stays queued. A
 `Setting` does not notice an entry the setup does not declare, such as another
 listener.
 

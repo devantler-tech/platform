@@ -70,12 +70,6 @@ type settingManifest struct {
 	} `json:"spec"`
 }
 
-// unobservedProperties are the properties the startup apply sets and a Setting
-// leaves out: the server hides a password, so the provider cannot compare it.
-var unobservedProperties = map[string][]string{
-	"MtaRoute": {"authSecret"},
-}
-
 // plannedAccounts returns what the startup apply declares for each account, by
 // settingKey, on a server that has them all. A later update of an account
 // replaces the properties it names.
@@ -448,12 +442,6 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 		if !ok {
 			t.Errorf("%s: the startup apply does not declare %s", path, key)
 			continue
-		}
-		for _, property := range unobservedProperties[object] {
-			if _, ok := planned[property]; !ok {
-				t.Errorf("%s: the startup apply no longer sets %s", path, property)
-			}
-			delete(planned, property)
 		}
 		want, err := yaml.Marshal(planned)
 		if err != nil {
