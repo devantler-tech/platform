@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -165,8 +166,8 @@ func TestPairedFixtureStageImportsBothArchivesAndReadsTheActualPortalRole(t *tes
 				}
 				return
 			}
-			if reserves != 2 || len(*writes) != 2 {
-				t.Fatal("the verification did not reserve the held route and restore both archives")
+			if reserves != 2 || !slices.Equal(*writes, []string{"portal", "portal connect", "zitadel"}) {
+				t.Fatal("the verification did not reserve the held route, restore both archives and admit the portal login")
 			}
 		})
 	}
