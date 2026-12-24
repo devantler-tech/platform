@@ -10,7 +10,7 @@ import (
 )
 
 func TestClickHouseV2PeerRequiresCompletedCutoverAndLiveReplicas(t *testing.T) {
-	trials := []string{"qualified", "resumed cutover", "wrong workflow source", "nonterminal journal", "failed workflow", "foreign claim", "missing replica", "other controller", "other persistent volume"}
+	trials := []string{"qualified", "resumed cutover", "wrong workflow source", "nonterminal journal", "failed workflow", "foreign claim", "missing replica", "other controller", "other persistent volume", "other volume"}
 	for _, trial := range trials {
 		t.Run(trial, func(t *testing.T) {
 			r := completedClickHouseCutoverFixture(t)
@@ -69,6 +69,12 @@ func TestClickHouseV2PeerRequiresCompletedCutoverAndLiveReplicas(t *testing.T) {
 				controller.UID = "33dddd22-b735-4006-9e03-b4d1775b0d79"
 			case "other persistent volume":
 				valueObject(f.pv, "metadata")["uid"] = "33dddd22-b735-4006-9e03-b4d1775b0d79"
+			case "other volume":
+				const foreign = "33dddd22-b735-4006-9e03-b4d1775b0d79"
+				valueObject(f.volume, "metadata")["uid"] = foreign
+				for _, child := range append([]object{f.engine}, f.replicas...) {
+					valueObject(child, "metadata")["ownerReferences"].([]any)[0].(object)["uid"] = foreign
+				}
 			case "missing replica":
 				f.replicas = f.replicas[:2]
 			}
@@ -113,15 +119,23 @@ func TestClickHouseV2PeerRequiresCompletedCutoverAndLiveReplicas(t *testing.T) {
 			if githubReads != 0 {
 				t.Fatal("the read repeated while the other member is stopped must not depend on GitHub")
 			}
+			sources := r.Stage.Before
+			sources.Members[0].V2 = got
 			if trial == "failed workflow" || trial == "wrong workflow source" {
-				if err != nil || proveClickHouseV2Cutover(t.Context(), c, got, 0) == nil {
+				proven, proofErr := provenCorootClickHouseSources(t.Context(), c, sources)
+				if err != nil || proofErr == nil || proven != (corootClickHouseSourceSet{}) {
 					t.Fatalf("a receipt without a successful reviewed run was relied on: %v", err)
 				}
 				return
 			}
 			if trial == "qualified" || trial == "resumed cutover" {
-				if err := proveClickHouseV2Cutover(t.Context(), c, got, 0); err != nil {
+				if proven, err := provenCorootClickHouseSources(t.Context(), c, sources); err != nil || proven != sources {
 					t.Fatalf("the completed cutover was not proven: %v", err)
+				}
+				swapped := r.Stage.Before
+				swapped.Members[1].V2 = got
+				if _, err := provenCorootClickHouseSources(t.Context(), c, swapped); err == nil {
+					t.Fatal("one member's receipt must not prove the other member")
 				}
 				other := got
 				other.Cutover.UID = "33dddd22-b735-4006-9e03-b4d1775b0d79"
