@@ -10,8 +10,8 @@ processing agreement:
 
 The last promise keeps itself. A hosted project's database backups go to its own bucket,
 `<project>-db-backups`, and the bucket deletes every object 29 days after it was written. Velero's
-daily backups expire after 14 days and are deleted at most 7 days later. Nobody deletes a backup by hand (step 5 covers the
-places where Velero's copies do not expire).
+daily backups expire after 14 days. Nobody deletes a backup by hand (step 5 covers the
+namespace's Kopia repository, which does not expire by itself).
 
 Why a runbook and no automation: removing a tenant is rare, runs once per customer and needs
 judgement at each step. The thing that goes wrong silently is a prune opt-out that keeps the tenant
@@ -20,7 +20,7 @@ this procedure.
 
 **Dates.** Write the end date `E` in the ticket. Every step below happens on or before `E + 30
 days`; only the backup copies expire later. Velero's backups of the namespace
-keep 14 days, and Velero deletes them at most 7 days after that. The namespace's Kopia repository stays until
+keep 14 days and expire by themselves. The namespace's Kopia repository stays until
 repository maintenance clears it. Step 5 checks it and says what to do. Write `D` for the day the platform data is deleted and
 `V` for the day the last backup copy is gone; `V` must be no later than `D + 30 days` (section 9
 counts the backup period from the platform deletion, not from the end).
@@ -203,11 +203,7 @@ handled in step 5.
 
 Velero backs up the whole namespace daily, volumes of the database
 included (file-system backup and the data mover), so it holds a copy of the database for up to
-14 days, and Velero deletes an expired backup at most 7 days later. The nightly backups made from 9 to
-23 December 2026 are an exception: Velero cannot delete them by itself
-([#8304](https://github.com/devantler-tech/platform/issues/8304)). The `Remove Unpackable Backups` workflow
-removes them. List the records as in point 1 and check that none of those is left. The
-namespace's Kopia repository does not expire by itself.
+14 days. Those backups expire by themselves. The namespace's Kopia repository does not.
 
 The volume data of a namespace lives under
 `kopia/<tenant>/` in the recovery bucket, described by a `BackupRepository`:
