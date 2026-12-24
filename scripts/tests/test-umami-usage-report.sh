@@ -191,9 +191,11 @@ pass 'a total below 5 is not printed as a number'
 
 admin <<SQL
 INSERT INTO website_event (website_id, created_at, url_path)
-SELECT '${docs_site}', date_trunc('week', now(), 'UTC') - interval '1 day', '/flood-' || n FROM generate_series(1, 60) n, generate_series(1, 5);
+SELECT '${docs_site}'::uuid, date_trunc('week', now(), 'UTC') - interval '1 day', '/flood-' || n FROM generate_series(1, 260) n, generate_series(1, 5)
+UNION ALL
+SELECT '${docs_site}'::uuid, date_trunc('week', now(), 'UTC') - interval '1 day', '/hidden name ' || n FROM generate_series(1, 260) n, generate_series(1, 6);
 SQL
 run "$report_script" report "${work}/flood.out" sh || fail 'the report failed on many names'
-[ "$(grep -c 'page=/flood-' "${work}/flood.out")" = 40 ] || fail 'a flood of made-up names must stop at 40 lines'
-grep -Fqx 'site=ksail.devantler.tech days=28 page=(other) uses=103' "${work}/flood.out" || fail 'names after the 40th must count under (other)'
+[ "$(grep -c 'page=/flood-' "${work}/flood.out")" = 250 ] || fail 'names must stop at 250, and hidden ones must not push out others'
+grep -Fqx 'site=ksail.devantler.tech days=28 page=(other) uses=1613' "${work}/flood.out" || fail 'names after the 250th must count under (other)'
 pass 'many made-up names cannot flood the log'

@@ -13,7 +13,7 @@
 # them with the cluster's superuser login on every run and does nothing else.
 #
 # Anyone on the internet can send Umami a page address or an event name, so the log
-# holds at most 40 lines per website and kind, and a name counts under "(other)" when it
+# holds at most 250 names per website and kind, and a name counts under "(other)" when it
 # is used fewer than 5 times, holds unusual characters or looks like a long identifier.
 # A made-up name can still pass, so the totals are a hint and not proof of use. Two
 # reports from different weeks can also show, by subtraction, a small change in a total.
@@ -157,7 +157,7 @@ spec:
                 - name: PGCONNECT_TIMEOUT
                   value: "10"
                 - name: PGOPTIONS
-                  value: -c lock_timeout=10s -c statement_timeout=300s
+                  value: -c lock_timeout=10s -c statement_timeout=300s -c TimeZone=UTC
               volumeMounts:
                 - name: report-auth
                   mountPath: /credentials
@@ -205,22 +205,29 @@ spec:
                       AND e.created_at < date_trunc('week', now(), 'UTC')
                     GROUP BY 1, 2, 3
                   ),
-                  ranked AS (
-                    SELECT *, row_number() OVER (PARTITION BY domain, label ORDER BY uses DESC, name) AS place
-                    FROM used
-                  ),
-                  shown AS (
-                    SELECT domain, label,
+                  named AS (
+                    SELECT domain, label, uses,
                       CASE
-                        WHEN uses >= 5 AND place <= 40
+                        WHEN uses >= 5
                           AND name ~ (CASE label
                             WHEN 'page' THEN '^/[A-Za-z0-9._/-]{0,120}$'
                             ELSE '^[a-z0-9-]{1,60}$'
                           END)
                           AND name !~* '[0-9a-f]{12}|[0-9]{6}'
                         THEN name
-                        ELSE '(other)'
-                      END AS name,
+                      END AS name
+                    FROM used
+                  ),
+                  -- Names that stay hidden come last, so they cannot push out a real one.
+                  ranked AS (
+                    SELECT *, row_number() OVER (
+                      PARTITION BY domain, label ORDER BY name IS NULL, uses DESC, name
+                    ) AS place
+                    FROM named
+                  ),
+                  shown AS (
+                    SELECT domain, label,
+                      CASE WHEN name IS NOT NULL AND place <= 250 THEN name ELSE '(other)' END AS name,
                       sum(uses) AS uses
                     FROM ranked
                     GROUP BY 1, 2, 3
