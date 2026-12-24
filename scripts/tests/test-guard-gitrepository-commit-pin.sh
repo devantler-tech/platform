@@ -43,31 +43,8 @@ run_guard() { # <root>
   fi
 }
 
-assert_rc() { # <label> <expected-rc> <actual-rc>
-  assertions=$((assertions + 1))
-  if [ "$2" = "$3" ]; then
-    printf '  ok   %s (exit %s)\n' "$1" "$3"
-  else
-    printf '  FAIL %s: expected exit %s, got %s\n' "$1" "$2" "$3"
-    printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
-    failures=$((failures + 1))
-  fi
-}
-
-assert_contains() { # <label> <needle>
-  assertions=$((assertions + 1))
-  # A here-string, NOT a pipe: `grep -q` exits on the first match, and the SIGPIPE
-  # that gives the upstream `printf` becomes the pipeline status under `pipefail`.
-  # A needle matching EARLY would then read as a failed assertion while a needle
-  # near the end passed — the harness silently inverting its own verdict.
-  if grep -qF -- "$2" <<<"$GUARD_OUT"; then
-    printf '  ok   %s\n' "$1"
-  else
-    printf '  FAIL %s: output did not contain %s\n' "$1" "$2"
-    printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
-    failures=$((failures + 1))
-  fi
-}
+# shellcheck source=scripts/tests/lib/guard-assertions.shlib
+source "$repo_root/scripts/tests/lib/guard-assertions.shlib" || exit 1
 
 case_directory() { # <name> -> echoes the root dir
   d="$scratch/$1"
@@ -89,7 +66,7 @@ spec:
     commit: 7b17f7e33ef507c24c395b884a433c62b92ace98
 YAML
 run_guard "$root"
-assert_rc "pinned commit -> 0" 0 "$GUARD_RC"
+assert_rc "pinned commit -> 0" 0
 assert_contains "reports the count it checked" "1 GitRepository document(s)"
 
 echo "== case: mutable branch ref is refused =="
@@ -106,7 +83,7 @@ spec:
     branch: main
 YAML
 run_guard "$root"
-assert_rc "branch ref -> 1" 1 "$GUARD_RC"
+assert_rc "branch ref -> 1" 1
 assert_contains "names the offending resource" "ns-branch/case-branch"
 assert_contains "states the fix" "spec:"
 
@@ -124,7 +101,7 @@ spec:
     commit: 7b17f7e3
 YAML
 run_guard "$root"
-assert_rc "abbreviated sha -> 1" 1 "$GUARD_RC"
+assert_rc "abbreviated sha -> 1" 1
 assert_contains "names the offending resource" "ns-short/case-short"
 
 echo "== anti-false-positive: a Kustomization sourceRef is NOT a GitRepository =="
@@ -152,7 +129,7 @@ spec:
     commit: 7b17f7e33ef507c24c395b884a433c62b92ace98
 YAML
 run_guard "$root"
-assert_rc "sourceRef ignored, pinned source accepted -> 0" 0 "$GUARD_RC"
+assert_rc "sourceRef ignored, pinned source accepted -> 0" 0
 assert_contains "counted exactly one document, not two" "1 GitRepository document(s)"
 
 echo "== regression: a non-canonically-spaced kind must NOT escape the prefilter =="
@@ -183,7 +160,7 @@ spec:
     branch: main
 YAML
 run_guard "$root"
-assert_rc "mixed spacing, one unpinned -> 1" 1 "$GUARD_RC"
+assert_rc "mixed spacing, one unpinned -> 1" 1
 assert_contains "names the oddly-spaced resource" "ns-mixed/case-spaced"
 assert_contains "counted BOTH documents, not just the canonical one" "1 of 2 GitRepository document(s)"
 
@@ -197,7 +174,7 @@ metadata:
   namespace: ns-empty
 YAML
 run_guard "$root"
-assert_rc "no GitRepository -> 2" 2 "$GUARD_RC"
+assert_rc "no GitRepository -> 2" 2
 assert_contains "says the selector matched nothing" "matched nothing"
 
 echo "== no GitRepository, but a Flux OCIRepository was read: nothing to pin, and proven read =="
@@ -214,7 +191,7 @@ spec:
     semver: ">=0.0.0"
 YAML
 run_guard "$root"
-assert_rc "only an OCIRepository -> 0" 0 "$GUARD_RC"
+assert_rc "only an OCIRepository -> 0" 0
 assert_contains "reports no GitRepository" "0 GitRepository document(s)"
 assert_contains "reports the Flux source it read" "1 other Flux source document(s) read"
 
@@ -239,7 +216,7 @@ spec:
     branch: main
 YAML
 run_guard "$root"
-assert_rc "OCIRepository beside an unpinned GitRepository -> 1" 1 "$GUARD_RC"
+assert_rc "OCIRepository beside an unpinned GitRepository -> 1" 1
 assert_contains "names the unpinned GitRepository" "ns-mixed-sources/case-mixed-sources-git"
 assert_contains "counted only the GitRepository" "1 of 1 GitRepository document(s)"
 
@@ -253,7 +230,7 @@ metadata:
   namespace: ns-foreign-oci
 YAML
 run_guard "$root"
-assert_rc "only a foreign OCIRepository -> 2" 2 "$GUARD_RC"
+assert_rc "only a foreign OCIRepository -> 2" 2
 assert_contains "says the selector matched nothing" "matched nothing"
 
 echo "== cannot-check: unparseable YAML is never reported as clean =="
@@ -270,7 +247,7 @@ spec:
    bad: [indent
 YAML
 run_guard "$root"
-assert_rc "unparseable YAML -> 2" 2 "$GUARD_RC"
+assert_rc "unparseable YAML -> 2" 2
 
 echo "== regression: a tree grep could not fully read is CANNOT-CHECK, not clean =="
 # `grep -r` exits 2 on an unreadable path while still reporting the parts it DID
@@ -308,7 +285,7 @@ if cat "$root/hidden/bad.yaml" >/dev/null 2>&1; then
   printf '  SKIP unreadable-path case: this user can read mode-000 dirs (root?)\n'
 else
   run_guard "$root"
-  assert_rc "unreadable subtree -> 2" 2 "$GUARD_RC"
+  assert_rc "unreadable subtree -> 2" 2
   assert_contains "says it could not search the tree" "refusing to report a tree it could not fully read"
 fi
 chmod 755 "$root/hidden"
@@ -343,7 +320,7 @@ spec:
     branch: main
 YAML
 run_guard "$root"
-assert_rc "escaped kind in a mixed tree -> 1" 1 "$GUARD_RC"
+assert_rc "escaped kind in a mixed tree -> 1" 1
 assert_contains "names the escaped resource" "case-escaped-unpinned"
 assert_contains "counted BOTH documents, not just the literal one" "1 of 2"
 
@@ -372,7 +349,7 @@ spec:
     commit: dddddddddddddddddddddddddddddddddddddddd
 YAML
 run_guard "$root"
-assert_rc "a JSON-patch array alongside a pinned source -> 0" 0 "$GUARD_RC"
+assert_rc "a JSON-patch array alongside a pinned source -> 0" 0
 assert_contains "counted only the real document" "1 GitRepository document(s)"
 echo "== anti-false-positive: a FOREIGN CRD reusing kind GitRepository is not ours =="
 # A Kubernetes resource is identified by apiVersion AND kind. `GitRepository` is not a
@@ -401,7 +378,7 @@ spec:
     commit: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 YAML
 run_guard "$root"
-assert_rc "foreign kind ignored, Flux source accepted -> 0" 0 "$GUARD_RC"
+assert_rc "foreign kind ignored, Flux source accepted -> 0" 0
 assert_contains "counted only the Flux document, not the foreign one" "1 GitRepository document(s)"
 
 echo "== anti-vacuity: a tree of ONLY foreign GitRepositories verified nothing =="
@@ -418,7 +395,7 @@ spec:
   endpoint: https://example.invalid
 YAML
 run_guard "$root"
-assert_rc "only foreign GitRepositories -> 2" 2 "$GUARD_RC"
+assert_rc "only foreign GitRepositories -> 2" 2
 assert_contains "says the selector matched nothing" "matched nothing"
 
 echo "== fail-open guard: a MISSING apiVersion is cannot-check, never not-Flux =="
@@ -449,7 +426,7 @@ spec:
     commit: ffffffffffffffffffffffffffffffffffffffff
 YAML
 run_guard "$root"
-assert_rc "GitRepository with no apiVersion -> 2" 2 "$GUARD_RC"
+assert_rc "GitRepository with no apiVersion -> 2" 2
 assert_contains "names the undecidable resource" "ns-missing-version/case-missing-api-version"
 
 echo "== fail-open guard: an EMPTY-STRING apiVersion is cannot-check too =="
@@ -480,7 +457,7 @@ spec:
     commit: 0123456789abcdef0123456789abcdef01234567
 YAML
 run_guard "$root"
-assert_rc "empty-string apiVersion -> 2" 2 "$GUARD_RC"
+assert_rc "empty-string apiVersion -> 2" 2
 assert_contains "names the empty-apiVersion resource" "ns-empty-version/case-empty-api-version"
 
 echo "== fail-open guard: a Flux group with no version is cannot-check =="
@@ -506,7 +483,7 @@ spec:
     commit: 1234567890abcdef1234567890abcdef12345678
 YAML
 run_guard "$root"
-assert_rc "Flux group with no version -> 2" 2 "$GUARD_RC"
+assert_rc "Flux group with no version -> 2" 2
 assert_contains "names the malformed resource" "ns-malformed/case-malformed-api"
 
 echo "== regression: TWO GitRepository documents in ONE file are read separately =="
@@ -537,7 +514,7 @@ spec:
     commit: 2222222222222222222222222222222222222222
 YAML
 run_guard "$root"
-assert_rc "two pinned documents in one file -> 0" 0 "$GUARD_RC"
+assert_rc "two pinned documents in one file -> 0" 0
 assert_contains "counted BOTH documents in the same file" "2 GitRepository document(s)"
 
 echo "== regression: an unpinned SECOND document in one file is still caught =="
@@ -562,17 +539,17 @@ spec:
     branch: main
 YAML
 run_guard "$root"
-assert_rc "one unpinned document in a shared file -> 1" 1 "$GUARD_RC"
+assert_rc "one unpinned document in a shared file -> 1" 1
 assert_contains "names the SECOND document, not the first" "ns-multi2/case-multi-unpinned"
 assert_contains "counted both documents in the shared file" "1 of 2 GitRepository document(s)"
 
 echo "== cannot-check: usage and missing root =="
 run_guard ""
-assert_rc "empty root -> 2" 2 "$GUARD_RC"
+assert_rc "empty root -> 2" 2
 if GUARD_OUT="$("$guard" 2>&1)"; then GUARD_RC=0; else GUARD_RC=$?; fi
-assert_rc "no argument -> 2" 2 "$GUARD_RC"
+assert_rc "no argument -> 2" 2
 if GUARD_OUT="$("$guard" "$scratch/does-not-exist" 2>&1)"; then GUARD_RC=0; else GUARD_RC=$?; fi
-assert_rc "nonexistent root -> 2" 2 "$GUARD_RC"
+assert_rc "nonexistent root -> 2" 2
 
 echo
 if [ "$failures" -gt 0 ]; then

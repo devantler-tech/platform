@@ -95,6 +95,21 @@ not_pruning="$(awk -F '\t' '$4 != "true"' "${temp_dir}/kustomizations.tsv")"
   fail "every Flux Kustomization must set spec.prune: true (overlay, namespace, name, prune):
 ${not_pruning}"
 
+# The production memory backend consumes its encrypted Agent bindings in Infrastructure.
+infrastructure_decryption="$(yq eval -N -r '
+  select(.kind == "Kustomization" and .metadata.name == "infrastructure") |
+  [.spec.decryption.provider, .spec.decryption.secretRef.name] | @tsv
+' "${temp_dir}/k8s-clusters-prod.yaml" | sed '/^$/d')"
+[[ "${infrastructure_decryption}" == $'sops\tsops-age' ]] ||
+  fail 'production infrastructure must decrypt the memory configuration with sops-age'
+
+local_infrastructure_decryption="$(yq eval -N -r '
+  select(.kind == "Kustomization" and .metadata.name == "infrastructure") |
+  (.spec.decryption != null)
+' "${temp_dir}/k8s-clusters-local.yaml" | sed '/^$/d')"
+[[ "${local_infrastructure_decryption}" == false ]] ||
+  fail 'local infrastructure must not require the production decryption key'
+
 # Stalwart loads an encrypted settings Secret from its own stage.
 stalwart_decryption="$(yq eval -N -r '
   select(.kind == "Kustomization" and .metadata.name == "infrastructure-services") |

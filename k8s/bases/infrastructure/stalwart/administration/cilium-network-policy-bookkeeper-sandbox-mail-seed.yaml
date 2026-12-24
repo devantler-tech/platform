@@ -1,0 +1,33 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-bookkeeper-sandbox-mail-seed
+  namespace: private-mail
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: bookkeeper-sandbox-mail-seed
+      k8s:io.cilium.k8s.policy.serviceaccount: bookkeeper-sandbox-mail-seed
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: openbao
+            app.kubernetes.io/name: openbao
+      toPorts:
+        - ports:
+            - port: "8200"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchName: openbao-active.openbao.svc.cluster.local

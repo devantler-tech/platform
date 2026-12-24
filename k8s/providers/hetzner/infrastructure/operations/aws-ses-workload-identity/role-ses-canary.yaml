@@ -1,0 +1,48 @@
+---
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: Role
+metadata:
+  name: platform-workload-identity-ses-canary
+  namespace: aws
+  labels:
+    app.kubernetes.io/managed-by: ksail
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    description: Read-only test of the Platform SES reconciler's workload identity.
+    maxSessionDuration: 3600
+    assumeRolePolicy: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [{
+          "Effect": "Allow",
+          "Principal": {
+            "Federated": "arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech"
+          },
+          "Action": "sts:AssumeRoleWithWebIdentity",
+          "Condition": {
+            "StringEquals": {
+              "oidc.platform.devantler.tech:aud": "sts.amazonaws.com",
+              "oidc.platform.devantler.tech:sub": "system:serviceaccount:crossplane-system:provider-aws-sesv2"
+            }
+          }
+        }]
+      }
+    inlinePolicy:
+      - name: read-company-mail-identity
+        policy: |
+          {
+            "Version": "2012-10-17",
+            "Statement": [{
+              "Effect": "Allow",
+              "Action": ["ses:GetEmailIdentity", "ses:ListTagsForResource"],
+              "Resource": "arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech"
+            }]
+          }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

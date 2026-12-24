@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -162,9 +163,16 @@ func readArtifact(ctx context.Context, call kubeCall, client *http.Client, scope
 	if kind == "BackupVolumeInfos" {
 		limit = 8 << 20
 	}
-	if resp.StatusCode != http.StatusOK || resp.ContentLength > limit ||
-		(resp.Header.Get("Content-Encoding") != "" && resp.Header.Get("Content-Encoding") != "identity") {
-		return errors.New("approved archive returned an unexpected response")
+	// Report only fixed categories and numeric status, never the signed URL,
+	// the response headers or the object store's error body.
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s archive returned HTTP %d", kind, resp.StatusCode)
+	}
+	if resp.ContentLength > limit {
+		return fmt.Errorf("%s archive content length exceeds the transfer limit", kind)
+	}
+	if encoding := resp.Header.Get("Content-Encoding"); encoding != "" && encoding != "identity" {
+		return fmt.Errorf("%s archive returned an unsupported content encoding", kind)
 	}
 	bounded := &io.LimitedReader{R: resp.Body, N: limit + 1}
 	if err := read(bounded); err != nil {

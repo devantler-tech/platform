@@ -5,9 +5,15 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 fixture="${root}/scripts/tests/webapp-compiler"
 admission_input=''
 admission_output=''
-if [[ $# != 0 ]]; then
+tests=(-race .)
+if [[ "$*" == --compiled-webapp-only ]]; then
+  # For a caller that only needs the resolved Deployments. The compiler job runs every test, with
+  # the race detector, on the same commit.
+  : "${PLATFORM_COMPILED_WEBAPP_DIR:?--compiled-webapp-only needs an output directory}"
+  tests=(-run '^TestCommittedWebApp$' .)
+elif [[ $# != 0 ]]; then
   if [[ $# != 3 || "$1" != --render-admission-children || "$2" != /* || "$3" != /* || ! -f "$2" || -L "$2" || -e "$3" || -L "$3" ]]; then
-    echo 'Usage: test-webapp-compiler.sh [--render-admission-children /absolute/webapp.json /absolute/new-children.json]' >&2
+    echo 'Usage: test-webapp-compiler.sh [--compiled-webapp-only | --render-admission-children /absolute/webapp.json /absolute/new-children.json]' >&2
     exit 2
   fi
   admission_input="$2"
@@ -132,4 +138,4 @@ PLATFORM_TEST_ROOT="${root}" \
   EXTERNAL_SECRET_CRD="${work}/external-secret.json" \
   WEBAPP_ADMISSION_INPUT="${admission_input}" \
   WEBAPP_ADMISSION_OUTPUT="${admission_output}" \
-  go -C "${fixture}" test -mod=readonly -race -count=1 -timeout=4m -v .
+  go -C "${fixture}" test -mod=readonly -count=1 -timeout=4m -v "${tests[@]}"

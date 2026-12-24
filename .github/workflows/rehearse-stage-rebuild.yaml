@@ -1,5 +1,5 @@
 ---
-name: Stage Rebuild Preflight
+name: Stage Application Recovery Rehearsal
 
 "on":
   workflow_dispatch:
@@ -11,15 +11,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  archive:
+  applications:
     if: >-
       github.repository == 'devantler-tech/platform' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
       github.actor_id == 26203420 && github.run_attempt == 1
-    name: Verify the Stage workload identity
+    name: Rehearse Stalwart and Umami recovery on Stage
     runs-on: ubuntu-latest
     environment: stage
-    timeout-minutes: 22
+    timeout-minutes: 335
     permissions:
       contents: read
       id-token: write
@@ -40,64 +40,228 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Install the pinned encryption tool
+      - name: Verify the signed Flux retirement candidate
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          curl --disable --fail --silent --show-error --proto '=https' --proto-redir '=https' \
-            --location --max-redirs 3 --connect-timeout 10 --max-time 60 \
-            --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --output "$RUNNER_TEMP/age.tar.gz" \
-            https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz
-          printf '%s  %s\n' cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10 "$RUNNER_TEMP/age.tar.gz" | sha256sum --check --status
-          tar -xzf "$RUNNER_TEMP/age.tar.gz" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/7818" |
+            jq -er --arg repo "$GITHUB_REPOSITORY" '
+              select(.state == "open" and .base.ref == "main" and .base.repo.full_name == $repo
+                and .head.repo.full_name == $repo and .user.login == "devantler"
+                and .head.ref == "codex/retire-infrastructure-services-7817") |
+              .head.sha | select(test("^[a-f0-9]{40}$"))
+            ')
+          gh api "repos/$GITHUB_REPOSITORY/commits/$sha" |
+            jq -e --arg sha "$sha" '.sha == $sha and .commit.verification.verified == true and
+              .commit.verification.reason == "valid"' >/dev/null
+          baseline_tree=$(git rev-parse --verify "$GITHUB_SHA:k8s")
+          bash .github/scripts/verify-stage-candidate-tree.sh "$GITHUB_SHA" "$sha" "$baseline_tree"
+          printf 'sha=%s\nbaseline_tree=%s\n' "$sha" "$baseline_tree" >> "$GITHUB_OUTPUT"
 
-      - name: Authenticate to request the fixture session
-        id: issuer
-        uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
+      - name: Check out only the candidate Kubernetes manifests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          domain: sts.platform.devantler.tech
-          scope: devantler-tech/cloudflare
-          identity: stage-recovery-session-dispatch
+          ref: ${{ steps.candidate.outputs.sha }}
+          path: stage-candidate
+          sparse-checkout: k8s
+          persist-credentials: false
 
-      - name: Request the read-only probe session
-        id: request
-        timeout-minutes: 9
+      - name: Set up the reviewed Go toolchain
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install the pinned KSail client
         env:
-          GH_TOKEN: ${{ steps.issuer.outputs.token }}
-        run: bash scripts/stage-recovery-session.sh request probe
+          KSAIL_VERSION: "7.223.12"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: .github/scripts/setup-ksail.sh
 
-      - name: Authorize only this issuer run and recipient
+      - name: Install the pinned Flux and encryption tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash .github/scripts/setup-stage-rehearsal-tool.sh flux
+          bash .github/scripts/setup-stage-rehearsal-tool.sh age
+
+      - name: Create the Stage source cluster
+        id: source
+        timeout-minutes: 37
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: bash scripts/start-stage-rehearsal-cluster.sh upgrade
+
+      - name: Verify source storage
+        timeout-minutes: 30
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          STAGE_DIRECTORY: ${{ steps.source.outputs.directory }}
+        run: bash scripts/start-stage-rehearsal-storage.sh "$STAGE_DIRECTORY" upgrade
+
+      - name: Request a temporary session for the source archive writes
+        id: seed_archive
+        # The self-repository form ($/) fails the pinned actionlint 1.7.12.
+        uses: ./.github/actions/request-stage-recovery-session # zizmor: ignore[self-repository]
+        with:
+          phase: seed
+
+      - name: Seed the synthetic mailbox and analytics data and take backups
+        timeout-minutes: 27
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          STAGE_DIRECTORY: ${{ steps.source.outputs.directory }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/start-stage-rehearsal-backups.sh "$STAGE_DIRECTORY" seed
+          bash scripts/run-stage-rehearsal-mail.sh "$STAGE_DIRECTORY" seed
+          bash scripts/run-stage-rehearsal-umami.sh "$STAGE_DIRECTORY" seed
+
+      - name: Upgrade the Flux graph and verify ownership on the existing Stage cluster
+        timeout-minutes: 26
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          STAGE_DIRECTORY: ${{ steps.source.outputs.directory }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/run-stage-rehearsal-graph.sh "$STAGE_DIRECTORY" upgrade stage-candidate
+          bash scripts/run-stage-rehearsal-mail.sh "$STAGE_DIRECTORY" verify-upgrade
+          bash scripts/run-stage-rehearsal-umami.sh "$STAGE_DIRECTORY" verify-upgrade
+          jq '. + {applicationsVerified: true}' "$STAGE_DIRECTORY/graph-upgrade.json" >"$RUNNER_TEMP/stage-graph-upgrade.json"
+
+      - name: Remove the source cluster and verify the project inventory
+        id: stop_source
+        if: ${{ always() && steps.source.outputs.directory != '' }}
+        timeout-minutes: 12
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          STAGE_DIRECTORY: ${{ steps.source.outputs.directory }}
+        run: bash scripts/stop-stage-rehearsal-cluster.sh "$STAGE_DIRECTORY" upgrade
+
+      - name: Remove the local source session
+        if: ${{ always() && steps.seed_archive.outcome != 'skipped' && steps.seed_archive.outcome != '' }}
+        run: bash scripts/stage-recovery-session.sh cleanup seed
+
+      - name: Create a fresh Stage recovery cluster
+        id: fresh
+        timeout-minutes: 37
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: bash scripts/start-stage-rehearsal-cluster.sh fresh
+
+      - name: Reconcile and verify fresh infrastructure through the candidate Flux graph
+        timeout-minutes: 42
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          STAGE_DIRECTORY: ${{ steps.fresh.outputs.directory }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/start-stage-rehearsal-storage.sh "$STAGE_DIRECTORY" fresh prepare
+          bash scripts/run-stage-rehearsal-graph.sh "$STAGE_DIRECTORY" fresh stage-candidate infrastructure
+          bash scripts/start-stage-rehearsal-storage.sh "$STAGE_DIRECTORY" fresh verify
+
+      - name: Request a temporary session for the restore and new WAL
+        # The self-repository form ($/) fails the pinned actionlint 1.7.12.
+        uses: ./.github/actions/request-stage-recovery-session # zizmor: ignore[self-repository]
+        with:
+          phase: restore
+
+      - name: Recover Stalwart and Umami and verify WAL in the new archive
+        timeout-minutes: 28
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          STAGE_DIRECTORY: ${{ steps.fresh.outputs.directory }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/start-stage-rehearsal-backups.sh "$STAGE_DIRECTORY" restore
+          bash scripts/run-stage-rehearsal-mail.sh "$STAGE_DIRECTORY" restore
+          bash scripts/run-stage-rehearsal-umami.sh "$STAGE_DIRECTORY" restore
+
+      - name: Converge the candidate Flux graph on the fresh Stage cluster
+        timeout-minutes: 15
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          STAGE_DIRECTORY: ${{ steps.fresh.outputs.directory }}
+          CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
+          BASELINE_TREE: ${{ steps.candidate.outputs.baseline_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/run-stage-rehearsal-graph.sh "$STAGE_DIRECTORY" fresh stage-candidate
+          bash scripts/run-stage-rehearsal-mail.sh "$STAGE_DIRECTORY" verify-fresh
+          bash scripts/run-stage-rehearsal-umami.sh "$STAGE_DIRECTORY" verify-fresh
+          candidate_tree=$(git -C stage-candidate rev-parse --verify "$CANDIDATE_SHA:k8s")
+          jq -en --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
+            --arg candidate "$CANDIDATE_SHA" --arg candidateTree "$candidate_tree" --arg baselineTree "$BASELINE_TREE" \
+            --slurpfile infra "$STAGE_DIRECTORY/infrastructure.json" \
+            --slurpfile mail "$STAGE_DIRECTORY/stalwart-recovery.json" \
+            --slurpfile umami "$STAGE_DIRECTORY/umami-recovery.json" \
+            --slurpfile upgrade "$RUNNER_TEMP/stage-graph-upgrade.json" \
+            --slurpfile fresh "$STAGE_DIRECTORY/graph-fresh.json" \
+            'select($upgrade[0].candidateRevision == $candidate and $fresh[0].candidateRevision == $candidate and
+              $upgrade[0].kubeSystemUID != $fresh[0].kubeSystemUID and
+              $infra[0].kubeSystemUID == $fresh[0].kubeSystemUID and
+              $umami[0].archiveConfigurationVerifiedAfterFlux == true) |
+            {sourceCommit:$sha,run:$run,baselineKubernetesTree:$baselineTree,candidateKubernetesTree:$candidateTree,
+              infrastructure:$infra[0],stalwart:$mail[0],umami:$umami[0],
+              existingClusterUpgrade:$upgrade[0],freshClusterGraph:($fresh[0] + {applicationsVerified:true})}' \
+            >"$RUNNER_TEMP/stage-applications.pending.json"
+
+      - name: Remove the fresh cluster and verify the project inventory
+        id: stop_fresh
+        if: ${{ always() && steps.fresh.outputs.directory != '' }}
+        timeout-minutes: 12
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          STAGE_DIRECTORY: ${{ steps.fresh.outputs.directory }}
+        run: bash scripts/stop-stage-rehearsal-cluster.sh "$STAGE_DIRECTORY" fresh
+
+      - name: Prepare archive cleanup once no Stage clusters can write
+        id: cleanup
+        if: ${{ always() && steps.stop_source.outcome == 'success' && (steps.fresh.outputs.directory == '' || steps.stop_fresh.outcome == 'success') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -s "/dev/shm/platform-stage-fixture-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/source-uid" ]]; then
+            bash scripts/stage-recovery-session.sh cleanup restore
+            echo 'required=true' >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Request a temporary session for archive cleanup
+        id: cleanup_session
+        if: ${{ always() && steps.cleanup.outputs.required == 'true' }}
+        # The self-repository form ($/) fails the pinned actionlint 1.7.12.
+        uses: ./.github/actions/request-stage-recovery-session # zizmor: ignore[self-repository]
+        with:
+          phase: restore
+
+      - name: Remove the synthetic archives and verify the scoped prefixes
+        if: ${{ always() && steps.cleanup_session.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/cleanup-stage-rehearsal-archive.sh restore
+          receipt="$RUNNER_TEMP/stage-applications"
+          if [[ -s "$receipt.pending.json" ]]; then
+            jq -e '. + {cleanupVerified: true}' "$receipt.pending.json" >"$receipt.complete.json"
+            mv "$receipt.complete.json" "$receipt.json"
+          fi
+
+      - name: Remove the local restore session
+        if: ${{ always() && steps.seed_archive.outcome != 'skipped' && steps.seed_archive.outcome != '' }}
+        run: bash scripts/stage-recovery-session.sh cleanup restore
+
+      - name: Record the Stage application recovery result after teardown
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ steps.request.outputs.name }}
-          path: ${{ steps.request.outputs.authorization }}
+          name: stage-applications
+          path: ${{ runner.temp }}/stage-applications.json
           if-no-files-found: error
-          retention-days: 1
-          overwrite: false
-
-      - name: Verify issuance and select the encrypted artifact
-        id: session
-        timeout-minutes: 9
-        env:
-          GH_TOKEN: ${{ steps.issuer.outputs.token }}
-        run: bash scripts/stage-recovery-session.sh await probe
-
-      - name: Download the exact encrypted session
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          github-token: ${{ steps.issuer.outputs.token }}
-          repository: devantler-tech/cloudflare
-          run-id: ${{ steps.session.outputs.issuer-run }}
-          artifact-ids: ${{ steps.session.outputs.artifact-id }}
-          path: ${{ runner.temp }}/stage-recovery-probe
-          digest-mismatch: error
-
-      - name: Verify the session against its R2 prefix
-        run: |
-          bash scripts/stage-recovery-session.sh verify probe
-          bash scripts/stage-recovery-session.sh probe probe
-
-      - name: Remove the private runtime files
-        if: ${{ always() && steps.request.outcome == 'success' }}
-        run: bash scripts/stage-recovery-session.sh cleanup probe
+          retention-days: 7

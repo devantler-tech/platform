@@ -15,18 +15,18 @@ type nativeCIStep struct {
 	Run string            `yaml:"run"`
 }
 
-// The real proxy test must exercise the same verified binary as production
-// authorization, after its installation and client-only startup check.
-func nativeKubectlDependency(steps, authorization []nativeCIStep) error {
+// The real proxy test must exercise the same verified x64 binary as the
+// production heal job, after its installation and client-only startup check.
+func nativeKubectlDependency(steps, production []nativeCIStep) error {
 	var approved map[string]string
-	for _, step := range authorization {
+	for _, step := range production {
 		if step.Env["KUBECTL_VERSION"] != "" && step.Env["KUBECTL_SHA256"] != "" {
 			approved = step.Env
 			break
 		}
 	}
 	if approved == nil {
-		return errors.New("production authorization declares no verified kubectl")
+		return errors.New("the production heal job declares no verified kubectl")
 	}
 	installed, native := -1, -1
 	for index, step := range steps {
@@ -61,8 +61,8 @@ func TestNativeSuiteInstallsTheApprovedKubectlFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	steps := workflow.Jobs["validate-go-regressions"].Steps
-	authorization := workflow.Jobs["validate-eks-authorization"].Steps
-	if err := nativeKubectlDependency(steps, authorization); err != nil {
+	production := workflow.Jobs["heal-prod-on-failure"].Steps
+	if err := nativeKubectlDependency(steps, production); err != nil {
 		t.Fatal(err)
 	}
 	for _, mutation := range []string{"remove", "late", "checksum", "no startup", "no path"} {
@@ -86,7 +86,7 @@ func TestNativeSuiteInstallsTheApprovedKubectlFirst(t *testing.T) {
 				}
 				break
 			}
-			if err := nativeKubectlDependency(changed, authorization); err == nil {
+			if err := nativeKubectlDependency(changed, production); err == nil {
 				t.Fatal("accepted an absent, late, unverified or uninitialized native dependency")
 			}
 		})

@@ -1,0 +1,45 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+# script runs reply-threading for a signed-in sender. The startup apply's optional
+# receipt routing would change it and that script; production does not use it.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: MtaStageData
+  name: mta-stage-data
+  namespace: private-mail
+spec:
+  forProvider:
+    object: MtaStageData
+    value:
+      addAuthResultsHeader:
+        else: "false"
+        match:
+          "0":
+            if: listener == 'smtp-inbound'
+            then: "true"
+      addReceivedHeader:
+        else: "false"
+        match:
+          "0":
+            if: listener == 'smtp-inbound'
+            then: "true"
+      addReturnPathHeader:
+        else: "false"
+        match:
+          "0":
+            if: listener == 'smtp-inbound'
+            then: "true"
+      dkimSignDomain:
+        else: "false"
+        match: {}
+      script:
+        else: "false"
+        match:
+          "0":
+            if: authenticated_as != ''
+            then: "'reply-threading'"
+  managementPolicies:
+    - Observe

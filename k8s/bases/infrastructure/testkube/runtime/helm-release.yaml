@@ -61,6 +61,9 @@ spec:
         requests:
           cpu: 100m
           memory: 128Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
       storage:
         expiration: 7
         secretNameAccessKeyId: testkube-storage

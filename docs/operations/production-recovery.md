@@ -12,8 +12,11 @@ candidate revision and does not use the recovery check.
 
 The production lock, artifact evidence checks, rollout guards and orphaned-object check remain required. Freshness is checked at each boundary; the GitHub ref read and registry promotion are separate operations. A passing freshness check does not replace the exact published-revision convergence receipt or prove cleanup succeeded.
 
-Before it publishes, the deployment's agent handoff check (`scripts/verify-agent-flux-handoff.sh
-before-publish`) reads the Flux inventories. When the stranded revision keeps `apps` failing its health check,
+A deployment that moves the agents or the infrastructure tenants to another Flux Kustomization switches on their
+handoff check (`scripts/verify-flux-handoff.sh before-publish`). Both are off now, because those moves are complete.
+The next four paragraphs apply only while one is on.
+
+Before it publishes, that check reads the Flux inventories. When the stranded revision keeps `apps` failing its health check,
 the check accepts `apps` in two states at the source revision: while it reports `HealthCheckFailed`, and while
 it retries that health check, because Flux records the inventory before either. It still refuses while a retry
 is applying, and at another revision or a stale generation. A recovery that reaches the check during the few

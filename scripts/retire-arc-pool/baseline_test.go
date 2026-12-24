@@ -41,7 +41,7 @@ func TestBaselineClaimClosesAndBindsOnlyExactZero(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if j.Phase != "fenced" || j.HRUID != "hr-1" || j.ESOUID != "eso-1" || j.Baseline.ARSUID != "ars-1" || j.Baseline.Maximum != 0 || j.Baseline.SourceSHA == s.Owner.SHA {
+	if j.Phase != "fenced" || j.HelmReleaseUID != "hr-1" || j.ExternalSecretUID != "eso-1" || j.Baseline.RunnerScaleSetUID != "ars-1" || j.Baseline.Maximum != 0 || j.Baseline.SourceSHA == s.Owner.SHA {
 		t.Fatal("missing closed source-bound identities")
 	}
 	for _, kind := range []string{"active-first", "changed-spec", "foreign-chart"} {
@@ -181,11 +181,11 @@ func TestBaselineSchemaAndActiveAuthorityFailClosed(t *testing.T) {
 				j.Baseline.ZeroSource.Digest = "unbound"
 			}
 			if kind != "active-unbound" {
-				j.HRUID = "hr-1"
-				j.ESOUID = "eso-1"
-				j.Baseline.HRUID = "hr-1"
-				j.Baseline.ESOUID = "eso-1"
-				j.Baseline.ARSUID = "ars-1"
+				j.HelmReleaseUID = "hr-1"
+				j.ExternalSecretUID = "eso-1"
+				j.Baseline.HelmReleaseUID = "hr-1"
+				j.Baseline.ExternalSecretUID = "eso-1"
+				j.Baseline.RunnerScaleSetUID = "ars-1"
 			}
 		case "nonzero-spec":
 			j.Baseline.ARSSpec0 = json.RawMessage(strings.Replace(string(j.Baseline.ARSSpec0), `"maxRunners":0`, `"maxRunners":1`, 1))

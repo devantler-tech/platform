@@ -195,16 +195,17 @@ func TestAdministrationExposesOnlyNormalManagement(t *testing.T) {
 		t.Fatal("administration egress must be exactly DNS and the SES relay on 587")
 	}
 	relaySecret := mapping(t, object(t, objects, "ExternalSecret", "private-mail-relay")["spec"])
-	var relayKeys []string
-	for _, item := range sequence(t, relaySecret["data"]) {
-		ref := mapping(t, mapping(t, item)["remoteRef"])
-		if ref["key"] != "infrastructure/email/ses-smtp" {
-			t.Fatal("the relay login must come from its one OpenBao key")
-		}
-		relayKeys = append(relayKeys, stringField(t, mapping(t, item), "secretKey")+"="+stringField(t, ref, "property"))
+	extracts := sequence(t, relaySecret["dataFrom"])
+	if relaySecret["data"] != nil || len(extracts) != 1 ||
+		mapping(t, mapping(t, extracts[0])["extract"])["key"] != "infrastructure/email/ses-smtp" {
+		t.Fatal("the relay username and password must be read in one OpenBao request")
 	}
-	if !reflect.DeepEqual(relayKeys, []string{"username=username", "password=password"}) || mapping(t, relaySecret["target"])["name"] != "private-mail-relay" {
-		t.Fatal("the relay ExternalSecret must project exactly the SES login")
+	target := mapping(t, relaySecret["target"])
+	template := mapping(t, target["template"])
+	fields := mapping(t, template["data"])
+	wantFields := map[string]any{"username": "{{ .username }}", "password": "{{ .password }}"}
+	if target["name"] != "private-mail-relay" || template["mergePolicy"] != "Replace" || !reflect.DeepEqual(fields, wantFields) {
+		t.Fatal("the relay ExternalSecret must project each SES login field from its matching source field")
 	}
 	route := object(t, objects, "HTTPRoute", "private-mail")
 	meta := mapping(t, route["metadata"])

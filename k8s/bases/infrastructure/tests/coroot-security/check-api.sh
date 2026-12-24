@@ -51,7 +51,7 @@ for pass in 1 2; do
     sh "${component}/reconcile.sh" >"${artifacts}/reconcile-${pass}.log" 2>&1
   curl --silent --show-error --fail --max-time 30 "${collection}" >"${artifacts}/dashboards-${pass}.json"
   jq -e --slurpfile desired "${component}/dashboards.json" '
-    .data as $live | ($live | length) == 4 and all($desired[0][];
+    .data as $live | ($live | length) == ($desired[0] | length) + 1 and all($desired[0][];
       . as $wanted | any($live[]; .name == $wanted.name and .description == $wanted.description))
   ' "${artifacts}/dashboards-${pass}.json" >/dev/null
 done
