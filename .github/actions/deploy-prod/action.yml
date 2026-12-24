@@ -1,0 +1,701 @@
+---
+name: Deploy to Production
+description: >-
+  Deploy the platform's GitOps manifests to the production Talos + Hetzner
+  cluster with KSail: stage the OCI artifact in GHCR, cosign-sign it, attest an
+  SBOM + SLSA provenance, promote that evidenced digest to latest, trigger Flux
+  reconciliation, and finally sync Talos machine config. Shared by the
+  merge-queue deploy (ci.yaml) and the manual
+  deploy (cd.yaml) so the two paths can never drift. The repository must
+  already be checked out. Composite actions cannot read `secrets`, so every
+  secret is passed in as an input.
+
+inputs:
+  recovery-source-sha:
+    description: Validated main checkout required to remain current during recovery; empty for speculative merge-group deployment.
+    required: false
+    default: ""
+  verify-wedding-backup-staging:
+    description: Verify the dedicated Wedding backup credential and active archive during an opted-in manual deployment.
+    required: false
+    default: "false"
+  sops-age-key:
+    description: SOPS Age private key (secrets.SOPS_AGE_KEY) for decrypting SOPS-encrypted manifests.
+    required: true
+  kube-config:
+    description: kubeconfig for the prod cluster (secrets.KUBE_CONFIG); must contain the admin@prod context.
+    required: true
+  talos-config:
+    description: talosconfig for the prod cluster (secrets.TALOS_CONFIG) used by `ksail cluster update`.
+    required: true
+  ghcr-token:
+    description: >-
+      The job's built-in token, with packages: write, for OCI push and signing and for reading the
+      published evidence back. The cluster pulls anonymously.
+    required: true
+  hcloud-token:
+    description: Hetzner Cloud API token (secrets.HCLOUD_TOKEN) used by the KSail Hetzner provider and CCM/CSI.
+    required: true
+  production-inputs-only:
+    description: >-
+      Remove every tracked file that scripts/production-inputs/inputs.txt does
+      not list from the working tree before this action installs a tool or
+      reads production. Every caller sets it, so a file outside that list cannot
+      influence a deploy and a dependency the list misses fails here or at the
+      step that needs it. Needs Go on the runner.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    # Refuse stale recovery before installing tools or changing production.
+    - name: 🧭 Verify the validated recovery still matches main
+      id: verify_recovery_source
+      shell: bash
+      env:
+        RECOVERY_SOURCE_SHA: ${{ inputs.recovery-source-sha }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        if [[ -n "${RECOVERY_SOURCE_SHA}" ]]; then
+          bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"
+        fi
+
+    # Everything below runs from the declared production inputs alone. The
+    # recovery gate above keeps its pinned place. It does nothing in a merge-queue
+    # deploy. In a manual or recovery deploy it reads the whole checkout, and the
+    # publisher runs it again after the restriction, where it compares the files
+    # that remain.
+    - name: 🧹 Keep only the declared production inputs
+      if: inputs.production-inputs-only == 'true'
+      shell: bash
+      run: go run ./scripts/production-inputs restrict
+
+    - name: 🔥 Start compiling the publication check
+      id: publication_build
+      # The publisher runs this Go program at its required gates. Compiling it
+      # beside the setup steps fills this runner's own build cache in time.
+      # A failed or slow build changes nothing: the publisher compiles it then.
+      shell: bash
+      run: |
+        nohup timeout --kill-after=5s 90s go build -o /dev/null ./scripts/migrate-longhorn-v2 >/dev/null 2>&1 &
+        printf 'pid=%s\n' "$!" >>"${GITHUB_OUTPUT}"
+
+    - name: ⚙️ Setup KSail
+      # Install the KSail CLI from the release tarball and verify the
+      # downloaded asset against GitHub's published release checksum before
+      # running it with production credentials. We still use the tarball rather
+      # than brew/setup-ksail-cli because v7.20.0 shipped only desktop artifacts
+      # (linux CLI missing, 404 on the tarball); Renovate keeps this pin current.
+      shell: bash
+      env:
+        # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
+        KSAIL_VERSION: "7.225.12"
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        .github/scripts/setup-ksail.sh
+
+    - name: 🔐 Create SOPS Age key
+      shell: bash
+      env:
+        SOPS_AGE_KEY: ${{ inputs.sops-age-key }}
+      run: |
+        mkdir -p ~/.config/sops/age
+        umask 077
+        echo "${SOPS_AGE_KEY}" > ~/.config/sops/age/keys.txt
+        chmod 600 ~/.config/sops/age/keys.txt
+
+    - name: 🔑 Restore kubeconfig
+      # ksail cluster update needs a valid kubeconfig to detect the current
+      # cluster state. Without it, the component detector returns defaults and
+      # triggers spurious changes that all fail. The KUBE_CONFIG secret must be
+      # kept up-to-date from the homelab after any cluster recreation.
+      # See devantler-tech/ksail#4369 for the upstream design context.
+      shell: bash
+      env:
+        KUBE_CONFIG: ${{ inputs.kube-config }}
+      run: |
+        mkdir -p ~/.kube
+        umask 077
+        printf '%s' "${KUBE_CONFIG}" > ~/.kube/config
+        chmod 600 ~/.kube/config
+
+    - name: 🔗 Select stable prod API endpoint
+      # KUBE_CONFIG can outlive the control-plane node whose public IP was the
+      # endpoint when the secret was minted. `cluster update` deliberately
+      # rolls those nodes, so retaining that address makes this deploy sever
+      # its own API connection even while the other control planes are Ready.
+      # Resolve the KSail-owned floating IP live, fail closed on missing or
+      # foreign ownership labels, and switch admin@prod before any API call.
+      shell: bash
+      env:
+        HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
+      run: ./scripts/use-prod-stable-api-endpoint.sh
+
+    - name: 🔑 Restore talosconfig
+      # ksail cluster update talks to the Talos API to sync machine config.
+      # Without the talosconfig it uses stale/derived certs and fails with
+      # "x509: certificate signed by unknown authority (talos)". The
+      # TALOS_CONFIG secret must be kept up-to-date from the homelab after any
+      # cluster recreation, same as KUBE_CONFIG.
+      shell: bash
+      env:
+        TALOS_CONFIG: ${{ inputs.talos-config }}
+      run: |
+        mkdir -p ~/.talos
+        umask 077
+        printf '%s' "${TALOS_CONFIG}" > ~/.talos/config
+        chmod 600 ~/.talos/config
+
+    - name: 🩺 Verify prod cluster is reachable
+      # Fail fast if the selected Kubernetes API endpoint is not ready or reachable.
+      # Require a successful Kubernetes readiness probe before allowing
+      # `ksail cluster update` to proceed. A failed probe does not diagnose either
+      # credential set and never tests the Talos API.
+      # Diagnosis: docs/dr/runbook.md → "Endpoint selection during ordinary deployments".
+      # Pin --context to admin@prod (ksail.prod.yaml's connection.context) so
+      # the check targets the same cluster `ksail cluster update` will use,
+      # regardless of the restored kubeconfig's current-context.
+      shell: bash
+      run: |
+        # A missing admin@prod context means a malformed/incomplete kubeconfig,
+        # not an unreachable cluster — surface that case distinctly.
+        if ! kubectl config get-contexts -o name | grep -qx 'admin@prod'; then
+          echo "::error::Restored kubeconfig has no 'admin@prod' context (ksail.prod.yaml's connection.context). Inspect the supplied KUBE_CONFIG and restore the expected context from trusted kubeconfig material. See docs/dr/runbook.md → 'Endpoint selection during ordinary deployments'."
+          exit 1
+        fi
+        last_err=""
+        for attempt in 1 2 3; do
+          # Capture kubectl's own stderr so the failure message is accurate.
+          if out=$(kubectl --context admin@prod get --raw='/readyz' --request-timeout=30s 2>&1); then
+            echo "✅ Prod API server reachable."
+            exit 0
+          fi
+          last_err="$out"
+          echo "Attempt ${attempt}/3: prod API server (context admin@prod) not reachable: ${out}"
+          sleep 10
+        done
+        last_err=$(printf '%s' "$last_err" | tr '\n' ' ')
+        # echo joins its arguments with single spaces: the annotation is still one line.
+        echo "::error::Prod Kubernetes API (context admin@prod) failed its readiness probe after stable endpoint selection (last kubectl error: ${last_err})." \
+          "Inspect the selected endpoint, network reachability, and API readiness, then diagnose any reported TLS, authentication, or authorization failure." \
+          "Recover kubeconfig credentials only if that diagnosis confirms a credential failure; this Kubernetes probe does not test Talos credentials." \
+          "See docs/dr/runbook.md → 'Endpoint selection during ordinary deployments' and, for confirmed credential failures, 'Credential refresh after a full rebuild'."
+        exit 1
+
+    - name: 🧱 Register and verify the Talos Image Factory schematic
+      # KSail computes this content-addressed ID when it folds the declarative
+      # extensions and kernel arguments into the installer image. Image Factory
+      # does not serve an unknown ID: register the exact canonical body and
+      # prove the pinned-version Hetzner image exists before any live rollout
+      # guard or mutable production manifest publication changes state.
+      shell: bash
+      run: ./scripts/register-talos-factory-schematic.sh
+
+    - name: 🧪 Check the Longhorn UI baseline canary
+      id: longhorn_ui_baseline
+      # Only arms when the desired source declares the two defaults and the
+      # live template lacks them or has no successful proof for this object.
+      # Proven and reverted canaries do not constrain unrelated deployments.
+      shell: bash
+      run: bash scripts/guard-longhorn-ui-baseline-context.sh before-publish
+
+    - name: 🧪 Check the Coroot baseline context
+      id: coroot_baseline
+      # Arms only while the observability namespace declares the
+      # baseline-context-coroot label; a reverted label disarms without
+      # reading the cluster. While armed, every deploy re-proves the six
+      # operator-generated templates, since an operator upgrade can start a loop.
+      # A template that is already unready does not refuse the deployment when
+      # all six carry both fields and none is rewritten over three samples: it
+      # is recorded in preexisting_unready and re-checked after reconcile.
+      shell: bash
+      run: bash scripts/guard-coroot-baseline-context.sh before-publish
+
+    - name: 🧭 Validate GitHub bootstrap isolation
+      shell: bash
+      run: bash scripts/guard-github-bootstrap-isolation.sh
+
+    - name: 💾 Validate live persistence retirement safety
+      # A commit parent is not evidence that its protection reached production:
+      # two direct pushes can be waiting behind one manual dispatch. Compare the
+      # candidate with the actual Flux-owned PVCs, HelmReleases, and Namespaces
+      # after restoring the pinned prod context, but before moving the mutable
+      # artifact tag. Any removed live object must already carry prune=disabled.
+      shell: bash
+      env:
+        PVC_PRUNE_LIVE_CONTEXT: admin@prod
+      run: |
+        shellcheck scripts/tests/test-pvc-prune-safety.sh
+        bash scripts/tests/test-pvc-prune-safety.sh
+
+    - name: 🧭 Recheck the recovery source before the live handoff
+      id: verify_recovery_before_handoff
+      # Main can advance while preparing a recovery. Refuse an obsolete source
+      # before the remaining live checks and retain the publisher's final check.
+      if: inputs.recovery-source-sha != ''
+      shell: bash
+      env:
+        RECOVERY_SOURCE_SHA: ${{ inputs.recovery-source-sha }}
+        GH_TOKEN: ${{ github.token }}
+      run: bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"
+
+    - name: 🛑 Verify ARC drain recovery has no active pool
+      # Read complete metadata lists before the mutable artifact can move.
+      # No App key, JIT configuration or full Pod response is requested.
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        bash scripts/retire-arc-pool.sh before-publish
+        go run ./scripts/guard-arc-recovery before-publish
+
+    - name: Verify Flux handoff protection
+      id: verify_flux_handoff_protection
+      shell: bash
+      env:
+        RECOVERY_SOURCE_SHA: ${{ inputs.recovery-source-sha }}
+        # The agents and the infrastructure tenants changed Flux owner between
+        # 12 and 14 December 2026, and every object has had one settled owner
+        # since. Their prune protection stays. Set these to "true" again for a
+        # pull request that moves either group to another Flux Kustomization.
+        VERIFY_AGENT_HANDOFF: "false"
+        VERIFY_TENANT_HANDOFF: "false"
+        VERIFY_TESTKUBE_HANDOFF: ${{ hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != '' }}
+      run: |
+        bash scripts/verify-flux-handoff-phase.sh before-publish
+        {
+          printf 'agents=%s\n' "${VERIFY_AGENT_HANDOFF}"
+          printf 'tenants=%s\n' "${VERIFY_TENANT_HANDOFF}"
+          printf 'testkube=%s\n' "${VERIFY_TESTKUBE_HANDOFF}"
+        } >>"${GITHUB_OUTPUT}"
+
+    - name: 🔥 Wait for the publication check to compile
+      shell: bash
+      env:
+        PUBLICATION_BUILD_PID: ${{ steps.publication_build.outputs.pid }}
+      # Two builds at once would compile the same packages twice.
+      run: |
+        for ((second = 0; second < 100; second++)); do
+          kill -0 "${PUBLICATION_BUILD_PID}" 2>/dev/null || break
+          sleep 1
+        done
+
+    - name: 🛡️ Suspend autoscaling for gated Cilium rollout
+      id: cilium_rollout_gate
+      # The widened device component deliberately uses OnDelete so the Cilium
+      # agents can be stepped one node at a time. OnDelete does not protect a
+      # newly autoscaled node: it would boot the widened device set immediately.
+      # Suspend before the mutable artifact is published, because Flux may
+      # observe the new tag before the explicit reconcile step. The script
+      # records the pre-existing replica count so only this gate can restore it.
+      shell: bash
+      env:
+        HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
+      run: ./scripts/guard-cilium-homogeneous-device-rollout.sh --before-publish
+
+    - name: 🔓 Detach the root source from its pull secret
+      id: detach_flux_root_pull_secret
+      # The root manifests package is public (#6272), and a stale credential
+      # breaks even a public pull, so the root source must hold none. KSail
+      # wrote spec.sync.pullSecret at bootstrap and Flux cannot remove it, so
+      # remove it here, before the mutable tag can move, and only after an
+      # anonymous pull of the synced artifact is proved. It waits for the source
+      # to be re-rendered without the secret, not for it to be Ready: a bad live
+      # verify matcher is repaired only by the reassert step after publish. A
+      # detached cluster takes no write; spec.verify is never touched.
+      shell: bash
+      run: ./scripts/detach-flux-root-pull-secret.sh
+
+    - name: 📋 Record the Flux control-plane baseline
+      # Before the mutable tag moves, because Flux may observe the new revision
+      # before the reconcile step runs — the same reason the Cilium gate suspends
+      # autoscaling pre-publish. A control-plane rollout that begins in that
+      # window would already be reflected in a snapshot taken inside the reconcile
+      # wrapper, making its "before" and "after" identical and reporting a
+      # cancellation this deploy inflicted on itself as a workload failure
+      # (#3478). Never fails the deploy: without a baseline the wrapper reads the
+      # generations itself, exactly as it did before this step existed.
+      shell: bash
+      env:
+        FLUX_CONTROL_PLANE_BASELINE_FILE: ${{ runner.temp }}/flux-control-plane-baseline
+      run: |
+        ./scripts/reconcile-flux-workloads.sh --snapshot-baseline \
+          >"${FLUX_CONTROL_PLANE_BASELINE_FILE}"
+
+    # Publish the GitOps manifests (stage → sign → attest → promote → reconcile) BEFORE
+    # syncing Talos machine config (the "🔄 Update cluster" step runs LAST).
+    # Manifest delivery never touches the nodes, so it must not be gated on
+    # every control-plane node being reachable: when one node's Talos API was
+    # down, `ksail cluster update` ran first, hard-failed the job, and froze
+    # ALL app/config delivery to an otherwise-healthy cluster (the apiserver
+    # and Flux were fine on the two surviving control-plane nodes).
+    - name: 📦 Publish evidenced manifests to GHCR
+      id: publish_platform_manifest
+      uses: ./.github/actions/deploy-prod/publish-platform-manifests
+      with:
+        recovery-source-sha: ${{ inputs.recovery-source-sha }}
+        ghcr-token: ${{ inputs.ghcr-token }}
+        hcloud-token: ${{ inputs.hcloud-token }}
+
+    - name: 🛡️ Reassert the root source verification
+      id: reassert_flux_root_verify
+      # The root source's cosign matcher is delivered through that same source,
+      # so a bad live value can never be replaced by a deploy (#3014). Repair it
+      # from this commit's declared value, through the FluxInstance flux-operator
+      # renders it from, after the new artifact is published so the source can
+      # verify and fetch it. A healthy cluster takes no write. Never skipped: a
+      # green deploy therefore always ran it, and the step summary says what it did.
+      shell: bash
+      run: ./scripts/reassert-flux-root-verify.sh
+
+    - name: 🔥 Start compiling the checks that follow the deploy
+      # The deployment waits for Flux next, so this runner has time to fill its
+      # own build cache. A failed or slow build changes nothing: each check
+      # compiles its program itself then.
+      shell: bash
+      run: |
+        nohup timeout --kill-after=5s 5m go build -o /dev/null \
+          ./scripts/gateway-receiver-binding ./scripts/guard-arc-recovery ./scripts/retire-arc-pool >/dev/null 2>&1 &
+
+    - name: 🔁 Trigger Flux reconciliation
+      id: reconcile
+      shell: bash
+      env:
+        GITHUB_ACTOR: ${{ github.actor }}
+        GH_TOKEN: ${{ github.token }}
+        HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
+        FLUX_CONTROL_PLANE_BASELINE_FILE: ${{ runner.temp }}/flux-control-plane-baseline
+        MAIL_PROBE_ROLLOUT_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+        KSAIL_PROD_TRACES: "true"
+      # Through the wrapper, not the bare command: a deploy that changes the Flux
+      # control plane restarts the controllers this reconcile runs through, which
+      # cancels the reconcile the deploy itself triggered (#3478). The wrapper
+      # retries once after a proven control-plane restart, or after the fixed
+      # obsolete-mail-probe recovery verifies its replacement and retained claim.
+      # Every path still requires a successful full reconciliation.
+      run: ./scripts/reconcile-flux-workloads.sh
+
+    - name: 🩺 Diagnose Flux on failure
+      if: failure() && steps.reconcile.outcome == 'failure'
+      # Canonical bounded diagnostics retain the same default Kustomizations:
+      # infrastructure-controllers infrastructure apps. Current failures precede
+      # capped recent Job output, with per-command and collection deadlines.
+      # This remains failure-path-only and preserves the original deploy verdict.
+      uses: devantler-tech/.github/actions/diagnose-flux@ef34177c48310d4e8d6605233cb7218b926dcc55 # v7.2.11
+
+    - name: ⏳ Wait for the newly published Flux revision
+      id: wait_flux_revision
+      # Pin the mutable latest tag to the digest resolved immediately after
+      # publish. A successful reconcile command only proves that Flux accepted
+      # the request; autoscaling and Talos mutation stay blocked until the
+      # infrastructure controller layer has applied this exact artifact and
+      # reports Ready. The temporary Cilium component disables Helm's pod wait
+      # while OnDelete controls replacement, so this proof still completes
+      # without weakening Flux dependency convergence.
+      shell: bash
+      env:
+        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+      run: ./scripts/wait-for-platform-flux-revision.sh "${PLATFORM_MANIFEST_DIGEST}"
+
+    - name: Verify the new Flux owners
+      shell: bash
+      env:
+        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+        RECOVERY_SOURCE_SHA: ${{ inputs.recovery-source-sha }}
+        VERIFY_AGENT_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.agents }}
+        VERIFY_TENANT_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.tenants }}
+        VERIFY_TESTKUBE_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.testkube }}
+      run: bash scripts/verify-flux-handoff-phase.sh after-reconcile
+
+    - name: 🧪 Verify Longhorn CSI registration for the signed runtime
+      # The CSI DaemonSet is created by the driver's deployment, outside the
+      # Helm release inventory. Helm Ready cannot prove its kubelet sockets.
+      shell: bash
+      run: bash scripts/verify-longhorn-csi-registration.sh
+
+    - name: 🧹 Fail when Flux could not prune a removed resource
+      # Flux reports a refused delete as a PruneFailed event and still
+      # reports the layer reconciled, so the two steps above pass while the
+      # removed object keeps running unmanaged (#4734). Read only the events
+      # carrying this deploy's exact revision; an empty or unreadable read
+      # fails rather than passes.
+      shell: bash
+      env:
+        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+      run: ./scripts/check-flux-prune-failures.sh "${PLATFORM_MANIFEST_DIGEST}"
+
+    - name: 🛑 Verify ARC stayed inactive across recovery
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+      run: |
+        bash scripts/retire-arc-pool.sh after-reconcile
+        go run ./scripts/guard-arc-recovery after-reconcile
+
+    - name: Verify dedicated Wedding backup credential and active archive
+      id: verify_wedding_backup_staging
+      shell: bash
+      env:
+        WEDDING_BACKUP_VERIFY: ${{ inputs.verify-wedding-backup-staging }}
+        WEDDING_BACKUP_PUBLISH_RESULT: ${{ steps.publish_platform_manifest.outcome }}
+        WEDDING_BACKUP_WAIT_RESULT: ${{ steps.wait_flux_revision.outcome }}
+        WEDDING_BACKUP_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+        # Approved encrypted input and its bootstrap resource membership.
+        WEDDING_BACKUP_CIPHER_SHA256: 9ac44dc8988ff562ef82d9eb35e98d1ed10f6822bce6448285eaeb0d7a0ec082
+        WEDDING_BACKUP_BOOTSTRAP_SHA256: ae35ecbfb6acca8dde8d4acbb2e217d90b3f71f9bc4c73fa9c2accd454d7e9d5
+      run: |
+        if [[ "${WEDDING_BACKUP_VERIFY}" == "false" || -z "${WEDDING_BACKUP_VERIFY}" ]]; then
+          exit 0
+        fi
+        WEDDING_BACKUP_KUBECTL_BIN="$(command -v kubectl)"
+        WEDDING_BACKUP_GIT_BIN="$(command -v git)"
+        export WEDDING_BACKUP_KUBECTL_BIN WEDDING_BACKUP_GIT_BIN
+        node scripts/verify-wedding-backup-staging.mjs
+
+    - name: 🧪 Verify the Longhorn UI baseline canary
+      id: verify_longhorn_ui_baseline
+      if: steps.longhorn_ui_baseline.outputs.rollout_required == 'true'
+      # A failed after-apply proof fails this deployment. The merge queue's
+      # existing unsuccessful-deploy heal restores main through this action.
+      shell: bash
+      run: bash scripts/guard-longhorn-ui-baseline-context.sh after-reconcile
+
+    - name: 🔏 Admit the Coroot baseline context
+      if: steps.coroot_baseline.outputs.rollout_required == 'true'
+      # The Coroot-scoped rules act on CREATE and UPDATE only, and the operator
+      # writes its templates only when its own desired state changes. A template
+      # still lacking a field gets one metadata-only write so admission adds
+      # both, then its rollout is awaited. Templates that already carry both
+      # fields are left alone, so later deploys restart nothing.
+      shell: bash
+      run: bash scripts/admit-coroot-baseline-context.sh
+
+    - name: 🧪 Verify the Coroot baseline context
+      if: steps.coroot_baseline.outputs.rollout_required == 'true'
+      # Fails the deployment when a template lacks either field, is not ready,
+      # or is rewritten repeatedly by the operator during observation. A template
+      # the pre-publication check recorded as already unready is held to the
+      # same fields and stability, must not get worse, and is reported as
+      # PREEXISTING-UNREADY instead of a pass.
+      shell: bash
+      env:
+        COROOT_BASELINE_PREEXISTING_UNREADY: ${{ steps.coroot_baseline.outputs.preexisting_unready }}
+      run: bash scripts/guard-coroot-baseline-context.sh after-reconcile --tolerate-unready "${COROOT_BASELINE_PREEXISTING_UNREADY:-[]}"
+
+    - name: 🧾 Record the successful Longhorn UI canary proof
+      if: steps.longhorn_ui_baseline.outputs.rollout_required == 'true'
+      # The JSON Patch atomically tests the final observed UID and resourceVersion;
+      # a concurrent write or replacement cannot receive an old success receipt.
+      shell: bash
+      env:
+        LONGHORN_UI_BASELINE_PROOF_PATCH: ${{ steps.verify_longhorn_ui_baseline.outputs.proof_patch }}
+      run: kubectl --context admin@prod patch deployment longhorn-ui --namespace longhorn-system --type json --patch "${LONGHORN_UI_BASELINE_PROOF_PATCH}"
+
+    - name: 🛡️ Restore autoscaling once the released revision is Ready
+      id: cilium_rollout_gate_release
+      # `ksail cluster update` waits for the cluster-autoscaler Deployment to be
+      # ready, and KSail treats zero replicas as never-ready — so a deploy that
+      # releases the gate would hang on the suspension the gate itself owns and
+      # fail at its own config sync. Restore between the exact-revision proof and
+      # cluster update: the safe artifact is deployed by now, which is what the
+      # gate requires before autoscaling may resume, and the autoscaler is ready
+      # before the step that waits on it. A still-active gate stays suspended.
+      if: >-
+        !cancelled() &&
+        steps.wait_flux_revision.outcome == 'success'
+      shell: bash
+      env:
+        HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
+      run: ./scripts/guard-cilium-homogeneous-device-rollout.sh --after-revision-ready
+
+    - name: 🔄 Update cluster (Talos machine config)
+      id: cluster_update
+      # Runs LAST, after manifest delivery, so an unreachable control-plane
+      # node cannot block GitOps delivery (see the Push step's comment). Talos
+      # config sync still runs on every deploy and a genuine node-reachability
+      # problem still fails the deploy (red) — it just no longer takes the
+      # app/config pipeline down with it. The temporary homogeneous-device
+      # rollout gate also skips this step: KSail owns Cluster Autoscaler and
+      # could reconcile it back to one replica during the command, opening a
+      # scale-up race before the first Cilium canary is verified. A reviewed
+      # rollout-completion or rollback artifact removes the gate; because Flux
+      # exact-revision wait happens first, that safe artifact is live before
+      # cluster update runs again.
+      if: >-
+        steps.cilium_rollout_gate.outputs.active != 'true' &&
+        steps.wait_flux_revision.outcome == 'success'
+      shell: bash
+      env:
+        HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
+        KSAIL_PROD_TRACES: "true"
+      run: ./scripts/run-ksail-prod.sh cluster update
+
+    - name: ⏳ Wait for the production Kubernetes API to stabilize
+      id: wait_prod_api_stability
+      # Talos accepts an in-place machine-config update before the affected
+      # static control-plane pods have necessarily restarted. One successful
+      # /readyz probe can therefore hit the old API process immediately before
+      # it disappears. Require a sustained ready window before any later
+      # Kubernetes mutation. Run after both successful and failed update
+      # attempts because a partial apply can trigger the same delayed restart.
+      if: >-
+        !cancelled() &&
+        steps.cluster_update.outcome != 'skipped'
+      shell: bash
+      env:
+        # Nothing restarts when the update changed nothing, so a short check is enough then.
+        PROD_API_STABILITY_CONSECUTIVE_SUCCESSES: ${{ steps.cluster_update.outcome == 'success' && steps.cluster_update.outputs.unchanged == 'true' && '3' || '20' }}
+      run: ./scripts/wait-for-prod-api-stability.sh
+
+    - name: 🧾 Read back the Talos boot image on every node
+      # Kernel arguments are baked into the Image Factory schematic. An
+      # in-place machine-config sync can succeed while old boot images remain
+      # on static nodes, so the release is not healthy until this exact image
+      # and node-health readback passes. The check only reads Kubernetes.
+      if: >-
+        steps.cluster_update.outcome == 'success' &&
+        steps.wait_prod_api_stability.outcome == 'success'
+      shell: bash
+      run: ./scripts/verify-talos-schematic-readback.sh
+
+    - name: 🧾 Read back the kubelet settings on every node
+      # A green machine-config sync does not prove that every running kubelet
+      # took the declared settings: two autoscaler nodes ran without the disk
+      # eviction thresholds for weeks after the fix deployed, and nothing
+      # reported it (#3137). A finding fails the deploy: the comparison passed on
+      # every production deploy for a day before it was made blocking. The
+      # steps after it that reassert credentials run on a failure too. The
+      # check only reads Kubernetes.
+      if: >-
+        steps.cluster_update.outcome == 'success' &&
+        steps.wait_prod_api_stability.outcome == 'success'
+      shell: bash
+      run: ./scripts/verify-kubelet-config-readback.sh
+
+    - name: 📣 Report suppressed machine-config sync
+      # The step above is the pipeline's ONLY Talos machine-config sync, and the
+      # rollout gate skips it. A skipped step inside a green deploy reads as
+      # ordinary conditional behaviour, so the suppression went unnoticed for
+      # over a week and misdirected the diagnosis of two unrelated issues
+      # (#2951). The elapsed count belongs in the report, not in this comment,
+      # where it would be stale the day after it was written.
+      # Surface it in the job summary, and warn once it outruns the rollout's
+      # intended window. always(), so an earlier failure cannot hide it.
+      if: >-
+        always() && steps.cilium_rollout_gate.outputs.active == 'true'
+      shell: bash
+      env:
+        # Take the gate state from the gate itself — re-deriving it here would
+        # let the two drift apart silently, which is the original defect.
+        CILIUM_ROLLOUT_GATE_ACTIVE: ${{ steps.cilium_rollout_gate.outputs.active }}
+      run: ./scripts/report-cilium-rollout-gate-suppression.sh
+
+    - name: 🛡️ Reassert or release the Cilium rollout gate
+      # Reassert the suspension after delivery while OnDelete is active.
+      # A later, reviewed rollout-completion or rollback artifact removes the
+      # gate; only after that artifact has reconciled does this phase restore
+      # the replica count recorded by the pre-publish phase. `always()` also
+      # preserves that fail-closed state when the safe, re-enabled cluster
+      # update fails after reconciliation.
+      if: >-
+        always() &&
+        steps.reconcile.outcome == 'success' &&
+        (
+          steps.cilium_rollout_gate.outputs.active == 'true' ||
+          steps.wait_flux_revision.outcome == 'success'
+        )
+      shell: bash
+      env:
+        # The guard always reasserts suspension for an active rollout, including
+        # failure cleanup, but may approve the rendered candidate only after
+        # Flux proves this exact published revision Ready.
+        CILIUM_ROLLOUT_REVISION_READY: ${{ steps.wait_flux_revision.outcome == 'success' }}
+      run: ./scripts/guard-cilium-homogeneous-device-rollout.sh --after-deploy
+
+    - name: 🚦 Verify the gateway applies every HTTPRoute
+      # The Cilium operator can run for hours without its Gateway API
+      # controller, which starts only if a CRD check succeeds when a leader
+      # starts (#4198). Flux, the HelmReleases and the pods all stay healthy
+      # while every route change, and every Flagger traffic shift, silently
+      # stops reaching the gateway. The check waits a bounded time for every
+      # route to be applied, rejects routes the gateway refused or that name a
+      # missing Gateway, and fails when a running operator logged the failed
+      # start. It runs last, so an operator restart caused by this deploy's own
+      # Talos update is covered even when no route changed.
+      if: >-
+        !cancelled() &&
+        steps.wait_flux_revision.outcome == 'success' &&
+        (
+          steps.cluster_update.outcome == 'skipped' ||
+          steps.wait_prod_api_stability.outcome == 'success'
+        )
+      shell: bash
+      run: ./scripts/verify-gateway-routes-applied.sh
+
+    - name: Restore or install the reviewed Gateway receiver state
+      id: gateway_receiver
+      if: >-
+        !cancelled() &&
+        steps.wait_flux_revision.outcome == 'success' &&
+        (
+          steps.cluster_update.outcome == 'skipped' ||
+          steps.wait_prod_api_stability.outcome == 'success'
+        )
+      shell: bash
+      env:
+        HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
+      run: |
+        go run ./scripts/gateway-receiver-binding restore-disabled --context admin@prod
+        go run ./scripts/gateway-receiver-binding apply-selected --context admin@prod
+        # The verification only reads, so it runs beside the next check. The step
+        # after that one waits for its result and fails without a recorded pass.
+        result="${RUNNER_TEMP}/gateway-receiver-verify"
+        rm -f "${result}.exit"
+        nohup bash -c '
+          go run ./scripts/gateway-receiver-binding verify --context admin@prod
+          printf "%s\n" "$?" >"$1.exit.new" && mv "$1.exit.new" "$1.exit"
+        ' verify "${result}" >"${result}.log" 2>&1 &
+
+    - name: Remove an unselected Gateway receiver fence after a failed convergence
+      # Flux prunes the bindings but not the fields they installed, and the step
+      # above needs convergence. A fence that refuses public traffic can be what
+      # stops convergence, so its removal must not wait for it. It writes nothing
+      # while the checked-out source selects the fence.
+      if: >-
+        !cancelled() &&
+        steps.publish_platform_manifest.outcome == 'success' &&
+        steps.wait_flux_revision.outcome != 'success'
+      shell: bash
+      env:
+        HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
+      run: go run ./scripts/gateway-receiver-binding restore-disabled --context admin@prod
+
+    - name: 🧪 Run the production data product test
+      # KHoist releases itself, so its health is reported and never fails a deploy (#6428).
+      if: ${{ !cancelled() && steps.wait_flux_revision.outcome == 'success' }}
+      shell: bash
+      env:
+        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+      run: |
+        export KUBECONFIG="${HOME}/.kube/config"
+        verdict="$(bash scripts/run-production-data-product-test.sh admin@prod "${PLATFORM_MANIFEST_DIGEST}" \
+          "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}")" && echo "${verdict}" ||
+          echo "::warning::${verdict:-data product test: could not run}"
+
+    - name: 🚦 Verify the reviewed Gateway receiver state
+      if: "!cancelled() && steps.gateway_receiver.outcome == 'success'"
+      shell: bash
+      run: |
+        result="${RUNNER_TEMP}/gateway-receiver-verify"
+        # The verification stops itself after 90 seconds, plus its compile time.
+        for ((second = 0; second < 180; second++)); do
+          [[ ! -e "${result}.exit" ]] || break
+          sleep 1
+        done
+        cat "${result}.log"
+        if [[ "$(cat "${result}.exit" 2>/dev/null)" != 0 ]]; then
+          echo '::error::The Gateway receiver verification did not pass.'
+          exit 1
+        fi
