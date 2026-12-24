@@ -41,6 +41,8 @@ if [ "${1:-}" = pull ]; then
     printf 'Error: chart "%s" not found\n' "$name" >&2
     exit 1
   }
+  # A range resolves to its lowest version, because a chart is packaged at one version.
+  version="${version#>=}"
   if [ -n "$version" ]; then
     exec "$HELM_SHIM_REAL" package "$HELM_SHIM_CHARTS/$name" --version "$version" --destination "$destination"
   fi
