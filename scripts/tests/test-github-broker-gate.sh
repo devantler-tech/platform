@@ -194,16 +194,18 @@ named_elsewhere() {
 }
 [[ -z "$(placeholders "${root}")" ]] || fail "the broker's files have a placeholder besides the domain: $(placeholders "${root}")"
 [[ -z "$(named_elsewhere "${root}")" ]] || fail "another file names the broker: $(named_elsewhere "${root}")"
-# Compare the broker snapshot with the apps stage's run-specific Umami input.
+# Compare the broker snapshot with the inputs apps reads beyond it: the mail account names
+# and the run-specific Umami input.
 golden="${root}/scripts/tests/github-broker-gate.reviewed.json"
 jq -S '
   (.flux[] | select(.metadata.name == "apps") | .spec.postBuild.substituteFrom) +=
-    [{kind:"ConfigMap", name:"umami-rebuild-archive", optional:true}]
+    [{kind:"Secret", name:"variables-private-mail", optional:false},
+     {kind:"ConfigMap", name:"umami-rebuild-archive", optional:true}]
 ' "${golden}" >"${work}/reviewed.json" || fail 'the reviewed document cannot be read'
 reviewed "${root}" >"${work}/now.json" || fail 'the broker cannot be rendered'
 if ! diff -u "${work}/reviewed.json" "${work}/now.json" >"${work}/reviewed.diff"; then
   cat "${work}/reviewed.diff" >&2
-  fail "the rendered caller gate differs from ${golden#"${root}/"} and the reviewed Umami rebuild input"
+  fail "the rendered caller gate differs from ${golden#"${root}/"} and the reviewed apps inputs"
 fi
 # Each of these opens a way around the gate that no named rule above looks for. It is refused by the
 # reviewed document, by the placeholder rule or by the rule on who names the broker.
