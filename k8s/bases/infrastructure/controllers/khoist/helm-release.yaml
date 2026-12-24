@@ -9,6 +9,8 @@ metadata:
     helm.toolkit.fluxcd.io/crds: enabled
     helm.toolkit.fluxcd.io/remediation: enabled
 spec:
+  # Limits what a new release can change; see cluster-role.yaml and role.yaml.
+  serviceAccountName: data-product-controller-deploy
   interval: 10m
   timeout: 10m
   install:

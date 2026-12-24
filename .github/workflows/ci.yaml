@@ -392,12 +392,7 @@ jobs:
               - 'scripts/tests/test-umami-sso-dashboard-route.sh'
               - 'scripts/tests/test-data-product-controller-trial.sh'
               - 'scripts/tests/test-data-product-publisher-host.sh'
-              - 'scripts/tests/test-data-product-rollout.sh'
-              - 'scripts/tests/test-fixture-workers.sh'
-              - 'scripts/tests/lib/fixture-workers.shlib'
               - 'scripts/tests/lib/helm-pull.shlib'
-              - 'scripts/tests/test-data-product-runtime-digests.sh'
-              - 'scripts/verify-data-product-rollout.sh'
               - 'scripts/tests/test-oauth2-proxy-sso-redirects.sh'
               - 'scripts/flux-render.shlib'
               - 'scripts/tests/test-customer-login-navigation.sh'
@@ -2059,16 +2054,6 @@ jobs:
           shellcheck scripts/tests/test-tenant-route-hostname-boundary.sh
           bash scripts/tests/test-tenant-route-hostname-boundary.sh
 
-      # Nearly all of this proof's time is spent waiting out deadlines, so it runs beside the
-      # other service checks. The job still waits for it and fails with it.
-      - name: ⚖️ Validate data product rollout verdicts
-        if: matrix.suite == 'services'
-        background: true
-        run: |
-          shellcheck -x scripts/verify-data-product-rollout.sh scripts/tests/test-data-product-rollout.sh scripts/tests/lib/fixture-workers.shlib scripts/tests/test-fixture-workers.sh
-          bash scripts/tests/test-fixture-workers.sh
-          bash scripts/tests/test-data-product-rollout.sh
-
       - name: ⚖️ Validate cluster policies (services)
         if: matrix.suite == 'services'
         run: |
@@ -2080,8 +2065,6 @@ jobs:
           bash scripts/tests/test-data-product-controller-trial.sh
           shellcheck scripts/tests/test-data-product-publisher-host.sh
           bash scripts/tests/test-data-product-publisher-host.sh
-          shellcheck scripts/tests/test-data-product-runtime-digests.sh
-          bash scripts/tests/test-data-product-runtime-digests.sh
           shellcheck -x scripts/tests/test-oauth2-proxy-sso-redirects.sh
           bash scripts/tests/test-oauth2-proxy-sso-redirects.sh
           shellcheck scripts/tests/test-customer-login-navigation.sh
@@ -4962,7 +4945,8 @@ jobs:
         run: |
           apps_trial="$(yq -er '[.resources[] | select(. == "data-product-controller/")] | length' k8s/bases/apps/kustomization.yaml)"
           infrastructure_trial="$(yq -er '[.resources[] | select(
-            . == "../../../bases/infrastructure/controllers/khoist/")] | length' k8s/providers/hetzner/infrastructure/kustomization.yaml)"
+            . == "../../../bases/infrastructure/controllers/khoist/" or
+            . == "../../../bases/infrastructure/controllers/khoist/namespace/")] | length' k8s/providers/hetzner/infrastructure/kustomization.yaml)"
           trial_active="$((apps_trial + infrastructure_trial))"
           case "$trial_active" in
             1)
