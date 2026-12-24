@@ -60,7 +60,7 @@ pass 'RBAC is get on the watched CronJobs and list on Jobs in umami'
 # finding, and the platform alert publisher reads those CronJobs' last run and
 # staleness directly, so a watch here would open a second issue for the same
 # incident (#4683).
-[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 umami/umami-retention:1:93600 umami/umami-usage-report:1:691200 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 customer-identity/customer-identity-setup:2:3600' ] ||
+[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 umami/umami-retention:1:93600 umami/umami-usage-report:1:93600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 customer-identity/customer-identity-setup:2:3600' ] ||
   fail 'watch list must be the Umami reconcile and retention loops, the Kubescape loop, the stranded-node sensor, the mail drift check and the ZITADEL setup, and not the Velero or CNPG backup checks'
 [ "$(yq eval '.metadata.namespace' "$kubescape_role")" = kubescape ] || fail 'Kubescape Role must be namespaced to kubescape'
 [ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$kubescape_role")" = kubescape-hostdata-cleanup ] ||

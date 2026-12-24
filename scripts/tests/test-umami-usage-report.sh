@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Contract for the weekly website-usage report (platform#8380).
+# Contract for the website-usage report (platform#8380).
 #
 # Starts a disposable PostgreSQL, seeds fictional events for our own two websites and
 # for the two that must stay out, and runs the manifest's real grant and report scripts
@@ -49,8 +49,8 @@ if grep -q valueFrom "$manifest"; then
 fi
 case "$(yq eval "${pod}.containers[0].image" "$manifest")" in *@sha256:*) ;; *) fail 'the image must be pinned' ;; esac
 case " $(yq eval "${pod}.containers[0].env[] | select(.name == \"WATCH\") | .value" "$alert") " in
-  *' umami/umami-usage-report:1:691200 '*) ;;
-  *) fail 'the failure alert must watch umami/umami-usage-report (first failure, eight days)' ;;
+  *' umami/umami-usage-report:1:93600 '*) ;;
+  *) fail 'the failure alert must watch umami/umami-usage-report (first failure, 26 hours)' ;;
 esac
 
 website_id() { yq eval '.metadata.annotations["crossplane.io/external-name"]' "${umami}/configuration/website-$1.yaml"; }
@@ -106,8 +106,8 @@ CREATE TABLE session (session_id uuid, country text);
 CREATE TABLE "user" (username text, password text);
 SQL
 
-add() { # website uses age-in-days type path [event]
-  printf "INSERT INTO website_event (website_id, created_at, event_type, url_path, event_name) SELECT '%s', now() - interval '%s days', %s, '%s', nullif('%s', '') FROM generate_series(1, %s);\n" \
+add() { # website uses days-before-this-week type path [event]
+  printf "INSERT INTO website_event (website_id, created_at, event_type, url_path, event_name) SELECT '%s', date_trunc('week', now(), 'UTC') - interval '%s days', %s, '%s', nullif('%s', '') FROM generate_series(1, %s);\n" \
     "$1" "$3" "$4" "$5" "${6:-}" "$2"
 }
 {
@@ -117,7 +117,7 @@ add() { # website uses age-in-days type path [event]
   add "$own_site" 9 1 1 /
   add "$own_site" 4 1 1 /rarely-read/
   add "$own_site" 9 40 1 /too-old/
-  add "$own_site" 9 -3 1 /from-the-future/
+  add "$own_site" 9 -3 1 /after-the-period/
   add "$own_site" 5 1 2 / contact-start
   add "$own_site" 2 1 2 / portal-login
   # What a stranger could send: a sentence, a line break, an identifier, a number.
@@ -176,7 +176,7 @@ for shell in sh bash; do
 $(diff <(printf '%s\n' "$expected") "${work}/report.out" || true)"
   [ "$(grep -vc '^site=' "${work}/report.out")" = 4 ] || fail "report [${shell}] printed something else: $(cat "${work}/report.out")"
   grep -Fq 'only visitors who said yes' "${work}/report.out" || fail 'the report must state the limits of its data'
-  if grep -Eq 'wedding|client|future|old|secret|forged|ignore|rarely|command' "${work}/report.out"; then fail "report [${shell}] printed what it must not"; fi
+  if grep -Eq 'wedding|client|after|old|secret|forged|ignore|rarely|command' "${work}/report.out"; then fail "report [${shell}] printed what it must not"; fi
 done
 pass 'the totals are right; other websites, small counts and strange names stay out'
 
@@ -188,3 +188,12 @@ run "$report_script" report "${work}/small.out" sh || fail 'the report failed on
 grep -Fqx 'site=ksail.devantler.tech days=28 page=(other) uses=fewer than 5' "${work}/small.out" ||
   fail "a small total must read 'fewer than 5': $(cat "${work}/small.out")"
 pass 'a total below 5 is not printed as a number'
+
+admin <<SQL
+INSERT INTO website_event (website_id, created_at, url_path)
+SELECT '${docs_site}', date_trunc('week', now(), 'UTC') - interval '1 day', '/flood-' || n FROM generate_series(1, 60) n, generate_series(1, 5);
+SQL
+run "$report_script" report "${work}/flood.out" sh || fail 'the report failed on many names'
+[ "$(grep -c 'page=/flood-' "${work}/flood.out")" = 40 ] || fail 'a flood of made-up names must stop at 40 lines'
+grep -Fqx 'site=ksail.devantler.tech days=28 page=(other) uses=103' "${work}/flood.out" || fail 'names after the 40th must count under (other)'
+pass 'many made-up names cannot flood the log'

@@ -275,9 +275,9 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   The daily `umami/umami-retention` job, which deletes Umami visitor statistics older than 12
   months ([the job](../operations/umami.md#data-retention-visitor-statistics-older-than-12-months)),
   alerts on its first failed run and after 26 hours without a finished one.
-  The weekly `umami/umami-usage-report` job, which logs how often our own websites' pages are used
+  The daily `umami/umami-usage-report` job, which logs how often our own websites' pages are used
   ([the job](../operations/umami.md#which-pages-and-features-are-used)), alerts on its first failed
-  run and after eight days without a finished one.
+  run and after 26 hours without a finished one.
   `umami/umami-provision-tenants`, which rotates Umami's default admin password
   to the managed one, retries on its own 15-minute schedule, so one
   failed run is expected and absorbed, while the daily

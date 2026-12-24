@@ -3011,7 +3011,7 @@ jobs:
           shellcheck scripts/tests/test-umami-retention.sh
           bash scripts/tests/test-umami-retention.sh
 
-      - name: 📊 Validate the weekly website-usage report
+      - name: 📊 Validate the website-usage report
         if: needs.changes.outputs.k8s == 'true'
         # Runs the manifest's real scripts against a disposable PostgreSQL with
         # fictional events: right totals, no other website, no small counts, no

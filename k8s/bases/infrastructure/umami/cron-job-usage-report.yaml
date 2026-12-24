@@ -1,8 +1,8 @@
 # Writes how often each page and named event of our own two websites was used to its
-# log, once a week (platform#8380). Agents may read logs, so they can judge which
+# log (platform#8380). Agents may read logs, so they can judge which
 # features are used without a login to Umami.
 #
-# What it prints: totals per page and per event for the last 28 days, for
+# What it prints: totals per page and per event for the four full weeks before this one, for
 # devantler.tech and ksail.devantler.tech. The other websites in Umami belong to a
 # client and to wedding guests and are never read.
 #
@@ -13,10 +13,10 @@
 # them with the cluster's superuser login on every run and does nothing else.
 #
 # Anyone on the internet can send Umami a page address or an event name, so the log
-# shows only plain ones. A name that is used fewer than 5 times, holds other
-# characters or looks like an identifier is counted under "(other)". There is one period
-# only: a second one that overlaps it would reveal small counts by subtraction. The names
-# can still be made up, so the totals are a hint and not proof of use.
+# holds at most 40 lines per website and kind, and a name counts under "(other)" when it
+# is used fewer than 5 times, holds unusual characters or looks like a long identifier.
+# A made-up name can still pass, so the totals are a hint and not proof of use. Two
+# reports from different weeks can also show, by subtraction, a small change in a total.
 #
 # A failed run is reported by cronjob-failure-alert
 # (components/coroot-cronjob-failure-alert/). How to read it: docs/operations/umami.md.
@@ -30,17 +30,18 @@ metadata:
   annotations:
     kustomize.toolkit.fluxcd.io/substitute: disabled
 spec:
-  # Mondays at 05:00 UTC: after the retention job, clear of the base backups.
-  schedule: "0 5 * * 1"
+  # Daily at 05:00 UTC, after the retention job and clear of the base backups. The totals
+  # change once a week. The cluster removes the log of a finished run within days, so each
+  # run prints them again.
+  schedule: "0 5 * * *"
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 1800
-  # The log of a retained Job is the report.
-  successfulJobsHistoryLimit: 4
+  successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 1
   jobTemplate:
     spec:
-      # The next run is a week away, so retry through a database failover.
+      # Retry through a database failover.
       backoffLimit: 3
       activeDeadlineSeconds: 900
       template:
@@ -178,12 +179,12 @@ spec:
                   umask 077
                   trap 'rm -f "$PGPASSFILE"' EXIT
                   cat /credentials/pgpass >"$PGPASSFILE"
-                  echo "report date: $(date -u +%F)"
                   echo "note: devantler.tech counts only visitors who said yes to statistics, and both sites skip visitors who block them."
                   echo "note: compare pages and events with each other. This is not the number of visitors. Anyone can send made-up events."
                   # The ids are those of configuration/website-*.yaml. event_type 1 is a
                   # page view and 2 a named event.
                   psql -X --no-password -v ON_ERROR_STOP=1 -At <<'SQL'
+                  SELECT format('period: the 28 days before %s (UTC)', date_trunc('week', now() AT TIME ZONE 'UTC')::date);
                   WITH site (id, domain) AS (
                     VALUES
                       ('2f8d150e-c6f0-4a90-ab77-431c9ef9dc59'::uuid, 'devantler.tech'),
@@ -200,14 +201,18 @@ spec:
                     FROM website_event e
                     JOIN site ON site.id = e.website_id
                     JOIN kind ON kind.type = e.event_type
-                    -- A sender can choose the time of an event, also one in the future.
-                    WHERE e.created_at BETWEEN now() - interval '28 days' AND now()
+                    WHERE e.created_at >= date_trunc('week', now(), 'UTC') - interval '28 days'
+                      AND e.created_at < date_trunc('week', now(), 'UTC')
                     GROUP BY 1, 2, 3
+                  ),
+                  ranked AS (
+                    SELECT *, row_number() OVER (PARTITION BY domain, label ORDER BY uses DESC, name) AS place
+                    FROM used
                   ),
                   shown AS (
                     SELECT domain, label,
                       CASE
-                        WHEN uses >= 5
+                        WHEN uses >= 5 AND place <= 40
                           AND name ~ (CASE label
                             WHEN 'page' THEN '^/[A-Za-z0-9._/-]{0,120}$'
                             ELSE '^[a-z0-9-]{1,60}$'
@@ -217,7 +222,7 @@ spec:
                         ELSE '(other)'
                       END AS name,
                       sum(uses) AS uses
-                    FROM used
+                    FROM ranked
                     GROUP BY 1, 2, 3
                   )
                   SELECT format('site=%s days=28 %s=%s uses=%s',
