@@ -23,7 +23,7 @@ func (k client) planPairedFixtureIdentity(run string, authority pairedRestoreAut
 	namespace := pairedRestoreNamespace + run
 	cluster, err := k.rebindPairedFixtureIdentityDatabase(run, namespace, authority)
 	if err != nil {
-		return nil, errRefused
+		return nil, err
 	}
 	databaseCASecret := str(cluster, "status", "certificates", "serverCASecret")
 	names, _ := value(cluster, "status", "certificates", "serverAltDNSNames").([]any)
@@ -71,14 +71,17 @@ func (k client) rebindPairedFixtureIdentityDatabase(run, namespace string, autho
 	}
 	hold := pairedFixtureHold{NamespaceUID: authority.NamespaceUID, Policy: authority.Policy}
 	if !k.pairedFixtureHoldActive(run, namespace, hold) {
-		return nil, errRefused
+		return nil, refusal{"hold"}
 	}
 	if _, err := k.pairedRestoreCluster(run, namespace, "portal-restore", authority.Portal); err != nil {
-		return nil, errRefused
+		return nil, err
 	}
 	cluster, err := k.pairedRestoreCluster(run, namespace, "identity-restore", authority.Identity)
-	if err != nil || !k.pairedFixtureHoldActive(run, namespace, hold) {
-		return nil, errRefused
+	if err != nil {
+		return nil, err
+	}
+	if !k.pairedFixtureHoldActive(run, namespace, hold) {
+		return nil, refusal{"hold"}
 	}
 	return cluster, nil
 }

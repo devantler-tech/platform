@@ -192,6 +192,7 @@ func TestRenderAuthorizationLayersIncludesEveryProductionLayer(t *testing.T) {
 		"k8s/providers/hetzner/infrastructure/tenants",
 		"k8s/providers/hetzner/infrastructure/controllers",
 		"k8s/providers/hetzner/infrastructure/operations",
+		"k8s/providers/hetzner/infrastructure/khoist",
 		"k8s/clusters/prod/bootstrap",
 		"k8s/clusters/prod",
 	}
@@ -1036,6 +1037,7 @@ metadata:
   annotations:
     security.devantler.tech/authorization-scope: isolated-chart
 spec:
+  serviceAccountName: data-product-controller-deploy
   chartRef:
     kind: OCIRepository
     name: data-product-controller
@@ -1048,9 +1050,15 @@ metadata:
   annotations:
     security.devantler.tech/authorization-scope: isolated-chart
 spec:
-  url: oci://ghcr.io/devantler-tech/charts/data-product-controller
+  url: oci://ghcr.io/devantler-tech/charts/khoist
   ref:
-    digest: sha256:6f941a096d16eb62bf2668be6e45eebc4dd481eec03e031f3fca8ca4b4db6598
+    semver: ">=0.0.0"
+    semverFilter: '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+  verify:
+    provider: cosign
+    matchOIDCIdentity:
+      - issuer: '^https://token\.actions\.githubusercontent\.com$'
+        subject: '^https://github\.com/devantler-tech/khoist/\.github/workflows/publish-chart\.yaml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
 `
 
 	assertValid := func(name, manifest string) {
@@ -1102,8 +1110,21 @@ spec:
 		},
 		{
 			name:     "privileged reconciliation identity",
-			wantErr:  "isolated-chart HelmRelease must not select a reconciliation service account",
-			manifest: withSpecFields(validHelmRelease, "  serviceAccountName: aws\n"),
+			wantErr:  "isolated-chart HelmRelease must install as its reviewed deploy service account",
+			manifest: strings.Replace(validHelmRelease, "data-product-controller-deploy", "aws", 1),
+		},
+		{
+			// Without an account, helm-controller installs as cluster-admin.
+			name:     "no deploy identity",
+			wantErr:  "isolated-chart HelmRelease must install as its reviewed deploy service account",
+			manifest: strings.Replace(validHelmRelease, "  serviceAccountName: data-product-controller-deploy\n", "", 1),
+		},
+		{
+			name:    "no deploy identity after the annotation is dropped",
+			wantErr: "isolated-chart HelmRelease must install as its reviewed deploy service account",
+			manifest: strings.Replace(strings.Replace(validHelmRelease,
+				"  serviceAccountName: data-product-controller-deploy\n", "", 1),
+				"    security.devantler.tech/authorization-scope: isolated-chart\n", "    example.com/note: none\n", 1),
 		},
 		{
 			name:    "RBAC post-renderer",
@@ -1118,17 +1139,32 @@ spec:
 		},
 		{
 			name:    "floating source",
-			wantErr: "isolated-chart OCIRepository must use exactly one immutable sha256 digest",
+			wantErr: "isolated-chart OCIRepository must select a semver release through the stable-release filter alone",
 			manifest: strings.Replace(
 				validSource,
-				"  ref:\n    digest: sha256:6f941a096d16eb62bf2668be6e45eebc4dd481eec03e031f3fca8ca4b4db6598\n",
-				"  ref:\n    tag: latest\n",
+				"    semver: \">=0.0.0\"\n",
+				"    tag: latest\n",
 				1,
 			),
 		},
 		{
+			name:     "unsigned source",
+			wantErr:  "isolated-chart OCIRepository must verify a cosign signature and nothing else",
+			manifest: validSource[:strings.Index(validSource, "  verify:\n")],
+		},
+		{
+			name:     "another repository's chart workflow",
+			wantErr:  "isolated-chart OCIRepository must accept only its own repository's release workflow on a release tag",
+			manifest: strings.Replace(validSource, "devantler-tech/khoist/", "devantler-tech/ksail/", 1),
+		},
+		{
+			name:     "the chart workflow on any branch",
+			wantErr:  "isolated-chart OCIRepository must accept only its own repository's release workflow on a release tag",
+			manifest: strings.Replace(validSource, `@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$`, `@.+$`, 1),
+		},
+		{
 			name:    "untrusted registry",
-			wantErr: "isolated-chart OCIRepository must use the reviewed public chart registry",
+			wantErr: "isolated-chart OCIRepository must use the reviewed public chart",
 			manifest: strings.Replace(
 				validSource,
 				"oci://ghcr.io/devantler-tech/charts/",

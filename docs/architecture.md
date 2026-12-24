@@ -38,7 +38,7 @@ Use the provider overlay for a difference specific to that environment.
 | Coroot | [Operator](../k8s/bases/infrastructure/controllers/coroot) · [Instance](../k8s/bases/infrastructure/coroot) | [Add-ons and patches](../k8s/providers/hetzner/infrastructure/coroot) | Operator in `infrastructure-controllers`. Instance and add-ons in `infrastructure`. [Alerting](dr/alerting.md) |
 | Analytics (Umami) | [Umami and its database](../k8s/bases/infrastructure/umami) · [Teams, websites, and logins](../k8s/bases/infrastructure/umami/configuration) | [Production assembly and database patches](../k8s/providers/hetzner/infrastructure/umami) | `infrastructure` runs Umami. `apps` applies the analytics configuration. [Umami operations](operations/umami.md) |
 | Testkube | [Runner and database](../k8s/bases/infrastructure/testkube) | [Storage and runner configuration](../k8s/providers/hetzner/infrastructure/testkube) | `infrastructure` readies the database and storage credentials. `infrastructure-operations` starts the runner. [Production tests](../tests/testkube/README.md#production-tests) |
-| KHoist | [Controller and data-product services](../k8s/bases/infrastructure/controllers/khoist) | [Production selection](../k8s/providers/hetzner/infrastructure/kustomization.yaml) | `infrastructure` provisions KHoist and the routes its workloads serve. |
+| KHoist | [Controller and data-product services](../k8s/bases/infrastructure/controllers/khoist) | [Production selection](../k8s/providers/hetzner/infrastructure/khoist) | `khoist` follows KHoist's signed releases. Nothing waits for it. [Diagnostics](operations/data-product-rollout-diagnostics.md) |
 | Networking and ingress | [Cilium](../k8s/bases/infrastructure/controllers/cilium) · [Gateway](../k8s/bases/infrastructure/gateway) · [External DNS](../k8s/bases/infrastructure/external-dns) | [Cilium patches](../k8s/providers/hetzner/infrastructure/controllers/cilium) | Cilium in `infrastructure-controllers`. Gateway and external DNS in `infrastructure`. [Cilium notes](../k8s/bases/infrastructure/controllers/cilium) |
 | Sign-in (Dex) | [Dex](../k8s/bases/infrastructure/controllers/dex) | [Dex patches](../k8s/providers/hetzner/infrastructure/controllers/dex) | `infrastructure-controllers`. [Cluster access](oidc-kubectl.md) |
 | Kubernetes OIDC discovery | [Issuer proxy, route and network policy](../k8s/bases/infrastructure/oidc-issuer) | [Production selection](../k8s/providers/hetzner/infrastructure/kustomization.yaml) | `infrastructure`. [Issuer keys](dr/crypto-custody.md) |
@@ -200,6 +200,7 @@ graph TB
     infraTenants["infrastructure-tenants"]
     appTests["apps-tests"]
     operations["infrastructure-operations"]
+    khoist["khoist"]
   end
 
   controllers -- "depends on" --> bootstrap
@@ -211,6 +212,7 @@ graph TB
   apps -- "depends on" --> infraTenants
   appTests -- "depends on" --> apps
   operations -- "depends on" --> infra
+  khoist -- "depends on" --> infra
 ```
 
 The controllers, infrastructure, and apps layers have matching folders under
@@ -235,14 +237,15 @@ OpenBao. The tenant stage can retry while those packages establish the APIs for
 resources such as AWS access keys and OpenBao policies. Apps start applying after
 the tenant access checks pass and wait for Stalwart and Umami configuration.
 `infrastructure-operations` starts Testkube after the authenticated database
-check and reconciles kagent schedules. The protected deployment requires the
-schedule Job and one Testkube execution before success. Each production layer
-has a test stage that waits for its deployment. `apps-tests` applies the
+check, reconciles kagent schedules, and runs the GitHub broker and refreshers.
+The protected deployment requires the Testkube release and the schedule Job. It
+does not wait for the rest of that stage, whose health checks report broker,
+provider, and database failures independently of app readiness. Each production
+layer has a test stage that waits for its deployment. `apps-tests` applies the
 production TestWorkflow. [Production tests](../tests/testkube/README.md#production-tests)
-`infrastructure-operations` uses the Crossplane provider APIs to configure
-broker access. Its health checks report broker, provider, and database failures
-independently of app readiness. Guarded storage operations read provider and
-database health directly on the authenticated revision.
+Guarded storage operations read provider and database health directly on the
+authenticated revision.
+The `khoist` stage follows KHoist's own releases and is also outside the deployment gate.
 
 - [`docs/TEMPLATING.md`](TEMPLATING.md) — the exact files a fork must edit,
   including how those placeholders get filled in.

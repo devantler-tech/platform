@@ -1,0 +1,24 @@
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: oauth2-proxy
+  namespace: oauth2-proxy
+  annotations:
+    # Keep the release installed while Flux moves it to the stage that owns its key.
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  values:
+    deploymentAnnotations:
+      secret.reloader.stakater.com/reload: oauth2-proxy-cookie
+    config:
+      cookieSecret: null
+      requiredSecretKeys:
+        - client-id
+        - client-secret
+    extraEnv:
+      - name: OAUTH2_PROXY_COOKIE_SECRET
+        valueFrom:
+          secretKeyRef:
+            name: oauth2-proxy-cookie
+            key: cookie-secret

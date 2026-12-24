@@ -196,3 +196,18 @@ func TestDexKeepsMailAndPlatformClientsOnTheirOwnConnector(t *testing.T) {
 		t.Errorf("Dex does not register %v", wantConnector)
 	}
 }
+
+// Both mail hosts reach their sign-on across namespaces, so the grant names the
+// two mail namespaces and the dedicated proxy, and nothing else.
+func TestOnlyTheTwoMailNamespacesReachTheMailBrowserProxy(t *testing.T) {
+	controllers := render(t, "k8s/providers/hetzner/infrastructure/controllers")
+	grant := mapping(t, objectIn(t, controllers, "ReferenceGrant", ssoNamespace, "allow-mail-browser-backends")["spec"])
+	wantSources := []any{
+		map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "namespace": namespace},
+		map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "namespace": mailNamespace},
+	}
+	wantDestination := []any{map[string]any{"group": "", "kind": "Service", "name": "oauth2-proxy-mail"}}
+	if !reflect.DeepEqual(grant["from"], wantSources) || !reflect.DeepEqual(grant["to"], wantDestination) {
+		t.Fatalf("only the two mail namespaces may route to the mail browser proxy, got %v", grant)
+	}
+}

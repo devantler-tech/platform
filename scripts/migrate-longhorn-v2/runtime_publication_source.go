@@ -15,6 +15,7 @@ func runtimePublicationRoots() map[string]string {
 		"infrastructure-tests":             "providers/hetzner/infrastructure/tests",
 		"infrastructure-tenants":           "providers/hetzner/infrastructure/tenants",
 		"infrastructure-operations":        "providers/hetzner/infrastructure/operations",
+		"khoist":                           "providers/hetzner/infrastructure/khoist",
 		"apps":                             "providers/hetzner/apps",
 		"apps-tests":                       "providers/hetzner/apps/tests",
 	}

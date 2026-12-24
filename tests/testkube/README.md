@@ -54,10 +54,9 @@ after `infrastructure` completes an authenticated PostgreSQL query and
 readies the artifact storage credentials.
 
 The protected deployment requires the Testkube HelmRelease and the kagent
-schedule Job, then waits for `apps-tests` to apply the verified OCI
-revision. It starts one Testkube execution and waits for its result between
-readiness observations. The observations must agree before the deployment
-can pass. The deployment receipt identifies the Testkube execution.
+schedule Job. It then waits for `apps-tests` and `khoist` to apply the verified OCI
+revision, starts one Testkube execution and reports its result. A failure is a warning
+on the run and names the execution. It does not fail the deploy, because KHoist releases itself.
 
 Both hosted Actions workflows support manual dispatch and workflow calls for
 an independent run. The data-product workflow applies the base suite to a

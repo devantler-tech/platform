@@ -9,12 +9,16 @@ import (
 
 // clientAddressFilter is what every route to the mail server's client proxy must
 // carry: the Gateway writes the client address, and nothing the client sent in
-// its place survives. Without it a request with its own X-Forwarded-For is
-// answered 400, or reaches the server as an address the client chose.
+// its place survives. Without it a request is answered 400, or
+// reaches the server as an address the client chose. X-Forwarded-For stays for a
+// client proxy that still reads it during a rollout.
 var clientAddressFilter = map[string]any{
 	"type": "RequestHeaderModifier",
 	"requestHeaderModifier": map[string]any{
-		"set":    []any{map[string]any{"name": "X-Forwarded-For", "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"}},
+		"set": []any{
+			map[string]any{"name": "X-Mail-Client-Address", "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"},
+			map[string]any{"name": "X-Forwarded-For", "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"},
+		},
 		"remove": []any{"Forwarded", "X-Real-IP"},
 	},
 }
@@ -27,6 +31,9 @@ func renderProductionMailInfrastructure(t *testing.T) []map[string]any {
 // Every route to the mail server's client proxy must set the client address
 // itself, whichever names and paths it serves and however many backends a rule
 // has. A rule without a backend, such as a redirect, does not reach the proxy.
+// The rule for the web pages reaches it through the GitHub sign-on, which passes
+// the address on. Without it, everyone on those pages would share one address,
+// and one person's failed sign-ins would shut out the rest.
 func TestEveryMailRouteSetsTheClientAddress(t *testing.T) {
 	seen := map[string]bool{}
 	routes := renderProductionMailInfrastructure(t)
@@ -46,7 +53,8 @@ func TestEveryMailRouteSetsTheClientAddress(t *testing.T) {
 				if target == "" {
 					target = namespace
 				}
-				reaches = reaches || (ref["name"] == "private-mail" && target == "private-mail")
+				reaches = reaches || (ref["name"] == "private-mail" && target == "private-mail") ||
+					(ref["name"] == "oauth2-proxy-mail" && namespace == "private-mail")
 			}
 			if !reaches {
 				continue

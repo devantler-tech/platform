@@ -118,6 +118,8 @@ kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-operatio
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-tenants 2d3c7eddbd6cee598675358b846ec06b09ba562e9054c3c9ada493a215667f7b
 
+kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|khoist 93a0a15ce4a7efb6d2f5c7999129f39f9a3bc6a9b15dbd45c44e6594b1bbc983
+
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 15bf805e8941fb799a60eea08bc9421811b18647f6bbe6e4f32d3afbe20cacc2
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment cd008948db007d26d5ea19adb261e83c05eca1d1193e061cd1112d13b5f73330
@@ -143,6 +145,8 @@ rbac.authorization.k8s.io/v1|ClusterRoleBinding||crossplane-provider-unhealthy-a
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||crossplane-sync-alerter b60f656f5f8a640ba3403a288613ecc2a12d0a90468eb5162b3f1427caddfc77
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||crossplane-sync-exporter b040463b7649ecfc52fc44f550a08f8c529147d1c3d3f38cd54d58c696ffddc6
+
+rbac.authorization.k8s.io/v1|ClusterRoleBinding||data-product-controller-deploy 521663e3f9b4f0445f8c25588e1ed0ed59b28908afd38ea84ef7729fb08c9c68
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||kubelet-serving-cert-approver a3f65ba643a8ad7f3e8021d77b8812251f0da3afafd76a0ad8ea966fcee6b46d
 
@@ -191,6 +195,8 @@ rbac.authorization.k8s.io/v1|ClusterRole||crossplane-provider-unhealthy-alert cd
 rbac.authorization.k8s.io/v1|ClusterRole||crossplane-sync-alerter 7e4b64e1e366b822b0925e25567645e6e5774ce75f95f7239cfd06a1247d7ece
 
 rbac.authorization.k8s.io/v1|ClusterRole||crossplane-sync-exporter 113759081e90ec434363cbbe109e2b47bc2f7c845f7e3624943d4533519d9f32
+
+rbac.authorization.k8s.io/v1|ClusterRole||data-product-controller-deploy 7a2ed28f4ed51e2e56bcb740e87ee1d7e789ba8881765e8ba4819b628c414ac2
 
 rbac.authorization.k8s.io/v1|ClusterRole||events:kubelet-serving-cert-approver ca51b403be9a351caf8ad19088bcd8a4fd299a63a91707b1b9d35672f85d9753
 
@@ -247,6 +253,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|cloudflare|cloudflare-managed-resources
 rbac.authorization.k8s.io/v1|RoleBinding|customer-identity|cronjob-failure-alert 14d1b104cdeff46681b3cb8cddf7091e45f6c3d0b4989939cda5333e5e2188e6
 
 rbac.authorization.k8s.io/v1|RoleBinding|customer-identity|customer-identity-setup cdb74be765b0e860090ec7944c455cccc020ba24ff40be66bf60d9a4d770e7fe
+
+rbac.authorization.k8s.io/v1|RoleBinding|data-product-controller|data-product-controller-deploy f90bfef677c2683821b3ef49366218caf645f82e420a94834bc5464c096f5e1d
 
 rbac.authorization.k8s.io/v1|RoleBinding|data-product-controller|data-product-readiness-observer 8e38d2c37d82c5a104de264719f135c7003425dd8816c546dc6f30de9530ab04
 
@@ -331,6 +339,8 @@ rbac.authorization.k8s.io/v1|Role|cloudflare|cloudflare-managed-resources fe4f7a
 rbac.authorization.k8s.io/v1|Role|customer-identity|cronjob-failure-alert 29b4a32b1f3ef56e8192d40682e45156d7d0eee49716146eee4df9edda44ef39
 
 rbac.authorization.k8s.io/v1|Role|customer-identity|customer-identity-setup 26915cece21664a663d0229de9d641d8eaaed02c1d6449e7d9cf0e9beb1a1da4
+
+rbac.authorization.k8s.io/v1|Role|data-product-controller|data-product-controller-deploy 6b586199ad69033e8c1526dc8915552c0c8d3e83a2a22a7cbfee080dedbb79c7
 
 rbac.authorization.k8s.io/v1|Role|data-product-controller|data-product-readiness-observer c9267ae3e7a5f38d23612a51d93e9a087b60afbf5a70266217b139bcfececd0c
 

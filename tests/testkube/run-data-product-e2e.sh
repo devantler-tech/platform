@@ -8,11 +8,8 @@ domain=$(yq -er '.data.domain | select(tag == "!!str")' k8s/clusters/prod/bootst
 test "$domain" = platform.devantler.tech
 releases=$(yq -o=json '.spec.values.demoProduct.ksailReleases.enabled // false' "$declaration/helm-release.yaml" |
   jq -ers 'if length == 1 and (.[0] | type == "boolean") then .[0] | tostring else error("invalid release flag") end')
-publisher=$(yq -o=json '.spec.template.spec.containers[0].env' "$declaration/deployment-publisher-review.yaml" |
-  jq -ers 'if length == 1 and (.[0] | type == "array") then .[0] else error("invalid publisher environment") end |
-    [ .[] | select(.name == "PUBLISHER_PREFLIGHT_ENABLED") |
-      if .valueFrom == null and (.value | type == "string") then .value else error("invalid publisher flag") end ] |
-    if . == [] or . == ["false"] then "false" elif . == ["true"] then "true" else error("ambiguous publisher flag") end')
+publisher=$(yq -o=json '.spec.values.publisherReview.enabled // false' "$declaration/helm-release.yaml" |
+  jq -ers 'if length == 1 and (.[0] | type == "boolean") then .[0] | tostring else error("invalid publisher flag") end')
 
 results="$RUNNER_TEMP/testkube-results/data-product-e2e"
 mkdir -p "$results"

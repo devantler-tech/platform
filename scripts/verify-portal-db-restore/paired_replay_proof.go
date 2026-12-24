@@ -79,11 +79,25 @@ func (k client) verifyPairedReplay(run string, proof pairedReplayProof) (string,
 }
 
 func (k client) matchesPairedRestoreBinding(binding pairedRestoreBinding) bool {
+	return k.checkPairedRestoreBinding(binding) == nil
+}
+
+func (k client) checkPairedRestoreBinding(binding pairedRestoreBinding) error {
 	authority := pairedRestoreAuthority{
 		NamespaceUID: binding.NamespaceUID, Policy: binding.Policy, Portal: binding.Portal, Identity: binding.Identity,
 	}
 	current, err := k.bindPairedRestore(binding.Run, authority)
-	return err == nil && current == binding
+	switch {
+	case err != nil:
+		return err
+	case current.PortalService != binding.PortalService:
+		return refusal{"portal-service-changed"}
+	case current.IdentityService != binding.IdentityService:
+		return refusal{"identity-service-changed"}
+	case current != binding:
+		return refusal{"binding-changed"}
+	}
+	return nil
 }
 
 func (k client) pairedReplayJobCompleted(run, namespace string, proof pairedReplayProof) bool {

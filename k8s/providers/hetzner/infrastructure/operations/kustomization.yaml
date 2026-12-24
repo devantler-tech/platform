@@ -11,5 +11,6 @@ resources:
   # The AWS identity readbacks run outside the deployment readiness gate.
   - aws-workload-identity/
   - aws-ses-workload-identity/
-  # The staged mail gateway serves no public route yet, so it must not hold back apps.
+  # The mail sign-in. Outside the readiness gate, so a problem in it stops the mail
+  # web pages, never the other apps.
   - ../oauth2-proxy-mail/

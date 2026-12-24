@@ -67,9 +67,8 @@ was checked against the Stalwart v0.16.27 source. Production runs 1.2.1 since
 
   **Value**  one day
 
-  **Why**  Upstream bans never expire. Mail apps and programs reach the server with their own address (#5448).
-  People on its web pages come through the GitHub sign-on and share one
-  ([below](#bans-and-limits-on-the-web-pages)).
+  **Why**  Upstream bans never expire. Mail apps, programs and people on its web pages reach the server with their own address (#5448,
+  [below](#bans-and-limits-on-the-web-pages)).
 
 ### Logging
 
@@ -239,7 +238,7 @@ refresh sender caches.
 People sign in with GitHub before they reach the mail server's own sign-in,
 account and administration pages at `stalwart.${domain}`. The route
 (`k8s/bases/infrastructure/stalwart/administration/http-route.yaml`) sends everything
-to oauth2-proxy except these paths, which go straight to the server as before:
+to `oauth2-proxy-mail` except these paths, which go straight to the server as before:
 
 | Open path | Match | Who calls it |
 | --- | --- | --- |
@@ -270,22 +269,23 @@ mailbox sign-in stays.
 
 ### Bans and limits on the web pages
 
-Through the sign-on, every person reaches the server with the address of one of
-the oauth2-proxy pods, and the server counts failed sign-ins and anonymous
-requests per address. Everyone on the pages therefore shares those counts. After
-100 failed sign-ins in a day the server bans that pod's address for a day, and
-the pages answer 502 through that pod. Mail apps, programs and the webmail's mail
-traffic go on, because they reach the server with their own addresses. To end it
-early, give oauth2-proxy new pods, and so new addresses:
+The server counts failed sign-ins and anonymous requests per address, and bans an
+address for a day after 100 failed sign-ins in a day. The Gateway writes each
+person's address into `X-Mail-Client-Address`, replacing anything the client
+sent. The sign-on passes that header on, and the mail server's client proxy reads
+the address from it alone. So people on the web pages are counted and banned by
+their own address, as mail apps and programs are, and one person's failed
+sign-ins do not affect anyone on another address. A ban also stops mail apps on
+the banned address. The client proxy answers 400 to
+a request without exactly one valid address there.
 
-```sh
-kubectl --context admin@prod -n oauth2-proxy rollout restart deployment oauth2-proxy
-```
+To end a ban early, follow the steps for a blocked address in
+[Own address blocked](#own-address-blocked).
 
 ### When GitHub or Dex is down
 
 Mail apps, programs and people already signed in to the webmail keep working. If
-oauth2-proxy itself is down, the webmail stops too, as before, and mail apps and
+`oauth2-proxy-mail` itself is down, the webmail stops too, as before, and mail apps and
 programs still work. An administrator reaches the pages with the cluster's
 [admin access](../oidc-kubectl.md), which needs neither GitHub nor Dex and is
 not affected by a ban. The mailbox sign-in stays:
@@ -424,6 +424,70 @@ bootstrap shutdown. Retirement uses the verified promotion ticket and fails
 the Job if bootstrap cannot confirm retirement. Remove the maintenance Job and
 confirm that the store is released before resuming the serving workload.
 
+Deploy a signed bootstrap image with both credential rotation modes before
+starting the first rotation. Staging checks both modes on the serving image
+before pausing mail, using a local container without mounted data or network
+access. Retirement checks its own mode on the image serving mail at that
+time.
+
+The protected launcher uses `scripts/fence-agent-mail-rotation.sh` with the
+recorded run, source revision, workload and storage UIDs, and suspended Job UID.
+Install the admission policy and binding produced by `render` before `pause`.
+The fence checks rejection of an unrelated Pod and admission of the exact
+Job-owned Pod on every serving API instance. Wait for `detached` before
+starting the worker. After removing the Job, wait for `released` while the
+admission fence is still in place. Remove the run-owned policy, binding, and
+input Secret, then call `resume` and check `ready`. The StatefulSet annotation
+preserves the approved owner and workload spec digest if an API response is
+interrupted.
+
+Dispatch **Maintain Agent Mail Credential** from main with `stage` and
+`stage-agent-mail`. The approval contains the account ID, predecessor ID,
+rotation ID, approved recipient fingerprint and current OpenBao version. The
+run takes custody of the staged replacement in OpenBao and resumes serving mail.
+Before Stalwart issues the replacement, the worker records the exact pre-issue
+inventory on the encrypted store. It seals the one-time receipt to the approved
+post-quantum recovery recipient before returning it to the protected runner. The
+existing production SOPS identity opens that receipt in runner memory. The
+approved host recipient fingerprint stays bound to the later host handoff.
+
+An interrupted transfer can resume with the same stage approval once mail is
+serving. An existing OpenBao record is read back. If no pending record has ever
+existed and the approved current version still matches, the worker retries
+from the sealed receipt on the store. A lost native creation response can be
+retried only if the inventory proves the exact orphan and all pre-existing
+credentials. Retirement removes the sealed receipt after the promoted OpenBao
+and native credentials are verified.
+
+Pipe the successful signed host install into
+`scripts/prepare-agent-mail-promotion.sh <local-approval.json>` with Bash
+`pipefail` enabled. The helper reads the production post-quantum recipient
+from the signed main revision and emits only the protected dispatch JSON.
+Use that output with `gh workflow run maintain-agent-mail-credential.yaml
+--repo devantler-tech/platform --ref main --json` after the install and
+preparation pipeline has succeeded. The predecessor fingerprint stays in the
+local approval file. The protected runner uses the existing production SOPS
+identity and verifies the original signed publisher and the host's receipt
+before updating the OpenBao generation.
+
+After promotion passes, dispatch `retire` with `retire-agent-mail` and the
+same promotion approval. Retirement verifies the current generation and its
+signed host receipt before it pauses mail. The dispatch approval carries only
+identifiers, version numbers and fingerprints.
+
+The protected operation records its run, source revision, rotation and resource
+identities in an immutable ConfigMap before pausing mail. If the run ends while
+its fence remains, dispatch **Maintain Agent Mail Credential** with `recover`
+and confirmation `recover-agent-mail`. Supply the original `phase`, `run`,
+`source` and `rotation` in the approval JSON. The operation confirms the
+original dispatch is terminal, removes only the resources it owns, and checks
+that the same volume serves mail again before removing the recovery record.
+
+Do not re-run a failed run: a re-run stops at its first check and restores nothing.
+Dispatch `recover` instead, also after a cancelled or timed-out run. It works when
+`main` has moved on since the interrupted run. It tries three times. If it still
+refuses, dispatch it again: every step can be repeated.
+
 ## Drift check
 
 `private-mail-bootstrap check --api-key --url http://<host>:8080` reads the serving
@@ -479,7 +543,29 @@ encrypted Secret; after a name changes, run
 provider reads the relay's user name from the `private-mail-relay` Secret, as the
 setup does. Only the relay's password is left out, because the server hides it. A
 `Setting` does not notice an entry the setup does not declare, such as another
-listener. To run the check now, and follow it to its one line:
+listener.
+
+Before the `Setting`s can change the server, the provider needs a key of its own.
+An administrator creates it once, by hand, because the server has no other way to
+hand out a first key:
+
+1. In the mail server's web interface, create an API key with the description
+   `temporary`, permissions `Inherit` and an expiry today, and copy it.
+2. Run `scripts/create-mail-settings-key.sh` on a Mac. It takes the temporary key from
+   the clipboard, puts the new key there and deletes the temporary one.
+3. In OpenBao, add the new key to `infrastructure/email/drift-check` as
+   `settings-key`. Keep the other property, which the hourly check uses.
+
+To replace the key, delete `Crossplane mail settings` in the web interface first. If
+the script is interrupted, delete both `temporary` and `Crossplane mail settings` there
+and start again. If it stops by itself, it says what to do.
+
+That key reads and changes every kind of setting that Git describes, also entries
+Git does not name, such as another domain. It deletes nothing and changes no account: the server lets a key change an account only if the key holds
+all of that account's permissions itself, a mailbox's included. A test keeps
+`scripts/create-mail-settings-key.permissions.json` equal to what the `Setting`s need.
+
+To run the check now, and follow it to its one line:
 
 ```sh
 job="private-mail-drift-check-$(date +%s)"

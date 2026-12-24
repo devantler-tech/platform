@@ -27,7 +27,7 @@ func openPath(kind, value string) any {
 
 var (
 	mailServerBackend    = []any{map[string]any{"name": "private-mail", "port": 8080}}
-	signOnBackend        = []any{map[string]any{"name": "oauth2-proxy", "namespace": "oauth2-proxy", "port": 80}}
+	signOnBackend        = []any{map[string]any{"name": "oauth2-proxy-mail", "namespace": "oauth2-proxy", "port": 80}}
 	bulwarkOriginHeaders = []any{map[string]any{"name": "Origin", "value": "https://mail.${domain}"}}
 )
 
