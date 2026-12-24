@@ -285,15 +285,15 @@ EOF
 }
 keeper_selector='{matchLabels: {app.kubernetes.io/managed-by: coroot-operator, app.kubernetes.io/part-of: coroot, app.kubernetes.io/component: clickhouse-keeper}}'
 new_tree
-coroot_producer 0.10.8 '{}'
+coroot_producer 0.11.0 '{}'
 pdb observability coroot-clickhouse-keeper "$keeper_selector"
 run_guard "$TREE"
 assert_rc 'a Keeper budget matches the pinned operator output' 0
-assert_contains 'names the actual owner and StatefulSet' 'selects StatefulSet coroot-clickhouse-keeper (Coroot operator 0.10.8)'
+assert_contains 'names the actual owner and StatefulSet' 'selects StatefulSet coroot-clickhouse-keeper (Coroot operator 0.11.0)'
 assert_pulls 'the derived Keeper workload needs no chart pull' 0
 
 new_tree
-coroot_producer 0.10.8 '{}'
+coroot_producer 0.11.0 '{}'
 pdb observability coroot-clickhouse-keeper '{matchLabels: {app.kubernetes.io/managed-by: coroot-operator, app.kubernetes.io/part-of: coroot, app.kubernetes.io/component: keeper}}'
 run_guard "$TREE"
 assert_rc 'a wrong Keeper label does not match the derived workload' 1
@@ -305,7 +305,7 @@ run_guard "$TREE"
 assert_rc 'an unreviewed operator version does not derive Keeper' 1
 
 new_tree
-coroot_producer 0.10.8 '{externalClickhouse: {host: "example.invalid"}}'
+coroot_producer 0.11.0 '{externalClickhouse: {host: "example.invalid"}}'
 pdb observability coroot-clickhouse-keeper "$keeper_selector"
 run_guard "$TREE"
 assert_rc 'external ClickHouse does not create the internal Keeper' 1
