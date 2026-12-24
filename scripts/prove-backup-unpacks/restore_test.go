@@ -34,12 +34,14 @@ type proofCluster struct {
 
 	writerPhase, backupPhase, restorePhase string
 	restoredReady, restoredVolume          string
-	volumeCopies, failedReads, runningFor  int // runningFor counts the reads until a backup ends
+	volumeCopies, failedReads, runningFor  int // runningFor counts the reads until Velero ends an operation
 	backupStays, volumeStays               bool
-	onBackup                               func()
+	onCreate                               map[string]func() // object kind to what happens then
 
 	backupSpec, restoreSpec map[string]any
-	backupDeleted           bool
+	backupDeleted, removing bool
+
+	backupTimeout, restoreTimeout string
 }
 
 func newProofCluster(t *testing.T, existing map[string]map[string]any) (*proofCluster, dynamic.Interface) {
@@ -75,14 +77,11 @@ func (c *proofCluster) ServeHTTP(writer http.ResponseWriter, r *http.Request) {
 		c.failedReads--
 		fail(http.StatusForbidden, metav1.StatusReasonForbidden)
 	case r.Method == http.MethodGet && found:
-		response = object
-		if object["kind"] == "Backup" && c.runningFor > 0 {
-			c.runningFor--
-			running := maps.Clone(object)
-			running["status"] = map[string]any{"phase": "InProgress"}
-			response = running
-		}
+		response = c.current(object)
 	case r.Method == http.MethodGet && isCollection(path):
+		if path == volumePath && c.removing && c.has(veleroPath+"backups/"+restorePrefix) && !c.backupStays {
+			c.t.Error("the cleanup waits before it has asked for every removal")
+		}
 		response = c.list(path, r.URL.Query().Get("labelSelector"))
 	case r.Method == http.MethodPost:
 		c.writes++
@@ -91,13 +90,23 @@ func (c *proofCluster) ServeHTTP(writer http.ResponseWriter, r *http.Request) {
 			c.t.Errorf("decode %s: %v", path, err)
 		}
 		created.SetUID("uid")
+		if created.GetName() == "" {
+			created.SetName(created.GetGenerateName() + "x")
+		}
 		c.create(path, created.Object)
+		if then := c.onCreate[created.GetKind()]; then != nil {
+			then()
+		}
 		response = created
 	case r.Method == http.MethodDelete && found:
 		c.writes++
 		var options metav1.DeleteOptions
 		if err := json.NewDecoder(r.Body).Decode(&options); err != nil || options.Preconditions == nil || options.Preconditions.UID == nil {
 			c.t.Errorf("%s is deleted without its identity: %v", path, err)
+		}
+		c.removing = true
+		if c.runningFor > 0 {
+			c.t.Errorf("%s is deleted under a running Velero operation", path)
 		}
 		c.remove(path)
 		response = metav1.Status{Status: metav1.StatusSuccess}
@@ -111,8 +120,28 @@ func (c *proofCluster) ServeHTTP(writer http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// current shows a backup or restore as running until its time is up.
+func (c *proofCluster) current(object map[string]any) map[string]any {
+	if kind := object["kind"]; (kind != "Backup" && kind != "Restore") || c.runningFor == 0 {
+		return object
+	}
+	c.runningFor--
+	running := maps.Clone(object)
+	running["status"] = map[string]any{"phase": "InProgress"}
+	return running
+}
+
+func (c *proofCluster) has(prefix string) bool {
+	for path := range c.objects {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func isCollection(path string) bool {
-	return path == volumePath || slices.Contains([]string{"backups", "restores", "podvolumebackups", "podvolumerestores"},
+	return path == volumePath || slices.Contains([]string{"backups", "restores", "deletebackuprequests", "podvolumebackups", "podvolumerestores"},
 		strings.TrimPrefix(path, veleroPath))
 }
 
@@ -127,7 +156,7 @@ func (c *proofCluster) list(path, selector string) map[string]any {
 				continue
 			}
 		}
-		items = append(items, object)
+		items = append(items, c.current(object))
 	}
 	return map[string]any{"apiVersion": "v1", "kind": "List", "metadata": map[string]any{}, "items": items}
 }
@@ -146,13 +175,12 @@ func (c *proofCluster) create(path string, object map[string]any) {
 		object["status"] = readiness("True")
 	case kind == "Backup":
 		c.backupSpec = spec
+		c.backupTimeout, _, _ = unstructured.NestedString(object, "metadata", "annotations", "velero.io/pod-volume-timeout")
 		object["status"] = map[string]any{"phase": c.backupPhase}
 		c.copies("podvolumebackups", "velero.io/backup-name", name)
-		if c.onBackup != nil {
-			c.onBackup()
-		}
 	case kind == "Restore":
 		c.restoreSpec = spec
+		c.restoreTimeout, _, _ = unstructured.NestedString(object, "metadata", "annotations", "velero.io/pod-volume-timeout")
 		object["status"] = map[string]any{"phase": c.restorePhase}
 		c.copies("podvolumerestores", "velero.io/restore-name", name)
 		c.objects[namespacePath+"/"+copyNamespace] = proofSpace(copyNamespace, true)
@@ -160,7 +188,9 @@ func (c *proofCluster) create(path string, object map[string]any) {
 		c.objects[namespacePath+"/"+copyNamespace+"/pods/"+readerName] = map[string]any{
 			"apiVersion": "v1", "kind": "Pod", "metadata": map[string]any{"name": readerName}, "status": readiness(c.restoredReady),
 		}
-	case kind == "DeleteBackupRequest" && !c.backupStays:
+	case kind == "DeleteBackupRequest" && c.backupStays:
+		object["status"] = map[string]any{"errors": []any{"the location is unavailable"}}
+	case kind == "DeleteBackupRequest":
 		if c.runningFor > 0 {
 			c.t.Error("Velero refuses to delete a backup that still runs")
 		}
@@ -207,13 +237,24 @@ func readiness(ready string) map[string]any {
 func proofSpace(name string, ours bool) map[string]any {
 	metadata := map[string]any{"name": name, "uid": "uid"}
 	if ours {
-		metadata["labels"] = map[string]any{proofLabel: "true"}
+		metadata["labels"] = map[string]any{proofLabel: restoreValue}
 	}
 	return map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": metadata}
 }
 
+func fastProof() {
+	pollInterval, cleanupTimeout = time.Millisecond, 5*time.Second
+	stepTimeout, settleTimeout, goneTimeout = 200*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond
+}
+
+func earlier(kind, name string) map[string]any {
+	object := item(kind, name, "default", "Completed")
+	object["metadata"] = map[string]any{"name": name, "uid": "uid", "labels": map[string]any{proofLabel: restoreValue}}
+	return object
+}
+
 func TestProveRestore(t *testing.T) {
-	pollInterval, stepTimeout, cleanupTimeout = time.Millisecond, 100*time.Millisecond, 2*time.Second
+	fastProof()
 	day := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
 
 	tests := []struct {
@@ -228,12 +269,21 @@ func TestProveRestore(t *testing.T) {
 	}{
 		{name: "the data comes back"},
 		{name: "a few failed reads do not end the proof", change: func(c *proofCluster, _ context.CancelFunc) {
-			c.onBackup = func() { c.failedReads = 3 }
+			c.onCreate = map[string]func(){"Backup": func() { c.failedReads = 3 }, "DeleteBackupRequest": func() { c.failedReads = 3 }}
 		}},
 		{name: "what an earlier run left is cleared first", existing: map[string]map[string]any{
-			namespacePath + "/" + sourceNamespace: proofSpace(sourceNamespace, true),
-			namespacePath + "/" + copyNamespace:   proofSpace(copyNamespace, true),
+			namespacePath + "/" + sourceNamespace:          proofSpace(sourceNamespace, true),
+			namespacePath + "/" + copyNamespace:            proofSpace(copyNamespace, true),
+			veleroPath + "backups/" + restorePrefix + "1":  earlier("Backup", restorePrefix+"1"),
+			veleroPath + "restores/" + restorePrefix + "1": earlier("Restore", restorePrefix+"1"),
 		}},
+		{
+			name: "a volume without its namespace is reported", wantErr: "still present: volume of-" + copyNamespace, untouched: true,
+			existing: map[string]map[string]any{volumePath + "/of-" + copyNamespace: {
+				"apiVersion": "v1", "kind": "PersistentVolume", "metadata": map[string]any{"name": "of-" + copyNamespace},
+				"spec": map[string]any{"claimRef": map[string]any{"namespace": copyNamespace}},
+			}},
+		},
 		{
 			name: "the restored content is wrong or missing", wantErr: "the restored data is not proven",
 			change: func(c *proofCluster, _ context.CancelFunc) { c.restoredReady = "False" },
@@ -259,15 +309,23 @@ func TestProveRestore(t *testing.T) {
 			change: func(c *proofCluster, _ context.CancelFunc) { c.restorePhase = "PartiallyFailed" },
 		},
 		{
-			name: "a cancelled run still cleans up", wantErr: "context canceled",
-			change: func(c *proofCluster, cancel context.CancelFunc) { c.onBackup, c.runningFor = cancel, 5 },
+			name: "a run cancelled during the backup still cleans up", wantErr: "context canceled",
+			change: func(c *proofCluster, cancel context.CancelFunc) {
+				c.onCreate = map[string]func(){"Backup": func() { cancel(); c.runningFor = 5 }}
+			},
 		},
 		{
-			name: "a backup that stays is reported", wantErr: "wait for backups", leftover: true,
+			name: "a run cancelled during the restore still cleans up", wantErr: "context canceled",
+			change: func(c *proofCluster, cancel context.CancelFunc) {
+				c.onCreate = map[string]func(){"Restore": func() { cancel(); c.runningFor = 9 }}
+			},
+		},
+		{
+			name: "a backup that stays is reported", wantErr: "Velero refused: the location is unavailable", leftover: true,
 			change: func(c *proofCluster, _ context.CancelFunc) { c.backupStays = true },
 		},
 		{
-			name: "a volume that stays is reported", wantErr: "the volumes of namespace",
+			name: "a volume that stays is reported", wantErr: "still present: volume of-",
 			change: func(c *proofCluster, _ context.CancelFunc) { c.volumeStays = true },
 		},
 		{
@@ -356,7 +414,7 @@ func TestOnlyTheBackupCanSupplyTheContent(t *testing.T) {
 
 // The proof must take the same route as the nightly backup, or it proves another one.
 func TestProofBackupFollowsTheNightlySchedule(t *testing.T) {
-	pollInterval, stepTimeout, cleanupTimeout = time.Millisecond, 100*time.Millisecond, 2*time.Second
+	fastProof()
 	cluster, kube := newProofCluster(t, nil)
 	if err := proveRestore(t.Context(), kube, time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
@@ -365,6 +423,9 @@ func TestProofBackupFollowsTheNightlySchedule(t *testing.T) {
 	if cluster.backupSpec["defaultVolumesToFsBackup"] != true || cluster.backupSpec["snapshotMoveData"] != true ||
 		cluster.backupSpec["storageLocation"] != "default" || policy != "velero-daily-volume-policies" {
 		t.Errorf("the backup takes another route: %v", cluster.backupSpec)
+	}
+	if cluster.backupTimeout != volumeTimeout || cluster.restoreTimeout != volumeTimeout {
+		t.Errorf("a stuck proof would hold Velero for hours: %q %q", cluster.backupTimeout, cluster.restoreTimeout)
 	}
 	mapping, _, _ := unstructured.NestedStringMap(cluster.restoreSpec, "namespaceMapping")
 	if len(mapping) != 1 || mapping[sourceNamespace] != copyNamespace {

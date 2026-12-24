@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ const (
 	sourceNamespace = "backup-restore-proof"
 	copyNamespace   = "backup-restore-proof-copy"
 	restorePrefix   = "backup-restore-proof-"
+	restoreValue    = "restore" // of the proof label; the other mode's restores carry "true"
 	claimName       = "data"
 	writerName      = "writer"
 	readerName      = "reader"
@@ -41,9 +43,17 @@ var (
 	claims           = schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}
 	volumes          = schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumes"}
 
-	stepTimeout    = 5 * time.Minute
-	cleanupTimeout = 6 * time.Minute
+	stepTimeout = 5 * time.Minute
+	// Velero gives up on a volume copy after volumeTimeout, and cancels one that
+	// never started about five minutes later. Waiting less would leave it running.
+	settleTimeout  = 10 * time.Minute
+	goneTimeout    = 5 * time.Minute
+	cleanupTimeout = 16 * time.Minute
 )
+
+// volumeTimeout replaces Velero's four hours. Velero does one restore at a time,
+// so a stuck proof would hold up a real recovery for that long.
+const volumeTimeout = "4m"
 
 // proveRestore shows that a backup gives the data back. It writes a file with
 // known content to a new volume, backs the namespace up as the nightly schedule
@@ -57,15 +67,18 @@ func proveRestore(ctx context.Context, kube dynamic.Interface, now time.Time) (e
 	if _, err := settledNightlies(ctx, kube); err != nil {
 		return err
 	}
-	for _, name := range []string{sourceNamespace, copyNamespace} {
-		if err := clearLeftover(ctx, kube, name); err != nil {
-			return err
-		}
+	if err := sweep(ctx, kube); err != nil {
+		return fmt.Errorf("clear an earlier proof: %w", err)
 	}
 
 	name := fmt.Sprintf("%s%d", restorePrefix, now.Unix())
 	proof := &restoreProof{kube: kube, name: name}
-	defer func() { err = errors.Join(err, proof.cleanUp(ctx)) }()
+	defer func() {
+		// The caller's time may be used up; the cleanup still has to happen.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
+		err = errors.Join(err, sweep(cleanup, kube))
+	}()
 
 	if err := proof.seed(ctx); err != nil {
 		return err
@@ -79,6 +92,13 @@ func proveRestore(ctx context.Context, kube dynamic.Interface, now time.Time) (e
 type restoreProof struct {
 	kube dynamic.Interface
 	name string
+}
+
+func (p *restoreProof) metadata() map[string]any {
+	return map[string]any{
+		"name": p.name, "namespace": veleroNamespace, "labels": map[string]any{proofLabel: restoreValue},
+		"annotations": map[string]any{"velero.io/pod-volume-timeout": volumeTimeout},
+	}
 }
 
 func (p *restoreProof) seed(ctx context.Context) error {
@@ -103,7 +123,7 @@ func (p *restoreProof) seed(ctx context.Context) error {
 		if step.ready == nil {
 			continue
 		}
-		if _, err := waitFor(ctx, p.kube, step.resource, step.space, created.GetName(), step.ready); err != nil {
+		if _, err := waitFor(ctx, p.kube, step.resource, step.space, created.GetName(), stepTimeout, step.ready); err != nil {
 			return err
 		}
 	}
@@ -112,8 +132,7 @@ func (p *restoreProof) seed(ctx context.Context) error {
 
 func (p *restoreProof) backUp(ctx context.Context) error {
 	_, err := p.kube.Resource(backups).Namespace(veleroNamespace).Create(ctx, &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "velero.io/v1", "kind": "Backup",
-		"metadata": map[string]any{"name": p.name, "namespace": veleroNamespace, "labels": map[string]any{proofLabel: "true"}},
+		"apiVersion": "velero.io/v1", "kind": "Backup", "metadata": p.metadata(),
 		// The volume settings are those of the velero-daily-full schedule.
 		"spec": map[string]any{
 			"includedNamespaces":       []any{sourceNamespace},
@@ -122,7 +141,8 @@ func (p *restoreProof) backUp(ctx context.Context) error {
 			"snapshotMoveData":         true,
 			"resourcePolicy":           map[string]any{"kind": "configmap", "name": "velero-daily-volume-policies"},
 			"storageLocation":          "default",
-			// Velero removes it by itself if this run is killed.
+			// If this run is killed, the next one removes it, or Velero does at
+			// its next weekly pass over expired backups.
 			"ttl": "2h0m0s",
 		},
 	}}, metav1.CreateOptions{})
@@ -134,8 +154,7 @@ func (p *restoreProof) backUp(ctx context.Context) error {
 
 func (p *restoreProof) restore(ctx context.Context) error {
 	_, err := p.kube.Resource(restores).Namespace(veleroNamespace).Create(ctx, &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "velero.io/v1", "kind": "Restore",
-		"metadata": map[string]any{"name": p.name, "namespace": veleroNamespace, "labels": map[string]any{proofLabel: "true"}},
+		"apiVersion": "velero.io/v1", "kind": "Restore", "metadata": p.metadata(),
 		"spec": map[string]any{
 			"backupName":             p.name,
 			"includedNamespaces":     []any{sourceNamespace},
@@ -150,7 +169,7 @@ func (p *restoreProof) restore(ctx context.Context) error {
 		return err
 	}
 	// Ready means that the restored pod found the exact content on its volume.
-	if _, err := waitFor(ctx, p.kube, pods, copyNamespace, readerName, podReady); err != nil {
+	if _, err := waitFor(ctx, p.kube, pods, copyNamespace, readerName, stepTimeout, podReady); err != nil {
 		return fmt.Errorf("the restored data is not proven: %w", err)
 	}
 	source, err := boundVolume(ctx, p.kube, sourceNamespace)
@@ -170,7 +189,7 @@ func (p *restoreProof) restore(ctx context.Context) error {
 // settle waits for a Velero operation and requires a clean result with exactly
 // one completed file copy of the proof volume.
 func (p *restoreProof) settle(ctx context.Context, operation, copies schema.GroupVersionResource, selector string) error {
-	done, err := waitFor(ctx, p.kube, operation, veleroNamespace, p.name, func(current *unstructured.Unstructured) (bool, error) {
+	done, err := waitFor(ctx, p.kube, operation, veleroNamespace, p.name, settleTimeout, func(current *unstructured.Unstructured) (bool, error) {
 		return settledRestore[phase(current)], nil
 	})
 	if err != nil {
@@ -182,6 +201,7 @@ func (p *restoreProof) settle(ctx context.Context, operation, copies schema.Grou
 	invalid, _, _ := unstructured.NestedStringSlice(done.Object, "status", "validationErrors")
 	fmt.Printf("%s=%s phase=%s errors=%d warnings=%d reason=%q validation=%q\n",
 		operation.Resource, p.name, phase(done), failed, warned, reason, invalid)
+	// Warnings are only printed: the content is compared separately.
 	if phase(done) != "Completed" || failed != 0 {
 		return fmt.Errorf("the proof did not complete cleanly in %s; the Velero log names the cause", operation.Resource)
 	}
@@ -195,108 +215,169 @@ func (p *restoreProof) settle(ctx context.Context, operation, copies schema.Grou
 	return nil
 }
 
-// cleanUp removes only what this run made. It looks the objects up by name: a
-// run can be cancelled after Velero got a request and before the answer came.
-// It tries every step, so one failure does not leave the rest behind.
-func (p *restoreProof) cleanUp(ctx context.Context) error {
-	// The caller's time may be used up; the cleanup still has to happen.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-	defer cancel()
-	var failures []error
-	restored, err := p.kube.Resource(restores).Namespace(veleroNamespace).Get(ctx, p.name, metav1.GetOptions{})
-	if err == nil {
-		err = remove(ctx, p.kube, restored)
-	}
-	if !apierrors.IsNotFound(err) {
-		failures = append(failures, err)
-	}
-	return errors.Join(append(failures,
-		clearLeftover(ctx, p.kube, copyNamespace), clearLeftover(ctx, p.kube, sourceNamespace), p.removeBackup(ctx))...)
-}
-
-// removeBackup asks Velero to delete the backup with its data. Deleting the
-// Backup object alone would leave the data, and Velero would bring it back.
-func (p *restoreProof) removeBackup(ctx context.Context) error {
-	backup, err := p.kube.Resource(backups).Namespace(veleroNamespace).Get(ctx, p.name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read the proof backup %s: %w", p.name, err)
-	}
-	// Velero refuses to delete a backup that still runs.
-	if _, err := waitFor(ctx, p.kube, backups, veleroNamespace, p.name, func(current *unstructured.Unstructured) (bool, error) {
-		return settledRestore[phase(current)], nil
-	}); err != nil {
-		return err
-	}
-	_, err = p.kube.Resource(deleteRequests).Namespace(veleroNamespace).Create(ctx, &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "velero.io/v1", "kind": "DeleteBackupRequest",
-		"metadata": map[string]any{"name": p.name, "namespace": veleroNamespace, "labels": map[string]any{
-			proofLabel: "true", "velero.io/backup-name": p.name, "velero.io/backup-uid": string(backup.GetUID()),
-		}},
-		"spec": map[string]any{"backupName": p.name},
-	}}, metav1.CreateOptions{})
-	if err != nil {
-		return fmt.Errorf("ask Velero to delete the proof backup %s: %w", p.name, err)
-	}
-	return waitGone(ctx, p.kube, backups, veleroNamespace, p.name)
-}
-
-// clearLeftover removes a proof namespace and waits until its volumes are gone.
-// It refuses a namespace that does not carry the proof label.
-func clearLeftover(ctx context.Context, kube dynamic.Interface, name string) error {
-	client := kube.Resource(namespaces)
-	current, err := client.Get(ctx, name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read namespace %s: %w", name, err)
-	}
-	if current.GetLabels()[proofLabel] != "true" {
-		return fmt.Errorf("namespace %s exists and does not belong to this proof", name)
-	}
-	uid := current.GetUID()
-	err = client.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
-	if err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("remove namespace %s: %w", name, err)
-	}
-	if err := waitGone(ctx, kube, namespaces, "", name); err != nil {
-		return err
-	}
-	return poll(ctx, "the volumes of namespace "+name+" to go", func(ctx context.Context) (bool, error) {
-		list, err := kube.Resource(volumes).List(ctx, metav1.ListOptions{})
-		if err != nil {
+// sweep removes everything a proof has made, in this run or an earlier one, and
+// waits until it is gone. It asks for every removal before it waits for any, so
+// one slow step does not keep the rest from being asked for.
+func sweep(ctx context.Context, kube dynamic.Interface) error {
+	// Velero refuses to delete a backup that still runs. And if the pod goes
+	// away under a running restore, that restore keeps waiting for it and holds
+	// up every other restore in the cluster.
+	var backupsMade, restoresMade, spaces []unstructured.Unstructured
+	var foreign error
+	err := poll(ctx, "the proof's Velero operations to end", settleTimeout, func(ctx context.Context) (ended bool, err error) {
+		if backupsMade, err = proofObjects(ctx, kube, backups); err != nil {
 			return false, err
 		}
-		for _, volume := range list.Items {
-			if space, _, _ := unstructured.NestedString(volume.Object, "spec", "claimRef", "namespace"); space == name {
+		if restoresMade, err = proofObjects(ctx, kube, restores); err != nil {
+			return false, err
+		}
+		spaces = nil
+		for _, name := range []string{copyNamespace, sourceNamespace} {
+			space, err := kube.Resource(namespaces).Get(ctx, name, metav1.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			if err != nil {
+				return false, fmt.Errorf("read namespace %s: %w", name, err)
+			}
+			if space.GetLabels()[proofLabel] != restoreValue {
+				foreign = fmt.Errorf("namespace %s exists and does not belong to this proof", name)
+				return true, nil
+			}
+			spaces = append(spaces, *space)
+		}
+		for _, object := range slices.Concat(backupsMade, restoresMade) {
+			if !settledBackup[phase(&object)] {
 				return false, nil
 			}
 		}
 		return true, nil
 	})
+	if foreign != nil {
+		return foreign
+	}
+	if err != nil {
+		return fmt.Errorf("nothing is removed, the next run does it: %w", err)
+	}
+
+	var failures []error
+	for _, object := range restoresMade {
+		failures = append(failures, requestDeletion(ctx, kube.Resource(restores).Namespace(veleroNamespace), &object))
+	}
+	for _, object := range spaces {
+		failures = append(failures, requestDeletion(ctx, kube.Resource(namespaces), &object))
+	}
+	for _, object := range backupsMade {
+		failures = append(failures, requestBackupDeletion(ctx, kube, &object))
+	}
+
+	var left []string
+	err = poll(ctx, "the proof's objects to go", goneTimeout, func(ctx context.Context) (bool, error) {
+		found, err := remaining(ctx, kube)
+		if err == nil {
+			left = found
+		}
+		return err == nil && len(found) == 0, err
+	})
+	if err != nil {
+		failures = append(failures, fmt.Errorf("still present: %s: %w%s", strings.Join(left, ", "), err, refusedDeletions(ctx, kube)))
+	}
+	return errors.Join(failures...)
 }
 
-func waitGone(ctx context.Context, kube dynamic.Interface, resource schema.GroupVersionResource, space, name string) error {
-	return poll(ctx, resource.Resource+" "+name+" to go", func(ctx context.Context) (bool, error) {
-		_, err := kube.Resource(resource).Namespace(space).Get(ctx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			return true, nil
+// proofObjects lists the backups or restores of this proof.
+func proofObjects(ctx context.Context, kube dynamic.Interface, resource schema.GroupVersionResource) ([]unstructured.Unstructured, error) {
+	list, err := kube.Resource(resource).Namespace(veleroNamespace).List(ctx, metav1.ListOptions{LabelSelector: proofLabel + "=" + restoreValue})
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", resource.Resource, err)
+	}
+	return list.Items, nil
+}
+
+func requestDeletion(ctx context.Context, client dynamic.ResourceInterface, object *unstructured.Unstructured) error {
+	uid := object.GetUID()
+	err := client.Delete(ctx, object.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("remove %s %s: %w", object.GetKind(), object.GetName(), err)
+	}
+	return nil
+}
+
+// requestBackupDeletion asks Velero to delete the backup with its data. Deleting
+// the Backup object alone would leave the data, and Velero would bring it back.
+func requestBackupDeletion(ctx context.Context, kube dynamic.Interface, backup *unstructured.Unstructured) error {
+	_, err := kube.Resource(deleteRequests).Namespace(veleroNamespace).Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "velero.io/v1", "kind": "DeleteBackupRequest",
+		"metadata": map[string]any{"generateName": backup.GetName() + "-", "namespace": veleroNamespace, "labels": map[string]any{
+			proofLabel: restoreValue, "velero.io/backup-name": backup.GetName(), "velero.io/backup-uid": string(backup.GetUID()),
+		}},
+		"spec": map[string]any{"backupName": backup.GetName()},
+	}}, metav1.CreateOptions{})
+	if err != nil {
+		return fmt.Errorf("ask Velero to delete backup %s: %w", backup.GetName(), err)
+	}
+	return nil
+}
+
+// refusedDeletions says why Velero did not delete a backup, if it said so.
+func refusedDeletions(ctx context.Context, kube dynamic.Interface) string {
+	list, err := kube.Resource(deleteRequests).Namespace(veleroNamespace).List(ctx, metav1.ListOptions{LabelSelector: proofLabel + "=" + restoreValue})
+	if err != nil {
+		return ""
+	}
+	var reasons []string
+	for _, request := range list.Items {
+		given, _, _ := unstructured.NestedStringSlice(request.Object, "status", "errors")
+		reasons = append(reasons, given...)
+	}
+	if len(reasons) == 0 {
+		return ""
+	}
+	return "; Velero refused: " + strings.Join(reasons, "; ")
+}
+
+// remaining names what a proof has left. It looks for the volumes even when
+// their namespace is gone: a volume can outlive it.
+func remaining(ctx context.Context, kube dynamic.Interface) ([]string, error) {
+	var left []string
+	for _, resource := range []schema.GroupVersionResource{backups, restores} {
+		objects, err := proofObjects(ctx, kube, resource)
+		if err != nil {
+			return nil, err
 		}
-		return false, err
-	})
+		for _, object := range objects {
+			left = append(left, resource.Resource+" "+object.GetName())
+		}
+	}
+	for _, name := range []string{copyNamespace, sourceNamespace} {
+		_, err := kube.Resource(namespaces).Get(ctx, name, metav1.GetOptions{})
+		if err == nil {
+			left = append(left, "namespace "+name)
+		} else if !apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("read namespace %s: %w", name, err)
+		}
+	}
+	list, err := kube.Resource(volumes).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list volumes: %w", err)
+	}
+	for _, volume := range list.Items {
+		space, _, _ := unstructured.NestedString(volume.Object, "spec", "claimRef", "namespace")
+		if space == copyNamespace || space == sourceNamespace {
+			left = append(left, "volume "+volume.GetName())
+		}
+	}
+	return left, nil
 }
 
 // waitFor polls one object until done accepts it. An object that disappears, or
 // an error from done, ends the wait.
 func waitFor(ctx context.Context, kube dynamic.Interface, resource schema.GroupVersionResource, space, name string,
-	done func(*unstructured.Unstructured) (bool, error),
+	timeout time.Duration, done func(*unstructured.Unstructured) (bool, error),
 ) (*unstructured.Unstructured, error) {
 	var last *unstructured.Unstructured
 	var stop error
-	err := poll(ctx, resource.Resource+" "+space+"/"+name, func(ctx context.Context) (bool, error) {
+	err := poll(ctx, resource.Resource+" "+space+"/"+name, timeout, func(ctx context.Context) (bool, error) {
 		current, err := kube.Resource(resource).Namespace(space).Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			stop = fmt.Errorf("%s %s/%s is gone", resource.Resource, space, name)
@@ -321,8 +402,8 @@ func waitFor(ctx context.Context, kube dynamic.Interface, resource schema.GroupV
 
 // poll repeats a check until it succeeds. One failed read does not end it: the
 // last error is named only when the time runs out.
-func poll(ctx context.Context, what string, check func(context.Context) (bool, error)) error {
-	waiting, cancel := context.WithTimeout(ctx, stepTimeout)
+func poll(ctx context.Context, what string, timeout time.Duration, check func(context.Context) (bool, error)) error {
+	waiting, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var last error
 	err := wait.PollUntilContextCancel(waiting, pollInterval, true, func(ctx context.Context) (bool, error) {
@@ -375,7 +456,7 @@ func boundVolume(ctx context.Context, kube dynamic.Interface, space string) (str
 func proofNamespace() map[string]any {
 	return map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{
 		"name": sourceNamespace, "labels": map[string]any{
-			proofLabel:                                   "true",
+			proofLabel:                                   restoreValue,
 			"pod-security.kubernetes.io/enforce":         "restricted",
 			"pod-security.kubernetes.io/enforce-version": "latest",
 		},
@@ -395,7 +476,7 @@ func proofClaim() map[string]any {
 
 // proofPod is the pod that writes the content, or the one that keeps checking it.
 func proofPod(token, name string) map[string]any {
-	labels := map[string]any{proofLabel: "true"}
+	labels := map[string]any{proofLabel: restoreValue}
 	container := map[string]any{
 		"name": name, "image": proofImage,
 		"securityContext": map[string]any{
