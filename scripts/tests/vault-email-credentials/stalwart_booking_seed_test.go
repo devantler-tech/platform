@@ -59,14 +59,46 @@ EOF
 }
 EOF
     ;;
+  'exec private-mail-0')
+    printf 'fixture-only diagnostic\n' >&2
+    [[ -n "$BOOKING_TEST_STAGING" ]] || exit 1
+    /bin/sh -eu -c "${13}" "${14}" "$BOOKING_TEST_STAGING"
+    ;;
   *) exit 1 ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(dir, "kubectl"), []byte(kubectl), 0700); err != nil {
-		t.Fatal(err)
+	// Report the service owner and group independently of the test process.
+	const stat = `#!/bin/bash
+case "$2" in
+  '%a:%u:%g') printf '%s\n' "${BOOKING_TEST_DIRECTORY_METADATA:-700:2000:2000}" ;;
+  '%a:%u:%h') printf '%s\n' "${BOOKING_TEST_FILE_METADATA:-600:2000:1}" ;;
+  *) exit 1 ;;
+esac
+`
+	const head = `#!/bin/bash
+if [[ "$BOOKING_TEST_READ_ERROR" == "yes" ]]; then
+  printf 'fixture-only read diagnostic\n' >&2
+  exit 1
+fi
+exec /usr/bin/head "$@"
+`
+	for name, command := range map[string]string{"kubectl": kubectl, "stat": stat, "head": head} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(command), 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("BOOKING_TEST_PIN", pin)
+	t.Setenv("BOOKING_TEST_STAGING", "")
+	requireRefusal := func(t *testing.T, stage string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "bash", filepath.Join(repositoryRoot(), "scripts/transfer-portal-stalwart-calendar.sh"), "http://127.0.0.1:38200", jwt, dir)
+		output, err := cmd.CombinedOutput()
+		refusal, ok := err.(*exec.ExitError)
+		if !ok || refusal.ExitCode() != 2 || strings.TrimSpace(string(output)) != "PORTAL_STALWART_TRANSFER=UNVERIFIED stage="+stage {
+			t.Fatalf("unexpected result before credential transfer: %s (%v)", output, err)
+		}
+	}
 	for _, tc := range []struct{ name, podImage, reportedImage, reportedID, stage string }{
 		{"runtime reports config digest in image", pin, digest, pin, "staged-projection"},
 		{"runtime reports pullable image ID", pin, digest, "docker-pullable://" + pin, "staged-projection"},
@@ -80,11 +112,49 @@ esac
 			t.Setenv("BOOKING_TEST_POD_IMAGE", tc.podImage)
 			t.Setenv("BOOKING_TEST_STATUS_IMAGE", tc.reportedImage)
 			t.Setenv("BOOKING_TEST_IMAGE_ID", tc.reportedID)
-			cmd := exec.CommandContext(t.Context(), "bash", filepath.Join(repositoryRoot(), "scripts/transfer-portal-stalwart-calendar.sh"), "http://127.0.0.1:38200", jwt, dir)
-			output, err := cmd.CombinedOutput()
-			if err == nil || strings.TrimSpace(string(output)) != "PORTAL_STALWART_TRANSFER=UNVERIFIED stage="+tc.stage {
-				t.Fatalf("unexpected result before credential transfer: %s (%v)", output, err)
+			requireRefusal(t, tc.stage)
+		})
+	}
+	t.Setenv("BOOKING_TEST_POD_IMAGE", pin)
+	t.Setenv("BOOKING_TEST_STATUS_IMAGE", pin)
+	t.Setenv("BOOKING_TEST_IMAGE_ID", pin)
+	for _, tc := range []struct {
+		name, file, content, stage      string
+		directoryMetadata, fileMetadata string
+		directory, readError            bool
+	}{
+		{name: "missing staging directory", stage: "staged-directory"},
+		{name: "accept inherited staging group mode", directory: true, directoryMetadata: "2700:2000:2000", file: "verification.json", stage: "staged-size"},
+		{name: "refuse directory group access", directory: true, directoryMetadata: "2750:2000:2000", stage: "staged-directory-metadata"},
+		{name: "refuse different directory owner", directory: true, directoryMetadata: "2700:2001:2000", stage: "staged-directory-metadata"},
+		{name: "refuse inherited mode for a different group", directory: true, directoryMetadata: "2700:2000:2001", stage: "staged-directory-metadata"},
+		{name: "enrollment still pending", directory: true, file: "booking-enrollment.pending.json", content: "fixture pending", stage: "staged-pending"},
+		{name: "missing verification file", directory: true, stage: "staged-file"},
+		{name: "unsafe file metadata", directory: true, file: "verification.json", fileMetadata: "600:2000:2", stage: "staged-file-metadata"},
+		{name: "failed verification read", directory: true, file: "verification.json", readError: true, stage: "staged-read"},
+		{name: "empty verification file", directory: true, file: "verification.json", stage: "staged-size"},
+		{name: "oversized verification file", directory: true, file: "verification.json", content: strings.Repeat("x", 16385), stage: "staged-size"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			staging := filepath.Join(t.TempDir(), "staging")
+			t.Setenv("BOOKING_TEST_STAGING", staging)
+			t.Setenv("BOOKING_TEST_DIRECTORY_METADATA", tc.directoryMetadata)
+			t.Setenv("BOOKING_TEST_FILE_METADATA", tc.fileMetadata)
+			t.Setenv("BOOKING_TEST_READ_ERROR", "")
+			if tc.readError {
+				t.Setenv("BOOKING_TEST_READ_ERROR", "yes")
 			}
+			if tc.directory {
+				if err := os.Mkdir(staging, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.file != "" {
+				if err := os.WriteFile(filepath.Join(staging, tc.file), []byte(tc.content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			requireRefusal(t, tc.stage)
 		})
 	}
 }

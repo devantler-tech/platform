@@ -373,7 +373,7 @@ func TestRecoveryReceiptsReportTheCensusAndWhatIsLeft(t *testing.T) {
 			_, api := forwardSource(t, client)
 			// The whole command reads the declared image itself, so the Pod must run it.
 			api.objects["Pod"], api.objects["PersistentVolumeClaim"], api.objects["PersistentVolume"] = declaredServing(t)
-			api.objects["Deployment"] = object{"metadata": object{"name": "velero"}, "spec": object{"template": object{"spec": object{"containers": []any{object{"name": "velero", "image": "velero/velero:v1.18.4"}}}}}}
+			api.objects["Deployment"] = object{"metadata": object{"name": "velero"}, "spec": object{"template": object{"spec": object{"containers": []any{object{"name": "velero", "image": "velero/velero:v1.18.5"}}}}}}
 			api.objects["list backups.velero.io"], api.objects["list schedules.velero.io"] = object{"items": []any{}}, object{"items": []any{object{"spec": object{"paused": !test.scheduled, "schedule": "* * * * *"}, "metadata": object{"creationTimestamp": "2026-01-01T00:00:00Z"}}}}
 			api.objects["backupstoragelocations.velero.io"] = object{"metadata": object{"name": "default"}, "status": object{"phase": "Available"}}
 			api.objects["backuprepositories.velero.io"] = object{"metadata": object{"name": "private-mail-default-kopia"}, "spec": object{"volumeNamespace": "private-mail", "backupStorageLocation": "default", "repositoryType": "kopia"}, "status": object{"phase": "Ready"}}

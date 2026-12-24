@@ -1,0 +1,104 @@
+---
+name: Stage Infrastructure Rehearsal
+
+"on":
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: stage-recovery-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  infrastructure:
+    if: >-
+      github.repository == 'devantler-tech/platform' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor_id == 26203420 && github.run_attempt == 1
+    name: Verify Talos and Longhorn on Stage
+    runs-on: ubuntu-latest
+    environment: stage
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Verify the protected source revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" |
+            jq -e --arg sha "$GITHUB_SHA" '.sha == $sha and .commit.verification.verified == true and
+              .commit.verification.reason == "valid"' >/dev/null
+
+      - name: Check out the verified revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install the pinned KSail client
+        env:
+          KSAIL_VERSION: "7.223.12"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: .github/scripts/setup-ksail.sh
+
+      - name: Install the pinned Flux client
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool_dir="$RUNNER_TEMP/stage-flux"
+          mkdir -p "$tool_dir"
+          curl --disable --fail --silent --show-error --proto '=https' --proto-redir '=https' \
+            --location --max-redirs 3 --connect-timeout 10 --max-time 60 \
+            --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --output "$tool_dir/flux.tar.gz" \
+            https://github.com/fluxcd/flux2/releases/download/v2.9.6/flux_2.9.6_linux_amd64.tar.gz
+          printf '%s  %s\n' b4d22673e9246cbd628881f1a9ef3b090085dced291e42d804555cee8e8d42c5 "$tool_dir/flux.tar.gz" |
+            sha256sum --check --status
+          tar -xzf "$tool_dir/flux.tar.gz" -C "$tool_dir" flux
+          echo "$tool_dir" >> "$GITHUB_PATH"
+
+      - name: Create the isolated Stage cluster
+        id: stage
+        timeout-minutes: 37
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: bash scripts/start-stage-rehearsal-cluster.sh fresh
+
+      - name: Verify the storage controllers and encrypted disks
+        timeout-minutes: 30
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          STAGE_DIRECTORY: ${{ steps.stage.outputs.directory }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/start-stage-rehearsal-storage.sh "$STAGE_DIRECTORY" fresh
+          jq --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" '. + {sourceCommit: $sha, run: $run}' \
+            "$STAGE_DIRECTORY/infrastructure.json" >"$RUNNER_TEMP/stage-infrastructure.json"
+
+      - name: Remove the Stage cluster and verify the project inventory
+        if: ${{ always() && steps.stage.outputs.directory != '' }}
+        timeout-minutes: 12
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          STAGE_DIRECTORY: ${{ steps.stage.outputs.directory }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/stop-stage-rehearsal-cluster.sh "$STAGE_DIRECTORY" fresh
+          receipt="$RUNNER_TEMP/stage-infrastructure.json"
+          if [[ -f "$receipt" ]]; then
+            jq '. + {cleanupVerified: true}' "$receipt" >"$receipt.complete"
+            mv "$receipt.complete" "$receipt"
+          fi
+
+      - name: Record the Stage result after teardown
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stage-infrastructure
+          path: ${{ runner.temp }}/stage-infrastructure.json
+          if-no-files-found: error
+          retention-days: 7

@@ -30,21 +30,53 @@ admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||longhorn-v1-benchmark-r
 
 admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||velero-pod-volume-backup-scheduling b3174b2c84b00dcadc140cbb0aec85227bede0c470119295787ff209ea9dc86d
 
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||business-site-ses-workload a513fbdfabe3de45eb5491b3442e1aa49136179408162520ce660abf3242f39c
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||customer-identity-ses-workload 5bee4af45680ecf22c1c952afe603fc487c48aac4cf171d87bf644741e882161
+
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||gateway-receiver 29e79442ac77ce0d72eff55f1ed0056b3f1ee2812e5a10cfc420de8c02bcdbda
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||longhorn-benchmark-delete ab19acb1f8be991c36f11e84219e0b50392c76bd45ddb6e9cb7a8b1234c4151c
 
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-aws-workload-identity-issuer 422e1657b334169dcec0f7b214ec761069210cf2fc9402bd9a0ae15b336617c5
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-business-site-ses-token-requests 63b207d5957e9e8485b91f51866ba3c5f9769030291b216922bc17982487e83e
+
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-ci-identity-bindings 9baac5bff832cca4b818d12b00a5cd2d68d2265a0d6dd79a47099e93c2b2dece
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-customer-identity-ses-token-requests 9777bd7cd48735fd7a1023ff5581e94a01814e993f6599671cfd48b43c515390
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-flux-sops-canary-token f7f083a3c33939ee96d9eead5ff6815d334400602a324a8d5d19d448268a03bd
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-ses-workload-identity-readback d97ad3ecb5e8e57e4cad6ffc6388741ab527b3e3365d4d1afb71c7a0a9e7b4b7
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||business-site-ses-workload acfe3bc034844d5b1df212b5b08f0a6ee133ea523d3db2d2b2735195aa998249
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||customer-identity-ses-workload 6e964f4a34e5d650c5007d4a9a657e1afdbca5c1c7963af96539a32a74766d62
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||gateway-receiver ecb6472d5102c66eabfc8bbe0c6481303bfd09ebca267c3e548d5f557ef3934c
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||longhorn-benchmark-delete 136eefc7a5dbc638c20877020f72f7656a5ca9b0e2ced4e67eb57ba7c43ffcf4
 
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-aws-workload-identity-issuer 6bdb79be69fb32ec8291c39067d26da8949e0acd920143d99fe5dfd8c55a5452
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-business-site-ses-token-requests 15776fb8bccda44df1135a805d48c7251decc5670a6cc4ddd34f1916bb2e2a04
+
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-ci-identity-bindings 18a5069383d29a941c0d1c41f25d43398e435539b1f14eae7e66b971c422434e
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-customer-identity-ses-token-requests a39e4149b9aa76540ae6b9b517214c167b2840bc9dc796a1299dab0afc104f77
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-flux-sops-canary-token ae63af3bc8c8f2322af486a1bedd7c9ec849d9d4a8e787138b4b6e9d5f694de4
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-ses-workload-identity-readback b6b47a3dcf25fed6f828f4c503c702f04e7f6c71147b19ad10a2fbacd224c179
 
 iam.aws.m.upbound.io/v1beta1|AccessKey|aws|business-site-smtp cc17084eb9206718d79facc21c80463d3bb10abadf739cb2d52f7ac8bf8376d0
 
 iam.aws.m.upbound.io/v1beta1|AccessKey|aws|email-smtp 50e046c1a931106f24ce0236bc1e39363285d8b4289c622a00e2f09ea28748fc
+
+iam.aws.m.upbound.io/v1beta1|OpenIDConnectProvider|aws|platform-workload-identity 15944fe1bd2e30f2f4cc435358e047f7e5d49f076af7e52ae5cb4bccfb1c97d6
+
+iam.aws.m.upbound.io/v1beta1|OpenIDConnectProvider|aws|platform-workload-identity-readback a3688b77e6e2aa11d342427981e04e7b8eeaea5708f8dd4d1e11b86b4af2112f
 
 iam.aws.m.upbound.io/v1beta1|Policy|aws|business-site-smtp-send c6378805eea1c2e7936abe200e28611e1f0ffbe351e3f210ee8bd2c9da740b8e
 
@@ -53,6 +85,10 @@ iam.aws.m.upbound.io/v1beta1|Policy|aws|eks-ci-smoke-boundary 0eaddc4fbad95cac57
 iam.aws.m.upbound.io/v1beta1|Policy|aws|email-smtp-send b01b55a2656c6b091b7ccb2a6ebb901841bb555b2faff79c1915c5e171c8e15c
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|eks-ci 234b4374d4f57ad5332aa537fc5608ecca339c2b0d971a74af025d79197aeea2
+
+iam.aws.m.upbound.io/v1beta1|Role|aws|platform-workload-identity-iam-canary faa3f9b1030f163f44710b0f48050b7ccd4280ddace4152bca74096c448866b6
+
+iam.aws.m.upbound.io/v1beta1|Role|aws|platform-workload-identity-ses-canary e638b5d9b485ef5ae9ad6134dacc0f742171c2cd806be086ba431d39c6f5128c
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|ses-account-setup eff0ed78c345d438aa7d8b0337eb4ea5806dc44f73e564ec92ca2a5cebd6d9ea
 
@@ -64,7 +100,7 @@ iam.aws.m.upbound.io/v1beta1|User|aws|business-site-smtp 5b06960fbcf3b7f24b3fb6c
 
 iam.aws.m.upbound.io/v1beta1|User|aws|email-smtp 917329c780cc4e875d4de862a8a678a78fc37870894168c67cd0ed700cff2e15
 
-kro.run/v1alpha1|ResourceGraphDefinition||tenant.kro.run 378fbcf87764c925ffea39da5241d7ff5d818278d3209d188a3fd5783eb9bc86
+kro.run/v1alpha1|ResourceGraphDefinition||tenant.kro.run b07372f7f2b4c8d483c241745e325837fb1e47f972c414c4b71d8f57db125cb8
 
 kro.run/v1alpha1|Tenant|flux-system|business-site 68322b06598b2053e01d028c0ab34af0c05b6cdc40b0ebd390ca101c8526edf3
 
@@ -74,27 +110,25 @@ kustomize.toolkit.fluxcd.io/v1|Kustomization|cloudflare|cloudflare e689ffa620085
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|apps 6ab22c8a1703a8bfa1755b55c4ceccdf26b94af4ed510ba48251e673b95fefb9
 
-kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure 9f1a9d875f4c26786c23c805bfce054f5fe7b12614c07afc9efaeb9019dd6232
+kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure 6f4c1ae47a628fa47f38c8ac3534cda49a63d114c1cb57cf9f7e40b5a10e0614
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-controllers d2b7e76954a7df66518effb07e2bff49fe0ddcda30a3247fde927b6a3652e434
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-operations 456f18762fc2c261e2480fb7dda861a81325868d673304819cad0cb5469b1377
 
-kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-services 34f552b6bd582fe82f6b03d0e0f06a9b5a6e1a5cae241b1e9692be0b58ef9244
+kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-services cefd70a68646d68265be7ba5af859b18fba5a96b82f1cf455014aecb62129ee2
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-tenants 2d3c7eddbd6cee598675358b846ec06b09ba562e9054c3c9ada493a215667f7b
 
-policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 3a8fd7f2958d7f002cf566c616d54b21750f030a6c87f722733e5fd10f829331
+policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 15bf805e8941fb799a60eea08bc9421811b18647f6bbe6e4f32d3afbe20cacc2
 
-policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment 83527cea55b7f0d7500c7816717257b3cf8f619175a13174791d4eb020795a35
+policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment cd008948db007d26d5ea19adb261e83c05eca1d1193e061cd1112d13b5f73330
 
-policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-statefulset 9c6102c5ef036bc490daf9797c2c2555ab9b5fa6d881b65bbda79dea231bb345
+policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-statefulset fc108f9d51fd0c9afa7f440779e31708f884d1cba0610548e2b0b9647e608b82
 
 policies.kyverno.io/v1|MutatingPolicy||helm-release-enable-tests 3ed7808e984aaf48a555d8fa973c19a3e9b0a5f3d7d05ae482453fe6b3d2c6c1
 
 policies.kyverno.io/v1|MutatingPolicy||helm-release-install-crds 1ed20f54e88df43ffee44a3a9a2f71ca0c0dea6ee707b90bfe3738fa8a5e78c7
-
-policies.kyverno.io/v1|MutatingPolicy||helm-release-remediation-retries a72c67db8f4ef0889da3a95ba761f567787d92eeba5a3c32fce7af9befb1e0ef
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||agentic-engineer-cluster-reader e172092c60ddba4ed68198791781c0d5892518ee68bea202c68c111aad76fe3b
 
@@ -158,7 +192,7 @@ rbac.authorization.k8s.io/v1|ClusterRole||crossplane-provider-unhealthy-alert cd
 
 rbac.authorization.k8s.io/v1|ClusterRole||crossplane-sync-alerter 7e4b64e1e366b822b0925e25567645e6e5774ce75f95f7239cfd06a1247d7ece
 
-rbac.authorization.k8s.io/v1|ClusterRole||crossplane-sync-exporter ea5abc61a0822c61c0b799795a7d3204f708dd83c880fea74db6fa8368402a6d
+rbac.authorization.k8s.io/v1|ClusterRole||crossplane-sync-exporter 113759081e90ec434363cbbe109e2b47bc2f7c845f7e3624943d4533519d9f32
 
 rbac.authorization.k8s.io/v1|ClusterRole||events:kubelet-serving-cert-approver ca51b403be9a351caf8ad19088bcd8a4fd299a63a91707b1b9d35672f85d9753
 
@@ -340,7 +374,7 @@ rbac.authorization.k8s.io/v1|Role|openbao|vault-config 37b5f51d7b93004e260491347
 
 rbac.authorization.k8s.io/v1|Role|private-mail|cronjob-failure-alert b3aec38eeea39bda0907a6f9e8e94443594bc0cb812bb9ea975721e3f5c7aeed
 
-rbac.authorization.k8s.io/v1|Role|umami|cronjob-failure-alert bcdd744e7eaa85fbb7f5fad4e6485ec50ec38b8a143884c58c19ba67880bc96e
+rbac.authorization.k8s.io/v1|Role|umami|cronjob-failure-alert a19cc54d39a954beea55a461696fa06daf3f78819a7ba07332c8431eeba72b2d
 
 rbac.authorization.k8s.io/v1|Role|umami|kyverno:background-controller:mutate-umami-primary 08600aa53b2a698a338e08f94b937d4ce04e76ad2991d897410f6cbc4bd7179d
 
@@ -356,8 +390,10 @@ rbac.authorization.k8s.io/v1|Role|world-at-ruin|world-at-ruin-zone-trial-operato
 
 v1|ConfigMap|flux-system|variables-base a9f4c9e73f374bf0179d7ad880d7bec3f72f6ff6011cdea7b69f39f0080fe3f2
 
-v1|ConfigMap|flux-system|variables-cluster 6261e168751aa5ce1d458fec804d6f63d9a76b94c17a551aa63b55d9d08a6cfe
+v1|ConfigMap|flux-system|variables-cluster 818152e148931b6c7f56e241ec26d9c965ee465cbd443ffa0bcc19f6fe29882e
 
 v1|Secret|flux-system|variables-cluster d8b7e9e6520a3ae461a0c2df087492fab697464682176608baa1d1bac96046a6
 
 v1|Secret|flux-system|variables-gateway-receiver 3e2d50ab3ff7914ab3e6cc5291b05fcc7e4ebbac733db355c9cd5f4a58409494
+
+v1|Secret|flux-system|variables-private-mail 9b502ca45f41b912b25de733b47d823f1862466f61d848b2bb451fe290c70a30

@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# The protected rebuild is the only caller that can start a data restore.
+
+dr_fail() {
+  printf '::error::%s\n' "$*" >&2
+  exit 1
+}
+
+dr_kube() {
+  kubectl --context admin@prod "$@"
+}
+
+dr_require_workflow() {
+  if [[ "${GITHUB_ACTIONS:-}" != true ||
+    "${GITHUB_REPOSITORY:-}" != devantler-tech/platform ||
+    "${GITHUB_WORKFLOW_REF:-}" != devantler-tech/platform/.github/workflows/dr-rebuild.yaml@refs/heads/main ||
+    ! "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]{0,15}$ ||
+    ! "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]{0,5}$ ||
+    ! "${DR_RECOVERY_CUTOFF:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+    dr_fail 'Data recovery requires the protected rebuild workflow.'
+  fi
+  dr_run="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+  dr_held_flux_path="./clusters/dr-reserved-${dr_run}"
+}
+
+dr_require_fresh_cluster() {
+  local created
+  dr_require_workflow
+  created="$(dr_kube get namespace kube-system -o jsonpath='{.metadata.creationTimestamp}')"
+  [[ "$created" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ && ! "$created" < "$DR_RECOVERY_CUTOFF" ]] ||
+    dr_fail 'Data recovery is restricted to the cluster created by this rebuild.'
+}
+
+dr_require_held_flux() {
+  dr_kube -n flux-system get fluxinstances.fluxcd.controlplane.io flux -o json |
+    jq -e --arg hold "$dr_held_flux_path" '
+      .spec.sync.kind == "OCIRepository" and
+      .spec.sync.url == "oci://ghcr.io/devantler-tech/platform/manifests" and
+      .spec.sync.ref == "latest" and (.spec.sync.pullSecret // "") == "" and
+      .spec.sync.path == $hold' >/dev/null ||
+    dr_fail 'The fresh cluster has no reserved Flux root.'
+  dr_kube -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io -o json |
+    jq -e --arg hold "$dr_held_flux_path" '
+      .items | length == 1 and
+      .[0].metadata.name == "flux-system" and .[0].spec.path == $hold and
+      (.[0].status.lastAppliedRevision // "") == ""' >/dev/null ||
+    dr_fail 'The reserved Flux root has already applied workloads or is missing.'
+}

@@ -54,7 +54,7 @@ spec:
                       +(requests):
                         # 15m matches the LimitRange defaultRequest, keeping the
                         # stamped default consistent with the admission-time floor;
-                        # VPA raises it to its 50m minAllowed when it right-sizes.
+                        # VPA raises it to its 25m minAllowed when it right-sizes.
 
                         cpu: 15m
                         memory: 128Mi
@@ -70,7 +70,7 @@ spec:
                       +(requests):
                         # 15m matches the LimitRange defaultRequest, keeping the
                         # stamped default consistent with the admission-time floor;
-                        # VPA raises it to its 50m minAllowed when it right-sizes.
+                        # VPA raises it to its 25m minAllowed when it right-sizes.
 
                         cpu: 15m
                         memory: 128Mi

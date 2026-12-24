@@ -75,6 +75,12 @@ func readFinishedMigrationRun(ctx context.Context, c client, run, source string)
 }
 
 func readFinishedMigrationRunAttempt(ctx context.Context, c client, run, source string, first bool) (finishedMigrationRun, error) {
+	return readFinishedWorkflowRun(ctx, c, run, source, first, reviewedWorkflowPath)
+}
+
+func readFinishedWorkflowRun(ctx context.Context, c client, run, source string, first bool,
+	allowedPath func(string) bool,
+) (finishedMigrationRun, error) {
 	if !validBenchmarkOwner(run, source) {
 		return finishedMigrationRun{}, errors.New("migration owner identity is invalid")
 	}
@@ -90,7 +96,7 @@ func readFinishedMigrationRunAttempt(ctx context.Context, c client, run, source 
 	}
 	var actual finishedMigrationRun
 	wantID, _ := strconv.ParseInt(run, 10, 64)
-	if json.Unmarshal(raw, &actual) != nil || actual.ID != wantID || actual.Status != "completed" || actual.Source != source || actual.Branch != "main" || actual.Event != "workflow_dispatch" || actual.Attempt == 0 || (first && actual.Attempt != 1) || !reviewedWorkflowPath(actual.Path) {
+	if json.Unmarshal(raw, &actual) != nil || actual.ID != wantID || actual.Status != "completed" || actual.Source != source || actual.Branch != "main" || actual.Event != "workflow_dispatch" || actual.Attempt == 0 || (first && actual.Attempt != 1) || !allowedPath(actual.Path) {
 		return finishedMigrationRun{}, errors.New("migration owner is live, changed or outside the reviewed workflow")
 	}
 	return actual, nil

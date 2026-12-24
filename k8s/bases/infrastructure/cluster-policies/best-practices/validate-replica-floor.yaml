@@ -100,7 +100,9 @@ spec:
     # whose outage delays only an idempotent loop (production may still opt
     # them into HA); and components single by design from the June 2026 HA
     # sweep -- SPIRE needs an external datastore for real HA, CNPG-I exposes
-    # its gRPC readiness endpoint only on the elected leader.
+    # its gRPC readiness endpoint only on the elected leader. Testkube's API
+    # server embeds its message queue and its MinIO keeps files on one disk; a
+    # drain only delays a test run.
     - name: namedExempt
       expression: >-
         object.metadata.name in [
@@ -115,7 +117,9 @@ spec:
         object.metadata.name in [
           'cluster-autoscaler-hetzner-cluster-autoscaler',
           'keda-operator-metrics-apiserver', 'longhorn-driver-deployer',
-          'spire-server', 'plugin-barman-cloud']
+          'spire-server', 'plugin-barman-cloud'] ||
+        object.metadata.name in [
+          'testkube-api-server', 'testkube-minio-testkube']
     - name: exempt
       expression: >-
         variables.workloadExempt || variables.templateExempt ||

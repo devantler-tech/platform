@@ -14,7 +14,7 @@
 # every VPA via a kind selector. The per-workload files carry only targetRefs.
 #   * base patch  → all VPAs: InPlaceOrRecreate (resize in place, never evict the
 #     datapath/admission pods), controlledValues RequestsAndLimits, minAllowed
-#     cpu 50m/mem 64Mi, maxAllowed cpu 3/mem 6Gi.
+#     cpu 25m/mem 64Mi, maxAllowed cpu 3/mem 6Gi.
 #   * `vpa-tier: daemonset` → tighter maxAllowed cpu 1/mem 1Gi, so a per-node pod
 #     still fits the smallest autoscale-cx23 worker.
 #   * kyverno-admission-controller → RequestsOnly with a 1Gi memory ceiling, so
@@ -76,7 +76,7 @@ patches:
               controlledResources: ["cpu", "memory"]
               controlledValues: RequestsAndLimits
               minAllowed:
-                cpu: 50m
+                cpu: 25m
                 memory: 64Mi
               maxAllowed:
                 cpu: "3"
@@ -103,7 +103,7 @@ patches:
       - op: replace
         path: /spec/resourcePolicy/containerPolicies/0/minAllowed
         value:
-          cpu: 50m
+          cpu: 25m
       - op: replace
         path: /spec/resourcePolicy/containerPolicies/0/maxAllowed
         value:

@@ -62,7 +62,7 @@ fi
 
 # A wildcard would satisfy every parity comparison below while granting the
 # whole group, so reject it explicitly rather than relying on the set diff.
-if printf '%s\n' "${granted}" | grep -q '^\*\.'; then
+if grep -q '^\*\.' <<<"${granted}"; then
   echo "::error::${role} grants a resources wildcard on a GitHub managed-resource group; enumerate the activated kinds instead"
   exit 1
 fi

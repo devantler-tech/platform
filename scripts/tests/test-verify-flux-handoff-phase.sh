@@ -77,3 +77,62 @@ if VERIFY_TESTKUBE_HANDOFF=unknown REQUIRE_OVERLAP=false verify before-publish; 
 fi
 test ! -e "${RUNNER_TEMP}/before-publish.agents.started"
 printf 'Flux handoff phases overlap selected checks and wait for every result.\n'
+
+# The deploy selects only the handoff that still moves resources, and passes a
+# refusal on.
+action="${root}/.github/actions/deploy-prod/action.yml"
+step_run() { step="$1" yq -er '.runs.steps[] | select(.id == strenv(step) or .name == strenv(step)) | .run' "${action}"; }
+step_run verify_flux_handoff_protection >"${work}/deploy-handoff.sh"
+for selection in VERIFY_AGENT_HANDOFF VERIFY_TENANT_HANDOFF; do
+  [[ "$(name="${selection}" yq -r '.runs.steps[] | select(.id == "verify_flux_handoff_protection") | .env[strenv(name)]' "${action}")" == false ]]
+done
+
+deploy_handoff() (
+  cd "${work}"
+  export VERIFY_AGENT_HANDOFF=false VERIFY_TENANT_HANDOFF=false VERIFY_TESTKUBE_HANDOFF=true
+  export REQUIRE_OVERLAP=false
+  GITHUB_OUTPUT="${work}/outputs" timeout 8s bash -euo pipefail ./deploy-handoff.sh
+)
+
+deploy_handoff
+test -f "${RUNNER_TEMP}/before-publish.testkube.finished"
+test ! -e "${RUNNER_TEMP}/before-publish.agents.started"
+grep -Fxq 'testkube=true' "${work}/outputs"
+rm "${work}/outputs"
+if FAIL_GROUP=testkube deploy_handoff; then
+  printf 'The deploy step succeeded despite an ownership refusal\n' >&2
+  exit 1
+fi
+test ! -e "${work}/outputs"
+
+# The compile runs beside later steps, and neither its failure nor its time can
+# fail the deploy.
+mkdir "${work}/bin"
+cat >"${work}/bin/go" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$*" == 'build -o /dev/null ./scripts/migrate-longhorn-v2' ]]
+touch "${RUNNER_TEMP}/publication-build.started"
+for ((attempt = 0; attempt < 200; attempt++)); do
+  [[ -f "${RUNNER_TEMP}/publication-build.release" ]] && break
+  sleep 0.02
+done
+touch "${RUNNER_TEMP}/publication-build.finished"
+exit 19
+STUB
+chmod +x "${work}/bin/go"
+step_run publication_build >"${work}/start-build.sh"
+step_run '🔥 Wait for the publication check to compile' >"${work}/wait-build.sh"
+(
+  export PATH="${work}/bin:${PATH}" GITHUB_OUTPUT="${work}/outputs"
+  cd "${work}"
+  bash -euo pipefail ./start-build.sh
+  test ! -e "${RUNNER_TEMP}/publication-build.finished"
+  touch "${RUNNER_TEMP}/publication-build.release"
+  PUBLICATION_BUILD_PID="$(sed -n 's/^pid=//p' "${work}/outputs")"
+  [[ "${PUBLICATION_BUILD_PID}" =~ ^[0-9]+$ ]]
+  export PUBLICATION_BUILD_PID
+  bash -euo pipefail ./wait-build.sh
+)
+test -f "${RUNNER_TEMP}/publication-build.finished"
+printf 'The publication check compiles beside the setup steps and cannot fail them.\n'

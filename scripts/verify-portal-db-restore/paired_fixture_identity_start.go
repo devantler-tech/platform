@@ -66,9 +66,14 @@ func (k client) startPairedFixtureIdentity(run string, imported pairedFixtureImp
 			return pairedFixtureIdentityStart{}, refusal{"fixture-identity-policy-readback"}
 		}
 	}
-	if !k.matchesPairedRestoreBinding(binding) || !k.matchesFixtureGuardRoute(binding, imported.Guard) ||
-		!k.matchesFixtureGuardTransport(binding, transport) {
-		return pairedFixtureIdentityStart{}, refusal{"fixture-identity-ready-hold"}
+	if !k.matchesPairedRestoreBinding(binding) {
+		return pairedFixtureIdentityStart{}, refusal{"fixture-identity-post-ready-binding"}
+	}
+	if !k.matchesFixtureGuardRoute(binding, imported.Guard) {
+		return pairedFixtureIdentityStart{}, refusal{"fixture-identity-post-ready-route"}
+	}
+	if !k.matchesFixtureGuardTransport(binding, transport) {
+		return pairedFixtureIdentityStart{}, refusal{"fixture-identity-post-ready-transport"}
 	}
 	return pairedFixtureIdentityStart{
 		Binding: binding, Deployment: revision, PodUID: podUID, Guard: imported.Guard, Transport: transport, Policies: policyUIDs,

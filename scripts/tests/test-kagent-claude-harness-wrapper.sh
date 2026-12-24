@@ -76,10 +76,17 @@ lane_state_build="$(sed -n '/^RUN CGO_ENABLED=0 go build -trimpath -o \/lane-sta
   fail 'the lane-state build does not compile exactly its non-test files'
 # The native harness is rebuilt with the role lane: the patch changes only kagent's entrypoint, which
 # imports the lane from where the stage copies it, takes the role's instructions and wraps every turn,
-# and its Anthropic client, which takes the effort and the fallback model the harness names.
+# its Anthropic client, which takes the effort and the fallback model the harness names, and the
+# Anthropic reply handling, which tells the lane the model each reply names so the turn's transcript
+# can say which model served it.
 native_patch="${context}/native-lane.patch"
-[[ "$(grep '^diff --git ' "${native_patch}" | paste -sd ' ' -)" == 'diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go diff --git a/go/adk/pkg/models/anthropic.go b/go/adk/pkg/models/anthropic.go' ]] ||
-  fail 'the native lane patch changes more than kagent'"'"'s native entrypoint and Anthropic client'
+[[ "$(grep '^diff --git ' "${native_patch}" | paste -sd ' ' -)" == 'diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go diff --git a/go/adk/pkg/models/anthropic.go b/go/adk/pkg/models/anthropic.go diff --git a/go/adk/pkg/models/anthropic_adk.go b/go/adk/pkg/models/anthropic_adk.go' ]] ||
+  fail 'the native lane patch changes more than kagent'"'"'s native entrypoint, Anthropic client and reply handling'
+served_calls="$(grep -c "^+[[:space:]]*lane\.Served(string" "${native_patch}" || true)"
+[[ "${served_calls}" == 2 ]] ||
+  fail 'the native Anthropic replies, streamed and whole, do not both tell the lane the model they name'
+grep -Fq 'lane.ServedFallback(e.ContentBlock.Type, e.ContentBlock.RawJSON())' "${native_patch}" ||
+  fail 'the native Anthropic replies, streamed and whole, do not tell the lane each model that served them'
 for line in '+	effort, fallback, err := lane.ModelSettings()' \
   '+		opts = append(opts, option.WithJSONSet("output_config.effort", effort))' \
   '+			option.WithHeaderAdd("anthropic-beta", lane.FallbackBeta),' \
@@ -173,6 +180,27 @@ manager="$(jq -c '[.customManagers[] | select(.depNameTemplate == "devantler-tec
   | select(any(.matchStrings[]; startswith("ARG AGENT_PLUGINS_COMMIT=")))] | length' \
   "${root}/.github/renovate.json")"
 [[ "${manager}" == 1 ]] || fail 'Renovate does not move the plugin commit'
+# Every published image that a manifest pins must follow the main tag, or it stays old unnoticed (#6254).
+image_manager="$(jq -c '[.customManagers[] | select(.currentValueTemplate == "main" and .datasourceTemplate == "docker")]' \
+  "${root}/.github/renovate.json")"
+[[ "$(jq 'length' <<<"${image_manager}")" == 1 ]] || fail 'Renovate does not move the published kagent images'
+image_files="$(jq -r '.[0].managerFilePatterns[0] | ltrimstr("/") | rtrimstr("/")' <<<"${image_manager}")"
+image_match="$(jq -r '.[0].matchStrings[0]' <<<"${image_manager}")"
+followed="$(cd "${root}" && git ls-files k8s | while IFS= read -r file; do
+  jq -rRs --arg file "${file}" --arg files "${image_files}" --arg match "${image_match}" '
+    select($file | test($files)) | match($match; "g") | $file + " " + .string' "${file}"
+done | LC_ALL=C sort)"
+pinned="$(cd "${root}" && git grep -oE 'ghcr\.io/devantler-tech/platform-kagent-(native-harness|claude-harness|codex-harness|agentic-engineering-plugin|portfolio-memory)@sha256:[0-9a-f]{64}' -- k8s |
+  sed 's/:ghcr/ ghcr/' | LC_ALL=C sort)"
+[[ -n "${pinned}" && "${followed}" == "${pinned}" ]] || fail 'Renovate does not follow every pinned kagent image'
+published_images="$(bash "${context}/publish-matrix.sh" | jq -c '[.include[] | "ghcr.io/devantler-tech/platform-kagent-" + .artifact] | sort')"
+[[ "$(jq -c '[.packageRules[] | select(any(.matchPackageNames[]?; startswith("ghcr.io/devantler-tech/platform-kagent-"))) | .matchPackageNames | sort] | unique' \
+  "${root}/.github/renovate.json")" == "[${published_images}]" ]] || fail 'the Renovate rules do not name every published kagent image'
+# The tag moves only to the digest whose signature was verified, so it must come last.
+# shellcheck disable=SC2016 # literal lines of the workflow, not expansions
+[[ "$(yq '.jobs.publish.steps[-1].run' "${publisher}")" == *'imagetools create --tag "${IMAGE}:main" "${IMAGE}@${DIGEST}"'* &&
+"$(yq '.jobs.publish.steps[-2].run' "${publisher}")" == *'cosign verify'* ]] ||
+  fail 'the main tag does not move right after the signature is verified'
 # The lane's Harness runs this image, pinned by digest as kagent requires; the built-in image has
 # neither the tools nor the whole plugin.
 command -v yq >/dev/null || fail 'yq is required'
@@ -182,6 +210,15 @@ harness_image="$(yq '.spec.workload.image' "${root}/k8s/bases/infrastructure/age
 image_pattern="$(printf 'ghcr.io/devantler-tech/platform-kagent-$%s' '{{ matrix.artifact }}')"
 target_expression="$(printf '$%s' '{{ matrix.target }}')"
 planner="${context}/publish-matrix.sh"
+pin_consumers="$(awk '
+  /^FROM / { stage = $NF }
+  /^[[:space:]]*#/ { next }
+  /^ARG AGENT_PLUGINS_COMMIT=/ { print "plugin pin: " stage }
+  /(^FROM |[-,]from=)(ksail|tools)([,[:space:]]|$)/ { print "KSail: " stage }
+  /(^FROM |[-,]from=)(plugin|agent-plugin)([,[:space:]]|$)/ { print "plugin: " stage }
+' "${dockerfile}")"
+[[ "${pin_consumers}" == $'plugin pin: plugin\nplugin: agent-plugin\nKSail: tools\nKSail: native\nKSail: codex\nKSail: claude\nplugin: claude' ]] ||
+  fail 'update the publish matrix when the Dockerfile changes which targets consume the pins'
 publish_matrix="$(bash "${planner}")"
 pr_targets="$(yq '.jobs.build.strategy.matrix.target[]' "${publisher}" | LC_ALL=C sort)"
 publish_targets="$(jq -r '.include[] | [.target, .artifact] | join(":")' <<<"${publish_matrix}")"
@@ -205,6 +242,15 @@ selected_targets() {
   (cd "${matrix_fixture}" && bash "${planner}" "$@") | jq -er '.include | map(.target) | join(",")'
 }
 
+check_publish_change() {
+  local expected="$1" previous="$2"
+  shift 2
+  git -C "${matrix_fixture}" add -- "$@"
+  git -C "${matrix_fixture}" -c commit.gpgsign=false commit -qm 'change inputs'
+  [[ "$(selected_targets "${previous}" "$(git -C "${matrix_fixture}" rev-parse HEAD)")" == "${expected}" ]] ||
+    fail "unexpected publish targets for $* (expected ${expected})"
+}
+
 check_publish_paths() {
   local expected="$1" previous file
   shift
@@ -213,10 +259,7 @@ check_publish_paths() {
     mkdir -p "${matrix_fixture}/$(dirname "$file")"
     printf 'changed\n' >>"${matrix_fixture}/${file}"
   done
-  git -C "${matrix_fixture}" add -- "$@"
-  git -C "${matrix_fixture}" -c commit.gpgsign=false commit -qm 'change inputs'
-  [[ "$(selected_targets "${previous}" "$(git -C "${matrix_fixture}" rev-parse HEAD)")" == "${expected}" ]] ||
-    fail "unexpected publish targets for $*"
+  check_publish_change "${expected}" "${previous}" "$@"
 }
 
 check_publish_paths native,claude,codex scripts/kagent-harness/kubeconfig
@@ -229,6 +272,29 @@ check_publish_paths native scripts/kagent-harness/lane/lane.go
 check_publish_paths portfolio-memory scripts/kagent-harness/runtime-services/cmd/portfolio-memory/main.go
 check_publish_paths codex,portfolio-memory scripts/kagent-harness/codex-system.toml scripts/kagent-harness/runtime-services/go.mod
 check_publish_paths "${all_targets}" scripts/kagent-harness/kubeconfig scripts/kagent-harness/unclassified-input
+dockerfile_path=scripts/kagent-harness/Dockerfile
+fixture_dockerfile="${matrix_fixture}/${dockerfile_path}"
+cp "${dockerfile}" "${fixture_dockerfile}"
+git -C "${matrix_fixture}" add -- "${dockerfile_path}"
+git -C "${matrix_fixture}" -c commit.gpgsign=false commit -qm 'add release Dockerfile'
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+sed -E 's#^FROM (ghcr\.io/devantler-tech/ksail):[^ ]+ AS ksail$#FROM \1:v123.456.789@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef AS ksail#' \
+  "${dockerfile}" >"${fixture_dockerfile}"
+check_publish_change native,claude,codex "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+sed -E 's/^ARG AGENT_PLUGINS_COMMIT=[0-9a-f]{40}$/ARG AGENT_PLUGINS_COMMIT=0123456789abcdef0123456789abcdef01234567/' \
+  "${fixture_dockerfile}" >"${fixture_dockerfile}.new"
+mv "${fixture_dockerfile}.new" "${fixture_dockerfile}"
+check_publish_change claude,agent-plugin "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+cp "${dockerfile}" "${fixture_dockerfile}"
+check_publish_change native,claude,codex,agent-plugin "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+printf '\nRUN true\n' >>"${fixture_dockerfile}"
+check_publish_change "${all_targets}" "${previous}" "${dockerfile_path}"
+previous="$(git -C "${matrix_fixture}" rev-parse HEAD)"
+chmod +x "${fixture_dockerfile}"
+check_publish_change "${all_targets}" "${previous}" "${dockerfile_path}"
 check_publish_paths "${all_targets}" scripts/kagent-harness/Dockerfile
 check_publish_paths "${all_targets}" .github/workflows/publish-kagent-claude-harness.yaml
 [[ "$(selected_targets 0000000000000000000000000000000000000000 "$(git -C "${matrix_fixture}" rev-parse HEAD)")" == "${all_targets}" ]] ||
@@ -542,6 +608,7 @@ if [ "${STUB_CAPTURE_MCP:-}" = 1 ]; then
   done
 fi
 for fd in 3 4; do if (: >&"${fd}") 2>/dev/null; then echo "${fd}"; fi; done >"${STUB_DIR}/fds"
+if [ -n "${STUB_STREAM:-}" ]; then printf '%s\n' "${STUB_STREAM}"; exit 0; fi
 echo "line one"
 echo "token=${CLAUDE_CODE_OAUTH_TOKEN:-none}"
 echo "error ${CLAUDE_CODE_OAUTH_TOKEN:-none} end" >&2
@@ -876,6 +943,40 @@ for answer in '{"is_error":true,"result":"You'"'"'ve hit your Fable limit · res
     fail "a run whose model is at its limit did not move to the fallback: $(args "${probe_case}")"
   grep -q 'running on claude-opus-5-5' "${work}/${probe_case}/err" || fail 'a run moved to the fallback without saying so'
 done
+# The transcript says which model serves the run and how it was chosen: kagent keeps a run's text, not
+# its model. The line is added where Claude Code starts and before a main-thread reply from another
+# model, as text no model call produced, and the note it is read from does not outlive the run.
+init='{"type":"system","subtype":"init","session_id":"s-1","model":"MODEL"}'
+start='{"type":"stream_event","event":{"type":"message_start","message":{"model":"MODEL"}},"parent_tool_use_id":PARENT}'
+said() { grep -Fq "\"model\":\"<synthetic>\",\"content\":[{\"type\":\"text\",\"text\":\"\\n[lane] $2\\n\"}]},\"parent_tool_use_id\":null,\"session_id\":\"s-1\"}" "${work}/$1/out"; }
+note_gone() { [[ -z "$(find "${work}/tmp" -mindepth 1)" ]]; }
+mkdir -p "${work}/said-moved" "${work}/said-kept"
+printf '%s' '{"is_error":true,"result":"Usage \"limit\" reached sk-ant-oat01-Abc_def-0123456789abcdef"}' >"${work}/said-moved/probe"
+LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_PROBE_EXIT=1 STUB_STREAM="${init/MODEL/claude-opus-5-5}" \
+  call said-moved "${sign_in}" -p --model claude-fable-5-2
+eventually 'a run moved to the fallback did not say so in its transcript' said said-moved \
+  "the run starts on claude-opus-5-5 (asked for claude-fable-5-2; its allowance check answered 'error: Usage limit reached [redacted]', so the run moved to claude-opus-5-5)"
+printf '%s' '{"is_error":false,"result":"ok"}' >"${work}/said-kept/probe"
+stream="${init/MODEL/claude-fable-5-2}
+${start/MODEL/claude-fable-5-2}
+${start/MODEL/claude-haiku-5-5}
+${start/MODEL/claude-opus-5-5}
+{\"type\":\"assistant\",\"message\":{\"model\":\"claude-sonnet-5-5\",\"content\":[{\"type\":\"text\",\"text\":\"says \\\"model\\\":\\\"claude-x\\\"\"}]},\"parent_tool_use_id\":null}
+{\"type\":\"result\",\"subtype\":\"success\"}"
+stream="${stream/PARENT/null}"
+stream="${stream/PARENT/\"toolu_1\"}"
+stream="${stream/PARENT/null}"
+LANE_FALLBACK_MODEL=claude-opus-5-5 STUB_STREAM="${stream}" call said-kept "${sign_in}" -p --model claude-fable-5-2
+eventually 'a run that kept its model did not say so in its transcript' said said-kept \
+  "the run starts on claude-fable-5-2 (asked for claude-fable-5-2; its allowance check answered 'ok'; claude-opus-5-5 is the fallback)"
+eventually 'a reply served by the fallback was not named in the transcript' said said-kept 'this reply is served by claude-opus-5-5'
+eventually 'a whole reply from another model was not named in the transcript' said said-kept 'this reply is served by claude-sonnet-5-5'
+[[ "$(grep -c '"<synthetic>"' "${work}/said-kept/out")" == 3 ]] ||
+  fail "the transcript named a model for a subagent's reply, the same model twice, or a model a reply only mentions: $(cat "${work}/said-kept/out")"
+named="$(grep -n 'served by claude-opus-5-5' "${work}/said-kept/out" | cut -d: -f1)"
+[[ "$(sed -n "$((named + 1))p" "${work}/said-kept/out")" == "$(printf '%s\n' "${stream}" | sed -n 4p)" ]] ||
+  fail "the model was not named right before the reply it serves: $(cat "${work}/said-kept/out")"
+eventually 'the note on how the model was chosen outlived the run' note_gone
 # Nothing is asked when the run already names the fallback, names no model, or has no fallback.
 LANE_FALLBACK_MODEL=claude-opus-5-5 call same "${sign_in}" -p --model claude-opus-5-5
 [[ "${status}" == 0 && ! -e "${work}/same/probe-args" && "$(args same)" == "-p|--model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||

@@ -32,6 +32,15 @@ spec:
   # KRO reports readiness via `status.state: Active|Inactive`, so teach Flux to
   # health-check RGDs by that field via a CEL expression.
   healthCheckExprs:
+    # Every ExternalSecret must be ready, except the model proxy's Anthropic IDs.
+    # A later stage (infrastructure-tenants) writes their record, so waiting for
+    # them would block a rebuild from an OpenBao snapshot that lacks it. The proxy
+    # treats the Secret as optional and serves its other models without it.
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      current: >-
+        (metadata.namespace == 'kagent-credentials' && metadata.name == 'anthropic-federation') ||
+        (has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True'))
     - apiVersion: v1
       kind: PersistentVolumeClaim
       failed: has(status.phase) && status.phase == 'Lost'

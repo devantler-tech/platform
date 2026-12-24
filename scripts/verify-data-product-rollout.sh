@@ -151,7 +151,7 @@ readonly testkube_revision="latest@$root_digest"
 # Save the exact Flux artifact and workflow inventory, leaving stdout for the verdict.
 testkube_stage() {
   kubectl --kubeconfig "$KUBECONFIG" --context "$context" --namespace flux-system --request-timeout 5s \
-    get kustomizations.kustomize.toolkit.fluxcd.io apps-tests -o json 2>/dev/null |
+    get kustomizations.v1.kustomize.toolkit.fluxcd.io apps-tests -o json 2>/dev/null |
     jq -ce --arg revision "$testkube_revision" --arg workflow "$testkube_workflow" '
       select(.metadata.name == "apps-tests" and .metadata.namespace == "flux-system"
         and (.metadata.uid|type == "string" and length > 0)
@@ -732,38 +732,41 @@ read_resource() {
 # An empty list cannot be the inventory: the two named products were just read.
 inventory_products() {
   kubectl --kubeconfig "$KUBECONFIG" --context "$context" --namespace "$namespace" --request-timeout 5s \
-    get dataproducts.data.devantler.tech --all-namespaces -o json 2>/dev/null |
+    get dataproducts.v1alpha1.data.devantler.tech --all-namespaces -o json 2>/dev/null |
     jq -ce '.items as $items |
       if ($items|type)!="array" or ($items|length)==0 or any($items[];(.spec|type)!="object") then error("invalid inventory")
       else "\($items|length) \([$items[]|select(.spec|has("ui"))]|length)" end' -r >"$scratch/product-inventory" 2>/dev/null
 }
 # collect gathers every resource needed to judge a complete rollout snapshot.
+# Each type names the API version that check.jq requires. Without it, kubectl
+# takes the first part of a dotted group for a version, fails to find it, and
+# downloads the whole API discovery again for that one read.
 collect() {
   local directory=$1
   mkdir -p "$directory"
-  read_resource "$directory" infrastructure flux-system kustomizations.kustomize.toolkit.fluxcd.io infrastructure
-  read_resource "$directory" root flux-system ocirepositories.source.toolkit.fluxcd.io flux-system
-  read_resource "$directory" chart "$namespace" ocirepositories.source.toolkit.fluxcd.io data-product-controller
-  read_resource "$directory" helm "$namespace" helmreleases.helm.toolkit.fluxcd.io data-product-controller
-  read_resource "$directory" product "$namespace" dataproducts.data.devantler.tech harbour-observations
-  read_resource "$directory" release-product "$namespace" dataproducts.data.devantler.tech ksail-releases
+  read_resource "$directory" infrastructure flux-system kustomizations.v1.kustomize.toolkit.fluxcd.io infrastructure
+  read_resource "$directory" root flux-system ocirepositories.v1.source.toolkit.fluxcd.io flux-system
+  read_resource "$directory" chart "$namespace" ocirepositories.v1.source.toolkit.fluxcd.io data-product-controller
+  read_resource "$directory" helm "$namespace" helmreleases.v2.helm.toolkit.fluxcd.io data-product-controller
+  read_resource "$directory" product "$namespace" dataproducts.v1alpha1.data.devantler.tech harbour-observations
+  read_resource "$directory" release-product "$namespace" dataproducts.v1alpha1.data.devantler.tech ksail-releases
   read_resource "$directory" service-harbour "$namespace" services data-product-controller-harbour
   read_resource "$directory" service-publisher-review "$namespace" services data-product-controller-publisher-review
-  read_resource "$directory" endpoints "$namespace" endpointslices.discovery.k8s.io
+  read_resource "$directory" endpoints "$namespace" endpointslices.v1.discovery.k8s.io
   read_resource "$directory" deployment-controller "$namespace" deployments.apps data-product-controller
   read_resource "$directory" deployment-harbour "$namespace" deployments.apps data-product-controller-harbour
   read_resource "$directory" deployment-publisher-review "$namespace" deployments.apps data-product-controller-publisher-review
   read_resource "$directory" deployment-probe "$namespace" deployments.apps data-product-controller-contract-probe
   read_resource "$directory" probe-account "$namespace" serviceaccounts data-product-controller-contract-probe
-  read_resource "$directory" observer-role "$namespace" roles.rbac.authorization.k8s.io data-product-readiness-observer
-  read_resource "$directory" observer-binding "$namespace" rolebindings.rbac.authorization.k8s.io data-product-readiness-observer
-  read_resource "$directory" probe-policy "$namespace" ciliumnetworkpolicies.cilium.io allow-data-product-controller-contract-probe
+  read_resource "$directory" observer-role "$namespace" roles.v1.rbac.authorization.k8s.io data-product-readiness-observer
+  read_resource "$directory" observer-binding "$namespace" rolebindings.v1.rbac.authorization.k8s.io data-product-readiness-observer
+  read_resource "$directory" probe-policy "$namespace" ciliumnetworkpolicies.v2.cilium.io allow-data-product-controller-contract-probe
   read_resource "$directory" replicasets "$namespace" replicasets.apps
   read_resource "$directory" pods "$namespace" pods
-  read_resource "$directory" route-registry "$namespace" httproutes.gateway.networking.k8s.io data-product-controller-registry
-  read_resource "$directory" route-harbour "$namespace" httproutes.gateway.networking.k8s.io data-product-controller-harbour
-  read_resource "$directory" route-publisher-review "$namespace" httproutes.gateway.networking.k8s.io data-product-controller-publisher-review
-  read_resource "$directory" gateway kube-system gateways.gateway.networking.k8s.io platform
+  read_resource "$directory" route-registry "$namespace" httproutes.v1.gateway.networking.k8s.io data-product-controller-registry
+  read_resource "$directory" route-harbour "$namespace" httproutes.v1.gateway.networking.k8s.io data-product-controller-harbour
+  read_resource "$directory" route-publisher-review "$namespace" httproutes.v1.gateway.networking.k8s.io data-product-controller-publisher-review
+  read_resource "$directory" gateway kube-system gateways.v1.gateway.networking.k8s.io platform
   printf 'snapshot observation_invalid\n' >"$scratch/read-failure"
   bounded aggregate "$directory" || fail read_incomplete
 }

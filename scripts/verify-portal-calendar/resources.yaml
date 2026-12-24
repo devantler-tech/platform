@@ -26,7 +26,7 @@ spec:
         - name: verify
           image: ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7
           args:
-            - --verify-CHECK_OPERATION-projection
+            - --verify-CHECK_COMMAND-projection
             - /run/provider-check/CHECK_OPERATION.json
           resources:
             requests:

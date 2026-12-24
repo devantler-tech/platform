@@ -164,7 +164,10 @@ spec:
                   mountPath: /credentials
           containers:
             - name: publish
-              image: ghcr.io/devantler-tech/platform-alert-publisher@sha256:d0bed7df35f6ca2fbc207080f1be03c3f765b56ab5dd4595a763ccdd5ac59a87
+              image: ghcr.io/devantler-tech/platform-alert-publisher@sha256:328685abdc00b9e466805a12c04fe3e5cd0409a7285ebac96be975dfbfbcb106
+              # A failed run prints one fixed error. Kubernetes copies it to the pod status,
+              # so the cause can be read without log access.
+              terminationMessagePolicy: FallbackToLogsOnError
               args:
                 - --enabled
                 - --state-dir

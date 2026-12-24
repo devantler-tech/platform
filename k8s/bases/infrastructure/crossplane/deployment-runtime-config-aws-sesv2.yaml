@@ -5,6 +5,9 @@ kind: DeploymentRuntimeConfig
 metadata:
   name: provider-aws-sesv2
 spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-aws-sesv2
   deploymentTemplate:
     spec:
       selector: {}
@@ -60,12 +63,22 @@ spec:
               resources:
                 requests:
                   cpu: 10m
-                  memory: 128Mi
+                  memory: 256Mi
                 limits:
-                  memory: 512Mi
+                  memory: 1Gi
               volumeMounts:
                 - name: tmp
                   mountPath: /tmp
+                - name: aws-workload-identity
+                  mountPath: /var/run/secrets/sts.amazonaws.com
+                  readOnly: true
           volumes:
             - name: tmp
               emptyDir: {}
+            - name: aws-workload-identity
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: sts.amazonaws.com
+                      expirationSeconds: 600
+                      path: token

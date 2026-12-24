@@ -280,24 +280,27 @@ fi
 # Velero's backup location reads its credentials from OpenBao, so the rebuild
 # restores OpenBao first, then writes the current recovery bucket credential
 # into it again (the restored copy is the one from the snapshot's time), and
-# only then restores from Velero.
-if ! yq -o=json '[.jobs.rebuild.steps[].name]' "${root_dir}/.github/workflows/dr-rebuild.yaml" |
+# only then restores Stalwart and the remaining resources from Velero.
+if ! yq -o=json '.jobs.rebuild.steps' "${root_dir}/.github/workflows/dr-rebuild.yaml" |
   jq -e '
-    (indices("🔐 Restore OpenBao from the R2 snapshot mirror")) as $openbao |
-    (indices("🔑 Give the restored OpenBao the current snapshot bucket credential")) as $seed |
-    (indices("💾 Restore the newest completed full Velero backup")) as $velero |
-    (($openbao | length) == 1) and (($seed | length) == 1) and (($velero | length) == 1) and
-      ($openbao[0] < $seed[0]) and ($seed[0] < $velero[0])
+    (map(.name) | indices("🔐 Restore OpenBao from the R2 snapshot mirror")) as $openbao |
+    (map(.name) | indices("🔑 Give the restored OpenBao the current snapshot bucket credential")) as $seed |
+    (map(.id) | indices("restore_stalwart")) as $stalwart |
+    (map(.name) | indices("💾 Restore the newest completed full Velero backup")) as $velero |
+    all($openbao, $seed, $stalwart, $velero; length == 1) and
+      ($openbao[0] < $seed[0]) and ($seed[0] < $stalwart[0]) and ($stalwart[0] < $velero[0]) and
+      .[$stalwart[0]].run == "bash scripts/dr-restore-stalwart.sh restore"
   ' >/dev/null; then
-  fail 'the rebuild must restore OpenBao, then give it the current recovery bucket credential, then restore from Velero'
+  fail 'the rebuild must restore OpenBao and its current recovery bucket credential before either Velero restore step'
 fi
 # None of these steps may run when the one before it failed, or fail without
 # stopping the job.
 if ! yq -o=json '.jobs.rebuild.steps' "${root_dir}/.github/workflows/dr-rebuild.yaml" | jq -e '
     [.[] | select(.name == "🔐 Restore OpenBao from the R2 snapshot mirror" or
                   .name == "🔑 Give the restored OpenBao the current snapshot bucket credential" or
+                  .id == "restore_stalwart" or
                   .name == "💾 Restore the newest completed full Velero backup") |
-      [.if, has("continue-on-error")]] == [range(3) | ["${{ inputs.restore }}", false]]
+      [.if, has("continue-on-error")]] == [range(4) | ["${{ inputs.restore }}", false]]
   ' >/dev/null; then
   fail 'the rebuild restores OpenBao and Velero only while every earlier step succeeded'
 fi
@@ -414,12 +417,16 @@ if ! in_order "${rebuild_reseed}" \
     '  exit 1' 'fi')" ]]; then
   fail 'the rebuild must write the current recovery bucket credential into the restored OpenBao from a private directory, or stop'
 fi
-# The Velero restore first resyncs Velero's ExternalSecrets from the restored
-# vault and waits for them (a script with its own test), then for the location.
-if ! in_order "${rebuild_restore}" \
-  "bash scripts/resync-velero-external-secrets.sh \"velero-restore-\${GITHUB_RUN_ID}-\${GITHUB_RUN_ATTEMPT}\"" \
-  "kubectl -n velero wait backupstoragelocations.velero.io/default \\"; then
-  fail 'the Velero restore must resync its ExternalSecrets from the restored vault before it waits for the location'
+# The early Stalwart restore waits for Velero's ExternalSecrets to resync from
+# the restored vault before it waits for the backup location.
+rebuild_stalwart="$(cat "${root_dir}/scripts/dr-restore-stalwart.sh")" ||
+  fail 'the rebuild Stalwart restore script could not be read'
+# shellcheck disable=SC2016 # the lines are matched literally
+if ! in_order "${rebuild_stalwart}" \
+  'bash "$root/scripts/resync-velero-external-secrets.sh" "velero-restore-$dr_run"' \
+  'location=backupstoragelocations.velero.io/default' \
+  "dr_kube -n \"\$velero\" wait \"\$location\" --for=jsonpath='{.status.phase}'=Available --timeout=15m"; then
+  fail 'the Stalwart restore must resync Velero credentials from OpenBao before it waits for the backup location'
 fi
 
 rebuild_selector="${root_dir}/scripts/select-velero-rebuild-backups.jq"
@@ -461,10 +468,36 @@ if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaces += ["longhorn-benchm
   jq -e '. == {full: "full-1"}' >/dev/null; then
   fail 'rebuild must admit a qualifying full archive with its reviewed exclusions'
 fi
+# Velero cannot unpack an object whose name plus `.json` exceeds 255 bytes, and
+# one such object stops every restore from that backup. The nightly backup must
+# leave out exactly the scans that reach that length, and a rebuild must accept
+# those exclusions and no others.
+if ! yq -N -o=json -I0 '
+  select(.kind == "HelmRelease" and .metadata.namespace == "velero" and .metadata.name == "velero") |
+  .spec.values.schedules."daily-full".template.excludedNamespaceScopedResources
+' "${rendered_controllers}" | jq -e -s '. == [[
+  "workloadconfigurationscans.spdx.softwarecomposition.kubescape.io",
+  "workloadconfigurationscansummaries.spdx.softwarecomposition.kubescape.io"]]' >/dev/null; then
+  fail 'the nightly backup must leave out exactly the Kubescape scans whose names Velero cannot unpack'
+fi
+if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaceScopedResources += [
+    "workloadconfigurationscans.spdx.softwarecomposition.kubescape.io",
+    "workloadconfigurationscansummaries.spdx.softwarecomposition.kubescape.io"]' <<<"${rebuild_backups}" |
+  jq -e --arg cutoff "${rebuild_cutoff}" -f "${rebuild_selector}" |
+  jq -e '. == {full: "full-1"}' >/dev/null; then
+  fail 'rebuild must admit a full archive that leaves out the Kubescape scans'
+fi
+if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaceScopedResources += [
+    "vulnerabilitymanifests.spdx.softwarecomposition.kubescape.io"]' <<<"${rebuild_backups}" |
+  jq -e --arg cutoff "${rebuild_cutoff}" -f "${rebuild_selector}" |
+  jq -e '. == {full: null}' >/dev/null; then
+  fail 'rebuild must reject a full archive that leaves out any other resource'
+fi
 # Velero writes a namespace labelled velero.io/exclude-from-backup into the
 # backup's own exclusions, so a proof that ran overnight leaves its name there.
 if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaces += ["longhorn-benchmark",
     "actual-budget-recovery-1234567890123456789", "email-data-recovery-1234567",
+    "actual-budget-offsite-recovery-1234567890123456789",
     "email-data-recovery-12345678901234567890", "longhorn-benchmark-v1-1234567890123456789",
     "longhorn-benchmark-v2-1"]' <<<"${rebuild_backups}" |
   jq -e --arg cutoff "${rebuild_cutoff}" -f "${rebuild_selector}" |
@@ -479,6 +512,8 @@ fi
 for lookalike in actual-budget flux flux-system-1 email-data openbao longhorn-benchmark-v3-1 longhorn-benchmark-v1 \
   actual-budget-recovery actual-budget-recovery- actual-budget-recovery-0 actual-budget-recovery-1x \
   actual-budget-recovery-1-data x-actual-budget-recovery-1 actual-budget-recovery-12345678901234567890 \
+  actual-budget-offsite-recovery actual-budget-offsite-recovery-0 actual-budget-offsite-recovery-1-data \
+  actual-budget-offsite-recovery-12345678901234567890 \
   email-data-recovery-01 email-data-recovery-1 email-data-recovery-123456 \
   email-data-recovery-123456789012345678901 longhorn-benchmark-v2-12345678901234567890 \
   $'actual-budget-recovery-1\n' $'actual-budget-recovery-1\nopenbao' $'openbao\nactual-budget-recovery-1'; do
