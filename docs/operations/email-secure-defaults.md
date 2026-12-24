@@ -483,6 +483,11 @@ and confirmation `recover-agent-mail`. Supply the original `phase`, `run`,
 original dispatch is terminal, removes only the resources it owns, and checks
 that the same volume serves mail again before removing the recovery record.
 
+Do not re-run a failed run: a re-run stops at its first check and restores nothing.
+Dispatch `recover` instead, also after a cancelled or timed-out run. It works when
+`main` has moved on since the interrupted run. If it refuses, dispatch it again: a
+single failed read stops it, and every step can be repeated.
+
 ## Drift check
 
 `private-mail-bootstrap check --api-key --url http://<host>:8080` reads the serving

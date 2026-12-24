@@ -29,7 +29,11 @@ stage=workspace
   $(stat -f -c '%T' "$workspace" 2>/dev/null) == tmpfs ]] || refuse
 stage=checkout
 scripts="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || refuse
-"$scripts/verify-prod-recovery-source.sh" "$GITHUB_SHA" >/dev/null 2>&1 || refuse
+# Restoring mail must not depend on main standing still. GitHub started this run
+# from main, so the unchanged checkout of that revision is enough here.
+[[ -n "${GITHUB_WORKSPACE:-}" &&
+  $(git --no-replace-objects -C "$GITHUB_WORKSPACE" rev-parse --verify "HEAD^{commit}" 2>/dev/null) == "$GITHUB_SHA" ]] || refuse
+git --no-replace-objects -C "$GITHUB_WORKSPACE" diff --quiet --no-ext-diff HEAD 2>/dev/null || refuse
 private=$(mktemp -d "$workspace/recovery.XXXXXXXX") || refuse
 trap 'rm -r -- "$private"' EXIT
 
@@ -64,7 +68,7 @@ if [[ "$mode" == recover ]]; then
   jq -e --arg repo "$repository" --arg path "$workflow" --arg run "$run" --arg source "$revision" '
     (.id | tostring) == $run and .repository.full_name == $repo and .head_repository.full_name == $repo
     and .path == $path and .head_sha == $source and .head_branch == "main" and .event == "workflow_dispatch"
-    and .status == "completed" and .run_attempt == 1 and .actor.login == "devantler"
+    and .status == "completed" and .actor.login == "devantler"
     and .triggering_actor.login == "devantler"
   ' "$private/run.json" >/dev/null 2>&1 || refuse
 fi
@@ -102,7 +106,7 @@ delete_observed() {
     apiVersion:"v1",kind:"DeleteOptions",preconditions:{uid:$uid},propagationPolicy:"Foreground"
   }' >"$private/delete.json" || return 1
   "${kube[@]}" delete --raw "$path/$name" -f "$private/delete.json" >/dev/null 2>&1 || true
-  for ((attempt = 0; attempt < 20; attempt++)); do
+  for ((attempt = 0; attempt < 60; attempt++)); do
     read_optional "$kind" "$name" "$scope" "$private/delete-read.json" || return 1
     [[ -s "$private/delete-read.json" ]] || return 0
     current=$(jq -er .metadata.uid "$private/delete-read.json") || return 1

@@ -75,7 +75,7 @@ check_backup_window() {
     select(length == 1) | .[0] |
     select(.metadata.name == "velero-daily-full" and .spec.schedule == "17 2 * * *") |
     (.status.lastBackup | fromdateiso8601 | (. / 60 | floor) * 60) as $last |
-    ($last % 86400) == 8220 and $last <= $now and $last + 86400 > $now + 1800
+    ($last % 86400) == 8220 and $last <= $now and $last + 86400 > $now + 2700
   ' "$workspace/schedules.json" >/dev/null 2>&1
 }
 check_backup_window || refuse
@@ -83,10 +83,15 @@ check_backup_window || refuse
 forward=''
 cleanup_needed=false
 on_exit() {
-  local status=$?
+  local status=$? attempt
   trap - EXIT HUP INT TERM
   if [[ "$cleanup_needed" == true ]]; then
-    "$scripts/recover-agent-mail-maintenance.sh" cleanup "$workspace" || status=2
+    # One failed read must not leave mail paused. Every step can be repeated.
+    for attempt in 1 2 3; do
+      "$scripts/recover-agent-mail-maintenance.sh" cleanup "$workspace" && break
+      [[ "$attempt" == 3 ]] && status=2
+      sleep 10
+    done
   fi
   if [[ -n "$forward" ]]; then
     kill "$forward" 2>/dev/null || true

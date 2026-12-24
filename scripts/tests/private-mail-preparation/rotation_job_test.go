@@ -10,7 +10,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestAgentMailMaintenanceIncludesCustodyHelpers(t *testing.T) {
@@ -128,6 +130,7 @@ func TestAgentMailRotationJobUsesFencedProductionStore(t *testing.T) {
 					t.Fatal("expected the staging worker command")
 				}
 				checkFailedBootstrapDoesNotPublishReceipt(t, worker)
+				checkStagedWorkerStopsWhenItsJobIsDeleted(t, worker)
 			}
 		})
 	}
@@ -169,6 +172,60 @@ func TestAgentMailRotationJobUsesFencedProductionStore(t *testing.T) {
 	})
 }
 
+// A Job whose process ignores the stop signal outlives the time cleanup waits for it.
+func checkStagedWorkerStopsWhenItsJobIsDeleted(t *testing.T, worker string) {
+	t.Helper()
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "bootstrap")
+	fake := `#!/bin/bash
+set -eu
+for arg in "$@"; do
+  case "$arg" in
+    --agent-rotation-staging-dir=*) scratch=${arg#*=} ;;
+  esac
+done
+printf '%s\n' fixture >"$scratch/agent-rotation-receipt.age.json"
+printf '%s\n' AGENT_MAIL_ENROLLMENT=STAGED
+`
+	if err := os.WriteFile(binary, []byte(fake), 0700); err != nil {
+		t.Fatal(err)
+	}
+	rotationDir := filepath.Join(dir, "agent-rotation")
+	worker = strings.NewReplacer(
+		"/usr/local/bin/private-mail-bootstrap", `"$FIXTURE_BOOTSTRAP"`,
+		"/run/agent-rotation", `"$FIXTURE_ROTATION"`,
+	).Replace(worker)
+	cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", worker, "agent-mail-rotation", "stage")
+	cmd.Env = append(os.Environ(), "FIXTURE_BOOTSTRAP="+binary, "FIXTURE_ROTATION="+rotationDir)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	receipt := filepath.Join(rotationDir, "agent-rotation-receipt.age.json")
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if _, err := os.Stat(receipt); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the worker never published its receipt")
+		}
+	}
+	time.Sleep(500 * time.Millisecond)
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("a stopped worker must end cleanly: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatal("the worker ignored the stop signal")
+	}
+}
+
 func checkFailedBootstrapDoesNotPublishReceipt(t *testing.T, worker string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -192,7 +249,6 @@ exit 2
 	worker = strings.NewReplacer(
 		"/usr/local/bin/private-mail-bootstrap", `"$FIXTURE_BOOTSTRAP"`,
 		"/run/agent-rotation", `"$FIXTURE_ROTATION"`,
-		"exec /bin/sleep 120", "exit 0",
 	).Replace(worker)
 	cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", worker, "agent-mail-rotation", "stage")
 	cmd.Env = append(os.Environ(), "FIXTURE_BOOTSTRAP="+binary, "FIXTURE_ROTATION="+rotationDir)

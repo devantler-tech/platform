@@ -22,7 +22,15 @@ readonly owner_key=platform.devantler.tech/agent-mail-rotation-fence
 readonly flux_key=kustomize.toolkit.fluxcd.io/reconcile
 
 stage=checkout
-"$(dirname "${BASH_SOURCE[0]}")/verify-prod-recovery-source.sh" "$GITHUB_SHA" >/dev/null 2>&1 || refuse
+if [[ "$action" == render || "$action" == pause ]]; then
+  "$(dirname "${BASH_SOURCE[0]}")/verify-prod-recovery-source.sh" "$GITHUB_SHA" >/dev/null 2>&1 || refuse
+else
+  # Once mail is paused, a merge to main or a GitHub API error must not stop it
+  # from being restored. The unchanged checkout of this run is enough.
+  [[ -n "${GITHUB_WORKSPACE:-}" &&
+    $(git --no-replace-objects -C "$GITHUB_WORKSPACE" rev-parse --verify "HEAD^{commit}" 2>/dev/null) == "${GITHUB_SHA:-}" ]] || refuse
+  git --no-replace-objects -C "$GITHUB_WORKSPACE" diff --quiet --no-ext-diff HEAD 2>/dev/null || refuse
+fi
 stage=input
 [[ "$workspace" == /* && -d "$workspace" && ! -L "$workspace" &&
   $(stat -c '%a' "$workspace" 2>/dev/null) == 700 &&
@@ -130,13 +138,19 @@ read_live() {
   ' "$private/sts.json" >/dev/null 2>&1
 }
 
+# Reloader writes a pod template annotation when the TLS certificate renews, also
+# while mail is paused. Leave those annotations out of the digest.
+spec_digest() {
+  jq -cS ".spec | del(.replicas, .template.metadata.annotations)" "$private/sts.json" | sha256sum
+}
+
 read_owner() {
   jq -ce --arg owner "$owner_key" --arg flux "$flux_key" --slurpfile desired "$private/input.json" '
     select(.spec.replicas == 0 and .metadata.annotations[$flux] == "disabled") |
     .metadata.annotations[$owner] | fromjson | select(del(.specDigest) == $desired[0])
   ' "$private/sts.json" >"$private/held.json" 2>/dev/null || return 1
   local digest
-  digest=$(jq -cS '.spec | del(.replicas)' "$private/sts.json" | sha256sum) || return 1
+  digest=$(spec_digest) || return 1
   jq -e --arg digest "${digest%% *}" '.specDigest == $digest' "$private/held.json" >/dev/null 2>&1
 }
 
@@ -323,7 +337,7 @@ case "$action" in
       stage=pause
       read_live || refuse
       read_ready_mail || refuse
-      digest=$(jq -cS '.spec | del(.replicas)' "$private/sts.json" | sha256sum) || refuse
+      digest=$(spec_digest) || refuse
       jq -ce --arg owner "$owner_key" --arg flux "$flux_key" --arg digest "${digest%% *}" --slurpfile input "$private/input.json" '
         .metadata as $meta |
         [{op:"test",path:"/metadata/uid",value:$meta.uid},

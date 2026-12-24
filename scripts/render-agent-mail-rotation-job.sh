@@ -38,7 +38,11 @@ if [[ "$mode" == stage ]]; then
   rmdir "$scratch"
   # The protected collector receives ciphertext. The locked bootstrap already
   # checkpointed it on the mail volume before releasing the recovery server.
-  exec /bin/sleep 120
+  # Stop at once when the collector removes the Job.
+  trap "exit 0" TERM
+  /bin/sleep 120 &
+  wait "$!"
+  exit 0
 fi
 install -m 0600 /etc/private-mail/agent-rotation-retirement.json "$dir/agent-rotation-retirement.json"
 run_bootstrap "$@" --agent-rotation-retirement-dir="$dir"
