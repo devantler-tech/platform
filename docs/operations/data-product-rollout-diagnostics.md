@@ -1,48 +1,24 @@
-# Data Product rollout diagnostics
+# KHoist release and contract probe diagnostics
 
-The deployment verifier refuses incomplete observations and rollouts that do not
-settle within its shared deadline. A failed receipt reports `complete: false` and
-keeps the original `failure` classification. Diagnostics do not extend the
-deadline, grant a retry, or relax an acceptance check.
+KHoist releases itself. Flux follows its signed chart releases in the `khoist` stage,
+and nothing waits for that stage: a KHoist release that fails never blocks a platform deploy.
+Helm rolls a failed upgrade back to the last working release, and the platform's Flux
+alert reports it.
 
-One failed resource read is read once more inside the shared deadline, because it
-says nothing about the rollout. An accepted receipt counts these in `readRetries`,
-as it counts dropped or timed-out public requests in `publicRetries`. A second
-failure of the same read refuses with `read_incomplete`.
+To see which release runs, read the `data-product-controller` HelmRelease and the `khoist`
+Flux Kustomization through the authorized read-only path. To hold KHoist at one release, set
+`semver: "X.Y.Z"` in its
+[chart source](../../k8s/bases/infrastructure/controllers/khoist/oci-repository.yaml)
+in a reviewed pull request.
 
-The protected deployment submits one Testkube execution after both the rollout
-and its Flux test stage are ready. The deployment job and the recovery job each
-have their own execution identity within the same GitHub Actions run attempt.
-The Testkube HTTP step budgets 90 seconds
-for its checks and up to nine seconds per transfer. It retries a dropped
-connection, timeout, or 520 to 524 edge response once inside that budget.
+After each platform deploy, the deploy job runs the
+[production data product test](../../scripts/run-production-data-product-test.sh) once
+through Testkube, when the `khoist` and `apps-tests` stages are ready. Its result is one line
+in the job. A failure, or a test that could not start, is a warning on the run and names the
+Testkube execution that holds the logs. A KHoist release does not start this test. Run the
+`Testkube` workflow by hand to test one between platform deploys.
 
-For snapshot failures, `phase` identifies `initial_readiness` or
-`rollout_stability`. `role` names a fixed resource role or check group, and
-`reason` distinguishes:
-
-- `predicate_not_ready`: the last completed snapshot failed that role's check.
-- `read_incomplete`: a resource read or projection failed.
-- `observation_invalid`: the snapshot could not be evaluated reliably.
-- `deadline_exceeded`: the budget expired during a read without a retained
-  failed snapshot predicate.
-
-A deadline receipt can retain the last completed predicate while a later read
-is still in progress. It identifies an observed obstacle, not the initiating
-cause of an incident. `snapshot`, `workloads`, `backends`, `routes`, and
-`readiness` describe groups when no narrower completed result exists.
-
-Public-response failures use `phase: public_contract` and their fixed endpoint
-role and failure class. `publicStartedAfterSeconds` gives the seconds spent
-before the verifier requested Testkube. Use `testkubeExecution` to find the test
-logs and result artifact. The deployment refuses a changed rollout even when
-Testkube passes. Its `changed` field identifies which observations differed,
-using fixed role and field names.
-
-Read the receipt from the protected deployment job. Investigate the named check
-through the authorized read-only evidence path before attempting another
-deployment. A healthy observation made later cannot establish the failed run's
-cause.
+## Contract probe metrics
 
 The private contract probe exports completed results to Coroot. Its pod discovery
 annotations select the HTTP `/metrics` endpoint on port 8081. The collection rule
@@ -75,25 +51,6 @@ do not establish its root cause. Cancelled work publishes no new failure event.
 Missing series are an observation gap, not zero failures; a healthy latest sample
 does not clear earlier failures or establish long-term reliability.
 
-The standalone probe, like the other workloads, uses signed KHoist 9.0.5, from source
-`1f616fea9d63bcb0fac4ea6b27e20dbb80f4b85a`. Its command, readiness behavior,
-network boundaries and request limits remain unchanged. The deployment verifier binds the
-probe Deployment, current ReplicaSet and Pods to its exact checked-out image and
-resolves that image's runtime manifests independently. Controller runtime digests
-cannot satisfy the probe check, or vice versa. Rollback reads the rollback
-checkout's probe declaration and resolves its immutable image again.
-
-The services CI suite starts the declared image as a non-root user with no
-networking, a read-only filesystem and bounded resources. A local read-only
-client verifies startup, a completed isolated DNS failure, and two passive metric
-scrapes. A skipped or missing image test fails its receipt. This checks the
-published executable; live endpoint recovery and Coroot collection remain
-production acceptance.
-
-The offline regression suite exercises the actual verifier with controlled
-resource and transport responses, including invalid observations and private
-canaries:
-
-```bash
-bash scripts/tests/test-data-product-rollout.sh
-```
+The services CI suite starts the probe from the reviewed chart version as a non-root user
+with no networking, a read-only filesystem and bounded resources. It checks startup, one
+isolated DNS failure, and two metric scrapes. A skipped or missing image test fails.
