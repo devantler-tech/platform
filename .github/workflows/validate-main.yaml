@@ -116,9 +116,11 @@ jobs:
           retention-days: 7
 
   # Compiles the Go tests for the complete regression job in ci.yaml, which every production deploy
-  # waits for. It does not run them, so that no test result is stored.
+  # waits for. It does not run them, so it stores no result that
+  # the full suite could use. It only saves time, so its failure does not fail main.
   share-compiled-go-tests:
     name: ♻️ Share Compiled Go Tests
+    continue-on-error: true
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
