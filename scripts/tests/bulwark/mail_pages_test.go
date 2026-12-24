@@ -125,7 +125,7 @@ func TestAuthProxyForwardsOnlyTheMailServersPages(t *testing.T) {
 	_, dynamic, _ := authProxyConfig(t, production(t))
 	router := mapping(t, mapping(t, mapping(t, dynamic["http"])["routers"])["stalwart"])
 	rule, _ := router["rule"].(string)
-	if !reflect.DeepEqual(router, map[string]any{"rule": rule, "entryPoints": []any{"web"}, "service": "private-mail"}) {
+	if !reflect.DeepEqual(router, map[string]any{"rule": rule, "entryPoints": []any{"web", "mail"}, "service": "private-mail"}) {
 		t.Fatalf("the router must only match and forward, got %v", router)
 	}
 	// Traefik reads a rule as a Go expression, and its pattern as a Go one.

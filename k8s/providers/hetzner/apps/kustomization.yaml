@@ -11,6 +11,7 @@ resources:
   - customer-identity/
   # Actual Budget on Longhorn V2 (#5809).
   - actual-budget/persistent-volume-claim-data-v2.yaml
+  - actual-budget/oidc/
   # OpenBao configuration as Crossplane managed resources (platform#7304),
   # reconciled by upbound-provider-vault, whose CRDs the infrastructure layer
   # installs. Prod-only, like the provider.

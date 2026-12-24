@@ -328,9 +328,9 @@ func podDeclaredMemoryRequest(pod object) (float64, error) {
 	var total, sidecars, peakInit kresource.Quantity
 	maximum := func(a, b kresource.Quantity) kresource.Quantity {
 		if a.Cmp(b) < 0 {
-			return b.DeepCopy()
+			return b
 		}
-		return a.DeepCopy()
+		return a
 	}
 	if request := text(pod, "spec", "resources", "requests", "memory"); request != "" {
 		var err error
@@ -358,7 +358,7 @@ func podDeclaredMemoryRequest(pod object) (float64, error) {
 				peakInit = maximum(peakInit, sidecars)
 				continue
 			}
-			candidate := sidecars.DeepCopy()
+			candidate := sidecars
 			candidate.Add(request)
 			peakInit = maximum(peakInit, candidate)
 		}
