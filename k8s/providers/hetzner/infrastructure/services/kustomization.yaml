@@ -29,5 +29,3 @@ patches:
       - op: add
         path: /spec/template/spec/initContainers/0/args/-
         value: --bookkeeper-sandbox-enrollment-dir=/var/lib/stalwart/bookkeeper-sandbox-enrollment
-components:
-  - ../../../../bases/components/annotations-transformers

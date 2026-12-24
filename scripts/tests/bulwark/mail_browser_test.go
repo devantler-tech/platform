@@ -2,6 +2,7 @@ package bulwark_test
 
 import (
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -110,4 +111,71 @@ func TestMailBrowserClientStaysOffUntilItsCredentialArrives(t *testing.T) {
 		return
 	}
 	t.Fatal("Dex must register the mail browser client")
+}
+
+// Dex decides who may open a mailbox by the connector that signed them in, and
+// refuses to start when a mail client's connector or callback is wrong.
+func TestDexKeepsMailAndPlatformClientsOnTheirOwnConnector(t *testing.T) {
+	release := mapping(t, objectIn(t, production(t), "HelmRelease", "dex", "dex")["spec"])
+	config := mapping(t, mapping(t, release["values"])["config"])
+	administration := mapping(t, mapping(t, config["oauth2"])["mailAdministration"])
+	if administration["connectorID"] != "github-mail" {
+		t.Fatal("mail administrators must sign in through the mail connector")
+	}
+	wantConnector := map[string]string{
+		"public-client": "github", "kubectl": "github",
+		"company-mail-browser": "github-mail", "company-mail-admin": "github-mail", "company-mail-webmail": "github-mail",
+	}
+	const mail, stalwart = `^https://mail\.[^/:]+`, `^https://stalwart\.[^/:]+`
+	callbacks := map[string][]*regexp.Regexp{
+		"company-mail-browser": {
+			regexp.MustCompile(mail + `/oauth2/callback$`), regexp.MustCompile(mail + `:443/oauth2/callback$`),
+			regexp.MustCompile(stalwart + `/oauth2/callback$`), regexp.MustCompile(stalwart + `:443/oauth2/callback$`),
+		},
+		"company-mail-admin": {
+			regexp.MustCompile(stalwart + `/admin/oauth/callback$`), regexp.MustCompile(stalwart + `/account/oauth/callback$`),
+		},
+		"company-mail-webmail": {regexp.MustCompile(mail + `/[a-z]{2}(-[A-Z]{2})?/auth/callback$`)},
+	}
+	clients, ok := config["staticClients"].([]any)
+	if !ok {
+		t.Fatal("Dex must declare its static clients")
+	}
+	for _, entry := range clients {
+		client := mapping(t, entry)
+		id, _ := client["id"].(string)
+		connector, known := wantConnector[id]
+		if !known {
+			t.Errorf("client %q has no reviewed connector", id)
+			continue
+		}
+		delete(wantConnector, id)
+		if !reflect.DeepEqual(client["allowedConnectors"], []any{connector}) {
+			t.Errorf("client %q must use only the %s connector, got %v", id, connector, client["allowedConnectors"])
+		}
+		allowed, mailClient := callbacks[id]
+		if !mailClient {
+			continue
+		}
+		if client["trustedPeers"] != nil {
+			t.Errorf("mail client %q must not trust another client's tokens", id)
+		}
+		uris, _ := client["redirectURIs"].([]any)
+		used := map[*regexp.Regexp]bool{}
+		for _, uri := range uris {
+			address, _ := uri.(string)
+			i := slices.IndexFunc(allowed, func(r *regexp.Regexp) bool { return r.MatchString(address) })
+			if i < 0 {
+				t.Errorf("client %q has the unexpected callback %q", id, address)
+				continue
+			}
+			used[allowed[i]] = true
+		}
+		if len(used) != len(allowed) {
+			t.Errorf("client %q is missing a callback, got %v", id, uris)
+		}
+	}
+	if len(wantConnector) != 0 {
+		t.Errorf("Dex does not register %v", wantConnector)
+	}
 }
