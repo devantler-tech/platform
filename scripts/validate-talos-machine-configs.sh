@@ -34,6 +34,15 @@ ksail --config ksail.prod.yaml --experimental cluster render "$out/prod" --endpo
 for role in controlplane worker; do
   reject_unexpanded "$out/prod/$role.yaml"
   talosctl validate -c "$out/prod/$role.yaml" -m cloud >/dev/null
+  # Talos accepts a kubelet without these, so a patch that removes the generated document would
+  # quietly drop them. The document form always refuses static pod files.
+  yq -e -N 'select(.kind == "KubeletConfig" or (.machine.kubelet | has("image"))) |
+    (.defaultRuntimeSeccompProfileEnabled == true) or
+    (.machine.kubelet.defaultRuntimeSeccompProfileEnabled == true and .machine.kubelet.disableManifestsDirectory == true)' \
+    "$out/prod/$role.yaml" >/dev/null || {
+    printf '::error::Production %s: the kubelet lost its default seccomp profile or accepts static pod files\n' "$role" >&2
+    exit 1
+  }
   printf 'Production %s: rendered and validated\n' "$role"
 done
 

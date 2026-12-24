@@ -1,0 +1,5 @@
+---
+# Cilium replaces kube-proxy, so the document Talos generates for it is removed.
+apiVersion: v1alpha1
+kind: KubeProxyConfig
+$patch: delete

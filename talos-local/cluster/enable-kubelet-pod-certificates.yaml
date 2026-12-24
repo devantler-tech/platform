@@ -1,0 +1,10 @@
+# The same gates as talos-local/control-planes/enable-pod-certificates.yaml,
+# which explains them.
+---
+apiVersion: v1alpha1
+kind: KubeletConfig
+config:
+  featureGates:
+    ClusterTrustBundle: true
+    ClusterTrustBundleProjection: true
+    PodCertificateRequest: true

@@ -1,0 +1,41 @@
+---
+# Terminated-pod garbage collection (kube-controller-manager PodGC).
+#
+# Kubernetes only reaps terminated pods (phase Succeeded/Failed whose owner
+# still exists) when their cluster-wide count exceeds --terminated-pod-gc-threshold.
+# The upstream default is 12500, so node-shutdown / eviction / OOM tombstones —
+# e.g. the "Completed" cert-manager pods left behind by Talos node reboots during
+# `ksail cluster update` upgrades — accumulate almost indefinitely.
+#
+# Job/CronJob pods are NOT what this controls: those are bounded by each Job's
+# spec.ttlSecondsAfterFinished and each CronJob's successful/failedJobsHistoryLimit
+# (set per-workload across k8s/). This is the catch-all for everything else.
+#
+# 100 is sized for this cluster (3 control planes + 3 static workers + up to 4
+# autoscaler workers = max 10 nodes). It leaves enough headroom that a rolling
+# Talos upgrade — which briefly produces a tombstone per evicted pod on every
+# rebooting node — does not blow past the threshold and start reaping
+# still-useful recent Failed pods mid-roll, while keeping steady-state tombstone
+# clutter low. PodGC deletes oldest-first, so recent failures stay inspectable.
+#
+# Reference: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-garbage-collection
+apiVersion: v1alpha1
+kind: KubeControllerManagerConfig
+extraArgs:
+  # Talos generates the static-pod health probe with host `localhost`, which
+  # resolves to ::1 first on these nodes. Binding only to the Talos default
+  # 127.0.0.1 makes every healthy probe record a failed IPv6 attempt before
+  # its successful IPv4 fallback. Bind to IPv6 loopback instead: the first
+  # attempt succeeds while the endpoint remains loopback-only.
+  bind-address: "::1"
+  # Keep the upstream default explicit so Talos refreshes every static
+  # kube-controller-manager pod after retired CRDs are removed. Kubernetes'
+  # metadata informer factory cannot stop an individual deleted-resource
+  # reflector, so discovery refresh alone leaves it retrying 404s until the
+  # process restarts. This is a one-time declarative refresh trigger and
+  # preserves the required garbage collector.
+  # This CLI-only logging flag is false by default; spelling that no-op
+  # default explicitly changes the static-pod manifest without colliding
+  # with the component-config fields Talos already owns.
+  log-text-split-stream: "false"
+  terminated-pod-gc-threshold: "100"

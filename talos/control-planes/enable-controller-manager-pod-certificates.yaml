@@ -1,0 +1,6 @@
+# The same gates as talos/cluster/enable-pod-certificates.yaml, which explains them.
+---
+apiVersion: v1alpha1
+kind: KubeControllerManagerConfig
+extraArgs:
+  feature-gates: ClusterTrustBundle=true,ClusterTrustBundleProjection=true,PodCertificateRequest=true

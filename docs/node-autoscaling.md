@@ -213,7 +213,7 @@ strategies:
 - **Consolidation** — `HighNodeUtilization` drains nearly-empty nodes
   (< 15% requested CPU **and** memory) toward the rest of the cluster so the
   autoscaler can delete them. kube-scheduler scores nodes with `MostAllocated`
-  (`talos/cluster/pack-pods-onto-busy-nodes.yaml`), so evicted pods are more
+  (`talos/control-planes/pack-pods-onto-busy-nodes.yaml`), so evicted pods are more
   likely to land on a busier node that still fits than back on an empty-ish
   one. On a cx43, the DaemonSets plus Longhorn's per-node instance manager
   already request about 19% CPU and 21% memory (measured 2026-09-24), so a cx43

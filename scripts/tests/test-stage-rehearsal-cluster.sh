@@ -31,7 +31,7 @@ yq -o=json "$upgrade/ksail.yaml" | jq -e --arg dir "$upgrade" --arg name "$STAGE
 ' >/dev/null
 test "$(yq -r '.spec.provider.hetzner.networkCidr' "$fresh/ksail.yaml")" = 10.71.0.0/16
 test "$(yq -r '.resources | length' "$upgrade/k8s/kustomization.yaml")" = 0
-for name in enable-longhorn-v2 label-nodes mount-longhorn-data reserve-ephemeral-space reserve-longhorn-data; do
+for name in drop-generated-kubelet-document enable-longhorn-v2 label-nodes mount-longhorn-data reserve-ephemeral-space reserve-longhorn-data restore-kubelet-defaults; do
   cmp "talos/workers/$name.yaml" "$upgrade/talos/workers/$name.yaml"
 done
 

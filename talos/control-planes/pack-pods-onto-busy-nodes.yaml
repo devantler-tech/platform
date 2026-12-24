@@ -19,24 +19,23 @@
 # topology-spread and RemoveDuplicates strategies repair clumping.
 #
 # Talos merges this over its generated KubeSchedulerConfiguration, so the
-# connection settings Talos writes are kept. cluster.* config only takes effect
-# on control-plane nodes, where kube-scheduler runs.
+# connection settings Talos writes are kept.
 #
 # Reference: https://kubernetes.io/docs/concepts/scheduling-eviction/resource-bin-packing/
-cluster:
-  scheduler:
-    config:
-      apiVersion: kubescheduler.config.k8s.io/v1
-      kind: KubeSchedulerConfiguration
-      profiles:
-        - schedulerName: default-scheduler
-          pluginConfig:
-            - name: NodeResourcesFit
-              args:
-                scoringStrategy:
-                  type: MostAllocated
-                  resources:
-                    - name: cpu
-                      weight: 1
-                    - name: memory
-                      weight: 1
+apiVersion: v1alpha1
+kind: KubeSchedulerConfig
+config:
+  apiVersion: kubescheduler.config.k8s.io/v1
+  kind: KubeSchedulerConfiguration
+  profiles:
+    - schedulerName: default-scheduler
+      pluginConfig:
+        - name: NodeResourcesFit
+          args:
+            scoringStrategy:
+              type: MostAllocated
+              resources:
+                - name: cpu
+                  weight: 1
+                - name: memory
+                  weight: 1

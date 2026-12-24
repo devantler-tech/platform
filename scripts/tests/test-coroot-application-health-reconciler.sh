@@ -9,7 +9,8 @@ readonly root_dir
 readonly manifest="${root_dir}/k8s/providers/hetzner/infrastructure/coroot/cron-job-application-health-reconciler.yaml"
 readonly kustomization="${root_dir}/k8s/providers/hetzner/infrastructure/kustomization.yaml"
 readonly coroot_kustomization="${root_dir}/k8s/providers/hetzner/infrastructure/coroot/kustomization.yaml"
-readonly talos_patch="${root_dir}/talos/cluster/gc-terminated-pods-sooner.yaml"
+readonly controller_manager_patch="${root_dir}/talos/control-planes/gc-terminated-pods-sooner.yaml"
+readonly scheduler_patch="${root_dir}/talos/control-planes/bind-scheduler-to-ipv6-loopback.yaml"
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
 
 fail() {
@@ -169,17 +170,17 @@ pass 'the Talos runtime OOM policy is exact and finite'
   fail 'the exact Longhorn engine image must allow only one probe-child OOM'
 pass 'the Longhorn engine-image OOM policy is exact and finite'
 
-yq eval -e '.cluster.controllerManager.extraArgs."log-text-split-stream" == "false"' \
-  "${talos_patch}" >/dev/null ||
+yq eval -e '.kind == "KubeControllerManagerConfig" and .extraArgs."log-text-split-stream" == "false"' \
+  "${controller_manager_patch}" >/dev/null ||
   fail 'the controller-manager patch must retain GC and force a static-pod refresh'
-yq eval -e '.cluster.controllerManager.extraArgs."terminated-pod-gc-threshold" == "100"' \
-  "${talos_patch}" >/dev/null ||
+yq eval -e '.kind == "KubeControllerManagerConfig" and .extraArgs."terminated-pod-gc-threshold" == "100"' \
+  "${controller_manager_patch}" >/dev/null ||
   fail 'the controller-manager refresh must preserve the tuned PodGC threshold'
-yq eval -e '.cluster.controllerManager.extraArgs."bind-address" == "::1"' \
-  "${talos_patch}" >/dev/null ||
+yq eval -e '.kind == "KubeControllerManagerConfig" and .extraArgs."bind-address" == "::1"' \
+  "${controller_manager_patch}" >/dev/null ||
   fail 'the controller-manager health endpoint must match the IPv6-first localhost probe'
-yq eval -e '.cluster.scheduler.extraArgs."bind-address" == "::1"' \
-  "${talos_patch}" >/dev/null ||
+yq eval -e '.kind == "KubeSchedulerConfig" and .extraArgs."bind-address" == "::1"' \
+  "${scheduler_patch}" >/dev/null ||
   fail 'the scheduler health endpoint must match the IPv6-first localhost probe'
 pass 'control-plane probe targets match loopback-only component listeners'
 

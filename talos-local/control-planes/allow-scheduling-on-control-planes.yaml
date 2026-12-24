@@ -1,0 +1,7 @@
+---
+# Talos 1.14 generates the NoSchedule taint for control planes. Removing it lets
+# the small local cluster schedule pods there.
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+taints:
+  $patch: delete

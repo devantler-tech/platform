@@ -1,0 +1,6 @@
+---
+# Cilium replaces kube-proxy. Talos 1.14 generates this document for control
+# planes, and leaving it out is how kube-proxy stays off.
+apiVersion: v1alpha1
+kind: KubeProxyConfig
+$patch: delete
