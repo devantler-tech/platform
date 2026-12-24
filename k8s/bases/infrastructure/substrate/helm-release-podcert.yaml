@@ -22,6 +22,21 @@ spec:
   # The defaults already name the Substrate API server's namespace and service
   # account as the only PostgreSQL client-certificate requester; this install
   # uses password logins, so nothing requests one.
+  postRenderers:
+    - kustomize:
+        patches:
+          # One copy, as upstream installs it. A short gap during a node drain only delays the
+          # next certificate.
+          - target:
+              kind: Deployment
+              name: podcertificate-controller
+            patch: |
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: podcertificate-controller
+                labels:
+                  platform.devantler.tech/replica-floor: exempt
   values:
     resources:
       requests:
