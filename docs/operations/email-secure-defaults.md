@@ -543,7 +543,29 @@ encrypted Secret; after a name changes, run
 provider reads the relay's user name from the `private-mail-relay` Secret, as the
 setup does. Only the relay's password is left out, because the server hides it. A
 `Setting` does not notice an entry the setup does not declare, such as another
-listener. To run the check now, and follow it to its one line:
+listener.
+
+Before the `Setting`s can change the server, the provider needs a key of its own.
+An administrator creates it once, by hand, because the server has no other way to
+hand out a first key:
+
+1. In the mail server's web interface, create an API key with the description
+   `temporary`, permissions `Inherit` and an expiry today, and copy it.
+2. Run `scripts/create-mail-settings-key.sh` on a Mac. It takes the temporary key from
+   the clipboard, puts the new key there and deletes the temporary one.
+3. In OpenBao, add the new key to `infrastructure/email/drift-check` as
+   `settings-key`. Keep the other property, which the hourly check uses.
+
+To replace the key, delete `Crossplane mail settings` in the web interface first. If
+the script is interrupted, delete both `temporary` and `Crossplane mail settings` there
+and start again. If it stops by itself, it says what to do.
+
+That key reads and changes every kind of setting that Git describes, also entries
+Git does not name, such as another domain. It deletes nothing and changes no account: the server lets a key change an account only if the key holds
+all of that account's permissions itself, a mailbox's included. A test keeps
+`scripts/create-mail-settings-key.permissions.json` equal to what the `Setting`s need.
+
+To run the check now, and follow it to its one line:
 
 ```sh
 job="private-mail-drift-check-$(date +%s)"
