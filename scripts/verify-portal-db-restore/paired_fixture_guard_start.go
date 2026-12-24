@@ -25,13 +25,24 @@ func (k client) startPairedFixtureGuard(run string, input pairedFixtureIdentityI
 		return pairedFixtureGuardStart{}, err
 	}
 	namespace := pairedRestoreNamespace + run
-	heldWithoutGuard := func() bool {
+	heldWithoutGuard := func() error {
 		pods, err := k.fixtureWorkloadPods(run, namespace, pairedGuardWorkload.component)
-		return err == nil && len(pods) == 0 && k.matchesPairedRestoreBinding(binding) &&
-			k.matchesFixtureGuardRoute(binding, identity.Guard) && k.matchesFixtureGuardTransport(binding, identity.Transport)
+		if err != nil || len(pods) != 0 {
+			return refuseObject("guard-pods", err)
+		}
+		if err := k.checkPairedRestoreBinding(binding); err != nil {
+			return err
+		}
+		if err := k.checkFixtureGuardRoute(binding, identity.Guard); err != nil {
+			return err
+		}
+		return k.checkFixtureGuardTransport(binding, identity.Transport)
 	}
-	if !heldWithoutGuard() || !k.matchesFixtureIdentity(identity) {
-		return pairedFixtureGuardStart{}, refusal{"fixture-guard-provider-binding"}
+	if err := heldWithoutGuard(); err != nil {
+		return pairedFixtureGuardStart{}, refusal{"fixture-guard-provider-binding"}.because(err)
+	}
+	if err := k.checkFixtureIdentity(identity); err != nil {
+		return pairedFixtureGuardStart{}, refusal{"fixture-guard-provider-binding"}.because(err)
 	}
 	readerUID, err := k.installHeldFixtureSecret(binding, pairedGuardWorkload, secret)
 	if err != nil {
@@ -40,27 +51,33 @@ func (k client) startPairedFixtureGuard(run string, input pairedFixtureIdentityI
 	policies := pairedFixtureGuardPolicies(run, namespace)
 	var policyUIDs [3]string
 	for index, policy := range policies {
-		if !heldWithoutGuard() {
-			return pairedFixtureGuardStart{}, refusal{"fixture-guard-policy-hold"}
+		if err := heldWithoutGuard(); err != nil {
+			return pairedFixtureGuardStart{}, refusal{"fixture-guard-policy-hold"}.because(err)
 		}
 		policyUIDs[index], err = k.installHeldFixturePolicy(binding, pairedGuardWorkload, policy)
 		if err != nil {
 			return pairedFixtureGuardStart{}, err
 		}
 	}
-	readyInputs := func() bool {
-		if !k.matchesFixtureIdentity(identity) || !k.matchHeldFixtureSecret(binding, secret, readerUID) {
-			return false
+	readyInputs := func() error {
+		if err := k.checkFixtureIdentity(identity); err != nil {
+			return err
+		}
+		if !k.matchHeldFixtureSecret(binding, secret, readerUID) {
+			return refusal{"guard-reader-secret"}
 		}
 		for index, policy := range policies {
 			if !k.matchHeldFixturePolicy(binding, policy, policyUIDs[index]) {
-				return false
+				return refusal{"guard-policy"}
 			}
 		}
-		return k.matchesPairedRestoreBinding(binding)
+		return k.checkPairedRestoreBinding(binding)
 	}
-	if !heldWithoutGuard() || !readyInputs() {
-		return pairedFixtureGuardStart{}, refusal{"fixture-guard-before-start"}
+	if err := heldWithoutGuard(); err != nil {
+		return pairedFixtureGuardStart{}, refusal{"fixture-guard-before-start"}.because(err)
+	}
+	if err := readyInputs(); err != nil {
+		return pairedFixtureGuardStart{}, refusal{"fixture-guard-before-start"}.because(err)
 	}
 	expected := pairedFixtureGuardDeployment(run, namespace, image)
 	deployment, err := k.create(expected)
@@ -73,7 +90,13 @@ func (k client) startPairedFixtureGuard(run string, input pairedFixtureIdentityI
 	}
 	spec, _ := value(deployment, "spec", "template", "spec").(object)
 	podUID, err := k.verifyHeldFixturePod(binding, pairedGuardWorkload, revision, spec)
-	if err != nil || !readyInputs() || !distinctPairedResourceUIDs(binding.NamespaceUID, binding.Policy.UID,
+	if err != nil {
+		return pairedFixtureGuardStart{}, refusal{"fixture-guard-ready-binding"}.because(err)
+	}
+	if err := readyInputs(); err != nil {
+		return pairedFixtureGuardStart{}, refusal{"fixture-guard-ready-binding"}.because(err)
+	}
+	if !distinctPairedResourceUIDs(binding.NamespaceUID, binding.Policy.UID,
 		binding.IdentityService.UID, binding.PortalService.UID, identity.Deployment.UID, identity.PodUID, identity.Guard.Service.UID,
 		identity.Transport.ServingUID, identity.Transport.TrustUID, identity.Policies[0], identity.Policies[1],
 		readerUID, policyUIDs[0], policyUIDs[1], policyUIDs[2], revision.UID, podUID) {
