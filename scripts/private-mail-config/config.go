@@ -110,6 +110,9 @@ func validRelayPassword(password string) bool {
 // region must change together.
 const relayHost = "email-smtp.eu-central-1.amazonaws.com"
 
+// relayPasswordPath is the serving container's file with the relay's password.
+const relayPasswordPath = "/etc/private-mail-relay/password"
+
 // render builds staged settings and account changes from validated private inputs.
 func render(v inputs) ([]byte, error) {
 	profile, err := schemaFor(v.RuntimeVersion)
@@ -493,9 +496,10 @@ func render(v inputs) ([]byte, error) {
 		upsert("MtaRoute", []string{"name"}, map[string]any{"ses": map[string]any{
 			"@type": "Relay", "name": "ses", profile.relayHostField: relayHost, "port": 587, "protocol": "smtp",
 			"implicitTls": false, "allowInvalidCerts": false, "authUsername": v.relayUsername,
-			// A stored value, never a file path: the server silently drops AUTH
-			// when a secret file is missing or empty.
-			"authSecret": map[string]any{"@type": "Value", "secret": v.relayPassword},
+			// The server sends without AUTH when the file is missing, so its pod
+			// requires the Secret. The setup refuses a malformed password before
+			// the server starts.
+			"authSecret": map[string]any{"@type": "File", "filePath": relayPasswordPath},
 		}}),
 		update("MtaOutboundStrategy", map[string]any{
 			"route": map[string]any{"match": map[string]any{"0": map[string]any{"if": "is_local_domain(rcpt_domain)", "then": "'local'"}}, "else": "'ses'"},
