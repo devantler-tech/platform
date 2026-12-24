@@ -297,7 +297,8 @@ When the grant guard or the sign-in broker is refused, the last part of the phas
 names the check that stopped it, such as `identity-service-changed`. A name that
 ends in `-read` means that object could not be read, which says nothing about the
 object itself. A name that ends in `-changed` means it was read, but is no longer
-the object the earlier step recorded.
+the object the earlier step recorded. A name with neither ending, such as
+`identity-policy`, can mean either.
 
 An authorized operator or agent can run
 `bash scripts/dispatch-portal-removal-rehearsal.sh --run <request-id> <release-version> <release-source>`.
