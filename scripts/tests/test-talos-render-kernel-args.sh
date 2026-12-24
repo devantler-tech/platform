@@ -62,11 +62,11 @@ check_install() {
   local file=$1 image=$2 rendered
   [[ -s $file ]] || return 1
   rendered=$(yq 'select(.kind == "UnattendedInstallConfig") | .installer.image' "$file")
-  [[ $rendered == *"$image" ]] &&
-    [[ $(yq 'select(.version == "v1alpha1") | .machine | has("install")' "$file") == false ]] || {
+  if [[ $rendered != *"$image" ||
+    $(yq 'select(.version == "v1alpha1") | .machine | has("install")' "$file") != false ]]; then
     printf 'FAIL: %s installs %s, expected %s\n' "$(basename "$file")" "${rendered:-nothing}" "$image"
     return 1
-  }
+  fi
 }
 
 talos_version=$(yq '.spec.cluster.talos.version' "$root/ksail.prod.yaml")
