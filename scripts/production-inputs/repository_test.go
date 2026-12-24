@@ -507,7 +507,7 @@ func checkReachableInputList(t *testing.T, root string, traced, missing []string
 		"scripts/tests/production-authorization-rules.yaml",
 		"schemas/kubescape.io/rules_v1.json",
 		// A directory a configuration names by a single word.
-		"talos-local/control-planes/enable-dex-oidc.yaml",
+		"talos-local/cluster/enable-dex-oidc.yaml",
 		"ksail.prod.yaml",
 		"go.mod",
 		listPath,

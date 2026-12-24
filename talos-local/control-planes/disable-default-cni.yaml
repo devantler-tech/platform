@@ -1,5 +1,0 @@
----
-# Cilium is the CNI, so the Flannel document Talos generates is removed.
-apiVersion: v1alpha1
-kind: KubeFlannelCNIConfig
-$patch: delete

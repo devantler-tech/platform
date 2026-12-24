@@ -123,6 +123,6 @@ subdomains such as `budget.platform.lan` or `whoami.platform.lan`.
 
 ### CNI Configuration
 
-- The Talos cluster starts with its default CNI disabled (via `talos-local/control-planes/disable-default-cni.yaml`).
+- The Talos cluster starts with its default CNI disabled (via `talos-local/cluster/disable-default-cni-and-kube-proxy.yaml`).
 - Nodes stay `NotReady` until Cilium is installed by KSail.
 - This is expected — KSail handles CNI installation automatically.

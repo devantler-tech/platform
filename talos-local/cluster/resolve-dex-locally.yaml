@@ -1,8 +1,0 @@
----
-# Lets the API server reach Dex through Cilium Envoy on the host network
-# (see talos-local/control-planes/enable-dex-oidc.yaml).
-apiVersion: v1alpha1
-kind: StaticHostConfig
-name: 127.0.0.1
-hostnames:
-  - dex.platform.lan

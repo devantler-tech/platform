@@ -9,11 +9,23 @@
 # No other patch sets these flags, and KSail adds its own API server
 # feature-gates only for Calico clusters. Talos merges extraArgs key by key, so
 # a second `feature-gates` value in another patch would replace this one:
-# extend this file instead. The controller manager, the scheduler and the kubelet
-# get the same gates in their own documents.
+# extend this file instead.
 ---
-apiVersion: v1alpha1
-kind: KubeAPIServerConfig
-extraArgs:
-  feature-gates: ClusterTrustBundle=true,ClusterTrustBundleProjection=true,PodCertificateRequest=true
-  runtime-config: certificates.k8s.io/v1beta1=true
+cluster:
+  apiServer:
+    extraArgs:
+      feature-gates: ClusterTrustBundle=true,ClusterTrustBundleProjection=true,PodCertificateRequest=true
+      runtime-config: certificates.k8s.io/v1beta1=true
+  controllerManager:
+    extraArgs:
+      feature-gates: ClusterTrustBundle=true,ClusterTrustBundleProjection=true,PodCertificateRequest=true
+  scheduler:
+    extraArgs:
+      feature-gates: ClusterTrustBundle=true,ClusterTrustBundleProjection=true,PodCertificateRequest=true
+machine:
+  kubelet:
+    extraConfig:
+      featureGates:
+        ClusterTrustBundle: true
+        ClusterTrustBundleProjection: true
+        PodCertificateRequest: true

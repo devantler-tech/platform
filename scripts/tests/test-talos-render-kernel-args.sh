@@ -40,14 +40,8 @@ proof_schematic=$(
   yq -I4 '.customization.extraKernelArgs += ["schematic-proof=unchanged"]' "$root/talos/factory-schematic.yaml" |
     sha256sum | cut -d' ' -f1
 )
-# The local overlay has no schematic, so its patches must arrive as they are written.
-local_image=registry.example/schematic-proof:unchanged
-cat >"$work/base/talos-local/cluster/zz-fold-proof.yaml" <<YAML
-apiVersion: v1alpha1
-kind: UnattendedInstallConfig
-installer:
-  image: $local_image
-YAML
+# The local cluster has no schematic and keeps the settings as they are written.
+cp "$work/base/talos/cluster/zz-fold-proof.yaml" "$work/base/talos-local/cluster/zz-fold-proof.yaml"
 
 validate_fixture() {
   local fixture=$1
@@ -56,7 +50,7 @@ validate_fixture() {
   (cd "$fixture" && bash "$root/scripts/validate-talos-machine-configs.sh") >"$fixture/result.log" 2>&1
 }
 
-# check_install <file> <image, or the end of its name>: the installer document names it, and no
+# check_install <file> <end of the image name>: the installer document names it, and no
 # legacy installer settings are left beside it.
 check_install() {
   local file=$1 image=$2 rendered
@@ -67,6 +61,13 @@ check_install() {
     printf 'FAIL: %s installs %s, expected %s\n' "$(basename "$file")" "${rendered:-nothing}" "$image"
     return 1
   fi
+}
+
+# check_local <file>: the kernel arguments are still in the settings themselves.
+check_local() {
+  [[ $(yq 'select(.version == "v1alpha1") | .machine.install.grubUseUKICmdline' "$1") == false ]] &&
+    yq -e 'select(.version == "v1alpha1") | .machine.install.extraKernelArgs |
+      contains(["schematic-proof=unchanged"])' "$1" >/dev/null
 }
 
 talos_version=$(yq '.spec.cluster.talos.version' "$root/ksail.prod.yaml")
@@ -85,7 +86,7 @@ for selection in default blank; do
     check_install "$OBSERVED/cloud-$role.yaml" "/$proof_schematic:$talos_version"
   done
   for role in control-planes workers; do
-    check_install "$OBSERVED/container-$role-patched.yaml" "$local_image"
+    check_local "$OBSERVED/container-$role-patched.yaml"
   done
   printf 'PASS: %s schematic carries the kernel arguments for both production roles and preserves both local roles\n' "$selection"
 done

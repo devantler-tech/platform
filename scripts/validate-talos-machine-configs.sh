@@ -55,7 +55,9 @@ fi
 
 variables=$(patch_variables talos-local)
 mkdir "$out/local"
-talosctl gen config ci-validate https://192.0.2.1:6443 --output-dir "$out/local" >/dev/null
+# ksail.yaml names no Talos version. KSail then writes the settings the way its default bootstrap
+# release (DefaultHetznerTalosVersion, 1.12) does, and newer Talos releases still accept that.
+talosctl gen config ci-validate https://192.0.2.1:6443 --talos-version v1.12 --output-dir "$out/local" >/dev/null
 
 for role in control-planes workers; do
   case "$role" in
