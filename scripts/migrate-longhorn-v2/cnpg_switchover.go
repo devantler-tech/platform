@@ -205,12 +205,12 @@ func promoteRecordedUmamiWriter(ctx context.Context, c client, source string, jo
 		return errors.New("the witnessed Umami members changed before promotion")
 	}
 	fresh.States = current.States
+	if err := verifyRecordedCNPGStreamingRecovery(ctx, c, fresh, database, witness.StreamingRecovery, disks); err != nil {
+		return err
+	}
 	targetStorage, err := readCNPGV2Standby(ctx, c, fresh, target, disks)
 	if err != nil || !reflect.DeepEqual(targetStorage, witness.Standbys[target]) {
 		return errors.New("the selected Umami writer's V2 storage changed before promotion")
-	}
-	if err := verifyRecordedCNPGStreamingRecovery(ctx, c, fresh, database, witness.StreamingRecovery, disks); err != nil {
-		return err
 	}
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
 		return err

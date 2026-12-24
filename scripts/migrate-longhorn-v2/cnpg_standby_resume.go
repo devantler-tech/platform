@@ -74,8 +74,7 @@ func readResumableCNPGStandby(ctx context.Context, c client, next umamiReplaceme
 		return umamiStandbyReplacementJournal{}, refused
 	}
 	run, err := readFinishedMigrationRun(ctx, c, prior.run, prior.source)
-	if err != nil || run.Attempt != 1 ||
-		(run.Conclusion != "failure" && run.Conclusion != "cancelled" && run.Conclusion != "timed_out") {
+	if err != nil || !run.interruptedFirstAttempt() {
 		return umamiStandbyReplacementJournal{}, refused
 	}
 	if err = sourceCurrent(ctx, c.run, next.Source); err != nil {
