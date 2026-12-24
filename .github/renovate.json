@@ -20,6 +20,17 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "Track the KHoist chart version that the tests render (#6428). Production follows KHoist's signed releases by itself, so this pull request only tells us that a new release still satisfies the Platform's own checks.",
+      "managerFilePatterns": ["/^scripts/tests/lib/khoist-chart\\.shlib$/"],
+      "matchStrings": [
+        "readonly khoist_chart_version='(?<currentValue>[0-9.]+)'"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "ghcr.io/devantler-tech/charts/khoist",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
       "description": "Track the exact Flux base separately from the adjacent-minor Helm controller override. Changing either requires native composition and recovery proof.",
       "managerFilePatterns": [
         "/^k8s/bases/bootstrap/flux-instance/flux-instance\\.yaml$/"

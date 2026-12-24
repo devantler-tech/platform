@@ -10,7 +10,8 @@ integrates with a product through the product's standard API. See the
 Existing namespaces, release names, workload selectors and the public registry address
 keep their historical `data-product-controller` names.
 The [KHoist controller manifests](../k8s/bases/infrastructure/controllers/khoist/)
-are reconciled by the production `infrastructure` Flux Kustomization alongside the Gateway.
+are reconciled by KHoist's own production stage, `khoist`, after `infrastructure`. The stage
+follows KHoist's signed releases, and no platform deploy waits for it.
 
 The registry is served at `https://data-products.${domain}`. The fixed Harbour
 sample's query API is public at `https://harbour-data.${domain}/api/observations`,
@@ -36,10 +37,11 @@ Withdraw it with an absent or literal `false` value in a reviewed GitOps change,
 removes its pages. Availability on the platform does not establish independent-author
 adoption or authorize retiring the publisher release gate.
 
-The release pins both the signed chart and controller image by immutable digest.
+Each release is a signed chart that names its own controller image by immutable digest. Flux
+accepts only charts signed by KHoist's release workflow on a version tag.
 Provisioning, engine providers, source exports, composition and DCAT publication remain
-disabled. The trial has no database or persistent data volume. New capabilities and
-releases go through reviewed GitOps changes before activation.
+disabled. The trial has no database or persistent data volume. A new release arrives by
+itself; a new capability is switched on in a reviewed GitOps change.
 
 `demoProduct.ksailReleases.enabled` lists the release page and its descriptor in the
 registry on the existing two-replica reference workload. It adds no workload,
@@ -49,10 +51,7 @@ delist the product; the page itself stays served by this release.
 Harbour readiness observes its serving Deployment and a separate two-replica
 contract probe. The probe uses a token-free service account and an exact-host
 HTTPS and DNS policy; the controller can GET only the named Harbour and probe
-Deployments. All desired replicas must be current and ready. The deployment
-receipt requires current dependency conditions, the declared observations and contract URLs,
-and healthy probe Pods, and refuses a state that differs from the checked-out
-Helm declaration. See the [readiness decision](adr/data-product-readiness-observation.md)
+Deployments. All desired replicas must be current and ready. See the [readiness decision](adr/data-product-readiness-observation.md)
 for rollback and the remaining fault/recovery acceptance before flag retirement.
 
 Flux owns the release, API definition, product registration, workloads, and routes.
@@ -63,33 +62,26 @@ only from the authenticated proxy, and the sample and publisher application only
 Gateway. The publisher application has no outbound network access, service-account token,
 or data-source credentials. Two replicas keep it available during ordinary updates.
 
-Recovery uses a reviewed change to the pinned release or its values while retaining
-the Namespace and HelmRelease. Both are protected from pruning; removing the app
-reference alone does not uninstall the release. Keep the app reference and its
-credential fan-out entry consistent.
+Recovery uses a reviewed change that holds the chart at one version, or changes its values, while retaining
+the Namespace and HelmRelease. The first version with these values is 11.5.0. The Namespace is
+protected from pruning, and removing the whole `khoist` stage leaves its workloads running. Removing
+only the HelmRelease uninstalls KHoist, except the publisher and the probe.
 
-Every deployment checks the exact published infrastructure revision, signed chart, installed
-release and running image, current route generations, and healthy current Pods.
-Anonymous registry access must require SSO; the sample query and contract must work
-directly. The publisher application's health endpoint, pages and no-network policy must
-also pass.
+Flux installs the chart as `data-product-controller-deploy`. That account can change workloads,
+Secrets and access rules in KHoist's namespace, which also holds the documentation source, and a few
+named cluster-wide objects. The API server refuses any grant wider than the account's own access.
+A release that needs more access fails and rolls back until a reviewed change grants it.
 
-The receipt binds the deployed digests to the image and chart declared in this checkout,
-and the publisher state to its Deployment, current ReplicaSet and serving Pods. Withdrawal
-permits an absent or literal false flag and requires its pages to return 404; indirect,
-duplicate and malformed flag declarations are refused. The two named products may not
-declare `spec.ui`, and the sample's Deployment, current ReplicaSet and Pods may not carry the retired KSail
-flag. When KSail releases are delisted, the receipt requires the descriptor to be absent;
-an unreadable resource is a refusal, not proof of withdrawal. It performs no GitHub source
-read; that check belongs to the consumer browser.
+Helm rolls back a release that does not become healthy. Flux applies the chart's CRDs through
+`CreateReplace` before it upgrades the workloads, and a rollback does not restore an older CRD,
+so KHoist keeps CRD changes additive.
 
-The receipt also counts products across every namespace as `productsInventoried` and those
-still declaring `spec.ui` as `productsDeclaringUI`. These counts report and do not gate, and
-`productInventory: unavailable` means the list was not read, never that the count is zero.
+A rollback keeps the publisher and the probe, because releases before 11.5.0 did not contain them.
+While the HelmRelease carries that `keep` patch, turning either off in the values does not stop it.
 
-The pinned KHoist chart omits `spec.ui`. Flux applies the chart's CRDs through
-`CreateReplace` before upgrading the workloads. A rollback to v9 restores the
-schema that rejects writes containing the retired field.
+After each platform deploy, one end-to-end test reads the public product and publisher pages.
+Its result is reported and does not gate the deploy. See the
+[diagnostics](operations/data-product-rollout-diagnostics.md).
 
 Finish in a browser: read a product through the authenticated registry, query an output
 from a separate application, and load a report in publisher review, including Light and

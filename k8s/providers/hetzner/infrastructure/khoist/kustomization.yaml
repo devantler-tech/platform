@@ -1,0 +1,13 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# KHoist follows its own signed releases in its own Flux stage, so a broken
+# release cannot fail a platform deploy (#6428). Its namespace stays in the
+# infrastructure layer.
+resources:
+  - ../../../../bases/infrastructure/controllers/khoist/
+components:
+  - ../../../../bases/components/helmrelease-drift-detection
+  - ../../../../bases/components/helmrelease-flux-defaults
+  # Remove after the temporary migration placement retires (#6432).
+  - ../../../../bases/components/longhorn-v2-client-probe-headroom
