@@ -45,7 +45,8 @@ var (
 
 	stepTimeout = 5 * time.Minute
 	// Velero gives up on a volume copy after volumeTimeout, and cancels one that
-	// never started about five minutes later. Waiting less would leave it running.
+	// never started about six minutes later. If a stuck operation still outlasts
+	// this, the run fails and removes nothing; the next run clears it.
 	settleTimeout  = 10 * time.Minute
 	goneTimeout    = 5 * time.Minute
 	cleanupTimeout = 16 * time.Minute
