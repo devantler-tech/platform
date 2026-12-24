@@ -202,8 +202,12 @@ Job restore the newest snapshot:
    restored record holds the previous pair, and no PushSecret replaces it. If
    that key is still active, mail keeps working. If it was retired, outbound mail
    fails until a valid pair is written to OpenBao as one version-checked record.
-   Remove an access key that no longer matches the active pair, because AWS
-   allows two for each user and the next rollover needs a free one.
+   With no snapshot, an emptied vault is seeded from the
+   `aws/email-smtp-credentials` Secret, so check that its key is still active.
+   Once mail is delivered with the pair in OpenBao, remove a leftover key: AWS
+   allows two for each user, and the next rollover needs a free one. Do not
+   delete the key that the `aws/email-smtp` AccessKey manages, because Crossplane
+   then creates another.
 
 Only if **no snapshot exists** (PVC also lost and the R2 mirror is empty) does
 the Job abort with the data-loss guard; acknowledge the loss explicitly with
@@ -250,6 +254,13 @@ the Scenario 2 shape:
    PushSecrets push their SOPS values again when annotated with `force-sync`;
    an ExternalSecret that syncs one of those keys before its push keeps the
    restored copy until its next hourly refresh.
+5. The rebuild created a new SES access key, because Git does not name the
+   earlier one. The restored record still holds the earlier pair, so mail keeps
+   working, but both of the AWS user's key slots are now in use. Write the new
+   pair from the `aws/email-smtp-credentials` Secret to
+   `infrastructure/email/ses-smtp` as one version-checked record, verify that a
+   relayed message is delivered, and then delete the earlier key in AWS. Until
+   then, another rebuild cannot create a key.
 
 **Key point**: a snapshot and the `openbao-unseal` Secret must come from the
 same generation — keys from one era cannot unseal a snapshot from another.
@@ -285,8 +296,12 @@ bootstrap. On a fresh cluster:
    the mail aliases reader, the Database secrets engine, and the
    maintainer's sign-in through Dex with its `vault-admin` policy.
 
-No manual steps required, except in one case.
+No manual steps required, except in two cases.
 
+> **If the `aws/email-smtp` AccessKey never becomes Ready** because its AWS user
+> already has two keys, delete one that nothing uses. The new key then seeds the
+> relay record.
+>
 > **If the `oidc` AuthBackend never becomes Ready** and its error says the
 > path is already in use: the provider enabled the sign-in method but could
 > not write its config, usually because Dex's discovery URL was not reachable
