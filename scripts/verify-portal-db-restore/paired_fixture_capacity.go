@@ -103,19 +103,64 @@ func (k client) pairedFixtureWorkerHeadroom(node v1.Node) (v1.ResourceList, erro
 		if pod.Status.Phase == v1.PodSucceeded || pod.Status.Phase == v1.PodFailed {
 			continue
 		}
-		requests := podresource.PodRequests(&pod, podresource.PodResourcesOptions{
-			UseStatusResources: true,
-			// Count like the cluster's 1.36 scheduler. After a pod is shrunk in
-			// place, its pod-level status keeps reporting the old request. This
-			// newer library would use it for every pod; the scheduler uses it
-			// only when the pod itself sets a request.
-			InPlacePodLevelResourcesVerticalScalingEnabled: pod.Spec.Resources != nil,
-			UseDRANodeAllocatableResourceClaimStatus:       true,
-		})
+		requests := fixturePodRequests(&pod)
 		requests[v1.ResourcePods] = *resource.NewQuantity(1, resource.DecimalSI)
 		subtractFixtureRequests(headroom, requests)
 	}
 	return headroom, nil
+}
+
+// fixturePodRequests counts a pod's CPU and memory like the cluster's 1.36
+// scheduler, which settles a pod being resized one container at a time. This
+// newer library settles the pod's totals instead. That hides a container that is
+// growing behind one that is shrinking, and it trusts a pod-level status that
+// still reports the old request after a pod was shrunk in place.
+func fixturePodRequests(pod *v1.Pod) v1.ResourceList {
+	counted := pod.DeepCopy()
+	infeasible := podresource.IsPodResizeInfeasible(pod)
+	settle := func(requests *v1.ResourceList, actuated *v1.ResourceRequirements, allocated v1.ResourceList) {
+		if actuated == nil {
+			return
+		}
+		largest := v1.ResourceList{}
+		reported := []v1.ResourceList{actuated.Requests, allocated}
+		if !infeasible {
+			reported = append(reported, *requests)
+		}
+		for _, list := range reported {
+			for name, quantity := range list {
+				if current, found := largest[name]; !found || quantity.Cmp(current) > 0 {
+					largest[name] = quantity
+				}
+			}
+		}
+		*requests = largest
+	}
+	settleContainers := func(containers []v1.Container, statuses []v1.ContainerStatus, sidecarsOnly bool) {
+		for i := range containers {
+			container := &containers[i]
+			if sidecarsOnly && (container.RestartPolicy == nil || *container.RestartPolicy != v1.ContainerRestartPolicyAlways) {
+				continue
+			}
+			for _, status := range statuses {
+				if status.Name == container.Name {
+					settle(&container.Resources.Requests, status.Resources, status.AllocatedResources)
+				}
+			}
+		}
+	}
+	settleContainers(counted.Spec.Containers, pod.Status.ContainerStatuses, false)
+	settleContainers(counted.Spec.InitContainers, pod.Status.InitContainerStatuses, true)
+	// The pod-level status counts only for what the pod itself requests.
+	if podresource.IsPodLevelRequestsSet(pod) {
+		settle(&counted.Spec.Resources.Requests, pod.Status.Resources, pod.Status.AllocatedResources)
+		for name := range counted.Spec.Resources.Requests {
+			if _, requested := pod.Spec.Resources.Requests[name]; !requested {
+				delete(counted.Spec.Resources.Requests, name)
+			}
+		}
+	}
+	return podresource.PodRequests(counted, podresource.PodResourcesOptions{UseDRANodeAllocatableResourceClaimStatus: true})
 }
 
 func subtractFixtureRequests(headroom, requests v1.ResourceList) {

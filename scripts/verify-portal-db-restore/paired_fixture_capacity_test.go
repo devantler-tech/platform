@@ -138,3 +138,75 @@ func fixtureCapacityNode(name, cpu, memory, pods string) v1.Node {
 		},
 	}
 }
+
+// The expected values are what the cluster's 1.36 scheduler counts.
+func TestFixturePodRequests(t *testing.T) {
+	memory := func(quantity string) v1.ResourceList {
+		return v1.ResourceList{v1.ResourceMemory: resource.MustParse(quantity)}
+	}
+	container := func(name, request string) v1.Container {
+		return v1.Container{Name: name, Resources: v1.ResourceRequirements{Requests: memory(request)}}
+	}
+	status := func(name, allocated, actuated string) v1.ContainerStatus {
+		return v1.ContainerStatus{Name: name, AllocatedResources: memory(allocated), Resources: &v1.ResourceRequirements{Requests: memory(actuated)}}
+	}
+	pending := func(reason string) []v1.PodCondition {
+		return []v1.PodCondition{{Type: v1.PodResizePending, Status: v1.ConditionTrue, Reason: reason}}
+	}
+	always := v1.ContainerRestartPolicyAlways
+	sidecar := container("grows", "256Mi")
+	sidecar.RestartPolicy = &always
+
+	for _, tt := range []struct {
+		name string
+		pod  v1.Pod
+		want string
+	}{
+		{name: "one container shrinks while another waits to grow", want: "384Mi", pod: v1.Pod{
+			Spec: v1.PodSpec{Containers: []v1.Container{container("shrinks", "64Mi"), container("grows", "256Mi")}},
+			Status: v1.PodStatus{
+				Conditions:        pending(v1.PodReasonDeferred),
+				ContainerStatuses: []v1.ContainerStatus{status("shrinks", "128Mi", "128Mi"), status("grows", "64Mi", "64Mi")},
+			},
+		}},
+		{name: "a container shrinks while a sidecar waits to grow", want: "384Mi", pod: v1.Pod{
+			Spec: v1.PodSpec{Containers: []v1.Container{container("shrinks", "64Mi")}, InitContainers: []v1.Container{sidecar}},
+			Status: v1.PodStatus{
+				Conditions:            pending(v1.PodReasonDeferred),
+				ContainerStatuses:     []v1.ContainerStatus{status("shrinks", "128Mi", "128Mi")},
+				InitContainerStatuses: []v1.ContainerStatus{status("grows", "64Mi", "64Mi")},
+			},
+		}},
+		{name: "a resize that can never fit is not reserved", want: "64Mi", pod: v1.Pod{
+			Spec:   v1.PodSpec{Containers: []v1.Container{container("app", "256Mi")}},
+			Status: v1.PodStatus{Conditions: pending(v1.PodReasonInfeasible), ContainerStatuses: []v1.ContainerStatus{status("app", "64Mi", "64Mi")}},
+		}},
+		{name: "a container without a status keeps its request", want: "128Mi", pod: v1.Pod{
+			Spec:   v1.PodSpec{Containers: []v1.Container{container("app", "128Mi")}},
+			Status: v1.PodStatus{Conditions: pending(v1.PodReasonInfeasible)},
+		}},
+		{name: "a pod-level CPU request does not hide memory", want: "256Mi", pod: v1.Pod{
+			Spec: v1.PodSpec{
+				Containers: []v1.Container{container("app", "256Mi")},
+				Resources:  &v1.ResourceRequirements{Requests: v1.ResourceList{v1.ResourceCPU: resource.MustParse("100m")}},
+			},
+			Status: v1.PodStatus{
+				Conditions:         pending(v1.PodReasonDeferred),
+				AllocatedResources: memory("64Mi"),
+				Resources:          &v1.ResourceRequirements{Requests: memory("64Mi")},
+				ContainerStatuses:  []v1.ContainerStatus{status("app", "64Mi", "64Mi")},
+			},
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			before := tt.pod.DeepCopy()
+			got := fixturePodRequests(&tt.pod)[v1.ResourceMemory]
+			if got.Cmp(resource.MustParse(tt.want)) != 0 {
+				t.Fatalf("got %s, want %s", got.String(), tt.want)
+			}
+			if !reflect.DeepEqual(before, &tt.pod) {
+				t.Fatal("counting changed the pod")
+			}
+		})
+	}
+}
