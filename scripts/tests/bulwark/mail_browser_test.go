@@ -133,7 +133,7 @@ func TestDexKeepsMailAndPlatformClientsOnTheirOwnConnector(t *testing.T) {
 		t.Fatalf("Dex must define the platform and mail connectors, got %v", connectorIDs)
 	}
 	wantConnector := map[string]string{
-		"public-client": "github", "kubectl": "github",
+		"public-client": "github", "kubectl": "github", "actual-budget-oidc-v1": "github",
 		"company-mail-browser": "github-mail", "company-mail-admin": "github-mail", "company-mail-webmail": "github-mail",
 	}
 	const mail, stalwart = `^https://mail\.\$\{domain\}`, `^https://stalwart\.\$\{domain\}`
