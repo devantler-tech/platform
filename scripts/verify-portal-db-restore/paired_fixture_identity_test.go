@@ -137,6 +137,10 @@ func TestPairedFixtureIdentityPlanRefusesChangedHoldOrDatabase(t *testing.T) {
 			plan, err := k.planPairedFixtureIdentity(run, authority, fixtureGuardTestIP)
 			expected := errRefused
 			switch fault {
+			case "changed namespace", "hold changed during planning":
+				expected = refusal{"hold"}
+			case "changed identity db":
+				expected = refusal{"identity-restore"}
 			case "missing server trust", "foreign CA", "incorrect server names":
 				expected = refusal{"fixture-identity-database-trust"}
 			}

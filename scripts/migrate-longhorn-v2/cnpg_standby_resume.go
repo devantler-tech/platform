@@ -45,16 +45,19 @@ func resumeCNPGStandbyReplacement(ctx context.Context, c client, next umamiRepla
 	if err != nil {
 		return err
 	}
+	if journal.record.Phase == umamiReplacementOriginalDetached {
+		return observeUmamiReplacementReady(ctx, &journal)
+	}
 	if err = evictUmamiRetainedStandby(ctx, &journal); err != nil {
 		return err
 	}
 	return observeUmamiStandbyRebuild(ctx, &journal)
 }
 
-// Claim-retained is the last checkpoint before eviction intent, so a request
-// from the terminal original run cannot be in flight.
+// Claim-retained precedes eviction intent. Original-detached only permits
+// readback of an existing replacement and publication of its terminal receipt.
 func readResumableCNPGStandby(ctx context.Context, c client, next umamiReplacementOwner, prior umamiStandbyResume, database string) (umamiStandbyReplacementJournal, error) {
-	refused := errors.New("the exact interrupted Umami standby retention is unverified")
+	refused := errors.New("the exact interrupted database standby replacement is unverified")
 	_, targetErr := cnpgInstanceID(prior.target, database)
 	if c.context != "admin@prod" || targetErr != nil || !validBenchmarkOwner(prior.run, prior.source) ||
 		!isolationUID.MatchString(prior.uid) || !validBenchmarkOwner(next.Run, next.Source) ||
@@ -66,12 +69,12 @@ func readResumableCNPGStandby(ctx context.Context, c client, next umamiReplaceme
 	if err != nil {
 		return umamiStandbyReplacementJournal{}, err
 	}
-	record, err := bindRetainedUmamiStandby(cm, name, prior)
+	record, err := bindResumableCNPGStandby(cm, name, prior)
 	if err != nil || record.Original.Database.Name != database {
 		return umamiStandbyReplacementJournal{}, refused
 	}
 	run, err := readFinishedMigrationRun(ctx, c, prior.run, prior.source)
-	if err != nil || run.Attempt != 1 || run.Conclusion != "failure" {
+	if err != nil || !run.interruptedFirstAttempt() {
 		return umamiStandbyReplacementJournal{}, refused
 	}
 	if err = sourceCurrent(ctx, c.run, next.Source); err != nil {
@@ -84,18 +87,37 @@ func readResumableCNPGStandby(ctx context.Context, c client, next umamiReplaceme
 	return journal, nil
 }
 
-func bindRetainedUmamiStandby(cm object, name string, prior umamiStandbyResume) (umamiStandbyReplacementRecord, error) {
-	refused := errors.New("the original Umami journal does not record a single retained claim awaiting eviction")
+func bindResumableCNPGStandby(cm object, name string, prior umamiStandbyResume) (umamiStandbyReplacementRecord, error) {
+	refused := errors.New("the original database standby journal is outside the safe continuation checkpoints")
 	raw := text(cm, "data", "record")
 	var record umamiStandbyReplacementRecord
 	if !recoveredNativeObject(cm, "v1", "ConfigMap", umamiStandbyJournalNamespace) ||
 		text(cm, "metadata", "name") != name || text(cm, "metadata", "uid") != prior.uid ||
 		text(cm, "metadata", "labels", "app.kubernetes.io/managed-by") != "github-actions" ||
-		text(cm, "metadata", "labels", "storage.platform.devantler.tech/recovery-run") != prior.run ||
 		len(raw) > 65536 || json.Unmarshal([]byte(raw), &record) != nil ||
-		record.Run != prior.run || record.Source != prior.source || record.Original.Consumer.Name != prior.target ||
-		record.Continuation != nil || record.Replacement != nil || record.NameRelease != nil || record.Phase != umamiReplacementClaimRetained ||
+		text(cm, "metadata", "labels", "storage.platform.devantler.tech/recovery-run") != record.Run ||
+		record.Original.Consumer.Name != prior.target || record.Replacement != nil || record.NameRelease != nil ||
 		!validUmamiOriginalReplacement(record) {
+		return umamiStandbyReplacementRecord{}, refused
+	}
+	owner := umamiReplacementOwner{Run: record.Run, Source: record.Source}
+	switch record.Phase {
+	case umamiReplacementClaimRetained:
+		if record.Continuation != nil {
+			return umamiStandbyReplacementRecord{}, refused
+		}
+	case umamiReplacementOriginalDetached:
+		if record.Continuation != nil {
+			owner = *record.Continuation
+			if !validBenchmarkOwner(owner.Run, owner.Source) || owner.Run == record.Run ||
+				record.Original.Database.Name == "umami-db" && owner.Source == record.Source {
+				return umamiStandbyReplacementRecord{}, refused
+			}
+		}
+	default:
+		return umamiStandbyReplacementRecord{}, refused
+	}
+	if owner.Run != prior.run || owner.Source != prior.source {
 		return umamiStandbyReplacementRecord{}, refused
 	}
 	encoded, err := json.Marshal(record)

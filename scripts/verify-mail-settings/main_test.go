@@ -108,15 +108,15 @@ func TestUnknownIsNeverAResult(t *testing.T) {
 }
 
 func TestAccountNamesAreReadOrRefused(t *testing.T) {
-	const secret = `{"kind":"Secret","data":{"private_mail_agent":"YWdlbnQ=","private_mail_maintainer":"b3duZXI="}}`
+	const secret = `{"kind":"Secret","data":{"private_mail_administrator":"Y2hpZWY=","private_mail_agent":"YWdlbnQ=","private_mail_maintainer":"b3duZXI="}}`
 
 	for name, test := range map[string]struct {
 		status int
 		body   string
 		valid  bool
 	}{
-		"both names": {http.StatusOK, secret, true},
-		"forbidden":  {http.StatusForbidden, secret, false},
+		"all names": {http.StatusOK, secret, true},
+		"forbidden": {http.StatusForbidden, secret, false},
 		"not a Secret": {
 			http.StatusOK, strings.Replace(secret, `"Secret"`, `"Status"`, 1), false,
 		},
@@ -145,7 +145,7 @@ func TestAccountNamesAreReadOrRefused(t *testing.T) {
 			t.Errorf("%s: got %v", name, err)
 		}
 
-		if test.valid && (names["private_mail_agent"] != "agent" || names["private_mail_maintainer"] != "owner") {
+		if test.valid && (names["private_mail_administrator"] != "chief" || names["private_mail_agent"] != "agent" || names["private_mail_maintainer"] != "owner") {
 			t.Errorf("%s: got %v", name, names)
 		}
 
@@ -156,10 +156,10 @@ func TestAccountNamesAreReadOrRefused(t *testing.T) {
 }
 
 func TestDeclaredReadsEverySettingInGit(t *testing.T) {
-	names := map[string]string{"private_mail_agent": "agent", "private_mail_maintainer": "owner"}
+	names := map[string]string{"private_mail_administrator": "chief", "private_mail_agent": "agent", "private_mail_maintainer": "owner"}
 
 	settings, err := declared("../../"+settingsDirectory, "../../"+variablesFile, names)
-	if err != nil || len(settings) < 46 {
+	if err != nil || len(settings) < 51 {
 		t.Fatalf("got %d Settings, %v", len(settings), err)
 	}
 

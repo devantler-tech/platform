@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Writes the encrypted variables Flux fills into the mail server's Settings
-# (monorepo#5328): the two private account names, copied from the mail server's
+# (monorepo#5328): the three private account names, copied from the mail server's
 # own encrypted settings. Only the production SOPS key's holder can run it. It
 # prints no name and never writes one unencrypted to disk. Run it again after a
 # name changes in the source.
@@ -27,6 +27,7 @@ if ! encrypted="$(
         metadata: {name: "variables-private-mail", namespace: "flux-system"},
         type: "Opaque",
         stringData: {
+          private_mail_administrator: (.administrator | name),
           private_mail_agent: (.agent | name),
           private_mail_maintainer: (.maintainer | name)
         }
