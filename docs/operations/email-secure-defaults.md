@@ -493,8 +493,8 @@ hand out a first key:
    `settings-key`. Keep the other property, which the hourly check uses.
 
 To replace the key, delete `Crossplane mail settings` in the web interface first. If
-the script stops halfway, do the same and run it again: a key it could not hand over
-is of no use to anyone.
+the script is interrupted, delete both `temporary` and `Crossplane mail settings` there
+and start again. If it stops by itself, it says what to do.
 
 That key reads and changes every kind of setting that Git describes, also entries
 Git does not name, such as another domain. It deletes nothing and changes no account: the server lets a key change an account only if the key holds

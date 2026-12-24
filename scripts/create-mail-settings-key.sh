@@ -13,6 +13,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 
 readonly server="${MAIL_SERVER_URL:-https://stalwart.platform.devantler.tech}"
 readonly description="Crossplane mail settings"
+readonly restart="Delete \"temporary\" and \"${description}\" in the web interface, then start again."
 
 fail() {
   echo "$1" >&2
@@ -39,24 +40,24 @@ keys="$(jq -n '[["x:ApiKey/get", {properties: ["id", "description", "permissions
   jq -ce '.methodResponses[0][1].list')" || fail "The mail server did not accept the key."
 jq -e --arg description "${description}" 'all(.description != $description)' <<<"${keys}" >/dev/null ||
   fail "A key with the description \"${description}\" exists already. Delete it in the web interface first."
-# The key in use must be the one deleted below. It can create keys, so it is the
-# only one here that is not limited to a list of permissions.
-id="$(jq -er '[.[] | select(.permissions."@type" != "Replace")] |
+# The key in use must be the one deleted below, so it must be the only one here
+# that can create keys.
+id="$(jq -er '[.[] | select(.permissions | ."@type" != "Replace" or .permissions.sysApiKeyCreate)] |
   select(length == 1 and .[0].description == "temporary") | .[0].id' <<<"${keys}")" ||
-  fail 'Besides limited keys, your account must have one key only, with the description "temporary".'
+  fail 'Your account must have exactly one key that can create keys, with the description "temporary".'
 
 secret="$(jq --arg description "${description}" '[["x:ApiKey/set", {create: {key: {
   description: $description,
   permissions: {"@type": "Replace", permissions: .}
 }}}, "0"]]' create-mail-settings-key.permissions.json | jmap |
   jq -er '.methodResponses[0][1].created.key.secret')" ||
-  fail "The mail server did not confirm the key. Delete \"${description}\", if it is there, and run this again."
+  fail "The mail server did not confirm the key. ${restart}"
 
 printf '%s' "${secret}" | pbcopy ||
-  fail "The clipboard did not take the key. Delete \"${description}\" in the web interface and run this again."
+  fail "The clipboard did not take the key. ${restart}"
 echo "The new key is on the clipboard."
 
 jq -n --arg id "${id}" '[["x:ApiKey/set", {destroy: [$id]}, "0"]]' | jmap |
   jq -e '.methodResponses[0][1].destroyed | length == 1' >/dev/null ||
-  fail "The temporary key is still there: delete it in the web interface."
+  fail 'The new key is good, but the temporary one is still there: delete "temporary" in the web interface.'
 echo "The temporary key is deleted."
