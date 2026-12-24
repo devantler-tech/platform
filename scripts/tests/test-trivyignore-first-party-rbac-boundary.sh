@@ -395,9 +395,9 @@ assert_single_rule_role KSV-0113 'k8s/bases/infrastructure/github-credentials/cr
 readonly war_role='k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml'
 assert_single_rule_role KSV-0053 "$war_role" world-at-ruin '/pods/portforward,pods/exec' '' 'create'
 
-# 7. KHoist's deploy Role stays in its own namespace, bound to its one account, without a wildcard
-#    or an exec-family subresource, and that account's cluster-wide role reaches none of the
-#    dispositioned kinds.
+# 7. KHoist's deploy account holds exactly its two reviewed roles: one in its own namespace without a
+#    wildcard or an exec-family subresource, and a cluster-wide one that reaches none of the
+#    dispositioned kinds. test-isolated-chart-namespace-rules.sh covers what the chart itself renders.
 if ! khoist="$(kubectl kustomize "$repo_root/k8s/providers/hetzner/infrastructure/khoist" | yq ea -o=json '[.]' | jq -c .)" ||
   ! jq -e '
     def names: [.subjects[]? | "\(.kind)/\(.namespace)/\(.name)"];
@@ -405,13 +405,19 @@ if ! khoist="$(kubectl kustomize "$repo_root/k8s/providers/hetzner/infrastructur
     ([.[] | select(.kind == "Role" and .metadata.name == $n)] |
       length == 1 and .[0].metadata.namespace == "data-product-controller" and
       all(.[0].rules[]; all(.apiGroups[], .resources[], .verbs[]; . != "*") and all(.resources[]; contains("/") | not))) and
-    ([.[] | select(.kind == "RoleBinding" or .kind == "ClusterRoleBinding") | select(.roleRef.kind == "Role" and .roleRef.name == $n)] |
-      length == 1 and .[0].metadata.namespace == "data-product-controller" and
-      (.[0] | names) == ["ServiceAccount/data-product-controller/\($n)"]) and
-    all(.[] | select(.kind == "ClusterRole") | .rules[];
-      all(.apiGroups[], .resources[], .verbs[]; . != "*") and
-      all(.resources[]; IN("secrets", "services", "deployments", "pods") | not))' <<<"$khoist" >/dev/null; then
-  printf 'PREMISE BROKEN: the KHoist deploy account reaches beyond its reviewed Role; the KSV-0048, KSV-0056 and KSV-0113 dispositions assume one namespaced binding, no wildcard and no exec\n' >&2
+    ([.[] | select(.kind == "RoleBinding" or .kind == "ClusterRoleBinding") |
+        select((.roleRef.kind == "Role" and .roleRef.name == $n) or any(.subjects[]?; .name == $n))] |
+      map([.kind, .metadata.namespace, .roleRef.kind, .roleRef.name, names]) | sort ==
+      [["ClusterRoleBinding", null, "ClusterRole", $n, ["ServiceAccount/data-product-controller/\($n)"]],
+       ["RoleBinding", "data-product-controller", "Role", $n, ["ServiceAccount/data-product-controller/\($n)"]]]) and
+    all(.[] | select((.kind == "Role" or .kind == "ClusterRole") and .metadata.name == $n) | .rules[];
+      all(.verbs[]; IN("escalate", "bind", "impersonate") | not)) and
+    ([.[] | select(.kind == "ClusterRole")] | length == 1 and .[0].metadata.name == $n and
+      ([.[0].rules[].resources[]] | unique) == ["clusterrolebindings", "clusterroles", "customresourcedefinitions",
+        "dataproducts", "dataproducts/status"] and
+      all(.[0].rules[]; all(.apiGroups[], .verbs[]; . != "*"))) and
+    all(.[] | select(.kind == "Deployment"); .spec.template.spec.serviceAccountName != $n)' <<<"$khoist" >/dev/null; then
+  printf 'PREMISE BROKEN: the KHoist deploy account reaches beyond its reviewed roles; the KSV-0048, KSV-0056 and KSV-0113 dispositions assume exactly two bindings, no wildcard and no exec\n' >&2
   status=1
 fi
 
@@ -419,7 +425,7 @@ fi
 # the owner's OIDC user. A ServiceAccount or group subject would extend exec beyond the owner.
 # Read the rendered production layers, so a binding or a subject patch from any directory counts.
 war_subjects=''
-for layer in apps infrastructure infrastructure/controllers infrastructure/operations; do
+for layer in apps infrastructure infrastructure/controllers infrastructure/khoist infrastructure/operations; do
   if ! rendered="$(kubectl kustomize "$repo_root/k8s/providers/hetzner/$layer")"; then
     printf 'PREMISE UNREAD: could not render k8s/providers/hetzner/%s\n' "$layer" >&2
     exit 1

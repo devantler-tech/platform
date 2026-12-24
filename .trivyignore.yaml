@@ -334,8 +334,10 @@ misconfigurations:
       data-product-controller-deploy ServiceAccount that Helm uses to install KHoist (platform#6428).
       Helm stores its release records as Secrets, and it must list and create the chart's Services
       and Deployments, which RBAC cannot limit by name. So this identity can read and change every
-      Secret, Service and Deployment in that one namespace. It replaces helm-controller's own
-      cluster-wide access for this release, runs no Pod, and grants no wildcard and no exec.
+      Secret, Service, Deployment, ServiceAccount, Role and RoleBinding in that one namespace, and
+      so run a Pod as any account there, the documentation source's included. It replaces
+      helm-controller's own cluster-wide access for this release. No Pod runs as this account
+      itself, and it holds no wildcard and no exec.
   - id: KSV-0056
     paths:
       - k8s/bases/infrastructure/controllers/khoist/role.yaml
