@@ -34,7 +34,7 @@ trap cleanup EXIT
 download() {
   local url="$1" destination="$2" digest="$3"
   curl --proto '=https' --proto-redir '=https' --location --fail --silent --show-error \
-    --connect-timeout 10 --max-time 180 "$url" --output "$destination"
+    --connect-timeout 10 --max-time 180 --retry 3 --retry-delay 5 "$url" --output "$destination"
   printf '%s  %s\n' "$digest" "$destination" | sha256sum --check --status || fail 'tool checksum mismatch'
 }
 download https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 \
