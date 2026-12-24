@@ -16,7 +16,10 @@ const (
 	baoLoginEndpoint = "/v1/auth/kubernetes/login"
 	// This endpoint must remain separate from the record that serving mail reads.
 	candidateEndpoint = "/v1/secret/data/infrastructure/email/ses-smtp-candidate"
-	baoResponseLimit  = 64 * 1024
+	// Only the handoff role can read the preserved prior pair.
+	handoffEndpoint  = "/v1/secret/data/infrastructure/email/ses-smtp-handoff"
+	activeEndpoint   = "/v1/secret/data/infrastructure/email/ses-smtp"
+	baoResponseLimit = 64 * 1024
 )
 
 type baoJournal struct {
@@ -53,37 +56,72 @@ func openJournal(ctx context.Context, client *http.Client, address, role, tokenF
 }
 
 func (j *baoJournal) read(ctx context.Context) (relayCandidate, uint64, error) {
+	var candidate relayCandidate
+	version, err := j.readKV(ctx, candidateEndpoint, &candidate)
+	return candidate, version, err
+}
+
+func (j *baoJournal) write(ctx context.Context, version uint64, candidate relayCandidate) (uint64, error) {
+	return j.writeKV(ctx, candidateEndpoint, version, candidate)
+}
+
+func (j *baoJournal) readHandoff(ctx context.Context) (relayHandoff, uint64, error) {
+	var handoff relayHandoff
+	version, err := j.readKV(ctx, handoffEndpoint, &handoff)
+	return handoff, version, err
+}
+
+func (j *baoJournal) writeHandoff(ctx context.Context, version uint64, handoff relayHandoff) (uint64, error) {
+	return j.writeKV(ctx, handoffEndpoint, version, handoff)
+}
+
+func (j *baoJournal) readActive(ctx context.Context) (relayPair, uint64, error) {
+	var active relayPair
+	version, err := j.readKV(ctx, activeEndpoint, &active)
+	return active, version, err
+}
+
+func (j *baoJournal) writeActive(ctx context.Context, version uint64, active relayPair) error {
+	if version == 0 {
+		return errors.New("the active relay record must already exist")
+	}
+	_, err := j.writeKV(ctx, activeEndpoint, version, active)
+	return err
+}
+
+func (j *baoJournal) readKV(ctx context.Context, endpoint string, value any) (uint64, error) {
 	var response struct {
 		Data struct {
-			Candidate relayCandidate `json:"data"`
-			Metadata  struct {
+			Value    json.RawMessage `json:"data"`
+			Metadata struct {
 				Version uint64 `json:"version"`
 			} `json:"metadata"`
 		} `json:"data"`
 	}
-	status, err := j.request(ctx, http.MethodGet, candidateEndpoint, nil, &response)
+	status, err := j.request(ctx, http.MethodGet, endpoint, nil, &response)
 	if status == http.StatusNotFound && err == nil {
-		return relayCandidate{}, 0, nil
+		return 0, nil
 	}
-	if err != nil || status != http.StatusOK || response.Data.Metadata.Version == 0 {
-		return relayCandidate{}, 0, errors.New("relay staging could not read the OpenBao candidate")
+	if err != nil || status != http.StatusOK || response.Data.Metadata.Version == 0 ||
+		json.Unmarshal(response.Data.Value, value) != nil {
+		return 0, errors.New("unable to read the relay record from OpenBao")
 	}
-	return response.Data.Candidate, response.Data.Metadata.Version, nil
+	return response.Data.Metadata.Version, nil
 }
 
-func (j *baoJournal) write(ctx context.Context, version uint64, candidate relayCandidate) (uint64, error) {
+func (j *baoJournal) writeKV(ctx context.Context, endpoint string, version uint64, value any) (uint64, error) {
 	payload := struct {
 		Options map[string]uint64 `json:"options"`
-		Data    relayCandidate    `json:"data"`
-	}{Options: map[string]uint64{"cas": version}, Data: candidate}
+		Data    any               `json:"data"`
+	}{Options: map[string]uint64{"cas": version}, Data: value}
 	var response struct {
 		Data struct {
 			Version uint64 `json:"version"`
 		} `json:"data"`
 	}
-	status, err := j.request(ctx, http.MethodPost, candidateEndpoint, payload, &response)
+	status, err := j.request(ctx, http.MethodPost, endpoint, payload, &response)
 	if err != nil || status != http.StatusOK || response.Data.Version != version+1 {
-		return 0, errors.New("relay staging could not confirm the compare-and-set write to OpenBao")
+		return 0, errors.New("unable to confirm the relay compare-and-set write to OpenBao")
 	}
 	return response.Data.Version, nil
 }

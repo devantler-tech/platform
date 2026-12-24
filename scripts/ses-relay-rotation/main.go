@@ -1,4 +1,4 @@
-// Command ses-relay-rotation checks and stages the replacement SES relay key.
+// Command ses-relay-rotation manages the SES relay credential rollover.
 package main
 
 import (
@@ -63,6 +63,8 @@ func run(ctx context.Context, config relayConfig, client *http.Client, getenv fu
 		return "Relay preflight passed. The current relay key is active and one replacement slot is free.", nil
 	case "stage", "probe":
 		return runStagedRotation(ctx, config, client, getenv, mode)
+	case "promote", "rollback":
+		return runRelayHandoff(ctx, config, client, getenv, mode)
 	default:
 		return "", errors.New("unknown relay rotation mode")
 	}
