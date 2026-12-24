@@ -82,7 +82,7 @@ spec:
                 sizeLimit: 1Mi
           initContainers:
             - name: grant
-              image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701
+              image: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie@sha256:9bcb0686d78d4e9cd31e704c30356364d705233284e88c30f219460edf2257bf
               imagePullPolicy: IfNotPresent
               securityContext:
                 runAsNonRoot: true
@@ -134,7 +134,7 @@ spec:
                   SQL
           containers:
             - name: report
-              image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701
+              image: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie@sha256:9bcb0686d78d4e9cd31e704c30356364d705233284e88c30f219460edf2257bf
               imagePullPolicy: IfNotPresent
               securityContext:
                 runAsNonRoot: true
