@@ -36,6 +36,9 @@ schemas/
 .github/actions/
 .github/scripts/
 
+# Kubescape replay verifies the reviewed publisher patch against its signed source.
+.github/kubescape/storage-replay.patch
+
 # The Go toolchain pin, the module graph and the shared package the programs
 # below import.
 go.mod
@@ -45,6 +48,7 @@ internal/longhornmigration/
 internal/longhorninventory/
 internal/namespaceinventory/
 internal/productioninputs/
+internal/recipient/production.go
 internal/strictflag/
 internal/strictjson/
 
@@ -85,6 +89,7 @@ scripts/open-openbao-unseal-copy.sh
 scripts/reassert-flux-root-verify.sh
 scripts/reconcile-flux-workloads.sh
 scripts/register-talos-factory-schematic.sh
+scripts/rehearsal-session-handoff.shlib
 scripts/report-cilium-rollout-gate-suppression.sh
 scripts/restart-uncapped-talos-coredns.sh
 scripts/resync-velero-external-secrets.sh
@@ -93,6 +98,7 @@ scripts/run-ksail-prod.sh
 scripts/seed-openbao-recovery-credential.sh
 scripts/select-stalwart-rebuild-snapshot.jq
 scripts/select-velero-rebuild-backups.jq
+scripts/stage-recovery-session.sh
 scripts/tests/kyverno-api-responses.yaml
 scripts/tests/production-authorization-rules.yaml
 scripts/tests/test-flux-force-safety.sh

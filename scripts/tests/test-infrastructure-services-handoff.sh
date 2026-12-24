@@ -17,9 +17,22 @@ yq -N -o=json '.runs.steps' .github/actions/deploy-prod/action.yml |
     (.[] | select(.id == "verify_flux_handoff_protection") | .env) as $parallel |
     ($publish | length) == 1 and $capture < $publish[0] and $publish[0] < $handoff and $handoff < $operations and
     $parallel.VERIFY_TESTKUBE_HANDOFF == "false" and
-    ($parallel.VERIFY_AGENT_HANDOFF | contains("hashFiles")) and
-    ($parallel.VERIFY_TENANT_HANDOFF | contains("hashFiles"))
+    $parallel.VERIFY_AGENT_HANDOFF == "false" and
+    $parallel.VERIFY_TENANT_HANDOFF == "false"
   ' >/dev/null
+
+# The deployment refuses a moved resource without prune protection. Find one here,
+# because a new kind needs its own entry in the flux-ownership-handoff component.
+unprotected=$(for bundle in apps/stalwart infrastructure/operations/agent-schedules \
+  infrastructure/operations/alert-publisher-heartbeat; do
+  kubectl kustomize "k8s/providers/hetzner/$bundle"
+  printf '%s\n' '---'
+done | yq -N 'select(. != null and .metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] != "disabled") |
+  .kind + "/" + .metadata.name')
+if [[ -n "$unprotected" ]]; then
+  printf 'FAIL: moved resources without prune protection:\n%s\n' "$unprotected" >&2
+  exit 1
+fi
 
 export SERVICES_FIXTURE="$scratch"
 export SERVICES_KUBECTL

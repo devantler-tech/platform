@@ -573,7 +573,7 @@ func TestTokensOutliveTheirUse(t *testing.T) {
 	const lifetime = 3600
 	use := map[string]int64{
 		"agentic-engineer": 300, // the gateway keeps a credential for five minutes (agentgateway v1.7.0)
-		// provider-upjet-github v0.23.0 keeps a client for 30 minutes (tfSetupCacheTTL).
+		// provider-upjet-github v0.24.0 keeps a client for 30 minutes (tfSetupCacheTTL).
 		"crossplane-github": 1800,
 	}
 	for _, w := range workloads {
@@ -585,7 +585,7 @@ func TestTokensOutliveTheirUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(provider, []byte("provider-upjet-github:v0.23.0@sha256:")) {
+	if !bytes.Contains(provider, []byte("provider-upjet-github:v0.24.0@sha256:")) {
 		t.Error("the provider moved: read its client cache (internal/clients/github.go, tfSetupCacheTTL) again before changing this")
 	}
 }
@@ -624,9 +624,11 @@ func reviewed(t *testing.T) map[string]any {
 	if len(layer) == 1 {
 		operations = build(t, k8s+at(t, layer[0], "spec", "path").(string))
 		for _, doc := range operations {
-			// Snapshot the credential resources in the shared operations stage.
+			// The broker is compared on its own below. The runner, schedules and heartbeat
+			// share this stage but hold none of the credentials reviewed here.
 			switch at(t, doc, "metadata", "namespace") {
-			case nil, "github-config", "kagent-credentials", "openbao":
+			case "github-broker", "testkube", "agentic-engineer", "healthchecks":
+			default:
 				refreshers = append(refreshers, doc)
 			}
 		}

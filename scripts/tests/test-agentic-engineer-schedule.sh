@@ -8,7 +8,8 @@
 # the environment the Job's own loop gives one of its entries, against a stub `grpcurl` that plays the
 # API, and checks the manifest's decisions: every schedule is the reviewed one, a run has a deadline
 # of four hours to a day (maintainer decision, 2026-12-18, #7977), Flux recreates the Job on every
-# change, and kagent serves reflection.
+# change, and kagent serves reflection. It also runs the release CronJob's script, which frees a run
+# kagent left RUNNING past its deadline (#7977), against the same stub.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -179,8 +180,10 @@ env_value() {
 }
 
 # The manifest's decisions.
-[[ -z "$(find "${lane}" -name '*.yaml' -exec grep -l '^kind: CronJob$' {} +)" ]] ||
-  fail 'the lane still has a CronJob; kagent schedules the run'
+# kagent starts the runs, so no CronJob here starts one. The lane's only CronJob frees a run kagent
+# left RUNNING past its deadline (#7977).
+[[ "$(yq -N 'select(.kind == "CronJob") | .metadata.name' "${work}/manifests.yaml")" == release-expired-runs ]] ||
+  fail 'the lane has another CronJob than the one that frees expired runs; kagent schedules the run'
 [[ "$(yq '.metadata.annotations["kustomize.toolkit.fluxcd.io/force"]' "${job}")" == enabled ]] ||
   fail 'Flux cannot recreate the Job, so a change would never reach kagent'
 [[ "$(yq '.spec.template.spec.restartPolicy' "${job}")" == Never ]] || fail 'the Job does not run once per attempt'
@@ -240,6 +243,10 @@ if [[ "$(cat "${reply}")" == unreachable ]]; then
 fi
 if [[ "$(cat "${reply}")" == fail ]]; then
   printf 'ERROR:\n  Code: Unavailable\n  Message: connection refused\n' >&2
+  exit 1
+fi
+if [[ "$(cat "${reply}")" == gone ]]; then
+  printf 'ERROR:\n  Code: NotFound\n  Message: session not found\n' >&2
   exit 1
 fi
 cat "${reply}"
@@ -571,6 +578,84 @@ while IFS='|' read -r stuck_agent stuck_session; do
   yq '.spec.template.spec.containers[0].env[] | select(.name == "SCHEDULE_ENTRIES") | .value' "${job}" |
     grep -q "^[^|]*|${stuck_agent}|" || fail "the stuck run ${stuck_session} names an Agent with no schedule"
 done < <(yq '.spec.template.spec.containers[0].env[] | select(.name == "STUCK_RUNS") | .value' "${job}")
+
+# The CronJob frees a run that kagent left RUNNING past its deadline (#7977). It runs the shared
+# ConfigMap's second script with the schedule Job's identity, network label and no credential.
+release_job="$(yq -o=json -I=0 'select(.kind == "CronJob" and .metadata.name == "release-expired-runs")' "${work}/manifests.yaml")"
+jq -e --arg map "${config_map}" '
+  .metadata.namespace == "agentic-engineer" and .spec.concurrencyPolicy == "Forbid" and
+  (.spec.jobTemplate.spec.template | .metadata.labels.app == "agentic-engineer-schedule" and
+    (.spec | .serviceAccountName == "schedule" and .automountServiceAccountToken == false and
+      .restartPolicy == "Never" and all(.volumes[]; has("projected") | not) and
+      any(.volumes[]; .name == "schedule" and .configMap.name == $map) and
+      ([.containers[] | [.name, .command]] == [["release", ["/bin/sh", "/schedule/release-expired-runs.sh"]]])))
+' <<<"${release_job}" >/dev/null || fail 'the release CronJob lost its script, its identity or its network label'
+grace="$(jq -er '.spec.jobTemplate.spec.template.spec.containers[0].env[] | select(.name == "GRACE_SECONDS").value' <<<"${release_job}")"
+if ! [[ "${grace}" =~ ^[0-9]+$ ]] || ((grace < 600)); then
+  fail "the grace period ${grace} would release a run kagent is still stopping"
+fi
+NAME="${config_map}" yq -r \
+  'select(.kind == "ConfigMap" and .metadata.name == strenv(NAME)) | .data."release-expired-runs.sh"' \
+  "${work}/manifests.yaml" >"${work}/release.sh"
+[[ -s "${work}/release.sh" ]] || fail 'the release CronJob references a missing script'
+shellcheck -s sh "${work}/release.sh"
+if grep -Fq "\${" "${work}/release.sh"; then
+  fail 'the release script uses a braced variable, which Flux would substitute'
+fi
+! grep -Eiq 'Authorization|Bearer|X-User-Id|rpc-header|reflect-header' "${work}/release.sh" ||
+  fail 'the release script sends a credential or has a second caller identity'
+# release <scenario>: runs the release script against the stub, with the manifest's grace period.
+release() {
+  local dir="${work}/$1" status=0
+  : >"${dir}/calls"
+  : >"${dir}/requests"
+  : >"${dir}/flags"
+  env -i PATH="${work}/bin:${PATH}" STUB_DIR="${dir}" GRACE_SECONDS="${grace}" \
+    sh -e "${work}/release.sh" >"${dir}/out" 2>&1 || status=$?
+  printf '%s' "${status}"
+}
+# execution <id> <state> <deadline> <session>: one execution of run-1 as the API returns it.
+execution() {
+  jq -cn --arg id "$1" --arg state "SCHEDULED_RUN_EXECUTION_STATE_$2" --arg deadline "$3" --arg session "$4" \
+    '{id: $id, scheduledRunId: "run-1", state: $state, deadline: $deadline, sessionId: $session, taskId: ""}'
+}
+long_ago=2026-12-01T00:00:00.123456Z
+just_expired="$(jq -rn --argjson grace "${grace}" 'now - ($grace / 2) | todate')"
+# Only the run that is still RUNNING well past its deadline is released: not one inside the grace
+# period, one whose deadline is ahead, one kagent already ended, or one with no session yet.
+dir="$(scenario expired)"
+jq -c '{scheduledRuns: [.], page: {nextPageToken: ""}}' <<<"$(schedule "${want}")" >"${dir}/list-1.json"
+jq -cs '{executions: .}' \
+  <(execution e-ahead RUNNING 2999-01-01T00:00:00Z session-ahead) \
+  <(execution e-grace RUNNING "${just_expired}" session-grace) \
+  <(execution e-stuck RUNNING "${long_ago}" session-expired) \
+  <(execution e-ended TIMED_OUT "${long_ago}" session-ended) \
+  <(execution e-unreserved RUNNING "${long_ago}" '') >"${dir}/executions.json"
+printf '{}' >"${dir}/delete-session.json"
+[[ "$(release expired)" == 0 ]] || fail "releasing an expired run failed: $(cat "${dir}/out")"
+[[ "$(calls expired DeleteSession)" == 1 ]] || fail "the release did not delete exactly the expired run: $(cat "${dir}/out")"
+[[ "$(request expired DeleteSession)" == '{"sessionId":"session-expired","force":true}' ]] ||
+  fail 'the release did not force the deletion of the expired session'
+grep -qx "Expired run session-expired of ${scenario_name}: deleted" "${dir}/out" ||
+  fail "a released run was not reported: $(cat "${dir}/out")"
+# A session that is already gone, or a delete kagent refuses, is reported and does not fail the run.
+printf 'gone' >"${dir}/delete-session.json"
+[[ "$(release expired)" == 0 ]] || fail 'a session that is already gone failed the release'
+grep -qx "Expired run session-expired of ${scenario_name}: already gone" "${dir}/out" ||
+  fail "a session that is already gone was not reported as such: $(cat "${dir}/out")"
+printf 'fail' >"${dir}/delete-session.json"
+[[ "$(release expired)" == 0 ]] || fail 'a refused delete failed the release'
+grep -qx "Expired run session-expired of ${scenario_name}: delete failed (Unavailable)" "${dir}/out" ||
+  fail "a refused delete was not reported with its code: $(cat "${dir}/out")"
+# A run with nothing expired deletes nothing, and an unreachable kagent fails the run so the next
+# tick retries it.
+dir="$(scenario none-expired)"
+jq -c '{scheduledRuns: [.], page: {nextPageToken: ""}}' <<<"$(schedule "${want}")" >"${dir}/list-1.json"
+jq -cs '{executions: .}' <(execution e-ahead RUNNING 2999-01-01T00:00:00Z session-ahead) >"${dir}/executions.json"
+[[ "$(release none-expired)" == 0 ]] || fail "a release with nothing expired failed: $(cat "${dir}/out")"
+[[ "$(calls none-expired DeleteSession)" == 0 ]] || fail 'the release deleted a session of a run inside its deadline'
+printf 'fail' >"${dir}/list-1.json"
+[[ "$(release none-expired)" != 0 ]] || fail 'the release passed although it could not list the schedules'
 
 completed=1
 printf 'agentic-engineer schedule: PASS\n'

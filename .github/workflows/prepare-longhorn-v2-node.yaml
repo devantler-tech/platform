@@ -9,12 +9,12 @@ name: Prepare Longhorn V2 Migration
       - .github/scripts/select-longhorn-runtime-inventory-source.sh
       - scripts/tests/test-longhorn-runtime-inventory-source.sh
       - scripts/migrate-longhorn-v2/**
+      - scripts/testdata/longhorn-admission/**
       - internal/longhornmigration/**
       - internal/longhorninventory/**
       - internal/namespaceinventory/**
       - go.mod
       - go.sum
-  merge_group:
   workflow_dispatch:
     inputs:
       operation:
@@ -54,6 +54,9 @@ name: Prepare Longhorn V2 Migration
             observe-coroot-v2-prometheus,
             stage-coroot-prometheus-v2,
             observe-coroot-prometheus-offsite-replay,
+            observe-actual-budget-offsite-replay,
+            replay-actual-budget-offsite,
+            recover-actual-budget-offsite,
             replay-coroot-prometheus-offsite,
             recover-coroot-prometheus-offsite,
             observe-orphaned-spire-storage,
@@ -71,6 +74,7 @@ name: Prepare Longhorn V2 Migration
             resume-fleetdm-mysql-v2-template,
             release-fleetdm-mysql-v2-template,
             stage-coroot-clickhouse-v2,
+            archive-unused-coroot-clickhouse-stage,
             migrate-coroot-clickhouse-v2,
             resume-coroot-clickhouse-v2,
             rollback-coroot-clickhouse-v2,
@@ -114,6 +118,13 @@ name: Prepare Longhorn V2 Migration
             register-temporary-v2-storage,
             replace-lost-temporary-v2-member,
             observe-retained-v2-capacity,
+            observe-attached-v2-capacity,
+            attach-v2-capacity,
+            prepare-attached-v2-capacity,
+            observe-prepared-attached-v2-capacity,
+            register-attached-v2-capacity,
+            enable-attached-v2-capacity,
+            withdraw-attached-v2-capacity,
             register-retained-v2-capacity,
             repair-v1-reservation,
             reserve-v1-scratch,
@@ -144,6 +155,11 @@ name: Prepare Longhorn V2 Migration
             observe-openbao-audit-archive,
             observe-openbao-audit-backup,
             backup-openbao-audit,
+            record-kubescape-replay-witness,
+            observe-kubescape-offsite-replay,
+            replay-kubescape-offsite,
+            observe-kubescape-offsite-resume,
+            resume-kubescape-offsite,
             observe-openbao-audit-replay,
             replay-openbao-audit,
             observe-rustfs-v2-replay,
@@ -194,11 +210,14 @@ name: Prepare Longhorn V2 Migration
       legacy_preparation_receipts:
         description: Optional SHA-256 proof of already prepared temporary V1 hosts for registration
         type: string
+      kubescape_replay_binding:
+        description: "Kubescape replay only. After-witness run ID, verifier publication SHA, and sha256 image index digest, separated by colons."
+        type: string
 
 permissions: {}
 
 # A first main-only manual run joins the ordinary production queue before its tests so a
-# later deployment cannot overtake validation. PR and merge-group tests use
+# later deployment cannot overtake validation. Pull request tests use
 # independent groups. Current-main checks still reject an aged dispatch.
 concurrency:
   group: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && 'prod-deploy' || format('longhorn-v2-validation-{0}-{1}', github.run_id, github.run_attempt) }}
@@ -245,6 +264,7 @@ jobs:
       LONGHORN_V2_OPERATION: ${{ inputs.operation }}
       LONGHORN_V2_CONFIRM: ${{ inputs.confirm }}
       LONGHORN_V2_LEGACY_PREPARATION_RECEIPTS: ${{ inputs.legacy_preparation_receipts }}
+      LONGHORN_KUBESCAPE_REPLAY_BINDING: ${{ inputs.kubescape_replay_binding }}
     steps:
       - name: Require confirmed first attempt on main
         shell: bash
@@ -288,7 +308,7 @@ jobs:
             retire-unstarted-v2-database-stream)
               run_re='[1-9][0-9]{0,18}'
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
-                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-unstarted-v2-database-stream:${LONGHORN_V2_DATABASE}:${run_re}:[0-9a-f]{40}:${uid_re}$ ]]
+                 "${LONGHORN_V2_CONFIRM}" =~ ^retire-unstarted-v2-database-stream:${LONGHORN_V2_DATABASE}:${run_re}:[0-9a-f]{40}:[0-9a-f]{64}$ ]]
               ;;
             observe-v2-database-stream-recovery)
               [[ -z "${LONGHORN_V2_NODE}" && "${LONGHORN_V2_DATABASE}" =~ ^(substrate-db|kagent-db)$ &&
@@ -308,6 +328,18 @@ jobs:
             observe-coroot-prometheus-offsite-replay)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" == observe-coroot-prometheus-offsite-replay ]]
+              ;;
+            observe-actual-budget-offsite-replay)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" == observe-actual-budget-offsite-replay ]]
+              ;;
+            replay-actual-budget-offsite)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^replay-actual-budget-offsite:[0-9a-f]{64}$ ]]
+              ;;
+            recover-actual-budget-offsite)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^recover-actual-budget-offsite:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
               ;;
             replay-coroot-prometheus-offsite)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
@@ -356,6 +388,11 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^stage-coroot-clickhouse-v2:[01]:[a-f0-9]{64}$ ]]
               ;;
+            archive-unused-coroot-clickhouse-stage)
+              uuid='[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}'
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^archive-unused-coroot-clickhouse-stage:[01]:[1-9][0-9]{0,18}:${uuid}:${uuid}$ ]]
+              ;;
             migrate-coroot-clickhouse-v2)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^migrate-coroot-clickhouse-v2:[01]:[a-f0-9]{64}$ ]]
@@ -401,7 +438,7 @@ jobs:
               ;;
             observe-coroot-keeper-stage-retirement)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
-                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-coroot-keeper-stage-retirement:[0-2]:[1-9][0-9]{0,18}:[a-f0-9]{40}:${uid_re}$ ]]
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-coroot-keeper-stage-retirement:[0-2]:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
               ;;
             adopt-coroot-keeper-v2-template)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
@@ -604,6 +641,27 @@ jobs:
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^backup-openbao-audit:openbao-[012]:[0-9a-f]{64}$ ]]
               ;;
+            record-kubescape-replay-witness)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^record-kubescape-replay-witness:(before|after:[1-9][0-9]{0,18})$ ]]
+              ;;
+            observe-kubescape-offsite-replay|replay-kubescape-offsite)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_KUBESCAPE_REPLAY_BINDING}" =~ ^[1-9][0-9]{0,18}:[a-f0-9]{40}:sha256:[a-f0-9]{64}$ ]]
+              if [[ "${LONGHORN_V2_OPERATION}" == observe-kubescape-offsite-replay ]]; then
+                [[ "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}" ]]
+              else
+                [[ "${LONGHORN_V2_CONFIRM}" =~ ^replay-kubescape-offsite:[a-f0-9]{64}$ ]]
+              fi
+              ;;
+            observe-kubescape-offsite-resume)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-kubescape-offsite-resume:[1-9][0-9]{0,18}$ ]]
+              ;;
+            resume-kubescape-offsite)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^resume-kubescape-offsite:[1-9][0-9]{0,18}:[a-f0-9]{64}$ ]]
+              ;;
             observe-openbao-audit-replay)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" =~ ^observe-openbao-audit-replay:openbao-[012]:[1-9][0-9]{0,18}$ ]]
@@ -671,6 +729,24 @@ jobs:
               [[ "${LONGHORN_V2_NODE}" == temporary-v2-1 && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" == "${LONGHORN_V2_OPERATION}:temporary-v2-1" ]]
               ;;
+            observe-attached-v2-capacity)
+              [[ "${LONGHORN_V2_NODE}" =~ ^temporary-v1-[12]$ && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^observe-attached-v2-capacity:${LONGHORN_V2_NODE}:[1-9][0-9]{0,18}:[a-f0-9]{40}:[1-9][0-9]{1,4}$ ]]
+              ;;
+            attach-v2-capacity)
+              [[ "${GITHUB_ACTOR}" == devantler && "${LONGHORN_V2_NODE}" =~ ^temporary-v1-[12]$ &&
+                 -z "${LONGHORN_V2_DATABASE}" && "${LONGHORN_V2_CONFIRM}" == "attach-v2-capacity:${LONGHORN_V2_NODE}:57" ]]
+              ;;
+            prepare-attached-v2-capacity|register-attached-v2-capacity)
+              [[ "${GITHUB_ACTOR}" == devantler && "${LONGHORN_V2_NODE}" =~ ^temporary-v1-[12]$ &&
+                 -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:${LONGHORN_V2_NODE}:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
+              ;;
+            observe-prepared-attached-v2-capacity|enable-attached-v2-capacity|withdraw-attached-v2-capacity)
+              [[ "${GITHUB_ACTOR}" == devantler && "${LONGHORN_V2_NODE}" =~ ^temporary-v1-[12]$ &&
+                 -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^${LONGHORN_V2_OPERATION}:${LONGHORN_V2_NODE}:[1-9][0-9]{0,18}:[a-f0-9]{40}$ ]]
+              ;;
             *) exit 1 ;;
           esac
       - name: Checkout reviewed source
@@ -685,6 +761,11 @@ jobs:
             inputs.operation == 'observe-cnpg-proof-retirement' ||
             inputs.operation == 'observe-absent-provider-metadata' ||
             inputs.operation == 'observe-retained-v2-capacity' ||
+            inputs.operation == 'observe-attached-v2-capacity' || inputs.operation == 'attach-v2-capacity' ||
+            inputs.operation == 'prepare-attached-v2-capacity' || inputs.operation == 'register-attached-v2-capacity' ||
+            inputs.operation == 'observe-prepared-attached-v2-capacity' ||
+            inputs.operation == 'enable-attached-v2-capacity' ||
+            inputs.operation == 'withdraw-attached-v2-capacity' ||
             inputs.operation == 'release-fleetdm-mysql-v2-template' ||
             inputs.operation == 'stage-rustfs-v2' ||
             inputs.operation == 'observe-rustfs-v2' ||
@@ -696,7 +777,13 @@ jobs:
             inputs.operation == 'observe-v2-database-stream-recovery' ||
             inputs.operation == 'backup-v2-database-stream' ||
             inputs.operation == 'replay-coroot-prometheus-offsite' ||
+            inputs.operation == 'replay-actual-budget-offsite' ||
+            inputs.operation == 'recover-actual-budget-offsite' ||
             inputs.operation == 'recover-coroot-prometheus-offsite' ||
+            inputs.operation == 'observe-kubescape-offsite-replay' ||
+            inputs.operation == 'replay-kubescape-offsite' ||
+            inputs.operation == 'observe-kubescape-offsite-resume' ||
+            inputs.operation == 'resume-kubescape-offsite' ||
             inputs.operation == 'resume-coroot-application-v2' ||
             inputs.operation == 'rollback-coroot-application-v2') && 64 ||
             1 }}
@@ -712,6 +799,7 @@ jobs:
                 "${LONGHORN_V2_OPERATION}" == observe-cnpg-proof-retirement ||
                 "${LONGHORN_V2_OPERATION}" == observe-absent-provider-metadata ||
                 "${LONGHORN_V2_OPERATION}" == observe-retained-v2-capacity ||
+                "${LONGHORN_V2_OPERATION}" == observe-attached-v2-capacity ||
                 "${LONGHORN_V2_OPERATION}" =~ ^(retire-unstarted-v2-database-stream|observe-v2-database-stream-recovery|backup-v2-database-stream)$ ||
                 "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ||
                 "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2 ||
@@ -728,6 +816,8 @@ jobs:
               printf 'LONGHORN_ABSENT_PROVIDER_OBSERVATION_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" == observe-retained-v2-capacity ]]; then
               printf 'LONGHORN_RETAINED_CAPACITY_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
+            elif [[ "${LONGHORN_V2_OPERATION}" == observe-attached-v2-capacity ]]; then
+              printf 'LONGHORN_ATTACHED_CAPACITY_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" =~ ^(retire-unstarted-v2-database-stream|observe-v2-database-stream-recovery|backup-v2-database-stream)$ ]]; then
               printf 'LONGHORN_CNPG_STREAM_SOURCE=BOUND dispatch=%s runtime=%s\n' "${GITHUB_SHA}" "${source_sha}"
             elif [[ "${LONGHORN_V2_OPERATION}" == stage-rustfs-v2 ]]; then
@@ -744,8 +834,16 @@ jobs:
           else
             ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
             if [[ "${LONGHORN_V2_OPERATION}" == release-fleetdm-mysql-v2-template ||
+                  "${LONGHORN_V2_OPERATION}" == attach-v2-capacity ||
+                  "${LONGHORN_V2_OPERATION}" == prepare-attached-v2-capacity ||
+                  "${LONGHORN_V2_OPERATION}" == register-attached-v2-capacity ||
+                  "${LONGHORN_V2_OPERATION}" == observe-prepared-attached-v2-capacity ||
+                  "${LONGHORN_V2_OPERATION}" == enable-attached-v2-capacity ||
+                  "${LONGHORN_V2_OPERATION}" == withdraw-attached-v2-capacity ||
                   "${LONGHORN_V2_OPERATION}" == adopt-rustfs-v2 ||
                   "${LONGHORN_V2_OPERATION}" == replay-coroot-prometheus-offsite ||
+                  "${LONGHORN_V2_OPERATION}" == replay-actual-budget-offsite ||
+                  "${LONGHORN_V2_OPERATION}" == recover-actual-budget-offsite ||
                   "${LONGHORN_V2_OPERATION}" == recover-coroot-prometheus-offsite ||
                   "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2-replay ||
                   "${LONGHORN_V2_OPERATION}" == replay-rustfs-v2 ||
@@ -789,23 +887,39 @@ jobs:
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: ./scripts/use-prod-stable-api-endpoint.sh
+      - name: Install verified tools for Kubescape recovery
+        if: >-
+          ${{ inputs.operation == 'observe-kubescape-offsite-replay' || inputs.operation == 'replay-kubescape-offsite' ||
+              inputs.operation == 'observe-kubescape-offsite-resume' || inputs.operation == 'resume-kubescape-offsite' }}
+        run: bash .github/scripts/setup-supply-chain-tools.sh
       - name: Authenticate the active production artifact for the selected source
         id: recovery-release
         if: >-
           ${{ inputs.operation == 'resume-coroot-clickhouse-v2' || inputs.operation == 'resume-fleetdm-mysql-v2' ||
               inputs.operation == 'observe-cnpg-proof-retirement' || inputs.operation == 'observe-retained-v2-capacity' ||
+              inputs.operation == 'observe-attached-v2-capacity' || inputs.operation == 'attach-v2-capacity' ||
+              inputs.operation == 'prepare-attached-v2-capacity' || inputs.operation == 'register-attached-v2-capacity' ||
+              inputs.operation == 'observe-prepared-attached-v2-capacity' ||
+              inputs.operation == 'enable-attached-v2-capacity' ||
+              inputs.operation == 'withdraw-attached-v2-capacity' ||
               inputs.operation == 'release-fleetdm-mysql-v2-template' ||
               inputs.operation == 'stage-rustfs-v2' || inputs.operation == 'observe-rustfs-v2' || inputs.operation == 'adopt-rustfs-v2' ||
               inputs.operation == 'observe-rustfs-v2-replay' || inputs.operation == 'replay-rustfs-v2' ||
               inputs.operation == 'recover-rustfs-v2-replay' || inputs.operation == 'retire-unstarted-v2-database-stream' ||
               inputs.operation == 'observe-v2-database-stream-recovery' || inputs.operation == 'backup-v2-database-stream' ||
-              inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' }}
+              inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' ||
+              inputs.operation == 'replay-actual-budget-offsite' || inputs.operation == 'recover-actual-budget-offsite' ||
+              inputs.operation == 'observe-kubescape-offsite-replay' || inputs.operation == 'replay-kubescape-offsite' ||
+              inputs.operation == 'observe-kubescape-offsite-resume' || inputs.operation == 'resume-kubescape-offsite' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_SOURCE: ${{ steps.recovery-source.outputs.sha }}
         run: |
           set -euo pipefail
+          if [[ "${LONGHORN_V2_OPERATION}" =~ ^(observe-kubescape-offsite-(replay|resume)|(replay|resume)-kubescape-offsite)$ ]]; then
+            ARTIFACT_SOURCE="${GITHUB_SHA}"
+          fi
           [[ "${ARTIFACT_SOURCE}" =~ ^[0-9a-f]{40}$ ]]
           revision="$(kubectl --context=admin@prod --request-timeout=20s -n flux-system get \
             ocirepositories.source.toolkit.fluxcd.io flux-system -o json | jq -er '.status.artifact.revision')"
@@ -862,7 +976,11 @@ jobs:
               inputs.operation != 'recover-provider-cnpg-standby-name' && inputs.operation != 'switch-provider-cnpg-primary-to-v2' &&
               inputs.operation != 'migrate-openbao-v2-pair' && inputs.operation != 'resume-openbao-v2-pair' &&
               inputs.operation != 'retire-openbao-stage' && inputs.operation != 'retire-cnpg-proof' &&
-              inputs.operation != 'copy-codex-sign-in-v2' &&
+              inputs.operation != 'copy-codex-sign-in-v2' && inputs.operation != 'observe-attached-v2-capacity' && inputs.operation != 'attach-v2-capacity' &&
+              inputs.operation != 'prepare-attached-v2-capacity' && inputs.operation != 'register-attached-v2-capacity' &&
+              inputs.operation != 'observe-prepared-attached-v2-capacity' &&
+              inputs.operation != 'enable-attached-v2-capacity' &&
+              inputs.operation != 'withdraw-attached-v2-capacity' &&
               inputs.operation != 'migrate-fleetdm-mysql-v2' && inputs.operation != 'resume-fleetdm-mysql-v2' &&
               inputs.operation != 'restore-fleetdm-mysql-original' && inputs.operation != 'adopt-fleetdm-mysql-v2-template' &&
               inputs.operation != 'resume-fleetdm-mysql-v2-template' && inputs.operation != 'release-fleetdm-mysql-v2-template' &&
@@ -870,6 +988,11 @@ jobs:
               inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' &&
               inputs.operation != 'observe-retained-openbao-snapshot-metadata' &&
               inputs.operation != 'observe-openbao-audit-replay' &&
+              inputs.operation != 'observe-actual-budget-offsite-replay' &&
+              inputs.operation != 'replay-actual-budget-offsite' &&
+              inputs.operation != 'recover-actual-budget-offsite' &&
+              inputs.operation != 'observe-kubescape-offsite-replay' && inputs.operation != 'replay-kubescape-offsite' &&
+              inputs.operation != 'observe-kubescape-offsite-resume' && inputs.operation != 'resume-kubescape-offsite' &&
               inputs.operation != 'observe-coroot-prometheus-offsite-replay' && inputs.operation != 'replay-coroot-prometheus-offsite' &&
               inputs.operation != 'recover-coroot-prometheus-offsite' &&
               inputs.operation != 'observe-rustfs-v2-replay' && inputs.operation != 'replay-rustfs-v2' &&
@@ -887,6 +1010,55 @@ jobs:
           LONGHORN_CNPG_STREAM_SOURCE: ${{ steps.recovery-source.outputs.sha }}
           LONGHORN_CNPG_STREAM_DIGEST: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
+      - name: Observe the confirmed attached V2 backing device
+        if: ${{ inputs.operation == 'observe-attached-v2-capacity' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_ATTACHED_DEVICE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+          LONGHORN_ATTACHED_DEVICE_SOURCE: ${{ steps.recovery-source.outputs.sha }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Acquire the confirmed temporary V2 backing device
+        if: ${{ inputs.operation == 'attach-v2-capacity' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_ATTACHED_DEVICE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Encrypt the confirmed blank V2 backing device
+        if: ${{ inputs.operation == 'prepare-attached-v2-capacity' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_ATTACHED_DEVICE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Read back the exact attached V2 disk preparation
+        if: ${{ inputs.operation == 'observe-prepared-attached-v2-capacity' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_ATTACHED_DEVICE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Register the confirmed encrypted V2 disk with scheduling disabled
+        if: ${{ inputs.operation == 'register-attached-v2-capacity' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_ATTACHED_DEVICE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Enable the confirmed V2 disk after checking recovery capacity
+        if: ${{ inputs.operation == 'enable-attached-v2-capacity' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_ATTACHED_DEVICE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Withdraw the confirmed empty attached V2 registration
+        if: ${{ inputs.operation == 'withdraw-attached-v2-capacity' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LONGHORN_ATTACHED_DEVICE_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
       - name: Observe the confirmed Keeper staging disk
         if: ${{ inputs.operation == 'observe-coroot-keeper-stage-retirement' }}
         env:
@@ -896,6 +1068,25 @@ jobs:
         if: ${{ inputs.operation == 'observe-coroot-prometheus-offsite-replay' }}
         env:
           GH_TOKEN: ${{ github.token }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Observe the exact Actual Budget V2 archive
+        if: ${{ inputs.operation == 'observe-actual-budget-offsite-replay' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify the exact Actual Budget archive on disposable V2 storage
+        if: ${{ inputs.operation == 'replay-actual-budget-offsite' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_ACTUAL_BUDGET_REPLAY_ARTIFACT: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Retire the exact interrupted Actual Budget replay
+        if: ${{ inputs.operation == 'recover-actual-budget-offsite' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_ACTUAL_BUDGET_REPLAY_ARTIFACT: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Restore and verify the exact Coroot Prometheus archive on V2
         if: ${{ inputs.operation == 'replay-coroot-prometheus-offsite' }}
@@ -911,6 +1102,21 @@ jobs:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           LONGHORN_PROMETHEUS_REPLAY_ARTIFACT: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
+      - name: Observe or restore the exact Kubescape archive
+        if: >-
+          ${{ inputs.operation == 'observe-kubescape-offsite-replay' || inputs.operation == 'replay-kubescape-offsite' ||
+              inputs.operation == 'observe-kubescape-offsite-resume' || inputs.operation == 'resume-kubescape-offsite' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ (inputs.operation == 'replay-kubescape-offsite' || inputs.operation == 'resume-kubescape-offsite') && secrets.HCLOUD_TOKEN || '' }}
+          LONGHORN_KUBESCAPE_PLATFORM_DIGEST: ${{ steps.recovery-release.outputs.digest }}
+        run: |
+          set -euo pipefail
+          DOCKER_CONFIG="$(mktemp -d "${RUNNER_TEMP}/kubescape-registry.XXXXXXXX")"
+          export DOCKER_CONFIG
+          trap 'rm -rf -- "${DOCKER_CONFIG}"' EXIT
+          go run ./scripts/migrate-longhorn-v2
       - name: Observe the confirmed RustFS V2 offsite backup
         if: ${{ inputs.operation == 'observe-rustfs-v2-replay' }}
         env:

@@ -1,15 +1,12 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
-	"os"
-	"os/exec"
 	"testing"
-	"time"
 )
 
 func TestNativeRestoreReclaimProtectsBothKubernetesReferences(t *testing.T) {
+	t.Parallel()
 	record, seed, state := nativeRestoreStateFixture(t, "completed")
 	policies, err := nativeRestoreReclaimFences(record, seed, state)
 	if err != nil {
@@ -22,12 +19,8 @@ func TestNativeRestoreReclaimProtectsBothKubernetesReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "test", "-mod=readonly", "-count=1", "-timeout=2m", "-run", "^TestNativeRestoreReclaimReferenceDecisions$", ".")
-	cmd.Dir = "testdata/retirement-fence-proof"
-	cmd.Env = append(os.Environ(), "LONGHORN_RESTORE_RECLAIM_FENCE_FIXTURE="+string(fixture))
-	if output, err := cmd.CombinedOutput(); err != nil {
+	binary := buildNativeRetirementProof(t)
+	if output, err := runNativeRetirementProof(t, binary, "LONGHORN_RESTORE_RECLAIM_FENCE_FIXTURE="+string(fixture), "TestNativeRestoreReclaimReferenceDecisions"); err != nil {
 		t.Fatalf("native reference admission proof failed: %v\n%s", err, output)
 	}
 }

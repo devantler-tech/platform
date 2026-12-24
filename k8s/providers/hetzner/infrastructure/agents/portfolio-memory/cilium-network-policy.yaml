@@ -1,0 +1,59 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: portfolio-memory
+  namespace: agentic-engineer
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: portfolio-memory
+      app.kubernetes.io/component: private-agent-endpoint
+      k8s:io.cilium.k8s.policy.serviceaccount: portfolio-memory
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - {port: "8443", protocol: TCP}
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.cilium.k8s.policy.serviceaccount: portfolio-memory
+            app.kubernetes.io/name: portfolio-memory
+            app.kubernetes.io/component: private-agent-endpoint
+      toPorts:
+        - ports:
+            - {port: "18443", protocol: TCP}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.cilium.k8s.policy.serviceaccount: portfolio-memory
+            app.kubernetes.io/name: portfolio-memory
+            app.kubernetes.io/component: private-agent-endpoint
+      toPorts:
+        - ports:
+            - {port: "18443", protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kagent
+            app.kubernetes.io/component: controller
+      toPorts:
+        - ports:
+            - {port: "8083", protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: ate-idp-server
+      toPorts:
+        - ports:
+            - {port: "8443", protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: UDP}
+            - {port: "53", protocol: TCP}

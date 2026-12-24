@@ -145,6 +145,38 @@ func TestPlanRefusesUnboundArchive(t *testing.T) {
 	}
 }
 
+func TestCatalogueUsesOnlyTheDeclaredArchiveSession(t *testing.T) {
+	const selector = `"sessionToken":{"name":"umami-db-backup-r2","key":"SESSION_TOKEN"},`
+	const image = "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0"
+	for _, test := range []struct {
+		name, selector      string
+		wantSession, refuse bool
+	}{
+		{name: "existing static credential"},
+		{name: "temporary credential", selector: selector, wantSession: true},
+		{name: "unbound session", selector: strings.Replace(selector, "umami-db-backup-r2", "another-secret", 1), refuse: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := strings.NewReader(strings.Replace(freshArchive, `"s3Credentials":{`, `"s3Credentials":{`+test.selector, 1))
+			var output bytes.Buffer
+			err := run([]string{"catalogue", "2026-12-15T18:30:00Z", "12345-1", "umami-db", image}, input, &output)
+			if test.refuse {
+				if err == nil || output.Len() != 0 {
+					t.Fatal("the catalogue job accepted a session from an unrelated secret")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			const env = `"name":"AWS_SESSION_TOKEN","valueFrom":{"secretKeyRef":{"name":"umami-db-backup-r2","key":"SESSION_TOKEN"}}`
+			if strings.Contains(output.String(), env) != test.wantSession {
+				t.Fatal("the catalogue job did not respect the archive's explicit session selector")
+			}
+		})
+	}
+}
+
 func TestSelectArchiveAfterAnotherRebuild(t *testing.T) {
 	cutoff := time.Date(2026, 12, 15, 18, 30, 0, 0, time.UTC)
 	catalogue := `[

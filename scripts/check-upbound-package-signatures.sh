@@ -10,7 +10,7 @@
 #
 # Every run also proves the check is not vacuous. A deliberately wrong identity
 # must be refused, and the real identity must still verify afterwards. The
-# recheck separates a real refusal from a registry outage.
+# recheck uses the same pinned package and signature evidence as the refusal.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -87,45 +87,117 @@ done
 { grep -E "^xpkg\\.upbound\\.io/upbound/" "$scratch/all.txt" || [[ $? -eq 1 ]]; } | sort -u >"$scratch/packages.txt"
 count="$(wc -l <"$scratch/packages.txt" | tr -d ' ')"
 
-# verify IDENTITY PACKAGE: succeed only when PACKAGE carries a keyless
-# signature from IDENTITY, issued by GitHub Actions.
-verification_started=false
-verify() {
-  : >"$scratch/cosign.log"
-  # Each package has three strict checks. Pace all successive invocations,
-  # including controls and package boundaries, rather than bursting token
-  # requests at the public registry. This is not a retry or an error-text gate.
-  if [[ "$verification_started" == true ]]; then
+registry_started=false
+before_registry_read() {
+  # Keep pacing for the public registry, including fallback checks. The
+  # three checks on an already downloaded bundle use local trust material.
+  if [[ "$registry_started" == true ]]; then
     sleep 30 || {
-      # A missing negative-control invocation is not an identity refusal.
-      # Terminate the gate even when verify is called as an if condition.
-      echo 'FAIL: verification pacing wait failed' >&2
+      echo 'FAIL: registry pacing wait failed' >&2
       exit 1
     }
   fi
-  verification_started=true
-  "$cosign" verify --certificate-oidc-issuer "$UPBOUND_ISSUER" \
-    --certificate-identity "$1" "$2" >/dev/null 2>"$scratch/cosign.log"
+  registry_started=true
 }
 
-while IFS= read -r package; do
-  if ! verify "$UPBOUND_IDENTITY" "$package"; then
-    # A nonzero verifier exit can also mean the registry never answered.
-    # Report the failed check without inventing an unsigned-package verdict.
+verify_remote() {
+  before_registry_read
+  "$cosign" verify --certificate-oidc-issuer "$UPBOUND_ISSUER" --certificate-identity "$1" \
+    "$2" >/dev/null 2>"$scratch/cosign.log"
+}
+
+verify_bundle() {
+  "$cosign" verify-blob --certificate-oidc-issuer "$UPBOUND_ISSUER" --certificate-identity "$1" \
+    --trusted-root "$trusted_root" --bundle "$scratch/bundle.json" "$scratch/payload.json" \
+    >/dev/null 2>"$scratch/cosign.log"
+}
+
+verify_controls() {
+  local verifier=$1 package=$2 pinned=$3
+  if "$verifier" "$WRONG_IDENTITY" "$pinned"; then
+    echo "UNKNOWN: $package verified against a deliberately wrong identity — the check proves nothing" >&2
+    exit 1
+  fi
+  if ! "$verifier" "$UPBOUND_IDENTITY" "$pinned"; then
+    echo "UNKNOWN: $package stopped verifying after the negative control, so its refusal is unproven" >&2
+    exit 1
+  fi
+}
+
+verify_online() {
+  local package=$1 pinned=$2
+  if ! verify_remote "$UPBOUND_IDENTITY" "$pinned"; then
     echo "FAIL: could not verify $package with Upbound's build identity" >&2
     tail -n 5 "$scratch/cosign.log" >&2
     exit 1
   fi
-  echo "PASS $package"
-  if verify "$WRONG_IDENTITY" "$package"; then
-    echo "UNKNOWN: $package verified against a deliberately wrong identity — the check proves nothing" >&2
+  verify_controls verify_remote "$package" "$pinned"
+}
+
+export TUF_ROOT="$scratch/tuf"
+trusted_root="$TUF_ROOT/tuf-repo-cdn.sigstore.dev/targets/trusted_root.json"
+
+make_local_bundle() {
+  local digest=$1 claimed_digest
+  # Import the legacy wire format with Cosign. If this envelope needs a
+  # different verification path, use the complete native OCI check below.
+  jq -erj '.Payload' "$scratch/signature.json" | base64 -d >"$scratch/payload.json" || return 1
+  claimed_digest="$(jq -ser '
+    select(length==1)|.[0]|select(.critical.type=="cosign container image signature") |
+    .critical.image["docker-manifest-digest"]|select(type=="string" and test("^sha256:[a-f0-9]{64}$"))
+  ' "$scratch/payload.json")" || return 1
+  if [[ "$claimed_digest" != "$digest" ]]; then
+    echo 'FAIL: a downloaded signature describes a different package digest' >&2
     exit 1
   fi
-  # A refusal during an outage proves nothing, so the real identity must
-  # still verify after the negative control.
-  if ! verify "$UPBOUND_IDENTITY" "$package"; then
-    echo "UNKNOWN: $package stopped verifying after the negative control, so its refusal is unproven" >&2
+  jq -erj '.Cert.Raw' "$scratch/signature.json" | base64 -d |
+    openssl x509 -inform DER -out "$scratch/certificate.pem" || return 1
+  jq -e --rawfile cert "$scratch/certificate.pem" '
+    select(.RFC3161Timestamp==null and (.Bundle|type)=="object") |
+    {base64Signature:.Base64Signature,cert:($cert|@base64),rekorBundle:.Bundle}
+  ' "$scratch/signature.json" >"$scratch/legacy.json" || return 1
+  "$cosign" bundle create --bundle "$scratch/legacy.json" --artifact "$scratch/payload.json" \
+    --out "$scratch/bundle.json" >"$scratch/bundle.log" 2>&1 || return 1
+  jq -e 'any(.verificationMaterial.tlogEntries[]?; .inclusionProof!=null)' "$scratch/bundle.json" >/dev/null
+}
+
+verify_downloaded() {
+  local package=$1 pinned=$2 digest=$3 signature
+  before_registry_read
+  "$cosign" download signature "$pinned" >"$scratch/signatures.jsonl" 2>"$scratch/cosign.log" || return 1
+  jq -sce 'select(length>0 and all(.[];type=="object"))|.[]' \
+    "$scratch/signatures.jsonl" >"$scratch/records.jsonl" || return 1
+  if [[ ! -s "$trusted_root" ]]; then
+    "$cosign" initialize >"$scratch/tuf.log" 2>&1 && [[ -s "$trusted_root" ]] || return 1
+  fi
+  while IFS= read -r signature; do
+    printf '%s\n' "$signature" >"$scratch/signature.json"
+    make_local_bundle "$digest" && verify_bundle "$UPBOUND_IDENTITY" || return 1
+    verify_controls verify_bundle "$package" "$pinned"
+  done <"$scratch/records.jsonl"
+}
+
+while IFS= read -r package; do
+  before_registry_read
+  if ! go tool crane digest "$package" >"$scratch/digest.txt" 2>"$scratch/registry.log"; then
+    echo "FAIL: could not resolve the manifest digest of $package" >&2
+    tail -n 5 "$scratch/registry.log" >&2
     exit 1
+  fi
+  digest="$(cat "$scratch/digest.txt")"
+  if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ || ("$package" == *@* && "${package##*@}" != "$digest") ]]; then
+    echo "FAIL: invalid manifest digest for $package" >&2
+    exit 1
+  fi
+  repository="${package%@*}"
+  pinned="${repository%:*}@$digest"
+  if verify_downloaded "$package" "$pinned" "$digest"; then
+    echo "PASS $package (downloaded signatures)"
+  else
+    # Keep the native OCI verifier for signature formats this path cannot
+    # import. Both paths use the same immutable manifest selection.
+    verify_online "$package" "$pinned"
+    echo "PASS $package (OCI verification)"
   fi
 done <"$scratch/packages.txt"
 echo "$count Upbound package signatures verified, and each refused a wrong identity"

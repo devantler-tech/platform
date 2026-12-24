@@ -169,7 +169,74 @@ configMapGenerator:
               exit 1
               ;;
           esac
+      - |
+          release-expired-runs.sh=#!/bin/sh
+          set -eu
+          # Free a scheduled run that kagent left RUNNING past its deadline.
+          # kagent cancels a run at its deadline, but a run whose actor no
+          # longer answers cannot be cancelled, so it would keep its session
+          # busy and every later firing of its schedule refused
+          # (platform#7977, kagent-dev/kagent#4080). Deleting the session with
+          # `force` ends its turn; that is what freed the runs of 18 December.
+          # Flux substitutes braced variables in this manifest, so the script
+          # uses none.
+          PATH="/tools:$PATH"
+          api=kagent-controller.kagent.svc.cluster.local:8083
+          call() {
+            grpcurl -plaintext -emit-defaults -max-time 30 -d @ \
+              "$api" "kagent.api.v1.ScheduledRunService/$1"
+          }
+          # One page holds the recent executions, newest first. A run is
+          # released only while kagent itself still calls it RUNNING, it has a
+          # session, and its own deadline passed more than the grace period
+          # ago, so a run kagent is still able to stop is never touched.
+          release() {
+            history=$(jq -cn --arg id "$1" '{scheduledRunId: $id, page: {limit: 20}}' |
+              call ListScheduledRunExecutions)
+            printf '%s\n' "$history" | jq -r --arg id "$1" --argjson grace "$GRACE_SECONDS" '
+              (.executions // [])[] |
+              select(.scheduledRunId == $id and .state == "SCHEDULED_RUN_EXECUTION_STATE_RUNNING" and
+                ((.sessionId // "") | test("^[A-Za-z0-9-]+$")) and
+                ((.deadline // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$")) and
+                ((.deadline | sub("[.][0-9]+Z$"; "Z") | fromdateiso8601) + $grace < now)) |
+              .sessionId' |
+              while read -r session; do
+                if error=$(jq -cn --arg session "$session" '{sessionId: $session, force: true}' |
+                  grpcurl -plaintext -max-time 120 -d @ \
+                    "$api" kagent.api.v1.SessionService/DeleteSession 2>&1 >/dev/null); then
+                  outcome=deleted
+                else
+                  code=$(printf '%s\n' "$error" | sed -n 's/^ *Code: \([A-Za-z]*\)$/\1/p' | head -n 1)
+                  # kagent keeps the session ID on an execution whose session
+                  # is gone, so a run released earlier answers NotFound.
+                  case "$code" in
+                    NotFound) outcome='already gone' ;;
+                    '') outcome='delete failed (no gRPC code)' ;;
+                    *) outcome="delete failed ($code)" ;;
+                  esac
+                fi
+                printf 'Expired run %s of %s: %s\n' "$session" "$2" "$outcome"
+              done
+          }
+          # Every schedule of the caller, across pages.
+          token=''
+          while :; do
+            page=$(jq -n --arg token "$token" '{page: {limit: 100, pageToken: $token}}' |
+              call ListScheduledRuns)
+            rows=$(printf '%s\n' "$page" | jq -r '(.scheduledRuns // [])[] |
+              select(((.id // "") | test("^[A-Za-z0-9-]+$")) and
+                ((.config.name // "") | test("^[A-Za-z0-9-]+$"))) | [.id, .config.name] | @tsv')
+            while read -r id name; do
+              [ -n "$id" ] || continue
+              release "$id" "$name"
+            done <<EOF_ROWS
+          $rows
+          EOF_ROWS
+            token=$(printf '%s\n' "$page" | jq -r '.page.nextPageToken // ""')
+            [ -n "$token" ] || break
+          done
 resources:
   - service-account-schedule.yaml
   - cilium-network-policy-schedule.yaml
   - job-schedule-agents.yaml
+  - cron-job-release-expired-runs.yaml

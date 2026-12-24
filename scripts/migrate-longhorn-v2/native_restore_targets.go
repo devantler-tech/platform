@@ -3,6 +3,8 @@ package main
 import (
 	"reflect"
 	"strings"
+
+	"github.com/devantler-tech/platform/internal/longhornmigration"
 )
 
 type nativeRestoreTargetReceipt struct {
@@ -30,6 +32,16 @@ func qualifyNativeRestoreTargets(targets []nativeRestoreTarget, nodes, storage [
 	if err != nil {
 		return nil, errNativeRestoreEvidence
 	}
+	bindings := make(map[string]temporaryV2Binding, len(targets))
+	for _, target := range targets {
+		selection := target.Preparation.selection()
+		binding := temporaryV2Binding{Selection: selection, Name: target.Name}
+		if target.Preparation.Journal.Name != longhornmigration.PreparationJournal(selection, target.Name, false) {
+			binding.Preparation = target.Preparation.Journal.Name
+		}
+		bindings[selection] = binding
+	}
+	assignment := recordedAssignment(bindings)
 	result := map[string]nativeRestoreTargetReceipt{}
 	uids := map[string]bool{targets[0].Preparation.Activation.UID: true}
 	providers, machines, disks := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -39,7 +51,7 @@ func qualifyNativeRestoreTargets(targets []nativeRestoreTarget, nodes, storage [
 		n, lh := byNode[target.Name], byStorage[target.Name]
 		mapper, profileErr := target.Preparation.mapper(target.Name)
 		selection := target.Preparation.selection()
-		name, _, rosterErr := resolveTemporaryInventoryTarget(selection, nodes, pools)
+		name, _, rosterErr := resolveTemporaryAssignedTarget(selection, nodes, pools, assignment)
 		registered, registrationErr := temporaryRegistrationState(lh, target.Preparation.Activation.UID, selection)
 		if profileErr != nil || rosterErr != nil || name != target.Name || registrationErr != nil || !registered ||
 			!kubeName.MatchString(target.Name) || len(target.Name) > 63 || target.Name <= previous || !nativeRestoreUID(target.UID) ||

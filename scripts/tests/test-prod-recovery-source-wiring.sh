@@ -40,6 +40,22 @@ violation() {
     echo reader-token
     return
   }
+  yq -o=json '.runs.steps' "$deploy" | jq -e \
+    --arg condition "inputs.recovery-source-sha != ''" \
+    --arg command 'bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"' \
+    --arg source '${{ inputs.recovery-source-sha }}' --arg token '${{ github.token }}' '
+    (map(.id) | index("verify_recovery_before_handoff")) as $gate
+    | (map(.name) | index("🛑 Verify ARC drain recovery has no active pool")) as $arc
+    | (map(.id) | index("verify_flux_handoff_protection")) as $flux
+    | $gate != null and $arc == ($gate + 1) and $flux > $arc
+    and ([.[] | select(.id == "verify_recovery_before_handoff")] | length) == 1
+    and (.[$gate] | .if == $condition and .run == $command and .shell == "bash"
+      and .env.RECOVERY_SOURCE_SHA == $source and .env.GH_TOKEN == $token
+      and (has("continue-on-error") | not))
+  ' >/dev/null || {
+    echo handoff-gate
+    return
+  }
   [[ "$(yq -r '.runs.steps[] | select(.id == "verify_flux_handoff_protection") | .env.RECOVERY_SOURCE_SHA' "$deploy")" == "\${{ inputs.recovery-source-sha }}" ]] || {
     echo handoff-before-binding
     return
@@ -156,6 +172,11 @@ ablate deploy-first-gate .github/actions/deploy-prod/action.yml 'del(.runs.steps
 ablate speculative-default .github/actions/deploy-prod/action.yml '.inputs.recovery-source-sha.default = "main"'
 ablate deploy-unconditional .github/actions/deploy-prod/action.yml '.runs.steps[0].continue-on-error = true'
 ablate reader-token .github/actions/deploy-prod/action.yml '.runs.steps[0].env.GH_TOKEN = "wrong"'
+ablate handoff-gate .github/actions/deploy-prod/action.yml 'del(.runs.steps[] | select(.id == "verify_recovery_before_handoff"))'
+ablate handoff-gate .github/actions/deploy-prod/action.yml '.runs.steps = ([.runs.steps[] | select(.id != "verify_recovery_before_handoff")] + [.runs.steps[] | select(.id == "verify_recovery_before_handoff")])'
+ablate handoff-gate .github/actions/deploy-prod/action.yml '(.runs.steps[] | select(.id == "verify_recovery_before_handoff") | .continue-on-error) = true'
+ablate handoff-gate .github/actions/deploy-prod/action.yml '(.runs.steps[] | select(.id == "verify_recovery_before_handoff") | .if) = "always()"'
+ablate handoff-gate .github/actions/deploy-prod/action.yml '(.runs.steps[] | select(.id == "verify_recovery_before_handoff") | .env.RECOVERY_SOURCE_SHA) = "main"'
 ablate handoff-before-binding .github/actions/deploy-prod/action.yml 'del(.runs.steps[] | select(.id == "verify_flux_handoff_protection") | .env.RECOVERY_SOURCE_SHA)'
 ablate handoff-after-binding .github/actions/deploy-prod/action.yml 'del(.runs.steps[] | select(.run == "bash scripts/verify-flux-handoff-phase.sh after-reconcile") | .env.RECOVERY_SOURCE_SHA)'
 ablate publisher-binding .github/actions/deploy-prod/action.yml 'del(.runs.steps[] | select(.id == "publish_platform_manifest") | .with.recovery-source-sha)'

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"flag"
 	"fmt"
 	"io"
@@ -36,7 +37,7 @@ type bootstrapRuntime struct {
 	mailProxySource                    string
 	portalBookingAvailability          *bool
 	portalBookingEnrollmentDir         string
-	portalBookingEnrollmentWritten     *bool
+	portalBookingEnrollmentStage       *string
 	bookkeeperEnrollment               *bookkeeperEnrollmentRun
 	driftWriterUntil                   string
 	driftWriterStaged                  *bool
@@ -61,9 +62,11 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	bookingAvailability := f.Bool("portal-booking-availability", false, "share free/busy and prove access to the selected booking calendar")
 	bookingEnrollment := f.String("portal-booking-enrollment-dir", "", "private staging directory for a new portal credential")
 	bookkeeperEnrollmentDir := f.String("bookkeeper-sandbox-enrollment-dir", "", "private staging directory for a Bookkeeper sandbox credential")
+	bookkeeperFixture := f.Bool("bookkeeper-sandbox-fixture", false, "import the fictional receipt once into the enrolled Bookkeeper sandbox")
 	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*dir) ||
 		(*bookingEnrollment != "" && (!*bookingAvailability || !filepath.IsAbs(*bookingEnrollment))) ||
-		(*bookkeeperEnrollmentDir != "" && (!names.bookkeeperSandboxMailbox || !filepath.IsAbs(*bookkeeperEnrollmentDir))) {
+		(*bookkeeperEnrollmentDir != "" && (!names.bookkeeperSandboxMailbox || !filepath.IsAbs(*bookkeeperEnrollmentDir))) ||
+		(*bookkeeperFixture && *bookkeeperEnrollmentDir == "") {
 		_, _ = fmt.Fprintln(log, "Email bootstrap refused invalid arguments.")
 		return 2
 	}
@@ -80,10 +83,10 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	if *bookingAvailability {
 		bookingAvailabilityVerified = new(bool)
 	}
-	var bookingEnrollmentWritten bool
+	bookingEnrollmentStage := "availability"
 	var bookkeeperEnrollment *bookkeeperEnrollmentRun
 	if *bookkeeperEnrollmentDir != "" {
-		bookkeeperEnrollment = &bookkeeperEnrollmentRun{dir: *bookkeeperEnrollmentDir}
+		bookkeeperEnrollment = &bookkeeperEnrollmentRun{dir: *bookkeeperEnrollmentDir, fixture: *bookkeeperFixture}
 	}
 	var driftWriterStaged bool
 	driftWriterUntil := os.Getenv(maildrift.WriterUntilEnv)
@@ -94,7 +97,7 @@ func bootstrapCommand(args []string, log io.Writer) int {
 		dataDir: "/var/lib/stalwart", serverArgs: []string{"--config", "/etc/stalwart/config.json"},
 		startup: 2 * time.Minute, shutdown: 30 * time.Second,
 		proxyClientIP: proxy.value, mailProxySource: mailProxy.value, names: names, portalBookingAvailability: bookingAvailabilityVerified,
-		portalBookingEnrollmentDir: *bookingEnrollment, portalBookingEnrollmentWritten: &bookingEnrollmentWritten,
+		portalBookingEnrollmentDir: *bookingEnrollment, portalBookingEnrollmentStage: &bookingEnrollmentStage,
 		bookkeeperEnrollment: bookkeeperEnrollment,
 		driftWriterUntil:     driftWriterUntil, driftWriterStaged: &driftWriterStaged,
 	}
@@ -112,8 +115,8 @@ func bootstrapCommand(args []string, log io.Writer) int {
 		}
 	}
 	if *bookingEnrollment != "" {
-		verdict := "UNVERIFIED"
-		if bookingEnrollmentWritten {
+		verdict := "UNVERIFIED stage=" + bookingEnrollmentStage
+		if bookingEnrollmentStage == bookingEnrollmentStaged {
 			verdict = "STAGED"
 		}
 		if _, err := fmt.Fprintf(log, "PORTAL_BOOKING_ENROLLMENT=%s\n", verdict); err != nil {
@@ -126,6 +129,15 @@ func bootstrapCommand(args []string, log io.Writer) int {
 			verdict = "STAGED"
 		}
 		if _, err := fmt.Fprintf(log, "BOOKKEEPER_SANDBOX_ENROLLMENT=%s\n", verdict); err != nil {
+			return 2
+		}
+	}
+	if bookkeeperEnrollment != nil && bookkeeperEnrollment.fixture {
+		verdict := "UNVERIFIED"
+		if bookkeeperEnrollment.fixtureVerified {
+			verdict = "VERIFIED"
+		}
+		if _, err := fmt.Fprintf(log, "BOOKKEEPER_SANDBOX_FIXTURE=%s\n", verdict); err != nil {
 			return 2
 		}
 	}
@@ -176,7 +188,7 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 // The initializer owns this child, waits for it to flush, and never launches a
 // serving process. Kubernetes may start the separate server only on exit zero.
 func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (result error) {
-	v, err := loadInputs(inputDir)
+	v, err := loadDeploymentInputs(inputDir, runtime.names)
 	if err != nil {
 		return errConfiguration
 	}
@@ -184,7 +196,6 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		v.UseProxyClientIP = *runtime.proxyClientIP
 	}
 	v.mailProxySource = runtime.mailProxySource
-	runtime.names.apply(&v)
 	var bookingCalendar string
 	var bookingProofStart time.Time
 	if runtime.portalBookingAvailability != nil && v.portalBookingAccount {
@@ -249,7 +260,7 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		}
 	}()
 	planPath := filepath.Join(work, "plan.ndjson")
-	m := recoveryManagement(runtime.url, v.administratorPassword)
+	m := recoveryManagement(runtime.url, rand.Text())
 	stop, err := startRecovery(ctx, runtime, m, work)
 	if err != nil {
 		return errConfiguration
@@ -297,7 +308,7 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 	defer applyCancel()
 	cli := exec.CommandContext(applyCtx, runtime.cli, "apply", "--file", planPath, "--json")
 	cli.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + work, "TMPDIR=" + work,
-		"STALWART_URL=" + runtime.url, "STALWART_USER=bootstrap", "STALWART_PASSWORD=" + v.administratorPassword}
+		"STALWART_URL=" + runtime.url, "STALWART_USER=bootstrap", "STALWART_PASSWORD=" + m.password}
 	var output boundedOutput
 	cli.Stdout, cli.Stderr, cli.WaitDelay = &output, io.Discard, 5*time.Second
 	if cli.Run() != nil || validateApply(plan, output.Bytes()) != nil {
@@ -334,13 +345,17 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 				m.reconcileBookingWorkingHours(ctx, owner) == nil &&
 				m.reconcileBookingAvailability(ctx, owner, booking, bookingCalendar) == nil
 			if *runtime.portalBookingAvailability && runtime.portalBookingEnrollmentDir != "" {
-				*runtime.portalBookingEnrollmentWritten = m.enrollPortalBooking(ctx, runtime.portalBookingEnrollmentDir,
-					v.webHostname, v.Domain, owner, booking, bookingProofStart) == nil
+				*runtime.portalBookingEnrollmentStage = m.enrollPortalBooking(ctx, runtime.portalBookingEnrollmentDir,
+					v.webHostname, v.Domain, owner, booking, bookingProofStart)
 			}
 		}
 		if enrollment := runtime.bookkeeperEnrollment; enrollment != nil && v.bookkeeperSandboxMailbox {
+			account := accounts[bookkeeperSandboxName]
 			enrollment.staged = m.enrollBookkeeperSandbox(ctx, enrollment.dir, v.webHostname, v.Domain,
-				accounts[bookkeeperSandboxName]) == nil
+				account) == nil
+			if enrollment.staged && enrollment.fixture && profile.v1 {
+				enrollment.fixtureVerified = m.seedBookkeeperFixture(ctx, enrollment.dir, account) == nil
+			}
 		}
 	}
 	if runtime.driftWriterUntil != "" && runtime.driftWriterStaged != nil {

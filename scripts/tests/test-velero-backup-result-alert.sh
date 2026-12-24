@@ -13,6 +13,8 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
+# shellcheck source=scripts/tests/lib/alert-contract.shlib
+. "${root_dir}/scripts/tests/lib/alert-contract.shlib"
 readonly bundle_dir="${root_dir}/k8s/bases/components/coroot-velero-backup-result-alert"
 readonly manifest="${bundle_dir}/cron-job-velero-backup-result-alert.yaml"
 readonly role="${bundle_dir}/role-velero-backup-result-alert.yaml"
@@ -28,15 +30,7 @@ readonly documented_manifest='bases/components/coroot-velero-backup-result-alert
 readonly schedule=velero-daily-full
 readonly stale_seconds=93600
 
-fail() {
-  printf 'FAIL: %s\n' "$1" >&2
-  exit 1
-}
-pass() { printf 'ok: %s\n' "$1"; }
-
-for tool in yq jq; do
-  command -v "$tool" >/dev/null 2>&1 || fail "$tool is required"
-done
+require_alert_contract_tools
 
 [ -f "$manifest" ] || fail "manifest not found: $manifest"
 [ -f "$role" ] || fail "Role not found: $role"
@@ -47,11 +41,7 @@ for file in "$kustomization" "$coroot_kustomization" "$hetzner_kustomization" \
   [ -f "$file" ] || fail "file not found: $file"
 done
 
-container_path='.spec.jobTemplate.spec.template.spec.containers[0]'
-pod_path='.spec.jobTemplate.spec.template.spec'
-script_body="$(yq eval "${container_path}.command[2]" "$manifest")"
-[ -n "$script_body" ] && [ "$script_body" != null ] || fail 'could not extract the check script'
-env_value() { yq eval "${container_path}.env[] | select(.name == \"$1\") | .value" "$manifest"; }
+script_body="$(read_alert_job_command "$manifest")"
 
 [ "$(yq eval '.metadata.namespace' "$role")" = velero ] || fail 'Role must be namespaced to velero'
 [ "$(yq eval -o=json -I=0 '.rules' "$role")" = '[{"apiGroups":["velero.io"],"resources":["backups"],"verbs":["list"]}]' ] ||
@@ -124,20 +114,11 @@ done < <(find "${root_dir}/k8s/bases/infrastructure/controllers/velero" \
 [ "$(yq eval '.spec.jobTemplate.spec.activeDeadlineSeconds' "$manifest")" -ge 300 ] ||
   fail 'the Job deadline must leave room for scheduling and the API retries'
 [ "$(yq eval '.spec.timeZone' "$manifest")" = Etc/UTC ] || fail 'the check schedule must be in UTC, like the backup schedule'
-[ "$(env_value SCHEDULE_NAME)" = "$schedule" ] || fail "the check must read the ${schedule} backups"
-[ "$(env_value STALE_SECONDS)" = "$stale_seconds" ] || fail 'a missing nightly backup must alert after 26 hours'
+[ "$(read_alert_job_env "$manifest" SCHEDULE_NAME)" = "$schedule" ] || fail "the check must read the ${schedule} backups"
+[ "$(read_alert_job_env "$manifest" STALE_SECONDS)" = "$stale_seconds" ] || fail 'a missing nightly backup must alert after 26 hours'
 grep -Fq -- '--data-urlencode "labelSelector=velero.io/schedule-name=${SCHEDULE_NAME}"' <<<"$script_body" ||
   fail 'the API read must select only the schedule'"'"'s backups'
-if [ "$(yq eval "[${pod_path}.volumes[] | select(.secret != null)] | length" "$manifest")" != 0 ]; then
-  fail 'the check must mount no Secret: it reports through its Job result (#4683)'
-fi
-if grep -Eiq 'webhook|slack|--config -|--data @|payload' <<<"$script_body"; then
-  fail 'the check must not post to a chat webhook (#4683)'
-fi
-grep -Fq 'echo "ALERT_STATE=firing"' <<<"$script_body" ||
-  fail 'a finding must print the fixed ALERT_STATE=firing line'
-[ "$(yq eval '.spec.jobTemplate.spec.backoffLimit' "$manifest")" = 0 ] ||
-  fail 'a finding must fail the Job on its first run, not be retried away'
+require_alert_job_result_only "$manifest" "$script_body"
 pass 'schedule and scope are pinned, and the check reports through its Job result with no webhook'
 
 work_root="$(mktemp -d /tmp/velero-backup-result-alert.XXXXXXXXXX)"
@@ -171,9 +152,7 @@ backup_list() { jq -sc '{kind: "BackupList", items: .}'; }
 setup_scenario() {
   local name=$1
   local dir="${work_root}/${name}"
-  mkdir -p "${dir}/bin" "${dir}/sa" "${dir}/tmp"
-  printf fake-ca >"${dir}/sa/ca.crt"
-  printf fake-token >"${dir}/sa/token"
+  prepare_alert_fixture "$dir"
   printf 200 >"${dir}/api.code"
   printf '%s' '{"kind":"BackupList","items":[]}' >"${dir}/api.body"
   # Serves the Kubernetes API read. Any other request is a delivery attempt,
@@ -203,62 +182,9 @@ STUB
   printf '%s' "$dir"
 }
 
-run_scenario() { # dir shell
-  local dir=$1 shell=$2
-  local patched="${dir}/script.sh"
-  rm -f "${dir}/delivered"
-  {
-    printf 'export NOW_EPOCH=%s\n' "$now_epoch"
-    printf 'export SCHEDULE_NAME=%s\n' "$schedule"
-    printf 'export STALE_SECONDS=%s\n' "$stale_seconds"
-    printf 'export SCENARIO_DIR=%q\n' "$dir"
-    printf 'SA_OVERRIDE=%q\n' "${dir}/sa"
-    # The replacement emits a literal reference into the extracted script; the
-    # scenario supplies SA_OVERRIDE at runtime.
-    # shellcheck disable=SC2016
-    printf '%s\n' "$script_body" |
-      sed -e 's#^\( *\)SA=/var/run/secrets/kubernetes.io/serviceaccount$#\1SA="$SA_OVERRIDE"#' \
-        -e 's#/tmp/#'"${dir}"'/tmp/#g'
-  } >"$patched"
-  PATH="${dir}/bin:${PATH}" SCENARIO_DIR="$dir" \
-    "$shell" "$patched" >"${dir}/stdout" 2>"${dir}/stderr"
-}
-
-# A finding fails the Job with the fixed firing line, which the platform alert
-# publisher reads from the CronJob's last run. Nothing is posted anywhere; the
-# details stay in the Job log.
-expect_firing() { # dir shell description needle...
-  local dir=$1 shell=$2 description=$3
-  shift 3
-  if run_scenario "$dir" "$shell"; then
-    fail "${description} (${shell}): the check exited zero, so the publisher would read it as healthy"
-  fi
-  grep -Fxq 'ALERT_STATE=firing' "${dir}/stdout" ||
-    fail "${description} (${shell}): the check did not print ALERT_STATE=firing: $(cat "${dir}/stderr")"
-  [ ! -f "${dir}/delivered" ] || fail "${description} (${shell}): the check attempted a webhook delivery"
-  for needle in "$@"; do
-    grep -Fq -- "$needle" "${dir}/stdout" || fail "${description} (${shell}): the Job log does not say: ${needle}"
-  done
-  pass "${description} (${shell})"
-}
-
-expect_quiet() { # dir shell description
-  local dir=$1 shell=$2 description=$3
-  run_scenario "$dir" "$shell" || fail "${description} (${shell}): the check failed: $(cat "${dir}/stderr")"
-  if grep -Fq 'ALERT_STATE=' "${dir}/stdout"; then fail "${description} (${shell}): the check reported a finding"; fi
-  [ ! -f "${dir}/delivered" ] || fail "${description} (${shell}): the check attempted a webhook delivery"
-  pass "${description} (${shell})"
-}
-
-expect_error() { # dir shell description stderr-needle
-  local dir=$1 shell=$2 description=$3 needle=$4
-  if run_scenario "$dir" "$shell"; then fail "${description} (${shell}): the check exited zero"; fi
-  if grep -Fq 'ALERT_STATE=' "${dir}/stdout"; then
-    fail "${description} (${shell}): the check reported a finding instead of failing"
-  fi
-  [ ! -f "${dir}/delivered" ] || fail "${description} (${shell}): the check attempted a webhook delivery"
-  grep -Fq -- "$needle" "${dir}/stderr" || fail "${description} (${shell}): stderr does not say: ${needle}"
-  pass "${description} (${shell})"
+run_scenario() {
+  run_alert_fixture "$1" "$2" "$script_body" \
+    "NOW_EPOCH=$now_epoch" "SCHEDULE_NAME=$schedule" "STALE_SECONDS=$stale_seconds"
 }
 
 day=86400

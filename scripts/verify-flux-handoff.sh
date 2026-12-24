@@ -25,20 +25,27 @@ live_metadata() {
 }
 
 read_object_metadata() {
-  local version="$1" kind="$2" namespace="$3" name="$4" allow_missing="${5:-false}" resource
-  local -a args
+  local version="$1" kind="$2" namespace="$3" name="$4" allow_missing="${5:-false}" resource metadata_read
+  local -a args=("${name}")
   resource="$(printf '%s' "${kind}" | tr '[:upper:]' '[:lower:]')" || return 1
-  if [[ "${version}" == */* ]]; then
-    resource+=".${version%/*}"
-  fi
-  args=(get "${resource}" "${name}")
   if [[ "${namespace}" != "-" ]]; then
     args+=(--namespace "${namespace}")
   fi
   if [[ "${allow_missing}" == true ]]; then
     args+=(--ignore-not-found)
   fi
-  live_metadata "${args[@]}"
+  if [[ "${version}" == */* ]]; then
+    # Given only a dotted group, kubectl takes its first part for a version,
+    # fails to find it, and downloads the whole API discovery again. Name the
+    # version first. A change can introduce a version the cluster does not serve
+    # yet, so a failed read is repeated with the group alone, which decides.
+    if metadata_read="$(live_metadata get "${resource}.${version#*/}.${version%/*}" "${args[@]}" 2>/dev/null)"; then
+      printf '%s' "${metadata_read}"
+      return 0
+    fi
+    resource+=".${version%/*}"
+  fi
+  live_metadata get "${resource}" "${args[@]}"
 }
 
 wait_for_metadata_reads() {
@@ -49,24 +56,31 @@ wait_for_metadata_reads() {
   return "${status}"
 }
 
-read_settled_object_metadata() {
-  local version kind namespace name index=0
+is_copied_sign_in() {
+  [[ "${cohort}:$1:$2:$3:$4" == agents:v1:PersistentVolumeClaim:codex-engineer:sign-in-v2 ]]
+}
+
+may_be_new_object() {
+  [[ "${phase}" == before-publish ]] || return 1
+  [[ "${cohort}" == infrastructure-tenants ]] ||
+    { [[ "${cohort}" == agents ]] && ! is_copied_sign_in "$@"; }
+}
+
+# read_metadata reads COUNT objects at once, starting at INDEX.
+read_metadata() {
+  local index="$1" count="$2" row version kind namespace name allow_missing
   local -a workers=()
-  # A settled cohort needs one named read per object. Limit each cohort to
-  # two concurrent reads and join both even if one fails. Before publication,
-  # the live read, inventory check, and live re-read keep their original order.
-  while IFS=$'\t' read -r version kind namespace name _; do
-    index=$((index + 1))
-    read_object_metadata "${version}" "${kind}" "${namespace}" "${name}" >"${work}/metadata-${index}" &
-    workers+=("$!")
-    if ((${#workers[@]} == 2)); then
-      wait_for_metadata_reads "${workers[@]}"
-      workers=()
+  for row in "${objects[@]:index:count}"; do
+    IFS=$'\t' read -r version kind namespace name _ <<<"${row}"
+    allow_missing=false
+    if may_be_new_object "${version}" "${kind}" "${namespace}" "${name}"; then
+      allow_missing=true
     fi
-  done <"${work}/objects"
-  if ((${#workers[@]} > 0)); then
-    wait_for_metadata_reads "${workers[@]}"
-  fi
+    read_object_metadata "${version}" "${kind}" "${namespace}" "${name}" "${allow_missing}" >"${work}/metadata-${index}" &
+    workers+=("$!")
+    index=$((index + 1))
+  done
+  wait_for_metadata_reads "${workers[@]}"
 }
 
 capture_inventories() {
@@ -429,21 +443,25 @@ for cohort in "${cohorts[@]}"; do
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" \
       --for="jsonpath={.status.lastAppliedRevision}=${revision}" --timeout=5m
     kubectl --context admin@prod -n flux-system wait "kustomization/${previous_owner}" --for=condition=Ready --timeout=5m
-    if [[ "${cohort}" == testkube && -s "${snapshot}" ]] &&
+    # A retried recovery can already see the restored owner label, so every
+    # signed recovery needs proof from Operations, whatever the snapshot shows.
+    if [[ -z "${rollback_owner}" && "${cohort}" == testkube && -s "${snapshot}" ]] &&
       awk -F '\t' -v owner="${testkube_rollback_owner}" '
         $1 ~ /^helm\.toolkit\.fluxcd\.io\// && $2 == "HelmRelease" && $3 == "testkube/testkube" && $5 == owner {found=1}
         END {exit !found}
       ' "${snapshot}"; then
-      if [[ -z "${rollback_owner}" ]]; then
-        printf 'The Testkube rollback requires a verified recovery source\n' >&2
-        exit 1
-      fi
+      printf 'The Testkube rollback requires a verified recovery source\n' >&2
+      exit 1
+    fi
+    if [[ -n "${rollback_owner}" ]]; then
       # Operations can still be assessing its independent health checks.
-      # Only its inventory release is needed for the Testkube handback.
+      # Attempting the restored revision proves that its earlier apply has ended,
+      # and the inventory then shows whether it still holds Testkube.
       deadline=$((SECONDS + 1200))
       until kubectl --context admin@prod --request-timeout=10s -n flux-system get "kustomization/${rollback_owner}" -o json |
-        jq -e --arg owner "${rollback_owner}" --arg id "${testkube_id}" '
+        jq -e --arg owner "${rollback_owner}" --arg id "${testkube_id}" --arg revision "${revision}" '
           .metadata.name == $owner and .metadata.deletionTimestamp == null and
+          .status.lastAttemptedRevision == $revision and
           (.status.inventory.entries | type == "array") and all(.status.inventory.entries[]; .id != $id)
         ' >/dev/null; do
         if ((SECONDS >= deadline)); then
@@ -476,11 +494,23 @@ for cohort in "${cohorts[@]}"; do
     exit 1
   }
 
+  objects=()
+  while IFS= read -r row; do
+    objects+=("${row}")
+  done <"${work}/objects"
   if [[ "${phase}" == after-reconcile ]]; then
-    read_settled_object_metadata
+    # These reads all finish before the first check, so they can overlap more.
+    for ((index = 0; index < ${#objects[@]}; index += 8)); do
+      read_metadata "${index}" 8
+    done
   fi
-  index=0
-  while IFS=$'\t' read -r version kind namespace name desired_protection; do
+  for index in "${!objects[@]}"; do
+    if [[ "${phase}" == before-publish ]] && ((index % 2 == 0)); then
+      # Finish checking this pair before reading the next. Any inventory
+      # checks and live re-reads follow the first read of the same object.
+      read_metadata "${index}" 2
+    fi
+    IFS=$'\t' read -r version kind namespace name desired_protection <<<"${objects[index]}"
     case "${cohort}" in
       kagent-crds | substrate-crds)
         # The controllers aggregate supplies this annotation to both CRD bundles.
@@ -499,21 +529,16 @@ for cohort in "${cohorts[@]}"; do
     fi
     inventory_id="${namespace/#-/}_${name}_${group}_${kind}"
     copied_sign_in=false
-    if [[ "${cohort}:${version}:${kind}:${namespace}:${name}" == agents:v1:PersistentVolumeClaim:codex-engineer:sign-in-v2 ]]; then
+    if is_copied_sign_in "${version}" "${kind}" "${namespace}" "${name}"; then
       copied_sign_in=true
     fi
     # A newly registered tenant renders objects that no cluster holds yet.
     # A missing object still fails below when any Flux inventory records it.
     may_be_new=false
-    if [[ "${cohort}" == agents && "${copied_sign_in}" == false ]] || [[ "${cohort}" == infrastructure-tenants ]]; then
+    if may_be_new_object "${version}" "${kind}" "${namespace}" "${name}"; then
       may_be_new=true
     fi
-    if [[ "${phase}" == before-publish ]]; then
-      result="$(read_object_metadata "${version}" "${kind}" "${namespace}" "${name}" "${may_be_new}")"
-    else
-      index=$((index + 1))
-      result="$(<"${work}/metadata-${index}")"
-    fi
+    result="$(<"${work}/metadata-${index}")"
     if [[ -z "${result}" && "${phase}" == before-publish && "${may_be_new}" == true ]]; then
       owners="$(inventory_owners "${inventory_id}")"
       if [[ -n "${owners}" ]]; then
@@ -583,7 +608,7 @@ for cohort in "${cohorts[@]}"; do
       fi
     fi
     printf '%s\t%s\t%s\t%s\t%s\n' "${version}" "${kind}" "${namespace}/${name}" "${uid}" "${owner}" >>"${work}/uids"
-  done <"${work}/objects"
+  done
 done
 
 sort -o "${work}/uids" "${work}/uids"

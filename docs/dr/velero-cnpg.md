@@ -12,15 +12,13 @@ contents, and Postgres data.
  ┌─────────────────────────────┐   ┌─────────────────────────────┐
  │ R2 recovery bucket          │   │ R2 shared bucket            │
  │ (r2_recovery_bucket)        │   │ (r2_bucket)                 │
- │   velero-recovery/          │   │   velero/<env>/             │
- │     Velero `default`        │   │     Velero `previous`,      │
- │                             │   │     read-only               │
- │                             │   │   cnpg/<env>/               │
+ │   velero-recovery/          │   │   cnpg/<env>/               │
+ │     Velero `default`        │   │                             │
  └─────────────────────────────┘   └─────────────────────────────┘
-              ▲                          ▲              ▲
-              │ writes                   │ reads        │ writes
-         ┌────┴─────┐                    │     ┌────────┴───────────┐
-         │ Velero   ├────────────────────┘     │ CloudNativePG      │
+              ▲                                         ▲
+              │ writes                                  │ writes
+         ┌────┴─────┐                          ┌────────┴───────────┐
+         │ Velero   │                          │ CloudNativePG      │
          │ Kopia    │                          │ Cluster + Barman   │
          │ uploader │                          │ (per-Cluster)      │
          └──────────┘                          └────────────────────┘
@@ -64,20 +62,11 @@ The rebuild workflow writes the
 current recovery bucket credential into the restored OpenBao before Velero
 reads it (`scripts/seed-openbao-recovery-credential.sh`).
 
-The location every backup went to before, the shared bucket under
-`r2_prefix_velero`, stays as the read-only `previous` location with the shared
-credential (`velero-r2-credentials`). Its backups stay listed and their
-Kubernetes objects can still be restored, but Velero no longer holds the password
-their volume data was written with, so a volume from there restores by hand, with
-the Kopia CLI, using the shared credential and the password at
-`infrastructure/velero/repo` against `<r2_prefix_velero>/kopia/<namespace>/`.
-Velero deletes nothing in a read-only location: once their retention has passed,
-those backups and the location are removed explicitly. A rebuild restores only
-from `default`, so until the first full backup there has completed, a rebuild
-finds no backup to restore: its Velero step fails, after OpenBao is restored,
-the deploy credentials are refreshed and the keys are locked. A rebuild that
-does not restore OpenBao starts with a
-new generated password, which cannot open the repositories already in the
+`default` is Velero's only location, so until the first full backup there has
+completed, a rebuild finds no backup to restore: its Velero step fails, after
+OpenBao is restored, the deploy credentials are refreshed and the keys are
+locked. A rebuild that does not restore OpenBao starts with a new generated
+password, which cannot open the repositories already in the
 recovery bucket: point `r2_recovery_prefix_velero` at a new prefix for that
 cluster (the rebuild's summary says so). A rebuild that restores writes the
 credential into the fresh vault first, to fetch the snapshot, so until its
@@ -87,29 +76,11 @@ already has a repository, and in one that has none creates a repository the
 restored password cannot open. The only schedule runs at 02:17 UTC, so after a
 restoring rebuild that spanned it, run the repository check above.
 
-The `Remove Previous Velero Location Data` workflow
-(`.github/workflows/remove-previous-velero-location.yaml`, #7762) removes that
-data once its retention has passed. A confirmed first-attempt main dispatch,
-outside 01:30–05:45 UTC, removes the objects under `<r2_prefix_velero>/` and the
-earlier OpenBao snapshot copies under `openbao-snapshots/` in the shared bucket,
-then deletes the Backup records at `previous`. It refuses while any Velero
-operation is in progress, until every record at `previous` is past its
-expiration, and unless the newest daily backup at `default` and the OpenBao
-snapshot mirror to the recovery bucket both succeeded within 26 hours. Every
-other prefix of the shared bucket is listed before and after the removal and
-must keep every object. If the bucket refuses a removal, the run reports what
-remains, keeps the records and can be rerun. The `previous` location itself is
-removed in a later change.
+The shared bucket held Velero's backups until 8 December 2026. That data and its
+location were removed once their retention had passed (#7762).
 
-Reverting the location change is not a quick switch back. Removing the
-ExternalSecret deletes Velero's repository Secret with it, and Velero recreates
-that Secret only when its server starts, so restart the Velero server after the
-revert. Backup records that moved to `previous` stay there once that location is
-gone: delete those records (only the records, with `kubectl delete`, not
-`velero backup delete`), and the `default` sync lists them again from the bucket.
-
-That password stays at `infrastructure/velero/repo`, where Velero's
-former PushSecret left it. No manifest writes or deletes that path any more:
+The password those backups were written with stays at
+`infrastructure/velero/repo`, where Velero's former PushSecret left it. No manifest writes or deletes that path any more:
 the running OpenBao keeps the value, a restore brings it back from any
 snapshot taken while it was there, and a re-initialised OpenBao has none.
 A snapshot taken before the password moved holds it only at the older
@@ -138,13 +109,6 @@ using its existing shared credential and a run-owned copy of only the dedicated
 keys. It can be rerun after a rotation without restoring shared tenant access.
 Wedding recovery uses the dedicated bucket. The predecessor catalogue was
 removed from the shared bucket on 26 October 2026 (#4481).
-Dispatch `Verify Wedding Shared Backup Coverage` on `main` with
-`confirm=verify-wedding-shared-backup-coverage`. The workflow lists the retired
-prefix using the shared credential in `umami` and reports `EMPTY` after a
-complete listing with zero objects. If objects reappear, a second pod in
-`wedding-app` lists the dedicated catalogue. The read-only comparison reports
-`COVERED` only when each shared object matches the dedicated copy or was
-provably removed there by the 30-day retention.
 `Verify Wedding Backup Cutover`
 is a main-only, protected production dispatch: confirm
 `verify-wedding-backup-cutover` to request a fresh online primary backup. It
@@ -163,21 +127,24 @@ listed zero shared objects. Existing Umami, Coroot and Velero backup records
 remained present, and all three consumers completed a fresh backup before the
 run succeeded. Independent readback found neither run-owned proof Pod nor
 ConfigMap in either namespace. The completed deletion workflow has been retired.
-Use **Verify Wedding Shared Backup Coverage** to confirm the prefix is still empty.
+The [independent verification](https://github.com/devantler-tech/platform/actions/runs/40358081478)
+reported the retired prefix empty.
 
 ## Velero
 
 - Chart: `vmware-tanzu/velero` (HelmRepository at
-  `https://vmware-tanzu.github.io/helm-charts`), Velero 1.18.
+  `https://velero-io.github.io/helm-chart`), Velero 1.18.
 - Namespace: `velero`.
-- BackupStorageLocations: `default` → the recovery bucket
+- BackupStorageLocation: `default` → the recovery bucket
   (`r2_recovery_bucket`), prefix `r2_recovery_prefix_velero`
-  (`velero-recovery`); `previous` → the shared bucket, prefix
-  `r2_prefix_velero` (`velero/<env>`), read-only.
-- Daily schedule `daily-full` at 02:17, 14-day TTL, all namespaces except
+  (`velero-recovery`).
+- Daily schedule `daily-full` at 02:17, 14-day TTL (expired backups are deleted
+  when the server starts and then weekly), all namespaces except
   `kube-system`, `velero`, `flux-system` and the disposable `longhorn-benchmark`.
   A rebuild creates `flux-system` from Git and the cluster bootstrap, so no
-  restore uses an archived copy. Long-term retention is enforced by R2 object
+  restore uses an archived copy. Kubescape's workload configuration scans are
+  left out too: their names can be too long for Velero to unpack, which stops
+  the whole restore. Kubescape computes them again. Long-term retention is enforced by R2 object
   lock + lifecycle rules (configured on the bucket) so even a misconfigured
   Velero cannot delete history beyond the 30-day governance window.
 - HA: `velero_replicas` (prod = 1, leader-elected), hostname topologySpread,

@@ -20,7 +20,7 @@ these simultaneously and you cannot recover.
 | Artifact | Where it lives | Recovery if lost |
 | --------------------------------------- | ------------------------------------ | ------------------------------------ |
 | **SOPS Age private keys** (one per env) | Secure vault + offline backup | Re-encrypt all `*.enc.yaml` (below) |
-| **OpenBao unseal key + root token** | `openbao-unseal` Secret + locked copies under `openbao-unseal/` in the `platform-recovery` bucket, opened only with the post-quantum recovery identity held in the GitHub `prod` environment (`OPENBAO_RECOVERY_AGE_KEY_PQ`) and the operator vault | Recreate the `openbao-unseal` Secret from the newest locked copy stored at or before the snapshot you restore (`scripts/open-openbao-unseal-copy.sh`; the rebuild workflow does this); the paired raft snapshot lives on the `vault-snapshots` PVC and in the `openbao-snapshots/` mirror in the `platform-recovery` bucket (its own R2 credential, held in OpenBao at `recovery/r2-credential`, which the `vault-snapshot-r2` reader's role reads, and in the GitHub `prod` environment; the earlier copy at `infrastructure/backup/recovery-r2` stays readable there until a later step removes it), and the `vault-config` Job restores it automatically ([openbao.md](openbao.md) scenarios 2-3); only if every copy is gone, re-initialize OpenBao and re-seed KV — existing encrypted data is then unrecoverable |
+| **OpenBao unseal key + root token** | `openbao-unseal` Secret + locked copies under `openbao-unseal/` in the `platform-recovery` bucket, opened only with the post-quantum recovery identity held in the GitHub `prod` environment (`OPENBAO_RECOVERY_AGE_KEY_PQ`) and the operator vault | Recreate the `openbao-unseal` Secret from the newest locked copy stored at or before the snapshot you restore (`scripts/open-openbao-unseal-copy.sh`; the rebuild workflow does this); the paired raft snapshot lives on the production `vault-snapshots-recovery-v2` PVC and in the `openbao-snapshots/` mirror in the `platform-recovery` bucket (its own R2 credential, held in OpenBao at `recovery/r2-credential`, which the `vault-snapshot-r2` reader's role reads, and in the GitHub `prod` environment; the earlier copy at `infrastructure/backup/recovery-r2` stays readable there until a later step removes it), and the `vault-config` Job restores it automatically ([openbao.md](openbao.md) scenarios 2-3); only if every copy is gone, re-initialize OpenBao and re-seed KV — existing encrypted data is then unrecoverable |
 | **Cloudflare R2 access keys** | Secure vault | Mint new in Cloudflare; SOPS-update |
 | **Hetzner Cloud API token** | Secure vault | Mint new in Hetzner Cloud console |
 | **Cloudflare API token** | Secure vault | Mint new in Cloudflare dashboard |
@@ -301,15 +301,15 @@ step 3 with the rotation flow in Scenario 6 first.
 Quick path for "I deleted the wrong PVC" or "this Postgres database needs
 to roll back to last night".
 
-Pick a backup whose storage location is `default`. A backup listed under
-the read-only `previous` location restores its Kubernetes objects, but not
-its volume data: that restores by hand ([velero-cnpg.md](velero-cnpg.md)).
+Pick a Completed nightly backup from 24 December 2026 or later. Velero cannot unpack the
+nightly ones made before that, whatever their phase says
+([#8304](https://github.com/devantler-tech/platform/issues/8304)).
 
 ```bash
-# Find the relevant backup and its storage location (a plain `backups` can
-# resolve to CloudNativePG's Backup kind)
+# Find the relevant backup (a plain `backups` can resolve to CloudNativePG's
+# Backup kind)
 kubectl -n velero get backups.velero.io \
-  -o custom-columns=NAME:.metadata.name,LOCATION:.spec.storageLocation,PHASE:.status.phase
+  -o custom-columns=NAME:.metadata.name,PHASE:.status.phase
 velero backup get   # if velero CLI installed locally
 
 # Namespace restore
@@ -390,7 +390,9 @@ is Ready. A rebuild reads
 3. Dispatch **Sync Flux SOPS Key** on `main` with `sync-flux-sops-key`. The cluster
    now holds both keys.
 4. In one PR, replace the old public key with the new one in `.sops.yaml` and in every
-   other file that is not encrypted (`git grep -l` the old public key). Leave the
+   other file that is not encrypted (`git grep -l` the old public key). Update
+   `productionSHA256` in `internal/recipient/production.go` using the SHA-256 digest
+   of the new public recipient without a trailing newline. Leave the
    `sops:` block of each `*.enc.yaml` file alone: `sops updatekeys` rewrites a file's
    recipients and their key envelopes together, and skips a file whose recipients
    already match. Then re-encrypt every encrypted file under `k8s/`, excluding
@@ -430,9 +432,8 @@ Choose the credential by bucket before editing it:
 
 They are independent identities. Wedding archives through its dedicated token;
 the Umami, Coroot, business site portal and customer identity databases use the
-shared platform token. Velero reads with it only from
-its read-only `previous` location; its backups go to `platform-recovery`, with
-that bucket's own credential (the note after the steps). Wedding's access to
+shared platform token. No Velero backup location uses it: Velero's backups go
+to `platform-recovery`, with that bucket's own credential (the note after the steps). Wedding's access to
 the shared token is retired (#3253): a dedicated-only isolated restore and the
 `Verify Wedding Backup Denial` access-denial proof both passed first, and the
 `wedding-app` namespace now holds only the dedicated credential.
@@ -565,12 +566,9 @@ refresh_all() { # the PushSecret first; stop at the first one that fails
 }
 refresh_all ||
   echo "Rotation incomplete: keep the old token, fix the failure above, and run refresh_all again." >&2
-# Then require Velero's read-only `previous` location to have validated after
-# velero-r2-credentials' refresh time and to be Available (Velero's backups
-# go to the recovery bucket), and a new backup and WAL archive from each
-# database after its ExternalSecret's refresh time, before revocation.
-kubectl -n velero get backupstoragelocations.velero.io previous \
-  -o jsonpath='{.status.phase} {.status.lastValidationTime}{"\n"}'
+# Then require a new backup and WAL archive from each database after its
+# ExternalSecret's refresh time, before revocation. Velero's backups go to the
+# recovery bucket, so they prove nothing about this token.
 
 # 8. Revoke the old token only after the checks for its active bucket succeed.
 #    A queued workflow, an old backup, or a healthy

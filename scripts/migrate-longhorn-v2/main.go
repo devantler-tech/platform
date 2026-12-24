@@ -36,6 +36,8 @@ func main() {
 	var detachedVolume, detachedSnapshot string
 	var authorization error
 	switch operation {
+	case stageHistoricalRootOperation, publishHistoricalRootOperation, backupHistoricalRootOperation, restoreHistoricalRootOperation:
+		_, authorization = authorizeHistoricalRootArchive(os.Getenv, operation)
 	case "prepare-worker":
 		authorization = authorize(os.Getenv, target)
 	case "prepare-unused-temporary-worker":
@@ -46,6 +48,18 @@ func main() {
 		authorization = authorizeTemporaryRecoveryObservation(os.Getenv, target)
 	case temporaryReserveObservation:
 		authorization = authorizeTemporaryReserveObservation(os.Getenv)
+	case observeAttachedV2Capacity:
+		_, authorization = authorizeAttachedV2Capacity(os.Getenv)
+	case acquireAttachedV2Capacity:
+		authorization = authorizeAttachedCapacityAcquisition(os.Getenv)
+	case prepareAttachedV2Capacity:
+		_, _, authorization = authorizeAttachedCapacityPreparation(os.Getenv)
+	case observePreparedAttachedV2Capacity:
+		_, _, authorization = authorizePreparedAttachedObservation(os.Getenv)
+	case registerAttachedV2Capacity:
+		_, authorization = authorizeAttachedRegistration(os.Getenv)
+	case enableAttachedV2Capacity, withdrawAttachedV2Capacity:
+		_, _, authorization = authorizeAttachedScheduling(os.Getenv, operation)
 	case temporaryReserveRegistrationOperation:
 		authorization = authorizeTemporaryReserveRegistration(os.Getenv)
 	case "benchmark-v1", "benchmark-v2":
@@ -94,6 +108,12 @@ func main() {
 		_, _, authorization = authorizeCorootPrometheusStage(os.Getenv)
 	case observeCorootPrometheusReplayOperation:
 		authorization = authorizeCorootPrometheusReplayObservation(os.Getenv)
+	case observeActualBudgetOffsiteOperation:
+		authorization = authorizeActualBudgetOffsiteObservation(os.Getenv)
+	case actualBudgetOffsiteReplayOperation:
+		_, authorization = authorizeActualBudgetOffsiteReplay(os.Getenv)
+	case recoverActualBudgetOffsiteOperation:
+		_, authorization = authorizeActualBudgetOffsiteRecovery(os.Getenv)
 	case recoverCorootPrometheusReplayOperation:
 		_, authorization = authorizeCorootPrometheusReplayRecovery(os.Getenv)
 	case corootPrometheusReplayOperation:
@@ -128,6 +148,12 @@ func main() {
 		_, authorization = authorizeOpenBaoAuditBackupObservation(os.Getenv)
 	case backupOpenBaoAuditOperation:
 		_, authorization = authorizeOpenBaoAuditBackup(os.Getenv)
+	case recordKubescapeWitnessOperation:
+		_, authorization = authorizeKubescapeWitnessCapture(os.Getenv)
+	case observeKubescapeReplayOperation, kubescapeReplayRestoreOperation:
+		_, authorization = authorizeKubescapeReplayDispatch(os.Getenv)
+	case observeKubescapeResumeOperation, resumeKubescapeReplayOperation:
+		_, _, authorization = authorizeKubescapeReplayResume(os.Getenv)
 	case observeOpenBaoAuditReplayOperation:
 		_, _, authorization = authorizeOpenBaoAuditReplayObservation(os.Getenv)
 	case replayOpenBaoAuditOperation:
@@ -144,6 +170,8 @@ func main() {
 		_, authorization = authorizeFleetDMTemplateHandback(os.Getenv)
 	case corootClickHouseStageOperation:
 		_, _, authorization = authorizeCorootClickHouseStage(os.Getenv)
+	case corootClickHouseStageArchiveOperation:
+		_, authorization = authorizeCorootClickHouseStageArchive(os.Getenv)
 	case corootClickHouseCutoverOperation, corootClickHouseResumeOperation, corootClickHouseRollbackOperation:
 		_, authorization = authorizeCorootClickHouseCutover(os.Getenv)
 	case corootApplicationStageOperation, corootApplicationRecoverStage:
@@ -249,6 +277,13 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("COROOT_KEEPER_PRECOPY_STAGE=VERIFIED detached=true scope=%s writes=0\n", digest)
+		return
+	}
+	if operation == recordKubescapeWitnessOperation {
+		if err := dispatchKubescapeWitnessCapture(ctx, os.Getenv); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 	if operation == observeActualBudgetResidualOperation {
@@ -550,6 +585,41 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	if operation == observeKubescapeReplayOperation || operation == kubescapeReplayRestoreOperation {
+		if err := dispatchKubescapeReplay(ctx, os.Getenv, pools); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == observeKubescapeResumeOperation || operation == resumeKubescapeReplayOperation {
+		if err := dispatchKubescapeReplayResume(ctx, os.Getenv, pools); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if operation == stageHistoricalRootOperation || operation == publishHistoricalRootOperation ||
+		operation == backupHistoricalRootOperation || operation == restoreHistoricalRootOperation {
+		input, _ := authorizeHistoricalRootArchive(os.Getenv, operation)
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		run, source := os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA")
+		switch operation {
+		case stageHistoricalRootOperation:
+			err = runHistoricalRootArchive(ctx, c, run, source, input)
+		case publishHistoricalRootOperation:
+			err = runHistoricalRootPublication(ctx, c, run, source, input)
+		case backupHistoricalRootOperation:
+			err = runHistoricalRootBackup(ctx, c, run, source, input)
+		case restoreHistoricalRootOperation:
+			err = runHistoricalRootRestore(ctx, c, run, source, input)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if operation == observeCNPGStreamOperation {
 		c := client{run: execute, context: "admin@prod"}
 		binding, err := resolveCNPGStreamSource(ctx, c, os.Getenv("LONGHORN_V2_DATABASE"), os.Getenv("GITHUB_SHA"))
@@ -664,16 +734,18 @@ func main() {
 		return
 	}
 	if operation == observeCorootClickHouseOperation {
-		c := client{run: execute, context: "admin@prod"}
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
 		receipt, err := observeCorootClickHouse(ctx, c, os.Getenv("GITHUB_SHA"))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Coroot ClickHouse observation held:", err)
 			os.Exit(1)
 		}
-		fmt.Printf("COROOT_CLICKHOUSE_STORAGE=VERIFIED members=2 providerVolumes=2 tables=%d replicated=%d local=%d views=%d maxReplicaDelaySeconds=%d writes=0\n",
-			receipt.Tables, receipt.Replicated, receipt.Local, receipt.Views, receipt.MaxReplicaDelaySeconds)
+		fmt.Printf("COROOT_CLICKHOUSE_STORAGE=VERIFIED members=2 providerVolumes=%d tables=%d replicated=%d local=%d views=%d maxReplicaDelaySeconds=%d writes=0\n",
+			receipt.ProviderVolumes, receipt.Tables, receipt.Replicated, receipt.Local, receipt.Views, receipt.MaxReplicaDelaySeconds)
 		for ordinal, confirmation := range receipt.CopyConfirmation {
-			fmt.Printf("COROOT_CLICKHOUSE_COPY_SCOPE ordinal=%d confirmation=%s\n", ordinal, confirmation)
+			if confirmation != "" {
+				fmt.Printf("COROOT_CLICKHOUSE_COPY_SCOPE ordinal=%d confirmation=%s\n", ordinal, confirmation)
+			}
 		}
 		return
 	}
@@ -709,6 +781,38 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("PROMETHEUS_OFFSITE_SOURCE=VERIFIED confirmation=%s:%s writes=0\n", corootPrometheusReplayOperation, digest)
+		return
+	}
+	if operation == observeActualBudgetOffsiteOperation {
+		c := client{run: actualBudgetOffsiteReadCommand, context: "admin@prod"}
+		_, digest, err := c.observeActualBudgetOffsiteReplay(ctx, os.Getenv("GITHUB_SHA"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("ACTUAL_BUDGET_OFFSITE_SOURCE=VERIFIED confirmation=%s:%s writes=0\n", actualBudgetOffsiteReplayOperation, digest)
+		return
+	}
+	if operation == actualBudgetOffsiteReplayOperation {
+		confirmation, _ := authorizeActualBudgetOffsiteReplay(os.Getenv)
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		digest, err := runActualBudgetOffsiteReplay(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"),
+			os.Getenv("LONGHORN_ACTUAL_BUDGET_REPLAY_ARTIFACT"), confirmation)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("ACTUAL_BUDGET_V2_OFFSITE_REPLAY=VERIFIED content=VERIFIED replicaDomains=3 scratch=RETIRED original=SERVING journalDigest=%s\n", digest)
+		return
+	}
+	if operation == recoverActualBudgetOffsiteOperation {
+		c := client{run: execute, context: "admin@prod"}
+		digest, err := recoverActualBudgetOffsite(ctx, c, os.Getenv("LONGHORN_ACTUAL_BUDGET_REPLAY_ARTIFACT"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("ACTUAL_BUDGET_OFFSITE_INTERRUPTION=RETIRED scratch=ABSENT original=SERVING journalDigest=%s\n", digest)
 		return
 	}
 	if operation == recoverCorootPrometheusReplayOperation {
@@ -983,6 +1087,19 @@ func main() {
 		fmt.Println("FLEETDM_MYSQL_V2_TEMPLATE=ACTIVE application=HEALTHY servingPod=UNCHANGED fluxRelease=HELD")
 		return
 	}
+	if operation == corootClickHouseStageArchiveOperation {
+		input, err := authorizeCorootClickHouseStageArchive(os.Getenv)
+		if err == nil {
+			c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+			err = archiveCorootClickHouseStage(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"), input)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("COROOT_CLICKHOUSE_UNUSED_STAGE=ARCHIVED originalStorage=RETAINED stageStorage=RETAINED")
+		return
+	}
 	if operation == corootClickHouseStageOperation {
 		ordinal, confirmation, err := authorizeCorootClickHouseStage(os.Getenv)
 		if err == nil {
@@ -1180,6 +1297,137 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("LONGHORN_V2_RETAINED_CAPACITY=VERIFIED usableExtentGiB=96 additionalFailureDomains=0 writes=0")
+		return
+	}
+	if operation == observeAttachedV2Capacity {
+		plan, err := authorizeAttachedV2Capacity(os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		observing, stop := context.WithTimeout(ctx, 20*time.Minute)
+		defer stop()
+		activation := temporaryV2Activation{
+			c:      client{run: attachedV2CapacityReadCommand, context: "admin@prod", inventoryPools: pools},
+			source: os.Getenv("LONGHORN_ATTACHED_DEVICE_SOURCE"), owner: os.Getenv("GITHUB_RUN_ID"), pools: pools,
+		}
+		report, err := activation.observeTemporaryAttachedRawDisk(observing, nil, os.Getenv("HCLOUD_TOKEN"), target,
+			os.Getenv("LONGHORN_ATTACHED_DEVICE_DIGEST"), plan)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Attached V2 capacity observation held:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("LONGHORN_V2_ATTACHED_DEVICE=OBSERVED bytes=%d sectorBytes=%d digest=%s writes=0\n",
+			report.SizeBytes, report.SectorSize, report.Digest)
+		return
+	}
+	if operation == acquireAttachedV2Capacity {
+		acquiring, stop := context.WithTimeout(ctx, 20*time.Minute)
+		defer stop()
+		activation := temporaryV2Activation{
+			c:      client{run: attachedCapacityAcquireCommand, context: "admin@prod", inventoryPools: pools},
+			source: os.Getenv("GITHUB_SHA"), owner: os.Getenv("GITHUB_RUN_ID"), pools: pools,
+		}
+		if err := activation.acquireAttachedCapacity(acquiring, nil, os.Getenv("HCLOUD_TOKEN"), target,
+			os.Getenv("LONGHORN_ATTACHED_DEVICE_DIGEST")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("LONGHORN_V2_ATTACHED_CAPACITY=ACQUIRED providerGB=%d nativeQualification=PENDING\n", attachedCapacityGB)
+		return
+	}
+	if operation == prepareAttachedV2Capacity {
+		plan, observedDigest, err := authorizeAttachedCapacityPreparation(os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		preparing, stop := context.WithTimeout(ctx, 25*time.Minute)
+		defer stop()
+		activation := temporaryV2Activation{
+			c:      client{run: execute, context: "admin@prod", inventoryPools: pools},
+			source: os.Getenv("GITHUB_SHA"), owner: os.Getenv("GITHUB_RUN_ID"), pools: pools,
+		}
+		receipt, err := activation.prepareAttachedCapacity(preparing, nil, os.Getenv("HCLOUD_TOKEN"), target,
+			os.Getenv("LONGHORN_ATTACHED_DEVICE_DIGEST"), observedDigest, plan)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("LONGHORN_V2_ATTACHED_CAPACITY=ENCRYPTED reboot=NO registration=PENDING digest=%s\n", receipt)
+		return
+	}
+	if operation == observePreparedAttachedV2Capacity {
+		run, source, err := authorizePreparedAttachedObservation(os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		observing, stop := context.WithTimeout(ctx, 10*time.Minute)
+		defer stop()
+		activation := temporaryV2Activation{
+			c:      client{run: attachedV2CapacityReadCommand, context: "admin@prod", inventoryPools: pools},
+			source: os.Getenv("GITHUB_SHA"), owner: os.Getenv("GITHUB_RUN_ID"), pools: pools,
+		}
+		receipt, err := activation.observeAttachedPreparation(observing, nil, os.Getenv("HCLOUD_TOKEN"), target,
+			os.Getenv("LONGHORN_ATTACHED_DEVICE_DIGEST"), run, source)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("LONGHORN_V2_ATTACHED_CAPACITY=ENCRYPTION_VERIFIED registration=PENDING digest=%s writes=0\n", receipt)
+		return
+	}
+	if operation == registerAttachedV2Capacity {
+		input, err := authorizeAttachedRegistration(os.Getenv)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		registering, stop := context.WithTimeout(ctx, 25*time.Minute)
+		defer stop()
+		activation := temporaryV2Activation{
+			c:      client{run: execute, context: "admin@prod", inventoryPools: pools},
+			source: os.Getenv("GITHUB_SHA"), owner: os.Getenv("GITHUB_RUN_ID"), pools: pools,
+		}
+		record, err := activation.registerAttachedCapacity(registering, nil, os.Getenv("HCLOUD_TOKEN"), target,
+			os.Getenv("LONGHORN_ATTACHED_DEVICE_DIGEST"), input)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("LONGHORN_V2_ATTACHED_CAPACITY=REGISTERED scheduling=DISABLED registrationRun=%s registrationSource=%s\n",
+			record.Run, record.Source)
+		return
+	}
+	if operation == enableAttachedV2Capacity || operation == withdrawAttachedV2Capacity {
+		registrationRun, registrationSource, err := authorizeAttachedScheduling(os.Getenv, operation)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		enabling, stop := context.WithTimeout(ctx, 25*time.Minute)
+		defer stop()
+		activation := temporaryV2Activation{
+			c:      client{run: execute, context: "admin@prod", inventoryPools: pools},
+			source: os.Getenv("GITHUB_SHA"), owner: os.Getenv("GITHUB_RUN_ID"), pools: pools,
+		}
+		if operation == withdrawAttachedV2Capacity {
+			if err := activation.withdrawAttachedCapacity(enabling, target, os.Getenv("LONGHORN_ATTACHED_DEVICE_DIGEST"),
+				registrationRun, registrationSource); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			fmt.Println("LONGHORN_V2_ATTACHED_CAPACITY=WITHDRAWN encryptedMedia=RETAINED")
+			return
+		}
+		fits, err := activation.enableAttachedCapacity(enabling, nil, os.Getenv("HCLOUD_TOKEN"), target,
+			os.Getenv("LONGHORN_ATTACHED_DEVICE_DIGEST"), registrationRun, registrationSource)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("LONGHORN_V2_ATTACHED_CAPACITY=ENABLED restoreSize=%s threeDomainAllocation=%t\n", corootClickHouseDataSize, fits)
 		return
 	}
 	if operation == temporaryReserveRegistrationOperation {

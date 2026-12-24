@@ -88,6 +88,16 @@ fieldSpecs:
     version: v1
     path: metadata/annotations
     create: true
+  - kind: ClusterProviderConfig
+    group: stalwart.m.crossplane.io
+    version: v1alpha1
+    path: metadata/annotations
+    create: true
+  - kind: Setting
+    group: stalwart.m.crossplane.io
+    version: v1alpha1
+    path: metadata/annotations
+    create: true
   - kind: StorageClass
     group: storage.k8s.io
     version: v1

@@ -20,7 +20,7 @@ git -C "$source_dir" apply --index --check --unidiff-zero "$mail_profile_patch"
 git -C "$source_dir" apply --index --unidiff-zero "$mail_profile_patch"
 git -C "$source_dir" diff --cached --check
 patched_source_tree="$(git -C "$source_dir" write-tree)"
-[[ "$patched_source_tree" == 2eeeff2cfa1afc797191c9c35926a08c3ffeb479 ]]
+[[ "$patched_source_tree" == 6cda30473afa90798fe7d29defff709c55b8e3e4 ]]
 
 export GOTOOLCHAIN=local GOWORK=off
 export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOVCS='*:off'

@@ -158,10 +158,12 @@ reviewed() {
     def plain: if .kind == "ConfigMap" then .data |= map_values(split("\n") | map(select(test("^ *#") | not))) else . end
       | if .kind == "Deployment" then .spec.template.spec |= with_entries(if .key | test("ontainers$") then .value |= map(.image |= (tostring
           | sub(":[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$"; " by tag and digest"))) else . end) else . end;
+    # When Coroot calls the broker slow decides nothing here either. Only that one annotation is left out.
+    def objective: if .kind == "Deployment" then del(.metadata.annotations["coroot.com/slo-latency-threshold"]) else . end;
     # How the apps layer is timed and judged healthy decides nothing here.
     def timing: del(.spec.interval, .spec.timeout, .spec.retryInterval, .spec.dependsOn, .spec.healthChecks, .spec.healthCheckExprs, .spec.decryption);
     {apps: ($apps | map(plain) | sort_by(.kind, .metadata.name)),
-     operations: ($broker | map(plain) | sort_by(.kind, .metadata.name)),
+     operations: ($broker | map(plain | objective) | sort_by(.kind, .metadata.name)),
      flux: ($flux | map(timing) | sort_by(.metadata.name))}'
 }
 # placeholders <repository>: every placeholder Flux would substitute in the broker's files, comments

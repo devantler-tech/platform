@@ -1,0 +1,44 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: Tracer
+  name: tracer-stdout
+  namespace: private-mail
+spec:
+  forProvider:
+    match:
+      '@type': Stdout
+    object: Tracer
+    value:
+      ansi: false
+      buffered: false
+      enable: true
+      events:
+        network.bind-error: true
+        network.listen-error: true
+        network.listen-start: true
+        network.listen-stop: true
+        resource.application-unpacked: true
+        resource.bad-parameters: true
+        resource.error: true
+        resource.not-found: true
+        security.abuse-ban: true
+        security.authentication-ban: true
+        security.ip-blocked: true
+        security.loiter-ban: true
+        security.scan-ban: true
+        server.shutdown: true
+        server.startup: true
+        server.startup-error: true
+        server.thread-error: true
+        store.rocksdb-error: true
+      eventsPolicy: include
+      level: info
+      lossy: false
+      multiline: false
+  managementPolicies:
+    - Observe

@@ -8,7 +8,7 @@ resources:
   # See README.md for the credential follow-up required before any job runs.
   - cron-job.yaml
   - cilium-network-policy.yaml
-  # Platform-owned projection for the independent, read-only Stripe check.
+  # Platform-owned projection for a trial of the Stripe import.
   - service-account.yaml
   - secret-store.yaml
   - external-secret.yaml
