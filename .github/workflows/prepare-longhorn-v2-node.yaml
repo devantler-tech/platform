@@ -54,6 +54,9 @@ name: Prepare Longhorn V2 Migration
             observe-coroot-v2-prometheus,
             stage-coroot-prometheus-v2,
             observe-coroot-prometheus-offsite-replay,
+            observe-actual-budget-offsite-replay,
+            replay-actual-budget-offsite,
+            recover-actual-budget-offsite,
             replay-coroot-prometheus-offsite,
             recover-coroot-prometheus-offsite,
             observe-orphaned-spire-storage,
@@ -325,6 +328,18 @@ jobs:
             observe-coroot-prometheus-offsite-replay)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
                  "${LONGHORN_V2_CONFIRM}" == observe-coroot-prometheus-offsite-replay ]]
+              ;;
+            observe-actual-budget-offsite-replay)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" == observe-actual-budget-offsite-replay ]]
+              ;;
+            replay-actual-budget-offsite)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^replay-actual-budget-offsite:[0-9a-f]{64}$ ]]
+              ;;
+            recover-actual-budget-offsite)
+              [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
+                 "${LONGHORN_V2_CONFIRM}" =~ ^recover-actual-budget-offsite:[1-9][0-9]{0,18}:[a-f0-9]{40}:[a-f0-9]{64}$ ]]
               ;;
             replay-coroot-prometheus-offsite)
               [[ -z "${LONGHORN_V2_NODE}" && -z "${LONGHORN_V2_DATABASE}" &&
@@ -762,6 +777,8 @@ jobs:
             inputs.operation == 'observe-v2-database-stream-recovery' ||
             inputs.operation == 'backup-v2-database-stream' ||
             inputs.operation == 'replay-coroot-prometheus-offsite' ||
+            inputs.operation == 'replay-actual-budget-offsite' ||
+            inputs.operation == 'recover-actual-budget-offsite' ||
             inputs.operation == 'recover-coroot-prometheus-offsite' ||
             inputs.operation == 'observe-kubescape-offsite-replay' ||
             inputs.operation == 'replay-kubescape-offsite' ||
@@ -825,6 +842,8 @@ jobs:
                   "${LONGHORN_V2_OPERATION}" == withdraw-attached-v2-capacity ||
                   "${LONGHORN_V2_OPERATION}" == adopt-rustfs-v2 ||
                   "${LONGHORN_V2_OPERATION}" == replay-coroot-prometheus-offsite ||
+                  "${LONGHORN_V2_OPERATION}" == replay-actual-budget-offsite ||
+                  "${LONGHORN_V2_OPERATION}" == recover-actual-budget-offsite ||
                   "${LONGHORN_V2_OPERATION}" == recover-coroot-prometheus-offsite ||
                   "${LONGHORN_V2_OPERATION}" == observe-rustfs-v2-replay ||
                   "${LONGHORN_V2_OPERATION}" == replay-rustfs-v2 ||
@@ -889,6 +908,7 @@ jobs:
               inputs.operation == 'recover-rustfs-v2-replay' || inputs.operation == 'retire-unstarted-v2-database-stream' ||
               inputs.operation == 'observe-v2-database-stream-recovery' || inputs.operation == 'backup-v2-database-stream' ||
               inputs.operation == 'replay-coroot-prometheus-offsite' || inputs.operation == 'recover-coroot-prometheus-offsite' ||
+              inputs.operation == 'replay-actual-budget-offsite' || inputs.operation == 'recover-actual-budget-offsite' ||
               inputs.operation == 'observe-kubescape-offsite-replay' || inputs.operation == 'replay-kubescape-offsite' ||
               inputs.operation == 'observe-kubescape-offsite-resume' || inputs.operation == 'resume-kubescape-offsite' }}
         shell: bash
@@ -968,6 +988,9 @@ jobs:
               inputs.operation != 'observe-absent-provider-metadata' && inputs.operation != 'retire-absent-provider-metadata' &&
               inputs.operation != 'observe-retained-openbao-snapshot-metadata' &&
               inputs.operation != 'observe-openbao-audit-replay' &&
+              inputs.operation != 'observe-actual-budget-offsite-replay' &&
+              inputs.operation != 'replay-actual-budget-offsite' &&
+              inputs.operation != 'recover-actual-budget-offsite' &&
               inputs.operation != 'observe-kubescape-offsite-replay' && inputs.operation != 'replay-kubescape-offsite' &&
               inputs.operation != 'observe-kubescape-offsite-resume' && inputs.operation != 'resume-kubescape-offsite' &&
               inputs.operation != 'observe-coroot-prometheus-offsite-replay' && inputs.operation != 'replay-coroot-prometheus-offsite' &&
@@ -1045,6 +1068,25 @@ jobs:
         if: ${{ inputs.operation == 'observe-coroot-prometheus-offsite-replay' }}
         env:
           GH_TOKEN: ${{ github.token }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Observe the exact Actual Budget V2 archive
+        if: ${{ inputs.operation == 'observe-actual-budget-offsite-replay' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Verify the exact Actual Budget archive on disposable V2 storage
+        if: ${{ inputs.operation == 'replay-actual-budget-offsite' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_ACTUAL_BUDGET_REPLAY_ARTIFACT: ${{ steps.recovery-release.outputs.digest }}
+        run: go run ./scripts/migrate-longhorn-v2
+      - name: Retire the exact interrupted Actual Budget replay
+        if: ${{ inputs.operation == 'recover-actual-budget-offsite' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          LONGHORN_ACTUAL_BUDGET_REPLAY_ARTIFACT: ${{ steps.recovery-release.outputs.digest }}
         run: go run ./scripts/migrate-longhorn-v2
       - name: Restore and verify the exact Coroot Prometheus archive on V2
         if: ${{ inputs.operation == 'replay-coroot-prometheus-offsite' }}
