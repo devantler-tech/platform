@@ -171,7 +171,7 @@
 #      representative shape, and the same five-minute quiet period. A recurrence
 #      or changed representative is automatically visible (or reopened).
 #
-# PROD-ONLY: Coroot alerting (the Slack webhook) is wired only in the hetzner
+# PROD-ONLY: Coroot's platform project and its alerting are wired only in the hetzner
 # overlay, so this lives here, not in the base.
 apiVersion: batch/v1
 kind: CronJob

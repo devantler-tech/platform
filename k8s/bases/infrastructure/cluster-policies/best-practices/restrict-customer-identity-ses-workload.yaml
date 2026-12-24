@@ -1,0 +1,95 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: customer-identity-ses-workload
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - operations: [CREATE, UPDATE]
+        apiGroups: [apps]
+        apiVersions: [v1]
+        resources: [deployments, replicasets]
+        scope: Namespaced
+      - operations: [CREATE, UPDATE]
+        apiGroups: [""]
+        apiVersions: [v1]
+        resources: [pods, pods/ephemeralcontainers]
+        scope: Namespaced
+  matchConditions:
+    - name: customer-identity-namespace
+      expression: request.namespace == 'customer-identity'
+  variables:
+    - name: pod
+      expression: request.resource.resource == 'pods'
+    - name: podSpec
+      expression: "variables.pod ? object.spec : object.spec.template.spec"
+    - name: oldPodSpec
+      expression: "oldObject == null ? null : (variables.pod ? oldObject.spec : oldObject.spec.template.spec)"
+    - name: account
+      expression: "'customer-identity-ses'"
+    - name: usesMailIdentity
+      expression: >-
+        variables.podSpec.?serviceAccountName.orValue('') == variables.account ||
+        variables.podSpec.?serviceAccount.orValue('') == variables.account
+    - name: usedMailIdentity
+      expression: >-
+        variables.oldPodSpec != null &&
+        (variables.oldPodSpec.?serviceAccountName.orValue('') == variables.account ||
+         variables.oldPodSpec.?serviceAccount.orValue('') == variables.account)
+    - name: actor
+      expression: request.userInfo.username
+    - name: owners
+      expression: object.metadata.?ownerReferences.orValue([])
+    - name: metadataUpdate
+      expression: >-
+        request.operation == 'UPDATE' && variables.podSpec == variables.oldPodSpec &&
+        variables.owners == oldObject.metadata.?ownerReferences.orValue([])
+    - name: identityVolume
+      expression: "'ses-identity'"
+    - name: volumes
+      expression: variables.podSpec.?volumes.orValue([])
+    - name: initContainers
+      expression: variables.podSpec.?initContainers.orValue([])
+  validations:
+    - expression: >-
+        !(variables.usesMailIdentity || variables.usedMailIdentity) || variables.metadataUpdate ||
+        (request.resource.resource == 'deployments' && object.metadata.name == 'zitadel' &&
+          variables.actor == 'system:serviceaccount:flux-system:helm-controller' &&
+          object.metadata.?labels[?'helm.toolkit.fluxcd.io/name'].orValue('') == 'zitadel' &&
+          object.metadata.?labels[?'helm.toolkit.fluxcd.io/namespace'].orValue('') == 'customer-identity') ||
+        (request.resource.resource == 'replicasets' &&
+          variables.actor in ['system:serviceaccount:kube-system:deployment-controller', 'system:kube-controller-manager'] &&
+          variables.owners.exists(o, o.?controller.orValue(false) &&
+            o.apiVersion == 'apps/v1' && o.kind == 'Deployment' && o.name == 'zitadel')) ||
+        (variables.pod && request.?subResource.orValue('') == '' &&
+          variables.actor in ['system:serviceaccount:kube-system:replicaset-controller', 'system:kube-controller-manager'] &&
+          variables.owners.exists(o, o.?controller.orValue(false) &&
+            o.apiVersion == 'apps/v1' && o.kind == 'ReplicaSet' && o.name.startsWith('zitadel-')))
+      message: The customer identity mail account belongs to the ZITADEL release and its workload controllers.
+    - expression: >-
+        !variables.usesMailIdentity ||
+        (variables.podSpec.?automountServiceAccountToken.orValue(true) == false &&
+          !variables.podSpec.?hostNetwork.orValue(false) &&
+          !variables.podSpec.?hostPID.orValue(false) &&
+          !variables.podSpec.?shareProcessNamespace.orValue(false) &&
+          variables.volumes.exists(v, v.name == variables.identityVolume &&
+            has(v.projected) && v.projected.sources.size() == 1 &&
+            has(v.projected.sources[0].serviceAccountToken) &&
+            v.projected.sources[0].serviceAccountToken.audience == 'sts.amazonaws.com' &&
+            v.projected.sources[0].serviceAccountToken.expirationSeconds == 3600 &&
+            v.projected.sources[0].serviceAccountToken.path == 'token') &&
+          variables.volumes.all(v, v.name == variables.identityVolume ||
+            !has(v.projected) || !v.projected.sources.exists(s, has(s.serviceAccountToken))) &&
+          variables.initContainers.exists(c, c.name == 'ses-relay' &&
+            c.image.matches('^ghcr[.]io/devantler-tech/platform-zitadel-ses-relay@sha256:[a-f0-9]{64}$') &&
+            c.?restartPolicy.orValue('') == 'Always' &&
+            c.?volumeMounts.orValue([]).exists(m, m.name == variables.identityVolume &&
+              m.mountPath == '/var/run/secrets/aws' && m.?readOnly.orValue(false))) &&
+          variables.initContainers.all(c, c.name == 'ses-relay' ||
+            !c.?volumeMounts.orValue([]).exists(m, m.name == variables.identityVolume)) &&
+          variables.podSpec.containers.all(c,
+            !c.?volumeMounts.orValue([]).exists(m, m.name == variables.identityVolume)) &&
+          !variables.podSpec.?ephemeralContainers.orValue([]).exists(c,
+            c.?volumeMounts.orValue([]).exists(m, m.name == variables.identityVolume)))
+      message: Only the digest-pinned mail relay sidecar may mount the customer identity STS token.

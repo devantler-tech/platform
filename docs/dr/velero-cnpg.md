@@ -138,13 +138,6 @@ using its existing shared credential and a run-owned copy of only the dedicated
 keys. It can be rerun after a rotation without restoring shared tenant access.
 Wedding recovery uses the dedicated bucket. The predecessor catalogue was
 removed from the shared bucket on 26 October 2026 (#4481).
-Dispatch `Verify Wedding Shared Backup Coverage` on `main` with
-`confirm=verify-wedding-shared-backup-coverage`. The workflow lists the retired
-prefix using the shared credential in `umami` and reports `EMPTY` after a
-complete listing with zero objects. If objects reappear, a second pod in
-`wedding-app` lists the dedicated catalogue. The read-only comparison reports
-`COVERED` only when each shared object matches the dedicated copy or was
-provably removed there by the 30-day retention.
 `Verify Wedding Backup Cutover`
 is a main-only, protected production dispatch: confirm
 `verify-wedding-backup-cutover` to request a fresh online primary backup. It
@@ -163,21 +156,25 @@ listed zero shared objects. Existing Umami, Coroot and Velero backup records
 remained present, and all three consumers completed a fresh backup before the
 run succeeded. Independent readback found neither run-owned proof Pod nor
 ConfigMap in either namespace. The completed deletion workflow has been retired.
-Use **Verify Wedding Shared Backup Coverage** to confirm the prefix is still empty.
+The [independent verification](https://github.com/devantler-tech/platform/actions/runs/40358081478)
+reported the retired prefix empty.
 
 ## Velero
 
 - Chart: `vmware-tanzu/velero` (HelmRepository at
-  `https://vmware-tanzu.github.io/helm-charts`), Velero 1.18.
+  `https://velero-io.github.io/helm-chart`), Velero 1.18.
 - Namespace: `velero`.
 - BackupStorageLocations: `default` → the recovery bucket
   (`r2_recovery_bucket`), prefix `r2_recovery_prefix_velero`
   (`velero-recovery`); `previous` → the shared bucket, prefix
   `r2_prefix_velero` (`velero/<env>`), read-only.
-- Daily schedule `daily-full` at 02:17, 14-day TTL, all namespaces except
+- Daily schedule `daily-full` at 02:17, 14-day TTL (expired backups are deleted
+  when the server starts and then weekly), all namespaces except
   `kube-system`, `velero`, `flux-system` and the disposable `longhorn-benchmark`.
   A rebuild creates `flux-system` from Git and the cluster bootstrap, so no
-  restore uses an archived copy. Long-term retention is enforced by R2 object
+  restore uses an archived copy. Kubescape's workload configuration scans are
+  left out too: their names can be too long for Velero to unpack, which stops
+  the whole restore. Kubescape computes them again. Long-term retention is enforced by R2 object
   lock + lifecycle rules (configured on the bucket) so even a misconfigured
   Velero cannot delete history beyond the 30-day governance window.
 - HA: `velero_replicas` (prod = 1, leader-elected), hostname topologySpread,
@@ -307,6 +304,10 @@ CSI snapshots need cluster-wide plumbing that the hetzner overlay adds:
   projects `umami-db-backup-r2`, which the `Cluster` in
   `k8s/bases/infrastructure/umami/cluster.yaml` references (with a
   `ScheduledBackup` in `scheduled-backup.yaml`).
+  The restoring rebuild records a server name for the new archive and
+  chooses a backup completed before the rebuild from the retained Umami
+  archives. It verifies both Umami teams, a completed backup and its WAL in the new
+  archive before it waits for `apps` to become Ready.
 - When the next CNPG-backed app lands, choose its isolation boundary explicitly.
   A shared platform consumer can copy the Umami projection and use a distinct
   `s3://${r2_bucket}/cnpg/<app>` prefix. A tenant-isolated database needs the

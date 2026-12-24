@@ -372,6 +372,14 @@ If a run stops at an ambiguous operation, preserve the recorded claims
 and assets for recovery. A new run cannot overwrite the journal. Both
 original claims and the database primary stay on the serving path.
 
+`retire-unstarted-v2-database-stream` uses
+`retire-unstarted-v2-database-stream:<database>:<failed-run>:<source>:<journal-digest>`.
+Compute the lowercase SHA-256 digest privately from the journal's
+`metadata.uid`, one newline, and the exact `data.record` string with no
+added newline. Pass only the digest as the final field. The operation
+recomputes it from the live journal before it checks for an unused
+scratch claim and removes the recorded recovery assets.
+
 `repair-v1-reservation` selects the fixed original worker and requires
 `repair-longhorn-v1-reservation` on a first-attempt main dispatch. It admits the
 two identified missing V1 copies only when both surviving copies, the complete
@@ -432,7 +440,7 @@ requires two intact peer copies before scheduling and full redundancy afterward.
 For a confirmed allocation shortfall, `reboot-host-for-hugepages` selects exactly one
 permanent worker with `reboot-longhorn-v2-host-<worker>`. It requires the loaded
 reservation, unused native huge pages, disabled V2, the complete fixed migration roster, all V1
-volumes fully redundant, and all seven database clusters healthy. It records the
+volumes fully redundant, and every reviewed database cluster healthy. It records the
 original node, hardware, boot, encrypted EPHEMERAL partition, storage disks and
 database identities before an owned cordon and an eviction-based application drain.
 The live `block-if-contains-last-replica` policy and target V1 instance-manager
@@ -450,13 +458,19 @@ reboot intent. The single reboot request has no reset or disk-wipe selector.
 An unfinished or unreadable peer journal, another worker's cordon, or lost proof
 of a peer's recorded recovery prevents starting the next worker.
 
-New version-3 journals bind all seven production PostgreSQL clusters and their
-full declared replica counts, including the two-instance identity and portal
-databases. Every cluster must recover before a reboot. Version-1 and version-2
-journals remain readable with their original three-owner and five-owner scopes.
+New version-5 journals bind all nine production PostgreSQL clusters, including the
+Testkube database. Each must run the member count of a reviewed state: its steady
+profile, its V2 standby transition, the Substrate and KAgent streaming standby
+stage, or the portal database's documented one-member reduction. A test binds
+that roster to the declared manifests, so a change that adds a database or moves
+its member count updates this profile in the same pull request. Every cluster
+must recover before a reboot. Version-1 to version-4 journals remain readable
+with their original scopes.
 A record that has yet to request a reboot must freshly bind the current roster
 before moving the worker, preserving each original identity. Post-request
-recovery retains the original receipt's scope.
+recovery retains the original receipt's identities, but every read still requires
+the complete current roster: an older record cannot recover while a reviewed
+database is missing.
 
 Recovery never repeats an uncertain reboot. It requires a changed boot with the
 same node, hardware, OS, encrypted partition, registered disks and database system
@@ -549,12 +563,122 @@ registration recovery and acceptance compare its durable worker, partition and
 preparation identities, while each native read still requires an unchanged live
 boot bracket. A normal reboot does not adopt replacement hardware or storage.
 
+### Replacing a lost temporary member
+
+If the provider deletes one of the two V1-slot members after registration, select
+`replace-lost-temporary-v2-member`, leave node and database unselected, and confirm
+`replace-lost-longhorn-v2-member:<lost-node>:<replacement-node>`. The replacement
+must be the new `migration-pool=v1` node. Autoscaler names end in 1 to 16
+hexadecimal digits without padding. The retained V2 slot cannot be replaced.
+
+Every run first proves the loss and the survivors. The lost node must be gone from
+Kubernetes under its name and recorded identities, the provider must answer that its
+server does not exist, and no Longhorn engine or replica may still run there. Each
+survivor must match its recorded node, provider, hardware, partition and preparation
+identities, keep its own registration and report a ready V2 disk. Degradation must be
+exactly the lost copy: every V2 volume keeps a healthy copy on both survivors and none
+is faulted or served from the lost node. V1 volumes keep the three-copy rule. The
+survivors are only read.
+
+The first run prepares the replacement with the unused-worker steps: capacity pins,
+cordon and drain, the 144 GiB raw profile, EPHEMERAL reset and reboot. Its receipt,
+`longhorn-v2-prepare-<selection>-<replacement suffix>`, records the lost member's
+receipt UID as superseded; the old receipt is kept. The run then ends. Dispatch the
+same confirmation again after it succeeds. The second run records the replacement in
+the activation journal as version 2 and keeps the lost binding as history. It then
+removes only the lost node's stopped replica records, its Longhorn node and its
+stopped instance managers, each bound to its observed identity. Longhorn refuses to
+delete a node record that still allows scheduling, so the run first switches the lost
+node's scheduling off, bound to the same identity. An engine still on the
+lost node holds the run. It registers the new raw disk with the activation UID, like
+the original registration, and waits up to 60 minutes for every volume to have three
+healthy copies. A timeout deletes nothing, and the same confirmation resumes from the
+journals after revalidating everything. Later readers accept the repaired roster, but
+still require each recorded disk's own registration and their own redundancy checks.
+The Kyverno storage fence must already accept the replacement's name before the second
+run, or it fences the registered disk again.
+
 Use `observe-retained-v2-capacity:temporary-v2-1` to qualify the unused retained
 extent on the first temporary V2 worker. After the production queue grants a
 turn, this read can follow a signed descendant of the dispatch revision if the
 reviewed storage and workflow inputs match. The workflow authenticates the
 active production artifact and records both revisions with the read result.
 Registration has its own confirmation, current-main gate and native checks.
+
+After the paid reserve has been registered, the protected
+`attach-v2-capacity` operation can acquire one 57 GB blank Hetzner disk on an
+enrolled `temporary-v1-1` or `temporary-v1-2` worker in an approved temporary
+capacity window. Select the worker and confirm `attach-v2-capacity:<worker>:57`.
+The operation rechecks the approved monthly unit rate, the empty provider slot,
+the enrolled worker and the signed deployment. It records an immutable intent
+before its single provider request. An ambiguous response leaves the intent in
+place. Inspect that run and provider state before replacing the intent or
+attempting another allocation.
+
+To qualify the attached raw disk, select `observe-attached-v2-capacity` and
+the same worker. Use
+`observe-attached-v2-capacity:<worker>:<completed run>:<source SHA>:<provider GB>`.
+The provider volume's attachment-run and attachment-source labels must match
+that run and source. An interrupted acquisition requires its original exact
+immutable intent. The observer resolves the handle from a complete provider
+page and the accepted worker, excludes current CSI sources and provider volumes
+still bearing CSI custody labels, and checks the same native device before and
+after the provider and Kubernetes reads. Its report contains
+geometry and a digest. The read does not purchase, attach, format or register
+any device.
+
+Use the blank-device digest from that protected observation to confirm
+`prepare-attached-v2-capacity:<worker>:<acquisition run>:<source SHA>:<observation digest>`.
+The preparation operation brackets the exact provider slot and blank disk,
+records its own immutable intent, and applies one Talos raw-volume
+configuration with reboot disabled. The volume uses LUKS2 with the worker's
+existing STATE salt. Readback requires the same worker boot, unchanged system
+volumes, matching provider attachment, exact configuration and the unlocked
+partition on the intended parent disk. If apply or readback ends without a
+receipt, use
+`observe-prepared-attached-v2-capacity:<worker>:<preparation run>:<source SHA>`.
+The observer requires a terminal original attempt and reads the encrypted
+device twice against the original immutable intent and its pre-write system
+layout. It returns the preparation digest without repeating the Talos patch.
+
+Register one prepared device with
+`register-attached-v2-capacity:<worker>:<preparation run>:<source SHA>:<preparation digest>`.
+The operation rechecks the original preparation, provider attachment and live
+encrypted partition. An interrupted attempt also requires the original
+pre-write layout to match. It registers the disk with scheduling disabled and seals
+its identity after Longhorn reports the expected empty block disk and usable
+capacity. Registration requires at least 56 GiB of usable space and reserves
+room for filesystem initialization before the full 35 GiB copy. The disk stays
+in its worker's original failure domain. Placement admission and application
+performance require separate protected checks.
+
+Enable one sealed disk with
+`enable-attached-v2-capacity:<worker>:<registration run>:<source SHA>`.
+Use `registrationRun` and `registrationSource` from the registration result.
+A retry that verifies an existing seal reports the original registration identity.
+The operation rechecks provider custody and all reviewed disks, then tests
+whether the planned 35 GiB Coroot recovery can fit across the three existing
+worker domains. It may include a second sealed disk in that calculation and
+changes only the selected worker. The result reports whether the current
+enabled disks can already place the recovery. The recovery itself rechecks
+capacity immediately before allocation.
+An interrupted enable leaves a pending scheduling marker. Recovery workflows
+hold until a new protected enable run verifies that the earlier run ended and
+disables the same disk before rechecking capacity. Disabling scheduling preserves
+replicas already placed there. The disk qualifies as enabled only after the
+protected check records verified scheduling on the same Longhorn Node.
+
+Keep the attached-disk recovery readers deployed during a storage rollback.
+Before reverting to a release whose readers require the original disk layout,
+withdraw each sealed disk with
+`withdraw-attached-v2-capacity:<worker>:<registration run>:<source SHA>`.
+It disables scheduling first. If there are replicas, backing images or
+unaccounted storage on the disk, leave the compatible release active, use a
+reviewed evacuation, and retry after checking redundancy. The withdrawal
+removes only the empty Longhorn registration and reads back the original
+layout. It retains the registration receipt and encrypted provider disk.
+Finish any interrupted registration under the compatible release so it can be
+withdrawn using its verified seal.
 
 Filesystem and CSI recovery probes follow separately under platform#5809.
 They must verify restored bytes, persistence after reattachment and owned scratch
@@ -574,8 +698,9 @@ it. Its separate journal binds the original node UID, provider and hardware iden
 encrypted partition UUID, and native storage commitments. It requires unregistered, fenced
 Longhorn storage with no placed replicas, complete native parent-directory and block-resource
 inventories, and no allocated raw partition. Only the recognized engine, metadata, log and
-socket cache directories may remain; a replica entry, backing images, any file, unknown entry,
-incomplete read or changed identity holds the run. The original encrypted partition is checked
+socket cache directories, and the V2 instance manager's `instance-manager` state directory
+(its SPDK CPU-isolation mask), may remain; a replica entry, backing images, any file, unknown
+entry, incomplete read or changed identity holds the run. The original encrypted partition is checked
 before each parent listing. A missing replica-path error is never interpreted as empty storage.
 An allocation in `failed` state qualifies only when its previous phase was `waiting` or
 `missing`, its type is a partition, every allocation size, location and identity field is
@@ -592,6 +717,15 @@ and a fresh empty-storage read, the workflow applies the 144 GiB raw profile wit
 the selected worker. It checks the loaded configuration and repeats the native empty-storage
 read before recording reset intent. The profile retains a 40 GiB minimum for EPHEMERAL and
 keeps both encryption keys locked to STATE. Existing journals retain their recorded geometry.
+
+A replacement with a verified, already provisioned 144 GiB raw partition uses a fixed
+149 GiB EPHEMERAL maximum. The preparation journal records this profile before the machine
+configuration changes. A workflow revision predating the fixed-profile reader refuses the
+journal before taking ownership. If main is rolled back while that record exists, keep the
+owned cordon and capacity pins. Restore a reviewed revision that reads the fixed profile
+through the ordinary merge path. Use the existing read-only recovery observation for a
+recorded reset, then resume with the original preparation confirmation. Leave the journal
+and partition configuration intact while restoring the compatible workflow.
 
 An uncertain reset response never causes a second reset. A new boot and encrypted EPHEMERAL UUID,
 the exact encrypted raw size bound by the journal, loaded configuration and huge-page readiness
@@ -907,12 +1041,14 @@ actionlint .github/workflows/prepare-longhorn-v2-node.yaml
 zizmor --offline .github/workflows/prepare-longhorn-v2-node.yaml
 ```
 
-The Go checks make no cluster calls, but a clean module cache needs network access to the
-configured Go module proxy and checksum database. This includes the native admission proof's
-nested module at `testdata/retirement-fence-proof`; its committed `go.sum` is required. Populate
-both modules' dependencies before running in a network-restricted environment.
+The Go checks make no cluster calls. A clean cache needs network access to the
+configured Go module proxy and checksum database. Both native Longhorn admission
+proofs share `scripts/testdata/longhorn-admission`. Before running offline,
+populate dependencies for this test module and the root module. The retirement
+proof builds with a separate deadline before it evaluates decisions.
 
-The workflow's read-only test job runs on PRs and merge groups. Production credentials are
+The workflow's read-only test job runs on PRs that change this tool, and before every manual
+dispatch. It does not run in the merge queue. Production credentials are
 restored only for a confirmed manual dispatch from main. Host configuration and provider
 responses are not printed into public logs.
 
@@ -1017,6 +1153,24 @@ before removing its metadata. Each Kubernetes deletion uses a dry run and exact
 UID and resource version preconditions. Success requires provider absence, both
 metadata records gone and the original checkpoint still present.
 
+## Verify a retained Keeper staging disk
+
+Select `observe-coroot-keeper-stage-retirement` with
+`observe-coroot-keeper-stage-retirement:<ordinal>:<failed run ID>:<failed source commit>:<archive commitment>`.
+Compute the lowercase SHA-256 commitment privately from two newline-terminated
+lines. The first is `observe-coroot-keeper-stage-retirement`. The second is
+the exact archive ConfigMap UID. For example, with the UID in `archive_uid`,
+use `printf '%s\n' observe-coroot-keeper-stage-retirement "$archive_uid" | sha256sum`
+and use the first field of the output. Submit the commitment alone as the final
+field.
+
+The protected workflow verifies the failed first attempt, its immutable pre-copy
+record, the exact retained V2 claim and volume, and two detached observations
+with no consumer, attachment ticket, or running engine or frontend. The scope
+digest identifies the observed stage. A separate retirement workflow must
+recheck the serving Keeper members and protect the disk from reattachment
+before reclaiming it.
+
 ## Move the first Coroot ClickHouse member to V2
 
 1. Run `observe-coroot-v2-clickhouse` for the two serving provider-backed
@@ -1044,6 +1198,16 @@ When the original claim still has its exact bound provider
 PV, `rollback-coroot-clickhouse-v2:<ordinal>:<digest>:<prior-run>` can reopen
 that member on the preserved disk. The rollback keeps the staged volume for
 inspection. A later cutover requires a newly verified destination.
+
+If the detached stage needs replacement before any shutdown or copy, wait
+for the protected rollback to succeed and verify capacity for a new 35 GiB
+claim with the old claim still bound. Run
+`archive-unused-coroot-clickhouse-stage:<ordinal>:<rollback-run>:<stage-journal-uid>:<cutover-journal-uid>`
+on current reviewed main. This writes an immutable record of both journals,
+releases their active names, and preserves the bound staged claim and both
+serving sources. Retry a partial archive with the same confirmation. After
+`COROOT_CLICKHOUSE_UNUSED_STAGE=ARCHIVED`, get a fresh ClickHouse observation
+and stage a new volume using its digest.
 
 ## Coroot Prometheus staging
 

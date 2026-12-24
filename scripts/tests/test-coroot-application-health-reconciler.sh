@@ -69,6 +69,11 @@ yq eval -e '
 ' "${manifest}" >/dev/null ||
   fail 'the reconciler must retain steady-state efficiency with bounded burst memory headroom'
 yq eval -e '
+  .spec.jobTemplate.spec.template.spec.containers[0].resources.requests.cpu == "10m" and
+  .spec.jobTemplate.spec.template.spec.containers[0].resources.limits.cpu == "500m"
+' "${manifest}" >/dev/null ||
+  fail 'the reconciler needs enough burst CPU to finish within its one-minute window'
+yq eval -e '
   .spec.concurrencyPolicy == "Forbid" and
   .spec.startingDeadlineSeconds <= 10 and
   .spec.jobTemplate.spec.activeDeadlineSeconds == 55 and

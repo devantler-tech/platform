@@ -741,7 +741,7 @@ func main() {
 				mode = "prepare-paired-fixture-dex-client"
 			case "--prepare-paired-fixture-guard", "--plan-paired-fixture-guard-edge", "--plan-paired-fixture-guard-denylist",
 				"--prepare-paired-fixture-replay", "--prepare-paired-fixture-journal", "--verify-paired-fixture-journal-custody",
-				"--prepare-paired-fixture-issued-journal",
+				"--prepare-paired-fixture-issued-journal", "--verify-paired-fixture-capacity",
 				"--verify-paired-fixture-journal-reader",
 				"--verify-paired-fixture-removal", "--verify-paired-fixture-entry-hold",
 				"--verify-paired-fixture-post-replay-hold", "--replay-paired-fixture-removal", "--plan-paired-fixture-sign-in",
@@ -784,6 +784,12 @@ func main() {
 		}}
 		stage = mode
 		switch mode {
+		case "verify-paired-fixture-capacity":
+			capacity, err := k.verifyPairedFixtureCapacity(run, os.Getenv("PORTAL_PAIRED_POSTGRES_IMAGE"))
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(capacity)
 		case "probe-paired-fixture-sign-in":
 			podUID := os.Getenv("FIXTURE_POD_UID")
 			if !uuid.MatchString(podUID) {

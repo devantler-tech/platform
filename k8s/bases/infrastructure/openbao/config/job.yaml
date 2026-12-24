@@ -152,7 +152,7 @@ spec:
       initContainers:
         # The minimal mc image needs static tools for snapshot-name selection.
         - name: install-fetch-tools
-          image: docker.io/library/busybox:1.38.0-musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+          image: docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
           command: ["/bin/sh", "-ec", "cp /bin/busybox /tools/busybox; /tools/busybox --install -s /tools"]
           securityContext:
             allowPrivilegeEscalation: false
@@ -318,9 +318,9 @@ spec:
               cpu: 10m
               memory: 32Mi
             limits:
-              # CPU limit for kubescape C-0270; generous so OpenBao init/config
-              # work never throttles.
-              cpu: 200m
+              # CPU limit for kubescape C-0270. One CPU, because
+              # starting `bao` is CPU-bound, and every deploy waits for this Job.
+              cpu: "1"
               memory: 64Mi
           command:
             - /bin/sh
@@ -567,7 +567,7 @@ spec:
               echo "Unseal phase complete."
         # --- 2. Persist credentials in K8s Secret (only on fresh init) ---
         - name: store-keys
-          image: docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+          image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -586,9 +586,9 @@ spec:
               cpu: 10m
               memory: 64Mi
             limits:
-              # CPU limit for kubescape C-0270; generous so the kubectl step
-              # never throttles.
-              cpu: 250m
+              # CPU limit for kubescape C-0270. One CPU, because
+              # starting kubectl is CPU-bound, and every deploy waits for this Job.
+              cpu: "1"
               memory: 256Mi
           command:
             - /bin/sh
@@ -647,9 +647,9 @@ spec:
               cpu: 10m
               memory: 32Mi
             limits:
-              # CPU limit for kubescape C-0270; generous so OpenBao init/config
-              # work never throttles.
-              cpu: 200m
+              # CPU limit for kubescape C-0270. One CPU, because
+              # starting `bao` is CPU-bound, and every deploy waits for this Job.
+              cpu: "1"
               memory: 64Mi
           command:
             - /bin/sh
@@ -919,15 +919,6 @@ spec:
               # Crossplane Policy now (providers/hetzner/apps/openbao/,
               # monorepo#5328).
 
-              # The one-time mailbox history copy was removed from the platform
-              # (#5481); drop its role and the read policy only that role held.
-              # Deleting an absent one succeeds, so re-runs are no-ops, and a
-              # restored snapshot cannot bring the grant back. No workload can
-              # read the two sign-ins it used; they stay in OpenBao until the
-              # maintainer deletes them.
-              bao delete auth/kubernetes/role/email-history-import
-              bao policy delete infra-icloud-readonly
-
               # Retire the separate portal preview (#7511). Soft deletion
               # leaves the retired credential version recoverable in KV v2.
               bao delete auth/kubernetes/role/business-site-preview-dex
@@ -994,16 +985,7 @@ spec:
               path "secret/data/infrastructure/backup/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/data/infrastructure/dns/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/infrastructure/hcloud/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/data/infrastructure/oidc/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/infrastructure/git/*" {
                 capabilities = ["create", "update", "read"]
               }
               # Velero's repository password, seeded once by a create-only
@@ -1021,15 +1003,9 @@ spec:
               path "secret/data/apps/umami/*" {
                 capabilities = ["create", "update", "read"]
               }
-              # ZITADEL's master key and the portal's Dex client secret, each
-              # seeded by a create-only PushSecret (vault-seed), and the
-              # customer Dex's ZITADEL client, which the customer-identity
-              # setup CronJob issues and a PushSecret copies here. Exact keys
-              # only.
+              # ZITADEL's master key and the portal's Dex client secret are
+              # seeded by create-only PushSecrets. Grant only their exact keys.
               path "secret/data/apps/customer-identity/zitadel" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/apps/customer-identity/dex-zitadel-client" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/data/apps/customer-identity/portal-client" {
@@ -1079,19 +1055,15 @@ spec:
               path "secret/data/infrastructure/email/ses-smtp" {
                 capabilities = ["create", "update", "read"]
               }
+              # The model proxy's Anthropic IDs, pushed from the FederationRule's
+              # connection Secret (platform#7417). Exact key only.
+              path "secret/data/apps/kagent/anthropic-federation-ids" {
+                capabilities = ["create", "update", "read"]
+              }
               path "secret/metadata/infrastructure/backup/*" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/metadata/infrastructure/dns/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/infrastructure/hcloud/*" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/metadata/infrastructure/oidc/*" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/infrastructure/git/*" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/infrastructure/velero/repository" {
@@ -1107,9 +1079,6 @@ spec:
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/customer-identity/zitadel" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/customer-identity/dex-zitadel-client" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/customer-identity/portal-client" {
@@ -1148,7 +1117,14 @@ spec:
               path "secret/metadata/infrastructure/email/ses-smtp" {
                 capabilities = ["create", "update", "read"]
               }
+              path "secret/metadata/apps/kagent/anthropic-federation-ids" {
+                capabilities = ["create", "update", "read"]
+              }
               POLICY
+
+              # Retire the unused Dex mirror after removing the writer's
+              # access. The customer-identity setup Job owns the live credential.
+              bao kv delete -mount=secret apps/customer-identity/dex-zitadel-client
 
               # Crossplane's access to OpenBao (platform#7304). This is the one
               # bootstrap step Crossplane cannot do itself: upbound-provider-vault
@@ -1159,7 +1135,8 @@ spec:
               # policy that has moved out of this Job, by name, under both API
               # paths, each Kubernetes sign-in role that has moved, by name,
               # the Database secrets engine: its mount (and the mount's tune
-              # path), its connection and its static roles, each by path, and
+              # path), its connection and its static roles, each by path,
+              # the Flux SOPS trial's isolated Transit mount and canary key, and
               # the maintainer's sign-in through Dex: the `oidc` method, its
               # config and its `admin` role.
               # It is not granted `database/static-creds/...`, so it cannot
@@ -1303,10 +1280,40 @@ spec:
               path "sys/policies/acl/business-site-smtp-seed" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/flux-sops-canary-decrypt" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/flux-sops-canary-decrypt" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/portal-stalwart-calendar-seed" {
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/portal-stalwart-calendar-seed" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/email-agent-rotation-stage" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/email-agent-rotation-handoff-read" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/email-agent-rotation-promote" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/email-agent-rotation-retire-read" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/email-agent-rotation-stage" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/email-agent-rotation-handoff-read" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/email-agent-rotation-promote" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/email-agent-rotation-retire-read" {
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policy/infra-anthropic-readonly" {
@@ -1426,6 +1433,18 @@ spec:
               path "auth/kubernetes/role/portal-stalwart-calendar-seed" {
                 capabilities = ["create", "read", "update"]
               }
+              path "auth/kubernetes/role/email-agent-rotation-stage" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/email-agent-rotation-handoff-read" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/email-agent-rotation-promote" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/email-agent-rotation-retire-read" {
+                capabilities = ["create", "read", "update"]
+              }
               path "auth/kubernetes/role/cloudflare" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1465,6 +1484,18 @@ spec:
               path "sys/mounts/database/tune" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/mounts/flux-sops" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/mounts/flux-sops/tune" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "flux-sops/keys/canary" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "flux-sops/keys/canary/config" {
+                capabilities = ["create", "read", "update"]
+              }
               path "database/config/umami-postgres" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1490,6 +1521,21 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/oidc/role/admin" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/auth/flux-sops" {
+                capabilities = ["update", "sudo"]
+              }
+              path "sys/mounts/auth/flux-sops" {
+                capabilities = ["read"]
+              }
+              path "sys/mounts/auth/flux-sops/tune" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/flux-sops/config" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/flux-sops/role/flux-system_flux-sops-canary" {
                 capabilities = ["create", "read", "update"]
               }
               POLICY
@@ -1621,5 +1667,8 @@ spec:
               # Its mount, the connection to Umami's PostgreSQL and the static
               # roles that rotate Umami's logins are Crossplane managed resources
               # now (providers/hetzner/apps/openbao/, monorepo#5328).
+
+              # Retire the unused Hetzner mirror after removing the seed grant.
+              bao kv delete -mount=secret infrastructure/hcloud/token
 
               echo "Vault configuration complete."

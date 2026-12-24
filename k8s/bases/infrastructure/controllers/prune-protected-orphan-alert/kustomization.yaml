@@ -15,7 +15,6 @@ kind: Kustomization
 # Retiring the observability NAMESPACE itself needs this folder relocated first.
 resources:
   - service-account.yaml
-  - secret.yaml
   - cluster-role.yaml
   - cluster-role-binding.yaml
   - role.yaml

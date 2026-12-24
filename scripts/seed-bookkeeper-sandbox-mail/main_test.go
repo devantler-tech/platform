@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -45,9 +48,9 @@ func TestPublisherOnlyMountsTheVerifiedReceipt(t *testing.T) {
 	}
 }
 
-func TestEnrollmentRequiresTheCompletedInitializerForTheExactStore(t *testing.T) {
+func readyEnrollmentPod() *corev1.Pod {
 	controller := true
-	pod := &corev1.Pod{
+	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: mailPod, Namespace: namespace, UID: "mail-pod",
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "StatefulSet", Name: namespace, Controller: &controller}},
@@ -66,11 +69,16 @@ func TestEnrollmentRequiresTheCompletedInitializerForTheExactStore(t *testing.T)
 		Status: corev1.PodStatus{
 			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
 			InitContainerStatuses: []corev1.ContainerStatus{{
-				Name: "configure", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}},
+				Name: "configure", ContainerID: "containerd://sandbox-initializer",
+				State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}},
 			}},
 		},
 	}
-	if !enrollmentReady(pod) {
+}
+
+func TestEnrollmentRequiresTheCompletedInitializerForTheExactStore(t *testing.T) {
+	pod := readyEnrollmentPod()
+	if enrollmentInitializer(pod) != "containerd://sandbox-initializer" {
 		t.Fatal("ready mail initializer for the expected enrollment was refused")
 	}
 	for name, modify := range map[string]func(*corev1.Pod){
@@ -83,12 +91,89 @@ func TestEnrollmentRequiresTheCompletedInitializerForTheExactStore(t *testing.T)
 			p.Spec.InitContainers[0].Args[1] = "--bookkeeper-sandbox-enrollment-dir=/tmp/enrollment"
 		},
 		"incomplete": func(p *corev1.Pod) { p.Status.InitContainerStatuses[0].State.Terminated = nil },
+		"missing runtime identity": func(p *corev1.Pod) {
+			p.Status.InitContainerStatuses[0].ContainerID = ""
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			probe := pod.DeepCopy()
 			modify(probe)
-			if enrollmentReady(probe) {
+			if enrollmentInitializer(probe) != "" {
 				t.Fatal("publisher would start against a different or incomplete enrollment")
+			}
+		})
+	}
+}
+
+func TestPublishRequiresCurrentStagedEnrollment(t *testing.T) {
+	const staged = "BOOKKEEPER_SANDBOX_ENROLLMENT=STAGED\n"
+	for _, tc := range []struct {
+		name        string
+		logs        string
+		change      func(*corev1.Pod)
+		wantPublish bool
+	}{
+		{name: "verified", logs: "configuration verified\n" + staged, wantPublish: true},
+		{name: "unverified", logs: "BOOKKEEPER_SANDBOX_ENROLLMENT=UNVERIFIED\n"},
+		{name: "no verdict", logs: "configuration verified\n"},
+		{name: "conflicting verdict", logs: staged + "BOOKKEEPER_SANDBOX_ENROLLMENT=UNVERIFIED\n"},
+		{name: "duplicate verdict", logs: staged + staged},
+		{name: "replaced pod", logs: staged, change: func(p *corev1.Pod) { p.UID = "replacement-pod" }},
+		{name: "restarted initializer", logs: staged, change: func(p *corev1.Pod) {
+			p.Status.InitContainerStatuses[0].ContainerID = "containerd://replacement"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(name string, data []byte, mode os.FileMode) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, name), data, mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writePod := func(name string, pod *corev1.Pod) {
+				t.Helper()
+				data, err := json.Marshal(pod)
+				if err != nil {
+					t.Fatal(err)
+				}
+				write(name, data, 0600)
+			}
+			before := readyEnrollmentPod()
+			after := before.DeepCopy()
+			if tc.change != nil {
+				tc.change(after)
+			}
+			writePod("before", before)
+			writePod("after", after)
+			write("verdict", []byte(tc.logs), 0600)
+			write("kubectl", []byte(`#!/bin/bash
+set -eu
+case "$4 $5" in
+  'get pod')
+    if [[ -e "$FIXTURE/log-read" ]]; then cat "$FIXTURE/after"; else cat "$FIXTURE/before"; fi
+    ;;
+  'logs private-mail-0')
+    [[ "$6" == "--container=configure" ]] || exit 3
+    touch "$FIXTURE/log-read"
+    cat "$FIXTURE/verdict"
+    ;;
+  'create -f')
+    touch "$FIXTURE/created"
+    printf '%s\n' '{"metadata":{"name":"bookkeeper-sandbox-mail-seed-123","namespace":"private-mail","uid":"job"}}'
+    ;;
+  'get job')
+    printf '%s\n' '{"metadata":{"uid":"job"},"status":{"succeeded":1,"conditions":[{"type":"Complete","status":"True"}]}}'
+    ;;
+  *) exit 3 ;;
+esac
+`), 0700)
+			t.Setenv("FIXTURE", dir)
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			err := publish(t.Context(), "123", "2000-01-02")
+			_, created := os.Stat(filepath.Join(dir, "created"))
+			if (err == nil) != tc.wantPublish || (created == nil) != tc.wantPublish {
+				t.Fatalf("publisher result %v, job creation %v, want publish %t", err, created, tc.wantPublish)
 			}
 		})
 	}

@@ -67,14 +67,16 @@ func TestProductionAdmitsMailPortsFromItsLoadBalancerOnly(t *testing.T) {
 		case rule["fromEndpoints"] != nil:
 			checks++
 			if !reflect.DeepEqual(ports(rule), map[any]bool{"8082": true}) {
-				t.Fatal("the drift check may reach only the private proxy")
+				t.Fatal("the drift check and the settings provider may reach only the private proxy")
 			}
 		default:
 			t.Fatalf("unexpected ingress source: %v", rule)
 		}
 	}
-	if admitted != 1 || checks != 1 || pages != 1 {
-		t.Fatalf("want exactly one load-balancer rule, one drift-check rule and one auth-proxy rule, got %d, %d and %d", admitted, checks, pages)
+	// The private proxy has two callers: the drift check and the settings provider.
+	// TestDriftCheckNetworkIsExactInBothDirections pins who they are.
+	if admitted != 1 || checks != 2 || pages != 1 {
+		t.Fatalf("want exactly one load-balancer rule, two private-proxy rules and one auth-proxy rule, got %d, %d and %d", admitted, checks, pages)
 	}
 
 	denied := map[any]bool{}

@@ -178,11 +178,10 @@ Practically the same — rebuild from zero. But this is *much* easier than
 the leak case because there is no time pressure to outrun the attacker, and
 the existing cluster keeps serving traffic until DNS cuts over.
 
-### The service-account signing key and the model federations
+### The service-account signing key and external federation
 
 The cluster secret bundle also holds the key that signs every service-account
-token. Two parties outside the cluster trust it: the Anthropic and OpenAI workload
-identity federations. Anthropic's serves the agents' kagent lanes and the Anthropic
+token. The Anthropic federation serves the agents' kagent lanes and the Anthropic
 Crossplane provider's own sign-in; OpenAI's serves the kagent lanes. Each trusts the
 cluster's issuer, `https://oidc.platform.devantler.tech`, with the issuer's public
 keys **registered inline**. Both compare the issuer's name as text and
@@ -249,6 +248,13 @@ bao kv put -mount=secret infrastructure/anthropic/federation \
   organization_id=<organization ID> federation_rule_id=<fdrl_… rule ID>
 ```
 
+The model proxy's own IDs come from the provider: the `model-proxy-anthropic-federation` PushSecret in
+namespace `anthropic` keeps them in OpenBao at `secret/apps/kagent/anthropic-federation-ids`. If a rebuild
+restores a snapshot without that record (from before 23 December 2026), nothing waits for it: once the
+provider is signed in, the push writes it within an hour. Reloader does not restart a pod for a Secret that is
+new, so wait until `ExternalSecret/anthropic-federation` in namespace `kagent-credentials` is `SecretSynced`,
+which can take another hour, and then restart the model proxy as in step 4.
+
 **The token broker's gate pins the same public key**, as `local_jwks` of the
 `platform` provider in `k8s/bases/infrastructure/github-credentials/runtime/broker/config-map-gate.yaml`,
 together with `scripts/tests/github-broker-gate.reviewed.json`. It trusts that key
@@ -271,6 +277,13 @@ it has once seen until it restarts. So after a **leak**:
 
 After a planned change of the key, steps 2 and 3 are enough. Until the pin is the new
 key, the agents' and Crossplane's tokens are refused and GitHub's callers go on.
+
+AWS IAM retrieves public signing keys from the issuer's discovery endpoint.
+After recovery, confirm the endpoint publishes the recovered cluster's keys
+and check that the IAM and SES workload identity readbacks reconcile. The SES
+readbacks observe the existing company mail identity and its MAIL FROM settings
+through the SES provider. Verify both providers across session renewal before
+switching the AWS tenant's active provider configurations.
 
 A leaked signing key lets its holder mint service-account tokens, including
 ones the federation accepts, so it is the same cluster-rebuild event as a

@@ -44,7 +44,7 @@ bad() {
 # own test. Require the gate to have produced its own diagnostic.
 refused() {
   [[ "${gate_rc}" != "0" && "${gate_rc}" != "127" ]] &&
-    printf "%s" "${gate_output}" | grep -q "::error::"
+    grep -q "::error::" <<<"${gate_output}"
 }
 
 # stub_dir builds a PATH shim for `go` and `cosign`.
@@ -148,20 +148,20 @@ fi
 # The property the whole slice exists for: the gate must ask about the IMMUTABLE
 # staged digest, never the mutable tag. Asserting the exit code cannot see this
 # — a gate verifying :latest also passes here, which is exactly today's bug.
-if printf '%s' "${gate_argv}" | grep -q -- "@${good_digest}"; then
+if grep -q -- "@${good_digest}" <<<"${gate_argv}"; then
   ok "the gate verifies the staged digest by reference"
 else
   bad "the gate verifies the staged digest by reference" "argv: ${gate_argv}"
 fi
 
-if printf '%s' "${gate_argv}" | grep -qE 'cosign .*manifests:latest'; then
+if grep -qE 'cosign .*manifests:latest' <<<"${gate_argv}"; then
   bad "the gate does NOT verify the mutable tag" "argv mentions :latest — ${gate_argv}"
 else
   ok "the gate does NOT verify the mutable tag"
 fi
 
 # The patterns must come out of the manifests, not be restated in the gate.
-if printf '%s' "${gate_argv}" | grep -q -- '--print-matcher'; then
+if grep -q -- '--print-matcher' <<<"${gate_argv}"; then
   ok "the identity patterns are read from the manifests"
 else
   bad "the identity patterns are read from the manifests" "argv: ${gate_argv}"
@@ -220,9 +220,9 @@ readonly matcher_finding="::error::the cosign matcher in the manifests does not 
 # format, keeps the original finding word for word.
 for fixture in rejected-legacy-identity rejected-bundle-identity; do
   run_gate '12 0' 1 "${good_json}" "${good_digest}" "" "${cosign_fixtures}/${fixture}.log"
-  if refused && printf '%s' "${gate_output}" | grep -qF "${matcher_finding} ghcr.io/" &&
+  if refused && grep -qF "${matcher_finding} ghcr.io/" <<<"${gate_output}" &&
     [[ "${gate_positive_calls}" = 1 ]] &&
-    printf '%s' "${gate_output}" | grep -qF '::error::stopping GitOps delivery until a human intervenes (#3005, #3006).'; then
+    grep -qF '::error::stopping GitOps delivery until a human intervenes (#3005, #3006).' <<<"${gate_output}"; then
     ok "a genuine rejection (${fixture}) keeps the matcher finding and stops promotion"
   else
     bad "a genuine rejection (${fixture}) keeps the matcher finding and stops promotion" \
@@ -237,9 +237,9 @@ for fixture in infrastructure-dial-timeout infrastructure-dns infrastructure-una
   run_gate '1 0' 1 "${good_json}" "${good_digest}" "" "${cosign_fixtures}/${fixture}.log"
   if ! refused; then
     bad "${fixture} stops promotion" "exit ${gate_rc}: ${gate_output}"
-  elif printf '%s' "${gate_output}" | grep -qF "${matcher_finding}"; then
+  elif grep -qF "${matcher_finding}" <<<"${gate_output}"; then
     bad "${fixture} is not reported as a matcher finding" "output: ${gate_output}"
-  elif ! printf '%s' "${gate_output}" | grep -q '::error::cosign reported: Error: '; then
+  elif ! grep -q '::error::cosign reported: Error: ' <<<"${gate_output}"; then
     bad "${fixture} names cosign's underlying error" "output: ${gate_output}"
   elif [[ "${gate_positive_calls}" != 1 ]]; then
     bad "${fixture} stops at the first failed verification" "positive calls: ${gate_positive_calls}"
@@ -250,8 +250,8 @@ done
 
 # No recognisable output at all is not evidence of a rejection either.
 run_gate "1" 1 "${good_json}"
-if refused && ! printf '%s' "${gate_output}" | grep -qF "${matcher_finding}" &&
-  printf '%s' "${gate_output}" | grep -q 'cannot say whether the matcher refused'; then
+if refused && ! grep -qF "${matcher_finding}" <<<"${gate_output}" &&
+  grep -q 'cannot say whether the matcher refused' <<<"${gate_output}"; then
   ok "a failure with no recognisable output stops promotion without claiming a verdict"
 else
   bad "a failure with no recognisable output stops promotion without claiming a verdict" \
@@ -264,7 +264,7 @@ success_warning="$(mktemp)"
 printf '%s\n' 'verification succeeded with a trusted-root fallback warning' >"${success_warning}"
 run_gate '0 0' 1 "${good_json}" "${good_digest}" '' "${success_warning}"
 rm -f "${success_warning}"
-if [[ "${gate_rc}" = 0 ]] && printf '%s' "${gate_output}" | grep -qF 'trusted-root fallback warning'; then
+if [[ "${gate_rc}" = 0 ]] && grep -qF 'trusted-root fallback warning' <<<"${gate_output}"; then
   ok "the first successful verification retains its stderr warning"
 else
   bad "the first successful verification retains its stderr warning" "exit ${gate_rc}: ${gate_output}"
@@ -272,7 +272,7 @@ fi
 
 # --- Non-vacuity --------------------------------------------------------------
 run_gate '1 0' 1 "${good_json}" "${good_digest}" '' "${cosign_fixtures}/infrastructure-dial-timeout.log"
-if refused && printf '%s' "${gate_output}" | grep -qF 'cosign stdout diagnostic witness'; then
+if refused && grep -qF 'cosign stdout diagnostic witness' <<<"${gate_output}"; then
   ok "failed verification preserves diagnostics from stdout as well as stderr"
 else
   bad "failed verification preserves diagnostics from stdout as well as stderr" "exit ${gate_rc}: ${gate_output}"
@@ -426,7 +426,7 @@ fi
 # rollout here, and a bypass on the check that stops #3005 would reintroduce
 # exactly the "present, green, and inert" class it exists to close.
 gate_step_env="$(yq '.runs.steps[] | select(.id == "verify_matcher_accepts_staged") | .env | keys | .[]' "${action}" 2>/dev/null || true)"
-if printf '%s\n' "${gate_step_env}" | grep -qx 'ENFORCE'; then
+if grep -qx 'ENFORCE' <<<"${gate_step_env}"; then
   bad "the gate has no enforcement bypass" "verify_matcher_accepts_staged reads ENFORCE"
 else
   ok "the gate has no enforcement bypass"

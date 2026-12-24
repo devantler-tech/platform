@@ -49,8 +49,8 @@ type journal struct {
 	Version           int       `json:"version"`
 	Owner             identity  `json:"owner"`
 	NamespaceUID      string    `json:"namespaceUID"`
-	HRUID             string    `json:"hrUID"`
-	ESOUID            string    `json:"esoUID"`
+	HelmReleaseUID    string    `json:"hrUID"`
+	ExternalSecretUID string    `json:"esoUID"`
 	Phase             string    `json:"phase"`
 	ControllerUID     string    `json:"controllerUID"`
 	ControllerPodUIDs []string  `json:"controllerPodUIDs"`
@@ -242,8 +242,8 @@ func verify(s state) (journal, error) {
 	}
 	hrMayBeGone := j.Phase == "uninstalling" || j.Phase == "uninstalled" || j.Phase == "credential-removing" || j.Phase == "absent" || j.Phase == "restored"
 	esoMayBeGone := j.Phase == "credential-removing" || j.Phase == "absent" || j.Phase == "restored"
-	if (s.Release != nil && s.Release.UID != j.HRUID) || (s.Release == nil && j.HRUID != "" && !hrMayBeGone && j.Baseline == nil) ||
-		(s.Credential != nil && s.Credential.UID != j.ESOUID) || (s.Credential == nil && j.ESOUID != "" && !esoMayBeGone && j.Baseline == nil) {
+	if (s.Release != nil && s.Release.UID != j.HelmReleaseUID) || (s.Release == nil && j.HelmReleaseUID != "" && !hrMayBeGone && j.Baseline == nil) ||
+		(s.Credential != nil && s.Credential.UID != j.ExternalSecretUID) || (s.Credential == nil && j.ExternalSecretUID != "" && !esoMayBeGone && j.Baseline == nil) {
 		return j, errors.New("retirement resource disappeared or was replaced outside its recorded transition")
 	}
 	if (j.Phase == "drained" || j.Phase == "quiescing" || j.Phase == "quiesced") && !s.DrainProven {
@@ -362,10 +362,10 @@ func claim(s state, receipt []byte) ([]operation, error) {
 	}
 	j := journal{Version: 1, Owner: s.Owner, NamespaceUID: s.Namespace.UID, Phase: "fenced", ControllerPodUIDs: []string{}}
 	if s.Release != nil {
-		j.HRUID = s.Release.UID
+		j.HelmReleaseUID = s.Release.UID
 	}
 	if s.Credential != nil {
-		j.ESOUID = s.Credential.UID
+		j.ExternalSecretUID = s.Credential.UID
 	}
 	return record(s, j)
 }

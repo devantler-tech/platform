@@ -27,19 +27,17 @@ func TestScheduledMailDriftRefusesUnconfirmedAccess(t *testing.T) {
 		"GITHUB_RUN_ID":           "123456789",
 	}
 	for _, trial := range []struct {
-		name, change, value, key string
-		wantCode                 int
-		wantOutput               string
+		name, change, value string
+		wantCode            int
+		wantOutput          string
 	}{
 		{name: "unauthorized actor", change: "GITHUB_TRIGGERING_ACTOR", value: "different",
-			key: "API_test_writer_fixture_only", wantCode: 3, wantOutput: "stage=dispatch-or-writer-key"},
+			wantCode: 3, wantOutput: "stage=dispatch"},
 		{name: "different workflow", change: "GITHUB_WORKFLOW_REF", value: "elsewhere",
-			key: "API_test_writer_fixture_only", wantCode: 3, wantOutput: "stage=dispatch-or-writer-key"},
+			wantCode: 3, wantOutput: "stage=dispatch"},
 		{name: "second attempt", change: "GITHUB_RUN_ATTEMPT", value: "2",
-			key: "API_test_writer_fixture_only", wantCode: 3, wantOutput: "stage=dispatch-or-writer-key"},
-		{name: "malformed writer", key: "malformed", wantCode: 3, wantOutput: "stage=dispatch-or-writer-key"},
-		{name: "pod writer outside the window", wantCode: 1, wantOutput: "outside the safe lead time"},
-		{name: "outside the window", key: "API_test_writer_fixture_only", wantCode: 1, wantOutput: "outside the safe lead time"},
+			wantCode: 3, wantOutput: "stage=dispatch"},
+		{name: "outside the window", wantCode: 1, wantOutput: "outside the safe lead time"},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			lookup := func(name string) string {
@@ -53,12 +51,10 @@ func TestScheduledMailDriftRefusesUnconfirmedAccess(t *testing.T) {
 				return nil, nil
 			}
 			var output bytes.Buffer
-			key := []byte(trial.key)
-			code := runDriftEntry(t.Context(), lookup, key, run, nil, nil, func() time.Time {
+			code := runDriftEntry(t.Context(), lookup, run, nil, nil, func() time.Time {
 				return time.Date(2026, 12, 6, 2, 20, 0, 0, time.UTC)
 			}, &output)
-			if code != trial.wantCode || !strings.Contains(output.String(), trial.wantOutput) ||
-				strings.Contains(output.String(), "API_") || !bytes.Equal(key, make([]byte, len(key))) {
+			if code != trial.wantCode || !strings.Contains(output.String(), trial.wantOutput) {
 				t.Fatalf("unexpected refusal code=%d output=%q", code, &output)
 			}
 		})
@@ -121,8 +117,8 @@ func TestScheduledMailDriftRequiresStagedWriterThroughCleanup(t *testing.T) {
 						"env":[{"name":"STALWART_PUBLIC_URL","value":"https://stalwart.platform.devantler.tech"}],
 						"volumeMounts":[{"name":%q,"mountPath":%q,"readOnly":true}]}]},
 				"status":{"containerStatuses":[{"name":"private-mail","ready":true,"containerID":"fixture-container",
-					"imageID":"fixture-image-id","state":{"running":{"startedAt":"2026-12-06T02:20:00Z"}}}]}
-			}`, maildrift.WriterUntilEnv, trial.until, maildrift.WriterVolume, image, maildrift.WriterVolume, maildrift.WriterDir)
+					"imageID":%q,"state":{"running":{"startedAt":"2026-12-06T02:20:00Z"}}}]}
+			}`, maildrift.WriterUntilEnv, trial.until, maildrift.WriterVolume, image, maildrift.WriterVolume, maildrift.WriterDir, image)
 			run := func(_ context.Context, args ...string) ([]byte, error) {
 				if args[3] == "logs" {
 					return []byte(maildrift.CapabilityLog + "\n" + driftClearLog), nil
@@ -147,7 +143,7 @@ func TestScheduledMailDriftRequiresStagedWriterThroughCleanup(t *testing.T) {
 				lookups++
 				return nil, nil
 			}
-			err := collectScheduledMailDrift(t.Context(), exercise, nil, run, send, nil, now)
+			err := collectScheduledMailDrift(t.Context(), exercise, run, send, nil, now)
 			if trial.lookup {
 				if lookups != 1 || err == nil || !strings.Contains(err.Error(), "registration absence") {
 					t.Fatalf("expected to reach the initial read, got %d calls and %v", lookups, err)

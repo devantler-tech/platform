@@ -17,9 +17,14 @@
 # preserve the scheduler contract and run with the shared role tooling.
 # Coding CLIs stay at their pinned versions.
 
+# The Claude Code release the Claude harness installs. kagent's Claude adapter
+# refuses to start unless Claude Code reports the release it was built for, so
+# the adapter build and the install below both read this one value.
+ARG CLAUDE_CODE_VERSION=2.1.354
+
 # kubectl, from the image the platform's own jobs and the cluster-reader proxy
 # run, pinned by digest.
-FROM docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa AS kubectl
+FROM docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887 AS kubectl
 
 # Go's own release, pinned by digest; Renovate moves it. It must be at least
 # the highest `go` line of devantler-tech/monorepo's Go guards (1.26.11 today).
@@ -46,8 +51,8 @@ WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
 RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
     ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go \
-    ./lane-state/main.go ./lane-state/record.go ./lane-state/session.go ./lane-state/signin.go \
-    ./lane-state/store.go
+    ./lane-state/main.go ./lane-state/merge.go ./lane-state/record.go ./lane-state/recovery.go \
+    ./lane-state/session.go ./lane-state/signin.go ./lane-state/snapshot_turn.go ./lane-state/store.go
 
 FROM go AS kagent-source
 
@@ -65,7 +70,18 @@ WORKDIR /upstream/go
 
 FROM kagent-source AS native-claude
 COPY scheduled-invocation.patch /tmp/scheduled-invocation.patch
+# The adapter exits at start unless Claude Code reports the release named in
+# the config the kagent controller sends it, and the controller names the one
+# upstream's own image ships (2.1.285). That release cannot serve the lane's
+# model, so the adapter checks for the release this image installs instead of
+# the one the controller names. The telemetry gate the pin guards only delays
+# a prompt and sends it anyway when it times out.
+ARG CLAUDE_CODE_VERSION
 RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/scheduled-invocation.patch && \
+    sed -i "s/PinnedClaudeVersion *= \"2\\.1\\.285\"/PinnedClaudeVersion = \"${CLAUDE_CODE_VERSION}\"/" harness/claude/config/config.go && \
+    grep -q "PinnedClaudeVersion = \"${CLAUDE_CODE_VERSION}\"" harness/claude/config/config.go && \
+    sed -i "s/ExpectedVersion: cfg\.ExpectedClaudeVersion,/ExpectedVersion: config.PinnedClaudeVersion,/" harness/claude/internal/adapter/adapter.go && \
+    grep -q "ExpectedVersion: config.PinnedClaudeVersion," harness/claude/internal/adapter/adapter.go && \
     CGO_ENABLED=0 go build -trimpath -o /kagent-claude ./harness/claude/cmd
 
 FROM kagent-source AS native-codex
@@ -85,14 +101,14 @@ RUN git -C /upstream apply --whitespace=error-all /tmp/native-lane.patch && \
 
 # ksail and the Flux CLI from their own release images, pinned by digest;
 # Renovate moves them. Both binaries are static, so they run on Alpine.
-FROM ghcr.io/devantler-tech/ksail:v7.218.11@sha256:2a0de4f2b7a36c6b83bdebffff19b4a4fd747788601bf6e159f27c2fe203e5e8 AS ksail
+FROM ghcr.io/devantler-tech/ksail:v7.222.2@sha256:f225c629c830a956761a48d61b11d3e460d87977a3808927f069fccb58cb18f1 AS ksail
 FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74ae28c2866f8a1c8dfb39d0466122f AS flux
 
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS plugin
-ARG AGENT_PLUGINS_COMMIT=a1a2b66cf1e1827bb69b8fa2dac6483fa604617f
+ARG AGENT_PLUGINS_COMMIT=7447b731e4c9177684e1c5795104c418ce3e3a9f
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 USER 0
 # hadolint ignore=DL3018
@@ -194,6 +210,29 @@ ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
 RUN test "$(kubectl config view -o jsonpath='{.contexts[0].context.cluster}')" = prod
 
 COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/
+# The base image ships Claude Code 2.1.285, which is too old for the lane's
+# models: a model it does not support is refused, so every run falls to the
+# fallback model. Claude Opus 5.6 needs 2.1.354 or later, the release installed
+# here, from the place the base image takes its own, and checked against the
+# release's published checksum.
+ARG CLAUDE_CODE_VERSION
+ARG CLAUDE_CODE_AMD64_SHA256=2bc73f664d12b392fbe6d492e6b947734dc0b23d8b957749bef34c728a02b092
+ARG CLAUDE_CODE_ARM64_SHA256=d2d5cae70e2ccbcf85a6fa04b40b302c92d4aa22b26926f2162a3ddf9a72bc93
+ARG TARGETARCH
+RUN case "${TARGETARCH}" in \
+        amd64) platform="linux-x64-musl"; checksum="${CLAUDE_CODE_AMD64_SHA256}" ;; \
+        arm64) platform="linux-arm64-musl"; checksum="${CLAUDE_CODE_ARM64_SHA256}" ;; \
+        *) echo "unsupported target architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSL --retry 3 --max-time 300 -o /usr/local/bin/claude \
+        "https://downloads.claude.ai/claude-code-releases/${CLAUDE_CODE_VERSION}/${platform}/claude" && \
+    printf '%s  %s\n' "${checksum}" /usr/local/bin/claude >/tmp/claude.sha256 && \
+    sha256sum -c /tmp/claude.sha256 && rm /tmp/claude.sha256 && \
+    chmod 0755 /usr/local/bin/claude && \
+    case "$(/usr/local/bin/claude --version)" in \
+        "${CLAUDE_CODE_VERSION} "*) ;; \
+        *) echo "Claude Code is not ${CLAUDE_CODE_VERSION}" >&2; exit 1 ;; \
+    esac
 # The wrapper takes Claude Code's place on PATH, where the harness looks for it.
 RUN mkdir -p /usr/local/libexec/claude-code && \
     mv /usr/local/bin/claude /usr/local/libexec/claude-code/claude

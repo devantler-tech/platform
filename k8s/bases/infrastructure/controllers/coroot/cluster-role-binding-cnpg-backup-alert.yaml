@@ -1,0 +1,15 @@
+# Grants the cnpg-backup-alert ServiceAccount its list-only view of CNPG
+# Clusters and Backups. See cluster-role-cnpg-backup-alert.yaml for the scope.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cnpg-backup-alert
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cnpg-backup-alert
+subjects:
+  - kind: ServiceAccount
+    name: cnpg-backup-alert
+    namespace: observability

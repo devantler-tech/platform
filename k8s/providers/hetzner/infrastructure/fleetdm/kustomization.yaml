@@ -16,7 +16,14 @@ patches:
       - op: add
         path: /spec/values/mysql/primary/persistence/storageClass
         value: longhorn-v2
-      # Keep MySQL's current placement through the storage cutover.
+      # Keep MySQL's current placement through the storage cutover. A Pod
+      # pinned to the baseline workers also needs the hcloud-volume-workload
+      # tier. Without it, it cannot preempt the stateless Pods that fill
+      # them, and any Pod in that tier can preempt it. The longhorn-v2 claim
+      # no longer matches prioritise-hcloud-volume-pods, and Fleet's MySQL
+      # chart has no priority value, so this post-render patch sets it
+      # (#7922). scripts/tests/test-hcloud-volume-priority.sh renders the
+      # real chart.
       - op: add
         path: /spec/postRenderers/0/kustomize/patches/-
         value:
@@ -31,5 +38,6 @@ patches:
             spec:
               template:
                 spec:
+                  priorityClassName: hcloud-volume-workload
                   nodeSelector:
                     platform.devantler.tech/baseline-worker: "true"

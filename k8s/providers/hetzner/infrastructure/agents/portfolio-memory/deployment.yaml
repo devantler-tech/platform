@@ -1,0 +1,133 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: portfolio-memory
+  namespace: agentic-engineer
+  labels:
+    platform.devantler.tech/replica-floor: exempt
+  annotations:
+    secret.reloader.stakater.com/reload: portfolio-memory-config
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: portfolio-memory
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: portfolio-memory
+        app.kubernetes.io/component: private-agent-endpoint
+    spec:
+      serviceAccountName: portfolio-memory
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsConfig:
+        options:
+          - {name: ndots, value: "1"}
+      terminationGracePeriodSeconds: 25
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: memory
+          image: ghcr.io/devantler-tech/platform-kagent-portfolio-memory@sha256:73a1821a24f91ce88f6bde8fb47c8b0df0300346bb59bf3157663d6aa2d9942b
+          args: [/memory-config/config.json]
+          ports:
+            - {name: https, containerPort: 8443}
+          readinessProbe:
+            httpGet: {scheme: HTTPS, port: https, path: /healthz}
+          livenessProbe:
+            httpGet: {scheme: HTTPS, port: https, path: /healthz}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 96Mi}
+          volumeMounts:
+            - {name: memory-config, mountPath: /memory-config, readOnly: true}
+            - {name: controller-client, mountPath: /controller-client, readOnly: true}
+            - {name: server-identity, mountPath: /server-identity, readOnly: true}
+            - {name: memory, mountPath: /volume}
+        - name: controller-proxy
+          image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+          args: [-c, /etc/controller-proxy/controller-proxy.yaml, --concurrency, "1"]
+          ports:
+            - {name: grpc-tls, containerPort: 18443}
+          readinessProbe:
+            tcpSocket: {port: grpc-tls}
+          livenessProbe:
+            tcpSocket: {port: grpc-tls}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          volumeMounts:
+            - {name: proxy-config, mountPath: /etc/controller-proxy, readOnly: true}
+            - {name: controller-server, mountPath: /serving-identity, readOnly: true}
+            - {name: controller-trust, mountPath: /client-trust, readOnly: true}
+      volumes:
+        - name: memory-config
+          secret:
+            secretName: portfolio-memory-config
+            defaultMode: 0440
+            items:
+              - {key: config.json, path: config.json}
+        - name: proxy-config
+          projected:
+            defaultMode: 0440
+            sources:
+              - configMap:
+                  name: portfolio-memory-controller-proxy
+              - secret:
+                  name: portfolio-memory-config
+                  items:
+                    - {key: controller-serving-sds.yaml, path: controller-serving-sds.yaml}
+        - name: server-identity
+          secret: {secretName: portfolio-memory-serving, defaultMode: 0440}
+        - name: memory
+          persistentVolumeClaim: {claimName: portfolio-memory}
+        - name: controller-client
+          projected:
+            defaultMode: 0440
+            sources:
+              - podCertificate:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  keyType: ECDSAP256
+                  credentialBundlePath: credential-bundle.pem
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector: {matchLabels: {podcert.ate.dev/canarying: live}}
+                  path: trust-bundle.pem
+        - name: controller-server
+          projected:
+            defaultMode: 0440
+            sources:
+              - podCertificate:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  keyType: ECDSAP256
+                  credentialBundlePath: credential-bundle.pem
+        - name: controller-trust
+          projected:
+            defaultMode: 0440
+            sources:
+              - clusterTrustBundle:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  labelSelector: {matchLabels: {podcert.ate.dev/canarying: live}}
+                  path: trust-bundle.pem

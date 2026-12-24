@@ -14,8 +14,9 @@ resources:
   # Prod-only: a minimal Alertmanager for pushed alerts. The Kubescape
   # node-agent can push runtime-detection alerts only to a Prometheus
   # Alertmanager, which the Coroot migration removed from the cluster; this
-  # reintroduces one, fed by the node-agent (kubescape/patches/ below) and
-  # routing to Slack. See its helm-release.yaml header. Prod-only (runtimeDetection is off on docker/local).
+  # reintroduces one, fed by the node-agent (kubescape/patches/ below), Flux and
+  # the alerting CronJobs, and read by mail-alert-publisher/ into GitHub issues
+  # (#4683). See its helm-release.yaml header. Prod-only (runtimeDetection is off on docker/local).
   - alertmanager/
   - dex/secret-company-mail-identity.enc.yaml
   # Kubescape's scan store on Longhorn V2 (#5582).
@@ -66,6 +67,7 @@ resources:
   # prod-only ConfigMap, and the patch below rewires the HelmRelease.
   - velero/
   - openbao/transport/
+  - openbao/cilium-network-policy-flux-issuer.yaml
   - openbao/config-map-v2-template-adoption.yaml
   - openbao/cilium-network-policy-bookkeeper-sandbox-mail-seed.yaml
   - mail-alert-publisher/
@@ -73,12 +75,12 @@ components:
   - ../../../../bases/components/annotations-transformers
   # Stage one preserves both engines while installing the signed runtime.
   - ../../../../bases/components/longhorn-platform-runtime
-  # Cross-controller alert (#3437): Coroot delivers the alert and Velero owns
-  # the namespace-scoped pod status read. Both controllers are present in this
+  # Cross-controller alert (#3437): the detector runs in Coroot's namespace and
+  # Velero owns the namespace-scoped pod status read. Both controllers are present in this
   # full production composition.
   - ../../../../bases/components/coroot-velero-maintenance-oom-alert
-  # Nightly backup result alert (#7335): Coroot delivers it and Velero owns
-  # the namespace-scoped Backup read. Both controllers are present here.
+  # Nightly backup result alert (#7335): the detector runs in Coroot's namespace
+  # and Velero owns the namespace-scoped Backup read. Both controllers are present here.
   - ../../../../bases/components/coroot-velero-backup-result-alert
   # Reconcile-CronJob failure alert (#2915): Coroot's observability namespace
   # hosts the detector; each watched namespace (umami, owned by the kyverno
@@ -139,7 +141,7 @@ configMapGenerator:
     options:
       disableNameSuffixHash: true
 patches:
-  # Keep the Cilium rollout's unlimited Helm retries through admission.
+  # The shared component runs before this overlay removes Cilium's opt-in.
   - patch: |
       apiVersion: helm.toolkit.fluxcd.io/v2
       kind: HelmRelease
@@ -148,6 +150,14 @@ patches:
         namespace: kube-system
         labels:
           helm.toolkit.fluxcd.io/remediation: null
+      spec:
+        install:
+          remediation:
+            retries: -1
+            remediateLastFailure: null
+        upgrade:
+          remediation:
+            retries: -1
   - path: cilium/patches/keep-hubble-ready-during-drains.yaml
   # Keep the two stateless canary-test endpoints on qualified workers during
   # the Longhorn maintenance rollout. Retire this placement with #6432.
@@ -184,6 +194,7 @@ patches:
   - path: kyverno/patches/enable-user-namespaces.yaml
   # Prod-only: the Sigstore cache must not hold an overflow node (#5655).
   - path: kyverno/patches/allow-sigstore-cache-eviction.yaml
+  - path: oauth2-proxy/patches/protect-helm-release-handoff.yaml
   # Prod-only: run Dex on the source-built, signed distribution — see file.
   - path: dex/patches/run-source-built-image.yaml
   - path: dex/patches/company-mail-identity-values.yaml
@@ -225,7 +236,7 @@ patches:
   - path: velero/patches/prioritise-node-agent.yaml
   # Prod-only: point the Kubescape node-agent's runtime-detection alerts at the
   # in-cluster Alertmanager (alertmanager/ above) + keep the stdout exporter on,
-  # fanning them out to Slack and Coroot — see file.
+  # so they reach the alert publisher and Coroot — see file.
   - path: kubescape/patches/route-runtime-detection-alerts.yaml
   # Prod-only initial detection baseline (#4968): install the definitions, then
   # bind only the profile-independent port-forward rule by its stable ID.
