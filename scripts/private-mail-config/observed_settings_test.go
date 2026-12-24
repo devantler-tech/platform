@@ -401,9 +401,11 @@ func observedPaths(t *testing.T) []string {
 func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 	deployment, domain := observedDeployment(t)
 	deployment.MaintainerAliases = []string{"former-a", "former-b"}
+	// Production's private settings keep the agent's account without aliases.
+	deployment.AgentAliases = []string{}
 	aliasesSecret, aliases := renderedAliases(t, deployment.Maintainer, "former-a@"+deployment.Domain+",former-b@"+deployment.Domain)
 	plan, names := planned(planObjectsFor(t, deployment))
-	filled := strings.NewReplacer("${domain}", domain,
+	filled := strings.NewReplacer("${domain}", domain, "${private_mail_administrator}", deployment.Administrator,
 		"${private_mail_agent}", deployment.Agent, "${private_mail_maintainer}", deployment.Maintainer)
 	secrets := map[string]string{
 		"private-mail-relay/username": deployment.relayUsername,
@@ -414,10 +416,6 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 		expected = append(expected, key)
 	}
 	for key, value := range plannedAccounts(t, deployment) {
-		// The administrator's name is private and Flux has no variable for it.
-		if key == settingKey("Account", deployment.Administrator) {
-			continue
-		}
 		plan[key], expected = value, append(expected, key)
 	}
 	sort.Strings(expected)

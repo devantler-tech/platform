@@ -1,7 +1,7 @@
 # Observed by devantler-tech-provider-stalwart, never written: the startup apply
 # still sets this value (monorepo#5328). Kept equal to it by
 # scripts/private-mail-config/observed_settings_test.go.
-# Receiving aliases are left out: the setup's private settings may name some.
+# The setup keeps this account without receiving aliases.
 apiVersion: stalwart.m.crossplane.io/v1alpha1
 kind: Setting
 metadata:
@@ -21,6 +21,7 @@ spec:
         property: domainId
     value:
       '@type': User
+      aliases: {}
       permissions:
         '@type': Replace
         disabledPermissions: {}

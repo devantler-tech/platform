@@ -269,7 +269,7 @@ func readNames(ctx context.Context, client *http.Client, host string) (map[strin
 
 	names := make(map[string]string, len(secret.Data))
 
-	for _, key := range []string{"private_mail_agent", "private_mail_maintainer"} {
+	for _, key := range []string{"private_mail_administrator", "private_mail_agent", "private_mail_maintainer"} {
 		if secret.Kind != "Secret" || !accountName.Match(secret.Data[key]) {
 			return nil, fmt.Errorf("the account name %s is missing or invalid", key)
 		}
