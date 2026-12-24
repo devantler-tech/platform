@@ -46,8 +46,13 @@ run() {
     --mount "type=bind,source=$scratch/tmp,target=/tmp" "$@"
 }
 setup() { run "$image" --hostname=mail.example.test "$@" >"$scratch/setup.log" 2>&1; }
+# Only the serving container has the relay's password as a file, as in production. The
+# server refuses to reload its settings, and so to end the rules task, without it.
 serve() {
-  run --detach --name "$name" --entrypoint /usr/local/bin/stalwart "$@" "$image" --config /etc/stalwart/config.json >/dev/null
+  mkdir -p "$scratch/relay"
+  cp "$scratch/inputs/relay-password" "$scratch/relay/password"
+  run --mount "type=bind,source=$scratch/relay,target=/etc/private-mail-relay,readonly" \
+    --detach --name "$name" --entrypoint /usr/local/bin/stalwart "$@" "$image" --config /etc/stalwart/config.json >/dev/null
   ready
 }
 ready() {

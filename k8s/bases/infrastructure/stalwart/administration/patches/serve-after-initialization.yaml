@@ -227,9 +227,9 @@ spec:
           secret:
             secretName: private-mail-tls
             defaultMode: 0440
-        # Without its password the server sends unauthenticated and the relay
-        # refuses the mail, so the pod must not start without it. A new password
-        # applies at the next restart.
+        # Without its password the server sends unauthenticated and refuses to
+        # reload its settings, so the pod must not start without it. A new
+        # password applies at the next restart or settings reload.
         - name: relay
           secret:
             secretName: private-mail-relay
