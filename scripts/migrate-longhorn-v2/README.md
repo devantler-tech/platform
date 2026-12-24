@@ -1186,7 +1186,8 @@ before reclaiming it.
    verification accepts the recovered member. The workflow records their
    exact identities and verifies the provider backend is detached.
 4. Repeat for the remaining provider-backed ordinal after the first cutover
-   succeeds. The observation checks the existing V2 member against its
+   succeeds. Do not stage it earlier: a stage taken while both members are
+   provider-backed no longer matches and cannot be used. The observation checks the existing V2 member against its
    completed cutover receipt and three healthy replicas, then returns a
    confirmation only for the remaining provider-backed member.
 

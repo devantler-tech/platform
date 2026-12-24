@@ -145,22 +145,40 @@ func (j corootClickHouseCutoverJournal) readServingReplacement(ctx context.Conte
 	return corootClickHouseSource{Pod: id, Node: node, Process: process}, nil
 }
 
-func readExistingClickHouseV2Member(ctx context.Context, c client, controller benchmarkResource, claim object,
-	node string, ordinal int, disks []cnpgRecoveryDiskBinding) (corootClickHouseV2Binding, error) {
-	var none corootClickHouseV2Binding
+func readCompletedClickHouseCutover(ctx context.Context, c client, ordinal int) (corootClickHouseCutoverRecord, benchmarkResource, error) {
 	name := "longhorn-v2-coroot-clickhouse-cutover-" + strconv.Itoa(ordinal)
 	cm, err := c.get(ctx, "configmap", "longhorn-system", name, false)
 	if err != nil {
-		return none, errCorootClickHouseCutover
+		return corootClickHouseCutoverRecord{}, benchmarkResource{}, errCorootClickHouseCutover
 	}
 	record, err := readCorootClickHouseCutoverRecord(cm)
-	if err != nil || record.Phase != "complete" || record.Rollback != "" ||
-		record.Stage.Ordinal != ordinal || record.Stage.Before.Controller != controller ||
-		record.Replacement != benchmarkIdentity(claim) {
-		return none, errCorootClickHouseCutover
+	if err != nil || record.Phase != "complete" || record.Rollback != "" || record.Stage.Ordinal != ordinal {
+		return corootClickHouseCutoverRecord{}, benchmarkResource{}, errCorootClickHouseCutover
+	}
+	return record, benchmarkIdentity(cm), nil
+}
+
+// proveClickHouseV2Cutover checks once, before a member is relied on, that the
+// run behind its cutover receipt succeeded. A finished run cannot change, and
+// every later read compares the member with this binding. So the waits that run
+// while the other member is stopped need only the cluster, not GitHub.
+func proveClickHouseV2Cutover(ctx context.Context, c client, member corootClickHouseV2Binding, ordinal int) error {
+	record, receipt, err := readCompletedClickHouseCutover(ctx, c, ordinal)
+	if err != nil || receipt != member.Cutover || record.Replacement != member.Claim {
+		return errCorootClickHouseCutover
 	}
 	finished, err := readFinishedMigrationRunAttempt(ctx, c, record.AttemptRun, record.attemptWorkflowSource(), true)
 	if err != nil || finished.Conclusion != "success" {
+		return errCorootClickHouseCutover
+	}
+	return nil
+}
+
+func readExistingClickHouseV2Member(ctx context.Context, c client, controller benchmarkResource, claim object,
+	node string, ordinal int, disks []cnpgRecoveryDiskBinding) (corootClickHouseV2Binding, error) {
+	var none corootClickHouseV2Binding
+	record, receipt, err := readCompletedClickHouseCutover(ctx, c, ordinal)
+	if err != nil || record.Stage.Before.Controller != controller || record.Replacement != benchmarkIdentity(claim) {
 		return none, errCorootClickHouseCutover
 	}
 	pv, volume, err := readQualifiedV2Attachment(ctx, c, claim, node, corootClickHouseNamespace, corootClickHouseDataSize,
@@ -168,7 +186,7 @@ func readExistingClickHouseV2Member(ctx context.Context, c client, controller be
 	if err != nil || pv != record.Rebind.DestinationPV || volume != record.Rebind.Destination {
 		return none, errCorootClickHouseCutover
 	}
-	binding := corootClickHouseV2Binding{Claim: record.Replacement, PV: pv, Volume: volume, Cutover: benchmarkIdentity(cm)}
+	binding := corootClickHouseV2Binding{Claim: record.Replacement, PV: pv, Volume: volume, Cutover: receipt}
 	if !binding.valid(record.Serving.Name, ordinal) {
 		return none, errCorootClickHouseCutover
 	}

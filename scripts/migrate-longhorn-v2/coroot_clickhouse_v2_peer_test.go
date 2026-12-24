@@ -10,7 +10,7 @@ import (
 )
 
 func TestClickHouseV2PeerRequiresCompletedCutoverAndLiveReplicas(t *testing.T) {
-	trials := []string{"qualified", "resumed cutover", "wrong workflow source", "nonterminal journal", "failed workflow", "foreign claim", "missing replica"}
+	trials := []string{"qualified", "resumed cutover", "wrong workflow source", "nonterminal journal", "failed workflow", "foreign claim", "missing replica", "other controller", "other persistent volume"}
 	for _, trial := range trials {
 		t.Run(trial, func(t *testing.T) {
 			r := completedClickHouseCutoverFixture(t)
@@ -45,6 +45,7 @@ func TestClickHouseV2PeerRequiresCompletedCutoverAndLiveReplicas(t *testing.T) {
 			for _, replica := range f.replicas {
 				valueObject(replica, "spec")["volumeSize"] = extent
 			}
+			controller := r.Stage.Before.Controller
 			conclusion := "success"
 			workflowSource := r.AttemptSource
 			workflowPath := ".github/workflows/prepare-longhorn-v2-node.yaml"
@@ -61,7 +62,13 @@ func TestClickHouseV2PeerRequiresCompletedCutoverAndLiveReplicas(t *testing.T) {
 			case "failed workflow":
 				conclusion = "failure"
 			case "foreign claim":
-				valueObject(f.claim, "metadata")["uid"] = "33dddd22-b735-4006-9e03-b4d1775b0d79"
+				const foreign = "33dddd22-b735-4006-9e03-b4d1775b0d79"
+				valueObject(f.claim, "metadata")["uid"] = foreign
+				valueObject(f.pv, "spec", "claimRef")["uid"] = foreign
+			case "other controller":
+				controller.UID = "33dddd22-b735-4006-9e03-b4d1775b0d79"
+			case "other persistent volume":
+				valueObject(f.pv, "metadata")["uid"] = "33dddd22-b735-4006-9e03-b4d1775b0d79"
 			case "missing replica":
 				f.replicas = f.replicas[:2]
 			}
@@ -76,11 +83,13 @@ func TestClickHouseV2PeerRequiresCompletedCutoverAndLiveReplicas(t *testing.T) {
 				"data": object{"record": string(record)},
 			}
 			runID, _ := strconv.ParseInt(r.AttemptRun, 10, 64)
+			githubReads := 0
 			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
 				if data != nil {
 					t.Fatal("reading a serving peer must never write")
 				}
 				if program == "gh" && strings.Join(args, " ") == "api repos/devantler-tech/platform/actions/runs/"+r.AttemptRun+"/attempts/1" {
+					githubReads++
 					return json.Marshal(object{"id": runID, "status": "completed", "conclusion": conclusion, "head_sha": workflowSource,
 						"head_branch": "main", "event": "workflow_dispatch", "run_attempt": 1, "path": workflowPath})
 				}
@@ -100,8 +109,25 @@ func TestClickHouseV2PeerRequiresCompletedCutoverAndLiveReplicas(t *testing.T) {
 				}
 				return nil, fmt.Errorf("unexpected peer read %q %q", program, args)
 			}}
-			got, err := readExistingClickHouseV2Member(t.Context(), c, r.Stage.Before.Controller, f.claim, node, 0, f.p.record.Storage.Disks)
+			got, err := readExistingClickHouseV2Member(t.Context(), c, controller, f.claim, node, 0, f.p.record.Storage.Disks)
+			if githubReads != 0 {
+				t.Fatal("the read repeated while the other member is stopped must not depend on GitHub")
+			}
+			if trial == "failed workflow" || trial == "wrong workflow source" {
+				if err != nil || proveClickHouseV2Cutover(t.Context(), c, got, 0) == nil {
+					t.Fatalf("a receipt without a successful reviewed run was relied on: %v", err)
+				}
+				return
+			}
 			if trial == "qualified" || trial == "resumed cutover" {
+				if err := proveClickHouseV2Cutover(t.Context(), c, got, 0); err != nil {
+					t.Fatalf("the completed cutover was not proven: %v", err)
+				}
+				other := got
+				other.Cutover.UID = "33dddd22-b735-4006-9e03-b4d1775b0d79"
+				if proveClickHouseV2Cutover(t.Context(), c, other, 0) == nil {
+					t.Fatal("another receipt must not prove this member")
+				}
 				want := corootClickHouseV2Binding{Claim: r.Replacement, PV: r.Rebind.DestinationPV, Volume: r.Rebind.Destination, Cutover: benchmarkIdentity(cutover)}
 				if err != nil || got != want {
 					t.Fatalf("the exact serving V2 member was not qualified: %v", err)

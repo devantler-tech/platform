@@ -358,7 +358,18 @@ func readCorootClickHouseSourcesWithStorage(ctx context.Context, c client, sourc
 		return corootClickHouseSourceSet{}, nil, err
 	}
 	sources, err = readCorootClickHouseSources(ctx, c, storage.Disks...)
-	return sources, storage.Disks, err
+	if err != nil {
+		return corootClickHouseSourceSet{}, nil, err
+	}
+	for ordinal, member := range sources.Members {
+		if member.V2 == (corootClickHouseV2Binding{}) {
+			continue
+		}
+		if err := proveClickHouseV2Cutover(ctx, c, member.V2, ordinal); err != nil {
+			return corootClickHouseSourceSet{}, nil, err
+		}
+	}
+	return sources, storage.Disks, nil
 }
 
 func readCorootClickHouseSources(ctx context.Context, c client, disks ...cnpgRecoveryDiskBinding) (corootClickHouseSourceSet, error) {
