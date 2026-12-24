@@ -277,9 +277,10 @@ inactive stops outbound mail, so check the key in AWS first.
    - the `private-mail/private-mail-relay` Secret, which may still hold the pair
      the server runs with
 2. Choose a pair whose key is active. After Scenario 3, choose the one that
-   Crossplane manages. Otherwise prefer the one the server runs with. If none is
-   active, free a slot and delete the inactive key that Crossplane manages.
-   Crossplane then publishes a new pair in its Secret.
+   Crossplane manages. Otherwise prefer the one the server runs with. If none of
+   these pairs is active, delete the inactive key that Crossplane manages, which
+   also frees its slot. Crossplane then publishes a new pair in its Secret. Leave
+   any other active key alone until step 6: the server may still run with it.
 3. If OpenBao does not hold that pair, write it as one version-checked record.
    From the `aws/email-smtp-credentials` Secret, `username` becomes `username`, and
    `attribute.ses_smtp_password_v4` becomes `password`. Do not use that Secret's own
