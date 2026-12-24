@@ -11,6 +11,8 @@ resources:
   - flux-kustomization-infrastructure-services.yaml
   # Independent production operations and alerting.
   - flux-kustomization-infrastructure-operations.yaml
+  # KHoist follows its own releases, outside the deploy gate.
+  - flux-kustomization-khoist.yaml
 
 # Template inputs for this cluster. cluster-meta drives the replacements
 # below; it is annotated local-config and never applied to the cluster.
