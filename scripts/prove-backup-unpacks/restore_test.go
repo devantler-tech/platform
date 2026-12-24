@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,9 +29,11 @@ const (
 // settles backups and restores, and deleting a namespace takes its objects and
 // volumes with it.
 type proofCluster struct {
-	t       *testing.T
-	objects map[string]map[string]any // request path to object
-	writes  int
+	// A cancelled request returns while its handler still runs.
+	handling sync.Mutex
+	t        *testing.T
+	objects  map[string]map[string]any // request path to object
+	writes   int
 
 	writerPhase, backupPhase, restorePhase string
 	restoredReady, restoredVolume          string
@@ -62,6 +65,8 @@ func newProofCluster(t *testing.T, existing map[string]map[string]any) (*proofCl
 }
 
 func (c *proofCluster) ServeHTTP(writer http.ResponseWriter, r *http.Request) {
+	c.handling.Lock()
+	defer c.handling.Unlock()
 	path, status := r.URL.Path, http.StatusOK
 	var response any
 	fail := func(code int, reason metav1.StatusReason) {
