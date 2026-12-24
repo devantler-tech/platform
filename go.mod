@@ -17,6 +17,7 @@ require (
 	github.com/coroot/logparser v1.4.0
 	github.com/cosi-project/runtime v1.17.1
 	github.com/emersion/go-smtp v0.26.0
+	github.com/go-task/slim-sprig/v3 v3.0.0
 	github.com/google/cel-go v0.31.0
 	github.com/google/go-github/v88 v88.0.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
