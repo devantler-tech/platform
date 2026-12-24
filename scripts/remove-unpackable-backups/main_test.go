@@ -62,7 +62,9 @@ type world struct {
 	objects []object
 	bucket  *fakeStore
 	now     time.Time
-	velero  string // "", "fails", "keeps objects", "keeps records"
+	velero  string // "", "fails", "fails once", "keeps objects", "keeps records"
+	refused int    // reads the API still refuses once a deletion was requested
+	asked   bool
 }
 
 // healthy has two expired backups of the range, one still waiting, one at the
@@ -154,7 +156,15 @@ func (w *world) client(t *testing.T) dynamic.Interface {
 				return plurals[item["kind"].(string)] == resource && item["metadata"].(object)["name"] == name
 			})
 		}
+		if w.asked && w.refused > 0 && r.Method == http.MethodGet && name != "" {
+			w.refused--
+			refuse(http.StatusForbidden, metav1.StatusReasonForbidden)
+			return
+		}
 		switch {
+		case r.Method == http.MethodDelete && resource == "configmaps" && strings.HasSuffix(name, "-copies") && index(name) >= 0:
+			w.objects = slices.Delete(w.objects, index(name), index(name)+1)
+			answer(http.StatusOK, metav1.Status{Status: metav1.StatusSuccess})
 		case r.Method == http.MethodGet && name == "":
 			selector, err := labels.Parse(r.URL.Query().Get("labelSelector"))
 			if err != nil {
@@ -205,7 +215,18 @@ func (w *world) deleteBackup(t *testing.T, request object) {
 	if got := labelsOf(request); got[backupLabel] != name || got[uidLabel] != "uid-"+name {
 		t.Errorf("the request does not name the backup's identity: %v", got)
 	}
-	if w.velero == "fails" || w.bucket.objects[folder(name)+name+".tar.gz"] {
+	w.asked = true
+	if w.bucket.objects[folder(name)+name+".tar.gz"] {
+		t.Errorf("the deletion of %s was requested while its archive exists", name)
+	}
+	if strings.HasPrefix(w.velero, "fails") {
+		if w.velero == "fails once" {
+			w.velero = ""
+		}
+		// Velero drops its list and the volume copy records even when it fails.
+		w.objects = slices.DeleteFunc(w.objects, func(item object) bool {
+			return (item["kind"] == "ConfigMap" || item["kind"] == "DataUpload") && labelsOf(item)[backupLabel] == name
+		})
 		request["status"] = object{"phase": "Processed", "errors": []any{"error invoking delete item actions"}}
 		return
 	}
@@ -310,6 +331,26 @@ func TestRemoveExpired(t *testing.T) {
 		{name: "an empty listing", change: func(w *world) { clear(w.bucket.objects) }, wantErr: "metadata is not in the bucket"},
 		{name: "an archive that stays", change: func(w *world) { w.bucket.stubborn = true }, wantErr: "still in the bucket", touched: true},
 		{name: "Velero fails", change: func(w *world) { w.velero = "fails" }, wantErr: "the deletion failed", touched: true},
+		{name: "Velero fails once", change: func(w *world) { w.velero = "fails once" }, want: []string{stuck, expired}, touched: true},
+		{name: "reads fail while Velero works", change: func(w *world) { w.refused = 3 }, want: []string{stuck, expired}, touched: true},
+		{
+			name: "a backup went without its record", wantErr: "nothing confirmed",
+			change: func(w *world) {
+				w.objects = append(w.objects, object{
+					"apiVersion": "v1", "kind": "ConfigMap",
+					"metadata": object{"name": "gone-copies", "namespace": "velero", "labels": object{recordLabel: "gone"}},
+				})
+			},
+		},
+		{
+			name: "a record of another backup", wantErr: "does not belong",
+			change: func(w *world) {
+				w.objects = append(w.objects, object{
+					"apiVersion": "v1", "kind": "ConfigMap", "data": object{"uid": "other", "lists": "[]"},
+					"metadata": object{"name": stuck + "-copies", "namespace": "velero", "labels": object{recordLabel: stuck}},
+				})
+			},
+		},
 		{name: "objects are left", change: func(w *world) { w.velero = "keeps objects" }, wantErr: "2 objects of the backup are still", touched: true},
 		{name: "records are left", change: func(w *world) { w.velero = "keeps records" }, wantErr: "1 datauploads of the backup are left", touched: true},
 	}
@@ -351,6 +392,34 @@ func TestRemoveExpired(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// After a failed run Velero may finish the backup by itself, and the next run
+// may try again. Both need the list that Velero dropped.
+func TestRerunAfterFailure(t *testing.T) {
+	pollInterval, pollLimit = time.Millisecond, 200*time.Millisecond
+	w := healthy()
+	w.velero = "fails"
+	kube := w.client(t)
+	open := func(context.Context, dynamic.Interface) (store, error) { return w.bucket, nil }
+	now := func() time.Time { return w.now }
+	if removed, err := removeExpired(t.Context(), kube, open, now); err == nil || len(removed) != 0 {
+		t.Fatalf("got %v, %v; want a failure", removed, err)
+	}
+	w.find("ConfigMap", stuck+"-copy-info")
+	w.find("ConfigMap", stuck+"-copies")
+	w.find("Backup", stuck)["status"].(object)["phase"] = "Deleting"
+
+	w.velero, w.now = "", w.now.Add(time.Hour)
+	removed, err := removeExpired(t.Context(), kube, open, now)
+	if err != nil || !slices.Equal(removed, []string{stuck, expired}) {
+		t.Fatalf("got %v, %v; want both backups removed by the second run", removed, err)
+	}
+	for _, item := range w.objects {
+		if item["kind"] == "ConfigMap" {
+			t.Fatalf("left %v", item)
+		}
 	}
 }
 

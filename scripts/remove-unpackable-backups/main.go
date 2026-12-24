@@ -9,12 +9,17 @@
 // ConfigMaps Velero itself would write. Then it removes the one archive object
 // and asks Velero to delete the backup, which removes everything else.
 //
+// Velero drops that list even when a deletion fails, and would then finish the
+// backup without its volume copies. So this keeps its own record of the list
+// until the backup is completely gone, and tries again from that record.
+//
 // Only an expired backup from that fixed range is ever touched. This cannot be
 // undone.
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -46,6 +51,9 @@ const (
 	backupLabel    = "velero.io/backup-name"
 	uidLabel       = "velero.io/backup-uid"
 	copyListLabel  = "velero.io/data-upload-snapshot-info"
+	// This program's own record. Velero never selects it.
+	recordLabel = "platform.devantler.tech/unpackable-backup"
+	attempts    = 3
 	// The first nightly backup made without the names that do not fit.
 	firstGood = "velero-daily-full-20261224"
 )
@@ -116,6 +124,9 @@ type opener func(ctx context.Context, kube dynamic.Interface) (store, error)
 func removeExpired(ctx context.Context, kube dynamic.Interface, open opener, now func() time.Time) ([]string, error) {
 	expired, err := preflight(ctx, kube, now())
 	if err != nil {
+		return nil, err
+	}
+	if err := requireNoOrphanedRecord(ctx, kube); err != nil {
 		return nil, err
 	}
 	if len(expired) == 0 {
@@ -234,7 +245,7 @@ func remove(ctx context.Context, kube dynamic.Interface, bucket store, backup *u
 	folder := reviewedPrefix + "/backups/" + name + "/"
 	archive := folder + name + ".tar.gz"
 
-	lists, err := copyLists(ctx, kube, backup)
+	lists, err := recordedLists(ctx, kube, backup)
 	if err != nil {
 		return err
 	}
@@ -247,10 +258,8 @@ func remove(ctx context.Context, kube dynamic.Interface, bucket store, backup *u
 	if !slices.Contains(objects, folder+"velero-backup.json") {
 		return errors.New("the backup's metadata is not in the bucket")
 	}
-	for _, list := range lists {
-		if err := ensure(ctx, kube, list); err != nil {
-			return err
-		}
+	if err := handOver(ctx, kube, lists); err != nil {
+		return err
 	}
 	if slices.Contains(objects, archive) {
 		if err := bucket.remove(ctx, archive); err != nil {
@@ -263,10 +272,99 @@ func remove(ctx context.Context, kube dynamic.Interface, bucket store, backup *u
 			return errors.New("the archive is still in the bucket")
 		}
 	}
-	if err := requestDeletion(ctx, kube, backup, now); err != nil {
+	for attempt := 1; ; attempt++ {
+		err = requestDeletion(ctx, kube, backup, fmt.Sprintf("%s-%d-%d", name, now.Unix(), attempt))
+		if err == nil {
+			break
+		}
+		// Velero has dropped the list by now, and retries by itself later. Give
+		// it back at once, even when this run is being cancelled.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		err = errors.Join(err, handOver(cleanup, kube, lists))
+		cancel()
+		if attempt == attempts || ctx.Err() != nil {
+			return err
+		}
+	}
+	if err := requireGone(ctx, kube, bucket, name, folder); err != nil {
 		return err
 	}
-	return requireGone(ctx, kube, bucket, name, folder)
+	if err := kube.Resource(configMaps).Namespace(veleroNamespace).Delete(ctx, recordName(name), metav1.DeleteOptions{}); err != nil {
+		return fmt.Errorf("remove the record of the volume copies: %w", err)
+	}
+	return nil
+}
+
+func recordName(backup string) string { return backup + "-copies" }
+
+// recordedLists returns the backup's volume copies from this program's record,
+// which it writes first when there is none.
+func recordedLists(ctx context.Context, kube dynamic.Interface, backup *unstructured.Unstructured) ([]*unstructured.Unstructured, error) {
+	client := kube.Resource(configMaps).Namespace(veleroNamespace)
+	name, uid := backup.GetName(), string(backup.GetUID())
+	found, err := client.Get(ctx, recordName(name), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		lists, err := copyLists(ctx, kube, backup)
+		if err != nil {
+			return nil, err
+		}
+		content, err := json.Marshal(lists)
+		if err != nil {
+			return nil, err
+		}
+		_, err = client.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "v1",
+			"kind":       "ConfigMap",
+			"metadata": map[string]any{
+				"name": recordName(name), "namespace": veleroNamespace, "labels": map[string]any{recordLabel: name},
+			},
+			"data": map[string]any{"uid": uid, "lists": string(content)},
+		}}, metav1.CreateOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("record the volume copies: %w", err)
+		}
+		return lists, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the record of the volume copies: %w", err)
+	}
+	var lists []*unstructured.Unstructured
+	if text(found, "data", "uid") != uid || found.GetLabels()[recordLabel] != name ||
+		json.Unmarshal([]byte(text(found, "data", "lists")), &lists) != nil {
+		return nil, errors.New("the record of the volume copies does not belong to this backup")
+	}
+	return lists, nil
+}
+
+// requireNoOrphanedRecord refuses when a backup is gone and its record is not:
+// an interrupted run never confirmed that its volume copies went too. The record
+// still names them, so a person can check.
+func requireNoOrphanedRecord(ctx context.Context, kube dynamic.Interface) error {
+	records, err := kube.Resource(configMaps).Namespace(veleroNamespace).List(ctx, metav1.ListOptions{LabelSelector: recordLabel})
+	if err != nil {
+		return fmt.Errorf("list the records of volume copies: %w", err)
+	}
+	for i := range records.Items {
+		name := records.Items[i].GetLabels()[recordLabel]
+		_, err := kube.Resource(backups).Namespace(veleroNamespace).Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return fmt.Errorf("backup %s is gone, but nothing confirmed that its volume copies are; check the ones named in ConfigMap %s",
+				name, records.Items[i].GetName())
+		}
+		if err != nil {
+			return fmt.Errorf("read backup %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func handOver(ctx context.Context, kube dynamic.Interface, lists []*unstructured.Unstructured) error {
+	for _, list := range lists {
+		if err := ensure(ctx, kube, list); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // copyLists builds the ConfigMaps that tell Velero which volume copies the
@@ -332,14 +430,14 @@ func ensure(ctx context.Context, kube dynamic.Interface, want *unstructured.Unst
 	return nil
 }
 
-func requestDeletion(ctx context.Context, kube dynamic.Interface, backup *unstructured.Unstructured, now time.Time) error {
+func requestDeletion(ctx context.Context, kube dynamic.Interface, backup *unstructured.Unstructured, requestName string) error {
 	name, uid := backup.GetName(), string(backup.GetUID())
 	client := kube.Resource(deleteRequests).Namespace(veleroNamespace)
-	request, err := client.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+	_, err := client.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "velero.io/v1",
 		"kind":       "DeleteBackupRequest",
 		"metadata": map[string]any{
-			"name":      fmt.Sprintf("%s-%d", name, now.Unix()),
+			"name":      requestName,
 			"namespace": veleroNamespace,
 			"labels":    map[string]any{backupLabel: name, uidLabel: uid},
 		},
@@ -350,20 +448,22 @@ func requestDeletion(ctx context.Context, kube dynamic.Interface, backup *unstru
 	}
 	waiting, cancel := context.WithTimeout(ctx, pollLimit)
 	defer cancel()
+	// A failed read is not a failed deletion: Velero carries on, so keep waiting.
+	var unread error
 	err = wait.PollUntilContextCancel(waiting, pollInterval, true, func(ctx context.Context) (bool, error) {
 		_, err := kube.Resource(backups).Namespace(veleroNamespace).Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			return true, nil
 		}
-		if err != nil {
-			return false, err
+		if unread = err; err != nil {
+			return false, nil
 		}
-		current, err := client.Get(ctx, request.GetName(), metav1.GetOptions{})
+		current, err := client.Get(ctx, requestName, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			return false, nil // Velero removes the request right after the backup.
 		}
-		if err != nil {
-			return false, err
+		if unread = err; err != nil {
+			return false, nil
 		}
 		if problems, _, _ := unstructured.NestedStringSlice(current.Object, "status", "errors"); len(problems) > 0 {
 			return false, fmt.Errorf("the deletion failed: %s", strings.Join(problems, "; "))
@@ -371,7 +471,7 @@ func requestDeletion(ctx context.Context, kube dynamic.Interface, backup *unstru
 		return false, nil
 	})
 	if err != nil {
-		return fmt.Errorf("wait for the deletion: %w", err)
+		return fmt.Errorf("wait for the deletion: %w", errors.Join(err, unread))
 	}
 	return nil
 }
