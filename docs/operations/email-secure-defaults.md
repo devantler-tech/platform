@@ -485,8 +485,8 @@ that the same volume serves mail again before removing the recovery record.
 
 Do not re-run a failed run: a re-run stops at its first check and restores nothing.
 Dispatch `recover` instead, also after a cancelled or timed-out run. It works when
-`main` has moved on since the interrupted run. If it refuses, dispatch it again: a
-single failed read stops it, and every step can be repeated.
+`main` has moved on since the interrupted run. It tries three times. If it still
+refuses, dispatch it again: every step can be repeated.
 
 ## Drift check
 

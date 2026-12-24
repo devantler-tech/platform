@@ -148,7 +148,8 @@ func TestAgentMailRecoveryDoesNotNeedAnUnchangedMain(t *testing.T) {
 		want string
 	}{
 		{"after main moved on", nil, inventory},
-		{"after someone re-ran the interrupted run", map[string]any{"run_attempt": 2}, inventory},
+		{"after someone else re-ran the interrupted run", map[string]any{"run_attempt": 2,
+			"triggering_actor": map[string]any{"login": "someone"}}, inventory},
 		{"while the interrupted run is active", map[string]any{"status": "in_progress"},
 			"AGENT_MAIL_MAINTENANCE_RECOVERY=UNVERIFIED stage=interrupted-run"},
 		{"for a run from another branch", map[string]any{"head_branch": "feature"},
@@ -159,6 +160,9 @@ func TestAgentMailRecoveryDoesNotNeedAnUnchangedMain(t *testing.T) {
 			f.dispatchRecovery(t, source, test.run)
 			got := f.run(t, "recover-agent-mail-maintenance.sh", "recover")
 			expectVerdict(t, got, test.want)
+			// The workflow tries again in the same workspace.
+			again := f.run(t, "recover-agent-mail-maintenance.sh", "recover")
+			expectVerdict(t, again, test.want)
 		})
 	}
 	t.Run("but refuses a changed checkout", func(t *testing.T) {

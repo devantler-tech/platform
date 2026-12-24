@@ -69,7 +69,6 @@ if [[ "$mode" == recover ]]; then
     (.id | tostring) == $run and .repository.full_name == $repo and .head_repository.full_name == $repo
     and .path == $path and .head_sha == $source and .head_branch == "main" and .event == "workflow_dispatch"
     and .status == "completed" and .actor.login == "devantler"
-    and .triggering_actor.login == "devantler"
   ' "$private/run.json" >/dev/null 2>&1 || refuse
 fi
 

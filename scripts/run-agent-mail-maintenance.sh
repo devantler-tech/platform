@@ -89,8 +89,7 @@ on_exit() {
     # One failed read must not leave mail paused. Every step can be repeated.
     for attempt in 1 2 3; do
       "$scripts/recover-agent-mail-maintenance.sh" cleanup "$workspace" && break
-      [[ "$attempt" == 3 ]] && status=2
-      sleep 10
+      if [[ "$attempt" == 3 ]]; then status=2; else sleep 10; fi
     done
   fi
   if [[ -n "$forward" ]]; then
