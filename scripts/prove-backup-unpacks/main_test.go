@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -115,7 +116,12 @@ func TestProve(t *testing.T) {
 			defer cancel()
 			var request, proofRestore *unstructured.Unstructured
 			deleted := false
+			// A cancelled request returns while its handler still runs, so the
+			// cleanup's next request can overlap it.
+			var handling sync.Mutex
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) {
+				handling.Lock()
+				defer handling.Unlock()
 				writer.Header().Set("Content-Type", "application/json")
 				var response any
 				status := http.StatusOK
