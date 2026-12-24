@@ -229,7 +229,7 @@ spec:
             defaultMode: 0440
         # Without its password the server sends unauthenticated and refuses to
         # reload its settings, so the pod must not start without it. A new
-        # password applies at the next restart or settings reload.
+        # login applies at the next restart, whose setup writes the user name.
         - name: relay
           secret:
             secretName: private-mail-relay
