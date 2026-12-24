@@ -1171,7 +1171,7 @@ digest identifies the observed stage. A separate retirement workflow must
 recheck the serving Keeper members and protect the disk from reattachment
 before reclaiming it.
 
-## Move the first Coroot ClickHouse member to V2
+## Move Coroot ClickHouse members to V2
 
 1. Run `observe-coroot-v2-clickhouse` for the two serving members. Use a
    provider-backed ordinal and its confirmation digest to run
