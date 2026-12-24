@@ -95,16 +95,56 @@ func TestInfrastructureTenantCredentialsMustReconcile(t *testing.T) {
 	testInfrastructureCredentials(t, "infrastructure-tenants", []infrastructureCredential{
 		{"external-secrets.io", "SecretStore", "anthropic", "openbao"},
 		{"external-secrets.io", "SecretStore", "aws", "openbao"},
+		{"external-secrets.io", "SecretStore", "cloudflare", "openbao"},
 		{"external-secrets.io", "SecretStore", "healthchecks", "openbao"},
 		{"external-secrets.io", "SecretStore", "unifi", "openbao"},
 		{"external-secrets.io", "ExternalSecret", "anthropic", "anthropic-federation"},
+		{"external-secrets.io", "ExternalSecret", "cloudflare", "cloudflare-provider-token"},
+		{"external-secrets.io", "ExternalSecret", "cloudflare", "cloudflare-tenant-variables"},
 		{"external-secrets.io", "ExternalSecret", "healthchecks", "healthchecks-credentials"},
 		{"external-secrets.io", "PushSecret", "aws", "email-smtp-credentials"},
 		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "anthropic"},
+		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "cloudflare"},
 		{"kubernetes.vault.m.upbound.io", "AuthBackendRole", "openbao", "healthchecks"},
 		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-anthropic-readonly"},
+		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-cloudflare-readonly"},
 		{"vault.vault.m.upbound.io", "Policy", "openbao", "infra-healthchecks-readonly"},
 	})
+}
+
+// Only the model proxy's Anthropic IDs may wait without failing a stage. After a
+// rebuild the provider signs in only after a manual step in the Claude Console,
+// and the stage that reads the IDs runs before the one that writes them.
+func TestOnlyTheModelProxyIDsMayWaitForTheirSource(t *testing.T) {
+	for _, check := range []struct{ stage, kind, exempt string }{
+		{"infrastructure", "ExternalSecret", "kagent-credentials/anthropic-federation"},
+		{"infrastructure-tenants", "PushSecret", "anthropic/model-proxy-anthropic-federation"},
+	} {
+		t.Run(check.stage, func(t *testing.T) {
+			spec := tenantStage(t, check.stage)
+			found := false
+			for _, object := range tenantStageResources(t, spec) {
+				if object["kind"] != check.kind {
+					continue
+				}
+				metadata, _ := object["metadata"].(map[string]any)
+				name := fmt.Sprintf("%v/%v", metadata["namespace"], metadata["name"])
+				want := "InProgress"
+				if name == check.exempt {
+					want, found = "Current", true
+				}
+				object["status"] = map[string]any{
+					"conditions": []any{map[string]any{"type": "Ready", "status": "False"}},
+				}
+				if result := healthOf(t, spec, "external-secrets.io", check.kind, object); result != want {
+					t.Errorf("%s %s with Ready=False: got %s, want %s", check.kind, name, result, want)
+				}
+			}
+			if !found {
+				t.Fatalf("the stage must render %s %s", check.kind, check.exempt)
+			}
+		})
+	}
 }
 
 func TestPlatformServiceAccessMustReconcile(t *testing.T) {
@@ -164,17 +204,17 @@ func testInfrastructureCredentials(t *testing.T, stage string, checks []infrastr
 					metadata["namespace"] != check.namespace || metadata["name"] != check.name {
 					continue
 				}
-				pending := map[string]any{"status": map[string]any{}}
+				pending := map[string]any{"metadata": metadata, "status": map[string]any{}}
 				if result := healthOf(t, spec, check.apiGroup, check.kind, pending); result != "InProgress" {
 					t.Errorf("before the controller reports status: got %s, want InProgress", result)
 				}
-				unready := map[string]any{"status": map[string]any{
+				unready := map[string]any{"metadata": metadata, "status": map[string]any{
 					"conditions": []any{map[string]any{"type": "Ready", "status": "False"}},
 				}}
 				if result := healthOf(t, spec, check.apiGroup, check.kind, unready); result != "InProgress" {
 					t.Errorf("with Ready=False: got %s, want InProgress", result)
 				}
-				ready := map[string]any{"status": map[string]any{
+				ready := map[string]any{"metadata": metadata, "status": map[string]any{
 					"conditions": []any{map[string]any{"type": "Ready", "status": "True"}},
 				}}
 				if result := healthOf(t, spec, check.apiGroup, check.kind, ready); result != "Current" {

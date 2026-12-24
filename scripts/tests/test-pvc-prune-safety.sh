@@ -133,6 +133,19 @@ readonly current_resources="${temp_dir}/current-resources.tsv"
 render_protected_resources "${temp_dir}/base" "${base_resources}"
 render_protected_resources "${root_dir}" "${current_resources}"
 
+# The infrastructure tenants hold credentials, namespaces and policies that Flux must not delete when
+# one leaves a stage. Their transformers list object kinds, so a new kind starts without protection.
+for bundle in providers/hetzner/infrastructure/tenants bases/infrastructure/openbao/provider-credentials; do
+  rendered="${temp_dir}/protected-bundle.yaml"
+  kubectl kustomize "${root_dir}/k8s/${bundle}" >"${rendered}"
+  [[ -s "${rendered}" ]] || fail "${bundle} rendered no objects"
+  unprotected="$(yq -o=json -I=0 '.' "${rendered}" | jq -r '
+    select(.metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] != "disabled") |
+    "\(.kind) \(.metadata.namespace // "-")/\(.metadata.name)"')"
+  [[ -z "${unprotected}" ]] ||
+    fail "${bundle} objects need prune protection: ${unprotected//$'\n'/, }"
+done
+
 unprotected_current="$(awk -F '\t' '
   NF >= 3 && $4 != "disabled" {print $1 " " $2 "/" $3}
 ' "${current_resources}")"

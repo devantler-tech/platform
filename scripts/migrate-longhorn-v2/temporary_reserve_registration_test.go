@@ -99,7 +99,7 @@ func TestPendingRetainedReserveCannotHideAnAssignedReplica(t *testing.T) {
 }
 
 func TestDisabledReserveRequiresExactRetainedReplicaLedger(t *testing.T) {
-	binding := cnpgRecoveryDiskBinding{Node: "qualified-worker", DiskUUID: "verified-disk"}
+	binding := cnpgRecoveryDiskBinding{Selection: temporaryReserveSelection, DiskName: temporaryReserveDiskName, Node: "qualified-worker", DiskUUID: "verified-disk"}
 	const path = "/dev/mapper/luks2-r-longhorn"
 	status := object{"diskPath": path, "storageMaximum": float64(96 * recoveryGiB),
 		"storageScheduled": float64(recoveryGiB), "scheduledReplica": object{"retained-replica": float64(recoveryGiB)}}
@@ -108,10 +108,10 @@ func TestDisabledReserveRequiresExactRetainedReplicaLedger(t *testing.T) {
 			"uid": "12345678-1234-4234-8234-000000000001", "resourceVersion": "1"},
 		"spec": object{"nodeID": binding.Node, "diskID": binding.DiskUUID, "diskPath": path,
 			"dataEngine": "v2", "volumeSize": "1073741824"}}
-	if !disabledReserveReplicasMatch(binding, status, []object{replica}) {
+	if !disabledAdditionalDiskReplicasMatch(binding, status, []object{replica}) {
 		t.Fatal("the retained replica was not verified")
 	}
-	if disabledReserveReplicasMatch(binding, status, nil) || disabledReserveReplicasMatch(binding, status, []object{replica, replica}) {
+	if disabledAdditionalDiskReplicasMatch(binding, status, nil) || disabledAdditionalDiskReplicasMatch(binding, status, []object{replica, replica}) {
 		t.Fatal("a missing or duplicate replica satisfied the ledger")
 	}
 	for key, wrong := range map[string]string{"nodeID": "other-worker", "diskID": "other-disk",
@@ -119,7 +119,7 @@ func TestDisabledReserveRequiresExactRetainedReplicaLedger(t *testing.T) {
 		spec := valueObject(replica, "spec")
 		original := spec[key]
 		spec[key] = wrong
-		if disabledReserveReplicasMatch(binding, status, []object{replica}) {
+		if disabledAdditionalDiskReplicasMatch(binding, status, []object{replica}) {
 			t.Fatalf("a replica contradicting the sealed device was counted despite changed %s", key)
 		}
 		spec[key] = original

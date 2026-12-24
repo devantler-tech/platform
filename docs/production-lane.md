@@ -2,7 +2,20 @@
 
 How to diagnose merge-queue evictions, cancel a deploy safely, hold production, and retire stateful resources and Crossplane providers. [AGENTS.md](../AGENTS.md#maintenance) keeps a one-line version of each rule.
 
-**Merge queue — `main` IS gated by a GitHub merge queue** (`Require merge queue` ruleset). Use the monorepo [merge policy's author-specific commands and queue rules](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/merge-policy.md); the queue does not widen permission to use `--auto`. The queue sets the strategy, so omit `--squash` and retain the repository and exact-head pins. Confirm queue membership with `isInMergeQueue` or `mergeQueueEntry`: `autoMergeRequest` can stay `null` while a PR is queued. A queued PR runs the **`merge_group`** event of `ci.yaml`, whose `deploy-prod` job **deploys to the real prod cluster** — so a `merge_group` failure **evicts the PR from the queue**. **Root-cause a stall/kick-out before re-queuing** (per the monorepo contract *Merge policy → Merge-queue repos*): a PR that "was queued" but didn't merge has usually failed its `merge_group` run — pull it (`gh run list --repo devantler-tech/platform --event merge_group --json headBranch,conclusion` → `pr-<n>` → `gh run view --repo devantler-tech/platform --log-failed`) and diagnose. The `deploy-prod` step's inline tenant provisioning can still expose a real platform fault during the gating verify; when that happens, re-queuing just re-hits it — advance the root-cause fix rather than looping the PR. Only a genuine one-off transient (runner OOM, network) warrants a clean re-queue.
+**Merge queue — `main` IS gated by a GitHub merge queue** (`Require merge queue` ruleset). Use the monorepo
+[merge policy's author-specific commands and queue
+rules](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/merge-policy.md); the queue does not
+widen permission to use `--auto`. The queue sets the strategy, so omit `--squash` and retain the repository and
+exact-head pins. Confirm queue membership with `isInMergeQueue` or `mergeQueueEntry`: `autoMergeRequest` can
+stay `null` while a PR is queued. A queued PR runs the **`merge_group`** event of `ci.yaml`, whose `deploy-prod`
+job **deploys to the real prod cluster** — so a `merge_group` failure **evicts the PR from the
+queue**. **Root-cause a stall/kick-out before re-queuing** (per the monorepo contract *Merge policy →
+Merge-queue repos*): a PR that "was queued" but didn't merge has usually failed its `merge_group` run — pull
+it (`gh run list --repo devantler-tech/platform --event merge_group --json headBranch,conclusion` → `pr-<n>`
+→ `gh run view --repo devantler-tech/platform --log-failed`) and diagnose. The `deploy-prod` step's inline
+tenant provisioning can still expose a real platform fault during the gating verify; when that happens,
+re-queuing just re-hits it — advance the root-cause fix rather than looping the PR. Only a genuine one-off
+transient (runner OOM, network) warrants a clean re-queue.
 
 **Tell a timeout eviction from a failed-check eviction before diagnosing the run.** They look the same on the PR, and a timeout can follow a `merge_group` run that later ends `success`. The PR timeline records which one it was:
 
@@ -10,7 +23,15 @@ How to diagnose merge-queue evictions, cancel a deploy safely, hold production, 
 gh api graphql -f query='{repository(owner:"devantler-tech",name:"platform"){pullRequest(number:<n>){timelineItems(itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT],last:10){nodes{... on RemovedFromMergeQueueEvent{createdAt reason}}}}}}'
 ```
 
-`failed_checks` means a required check failed, so diagnose the `merge_group` run as above. `checks_timed_out` means no result arrived within the queue's check-response timeout. That timeout is 120 minutes and is managed in `devantler-tech/.github` (`deploy/repository-rulesets/require-merge-queue-on-platform.yaml`). For a timeout, look for what kept the run waiting, such as the `prod-deploy` concurrency lock or a runner queue, rather than a deploy fault. The [delivery-lane decision](adr/delivery-lane-throughput.md) records how the queue spends its time and what a runner queue does to it. `manual` means someone removed the PR from the queue, and `merged` is a normal merge.
+`failed_checks` means a required check failed, so diagnose the `merge_group` run as above. `checks_timed_out`
+means no result arrived within the queue's check-response timeout. The [Platform merge-queue ruleset]
+sets the timeout in minutes with `checkResponseTimeoutMinutes`. For a timeout,
+look for what kept the run waiting, such as the `prod-deploy` concurrency lock or a runner queue, rather than a
+deploy fault. The [delivery-lane decision](adr/delivery-lane-throughput.md) records how the queue spends its
+time and what a runner queue does to it. `manual` means someone removed the PR from the queue, and `merged` is a
+normal merge.
+
+[Platform merge-queue ruleset]: https://github.com/devantler-tech/.github/blob/main/deploy/repository-rulesets/require-merge-queue-on-platform.yaml
 
 **Green checks with `mergeStateStatus: BLOCKED` do not identify the blocker.** Rule out unresolved
 threads, approvals and other branch rules first. A missing current-head run of an effective required
@@ -22,15 +43,18 @@ A missing or failed read is UNKNOWN, and enqueueing is a production-deploying wr
 **Safe cancellation:** once a merge-group `deploy-prod` job enters the shared deploy composite, it
 may already have pushed the speculative ref to the mutable `latest` tag. Use only a normal workflow
 cancellation; the `always()` heal job treats the cancelled deploy as unsuccessful and restores the
-current tip of `main` after the production lock is released. Never force-cancel this workflow:
+current tip of `main` after the production lock is released. Never force-cancel this workflow.
 GitHub's force-cancel endpoint bypasses conditions such as `always()` and can strand the speculative
 artifact. If a legacy/cancelled run did not execute `🩹 Heal Prod`, dispatch `CD` on `main` and
 verify that deployment before treating the production lane as clean.
-The heal stays idle for one failed deploy: when the queue preflight refused an evicted or replaced
-entry and the shared composite never started, production was not touched and there is nothing to
-restore. `deploy-prod`'s last step reports exactly that pair; any other outcome, including a missing
-report or any re-run attempt, still heals: a re-run is refused because the PR has already left
-the queue, while its first attempt may have deployed.
+
+On a first attempt, the heal stays idle when the deploy reports that the queue preflight refused
+the entry before the shared composite started. For a cancelled first attempt, a separate read-only
+job can prove the same by finding the exact deployment in GitHub's complete job list for that run
+and attempt. The record must show a cancelled job with no steps and consistent evidence that
+neither a runner nor a runner group was assigned. The read uses no production lock. Missing or
+conflicting evidence leaves recovery eligible. A rerun also stays
+eligible because its first attempt may have changed production.
 
 **Never hold production with an approval on the `prod` environment.** Every production job takes the
 `prod-deploy` lock before it waits for approval, so one unapproved job wedges the whole lane: stale
@@ -53,10 +77,11 @@ remove the manifest. After the second PR lands and no workload depends on the or
 explicitly. The `observability/prune-protected-orphan-alert` CronJob is the proof that this last
 step is done: it lists every prune-protected PVC, HelmRelease, Namespace and CloudNativePG Cluster
 that is missing from its Kustomization's inventory, logs it while it is younger than seven days and
-posts it to Slack after that. Run it on demand with `kubectl -n observability create job
---from=cronjob/prune-protected-orphan-alert "prune-protected-orphan-check-$(date +%s)"`; step 3 is
-complete when that Job **Succeeded** and its log does not name the object (a failed Job judged
-nothing, and an object still Terminating is not listed). The heal's orphan check includes older
+fails its Job after that, which the platform alert publisher turns into a GitHub issue. Run it on
+demand with `kubectl -n observability create job --from=cronjob/prune-protected-orphan-alert
+"prune-protected-orphan-check-$(date +%s)"`; step 3 is complete when that Job **Succeeded** and its
+log does not name the object (a failed Job either found an old orphan or could not judge, and its
+log says which; an object still Terminating is not listed). The heal's orphan check includes older
 objects written by Flux during the speculative deployment and trusts an inventory only after its
 Kustomization and Source report Ready for their current generations at the same revision. Active
 reconciles, Unknown readiness and attempts at another source revision must settle even when the

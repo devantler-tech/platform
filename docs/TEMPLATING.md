@@ -77,9 +77,8 @@ with your own public key and re-encrypt every `*.enc.yaml` file in the repo.
 
 GitHub Actions expect:
 
-- Secrets: `SOPS_AGE_KEY`, `HCLOUD_TOKEN`, `KUBE_CONFIG`, `TALOS_CONFIG`,
-  `WG_SERVER_PRIVATE_KEY` (plus the optional, DR-only
-  `DR_GH_ADMIN_TOKEN`)
+- Secrets: `SOPS_AGE_KEY`, `HCLOUD_TOKEN`, `KUBE_CONFIG`, `TALOS_CONFIG`
+  (plus the optional, DR-only `DR_GH_ADMIN_TOKEN`)
 
 No GitHub App key is among them. Shared workflows that need more than their
 built-in token, such as the release, get one from the token broker, which serves

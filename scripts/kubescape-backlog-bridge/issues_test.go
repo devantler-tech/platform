@@ -143,10 +143,7 @@ func TestUnchangedStateProducesNoWrites(t *testing.T) {
 		t.Fatal("control is inert: the substitution did not change the body")
 	}
 
-	ctrl, err := planWrites(themes, drifted, []surface{surfacePosture}, true, nil)
-	if err != nil {
-		t.Fatalf("control planWrites: %v", err)
-	}
+	ctrl := planPostureWrites(t, themes, drifted, true)
 
 	if len(ctrl.Actions) != 1 || ctrl.Actions[0].Kind != "update" {
 		t.Fatalf("control did not flip: want one update, got %+v", ctrl.Actions)
@@ -453,15 +450,23 @@ func TestAffectedSetChangeUpdatesTheSameIssue(t *testing.T) {
 	}
 }
 
+func planPostureWrites(t *testing.T, themes []theme, existing []backlogEntry, inputsComplete bool) plan {
+	t.Helper()
+
+	p, err := planWrites(themes, existing, []surface{surfacePosture}, inputsComplete, nil)
+	if err != nil {
+		t.Fatalf("plan posture writes (inputs complete: %t): %v", inputsComplete, err)
+	}
+
+	return p
+}
+
 // TestCloseRequiresInputsComplete is the destructive half's gate. A run that
 // cannot assert it examined every object must never mark a finding resolved.
 func TestCloseRequiresInputsComplete(t *testing.T) {
 	existing := []backlogEntry{trackedPosture(41, true)}
 
-	p, err := planWrites(nil, existing, []surface{surfacePosture}, false, nil)
-	if err != nil {
-		t.Fatalf("planWrites: %v", err)
-	}
+	p := planPostureWrites(t, nil, existing, false)
 
 	if !p.empty() {
 		t.Fatalf("a partial run planned writes: %+v", p.Actions)
@@ -470,10 +475,7 @@ func TestCloseRequiresInputsComplete(t *testing.T) {
 	// CONTROL — with the assertion supplied, and nothing else changed, the same
 	// input must close. Without this the test above would pass for a planner
 	// that never closes at all.
-	ctrl, err := planWrites(nil, existing, []surface{surfacePosture}, true, nil)
-	if err != nil {
-		t.Fatalf("control planWrites: %v", err)
-	}
+	ctrl := planPostureWrites(t, nil, existing, true)
 
 	if len(ctrl.Actions) != 1 || ctrl.Actions[0].Kind != "close" || ctrl.Actions[0].Number != 41 {
 		t.Fatalf("control did not flip: want one close of #41, got %+v", ctrl.Actions)
@@ -807,17 +809,23 @@ func TestWithheldCloseIsDisclosed(t *testing.T) {
 
 	// CONTROL — a run with nothing withheld must NOT emit the note, or the
 	// disclosure is unconditional boilerplate rather than a signal.
-	var ctrl bytes.Buffer
+	if ctrl := reconcileUnchangedPosture(t); strings.Contains(ctrl, "left OPEN") {
+		t.Errorf("the note fired with nothing withheld: %q", ctrl)
+	}
+}
 
-	ctrlStore := &fakeStore{entries: []backlogEntry{trackedPosture(41, true)}}
+func reconcileUnchangedPosture(t *testing.T) string {
+	t.Helper()
+
+	store := &fakeStore{entries: []backlogEntry{trackedPosture(41, true)}}
+
+	var out bytes.Buffer
 	if err := reconcile([]theme{postureTheme("C-0016", "apps/Deployment/web")},
-		[]surface{surfacePosture}, false, nil, ctrlStore, &ctrl); err != nil {
-		t.Fatalf("control reconcile: %v", err)
+		[]surface{surfacePosture}, false, nil, store, &out); err != nil {
+		t.Fatalf("reconcile unchanged posture: %v", err)
 	}
 
-	if strings.Contains(ctrl.String(), "left OPEN") {
-		t.Errorf("the note fired with nothing withheld: %q", ctrl.String())
-	}
+	return out.String()
 }
 
 // TestReconcileStopsAtFirstFailure covers EVERY mutating branch, not just
@@ -999,10 +1007,7 @@ func TestPartialInputWithholdsUpdate(t *testing.T) {
 	subset := postureTheme("C-0016", "db/StatefulSet/pg")
 	existing := []backlogEntry{trackedPosture(41, true)}
 
-	p, err := planWrites([]theme{subset}, existing, []surface{surfacePosture}, false, nil)
-	if err != nil {
-		t.Fatalf("planWrites: %v", err)
-	}
+	p := planPostureWrites(t, []theme{subset}, existing, false)
 
 	if !p.empty() {
 		t.Fatalf("a partial run planned writes: %+v", p.Actions)
@@ -1014,10 +1019,7 @@ func TestPartialInputWithholdsUpdate(t *testing.T) {
 
 	// CONTROL — the same input with the completeness assertion must update.
 	// Without it this test would pass for a planner that never updates at all.
-	ctrl, err := planWrites([]theme{subset}, existing, []surface{surfacePosture}, true, nil)
-	if err != nil {
-		t.Fatalf("control planWrites: %v", err)
-	}
+	ctrl := planPostureWrites(t, []theme{subset}, existing, true)
 
 	if len(ctrl.Actions) != 1 || ctrl.Actions[0].Kind != "update" || ctrl.Actions[0].Number != 41 {
 		t.Fatalf("control did not flip: want one update of #41, got %+v", ctrl.Actions)
@@ -1036,11 +1038,7 @@ func TestPartialInputWithholdsUpdate(t *testing.T) {
 func TestUnchangedThemeUnderPartialInputWithholdsNothing(t *testing.T) {
 	unchanged := postureTheme("C-0016", "apps/Deployment/web")
 
-	p, err := planWrites([]theme{unchanged},
-		[]backlogEntry{trackedPosture(41, true)}, []surface{surfacePosture}, false, nil)
-	if err != nil {
-		t.Fatalf("planWrites: %v", err)
-	}
+	p := planPostureWrites(t, []theme{unchanged}, []backlogEntry{trackedPosture(41, true)}, false)
 
 	if !p.empty() || p.WithheldUpdates != 0 {
 		t.Fatalf("want a silent no-op, got %+v withheld=%d", p.Actions, p.WithheldUpdates)
@@ -1108,10 +1106,7 @@ func TestAcceptedThemeClosesAsAcceptedNotAsGone(t *testing.T) {
 	// CONTROL — the same close with no acceptance recorded must carry the
 	// gone wording, so the assertion above is attributable to the accepted set
 	// and not to a planner that always says "accepted".
-	ctrl, err := planWrites(nil, existing, []surface{surfacePosture}, true, nil)
-	if err != nil {
-		t.Fatalf("control planWrites: %v", err)
-	}
+	ctrl := planPostureWrites(t, nil, existing, true)
 
 	if len(ctrl.Actions) != 1 || ctrl.Actions[0].Reason != closeComment {
 		t.Fatalf("control did not flip: want the gone wording, got %+v", ctrl.Actions)
@@ -1145,17 +1140,8 @@ func TestWithheldUpdateIsDisclosed(t *testing.T) {
 	// Only the component set changes: this theme renders exactly as the tracked
 	// entry, so no update is pending under the same partial-run gate. Without
 	// this, an implementation printing the note unconditionally stays green.
-	ctrlStore := &fakeStore{entries: []backlogEntry{trackedPosture(41, true)}}
-
-	var ctrl bytes.Buffer
-
-	if err := reconcile([]theme{postureTheme("C-0016", "apps/Deployment/web")},
-		[]surface{surfacePosture}, false, nil, ctrlStore, &ctrl); err != nil {
-		t.Fatalf("control reconcile: %v", err)
-	}
-
-	if strings.Contains(ctrl.String(), "left UNCHANGED") {
-		t.Errorf("the note fired with nothing withheld: %q", ctrl.String())
+	if ctrl := reconcileUnchangedPosture(t); strings.Contains(ctrl, "left UNCHANGED") {
+		t.Errorf("the note fired with nothing withheld: %q", ctrl)
 	}
 }
 
@@ -1179,10 +1165,7 @@ func TestAcceptedCloseCarriesTheNotPlannedDisposition(t *testing.T) {
 	// CONTROL — a genuinely gone finding must keep the completed disposition,
 	// so the assertion above is attributable to acceptance rather than to a
 	// planner that marks every close not-planned.
-	ctrl, err := planWrites(nil, existing, []surface{surfacePosture}, true, nil)
-	if err != nil {
-		t.Fatalf("control planWrites: %v", err)
-	}
+	ctrl := planPostureWrites(t, nil, existing, true)
 
 	if len(ctrl.Actions) != 1 || ctrl.Actions[0].Disposition != dispositionCompleted {
 		t.Fatalf("control did not flip: got %+v", ctrl.Actions)
@@ -1301,6 +1284,22 @@ func TestTruncatedBodyIsStable(t *testing.T) {
 	}
 }
 
+func createRecordedIssue(t *testing.T, commands *[][]string) *ghStore {
+	t.Helper()
+
+	store := &ghStore{repo: "o/r", run: func(a ...string) ([]byte, error) {
+		*commands = append(*commands, a)
+
+		return []byte("https://github.com/o/r/issues/7\n"), nil
+	}}
+
+	if _, err := store.create("t", "b"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	return store
+}
+
 // TestFirstCreateProvisionsEveryLabelItApplies covers a failure that only ever
 // appears on a repository this command has never run against — which is exactly
 // when nobody is watching. `gh issue create --label` associates an existing
@@ -1314,16 +1313,7 @@ func TestTruncatedBodyIsStable(t *testing.T) {
 // adding a label to create silently broke the guarantee and kept the test green.
 func TestFirstCreateProvisionsEveryLabelItApplies(t *testing.T) {
 	var args [][]string
-
-	store := &ghStore{repo: "o/r", run: func(a ...string) ([]byte, error) {
-		args = append(args, a)
-
-		return []byte("https://github.com/o/r/issues/7\n"), nil
-	}}
-
-	if _, err := store.create("t", "b"); err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	store := createRecordedIssue(t, &args)
 
 	if len(args) != len(createLabels)+1 {
 		t.Fatalf("want one label call per createLabels entry then a create, got %v", args)
@@ -1825,27 +1815,32 @@ func TestRacedLegacyCreateUnderPartialInputWithholdsMigration(t *testing.T) {
 	}
 }
 
+func requireRacedCreateRefusal(t *testing.T, th theme, title, body string, wantErr error) {
+	t.Helper()
+
+	store := &racingStore{filedByTheOtherRun: []backlogEntry{{
+		Number: 7,
+		Title:  title,
+		Body:   body,
+		Open:   true,
+	}}}
+
+	err := reconcile([]theme{th}, []surface{surfacePosture}, true, nil, store, &bytes.Buffer{})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("want %v, got %v; calls=%v", wantErr, err, store.calls)
+	}
+	for _, call := range store.calls {
+		if strings.HasPrefix(call, "create:") {
+			t.Errorf("reconcile issued a create after rejecting the raced entry: %v", store.calls)
+		}
+	}
+}
+
 func TestRacedLegacyCreateWithDifferentTitleIsRefused(t *testing.T) {
 	th := postureTheme("C-0016", "apps/Deployment/web")
 	legacyBody := strings.Replace(renderBody(th),
 		"<!-- "+identityMarker+th.Identity()+" -->\n", "", 1)
-	store := &racingStore{filedByTheOtherRun: []backlogEntry{{
-		Number: 7,
-		Title:  "different legacy theme",
-		Body:   legacyBody,
-		Open:   true,
-	}}}
-
-	var out bytes.Buffer
-	err := reconcile([]theme{th}, []surface{surfacePosture}, true, nil, store, &out)
-	if !errors.Is(err, errCollidingEntryIdentity) {
-		t.Fatalf("want errCollidingEntryIdentity, got %v; calls=%v", err, store.calls)
-	}
-	for _, c := range store.calls {
-		if strings.HasPrefix(c, "create:") {
-			t.Errorf("created through a raced legacy title collision: %v", store.calls)
-		}
-	}
+	requireRacedCreateRefusal(t, th, "different legacy theme", legacyBody, errCollidingEntryIdentity)
 }
 
 func TestRacedCreateWithCollidingIdentityIsRefused(t *testing.T) {
@@ -1855,46 +1850,14 @@ func TestRacedCreateWithCollidingIdentityIsRefused(t *testing.T) {
 		collidingIdentity = th.Identity()[:len(th.Identity())-1] + "1"
 	}
 
-	store := &racingStore{filedByTheOtherRun: []backlogEntry{{
-		Number: 7,
-		Title:  renderTitle(th),
-		Body: strings.Replace(renderBody(th),
-			th.Identity(), collidingIdentity, 1),
-		Open: true,
-	}}}
-
-	var out bytes.Buffer
-	err := reconcile([]theme{th}, []surface{surfacePosture}, true, nil, store, &out)
-	if !errors.Is(err, errCollidingEntryIdentity) {
-		t.Fatalf("want errCollidingEntryIdentity, got %v; calls=%v", err, store.calls)
-	}
-	for _, c := range store.calls {
-		if strings.HasPrefix(c, "create:") {
-			t.Errorf("created through a raced full-identity collision: %v", store.calls)
-		}
-	}
+	body := strings.Replace(renderBody(th), th.Identity(), collidingIdentity, 1)
+	requireRacedCreateRefusal(t, th, renderTitle(th), body, errCollidingEntryIdentity)
 }
 
 func TestRacedCreateWithMalformedIdentityIsRefused(t *testing.T) {
 	th := postureTheme("C-0016", "apps/Deployment/web")
-	store := &racingStore{filedByTheOtherRun: []backlogEntry{{
-		Number: 7,
-		Title:  renderTitle(th),
-		Body: strings.Replace(renderBody(th),
-			th.Identity(), "not-a-sha256-digest", 1),
-		Open: true,
-	}}}
-
-	var out bytes.Buffer
-	err := reconcile([]theme{th}, []surface{surfacePosture}, true, nil, store, &out)
-	if !errors.Is(err, errMalformedIdentity) {
-		t.Fatalf("want errMalformedIdentity, got %v; calls=%v", err, store.calls)
-	}
-	for _, c := range store.calls {
-		if strings.HasPrefix(c, "create:") {
-			t.Errorf("created through a malformed raced identity: %v", store.calls)
-		}
-	}
+	body := strings.Replace(renderBody(th), th.Identity(), "not-a-sha256-digest", 1)
+	requireRacedCreateRefusal(t, th, renderTitle(th), body, errMalformedIdentity)
 }
 
 func TestRacedCreateWithUnreadableFingerprintIsRefused(t *testing.T) {
@@ -1916,22 +1879,7 @@ func TestRacedCreateWithUnreadableFingerprintIsRefused(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			store := &racingStore{filedByTheOtherRun: []backlogEntry{{
-				Number: 7,
-				Title:  renderTitle(th),
-				Body:   tc.body,
-				Open:   true,
-			}}}
-
-			err := reconcile([]theme{th}, []surface{surfacePosture}, true, nil, store, &bytes.Buffer{})
-			if !errors.Is(err, tc.want) {
-				t.Fatalf("want %v, got %v; calls=%v", tc.want, err, store.calls)
-			}
-			for _, c := range store.calls {
-				if strings.HasPrefix(c, "create:") {
-					t.Errorf("created through a raced unreadable fingerprint: %v", store.calls)
-				}
-			}
+			requireRacedCreateRefusal(t, th, renderTitle(th), tc.body, tc.want)
 		})
 	}
 }
@@ -1976,16 +1924,7 @@ func TestRacedEntryWithContradictoryIdentityIsRefusedBeforeUnrelatedCreate(t *te
 // added.
 func TestForcedLabelProvisioningPinsItsColour(t *testing.T) {
 	var args [][]string
-
-	store := &ghStore{repo: "o/r", run: func(a ...string) ([]byte, error) {
-		args = append(args, a)
-
-		return []byte("https://github.com/o/r/issues/7\n"), nil
-	}}
-
-	if _, err := store.create("t", "b"); err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	createRecordedIssue(t, &args)
 
 	var forced [][]string
 

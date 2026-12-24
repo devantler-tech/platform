@@ -30,10 +30,8 @@ jobs:
 
       - name: Install the pinned YAML parser for fixture preparation
         env:
-          GOBIN: ${{ runner.temp }}/webapp-compiler-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: Install reviewed public-image verification tools
         env:
@@ -41,7 +39,7 @@ jobs:
         run: bash .github/scripts/setup-supply-chain-tools.sh
 
       - name: Set up the Testkube CLI
-        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
+        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1.0.13
         with:
           version: "2.16.0"
           namespace: testkube

@@ -8,8 +8,9 @@ import (
 )
 
 const (
-	observeAbsentProviderOperation = "observe-absent-provider-metadata"
-	retireAbsentProviderOperation  = "retire-absent-provider-metadata"
+	observeAbsentProviderOperation  = "observe-absent-provider-metadata"
+	retireAbsentProviderOperation   = "retire-absent-provider-metadata"
+	absentProviderObservationSource = "LONGHORN_ABSENT_PROVIDER_OBSERVATION_SOURCE"
 )
 
 func authorizeAbsentProviderMetadata(getenv func(string) string, operation string) (target, digest string, err error) {
@@ -30,9 +31,11 @@ func authorizeAbsentProviderMetadata(getenv func(string) string, operation strin
 	}
 	if length == 3 {
 		digest = parts[2]
-		if !retentionDigest.MatchString(digest) {
+		if !retentionDigest.MatchString(digest) || getenv(absentProviderObservationSource) != "" {
 			return "", "", errAbsentProviderMetadata
 		}
+	} else if !validBenchmarkOwner(getenv("GITHUB_RUN_ID"), getenv(absentProviderObservationSource)) {
+		return "", "", errAbsentProviderMetadata
 	}
 	return target, digest, authorizeWorkflow(getenv, raw)
 }
@@ -40,6 +43,9 @@ func authorizeAbsentProviderMetadata(getenv func(string) string, operation strin
 func dispatchAbsentProviderMetadata(ctx context.Context, c client, getenv func(string) string, operation string) (string, error) {
 	target, digest, err := authorizeAbsentProviderMetadata(getenv, operation)
 	token, source, run := getenv("HCLOUD_TOKEN"), getenv("GITHUB_SHA"), getenv("GITHUB_RUN_ID")
+	if operation == observeAbsentProviderOperation {
+		source = getenv(absentProviderObservationSource)
+	}
 	if err != nil || c.context != "admin@prod" || token == "" || !validBenchmarkOwner(run, source) {
 		return "", errAbsentProviderMetadata
 	}

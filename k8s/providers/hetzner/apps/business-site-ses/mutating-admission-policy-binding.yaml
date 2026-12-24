@@ -1,0 +1,6 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: business-site-ses-projection
+spec:
+  policyName: business-site-ses-projection

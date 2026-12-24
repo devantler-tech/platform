@@ -9,8 +9,9 @@
 # four top-level health gates (bootstrap → infrastructure-controllers →
 # infrastructure → apps) wait on their children, so a failed controller / app
 # surfaces as its parent Kustomization going NotReady → an error event here →
-# Slack. Event-driven (no polling pod, so nothing for the kubescape scan to
-# flag) and posting to the same channel as the Coroot alerts.
+# Alertmanager → the platform alert publisher's flux-reconciliation GitHub
+# issue (#4683). Event-driven (no polling pod, so nothing for the kubescape scan
+# to flag).
 #
 # HelmRelease is watched DIRECTLY rather than left to that parent-Kustomization
 # gate, because a failing HelmRelease can be INVISIBLE to it. With Helm
@@ -52,7 +53,7 @@
 # The SAME defaulting applies to Kustomization, so it needs the same list: the
 # cluster Kustomizations live in flux-system, but every TENANT has its own
 # Kustomization in its own namespace (wedding-app, ascoachingogvaner,
-# github-config, healthchecks, unifi, aws, anthropic). A bare `kind: Kustomization, name: "*"` would have
+# github-config, healthchecks, unifi, aws, anthropic, cloudflare). A bare `kind: Kustomization, name: "*"` would have
 # watched only flux-system and let a failing tenant reconcile pass silently —
 # exactly the failure mode this alert exists to catch.
 #
@@ -70,7 +71,7 @@ metadata:
   namespace: flux-system
 spec:
   providerRef:
-    name: slack
+    name: alertmanager
   eventSeverity: error
   eventSources:
     - kind: Kustomization
@@ -85,6 +86,9 @@ spec:
     - kind: Kustomization
       name: "*"
       namespace: aws
+    - kind: Kustomization
+      name: "*"
+      namespace: cloudflare
     - kind: Kustomization
       name: "*"
       namespace: data-product-controller
@@ -235,6 +239,9 @@ spec:
     - kind: OCIRepository
       name: "*"
       namespace: cert-manager
+    - kind: OCIRepository
+      name: "*"
+      namespace: cloudflare
     - kind: OCIRepository
       name: "*"
       namespace: data-product-controller

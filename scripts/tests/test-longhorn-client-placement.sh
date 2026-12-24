@@ -4,7 +4,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
-source "${root}/scripts/tests/lib/helm-pull.lib.sh"
+source "${root}/scripts/tests/lib/helm-pull.shlib"
 release_dir="${root}/k8s/providers/hetzner/infrastructure/controllers/longhorn"
 work="$(mktemp -d)"
 completed=0

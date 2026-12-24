@@ -5,3 +5,18 @@ resources:
   - ../../../../../bases/infrastructure/controllers/coredns/
   - cilium-network-policy.yaml
   - pod-disruption-budget.yaml
+replacements:
+  # One production-only Service alias for the memory endpoint's TLS name.
+  - sourceValue: |-
+      .:53 {
+        rewrite stop name exact portfolio-memory.internal-agents.${domain} portfolio-memory.agentic-engineer.svc.cluster.local
+    targets:
+      - select:
+          version: v1
+          kind: ConfigMap
+          name: coredns
+          namespace: kube-system
+        fieldPaths: [data.Corefile]
+        options:
+          delimiter: "\n"
+          index: 0

@@ -10,6 +10,29 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const (
+	boundaryClusterPolicy = "kind: ClusterPolicy\nmetadata: {name: boundary}\nspec:\n"
+	boundaryRule          = "  rules:\n  - name: deny\n    "
+	enforcedBoundary      = boundaryClusterPolicy + boundaryRule + "validate: {failureAction: Enforce}\n"
+	boundaryRuleKey       = "boundary/deny"
+)
+
+func checkPolicyFixture(t *testing.T, body, key, action, want string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "policy.yaml"), []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := verify(dir, map[string]string{key: action})
+	if want == "" {
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("wanted %q, got %v", want, err)
+	}
+}
+
 func TestActions(t *testing.T) {
 	for _, tt := range []struct{ name, body, want string }{
 		{"preserved", "validate: {failureAction: Enforce}", ""},
@@ -22,19 +45,8 @@ func TestActions(t *testing.T) {
 		{"empty-overrides", "validate: {failureAction: Enforce, failureActionOverrides: []}", "unreviewed rule failureActionOverrides"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			body := "kind: ClusterPolicy\nmetadata: {name: boundary}\nspec:\n  rules:\n  - name: deny\n    " + tt.body + "\n"
-			if err := os.WriteFile(filepath.Join(dir, "policy.yaml"), []byte(body), 0600); err != nil {
-				t.Fatal(err)
-			}
-			err := verify(dir, map[string]string{"boundary/deny": "Enforce"})
-			if tt.want == "" {
-				if err != nil {
-					t.Fatal(err)
-				}
-			} else if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("wanted %q, got %v", tt.want, err)
-			}
+			body := boundaryClusterPolicy + boundaryRule + tt.body + "\n"
+			checkPolicyFixture(t, body, boundaryRuleKey, "Enforce", tt.want)
 		})
 	}
 }
@@ -109,7 +121,7 @@ func TestRenderedActions(t *testing.T) {
 	for _, downgrade := range []bool{false, true} {
 		t.Run(map[bool]string{false: "preserved", true: "patched-downgrade"}[downgrade], func(t *testing.T) {
 			dir := t.TempDir()
-			policy := "apiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata: {name: boundary}\nspec:\n  rules:\n  - name: deny\n    validate: {failureAction: Enforce}\n"
+			policy := "apiVersion: kyverno.io/v1\n" + enforcedBoundary
 			config := "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: [policy.yaml]\n"
 			if downgrade {
 				config += "patches:\n- target: {kind: ClusterPolicy, name: boundary}\n  patch: |-\n    - op: replace\n      path: /spec/rules/0/validate/failureAction\n      value: Audit\n"
@@ -127,7 +139,7 @@ func TestRenderedActions(t *testing.T) {
 			if err := os.WriteFile(renderFile, rendered, 0600); err != nil {
 				t.Fatal(err)
 			}
-			err = verify(renderFile, map[string]string{"boundary/deny": "Enforce"})
+			err = verify(renderFile, map[string]string{boundaryRuleKey: "Enforce"})
 			if !downgrade && err != nil {
 				t.Fatal(err)
 			}
@@ -139,36 +151,22 @@ func TestRenderedActions(t *testing.T) {
 }
 func TestDeprecatedFields(t *testing.T) {
 	for _, field := range []string{"validationFailureAction: Enforce", "validationFailureActionOverrides: []"} {
-		dir := t.TempDir()
-		body := "kind: ClusterPolicy\nmetadata: {name: boundary}\nspec:\n  " + field + "\n  rules:\n  - name: deny\n    validate: {failureAction: Enforce}\n"
-		if err := os.WriteFile(filepath.Join(dir, "policy.yaml"), []byte(body), 0600); err != nil {
-			t.Fatal(err)
-		}
-		err := verify(dir, map[string]string{"boundary/deny": "Enforce"})
-		if err == nil || !strings.Contains(err.Error(), "deprecated policy action") {
-			t.Fatalf("got %v", err)
-		}
+		body := boundaryClusterPolicy + "  " + field + "\n" + boundaryRule + "validate: {failureAction: Enforce}\n"
+		checkPolicyFixture(t, body, boundaryRuleKey, "Enforce", "deprecated policy action")
 	}
 }
 func TestEmptyCensus(t *testing.T) {
-	if err := verify(t.TempDir(), map[string]string{"boundary/deny": "Enforce"}); err == nil {
+	if err := verify(t.TempDir(), map[string]string{boundaryRuleKey: "Enforce"}); err == nil {
 		t.Fatal("empty census passed")
 	}
 }
 func TestDuplicateRule(t *testing.T) {
-	dir := t.TempDir()
-	body := "kind: ClusterPolicy\nmetadata: {name: boundary}\nspec:\n  rules:\n  - name: deny\n    validate: {failureAction: Enforce}\n  - name: deny\n    validate: {failureAction: Enforce}\n"
-	if err := os.WriteFile(filepath.Join(dir, "policy.yaml"), []byte(body), 0600); err != nil {
-		t.Fatal(err)
-	}
-	err := verify(dir, map[string]string{"boundary/deny": "Enforce"})
-	if err == nil || !strings.Contains(err.Error(), "duplicate validation rule") {
-		t.Fatalf("got %v", err)
-	}
+	body := enforcedBoundary + "  - name: deny\n    validate: {failureAction: Enforce}\n"
+	checkPolicyFixture(t, body, boundaryRuleKey, "Enforce", "duplicate validation rule")
 }
 
 func TestCollectionAndAlias(t *testing.T) {
-	const policy = "kind: ClusterPolicy\nmetadata: {name: boundary}\nspec:\n  rules:\n  - name: deny\n    validate: {failureAction: Enforce}\n"
+	const policy = enforcedBoundary
 	for _, tt := range []struct{ name, body, want string }{
 		{"list", "kind: List\nitems:\n- " + strings.ReplaceAll(strings.TrimSpace(policy), "\n", "\n  ") + "\n", ""},
 		{"typed-list", "kind: ClusterPolicyList\nitems:\n- " + strings.ReplaceAll(strings.TrimSpace(policy), "\n", "\n  ") + "\n", ""},
@@ -179,17 +177,7 @@ func TestCollectionAndAlias(t *testing.T) {
 		{"unrelated-scalar", policy + "---\nplain configuration\n", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "policy.yaml"), []byte(tt.body), 0600); err != nil {
-				t.Fatal(err)
-			}
-			err := verify(dir, map[string]string{"boundary/deny": "Enforce"})
-			if tt.want == "" && err != nil {
-				t.Fatal(err)
-			}
-			if tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
-				t.Fatalf("wanted %q, got %v", tt.want, err)
-			}
+			checkPolicyFixture(t, tt.body, boundaryRuleKey, "Enforce", tt.want)
 		})
 	}
 }
@@ -207,42 +195,19 @@ func TestValidatingPolicyActions(t *testing.T) {
 		{"scalar", "Audit", "Audit", "exactly one of [Audit] or [Deny]"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
 			body := "kind: ValidatingPolicy\nmetadata: {name: boundary}\nspec:\n  validations: []\n"
 			if tt.actions != "" {
 				body += "  validationActions: " + tt.actions + "\n"
 			}
-			if err := os.WriteFile(filepath.Join(dir, "policy.yaml"), []byte(body), 0600); err != nil {
-				t.Fatal(err)
-			}
-			err := verify(dir, map[string]string{"boundary": tt.baseline})
-			if tt.want == "" {
-				if err != nil {
-					t.Fatal(err)
-				}
-			} else if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("wanted %q, got %v", tt.want, err)
-			}
+			checkPolicyFixture(t, body, "boundary", tt.baseline, tt.want)
 		})
 	}
 	t.Run("unreviewed", func(t *testing.T) {
-		dir := t.TempDir()
 		body := "kind: ValidatingPolicy\nmetadata: {name: extra}\nspec: {validationActions: [Audit]}\n"
-		if err := os.WriteFile(filepath.Join(dir, "policy.yaml"), []byte(body), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := verify(dir, map[string]string{"other/rule": "Audit"}); err == nil || !strings.Contains(err.Error(), "unreviewed validation policy") {
-			t.Fatalf("wanted unreviewed validation policy, got %v", err)
-		}
+		checkPolicyFixture(t, body, "other/rule", "Audit", "unreviewed validation policy")
 	})
 	t.Run("removed", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "policy.yaml"), []byte("kind: ConfigMap\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := verify(dir, map[string]string{"boundary": "Audit"}); err == nil || !strings.Contains(err.Error(), "missing baseline rule") {
-			t.Fatalf("wanted missing baseline rule, got %v", err)
-		}
+		checkPolicyFixture(t, "kind: ConfigMap\n", "boundary", "Audit", "missing baseline rule")
 	})
 }
 
@@ -255,18 +220,7 @@ func TestValidatingPolicyAdmissionAndList(t *testing.T) {
 		{"list-changed-action", "kind: ValidatingPolicyList\nitems:\n  - kind: ValidatingPolicy\n    metadata: {name: boundary}\n    spec: {validationActions: [Deny]}\n", "Audit", "expected Audit"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "policy.yaml"), []byte(tt.body), 0600); err != nil {
-				t.Fatal(err)
-			}
-			err := verify(dir, map[string]string{"boundary": tt.baseline})
-			if tt.want == "" {
-				if err != nil {
-					t.Fatal(err)
-				}
-			} else if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("wanted %q, got %v", tt.want, err)
-			}
+			checkPolicyFixture(t, tt.body, "boundary", tt.baseline, tt.want)
 		})
 	}
 }

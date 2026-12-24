@@ -9,16 +9,21 @@
 #    shared stores.
 # 3. The sign-in store, in its own image: it hands out nothing but the sign-in, takes no change, and is
 #    up before the sign-in exists, when it answers that there is none.
+# 4. The native harness's report, as lane-state leaves it in the role's own store image: a completed
+#    turn names no refusal, a refused one names its class, and a release that names more fails.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 lane="${root}/k8s/providers/hetzner/infrastructure/agents/claude-subscription"
-work="$(mktemp -d)"
+# An explicit template also makes BSD mktemp honor a Docker-visible TMPDIR.
+work="$(mktemp -d "${TMPDIR:-/tmp}/claude-lane.XXXXXX")"
 container=""
+store=""
 completed=0
 # Remove everything on exit, and fail any exit that did not reach the final PASS.
 cleanup() {
   if [[ -n "${container}" ]]; then docker rm -f "${container}" >/dev/null 2>&1 || true; fi
+  if [[ -n "${store}" ]]; then docker rm -f "${store}" >/dev/null 2>&1 || true; fi
   rm -rf "${work}"
   if [[ "${completed}" != 1 ]]; then
     printf 'FAIL: Claude lane: aborted before completion\n' >&2
@@ -31,7 +36,7 @@ fail() {
   printf 'FAIL: Claude lane: %s\n' "$1" >&2
   exit 1
 }
-for tool in docker jq kubectl yq; do
+for tool in curl docker go jq kubectl yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
@@ -59,34 +64,37 @@ bindings='[
 
 object Harness claude-subscription | holds 'the harness is another runtime' '(.spec | keys == ["claude", "env", "substrate", "workload"]) and .spec.claude == {}'
 image="$(object Harness claude-subscription | jq -er '.spec.workload.image')"
+plugin_image="$(object AgentTemplate claude-subscription | jq -er '.spec.plugins[0].source.oci')"
 # shellcheck disable=SC2016 # $-names are jq arguments.
-object Harness claude-subscription | holds 'the harness does not use the pinned image, the subscription settings and both role stores' '
+object Harness claude-subscription | holds 'the harness does not use the pinned image, the subscription settings, medium effort with its fallback and both role stores' '
   .spec.workload == {"image": $image}
   and ($image | test("^ghcr[.]io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$"))
   and .spec.substrate == {"workerPoolRef": {"name": "agent-workers"},
     "snapshotPolicy": {"location": "gs://ate-snapshots/claude-subscription/"}}
-  and (.spec.env | length) == 8
+  and (.spec.env | length) == 9
   and (.spec.env | map({(.name): .value}) | add | .LANE_MEMORY_STORE_BINDINGS |= fromjson) == {
-    "LANE_PLUGIN_OCI": $image,
+    "LANE_PLUGIN_OCI": $pluginImage,
     "LANE_SIGN_IN_URL": $signIn,
     "LANE_SWITCH_URL": $switch,
-    "CLAUDE_CODE_EFFORT_LEVEL": "xhigh",
+    "CLAUDE_CODE_EFFORT_LEVEL": "medium",
+    "LANE_FALLBACK_MODEL": "claude-opus-5-5",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "GH_TOKEN": "kagent-credential-injected",
     "KUBECONFIG": "/opt/kagent-lane/kubeconfig",
     "LANE_MEMORY_STORE_BINDINGS": $bindings
-  }' --arg image "${image}" --arg signIn "${store}/token" --arg switch "${switch}" --argjson bindings "${bindings}"
+  }' --arg image "${image}" --arg pluginImage "${plugin_image}" --arg signIn "${store}/token" --arg switch "${switch}" --argjson bindings "${bindings}"
 object ModelConfig claude-subscription | holds 'the model is not the approved one on its own address, with a key that is none' \
-  '.spec == {"provider": "Anthropic", "model": "claude-opus-5-5", "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key"}'
+  '.spec == {"provider": "Anthropic", "model": "claude-opus-5-6", "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key"}'
 placeholder="$(yq -o=json -I=0 '.spec' "${root}/k8s/providers/hetzner/infrastructure/agents/shared/external-secret-model-placeholder.yaml")"
 holds 'the key kagent requires is not a random one' '.dataFrom[0].sourceRef.generatorRef.kind == "Password" and (has("data") | not) and (has("secretStoreRef") | not)' <<<"${placeholder}"
 # shellcheck disable=SC2016 # $-names are jq arguments.
 object AgentTemplate claude-subscription | holds 'the template uses another plugin, model or context, or has tools' '
   (.spec | keys == ["modelConfig", "plugins", "systemPromptFrom"])
   and .spec.modelConfig == {"name": "claude-subscription"}
-  and .spec.plugins == [{"source": {"oci": $image, "path": "opt/agent-plugins/agentic-engineering"}}]
+  and .spec.plugins == [{"source": {"oci": $pluginImage, "path": "opt/agent-plugins/agentic-engineering"}}]
+  and ($pluginImage | test("^ghcr[.]io/devantler-tech/platform-kagent-agentic-engineering-plugin@sha256:[0-9a-f]{64}$"))
   and .spec.systemPromptFrom == {"name": "agent-context", "key": "system-prompt"}
-' --arg image "${image}"
+' --arg pluginImage "${plugin_image}"
 [[ "$(yq -N 'select(.kind == "Agent" or .kind == "AgentTemplate" or .kind == "Harness") | .kind + "/" + .metadata.name' "${work}/rendered.yaml" | sort | paste -sd ' ' -)" == 'Agent/agent-improver-claude-subscription Agent/agentic-engineer-claude-subscription AgentTemplate/claude-subscription Harness/claude-subscription' ]] ||
   fail 'the lane has another Agent, template or harness than its two roles share'
 
@@ -107,10 +115,13 @@ yq -N -o=json -I=0 '
     (map(select(.kind == "Harness") | .metadata.name) | sort) == ([$providers[] | harness] | unique) and
     (map(select(.kind == "Agent") | .metadata.name) | sort) ==
       ([$providers[] as $p | "agentic-engineer-" + $p, "agent-improver-" + $p] | sort) and
+    all(.[] | select(.kind == "AgentTemplate");
+      (.spec.plugins | length) == 1 and .spec.plugins[0].source.oci == $pluginImage) and
     all(.[] | select(.kind == "AgentTemplate"); .spec.modelConfig == {name: .metadata.name}) and
     all(.[] | select(.kind == "Agent"); (.metadata.name | sub("^(agentic-engineer|agent-improver)-"; "")) as $p |
       .spec.template == {ref: {name: $p}} and .spec.harnessRef == {name: ($p | harness)})
-  ' >/dev/null || fail 'an Agent, template, harness or model is not named after its role and provider'
+  ' --arg pluginImage "${plugin_image}" >/dev/null ||
+  fail 'a provider binding has unexpected names or does not use the shared OCI plugin'
 # The Claude API's Agents run kagent's native harness on the platform's native image, with the API's
 # model behind its proxy, the roles from the plugin's native package that the OpenAI API's template
 # uses too, and each role's shared store, chosen by the Agent that runs.
@@ -121,20 +132,21 @@ api_bindings='[
    "origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"}
 ]'
 # shellcheck disable=SC2016 # $bindings is a jq argument.
-shared Harness claude-api | holds 'the API harness is not the native one on its image, workers, snapshots and role stores' '
+shared Harness claude-api | holds 'the API harness is not the native one on its image, workers, snapshots, role stores and medium effort with its fallback' '
   (.spec | keys == ["env", "kagent", "substrate", "workload"]) and .spec.kagent == {}
   and (.spec.workload | keys == ["image"])
   and (.spec.workload.image | test("^ghcr[.]io/devantler-tech/platform-kagent-native-harness@sha256:[0-9a-f]{64}$"))
   and .spec.substrate == {"workerPoolRef": {"name": "agent-workers"},
     "snapshotPolicy": {"location": "gs://ate-snapshots/claude-api/"}}
-  and (.spec.env | length) == 3
+  and (.spec.env | length) == 4
   and (.spec.env | map({(.name): .value}) | add | .LANE_MEMORY_STORE_BINDINGS |= fromjson) == {
     "GH_TOKEN": "kagent-credential-injected",
     "KUBECONFIG": "/opt/kagent-lane/kubeconfig",
+    "LANE_MODEL_EFFORT": "medium",
     "LANE_MEMORY_STORE_BINDINGS": $bindings
   }' --argjson bindings "${api_bindings}"
 shared ModelConfig claude-api | holds 'the API model is not the approved one behind its proxy, with a key that is none' '.spec == {
-  provider:"Anthropic", model:"claude-opus-5-5", apiKeySecret:"model-placeholder", apiKeySecretKey:"api-key",
+  provider:"Anthropic", model:"claude-opus-5-6", apiKeySecret:"model-placeholder", apiKeySecretKey:"api-key",
   anthropic:{baseUrl:"http://model-proxy.kagent-credentials.svc.cluster.local:8081"}}'
 openai_plugins="$(shared AgentTemplate openai-api | jq -c '.spec.plugins')"
 # shellcheck disable=SC2016 # $-names are jq arguments.
@@ -148,9 +160,9 @@ shared AgentTemplate claude-api | holds 'the API template uses another model, co
 for role in agentic-engineer agent-improver; do
   # shellcheck disable=SC2016 # $state is a jq argument.
   shared Agent "${role}-claude-api" |
-    holds "the API ${role} reaches something other than GitHub, the cluster view and its role's store" '
+    holds "the API ${role} reaches something other than GitHub, the opt-in upstream route, the cluster view and its role's store" '
       (.spec | keys == ["egressPolicyRefs", "harnessRef", "template"])
-      and .spec.egressPolicyRefs == [{"name": "github"}, {"name": "cluster-reader"}, {"name": $state}]
+      and .spec.egressPolicyRefs == [{"name": "github"}, {"name": "cluster-reader"}, {"name": $state}, {"name": "github-upstream"}]
     ' --arg state "${role}-lane-store"
 done
 # Every Agent names a template, harness and egress policies that exist, and every template's
@@ -187,6 +199,15 @@ yq -o=json -I=0 'select(.kind == "EgressPolicy" and .metadata.name == "github")'
   holds 'GitHub is reached with another token than the engineer one' '
     ([.spec.destinations[] | select(.origin == "https://api.github.com" or .origin == "https://github.com")] | length) == 2 and
     ([.spec.destinations[].authentication.secretKeyRef.name | select(. != null)] | unique) == ["brokered-github-token"]'
+# Actions logs come from GitHub's results service through a signed redirect, so it gets no credential.
+# No policy reaches blob storage: the only origin there would be a wildcard over every storage account.
+yq -o=json -I=0 'select(.kind == "EgressPolicy" and .metadata.name == "github")' "${work}/catalog.yaml" |
+  holds 'Actions logs are unreadable, or the results service is sent a credential' '
+    [.spec.destinations[] | select(.origin == "https://results-receiver.actions.githubusercontent.com")] ==
+      [{"origin": "https://results-receiver.actions.githubusercontent.com"}]'
+yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/catalog.yaml" |
+  holds 'an egress policy reaches blob storage' -s '
+    length > 0 and ([.[].spec.destinations[].origin | select(test("windows[.]net"))] == [])'
 yq -o=json -I=0 'select(.kind == "ConfigMap" and .metadata.name == "agent-context")' "${work}/catalog.yaml" |
   holds 'the shared agent context is not there, or Flux would substitute it' '
     .metadata.namespace == "agentic-engineer" and
@@ -323,7 +344,7 @@ if grep -Eq '^[[:space:]]*bao policy write app-kagent-readonly([[:space:]]|$)' <
 fi
 expected_kagent_policy="$(
   cat <<'POLICY'
-path "secret/data/apps/kagent/anthropic-federation" {
+path "secret/data/apps/kagent/anthropic-federation-ids" {
   capabilities = ["read"]
 }
 path "secret/data/apps/kagent/claude-sign-in" {
@@ -417,5 +438,90 @@ docker start -a "${container}" >"${work}/out" 2>&1 || {
   cat "${work}/out" >&2
   fail 'the cases of the store did not all run'
 }
+
+# The native harness ends each turn of lane-state's session with `save` or `release`, and a turn the
+# model provider refused with `release <class>`. The class is the one the schedule gives the same
+# failure, from the same words; only the class leaves the harness.
+words='credit balance is too low|spend limit|spending limit'
+grep -Fq "{\"credit-or-spend-limit\", regexp.MustCompile(\`(?i)${words}\`)}," "${root}/scripts/kagent-harness/lane/executor.go" ||
+  fail "the native harness no longer knows a credit or spend limit by the schedule's words"
+grep -Fq "elif test(\"${words}\"; \"i\") then \"credit-or-spend-limit\"" \
+  "${root}/k8s/providers/hetzner/infrastructure/services/agent-schedules/kustomization.yaml" ||
+  fail 'the schedule no longer knows a credit or spend limit by the words the native harness uses'
+# lane-state takes exactly the classes of the harness's table, and no other name.
+harness_classes="$(grep -oE '^	\{"[a-z-]+", regexp\.MustCompile' "${root}/scripts/kagent-harness/lane/executor.go" |
+  cut -d'"' -f2 | paste -sd, -)"
+state_classes="$(sed -nE 's/^var refusalClasses = \[\]string\{(.*)\}$/\1/p' \
+  "${root}/scripts/kagent-harness/cmd/lane-state/session.go" | tr -d ' "')"
+[[ -n "${harness_classes}" && "${harness_classes}" == "${state_classes}" ]] ||
+  fail "lane-state takes the classes '${state_classes}', the harness names '${harness_classes}'"
+# lane-state against the role store's own pinned image, minus the credential the egress gateway adds.
+store_image="$(yq '.spec.template.spec.containers[] | select(.name == "webdav") | .image' \
+  "${root}/k8s/bases/infrastructure/lane-store/deployment-lane-store.yaml")"
+[[ "${store_image}" =~ ^docker\.io/rclone/rclone:[^@]+@sha256:[0-9a-f]{64}$ ]] ||
+  fail "the role store does not run a digest-pinned rclone: ${store_image}"
+(cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-harness/cmd/lane-state)
+mkdir -p "${work}/memory"
+store="claude-api-memory-$$-${RANDOM}"
+docker run -d --name "${store}" --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL \
+  --security-opt no-new-privileges --mount "type=bind,src=${work}/memory,dst=/data" -p 127.0.0.1::8080 \
+  "${store_image}" serve webdav /data --addr=:8080 >/dev/null
+memory_url=''
+for attempt in $(seq 1 30); do
+  address="$(docker port "${store}" 8080/tcp 2>/dev/null | head -n 1 || true)"
+  if [[ -n "${address}" ]] &&
+    [[ "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' -X OPTIONS "http://${address}/" 2>/dev/null || true)" == 200 ]]; then
+    memory_url="http://${address}"
+    break
+  fi
+  sleep 1
+done
+[[ -n "${memory_url}" ]] || fail "the role store did not answer after ${attempt} tries: $(docker logs "${store}" 2>&1 | tail -c 600)"
+# turn <command>: one turn of the API's Agentic Engineer, as the native harness runs it, ended with
+# <command>. Prints lane-state's acknowledgment; fails as lane-state does.
+turn() {
+  local output
+  output="$(OTEL_RESOURCE_ATTRIBUTES='gen_ai.main_agent.id=agentic-engineer%2Fagentic-engineer-claude-api' \
+    "${work}/lane-state" "${memory_url}" --session <<<"$1")" || return 1
+  sed 1d <<<"${output}"
+}
+# Each turn leaves its report in the role's store. Print the one report there, and remove it.
+run_report() {
+  local reports=("${work}"/memory/runs/*/report-*.md)
+  [[ "${#reports[@]}" == 1 && -f "${reports[0]}" ]] || fail "want one run report in the role store, found: ${reports[*]}"
+  cat "${reports[0]}"
+  rm -rf "${work}/memory/runs"
+}
+native_reported() {
+  grep -Fxq -- '- Agent: agentic-engineer/agentic-engineer-claude-api' <<<"$1" &&
+    grep -Fxq -- '- Harness: kagent-native' <<<"$1" && grep -Fxq -- '- Transcript: none' <<<"$1"
+}
+completion_reported() { native_reported "$1" && grep -Fxq -- '- Outcome: completed' <<<"$1" && ! grep -q '^- Refusal:' <<<"$1"; }
+refusal_reported() {
+  native_reported "$1" && grep -Fxq -- '- Outcome: failed' <<<"$1" &&
+    [[ "$(grep '^- Refusal:' <<<"$1")" == '- Refusal: credit-or-spend-limit' ]]
+}
+[[ "$(turn save)" == saved ]] || fail 'a completed native turn was not saved'
+completed_report="$(run_report)"
+completion_reported "${completed_report}" || fail "the completed native turn's report names a refusal, or no completion: ${completed_report}"
+[[ "$(turn 'release credit-or-spend-limit')" == released ]] || fail 'a refused native turn was not released'
+refused_report="$(run_report)"
+refusal_reported "${refused_report}" || fail "the refused native turn's report does not say why: ${refused_report}"
+# A release that names more than a class is refused, and its words are kept nowhere.
+refusal_text='Your credit balance is too low to access the Anthropic API.'
+if turn "release ${refusal_text}" >/dev/null; then fail "lane-state took a release that names the provider's words"; fi
+worded_report="$(run_report)"
+grep -Fxq -- '- Outcome: failed' <<<"${worded_report}" || fail "the worded release's report does not say the turn failed: ${worded_report}"
+! grep -Eq 'Refusal|credit balance|Anthropic' <<<"${worded_report}" || fail "the worded release's report keeps its words: ${worded_report}"
+# Mutation controls: each check must reject a report that says the wrong thing.
+without_line="$(grep -Fvx -- '- Refusal: credit-or-spend-limit' <<<"${refused_report}" || true)"
+for mutant in "${without_line}" "${refused_report//credit-or-spend-limit/unclassified}" \
+  "${refused_report}"$'\n'"- Refusal: ${refusal_text}" "${refused_report//kagent-native/claude-code}"; do
+  if refusal_reported "${mutant}"; then fail 'test control: the refusal check accepts a report that does not say why'; fi
+done
+if completion_reported "${completed_report}"$'\n- Refusal: credit-or-spend-limit'; then
+  fail 'test control: the completion check accepts a completed turn that names a refusal'
+fi
+
 completed=1
 printf 'PASS: Claude lane\n'

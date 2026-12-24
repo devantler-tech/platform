@@ -1,11 +1,11 @@
 # Lets the tenant's Flux identity apply DNSEndpoints in its own namespace: its
-# mail records at simply.com, which no HTTPRoute can express. This tenant alone
-# runs its own external-dns, so this is a tenant grant rather than a
-# `tenant-edit` piece every tenant would get.
+# mail, calendar and contacts records at simply.com, which no HTTPRoute can
+# express. This tenant alone runs its own external-dns, so this is a tenant
+# grant rather than a `tenant-edit` piece every tenant would get.
 #
 # RBAC cannot limit which names or targets a DNSEndpoint claims. The
 # `restrict-explicit-dns-records` ValidatingPolicy admits only the reviewed
-# records, in this namespace, under one name.
+# records, in this namespace, under the approved names.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

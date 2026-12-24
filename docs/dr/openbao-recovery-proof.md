@@ -23,6 +23,11 @@ allows a completed backup to cover records created after the one-time copy's
 snapshot. Every selected canonical record must still survive the actual restore;
 a recent snapshot that lacks a copied record is not recovery evidence.
 
+After a successful restore, the workflow reports the retained snapshot count and
+the oldest backup time in UTC. The backup time comes from the UTC timestamp
+written when the snapshot was taken. Uploading an old snapshot again does not
+change its age for this inventory.
+
 The verifier starts the pinned server release in a fresh, network-disabled
 container. The container runs as the non-root runner user, with a read-only root
 filesystem, no capabilities, no privilege escalation and bounded memory-backed
@@ -66,23 +71,14 @@ main-only workflow must obtain the fixed inputs, enforce private RAM custody and
 freshness, bind the running server version, and record the final production proof
 before operational custody changes proceed.
 
-The separate `Copy Email Credential Custody` workflow repeats this complete
-independent recovery before copying any existing Email credential. It accepts
-only a confirmed first-attempt dispatch from reviewed main and uses private
-memory for the recovered credentials. The copy helper conditionally creates
-only the three fixed infrastructure records, compares complete source and
-destination values, rereads the sources, and refuses conflicts or incomplete
-totals. It never deletes the legacy records or switches consumers. The existing
-`Verify Email Credential Custody` workflow remains a read-only plan. Storage-key
-generation, consumer switching and encrypted-volume activation are separate
-operations after their own recovery coverage is verified.
+The `Verify Email Credential Custody` workflow compares the retained and
+canonical records in read-only mode. Storage-key generation and
+encrypted-volume activation have separate recovery checks.
 
-Production explicitly uses retained credential custody: its overlay removes
-the three Email PushSecrets while retaining the durable ExternalSecret readers.
-Regenerated local caches therefore cannot create a missing canonical record
-after an older backup is restored. Restore OpenBao first, then run the guarded
-legacy custody copy when the restored backup predates the move. A conflicting
-canonical value remains a refusal; do not delete history to make copying pass.
+The production overlay keeps the durable ExternalSecret readers. Restore OpenBao
+from a supported snapshot that contains all three canonical Email records.
+Verify those records through the independent recovery workflow before restoring
+the serving workload. Regenerated caches are for fresh bootstrap only.
 
 The fresh-install administration base still generates and seeds all three
 accounts automatically with `IfNotExists` and retained remote history. Use that

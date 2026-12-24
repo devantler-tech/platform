@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -75,52 +76,36 @@ func signedRead(ctx context.Context, client *http.Client, t target, path string,
 }
 
 // downloadSnapshot admits a complete bounded listing and one immutable fresh object.
-func downloadSnapshot(ctx context.Context, client *http.Client, t target, start, end time.Time) ([]byte, error) {
+func downloadSnapshot(ctx context.Context, client *http.Client, t target, start, end time.Time) ([]byte, snapshotInventory, error) {
 	b, _, err := signedRead(ctx, client, t, "/"+t.Bucket, url.Values{"list-type": {"2"}, "prefix": {snapshotPrefix}, "max-keys": {"256"}}, "", 1<<20)
 	if err != nil {
-		return nil, errEvidence
+		return nil, snapshotInventory{}, errEvidence
 	}
 	var listing struct {
 		XMLName                             xml.Name
 		Name, Prefix, NextContinuationToken string
 		KeyCount, MaxKeys                   *int
 		IsTruncated                         *bool
-		Contents                            []struct {
-			Key, ETag    string
-			Size         int64
-			LastModified time.Time
-		}
+		Contents                            []snapshotObject
 	}
 	decoder := xml.NewDecoder(bytes.NewReader(b))
 	if decoder.Decode(&listing) != nil {
-		return nil, errEvidence
+		return nil, snapshotInventory{}, errEvidence
 	}
-	if !errors.Is(decoder.Decode(new(any)), io.EOF) || listing.XMLName.Local != "ListBucketResult" || (listing.XMLName.Space != "" && listing.XMLName.Space != "http://s3.amazonaws.com/doc/2006-03-01/") || listing.Name != t.Bucket || listing.Prefix != snapshotPrefix || listing.IsTruncated == nil || *listing.IsTruncated || listing.NextContinuationToken != "" || listing.KeyCount == nil || *listing.KeyCount != len(listing.Contents) || listing.MaxKeys == nil || *listing.MaxKeys != 256 || len(listing.Contents) == 0 || len(listing.Contents) > 256 {
-		return nil, errEvidence
+	if !errors.Is(decoder.Decode(new(any)), io.EOF) || listing.XMLName.Local != "ListBucketResult" || (listing.XMLName.Space != "" && listing.XMLName.Space != "http://s3.amazonaws.com/doc/2006-03-01/") || listing.Name != t.Bucket || listing.Prefix != snapshotPrefix || listing.IsTruncated == nil || *listing.IsTruncated || listing.NextContinuationToken != "" || listing.KeyCount == nil || *listing.KeyCount != len(listing.Contents) || listing.MaxKeys == nil || *listing.MaxKeys != 256 {
+		return nil, snapshotInventory{}, errEvidence
 	}
-	etags := map[string]string{}
-	var objects bytes.Buffer
-	encoder := json.NewEncoder(&objects)
-	for _, item := range listing.Contents {
-		if !strings.HasPrefix(item.Key, snapshotPrefix) || !regexp.MustCompile(`^"[a-fA-F0-9]{32}(?:-[1-9][0-9]{0,5})?"$`).MatchString(item.ETag) {
-			return nil, errEvidence
-		}
-		key := strings.TrimPrefix(item.Key, snapshotPrefix)
-		if err := encoder.Encode(snapshotObject{Status: "success", Type: "file", Key: key, Size: item.Size, LastModified: item.LastModified}); err != nil {
-			return nil, errEvidence
-		}
-		etags[key] = item.ETag
-	}
-	selected, err := selectSnapshot(&objects, true, start, end)
+	inventory, err := selectSnapshot(listing.Contents, start, end, time.Now().UTC())
 	if err != nil {
-		return nil, errEvidence
+		return nil, snapshotInventory{}, errEvidence
 	}
-	b, headers, err := signedRead(ctx, client, t, "/"+t.Bucket+"/"+snapshotPrefix+selected.Key, nil, etags[selected.Key], selected.Size)
+	selected := inventory.newest
+	b, headers, err := signedRead(ctx, client, t, "/"+t.Bucket+"/"+selected.Key, nil, selected.ETag, selected.Size)
 	modified, stampErr := http.ParseTime(headers.Get("Last-Modified"))
-	if err != nil || stampErr != nil || int64(len(b)) != selected.Size || headers.Get("ETag") != etags[selected.Key] || !modified.Equal(selected.LastModified.Truncate(time.Second)) {
-		return nil, errEvidence
+	if err != nil || stampErr != nil || int64(len(b)) != selected.Size || headers.Get("ETag") != selected.ETag || !modified.Equal(selected.LastModified.Truncate(time.Second)) {
+		return nil, snapshotInventory{}, errEvidence
 	}
-	return b, nil
+	return b, inventory, nil
 }
 
 func allowedRecoveryObject(kind, namespace, name string) bool {
@@ -257,7 +242,7 @@ func collectRecoveryInputs(dir string) (result error) {
 		return errEvidence
 	}
 	stage = "snapshot-download"
-	snapshot, err := downloadSnapshot(ctx, recoveryHTTP(), snapshots, start, end)
+	snapshot, inventory, err := downloadSnapshot(ctx, recoveryHTTP(), snapshots, start, end)
 	if err != nil {
 		return errEvidence
 	}
@@ -267,5 +252,6 @@ func collectRecoveryInputs(dir string) (result error) {
 			return errEvidence
 		}
 	}
+	fmt.Fprintf(os.Stderr, "OPENBAO_SNAPSHOT_INVENTORY=PASS count=%d oldest=%s\n", inventory.count, inventory.oldest.Format(time.RFC3339))
 	return nil
 }

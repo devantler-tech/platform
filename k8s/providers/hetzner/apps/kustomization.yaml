@@ -11,11 +11,16 @@ resources:
   - customer-identity/
   # Actual Budget on Longhorn V2 (#5809).
   - actual-budget/persistent-volume-claim-data-v2.yaml
+  - actual-budget/oidc/
   # OpenBao configuration as Crossplane managed resources (platform#7304),
   # reconciled by upbound-provider-vault, whose CRDs the infrastructure layer
   # installs. Prod-only, like the provider.
   - openbao/
-  - agent-schedules/
+  # Stage the sign-in proxy's rotating cookie key once External Secrets is ready.
+  - oauth2-proxy/
+  # The `devantler` PAT behind the Agents' opt-in upstream GitHub route; its
+  # OpenBao role and policy are in openbao/ above.
+  - agent-github-upstream/
 components:
   - ../../../bases/components/annotations-transformers
   # Platform-wide HelmRelease drift detection (mode: enabled) — see

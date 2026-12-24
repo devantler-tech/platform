@@ -191,7 +191,7 @@ spec:
       # authored here. Observed live range is 261–436Mi/node; request ≈
       # typical usage, limit covers scan-time spikes with headroom (the
       # kubescape LimitRange default limit is only 512Mi — too tight for scan
-      # bursts). CPU request is the VPA floor; VPA still right-sizes CPU.
+      # bursts). CPU request is a starting point; VPA still right-sizes CPU.
       resources:
         requests:
           cpu: 50m
@@ -204,14 +204,19 @@ spec:
       # 50m and therefore the limit to 120m. Coroot measured the scanner pinned
       # at that ceiling for long stretches, with >2 seconds/second CPU delay and
       # sustained CFS throttling. Preserve VPA request ownership but widen the
-      # authored ratio to 8:1: the 50m floor yields a 400m effective limit while
+      # authored ratio to 16:1: a 50m request yields an 800m effective limit while
       # idle CPU still reserves only the right-sized request. CPU is compressible
       # and namespace quota covers requests rather than limits.
       resources:
         requests:
           cpu: 250m
         limits:
-          cpu: "2"
+          cpu: "4"
+    operator:
+      # VPA scales the limit with the request, so a wide ratio leaves room for bursts.
+      resources:
+        limits:
+          cpu: 600m
     # Force the scheduled posture scan to run LOCAL-ONLY. REQUIRED — this is the
     # only thing keeping the scan off the cloud-submit path now that
     # capabilities.kubescapeOffline is disabled (see the note there). The chart
@@ -281,10 +286,10 @@ spec:
         # timeout, one maintenance worker, autocommitted derived writes, and a
         # short atomic source-row finalization transaction. Executable failpoints
         # prove partial passes remain pending and replay to convergence. It also
-        # removes the scan record of a deleted non-workload object, only after
-        # the API server answered that the object does not exist (#3697); the
-        # read access for that lookup is the storage scan-record cleanup role. The
-        # main-only publisher attaches SBOM/provenance and signs the digest
+        # removes stale scan records after the API server confirms that the
+        # object or its namespace is absent (#3697, #7541). The storage
+        # scan-record cleanup role grants read access for those checks. The
+        # main-only publisher attaches SBOM and provenance and signs the digest
         # before this pin may advance.
         # Revision 10 reads both native flattened metadata and the versioned
         # metadata wrapper before conditionally reconciling an intact,
@@ -295,7 +300,7 @@ spec:
         # storage codec and updates the executable dependencies. Its immutable
         # publication and both shipped executables were verified under #5553.
         repository: ghcr.io/devantler-tech/platform-kubescape-storage
-        tag: "v0.0.297-sqlite-contention.11-ee02c6f9678b9332aed7af2bcc8c7a6686eb3552@sha256:cf539713a84613e00cd3cf9fa4c8c4f68eeb0719299fbb6ac91bca1d215e005b"
+        tag: "v0.0.297-sqlite-contention.11-9e12e2cb464463da549b3af7eabe44c2248fe08f@sha256:9ba493e6a80cfb8eb1cad7cbee210e8b843eb46d761fa1ee3d87141a966dd81d"
         pullPolicy: IfNotPresent
     # Hetzner CSI provisions a minimum 10Gi volume; match the PVC request
     # to avoid Helm upgrade failures from PVC shrink rejection.
@@ -304,8 +309,8 @@ spec:
         backingStorage: 10Gi
     # Keep the idle reservation small while allowing vulnerability scans to
     # burst. VPA scales limits with requests: the former 10:1 CPU ratio squeezed
-    # scans against their limit despite spare node capacity. A 20:1 ratio gives
-    # one core at the 50m floor without raising the idle request (#4389).
+    # scans against their limit despite spare node capacity. A 40:1 ratio gives
+    # one core at a 25m request without raising the idle request (#4389).
     kubevuln:
       image:
         # Chart 1.42.0 defaults kubevuln to v0.3.578, which embeds dependency
@@ -327,7 +332,7 @@ spec:
           cpu: 50m
           memory: 256Mi
         limits:
-          cpu: "1"
+          cpu: "2"
           memory: 1Gi
   # Drop all capabilities and pin a CONTAINER-level seccompProfile on the four
   # kubescape-operator Deployments. Post-rendered rather than set through

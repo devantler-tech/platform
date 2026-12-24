@@ -9,7 +9,7 @@ name: Publish Longhorn V2-only Runtime
       - .github/scripts/setup-supply-chain-tools.sh
       - scripts/build-longhorn-v2-only.sh
       - k8s/providers/hetzner/infrastructure/controllers/longhorn/ManagerV2Only.Dockerfile
-      - k8s/providers/hetzner/infrastructure/controllers/longhorn/longhorn-*-v1.13.0-v2-only.patch
+      - k8s/providers/hetzner/infrastructure/controllers/longhorn/longhorn-*-v1.13.1-v2-only.patch
   push:
     branches: [main]
     paths:
@@ -17,7 +17,7 @@ name: Publish Longhorn V2-only Runtime
       - .github/scripts/setup-supply-chain-tools.sh
       - scripts/build-longhorn-v2-only.sh
       - k8s/providers/hetzner/infrastructure/controllers/longhorn/ManagerV2Only.Dockerfile
-      - k8s/providers/hetzner/infrastructure/controllers/longhorn/longhorn-*-v1.13.0-v2-only.patch
+      - k8s/providers/hetzner/infrastructure/controllers/longhorn/longhorn-*-v1.13.1-v2-only.patch
   workflow_dispatch: {}
 
 permissions: {}
@@ -58,7 +58,7 @@ jobs:
           set -euo pipefail
           native_dir="$(mktemp -d)"
           archive="helm-${HELM_VERSION}-linux-amd64.tar.gz"
-          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$native_dir/$archive" "https://get.helm.sh/$archive"
+          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$native_dir/$archive" "https://get.helm.sh/${archive}"
           printf '%s  %s\n' "$HELM_SHA256" "$native_dir/$archive" | sha256sum --check -
           tar -xzf "$native_dir/$archive" -C "$native_dir" linux-amd64/helm
           printf '%s\n' "$native_dir/linux-amd64" >> "$GITHUB_PATH"
@@ -117,7 +117,7 @@ jobs:
           set -euo pipefail
           native_dir="$(mktemp -d)"
           archive="helm-${HELM_VERSION}-linux-amd64.tar.gz"
-          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$native_dir/$archive" "https://get.helm.sh/$archive"
+          curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 --output "$native_dir/$archive" "https://get.helm.sh/${archive}"
           printf '%s  %s\n' "$HELM_SHA256" "$native_dir/$archive" | sha256sum --check -
           tar -xzf "$native_dir/$archive" -C "$native_dir" linux-amd64/helm
           printf '%s\n' "$native_dir/linux-amd64" >> "$GITHUB_PATH"
@@ -126,16 +126,16 @@ jobs:
           set -euo pipefail
           cd "${RUNNER_TEMP}/longhorn-v2-only"
           [[ "${GITHUB_RUN_NUMBER}" =~ ^[1-9][0-9]{0,11}$ ]]
-          chart="chart/longhorn-1.13.0-platform.${GITHUB_RUN_NUMBER}.tgz"
+          chart="chart/longhorn-1.13.1-platform.${GITHUB_RUN_NUMBER}.tgz"
           [[ "$(wc -l < SHA256SUMS)" -eq 2 && -f manager/longhorn-manager && -f "$chart" ]]
           cmp SHA256SUMS <(sha256sum manager/longhorn-manager "$chart")
           docker build --platform linux/amd64 \
             --file "${GITHUB_WORKSPACE}/k8s/providers/hetzner/infrastructure/controllers/longhorn/ManagerV2Only.Dockerfile" \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-            --tag "${IMAGE}:v1.13.0-platform.${GITHUB_RUN_NUMBER}" manager
+            --tag "${IMAGE}:v1.13.1-platform.${GITHUB_RUN_NUMBER}" manager
           docker run --rm --network none --read-only --cap-drop ALL \
-            --entrypoint /usr/local/sbin/longhorn-manager "${IMAGE}:v1.13.0-platform.${GITHUB_RUN_NUMBER}" daemon --help |
+            --entrypoint /usr/local/sbin/longhorn-manager "${IMAGE}:v1.13.1-platform.${GITHUB_RUN_NUMBER}" daemon --help |
             grep -F -- '--data-engine-mode'
       - name: Install verified signing and inventory tools
         run: bash .github/scripts/setup-supply-chain-tools.sh
@@ -146,7 +146,7 @@ jobs:
           set -euo pipefail
           ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
           output="${RUNNER_TEMP}/longhorn-v2-only"
-          release="1.13.0-platform.${GITHUB_RUN_NUMBER}"
+          release="1.13.1-platform.${GITHUB_RUN_NUMBER}"
           chart="$output/chart/longhorn-$release.tgz"
           image_tag="${IMAGE}:v$release"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin

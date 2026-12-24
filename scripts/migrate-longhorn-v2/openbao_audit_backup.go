@@ -61,13 +61,8 @@ func runOpenBaoAuditBackup(ctx context.Context, c client, run, source string, re
 	if err != nil || receipt != req.Confirmation {
 		return errOpenBaoAuditArchive
 	}
-	location, err := c.get(ctx, "backupstoragelocations.velero.io", "velero", "default", false)
-	if err != nil || !recoveredNativeObject(location, "velero.io/v1", "BackupStorageLocation", "velero") ||
-		text(location, "status", "phase") != "Available" {
-		return errOpenBaoAuditArchive
-	}
-	generation, ok := nativeObservationUint(value(location, "metadata", "generation"))
-	if !ok || generation == 0 {
+	location, locationSpec, err := c.readOpenBaoAuditBackupLocation(ctx)
+	if err != nil {
 		return errOpenBaoAuditArchive
 	}
 	backup, policy := openBaoAuditBackupAssets(req.Member, run)
@@ -80,6 +75,10 @@ func runOpenBaoAuditBackup(ctx context.Context, c client, run, source string, re
 	}
 	toArchive, err := c.readOpenBaoAuditBackupSource(ctx, req.Member)
 	if err != nil || toArchive != current {
+		return errOpenBaoAuditArchive
+	}
+	beforeBackup, beforeSpec, err := c.readOpenBaoAuditBackupLocation(ctx)
+	if err != nil || beforeBackup != location || beforeSpec != locationSpec {
 		return errOpenBaoAuditArchive
 	}
 	applied, err := c.create(ctx, source, backup)
@@ -97,10 +96,8 @@ func runOpenBaoAuditBackup(ctx context.Context, c client, run, source string, re
 	if err != nil || benchmarkIdentity(present) != benchmarkIdentity(created) || !openBaoAuditPolicyMatches(present, policy) {
 		return errOpenBaoAuditArchive
 	}
-	boundLocation, err := c.get(ctx, "backupstoragelocations.velero.io", "velero", "default", false)
-	finalGeneration, ok := nativeObservationUint(value(boundLocation, "metadata", "generation"))
-	if err != nil || benchmarkIdentity(boundLocation) != benchmarkIdentity(location) || !ok || finalGeneration != generation ||
-		text(boundLocation, "status", "phase") != "Available" || sourceCurrent(ctx, c.run, source) != nil {
+	boundLocation, boundSpec, err := c.readOpenBaoAuditBackupLocation(ctx)
+	if err != nil || boundLocation != location || boundSpec != locationSpec || sourceCurrent(ctx, c.run, source) != nil {
 		return errOpenBaoAuditArchive
 	}
 	fmt.Println("OPENBAO_AUDIT_BACKUP=VERIFIED transfers=1 parent=COMPLETED source=UNCHANGED replay=PENDING")

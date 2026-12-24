@@ -1,0 +1,25 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: NetworkListener
+  name: network-listener-smtp-inbound
+  namespace: private-mail
+spec:
+  forProvider:
+    match:
+      name: smtp-inbound
+    object: NetworkListener
+    value:
+      bind:
+        0.0.0.0:1025: true
+      implicitTls: false
+      overrideProxyTrustedNetworks:
+        10.0.1.250: true
+      protocol: smtp
+      useTls: true
+  managementPolicies:
+    - Observe

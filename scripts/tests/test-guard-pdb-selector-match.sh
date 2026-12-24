@@ -17,20 +17,11 @@
 
 set -uo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/tests/lib/guard-assertions.shlib
+source "$(dirname "${BASH_SOURCE[0]}")/lib/guard-assertions.shlib" || exit 1
+repo_root="$(helm_guard_fixture_root)" || exit 1
 guard="$repo_root/scripts/guard-pdb-selector-match.sh"
-scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
-
-for tool in git jq kubectl yq; do
-  command -v "$tool" >/dev/null 2>&1 || {
-    printf 'FAIL: %s is required\n' "$tool" >&2
-    exit 1
-  }
-done
-
-failures=0
-assertions=0
+initialize_helm_guard_fixture
 
 if [ -z "${CONTROLLER_HELM:-}" ]; then
   CONTROLLER_HELM="$scratch/controller-helm"
@@ -41,37 +32,7 @@ fi
 # records each pull. Every other subcommand runs the real renderer.
 mkdir -p "$scratch/bin" "$scratch/charts"
 export HELM_SHIM_REAL="$CONTROLLER_HELM" HELM_SHIM_CHARTS="$scratch/charts" HELM_SHIM_LOG="$scratch/pulls.log"
-cat >"$scratch/bin/controller-helm" <<'EOF'
-#!/usr/bin/env bash
-if [ "${1:-}" = pull ]; then
-  shift
-  ref='' repo='' version='' destination=''
-  while [ "$#" -gt 0 ]; do
-    case $1 in
-      --destination) destination="$2"; shift 2 ;;
-      --version) version="$2"; shift 2 ;;
-      --repo) repo="$2"; shift 2 ;;
-      -*) shift ;;
-      *) ref="$1"; shift ;;
-    esac
-  done
-  printf '%s|%s|%s\n' "$ref" "$repo" "$version" >>"$HELM_SHIM_LOG"
-  # A registry that is briefly unreachable: the first HELM_SHIM_FAIL_FIRST pulls of a run fail.
-  if [ "$(grep -c . "$HELM_SHIM_LOG")" -le "${HELM_SHIM_FAIL_FIRST:-0}" ]; then
-    printf 'Error: connection reset by peer\n' >&2
-    exit 1
-  fi
-  name="${ref##*/}"
-  name="${name%%@*}"
-  [ -d "$HELM_SHIM_CHARTS/$name" ] || { printf 'Error: chart "%s" not found\n' "$name" >&2; exit 1; }
-  if [ -n "$version" ]; then
-    exec "$HELM_SHIM_REAL" package "$HELM_SHIM_CHARTS/$name" --version "$version" --destination "$destination"
-  fi
-  exec "$HELM_SHIM_REAL" package "$HELM_SHIM_CHARTS/$name" --destination "$destination"
-fi
-exec "$HELM_SHIM_REAL" "$@"
-EOF
-chmod +x "$scratch/bin/controller-helm"
+cp "$repo_root/scripts/tests/lib/helm-fixture.sh" "$scratch/bin/controller-helm"
 
 chart="$scratch/charts/web"
 mkdir -p "$chart/templates"
@@ -188,36 +149,6 @@ run_guard() { # <tree> [exceptions-file] [guard-args...]
   else
     GUARD_RC=$?
   fi
-}
-
-ok() { printf '  ok   %s\n' "$1"; }
-bad() {
-  printf '  FAIL %s\n' "$1"
-  printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
-  failures=$((failures + 1))
-}
-
-assert_rc() { # <label> <expected-rc>
-  assertions=$((assertions + 1))
-  if [ "$2" = "$GUARD_RC" ]; then ok "$1 (exit $GUARD_RC)"; else bad "$1: expected exit $2, got $GUARD_RC"; fi
-}
-
-assert_contains() { # <label> <needle>
-  assertions=$((assertions + 1))
-  # A here-string, not a pipe: under pipefail an early `grep -q` match SIGPIPEs the writer.
-  if grep -qF -- "$2" <<<"$GUARD_OUT"; then ok "$1"; else bad "$1: output did not contain '$2'"; fi
-}
-
-assert_not_contains() { # <label> <needle>
-  assertions=$((assertions + 1))
-  if grep -qF -- "$2" <<<"$GUARD_OUT"; then bad "$1: output contained '$2'"; else ok "$1"; fi
-}
-
-assert_pulls() { # <label> <expected-count>
-  assertions=$((assertions + 1))
-  local count
-  count="$(grep -c . "$HELM_SHIM_LOG")"
-  if [ "$count" = "$2" ]; then ok "$1 ($count pull(s))"; else bad "$1: expected $2 chart pull(s), got $count: $(tr '\n' ' ' <"$HELM_SHIM_LOG")"; fi
 }
 
 tree_count=0
@@ -354,15 +285,15 @@ EOF
 }
 keeper_selector='{matchLabels: {app.kubernetes.io/managed-by: coroot-operator, app.kubernetes.io/part-of: coroot, app.kubernetes.io/component: clickhouse-keeper}}'
 new_tree
-coroot_producer 0.10.8 '{}'
+coroot_producer 0.11.0 '{}'
 pdb observability coroot-clickhouse-keeper "$keeper_selector"
 run_guard "$TREE"
 assert_rc 'a Keeper budget matches the pinned operator output' 0
-assert_contains 'names the actual owner and StatefulSet' 'selects StatefulSet coroot-clickhouse-keeper (Coroot operator 0.10.8)'
+assert_contains 'names the actual owner and StatefulSet' 'selects StatefulSet coroot-clickhouse-keeper (Coroot operator 0.11.0)'
 assert_pulls 'the derived Keeper workload needs no chart pull' 0
 
 new_tree
-coroot_producer 0.10.8 '{}'
+coroot_producer 0.11.0 '{}'
 pdb observability coroot-clickhouse-keeper '{matchLabels: {app.kubernetes.io/managed-by: coroot-operator, app.kubernetes.io/part-of: coroot, app.kubernetes.io/component: keeper}}'
 run_guard "$TREE"
 assert_rc 'a wrong Keeper label does not match the derived workload' 1
@@ -374,7 +305,7 @@ run_guard "$TREE"
 assert_rc 'an unreviewed operator version does not derive Keeper' 1
 
 new_tree
-coroot_producer 0.10.8 '{externalClickhouse: {host: "example.invalid"}}'
+coroot_producer 0.11.0 '{externalClickhouse: {host: "example.invalid"}}'
 pdb observability coroot-clickhouse-keeper "$keeper_selector"
 run_guard "$TREE"
 assert_rc 'external ClickHouse does not create the internal Keeper' 1

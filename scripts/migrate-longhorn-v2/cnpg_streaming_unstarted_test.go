@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -11,9 +13,9 @@ import (
 func TestUnstartedStreamingCleanupBindsOnlyPreCopyJournal(t *testing.T) {
 	const ns = "ate-system"
 	const run = "1234"
+	const journalUID = "d827f800-8471-40c6-815a-7e59617ee620"
 	source := strings.Repeat("a", 40)
-	prior := cnpgUnstartedConfirmation{database: "substrate-db", run: run, source: source,
-		uid: "d827f800-8471-40c6-815a-7e59617ee620"}
+	prior := cnpgUnstartedConfirmation{database: "substrate-db", run: run, source: source}
 	const prefix = "lh-cnpg-stream-" + run
 	for _, test := range []struct {
 		name string
@@ -59,11 +61,29 @@ func TestUnstartedStreamingCleanupBindsOnlyPreCopyJournal(t *testing.T) {
 				t.Fatal(err)
 			}
 			cm := object{"apiVersion": "v1", "kind": "ConfigMap",
-				"metadata": object{"name": "lh-cnpg-stream-substrate-db", "namespace": "longhorn-system", "uid": prior.uid, "resourceVersion": "17",
+				"metadata": object{"name": "lh-cnpg-stream-substrate-db", "namespace": "longhorn-system", "uid": journalUID, "resourceVersion": "17",
 					"annotations": object{cnpgStreamingRecoveryOwner: run + ":" + source}},
 				"data": object{"record": string(data)}}
-			if _, err := bindCNPGUnstartedRecovery(cm, prior); (err == nil) != test.want {
+			confirmation := prior
+			confirmation.journalDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(journalUID+"\n"+string(data))))
+			if _, err := bindCNPGUnstartedRecovery(cm, confirmation); (err == nil) != test.want {
 				t.Fatalf("journal admission = %v, want accepted %t", err, test.want)
+			}
+			if test.want {
+				record.Node = "prod-worker-2"
+				changed, err := json.Marshal(record)
+				if err != nil {
+					t.Fatal(err)
+				}
+				valueObject(cm, "data")["record"] = string(changed)
+				if _, err := bindCNPGUnstartedRecovery(cm, confirmation); err == nil {
+					t.Fatal("accepted valid journal contents other than the confirmed checkpoint")
+				}
+				valueObject(cm, "data")["record"] = string(data)
+				valueObject(cm, "metadata")["uid"] = "925229c5-f78a-4cf3-9e45-c219d51bb26a"
+				if _, err := bindCNPGUnstartedRecovery(cm, confirmation); err == nil {
+					t.Fatal("accepted a replacement journal with identical contents")
+				}
 			}
 		})
 	}
@@ -113,6 +133,86 @@ func TestUnstartedStreamingCleanupRefusesAnyStorageConsumer(t *testing.T) {
 			}}
 			if err := journal.verifyUnstartedStorage(t.Context()); (err != nil) != (test.resource != "") {
 				t.Fatalf("storage verification returned %v", err)
+			}
+		})
+	}
+}
+
+func TestUnstartedStreamingCleanupReconstructsTheRecordedFence(t *testing.T) {
+	const actor = "workflow-admin"
+	const policyUID = "1ff427ab-4e79-41ca-9661-fcd1366ed376"
+	const bindingUID = "dafcee64-1efa-4ee7-81dc-f12d4551c95d"
+	for _, test := range []struct {
+		name        string
+		changeFence bool
+		changeImage bool
+		want        bool
+	}{
+		{name: "standby has replayed further", want: true},
+		{name: "the original policy was edited", changeFence: true},
+		{name: "the live standby image changed", changeImage: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			original := cnpgStreamingRecoverySourceFixture(t)
+			original.State.ReplayLSN = "2/100"
+			record := cnpgStreamingRecoveryRecord{
+				Run: "1234", Source: strings.Repeat("a", 40), Node: "prod-worker-1",
+				Database: original.Cluster.Name, Cluster: original.Cluster, Barrier: original.State,
+			}
+			assets, err := renderCNPGStreamingRecoveryAssets(original, record.Run, record.Source, record.Node)
+			if err != nil {
+				t.Fatal(err)
+			}
+			policy, err := cnpgStreamingRecoveryFence(record, assets, actor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := text(policy, "metadata", "name")
+			meta := valueObject(policy, "metadata")
+			meta["uid"], meta["resourceVersion"] = policyUID, "13"
+			binding := benchmarkDenyBinding(name, policyUID)
+			meta = valueObject(binding, "metadata")
+			meta["uid"], meta["resourceVersion"] = bindingUID, "14"
+			record.Resources = map[string]benchmarkResource{
+				"backup":            {Name: text(assets.BackupClaim, "metadata", "name"), Namespace: original.Cluster.Namespace, UID: original.Claim.UID},
+				"admission-policy":  benchmarkIdentity(policy),
+				"admission-binding": benchmarkIdentity(binding),
+			}
+			if test.changeFence {
+				valueObject(policy, "spec")["failurePolicy"] = "Ignore"
+			}
+			current := original
+			current.State.ReplayLSN = "2/200"
+			if test.changeImage {
+				current.Process.Image = strings.Replace(current.Process.Image, "@sha256:", "-different@sha256:", 1)
+			}
+			journal := cnpgStreamingRecoveryJournal{record: record, c: client{
+				context: "admin@prod",
+				run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+					if data != nil || program != "kubectl" || len(args) < 5 {
+						t.Fatalf("unexpected command: %s %v", program, args)
+					}
+					switch args[2] {
+					case "auth":
+						return json.Marshal(object{"status": object{"userInfo": object{"username": actor}}})
+					case "get":
+						switch args[3] {
+						case keeperPolicyKind:
+							return json.Marshal(policy)
+						case keeperBindingKind:
+							return json.Marshal(binding)
+						}
+						if slices.Contains(args, "--ignore-not-found") {
+							return nil, nil
+						}
+						return json.Marshal(object{"apiVersion": "v1", "kind": "List", "items": []object{}})
+					}
+					t.Fatalf("unexpected Kubernetes request: %v", args)
+					return nil, nil
+				},
+			}}
+			if err := journal.verifyUnstartedBackupFence(t.Context(), current); (err == nil) != test.want {
+				t.Fatalf("fence verification returned %v, want accepted %t", err, test.want)
 			}
 		})
 	}

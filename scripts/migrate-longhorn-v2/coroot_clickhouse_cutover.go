@@ -9,7 +9,7 @@ import (
 
 func runFirstCorootClickHouseCutover(ctx context.Context, c client, run, source string, ordinal int,
 	confirmation string, disks []cnpgRecoveryDiskBinding) (corootClickHouseCutoverRecord, error) {
-	record, err := readCorootClickHouseCutoverPlan(ctx, c, run, source, ordinal, confirmation)
+	record, err := readCorootClickHouseCutoverPlan(ctx, c, run, source, ordinal, confirmation, disks...)
 	if err != nil {
 		return record, err
 	}
@@ -17,6 +17,7 @@ func runFirstCorootClickHouseCutover(ctx context.Context, c client, run, source 
 	if err != nil {
 		return record, err
 	}
+	journal.disks = disks
 	return journal.execute(ctx, disks)
 }
 
@@ -26,6 +27,7 @@ func resumeCorootClickHouseCutover(ctx context.Context, c client, run string, in
 	if err != nil {
 		return journal.record, err
 	}
+	journal.disks = disks
 	if err := journal.refreshServingPeer(ctx); err != nil {
 		return journal.record, fmt.Errorf("requalify the serving ClickHouse peer: %w", err)
 	}
@@ -103,7 +105,7 @@ func (j *corootClickHouseCutoverJournal) nextCutoverStep(ctx context.Context, di
 	var asset string
 	switch j.record.Phase {
 	case "planned":
-		if err := j.verifyEvictableOriginal(ctx); err != nil {
+		if err := j.verifyEvictableOriginal(ctx, disks); err != nil {
 			return err
 		}
 		asset = "pod-policy-created"
@@ -121,9 +123,9 @@ func (j *corootClickHouseCutoverJournal) nextCutoverStep(ctx context.Context, di
 		next.Phase = "fences-verified"
 		return j.advance(ctx, next)
 	case "fences-verified", "eviction-requested":
-		return j.stopOriginal(ctx)
+		return j.stopOriginal(ctx, disks)
 	case "clean-shutdown":
-		if err := j.stopOriginal(ctx); err != nil {
+		if err := j.stopOriginal(ctx, disks); err != nil {
 			return err
 		}
 		asset = "copy-isolation-created"

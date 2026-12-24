@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"time"
 )
 
@@ -54,15 +53,22 @@ func reclaimOpenBaoAuditScratch(ctx context.Context, c client, plan openBaoAudit
 func reclaimFilesystemReplayScratch(ctx context.Context, c client, source, reclaim string, restored filesystemReplayStorage,
 	read func(context.Context, string) (object, object, error), refused error,
 ) error {
+	return reclaimFilesystemReplayScratchWithPermit(ctx, c, source, reclaim, restored, read, refused, nil)
+}
+
+type filesystemReplayWritePermit func(context.Context) (context.Context, context.CancelFunc, error)
+
+func reclaimFilesystemReplayScratchWithPermit(ctx context.Context, c client, source, reclaim string, restored filesystemReplayStorage,
+	read func(context.Context, string) (object, object, error), refused error, permit filesystemReplayWritePermit,
+) error {
 	pv, _, err := read(ctx, reclaim)
 	if err != nil || sourceCurrent(ctx, c.run, source) != nil {
 		return refused
 	}
 	if reclaim == "Retain" {
-		if err := c.patch(ctx, "persistentvolume", "", pv,
-			object{"op": "test", "path": "/spec/claimRef", "value": valueObject(pv, "spec", "claimRef")},
-			object{"op": "test", "path": "/spec/persistentVolumeReclaimPolicy", "value": "Retain"},
-			object{"op": "replace", "path": "/spec/persistentVolumeReclaimPolicy", "value": "Delete"}); err != nil {
+		if err := writeFilesystemReplayScratch(ctx, permit, func(ctx context.Context) error {
+			return patchFilesystemReplayReclaimPolicy(ctx, c, pv, "Retain", "Delete")
+		}); err != nil {
 			return err
 		}
 	}
@@ -78,7 +84,9 @@ func reclaimFilesystemReplayScratch(ctx context.Context, c client, source, recla
 		return err
 	}
 	path := "/api/v1/namespaces/" + restored.Claim.Namespace + "/persistentvolumeclaims/" + restored.Claim.Name
-	if err := c.deleteObserved(ctx, source, path, claim); err != nil {
+	if err := writeFilesystemReplayScratch(ctx, permit, func(ctx context.Context) error {
+		return c.deleteObserved(ctx, source, path, claim)
+	}); err != nil {
 		return err
 	}
 	resources := map[string]benchmarkResource{
@@ -87,10 +95,29 @@ func reclaimFilesystemReplayScratch(ctx context.Context, c client, source, recla
 	return waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
 		graph, err := readNativeRestoreStorageGraph(ctx, c)
 		if err != nil {
-			return errors.Join(errReadinessTerminal, err)
+			return err
 		}
 		return verifyNativeRestoreStorageAbsent(resources, graph)
 	})
+}
+
+func writeFilesystemReplayScratch(ctx context.Context, permit filesystemReplayWritePermit, write func(context.Context) error) error {
+	if permit == nil {
+		return write(ctx)
+	}
+	allowed, cancel, err := permit(ctx)
+	if err != nil {
+		return err
+	}
+	defer cancel()
+	return write(allowed)
+}
+
+func patchFilesystemReplayReclaimPolicy(ctx context.Context, c client, pv object, from, to string) error {
+	return c.patch(ctx, "persistentvolume", "", pv,
+		object{"op": "test", "path": "/spec/claimRef", "value": valueObject(pv, "spec", "claimRef")},
+		object{"op": "test", "path": "/spec/persistentVolumeReclaimPolicy", "value": from},
+		object{"op": "replace", "path": "/spec/persistentVolumeReclaimPolicy", "value": to})
 }
 
 func readOpenBaoAuditDetachedScratch(ctx context.Context, c client, plan openBaoAuditReplayPlan,

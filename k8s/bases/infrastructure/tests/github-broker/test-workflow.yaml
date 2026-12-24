@@ -20,11 +20,13 @@ spec:
             name: github-broker-smoke
             key: github-broker-smoke.sh
   container:
-    image: docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+    image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
     workingDir: /data
     env:
       - name: TESTED_REVISION
         value: "{{ config.revision }}"
+      - name: GITHUB_BROKER_SMOKE_POLICY_PATH
+        value: .github/chainguard/github-broker-smoke.sts.yaml
     securityContext:
       runAsNonRoot: true
       allowPrivilegeEscalation: false

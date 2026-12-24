@@ -157,7 +157,7 @@ grep -qF -- '-l k8s-app=kube-dns' "${case_dir}/calls" ||
   fail "fresh: pods must be selected by the Deployment's own selector"
 
 # 3. Every call is pinned to the prod context.
-if grep -v -- '^--context admin@prod ' "${case_dir}/calls" | grep -q .; then
+if grep -Eqv -- '^--context admin@prod |^$' "${case_dir}/calls"; then
   fail 'every kubectl call must pass --context admin@prod'
 fi
 
@@ -209,7 +209,7 @@ expect_no_restart only_pending
 
 # 13. Wiring: DR runs it after Flux settles, and a failure there can never skip the
 #     restores that follow — this is a posture fix, not a reason to strand a rebuild.
-awk '/name: ⏳ Wait for Flux to settle/ { settled = 1 }
+awk '/^[[:space:]]*run: bash scripts\/wait-for-dr-flux-ready\.sh[[:space:]]*$/ { settled = 1 }
   settled && /- name: 🧢 Cap the Talos-bootstrapped CoreDNS/ { in_step = 1; next }
   in_step && /- name:/ { in_step = 0 }
   in_step && /^[[:space:]]*continue-on-error: true[[:space:]]*$/ { tolerated = 1 }

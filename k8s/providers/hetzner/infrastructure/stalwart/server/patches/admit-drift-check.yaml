@@ -1,19 +1,5 @@
-# Open the management port to the drift check's pods only (#6802). A deny beats
-# every allow, so the deny for this port changes from every source to every
-# source except those pods. Without the deny, the node's own processes and any
-# namespace-wide policy could reach the port. The recovery and adapter listeners
-# stay denied from every source.
-- op: test
-  path: /spec/ingressDeny/0/fromEntities
-  value:
-    - all
-- op: test
-  path: /spec/ingressDeny/0/toPorts/0/ports/0
-  value:
-    port: "8080"
-    protocol: TCP
-- op: remove
-  path: /spec/ingressDeny/0/toPorts/0/ports/0
+# Only drift check pods and the settings provider's pods may reach the private
+# proxy. Native management and recovery ports deny all remote sources.
 # Everything that is not a pod.
 - op: add
   path: /spec/ingressDeny/-
@@ -29,18 +15,19 @@
       - unmanaged
     toPorts:
       - ports:
-          - port: "8080"
+          - port: "8082"
             protocol: TCP
 - op: add
   path: /spec/ingressDeny/-
   value:
     fromEndpoints:
-      # Every pod of every other namespace.
+      # Every pod of every namespace but this one and Crossplane's.
       - matchExpressions:
           - key: k8s:io.kubernetes.pod.namespace
             operator: NotIn
             values:
               - private-mail
+              - crossplane-system
       # Every pod of this namespace without the check's label.
       - matchLabels:
           k8s:io.kubernetes.pod.namespace: private-mail
@@ -49,9 +36,18 @@
             operator: NotIn
             values:
               - private-mail-drift-check
+      # Every pod of Crossplane's namespace but the settings provider's. The
+      # package manager labels a provider's pods with the Provider's name.
+      - matchLabels:
+          k8s:io.kubernetes.pod.namespace: crossplane-system
+        matchExpressions:
+          - key: k8s:pkg.crossplane.io/provider
+            operator: NotIn
+            values:
+              - devantler-tech-provider-stalwart
     toPorts:
       - ports:
-          - port: "8080"
+          - port: "8082"
             protocol: TCP
 - op: add
   path: /spec/ingress/-
@@ -62,5 +58,22 @@
           app: private-mail-drift-check
     toPorts:
       - ports:
-          - port: "8080"
+          - port: "8082"
+            protocol: TCP
+# devantler-tech-provider-stalwart reads and, where a resource allows it, writes
+# the server's settings through the same adapter (monorepo#5328). The adapter
+# forwards API calls only when they carry an API key, and Stalwart still
+# verifies it. Like the drift check, the provider's pods can also reach the
+# adapter's one keyless route, the sign-in discovery probe, which returns only
+# the public sign-in endpoints for a domain.
+- op: add
+  path: /spec/ingress/-
+  value:
+    fromEndpoints:
+      - matchLabels:
+          k8s:io.kubernetes.pod.namespace: crossplane-system
+          pkg.crossplane.io/provider: devantler-tech-provider-stalwart
+    toPorts:
+      - ports:
+          - port: "8082"
             protocol: TCP

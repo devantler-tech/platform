@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
-source "${repo_root}/scripts/tests/lib/helm-pull.lib.sh"
+source "${repo_root}/scripts/tests/lib/helm-pull.shlib"
 readonly repo_root
 
 for tool in helm jq ksail kubectl yq; do

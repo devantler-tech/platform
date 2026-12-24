@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"flag"
 	"fmt"
 	"io"
@@ -15,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/devantler-tech/platform/internal/maildrift"
 )
 
 // A normal administration Service must never select the recovery listener.
@@ -22,12 +25,22 @@ import (
 const bootstrapRecoveryPort = "18080"
 
 type bootstrapRuntime struct {
+	agentRotationStagingDir            string
+	agentRotationStaged                *bool
+	agentRotationRetirementDir         string
+	agentRotationRetired               *bool
 	server, cli, url, dataDir          string
 	applicationFile, applicationDigest string
 	serverArgs                         []string
 	startup, shutdown                  time.Duration
 	proxyClientIP                      *bool
 	mailProxySource                    string
+	portalBookingAvailability          *bool
+	portalBookingEnrollmentDir         string
+	portalBookingEnrollmentStage       *string
+	bookkeeperEnrollment               *bookkeeperEnrollmentRun
+	driftWriterUntil                   string
+	driftWriterStaged                  *bool
 	names                              deploymentNames
 }
 
@@ -35,6 +48,10 @@ type bootstrapRuntime struct {
 func bootstrapCommand(args []string, log io.Writer) int {
 	f := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
+	agentRotation := f.String("agent-rotation-staging-dir", "", "memory-backed staging directory for an agent app-password replacement")
+	agentRetirement := f.String("agent-rotation-retirement-dir", "", "private memory-backed directory containing the promoted agent retirement ticket")
+	var agentRotationStaged bool
+	var agentRotationRetired bool
 	dir := f.String("input-dir", "/etc/private-mail", "mounted private inputs")
 	var proxy proxyOption
 	f.Var(&proxy, "proxy-client-ip", "explicit deployment transport override")
@@ -42,7 +59,19 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	f.Var(&mailProxy, "mail-proxy-source", "private IPv4 address of the mail load balancer")
 	var names deploymentNames
 	names.register(f)
-	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*dir) {
+	bookingAvailability := f.Bool("portal-booking-availability", false, "share free/busy and prove access to the selected booking calendar")
+	bookingEnrollment := f.String("portal-booking-enrollment-dir", "", "private staging directory for a new portal credential")
+	bookkeeperEnrollmentDir := f.String("bookkeeper-sandbox-enrollment-dir", "", "private staging directory for a Bookkeeper sandbox credential")
+	bookkeeperFixture := f.Bool("bookkeeper-sandbox-fixture", false, "import the fictional receipt once into the enrolled Bookkeeper sandbox")
+	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*dir) ||
+		(*bookingEnrollment != "" && (!*bookingAvailability || !filepath.IsAbs(*bookingEnrollment))) ||
+		(*bookkeeperEnrollmentDir != "" && (!names.bookkeeperSandboxMailbox || !filepath.IsAbs(*bookkeeperEnrollmentDir))) ||
+		(*bookkeeperFixture && *bookkeeperEnrollmentDir == "") {
+		_, _ = fmt.Fprintln(log, "Email bootstrap refused invalid arguments.")
+		return 2
+	}
+	if (*agentRotation != "" && !filepath.IsAbs(*agentRotation)) ||
+		(*agentRetirement != "" && (!filepath.IsAbs(*agentRetirement) || *agentRotation != "")) {
 		_, _ = fmt.Fprintln(log, "Email bootstrap refused invalid arguments.")
 		return 2
 	}
@@ -50,15 +79,95 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	defer cancel()
 	ctx, timeout := context.WithTimeout(ctx, 5*time.Minute)
 	defer timeout()
+	var bookingAvailabilityVerified *bool
+	if *bookingAvailability {
+		bookingAvailabilityVerified = new(bool)
+	}
+	bookingEnrollmentStage := "availability"
+	var bookkeeperEnrollment *bookkeeperEnrollmentRun
+	if *bookkeeperEnrollmentDir != "" {
+		bookkeeperEnrollment = &bookkeeperEnrollmentRun{dir: *bookkeeperEnrollmentDir, fixture: *bookkeeperFixture}
+	}
+	var driftWriterStaged bool
+	driftWriterUntil := os.Getenv(maildrift.WriterUntilEnv)
 	runtime := bootstrapRuntime{
+		agentRotationStagingDir: *agentRotation, agentRotationStaged: &agentRotationStaged,
+		agentRotationRetirementDir: *agentRetirement, agentRotationRetired: &agentRotationRetired,
 		server: "/usr/local/bin/stalwart", cli: "/usr/local/bin/stalwart-cli", url: "http://127.0.0.1:" + bootstrapRecoveryPort,
 		dataDir: "/var/lib/stalwart", serverArgs: []string{"--config", "/etc/stalwart/config.json"},
 		startup: 2 * time.Minute, shutdown: 30 * time.Second,
-		proxyClientIP: proxy.value, mailProxySource: mailProxy.value, names: names,
+		proxyClientIP: proxy.value, mailProxySource: mailProxy.value, names: names, portalBookingAvailability: bookingAvailabilityVerified,
+		portalBookingEnrollmentDir: *bookingEnrollment, portalBookingEnrollmentStage: &bookingEnrollmentStage,
+		bookkeeperEnrollment: bookkeeperEnrollment,
+		driftWriterUntil:     driftWriterUntil, driftWriterStaged: &driftWriterStaged,
 	}
 	if err := bootstrap(ctx, *dir, runtime); err != nil {
 		_, _ = fmt.Fprintln(log, "Email bootstrap failed; serving must remain stopped.", err)
 		return 2
+	}
+	if bookingAvailabilityVerified != nil {
+		verdict := "UNVERIFIED"
+		if *bookingAvailabilityVerified {
+			verdict = "VERIFIED"
+		}
+		if _, err := fmt.Fprintf(log, "PORTAL_BOOKING_AVAILABILITY=%s\n", verdict); err != nil {
+			return 2
+		}
+	}
+	if *bookingEnrollment != "" {
+		verdict := "UNVERIFIED stage=" + bookingEnrollmentStage
+		if bookingEnrollmentStage == bookingEnrollmentStaged {
+			verdict = "STAGED"
+		}
+		if _, err := fmt.Fprintf(log, "PORTAL_BOOKING_ENROLLMENT=%s\n", verdict); err != nil {
+			return 2
+		}
+	}
+	if bookkeeperEnrollment != nil {
+		verdict := "UNVERIFIED"
+		if bookkeeperEnrollment.staged {
+			verdict = "STAGED"
+		}
+		if _, err := fmt.Fprintf(log, "BOOKKEEPER_SANDBOX_ENROLLMENT=%s\n", verdict); err != nil {
+			return 2
+		}
+	}
+	if bookkeeperEnrollment != nil && bookkeeperEnrollment.fixture {
+		verdict := "UNVERIFIED"
+		if bookkeeperEnrollment.fixtureVerified {
+			verdict = "VERIFIED"
+		}
+		if _, err := fmt.Fprintf(log, "BOOKKEEPER_SANDBOX_FIXTURE=%s\n", verdict); err != nil {
+			return 2
+		}
+	}
+
+	if driftWriterUntil != "" {
+		verdict := "UNVERIFIED"
+		if driftWriterStaged {
+			verdict = "STAGED"
+		}
+		if _, err := fmt.Fprintf(log, "MAIL_DRIFT_WRITER=%s\n", verdict); err != nil {
+			return 2
+		}
+	}
+	if *agentRotation != "" {
+		verdict := "UNVERIFIED"
+		if agentRotationStaged {
+			verdict = "STAGED"
+		}
+		if _, err := fmt.Fprintf(log, "AGENT_MAIL_ENROLLMENT=%s\n", verdict); err != nil {
+			return 2
+		}
+	}
+	if *agentRetirement != "" {
+		verdict := "UNVERIFIED"
+		if agentRotationRetired {
+			verdict = "VERIFIED"
+		}
+		if _, err := fmt.Fprintf(log, "AGENT_MAIL_RETIREMENT=%s\n", verdict); err != nil {
+			return 2
+		}
 	}
 	if _, err := fmt.Fprintln(log, "Email configuration verified; recovery process stopped."); err != nil {
 		return 2
@@ -79,7 +188,7 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 // The initializer owns this child, waits for it to flush, and never launches a
 // serving process. Kubernetes may start the separate server only on exit zero.
 func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (result error) {
-	v, err := loadInputs(inputDir)
+	v, err := loadDeploymentInputs(inputDir, runtime.names)
 	if err != nil {
 		return errConfiguration
 	}
@@ -87,7 +196,18 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		v.UseProxyClientIP = *runtime.proxyClientIP
 	}
 	v.mailProxySource = runtime.mailProxySource
-	runtime.names.apply(&v)
+	var bookingCalendar string
+	var bookingProofStart time.Time
+	if runtime.portalBookingAvailability != nil && v.portalBookingAccount {
+		raw, err := privateInput(inputDir, "portal-booking-source-calendar", 13)
+		proof, proofErr := privateInput(inputDir, "portal-booking-proof-start", int64(len("2006-01-02T15:04:05Z")))
+		start, parseErr := time.Parse(time.RFC3339, string(proof))
+		if err == nil && jmapIDPattern.Match(raw) && proofErr == nil && parseErr == nil &&
+			string(proof) == bookingAccessProofStart && start.Add(bookingAccessProofDuration).Before(time.Now()) {
+			bookingCalendar = string(raw)
+			bookingProofStart = start
+		}
+	}
 	profile, err := schemaFor(v.RuntimeVersion)
 	if err != nil {
 		return errConfiguration
@@ -140,7 +260,7 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		}
 	}()
 	planPath := filepath.Join(work, "plan.ndjson")
-	m := recoveryManagement(runtime.url, v.administratorPassword)
+	m := recoveryManagement(runtime.url, rand.Text())
 	stop, err := startRecovery(ctx, runtime, m, work)
 	if err != nil {
 		return errConfiguration
@@ -188,7 +308,7 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 	defer applyCancel()
 	cli := exec.CommandContext(applyCtx, runtime.cli, "apply", "--file", planPath, "--json")
 	cli.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + work, "TMPDIR=" + work,
-		"STALWART_URL=" + runtime.url, "STALWART_USER=bootstrap", "STALWART_PASSWORD=" + v.administratorPassword}
+		"STALWART_URL=" + runtime.url, "STALWART_USER=bootstrap", "STALWART_PASSWORD=" + m.password}
 	var output boundedOutput
 	cli.Stdout, cli.Stderr, cli.WaitDelay = &output, io.Discard, 5*time.Second
 	if cli.Run() != nil || validateApply(plan, output.Bytes()) != nil {
@@ -208,10 +328,57 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 	}
 	// The initial plan denies every upload when there is no verified account ID.
 	// Bind the newly created maintainer before the first normal server starts.
-	if creatingMaintainer {
+	if creatingMaintainer || bookingCalendar != "" || runtime.bookkeeperEnrollment != nil {
 		accounts, _, err := managedAccountIDs(inventory, v)
-		if err != nil || m.bindMaintainerUpload(ctx, accounts[v.Maintainer]) != nil {
+		if err != nil {
+			return errConfiguration
+		}
+		if creatingMaintainer && m.bindMaintainerUpload(ctx, accounts[v.Maintainer]) != nil {
 			return fmt.Errorf("maintainer upload readback: %w", errConfiguration)
+		}
+		// Calendar drift blocks the portal's booking check. Email can serve as
+		// soon as its own configuration and recovery shutdown are verified.
+		if bookingCalendar != "" {
+			owner, booking := accounts[v.Maintainer], accounts[portalBookingName]
+			_, _, accessErr := m.bookingAvailability(ctx, owner, booking, bookingCalendar)
+			*runtime.portalBookingAvailability = accessErr == nil &&
+				m.reconcileBookingWorkingHours(ctx, owner) == nil &&
+				m.reconcileBookingAvailability(ctx, owner, booking, bookingCalendar) == nil
+			if *runtime.portalBookingAvailability && runtime.portalBookingEnrollmentDir != "" {
+				*runtime.portalBookingEnrollmentStage = m.enrollPortalBooking(ctx, runtime.portalBookingEnrollmentDir,
+					v.webHostname, v.Domain, owner, booking, bookingProofStart)
+			}
+		}
+		if enrollment := runtime.bookkeeperEnrollment; enrollment != nil && v.bookkeeperSandboxMailbox {
+			account := accounts[bookkeeperSandboxName]
+			enrollment.staged = m.enrollBookkeeperSandbox(ctx, enrollment.dir, v.webHostname, v.Domain,
+				account) == nil
+			if enrollment.staged && enrollment.fixture && profile.v1 {
+				enrollment.fixtureVerified = m.seedBookkeeperFixture(ctx, enrollment.dir, account) == nil
+			}
+		}
+	}
+	if runtime.driftWriterUntil != "" && runtime.driftWriterStaged != nil {
+		accounts, _, err := managedAccountIDs(inventory, v)
+		*runtime.driftWriterStaged = profile.v1 && err == nil &&
+			m.stageDriftWriter(ctx, accounts[v.Administrator], runtime.driftWriterUntil, time.Now()) == nil
+	}
+	if runtime.agentRotationStagingDir != "" && runtime.agentRotationStaged != nil && profile.v1 {
+		accounts, _, err := managedAccountIDs(inventory, v)
+		if err == nil {
+			stageCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			*runtime.agentRotationStaged = m.stageAgentRotation(stageCtx, inputDir, runtime.agentRotationStagingDir,
+				v.Agent+"@"+v.Domain, accounts[v.Agent]) == nil
+			cancel()
+		}
+	}
+	if runtime.agentRotationRetirementDir != "" && runtime.agentRotationRetired != nil && profile.v1 {
+		accounts, _, err := managedAccountIDs(inventory, v)
+		if err == nil {
+			retireCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			*runtime.agentRotationRetired = m.retireAgentRotation(retireCtx, runtime.agentRotationRetirementDir,
+				v.Agent+"@"+v.Domain, accounts[v.Agent]) == nil
+			cancel()
 		}
 	}
 	// A successful configuration cannot mask an early child exit or a forced

@@ -70,6 +70,30 @@ current="$(git -C "$upstream" rev-parse HEAD)"
 printf 'PASS: current reviewed source selected when all inventory inputs match\n'
 git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
 
+export LONGHORN_V2_OPERATION=observe-absent-provider-metadata
+for target in spire openbao; do
+  export LONGHORN_V2_CONFIRM=observe-absent-provider-metadata:$target
+  [[ "$(select_source)" == "$current" ]]
+  [[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+  git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+done
+printf 'PASS: both absent-provider reads follow unrelated reviewed changes\n'
+export LONGHORN_V2_CONFIRM=observe-absent-provider-metadata:other
+must_refuse "an absent-provider observation outside both reviewed scopes"
+export LONGHORN_V2_CONFIRM=observe-absent-provider-metadata:spire
+mkdir -p "$upstream/k8s/bases/infrastructure/openbao"
+printf 'changed archive placement\n' >"$upstream/k8s/bases/infrastructure/openbao/storage.yaml"
+git -C "$upstream" add -- k8s/bases/infrastructure/openbao/storage.yaml
+git -C "$upstream" commit -qm change-archive-placement
+must_refuse "an absent-provider observation after a storage manifest change"
+git -C "$upstream" rm -q -- k8s/bases/infrastructure/openbao/storage.yaml
+git -C "$upstream" commit -qm restore-archive-placement
+current="$(git -C "$upstream" rev-parse HEAD)"
+export LONGHORN_V2_OPERATION=retire-absent-provider-metadata
+retirement_digest=$(printf 'a%.0s' {1..64})
+export LONGHORN_V2_CONFIRM=retire-absent-provider-metadata:openbao:$retirement_digest
+must_refuse "an absent-provider retirement following a successor"
+
 export LONGHORN_V2_OPERATION=observe-fleetdm-mysql-v2 LONGHORN_V2_CONFIRM=observe-fleetdm-mysql-v2
 [[ "$(select_source)" == "$current" ]]
 [[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
@@ -123,12 +147,15 @@ git -C "$upstream" commit -qm restore-clickhouse-placement
 current="$(git -C "$upstream" rev-parse HEAD)"
 
 export LONGHORN_V2_OPERATION=retire-unstarted-v2-database-stream LONGHORN_V2_DATABASE=substrate-db
-cleanup_confirmation="retire-unstarted-v2-database-stream:substrate-db:12345678901:$original:3a123456-1111-4444-8444-111111111111"
+cleanup_prefix="retire-unstarted-v2-database-stream:substrate-db:12345678901:$original"
+cleanup_confirmation="$cleanup_prefix:$retirement_digest"
 export LONGHORN_V2_CONFIRM="$cleanup_confirmation"
 [[ "$(select_source)" == "$current" ]]
 [[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
 printf 'PASS: unstarted database cleanup follows an unrelated signed change\n'
 git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+export LONGHORN_V2_CONFIRM="$cleanup_prefix:3a123456-1111-4444-8444-111111111111"
+must_refuse "unstarted database cleanup with a raw journal identity"
 export LONGHORN_V2_CONFIRM=retire-unstarted-v2-database-stream:substrate-db
 must_refuse "unstarted database cleanup without the exact old run and journal identity"
 export LONGHORN_V2_CONFIRM="$cleanup_confirmation"
@@ -179,6 +206,53 @@ current="$(git -C "$upstream" rev-parse HEAD)"
 export LONGHORN_V2_CONFIRM="backup-v2-database-stream:substrate-db:$rustfs_digest:prod-worker-4"
 must_refuse "database backup on an unreviewed host"
 unset LONGHORN_V2_DATABASE
+
+export LONGHORN_V2_OPERATION=observe-retained-v2-capacity LONGHORN_V2_NODE=temporary-v2-1
+export LONGHORN_V2_CONFIRM=observe-retained-v2-capacity:temporary-v2-1
+[[ "$(select_source)" == "$current" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+printf 'PASS: retained disk observation follows an unrelated signed change\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+export LONGHORN_V2_NODE=temporary-v2-2
+must_refuse "retained disk observation for a different node binding"
+export LONGHORN_V2_NODE=temporary-v2-1 LONGHORN_V2_DATABASE=kagent-db
+must_refuse "retained disk observation with an unrelated database"
+unset LONGHORN_V2_DATABASE
+export LONGHORN_V2_CONFIRM=register-retained-v2-capacity:temporary-v2-1
+must_refuse "retained disk observation with the registration confirmation"
+export LONGHORN_V2_OPERATION=register-retained-v2-capacity
+must_refuse "retained disk registration rebinding"
+export LONGHORN_V2_OPERATION=inventory-v1-runtime LONGHORN_V2_CONFIRM=inventory-v1-runtime
+must_refuse "a V1 inventory with a retained disk node selector"
+export LONGHORN_V2_OPERATION=observe-retained-v2-capacity LONGHORN_V2_CONFIRM=observe-retained-v2-capacity:temporary-v2-1
+mkdir -p "$upstream/talos/workers"
+printf 'changed retained worker layout\n' >"$upstream/talos/workers/storage.yaml"
+git -C "$upstream" add -- talos/workers/storage.yaml
+git -C "$upstream" commit -qm change-retained-worker-layout
+must_refuse "retained disk observation after a Talos worker layout change"
+git -C "$upstream" rm -q -- talos/workers/storage.yaml
+git -C "$upstream" commit -qm restore-retained-worker-layout
+unset LONGHORN_V2_NODE
+current="$(git -C "$upstream" rev-parse HEAD)"
+
+export LONGHORN_V2_OPERATION=observe-attached-v2-capacity LONGHORN_V2_NODE=temporary-v1-1
+export LONGHORN_V2_CONFIRM="observe-attached-v2-capacity:temporary-v1-1:123:$original:49"
+[[ "$(select_source)" == "$current" ]]
+[[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$current" ]]
+printf 'PASS: attached disk observation follows an unrelated signed change\n'
+git -C "$GITHUB_WORKSPACE" switch -q --detach "$original"
+export LONGHORN_V2_NODE=temporary-v1-2
+must_refuse "attached disk observation with a mismatched worker"
+export LONGHORN_V2_NODE=temporary-v1-1
+mkdir -p "$upstream/talos/workers"
+printf 'changed attached disk worker layout\n' >"$upstream/talos/workers/storage.yaml"
+git -C "$upstream" add -- talos/workers/storage.yaml
+git -C "$upstream" commit -qm change-attached-worker-layout
+must_refuse "attached disk observation after a Talos worker layout change"
+git -C "$upstream" rm -q -- talos/workers/storage.yaml
+git -C "$upstream" commit -qm restore-attached-worker-layout
+unset LONGHORN_V2_NODE
+current="$(git -C "$upstream" rev-parse HEAD)"
 
 export LONGHORN_V2_OPERATION=observe-cnpg-proof-retirement LONGHORN_V2_DATABASE=customer-identity-db
 export LONGHORN_V2_CONFIRM=observe-cnpg-proof-retirement:customer-identity-db

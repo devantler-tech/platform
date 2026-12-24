@@ -442,11 +442,9 @@ func TestBulwarkSecretAndConfigAreReadOnlyFiles(t *testing.T) {
 	}
 }
 
-// The session limits the maintainer chose: signed out after 15 minutes
-// without activity and 12 hours after signing in. Bulwark reads them from
-// organisation.session in policy.json (lib/admin/organisation-policy.ts at
-// 1.22.1); a misspelled key is silently ignored there, so the keys are pinned.
-func TestBulwarkSessionLimits(t *testing.T) {
+// Bulwark ignores unknown policy keys. Pin the global session limits and the
+// unlocked signature for the exact company domain on the rendered policy.
+func TestBulwarkCompanyPolicy(t *testing.T) {
 	data := mapping(t, object(t, production(t), "ConfigMap", "bulwark-admin-config")["data"])
 	if len(data) != 2 {
 		t.Fatalf("the admin config must hold exactly config.json and policy.json, got %d keys", len(data))
@@ -458,9 +456,26 @@ func TestBulwarkSessionLimits(t *testing.T) {
 	if err := json.Unmarshal([]byte(data["config.json"].(string)), &config); err != nil {
 		t.Fatalf("config.json: %v", err)
 	}
-	want := map[string]any{"organisation": map[string]any{"session": map[string]any{"idleMinutes": 15.0, "maxHours": 12.0, "warnSeconds": 60.0}}}
+	signature := map[string]any{
+		"html":   `<p><strong>Devantler Tech</strong><br>Websites &amp; useful software<br><a href="mailto:{email}">{email}</a> · <a href="https://devantler.tech/">devantler.tech</a><br>CVR 46830385</p>`,
+		"text":   "Devantler Tech\nWebsites & useful software\n{email} · https://devantler.tech/\nCVR 46830385",
+		"fields": []any{},
+	}
+	want := map[string]any{
+		"organisation": map[string]any{
+			"session": map[string]any{"idleMinutes": 15.0, "maxHours": 12.0, "warnSeconds": 60.0},
+		},
+		"scopes": []any{map[string]any{
+			"id":    "devantler-tech",
+			"label": "Devantler Tech",
+			"match": map[string]any{"domains": []any{"devantler.tech"}},
+			"policy": map[string]any{
+				"organisation": map[string]any{"signature": signature},
+			},
+		}},
+	}
 	if !reflect.DeepEqual(policy, want) {
-		t.Fatalf("policy.json must set exactly the 15-minute idle and 12-hour maximum session, got %v", policy)
+		t.Fatalf("policy.json must match the reviewed session limits and company signature scope, got %v", policy)
 	}
 	if !reflect.DeepEqual(config, map[string]any{"setupComplete": true}) {
 		t.Fatalf("config.json must only close the setup wizard, got %v", config)
@@ -730,15 +745,29 @@ func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 		t.Fatalf("oauth2-proxy's ReferenceGrant must admit Bulwark's route exactly once, got %d", granted)
 	}
 	// TRUSTED_PROXY_DEPTH=1 is right only while the auth-proxy trusts no one's
-	// forwarded headers: its one entry point may carry nothing but its address.
-	if !reflect.DeepEqual(mapping(t, static["entryPoints"]), map[string]any{"web": map[string]any{"address": ":8080"}}) {
-		t.Fatalf("the auth-proxy's entry point must not trust forwarded headers, got %v", static["entryPoints"])
+	// forwarded headers: each entry point may carry nothing but its address.
+	wantEntryPoints := map[string]any{
+		"web":  map[string]any{"address": ":8080"},
+		"mail": map[string]any{"address": ":8081"},
+	}
+	if !reflect.DeepEqual(mapping(t, static["entryPoints"]), wantEntryPoints) {
+		t.Fatalf("the auth-proxy's entry points must not trust forwarded headers, got %v", static["entryPoints"])
 	}
 	root := mapping(t, dynamic["http"])
-	router := mapping(t, mapping(t, root["routers"])["bulwark"])
-	wantRouter := map[string]any{"rule": "Host(`mail.${domain}`)", "entryPoints": []any{"web"}, "middlewares": []any{"forwarded-proto-https"}, "service": "bulwark"}
+	routers := mapping(t, root["routers"])
+	router := mapping(t, routers["bulwark"])
+	wantRouter := map[string]any{"rule": "Host(`mail.${domain}`)", "entryPoints": []any{"web", "mail"}, "middlewares": []any{"forwarded-proto-https"}, "service": "bulwark"}
 	if !reflect.DeepEqual(router, wantRouter) {
 		t.Fatalf("the auth-proxy must route mail.${domain} to Bulwark with the client's scheme restored, got %v", router)
+	}
+	for name, router := range routers {
+		want := []any{"web"}
+		if name == "bulwark" || name == "stalwart" {
+			want = append(want, "mail")
+		}
+		if got := mapping(t, router)["entryPoints"]; !reflect.DeepEqual(got, want) {
+			t.Fatalf("auth-proxy route %s has entry points %v, want %v", name, got, want)
+		}
 	}
 	scheme := mapping(t, mapping(t, root["middlewares"])["forwarded-proto-https"])
 	if !reflect.DeepEqual(scheme, map[string]any{"headers": map[string]any{"customRequestHeaders": map[string]any{"X-Forwarded-Proto": "https"}}}) {
@@ -923,14 +952,24 @@ func TestAuthProxyAdmitsOnlyOAuth2Proxy(t *testing.T) {
 	spec := mapping(t, allow["spec"])
 	wantSpec := map[string]any{
 		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": "auth-proxy"}},
-		"ingress": []any{map[string]any{
-			"fromEndpoints": []any{map[string]any{"matchLabels": map[string]any{"app": "oauth2-proxy", "k8s:io.kubernetes.pod.namespace": ssoNamespace}}},
-			"toPorts":       []any{map[string]any{"ports": []any{map[string]any{"port": "8080", "protocol": "TCP"}}}},
-		}},
+		"ingress": []any{
+			map[string]any{
+				"fromEndpoints": []any{map[string]any{"matchLabels": map[string]any{
+					"app": "oauth2-proxy", "k8s:app.kubernetes.io/instance": "oauth2-proxy", "k8s:io.kubernetes.pod.namespace": ssoNamespace,
+				}}},
+				"toPorts": []any{map[string]any{"ports": []any{map[string]any{"port": "8080", "protocol": "TCP"}}}},
+			},
+			map[string]any{
+				"fromEndpoints": []any{map[string]any{"matchLabels": map[string]any{
+					"app": "oauth2-proxy-mail", "k8s:app.kubernetes.io/instance": "oauth2-proxy-mail", "k8s:io.kubernetes.pod.namespace": ssoNamespace,
+				}}},
+				"toPorts": []any{map[string]any{"ports": []any{map[string]any{"port": "8081", "protocol": "TCP"}}}},
+			},
+		},
 		"egress": spec["egress"],
 	}
 	if allow["specs"] != nil || !reflect.DeepEqual(spec, wantSpec) {
-		t.Fatalf("allow-auth-proxy must admit exactly oauth2-proxy's pods on 8080, got selector %v, ingress %v and specs %v", spec["endpointSelector"], spec["ingress"], allow["specs"])
+		t.Fatalf("allow-auth-proxy must admit the platform and mail proxies only on their own ports, got selector %v, ingress %v and specs %v", spec["endpointSelector"], spec["ingress"], allow["specs"])
 	}
 	for _, layer := range productionLayers(t) {
 		for _, item := range layer.objects {

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Coroot v1.28.1's API owns persistence; this job owns only the three named
+# Coroot v1.28.1's API owns persistence; this job owns only the four named
 # dashboards carrying the marker below. Source: coroot/coroot api/api.go,
 # api/forms/forms.go, db/dashboards.go at tag v1.28.1.
 set -eu
@@ -56,7 +56,8 @@ jq -e --arg owner "$owner" '
   and all(.[];
     (.name == "Platform security progress" or
      .name == "Kyverno remaining policy findings" or
-     .name == "Kubescape remediation progress")
+     .name == "Kubescape remediation progress" or
+     .name == "KSail usage")
     and (.description | type == "string" and startswith($owner))
     and (.config | type == "object")
     and (.config.groups | type == "array")

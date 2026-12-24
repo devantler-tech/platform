@@ -39,12 +39,25 @@ type openbaoDocument struct {
 			Policy                        string   `yaml:"policy"`
 			Backend                       string   `yaml:"backend"`
 			RoleName                      string   `yaml:"roleName"`
+			RoleType                      string   `yaml:"roleType"`
+			BoundSubject                  string   `yaml:"boundSubject"`
+			BoundAudiences                []string `yaml:"boundAudiences"`
+			UserClaim                     string   `yaml:"userClaim"`
+			TokenType                     string   `yaml:"tokenType"`
+			TokenNoDefaultPolicy          bool     `yaml:"tokenNoDefaultPolicy"`
+			TokenTTL                      int      `yaml:"tokenTtl"`
+			TokenMaxTTL                   int      `yaml:"tokenMaxTtl"`
 			BoundServiceAccountNames      []string `yaml:"boundServiceAccountNames"`
 			BoundServiceAccountNamespaces []string `yaml:"boundServiceAccountNamespaces"`
 			TokenPolicies                 []string `yaml:"tokenPolicies"`
 			Path                          string   `yaml:"path"`
 			Type                          string   `yaml:"type"`
 			DBName                        string   `yaml:"dbName"`
+			AutoRotatePeriod              int      `yaml:"autoRotatePeriod"`
+			MinDecryptionVersion          int      `yaml:"minDecryptionVersion"`
+			DeletionAllowed               bool     `yaml:"deletionAllowed"`
+			Exportable                    bool     `yaml:"exportable"`
+			AllowPlaintextBackup          bool     `yaml:"allowPlaintextBackup"`
 		} `yaml:"forProvider"`
 	} `yaml:"spec"`
 }
@@ -57,6 +70,7 @@ func openbaoDocuments(t *testing.T) []openbaoDocument {
 		"k8s/bases/infrastructure/openbao/infrastructure-access",
 		"k8s/bases/infrastructure/stalwart/access",
 		"k8s/providers/hetzner/infrastructure/github-credentials/access",
+		"k8s/providers/hetzner/infrastructure/openbao/replacement-observer",
 		"k8s/providers/hetzner/apps/openbao",
 	} {
 		dir := filepath.Join(repositoryRoot(), path)
@@ -131,7 +145,12 @@ func crossplaneOpenBao(t *testing.T) (map[string]string, map[string]crossplaneRo
 			if _, twice := policies[name]; twice {
 				t.Fatalf("Policy %s is declared twice", name)
 			}
-			policies[name] = document.Spec.ForProvider.Policy
+			policy := document.Spec.ForProvider.Policy
+			if name == "flux-sops-canary-decrypt" &&
+				strings.Join(strings.Fields(policy), " ") != `path "flux-sops/decrypt/canary" { capabilities = ["update"] }` {
+				t.Fatalf("%s: the Flux canary login must only decrypt with the canary key", resource)
+			}
+			policies[name] = policy
 		case document.Kind == "AuthBackendRole" && strings.HasPrefix(document.APIVersion, "kubernetes.vault.m.upbound.io/"):
 			forProvider := document.Spec.ForProvider
 			if forProvider.RoleName != name || externalName != roleExternalNamePrefix+name || forProvider.Backend != "kubernetes" {
@@ -161,9 +180,9 @@ func crossplaneOpenBao(t *testing.T) (map[string]string, map[string]crossplaneRo
 
 // crossplaneSecretsEngines reads the secrets engines Crossplane manages in
 // OpenBao: each Mount, and each database connection and static role inside a
-// managed mount. It returns the managed mount paths, and every OpenBao path
+// managed mount, and each Transit key. It returns the managed mount paths and every OpenBao path
 // the provider writes for them: a mount and its tune path, a connection's
-// config path, a static role's path. Each external name must be that path, so
+// config path, a static role's path, a Transit key and its config path. Each external name must be that path, so
 // it adopts what the Job wrote, and none may claim Delete: deleting a mount
 // deletes every role in it.
 func crossplaneSecretsEngines(t *testing.T) (map[string]bool, []string) {
@@ -193,6 +212,16 @@ func crossplaneSecretsEngines(t *testing.T) (map[string]bool, []string) {
 			path = forProvider.Backend + "/static-roles/" + forProvider.Name
 			backends[document.resource] = forProvider.Backend
 			databases[document.resource] = forProvider.Backend + "/" + forProvider.DBName
+		case isKind(document, "transit", "SecretBackendKey"):
+			path = forProvider.Backend + "/keys/" + forProvider.Name
+			paths = append(paths, path+"/config")
+			backends[document.resource] = forProvider.Backend
+			if path == "flux-sops/keys/canary" &&
+				(forProvider.Type != "aes256-gcm96" || forProvider.AutoRotatePeriod != 2592000 ||
+					forProvider.MinDecryptionVersion != 1 || forProvider.DeletionAllowed ||
+					forProvider.Exportable || forProvider.AllowPlaintextBackup) {
+				t.Fatalf("%s: Flux SOPS canary key must rotate every 30 days, retain prior versions and forbid deletion and export", document.resource)
+			}
 		case isKind(document, "vault", "Policy"), isKind(document, "kubernetes", "AuthBackendRole"),
 			isKind(document, "jwt", "AuthBackend"), isKind(document, "jwt", "AuthBackendRole"):
 			// crossplaneOpenBao and crossplaneSignInMethods read these.
@@ -275,9 +304,23 @@ func crossplaneSignInMethods(t *testing.T) (map[string]bool, map[string][]string
 			add("sys/mounts/auth/"+path+"/tune", createReadUpdate)
 			add("auth/"+path+"/config", createReadUpdate)
 		case isKind(document, "jwt", "AuthBackendRole"):
-			path := "auth/" + forProvider.Backend + "/role/" + name
-			if forProvider.RoleName != name || forProvider.Backend == "" || externalName != path {
-				t.Fatalf("%s: AuthBackendRole %s must use its own name as roleName and %s as its external name", document.resource, name, path)
+			roleName := name
+			if forProvider.Backend == "flux-sops" {
+				// Flux derives the login role as namespace_account, while the
+				// Kubernetes managed resource needs a DNS-compatible name.
+				roleName = "flux-system_flux-sops-canary"
+				if name != "flux-system-flux-sops-canary" || forProvider.RoleType != "jwt" ||
+					forProvider.BoundSubject != "system:serviceaccount:flux-system:flux-sops-canary" ||
+					!slices.Equal(forProvider.BoundAudiences, []string{"https://openbao-arc.openbao.svc.cluster.local:8204"}) ||
+					forProvider.UserClaim != "sub" || forProvider.TokenType != "batch" ||
+					!forProvider.TokenNoDefaultPolicy || forProvider.TokenTTL != 120 || forProvider.TokenMaxTTL != 120 ||
+					!slices.Equal(forProvider.TokenPolicies, []string{"flux-sops-canary-decrypt"}) {
+					t.Fatalf("%s: the Flux canary login must bind its exact workload, audience and short-lived decrypt policy", document.resource)
+				}
+			}
+			path := "auth/" + forProvider.Backend + "/role/" + roleName
+			if forProvider.RoleName != roleName || forProvider.Backend == "" || externalName != path {
+				t.Fatalf("%s: AuthBackendRole %s must use %s as roleName and %s as its external name", document.resource, name, roleName, path)
 			}
 			if len(forProvider.TokenPolicies) == 0 {
 				t.Fatalf("%s: AuthBackendRole %s must carry a policy", document.resource, name)

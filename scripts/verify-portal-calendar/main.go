@@ -37,9 +37,9 @@ const (
 	credentialTimeout    = 90 * time.Second
 	probeLogLimit        = 1024
 	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7"
-	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:267f4e9065654ce7011fd099cca8f15f6a84dc2420c0169ceae48ba02691e278"
-	stalwartRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:4a2345d7e516ef12f609891c91a58058e8bdd2f8c6d5cb02c6693b3bdc7eb8ab"
+	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:09644217786d488d76f0ef363eed79c83a7c63bde9effe4d51a9a8091e7ab28e"
 
+	iCloudAcceptanceProvider  = "icloud-acceptance"
 	companyStripeProvider     = "company-stripe-test"
 	companyStripeRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:be509a1cdfd1f92e7b52443b4baa1fd9e4d8aa99663ab30157844c8f15c00489"
 )
@@ -52,6 +52,9 @@ var googleProjectionYAML string
 
 //go:embed icloud-projection.yaml
 var iCloudProjectionYAML string
+
+//go:embed icloud-acceptance-projection.yaml
+var iCloudAcceptanceProjectionYAML string
 
 //go:embed stalwart-projection.yaml
 var stalwartProjectionYAML string
@@ -75,14 +78,20 @@ type providerCheck struct {
 	projection string
 }
 
-func selectProviderCheck(provider string) (providerCheck, error) {
+func selectProviderCheck(provider, stalwartDigest string) (providerCheck, error) {
 	switch provider {
 	case "google":
 		return providerCheck{provider, googleRuntimeImage, googleProjectionYAML}, nil
 	case "icloud":
 		return providerCheck{provider, iCloudRuntimeImage, iCloudProjectionYAML}, nil
+	case iCloudAcceptanceProvider:
+		return providerCheck{provider, iCloudRuntimeImage, iCloudAcceptanceProjectionYAML}, nil
 	case "stalwart":
-		return providerCheck{provider, stalwartRuntimeImage, stalwartProjectionYAML}, nil
+		image := "ghcr.io/devantler-tech/business-site@" + stalwartDigest
+		if !runtimeImage.MatchString(image) {
+			return providerCheck{}, errors.New("the Stalwart check requires the approved serving image digest")
+		}
+		return providerCheck{provider, image, stalwartProjectionYAML}, nil
 	case companyStripeProvider:
 		return providerCheck{provider, companyStripeRuntimeImage, companyStripeProjectionYAML}, nil
 	default:
@@ -91,10 +100,21 @@ func selectProviderCheck(provider string) (providerCheck, error) {
 }
 
 func (c providerCheck) operation() string {
-	if c.provider == companyStripeProvider {
+	switch c.provider {
+	case iCloudAcceptanceProvider:
+		return "icloud-calendar"
+	case companyStripeProvider:
 		return companyStripeProvider
+	default:
+		return c.provider + "-calendar"
 	}
-	return c.provider + "-calendar"
+}
+
+func (c providerCheck) command() string {
+	if c.provider == iCloudAcceptanceProvider {
+		return "icloud-calendar-acceptance"
+	}
+	return c.operation()
 }
 
 func (c providerCheck) policyName() string {
@@ -112,6 +132,11 @@ func main() {
 	}
 	if os.Args[1] == "stalwart" {
 		fmt.Println("Stalwart availability, appointment creation and cleanup verified")
+		fmt.Printf("Serving Business Site digest verified before and after the check: %s\n", os.Getenv("STALWART_IMAGE_DIGEST"))
+		return
+	}
+	if os.Args[1] == iCloudAcceptanceProvider {
+		fmt.Println("iCloud booking availability markers verified and temporary resources removed")
 		return
 	}
 	fmt.Println("Calendar free/busy verified and temporary resources removed")
@@ -123,7 +148,7 @@ func run() error {
 		os.Getenv("GITHUB_RUN_ATTEMPT") != "1" || os.Getenv("KUBECONFIG") == "" {
 		return errors.New("portal provider check requires a protected first-attempt dispatch")
 	}
-	check, err := selectProviderCheck(os.Args[1])
+	check, err := selectProviderCheck(os.Args[1], os.Getenv("STALWART_IMAGE_DIGEST"))
 	if err != nil {
 		return err
 	}
@@ -149,7 +174,19 @@ func run() error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(signalCtx, 5*time.Minute)
 	defer cancel()
-	return verifyProvider(ctx, kube, strictSecretMetadata(metadataClient), boundedProbeLogs(metadataClient), os.Getenv("GITHUB_RUN_ID"), check, credentialTimeout)
+	if check.provider == "stalwart" {
+		if err := verifyStalwartServingImage(ctx, kube, check.image); err != nil {
+			return err
+		}
+	}
+	err = verifyProvider(ctx, kube, strictSecretMetadata(metadataClient), boundedProbeLogs(metadataClient), os.Getenv("GITHUB_RUN_ID"), check, credentialTimeout)
+	if err != nil {
+		return err
+	}
+	if check.provider == "stalwart" {
+		return verifyStalwartServingImage(ctx, kube, check.image)
+	}
+	return nil
 }
 
 func productionConfig(path string) (*rest.Config, error) {
@@ -330,9 +367,19 @@ func probeFailure(ctx context.Context, kube dynamic.Interface, job *unstructured
 }
 
 func providerFailureMessage(provider, output string) error {
+	message := strings.TrimSuffix(output, "\n")
+	if provider == "stalwart" {
+		switch message {
+		case "could not verify Stalwart booking calendar":
+			return fmt.Errorf("%w: Stalwart booking calendar verification failed", errProviderCheckFailed)
+		case "could not confirm cleanup of the Stalwart test appointment":
+			return fmt.Errorf("%w: Stalwart test appointment cleanup unconfirmed", errProviderCheckFailed)
+		}
+		return errProviderCheckFailed
+	}
 	if provider == companyStripeProvider {
 		const prefix = "could not verify company Stripe Test mode: "
-		switch strings.TrimSuffix(output, "\n") {
+		switch message {
 		case prefix + "credential projection unavailable":
 			return fmt.Errorf("%w: credential projection unavailable", errProviderCheckFailed)
 		case prefix + "restricted test key rejected":
@@ -344,11 +391,26 @@ func providerFailureMessage(provider, output string) error {
 	}
 	const google = "could not verify Google Calendar free/busy: "
 	banner := google
-	if provider == "icloud" {
+	if provider == "icloud" || provider == iCloudAcceptanceProvider {
 		banner = "could not verify iCloud Calendar free/busy: "
+		// Only return fixed iCloud verifier verdicts. The underlying error may contain private data.
+		for _, verdict := range [...]string{
+			"availability endpoint resolution failed",
+			"availability connection failed",
+			"availability access refused",
+			"availability report unsupported",
+			"availability report rejected",
+			"availability response unreadable",
+			"availability response invalid",
+			"expected busy interval absent",
+		} {
+			if message == banner+verdict {
+				return fmt.Errorf("%w: %s", errProviderCheckFailed, verdict)
+			}
+		}
 	}
 	// Match the complete verifier verdict. Never forward log content verbatim.
-	switch strings.TrimSuffix(output, "\n") {
+	switch message {
 	case banner + "credential projection unavailable":
 		return fmt.Errorf("%w: credential projection unavailable", errProviderCheckFailed)
 	case banner + "calendar configuration rejected":
@@ -362,10 +424,6 @@ func providerFailureMessage(provider, output string) error {
 	case google + "service-account key rejected":
 		if provider == "google" {
 			return fmt.Errorf("%w: service-account key rejected", errProviderCheckFailed)
-		}
-	case "could not verify iCloud Calendar free/busy: expected busy interval absent":
-		if provider == "icloud" {
-			return fmt.Errorf("%w: expected busy interval absent", errProviderCheckFailed)
 		}
 	}
 	return errProviderCheckFailed
@@ -381,6 +439,7 @@ func decodeResources(name string, check providerCheck) ([]*unstructured.Unstruct
 	render := strings.NewReplacer(
 		"RUN_RESOURCE_NAME", name,
 		"CHECK_VERIFIER", check.policyName(),
+		"CHECK_COMMAND", check.command(),
 		"CHECK_OPERATION", check.operation(),
 	)
 	job := strings.Replace(jobYAML, googleRuntimeImage, check.image, 1)

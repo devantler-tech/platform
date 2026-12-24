@@ -3,6 +3,8 @@ kind: Kustomization
 # Administration bundle; production opts in with encrypted settings.
 resources:
   - ../server
+  - service-account-bookkeeper-sandbox-mail-seed.yaml
+  - cilium-network-policy-bookkeeper-sandbox-mail-seed.yaml
   - password-maintainer.yaml
   - external-secret-generated-maintainer.yaml
   - push-secret-maintainer.yaml
@@ -11,6 +13,10 @@ resources:
   - external-secret-generated-agent.yaml
   - push-secret-agent.yaml
   - external-secret-agent.yaml
+  - service-account-agent-rotation-handoff-read.yaml
+  - service-account-agent-rotation-promote.yaml
+  - service-account-agent-rotation-retire-read.yaml
+  - service-account-agent-rotation-stage.yaml
   - external-secret-relay.yaml
   # The receiving aliases, from their single OpenBao source (#5481).
   - external-secret-aliases.yaml
@@ -22,6 +28,6 @@ patches:
   - path: patches/isolate-administration.yaml
 images:
   - name: ghcr.io/devantler-tech/platform-private-mail-bootstrap
-    # Stalwart 1.2.1 bootstrap signed from 80f8da51 in publication run 48932955876.
+    # Stalwart 1.2.1 bootstrap signed from d1328e10 in publication run 50719265392.
     newName: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate
-    digest: sha256:3cfae226421cbd54d150c2aa4a04ebfddd590d9b8592dbe1798049bdda00654c
+    digest: sha256:dca50dd2314a9097e07543b3358408fe98d84afc0700bb44f7db54a2f8147381

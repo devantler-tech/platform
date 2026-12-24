@@ -25,13 +25,17 @@ type container struct {
 	Name, Image   string
 	Command, Args []string
 	Env, EnvFrom  []json.RawMessage
+	VolumeMounts  []json.RawMessage
 }
 
 type pod struct {
 	Metadata metadata
 	Spec     struct {
 		ShareProcessNamespace bool
+		HostNetwork           bool
 		Containers            []container
+		InitContainers        []container
+		Volumes               []json.RawMessage
 	}
 	Status struct{ ContainerStatuses []containerStatus }
 }
@@ -121,15 +125,13 @@ func wait(ctx context.Context) error {
 
 func main() {
 	if len(os.Args) != 2 || os.Args[1] != driftOperation {
-		_, _ = io.WriteString(os.Stdout, "MAIL_DRIFT_EXERCISE=UNVERIFIED stage=dispatch-or-writer-key\n")
+		_, _ = io.WriteString(os.Stdout, "MAIL_DRIFT_EXERCISE=UNVERIFIED stage=dispatch\n")
 		os.Exit(3)
 	}
 
 	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
-	writer := []byte(os.Getenv(driftWriterEnv))
-	_ = os.Unsetenv(driftWriterEnv)
-	code := runDriftEntry(ctx, os.Getenv, writer, execute, executeInput, wait, time.Now, os.Stdout)
+	code := runDriftEntry(ctx, os.Getenv, execute, executeInput, wait, time.Now, os.Stdout)
 	cancel()
 	stop()
 	os.Exit(code)

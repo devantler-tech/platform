@@ -3,10 +3,10 @@ set -euo pipefail
 umask 077
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly script="${root_dir}/scripts/verify-data-product-rollout.sh"
-# shellcheck source=scripts/tests/lib/fixture-workers.lib.sh
-source "${root_dir}/scripts/tests/lib/fixture-workers.lib.sh"
+# shellcheck source=scripts/tests/lib/fixture-workers.shlib
+source "${root_dir}/scripts/tests/lib/fixture-workers.shlib"
 scratch="$(mktemp -d)"
-fixture_pool_init "$scratch" 2
+fixture_pool_init "$scratch" 4
 # cleanup joins pending workers before deleting shared scratch and preserves the original failure.
 cleanup() {
   local result=$? workers_result=0
@@ -262,29 +262,29 @@ fi
 resource=$1 name=${2:-}
 key=''
 case "$namespace:$resource:$name" in
-  flux-system:kustomizations.kustomize.toolkit.fluxcd.io:infrastructure) key=infrastructure ;;
-  flux-system:kustomizations.kustomize.toolkit.fluxcd.io:apps-tests) key=apps-tests ;;
-  flux-system:ocirepositories.source.toolkit.fluxcd.io:flux-system) key=root ;;
-  data-product-controller:ocirepositories.source.toolkit.fluxcd.io:data-product-controller) key=chart ;;
-  data-product-controller:helmreleases.helm.toolkit.fluxcd.io:data-product-controller) key=helm ;;
-  data-product-controller:dataproducts.data.devantler.tech:harbour-observations) key=product ;;
-  data-product-controller:dataproducts.data.devantler.tech:ksail-releases) key=release-product ;;
+  flux-system:kustomizations.v1.kustomize.toolkit.fluxcd.io:infrastructure) key=infrastructure ;;
+  flux-system:kustomizations.v1.kustomize.toolkit.fluxcd.io:apps-tests) key=apps-tests ;;
+  flux-system:ocirepositories.v1.source.toolkit.fluxcd.io:flux-system) key=root ;;
+  data-product-controller:ocirepositories.v1.source.toolkit.fluxcd.io:data-product-controller) key=chart ;;
+  data-product-controller:helmreleases.v2.helm.toolkit.fluxcd.io:data-product-controller) key=helm ;;
+  data-product-controller:dataproducts.v1alpha1.data.devantler.tech:harbour-observations) key=product ;;
+  data-product-controller:dataproducts.v1alpha1.data.devantler.tech:ksail-releases) key=release-product ;;
   data-product-controller:services:data-product-controller-harbour) key=service-harbour ;;
   data-product-controller:services:data-product-controller-publisher-review) key=service-publisher-review ;;
-  data-product-controller:endpointslices.discovery.k8s.io:-o) key=endpoints ;;
+  data-product-controller:endpointslices.v1.discovery.k8s.io:-o) key=endpoints ;;
   data-product-controller:deployments.apps:data-product-controller) key=deployment-controller ;;
   data-product-controller:deployments.apps:data-product-controller-harbour) key=deployment-harbour ;;
   data-product-controller:deployments.apps:data-product-controller-publisher-review) key=deployment-publisher-review ;;
   data-product-controller:deployments.apps:data-product-controller-contract-probe) key=deployment-probe ;;
   data-product-controller:serviceaccounts:data-product-controller-contract-probe) key=probe-account ;;
-  data-product-controller:roles.rbac.authorization.k8s.io:data-product-readiness-observer) key=observer-role ;;
-  data-product-controller:rolebindings.rbac.authorization.k8s.io:data-product-readiness-observer) key=observer-binding ;;
-  data-product-controller:ciliumnetworkpolicies.cilium.io:allow-data-product-controller-contract-probe) key=probe-policy ;;
-  data-product-controller:dataproducts.data.devantler.tech:--all-namespaces) key=all-products ;;
-  data-product-controller:httproutes.gateway.networking.k8s.io:data-product-controller-registry) key=route-registry ;;
-  data-product-controller:httproutes.gateway.networking.k8s.io:data-product-controller-harbour) key=route-harbour ;;
-  data-product-controller:httproutes.gateway.networking.k8s.io:data-product-controller-publisher-review) key=route-publisher-review ;;
-  kube-system:gateways.gateway.networking.k8s.io:platform) key=gateway ;;
+  data-product-controller:roles.v1.rbac.authorization.k8s.io:data-product-readiness-observer) key=observer-role ;;
+  data-product-controller:rolebindings.v1.rbac.authorization.k8s.io:data-product-readiness-observer) key=observer-binding ;;
+  data-product-controller:ciliumnetworkpolicies.v2.cilium.io:allow-data-product-controller-contract-probe) key=probe-policy ;;
+  data-product-controller:dataproducts.v1alpha1.data.devantler.tech:--all-namespaces) key=all-products ;;
+  data-product-controller:httproutes.v1.gateway.networking.k8s.io:data-product-controller-registry) key=route-registry ;;
+  data-product-controller:httproutes.v1.gateway.networking.k8s.io:data-product-controller-harbour) key=route-harbour ;;
+  data-product-controller:httproutes.v1.gateway.networking.k8s.io:data-product-controller-publisher-review) key=route-publisher-review ;;
+  kube-system:gateways.v1.gateway.networking.k8s.io:platform) key=gateway ;;
   data-product-controller:replicasets.apps:-o) key=replicasets ;;
   data-product-controller:pods:-o) key=pods ;;
   *) exit 93 ;;
@@ -333,6 +333,9 @@ if [[ "$key" == service-harbour ]]; then
       fi ;;
     read-dropped-always) printf 'PRIVATE-ERROR-CANARY\n' >&2; exit 1 ;;
   esac
+fi
+if [[ "$key" == apps-tests && "${MODE:-}" == stage-read-deadline ]]; then
+  sleep 30
 fi
 if [[ "$key" == observer-role && "${MODE:-}" == partial-observer ]]; then
   cat "$FIXTURE/observer-role.json"; exit 1
@@ -527,7 +530,7 @@ expected_urls=11
 # run_case exercises one fixture and checks its verdict, cleanup and sanitized output.
 # run_case drains independent mutations before exercising a foreground verifier scenario.
 run_case() {
-  # Foreground cases and shared-input changes never overlap the two workers.
+  # Foreground cases and shared-input changes never overlap the workers.
   # The child deliberately reads its own exported flag; the parent stays unset.
   # shellcheck disable=SC2031
   if [[ ${FIXTURE_POOL_WORKER:-0} != 1 ]]; then fixture_pool_drain; fi
@@ -572,7 +575,9 @@ run_case() {
     fi
     [[ $(wc -l <"$fixture/urls") -eq "$expected_urls" ]] || fail "$name: public checks were incomplete"
   else
-    if [[ "$result" == 0 ]] || ! jq -e '.complete == false and (.failure | type == "string")' "$fixture/stdout" >/dev/null; then fail "$name: incomplete or unsafe rollout was accepted"; fi
+    [[ "$result" != 0 ]] || fail "$name: incomplete or unsafe rollout was accepted"
+    jq -e '.complete == false and (.failure | type == "string")' "$fixture/stdout" >/dev/null ||
+      fail "$name: verifier exited $result without a valid failure receipt"
     local public_role='' public_reason=''
     case "$mode" in
       dns-failure)
@@ -705,10 +710,17 @@ done
 run_case recovery-job pass recovery-job
 [[ -s "${scratch}/recovery-job/testkube-submissions" ]] ||
   fail 'a candidate in the same workflow attempt prevented the recovery job from submitting'
+run_case stage-read-deadline fail stage-read-deadline 15
+grep -qx apps-tests "${scratch}/stage-read-deadline/reads" || fail 'stage-read-deadline: the stage read did not start'
+jq -e '.failure == "deadline_exceeded" and .phase == "initial_readiness"' "${scratch}/stage-read-deadline/stdout" >/dev/null ||
+  fail 'stage-read-deadline: the deadline receipt is missing'
+[[ ! -e "${scratch}/stage-read-deadline/testkube-submissions" ]] ||
+  fail 'stage-read-deadline: the verifier submitted a workflow'
 mkdir "${scratch}/stale-stage"
 cp "${scratch}/healthy/"*.json "${scratch}/stale-stage/"
 jq '.status.lastAppliedRevision="latest@sha256:stale"' "${scratch}/healthy/apps-tests.json" >"${scratch}/stale-stage/apps-tests.json"
 run_case stale-stage fail '' 12
+grep -qx apps-tests "${scratch}/stale-stage/reads" || fail 'stale-stage: the stage read did not start'
 [[ ! -e "${scratch}/stale-stage/testkube-submissions" ]] ||
   fail 'a stale Flux test stage could submit a workflow'
 run_case receipt-connection-reset fail connection-reset 15

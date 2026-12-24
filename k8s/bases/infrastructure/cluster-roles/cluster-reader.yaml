@@ -7,7 +7,7 @@
 #   - `cluster-reader` → cluster-scoped core resources `view` omits (nodes,
 #                        PVs), PLUS get/list/watch on every non-core API group
 #                        on the cluster (CRDs: gateway, keda, kubescape,
-#                        cert-manager, KubeVirt, Crossplane, Longhorn,
+#                        cert-manager, Crossplane, Longhorn,
 #                        monitoring, Velero, Kyverno, ...).
 #
 # Secrets are deliberately EXCLUDED: the core ("") group is enumerated, never
@@ -61,14 +61,14 @@ rules:
       - autoscaling.x-k8s.io
       - aws.m.upbound.io
       - aws.upbound.io
-      - backup.kubevirt.io
       - barmancloud.cnpg.io
       - batch
-      - cdi.kubevirt.io
       - cert-manager.io
       - certificates.k8s.io
       - cilium.io
-      - clone.kubevirt.io
+      # Names, settings and IDs only: a token's value goes to a connection
+      # Secret and its definition stays in a Secret, never in the object.
+      - cloudflare.m.crossplane.io
       - com.github.runnerm.cert-manager-simply-webhook
       - coordination.k8s.io
       - dex.coreos.com
@@ -77,13 +77,11 @@ rules:
       - enterprise.github.m.upbound.io
       - eventing.keda.sh
       - events.k8s.io
-      - export.kubevirt.io
       - external-secrets.io
       - externaldns.k8s.io
       - flagger.app
       - flowcontrol.apiserver.k8s.io
       - fluxcd.controlplane.io
-      - forklift.cdi.kubevirt.io
       - gateway.networking.k8s.io
       - gateway.networking.x-k8s.io
       - generators.external-secrets.io
@@ -93,18 +91,15 @@ rules:
       - hostdata.kubescape.cloud
       - iam.aws.m.upbound.io
       - image.toolkit.fluxcd.io
-      - instancetype.kubevirt.io
       - internal.kro.run
       - keda.sh
       - kro.run
       - ksail.io
       - kubescape.io
-      - kubevirt.io
       - kustomize.toolkit.fluxcd.io
       - kyverno.io
       - longhorn.io
       - metrics.k8s.io
-      - migrations.kubevirt.io
       - monitoring.coreos.com
       - monitoring.grafana.com
       - networking.k8s.io
@@ -114,7 +109,6 @@ rules:
       - pkg.crossplane.io
       - policies.kyverno.io
       - policy
-      - pool.kubevirt.io
       - postgresql.cnpg.io
       - protection.crossplane.io
       - rbac.authorization.k8s.io
@@ -124,7 +118,6 @@ rules:
       - route.unifi.m.crossplane.io
       - scheduling.k8s.io
       - sesv2.aws.m.upbound.io
-      - snapshot.kubevirt.io
       - snapshot.storage.k8s.io
       - source.toolkit.fluxcd.io
       - spdx.softwarecomposition.kubescape.io

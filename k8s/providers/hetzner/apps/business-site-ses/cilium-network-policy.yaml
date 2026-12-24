@@ -1,0 +1,20 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: business-site-ses
+  namespace: business-site
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: business-site
+      io.cilium.k8s.policy.serviceaccount: business-site-ses
+  enableDefaultDeny:
+    egress: false
+  egress:
+    - toFQDNs:
+        - matchName: sts.eu-central-1.amazonaws.com
+        - matchName: email.eu-central-1.amazonaws.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

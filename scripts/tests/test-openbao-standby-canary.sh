@@ -3,7 +3,7 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
-source "${root_dir}/scripts/tests/lib/helm-pull.lib.sh"
+source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
 readonly root_dir
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/openbao-canary.XXXXXX")"
 readonly scratch
@@ -110,8 +110,9 @@ case "${claim_class}" in
   hcloud) adoption_target=legacy ;;
   longhorn-v2)
     adoption_target=longhorn-v2
-    yq -e '.spec.upgrade.strategy.name == "RetryOnFailure" and
-      .spec.upgrade.strategy.retryInterval == "30s" and .spec.upgrade.remediation == null' "${release}" >/dev/null ||
+    # RetryOnFailure selects forward retries even with the declared remediation defaults.
+    yq -o=json '.' "${release}" | jq -e '.spec.upgrade.strategy == {name: "RetryOnFailure", retryInterval: "30s"}
+      and .spec.upgrade.remediation == {retries: 3, remediateLastFailure: true}' >/dev/null ||
       fail 'OpenBao must retry the forward template transition without automatic rollback'
     ;;
   *) fail 'the OpenBao template transition has an unknown claim class' ;;
@@ -143,7 +144,7 @@ grep -Fq 'pass: 1, fail: 0, warn: 0, error: 0, skip: 0' "${scratch}/template-hoo
     fail 'production pod security did not evaluate the template hook Job'
   }
 template_tests="${root_dir}/scripts/tests/openbao-strategy-transition"
-shellcheck "${template_tests}/test-template-recovery.sh" "${template_tests}/template-state-machine.lib.sh"
+shellcheck "${template_tests}/test-template-recovery.sh" "${template_tests}/template-state-machine.shlib"
 bash "${template_tests}/test-template-recovery.sh" "${root_dir}" "${scratch}"
 
 # Apply the actual Flux post-renderer patches, not just their declared values.

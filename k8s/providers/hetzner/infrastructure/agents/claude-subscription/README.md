@@ -3,7 +3,7 @@
 Claude Code in kagent, signed in with the subscription and never billed per token
 ([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940), ADR 0015). Two
 Agents, `agentic-engineer-claude-subscription` and `agent-improver-claude-subscription`, share one
-template and one harness and run on their kagent schedules ([agent-schedules](../../../apps/agent-schedules/)).
+template and one harness and run on their [kagent schedules](../../services/agent-schedules/).
 Until a run can skip itself when it is ahead of the week, the lane runs at a low pace: the Engineer every
 three hours and the Improver at 06:00 and 18:00.
 
@@ -45,7 +45,17 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
   cannot reach the part of it that does (`allow-kagent`). Substrate's credential provider, Flux, External
   Secrets and the other controllers with access to every Secret of the cluster can read it too. Output
   passes through a redactor.
-- **Effort:** `xhigh`, set in `harness.yaml`. The harness's own default is `medium`.
+- **Model:** Claude Opus 5.6 (`model-config.yaml`) at `medium` effort, with Claude Opus 5.5 at the
+  same effort as its fallback. The effort and the fallback are variables of the harness
+  (`kustomization.yaml`). The subscription has an allowance for each model family, and Claude Code
+  ends a run when one is used up instead of changing model. So before every turn the wrapper puts a
+  one-word question to Opus 5.6: if the answer names a limit, the turn runs on Opus 5.5. Otherwise it
+  runs on Opus 5.6, and Claude Code moves it to Opus 5.5 only while Opus 5.6 is overloaded or unavailable
+  (`--fallback-model`). An allowance that runs out in the middle of a turn ends that turn; the next
+  one runs on Opus 5.5. Both models are Opus, so a limit on the family can stop both. When the whole
+  subscription's limit is spent, neither model runs.
+  Each turn's transcript says which model serves it: a `[lane]` line where the turn starts, with
+  the answer to the one-word question, and another before a reply that comes from another model.
 
 ## What cannot be prevented
 

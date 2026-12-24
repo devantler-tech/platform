@@ -172,17 +172,14 @@ Every backup expires 14 days after it was made:
 - `email-data-encrypted` and `private-mail-data`: in every night's backup up to the last one
   before this label was deployed, for 14 days from that one.
 
-On 8 December 2026 Velero's backups moved to a new location. Every backup made before then,
-all of the above included, is listed under the read-only `previous` location: Velero restores
-its objects, but its volume data restores only by hand
-([velero-cnpg.md](../dr/velero-cnpg.md)). Velero deletes nothing there, so those backups stay
-past their expiry until they are removed on purpose. Velero restores volume data only from a
-backup at `default`: a scheduled nightly one from 9 December 2026 on, or one made by hand, such
-as the backup the recovery proof below makes. Before relying on one, check its
-[whole receipt](#check-the-first-backup).
+On 8 December 2026 Velero's backups moved to a new location. The backups made before then,
+all of the above included, have been removed
+([#7762](https://github.com/devantler-tech/platform/issues/7762)). A restore uses a scheduled
+nightly backup from 24 December 2026 on: Velero cannot unpack the earlier ones
+([#8304](https://github.com/devantler-tech/platform/issues/8304)). One made by hand, such as the backup
+the recovery proof below makes, works too. Before relying on one, check its [whole receipt](#check-the-first-backup).
 
-Once those earlier backups are removed, the live claims, retained and protected from pruning,
-are the only copies of the earlier stores. If a live claim or its volume is lost, so is that
+The live claims, retained and protected from pruning, are the only copies of the earlier stores. If a live claim or its volume is lost, so is that
 copy.
 
 ### After a rebuild
@@ -213,9 +210,17 @@ If the nightly backup misses the serving volume, dispatch **Verify Email Mailbox
 on `main` with `verify-email-data-backup`, outside the 02:17 UTC backup window. A pass records
 a completed capture of the serving encrypted mailbox volume. Velero retains that backup for 24 hours.
 
-The restore proof reads the 1.2.1 store: it selects the claim, its size and the reader
-from the declared image. It has not run in production on 1.2.1 yet. It needs an app
-password, which the maintainer makes for it and deletes afterwards:
+The December 2 protected drill restored the production 1.2.1 store to separate encrypted
+storage. It verified messages, mailboxes, calendars, tasks and settings, then verified removal
+of the restored copy. [Protected recovery drill](https://github.com/devantler-tech/platform/actions/runs/46935386500)
+
+The December 14 independent restore used read-only access to the offsite archive and
+post-quantum recovery material held outside the running cluster. The isolated copy
+preserved the existing account identities and data counts after replaying the signed
+mail configuration. The temporary encrypted volume was detached and removed.
+[Independent restore acceptance](https://github.com/devantler-tech/platform/issues/6256)
+
+The protected workflow selects the claim, its size and the reader from the declared image.
 
 1. Make an app password at `https://stalwart.platform.devantler.tech/account`.
 2. Save it as the `prod` environment's secret `EMAIL_RECOVERY_APP_PASSWORD`.
@@ -236,9 +241,7 @@ Each is a change of its own, and each removal of a claim takes two.
 2. Later the migration's state, which holds settings and credentials. It may only go when no
    copy back to 0.16 is wanted, and only after someone saw the served mark
    (`.private-mail-served`) on the claim: without it, this state is all by which the setup
-   accepts the store. Backups at `default` that hold it expire by themselves. Those at
-   `previous` hold every other workload too, so they are not removed for mail: they go only
-   with the whole location, in a change and on a decision of their own.
+   accepts the store. Backups that hold it expire by themselves.
 3. 30 days after the switch: `email-data-encrypted` and `private-mail-data`, which is not
    encrypted, and after them `email-data-encrypted-v2`.
 4. Then the 0.16.27 profile, image, tests and `select-mail-store`. The 1.x pins move to the

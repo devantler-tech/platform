@@ -57,6 +57,12 @@ FILTER_REGEX_EXCLUDE: (megalinter-reports/.*|\.megalinter_github_conf/.*|\.agent
 # shfmt defaults to tabs. This repository's shell scripts are 2-space indented, and left to its
 # default shfmt retabbed all four of them — 610 changed lines in one script — and CI committed it.
 # Match the existing style instead of churning it.
+# Sourced libraries use .shlib and keep the shell syntax, formatting and duplication checks.
+ERROR_ON_MISSING_EXEC_BIT: true
+BASH_SHELLCHECK_FILE_EXTENSIONS: [".sh", ".bash", ".dash", ".ksh", ".shlib"]
+BASH_SHFMT_FILE_EXTENSIONS: [".sh", ".bash", ".dash", ".ksh", ".shlib"]
+COPYPASTE_JSCPD_ARGUMENTS: --formats-exts bash:shlib
+
 BASH_SHFMT_ARGUMENTS:
   - -i
   - "2"
@@ -64,20 +70,7 @@ BASH_SHFMT_ARGUMENTS:
   # written. Without it shfmt de-indents them and CI commits the reflow.
   - -ci
 
-# This file is a sourced library, not an executable entry point. MegaLinter 10
-# selects all .sh files even without a shebang. Only its execute-bit check is
-# scoped off this exact path; ShellCheck and formatting still inspect it.
-# guard-test-script-exec-bit.sh checks both this boundary and its tracked mode.
-BASH_EXEC_FILTER_REGEX_EXCLUDE: '(^|/)scripts/cosign-failure-lib\.sh$'
-
 DISABLE_LINTERS:
-  # gitleaks is deprecated in MegaLinter's own descriptor, which recommends exactly this entry and
-  # prints the notice on every run. Its 2 findings were triaged before removing it: both are
-  # `generic-api-key` hits on ExternalSecret/PushSecret *key references* — Vault paths naming where
-  # a secret lives, not secret material. betterleaks, secretlint and trufflehog remain enabled;
-  # note they report 0 on this tree, so they are not asserted to be equivalent to gitleaks, only
-  # to be the scanners this repository continues to gate on.
-  - REPOSITORY_GITLEAKS
   # markdown-table-formatter pads every cell in a table to the width of the widest cell in its
   # column. docs/dr/runbook.md has a recovery-instructions cell ~700 characters long, so it
   # rewrote that table into 700-character rows and made the file unreadable in an editor — and,
@@ -128,33 +121,6 @@ DISABLE_ERRORS_LINTERS:
   # JavaScript that reads an ESO-mounted Secret and the other exposes the public
   # `external_secrets_replicas` count. Trivy matched those identifier strings, not credential data.
   #
-  # It then went 109 -> 93 when the RBAC breadth in the vendored KubeVirt and CDI operator
-  # bundles was dispositioned as a class — 16 findings, and 16 of the 25 HIGH/CRITICAL on this
-  # tree. Both files are upstream release artifacts that update-vendored-operators.sh fetches at
-  # a pinned version and verifies against a recorded SHA-256 before adding this repository's
-  # resource-scoped Checkov annotations. The committed files are upstream plus those annotations;
-  # every finding sits on an upstream ClusterRole or Role named for the operator itself, and
-  # narrowing those grants would break the operator and alter the pinned upstream source.
-  # See .trivyignore.yaml for the
-  # reasoning and #2990 for the measurement. The five checks stay live on the cluster roles this
-  # repository does author, where the residual HIGH/CRITICAL was dispositioned per class by #2990
-  # (see the entry below), and
-  # scripts/tests/test-trivyignore-vendored-operator-boundary.sh fails the build if that boundary
-  # is ever lost. It then went 38 -> 36 when KSV-0014 on the two operator Deployments was
-  # dispositioned as well (#3228) — the last two HIGH findings on this tree. A kustomize patch
-  # cannot clear them: trivy reads the raw committed file, so patching moves the deployed posture
-  # while the count stands. Upstream omits readOnlyRootFilesystem deliberately while setting every
-  # other container control, and the two Deployments ship only to the docker (local/CI) provider —
-  # a premise the same boundary test asserts, so the exception fails the build if the VM stack ever
-  # reaches production.
-  # It then went 36 -> 32 TOTAL findings when KSV-0020 and KSV-0021 on those same two Deployments
-  # were dispositioned (#2787). Both are LOW: the HIGH/CRITICAL count was already 0 before this and
-  # stays 0 after, so this figure moves the total only. Both bundles set runAsNonRoot: true and omit
-  # runAsUser/runAsGroup, which is what those two checks read as UID/GID <= 10000 — an absent value
-  # rather than a low one. Note the two residuals differ: runAsNonRoot rejects UID 0 but constrains
-  # the UID only, so the primary GID may still be 0. Same three facts as KSV-0014 above, and the
-  # same boundary test asserts them: its checks array lists both ids.
-  #
   # It then went 15 -> 13 when KSV-0020 on the vault-config Job was dispositioned (#2787). Both
   # are LOW and both are the openbao containers: uid 100 is that image's own baked `openbao`
   # user (openbao:x:100:1000 in its /etc/passwd, verified against the pinned digest), which
@@ -162,7 +128,7 @@ DISABLE_ERRORS_LINTERS:
   # this Job through its resource-scoped checkov.io/skip2 annotation, so leaving it reported on
   # the trivy side was the two scanners disagreeing about one reviewed decision.
   #
-  # ⚠️ Unlike every entry above, this one does NOT rest on the local/CI-provider premise: the
+  # ⚠️ This
   # Job ships to production. It stands on the image-baked identity alone.
   #
   # ⚠️ And the two scanners scope differently — checkov.io/skipN is RESOURCE-scoped while a
@@ -306,10 +272,6 @@ DISABLE_ERRORS_LINTERS:
   # its image's baked `nextjs` user (`nextjs:x:1001:65533`), so it carries a scoped skip instead —
   # the one demonstrated constraint of the three. That asymmetry is the point: the image decides.
   #
-  # #2899 removed 16 findings from the two vendored CDI/KubeVirt release bundles without disabling
-  # a check or path globally. The bundles carry resource-scoped annotations, and
-  # scripts/update-vendored-operators.sh re-applies them and refuses any new finding before replacing
-  # the committed files, so a vendor bump cannot silently restore the backlog.
   #
   # CKV_K8S_40 is NOT disabled: a new workload running
   # below UID 10000 with no stated reason is still flagged. The `secrets`
@@ -334,26 +296,22 @@ DISABLE_ERRORS_LINTERS:
   # jscpd (17): all in test files — scripts/validate-eks-ci-role-policy/main_test.go (#2777) and
   # two scripts/tests/*.py files that are themselves migration targets off Python (#2778).
   - COPYPASTE_JSCPD
-  # cspell (1616 after the exclusions below, from 8043): product, tool and hostname spellings that
-  # need a curated project dictionary rather than per-file fixes. Tracked by #2786.
+  # CSpell findings remain advisory while #2786 resolves misspellings and curates the project dictionary.
   - SPELL_CSPELL
-  # lychee reaches the public internet from a shared runner, so as a HARD gate it flakes on sites
-  # that are demonstrably healthy — fluxcd.io and kubernetes.io each reset a connection here while
-  # answering 200 seconds later, across three separate runs and even with retries and reduced
-  # concurrency. A check that reddens a pull request for someone else's transient network is a
-  # check people learn to ignore. It still runs and still reports every finding on every pull
-  # request — that is how the one genuinely dead link in this pull request was found. Tracked by
-  # #2789.
-  - SPELL_LYCHEE
 
 # ---------------------------------------------------------------------------------------------
 # Per-linter scoping. Only list_of_files linters honour *_FILTER_REGEX_EXCLUDE; project-mode
 # linters (checkov, trivy, jscpd) must be scoped through their own arguments instead.
 
 SPELL_CSPELL_FILTER_REGEX_EXCLUDE: (k8s/.*|\.agents/.*)
-SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: (k8s/.*|\.agents/.*)
+# Suggestion generation exceeded the scan time limit. CSpell still reports each unknown word.
+SPELL_CSPELL_ARGUMENTS: --no-show-suggestions
+# The Hubble parser fixture is a captured index. Its relative asset links need the live Hubble UI.
+SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: (k8s/.*|\.agents/.*|(^|/)scripts/check-hubble-ui-streaming/testdata/frontend-v0\.13\.6-index\.html$)
 # approved-surface-history.md is frozen: history_frozen_test.go accepts only its recorded sha256,
 # so markdownlint's fixes would fail that test. New approvals go in approved-surface.txt instead.
+# Markdownlint reports remaining errors even after its automatic fixes run.
+MARKDOWN_MARKDOWNLINT_DISABLE_ERRORS: false
 MARKDOWN_MARKDOWNLINT_FILTER_REGEX_EXCLUDE: (\.agents/.*|scripts/validate-eks-ci-role-policy/approved-surface-history\.md)
 
 # prettier rewrites JSON in place, and these four sets must keep their exact bytes:
@@ -373,7 +331,7 @@ HTML_HTMLHINT_FILTER_REGEX_EXCLUDE: scripts/check-hubble-ui-streaming/testdata/f
 
 # The generic YAML tooling is scoped off the manifest tree, and kubeconform is what governs it
 # instead. That tree is owned by kustomize, Flux and ksail and holds vendored upstream operator
-# manifests: prettier rewrote kubevirt-operator.yaml across 16,493 lines and CI committed it.
+# manifests that must remain byte-exact.
 #
 # yamllint has to follow prettier here, and the coupling is worth stating because it is not
 # obvious: prettier auto-fixes in place BEFORE yamllint reads the file, so while prettier was
@@ -387,17 +345,33 @@ HTML_HTMLHINT_FILTER_REGEX_EXCLUDE: scripts/check-hubble-ui-streaming/testdata/f
 YAML_PRETTIER_FILTER_REGEX_EXCLUDE: k8s/.*
 YAML_YAMLLINT_FILTER_REGEX_EXCLUDE: k8s/.*
 
-# A link checker talking to the public internet from a shared runner will occasionally lose a
-# connection to a site that is perfectly healthy — https://fluxcd.io/ reset once and reddened the
-# whole gate while answering 200 from here seconds later. Retry and slow down rather than adding a
-# live site to .lycheeignore, which would stop checking it for real.
+# Report upstream availability failures while keeping broken links blocking.
+# The wrapper reads Lychee's JSON report and preserves unexpected failures.
+# The bare GitHub API origin in the broker fixture is a protocol identifier.
+# Check the published REST documentation for that exact origin. API paths
+# remain subject to the normal link check.
+# MegaLinter ended the paced repository scan before Lychee could report results.
+# Give this scan eight minutes so the existing link verdict can finish.
+SPELL_LYCHEE_TIMEOUT_SECONDS: 480
+SPELL_LYCHEE_CLI_EXECUTABLE:
+  - bash
+  - ./scripts/check-lychee-links.sh
 SPELL_LYCHEE_ARGUMENTS:
+  - --exclude-loopback
   - --max-retries
   - "5"
   - --retry-wait-time
   - "3"
   - --max-concurrency
   - "8"
+  - --host-concurrency
+  - "2"
+  - --host-request-interval
+  - "500ms"
+  - --format
+  - json
+  - --remap
+  - '^https://api\.github\.com/?$ https://docs.github.com/en/rest'
 
 # v8r resolves a schema by FILE NAME, so it matched the three CNPG `Cluster` custom resources named
 # cluster.yaml — and ksail.prod.yaml — against unrelated schemas that reject apiVersion, kind,

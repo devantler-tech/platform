@@ -96,13 +96,17 @@ func prometheusPendingScratch(claim, desired object, id benchmarkResource) bool 
 }
 
 func prometheusBoundScratch(claim, desired object, id benchmarkResource, pvName string) bool {
+	return filesystemReplayBoundScratch(claim, desired, id, pvName, corootPrometheusReplayClaim, corootPrometheusReplayOwner)
+}
+
+func filesystemReplayBoundScratch(claim, desired object, id benchmarkResource, pvName, claimName, owner string) bool {
 	size := text(desired, "spec", "resources", "requests", "storage")
-	run := text(desired, "metadata", "labels", corootPrometheusReplayOwner)
-	return stageResourceMatches(id, corootPrometheusReplayClaim, text(desired, "metadata", "namespace")) &&
+	run := text(desired, "metadata", "labels", owner)
+	return stageResourceMatches(id, claimName, text(desired, "metadata", "namespace")) &&
 		recoveredNativeObject(claim, "v1", "PersistentVolumeClaim", id.Namespace) && benchmarkIdentity(claim) == id &&
 		value(claim, "metadata", "ownerReferences") == nil && value(claim, "spec", "dataSource") == nil &&
 		value(claim, "spec", "dataSourceRef") == nil && providerRWOFilesystem(claim) &&
-		text(claim, "metadata", "labels", corootPrometheusReplayOwner) == run && validCanonicalRunID(run) &&
+		text(claim, "metadata", "labels", owner) == run && validCanonicalRunID(run) &&
 		text(claim, "metadata", "labels", "velero.io/exclude-from-backup") == "true" &&
 		text(claim, "spec", "storageClassName") == "longhorn-v2" && text(claim, "spec", "volumeName") == pvName &&
 		size != "" && text(claim, "spec", "resources", "requests", "storage") == size &&
@@ -110,8 +114,11 @@ func prometheusBoundScratch(claim, desired object, id benchmarkResource, pvName 
 }
 
 func (j corootPrometheusReplayJournalState) verifyCorootPrometheusReplayBackendAbsent(ctx context.Context, c client) error {
-	claim := j.Attempt.asset("claim")
-	namespace := corootPrometheusReplayPrefix + j.Attempt.Run
+	return verifyFilesystemReplayBackendAbsent(ctx, c, corootPrometheusReplayPrefix+j.Attempt.Run,
+		j.Attempt.asset("claim"), errCorootPrometheusOffsiteArchive)
+}
+
+func verifyFilesystemReplayBackendAbsent(ctx context.Context, c client, namespace string, claim benchmarkResource, refused error) error {
 	graph, err := readNativeRestoreStorageGraph(ctx, c)
 	if err != nil {
 		return err
@@ -123,13 +130,13 @@ func (j corootPrometheusReplayJournalState) verifyCorootPrometheusReplayBackendA
 	for _, query := range nativeRestoreSourceQueries {
 		items, ok := graph[query.resource]
 		if !ok || items == nil {
-			return errCorootPrometheusOffsiteArchive
+			return refused
 		}
 		for _, item := range items {
 			id := benchmarkIdentity(item)
 			if !isolationUID.MatchString(id.UID) || id.Namespace != query.namespace || id.Name == "" ||
 				text(item, "metadata", "resourceVersion") == "" {
-				return errCorootPrometheusOffsiteArchive
+				return refused
 			}
 			association := text(item, "spec", query.association)
 			if query.resource == "volumeattachments.storage.k8s.io" {
@@ -140,7 +147,7 @@ func (j corootPrometheusReplayJournalState) verifyCorootPrometheusReplayBackendA
 				name != "" && (text(item, "metadata", "name") == name || association == name ||
 					text(item, "spec", "csi", "volumeHandle") == name || text(item, "metadata", "labels", "longhornvolume") == name ||
 					text(item, "spec", "claimRef", "uid") == claim.UID) {
-				return errCorootPrometheusOffsiteArchive
+				return refused
 			}
 		}
 	}

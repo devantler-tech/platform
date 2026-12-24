@@ -15,36 +15,45 @@ set -euo pipefail
 guard="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/guard-tracked-exec-bit.sh"
 failures=0
 
-# `anchor` adds a SECOND script that is directly invoked and tracked executable.
-# Without it a fixture whose only script is interpreter-invoked has no direct
-# invocation at all, so the guard refuses on anti-vacuity and a "relaxed" case
-# would pass for the wrong reason — proving nothing about relaxation.
-# `target` defaults to scripts/fixture-target.sh; pass a path under
-# .github/scripts/ to cover the CI installer surface, which is invoked as the
-# command of a run step rather than as ./scripts/<name>.
+workflow_steps=$'jobs:\n  j:\n    steps:\n'
+workflow_run_block="$workflow_steps"$'      - run: |\n'
+anchor_step='      - run: ./scripts/fixture-anchor.sh'
+
+init_fixture() {
+  mkdir -p "$1/scripts" "$1/.github/workflows"
+  git -C "$1" init -q .
+}
+
+add_fixture_script() {
+  local dir="$1" path="$2" mode="$3" marker="${4:-hi}"
+  mkdir -p "$dir/${path%/*}"
+  printf '#!/usr/bin/env bash\necho %s\n' "$marker" >"$dir/$path"
+  git -C "$dir" add --chmod="$mode" -- "$path"
+}
+
+commit_fixture() {
+  git -C "$1" add -- .github/workflows/w.yaml
+  git -C "$1" -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false commit -qm fixture
+}
+
+# An anchor gives the fixture a directly invoked executable even when an
+# interpreter runs the target. A target under .github/scripts covers installers
+# invoked directly by workflow run steps.
 make_fixture() {
   local dir="$1" mode="$2" invocation="$3" anchor="${4:-no}"
   local target="${5:-scripts/fixture-target.sh}"
 
-  mkdir -p "$dir/scripts" "$dir/.github/workflows" "$dir/$(dirname "$target")"
-  cd "$dir"
-  git init -q .
-  git config user.email t@example.com
-  git config user.name t
+  init_fixture "$dir"
 
-  printf '#!/usr/bin/env bash\necho hi\n' >"$target"
-  printf 'jobs:\n  j:\n    steps:\n      - run: %s\n' "$invocation" >.github/workflows/w.yaml
+  add_fixture_script "$dir" "$target" "$mode"
+  printf '%s      - run: %s\n' "$workflow_steps" "$invocation" >"$dir/.github/workflows/w.yaml"
 
   if [[ "$anchor" == "anchor" ]]; then
-    printf '#!/usr/bin/env bash\necho anchor\n' >scripts/fixture-anchor.sh
-    printf '      - run: ./scripts/fixture-anchor.sh\n' >>.github/workflows/w.yaml
+    add_fixture_script "$dir" scripts/fixture-anchor.sh +x anchor
+    printf '%s\n' "$anchor_step" >>"$dir/.github/workflows/w.yaml"
   fi
 
-  git add -A
-  git update-index --chmod="$mode" "$target"
-  [[ "$anchor" == "anchor" ]] && git update-index --chmod=+x scripts/fixture-anchor.sh
-  git -c commit.gpgsign=false commit -qm fixture
-  cd - >/dev/null
+  commit_fixture "$dir"
 }
 
 expect() {
@@ -97,24 +106,17 @@ expect "VACUOUS no invocation at all refuses to pass" 1 "examined nothing" "$wor
 # invocation it could not resolve.
 make_workdir_fixture() {
   local dir="$1" workdir="$2" invocation="$3"
-  mkdir -p "$dir/scripts/tests" "$dir/.github/workflows"
-  cd "$dir"
-  git init -q .
-  git config user.email t@example.com
-  git config user.name t
-  printf '#!/usr/bin/env bash\necho hi\n' >scripts/fixture-target.sh
-  printf '#!/usr/bin/env bash\necho anchor\n' >scripts/fixture-anchor.sh
+  init_fixture "$dir"
+  mkdir -p "$dir/scripts/tests"
+  add_fixture_script "$dir" scripts/fixture-target.sh -x
+  add_fixture_script "$dir" scripts/fixture-anchor.sh +x anchor
   {
-    printf 'jobs:\n  j:\n    steps:\n'
+    printf '%s' "$workflow_steps"
     printf '      - working-directory: %s\n' "$workdir"
     printf '        run: %s\n' "$invocation"
-    printf '      - run: ./scripts/fixture-anchor.sh\n'
-  } >.github/workflows/w.yaml
-  git add -A
-  git update-index --chmod=-x scripts/fixture-target.sh
-  git update-index --chmod=+x scripts/fixture-anchor.sh
-  git -c commit.gpgsign=false commit -qm fixture
-  cd - >/dev/null
+    printf '%s\n' "$anchor_step"
+  } >"$dir/.github/workflows/w.yaml"
+  commit_fixture "$dir"
 }
 make_workdir_fixture "$work/workdir" scripts './fixture-target.sh'
 expect "WORKDIR relative invocation from a working-directory fails closed" 1 \
@@ -128,7 +130,7 @@ make_workdir_fixture "$work/workdir-cd" . 'cd scripts && ./fixture-target.sh'
 expect "WORKDIR relative invocation after a cd fails closed" 1 \
   "cannot resolve './fixture-target.sh'" "$work/workdir-cd"
 
-# ...but only when the path is EXECED. The same relative path handed to an
+# A directly invoked relative path needs the execute bit. Handing it to an
 # interpreter needs no execute bit, so failing it would be "flag every relative
 # path" — a false positive that fails every PR and merge-group run.
 make_workdir_fixture "$work/workdir-bash" scripts 'bash ./fixture-target.sh'
@@ -148,9 +150,9 @@ expect "WORKDIR relative path naming no tracked script is out of scope" 0 \
 # outside both the mode inventory and the detector, so a mode-only regression on
 # setup-ksail.sh or setup-talosctl.sh was invisible while the guard still
 # reported success over unrelated root scripts.
-make_fixture "$work/dotgithub" -x '.github/scripts/fixture-target.sh' no \
+make_fixture "$work/workflow-script" -x '.github/scripts/fixture-target.sh' no \
   '.github/scripts/fixture-target.sh'
-expect "GHDIR .github/scripts 100644 is rejected" 1 "is tracked 100644, not 100755" "$work/dotgithub"
+expect "WORKFLOW SCRIPT .github/scripts 100644 is rejected" 1 "is tracked 100644, not 100755" "$work/workflow-script"
 
 # QUOTED INVOCATION: the shell execs a quoted path exactly as it execs a bare
 # one, so it needs the bit; a delimiter class that omits quotes silently skips it.
@@ -164,24 +166,16 @@ expect "QUOTE quoted direct invocation is rejected" 1 "is tracked 100644, not 10
 # the sweep non-vacuous so rc=0 means "not claimed", never "nothing examined".
 make_continuation_fixture() {
   local dir="$1"
-  mkdir -p "$dir/scripts" "$dir/.github/workflows"
-  cd "$dir"
-  git init -q .
-  git config user.email t@example.com
-  git config user.name t
-  printf '#!/usr/bin/env bash\necho lib\n' >scripts/fixture-target.sh
-  printf '#!/usr/bin/env bash\necho anchor\n' >scripts/fixture-anchor.sh
+  init_fixture "$dir"
+  add_fixture_script "$dir" scripts/fixture-target.sh -x lib
+  add_fixture_script "$dir" scripts/fixture-anchor.sh +x anchor
   {
-    printf 'jobs:\n  j:\n    steps:\n      - run: |\n'
+    printf '%s' "$workflow_run_block"
     printf '          shellcheck \\\n'
     printf '            scripts/fixture-target.sh\n'
-    printf '      - run: ./scripts/fixture-anchor.sh\n'
-  } >.github/workflows/w.yaml
-  git add -A
-  git update-index --chmod=-x scripts/fixture-target.sh
-  git update-index --chmod=+x scripts/fixture-anchor.sh
-  git -c commit.gpgsign=false commit -qm fixture
-  cd - >/dev/null
+    printf '%s\n' "$anchor_step"
+  } >"$dir/.github/workflows/w.yaml"
+  commit_fixture "$dir"
 }
 make_continuation_fixture "$work/continuation"
 expect "CONT  continued argument is not an invocation" 0 "exec-bit guard OK" "$work/continuation"
@@ -189,53 +183,38 @@ expect "CONT  continued argument is not an invocation" 0 "exec-bit guard OK" "$w
 # RUN-BLOCK COMMAND: a multi-line run block names the command on its own line
 # with no ./ and no run: keyword on that line — the shape the talosctl installer
 # uses. Neither the delimiter pass nor the run: pass can see it.
-make_runblock_fixture() {
+make_run_block_fixture() {
   local dir="$1" mode="$2"
-  mkdir -p "$dir/scripts" "$dir/.github/scripts" "$dir/.github/workflows"
-  cd "$dir"
-  git init -q .
-  git config user.email t@example.com
-  git config user.name t
-  printf '#!/usr/bin/env bash\necho hi\n' >.github/scripts/fixture-target.sh
+  init_fixture "$dir"
+  add_fixture_script "$dir" .github/scripts/fixture-target.sh "$mode"
   {
-    printf 'jobs:\n  j:\n    steps:\n      - run: |\n'
+    printf '%s' "$workflow_run_block"
     printf '          .github/scripts/fixture-target.sh\n'
-  } >.github/workflows/w.yaml
-  git add -A
-  git update-index --chmod="$mode" .github/scripts/fixture-target.sh
-  git -c commit.gpgsign=false commit -qm fixture
-  cd - >/dev/null
+  } >"$dir/.github/workflows/w.yaml"
+  commit_fixture "$dir"
 }
-make_runblock_fixture "$work/runblock" -x
-expect "BLOCK run-block command 100644 is rejected" 1 "is tracked 100644, not 100755" "$work/runblock"
-make_runblock_fixture "$work/runblock-ok" +x
-expect "BLOCK run-block command 100755 is accepted" 0 "exec-bit guard OK" "$work/runblock-ok"
+make_run_block_fixture "$work/run-block" -x
+expect "BLOCK run-block command 100644 is rejected" 1 "is tracked 100644, not 100755" "$work/run-block"
+make_run_block_fixture "$work/run-block-ok" +x
+expect "BLOCK run-block command 100755 is accepted" 0 "exec-bit guard OK" "$work/run-block-ok"
 
 # QUOTED PATH FILTER IS NOT AN INVOCATION: a paths-filter entry is a quoted BARE
 # path. Honouring a quote in front of a bare path would claim every such entry —
 # this repository has one on a file correctly tracked 100644 — so the quote
 # counts only in front of ./ . The anchor keeps the sweep non-vacuous.
 make_filter_fixture() {
-  local dir="$1"
-  mkdir -p "$dir/scripts" "$dir/.github/workflows"
-  cd "$dir"
-  git init -q .
-  git config user.email t@example.com
-  git config user.name t
-  printf '#!/usr/bin/env bash\necho lib\n' >scripts/fixture-target.sh
-  printf '#!/usr/bin/env bash\necho anchor\n' >scripts/fixture-anchor.sh
+  local dir="$1" path_entry="$2"
+  init_fixture "$dir"
+  add_fixture_script "$dir" scripts/fixture-target.sh -x lib
+  add_fixture_script "$dir" scripts/fixture-anchor.sh +x anchor
   {
     printf 'on:\n  pull_request:\n    paths:\n'
-    printf "      - 'scripts/fixture-target.sh'\n"
-    printf 'jobs:\n  j:\n    steps:\n      - run: ./scripts/fixture-anchor.sh\n'
-  } >.github/workflows/w.yaml
-  git add -A
-  git update-index --chmod=-x scripts/fixture-target.sh
-  git update-index --chmod=+x scripts/fixture-anchor.sh
-  git -c commit.gpgsign=false commit -qm fixture
-  cd - >/dev/null
+    printf '      - %s\n' "$path_entry"
+    printf '%s%s\n' "$workflow_steps" "$anchor_step"
+  } >"$dir/.github/workflows/w.yaml"
+  commit_fixture "$dir"
 }
-make_filter_fixture "$work/filter"
+make_filter_fixture "$work/filter" "'scripts/fixture-target.sh'"
 expect "FILTER quoted path-filter entry is not an invocation" 0 "exec-bit guard OK" "$work/filter"
 
 # .GITHUB BEYOND .GITHUB/SCRIPTS: a composite action ships its own scripts, and
@@ -244,16 +223,16 @@ expect "FILTER quoted path-filter entry is not an invocation" 0 "exec-bit guard 
 # path outside BOTH the mode inventory and the path regex, so the guard could not
 # find its mode and reported success over it while another invocation kept the
 # sweep non-vacuous.
-make_fixture "$work/ghany" -x '.github/actions/example/check.sh' anchor \
+make_fixture "$work/action-script" -x '.github/actions/example/check.sh' anchor \
   '.github/actions/example/check.sh'
-expect "GHANY .github/actions 100644 is rejected" 1 "is tracked 100644, not 100755" "$work/ghany"
+expect "ACTION SCRIPT .github/actions 100644 is rejected" 1 "is tracked 100644, not 100755" "$work/action-script"
 
 # QUOTED BARE PATH IN A RUN STEP: YAML strips the quotes before the shell sees the
 # value, so `run: "scripts/x.sh"` is the same command as `run: scripts/x.sh` and
 # needs the bit. The quote allowance stays scoped to `run:` — a `paths:` entry is
 # also a quoted bare path and must keep being excluded, which FILTER below pins.
-make_fixture "$work/qbare" -x '"scripts/fixture-target.sh"' anchor
-expect "QBARE quoted bare run: command is rejected" 1 "is tracked 100644, not 100755" "$work/qbare"
+make_fixture "$work/quoted-command" -x '"scripts/fixture-target.sh"' anchor
+expect "QUOTED COMMAND quoted bare run: command is rejected" 1 "is tracked 100644, not 100755" "$work/quoted-command"
 
 # CONTROL KEYWORD IS NOT A CONSUMING COMMAND: `if ./scripts/x.sh; then` execs the
 # file; `if` introduces a command position rather than taking it as an argument.
@@ -273,21 +252,21 @@ expect "CTRL  if + interpreter is accepted" 0 "exec-bit guard OK" "$work/ctrl-re
 # reported success over a 100644 file the step really does exec. Review found
 # these one spelling at a time over several rounds, which is why extraction is now
 # permissive and the classifier is the whitelist that decides.
-make_fixture "$work/envassign" -x 'env FOO=1 scripts/fixture-target.sh' anchor
-expect "PREFIX env assignment before bare path is rejected" 1 "is tracked 100644, not 100755" "$work/envassign"
+make_fixture "$work/env-assignment" -x 'env FOO=1 scripts/fixture-target.sh' anchor
+expect "PREFIX env assignment before bare path is rejected" 1 "is tracked 100644, not 100755" "$work/env-assignment"
 
-make_fixture "$work/bareassign" -x 'FOO=1 scripts/fixture-target.sh' anchor
-expect "PREFIX bare assignment before bare path is rejected" 1 "is tracked 100644, not 100755" "$work/bareassign"
+make_fixture "$work/bare-assignment" -x 'FOO=1 scripts/fixture-target.sh' anchor
+expect "PREFIX bare assignment before bare path is rejected" 1 "is tracked 100644, not 100755" "$work/bare-assignment"
 
-make_fixture "$work/wrapopt" -x 'sudo -E scripts/fixture-target.sh' anchor
-expect "PREFIX wrapper option before bare path is rejected" 1 "is tracked 100644, not 100755" "$work/wrapopt"
+make_fixture "$work/wrapper-option" -x 'sudo -E scripts/fixture-target.sh' anchor
+expect "PREFIX wrapper option before bare path is rejected" 1 "is tracked 100644, not 100755" "$work/wrapper-option"
 
 # ...and the widened extraction must still RELAX. The same multi-word prefix ending
-# in an interpreter hands the file over rather than execing it. Without this the
+# in an interpreter hands the file over rather than executing it. Without this the
 # three assertions above would pass just as well on a classifier that accepted
 # everything it now reaches, which would prove nothing about discrimination.
-make_fixture "$work/envinterp" -x 'env FOO=1 bash scripts/fixture-target.sh' anchor
-expect "PREFIX env assignment + interpreter is accepted" 0 "exec-bit guard OK" "$work/envinterp"
+make_fixture "$work/env-interpreter" -x 'env FOO=1 bash scripts/fixture-target.sh' anchor
+expect "PREFIX env assignment + interpreter is accepted" 0 "exec-bit guard OK" "$work/env-interpreter"
 
 # A WRAPPER'S OWN ARGUMENTS ARE NOT THE COMMAND (#3692). Each of these execs the
 # file, but the word between the wrapper and the path (a duration, a niceness, a
@@ -296,8 +275,8 @@ expect "PREFIX env assignment + interpreter is accepted" 0 "exec-bit guard OK" "
 i=0
 while IFS= read -r invocation; do
   i=$((i + 1))
-  make_fixture "$work/wraparg-$i" -x "$invocation" anchor
-  expect "WRAPARG '$invocation' is rejected" 1 "is tracked 100644, not 100755" "$work/wraparg-$i"
+  make_fixture "$work/wrapper-argument-$i" -x "$invocation" anchor
+  expect "WRAPPER ARGUMENT '$invocation' is rejected" 1 "is tracked 100644, not 100755" "$work/wrapper-argument-$i"
 done <<'EOF'
 timeout 10 scripts/fixture-target.sh
 timeout -k 5 10 ./scripts/fixture-target.sh
@@ -317,8 +296,8 @@ EOF
 i=0
 while IFS= read -r invocation; do
   i=$((i + 1))
-  make_fixture "$work/wrapctl-$i" -x "$invocation" anchor
-  expect "WRAPARG '$invocation' stays accepted" 0 "exec-bit guard OK" "$work/wrapctl-$i"
+  make_fixture "$work/wrapper-control-$i" -x "$invocation" anchor
+  expect "WRAPPER ARGUMENT '$invocation' stays accepted" 0 "exec-bit guard OK" "$work/wrapper-control-$i"
 done <<'EOF'
 timeout 10 bash ./scripts/fixture-target.sh
 timeout 10 shellcheck ./scripts/fixture-target.sh
@@ -332,27 +311,7 @@ EOF
 # entry is a list item, and the widened extraction now reaches it where the quoted
 # form above is excluded by its quote. Only an option to a wrapper already accepted
 # may sit in front of the path; a lone `-` may not.
-make_unquoted_filter_fixture() {
-  local dir="$1"
-  mkdir -p "$dir/scripts" "$dir/.github/workflows"
-  cd "$dir"
-  git init -q .
-  git config user.email t@example.com
-  git config user.name t
-  printf '#!/usr/bin/env bash\necho lib\n' >scripts/fixture-target.sh
-  printf '#!/usr/bin/env bash\necho anchor\n' >scripts/fixture-anchor.sh
-  {
-    printf 'on:\n  pull_request:\n    paths:\n'
-    printf '      - scripts/fixture-target.sh\n'
-    printf 'jobs:\n  j:\n    steps:\n      - run: ./scripts/fixture-anchor.sh\n'
-  } >.github/workflows/w.yaml
-  git add -A
-  git update-index --chmod=-x scripts/fixture-target.sh
-  git update-index --chmod=+x scripts/fixture-anchor.sh
-  git -c commit.gpgsign=false commit -qm fixture
-  cd - >/dev/null
-}
-make_unquoted_filter_fixture "$work/filter-unquoted"
+make_filter_fixture "$work/filter-unquoted" 'scripts/fixture-target.sh'
 expect "FILTER unquoted path-filter entry is not an invocation" 0 "exec-bit guard OK" "$work/filter-unquoted"
 
 # LINE-LEADING BARE PATH WITH A TRAILING ARGUMENT: the run-block scan used to emit
@@ -364,28 +323,20 @@ expect "FILTER unquoted path-filter entry is not an invocation" 0 "exec-bit guar
 # shape, and the pre-fix guard did not check it. Extraction now stops at the path.
 # The fixture must use a run BLOCK: as a `run:` line the path is already the end
 # of the `run:` match, so the anchor holds and the case proves nothing.
-make_trailarg_fixture() {
+make_trailing_argument_fixture() {
   local dir="$1"
-  mkdir -p "$dir/scripts" "$dir/.github/workflows"
-  cd "$dir"
-  git init -q .
-  git config user.email t@example.com
-  git config user.name t
-  printf '#!/usr/bin/env bash\necho hi\n' >scripts/fixture-target.sh
-  printf '#!/usr/bin/env bash\necho anchor\n' >scripts/fixture-anchor.sh
+  init_fixture "$dir"
+  add_fixture_script "$dir" scripts/fixture-target.sh -x
+  add_fixture_script "$dir" scripts/fixture-anchor.sh +x anchor
   {
-    printf 'jobs:\n  j:\n    steps:\n      - run: |\n'
+    printf '%s' "$workflow_run_block"
     printf '          scripts/fixture-target.sh --some-flag\n'
-    printf '      - run: ./scripts/fixture-anchor.sh\n'
-  } >.github/workflows/w.yaml
-  git add -A
-  git update-index --chmod=-x scripts/fixture-target.sh
-  git update-index --chmod=+x scripts/fixture-anchor.sh
-  git -c commit.gpgsign=false commit -qm fixture
-  cd - >/dev/null
+    printf '%s\n' "$anchor_step"
+  } >"$dir/.github/workflows/w.yaml"
+  commit_fixture "$dir"
 }
-make_trailarg_fixture "$work/trailarg"
-expect "TRAIL run-block bare path with trailing argument is rejected" 1 "is tracked 100644, not 100755" "$work/trailarg"
+make_trailing_argument_fixture "$work/trailing-argument"
+expect "TRAIL run-block bare path with trailing argument is rejected" 1 "is tracked 100644, not 100755" "$work/trailing-argument"
 # A quoted environment assignment is still a direct exec: the shell sets the
 # variable and execs the file. The prefix classifier reads NAME=value as
 # transparent, so this case is about whether extraction hands it the occurrence
@@ -427,26 +378,18 @@ expect "CHAIN interpreter after a command separator stays accepted" 0 \
 # merge-group run — so the fixture asserts the guard passes.
 make_assign_value_fixture() {
   local dir="$1"
-  mkdir -p "$dir/scripts" "$dir/.github/workflows"
-  cd "$dir"
-  git init -q .
-  git config user.email t@example.com
-  git config user.name t
-  printf '#!/usr/bin/env bash\necho hi\n' >scripts/fixture-target.sh
-  printf '#!/usr/bin/env bash\necho anchor\n' >scripts/fixture-anchor.sh
+  init_fixture "$dir"
+  add_fixture_script "$dir" scripts/fixture-target.sh -x
+  add_fixture_script "$dir" scripts/fixture-anchor.sh +x anchor
   {
     printf '#!/usr/bin/env bash\n'
     printf 'HELPER="./scripts/fixture-target.sh"\n'
     # shellcheck disable=SC2016 # the literal $HELPER is the fixture; it must not expand
     printf 'bash "$HELPER"\n'
-  } >scripts/fixture-caller.sh
-  printf 'jobs:\n  j:\n    steps:\n      - run: ./scripts/fixture-anchor.sh\n' >.github/workflows/w.yaml
-  git add -A
-  git update-index --chmod=-x scripts/fixture-target.sh
-  git update-index --chmod=+x scripts/fixture-anchor.sh
-  git update-index --chmod=+x scripts/fixture-caller.sh
-  git -c commit.gpgsign=false commit -qm fixture
-  cd - >/dev/null
+  } >"$dir/scripts/fixture-caller.sh"
+  git -C "$dir" add --chmod=+x -- scripts/fixture-caller.sh
+  printf '%s%s\n' "$workflow_steps" "$anchor_step" >"$dir/.github/workflows/w.yaml"
+  commit_fixture "$dir"
 }
 make_assign_value_fixture "$work/assign-value"
 expect "ASSIGN-VALUE a path stored in a quoted assignment is not an invocation" 0 \
@@ -456,31 +399,22 @@ expect "ASSIGN-VALUE a path stored in a quoted assignment is not an invocation" 
 # rather than only in the classifier. Here the swallowed segment is the one that
 # matters: `grep -o` takes the longest leftmost match, so both paths land in one
 # occurrence ending at the interpreter-invoked path, the classifier judges it by
-# that `bash` prefix, and the genuinely-execed FIRST path never becomes an
+# that `bash` prefix, and the first path, which runs directly, never becomes an
 # occurrence of its own. A classifier-only reset still reports success here.
-make_chain_first_fixture() {
-  local dir="$1"
-  mkdir -p "$dir/scripts" "$dir/.github/workflows"
-  cd "$dir"
-  git init -q .
-  git config user.email t@example.com
-  git config user.name t
-  printf '#!/usr/bin/env bash\necho a\n' >scripts/fixture-target.sh
-  printf '#!/usr/bin/env bash\necho b\n' >scripts/fixture-other.sh
-  printf '#!/usr/bin/env bash\necho anchor\n' >scripts/fixture-anchor.sh
+make_two_script_fixture() {
+  local dir="$1" invocation="$2"
+  init_fixture "$dir"
+  add_fixture_script "$dir" scripts/fixture-target.sh -x a
+  add_fixture_script "$dir" scripts/fixture-other.sh -x b
+  add_fixture_script "$dir" scripts/fixture-anchor.sh +x anchor
   {
-    printf 'jobs:\n  j:\n    steps:\n'
-    printf '      - run: ./scripts/fixture-target.sh && bash ./scripts/fixture-other.sh\n'
-    printf '      - run: ./scripts/fixture-anchor.sh\n'
-  } >.github/workflows/w.yaml
-  git add -A
-  git update-index --chmod=-x scripts/fixture-target.sh
-  git update-index --chmod=-x scripts/fixture-other.sh
-  git update-index --chmod=+x scripts/fixture-anchor.sh
-  git -c commit.gpgsign=false commit -qm fixture
-  cd - >/dev/null
+    printf '%s' "$workflow_steps"
+    printf '      - run: %s\n' "$invocation"
+    printf '%s\n' "$anchor_step"
+  } >"$dir/.github/workflows/w.yaml"
+  commit_fixture "$dir"
 }
-make_chain_first_fixture "$work/chain-first"
+make_two_script_fixture "$work/chain-first" './scripts/fixture-target.sh && bash ./scripts/fixture-other.sh'
 expect "CHAIN-FIRST a direct invocation BEFORE a separator is still checked" 1 \
   "'scripts/fixture-target.sh' is invoked directly" "$work/chain-first"
 
@@ -504,23 +438,15 @@ expect "SEMI interpreter after a glued semicolon stays accepted" 0 \
 # so it needs its own fixture rather than being assumed equivalent.
 make_semi_block_fixture() {
   local dir="$1"
-  mkdir -p "$dir/scripts" "$dir/.github/workflows"
-  cd "$dir"
-  git init -q .
-  git config user.email t@example.com
-  git config user.name t
-  printf '#!/usr/bin/env bash\necho hi\n' >scripts/fixture-target.sh
-  printf '#!/usr/bin/env bash\necho anchor\n' >scripts/fixture-anchor.sh
+  init_fixture "$dir"
+  add_fixture_script "$dir" scripts/fixture-target.sh -x
+  add_fixture_script "$dir" scripts/fixture-anchor.sh +x anchor
   {
-    printf 'jobs:\n  j:\n    steps:\n      - run: |\n'
+    printf '%s' "$workflow_run_block"
     printf '          echo ready; scripts/fixture-target.sh\n'
-    printf '      - run: ./scripts/fixture-anchor.sh\n'
-  } >.github/workflows/w.yaml
-  git add -A
-  git update-index --chmod=-x scripts/fixture-target.sh
-  git update-index --chmod=+x scripts/fixture-anchor.sh
-  git -c commit.gpgsign=false commit -qm fixture
-  cd - >/dev/null
+    printf '%s\n' "$anchor_step"
+  } >"$dir/.github/workflows/w.yaml"
+  commit_fixture "$dir"
 }
 make_semi_block_fixture "$work/semi-block"
 expect "SEMI glued semicolon inside a run block is rejected" 1 \
@@ -588,28 +514,6 @@ expect "BACKGROUND a direct invocation after a lone & is rejected" 1 \
 # match swallowed a direct invocation BEFORE the separator into an occurrence
 # judged by the interpreter that followed it. Splitting every separator before
 # extraction gives the first command its own occurrence.
-make_two_script_fixture() {
-  local dir="$1" invocation="$2"
-  mkdir -p "$dir/scripts" "$dir/.github/workflows"
-  cd "$dir"
-  git init -q .
-  git config user.email t@example.com
-  git config user.name t
-  printf '#!/usr/bin/env bash\necho a\n' >scripts/fixture-target.sh
-  printf '#!/usr/bin/env bash\necho b\n' >scripts/fixture-other.sh
-  printf '#!/usr/bin/env bash\necho anchor\n' >scripts/fixture-anchor.sh
-  {
-    printf 'jobs:\n  j:\n    steps:\n'
-    printf '      - run: %s\n' "$invocation"
-    printf '      - run: ./scripts/fixture-anchor.sh\n'
-  } >.github/workflows/w.yaml
-  git add -A
-  git update-index --chmod=-x scripts/fixture-target.sh
-  git update-index --chmod=-x scripts/fixture-other.sh
-  git update-index --chmod=+x scripts/fixture-anchor.sh
-  git -c commit.gpgsign=false commit -qm fixture
-  cd - >/dev/null
-}
 make_two_script_fixture "$work/semi-first" './scripts/fixture-target.sh; bash ./scripts/fixture-other.sh'
 expect "SEMI-FIRST a direct invocation BEFORE a semicolon is still checked" 1 \
   "'scripts/fixture-target.sh' is invoked directly" "$work/semi-first"
@@ -625,24 +529,16 @@ expect "PIPE-FIRST a direct invocation BEFORE a pipe is still checked" 1 \
 # second line of `echo "multi` … `line"`, inside one run block.
 make_multiline_string_fixture() {
   local dir="$1" closing_line="$2"
-  mkdir -p "$dir/scripts" "$dir/.github/workflows"
-  cd "$dir"
-  git init -q .
-  git config user.email t@example.com
-  git config user.name t
-  printf '#!/usr/bin/env bash\necho hi\n' >scripts/fixture-target.sh
-  printf '#!/usr/bin/env bash\necho anchor\n' >scripts/fixture-anchor.sh
+  init_fixture "$dir"
+  add_fixture_script "$dir" scripts/fixture-target.sh -x
+  add_fixture_script "$dir" scripts/fixture-anchor.sh +x anchor
   {
-    printf 'jobs:\n  j:\n    steps:\n      - run: |\n'
+    printf '%s' "$workflow_run_block"
     printf '          echo "multi\n'
     printf '          %s\n' "$closing_line"
-    printf '      - run: ./scripts/fixture-anchor.sh\n'
-  } >.github/workflows/w.yaml
-  git add -A
-  git update-index --chmod=-x scripts/fixture-target.sh
-  git update-index --chmod=+x scripts/fixture-anchor.sh
-  git -c commit.gpgsign=false commit -qm fixture
-  cd - >/dev/null
+    printf '%s\n' "$anchor_step"
+  } >"$dir/.github/workflows/w.yaml"
+  commit_fixture "$dir"
 }
 make_multiline_string_fixture "$work/unpaired-semi" 'line"; ./scripts/fixture-target.sh'
 expect "UNPAIRED a direct invocation after a string's closing quote and ; is rejected" 1 \
@@ -668,59 +564,51 @@ expect "UNPAIRED an interpreter after a string's closing quote stays accepted" 0
 # b.sh, b.sh was rightly discarded, and a.sh itself was never judged at all. Each
 # case invokes the anchor only as an argument, so the anchor's own `run:` step is
 # what keeps the sweep non-vacuous.
-make_fixture "$work/argpath" -x './scripts/fixture-target.sh ./scripts/fixture-anchor.sh' anchor
-expect "ARGPATH a direct invocation with a script path argument is rejected" 1 \
-  "is tracked 100644, not 100755" "$work/argpath"
+make_fixture "$work/argument-path" -x './scripts/fixture-target.sh ./scripts/fixture-anchor.sh' anchor
+expect "SCRIPT ARGUMENT a direct invocation with a script path argument is rejected" 1 \
+  "is tracked 100644, not 100755" "$work/argument-path"
 
-make_fixture "$work/argpath-bare" -x 'scripts/fixture-target.sh scripts/fixture-anchor.sh' anchor
-expect "ARGPATH a bare run: command with a script path argument is rejected" 1 \
-  "is tracked 100644, not 100755" "$work/argpath-bare"
+make_fixture "$work/argument-path-bare" -x 'scripts/fixture-target.sh scripts/fixture-anchor.sh' anchor
+expect "SCRIPT ARGUMENT a bare run: command with a script path argument is rejected" 1 \
+  "is tracked 100644, not 100755" "$work/argument-path-bare"
 
-make_fixture "$work/argpath-wrapped" -x 'timeout 10 ./scripts/fixture-target.sh ./scripts/fixture-anchor.sh' anchor
-expect "ARGPATH a wrapped invocation with a script path argument is rejected" 1 \
-  "is tracked 100644, not 100755" "$work/argpath-wrapped"
+make_fixture "$work/argument-path-wrapped" -x 'timeout 10 ./scripts/fixture-target.sh ./scripts/fixture-anchor.sh' anchor
+expect "SCRIPT ARGUMENT a wrapped invocation with a script path argument is rejected" 1 \
+  "is tracked 100644, not 100755" "$work/argument-path-wrapped"
 
 # The control the issue names: the 100644 script is only the ARGUMENT, so it is
-# never execed and needs no bit. The executable anchor is the command.
-make_fixture "$work/argpath-arg" -x './scripts/fixture-anchor.sh ./scripts/fixture-target.sh' anchor
-expect "ARGPATH a script path that is only an argument stays accepted" 0 \
-  "exec-bit guard OK" "$work/argpath-arg"
+# never executed and needs no bit. The executable anchor is the command.
+make_fixture "$work/argument-path-arg" -x './scripts/fixture-anchor.sh ./scripts/fixture-target.sh' anchor
+expect "SCRIPT ARGUMENT a script path that is only an argument stays accepted" 0 \
+  "exec-bit guard OK" "$work/argument-path-arg"
 
-# And behind an interpreter neither path is execed directly.
-make_fixture "$work/argpath-bash" -x 'bash ./scripts/fixture-target.sh ./scripts/fixture-anchor.sh' anchor
-expect "ARGPATH an interpreter-run script with a script path argument stays accepted" 0 \
-  "exec-bit guard OK" "$work/argpath-bash"
+# And behind an interpreter neither path is executed directly.
+make_fixture "$work/argument-path-bash" -x 'bash ./scripts/fixture-target.sh ./scripts/fixture-anchor.sh' anchor
+expect "SCRIPT ARGUMENT an interpreter-run script with a script path argument stays accepted" 0 \
+  "exec-bit guard OK" "$work/argument-path-bash"
 
 # The run-block form, and its continuation-line control: a backslash-continued line
 # is an argument list, so two bare paths there are both arguments.
-make_argpath_block_fixture() {
+make_argument_path_block_fixture() {
   local dir="$1" first="$2" second="$3"
-  mkdir -p "$dir/scripts" "$dir/.github/workflows"
-  cd "$dir"
-  git init -q .
-  git config user.email t@example.com
-  git config user.name t
-  printf '#!/usr/bin/env bash\necho hi\n' >scripts/fixture-target.sh
-  printf '#!/usr/bin/env bash\necho anchor\n' >scripts/fixture-anchor.sh
+  init_fixture "$dir"
+  add_fixture_script "$dir" scripts/fixture-target.sh -x
+  add_fixture_script "$dir" scripts/fixture-anchor.sh +x anchor
   {
-    printf 'jobs:\n  j:\n    steps:\n      - run: |\n'
+    printf '%s' "$workflow_run_block"
     printf '          %s\n' "$first"
     [[ -z "$second" ]] || printf '            %s\n' "$second"
-    printf '      - run: ./scripts/fixture-anchor.sh\n'
-  } >.github/workflows/w.yaml
-  git add -A
-  git update-index --chmod=-x scripts/fixture-target.sh
-  git update-index --chmod=+x scripts/fixture-anchor.sh
-  git -c commit.gpgsign=false commit -qm fixture
-  cd - >/dev/null
+    printf '%s\n' "$anchor_step"
+  } >"$dir/.github/workflows/w.yaml"
+  commit_fixture "$dir"
 }
-make_argpath_block_fixture "$work/argpath-block" 'scripts/fixture-target.sh scripts/fixture-anchor.sh' ''
-expect "ARGPATH a run-block command with a script path argument is rejected" 1 \
-  "is tracked 100644, not 100755" "$work/argpath-block"
+make_argument_path_block_fixture "$work/argument-path-block" 'scripts/fixture-target.sh scripts/fixture-anchor.sh' ''
+expect "SCRIPT ARGUMENT a run-block command with a script path argument is rejected" 1 \
+  "is tracked 100644, not 100755" "$work/argument-path-block"
 
-make_argpath_block_fixture "$work/argpath-cont" "shellcheck \\" 'scripts/fixture-target.sh scripts/fixture-anchor.sh'
-expect "ARGPATH two paths on a continued argument line stay accepted" 0 \
-  "exec-bit guard OK" "$work/argpath-cont"
+make_argument_path_block_fixture "$work/argument-path-cont" "shellcheck \\" 'scripts/fixture-target.sh scripts/fixture-anchor.sh'
+expect "SCRIPT ARGUMENT two paths on a continued argument line stay accepted" 0 \
+  "exec-bit guard OK" "$work/argument-path-cont"
 
 if ((failures > 0)); then
   echo "::error::$failures exec-bit guard assertion(s) failed"

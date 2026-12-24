@@ -26,7 +26,7 @@ func TestRecoveryWorkflowExcludesClusterCredentials(t *testing.T) {
 		t.Fatal("cannot read guarded recovery workflow")
 	}
 	body := workflow.Jobs["verify"].Steps[4].Run
-	for _, tc := range []string{"matching", "unseal-copy-stage", "private-unseal-copy-stage", "unseal-copy-format", "collection-refused", "collection-stage", "recovery-inputs-stage", "private-collection-stage", "private-result", "restore-stage", "restore-runtime-stage", "private-restore-stage", "changed-main", "missing-cluster-config"} {
+	for _, tc := range []string{"matching", "unseal-copy-stage", "private-unseal-copy-stage", "unseal-copy-format", "collection-refused", "collection-stage", "recovery-inputs-stage", "private-collection-stage", "missing-inventory", "malformed-inventory", "duplicate-inventory", "oversize-inventory", "private-result", "restore-stage", "restore-runtime-stage", "private-restore-stage", "changed-main", "missing-cluster-config"} {
 		t.Run(tc, func(t *testing.T) {
 			dir, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
@@ -72,6 +72,14 @@ if [[ $FIXTURE_CASE == collection-refused ]]; then printf '%s\n' PRIVATE_SYNTHET
 if [[ $FIXTURE_CASE == collection-stage ]]; then printf '%s\n' 'OPENBAO_BACKUP_INPUTS=UNVERIFIED stage=snapshot-download' >&2; exit 91; fi
 if [[ $FIXTURE_CASE == recovery-inputs-stage ]]; then printf '%s\n' 'OPENBAO_BACKUP_INPUTS=UNVERIFIED stage=recovery-inputs' >&2; exit 91; fi
 if [[ $FIXTURE_CASE == private-collection-stage ]]; then printf '%s\n' 'OPENBAO_BACKUP_INPUTS=UNVERIFIED stage=PRIVATE_SYNTHETIC_PAYLOAD' >&2; exit 91; fi
+inventory='OPENBAO_SNAPSHOT_INVENTORY=PASS count=14 oldest=2026-01-01T00:00:00Z'
+case "$FIXTURE_CASE" in
+  missing-inventory) ;;
+  malformed-inventory) printf '%s PRIVATE_SYNTHETIC_PAYLOAD\n' "$inventory" >&2 ;;
+  duplicate-inventory) printf '%s\n%s\n' "$inventory" "$inventory" >&2 ;;
+  oversize-inventory) printf '%s\n' "${inventory/count=14/count=257}" >&2 ;;
+  *) printf '%s\n' "$inventory" >&2 ;;
+esac
 printf '%s\n' OPENBAO_BACKUP_INPUTS=PASS
 `,
 				"scripts/open-openbao-unseal-copy.sh": `#!/bin/bash
@@ -120,8 +128,12 @@ if [[ $FIXTURE_CASE == private-result ]]; then printf '%s\n' PRIVATE_SYNTHETIC_P
 				strings.Contains(string(out), "SYNTHETIC_BUCKET") || strings.Contains(string(out), "SYNTHETIC_RECOVERY_KEY") {
 				t.Fatal("workflow exposed private fixture content")
 			}
-			if tc == "matching" && strings.TrimSpace(string(out)) != "OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.3" {
+			const inventory = "OPENBAO_SNAPSHOT_INVENTORY=PASS count=14 oldest=2026-01-01T00:00:00Z"
+			if tc == "matching" && strings.TrimSpace(string(out)) != "OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.3\n"+inventory {
 				t.Fatal("workflow accepted an unverified result")
+			}
+			if tc != "matching" && strings.Contains(string(out), "OPENBAO_SNAPSHOT_INVENTORY=") {
+				t.Fatal("workflow published inventory before recovery succeeded")
 			}
 			if tc == "collection-stage" && !strings.Contains(string(out), "OPENBAO_BACKUP_INPUTS=UNVERIFIED stage=snapshot-download") {
 				t.Fatal("workflow hid the safe collection failure stage")

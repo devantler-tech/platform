@@ -456,3 +456,45 @@ Mark every tenant `Kustomization` with that annotation and its source with that 
 annotation, a tenant source without the label, a labelled source a platform `HelmRelease` reads, or
 a platform `HelmRelease` that stops being gated. The `platform-reconciliation` alert watches every
 namespace holding an OCIRepository or GitRepository (`scripts/validate-alert-coverage.sh`).
+
+## 9. Offboarding a tenant
+
+When hosting for a project ends, follow
+[Offboard a hosted project](operations/offboard-hosted-project.md): export for the customer on
+request, remove the tenant through Git and delete what production does not prune, check that the
+project's database backups expire, and send the confirmation. Removing the tenant directory alone can
+leave its data in the cluster.
+
+## 10. Backups of a hosted project's database
+
+Each hosted project backs up its database to its own bucket with its own key, so one project can never
+reach another's backups. Before the database goes live:
+
+1. **Bucket.** In [devantler-tech/cloudflare](https://github.com/devantler-tech/cloudflare), declare
+   `<project>-db-backups` in `deploy/r2-buckets.yaml` and a rule in `deploy/r2-bucket-lifecycles.yaml`
+   that deletes every object in it after 29 days.
+2. **Key.** The operator creates an R2 key that can read and write objects in that bucket only, and
+   stores it in OpenBao at `apps/<project>/backup/r2` as `access_key_id` and `secret_access_key`. This is
+   the only step outside Git. The key goes nowhere else.
+3. **Read access.** The platform reads the key, and may read only the paths it is granted. Beside
+   [`policy-app-wedding-readonly.yaml`](../k8s/providers/hetzner/apps/openbao/policy-app-wedding-readonly.yaml),
+   add a policy `app-<project>-readonly` for `secret/data/apps/<project>/backup/r2` only. In
+   [the OpenBao configuration job](../k8s/bases/infrastructure/openbao/config/job.yaml), grant its name
+   to Crossplane in the `openbao-crossplane` policy, and add it to the policies of the
+   `external-secrets` role. Without this, the database has no key and makes no backups.
+4. **Manifests.** In the project's directory, copy the `ExternalSecret` and the `ObjectStore` from
+   `wedding-app` (`external-secret-db-backup-dedicated.yaml`, `object-store-dedicated.yaml`) and set the
+   project's names, the path from step 2, `destinationPath: s3://<project>-db-backups/<database>` and
+   `retentionPolicy: 21d` or less. The bucket deletes by age for running projects too, so a longer
+   window would lose backups the database still needs.
+5. **Name the database `<project>-db`**, never exactly `<project>`: it would share the project's service
+   account, which gets no API token, and never start.
+6. **Register the database** in `hostDatabases` in `scripts/migrate-longhorn-v2/host_reboot.go`. Without
+   it, the storage maintenance tool refuses to restart a server. The test project of
+   [#8246](https://github.com/devantler-tech/platform/pull/8246) is a working example of this and of the
+   priority class, monitoring and network policy CI asks for. Only its backup used the common key.
+7. **Restore once** into a scratch database with only this key, and check that the key is refused for
+   another bucket ([restore drill](dr/restore-drill.md)).
+
+`scripts/tests/test-hosted-backup-isolation.sh` refuses the common backup key, another project's
+key, a bucket with another name and a longer window in a project's directory.

@@ -1,0 +1,33 @@
+# Read-only replacement preflight (#5836): the Raft membership the quorum
+# judge decides on, and revoking its own token when done. Health needs no
+# token, so it is not granted here.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao. Only the replacement
+# workflows use it, never a workload a rebuild waits for.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: openbao-replacement-observer
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: openbao-replacement-observer
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: openbao-replacement-observer
+    policy: |
+      path "sys/storage/raft/configuration" {
+        capabilities = ["read"]
+      }
+      path "auth/token/revoke-self" {
+        capabilities = ["update"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
