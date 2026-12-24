@@ -1171,10 +1171,10 @@ digest identifies the observed stage. A separate retirement workflow must
 recheck the serving Keeper members and protect the disk from reattachment
 before reclaiming it.
 
-## Move the first Coroot ClickHouse member to V2
+## Move Coroot ClickHouse members to V2
 
-1. Run `observe-coroot-v2-clickhouse` for the two serving provider-backed
-   members. Use the selected ordinal and its confirmation digest to run
+1. Run `observe-coroot-v2-clickhouse` for the two serving members. Use a
+   provider-backed ordinal and its confirmation digest to run
    `stage-coroot-clickhouse-v2:<ordinal>:<digest>`.
 2. After `COROOT_CLICKHOUSE_STAGE=VERIFIED`, dispatch
    `migrate-coroot-clickhouse-v2:<ordinal>:<digest>` on current reviewed main.
@@ -1185,6 +1185,11 @@ before reclaiming it.
 3. Keep the original Hetzner PV and backend until application and backup
    verification accepts the recovered member. The workflow records their
    exact identities and verifies the provider backend is detached.
+4. Repeat for the remaining provider-backed ordinal after the first cutover
+   succeeds. Do not stage it earlier: a stage taken while both members are
+   provider-backed no longer matches and cannot be used. The observation checks the existing V2 member against its
+   completed cutover receipt and three healthy replicas, then returns a
+   confirmation only for the remaining provider-backed member.
 
 For an interrupted attempt, use
 `resume-coroot-clickhouse-v2:<ordinal>:<digest>:<prior-run>` with the exact

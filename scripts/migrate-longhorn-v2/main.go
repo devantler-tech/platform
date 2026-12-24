@@ -734,16 +734,18 @@ func main() {
 		return
 	}
 	if operation == observeCorootClickHouseOperation {
-		c := client{run: execute, context: "admin@prod"}
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
 		receipt, err := observeCorootClickHouse(ctx, c, os.Getenv("GITHUB_SHA"))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Coroot ClickHouse observation held:", err)
 			os.Exit(1)
 		}
-		fmt.Printf("COROOT_CLICKHOUSE_STORAGE=VERIFIED members=2 providerVolumes=2 tables=%d replicated=%d local=%d views=%d maxReplicaDelaySeconds=%d writes=0\n",
-			receipt.Tables, receipt.Replicated, receipt.Local, receipt.Views, receipt.MaxReplicaDelaySeconds)
+		fmt.Printf("COROOT_CLICKHOUSE_STORAGE=VERIFIED members=2 providerVolumes=%d tables=%d replicated=%d local=%d views=%d maxReplicaDelaySeconds=%d writes=0\n",
+			receipt.ProviderVolumes, receipt.Tables, receipt.Replicated, receipt.Local, receipt.Views, receipt.MaxReplicaDelaySeconds)
 		for ordinal, confirmation := range receipt.CopyConfirmation {
-			fmt.Printf("COROOT_CLICKHOUSE_COPY_SCOPE ordinal=%d confirmation=%s\n", ordinal, confirmation)
+			if confirmation != "" {
+				fmt.Printf("COROOT_CLICKHOUSE_COPY_SCOPE ordinal=%d confirmation=%s\n", ordinal, confirmation)
+			}
 		}
 		return
 	}
