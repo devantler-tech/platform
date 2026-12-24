@@ -354,50 +354,7 @@ func (s *corootClickHouseStage) finish(ctx context.Context, node string, desired
 		}
 	}
 	if err := waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
-		claim, err := s.c.get(ctx, "persistentvolumeclaim", corootClickHouseNamespace, r.Claim.Name, false)
-		if err != nil || benchmarkIdentity(claim) != r.Claim || !matchesCorootClickHouseStageClaim(claim, desiredClaim) ||
-			!corootClickHouseStageBackupExcluded(claim) ||
-			text(claim, "status", "phase") != "Bound" || text(claim, "spec", "volumeName") != r.PV.Name {
-			return errors.Join(err, errCorootClickHouseStage)
-		}
-		pv, err := s.c.get(ctx, "persistentvolume", "", r.PV.Name, false)
-		if err != nil || !keeperRetainedPVBinding(pv, r.PV, r.Claim, "longhorn-v2", "driver.longhorn.io", r.Volume.Name) ||
-			text(pv, "spec", "capacity", "storage") != corootClickHouseDataSize {
-			return errors.Join(err, errCorootClickHouseStage)
-		}
-		backend, err := s.c.get(ctx, "volumes.longhorn.io", "longhorn-system", r.Volume.Name, false)
-		if err != nil || !recoveredNativeObject(backend, "longhorn.io/v1beta2", "Volume", "longhorn-system") ||
-			benchmarkIdentity(backend) != r.Volume || text(backend, "spec", "dataEngine") != "v2" ||
-			text(backend, "spec", "size") != strconv.FormatUint(35*recoveryGiB, 10) ||
-			verifyBenchmarkDetachedBackendState(backend) != nil {
-			return errors.Join(err, errCorootClickHouseStage)
-		}
-		native, err := s.c.get(ctx, "volumeattachments.longhorn.io", "longhorn-system", r.Volume.Name, false)
-		if err != nil || !recoveredNativeObject(native, "longhorn.io/v1beta2", "VolumeAttachment", "longhorn-system") ||
-			!recoveredVolumeOwner(native, backend) || text(native, "spec", "volume") != r.Volume.Name ||
-			!absentOrEmptyMap(value(native, "spec", "attachmentTickets")) ||
-			!absentOrEmptyMap(value(native, "status", "attachmentTicketStatuses")) {
-			return errors.Join(err, errCorootClickHouseStage)
-		}
-		pods, err := s.c.list(ctx, "pods", corootClickHouseNamespace)
-		if err != nil {
-			return err
-		}
-		for _, pod := range pods {
-			if benchmarkIdentity(pod) == r.Pod || podReferencesClaim(pod, r.Claim.Name) {
-				return errCorootClickHouseStage
-			}
-		}
-		attachments, err := s.c.list(ctx, "volumeattachments.storage.k8s.io", "")
-		if err != nil {
-			return err
-		}
-		for _, attachment := range attachments {
-			if text(attachment, "spec", "source", "persistentVolumeName") == r.PV.Name {
-				return errCorootClickHouseStage
-			}
-		}
-		return nil
+		return s.verifyDetached(ctx, desiredClaim)
 	}); err != nil {
 		return err
 	}
@@ -418,4 +375,52 @@ func (s *corootClickHouseStage) finish(ctx context.Context, node string, desired
 	}
 	r.Phase = "staged-detached"
 	return s.advance(ctx, r)
+}
+
+func (s corootClickHouseStage) verifyDetached(ctx context.Context, desiredClaim object) error {
+	r := s.record
+	claim, err := s.c.get(ctx, "persistentvolumeclaim", corootClickHouseNamespace, r.Claim.Name, false)
+	if err != nil || benchmarkIdentity(claim) != r.Claim || !matchesCorootClickHouseStageClaim(claim, desiredClaim) ||
+		!corootClickHouseStageBackupExcluded(claim) ||
+		text(claim, "status", "phase") != "Bound" || text(claim, "spec", "volumeName") != r.PV.Name {
+		return errors.Join(err, errCorootClickHouseStage)
+	}
+	pv, err := s.c.get(ctx, "persistentvolume", "", r.PV.Name, false)
+	if err != nil || !keeperRetainedPVBinding(pv, r.PV, r.Claim, "longhorn-v2", "driver.longhorn.io", r.Volume.Name) ||
+		text(pv, "spec", "capacity", "storage") != corootClickHouseDataSize {
+		return errors.Join(err, errCorootClickHouseStage)
+	}
+	backend, err := s.c.get(ctx, "volumes.longhorn.io", "longhorn-system", r.Volume.Name, false)
+	if err != nil || !recoveredNativeObject(backend, "longhorn.io/v1beta2", "Volume", "longhorn-system") ||
+		benchmarkIdentity(backend) != r.Volume || text(backend, "spec", "dataEngine") != "v2" ||
+		text(backend, "spec", "size") != strconv.FormatUint(35*recoveryGiB, 10) ||
+		verifyBenchmarkDetachedBackendState(backend) != nil {
+		return errors.Join(err, errCorootClickHouseStage)
+	}
+	native, err := s.c.get(ctx, "volumeattachments.longhorn.io", "longhorn-system", r.Volume.Name, false)
+	if err != nil || !recoveredNativeObject(native, "longhorn.io/v1beta2", "VolumeAttachment", "longhorn-system") ||
+		!recoveredVolumeOwner(native, backend) || text(native, "spec", "volume") != r.Volume.Name ||
+		!absentOrEmptyMap(value(native, "spec", "attachmentTickets")) ||
+		!absentOrEmptyMap(value(native, "status", "attachmentTicketStatuses")) {
+		return errors.Join(err, errCorootClickHouseStage)
+	}
+	pods, err := s.c.list(ctx, "pods", corootClickHouseNamespace)
+	if err != nil {
+		return err
+	}
+	for _, pod := range pods {
+		if benchmarkIdentity(pod) == r.Pod || podReferencesClaim(pod, r.Claim.Name) {
+			return errCorootClickHouseStage
+		}
+	}
+	attachments, err := s.c.list(ctx, "volumeattachments.storage.k8s.io", "")
+	if err != nil {
+		return err
+	}
+	for _, attachment := range attachments {
+		if text(attachment, "spec", "source", "persistentVolumeName") == r.PV.Name {
+			return errCorootClickHouseStage
+		}
+	}
+	return nil
 }

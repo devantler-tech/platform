@@ -6,6 +6,7 @@ resources:
   - secret-store.yaml
   - external-secret-db-migrator.yaml
   - external-secret-db-web.yaml
+  - external-secret-numina-sandbox.yaml
   - cluster.yaml
   - password-db-coroot-monitor.yaml
   - external-secret-db-coroot-monitor.yaml

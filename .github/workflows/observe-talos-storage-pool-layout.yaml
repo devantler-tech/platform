@@ -63,7 +63,7 @@ jobs:
       - name: Install the verified KSail lifecycle client
         shell: bash
         env:
-          KSAIL_VERSION: "7.218.15"
+          KSAIL_VERSION: "7.223.12"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -73,13 +73,12 @@ jobs:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           TALOS_CONFIG: ${{ secrets.TALOS_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
-          WG_SERVER_PRIVATE_KEY: ${{ secrets.WG_SERVER_PRIVATE_KEY }}
           LONGHORN_V2_TALOS_PROFILE_READBACK: prod
         run: |
           set +x
           set -euo pipefail
           umask 077
-          [[ -n "${KUBE_CONFIG}" && -n "${TALOS_CONFIG}" && -n "${HCLOUD_TOKEN}" && -n "${WG_SERVER_PRIVATE_KEY}" ]]
+          [[ -n "${KUBE_CONFIG}" && -n "${TALOS_CONFIG}" && -n "${HCLOUD_TOKEN}" ]]
           credential_dir="$(mktemp -d /dev/shm/talos-pool-layout.XXXXXXXX)"
           trap 'rm -rf -- "${credential_dir}"' EXIT
           export KUBECONFIG="${credential_dir}/kubeconfig" TALOSCONFIG="${credential_dir}/talosconfig"
@@ -92,7 +91,7 @@ jobs:
           fi
           (
             cd scripts/migrate-longhorn-v2
-            env -u HCLOUD_TOKEN -u WG_SERVER_PRIVATE_KEY "${RUNNER_TEMP}/observe-talos-profiles" \
+            env -u HCLOUD_TOKEN "${RUNNER_TEMP}/observe-talos-profiles" \
               -test.count=1 -test.run '^TestObserveProductionPreparedTalosProfiles$' -test.v
           )
           bash scripts/preview-prod-talos-pool-layout.sh /usr/local/bin/ksail

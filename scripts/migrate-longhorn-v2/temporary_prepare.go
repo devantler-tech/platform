@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/devantler-tech/platform/internal/longhorninventory"
@@ -16,6 +17,32 @@ type temporaryPreparation struct {
 	preparation
 	reader  inventoryReaderFactory
 	staging bool
+	// redundancy replaces the three-copy rule only while replacing a lost
+	// member, whose missing copies are exactly explained by that loss.
+	redundancy func(inventory) error
+	// budget replaces the capacity budget only while replacing a lost
+	// member, which receives the V2 copies each survivor already holds.
+	budget func(inventory) error
+	// preStaged admits a replacement member that its pool created with the
+	// staging layout, whose raw volume already exists but was never registered.
+	preStaged bool
+}
+
+func (p temporaryPreparation) capacityBudget(s inventory) error {
+	if p.budget != nil {
+		return p.budget(s)
+	}
+	if p.staging {
+		return verifyStagingBudget(s)
+	}
+	return verifyRebuildBudget(p.target, s)
+}
+
+func (p temporaryPreparation) storageRedundancy(s inventory) error {
+	if p.redundancy != nil {
+		return p.redundancy(s)
+	}
+	return verifyRedundancy(s)
 }
 
 // temporaryRecoveryGate carries only source-defined descriptions, so the
@@ -124,7 +151,7 @@ func (p *temporaryPreparation) prepare(ctx context.Context) error {
 	if err = p.unusedCapacity(s, true); err != nil {
 		return err
 	}
-	if err = verifyRedundancy(s); err != nil {
+	if err = p.storageRedundancy(s); err != nil {
 		return err
 	}
 	fmt.Println("Unused temporary worker recovered with encrypted raw storage; Longhorn storage remains fenced and unregistered.")
@@ -135,12 +162,8 @@ func (p *temporaryPreparation) prepare(ctx context.Context) error {
 // hugepage capacity, tolerating only this journal's own cordon during preparation.
 // Once pinned, every temporary pool member must retain the migration-owned pin.
 func (p temporaryPreparation) unusedCapacity(s inventory, pinned bool) error {
-	checkBudget := verifyRebuildBudget(p.target, s)
-	if p.staging {
-		checkBudget = verifyStagingBudget(s)
-	}
-	if checkBudget != nil {
-		return checkBudget
+	if err := p.capacityBudget(s); err != nil {
+		return err
 	}
 	nodes := s.nodes
 	for _, n := range nodes {
@@ -206,7 +229,7 @@ func (p *temporaryPreparation) beginUnused(ctx context.Context) error {
 	if err = p.unusedCapacity(s, false); err != nil {
 		return err
 	}
-	if err = verifyRedundancy(s); err != nil {
+	if err = p.storageRedundancy(s); err != nil {
 		return err
 	}
 	if err = requireBenchmarkBaseline(ctx, p.c, s.nodes); err != nil {
@@ -222,14 +245,14 @@ func (p *temporaryPreparation) beginUnused(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	p.j = journal{Schema: 2, Target: p.target, Source: p.source, OwnerRun: p.owner, Phase: "evacuating", NodeUID: text(n, "metadata", "uid"), ProviderID: text(n, "spec", "providerID"), MachineUUID: text(n, "status", "nodeInfo", "systemUUID"), LonghornUID: text(lh, "metadata", "uid"), OriginalDisks: object{}, TemporarySelection: p.temporarySelection, OriginalBootID: text(n, "status", "nodeInfo", "bootID"), StagingLayout: p.staging}
+	p.j = journal{Schema: 2, Target: p.target, Source: p.source, OwnerRun: p.owner, Phase: "evacuating", NodeUID: text(n, "metadata", "uid"), ProviderID: text(n, "spec", "providerID"), MachineUUID: text(n, "status", "nodeInfo", "systemUUID"), LonghornUID: text(lh, "metadata", "uid"), OriginalDisks: object{}, TemporarySelection: p.temporarySelection, OriginalBootID: text(n, "status", "nodeInfo", "bootID"), StagingLayout: p.staging, Supersedes: p.supersedes}
 	_, address, err := p.node(ctx, true)
 	if err != nil {
 		return err
 	}
 	if p.retainsRaw() {
 		p.j.Schema = 3
-	} else if err = p.desiredLayout(ctx, address); err != nil {
+	} else if err = p.unusedLayout(ctx, address); err != nil {
 		return err
 	}
 	eph, err := p.c.talosVolume(ctx, address, "EPHEMERAL")
@@ -237,6 +260,18 @@ func (p *temporaryPreparation) beginUnused(ctx context.Context) error {
 		return errInventory
 	}
 	p.j.EphemeralUUID = text(eph, "spec", "uuid")
+	if p.j.EphemeralUUID == "" && p.staging && p.preStaged {
+		// Talos records a volume's UUID only when it finds the volume at boot,
+		// so a replacement still on the boot that created EPHEMERAL has none.
+		// Bind the LUKS container's own UUID from its discovered partition.
+		factory := p.reader
+		if factory == nil {
+			factory = newInventoryReader
+		}
+		if p.j.EphemeralUUID, err = recoveredEphemeralUUID(ctx, address, eph, factory); err != nil {
+			return err
+		}
+	}
 	if p.retainsRaw() {
 		receipt, err := p.observeRetainedPreparation(ctx, false, false)
 		if err != nil {
@@ -250,7 +285,7 @@ func (p *temporaryPreparation) beginUnused(ctx context.Context) error {
 		p.j.RetainedExtentDigest = receipt.retainedLayout.ExtentDigest
 		return p.claimRecord(ctx, p.j)
 	}
-	digest, err := p.observeUnused(ctx, false)
+	digest, _, err := p.observeUnused(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -258,20 +293,46 @@ func (p *temporaryPreparation) beginUnused(ctx context.Context) error {
 	return p.claimRecord(ctx, p.j)
 }
 
+// unusedLayout requires the standard layout that preparation changes. A
+// pre-staged replacement may instead carry the staging layout its pool
+// declares, with the encrypted raw volume provisioned at first boot; the
+// EPHEMERAL reset still follows and the raw volume stays unregistered.
+func (p temporaryPreparation) unusedLayout(ctx context.Context, address string) error {
+	raw, ephemeral, err := p.readDesiredLayout(ctx, address)
+	if err != nil {
+		return err
+	}
+	if !p.staging || !p.preStaged || verifyStagingLayout(raw, ephemeral) != nil {
+		return verifyDesiredLayout(raw, ephemeral)
+	}
+	rawVolume, err := p.c.talosVolume(ctx, address, "r-longhorn")
+	if err != nil {
+		return err
+	}
+	ephemeralVolume, err := p.c.talosVolume(ctx, address, "EPHEMERAL")
+	if err != nil {
+		return err
+	}
+	return verifyEncryptedRawDisk(rawVolume, ephemeralVolume, stagingRawDiskGiB)
+}
+
 // observeUnused brackets complete native storage observations with current-source
 // and API identity checks, then commits the original encrypted partition and
 // cache-only parent directory evidence into the journal's digest.
-func (p temporaryPreparation) observeUnused(ctx context.Context, owned bool) (string, error) {
+func (p temporaryPreparation) observeUnused(ctx context.Context, owned bool) (string, bool, error) {
 	receipt, err := p.observeTemporaryStorage(ctx, owned, storageLayout)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	// The allocated original partition alone must cover the new 152 GiB
 	// reservation and 40 GiB root minimum, with 8 GiB for geometry overhead.
-	if p.staging && receipt.BlockLayout.EphemeralSizeBytes < 200<<30 {
-		return "", errors.New("native storage cannot fit the reviewed staging layout")
+	// A pre-staged replacement already holds that reservation.
+	layout := receipt.BlockLayout
+	staged := p.preStaged && layout.RawPhase == "ready" && layout.RawSizeBytes == stagingRawDiskGiB<<30
+	if p.staging && !staged && layout.EphemeralSizeBytes < 200<<30 {
+		return "", false, errors.New("native storage cannot fit the reviewed staging layout")
 	}
-	return temporaryStorageDigest(receipt), nil
+	return temporaryStorageDigest(receipt), staged, nil
 }
 
 func temporaryStorageDigest(receipt storageRootReceipt) string {
@@ -293,7 +354,7 @@ func (p temporaryPreparation) observeTemporaryStorage(ctx context.Context, owned
 		return storageRootReceipt{}, err
 	}
 	if _, err = verifyNode(n, p.j, true); err != nil || before.Registered || len(before.Replicas) != 0 || before.BootID != p.j.OriginalBootID || before.StorageUID != p.j.LonghornUID {
-		return storageRootReceipt{}, errInventory
+		return storageRootReceipt{}, inventoryHeld("the node or its storage is no longer the bound, empty and unregistered member")
 	}
 	factory := p.reader
 	if factory == nil {
@@ -301,7 +362,7 @@ func (p temporaryPreparation) observeTemporaryStorage(ctx context.Context, owned
 			factory = newInventoryReader
 		} else {
 			factory = func(ctx context.Context, address string) (nativeReplicaReader, func() error, error) {
-				return openInventoryReader(ctx, address, p.j.EphemeralUUID)
+				return openInventoryReader(ctx, address, p.j.EphemeralUUID, p.preStaged)
 			}
 		}
 	}
@@ -309,8 +370,14 @@ func (p temporaryPreparation) observeTemporaryStorage(ctx context.Context, owned
 	if err != nil {
 		return storageRootReceipt{}, errors.New(inventoryFailureMessage(err))
 	}
-	if receipt.APIProjectionDigest != before.Digest || !unusedParentAbsent(receipt.Report) || receipt.BlockLayout == nil {
-		return storageRootReceipt{}, errInventory
+	if receipt.APIProjectionDigest != before.Digest {
+		return storageRootReceipt{}, inventoryHeld("the API view changed around the native observation")
+	}
+	if receipt.BlockLayout == nil {
+		return storageRootReceipt{}, inventoryHeld("the native observation has no block layout")
+	}
+	if !unusedParentAbsent(receipt.Report) {
+		return storageRootReceipt{}, inventoryHeld(unusedParentHeld(receipt.Report))
 	}
 	if err = sourceCurrent(ctx, p.c.run, p.source); err != nil {
 		return storageRootReceipt{}, err
@@ -318,12 +385,23 @@ func (p temporaryPreparation) observeTemporaryStorage(ctx context.Context, owned
 	return receipt, nil
 }
 
-// Only recognized non-volume cache directories may remain on this fixed,
-// unregistered temporary worker. The native wrapper separately binds the
+// unusedParentHeld names what the storage root holds beyond its unused cache
+// directories: counts, flags and at most eight classified children.
+func unusedParentHeld(report longhorninventory.StorageRootReport) string {
+	names := report.Unexpected
+	if len(names) > 8 {
+		names = append(slices.Clone(names[:8]), fmt.Sprintf("+%d more", len(report.Unexpected)-8))
+	}
+	return fmt.Sprintf("the storage root holds more than its unused cache directories [directories=%d files=%d other=%d replicas=%t backing-images=%t unexpected=%s]",
+		report.Directories, report.Files, report.OtherEntries, report.ReplicaEntryPresent, report.BackingImagesPresent, strings.Join(names, ","))
+}
+
+// Only recognized non-volume cache directories, and the V2 instance manager's
+// state directory, may remain on this fixed, unregistered temporary worker. The native wrapper separately binds the
 // original encrypted partition and rejects any allocated raw or user volume.
 func unusedParentAbsent(report longhorninventory.StorageRootReport) bool {
 	known := 0
-	for _, present := range []bool{report.EngineBinariesPresent, report.MetadataPresent, report.LogsPresent, report.SocketDirectoryPresent} {
+	for _, present := range []bool{report.EngineBinariesPresent, report.MetadataPresent, report.LogsPresent, report.SocketDirectoryPresent, report.InstanceManagerStatePresent} {
 		if present {
 			known++
 		}
@@ -412,7 +490,7 @@ func (p *temporaryPreparation) resetUnused(ctx context.Context) error {
 		if err = p.unusedCapacity(s, true); err != nil {
 			return err
 		}
-		if err = verifyEvacuated(p.target, s); err != nil {
+		if err = verifyEvacuatedWith(p.target, s, p.storageRedundancy); err != nil {
 			return err
 		}
 		if err = requireBenchmarkBaseline(ctx, p.c, s.nodes); err != nil {
@@ -432,14 +510,20 @@ func (p *temporaryPreparation) resetUnused(ctx context.Context) error {
 			}
 			continue
 		}
-		if _, err = p.observeUnused(ctx, true); err != nil {
+		_, rawAlreadyPresent, err := p.observeUnused(ctx, true)
+		if err != nil {
 			return err
 		}
 		if p.staging && pass == 0 {
-			if err = p.installStagingLayout(ctx, address); err != nil {
+			if rawAlreadyPresent {
+				if err = p.recordFixedStagingEphemeral(ctx); err != nil {
+					return err
+				}
+			}
+			if err = p.installStagingLayout(ctx, address, rawAlreadyPresent); err != nil {
 				return err
 			}
-		} else if err = p.verifyUnusedLayout(ctx, address); err != nil {
+		} else if err = p.verifyUnusedLayout(ctx, address, rawAlreadyPresent); err != nil {
 			return err
 		}
 	}

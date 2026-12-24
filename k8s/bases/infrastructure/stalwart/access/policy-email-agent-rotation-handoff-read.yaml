@@ -1,0 +1,28 @@
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: email-agent-rotation-handoff-read
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: email-agent-rotation-handoff-read
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: email-agent-rotation-handoff-read
+    policy: |
+      path "secret/data/infrastructure/email/agent-rotation/pending/+" {
+        capabilities = ["read"]
+      }
+      path "secret/metadata/infrastructure/email/agent-rotation/current" {
+        capabilities = ["read"]
+      }
+      path "auth/token/revoke-self" {
+        capabilities = ["update"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

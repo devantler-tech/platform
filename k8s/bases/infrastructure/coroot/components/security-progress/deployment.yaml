@@ -35,7 +35,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: collector
-          image: docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+          image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
           imagePullPolicy: IfNotPresent
           command: [/bin/bash, /config/collector.sh]
           startupProbe:
@@ -87,7 +87,7 @@ spec:
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
         - name: metrics
-          image: docker.io/library/busybox:1.38.0-musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+          image: docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
           imagePullPolicy: IfNotPresent
           command: [httpd, -f, -p, "127.0.0.1:8080", -h, /metrics]
           startupProbe:
@@ -112,7 +112,7 @@ spec:
               cpu: 5m
               memory: 4Mi
             limits:
-              cpu: 50m
+              cpu: 100m
               memory: 16Mi
           volumeMounts:
             - name: metrics
@@ -148,7 +148,7 @@ spec:
               cpu: 10m
               memory: 32Mi
             limits:
-              cpu: 100m
+              cpu: 200m
               memory: 128Mi
           volumeMounts:
             - name: config

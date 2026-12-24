@@ -27,7 +27,7 @@ func TestNativeBenchmarkDeletionGuard(t *testing.T) {
 	}
 	binary := filepath.Join(work, "native-proof.test")
 	build := exec.CommandContext(buildCtx, "go", "test", "-c", "-mod=readonly", "-o", binary, ".")
-	build.Dir = "testdata/native-proof"
+	build.Dir = "../../testdata/longhorn-admission/benchmark-deletion"
 	build.WaitDelay = 10 * time.Second
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("native Kubernetes admission proof build failed: %v: %s", err, output)

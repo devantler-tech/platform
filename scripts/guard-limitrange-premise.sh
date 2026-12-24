@@ -360,7 +360,7 @@ while IFS= read -r file; do
     # shift the values into it — silently checking against a namespace named after a reason.
     ns=${record%%$'\t'*}
     values=${record#*$'\t'}
-    printf '%s' "$values" | grep -qiE "$premise_re" || continue
+    grep -qiE "$premise_re" <<<"$values" || continue
     [ -n "$ns" ] ||
       die "$file document $doc carries a LimitRange-premised skip but states no namespace"
     check_premise "$file" "checkov skip, document $doc" "$ns"

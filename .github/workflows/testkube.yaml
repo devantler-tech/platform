@@ -32,14 +32,12 @@ jobs:
 
       - name: Install the pinned YAML parser for suite inputs
         env:
-          GOBIN: ${{ runner.temp }}/data-product-e2e-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: Prepare the disposable runner environment
         env:
-          KSAIL_VERSION: "7.218.15"
+          KSAIL_VERSION: "7.223.12"
           GITHUB_TOKEN: ${{ github.token }}
         run: bash tests/testkube/prepare-runner-environment.sh
 
@@ -51,7 +49,7 @@ jobs:
           ksail --config "$KSAIL_CONFIG" cluster create --context "$KUBE_CONTEXT" --kubeconfig "$KUBECONFIG"
 
       - name: Set up the Testkube CLI
-        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1
+        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1.0.13
         with:
           version: "2.16.0"
           namespace: testkube

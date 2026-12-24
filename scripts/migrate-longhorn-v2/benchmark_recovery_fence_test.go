@@ -1,14 +1,11 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func retirementFenceFixture(t *testing.T) benchmarkRecord {
@@ -54,6 +51,7 @@ func TestRetirementFenceRequiresOriginalUIDReceipts(t *testing.T) {
 }
 
 func TestNativeRetirementFenceDecisions(t *testing.T) {
+	t.Parallel()
 	byPhase := map[string][]object{}
 	for _, phase := range []string{"v1", "v2"} {
 		record := retirementFenceFixture(t)
@@ -99,15 +97,9 @@ func TestNativeRetirementFenceDecisions(t *testing.T) {
 	if err := os.WriteFile(fixture, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	evaluate := func() ([]byte, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-		defer cancel()
-		command := exec.CommandContext(ctx, "go", "test", "-v", "-mod=readonly", "-count=1", "-timeout=2m", ".")
-		command.Dir = "testdata/retirement-fence-proof"
-		command.Env = append(os.Environ(), "LONGHORN_RETIREMENT_FENCE_PATH="+fixture)
-		return command.CombinedOutput()
-	}
-	output, err := evaluate()
+	binary := buildNativeRetirementProof(t)
+	fixtureEnv := "LONGHORN_RETIREMENT_FENCE_PATH=" + fixture
+	output, err := runNativeRetirementProof(t, binary, fixtureEnv, "")
 	if err != nil {
 		t.Fatalf("native retirement-fence proof failed: %v: %s", err, output)
 	}
@@ -128,7 +120,7 @@ func TestNativeRetirementFenceDecisions(t *testing.T) {
 	if err := os.WriteFile(fixture, mutated, 0600); err != nil {
 		t.Fatal(err)
 	}
-	output, err = evaluate()
+	output, err = runNativeRetirementProof(t, binary, fixtureEnv, "")
 	if err == nil || !strings.Contains(string(output), "allow=true want=false") {
 		t.Fatalf("permissive mutation was not caught by an adverse native decision: %v: %s", err, output)
 	}

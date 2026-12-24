@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/devantler-tech/platform/internal/longhornmigration"
 	"github.com/devantler-tech/platform/internal/strictjson"
 )
 
@@ -31,6 +32,13 @@ type journal struct {
 	RetainedRawUUID      string `json:"retainedRawUUID,omitempty"`
 	RetainedExtentDigest string `json:"retainedExtentDigest,omitempty"`
 	PreparedRawUUID      string `json:"preparedRawUUID,omitempty"`
+	// Supersedes is the UID of the lost member's preparation receipt that a
+	// replacement member's receipt succeeds. That receipt is never changed.
+	Supersedes string `json:"supersedes,omitempty"`
+
+	// Older readers reject this field before adopting a journal whose host
+	// configuration requires the fixed EPHEMERAL recovery profile.
+	FixedStagingEphemeral bool `json:"fixedStagingEphemeral,omitempty"`
 }
 
 // validateJournal requires complete original identities and a known procedure
@@ -47,6 +55,12 @@ func validateJournal(j journal, target string) error {
 	default:
 		return errors.New("journal phase is outside the node-preparation procedure")
 	}
+	if j.Supersedes != "" && (j.Schema != 2 || !inventoryBoot.MatchString(j.Supersedes)) {
+		return errors.New("only a temporary V1-slot receipt can supersede a lost member's receipt")
+	}
+	if j.FixedStagingEphemeral && (j.Schema != 2 || !j.StagingLayout || j.Phase == "evacuating") {
+		return errors.New("fixed EPHEMERAL sizing requires a drained V1 staging journal")
+	}
 	if j.Schema == 3 {
 		return validateRetainedPreparation(j)
 	}
@@ -54,7 +68,7 @@ func validateJournal(j journal, target string) error {
 		return errors.New("retained extent proof belongs to a different preparation profile")
 	}
 	if j.Schema == 2 {
-		if !regexp.MustCompile(`^autoscale-longhorn-v1-[0-9a-f]{16}$`).MatchString(target) ||
+		if !regexp.MustCompile(`^autoscale-longhorn-v1-[0-9a-f]{1,16}$`).MatchString(target) ||
 			(j.TemporarySelection != "temporary-v1-1" && j.TemporarySelection != "temporary-v1-2") ||
 			!regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(j.NativeEmptyDigest) || !inventoryBoot.MatchString(j.OriginalBootID) ||
 			j.PreparedRawUUID != "" && (!j.StagingLayout || j.Phase != "prepared" || !inventoryBoot.MatchString(strings.ToLower(j.PreparedRawUUID))) ||
@@ -80,7 +94,7 @@ func validateJournal(j journal, target string) error {
 
 func validateRetainedPreparation(j journal) error {
 	preparedUUID := strings.ToLower(j.PreparedRawUUID)
-	if !regexp.MustCompile(`^autoscale-longhorn-v2-[0-9a-f]{16}$`).MatchString(j.Target) ||
+	if !regexp.MustCompile(`^autoscale-longhorn-v2-[0-9a-f]{1,16}$`).MatchString(j.Target) ||
 		j.TemporarySelection != "temporary-v2-1" || !j.StagingLayout || j.RawVolumeAbsent ||
 		j.OriginalDisks == nil || len(j.OriginalDisks) != 0 || !inventoryBoot.MatchString(j.OriginalBootID) ||
 		!regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(j.NativeEmptyDigest) ||
@@ -100,6 +114,15 @@ type preparation struct {
 	j                  journal
 	pools              map[string]migrationPool
 	temporarySelection string
+	// supersedes is the lost member's receipt UID a replacement must record.
+	supersedes string
+}
+
+// preparationJournalName is the fixed receipt name of a temporary member. A
+// replacement member's receipt is named after the member, beside the one it
+// supersedes.
+func preparationJournalName(j journal) string {
+	return longhornmigration.PreparationJournal(j.TemporarySelection, j.Target, j.Supersedes != "")
 }
 
 // validateRecord binds a structurally valid journal to the explicitly selected
@@ -108,7 +131,7 @@ func (p preparation) validateRecord(j journal) error {
 	if err := validateJournal(j, p.target); err != nil {
 		return err
 	}
-	if p.temporarySelection != j.TemporarySelection || (j.TemporarySelection != "" && p.name != "longhorn-v2-prepare-"+j.TemporarySelection) {
+	if p.temporarySelection != j.TemporarySelection || p.supersedes != j.Supersedes || (j.TemporarySelection != "" && p.name != preparationJournalName(j)) {
 		return errors.New("journal does not match the explicitly selected preparation profile")
 	}
 	return nil
@@ -129,7 +152,7 @@ func (p preparation) readRecord(ctx context.Context) (object, journal, error) {
 }
 
 func decodePreparationJournal(data []byte) (journal, error) {
-	fields := map[string][]string{"": {"schema", "target", "source", "ownerRun", "phase", "nodeUID", "providerID", "machineUUID", "longhornUID", "ephemeralUUID", "originalDisks", "temporarySelection", "nativeEmptyDigest", "originalBootID", "rawVolumeAbsent", "stagingLayout", "retainedRawUUID", "retainedExtentDigest", "preparedRawUUID"}}
+	fields := map[string][]string{"": {"schema", "target", "source", "ownerRun", "phase", "nodeUID", "providerID", "machineUUID", "longhornUID", "ephemeralUUID", "originalDisks", "temporarySelection", "nativeEmptyDigest", "originalBootID", "rawVolumeAbsent", "stagingLayout", "fixedStagingEphemeral", "retainedRawUUID", "retainedExtentDigest", "preparedRawUUID", "supersedes"}}
 	refused := errors.New("node-preparation journal cannot be decoded")
 	if len(data) == 0 || len(data) > 32<<10 || strictjson.Validate(data, fields) != nil {
 		return journal{}, refused
@@ -200,12 +223,9 @@ func (p *preparation) claimRecord(ctx context.Context, initial journal) error {
 }
 
 func (p preparation) checkOwner(ctx context.Context) error {
-	_, j, err := p.readRecord(ctx)
+	_, _, err := p.readOwnedRecord(ctx)
 	if err != nil {
 		return err
-	}
-	if j.OwnerRun != p.owner || j.Source != p.source {
-		return errors.New("node-preparation journal belongs to another workflow")
 	}
 	return sourceCurrent(ctx, p.c.run, p.source)
 }
@@ -222,16 +242,31 @@ func (p *preparation) advance(ctx context.Context, phase string) error {
 }
 
 func (p *preparation) advanceWithStage(ctx context.Context, phase, stagedUUID string) error {
-	cm, j, err := p.readRecord(ctx)
+	cm, j, err := p.readOwnedRecord(ctx)
 	if err != nil {
 		return err
 	}
-	if j.OwnerRun != p.owner || j.Source != p.source {
-		return errors.New("node-preparation journal ownership changed")
-	}
 	j.Phase = phase
 	j.PreparedRawUUID = stagedUUID
-	if err = validateJournal(j, p.target); err != nil {
+	return p.writeOwnedRecord(ctx, cm, j)
+}
+
+func (p preparation) readOwnedRecord(ctx context.Context) (object, journal, error) {
+	cm, j, err := p.readRecord(ctx)
+	if err != nil {
+		return nil, journal{}, err
+	}
+	if j.OwnerRun != p.owner || j.Source != p.source {
+		return nil, journal{}, errors.New("node-preparation journal belongs to another workflow")
+	}
+	if j.FixedStagingEphemeral != p.j.FixedStagingEphemeral {
+		return nil, journal{}, errors.New("node-preparation sizing identity changed")
+	}
+	return cm, j, nil
+}
+
+func (p *preparation) writeOwnedRecord(ctx context.Context, cm object, j journal) error {
+	if err := p.validateRecord(j); err != nil {
 		return err
 	}
 	b, err := json.Marshal(j)

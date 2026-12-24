@@ -10,6 +10,17 @@ type object = map[string]any
 type inventory struct {
 	nodes, storageNodes, volumes, replicas, engines, pods, orphans []object
 	reserve                                                        *cnpgRecoveryDiskBinding
+	attached                                                       map[string]cnpgRecoveryDiskBinding
+}
+
+func (s inventory) additionalRecoveryDisk(node string) *cnpgRecoveryDiskBinding {
+	if s.reserve != nil && s.reserve.Node == node {
+		return s.reserve
+	}
+	if attached, found := s.attached[node]; found {
+		return &attached
+	}
+	return nil
 }
 
 func value(o object, path ...string) any {
@@ -75,6 +86,12 @@ func diskReady(n, replica object) bool {
 // engine to report redundancy. Verify every volume against the actual replica,
 // node and disk identities. Call again immediately before the reset request.
 func verifyEvacuated(target string, s inventory) error {
+	return verifyEvacuatedWith(target, s, verifyRedundancy)
+}
+
+// verifyEvacuatedWith applies the same evacuation proof with a caller-chosen
+// redundancy rule; only a lost-member replacement chooses another rule.
+func verifyEvacuatedWith(target string, s inventory, redundancy func(inventory) error) error {
 	if target == "" || len(s.volumes) == 0 {
 		return errors.New("target and complete volume inventory are required")
 	}
@@ -113,7 +130,7 @@ func verifyEvacuated(target string, s inventory) error {
 			}
 		}
 	}
-	return verifyRedundancy(s)
+	return redundancy(s)
 }
 
 func verifyRedundancy(s inventory) error {
@@ -190,58 +207,15 @@ func verifyStorageCopies(s inventory, required int, excludedNode string, drainin
 			}
 			return errors.New(refusal)
 		}
-		var currentEngine object
-		for _, e := range s.engines {
-			if text(e, "spec", "volumeName") == text(v, "metadata", "name") && value(e, "spec", "active") == true {
-				if currentEngine != nil {
-					return errors.New("volume has multiple active engines")
-				}
-				currentEngine = e
-			}
-		}
-		const engineRefusal = "the volume's current engine identity and state are not proven"
-		if currentEngine == nil || text(currentEngine, "spec", "dataEngine") != engine {
-			return errors.New(engineRefusal)
-		}
-		currentEngineState := text(currentEngine, "status", "currentState")
-		if state == "attached" && currentEngineState != "running" || state == "detached" && currentEngineState != "stopped" ||
-			transition && !transitionalInstanceState(currentEngineState) {
-			if transitionalInstanceState(currentEngineState) {
-				return unsettledStorageState(engineRefusal)
-			}
-			return errors.New(engineRefusal)
-		}
-		modes, _ := value(currentEngine, "status", "replicaModeMap").(map[string]any)
-		if state == "attached" && modes == nil {
-			return unsettledStorageState("attached volume has no live replica-mode evidence")
+		currentEngine, modes, err := currentVolumeEngine(s, v, state, transition)
+		if err != nil {
+			return err
 		}
 		copies := map[string]bool{}
 		for _, r := range s.replicas {
-			if text(r, "spec", "volumeName") != text(v, "metadata", "name") || text(r, "spec", "failedAt") != "" || value(r, "spec", "active") != true ||
-				text(r, "spec", "engineName") != text(currentEngine, "metadata", "name") || text(r, "spec", "dataEngine") != engine {
-				continue
-			}
-			if _, err = time.Parse(time.RFC3339, text(r, "spec", "healthyAt")); err != nil {
-				continue
-			}
 			node := text(r, "spec", "nodeID")
-			if node == excludedNode {
+			if node == excludedNode || !healthyCopy(r, v, currentEngine, state, transition, modes, nodes, storage) {
 				continue
-			}
-			nodeStatus, _ := value(nodes[node], "status").(map[string]any)
-			if !ready(nodeStatus) || !diskReady(storage[node], r) {
-				continue
-			}
-			current := text(r, "status", "currentState")
-			if state == "attached" && (current != "running" || modes[text(r, "metadata", "name")] != "RW") ||
-				state == "detached" && current != "stopped" {
-				continue
-			}
-			if transition {
-				mode, present := modes[text(r, "metadata", "name")]
-				if !transitionalInstanceState(current) || present && mode != "RW" && mode != "WO" {
-					continue
-				}
 			}
 			copies[node] = true
 		}
@@ -254,6 +228,66 @@ func verifyStorageCopies(s inventory, required int, excludedNode string, drainin
 		return errHostStorageTransition
 	}
 	return nil
+}
+
+// currentVolumeEngine returns a volume's single active engine once its data
+// engine and state agree with the volume's, with its live replica modes.
+func currentVolumeEngine(s inventory, v object, state string, transition bool) (object, map[string]any, error) {
+	var currentEngine object
+	for _, e := range s.engines {
+		if text(e, "spec", "volumeName") == text(v, "metadata", "name") && value(e, "spec", "active") == true {
+			if currentEngine != nil {
+				return nil, nil, errors.New("volume has multiple active engines")
+			}
+			currentEngine = e
+		}
+	}
+	const engineRefusal = "the volume's current engine identity and state are not proven"
+	if currentEngine == nil || text(currentEngine, "spec", "dataEngine") != text(v, "spec", "dataEngine") {
+		return nil, nil, errors.New(engineRefusal)
+	}
+	currentEngineState := text(currentEngine, "status", "currentState")
+	if state == "attached" && currentEngineState != "running" || state == "detached" && currentEngineState != "stopped" ||
+		transition && !transitionalInstanceState(currentEngineState) {
+		if transitionalInstanceState(currentEngineState) {
+			return nil, nil, unsettledStorageState(engineRefusal)
+		}
+		return nil, nil, errors.New(engineRefusal)
+	}
+	modes, _ := value(currentEngine, "status", "replicaModeMap").(map[string]any)
+	if state == "attached" && modes == nil {
+		return nil, nil, unsettledStorageState("attached volume has no live replica-mode evidence")
+	}
+	return currentEngine, modes, nil
+}
+
+// healthyCopy reports whether r is a recorded healthy copy of v, served by its
+// current engine from a ready node and disk in the state the volume requires.
+func healthyCopy(r, v, currentEngine object, state string, transition bool, modes map[string]any, nodes, storage map[string]object) bool {
+	if text(r, "spec", "volumeName") != text(v, "metadata", "name") || text(r, "spec", "failedAt") != "" || value(r, "spec", "active") != true ||
+		text(r, "spec", "engineName") != text(currentEngine, "metadata", "name") || text(r, "spec", "dataEngine") != text(v, "spec", "dataEngine") {
+		return false
+	}
+	if _, err := time.Parse(time.RFC3339, text(r, "spec", "healthyAt")); err != nil {
+		return false
+	}
+	node := text(r, "spec", "nodeID")
+	nodeStatus, _ := value(nodes[node], "status").(map[string]any)
+	if !ready(nodeStatus) || !diskReady(storage[node], r) {
+		return false
+	}
+	current := text(r, "status", "currentState")
+	if state == "attached" && (current != "running" || modes[text(r, "metadata", "name")] != "RW") ||
+		state == "detached" && current != "stopped" {
+		return false
+	}
+	if transition {
+		mode, present := modes[text(r, "metadata", "name")]
+		if !transitionalInstanceState(current) || present && mode != "RW" && mode != "WO" {
+			return false
+		}
+	}
+	return true
 }
 
 func transitionalAttachmentState(state, health string) bool {

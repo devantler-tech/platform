@@ -1,0 +1,111 @@
+---
+# Frees a scheduled run that kagent left RUNNING past its own deadline.
+#
+# kagent starts the runs itself (job-schedule-agents.yaml), and it cancels a
+# run that passes its deadline. A run whose actor lost the task store no longer
+# answers the cancel, so kagent keeps it RUNNING and refuses every later firing
+# of that schedule: on 18 December all five workers were held this way until
+# the sessions were deleted by hand (platform#7977). This CronJob does that
+# deletion on its own, for a run that is still RUNNING more than the grace
+# period after its deadline.
+#
+# Temporary: kagent-dev/kagent#4080 tracks the fix in kagent. Remove this
+# CronJob, its script in kustomization.yaml and its test cases once a kagent
+# release that frees such a run at its deadline is pinned here (maintainer
+# decision, 2026-12-21).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: release-expired-runs
+  namespace: agentic-engineer
+spec:
+  # Twice an hour, off the schedules' own minutes. A stuck run then holds its
+  # schedule for at most the deadline, the grace period and half an hour.
+  schedule: "13,43 * * * *"
+  # Never overlap; a slow run skips the next tick.
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      # A failed run is retried by the next tick.
+      backoffLimit: 0
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            # The schedule Job's network policy selects this label: kagent's
+            # API and DNS, nothing else.
+            app: agentic-engineer-schedule
+        spec:
+          restartPolicy: Never
+          serviceAccountName: schedule
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          # grpcurl reads kagent's API from gRPC reflection; its image has no
+          # jq, so its static binary is copied over.
+          initContainers:
+            - name: grpcurl
+              image: docker.io/fullstorydev/grpcurl:v1.9.3-alpine@sha256:4614424ed58e9b9837c48b6b8eadb9ef40491d5af3499bcc8b378e9c64a9e4a9
+              imagePullPolicy: IfNotPresent
+              command: ["cp", "/bin/grpcurl", "/tools/grpcurl"]
+              resources:
+                requests:
+                  cpu: 5m
+                  memory: 16Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                runAsNonRoot: true
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: tools
+                  mountPath: /tools
+          containers:
+            - name: release
+              image: docker.io/badouralix/curl-jq:latest@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+              imagePullPolicy: IfNotPresent
+              env:
+                # How long after its deadline a run must still be RUNNING
+                # before it is released. kagent stops a healthy run at the
+                # deadline within seconds, so half an hour leaves it every
+                # chance to do so first.
+                - name: GRACE_SECONDS
+                  value: "1800"
+              command: ["/bin/sh", "/schedule/release-expired-runs.sh"]
+              resources:
+                requests:
+                  cpu: 5m
+                  memory: 16Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                runAsNonRoot: true
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: tools
+                  mountPath: /tools
+                  readOnly: true
+                - name: schedule
+                  mountPath: /schedule
+                  readOnly: true
+          volumes:
+            - name: tools
+              emptyDir:
+                sizeLimit: 64Mi
+            - name: schedule
+              configMap:
+                name: kagent-schedule-reconciler

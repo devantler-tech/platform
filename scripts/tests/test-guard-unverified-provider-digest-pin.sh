@@ -43,7 +43,7 @@ check() { # <label> <expected-rc> <root> [needle]
     failures=$((failures + 1))
     return
   fi
-  if [ -n "${4:-}" ] && ! printf '%s' "$GUARD_OUT" | grep -qF -- "$4"; then
+  if [ -n "${4:-}" ] && ! grep -qF -- "$4" <<<"$GUARD_OUT"; then
     printf '  FAIL %s: output lacks %s\n' "$1" "$4"
     printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
     failures=$((failures + 1))

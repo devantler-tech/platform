@@ -15,13 +15,14 @@ spec:
   # pushed alerts only, NOT a general re-adoption of the Prometheus stack. The
   # service RECEIVES the node-agent's pushed alerts (POST /api/v2/alerts, wired
   # via the nodeAgent.config.alertManagerExporterUrls patch in
-  # ../kubescape/patches/) and the platform's alerting CronJobs' alerts,
-  # and routes them to Slack (slack_configs → the shared incoming-webhook). The
-  # third destination, Coroot, is fed independently by the node-agent's stdout
+  # ../kubescape/patches/), the Flux notification-controller's failure events
+  # and the platform's alerting CronJobs' alerts, and holds them for the
+  # platform alert publisher, which reads them and opens GitHub issues. The
+  # node-agent also feeds Coroot independently through the node-agent's stdout
   # exporter (Coroot's eBPF log capture surfaces the alerts in its Logs view;
   # Coroot CE has no inbound alert receiver). Prod-only because runtimeDetection
-  # is disabled on the docker/local overlay and Slack is a prod-only concern.
-  # Two gossip-connected replicas keep alert ingestion and Slack delivery
+  # is disabled on the docker/local overlay.
+  # Two gossip-connected replicas keep alert ingestion and reads
   # available through one node failure. The chart wires cluster peers
   # automatically whenever replicaCount is greater than one.
   interval: 10m
@@ -29,7 +30,7 @@ spec:
   chart:
     spec:
       chart: alertmanager
-      version: 2.5.3
+      version: 2.6.0
       sourceRef:
         kind: HelmRepository
         name: prometheus-community
@@ -122,44 +123,17 @@ spec:
           - ALL
       seccompProfile:
         type: RuntimeDefault
-    # Mount the Slack incoming-webhook from a Secret so it never lands in the
-    # rendered alertmanager.yml ConfigMap; referenced below via slack_configs.api_url_file.
-    # Sibling path (NOT under /etc/alertmanager, which the chart already mounts
-    # the config ConfigMap onto) to avoid a nested volume mount.
-    extraSecretMounts:
-      - name: slack-webhook
-        mountPath: /etc/alertmanager-secrets
-        secretName: alertmanager-slack-webhook
-        readOnly: true
     config:
       enabled: true
       global:
-        resolve_timeout: 5m
+        # Flux events carry no end time, so Alertmanager ends them after this
+        # timeout; Kubescape and the alerting CronJobs set their own. One hour
+        # keeps a failure visible across several 15-minute publisher reads.
+        resolve_timeout: 1h
       route:
-        receiver: slack
-        # The node-agent labels every alert with alertname
-        # (KubescapeRuleViolated / KubescapeMalwareDetected) + host, so group
-        # per rule per node. A single catch-all route sends everything to Slack.
-        group_by:
-          - alertname
-          - host
-        group_wait: 30s
-        group_interval: 5m
-        repeat_interval: 4h
+        # Nothing is sent from here (#4683). The platform alert publisher reads
+        # the active alerts from both peers and opens or updates one GitHub
+        # issue per fixed route; alert labels and annotations stay in-cluster.
+        receiver: "null"
       receivers:
-        - name: slack
-          slack_configs:
-            # api_url_file reads the webhook from the mounted Secret (above),
-            # keeping it out of the ConfigMap. The path MUST match the Secret's
-            # key name (slack-webhook-url in secret.yaml) — they are coupled.
-            - api_url_file: /etc/alertmanager-secrets/slack-webhook-url
-              # channel is optional for an incoming webhook (the channel is baked
-              # into the webhook URL); set here only for clarity in the UI.
-              channel: "#platform-alerts"
-              send_resolved: true
-              title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}{{ with .CommonLabels.host }} on {{ . }}{{ end }}'
-              # Render every annotation the node-agent attaches (keys vary by
-              # rule), one per line, for each grouped alert.
-              text: |-
-                {{ range .Alerts }}{{ range .Annotations.SortedPairs }}*{{ .Name }}:* {{ .Value }}
-                {{ end }}{{ end }}
+        - name: "null"

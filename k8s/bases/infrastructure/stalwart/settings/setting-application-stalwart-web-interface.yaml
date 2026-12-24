@@ -1,0 +1,28 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: Application
+  name: application-stalwart-web-interface
+  namespace: private-mail
+spec:
+  forProvider:
+    match:
+      description: Stalwart Web Interface
+    object: Application
+    value:
+      autoUpdateInterval: 2592000000
+      enable: true
+      oauthClientId: company-mail-admin
+      oauthScopes:
+        urn:stalwart:oauth:scope:full: true
+      resourceUrl: file:///usr/local/share/stalwart/webui-67747ac37788cde992db0ba8ee1b33ce3e56d956524ab124d37638d52566be70.zip
+      unpackDirectory: null
+      urlPrefix:
+        /account: true
+        /admin: true
+  managementPolicies:
+    - Observe

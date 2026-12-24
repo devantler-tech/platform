@@ -250,6 +250,17 @@ func TestPreparationUsesServerImage(t *testing.T) {
 					spec, _ := doc["spec"].(map[string]any)
 					internalCache = spec["type"] == "ClusterIP"
 				}
+				if doc["kind"] == "Deployment" && metadata["name"] == "fleetdm-valkey" {
+					data, err := yaml.Marshal(doc)
+					if err != nil {
+						t.Fatal(err)
+					}
+					// Without the password `ping` is refused, yet valkey-cli exits 0. `reset` needs none.
+					probe := []byte("valkey-cli reset | grep -qx RESET")
+					if bytes.Contains(data, []byte("valkey-cli ping")) || bytes.Count(data, probe) != 2 {
+						t.Error("both Valkey probes must use a command that the server accepts without a password")
+					}
+				}
 				if doc["kind"] == "Deployment" && metadata["name"] == "fleet" {
 					if deployment != nil {
 						t.Fatal("multiple Fleet Deployments rendered")
