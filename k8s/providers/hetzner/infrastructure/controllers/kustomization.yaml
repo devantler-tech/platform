@@ -7,6 +7,8 @@ resources:
   - ../../../../bases/infrastructure/controllers/substrate/
   # Full controller aggregate shared by all providers.
   - ../../../../bases/infrastructure/controllers/
+  # Authorize the mail gateway reference before either public route moves.
+  - oauth2-proxy/reference-grant-allow-mail-browser-backends.yaml
   # Retain the protected ARC namespaces and release in Flux inventory while
   # registration is repaired. Flux reconciles the controller with its watch
   # scope limited to arc-runners; the organization pool stays outside aggregates.

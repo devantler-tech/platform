@@ -11,7 +11,8 @@
 # Without it, logging in on that host stops at Dex with "Unregistered
 # redirect_uri". The reverse also holds: an entry whose route is gone is a
 # callback Dex keeps accepting for no reason, so it must be removed with the
-# route.
+# route. The two company mail callbacks are also needed while Flux switches
+# their HTTPRoutes and the reviewed shared-proxy grant is still present.
 #
 # Read the routes from the cluster's rendered Flux stages. Keep variable
 # references intact so the shared Dex client can be compared across clusters.
@@ -59,6 +60,31 @@ readonly fronted_routes='
 
 hosts_of() {
   yq eval -N "${fronted_routes} | .spec.hostnames[]" "$1" | sort -u
+}
+
+# Flux applies the shared Dex registrations before the public routes. Keep
+# the old registrations for both mail hosts while the old grant is present
+# and both routes are configured for the dedicated proxy. Once cleanup
+# removes that grant, these registrations must be gone.
+mail_cutover_hosts() {
+  jq -r '
+    def dedicated_route($namespace; $name; $host):
+      any(.[]; .kind == "HTTPRoute" and .metadata.namespace == $namespace
+        and .metadata.name == $name and .spec.hostnames == [$host]
+        and any(.spec.rules[]?;
+          (.matches // []) == [] and
+          .backendRefs == [{name: "oauth2-proxy-mail", namespace: "oauth2-proxy", port: 80}]));
+    def shared_mail_grant:
+      any(.[]; .kind == "ReferenceGrant" and .metadata.namespace == "oauth2-proxy"
+        and .metadata.name == "allow-oauth2-proxy-backends"
+        and .spec.to == [{group: "", kind: "Service", name: "oauth2-proxy"}]
+        and ([.spec.from[] | select(.group == "gateway.networking.k8s.io"
+          and .kind == "HTTPRoute" and (.namespace == "bulwark" or .namespace == "private-mail"))
+          | .namespace] | sort) == ["bulwark", "private-mail"]);
+    if shared_mail_grant and dedicated_route("bulwark"; "bulwark"; "mail.${domain}")
+        and dedicated_route("private-mail"; "private-mail"; "stalwart.${domain}")
+    then "mail.${domain}", "stalwart.${domain}" else empty end
+  ' "$1"
 }
 
 # Every fronted route that sets X-Auth-Request-Redirect, as namespace/name. A
@@ -325,6 +351,7 @@ for cluster in "${clusters[@]}"; do
   registered="$(yq eval -N 'select(.kind == "HelmRelease" and .metadata.name == "dex" and .metadata.namespace == "dex") | .spec.values.config.staticClients[] | select(.id == "public-client") | .redirectURIs[]' "${rendered}")"
   [[ -n "${registered}" ]] ||
     fail "${cluster}: no Dex public-client redirectURIs were rendered; the Dex client moved or was renamed, so this test is checking nothing"
+  cutover_hosts="$(mail_cutover_hosts "${cluster_work}/all.json")"
 
   missing=()
   while IFS= read -r host; do
@@ -333,13 +360,13 @@ for cluster in "${clusters[@]}"; do
       missing+=("https://${host}/oauth2/callback")
     grep -qxF -- "https://${host}:443/oauth2/callback" <<<"${registered}" ||
       missing+=("https://${host}:443/oauth2/callback")
-  done < <(printf '%s\n%s\n' "${hosts}" "${own_hosts}" | sort -u)
+  done < <(printf '%s\n%s\n%s\n' "${hosts}" "${own_hosts}" "${cutover_hosts}" | sort -u)
 
   if ((${#missing[@]} > 0)); then
-    fail "${cluster}: these hosts are behind oauth2-proxy but Dex does not accept their login callback, so signing in there fails with 'Unregistered redirect_uri'. Add each to the public-client redirectURIs in ${dex_file}: ${missing[*]}"
+    fail "${cluster}: the shared proxy still needs these login callbacks, which Dex would reject with 'Unregistered redirect_uri'. Add each to the public-client redirectURIs in ${dex_file}: ${missing[*]}"
   fi
 
-  printf '%s\n%s\n' "${hosts}" "${own_hosts}" >>"${all_hosts}"
+  printf '%s\n%s\n%s\n' "${hosts}" "${own_hosts}" "${cutover_hosts}" >>"${all_hosts}"
   printf '%s\n' "${registered}" >"${workdir}/${cluster}-registered.txt"
 done
 
@@ -377,8 +404,8 @@ while IFS= read -r uri; do
 done < <(sort -u "${workdir}"/*-registered.txt)
 
 if ((${#stale[@]} > 0)); then
-  fail "Dex still accepts an oauth2-proxy login callback on hosts no HTTPRoute sends to oauth2-proxy. Remove each from the public-client redirectURIs in ${dex_file}: ${stale[*]}"
+  fail "Dex still accepts an oauth2-proxy login callback on hosts that no longer need the shared proxy. Remove each from the public-client redirectURIs in ${dex_file}: ${stale[*]}"
 fi
 
-printf 'PASS: a login through oauth2-proxy returns to the page it started from on all %d hosts it fronts, and Dex accepts no other oauth2-proxy callback\n' \
+printf 'PASS: Dex accepts the exact shared oauth2-proxy callbacks for all %d active or cutover hosts\n' \
   "$(grep -c . "${all_hosts}")"

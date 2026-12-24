@@ -67,9 +67,8 @@ was checked against the Stalwart v0.16.27 source. Production runs 1.2.1 since
 
   **Value**  one day
 
-  **Why**  Upstream bans never expire. Mail apps and programs reach the server with their own address (#5448).
-  People on its web pages come through the GitHub sign-on and share one
-  ([below](#bans-and-limits-on-the-web-pages)).
+  **Why**  Upstream bans never expire. Mail apps, programs and people on its web pages reach the server with their own address (#5448,
+  [below](#bans-and-limits-on-the-web-pages)).
 
 ### Logging
 
@@ -239,7 +238,7 @@ refresh sender caches.
 People sign in with GitHub before they reach the mail server's own sign-in,
 account and administration pages at `stalwart.${domain}`. The route
 (`k8s/bases/infrastructure/stalwart/administration/http-route.yaml`) sends everything
-to oauth2-proxy except these paths, which go straight to the server as before:
+to `oauth2-proxy-mail` except these paths, which go straight to the server as before:
 
 | Open path | Match | Who calls it |
 | --- | --- | --- |
@@ -270,22 +269,23 @@ mailbox sign-in stays.
 
 ### Bans and limits on the web pages
 
-Through the sign-on, every person reaches the server with the address of one of
-the oauth2-proxy pods, and the server counts failed sign-ins and anonymous
-requests per address. Everyone on the pages therefore shares those counts. After
-100 failed sign-ins in a day the server bans that pod's address for a day, and
-the pages answer 502 through that pod. Mail apps, programs and the webmail's mail
-traffic go on, because they reach the server with their own addresses. To end it
-early, give oauth2-proxy new pods, and so new addresses:
+The server counts failed sign-ins and anonymous requests per address, and bans an
+address for a day after 100 failed sign-ins in a day. The Gateway writes each
+person's address into `X-Mail-Client-Address`, replacing anything the client
+sent. The sign-on passes that header on, and the mail server's client proxy reads
+the address from it alone. So people on the web pages are counted and banned by
+their own address, as mail apps and programs are, and one person's failed
+sign-ins do not affect anyone on another address. A ban also stops mail apps on
+the banned address. The client proxy answers 400 to
+a request without exactly one valid address there.
 
-```sh
-kubectl --context admin@prod -n oauth2-proxy rollout restart deployment oauth2-proxy
-```
+To end a ban early, follow the steps for a blocked address in
+[Own address blocked](#own-address-blocked).
 
 ### When GitHub or Dex is down
 
 Mail apps, programs and people already signed in to the webmail keep working. If
-oauth2-proxy itself is down, the webmail stops too, as before, and mail apps and
+`oauth2-proxy-mail` itself is down, the webmail stops too, as before, and mail apps and
 programs still work. An administrator reaches the pages with the cluster's
 [admin access](../oidc-kubectl.md), which needs neither GitHub nor Dex and is
 not affected by a ban. The mailbox sign-in stays:
