@@ -18,6 +18,12 @@ spec:
       path "secret/data/infrastructure/oidc/actual-budget-v1" {
         capabilities = ["read"]
       }
+      path "auth/token/lookup-self" {
+        capabilities = ["read"]
+      }
+      path "auth/token/revoke-self" {
+        capabilities = ["update"]
+      }
   providerConfigRef:
     kind: ProviderConfig
     name: default
