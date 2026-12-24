@@ -91,3 +91,23 @@ func TestMailBrowserCredentialArrivalChangesDexPodTemplate(t *testing.T) {
 		t.Fatal("the credential must change Dex's pod template so new pods load it")
 	}
 }
+
+func TestMailBrowserClientStaysOffUntilItsCredentialArrives(t *testing.T) {
+	release := mapping(t, objectIn(t, production(t), "HelmRelease", "dex", "dex")["spec"])
+	config := mapping(t, mapping(t, release["values"])["config"])
+	clients, ok := config["staticClients"].([]any)
+	if !ok {
+		t.Fatal("Dex must declare its static clients")
+	}
+	for _, entry := range clients {
+		client := mapping(t, entry)
+		if client["id"] != "company-mail-browser" {
+			continue
+		}
+		if client["secretEnvOptional"] != true {
+			t.Fatal("Dex must keep the mail browser client off while its credential is absent")
+		}
+		return
+	}
+	t.Fatal("Dex must register the mail browser client")
+}

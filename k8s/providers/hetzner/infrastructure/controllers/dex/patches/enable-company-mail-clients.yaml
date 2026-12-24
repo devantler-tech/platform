@@ -60,6 +60,8 @@
     id: company-mail-browser
     name: Company mail browser access
     secretEnv: DEX_MAIL_BROWSER_CLIENT_SECRET
+    # Keep this client off until its credential arrives.
+    secretEnvOptional: true
     allowedConnectors:
       - github-mail
     redirectURIs:
