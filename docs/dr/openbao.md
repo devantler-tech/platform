@@ -199,15 +199,10 @@ Job restore the newest snapshot:
    trailing newline, which is what `base64 -d` of the key's data writes. The
    provider then reads a method that matches Git and leaves it.
 7. If the SES relay credential was rolled over after the snapshot was taken, the
-   restored record holds the previous pair, and no PushSecret replaces it. If
-   that key is still active, mail keeps working. If it was retired, outbound mail
-   fails until a valid pair is written to OpenBao as one version-checked record.
-   With no snapshot, an emptied vault is seeded from the
-   `aws/email-smtp-credentials` Secret, so check that its key is still active.
-   Once mail is delivered with the pair in OpenBao, remove a leftover key: AWS
-   allows two for each user, and the next rollover needs a free one. Do not
-   delete the key that the `aws/email-smtp` AccessKey manages, because Crossplane
-   then creates another.
+   restored record holds the previous pair, and no PushSecret replaces it. The
+   mail server loads the pair only when it starts, so mail that still flows says
+   nothing about the pair in OpenBao. Check that pair, and free the other key
+   slot, with [Check the relay key](#check-the-relay-key).
 
 Only if **no snapshot exists** (PVC also lost and the R2 mirror is empty) does
 the Job abort with the data-loss guard; acknowledge the loss explicitly with
@@ -256,16 +251,37 @@ the Scenario 2 shape:
    restored copy until its next hourly refresh.
 5. The rebuild created a new SES access key, because Git does not name the
    earlier one. The restored record still holds the earlier pair, so mail keeps
-   working, but both of the AWS user's key slots are now in use. Write the new
-   pair from the `aws/email-smtp-credentials` Secret to
-   `infrastructure/email/ses-smtp` as one version-checked record, verify that a
-   relayed message is delivered, and then delete the earlier key in AWS. Until
-   then, another rebuild cannot create a key.
+   working, but both of the AWS user's key slots are now in use, and another
+   rebuild cannot create a key. Move to the new pair and delete the earlier key
+   with [Check the relay key](#check-the-relay-key). If the AccessKey never became
+   Ready because two keys already existed, see the note under Scenario 4. Keep
+   the key that the snapshot holds, if you know its ID.
 
 **Key point**: a snapshot and the `openbao-unseal` Secret must come from the
 same generation — keys from one era cannot unseal a snapshot from another.
 The opener therefore takes the newest copy stored at or before the snapshot's
 own time, never simply the newest copy.
+
+### Check the relay key
+
+AWS allows the relay user two access keys, and a rollover needs a free slot. The
+mail server reads the pair when it starts, so restart it before you judge a pair,
+and before you delete a key.
+
+1. Choose the pair to keep. After Scenario 3 it is the new one, in the
+   `aws/email-smtp-credentials` Secret. After Scenario 2 it is the one in
+   OpenBao, if its key is still active in AWS. Otherwise use the Secret's.
+2. If OpenBao does not hold that pair, write it to
+   `infrastructure/email/ses-smtp` as one version-checked record. From the Secret,
+   `username` becomes `username`, and `attribute.ses_smtp_password_v4` becomes
+   `password`. Do not use the Secret's own `password`: that is the AWS secret key,
+   and the mail server refuses to start with it.
+3. Refresh the `private-mail/private-mail-relay` ExternalSecret, and check that
+   its Secret has the key ID you chose.
+4. Restart the mail server, then verify that a relayed message is delivered.
+5. Delete the other key in AWS, by its ID. Do not delete the key that the
+   `aws/email-smtp` AccessKey manages, because Crossplane then creates another. If
+   that is the one left over, move to it instead with steps 2 to 4.
 
 ### Scenario 4: Full cluster rebuild (no Velero backup)
 
@@ -299,8 +315,8 @@ bootstrap. On a fresh cluster:
 No manual steps required, except in two cases.
 
 > **If the `aws/email-smtp` AccessKey never becomes Ready** because its AWS user
-> already has two keys, delete one that nothing uses. The new key then seeds the
-> relay record.
+> already has two keys, delete the one that no OpenBao record or snapshot you still
+> need holds. The new key then seeds an empty relay record.
 >
 > **If the `oidc` AuthBackend never becomes Ready** and its error says the
 > path is already in use: the provider enabled the sign-in method but could
