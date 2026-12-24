@@ -1059,7 +1059,7 @@ before removing its metadata. Each Kubernetes deletion uses a dry run and exact
 UID and resource version preconditions. Success requires provider absence, both
 metadata records gone and the original checkpoint still present.
 
-## Move Coroot ClickHouse members to V2
+## Move the first Coroot ClickHouse member to V2
 
 1. Run `observe-coroot-v2-clickhouse` for the two serving members. Use a
    provider-backed ordinal and its confirmation digest to run
