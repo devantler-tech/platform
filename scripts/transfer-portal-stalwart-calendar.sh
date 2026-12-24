@@ -39,11 +39,13 @@ mail_identity() {
         and .metadata.labels["controller-revision-hash"] == $revision) |
       select([.metadata.ownerReferences[] | select(.controller == true) | [.kind, .name, .uid]]
         == [["StatefulSet", "private-mail", $owner]]) |
+      select([.spec.containers[] | select(.name == "private-mail") | .image] == [$image]) |
       select(any(.status.conditions[]; .type == "Ready" and .status == "True") and
         any(.status.initContainerStatuses[]; .name == "configure" and .state.terminated.exitCode == 0)) |
-      [.metadata.uid, ([.status.containerStatuses[] |
-        select(.name == "private-mail" and .ready and .state.running != null and .image == $image) | .containerID] |
-        select(length == 1) | first)] |
+      ([.status.containerStatuses[] | select(.name == "private-mail" and .ready and .state.running != null) |
+        select((.imageID // "" | ltrimstr("docker-pullable://")) == $image) | .containerID] |
+        select(length == 1) | first) as $container |
+      [.metadata.uid, $container] |
       select(all(.[]; type == "string" and length > 0)) | @tsv
     ' 2>/dev/null) || return 1
   printf '%s\t%s\n' "$controller" "$pod"
@@ -54,14 +56,21 @@ projection_checks=$(
   cat <<'CHECKS'
   dir=$1
   path=$dir/verification.json
-  [ -d "$dir" ] && [ ! -L "$dir" ] && [ "$(stat -c "%a:%u" -- "$dir")" = "700:2000" ] || exit 1
-  [ -f "$path" ] && [ ! -L "$path" ] && [ "$(stat -c "%a:%u:%h" -- "$path")" = "600:2000:1" ] || exit 1
-  [ ! -e "$dir/booking-enrollment.pending.json" ] && [ ! -L "$dir/booking-enrollment.pending.json" ] || exit 1
+  # Fixed exit codes report which guard refused the transfer without exposing staging data.
+  [ -d "$dir" ] && [ ! -L "$dir" ] || exit 31
+  # A staged directory may inherit the mail volume's group without granting group access.
+  case "$(stat -c "%a:%u:%g" -- "$dir")" in
+    700:2000:* | 2700:2000:2000) ;;
+    *) exit 32 ;;
+  esac
+  [ ! -e "$dir/booking-enrollment.pending.json" ] && [ ! -L "$dir/booking-enrollment.pending.json" ] || exit 33
+  [ -f "$path" ] && [ ! -L "$path" ] || exit 34
+  [ "$(stat -c "%a:%u:%h" -- "$path")" = "600:2000:1" ] || exit 35
 CHECKS
 )
 read_projection=$(
   cat <<'READ_PROJECTION'
-head -c 16385 -- "$path"
+head -c 16385 -- "$path" || exit 36
 READ_PROJECTION
 )
 remove_projection=$(
@@ -77,7 +86,18 @@ stage='mail-identity'
 identity=$(mail_identity) || fail
 stage=staged-projection
 "${mail[@]}" exec private-mail-0 -c private-mail -- /usr/bin/sh -eu -c \
-  "$projection_checks"$'\n'"$read_projection" booking-credential "$enrollment" >"$projection" 2>/dev/null || fail
+  "$projection_checks"$'\n'"$read_projection" booking-credential "$enrollment" >"$projection" 2>/dev/null || {
+  case $? in
+    31) stage=staged-directory ;;
+    32) stage=staged-directory-metadata ;;
+    33) stage=staged-pending ;;
+    34) stage=staged-file ;;
+    35) stage=staged-file-metadata ;;
+    36) stage=staged-read ;;
+  esac
+  fail
+}
+stage=staged-size
 [[ -s "$projection" && $(wc -c <"$projection") -le 16384 ]] || fail
 stage='mail-identity'
 [[ $(mail_identity) == "$identity" ]] || fail

@@ -1,0 +1,100 @@
+# Anyone can send to this address, so nothing in a request is trusted. A count is kept only when it has
+# exactly the values of devantler-tech/ksail ADR 0012, each from its list. Only the command name is
+# checked by its form (lowercase words), because the list grows. Every other text is removed.
+#
+# The order matters:
+#   filter               drops everything but one finished command with allowed values
+#   batch                orders the counts, so that none is lost. Its successor is not stable yet
+#   transform            sets this server's clock and clears the remaining free text
+#   groupbyattrs         builds a new, empty sender description, because the filter cannot check its
+#                        entity references
+#   delta_to_cumulative  adds the counts up. The limit stops a sender from creating endless series
+#
+# Each copy keeps its totals in memory. Read them with this query, never with increase(): that skips
+# the first count of every new series, and shows a command that ran once as never used.
+#
+#   sum by (operation) (
+#     last_over_time(ksail_operations_total[7d]) - (
+#       (last_over_time(ksail_operations_total[1d] offset 7d) unless resets(ksail_operations_total[7d]) > 0)
+#       or last_over_time(ksail_operations_total[7d]) * 0
+#     )
+#   )
+#
+# After a restart it counts from zero again, so the result can be too low for a week.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: usage-counts
+  namespace: usage-counts
+  annotations:
+    # The $ signs belong to regular expressions.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4318
+            max_request_body_size: 2048
+    processors:
+      filter:
+        error_mode: propagate
+        metric_conditions:
+          - metric.name != "ksail.operations"
+          - metric.type != METRIC_DATA_TYPE_SUM
+          - metric.type == METRIC_DATA_TYPE_SUM and metric.aggregation_temporality != AGGREGATION_TEMPORALITY_DELTA
+          - metric.type == METRIC_DATA_TYPE_SUM and metric.is_monotonic != true
+          - datapoint.value_int != 1
+          # A first count that is flagged as "no value" would hide all later ones.
+          - datapoint.flags != 0
+          # Also refuses a value that is sent twice: the checks below see only the first.
+          - Len(datapoint.attributes) != 13
+          # Thousands of empty items in these fields would fill the memory.
+          - Len(datapoint.exemplars) != 0
+          - Len(metric.metadata) != 0
+          - datapoint.attributes["schema"] != "1"
+          - not IsMatch(datapoint.attributes["version"], "^[0-9]{1,5}[.][0-9]{1,5}[.][0-9]{1,5}$")
+          - not IsMatch(datapoint.attributes["os"], "^(darwin|linux|windows|other)$")
+          - not IsMatch(datapoint.attributes["arch"], "^(amd64|arm64|other)$")
+          - not IsMatch(datapoint.attributes["interface"], "^(cli|tui|vscode|mcp|desktop|web|other)$")
+          - not IsMatch(datapoint.attributes["operation"], "^[a-z][a-z0-9-]{0,30}([.][a-z][a-z0-9-]{0,30}){0,4}$")
+          - not IsMatch(datapoint.attributes["distribution"], "^(none|other|vanilla|k3s|talos|vcluster|kwok|eks|gke|aks)$")
+          - not IsMatch(datapoint.attributes["provider"], "^(none|other|docker|hetzner|omni|aws|gcp|azure|kubernetes)$")
+          - not IsMatch(datapoint.attributes["gitops"], "^(none|other|flux|argocd)$")
+          - not IsBool(datapoint.attributes["experimental"])
+          - not IsMatch(datapoint.attributes["outcome"], "^(ok|error|cancelled|other)$")
+          - not IsMatch(datapoint.attributes["error_class"], "^(none|other|usage|config|docker|provider|network|timeout|cluster|internal)$")
+          - not IsMatch(datapoint.attributes["duration"], "^(<1s|1-10s|10-60s|1-5m|>5m)$")
+      batch:
+        timeout: 1s
+      transform:
+        error_mode: propagate
+        metric_statements:
+          # Counts that start before the latest one are dropped, so a sender's clock must not matter.
+          - set(datapoint.start_time, Now())
+          - set(datapoint.time, Now())
+          - keep_keys(resource.attributes, [])
+          - set(resource.schema_url, "")
+          - set(scope.schema_url, "")
+          - set(scope.name, "")
+          - set(scope.version, "")
+          - keep_keys(scope.attributes, [])
+          - set(metric.unit, "")
+          - set(metric.description, "")
+          - keep_keys(datapoint.attributes, ["schema", "version", "os", "arch", "interface", "operation", "distribution", "provider", "gitops", "experimental", "outcome", "error_class", "duration"])
+      groupbyattrs: {}
+      delta_to_cumulative:
+        max_stale: 720h
+        max_streams: 5000
+    exporters:
+      prometheus:
+        endpoint: 0.0.0.0:9464
+        metric_expiration: 720h
+        without_scope_info: true
+    service:
+      pipelines:
+        metrics:
+          receivers: [otlp]
+          processors: [filter, batch, transform, groupbyattrs, delta_to_cumulative]
+          exporters: [prometheus]

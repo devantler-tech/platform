@@ -17,20 +17,10 @@ name: CD
 
 permissions: {}
 
-# Shared with the CI merge-queue deploy-prod job (ci.yaml) so a manual deploy
-# and a merge-queue deploy can never run against the prod cluster at once.
-#
-# queue: max is load-bearing, not a tidy-up. cancel-in-progress: false protects
-# the deploy that is already RUNNING; it says nothing about the one waiting
-# behind it. Under the default (queue: single) at most one run may be pending,
-# so a third event replaces the second and that deploy is discarded silently —
-# no failure, no annotation, nothing in the run list. queue: max lets up to 100
-# runs queue FIFO instead, so every deploy in a burst reaches the cluster in
-# order. Cancelling an intermediate deploy is exactly what leaves prod in an
-# inconsistent state, and with main behind a merge queue, several changes
-# landing close together is normal rather than exceptional.
+# Keep standalone CD dispatches serialized from preflight through deployment.
+# Preserve pending dispatches during a burst as well as the running dispatch.
 concurrency:
-  group: prod-deploy
+  group: prod-deploy-dispatch
   cancel-in-progress: false
   queue: max
 
@@ -127,11 +117,8 @@ jobs:
 
       - name: 📌 Install reviewed YAML parser for nested RGD templates
         env:
-          GOBIN: ${{ runner.temp }}/rgd-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: 🔬 Validate nested RGD workload templates
         run: |
@@ -195,7 +182,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.218.20"
+          KSAIL_VERSION: "7.223.12"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -327,6 +314,12 @@ jobs:
       ]
     runs-on: ubuntu-latest
     environment: prod
+    # Take the shared slot after all required preflight jobs pass, before
+    # production access. The merge queue, heal and observer use this group too.
+    concurrency:
+      group: prod-deploy
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read # checkout repository
       packages: write # push OCI artifacts to GHCR

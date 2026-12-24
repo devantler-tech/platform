@@ -58,12 +58,13 @@ the isolated checkout. This job has only read access to contents; SARIF upload
 remains in the existing manifest job. A distinct candidate cache key restores
 from the existing schema prefix; cached data never substitutes for evaluation.
 
-The manifest matrix has two groups. `contracts` retains Coroot application
-health, standby repair, Crossplane egress, Kyverno review admission, unscanned
-namespaces and the shared publisher pin. `native` retains static snapshot
-readback, isolated recovery, mail credential custody, account and recipient
-restrictions, and gateway identity. Both get their own runner and the complete
-pinned prerequisites. At most two run concurrently; fail-fast is disabled.
+The manifest matrix has three groups. `contracts` covers Coroot application
+health, KSail startup order, standby repair, Crossplane egress, Kyverno review
+admission and unscanned namespaces. `native-storage` runs static snapshot
+readback, Longhorn's read-only dashboard proof and isolated recovery. `native-mail`
+runs mail credential custody, account and recipient restrictions, and gateway
+identity. Each gets its own runner and the complete pinned prerequisites. At most
+three run concurrently, with fail-fast disabled.
 Setting this matrix's `max-parallel` to one is the equivalent serial diagnostic
 control. Neither setting changes the eleven validation steps or their deadlines.
 

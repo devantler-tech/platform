@@ -1,0 +1,25 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: MtaOutboundStrategy
+  name: mta-outbound-strategy
+  namespace: private-mail
+spec:
+  forProvider:
+    object: MtaOutboundStrategy
+    value:
+      route:
+        else: "'ses'"
+        match:
+          "0":
+            if: is_local_domain(rcpt_domain)
+            then: "'local'"
+      tls:
+        else: "'ses-tls'"
+        match: {}
+  managementPolicies:
+    - Observe

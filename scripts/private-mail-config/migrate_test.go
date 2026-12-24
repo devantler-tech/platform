@@ -63,7 +63,14 @@ func TestMigrationQueueServer(t *testing.T) {
 	})}
 	ended := make(chan os.Signal, 1)
 	signal.Notify(ended, syscall.SIGTERM)
-	go func() { <-ended; _ = server.Close() }()
+	go func() {
+		<-ended
+		// A server told never to end leaves the caller only its deadline.
+		if _, err := os.Lstat(os.Args[len(os.Args)-1] + "never-ends"); err == nil {
+			return
+		}
+		_ = server.Close()
+	}()
 	if err := server.ListenAndServe(); err != http.ErrServerClosed {
 		t.Fatal(err)
 	}
@@ -334,7 +341,10 @@ func TestMigrationRefusesBeforeItWritesToEitherVolume(t *testing.T) {
 		{"a server that does not start", "preview", func(t *testing.T, f *migrationFixture) {
 			f.runtime.server, f.runtime.cli = matchedTools(t, "1.2.1").write(t, "exit 1")
 		}},
-		{"a server that does not end cleanly", "preview", func(_ *testing.T, f *migrationFixture) { f.runtime.shutdown = time.Nanosecond }},
+		{"a server that does not end cleanly", "preview", func(t *testing.T, f *migrationFixture) {
+			f.put(t, "answer-never-ends", "")
+			f.runtime.shutdown = 50 * time.Millisecond
+		}},
 		{"a target that cannot be marked", "target volume", func(_ *testing.T, f *migrationFixture) {
 			f.disk.mark = func(string, string) (bool, error) { return false, errConfiguration }
 		}},

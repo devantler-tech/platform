@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"sync"
 )
 
 func applyTransportProfile(ctx context.Context, kubeContext string, profile transportProfile) (bool, error) {
@@ -66,8 +67,8 @@ func (c receiverClient) applyProfile(ctx context.Context, profile transportProfi
 		}
 		// Failed public requests are not retried. Fresh connections sample the
 		// load balancer after a listener write or an enabled transport profile.
-		for round := 0; (wrote || profile.Proxy) && round < fenceProbeRounds; round++ {
-			if err := probe(ctx, before.PublicIPv4); err != nil {
+		if wrote || profile.Proxy {
+			if err := samplePublic(ctx, before.PublicIPv4, probe); err != nil {
 				return err
 			}
 		}
@@ -78,6 +79,26 @@ func (c receiverClient) applyProfile(ctx context.Context, profile transportProfi
 		return c.receiverProfile(ctx, after, profile)
 	})
 	return wrote, err
+}
+
+// samplePublic runs every probe round, a few at a time. The number of fresh
+// connections decides how many load balancer targets are sampled, not their
+// order. A failed batch ends the sampling.
+func samplePublic(ctx context.Context, ip string, probe func(context.Context, string) error) error {
+	for first := 0; first < fenceProbeRounds; first += fenceProbeBatch {
+		failures := make([]error, min(fenceProbeBatch, fenceProbeRounds-first))
+		var rounds sync.WaitGroup
+		for i := range failures {
+			rounds.Go(func() { failures[i] = probe(ctx, ip) })
+		}
+		rounds.Wait()
+		for _, err := range failures {
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (c receiverClient) observedBinding(ctx context.Context) (binding, transportIntent, error) {

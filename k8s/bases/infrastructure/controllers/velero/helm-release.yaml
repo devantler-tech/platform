@@ -11,7 +11,7 @@ spec:
   chart:
     spec:
       chart: velero
-      version: 12.2.5
+      version: 12.2.6
       sourceRef:
         kind: HelmRepository
         name: vmware-tanzu
@@ -20,7 +20,7 @@ spec:
   upgrade:
     crds: CreateReplace
   timeout: 15m
-  # https://github.com/vmware-tanzu/helm-charts/blob/main/charts/velero/values.yaml
+  # https://github.com/velero-io/helm-chart/blob/main/values.yaml
   values:
     # Disable the bundled `velero install --crds-only` upgrade hook. The chart
     # ships its CRDs under crds/, and this HelmRelease already sets
@@ -37,7 +37,7 @@ spec:
       # PodVolumeBackup becomes Canceled. The released 1.18.4 includes the
       # cancellation fix and preserves completed-volume metadata on timeout.
       # Both the server and node-agent use this override (#4729).
-      tag: v1.18.4
+      tag: v1.18.5
     initContainers:
       - name: velero-plugin-for-aws
         # PINNED at v1.14.0 — do NOT bump until a release is explicitly verified
@@ -121,8 +121,8 @@ spec:
         type: RuntimeDefault
 
     # Mount the shared bucket's credential instead of the chart's generated
-    # one. The chart only consults it; it never writes to it. Only the
-    # read-only `previous` location below still uses it.
+    # one. The chart only consults it; it never writes to it. No backup
+    # location below uses it: `default` names its own credential.
     credentials:
       useSecret: true
       existingSecret: velero-r2-credentials  # checkov:skip=CKV_SECRET_6:names an existing Secret; the value lives in OpenBao
@@ -161,26 +161,6 @@ spec:
             s3ForcePathStyle: "true"
             s3Url: ${r2_endpoint}
             checksumAlgorithm: ""
-        # The location every backup went to before, kept read-only so its
-        # backups stay listed and their Kubernetes objects stay restorable
-        # until they expire. Velero no longer holds the password their
-        # volume data was written with, so a volume from here restores only
-        # by hand (docs/dr/velero-cnpg.md). Velero deletes nothing in a
-        # read-only location, so these backups are removed explicitly once
-        # their retention has passed.
-        - name: previous
-          provider: aws
-          accessMode: ReadOnly
-          bucket: ${r2_bucket}
-          prefix: ${r2_prefix_velero}
-          credential:
-            name: velero-r2-credentials
-            key: cloud
-          config:
-            region: ${r2_region}
-            s3ForcePathStyle: "true"
-            s3Url: ${r2_endpoint}
-            checksumAlgorithm: ""
       # Base / local-CI default: file-system backup via Kopia (the docker
       # local-path provider cannot take CSI snapshots). The hetzner overlay
       # adds a Velero Volume Policy that routes Longhorn-backed PVCs to CSI
@@ -204,6 +184,16 @@ spec:
       # ~24x. (Applies to newly-created BackupRepositories; existing ones keep
       # their stored frequency until recreated.)
       defaultRepoMaintainFrequency: 24h
+      # How often Velero tries to delete expired backups. At the default of 1h,
+      # a backup it cannot unpack is retried every hour, and each failed try
+      # leaves about 340 MB of unpacked files in the server's /tmp until the pod
+      # restarts. That fills the node's disk within days (#8304). At 168h the
+      # tries happen when the server starts, with an empty /tmp, and then once
+      # a week. Do not go higher: an expired backup may stay up to 7 more days,
+      # and docs/operations/offboard-hosted-project.md promises that a removed
+      # project's copies are gone within 30. Remove this once no backup that
+      # cannot be unpacked is left.
+      garbageCollectionFrequency: 168h
       repositoryMaintenanceJob:
         repositoryConfigData:
           global:
@@ -279,7 +269,7 @@ spec:
       # the pod template with the ConfigMap so Helm owns the rollout. A separate
       # reload can leave an intermediate pod terminating during the upgrade.
       podLabels:
-        platform.devantler.tech/node-agent-config-generation: config-cb31fa4e793f9317
+        platform.devantler.tech/node-agent-config-generation: config-f25abc9f0e9090f1
       # C-0211 non-privilege fields for the node-agent DaemonSet's STORED
       # template (#3522). Kyverno's add-baseline-context-optin-* rules supply
       # these at admission, but Kubescape scores the stored spec, so the
@@ -342,6 +332,17 @@ spec:
             - flux-system
             # Disposable storage trials use their own explicitly owned backup.
             - longhorn-benchmark
+          # Velero unpacks a backup into one file per object, named after the
+          # object plus `.json`, before it restores from it or deletes it. A
+          # name of more than 250 characters does not fit the 255-byte limit
+          # on a file name, and one such object stops the whole restore or
+          # deletion (velero-io/velero#8434). Kubescape joins a workload, its
+          # role and its binding into these names, up to 253 characters. The
+          # scans are computed again, and Kubescape's own volume, which stores
+          # them, is still in the backup.
+          excludedNamespaceScopedResources:
+            - workloadconfigurationscans.spdx.softwarecomposition.kubescape.io
+            - workloadconfigurationscansummaries.spdx.softwarecomposition.kubescape.io
           # If Velero takes a CSI snapshot, upload its data to R2. Filesystem
           # backups use Kopia directly from mounted volumes.
           snapshotMoveData: true
@@ -370,4 +371,5 @@ spec:
         cpu: 25m
         memory: 128Mi
       limits:
+        cpu: "1"
         memory: 2Gi

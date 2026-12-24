@@ -30,29 +30,8 @@ run_guard() { # <file> <version> <digest>
   fi
 }
 
-assert_rc() { # <label> <expected-rc>
-  assertions=$((assertions + 1))
-  if [ "$2" = "$GUARD_RC" ]; then
-    printf '  ok   %s (exit %s)\n' "$1" "$GUARD_RC"
-  else
-    printf '  FAIL %s: expected exit %s, got %s\n' "$1" "$2" "$GUARD_RC"
-    printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
-    failures=$((failures + 1))
-  fi
-}
-
-assert_contains() { # <label> <needle>
-  assertions=$((assertions + 1))
-  # A here-string, not a pipe: under pipefail an early `grep -q` match SIGPIPEs the writer and
-  # inverts the verdict.
-  if grep -qF -- "$2" <<<"$GUARD_OUT"; then
-    printf '  ok   %s\n' "$1"
-  else
-    printf '  FAIL %s: output did not contain %s\n' "$1" "$2"
-    printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
-    failures=$((failures + 1))
-  fi
-}
+# shellcheck source=scripts/tests/lib/guard-assertions.shlib
+source "$repo_root/scripts/tests/lib/guard-assertions.shlib" || exit 1
 
 constant() { # <name> -> the value of `readonly <name>='…'` in the updater
   sed -n "s/^readonly $1='\\(.*\\)'\$/\\1/p" "$updater"

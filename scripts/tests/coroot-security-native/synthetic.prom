@@ -51,3 +51,8 @@ platform_security_coverage{surface="runtime",state="stale"} 0
 platform_security_coverage{surface="runtime",state="failing"} 0
 platform_security_posture_freshness_observable 0
 platform_security_runtime_delivery_verified 0
+ksail_operations_total{arch="amd64",interface="cli",experimental="false",schema="1",duration="1-10s",operation="cluster.create",distribution="talos",provider="docker",gitops="flux",os="linux",version="7.999.0",outcome="ok",error_class="none"} 30
+ksail_operations_total{arch="amd64",interface="cli",experimental="false",schema="1",duration="1-10s",operation="cluster.create",distribution="talos",provider="docker",gitops="flux",os="linux",version="7.999.0",outcome="error",error_class="docker"} 6
+ksail_operations_total{arch="amd64",interface="cli",experimental="false",schema="1",duration="1-10s",operation="cluster.list",distribution="none",provider="none",gitops="none",os="darwin",version="7.998.0",outcome="ok",error_class="none"} 12
+ksail_operations_total{arch="amd64",interface="cli",experimental="false",schema="1",duration="1-10s",operation="workload.get",distribution="none",provider="none",gitops="none",os="darwin",version="7.998.0",outcome="error",error_class="usage"} 1
+kube_deployment_status_replicas_available{namespace="usage-counts",deployment="usage-counts"} 2

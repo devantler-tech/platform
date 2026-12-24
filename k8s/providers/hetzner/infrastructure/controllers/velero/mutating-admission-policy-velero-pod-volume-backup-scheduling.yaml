@@ -4,8 +4,9 @@
 # the volume backup is canceled (#4723). This policy keeps the pin but moves
 # it into a required node affinity on the node's name, so the scheduler
 # admits the pod. It then waits in the queue until the node has room, and
-# Velero's prepare timeout still bounds the wait. The pod keeps its own
-# priority, so it never preempts an application.
+# Velero's prepare timeout still bounds the wait. The pod keeps the
+# priority Velero gave it: velero_data_mover_priority_class lets it preempt
+# default-priority workloads on a full node, but never a database.
 #
 # While the pod waits, the source pod can go away, and with it the volume
 # folder the transfer pod reads. A host path with no type is created empty

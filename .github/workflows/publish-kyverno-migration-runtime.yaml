@@ -24,7 +24,7 @@ concurrency:
 
 env:
   SOURCE_COMMIT: e63308f1e16c05cd009ac4864be6ec25c66b49be
-  PATCHED_SOURCE_TREE: 9c65359098649af23e56fbf9ed0938f3d16cd982
+  PATCHED_SOURCE_TREE: 8b96a6374926d7b9ab99d8760fdacb663bbb5884
   IMAGE: ghcr.io/devantler-tech/platform-kyverno-migrate
   IMAGE_TAG: v1.19.2-migration.1-${{ github.sha }}
 

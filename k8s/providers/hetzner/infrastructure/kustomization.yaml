@@ -5,6 +5,8 @@ resources:
   - ../../../bases/infrastructure/
   # Production serves Kubernetes OIDC discovery through the platform Gateway.
   - ../../../bases/infrastructure/oidc-issuer/
+  # Receives the usage counts that KSail users choose to send. Coroot reads the totals.
+  - ../../../bases/infrastructure/usage-counts/
   - fleetdm/
   # Production analytics, including its database and one-shot provisioning.
   - umami/

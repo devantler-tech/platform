@@ -1,4 +1,4 @@
-FROM docker.io/library/golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS builder
+FROM docker.io/library/golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS builder
 ENV GOTOOLCHAIN=local
 WORKDIR /src
 COPY . .
@@ -15,7 +15,7 @@ ARG VERSION=development
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath \
     -ldflags="-X main.buildVersion=${VERSION}" \
     -o /out/kubectl-kyverno ./cmd/platform-migrate \
-    && test "$(go version /out/kubectl-kyverno)" = "/out/kubectl-kyverno: go1.26.11" \
+    && test "$(go version /out/kubectl-kyverno)" = "/out/kubectl-kyverno: go1.26.12" \
     && go version -m /out/kubectl-kyverno > /tmp/build-info \
     && grep -Eq '^[[:space:]]+mod[[:space:]]+github\.com/kyverno/kyverno[[:space:]]+v1\.19\.2[[:space:]]' /tmp/build-info \
     && grep -Eq '^[[:space:]]+build[[:space:]]+vcs\.modified=false$' /tmp/build-info \

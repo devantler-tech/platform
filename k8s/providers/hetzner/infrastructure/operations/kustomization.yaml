@@ -3,3 +3,8 @@ kind: Kustomization
 resources:
   - ../github-credentials/
   - ../openbao/replacement-observer/
+  # The AWS identity readbacks run outside the deployment readiness gate.
+  - aws-workload-identity/
+  - aws-ses-workload-identity/
+  # The staged mail gateway serves no public route yet, so it must not hold back apps.
+  - ../oauth2-proxy-mail/

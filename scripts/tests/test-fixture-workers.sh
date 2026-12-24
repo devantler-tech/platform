@@ -24,11 +24,12 @@ work_case() {
   [ "$(find "$FIXTURE" -maxdepth 1 -type d -name 'active-*' | wc -l | tr -d ' ')" -le "$FIXTURE_POOL_JOBS" ]
   [ "$name" != failed ] || return 17
   if [ "$name" = early-error ]; then false; printf 'unsafe\n' >"$FIXTURE/after-error"; fi
-  if [ "$MODE" = good ] && [ "$FIXTURE_POOL_JOBS" = 2 ]; then
-    # The first worker must observe its peer before either completes. This
+  if [ "$MODE" = good ] && [ "$FIXTURE_POOL_JOBS" -gt 1 ]; then
+    # Every worker must observe its peers before any completes. This
     # proves overlap rather than relying on a timing-only speed assertion.
     local started=$SECONDS
-    until [ "$(find "$FIXTURE" -maxdepth 1 -type d -name 'active-*' | wc -l | tr -d ' ')" = 2 ]; do
+    : >"$FIXTURE/seen-$name"
+    until [ "$(find "$FIXTURE" -maxdepth 1 -name 'seen-*' | wc -l | tr -d ' ')" -ge "$FIXTURE_POOL_JOBS" ]; do
       [ "$((SECONDS - started))" -lt 5 ] || return 19
       sleep 0.02
     done
@@ -110,18 +111,20 @@ for mode in good failed early-error peer-failure missing corrupt extra duplicate
     exit 1
   }
 done
-mkdir "$work/serial"
-POOL_LIBRARY="$library" FIXTURE="$work/serial" MODE=good JOBS=1 \
-  "$BASH" "$work/driver" >"$work/serial.log" 2>&1
-grep -q 'FIXTURE-WORKERS COMPLETE cases=4 completed=4 workers=1' "$work/serial.log"
-for jobs in 0 3 unknown; do
+for jobs in 1 4; do
+  mkdir "$work/workers-$jobs"
+  POOL_LIBRARY="$library" FIXTURE="$work/workers-$jobs" MODE=good JOBS="$jobs" \
+    "$BASH" "$work/driver" >"$work/workers-$jobs.log" 2>&1
+  grep -q "FIXTURE-WORKERS COMPLETE cases=4 completed=4 workers=$jobs" "$work/workers-$jobs.log"
+done
+for jobs in 0 5 unknown; do
   mkdir "$work/jobs-$jobs"
   if POOL_LIBRARY="$library" FIXTURE="$work/jobs-$jobs" MODE=good JOBS="$jobs" \
     "$BASH" "$work/driver" >"$work/jobs-$jobs.log" 2>&1; then
     echo 'FAIL: invalid worker bound accepted' >&2
     exit 1
   fi
-  grep -q 'workers must be 1 or 2' "$work/jobs-$jobs.log"
+  grep -q 'workers must be 1 to 4' "$work/jobs-$jobs.log"
 done
 # Exercise the real caller cleanup without running the long rollout suite.
 # A parent failure must retain its status and pending-worker diagnostics.

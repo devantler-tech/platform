@@ -375,7 +375,7 @@ func TestBulwarkUsesOnlyTheDeclaredMailAndSignInSettings(t *testing.T) {
 		"ADMIN_STATE_DIR":         "/app/data/admin-state",
 		"LOGIN_SHOW_REMEMBER_ME":  "true",
 		"BROWSER_SESSION_SIGN_IN": "true",
-		"TRUSTED_PROXY_DEPTH":     "1",
+		"TRUSTED_PROXY_DEPTH":     "3",
 		"SESSION_SECRET_FILE":     "/etc/bulwark/session/session-secret",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -746,19 +746,19 @@ func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 	if granted != 1 {
 		t.Fatalf("oauth2-proxy's ReferenceGrant must admit Bulwark's route exactly once, got %d", granted)
 	}
-	// TRUSTED_PROXY_DEPTH=1 is right only while the auth-proxy trusts no one's
-	// forwarded headers: each entry point may carry nothing but its address.
+	// Only the mail listener may keep the X-Forwarded-For it receives, because only
+	// the mail sign-on reaches it. Every other app sees the auth-proxy's own peer.
 	wantEntryPoints := map[string]any{
 		"web":  map[string]any{"address": ":8080"},
-		"mail": map[string]any{"address": ":8081"},
+		"mail": map[string]any{"address": ":8081", "forwardedHeaders": map[string]any{"insecure": true}},
 	}
 	if !reflect.DeepEqual(mapping(t, static["entryPoints"]), wantEntryPoints) {
-		t.Fatalf("the auth-proxy's entry points must not trust forwarded headers, got %v", static["entryPoints"])
+		t.Fatalf("only the auth-proxy's mail entry point may keep forwarded headers, got %v", static["entryPoints"])
 	}
 	root := mapping(t, dynamic["http"])
 	routers := mapping(t, root["routers"])
 	router := mapping(t, routers["bulwark"])
-	wantRouter := map[string]any{"rule": "Host(`mail.${domain}`)", "entryPoints": []any{"web", "mail"}, "middlewares": []any{"forwarded-proto-https"}, "service": "bulwark"}
+	wantRouter := map[string]any{"rule": "Host(`mail.${domain}`)", "entryPoints": []any{"web", "mail"}, "middlewares": []any{"mail-forwarded-headers"}, "service": "bulwark"}
 	if !reflect.DeepEqual(router, wantRouter) {
 		t.Fatalf("the auth-proxy must route mail.${domain} to Bulwark with the client's scheme restored, got %v", router)
 	}
@@ -771,9 +771,16 @@ func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 			t.Fatalf("auth-proxy route %s has entry points %v, want %v", name, got, want)
 		}
 	}
-	scheme := mapping(t, mapping(t, root["middlewares"])["forwarded-proto-https"])
-	if !reflect.DeepEqual(scheme, map[string]any{"headers": map[string]any{"customRequestHeaders": map[string]any{"X-Forwarded-Proto": "https"}}}) {
-		t.Fatalf("the scheme middleware must set X-Forwarded-Proto to https and nothing else, got %v", scheme)
+	// A client can send any forwarding header, and the webmail builds addresses from
+	// some of them. Only X-Forwarded-For may pass, and the scheme is stated.
+	headers := map[string]any{"X-Forwarded-Proto": "https"}
+	for _, name := range []string{"X-Forwarded-Host", "X-Forwarded-Method", "X-Forwarded-Port", "X-Forwarded-Prefix", "X-Forwarded-Server",
+		"X-Forwarded-Tls-Client-Cert", "X-Forwarded-Tls-Client-Cert-Info", "X-Forwarded-Uri", "X-Real-Ip"} {
+		headers[name] = ""
+	}
+	forwarded := mapping(t, mapping(t, root["middlewares"])["mail-forwarded-headers"])
+	if !reflect.DeepEqual(forwarded, map[string]any{"headers": map[string]any{"customRequestHeaders": headers}}) {
+		t.Fatalf("the mail middleware must state the scheme and drop every other forwarding header but X-Forwarded-For, got %v", forwarded)
 	}
 	service := mapping(t, mapping(t, mapping(t, root["services"])["bulwark"])["loadBalancer"])
 	if !reflect.DeepEqual(service["servers"], []any{map[string]any{"url": "http://bulwark.bulwark.svc.cluster.local:80"}}) {

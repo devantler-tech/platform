@@ -1,0 +1,33 @@
+---
+name: Remove Unpackable Backups
+
+# Lets Velero delete the nightly backups of 9 to 23 December 2026 that have
+# expired. Velero cannot unpack them, so it cannot delete them by itself
+# (#8304). A backup of that range that has not expired is left alone, so run
+# this again as more of them expire. It cannot be undone. Remove this workflow
+# and its program once none of those backups is left.
+"on":
+  # checkov:skip=CKV_GHA_7:The protected workflow checks the typed confirmation for this fixed operation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: remove-unpackable-backups"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  remove:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: remove-unpackable-backups
+      confirm: ${{ inputs.confirm }}
+      program: scripts/remove-unpackable-backups
+      args: expired
+      timeout-minutes: 60

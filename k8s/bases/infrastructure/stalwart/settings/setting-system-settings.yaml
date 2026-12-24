@@ -1,0 +1,46 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: SystemSettings
+  name: system-settings
+  namespace: private-mail
+spec:
+  forProvider:
+    object: SystemSettings
+    references:
+      - property: defaultDomainId
+        object: Domain
+        match:
+          name: devantler.tech
+      - property: defaultCertificateId
+        object: Certificate
+        match:
+          certificate.filePath: /etc/stalwart/tls/tls.crt
+    value:
+      defaultHostname: mail.devantler.tech
+      proxyTrustedNetworks: {}
+      services:
+        caldav:
+          cleartext: false
+          hostname: stalwart.${domain}
+        carddav:
+          cleartext: false
+          hostname: stalwart.${domain}
+        imap:
+          cleartext: false
+          hostname: null
+        jmap:
+          cleartext: false
+          hostname: stalwart.${domain}
+        smtp:
+          cleartext: false
+          hostname: null
+        webdav:
+          cleartext: false
+          hostname: stalwart.${domain}
+  managementPolicies:
+    - Observe

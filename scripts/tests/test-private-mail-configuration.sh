@@ -1552,7 +1552,7 @@ for proxy_enabled in true false; do
   proxy_ready=0
   for ((attempt = 0; attempt < 30; attempt++)); do
     if docker exec "$proxy_name" /usr/bin/curl --disable --noproxy '*' --fail --silent \
-      --max-time 2 --header 'X-Forwarded-For: 127.0.0.1' http://127.0.0.1:8081/healthz/ready >/dev/null 2>&1; then
+      --max-time 2 --header 'X-Mail-Client-Address: 127.0.0.1' http://127.0.0.1:8081/healthz/ready >/dev/null 2>&1; then
       proxy_ready=1
       break
     fi
@@ -1568,7 +1568,7 @@ for proxy_enabled in true false; do
     expected=200
     case "$client_ip" in 198.51.100.9 | 2001:db8::9) expected=502 ;; esac
     status=$(protocol_curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
-      --header "X-Forwarded-For: $client_ip" --header 'Forwarded: for=203.0.113.22' \
+      --header "X-Mail-Client-Address: $client_ip" --header 'X-Forwarded-For: 203.0.113.21' --header 'Forwarded: for=203.0.113.22' \
       --header 'X-Real-IP: 203.0.113.23' --header 'X-Email-Private-Canary: email-proxy-private-canary' \
       "http://$name:8081/healthz/ready?private=email-proxy-private-canary")
     [ "$status" = "$expected" ] || {
@@ -1579,10 +1579,10 @@ for proxy_enabled in true false; do
   for malformed in missing duplicate chain invalid invalid-ipv6; do
     header_args=()
     case "$malformed" in
-      duplicate) header_args=(--header 'X-Forwarded-For: 198.51.100.9' --header 'X-Forwarded-For: 198.51.100.10') ;;
-      chain) header_args=(--header 'X-Forwarded-For: 198.51.100.9, 198.51.100.10') ;;
-      invalid) header_args=(--header 'X-Forwarded-For: 999.999.999.999') ;;
-      invalid-ipv6) header_args=(--header 'X-Forwarded-For: ::::') ;;
+      duplicate) header_args=(--header 'X-Mail-Client-Address: 198.51.100.9' --header 'X-Mail-Client-Address: 198.51.100.10') ;;
+      chain) header_args=(--header 'X-Mail-Client-Address: 198.51.100.9, 198.51.100.10') ;;
+      invalid) header_args=(--header 'X-Mail-Client-Address: 999.999.999.999') ;;
+      invalid-ipv6) header_args=(--header 'X-Mail-Client-Address: ::::') ;;
     esac
     status=$(protocol_curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
       "${header_args[@]}" "http://$name:8081/healthz/ready")
@@ -1592,7 +1592,7 @@ for proxy_enabled in true false; do
     }
   done
   protocol_curl --fail --silent --show-error --max-time 5 --config /proof/administrator.curl \
-    --header 'X-Forwarded-For: 198.51.100.10' "http://$name:8081/jmap/session" >"$scratch/proxy-administrator-session.json"
+    --header 'X-Mail-Client-Address: 198.51.100.10' "http://$name:8081/jmap/session" >"$scratch/proxy-administrator-session.json"
   jq -e '.accounts|type=="object" and length>0' "$scratch/proxy-administrator-session.json" >/dev/null
 
   # Stalwart authenticates the requests the private proxy forwards to loopback.
@@ -1634,7 +1634,7 @@ for proxy_enabled in true false; do
       administration_cli apply --file /proof/lift.ndjson --json >"$scratch/lift.jsonl" 2>>"$scratch/lift.err"
     fi
     status=$(protocol_curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
-      --header 'X-Forwarded-For: 198.51.100.9' "http://$name:8081/healthz/ready")
+      --header 'X-Mail-Client-Address: 198.51.100.9' "http://$name:8081/healthz/ready")
     [ "$status" = "${lift_step#*:}" ] || {
       echo "FAIL: a blocked address got $status after the ${lift_step%:*} step, not ${lift_step#*:}" >&2
       exit 1

@@ -2,6 +2,7 @@ package bulwark_test
 
 import (
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -92,8 +93,113 @@ func TestMailBrowserCredentialArrivalChangesDexPodTemplate(t *testing.T) {
 	}
 }
 
-func TestMailBrowserUsesOnlyTheTwoMailHosts(t *testing.T) {
-	objects := production(t)
+func TestMailBrowserClientStaysOffUntilItsCredentialArrives(t *testing.T) {
+	release := mapping(t, objectIn(t, production(t), "HelmRelease", "dex", "dex")["spec"])
+	config := mapping(t, mapping(t, release["values"])["config"])
+	clients, ok := config["staticClients"].([]any)
+	if !ok {
+		t.Fatal("Dex must declare its static clients")
+	}
+	for _, entry := range clients {
+		client := mapping(t, entry)
+		if client["id"] != "company-mail-browser" {
+			continue
+		}
+		if client["secretEnvOptional"] != true {
+			t.Fatal("Dex must keep the mail browser client off while its credential is absent")
+		}
+		return
+	}
+	t.Fatal("Dex must register the mail browser client")
+}
+
+// Dex decides who may open a mailbox by the connector that signed them in, and
+// refuses to start when a mail client's connector or callback is wrong.
+func TestDexKeepsMailAndPlatformClientsOnTheirOwnConnector(t *testing.T) {
+	release := mapping(t, objectIn(t, production(t), "HelmRelease", "dex", "dex")["spec"])
+	config := mapping(t, mapping(t, release["values"])["config"])
+	administration := mapping(t, mapping(t, config["oauth2"])["mailAdministration"])
+	if administration["connectorID"] != "github-mail" {
+		t.Fatal("mail administrators must sign in through the mail connector")
+	}
+	// Dex starts without a connector that a client names, and only that
+	// client's sign-in fails.
+	connectors, _ := config["connectors"].([]any)
+	var connectorIDs []any
+	for _, entry := range connectors {
+		connectorIDs = append(connectorIDs, mapping(t, entry)["id"])
+	}
+	if !reflect.DeepEqual(connectorIDs, []any{"github", "github-mail"}) {
+		t.Fatalf("Dex must define the platform and mail connectors, got %v", connectorIDs)
+	}
+	wantConnector := map[string]string{
+		"public-client": "github", "kubectl": "github", "actual-budget-oidc-v1": "github",
+		"company-mail-browser": "github-mail", "company-mail-admin": "github-mail", "company-mail-webmail": "github-mail",
+	}
+	const mail, stalwart = `^https://mail\.\$\{domain\}`, `^https://stalwart\.\$\{domain\}`
+	callbacks := map[string][]*regexp.Regexp{
+		"company-mail-browser": {
+			regexp.MustCompile(mail + `/oauth2/callback$`), regexp.MustCompile(mail + `:443/oauth2/callback$`),
+			regexp.MustCompile(stalwart + `/oauth2/callback$`), regexp.MustCompile(stalwart + `:443/oauth2/callback$`),
+		},
+		"company-mail-admin": {
+			regexp.MustCompile(stalwart + `/admin/oauth/callback$`), regexp.MustCompile(stalwart + `/account/oauth/callback$`),
+		},
+		"company-mail-webmail": {regexp.MustCompile(mail + `/[a-z]{2}(-[A-Z]{2})?/auth/callback$`)},
+	}
+	clients, ok := config["staticClients"].([]any)
+	if !ok {
+		t.Fatal("Dex must declare its static clients")
+	}
+	for _, entry := range clients {
+		client := mapping(t, entry)
+		id, _ := client["id"].(string)
+		connector, known := wantConnector[id]
+		if !known {
+			t.Errorf("client %q has no reviewed connector", id)
+			continue
+		}
+		delete(wantConnector, id)
+		if !reflect.DeepEqual(client["allowedConnectors"], []any{connector}) {
+			t.Errorf("client %q must use only the %s connector, got %v", id, connector, client["allowedConnectors"])
+		}
+		allowed, mailClient := callbacks[id]
+		if !mailClient {
+			continue
+		}
+		if client["trustedPeers"] != nil {
+			t.Errorf("mail client %q must not trust another client's tokens", id)
+		}
+		if id == "company-mail-browser" {
+			if client["secretEnv"] != "DEX_MAIL_BROWSER_CLIENT_SECRET" || client["public"] != nil {
+				t.Errorf("client %q must authenticate with its own credential", id)
+			}
+		} else if client["public"] != true {
+			t.Errorf("client %q has no credential, so Dex refuses it unless it is public", id)
+		}
+		uris, _ := client["redirectURIs"].([]any)
+		used := map[*regexp.Regexp]bool{}
+		for _, uri := range uris {
+			address, _ := uri.(string)
+			i := slices.IndexFunc(allowed, func(r *regexp.Regexp) bool { return r.MatchString(address) })
+			if i < 0 {
+				t.Errorf("client %q has the unexpected callback %q", id, address)
+				continue
+			}
+			used[allowed[i]] = true
+		}
+		if len(used) != len(allowed) {
+			t.Errorf("client %q is missing a callback, got %v", id, uris)
+		}
+	}
+	if len(wantConnector) != 0 {
+		t.Errorf("Dex does not register %v", wantConnector)
+	}
+}
+
+// Both mail hosts reach their sign-on across namespaces, so the grant names the
+// two mail namespaces and the dedicated proxy, and nothing else.
+func TestOnlyTheTwoMailNamespacesReachTheMailBrowserProxy(t *testing.T) {
 	controllers := render(t, "k8s/providers/hetzner/infrastructure/controllers")
 	grant := mapping(t, objectIn(t, controllers, "ReferenceGrant", ssoNamespace, "allow-mail-browser-backends")["spec"])
 	wantSources := []any{
@@ -102,33 +208,6 @@ func TestMailBrowserUsesOnlyTheTwoMailHosts(t *testing.T) {
 	}
 	wantDestination := []any{map[string]any{"group": "", "kind": "Service", "name": "oauth2-proxy-mail"}}
 	if !reflect.DeepEqual(grant["from"], wantSources) || !reflect.DeepEqual(grant["to"], wantDestination) {
-		t.Fatal("only the two mail namespaces may route to the dedicated browser proxy")
-	}
-
-	dex := mapping(t, objectIn(t, objects, "HelmRelease", "dex", "dex")["spec"])
-	config := mapping(t, mapping(t, dex["values"])["config"])
-	browserClients := 0
-	for _, entry := range sequence(t, config["staticClients"]) {
-		client := mapping(t, entry)
-		if client["id"] != "company-mail-browser" {
-			continue
-		}
-		browserClients++
-		wantCallbacks := []any{
-			"https://mail.${domain}/oauth2/callback",
-			"https://mail.${domain}:443/oauth2/callback",
-			"https://stalwart.${domain}/oauth2/callback",
-			"https://stalwart.${domain}:443/oauth2/callback",
-		}
-		if !reflect.DeepEqual(client["redirectURIs"], wantCallbacks) {
-			t.Fatal("the mail browser client must register only the two mail hosts")
-		}
-		if client["public"] != nil || client["secretEnv"] != "DEX_MAIL_BROWSER_CLIENT_SECRET" ||
-			client["trustedPeers"] != nil || !reflect.DeepEqual(client["allowedConnectors"], []any{"github-mail"}) {
-			t.Fatal("the mail browser client must be confidential and use only the mail GitHub connector, without cross-client trust")
-		}
-	}
-	if browserClients != 1 {
-		t.Fatalf("the mail browser needs exactly one Dex client, found %d", browserClients)
+		t.Fatalf("only the two mail namespaces may route to the mail browser proxy, got %v", grant)
 	}
 }

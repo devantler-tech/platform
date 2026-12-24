@@ -2,7 +2,6 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../stalwart
-  - oauth2-proxy-mail/
   # Infrastructure completes Testkube's authenticated database check first.
   - ../testkube/runtime/
   # The schedule Job requires the kagent controller and the deployed agent catalog.
@@ -14,5 +13,19 @@ resources:
   # The alert publisher (controllers/mail-alert-publisher/) reports every other
   # route, so its own dead-man switch pings Healthchecks from here.
   - alert-publisher-heartbeat/
-components:
-  - ../../../../bases/components/annotations-transformers
+patches:
+  # Stage the credential after the Stalwart overlay has copied its shared
+  # arguments to the hourly check.
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: private-mail
+      namespace: private-mail
+    patch: |-
+      - op: test
+        path: /spec/template/spec/initContainers/0/name
+        value: configure
+      - op: add
+        path: /spec/template/spec/initContainers/0/args/-
+        value: --bookkeeper-sandbox-enrollment-dir=/var/lib/stalwart/bookkeeper-sandbox-enrollment
