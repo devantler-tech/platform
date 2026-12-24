@@ -139,7 +139,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
-          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '**/*.go') }}
+          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
           lookup-only: true
 
       - name: ⚙️ Setup Go
@@ -151,14 +151,20 @@ jobs:
 
       - name: 🏗️ Compile the tests without running them
         if: steps.lookup.outputs.cache-hit != 'true'
-        run: go test -run '^$' ./...
+        # Two tests build these test programs, whose Kubernetes libraries take longest to compile.
+        run: |
+          set -euo pipefail
+          go test -run '^$' ./...
+          for program in benchmark-deletion retirement; do
+            go -C "scripts/testdata/longhorn-admission/$program" test -c -mod=readonly -o /dev/null .
+          done
 
       - name: ♻️ Save the compiled packages
         if: steps.lookup.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
-          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '**/*.go') }}
+          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
 
   validate-eks-authorization:
     name: 🔐 Validate Production Authorization
