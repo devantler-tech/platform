@@ -9,8 +9,6 @@ name: Prepare Longhorn V2 Migration
       - .github/scripts/select-longhorn-runtime-inventory-source.sh
       - scripts/tests/test-longhorn-runtime-inventory-source.sh
       - scripts/migrate-longhorn-v2/**
-      - scripts/observe-api-server-memory/**
-      - internal/apiservermemory/**
       - internal/longhornmigration/**
       - internal/longhorninventory/**
       - internal/namespaceinventory/**
