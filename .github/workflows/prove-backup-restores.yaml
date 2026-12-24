@@ -1,0 +1,32 @@
+---
+name: Prove a Backup Restores
+
+# Writes known content to a new volume, backs it up with Velero the way the
+# nightly schedule does, restores it into another namespace and compares it.
+# It touches no other data and removes everything it made. Velero keeps an empty
+# backup repository for the namespace, which the next run uses again.
+"on":
+  # checkov:skip=CKV_GHA_7:The protected workflow checks the typed confirmation for this fixed operation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: prove-backup-restores"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  prove:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: prove-backup-restores
+      confirm: ${{ inputs.confirm }}
+      program: scripts/prove-backup-unpacks
+      args: restore
+      timeout-minutes: 35
