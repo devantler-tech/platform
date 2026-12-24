@@ -169,9 +169,9 @@ func TestRecoverableAgentRotation(t *testing.T) {
 				}
 				cmd := exec.CommandContext(t.Context(), ageBinary, "--decrypt", "--identity", identityPath)
 				cmd.Stdin = bytes.NewReader(sealed)
-				clear, err := cmd.Output()
+				clearText, err := cmd.Output()
 				var protectedRunnerReceipt agentRotationReceipt
-				if err != nil || json.Unmarshal(clear, &protectedRunnerReceipt) != nil || protectedRunnerReceipt != receipt {
+				if err != nil || json.Unmarshal(clearText, &protectedRunnerReceipt) != nil || protectedRunnerReceipt != receipt {
 					t.Fatal("the protected runner's Age CLI could not replay the native checkpoint")
 				}
 			}
