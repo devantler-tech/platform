@@ -127,8 +127,11 @@ func readElasticServiceRoutes(e elasticEvacuation, nodes map[string]object) (aff
 		if err != nil {
 			return nil, nil, err
 		}
-		endpoints, ok := slice["endpoints"].([]any)
-		if !ok {
+		rawEndpoints, present := slice["endpoints"]
+		endpoints, isList := rawEndpoints.([]any)
+		// Kubernetes serializes an empty nil endpoint list as null.
+		// Like an empty array, it supplies no affected or ready route.
+		if !present || (rawEndpoints != nil && !isList) {
 			return nil, nil, errElasticServiceContinuity
 		}
 		service, owner := services[group.service], elasticController(slice)

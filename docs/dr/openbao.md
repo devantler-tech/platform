@@ -110,7 +110,9 @@ pending. If the access is unavailable, the preflight stops with
 Four policies that nothing read were removed rather than moved
 (monorepo#5328): `infra-monitoring-readonly`, `infra-tls-readonly`,
 `infra-hcloud-readonly` and `infra-ghcr-readonly`. The Job deletes them, and
-`vault-seed-write` no longer writes monitoring or TLS values.
+`vault-seed-write` excludes monitoring, TLS and Hetzner token paths. Hetzner
+provisioning and recovery use the encrypted bootstrap and protected workflow
+credentials.
 
 ## Snapshot storage and verification
 
@@ -184,8 +186,8 @@ Job restore the newest snapshot:
    `vault-config` Job detects uninitialized-pods + surviving-keys +
    available-snapshot and restores automatically (worst-case RPO: 24 h, the
    snapshot cadence).
-5. ExternalSecrets resume syncing; PushSecrets top up anything newer than the
-   snapshot on their next refresh.
+5. ExternalSecrets resume syncing; PushSecrets that replace their record top up
+   anything newer than the snapshot on their next refresh.
 6. If `dex_client_secret` was rotated after the snapshot was taken, the
    restored `oidc` sign-in method holds the old secret, and the provider
    cannot see that (#7359). Check that sign-in to OpenBao through Dex works.
@@ -196,6 +198,11 @@ Job restore the newest snapshot:
    holds the `dex-client-secret` key of the `vault-config-oidc` Secret and no
    trailing newline, which is what `base64 -d` of the key's data writes. The
    provider then reads a method that matches Git and leaves it.
+7. If the SES relay credential was rolled over after the snapshot was taken, or
+   there was no snapshot, OpenBao holds an earlier pair, and no PushSecret
+   replaces it. The mail server loads the pair only when it starts, so mail that
+   still flows says nothing about the pair in OpenBao. Check that pair, and free
+   the other key slot, with [Check the relay key](#check-the-relay-key).
 
 Only if **no snapshot exists** (PVC also lost and the R2 mirror is empty) does
 the Job abort with the data-loss guard; acknowledge the loss explicitly with
@@ -242,11 +249,52 @@ the Scenario 2 shape:
    PushSecrets push their SOPS values again when annotated with `force-sync`;
    an ExternalSecret that syncs one of those keys before its push keeps the
    restored copy until its next hourly refresh.
+5. The rebuild created a new SES access key, because Git does not name the
+   earlier one. The restored record still holds the earlier pair, so mail keeps
+   working, but both of the AWS user's key slots are now in use, and another
+   rebuild cannot create a key. Move to the new pair and delete the earlier key
+   with [Check the relay key](#check-the-relay-key). If the AccessKey never became
+   Ready because two keys already existed, see the note under Scenario 4. Keep
+   the key that was used last, which the snapshot most likely holds.
 
 **Key point**: a snapshot and the `openbao-unseal` Secret must come from the
 same generation — keys from one era cannot unseal a snapshot from another.
 The opener therefore takes the newest copy stored at or before the snapshot's
 own time, never simply the newest copy.
+
+### Check the relay key
+
+AWS allows the relay user two access keys, and a rollover needs a free slot. The
+mail server reads the pair only when it starts. A restart with a pair whose key is
+inactive stops outbound mail, so check the key in AWS first.
+
+1. List the user's access keys in AWS, with their status and when each was last
+   used. Compare their IDs with the `username` in these three places. The third
+   refreshes every hour, so read it first:
+   - OpenBao, at `infrastructure/email/ses-smtp`
+   - the `aws/email-smtp-credentials` Secret, which holds the key that Crossplane
+     manages
+   - the `private-mail/private-mail-relay` Secret, which may still hold the pair
+     the server runs with
+2. Choose a pair whose key is active. After Scenario 3, choose the one that
+   Crossplane manages. Otherwise prefer the one the server runs with. If none of
+   these pairs is active, delete the inactive key that Crossplane manages, which
+   also frees its slot. Crossplane then publishes a new pair in its Secret. Leave
+   any other active key alone until step 6: the server may still run with it.
+3. If OpenBao does not hold that pair, write it as one version-checked record.
+   From the `aws/email-smtp-credentials` Secret, `username` becomes `username`, and
+   `attribute.ses_smtp_password_v4` becomes `password`. Do not use that Secret's own
+   `password`: it is the AWS secret key, and the mail server refuses to start with
+   it.
+4. Refresh the `private-mail/private-mail-relay` ExternalSecret, and check that
+   its Secret has the key ID you chose.
+5. Restart the mail server through the protected GitOps deployment, then verify
+   that a relayed message is delivered. If it is not, delete nothing. Write another
+   pair whose key is active, and repeat steps 4 and 5.
+6. Delete the other key in AWS, by its ID. If an AccessKey in Git manages that key,
+   Crossplane creates another, so keep the managed key instead. If it is
+   inactive, delete it and wait for the pair that Crossplane then publishes. Move to
+   the managed pair with steps 3 to 5, then delete the key you moved from.
 
 ### Scenario 4: Full cluster rebuild (no Velero backup)
 
@@ -277,8 +325,13 @@ bootstrap. On a fresh cluster:
    the mail aliases reader, the Database secrets engine, and the
    maintainer's sign-in through Dex with its `vault-admin` policy.
 
-No manual steps required, except in one case.
+No manual steps required, except in two cases.
 
+> **If the `aws/email-smtp` AccessKey never becomes Ready** because its AWS user
+> already has two keys, delete the one that no OpenBao record or snapshot you still
+> need holds. The new key then seeds an empty relay record. If you cannot tell
+> which key to keep, see [Check the relay key](#check-the-relay-key).
+>
 > **If the `oidc` AuthBackend never becomes Ready** and its error says the
 > path is already in use: the provider enabled the sign-in method but could
 > not write its config, usually because Dex's discovery URL was not reachable

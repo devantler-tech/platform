@@ -40,7 +40,11 @@ spec:
       current: *resourceReady
     - apiVersion: external-secrets.io/v1alpha1
       kind: PushSecret
-      current: *resourceReady
+      # Except the model proxy's Anthropic IDs: after a rebuild their source waits
+      # for a manual step in the Claude Console, and OpenBao keeps the last ones.
+      current: >-
+        (has(metadata.name) && metadata.name == 'model-proxy-anthropic-federation') ||
+        (has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True'))
     - apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
       kind: AuthBackendRole
       current: *resourceReady

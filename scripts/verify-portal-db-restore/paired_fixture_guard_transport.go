@@ -64,19 +64,28 @@ func (k client) installFixtureGuardTransport(binding pairedRestoreBinding, route
 }
 
 func (k client) matchesFixtureGuardTransport(binding pairedRestoreBinding, transport pairedFixtureGuardTransport) bool {
+	return k.checkFixtureGuardTransport(binding, transport) == nil
+}
+
+func (k client) checkFixtureGuardTransport(binding pairedRestoreBinding, transport pairedFixtureGuardTransport) error {
 	if !distinctPairedResourceUIDs(binding.NamespaceUID, binding.IdentityService.UID, binding.PortalService.UID, transport.ServingUID, transport.TrustUID) ||
 		!pairedReplaySHA256.MatchString(transport.Digest) {
-		return false
+		return refusal{"guard-transport"}
 	}
 	ns := pairedRestoreNamespace + binding.Run
 	serving, err := k.get(ns, "secrets", pairedFixtureGuardServingSecret)
 	if err != nil || !matchesGuardTransportSecret(serving, binding, ns, pairedFixtureGuardServingSecret, transport.ServingUID,
 		"envoy.json", "tls.crt", "tls.key") {
-		return false
+		return refuseObject("guard-serving-secret", err)
 	}
 	trust, err := k.get(ns, "secrets", pairedFixtureGuardTrustSecret)
-	return err == nil && matchesGuardTransportSecret(trust, binding, ns, pairedFixtureGuardTrustSecret, transport.TrustUID, "ca.crt") &&
-		fixtureGuardTransportDigest(serving, trust) == transport.Digest
+	if err != nil || !matchesGuardTransportSecret(trust, binding, ns, pairedFixtureGuardTrustSecret, transport.TrustUID, "ca.crt") {
+		return refuseObject("guard-trust-secret", err)
+	}
+	if fixtureGuardTransportDigest(serving, trust) != transport.Digest {
+		return refusal{"guard-transport-changed"}
+	}
+	return nil
 }
 
 func matchesGuardTransportSecret(live object, binding pairedRestoreBinding, namespace, name, uid string, keys ...string) bool {

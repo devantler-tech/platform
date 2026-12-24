@@ -151,7 +151,7 @@ while IFS="$(printf '\t')" read -r name pkg file; do
 
   derived="$(derive_name "$pkg")"
   if [ "$name" != "$derived" ]; then
-    if printf '%s\n' "$noncanonical_disposition" | grep -qxF -- "$name"; then
+    if grep -qxF -- "$name" <<<"$noncanonical_disposition"; then
       printf 'guard-crossplane-provider-name-parity: NOTE %s is not canonically named (derived: %s) — dispositioned; safe only while nothing depends on it\n' \
         "$name" "$derived"
     else

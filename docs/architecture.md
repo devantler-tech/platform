@@ -38,7 +38,7 @@ Use the provider overlay for a difference specific to that environment.
 | Coroot | [Operator](../k8s/bases/infrastructure/controllers/coroot) · [Instance](../k8s/bases/infrastructure/coroot) | [Add-ons and patches](../k8s/providers/hetzner/infrastructure/coroot) | Operator in `infrastructure-controllers`. Instance and add-ons in `infrastructure`. [Alerting](dr/alerting.md) |
 | Analytics (Umami) | [Umami and its database](../k8s/bases/infrastructure/umami) · [Teams, websites, and logins](../k8s/bases/infrastructure/umami/configuration) | [Production assembly and database patches](../k8s/providers/hetzner/infrastructure/umami) | `infrastructure` runs Umami. `infrastructure-services` applies the analytics configuration. [Umami operations](operations/umami.md) |
 | Testkube | [Runner and database](../k8s/bases/infrastructure/testkube) | [Storage and runner configuration](../k8s/providers/hetzner/infrastructure/testkube) | `infrastructure` readies the database and storage credentials. `infrastructure-services` starts the runner. [Production tests](../tests/testkube/README.md#production-tests) |
-| KHoist | [Controller and data-product services](../k8s/bases/infrastructure/controllers/khoist) | [Production selection](../k8s/providers/hetzner/infrastructure/kustomization.yaml) | `infrastructure` provisions KHoist and the routes its workloads serve. |
+| KHoist | [Controller and data-product services](../k8s/bases/infrastructure/controllers/khoist) | [Production selection](../k8s/providers/hetzner/infrastructure/khoist) | `khoist` follows KHoist's signed releases. Nothing waits for it. [Diagnostics](operations/data-product-rollout-diagnostics.md) |
 | Networking and ingress | [Cilium](../k8s/bases/infrastructure/controllers/cilium) · [Gateway](../k8s/bases/infrastructure/gateway) · [External DNS](../k8s/bases/infrastructure/external-dns) | [Cilium patches](../k8s/providers/hetzner/infrastructure/controllers/cilium) | Cilium in `infrastructure-controllers`. Gateway and external DNS in `infrastructure`. [Cilium notes](../k8s/bases/infrastructure/controllers/cilium) |
 | Sign-in (Dex) | [Dex](../k8s/bases/infrastructure/controllers/dex) | [Dex patches](../k8s/providers/hetzner/infrastructure/controllers/dex) | `infrastructure-controllers`. [Cluster access](oidc-kubectl.md) |
 | Kubernetes OIDC discovery | [Issuer proxy, route and network policy](../k8s/bases/infrastructure/oidc-issuer) | [Production selection](../k8s/providers/hetzner/infrastructure/kustomization.yaml) | `infrastructure`. [Issuer keys](dr/crypto-custody.md) |
@@ -201,6 +201,7 @@ graph TB
     services["infrastructure-services"]
     appTests["apps-tests"]
     operations["infrastructure-operations"]
+    khoist["khoist"]
   end
 
   controllers -- "depends on" --> bootstrap
@@ -213,6 +214,7 @@ graph TB
   apps -- "depends on" --> services
   appTests -- "depends on" --> apps
   operations -- "depends on" --> services
+  khoist -- "depends on" --> infra
 ```
 
 The controllers, infrastructure, and apps layers have matching folders under
@@ -238,6 +240,7 @@ TestWorkflow. [Production tests](../tests/testkube/README.md#production-tests)
 `infrastructure-operations` runs the GitHub broker and refreshers and reports platform
 health outside the deployment gate. Guarded storage operations read provider
 and database health directly on the authenticated revision.
+The `khoist` stage follows KHoist's own releases and is also outside the deployment gate.
 
 - [`docs/TEMPLATING.md`](TEMPLATING.md) — the exact files a fork must edit,
   including how those placeholders get filled in.

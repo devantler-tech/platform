@@ -87,7 +87,7 @@ func verifyNativeCanaryInit(pod object, proof *nativeRestoreInitProof) error {
 	}
 	imageID := text(status, "imageID")
 	imageMatches := imageID == "sha256:"+proof.ImageDigest || strings.HasSuffix(imageID, "@sha256:"+proof.ImageDigest)
-	if text(container, "name") != "restore-wait" || text(container, "image") != "velero/velero:v1.18.4" ||
+	if text(container, "name") != "restore-wait" || text(container, "image") != "velero/velero:v1.18.5" ||
 		!reflect.DeepEqual(value(container, "command"), []any{"/velero-restore-helper"}) || !reflect.DeepEqual(value(container, "args"), []any{proof.RestoreUID}) ||
 		!nativeRestoreWaitEnvironment(value(container, "env")) || value(container, "envFrom") != nil || value(container, "volumeDevices") != nil ||
 		!reflect.DeepEqual(value(container, "securityContext"), value(primary, "securityContext")) ||

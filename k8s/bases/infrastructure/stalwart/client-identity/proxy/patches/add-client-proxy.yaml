@@ -39,7 +39,7 @@ spec:
                 - |
                   code=$(/usr/bin/curl --disable --noproxy '*' --http1.1 \
                     --silent --show-error --output /dev/null --write-out '%{http_code}' \
-                    --header 'X-Forwarded-For: 127.0.0.1' \
+                    --header 'X-Mail-Client-Address: 127.0.0.1' \
                     --connect-timeout 1 --max-time 1 http://127.0.0.1:8081/healthz/ready)
                   [[ "$code" == 200 ]]
             failureThreshold: 24
@@ -59,7 +59,7 @@ spec:
                 - |
                   code=$(/usr/bin/curl --disable --noproxy '*' --http1.1 \
                     --silent --show-error --output /dev/null --write-out '%{http_code}' \
-                    --header 'X-Forwarded-For: 127.0.0.1' \
+                    --header 'X-Mail-Client-Address: 127.0.0.1' \
                     --connect-timeout 1 --max-time 1 http://127.0.0.1:8081/healthz/ready)
                   [[ "$code" == 200 ]]
             timeoutSeconds: 2

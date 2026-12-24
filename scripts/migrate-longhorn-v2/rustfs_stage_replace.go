@@ -77,7 +77,7 @@ func (c client) releaseRustFSVerifiedStageClaim(ctx context.Context, stage rustF
 		size := rustFSSize
 		activation := temporaryV2Activation{c: c, source: initial.AttemptSource, owner: initial.AttemptRun, pools: c.inventoryPools}
 		capacity, err := activation.observeRecoveryStorage(ctx, &size)
-		if err != nil || len(capacity.Disks) != 3 {
+		if err != nil || len(capacity.Targets) != len(temporaryV2Selections) {
 			return errors.Join(err, errRustFSStage)
 		}
 		if err := c.verifyRustFSStageDetached(ctx, stage); err != nil {

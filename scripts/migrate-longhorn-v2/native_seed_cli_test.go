@@ -12,6 +12,7 @@ import (
 // process is a non-networking git sentinel that refuses the initial source
 // read. No real cluster, host client or operator credential can be reached.
 func TestNativeSeedCLIAdmitsOnlyItsOwnFirstAttempt(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "migrate-longhorn-v2")
 	build := exec.CommandContext(t.Context(), "go", "build", "-mod=readonly", "-o", binary, ".")

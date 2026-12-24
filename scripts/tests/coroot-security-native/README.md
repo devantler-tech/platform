@@ -7,7 +7,7 @@ a synthetic metrics server. The
 provisions the versioned dashboard definitions twice, checks persisted configurations and
 an unrelated dashboard, queries every panel through Coroot using the same
 five-minute relative time range as the browser, and captures all
-three real browser pages with the pinned Playwright CLI. HAR files verify the
+real browser pages with the pinned Playwright CLI. HAR files verify the
 page's panel requests returned HTTP 200. A diagnostic screenshot, full HAR and
 Playwright protocol log (kept out of public stdout)
 are captured before the first strict canvas wait, preserving evidence even if
@@ -46,8 +46,8 @@ Sources checked for the exact runtime contract:
 - [Panel response implementation](https://github.com/coroot/coroot/blob/v1.28.1/api/views/dashboards/panel.go)
 - [Prometheus range alignment](https://github.com/coroot/coroot/blob/v1.28.1/prom/http.go)
 - [Browser routes](https://github.com/coroot/coroot/blob/v1.28.1/front/src/main.js)
-- [Playwright 1.56.1 CLI](https://github.com/microsoft/playwright/blob/v1.56.1/packages/playwright-core/src/cli/program.ts)
-- [Pinned Playwright registry metadata](https://registry.npmjs.org/playwright/1.56.1)
+- [Playwright 1.66.0 CLI](https://github.com/microsoft/playwright/blob/v1.66.0/packages/playwright-core/src/cli/program.ts)
+- [Pinned Playwright registry metadata](https://registry.npmjs.org/playwright/1.66.0)
 
 Coroot binds port `18080` on the disposable Kind Docker bridge. The
 TestWorkflow reaches it through a Service in the runner namespace.

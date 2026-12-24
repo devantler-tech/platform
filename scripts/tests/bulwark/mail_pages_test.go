@@ -118,15 +118,15 @@ func TestMailPagesSitBehindTheSSOChain(t *testing.T) {
 	}
 }
 
-// The auth-proxy forwards the mail server's pages and no other path. Everything
-// it forwards reaches the server as one client address, and the server limits
-// and bans by address, so a path that is not one of its pages must stop here.
+// The auth-proxy forwards the mail server's pages and no other path. The server
+// limits and bans by client address, so a path that is not one of its pages must
+// stop here.
 func TestAuthProxyForwardsOnlyTheMailServersPages(t *testing.T) {
 	_, dynamic, _ := authProxyConfig(t, production(t))
 	router := mapping(t, mapping(t, mapping(t, dynamic["http"])["routers"])["stalwart"])
 	rule, _ := router["rule"].(string)
-	if !reflect.DeepEqual(router, map[string]any{"rule": rule, "entryPoints": []any{"mail"}, "service": "private-mail"}) {
-		t.Fatalf("the router must only match and forward, got %v", router)
+	if !reflect.DeepEqual(router, map[string]any{"rule": rule, "entryPoints": []any{"mail"}, "middlewares": []any{"mail-forwarded-headers"}, "service": "private-mail"}) {
+		t.Fatalf("the router must only match, clean the forwarding headers and forward, got %v", router)
 	}
 	// Traefik reads a rule as a Go expression, and its pattern as a Go one.
 	parsed, err := parser.ParseExpr(rule)

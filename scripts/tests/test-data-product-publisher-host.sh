@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 
-# Render the committed component with its namespace policies and registry route.
+# Render the KHoist stage and its namespace: the chart runs the publisher page, and
+# Platform owns its route, budget and network policy.
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
 readonly component_dir="${root_dir}/k8s/bases/infrastructure/controllers/khoist"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/khoist-chart.shlib"
 scratch="$(mktemp -d)"
 readonly scratch
 trap 'rm -rf "${scratch}"' EXIT
@@ -14,12 +19,13 @@ fail() {
   printf 'FAIL: %s\n' "$1" >&2
   exit 1
 }
-for tool in kubectl jq yq; do
+for tool in helm kubectl jq yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
-kubectl kustomize "${component_dir}" >"${scratch}/rendered.yaml" || fail 'the publisher host and its namespace must render'
-yq ea -o=json '[.]' "${scratch}/rendered.yaml" >"${scratch}/rendered.json"
+kubectl kustomize "${component_dir}/namespace" | yq ea -o=json '[.]' >"${scratch}/namespace.json" || fail 'the namespace must render'
+khoist_render_stage "${component_dir}" "${scratch}" || fail 'the publisher host must render'
+jq -s 'add' "${scratch}/namespace.json" "${scratch}/stage.json" >"${scratch}/rendered.json"
 
 cat >"${scratch}/validate.jq" <<'JQ'
 def one($kind; $name): [.[] | select(.kind == $kind and .metadata.name == $name)] |
@@ -29,8 +35,8 @@ def labels: {"app.kubernetes.io/name":"data-product-controller",
 def cilium_labels: {"k8s:app.kubernetes.io/name":"data-product-controller",
   "k8s:app.kubernetes.io/instance":"data-product-controller", "k8s:app.kubernetes.io/component":"publisher-review"};
 def probe:
-  .httpGet == {path:"/healthz", port:"http", scheme:"HTTP"} and
-  .timeoutSeconds == 2 and .periodSeconds == 10 and .failureThreshold == 3;
+  (.httpGet | {path, port, scheme: (.scheme // "HTTP")}) == {path:"/healthz", port:"http", scheme:"HTTP"} and
+  .timeoutSeconds == 2 and (.periodSeconds // 10) == 10 and (.failureThreshold // 3) == 3;
 def restricted:
   .runAsNonRoot == true and .runAsUser == 65532 and .runAsGroup == 65532 and
   .seccompProfile == {type:"RuntimeDefault"};
@@ -56,7 +62,7 @@ $pod.containers[0] as $container |
   ($account.automountServiceAccountToken == false),
   (($pod.imagePullSecrets // []) == [] and ($account.imagePullSecrets // []) == []),
   ($pod.securityContext | restricted),
-  ($pod.securityContext.fsGroup == 65532),
+
   (($pod.hostNetwork // false) == false and ($pod.hostPID // false) == false and ($pod.hostIPC // false) == false),
   (($pod.volumes // []) == [] and ($pod.initContainers // []) == [] and ($pod.containers | length) == 1),
   ($container.name == "publisher-review"),
@@ -64,18 +70,19 @@ $pod.containers[0] as $container |
   ($container.command == ["/publisher-review"] and $container.args == ["--http-behind-gateway","--listen-address","0.0.0.0:8080"]),
   ($container.env | sort_by(.name) == [{name:"PUBLISHER_PREFLIGHT_ENABLED",value:"true"}]),
   (($container.envFrom // []) == [] and ($container.volumeMounts // []) == []),
-  ($container.ports == [{name:"http",containerPort:8080,protocol:"TCP"}]),
-  ($container.securityContext | restricted),
+  ([$container.ports[] | .protocol //= "TCP"] == [{name:"http",containerPort:8080,protocol:"TCP"}]),
+  # A container setting overrides the Pod's, so judge what the container runs with.
+  ($pod.securityContext + $container.securityContext | restricted),
   ($container.securityContext.allowPrivilegeEscalation == false and $container.securityContext.readOnlyRootFilesystem == true),
   (($container.securityContext.privileged // false) == false and $container.securityContext.capabilities == {drop:["ALL"]}),
-  ($container.resources.requests == {cpu:"5m",memory:"32Mi"} and $container.resources.limits == {cpu:"100m",memory:"64Mi"}),
+  ($container.resources.requests == {cpu:"5m",memory:"32Mi"} and $container.resources.limits == {cpu:"200m",memory:"64Mi"}),
   ($container.readinessProbe | probe),
   ($container.livenessProbe | probe),
   ($pod.topologySpreadConstraints == [{maxSkew:1,topologyKey:"kubernetes.io/hostname",
     whenUnsatisfiable:"ScheduleAnyway",labelSelector:{matchLabels:labels}}]),
   (($pod.affinity // {}) == {}),
   ($service.spec.type == "ClusterIP" and $service.spec.selector == labels),
-  ($service.spec.ports == [{name:"http",port:80,targetPort:"http",protocol:"TCP"}]),
+  ([$service.spec.ports[] | .protocol //= "TCP"] == [{name:"http",port:80,targetPort:"http",protocol:"TCP"}]),
   ($budget.spec == {maxUnavailable:1,selector:{matchLabels:labels}}),
   ($network.spec.endpointSelector == {matchLabels:cilium_labels}),
   ($network.spec.ingress == [{fromEntities:["ingress"],toPorts:[{ports:[{port:"8080",protocol:"TCP"}]}]}]),

@@ -281,3 +281,15 @@ jobs:
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
             "${IMAGE}@${DIGEST}"
           printf 'Published signed image: %s@%s\n' "${IMAGE}" "${DIGEST}"
+
+      # Nothing runs this tag: every manifest pins a digest. Renovate reads it to
+      # propose the newest signed image (.github/renovate.json, #6254), so it moves
+      # only after the signature is verified.
+      - name: Point the main tag at the signed image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create --tag "${IMAGE}:main" "${IMAGE}@${DIGEST}"
+          tagged=$(docker buildx imagetools inspect "${IMAGE}:main" --format '{{.Manifest.Digest}}')
+          test "${tagged}" = "${DIGEST}"

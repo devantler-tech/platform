@@ -91,7 +91,7 @@ Bulwark is pinned by tag and digest in `deployment.yaml`, and the test pins the 
 2. The mail OAuth2 Proxy signs the user in with GitHub through its dedicated Dex client.
    Dex accepts the callback on `mail.${domain}`, and the session cookie has the
    `__Host-` prefix, so no other host can set it.
-3. The auth-proxy (Traefik) forwards the request to the `bulwark` Service. It restores
+3. The auth-proxy (Traefik) forwards the request to the `bulwark` Service. It sets
    `X-Forwarded-Proto: https`, which Bulwark's cookie and HSTS settings depend on.
 4. Bulwark's network policy admits only the auth-proxy's pods, not the Gateway, so the sign-in
    cannot be bypassed.
@@ -107,13 +107,14 @@ The browser then talks JMAP straight to `stalwart.${domain}`, which answers with
 `https://mail.${domain}` only: a page on any other origin cannot read its answers. Every request
 still needs the mailbox sign-in.
 
-`TRUSTED_PROXY_DEPTH` stays 1. The auth-proxy trusts no one's `X-Forwarded-*` headers: it drops
-those it receives and writes its own peer, so Bulwark sees exactly one address, an oauth2-proxy
-pod's. It cannot be forged, but Bulwark's sign-in limits are then shared by everyone who comes
-through that pod.
+`TRUSTED_PROXY_DEPTH` is 3. The Gateway, the mail OAuth2 Proxy and the auth-proxy each add the
+address they saw to `X-Forwarded-For`, so the third entry from the right is the client. Entries a
+client puts before it are ignored, and Bulwark's limit of 5 failed sign-ins in 15 minutes counts
+each client address by itself. The auth-proxy keeps that list only on its mail listener, which only
+the mail OAuth2 Proxy can reach, and removes the other `X-Forwarded-*` headers that proxies commonly trust.
 
-`scripts/tests/bulwark/` pins each of these links, the auth-proxy's scheme header and its refusal to
-trust forwarded headers included, and
+`scripts/tests/bulwark/` pins each of these links, the auth-proxy's forwarding headers
+included, and
 `scripts/tests/test-oauth2-proxy-sso-redirects.sh` pins the shared Platform callbacks.
 The Bulwark test suite pins the dedicated mail browser callbacks and routes.
 

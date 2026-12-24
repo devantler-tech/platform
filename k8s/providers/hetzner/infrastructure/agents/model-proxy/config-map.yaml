@@ -293,10 +293,11 @@ data:
                             - x-method-override
                           # The maintainer's token only reads its own login, posts a
                           # review request on a devantler-tech issue or pull request
-                          # (devantler-tech/monorepo#5418), and contributes to the
-                          # allow-listed upstream repositories below (#7703). No review,
-                          # approval, merge, edit, GraphQL call or other write leaves
-                          # with it.
+                          # (devantler-tech/monorepo#5418), posts a cross-lane review
+                          # on a devantler-tech pull request, and contributes to the
+                          # allow-listed upstream repositories below (#7703). No
+                          # approval, change request, merge, edit, GraphQL call or
+                          # other write leaves with it.
                           routes:
                             - match:
                                 path: /user
@@ -306,6 +307,17 @@ data:
                                 host_rewrite_literal: api.github.com
                             - match:
                                 safe_regex: {regex: "/repos/devantler-tech/[A-Za-z0-9._-]+/issues/[0-9]+/comments"}
+                                headers: [{name: ":method", string_match: {exact: POST}}]
+                              route:
+                                cluster: github-upstream
+                                host_rewrite_literal: api.github.com
+                            # A cross-lane review: one model lane reviews a draft that
+                            # another model lane wrote, when no review provider answers
+                            # (maintainer decision, 20 December 2026;
+                            # devantler-tech/monorepo#5418). The filter below lets only
+                            # that envelope through, as a comment review.
+                            - match:
+                                safe_regex: {regex: "/repos/devantler-tech/[A-Za-z0-9._-]+/pulls/[0-9]+/reviews"}
                                 headers: [{name: ":method", string_match: {exact: POST}}]
                               route:
                                 cluster: github-upstream
@@ -333,11 +345,12 @@ data:
                             - match: {prefix: /}
                               direct_response:
                                 status: 403
-                                body: {inline_string: "only the login check, review requests and allow-listed upstream contributions are proxied\n"}
+                                body: {inline_string: "only the login check, review requests, cross-lane reviews and allow-listed upstream contributions are proxied\n"}
                     http_filters:
                       # On devantler-tech, match the review-request envelope, not a
                       # general-purpose comment; both disclosure characters may be
-                      # JSON escapes. Upstream, a fork goes only to devantler-tech and
+                      # JSON escapes. A review must be the cross-lane envelope.
+                      # Upstream, a fork goes only to devantler-tech and
                       # a pull request's head is only a devantler-tech branch. Issues,
                       # comments and replies follow the target project's own policy.
                       # The routes above still decide which paths pass at all.
@@ -365,6 +378,97 @@ data:
                                 return (provider == "codex" and trigger == "@codex review") or
                                   (provider == "cr" and (trigger == "@coderabbitai review" or
                                     trigger == "@coderabbitai full review"))
+                              end
+
+                              -- A cross-lane review is the payload the monorepo's
+                              -- local-review-payload.sh builds with --cross-lane, as jq
+                              -- writes it. It is a comment review of one commit, so it can
+                              -- never approve or block: exactly one `event` key, set to
+                              -- COMMENT, right after the commit. The body opens with the
+                              -- disclosure, the cross-lane heading, the same commit, and
+                              -- two different model lanes: the one that wrote the pull
+                              -- request and the one reviewing it. Every body in the payload,
+                              -- so every inline comment too, starts with a disclosure line.
+                              -- No \u escape is accepted, so no key or line can be spelled
+                              -- in a way these checks cannot see. The top level holds only
+                              -- `commit_id`, `event`, `body` and `comments`, each once, so
+                              -- no second body and no differently spelled key can ride along.
+                              local function top_level_keys(payload)
+                                local keys, depth, i, n = {}, 0, 1, #payload
+                                while i <= n do
+                                  local c = string.sub(payload, i, i)
+                                  if c == '"' then
+                                    local j = i + 1
+                                    while j <= n and string.sub(payload, j, j) ~= '"' do
+                                      j = j + (string.sub(payload, j, j) == "\\" and 2 or 1)
+                                    end
+                                    if j > n then
+                                      return nil
+                                    end
+                                    if depth == 1 and string.match(payload, "^%s*:", j + 1) then
+                                      keys[#keys + 1] = string.sub(payload, i + 1, j - 1)
+                                    end
+                                    i = j + 1
+                                  else
+                                    if c == "{" or c == "[" then
+                                      depth = depth + 1
+                                    elseif c == "}" or c == "]" then
+                                      depth = depth - 1
+                                    end
+                                    i = i + 1
+                                  end
+                                end
+                                return keys
+                              end
+
+                              local function cross_lane_review(payload)
+                                if string.find(payload, "\\u", 1, true) then
+                                  return false
+                                end
+                                local keys = top_level_keys(payload)
+                                if keys == nil then
+                                  return false
+                                end
+                                local seen = {}
+                                for _, key in ipairs(keys) do
+                                  if (key ~= "commit_id" and key ~= "event" and key ~= "body" and
+                                    key ~= "comments") or seen[key] then
+                                    return false
+                                  end
+                                  seen[key] = true
+                                end
+                                local events, commits, bodies, disclosed = 0, 0, 0, 0
+                                for _ in string.gmatch(payload, '"event"%s*:') do
+                                  events = events + 1
+                                end
+                                for _ in string.gmatch(payload, '"commit_id"%s*:') do
+                                  commits = commits + 1
+                                end
+                                for _ in string.gmatch(payload, '"body"%s*:') do
+                                  bodies = bodies + 1
+                                end
+                                for _, role in ipairs({"Agentic Engineer", "Agent Improver"}) do
+                                  for _ in string.gmatch(payload, '"body"%s*:%s*"> 🤖 Generated by the ' .. role .. '\\n\\n') do
+                                    disclosed = disclosed + 1
+                                  end
+                                end
+                                local commit, role, reviewed, author, reviewer = string.match(payload,
+                                  '^%s*{%s*"commit_id"%s*:%s*"([0-9a-f]+)"%s*,%s*"event"%s*:%s*"COMMENT"%s*,%s*' ..
+                                  '"body"%s*:%s*"> 🤖 Generated by the ([%a ]+)\\n\\n' ..
+                                  '## Cross%-lane review %(fallback — CodeRabbit, Codex and Cursor Bugbot unavailable%)\\n\\n' ..
+                                  'Reviewed commit: ([0-9a-f]+)\\n\\n' ..
+                                  '%- Author lane: (%a+)\\n%- Reviewer lane: (%a+)\\n')
+                                if commit == nil or #commit ~= 40 or reviewed ~= commit then
+                                  return false
+                                end
+                                if role ~= "Agentic Engineer" and role ~= "Agent Improver" then
+                                  return false
+                                end
+                                if (author ~= "claude" and author ~= "openai") or
+                                  (reviewer ~= "claude" and reviewer ~= "openai") or author == reviewer then
+                                  return false
+                                end
+                                return events == 1 and commits == 1 and bodies == disclosed
                               end
 
                               -- A fork goes only to devantler-tech, optionally with its
@@ -439,7 +543,9 @@ data:
                                   payload = buffer:getBytes(0, buffer:length())
                                 end
                                 local allowed = true
-                                if string.match(path, "^/repos/devantler%-tech/") then
+                                if string.match(path, "^/repos/devantler%-tech/[^/]+/pulls/%d+/reviews$") then
+                                  allowed = cross_lane_review(payload)
+                                elseif string.match(path, "^/repos/devantler%-tech/") then
                                   allowed = review_request(payload)
                                 elseif string.match(path, "/forks$") then
                                   allowed = upstream_fork(payload)
@@ -449,12 +555,14 @@ data:
                                   allowed = upstream_issue(payload)
                                 end
                                 if not allowed then
-                                  handle:respond({[":status"] = "403"}, "only disclosed review requests and devantler-tech forks and branches are proxied\n")
+                                  handle:respond({[":status"] = "403"}, "only disclosed review requests, cross-lane reviews and devantler-tech forks and branches are proxied\n")
                                 end
                               end
                       - name: envoy.filters.http.router
                         typed_config:
                           "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+      # Envoy 1.40 offers upstreams TLS 1.2 at most, without P-384. Anthropic moves
+      # its certificates to P-384 keys in January 2027, so each cluster allows 1.3.
       clusters:
         - name: openai
           type: LOGICAL_DNS
@@ -473,6 +581,7 @@ data:
               "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
               sni: api.openai.com
               common_tls_context:
+                tls_params: {tls_maximum_protocol_version: TLSv1_3}
                 validation_context:
                   trusted_ca: {filename: /etc/ssl/certs/ca-certificates.crt}
                   match_typed_subject_alt_names:
@@ -495,6 +604,7 @@ data:
               "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
               sni: api.anthropic.com
               common_tls_context:
+                tls_params: {tls_maximum_protocol_version: TLSv1_3}
                 validation_context:
                   trusted_ca: {filename: /etc/ssl/certs/ca-certificates.crt}
                   match_typed_subject_alt_names:
@@ -517,6 +627,7 @@ data:
               "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
               sni: api.github.com
               common_tls_context:
+                tls_params: {tls_maximum_protocol_version: TLSv1_3}
                 validation_context:
                   trusted_ca: {filename: /etc/ssl/certs/ca-certificates.crt}
                   match_typed_subject_alt_names:

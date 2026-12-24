@@ -16,18 +16,18 @@ type sourceIdentity struct {
 	Digest string `json:"digest"`
 }
 type baseline struct {
-	Version    int             `json:"version"`
-	SourceSHA  string          `json:"sourceSHA"`
-	Digest     string          `json:"digest"`
-	Maximum    int             `json:"maximum"`
-	HRSpec0    json.RawMessage `json:"hrSpec0"`
-	ARSSpec0   json.RawMessage `json:"arsSpec0"`
-	ESOSpec    json.RawMessage `json:"esoSpec"`
-	HRUID      string          `json:"hrUID"`
-	ARSUID     string          `json:"arsUID"`
-	ESOUID     string          `json:"esoUID"`
-	ZeroSource *sourceIdentity `json:"zeroSource,omitempty"`
-	Writer     *writerReceipt  `json:"writer,omitempty"`
+	Version           int             `json:"version"`
+	SourceSHA         string          `json:"sourceSHA"`
+	Digest            string          `json:"digest"`
+	Maximum           int             `json:"maximum"`
+	HRSpec0           json.RawMessage `json:"hrSpec0"`
+	ARSSpec0          json.RawMessage `json:"arsSpec0"`
+	ESOSpec           json.RawMessage `json:"esoSpec"`
+	HelmReleaseUID    string          `json:"hrUID"`
+	RunnerScaleSetUID string          `json:"arsUID"`
+	ExternalSecretUID string          `json:"esoUID"`
+	ZeroSource        *sourceIdentity `json:"zeroSource,omitempty"`
+	Writer            *writerReceipt  `json:"writer,omitempty"`
 }
 
 func validSource(sha, digest string) bool {
@@ -75,7 +75,7 @@ func validateBaseline(raw []byte, j journal) error {
 			return err
 		}
 	}
-	if b.Version != 1 || (b.Maximum != 0 && b.Maximum != 1) || !validSource(b.SourceSHA, b.Digest) || b.HRUID != j.HRUID || b.ESOUID != j.ESOUID {
+	if b.Version != 1 || (b.Maximum != 0 && b.Maximum != 1) || !validSource(b.SourceSHA, b.Digest) || b.HelmReleaseUID != j.HelmReleaseUID || b.ExternalSecretUID != j.ExternalSecretUID {
 		return errors.New("inconsistent baseline identities")
 	}
 	if j.Phase != "baseline" && b.Maximum != 0 {
@@ -94,7 +94,7 @@ func validateBaseline(raw []byte, j journal) error {
 	if j.Phase != "baseline" && j.Phase != "fenced" && b.Writer == nil {
 		return errors.New("completed writer barrier is missing")
 	}
-	if b.Maximum == 1 && (b.ZeroSource == nil || b.HRUID == "" || b.ARSUID == "" || b.ESOUID == "") {
+	if b.Maximum == 1 && (b.ZeroSource == nil || b.HelmReleaseUID == "" || b.RunnerScaleSetUID == "" || b.ExternalSecretUID == "") {
 		return errors.New("active capacity lacks a bound zero baseline")
 	}
 	hr, e1 := decodeSpec(b.HRSpec0)
@@ -158,7 +158,7 @@ func baselineResources(s state, j journal, permitFirst bool) error {
 		uid  string
 		spec json.RawMessage
 		kind string
-	}{{s.Release, j.HRUID, b.HRSpec0, "hr"}, {s.Credential, j.ESOUID, b.ESOSpec, "eso"}, {s.ScaleSet, b.ARSUID, b.ARSSpec0, "ars"}} {
+	}{{s.Release, j.HelmReleaseUID, b.HRSpec0, "hr"}, {s.Credential, j.ExternalSecretUID, b.ESOSpec, "eso"}, {s.ScaleSet, b.RunnerScaleSetUID, b.ARSSpec0, "ars"}} {
 		if item.r == nil {
 			continue
 		}
@@ -173,18 +173,18 @@ func baselineResources(s state, j journal, permitFirst bool) error {
 }
 func bindFirst(j *journal, s state) bool {
 	changed := false
-	if j.HRUID == "" && s.Release != nil {
-		j.HRUID = s.Release.UID
-		j.Baseline.HRUID = j.HRUID
+	if j.HelmReleaseUID == "" && s.Release != nil {
+		j.HelmReleaseUID = s.Release.UID
+		j.Baseline.HelmReleaseUID = j.HelmReleaseUID
 		changed = true
 	}
-	if j.ESOUID == "" && s.Credential != nil {
-		j.ESOUID = s.Credential.UID
-		j.Baseline.ESOUID = j.ESOUID
+	if j.ExternalSecretUID == "" && s.Credential != nil {
+		j.ExternalSecretUID = s.Credential.UID
+		j.Baseline.ExternalSecretUID = j.ExternalSecretUID
 		changed = true
 	}
-	if j.Baseline.ARSUID == "" && s.ScaleSet != nil {
-		j.Baseline.ARSUID = s.ScaleSet.UID
+	if j.Baseline.RunnerScaleSetUID == "" && s.ScaleSet != nil {
+		j.Baseline.RunnerScaleSetUID = s.ScaleSet.UID
 		changed = true
 	}
 	return changed

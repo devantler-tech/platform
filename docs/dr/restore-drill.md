@@ -1,5 +1,32 @@
 # DR restore drill
 
+## Stage rebuild preflight
+
+Dispatch **Stage Infrastructure Rehearsal** once the Stage project inventory is
+clear. The workflow provisions one Talos control plane and three Stage workers.
+It installs the pinned Flux and storage controllers and verifies
+that each worker has a distinct, schedulable encrypted Longhorn V2 disk.
+The `stage-infrastructure` artifact records the source commit, cluster identity,
+and storage result after the workflow verifies that the Stage project is empty
+again.
+
+Dispatch **Stage Application Recovery Rehearsal** from protected `main`.
+The retirement candidate must include the Kubernetes tree from that revision
+of `main`. The receipt records the protected and candidate Kubernetes trees.
+It seeds a private Stalwart draft and two Umami teams using run-scoped R2
+sessions. It applies the signed retirement candidate to the source cluster,
+checks the serving resource UIDs, and creates a fresh cluster. The candidate
+Flux graph installs the storage controllers and classes before the rehearsal
+restores either app. The graph must converge again, keep the same infrastructure
+object UIDs, and serve the restored data. The `stage-applications` artifact
+records both fresh graph digests, ownership, application results, WAL written
+under the new archive, and cleanup of the temporary clusters and fixture prefixes.
+
+The Stage graph uses resources prepared for the rehearsal. The receipt counts
+health checks that require production resources. The protected production
+rollout verifies those checks, the live ownership handoff, the Testkube run and
+the kagent schedule Job.
+
 ## Dedicated Wedding credential bootstrap proof
 
 Dispatch **Verify Wedding Backup Bootstrap** from `main` with
@@ -257,6 +284,37 @@ bucket name. Confirm in the storage provider's inventory that the control
 bucket exists, is in the same EU account, is separate from the rehearsal
 journal, and is approved for the probe. Record its name as `controlBucket`
 in the private rehearsal custody before dispatch.
+
+Before creating the fixture namespace, the protected workflow checks that the
+eligible baseline workers have room for both database pods. It uses their CPU
+and memory requests and available pod slots. A refusal marked
+`capacity-insufficient` means the current snapshot has fewer than two slots.
+`capacity-evidence` means the workflow could not verify the snapshot. Repeat
+the protected run once worker capacity or access has recovered. Kubernetes
+still checks placement and volume binding when the fixture starts.
+
+When the grant guard or the sign-in broker is refused, the last part of the phase
+names the check that stopped it, such as `identity-service-changed`. A name that
+ends in `-read` means that object could not be read, which says nothing about the
+object itself. A name that ends in `-changed` means it was read, but is no longer
+the object the earlier step recorded. A name with neither ending, such as
+`identity-policy`, can mean either.
+
+An authorized operator or agent can run
+`bash scripts/dispatch-portal-removal-rehearsal.sh --run <request-id> <release-version> <release-source>`.
+Use the same request ID and release on each invocation. On the first call the
+helper creates a private receipt identity and starts the [protected Cloudflare scope check](https://github.com/devantler-tech/cloudflare/blob/main/docs/runbooks/bootstrap-and-recovery.md#verify-the-rehearsal-scopes).
+Once the check succeeds, the same command validates the encrypted receipt
+and dispatches the protected restore with short-lived journal sessions.
+The restore checks the signed Platform revision selected at dispatch before
+loading credentials. The command returns the existing Platform run on later calls. The host's private
+state survives separate sessions, and the helper deletes the temporary
+identity after dispatch.
+
+Use `--verify-only` before dispatch if needed. For a scope check that already
+exists, supply its run ID and receipt identity file in place of
+`--run <request-id>`. If a dispatch response is uncertain, look up the
+existing run before making another request.
 
 The workflow records the fictional removal and discards the writer projection.
 With the same reader credential it will use for replay, it reads and

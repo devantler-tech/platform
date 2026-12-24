@@ -8,6 +8,8 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
 source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/khoist-chart.shlib"
 readonly root_dir
 readonly rules_path="${root_dir}/scripts/tests/isolated-chart-namespace-rules.yaml"
 readonly prod_rules_path="${root_dir}/scripts/tests/production-authorization-rules.yaml"
@@ -566,7 +568,7 @@ assert_rejected 'conversion-webhook-product-crd' "${reviewed_crd}
 # A namespaced kind the reviewed render does not produce is refused by the same
 # allowlist. This is the control proving the clause above is a KIND test and not
 # a cluster-scope test: nothing about a ConfigMap escapes the namespace, and it
-# is refused anyway, because an unreviewed kind in a digest bump is exactly what
+# is refused anyway, because an unreviewed kind in a chart version is exactly what
 # the containment bound requires someone to read before it ships.
 assert_rejected 'unreviewed-namespaced-kind' 'apiVersion: v1
 kind: ConfigMap
@@ -577,7 +579,7 @@ data:
   key: value'
 
 # THE RENDERED Namespace OVERWRITES THE REVIEWED ONE ON APPLY, so accepting it
-# by name alone let a future digest ship a weaker enforcement label — and every
+# by name alone let a future release ship a weaker enforcement label — and every
 # workload in the isolated namespace would then run unrestricted while this rule
 # stayed green. The component is staged off every deploy overlay, so no cluster
 # admission control re-checks it afterwards.
@@ -608,10 +610,9 @@ metadata:
     pod-security.kubernetes.io/enforce-version: latest'
 
 # Fetch and render explicitly: KSail can report success after skipping a failed
-# Helm render. An immutable artifact fetch or a Flux post-render failure must
+# Helm render. A failed chart fetch or a Flux post-render failure must
 # stop this check, rather than validate only the authored HelmRelease.
 release="${component_path}/helm-release.yaml"
-source="${component_path}/oci-repository.yaml"
 # Flux substitutes this reviewed public ConfigMap before Helm sees either values
 # or post-renderer patches. Compile only its domain variable here; never import
 # ambient environment variables or runtime Secret inputs into the fixture.
@@ -638,24 +639,12 @@ substitute_prod_domain() {
   ' "$1"
 }
 
-url="$(yq -r '.spec.url' "${source}")"
-digest="$(yq -r '.spec.ref.digest' "${source}")"
-[[ "${digest}" =~ ^sha256:[a-f0-9]{64}$ ]] || {
-  printf 'FAIL: chart source must carry an immutable sha256 digest\n' >&2
-  exit 1
-}
 render_dir="${test_root}/render"
 mkdir -p "${render_dir}"
-# This chart is public. Keep the check independent of host credential helpers.
-printf '{"auths":{}}\n' >"${test_root}/registry.json"
-helm_pull "${url}@${digest}" --registry-config "${test_root}/registry.json" \
-  --destination "${render_dir}"
-charts=("${render_dir}"/*.tgz)
-[[ "${#charts[@]}" == 1 && -f "${charts[0]}" ]] || {
-  printf 'FAIL: immutable chart fetch must produce exactly one archive\n' >&2
+chart="$(khoist_pull_chart "${test_root}")" || {
+  printf 'FAIL: the reviewed KHoist chart could not be fetched\n' >&2
   exit 1
 }
-release_name="$(yq -r '.spec.releaseName // .metadata.name' "${release}")"
 yq -o=json '.' "${release}" >"${render_dir}/release-unsubstituted.json"
 substitute_prod_domain "${render_dir}/release-unsubstituted.json" >"${render_dir}/release.json"
 
@@ -679,19 +668,10 @@ for scope in values postRenderers; do
   done
 done
 
-jq '.spec.values' "${render_dir}/release.json" >"${render_dir}/values.json"
-helm template "${release_name}" "${charts[0]}" --namespace data-product-controller \
-  --include-crds --values "${render_dir}/values.json" >"${render_dir}/resources.yaml"
-
-renderer_count="$(jq '.spec.postRenderers | length' "${render_dir}/release.json")"
-for ((index = 0; index < renderer_count; index++)); do
-  jq ".spec.postRenderers[${index}].kustomize" "${render_dir}/release.json" >"${render_dir}/renderer.json"
-  jq -n --slurpfile renderer "${render_dir}/renderer.json" \
-    '{apiVersion: "kustomize.config.k8s.io/v1beta1", kind: "Kustomization",
-      resources: ["resources.yaml"]} + $renderer[0]' >"${render_dir}/kustomization.yaml"
-  kubectl kustomize "${render_dir}" >"${render_dir}/next.yaml"
-  mv "${render_dir}/next.yaml" "${render_dir}/resources.yaml"
-done
+khoist_render_release "${render_dir}/release.json" "${chart}" "${render_dir}" || {
+  printf 'FAIL: the KHoist release did not render\n' >&2
+  exit 1
+}
 
 # Literal inventory prevents an empty render, CRD omission, or a lost workload
 # from masquerading as containment. New chart kinds require explicit review.
@@ -705,13 +685,18 @@ yq ea -o=json '[.]' "${render_dir}/resources.yaml" | jq -e '
     ["RoleBinding", "data-product-controller-leader-election"],
     ["Service", "data-product-controller"],
     ["Service", "data-product-controller-harbour"],
+    ["Service", "data-product-controller-publisher-review"],
+    ["ServiceAccount", "data-product-controller-contract-probe"],
+    ["ServiceAccount", "data-product-controller-publisher-review"],
     ["Deployment", "data-product-controller"],
+    ["Deployment", "data-product-controller-contract-probe"],
     ["Deployment", "data-product-controller-harbour"],
+    ["Deployment", "data-product-controller-publisher-review"],
     ["DataProduct", "harbour-observations"],
     ["DataProduct", "ksail-releases"]
   ] | sort)
 ' >/dev/null || {
-  printf 'FAIL: pinned chart child inventory is incomplete or unreviewed\n' >&2
+  printf 'FAIL: chart child inventory is incomplete or unreviewed\n' >&2
   exit 1
 }
 
@@ -733,9 +718,9 @@ yq ea -o=json '[.]' "${render_dir}/resources.yaml" | jq -e --arg harbour "${harb
 # accepting values that an older chart ignores. The sample owns its publication
 # URL, and neither workload retains a presentation setting.
 yq ea -o=json '[.]' "${render_dir}/resources.yaml" >"${render_dir}/resources.json"
-image_digest="$(yq -r '.spec.values.image.digest' "${release}")"
+image_digest="$(helm show values "${chart}" | yq -r '.image.releaseDigest')"
 [[ "${image_digest}" =~ ^sha256:[a-f0-9]{64}$ ]] || {
-  printf 'FAIL: trial image must carry an immutable sha256 digest\n' >&2
+  printf 'FAIL: the chart must name its own immutable sha256 image digest\n' >&2
   exit 1
 }
 # trial_contract_matches checks the standard registry listener, API-only
@@ -759,10 +744,11 @@ trial_contract_matches() {
       [.[] | select(.kind == "ClusterRole") | .rules[] |
         select(.resources | any(. == "events" or . == "*"))] == [] and
       ([.[] | select(.kind == "Deployment") | .metadata.name] | sort) ==
-        ["data-product-controller", "data-product-controller-harbour"] and
+        ["data-product-controller", "data-product-controller-contract-probe",
+         "data-product-controller-harbour", "data-product-controller-publisher-review"] and
       [.[] | select(.kind == "Deployment") | .spec.template.spec.containers[0] |
         (.image == $image and
-         ([.env[]? | select(.name == "REGISTRY_UI_ENABLED" or .name == "UI_CONTRACT_ENABLED" or .name == "UI_APPEARANCE_ENABLED")] == []))] == [true,true] and
+         ([.env[]? | select(.name == "REGISTRY_UI_ENABLED" or .name == "UI_CONTRACT_ENABLED" or .name == "UI_APPEARANCE_ENABLED")] == []))] == [true,true,true,true] and
       [.[] | select(.kind == "Service" and .metadata.name == "data-product-controller") |
         (.spec.selector["app.kubernetes.io/component"] == "controller" and
          [.spec.ports[] | select(.name == "http") | [.port,.targetPort]] == [[80,"registry"]])] == [true] and
@@ -873,9 +859,9 @@ fi
 # This exact summary format is a contract with the shared pinned Kyverno CLI
 # from .github/scripts/kyverno-version.sh. Review the assertion when upgrading
 # that CLI; unknown formats must not silently count unevaluated rules as green.
-grep -qF 'pass: 2, fail: 0, warn: 0, error: 0, skip: 0' "${test_root}/pod-security.log" || {
+grep -qF 'pass: 4, fail: 0, warn: 0, error: 0, skip: 0' "${test_root}/pod-security.log" || {
   cat "${test_root}/pod-security.log" >&2
-  printf 'FAIL: the pod-security policy must evaluate both actual Deployments\n' >&2
+  printf 'FAIL: the pod-security policy must evaluate all four actual Deployments\n' >&2
   exit 1
 }
 
@@ -925,4 +911,24 @@ grep -qF 'rule "restrict-data-product-controller-rendered-child-namespaces"' <<<
   exit 1
 }
 run_fixture "${render_dir}/resources.yaml" >"${test_root}/restored.log"
-printf 'PASS: immutable chart inventory and Flux patches pass both suites; actual foreign child is rejected by the namespace rule\n'
+# The deploy identity may change only the chart's own cluster-wide objects.
+for change in \
+  '(select(.kind == "ClusterRole") | .rules[] | select(.resourceNames) | .resourceNames) = ["cluster-admin"]' \
+  'del(select(.kind == "ClusterRole") | .rules[].resourceNames)' \
+  '(select(.kind == "ClusterRole") | .rules[0].verbs) += ["escalate"]' \
+  '(select(.kind == "ClusterRole") | .rules[0].resources) = ["*"]' \
+  '(select(.kind == "ClusterRoleBinding") | .roleRef.name) = "cluster-admin"' \
+  '(select(.kind == "ClusterRoleBinding") | .subjects[0].name) = "default"'; do
+  yq 'select(.metadata.name == "data-product-controller-deploy" and
+    (.kind == "ClusterRole" or .kind == "ClusterRoleBinding"))' "${test_root}/authored.yaml" |
+    yq "${change}" >"${test_root}/deploy-identity.yaml"
+  if output="$(run_fixture "${test_root}/deploy-identity.yaml")"; then
+    printf 'FAIL: a widened deploy identity passed: %s\n%s\n' "${change}" "${output}" >&2
+    exit 1
+  fi
+  grep -qF 'rule "restrict-data-product-controller-rendered-child-namespaces"' <<<"${output}" || {
+    printf 'FAIL: the namespace rule did not refuse a widened deploy identity: %s\n%s\n' "${change}" "${output}" >&2
+    exit 1
+  }
+done
+printf 'PASS: reviewed chart inventory and Flux patches pass both suites; actual foreign child is rejected by the namespace rule\n'

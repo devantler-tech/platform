@@ -24,7 +24,7 @@ var layers = []string{
 	"k8s/providers/hetzner/infrastructure/controllers",
 	"k8s/providers/hetzner/infrastructure",
 	"k8s/providers/hetzner/infrastructure/tenants",
-	"k8s/providers/hetzner/infrastructure/stalwart",
+	"k8s/providers/hetzner/infrastructure/stalwart", "k8s/providers/hetzner/infrastructure/khoist",
 	"k8s/providers/hetzner/apps",
 }
 
@@ -69,16 +69,7 @@ func TestMissingLayerFailsClosedInsteadOfBeingSkipped(t *testing.T) {
 func TestNamedEventSourceDoesNotCoverItsWholeNamespace(t *testing.T) {
 	fixture := newValidatorFixture(t)
 	fixture.writeAlert(t, false)
-
-	result := fixture.runValidator(t, nil)
-	output := result.stdout + result.stderr
-
-	if result.exitCode == 0 {
-		t.Fatalf("validator unexpectedly succeeded; output = %q", output)
-	}
-	if !strings.Contains(output, "does not watch every namespace") {
-		t.Fatalf("validator output = %q, want uncovered-namespace diagnostic", output)
-	}
+	fixture.requireFailure(t, "does not watch every namespace")
 }
 
 func TestWatchedResourceWithoutNamespaceFailsClosed(t *testing.T) {
@@ -112,17 +103,7 @@ func TestWatchedResourceWithoutNamespaceFailsClosed(t *testing.T) {
 			resources = bytes.Replace(resources, []byte(namespaced), []byte(withoutNamespace), 1)
 			writeFile(t, resourcePath, string(resources), 0o600)
 
-			result := fixture.runValidator(t, nil)
-			output := result.stdout + result.stderr
-
-			if result.exitCode == 0 {
-				t.Fatalf("validator unexpectedly succeeded; output = %q", output)
-			}
-			for _, want := range []string{"missing metadata.namespace", tt.kind, tt.name} {
-				if !strings.Contains(output, want) {
-					t.Fatalf("validator output = %q, want %q", output, want)
-				}
-			}
+			fixture.requireFailure(t, "missing metadata.namespace", tt.kind, tt.name)
 		})
 	}
 }
@@ -131,47 +112,7 @@ func TestWatchedResourceWithoutNamespaceFailsClosed(t *testing.T) {
 // refuses a release, so its Kustomization stays Ready (#5287). The source's own
 // namespace must therefore be watched, and adding one elsewhere must fail.
 func TestOCIRepositoryInUnwatchedNamespaceFails(t *testing.T) {
-	fixture := newValidatorFixture(t)
-	resourcePath := filepath.Join(fixture.workspace, layers[len(layers)-1], "resources.yaml")
-	resources, err := os.ReadFile(resourcePath)
-	if err != nil {
-		t.Fatalf("read resource fixture: %v", err)
-	}
-	resources = append(resources, []byte(`---
-apiVersion: source.toolkit.fluxcd.io/v1
-kind: OCIRepository
-metadata:
-  name: tenant
-  namespace: tenant-a
-spec: {}
-`)...)
-	writeFile(t, resourcePath, string(resources), 0o600)
-
-	result := fixture.runValidator(t, nil)
-	output := result.stdout + result.stderr
-	if result.exitCode == 0 {
-		t.Fatalf("validator unexpectedly succeeded; output = %q", output)
-	}
-	for _, want := range []string{
-		"does not watch every namespace holding an OCIRepository",
-		"- kind: OCIRepository\n      name: \"*\"\n      namespace: tenant-a",
-	} {
-		if !strings.Contains(output, want) {
-			t.Fatalf("validator output = %q, want %q", output, want)
-		}
-	}
-
-	// Watching that namespace is exactly what the diagnostic asks for, and it passes.
-	alertPath := filepath.Join(fixture.workspace, "k8s", "providers", "hetzner", "infrastructure", "flux-notifications", "alert.yaml")
-	alert, err := os.ReadFile(alertPath)
-	if err != nil {
-		t.Fatalf("read alert fixture: %v", err)
-	}
-	alert = append(alert, []byte("    - kind: OCIRepository\n      name: \"*\"\n      namespace: tenant-a\n")...)
-	writeFile(t, alertPath, string(alert), 0o600)
-	if result := fixture.runValidator(t, nil); result.exitCode != 0 {
-		t.Fatalf("validator exit code = %d after watching tenant-a, want 0; output = %q", result.exitCode, result.stdout+result.stderr)
-	}
+	verifySourceNamespaceCoverage(t, "OCIRepository", "tenant-a", "an OCIRepository")
 }
 
 // KRO generates a Tenant's OCIRepository in the namespace selected by the
@@ -212,22 +153,8 @@ func TestKroTenantDeclaresItsOCIRepositoryNamespace(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fixture := newValidatorFixture(t)
-			resourcePath := filepath.Join(fixture.workspace, layers[len(layers)-1], "resources.yaml")
-			resources, err := os.ReadFile(resourcePath)
-			if err != nil {
-				t.Fatalf("read resource fixture: %v", err)
-			}
-			resources = append(resources, []byte("---\napiVersion: kro.run/v1alpha1\nkind: Tenant\nmetadata:\n  name: "+tt.resourceName+"\n  namespace: flux-system\n"+tt.tenant)...)
-			writeFile(t, resourcePath, string(resources), 0o600)
-
-			result := fixture.runValidator(t, nil)
-			output := result.stdout + result.stderr
-			if result.exitCode == 0 {
-				t.Fatalf("validator unexpectedly succeeded; output = %q", output)
-			}
-			if !strings.Contains(output, tt.want) {
-				t.Fatalf("validator output = %q, want %q", output, tt.want)
-			}
+			fixture.appendAppResource(t, "---\napiVersion: kro.run/v1alpha1\nkind: Tenant\nmetadata:\n  name: "+tt.resourceName+"\n  namespace: flux-system\n"+tt.tenant)
+			fixture.requireFailure(t, tt.want)
 		})
 	}
 }
@@ -236,20 +163,14 @@ func TestKroTenantDeclaresItsOCIRepositoryNamespace(t *testing.T) {
 // source and must neither need nor satisfy coverage.
 func TestOCIRepositoryOfAnotherAPIGroupIsIgnored(t *testing.T) {
 	fixture := newValidatorFixture(t)
-	resourcePath := filepath.Join(fixture.workspace, layers[len(layers)-1], "resources.yaml")
-	resources, err := os.ReadFile(resourcePath)
-	if err != nil {
-		t.Fatalf("read resource fixture: %v", err)
-	}
-	resources = append(resources, []byte(`---
+	fixture.appendAppResource(t, `---
 apiVersion: example.com/v1
 kind: OCIRepository
 metadata:
   name: lookalike
   namespace: tenant-b
 spec: {}
-`)...)
-	writeFile(t, resourcePath, string(resources), 0o600)
+`)
 
 	if result := fixture.runValidator(t, nil); result.exitCode != 0 {
 		t.Fatalf("validator exit code = %d, want 0; output = %q", result.exitCode, result.stdout+result.stderr)
@@ -370,15 +291,7 @@ func (fixture validatorFixture) writeAlert(t *testing.T, wildcard bool) {
 	if wildcard {
 		name = "*"
 	}
-	alertPath := filepath.Join(
-		fixture.workspace,
-		"k8s",
-		"providers",
-		"hetzner",
-		"infrastructure",
-		"flux-notifications",
-		"alert.yaml",
-	)
+	alertPath := fixture.alertPath()
 	if err := os.MkdirAll(filepath.Dir(alertPath), 0o700); err != nil {
 		t.Fatalf("create fixture alert directory: %v", err)
 	}
@@ -399,6 +312,29 @@ spec:
       name: %q
       namespace: flux-system
 `, name, name, name), 0o600)
+}
+
+func (fixture validatorFixture) alertPath() string {
+	return filepath.Join(fixture.workspace, "k8s", "providers", "hetzner", "infrastructure", "flux-notifications", "alert.yaml")
+}
+
+func (fixture validatorFixture) appendAppResource(t *testing.T, resource string) {
+	t.Helper()
+	appendFixture(t, filepath.Join(fixture.workspace, layers[len(layers)-1], "resources.yaml"), resource)
+}
+
+func (fixture validatorFixture) requireFailure(t *testing.T, diagnostics ...string) {
+	t.Helper()
+	result := fixture.runValidator(t, nil)
+	output := result.stdout + result.stderr
+	if result.exitCode == 0 {
+		t.Fatalf("validator unexpectedly succeeded; output = %q", output)
+	}
+	for _, diagnostic := range diagnostics {
+		if !strings.Contains(output, diagnostic) {
+			t.Fatalf("validator output = %q, want %q", output, diagnostic)
+		}
+	}
 }
 
 func (fixture validatorFixture) runValidator(t *testing.T, environmentOverrides map[string]string) commandResult {
@@ -455,47 +391,38 @@ func writeFile(t *testing.T, path string, contents string, permissions os.FileMo
 	}
 }
 
+func appendFixture(t *testing.T, path, addition string) {
+	t.Helper()
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read fixture %s: %v", path, err)
+	}
+	writeFile(t, path, string(contents)+addition, 0o600)
+}
+
 // A tenant GitRepository no longer fails `apps` (ADR 0019), so its own error events are the
 // only signal; its namespace must be watched like an OCIRepository's.
 func TestGitRepositoryInUnwatchedNamespaceFails(t *testing.T) {
+	verifySourceNamespaceCoverage(t, "GitRepository", "tenant-git", "a GitRepository")
+}
+
+func verifySourceNamespaceCoverage(t *testing.T, kind, namespace, sourceDescription string) {
+	t.Helper()
 	fixture := newValidatorFixture(t)
-	resourcePath := filepath.Join(fixture.workspace, layers[len(layers)-1], "resources.yaml")
-	resources, err := os.ReadFile(resourcePath)
-	if err != nil {
-		t.Fatalf("read resource fixture: %v", err)
-	}
-	resources = append(resources, []byte(`---
+	fixture.appendAppResource(t, fmt.Sprintf(`---
 apiVersion: source.toolkit.fluxcd.io/v1
-kind: GitRepository
+kind: %s
 metadata:
   name: tenant
-  namespace: tenant-git
+  namespace: %s
 spec: {}
-`)...)
-	writeFile(t, resourcePath, string(resources), 0o600)
+`, kind, namespace))
 
-	result := fixture.runValidator(t, nil)
-	output := result.stdout + result.stderr
-	if result.exitCode == 0 {
-		t.Fatalf("validator unexpectedly succeeded; output = %q", output)
-	}
-	for _, want := range []string{
-		"does not watch every namespace holding a GitRepository",
-		"- kind: GitRepository\n      name: \"*\"\n      namespace: tenant-git",
-	} {
-		if !strings.Contains(output, want) {
-			t.Fatalf("validator output = %q, want %q", output, want)
-		}
-	}
+	eventSource := fmt.Sprintf("- kind: %s\n      name: \"*\"\n      namespace: %s", kind, namespace)
+	fixture.requireFailure(t, "does not watch every namespace holding "+sourceDescription, eventSource)
 
-	alertPath := filepath.Join(fixture.workspace, "k8s", "providers", "hetzner", "infrastructure", "flux-notifications", "alert.yaml")
-	alert, err := os.ReadFile(alertPath)
-	if err != nil {
-		t.Fatalf("read alert fixture: %v", err)
-	}
-	alert = append(alert, []byte("    - kind: GitRepository\n      name: \"*\"\n      namespace: tenant-git\n")...)
-	writeFile(t, alertPath, string(alert), 0o600)
+	appendFixture(t, fixture.alertPath(), "    "+eventSource+"\n")
 	if result := fixture.runValidator(t, nil); result.exitCode != 0 {
-		t.Fatalf("validator exit code = %d after watching tenant-git, want 0; output = %q", result.exitCode, result.stdout+result.stderr)
+		t.Fatalf("validator exit code = %d after watching %s, want 0; output = %q", result.exitCode, namespace, result.stdout+result.stderr)
 	}
 }

@@ -1,0 +1,21 @@
+---
+# AWS discovers the Platform issuer's public keys through its HTTPS endpoint.
+# IAM obtains the certificate thumbprint when it registers the issuer.
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: OpenIDConnectProvider
+metadata:
+  name: platform-workload-identity
+  namespace: aws
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    url: https://oidc.platform.devantler.tech
+    clientIdList:
+      - sts.amazonaws.com
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

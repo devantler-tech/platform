@@ -24,13 +24,13 @@ fail() {
 }
 
 require_text() {
-  if ! printf '%s' "$1" | grep -qF -- "$2"; then
+  if ! grep -qF -- "$2" <<<"$1"; then
     fail "$3: expected '$2'. Got: $1"
   fi
 }
 
 refute_text() {
-  if printf '%s' "$1" | grep -qF -- "$2"; then
+  if grep -qF -- "$2" <<<"$1"; then
     fail "$3: did not expect '$2'. Got: $1"
   fi
 }

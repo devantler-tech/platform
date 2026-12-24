@@ -1,0 +1,31 @@
+# The Gateway may send counts, Coroot may read the totals, and the collector itself may reach nothing.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-usage-counts
+  namespace: usage-counts
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:app.kubernetes.io/name: usage-counts
+      k8s:app.kubernetes.io/instance: usage-counts
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "4318"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/managed-by: coroot-operator
+            app.kubernetes.io/part-of: coroot
+            app.kubernetes.io/component: coroot-cluster-agent
+      toPorts:
+        - ports:
+            - port: "9464"
+              protocol: TCP

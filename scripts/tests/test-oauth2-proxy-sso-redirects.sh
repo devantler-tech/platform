@@ -167,6 +167,47 @@ for cluster in "${clusters[@]}"; do
   yq -p=json -o=yaml '.[] | splitDoc' "${cluster_work}/all.json" >"${rendered}" ||
     fail "${cluster}: could not read the resources rendered by Flux"
 
+  if [[ "${cluster}" == prod ]]; then
+    jq -e --arg name oauth2-proxy-cookie --arg ns oauth2-proxy '
+      def named($kind):
+        map(select(.kind == $kind and .metadata.namespace == $ns and .metadata.name == $name));
+      named("Password") as $generators |
+      named("ExternalSecret") as $secrets |
+      ([.[] | select(.kind == "HelmRelease" and .metadata.namespace == $ns and .metadata.name == $ns)]) as $releases |
+      $releases[0].spec.values as $values |
+      [$values.extraEnv[]? | select(.name == "OAUTH2_PROXY_COOKIE_SECRET")] as $keyEnv |
+      $values.deploymentAnnotations["secret.reloader.stakater.com/reload"] as $reload |
+      ($keyEnv != []) as $active |
+      ($generators | length) == 1 and ($secrets | length) == 1 and ($releases | length) == 1 and
+      $releases[0].metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] == "disabled" and
+      (if $active then
+        $keyEnv == [{name:"OAUTH2_PROXY_COOKIE_SECRET",valueFrom:{secretKeyRef:{name:$name,key:"cookie-secret"}}}] and
+        $reload == $name and ($values.config | has("cookieSecret") | not) and
+        $values.config.requiredSecretKeys == ["client-id","client-secret"]
+      else
+        $reload == null and ($values.config.cookieSecret | type == "string" and length > 0) and
+        ($values.config | has("requiredSecretKeys") | not)
+      end) and
+      ($generators[0] |
+        .apiVersion == "generators.external-secrets.io/v1alpha1" and
+        .spec.length == 32 and .spec.encoding == "base64url" and .spec.secretKeys == ["cookie-secret"]) and
+      ($secrets[0] |
+        .apiVersion == "external-secrets.io/v1" and .spec.refreshPolicy == "Periodic" and
+        .spec.refreshInterval == (if $active then "720h" else "15m" end) and
+        .spec.target.name == $name and .spec.target.creationPolicy == "Owner" and
+        (if $active then
+          .spec.target.template == null
+        else
+          .spec.target.template.mergePolicy == "Merge" and
+          .spec.target.template.metadata.labels["reconcile.fluxcd.io/watch"] == "Enabled"
+        end) and
+        .spec.dataFrom == [{sourceRef:{generatorRef:{
+          apiVersion:"generators.external-secrets.io/v1alpha1",kind:"Password",name:$name
+        }}}])
+    ' "${cluster_work}/all.json" >/dev/null ||
+      fail "prod: the sign-in key generator, refresh cadence, Secret reference and reload annotation must match the rollout stage"
+  fi
+
   # Client preview is an operator mode in the regular portal.
   yq eval -N -o=json '.' "${rendered}" | jq -es '
     def host: "dev.devantler.tech";
@@ -226,7 +267,7 @@ for cluster in "${clusters[@]}"; do
   if grep -Eq '^[[:space:]]*redirect_url[[:space:]]*=' <<<"${o2p_config}" ||
     grep -Eq 'redirect[-_]url' <<<"$(yq eval -N '.extraArgs // ""' - <<<"${o2p}")" ||
     grep -qx 'OAUTH2_PROXY_REDIRECT_URL' <<<"$(yq eval -N '.extraEnv[]?.name // ""' - <<<"${o2p}")"; then
-    fail "${cluster}: oauth2-proxy sets a fixed redirect_url, so every login finishes on one host and returns the user to a path on a host that serves no app. Remove it from k8s/bases/infrastructure/controllers/oauth2-proxy/helm-release.yaml; oauth2-proxy then finishes each login on the host it started from"
+    fail "${cluster}: oauth2-proxy sets a fixed redirect_url, so every login finishes on one host and returns the user to a path on a host that serves no app. Remove it from k8s/bases/infrastructure/controllers/oauth2-proxy/release/helm-release.yaml; oauth2-proxy then finishes each login on the host it started from"
   fi
   value_end='[[:space:]]*(#.*)?$'
   grep -Eq "^[[:space:]]*cookie_secure[[:space:]]*=[[:space:]]*true${value_end}" <<<"${o2p_config}" ||
@@ -257,7 +298,7 @@ for cluster in "${clusters[@]}"; do
   # enabled or a --config/--alpha-config flag names another file; envFrom can
   # bring OAUTH2_PROXY_COOKIE_* in from a ConfigMap or Secret; and Flux merges
   # spec.valuesFrom over the values and applies spec.postRenderers to the
-  # rendered Deployment.
+  # rendered Deployment. The production key reference was checked above.
   o2p_release="$(yq eval -N 'select(.kind == "HelmRelease" and .metadata.name == "oauth2-proxy" and .metadata.namespace == "oauth2-proxy") | .spec' "${rendered}")"
   o2p_values_from_count="$(yq eval -N '(.valuesFrom // []) | length' - <<<"${o2p_release}")"
   o2p_post_renderer_count="$(yq eval -N '(.postRenderers // []) | length' - <<<"${o2p_release}")"

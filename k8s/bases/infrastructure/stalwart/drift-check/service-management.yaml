@@ -1,5 +1,6 @@
-# The drift check uses the private adapter. Stalwart receives authenticated
-# inventory requests on loopback even when the check's pod IP is blocked.
+# The drift check and the settings provider (devantler-tech-provider-stalwart)
+# use the private adapter. Stalwart receives their authenticated API requests
+# on loopback even when the caller's pod IP is blocked.
 apiVersion: v1
 kind: Service
 metadata:

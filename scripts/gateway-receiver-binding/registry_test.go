@@ -50,7 +50,7 @@ func TestRenderedPoliciesMatchTheExactDeployedReadback(t *testing.T) {
 	}
 }
 
-func registryFixture(t *testing.T, r admissionResource, b binding) []byte {
+func admissionFixture(t *testing.T, r admissionResource, b binding) map[string]any {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(receiverSourceDir, r.File))
 	if err != nil {
@@ -64,40 +64,61 @@ func registryFixture(t *testing.T, r admissionResource, b binding) []byte {
 	m["uid"] = "44444444-4444-4444-8444-444444444444"
 	m["resourceVersion"] = "10"
 	m["generation"] = 1
-	if r.Kind == "ValidatingAdmissionPolicy" {
-		o["status"] = map[string]any{"observedGeneration": 1, "typeChecking": map[string]any{"expressionWarnings": []any{}}}
-	}
-	out, err := json.Marshal(o)
+	return o
+}
+
+func marshalAdmissionFixture(t *testing.T, object map[string]any) []byte {
+	t.Helper()
+	out, err := json.Marshal(object)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return out
 }
-func TestDisabledBindingCleanupChecksTheWholeSetBeforeDeleting(t *testing.T) {
-	t.Chdir(filepath.Join("..", ".."))
-	b := binding{CIDR: "192.0.2.5/32"}
-	state := map[string][]byte{}
+
+func registryFixture(t *testing.T, r admissionResource, b binding) []byte {
+	t.Helper()
+	o := admissionFixture(t, r, b)
+	if r.Kind == "ValidatingAdmissionPolicy" {
+		o["status"] = map[string]any{"observedGeneration": 1, "typeChecking": map[string]any{"expressionWarnings": []any{}}}
+	}
+	return marshalAdmissionFixture(t, o)
+}
+
+func reviewedBindingFixtures(t *testing.T, b binding) map[string][]byte {
+	t.Helper()
+	state := make(map[string][]byte, len(preparedBindings))
 	for _, r := range preparedBindings {
 		state[r.Resource] = registryFixture(t, r, b)
 	}
+	return state
+}
+
+func foreignBindingFixture(t *testing.T, encoded []byte) []byte {
+	t.Helper()
 	var foreign map[string]any
-	_ = json.Unmarshal(state[preparedBindings[1].Resource], &foreign)
+	if err := json.Unmarshal(encoded, &foreign); err != nil {
+		t.Fatal(err)
+	}
 	foreign["metadata"].(map[string]any)["annotations"].(map[string]any)[receiverOwner] = "foreign"
-	state[preparedBindings[1].Resource], _ = json.Marshal(foreign)
+	return marshalAdmissionFixture(t, foreign)
+}
+
+func TestDisabledBindingCleanupChecksTheWholeSetBeforeDeleting(t *testing.T) {
+	t.Chdir(filepath.Join("..", ".."))
+	b := binding{CIDR: "192.0.2.5/32"}
+	state := reviewedBindingFixtures(t, b)
+	foreign := preparedBindings[1].Resource
+	state[foreign] = foreignBindingFixture(t, state[foreign])
 	writes := 0
-	c := receiverClient{context: "admin@prod", command: func(_ context.Context, _ []byte, args ...string) ([]byte, error) {
-		for i, arg := range args {
-			if arg == "get" {
-				return state[args[i+1]], nil
-			}
-			if arg == "delete" {
-				writes++
-				delete(state, preparedBindings[0].Resource)
-				return nil, nil
-			}
+	c := receiverFixtureClient(state, func(_ []byte, args []string) ([]byte, error) {
+		if args[0] != "delete" {
+			return nil, errors.New("unexpected")
 		}
-		return nil, errors.New("unexpected")
-	}}
+		writes++
+		delete(state, preparedBindings[0].Resource)
+		return nil, nil
+	})
 	if c.removeBindings(context.Background(), b) == nil || writes != 0 {
 		t.Fatal("a foreign set caused partial removal")
 	}
@@ -105,37 +126,29 @@ func TestDisabledBindingCleanupChecksTheWholeSetBeforeDeleting(t *testing.T) {
 func TestDisabledBindingCleanupUsesDeletePreconditionsAndResolvesLostAcknowledgement(t *testing.T) {
 	t.Chdir(filepath.Join("..", ".."))
 	b := binding{CIDR: "192.0.2.5/32"}
-	state := map[string][]byte{}
-	for _, r := range preparedBindings {
-		state[r.Resource] = registryFixture(t, r, b)
-	}
+	state := reviewedBindingFixtures(t, b)
 	deleted := []string{}
-	c := receiverClient{context: "admin@prod", command: func(_ context.Context, input []byte, args ...string) ([]byte, error) {
-		for i, arg := range args {
-			if arg == "get" {
-				return state[args[i+1]], nil
-			}
-			if arg == "delete" {
-				uri := args[i+2]
-				kind := ""
-				for _, r := range preparedBindings {
-					if uri == "/apis/admissionregistration.k8s.io/v1/"+r.Resource+"/gateway-receiver" {
-						kind = r.Resource
-					}
-				}
-				var options struct {
-					Preconditions struct{ UID, ResourceVersion string }
-				}
-				if kind == "" || json.Unmarshal(input, &options) != nil || options.Preconditions.UID != "44444444-4444-4444-8444-444444444444" || options.Preconditions.ResourceVersion != "10" {
-					t.Fatal("delete not pinned to observed object and version")
-				}
-				deleted = append(deleted, kind)
-				delete(state, kind)
-				return nil, errors.New("sensitive fake transport error")
+	c := receiverFixtureClient(state, func(input []byte, args []string) ([]byte, error) {
+		if args[0] != "delete" {
+			return nil, errors.New("unexpected")
+		}
+		uri := args[2]
+		kind := ""
+		for _, r := range preparedBindings {
+			if uri == "/apis/admissionregistration.k8s.io/v1/"+r.Resource+"/gateway-receiver" {
+				kind = r.Resource
 			}
 		}
-		return nil, errors.New("unexpected")
-	}}
+		var options struct {
+			Preconditions struct{ UID, ResourceVersion string }
+		}
+		if kind == "" || json.Unmarshal(input, &options) != nil || options.Preconditions.UID != "44444444-4444-4444-8444-444444444444" || options.Preconditions.ResourceVersion != "10" {
+			t.Fatal("delete not pinned to observed object and version")
+		}
+		deleted = append(deleted, kind)
+		delete(state, kind)
+		return nil, errors.New("sensitive fake transport error")
+	})
 	if err := c.removeBindings(context.Background(), b); err != nil {
 		t.Fatal(err)
 	}
@@ -182,27 +195,18 @@ func TestDisabledReceiverRefusesAnActiveProxyBeforeAnyBindingWrite(t *testing.T)
 		state[r.Resource] = registryFixture(t, r, b)
 	}
 	writes := 0
-	c := receiverClient{context: "admin@prod", command: func(_ context.Context, _ []byte, args ...string) ([]byte, error) {
-		for i, arg := range args {
-			if arg == "get" {
-				return state[args[i+1]], nil
-			}
-			if arg == "delete" {
-				writes++
-				for _, r := range preparedBindings {
-					if strings.Contains(args[i+2], "/"+r.Resource+"/") {
-						delete(state, r.Resource)
-					}
-				}
-				return nil, nil
-			}
-			if arg == "patch" {
-				writes++
-				return nil, errors.New("unexpected patch")
+	c := receiverFixtureClient(state, func(_ []byte, args []string) ([]byte, error) {
+		writes++
+		if args[0] == "patch" {
+			return nil, errors.New("unexpected patch")
+		}
+		for _, r := range preparedBindings {
+			if strings.Contains(args[2], "/"+r.Resource+"/") {
+				delete(state, r.Resource)
 			}
 		}
-		return nil, errors.New("unexpected")
-	}}
+		return nil, nil
+	})
 	if c.restoreReceiver(context.Background(), b) == nil || writes != 0 {
 		t.Fatal("active PROXY listener allowed removal of a receiver fence")
 	}
