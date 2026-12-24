@@ -14,7 +14,7 @@ import (
 const (
 	candidateRegion   = "eu-central-1"
 	candidateUsername = "candidate-key-fixture"
-	candidatePassword = "BGSndsy65YTunBTMMY2WwZ39SSLsah1qfW6cDEuoMVgS"
+	candidatePassword = "BH1thZ04Zgbbh2r3mqx/kjRZ0XuGzCgeUlLamUqq0HG6"
 )
 
 type memoryJournal struct {
@@ -25,13 +25,19 @@ type memoryJournal struct {
 	loseFirstReply bool
 }
 
-func (j *memoryJournal) read(context.Context) (relayCandidate, uint64, error) {
+func (j *memoryJournal) read(ctx context.Context) (relayCandidate, uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return relayCandidate{}, 0, err
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.value, j.version, nil
 }
 
-func (j *memoryJournal) write(_ context.Context, cas uint64, value relayCandidate) (uint64, error) {
+func (j *memoryJournal) write(ctx context.Context, cas uint64, value relayCandidate) (uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.version != cas {
@@ -58,6 +64,7 @@ type fixtureIssuer struct {
 	loseCreateReply   bool
 	failFirstReadback bool
 	beforeFirstCreate func()
+	afterCreate       func()
 }
 
 func (f *fixtureIssuer) ListAccessKeys(ctx context.Context, input *iam.ListAccessKeysInput, _ ...func(*iam.Options)) (*iam.ListAccessKeysOutput, error) {
@@ -96,6 +103,9 @@ func (f *fixtureIssuer) CreateAccessKey(ctx context.Context, input *iam.CreateAc
 		record.Username != "" || record.Password != "" || aws.ToString(input.UserName) != fixtureUser ||
 		configured.Retryer == nil || configured.Retryer.MaxAttempts() != 1 {
 		f.t.Error("issuance did not use an exclusive recorded intent and a single attempt")
+	}
+	if f.afterCreate != nil {
+		f.afterCreate()
 	}
 	if f.loseCreateReply {
 		return nil, errors.New("fixture lost one-time AWS response")
@@ -171,5 +181,24 @@ func TestConcurrentStageHasOneIssuer(t *testing.T) {
 	}
 	if err := stage(t.Context(), issuer, journal, fixtureUser, candidateRegion, "other-current"); err == nil {
 		t.Fatal("another predecessor was allowed to reuse the existing candidate")
+	}
+}
+
+func TestStageSavesTheOneTimeSecretWhenTheRunIsInterrupted(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	journal := &memoryJournal{}
+	issuer := &fixtureIssuer{t: t, journal: journal, afterCreate: cancel}
+	// The result of the interrupted run does not matter; the saved record does.
+	_ = stage(ctx, issuer, journal, fixtureUser, candidateRegion, fixtureKey)
+
+	record, _, err := journal.read(t.Context())
+	if err != nil || record.Phase != stagedKey || record.Password != candidatePassword {
+		t.Fatal("an interrupted run lost the one-time secret")
+	}
+	if err := stage(t.Context(), issuer, journal, fixtureUser, candidateRegion, fixtureKey); err != nil || issuer.creations != 1 {
+		t.Fatal("staging did not resume from the saved record")
 	}
 }

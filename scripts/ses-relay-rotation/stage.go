@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
@@ -14,6 +15,8 @@ const (
 	issuingKey = "issuing"
 	stagedKey  = "staged"
 	probedKey  = "probed"
+
+	candidateSaveLimit = 30 * time.Second
 )
 
 type relayCandidate struct {
@@ -121,9 +124,11 @@ func stage(ctx context.Context, keys relayKeyIssuer, journal relayCandidateJourn
 	candidate.Phase = stagedKey
 	candidate.Username = replacement
 	candidate.Password = smtpPassword(secret, region)
-	// Record the one-time value before readback, so an unavailable inventory
-	// can be retried without another issuance.
-	if err := recordCandidate(ctx, journal, version, intent, candidate); err != nil {
+	// AWS returns the secret once. Save it before readback, with its own time
+	// limit, so slow earlier calls or an interrupted run cannot lose it.
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), candidateSaveLimit)
+	defer cancel()
+	if err := recordCandidate(saveCtx, journal, version, intent, candidate); err != nil {
 		return err
 	}
 	return verifyOverlap(ctx, keys, candidate)
