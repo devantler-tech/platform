@@ -186,8 +186,8 @@ Job restore the newest snapshot:
    `vault-config` Job detects uninitialized-pods + surviving-keys +
    available-snapshot and restores automatically (worst-case RPO: 24 h, the
    snapshot cadence).
-5. ExternalSecrets resume syncing; PushSecrets top up anything newer than the
-   snapshot on their next refresh.
+5. ExternalSecrets resume syncing; PushSecrets that replace their record top up
+   anything newer than the snapshot on their next refresh.
 6. If `dex_client_secret` was rotated after the snapshot was taken, the
    restored `oidc` sign-in method holds the old secret, and the provider
    cannot see that (#7359). Check that sign-in to OpenBao through Dex works.
@@ -198,6 +198,12 @@ Job restore the newest snapshot:
    holds the `dex-client-secret` key of the `vault-config-oidc` Secret and no
    trailing newline, which is what `base64 -d` of the key's data writes. The
    provider then reads a method that matches Git and leaves it.
+7. If the SES relay credential was rolled over after the snapshot was taken, the
+   restored record holds the previous pair, and no PushSecret replaces it. If
+   that key is still active, mail keeps working. If it was retired, outbound mail
+   fails until a valid pair is written to OpenBao as one version-checked record.
+   Remove an access key that no longer matches the active pair, because AWS
+   allows two for each user and the next rollover needs a free one.
 
 Only if **no snapshot exists** (PVC also lost and the R2 mirror is empty) does
 the Job abort with the data-loss guard; acknowledge the loss explicitly with
