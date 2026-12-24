@@ -115,6 +115,49 @@ jobs:
           path: ${{ runner.temp }}/testkube-results/webapp-e2e/
           retention-days: 7
 
+  # Compiles the Go tests for the complete regression job in ci.yaml, which every production deploy
+  # waits for. It does not run them, so that no test result is stored.
+  share-compiled-go-tests:
+    name: ♻️ Share Compiled Go Tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
+    steps:
+      - name: 📑 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🔍 Look for this version's compiled tests
+        id: lookup
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '**/*.go') }}
+          lookup-only: true
+
+      - name: ⚙️ Setup Go
+        if: steps.lookup.outputs.cache-hit != 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: 🏗️ Compile the tests without running them
+        if: steps.lookup.outputs.cache-hit != 'true'
+        run: go test -run '^$' ./...
+
+      - name: ♻️ Save the compiled packages
+        if: steps.lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '**/*.go') }}
+
   validate-eks-authorization:
     name: 🔐 Validate Production Authorization
     runs-on: ubuntu-latest

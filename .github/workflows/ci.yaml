@@ -154,6 +154,14 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # Only validate-main.yaml saves this cache, on main. It holds compiled packages, not test results.
+      - name: ♻️ Restore the compiled packages from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '**/*.go') }}
+          restore-keys: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-
+
       - name: 🔍 Lint module tidiness guards
         run: shellcheck scripts/check-go-modules-tidy.sh scripts/tests/test-go-modules-tidy.sh
 
@@ -188,6 +196,9 @@ jobs:
       # timings, never to hide a hung test. The result remains required before
       # production and merge.
       - name: 🧪 Validate the complete Go regression suite
+        env:
+          # Never accept a stored test result: run every test, whatever the restored cache holds.
+          GOFLAGS: -count=1
         run: go test -parallel 8 -timeout 20m ./...
 
   changes:
