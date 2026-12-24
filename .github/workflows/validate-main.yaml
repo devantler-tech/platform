@@ -151,7 +151,13 @@ jobs:
 
       - name: 🏗️ Compile the tests without running them
         if: steps.lookup.outputs.cache-hit != 'true'
-        run: go test -run '^$' ./...
+        # Two tests build these separate modules, whose Kubernetes libraries take longest to compile.
+        run: |
+          set -euo pipefail
+          go test -run '^$' ./...
+          for module in benchmark-deletion retirement; do
+            go -C "scripts/testdata/longhorn-admission/$module" test -c -mod=readonly -o /dev/null .
+          done
 
       - name: ♻️ Save the compiled packages
         if: steps.lookup.outputs.cache-hit != 'true'
