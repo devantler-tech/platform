@@ -76,7 +76,7 @@ assert_workload_headroom() {
     workload("Deployment";"data-product-controller";"data-product-controller-publisher-review") as $publisherReview |
     $kubescape.spec.values.kubevuln.nodeSelector["kubernetes.io/hostname"] as $scannerHost |
     $kubescape.spec.values.kubevuln.affinity as $scannerAffinity |
-    $exporter.spec.template.spec.nodeSelector["kubernetes.io/hostname"] as $exporterHost |
+    $exporter.spec.template.spec as $exporterPod |
     $reporter.spec.values.ui.affinity.nodeAffinity as $reporterAffinity |
     $hubble.affinity.nodeAffinity as $hubbleAffinity |
     $probe.spec.template.spec.affinity as $probeAffinity |
@@ -90,13 +90,15 @@ assert_workload_headroom() {
       $scannerAffinity == null
     end) and
     (if $enabled then
-      $exporterHost == "prod-worker-1" and $exporter.spec.strategy.type == "Recreate" and
+      $exporterPod.nodeSelector == null and $exporter.spec.strategy.type == "Recreate" and
+      $exporterPod.affinity == {nodeAffinity:{requiredDuringSchedulingIgnoredDuringExecution:{nodeSelectorTerms:
+        [{matchExpressions:[{key:"kubernetes.io/hostname",operator:"NotIn",values:["prod-worker-2","prod-worker-3"]}]}]}}} and
       $reporterAffinity == maintenance_affinity and
       $reporter.spec.values.ui.updateStrategy == rolling_strategy and
       $reporter.spec.values.ui.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution ==
         [{labelSelector:{matchLabels:{"app.kubernetes.io/name":"policy-reporter-ui"}},topologyKey:"kubernetes.io/hostname"}]
     else
-      $exporterHost == null and $reporterAffinity == null
+      $exporterPod.nodeSelector == null and $exporterPod.affinity == null and $reporterAffinity == null
     end) and
     $hubble.replicas == 2 and $hubble.podDisruptionBudget.maxUnavailable == 1 and
     any($hubble.topologySpreadConstraints[]?;
