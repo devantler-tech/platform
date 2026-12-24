@@ -130,7 +130,7 @@ func fixturePodRequests(pod *v1.Pod) v1.ResourceList {
 		for _, list := range reported {
 			for name, quantity := range list {
 				if current, found := largest[name]; !found || quantity.Cmp(current) > 0 {
-					largest[name] = quantity
+					largest[name] = quantity.DeepCopy()
 				}
 			}
 		}

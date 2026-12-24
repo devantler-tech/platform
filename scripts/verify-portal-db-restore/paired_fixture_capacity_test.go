@@ -156,6 +156,8 @@ func TestFixturePodRequests(t *testing.T) {
 	always := v1.ContainerRestartPolicyAlways
 	sidecar := container("grows", "256Mi")
 	sidecar.RestartPolicy = &always
+	smallSidecar := container("shrinks", "64Mi")
+	smallSidecar.RestartPolicy = &always
 
 	for _, tt := range []struct {
 		name string
@@ -176,6 +178,21 @@ func TestFixturePodRequests(t *testing.T) {
 				ContainerStatuses:     []v1.ContainerStatus{status("shrinks", "128Mi", "128Mi")},
 				InitContainerStatuses: []v1.ContainerStatus{status("grows", "64Mi", "64Mi")},
 			},
+		}},
+		{name: "a sidecar still shrinking counts at its old size", want: "192Mi", pod: v1.Pod{
+			Spec: v1.PodSpec{Containers: []v1.Container{container("app", "64Mi")}, InitContainers: []v1.Container{smallSidecar}},
+			Status: v1.PodStatus{
+				ContainerStatuses:     []v1.ContainerStatus{status("app", "64Mi", "64Mi")},
+				InitContainerStatuses: []v1.ContainerStatus{status("shrinks", "64Mi", "128Mi")},
+			},
+		}},
+		{name: "memory already granted counts before it is applied", want: "128Mi", pod: v1.Pod{
+			Spec:   v1.PodSpec{Containers: []v1.Container{container("app", "64Mi")}},
+			Status: v1.PodStatus{ContainerStatuses: []v1.ContainerStatus{status("app", "128Mi", "64Mi")}},
+		}},
+		{name: "a container that has not started keeps its request", want: "128Mi", pod: v1.Pod{
+			Spec:   v1.PodSpec{Containers: []v1.Container{container("app", "128Mi")}},
+			Status: v1.PodStatus{Conditions: pending(v1.PodReasonInfeasible), ContainerStatuses: []v1.ContainerStatus{{Name: "app"}}},
 		}},
 		{name: "a resize that can never fit is not reserved", want: "64Mi", pod: v1.Pod{
 			Spec:   v1.PodSpec{Containers: []v1.Container{container("app", "256Mi")}},
