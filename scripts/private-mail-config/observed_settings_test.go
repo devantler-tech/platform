@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,7 +33,7 @@ var observedSettings = []string{
 // property. Every object the startup apply declares of these types needs a
 // Setting.
 var observedLists = map[string]string{
-	"Application": "description", "Certificate": "certificate.filePath",
+	"Account": "name", "Application": "description", "Certificate": "certificate.filePath",
 	"Directory": "description", "Domain": "name",
 	"MtaInboundThrottle": "description", "MtaRoute": "name", "MtaTlsStrategy": "name",
 	"NetworkListener": "name", "OAuthClient": "clientId", "SieveSystemScript": "name",
@@ -71,6 +72,48 @@ type settingManifest struct {
 // leaves out: the server hides a password, so the provider cannot compare it.
 var unobservedProperties = map[string][]string{
 	"MtaRoute": {"authSecret"},
+}
+
+// plannedAccounts returns what the startup apply declares for each account, by
+// settingKey, on a server that has them all. A later update of an account
+// replaces the properties it names.
+func plannedAccounts(t *testing.T, v inputs) map[string]map[string]any {
+	t.Helper()
+	v.accountIDs = maps.Clone(v.accountIDs)
+	for _, name := range []string{v.Administrator, v.Maintainer, v.Agent, portalBookingName, bookkeeperSandboxName} {
+		if v.accountIDs[name] == "" {
+			v.accountIDs[name] = "id-" + name
+		}
+	}
+	plan, err := render(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := planOperations(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]map[string]any{}
+	for _, op := range ops {
+		if op.Object != "Account" {
+			continue
+		}
+		if op.Type != "update" || op.ID == "" {
+			t.Fatalf("the startup apply has a %s of accounts, want only updates", op.Type)
+		}
+		if byID[op.ID] == nil {
+			byID[op.ID] = map[string]any{}
+		}
+		maps.Copy(byID[op.ID], op.Value)
+	}
+	accounts := map[string]map[string]any{}
+	for name, id := range v.accountIDs {
+		if byID[id] == nil {
+			t.Fatalf("the startup apply does not declare the account with ID %s", id)
+		}
+		accounts[settingKey("Account", name)] = byID[id]
+	}
+	return accounts
 }
 
 // textAt returns the text at a dotted path, or "" if there is none.
@@ -347,6 +390,15 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 	expected := slices.Clone(observedSettings)
 	for key := range names {
 		expected = append(expected, key)
+	}
+	for key, value := range plannedAccounts(t, deployment) {
+		// The administrator's name is private and Flux has no variable for it.
+		if key == settingKey("Account", deployment.Administrator) {
+			continue
+		}
+		// The receiving aliases are private and only OpenBao holds them.
+		delete(value, "aliases")
+		plan[key], expected = value, append(expected, key)
 	}
 	sort.Strings(expected)
 	var seen []string
