@@ -54,8 +54,9 @@ spec:
       coroot.com/metrics-port: "2112"
     # CRDs (TracingPolicy, ...) are ordinary templates of the chart, so Helm
     # installs and updates them with the release, instead of the chart default of
-    # the operator installing them at runtime. This makes the CRD deterministically present before the `infrastructure` Flux
-    # layer (dependsOn infrastructure-controllers, wait:true) applies the
+    # the operator installing them at runtime. This makes the CRD
+    # deterministically present before the `infrastructure` Flux layer
+    # (dependsOn infrastructure-controllers, wait:true) applies the
     # enforce-protect-system-files TracingPolicy -- avoiding a CRD-not-found
     # race on first reconcile.
     crds:
