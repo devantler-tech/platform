@@ -37,6 +37,12 @@ same checks. Use `--verify-only` to check eligibility without dispatching.
 Complete the credential follow-up before creating a receipt-verification Job or
 enabling the schedule.
 
+The protected mailbox publisher accepts a verified enrollment receipt and the
+date of the synthetic fixture. It creates a separate mailbox record in
+OpenBao, verifies it through readback, and preserves any existing version.
+Use the signed credential overlay that selects that record before running
+the collector.
+
 1. Confirm a mailbox containing only synthetic receipts and a separate Numina
    test company. Provision the four private inputs in development credential
    custody and verify the Numina credential resolves to the approved test
