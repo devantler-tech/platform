@@ -146,8 +146,9 @@ data:
             customRequestHeaders:
               X-Forwarded-Proto: "https"
         # The mail listener keeps the forwarding headers it receives, and a client
-        # can send any of them. Keep only X-Forwarded-For, where each proxy adds
-        # the address it saw, and state the scheme: the Gateway terminates TLS.
+        # can send any of them. Drop those a proxy normally sets, except
+        # X-Forwarded-For, where each proxy adds the address it saw, and state the
+        # scheme: the Gateway terminates TLS.
         mail-forwarded-headers:
           headers:
             customRequestHeaders:

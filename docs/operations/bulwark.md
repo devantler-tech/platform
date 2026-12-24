@@ -111,7 +111,7 @@ still needs the mailbox sign-in.
 address they saw to `X-Forwarded-For`, so the third entry from the right is the client. Entries a
 client puts before it are ignored, and Bulwark's limit of 5 failed sign-ins in 15 minutes counts
 each client address by itself. The auth-proxy keeps that list only on its mail listener, which only
-the mail OAuth2 Proxy can reach, and removes every other forwarding header a client could send.
+the mail OAuth2 Proxy can reach, and removes the other `X-Forwarded-*` headers that proxies commonly trust.
 
 `scripts/tests/bulwark/` pins each of these links, the auth-proxy's forwarding headers
 included, and

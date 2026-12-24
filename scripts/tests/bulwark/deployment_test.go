@@ -772,7 +772,7 @@ func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 		}
 	}
 	// A client can send any forwarding header, and the webmail builds addresses from
-	// some of them. Only X-Forwarded-For may pass, and the scheme is stated.
+	// some of them. X-Forwarded-For passes, the scheme is stated, and these are dropped.
 	headers := map[string]any{"X-Forwarded-Proto": "https"}
 	for _, name := range []string{"X-Forwarded-Host", "X-Forwarded-Method", "X-Forwarded-Port", "X-Forwarded-Prefix", "X-Forwarded-Server",
 		"X-Forwarded-Tls-Client-Cert", "X-Forwarded-Tls-Client-Cert-Info", "X-Forwarded-Uri", "X-Real-Ip"} {
@@ -780,7 +780,7 @@ func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 	}
 	forwarded := mapping(t, mapping(t, root["middlewares"])["mail-forwarded-headers"])
 	if !reflect.DeepEqual(forwarded, map[string]any{"headers": map[string]any{"customRequestHeaders": headers}}) {
-		t.Fatalf("the mail middleware must state the scheme and drop every other forwarding header but X-Forwarded-For, got %v", forwarded)
+		t.Fatalf("the mail middleware must state the scheme and drop the other forwarding headers, got %v", forwarded)
 	}
 	service := mapping(t, mapping(t, mapping(t, root["services"])["bulwark"])["loadBalancer"])
 	if !reflect.DeepEqual(service["servers"], []any{map[string]any{"url": "http://bulwark.bulwark.svc.cluster.local:80"}}) {

@@ -238,7 +238,7 @@ refresh sender caches.
 People sign in with GitHub before they reach the mail server's own sign-in,
 account and administration pages at `stalwart.${domain}`. The route
 (`k8s/bases/infrastructure/stalwart/administration/http-route.yaml`) sends everything
-to oauth2-proxy except these paths, which go straight to the server as before:
+to `oauth2-proxy-mail` except these paths, which go straight to the server as before:
 
 | Open path | Match | Who calls it |
 | --- | --- | --- |
@@ -285,7 +285,7 @@ To end a ban early, follow the steps for a blocked address in
 ### When GitHub or Dex is down
 
 Mail apps, programs and people already signed in to the webmail keep working. If
-oauth2-proxy itself is down, the webmail stops too, as before, and mail apps and
+`oauth2-proxy-mail` itself is down, the webmail stops too, as before, and mail apps and
 programs still work. An administrator reaches the pages with the cluster's
 [admin access](../oidc-kubectl.md), which needs neither GitHub nor Dex and is
 not affected by a ban. The mailbox sign-in stays:

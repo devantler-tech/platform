@@ -3,7 +3,8 @@
 # sign-on, which passes the header on.
 #
 # X-Forwarded-For serves a client proxy that still reads it while the mail server
-# restarts with its new configuration.
+# restarts with its new configuration. That covers the first two rules: until the
+# restart ends, the pages behind the sign-on answer 400.
 - op: add
   path: /spec/rules/0/filters/-
   value: &trusted-client-header
