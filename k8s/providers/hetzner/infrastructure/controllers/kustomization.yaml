@@ -7,6 +7,8 @@ resources:
   - ../../../../bases/infrastructure/controllers/substrate/
   # Full controller aggregate shared by all providers.
   - ../../../../bases/infrastructure/controllers/
+  # Authorize the mail gateway reference before either public route moves.
+  - oauth2-proxy/reference-grant-allow-mail-browser-backends.yaml
   # Retain the protected ARC namespaces and release in Flux inventory while
   # registration is repaired. Flux reconciles the controller with its watch
   # scope limited to arc-runners; the organization pool stays outside aggregates.
@@ -58,11 +60,6 @@ resources:
   # cert-manager DNS01 solver for simply.com-hosted zones (ascoachingogvaner.dk).
   - simply-dns-webhook/
   - snapshot-controller/
-  # TEMPORARY two-stage tofu-controller retirement. Helm installs CRDs outside
-  # its tracked release manifest, so uninstall cannot delete this empty CRD.
-  # Inventory the exact v0.16.5 schema for one successful Flux reconciliation;
-  # the follow-up removal then lets Flux prune the now-owned CRD safely.
-  - tofu-controller-crd-retirement/
   # Hetzner-local Velero extras (the volume-policy ConfigMap). The base Velero
   # HelmRelease is included via ../../../../bases/...; this dir only adds the
   # prod-only ConfigMap, and the patch below rewires the HelmRelease.
@@ -195,7 +192,6 @@ patches:
   - path: kyverno/patches/enable-user-namespaces.yaml
   # Prod-only: the Sigstore cache must not hold an overflow node (#5655).
   - path: kyverno/patches/allow-sigstore-cache-eviction.yaml
-  - path: oauth2-proxy/patches/protect-helm-release-handoff.yaml
   # Prod-only: run Dex on the source-built, signed distribution — see file.
   - path: dex/patches/run-source-built-image.yaml
   - path: dex/patches/company-mail-identity-values.yaml
