@@ -9,8 +9,8 @@
 #   Every run proves the stored secret against ZITADEL's token endpoint, and
 #   when it is missing, the placeholder or refused (for example after a
 #   database restore), it issues a new one into secret-dex-zitadel-client.yaml;
-# - the SES SMTP login: when the business site's credential (OpenBao
-#   apps/business-site/smtp) changes, it updates ZITADEL's provider;
+# - notification mail: the shared SES SMTP provider is maintained by default.
+#   Stage the workload-identity relay before selecting it as the active sender;
 # - the administrator's one-time password: until the maintainer's first
 #   sign-in replaces it, it stays equal to zitadel-first-admin, so the
 #   commissioning step works even after that Secret is regenerated. Once he has
@@ -46,6 +46,8 @@
 #   the console is undone: the sign-in page says it is the client portal and
 #   that the portal is invitation-only. ZITADEL has no Danish, so English is
 #   its only language, and public organization registration stays off;
+# - the emails ZITADEL sends the Customers organization's users: every text comes
+#   from config-map-zitadel-mail-texts.yaml, so an edit in the console is undone;
 # - the Customers sign-in footer's native website link, preserving its other
 #   privacy, terms and support settings. Ordinary navigation never signs out.
 # - the portal's service account: the machine user business-portal, with only
@@ -173,7 +175,7 @@ spec:
                   echo "sign-token: wrote a ${lifetime}s token for ${user}"
           containers:
             - name: setup
-              image: docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+              image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -227,6 +229,9 @@ spec:
                 - name: branding
                   mountPath: /run/branding
                   readOnly: true
+                - name: mail-texts
+                  mountPath: /run/mail-texts
+                  readOnly: true
               resources:
                 requests:
                   cpu: 10m
@@ -239,7 +244,7 @@ spec:
                 - -c
                 - |-
                   #!/usr/bin/env bash
-                  # Reconciles ZITADEL's customer Dex client and its SES SMTP login from the
+                  # Reconciles ZITADEL's customer Dex client and mail provider from the
                   # state declared here. Every run is idempotent: it changes nothing when ZITADEL
                   # and the client Secret already match. Any unexpected state (a duplicate, a
                   # deactivated client, a missing Secret, an API error) stops the run before it
@@ -250,8 +255,10 @@ spec:
                   : "${ZITADEL_URL:?}" "${ZITADEL_HOST:?}" "${TOKEN_FILE:?}" "${ADMIN_EMAIL:?}"
                   # Secrets arrive as files, never as environment variables.
                   smtp_dir=${SMTP_DIR:-/run/smtp}
+                  mail_relay_mode=${ZITADEL_MAIL_RELAY_MODE:-off}
                   admin_password_file=${ADMIN_PASSWORD_FILE:-/run/first-admin/password}
                   branding_dir=${BRANDING_DIR:-/run/branding}
+                  mail_texts_file=${MAIL_TEXTS_FILE:-/run/mail-texts/mail-texts.jq}
                   kube_api_dir=${KUBE_API_DIR:-/run/kube-api}
                   namespace=customer-identity
                   client_secret_name=customer-dex-zitadel-client
@@ -356,8 +363,14 @@ spec:
                   read_secret() { [[ -s $1 ]] || fail "missing $2"; printf '%s' "$(<"$1")"; }
                   [[ -s $TOKEN_FILE ]] || fail "no signed token at $TOKEN_FILE"
                   printf 'Authorization: Bearer %s\n' "$(<"$TOKEN_FILE")" > "$work/auth"
-                  smtp_user=$(read_secret "$smtp_dir/username" "SMTP username")
-                  smtp_password=$(read_secret "$smtp_dir/password" "SMTP password")
+                  case "$mail_relay_mode" in
+                    off|stage)
+                      smtp_user=$(read_secret "$smtp_dir/username" "SMTP username")
+                      smtp_password=$(read_secret "$smtp_dir/password" "SMTP password")
+                      ;;
+                    active) ;;
+                    *) fail "invalid mail relay mode" ;;
+                  esac
                   admin_password=$(read_secret "$admin_password_file" "administrator one-time password")
                   platform_dex_secret=$(read_secret "$platform_dex_secret_file" "platform Dex client secret")
 
@@ -392,12 +405,12 @@ spec:
                   api() {
                     local method=$1 path=$2 body=${3:-'{}'} status
                     local -a data=()
-                    [[ $method == GET ]] || data=(--data-binary "$body")
+                    [[ $method == GET ]] || data=(--data-binary @-)
                     local -a org_header=()
                     [[ -z ${api_org:-} ]] || org_header=(-H "x-zitadel-orgid: $api_org")
                     status=$(curl -sS -m 20 -o "$work/response" -w '%{http_code}' -X "$method" \
                       -H "@$work/auth" -H "Host: $ZITADEL_HOST" -H 'Content-Type: application/json' \
-                      -H 'Connect-Protocol-Version: 1' "${org_header[@]}" "${data[@]}" "$ZITADEL_URL$path") ||
+                      -H 'Connect-Protocol-Version: 1' "${org_header[@]}" "${data[@]}" "$ZITADEL_URL$path" <<<"$body") ||
                       fail "$method $path: no answer from ZITADEL"
                     if [[ $status != 2?? ]]; then
                       fail "$method $path: HTTP $status $(jq -rc '[.code, .message] | map(tostring) | join(" ")' "$work/response" 2>/dev/null || echo 'unreadable error')"
@@ -620,27 +633,92 @@ spec:
                   esac
 
                   # --- SMTP --------------------------------------------------------------------
-                  fingerprint=$(printf '%s\n%s' "$smtp_user" "$smtp_password" | sha256sum | cut -d' ' -f1)
-                  providers=$(api POST /admin/v1/smtp/_search)
-                  provider=$(jq -c --arg h "$smtp_host" --arg s "$smtp_sender" \
-                    '[.result // [] | .[] | select(.host == $h and .senderAddress == $s)]' <<<"$providers")
-                  [[ $(jq length <<<"$provider") == 1 ]] || fail "expected exactly one SES provider for $smtp_sender"
-                  provider=$(jq -c '.[0]' <<<"$provider")
-                  smtp_id=$(jq -er '.id' <<<"$provider")
-                  recorded=$(secret_json | jq -r --arg a "$fingerprint_annotation" '.metadata.annotations[$a] // ""')
-                  if [[ $recorded != "$fingerprint" || $(jq -r '.user' <<<"$provider") != "$smtp_user" ||
-                    $(jq -r '.tls // false' <<<"$provider") != true || $(jq -r '.senderName // ""' <<<"$provider") != "$smtp_sender_name" ]]; then
-                    api PUT "/admin/v1/smtp/$smtp_id" "$(jq -nc --arg s "$smtp_sender" --arg n "$smtp_sender_name" \
-                      --arg h "$smtp_host" --arg u "$smtp_user" --arg d "$smtp_description" \
-                      '{senderAddress: $s, senderName: $n, tls: true, host: $h, user: $u, description: $d}')" >/dev/null
-                    api PUT "/admin/v1/smtp/$smtp_id/password" "$(SMTP_PASSWORD=$smtp_password jq -nc '{password: env.SMTP_PASSWORD}')" >/dev/null
-                    patch_secret "$(jq -nc --arg a "$fingerprint_annotation" --arg f "$fingerprint" '{metadata: {annotations: {($a): $f}}}')"
-                    changes+=("updated SMTP login")
-                  fi
-                  if [[ $(api POST /admin/v1/smtp/_search | jq -r --arg i "$smtp_id" '.result[] | select(.id == $i) | .state') != SMTP_CONFIG_ACTIVE ]]; then
-                    api POST "/admin/v1/smtp/$smtp_id/_activate" >/dev/null
-                    changes+=("activated SMTP provider")
-                  fi
+                  reconcile_shared_smtp() {
+                    local fingerprint providers provider recorded
+                    fingerprint=$(printf '%s\n%s' "$smtp_user" "$smtp_password" | sha256sum | cut -d' ' -f1)
+                    providers=$(api POST /admin/v1/smtp/_search)
+                    provider=$(jq -c --arg h "$smtp_host" --arg s "$smtp_sender" \
+                      '[.result // [] | .[] | select(.host == $h and .senderAddress == $s)]' <<<"$providers")
+                    [[ $(jq length <<<"$provider") == 1 ]] || fail "expected exactly one SES provider for $smtp_sender"
+                    provider=$(jq -c '.[0]' <<<"$provider")
+                    smtp_id=$(jq -er '.id' <<<"$provider")
+                    recorded=$(secret_json | jq -r --arg a "$fingerprint_annotation" '.metadata.annotations[$a] // ""')
+                    if [[ $recorded != "$fingerprint" || $(jq -r '.user' <<<"$provider") != "$smtp_user" ||
+                      $(jq -r '.tls // false' <<<"$provider") != true || $(jq -r '.senderName // ""' <<<"$provider") != "$smtp_sender_name" ]]; then
+                      # The full provider update accepts an inactive sender. Save the new
+                      # login before selecting it again during rollback.
+                      api PUT "/admin/v1/email/smtp/$smtp_id" "$(SMTP_PASSWORD=$smtp_password jq -nc \
+                        --arg s "$smtp_sender" --arg n "$smtp_sender_name" --arg h "$smtp_host" \
+                        --arg u "$smtp_user" --arg d "$smtp_description" \
+                        --arg r "$(jq -r '.replyToAddress // ""' <<<"$provider")" \
+                        '{senderAddress: $s, senderName: $n, tls: true, host: $h, user: $u,
+                          description: $d, replyToAddress: $r, plain: {password: env.SMTP_PASSWORD}}')" >/dev/null
+                      patch_secret "$(jq -nc --arg a "$fingerprint_annotation" --arg f "$fingerprint" '{metadata: {annotations: {($a): $f}}}')"
+                      changes+=("updated SMTP login")
+                    fi
+                    if [[ $(api POST /admin/v1/smtp/_search | jq -r --arg i "$smtp_id" '.result[] | select(.id == $i) | .state') != SMTP_CONFIG_ACTIVE ]]; then
+                      api POST "/admin/v1/smtp/$smtp_id/_activate" >/dev/null
+                      changes+=("activated SMTP provider")
+                    fi
+                  }
+
+                  reconcile_mail_relay() {
+                    local relay_host=127.0.0.1:2525 relay_name="Customer identity mail relay"
+                    local candidates candidate candidate_id current
+                    candidates=$(api POST /admin/v1/email/_search '{"query":{"limit":100}}' |
+                      jq -ce --arg host "$relay_host" --arg name "$relay_name" '
+                        (.result // []) as $providers |
+                        select((.details | type) == "object" and ($providers | type) == "array" and
+                          (.details.totalResult // "0" | tonumber) == ($providers | length)) |
+                        [$providers[] | select(.description == $name or .smtp.host == $host)]') ||
+                      fail "could not read the complete mail provider list"
+                    case "$(jq length <<<"$candidates")" in
+                      0)
+                        [[ $mail_relay_mode == stage ]] || fail "the mail relay must be staged before activation"
+                        api POST /admin/v1/email/smtp "$(jq -nc --arg host "$relay_host" --arg name "$relay_name" \
+                          --arg sender "$smtp_sender" --arg sender_name "$smtp_sender_name" \
+                          '{host:$host, description:$name, senderAddress:$sender, senderName:$sender_name, tls:false, none:{}}')" |
+                          jq -e '.id | strings | test("^[0-9]+$")' >/dev/null || fail "the mail relay registration was not acknowledged"
+                        changes+=("registered inactive mail relay")
+                        return
+                        ;;
+                      1) candidate=$(jq -c '.[0]' <<<"$candidates") ;;
+                      *) fail "more than one mail relay provider" ;;
+                    esac
+                    candidate_id=$(jq -er --arg host "$relay_host" --arg name "$relay_name" \
+                      --arg sender "$smtp_sender" --arg sender_name "$smtp_sender_name" '
+                        select(.description == $name and (.state == "EMAIL_PROVIDER_INACTIVE" or .state == "EMAIL_PROVIDER_ACTIVE") and
+                          (.smtp | .host == $host and .senderAddress == $sender and .senderName == $sender_name and
+                            (.tls // false) == false and (.user // "") == "" and (.replyToAddress // "") == "" and
+                            .none == {} and (has("plain") or has("xoauth2") | not))) |
+                        .id | strings | select(test("^[0-9]+$"))' <<<"$candidate") || fail "the mail relay configuration has drifted"
+                    [[ $mail_relay_mode == active ]] || return 0
+                    if [[ $(jq -r '.state' <<<"$candidate") == EMAIL_PROVIDER_INACTIVE ]]; then
+                      api POST "/admin/v1/email/$candidate_id/_activate" >/dev/null
+                      changes+=("activated mail relay")
+                    fi
+                    for _ in {1..5}; do
+                      current=$(api GET /admin/v1/email | jq -er '.config.id')
+                      if [[ $current == "$candidate_id" ]]; then
+                        smtp_id=$candidate_id
+                        return 0
+                      fi
+                      sleep 1
+                    done
+                    fail "the mail relay is not the active provider"
+                  }
+
+                  reconcile_mail_provider() {
+                    case "$mail_relay_mode" in
+                      off) reconcile_shared_smtp ;;
+                      stage)
+                        reconcile_shared_smtp
+                        reconcile_mail_relay
+                        ;;
+                      active) reconcile_mail_relay ;;
+                    esac
+                  }
+                  reconcile_mail_provider
 
                   # --- The administrator's one-time password -------------------------------------
                   # ZITADEL set it once, when it created the instance, from zitadel-first-admin.
@@ -1543,6 +1621,13 @@ spec:
                     },
                     passwordText: {description:
                       "Enter your password or use the reset link. Indtast din adgangskode, eller brug linket til at nulstille den."},
+                    initializeUserText: {
+                      description: ("Enter the code from the email \"Welcome to your client portal\" and choose a password. " +
+                        "No code? Press Send a new code at the bottom. " +
+                        "Indtast koden fra e-mailen \"Welcome to your client portal\", og vælg en adgangskode. " +
+                        "Har du ingen kode? Tryk på Send ny kode nederst."),
+                      resendButtonText: "Send a new code / Send ny kode"
+                    },
                     initPasswordText: {description:
                       "Enter the code from your email and set a new password. Indtast koden fra din e-mail, og vælg en ny adgangskode."},
                     passwordResetDoneText: {description:
@@ -1615,6 +1700,25 @@ spec:
                       changes+=("kept the website link on the shared sign-in")
                     fi
                   fi
+
+                  # --- The customer emails ---------------------------------------------------------
+                  # The emails ZITADEL sends customers. A write replaces every text of one
+                  # email, and ZITADEL stores nothing when the texts already match.
+                  reconcile_mail_texts() {
+                    local messages message path desired current
+                    messages=$(jq -nc -f "$mail_texts_file") || fail "cannot read the customer email texts"
+                    while IFS= read -r message; do
+                      path=$(jq -er '.path' <<<"$message")
+                      desired=$(jq -cS '.texts' <<<"$message")
+                      current=$(api_org=$customers_org_id api GET "/management/v1/text/message/$path/en" |
+                        jq -cS '.customText // {} | {title, preHeader, subject, greeting, text, buttonText, footerText}')
+                      if [[ $current != "$desired" ]]; then
+                        api_org=$customers_org_id api PUT "/management/v1/text/message/$path/en" "$desired" >/dev/null
+                        changes+=("set the $path email of $(org_label "$customers_org_id")")
+                      fi
+                    done < <(jq -c '.[]' <<<"$messages")
+                  }
+                  reconcile_mail_texts
 
                   # --- The portal's service account ------------------------------------------------
                   # The portal's operator page creates, reads and deactivates customers through
@@ -2082,3 +2186,7 @@ spec:
                     path: logo-dark.png
                   - key: icon.png
                     path: icon.png
+            # The customer emails' texts.
+            - name: mail-texts
+              configMap:
+                name: zitadel-mail-texts

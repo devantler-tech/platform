@@ -66,7 +66,23 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 // runWithState runs one turn between restoring and saving its role's memory.
 // It returns the turn's last frame for run to pass on: on success, or with
 // the error of a turn that failed.
-func runWithState(ctx context.Context, store *stateStore, args []string, stdin io.Reader, stdout, stderr io.Writer, record *runRecord) (_ []byte, err error) {
+func runWithState(ctx context.Context, store *stateStore, args []string, stdin io.Reader, stdout, stderr io.Writer, record *runRecord) ([]byte, error) {
+	var retain func(string) error
+	switch os.Getenv("LANE_MEMORY_SAVE_MODE") {
+	case "":
+	case "snapshot":
+		retain = func(archive string) error {
+			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTime)
+			defer cancel()
+			return store.retainPrivateArchive(recovery, archive, stderr)
+		}
+	default:
+		return nil, errors.New("invalid role memory save mode")
+	}
+	return runWithArchiveMode(ctx, store, args, stdin, stdout, stderr, record, retain)
+}
+
+func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, stdin io.Reader, stdout, stderr io.Writer, record *runRecord, retain func(string) error) (_ []byte, err error) {
 	runTurn := runClaude
 	codex, session, signInOrigin := false, false, ""
 	if len(args) > 0 {
@@ -107,6 +123,9 @@ func runWithState(ctx context.Context, store *stateStore, args []string, stdin i
 		if err := removeFile(codexRequirements); err != nil {
 			return nil, fmt.Errorf("remove the sign-in requirements: %w", err)
 		}
+	}
+	if retain != nil {
+		return store.runWithSnapshot(ctx, processCtx, runTurn, args, stdin, stdout, stderr, record, signIn, retain)
 	}
 
 	lease, err := store.acquire(processCtx, stderr)

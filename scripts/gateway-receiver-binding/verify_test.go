@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"gopkg.in/yaml.v3"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/devantler-tech/platform/internal/recipient"
+	"gopkg.in/yaml.v3"
 )
 
 func TestReadbackRejectsAChangedPrivateSource(t *testing.T) {
@@ -53,8 +55,12 @@ func TestPublicGateRejectsPolicyDenialsAndServerFailures(t *testing.T) {
 	}
 }
 func TestEncryptedOutputUsesOnlyTheApprovedProductionRecipient(t *testing.T) {
+	key, err := recipient.ReadProduction("../../.sops.yaml", destination)
+	if err != nil {
+		t.Fatal(err)
+	}
 	b := binding{CIDR: "10.11.12.13/32", ServiceUID: "22222222-2222-4222-8222-222222222222", GatewayUID: "11111111-1111-4111-8111-111111111111"}
-	fixture := map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque", "metadata": map[string]string{"name": "variables-gateway-receiver", "namespace": "flux-system"}, "stringData": map[string]string{"gateway_receiver_source_cidr": "ENC[AES256_GCM,data:synthetic]", "gateway_receiver_service_uid": "ENC[AES256_GCM,data:synthetic]", "gateway_receiver_gateway_uid": "ENC[AES256_GCM,data:synthetic]"}, "sops": map[string]any{"age": []any{map[string]string{"recipient": recipient}}, "mac": "ENC[AES256_GCM,data:synthetic]"}}
+	fixture := map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque", "metadata": map[string]string{"name": "variables-gateway-receiver", "namespace": "flux-system"}, "stringData": map[string]string{"gateway_receiver_source_cidr": "ENC[AES256_GCM,data:synthetic]", "gateway_receiver_service_uid": "ENC[AES256_GCM,data:synthetic]", "gateway_receiver_gateway_uid": "ENC[AES256_GCM,data:synthetic]"}, "sops": map[string]any{"age": []any{map[string]string{"recipient": key}}, "mac": "ENC[AES256_GCM,data:synthetic]"}}
 	raw, _ := yaml.Marshal(fixture)
 	if !encrypted(raw, b) {
 		t.Fatal("encrypted fixture structure refused")

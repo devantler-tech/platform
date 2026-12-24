@@ -84,6 +84,7 @@ func TestInventoryRejectsTheLonghornSystemNamespace(t *testing.T) {
 const testEmailNamespace = "email-data-recovery-45123456789"
 const testAuditRun = "71234567890"
 const testAuditNamespace = openBaoAuditRestoreNamespacePrefix + testAuditRun
+const testKubescapeReplayNamespace = KubescapeReplayNamespacePrefix + testAuditRun
 const testRustFSReplayNamespace = RustFSReplayNamespacePrefix + testAuditRun
 const testPrometheusReplayNamespace = CorootPrometheusReplayNamespacePrefix + testAuditRun
 const testHistoricalRootReplayNamespace = HistoricalRootReplayNamespacePrefix + testAuditRun
@@ -153,6 +154,19 @@ func TestPrometheusReplayInventoryRequiresItsOwnNamespaceAndCompleteReads(t *tes
 	for _, run := range []string{"", "01234567890", "../production", testRustFSReplayNamespace, testPrometheusReplayNamespace} {
 		if _, err := ObserveCorootPrometheusReplay(t.Context(), client, endpoint, run, "uid"); err == nil {
 			t.Fatal("a foreign Prometheus replay invocation was accepted")
+		}
+	}
+}
+
+func TestKubescapeReplayInventoryUsesOnlyItsExactNamespace(t *testing.T) {
+	result, err := observeFixtureInNamespace(t, "scan records", testKubescapeReplayNamespace)
+	if err != nil || len(result.Bindings()) != 2 || len(result.scanRecords) != 3 {
+		t.Fatalf("the exact Kubescape namespace inventory is incomplete: %v", err)
+	}
+	for _, failure := range []string{"namespace replaced", "full Secret response", "scan records from another service"} {
+		result, err := observeFixtureInNamespace(t, failure, testKubescapeReplayNamespace)
+		if err == nil || len(result.Bindings()) != 0 {
+			t.Fatalf("an incomplete Kubescape inventory was admitted: %s", failure)
 		}
 	}
 }
@@ -555,6 +569,11 @@ func observeFixtureInNamespace(t *testing.T, failure, namespace string) (Invento
 		result, err = ObserveEmailRecovery(ctx, server.Client(), endpoint, namespace, "namespace-uid")
 	case testAuditNamespace:
 		result, err = ObserveOpenBaoAuditReplay(ctx, server.Client(), endpoint, testAuditRun, "namespace-uid")
+	case testKubescapeReplayNamespace:
+		client := *server.Client()
+		client.Transport = directAPIPeer{host: endpoint.Host, transport: client.Transport,
+			createScope: directCreateScope(kubescapeReplayScopePrefix + testAuditRun)}
+		result, err = ObserveKubescapeReplay(ctx, &client, endpoint, testAuditRun, "namespace-uid")
 	case testRustFSReplayNamespace:
 		client := *server.Client()
 		client.Transport = directAPIPeer{host: endpoint.Host, transport: client.Transport,

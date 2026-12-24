@@ -16,8 +16,10 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 app="${root}/k8s/bases/infrastructure/oidc-issuer"
 readonly mail_issuer_patch='k8s/providers/hetzner/infrastructure/stalwart/server/patches/enable-native-oidc.yaml'
 readonly aws_identity_dir='k8s/providers/hetzner/infrastructure/operations/aws-workload-identity'
+readonly ses_identity_dir='k8s/providers/hetzner/infrastructure/operations/aws-ses-workload-identity'
 readonly site_sender_role='k8s/providers/hetzner/apps/business-site-ses/role.yaml'
 readonly identity_sender_role='k8s/providers/hetzner/apps/customer-identity-ses/role.yaml'
+readonly relay_rotation_role='k8s/providers/hetzner/apps/ses-relay-rotation/role.yaml'
 readonly issuer_mentions='oidc-issuer|oidc\.(\$\{[A-Za-z_]+[}:]|platform\.devantler\.tech)'
 # Under TMPDIR, so a local Docker VM that shares only the home folder can mount it.
 work="$(mktemp -d "${TMPDIR:-/tmp}/oidc-issuer.XXXXXX")"
@@ -130,6 +132,23 @@ aws_issuer_consumer() {
             name:"read-platform-issuer",
             policy:{Version:"2012-10-17", Statement:[{Effect:"Allow",Action:"iam:GetOpenIDConnectProvider",Resource:$arn}]}
           }]) | del(.spec.forProvider.inlinePolicy)
+        elif $name == "platform-workload-identity-ses-canary" then
+          select((.spec.forProvider.inlinePolicy | map(.policy |= fromjson)) == [{
+            name:"read-company-mail-identity",
+            policy:{Version:"2012-10-17", Statement:[{
+              Effect:"Allow", Action:["ses:GetEmailIdentity", "ses:ListTagsForResource"],
+              Resource:"arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech"
+            }]}
+          }]) | del(.spec.forProvider.inlinePolicy)
+        elif $name == "ses-relay-rotation" then
+          select((.spec.forProvider | keys) == ["description","inlinePolicy","maxSessionDuration"] and
+            .spec.forProvider.maxSessionDuration == 3600 and
+            (.spec.forProvider.inlinePolicy | map(.policy |= fromjson)) == [{
+              name:"list-relay-access-keys",
+              policy:{Version:"2012-10-17", Statement:[{
+                Effect:"Allow", Action:"iam:ListAccessKeys", Resource:"arn:aws:iam::939001610192:user/email/email-smtp"
+              }]}
+            }]) | del(.spec.forProvider.inlinePolicy)
         else . end
       else
         select(.spec.forProvider.url == ("https://" + $host) and .spec.forProvider.clientIdList == ["sts.amazonaws.com"]) |
@@ -162,6 +181,18 @@ named_elsewhere() {
         "$1/${aws_identity_dir}/role-canary.yaml")
           if aws_issuer_consumer "${file}" Role platform-workload-identity-iam-canary system:serviceaccount:crossplane-system:provider-aws-iam; then continue; fi
           ;;
+        "$1/${ses_identity_dir}/role-ses-canary.yaml")
+          if aws_issuer_consumer "${file}" Role platform-workload-identity-ses-canary system:serviceaccount:crossplane-system:provider-aws-sesv2; then continue; fi
+          ;;
+        "$1/${aws_identity_dir}/validating-admission-policy-aws-workload-identity.yaml")
+          if yq -N -o=json -I=0 '.' "${file}" 2>/dev/null |
+            jq -se --arg mentions "${issuer_mentions}" '
+              length == 1 and (.[0] |
+                .kind == "ValidatingAdmissionPolicy" and .metadata.name == "restrict-aws-workload-identity-issuer" and
+                [.spec.variables[] | select(.name == "issuerHost")] ==
+                  [{name: "issuerHost", expression: ("\u0027oidc.platform.devantler.tech\u0027")}] and
+                ([del(.spec.variables[0]) | .. | strings | select(test($mentions))] | length == 0))' >/dev/null; then continue; fi
+          ;;
         "$1/${site_sender_role}")
           if aws_issuer_consumer "${file}" Role business-site-ses system:serviceaccount:business-site:business-site-ses; then continue; fi
           ;;
@@ -177,9 +208,29 @@ named_elsewhere() {
             continue
           fi
           ;;
+        "$1/k8s/providers/hetzner/apps/openbao/auth-backend-flux-sops.yaml")
+          if yq -N -o=json -I=0 '.' "${file}" 2>/dev/null |
+            jq -se --arg issuer 'https://oidc.${domain}' '
+              length == 1 and (.[0] | .kind == "AuthBackend" and .apiVersion == "jwt.vault.m.upbound.io/v1alpha1" and
+                .metadata.namespace == "openbao" and .metadata.name == "flux-sops" and
+                .spec.forProvider == {type: "jwt", path: "flux-sops", boundIssuer: $issuer, oidcDiscoveryUrl: $issuer} and
+                ([del(.spec.forProvider) | .. | strings | select(contains($issuer))] | length == 0))' >/dev/null; then continue; fi
+          ;;
+        "$1/k8s/providers/hetzner/infrastructure/controllers/openbao/cilium-network-policy-flux-issuer.yaml")
+          if yq -N -o=json -I=0 '.' "${file}" 2>/dev/null |
+            jq -se --arg issuer 'oidc.${domain}' '
+              length == 1 and (.[0] | .kind == "CiliumNetworkPolicy" and .apiVersion == "cilium.io/v2" and .metadata.namespace == "openbao" and
+                .metadata.name == "allow-flux-sops-issuer-discovery" and .spec == {
+                  endpointSelector: {matchLabels: {"app.kubernetes.io/name": "openbao", "app.kubernetes.io/instance": "openbao"}},
+                  egress: [{toFQDNs: [{matchName: $issuer}], toPorts: [{ports: [{port: "443", protocol: "TCP"}]}]}]
+                } and ([del(.spec.egress) | .. | strings | select(contains($issuer))] | length == 0))' >/dev/null; then continue; fi
+          ;;
         "${broker}/runtime/broker/config-map-gate.yaml") want='ConfigMap github-broker' ;;
         "${broker}/runtime/broker/deployment.yaml") want='Deployment github-broker' ;;
         "${broker}/cilium-network-policy.yaml") want='CiliumNetworkPolicy github-broker' ;;
+        "$1/${relay_rotation_role}")
+          if aws_issuer_consumer "${file}" Role ses-relay-rotation system:serviceaccount:ses-relay-rotation:ses-relay-rotation; then continue; fi
+          ;;
       esac
       [[ -n "${want}" && "$(yq -N '.kind + " " + .metadata.namespace' "${file}" 2>/dev/null)" == "${want}" ]] || printf '%s\n' "${file}"
     done
@@ -259,9 +310,33 @@ ${site_sender_role}	.spec.forProvider.assumeRolePolicy |= (fromjson | .Statement
 ${site_sender_role}	.metadata.annotations.alternate = "oidc.platform.devantler.tech"
 ${identity_sender_role}	.spec.forProvider.assumeRolePolicy |= (fromjson | .Statement[0].Condition.StringEquals["oidc.platform.devantler.tech:sub"] = "system:serviceaccount:business-site:business-site-ses" | tostring)
 ${aws_identity_dir}/role-canary.yaml	.spec.forProvider.inlinePolicy[0].policy |= (fromjson | .Statement[0].Action = "iam:*" | tostring)
+${ses_identity_dir}/role-ses-canary.yaml	.spec.forProvider.inlinePolicy[0].policy |= (fromjson | .Statement[0].Action += ["ses:SendEmail"] | tostring)
+${ses_identity_dir}/role-ses-canary.yaml	.spec.forProvider.inlinePolicy[0].policy |= (fromjson | .Statement[0].Resource = "*" | tostring)
+${ses_identity_dir}/role-ses-canary.yaml	.spec.forProvider.assumeRolePolicy |= (fromjson | .Statement[0].Condition.StringEquals["oidc.platform.devantler.tech:sub"] = "system:serviceaccount:crossplane-system:provider-aws-iam" | tostring)
 ${aws_identity_dir}/open-id-connect-provider.yaml	.spec.forProvider.clientIdList += ["unreviewed.example"]
 ${aws_identity_dir}/open-id-connect-provider-readback.yaml	.spec.managementPolicies += ["Update"]
+${relay_rotation_role}	.spec.forProvider.assumeRolePolicy |= (fromjson | .Statement[0].Condition.StringEquals["oidc.platform.devantler.tech:aud"] = "*" | tostring)
+${relay_rotation_role}	.spec.forProvider.assumeRolePolicy |= (fromjson | .Statement[0].Condition.StringEquals["oidc.platform.devantler.tech:sub"] = "system:serviceaccount:customer-identity:customer-identity-ses" | tostring)
+${relay_rotation_role}	.spec.forProvider.inlinePolicy[0].policy |= (fromjson | .Statement[0].Resource = "*" | tostring)
+${relay_rotation_role}	.spec.forProvider.inlinePolicy[0].policy |= (fromjson | .Statement[0].Action = "iam:CreateAccessKey" | tostring)
+${relay_rotation_role}	.spec.forProvider.managedPolicyArns = ["arn:aws:iam::aws:policy/AdministratorAccess"]
 CASES
+
+# The preflight identity is a standalone render. The production apps root must
+# omit its namespace, account and role until the protected workload is ready.
+kubectl kustomize "${root}/${relay_rotation_role%/*}" |
+  yq -N -o=json -I=0 '.' | jq -se '
+    length == 3 and
+    any(.[]; .kind == "Role" and .metadata.name == "ses-relay-rotation" and .metadata.namespace == "aws") and
+    any(.[]; .kind == "Namespace" and .metadata.name == "ses-relay-rotation" and
+      .metadata.labels["pod-security.kubernetes.io/enforce"] == "restricted") and
+    any(.[]; .kind == "ServiceAccount" and .metadata.name == "ses-relay-rotation" and
+      .metadata.namespace == "ses-relay-rotation" and .automountServiceAccountToken == false)' >/dev/null ||
+  fail 'the relay rotation preflight is missing its restricted identity'
+kubectl kustomize "${root}/k8s/providers/hetzner/apps" |
+  yq -N -o=json -I=0 '.' | jq -se '
+    length > 0 and all(.[]; .metadata.name != "ses-relay-rotation" and .metadata.namespace != "ses-relay-rotation")' >/dev/null ||
+  fail 'the relay rotation preflight must remain outside the production apps render'
 
 while IFS=$'\t' read -r mutation want; do
   jq "${mutation}" "${work}/app.json" >"${work}/mutant.json" || fail "the mutation does not apply: ${mutation}"

@@ -1,0 +1,47 @@
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: Role
+metadata:
+  name: ses-relay-rotation
+  namespace: aws
+  labels:
+    app.kubernetes.io/managed-by: ksail
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    description: Allows the relay rotation preflight to inventory the relay's access keys.
+    maxSessionDuration: 3600
+    assumeRolePolicy: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [{
+          "Effect": "Allow",
+          "Principal": {
+            "Federated": "arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech"
+          },
+          "Action": "sts:AssumeRoleWithWebIdentity",
+          "Condition": {
+            "StringEquals": {
+              "oidc.platform.devantler.tech:aud": "sts.amazonaws.com",
+              "oidc.platform.devantler.tech:sub": "system:serviceaccount:ses-relay-rotation:ses-relay-rotation"
+            }
+          }
+        }]
+      }
+    inlinePolicy:
+      - name: list-relay-access-keys
+        policy: |
+          {
+            "Version": "2012-10-17",
+            "Statement": [{
+              "Effect": "Allow",
+              "Action": "iam:ListAccessKeys",
+              "Resource": "arn:aws:iam::939001610192:user/email/email-smtp"
+            }]
+          }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

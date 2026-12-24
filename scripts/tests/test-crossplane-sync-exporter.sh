@@ -400,7 +400,7 @@ custom_resource_state="$(
 # inventory lets the runtime sentinel compare this closed set with live CRDs,
 # so a provider addition fails loudly without pre-authorising the exporter to
 # read resource kinds that have not been reviewed.
-expected_managed_gvks=$'actions.github.m.upbound.io\tv1alpha1\tRepositoryPermissions\nactions.github.m.upbound.io\tv1alpha1\tRunnerGroup\ndns.unifi.m.crossplane.io\tv1alpha1\tRecord\nenterprise.github.m.upbound.io\tv1alpha1\tOrganizationRuleset\niam.aws.m.upbound.io\tv1beta1\tOpenIDConnectProvider\niam.aws.m.upbound.io\tv1beta1\tPolicy\niam.aws.m.upbound.io\tv1beta1\tRole\nrepo.github.m.upbound.io\tv1alpha1\tBranchProtection\nrepo.github.m.upbound.io\tv1alpha1\tDefaultBranch\nrepo.github.m.upbound.io\tv1alpha1\tEnvironment\nrepo.github.m.upbound.io\tv1alpha1\tEnvironmentDeploymentPolicy\nrepo.github.m.upbound.io\tv1alpha1\tIssueLabels\nrepo.github.m.upbound.io\tv1alpha1\tRepository\nrepo.github.m.upbound.io\tv1alpha1\tRepositoryCustomProperty\nrepo.github.m.upbound.io\tv1alpha1\tRepositoryRuleset\nroute.unifi.m.crossplane.io\tv1alpha1\tTrafficRoute\nteam.github.m.upbound.io\tv1alpha1\tTeam\nteam.github.m.upbound.io\tv1alpha1\tTeamMembership\nteam.github.m.upbound.io\tv1alpha1\tTeamRepository\nvpn.unifi.m.crossplane.io\tv1alpha1\tClient'
+expected_managed_gvks=$'actions.github.m.upbound.io\tv1alpha1\tActionsVariable\nactions.github.m.upbound.io\tv1alpha1\tOrganizationActionsVariable\nactions.github.m.upbound.io\tv1alpha1\tRepositoryPermissions\nactions.github.m.upbound.io\tv1alpha1\tRunnerGroup\nanthropic.m.crossplane.io\tv1alpha1\tFederationIssuer\nanthropic.m.crossplane.io\tv1alpha1\tFederationRule\nanthropic.m.crossplane.io\tv1alpha1\tServiceAccount\nanthropic.m.crossplane.io\tv1alpha1\tWorkspace\ncloudflare.m.crossplane.io\tv1alpha1\tAccountToken\ncloudflare.m.crossplane.io\tv1alpha1\tBotManagement\ncloudflare.m.crossplane.io\tv1alpha1\tDNSRecord\ncloudflare.m.crossplane.io\tv1alpha1\tR2Bucket\ncloudflare.m.crossplane.io\tv1alpha1\tR2BucketLifecycle\ncloudflare.m.crossplane.io\tv1alpha1\tR2BucketLock\ncloudflare.m.crossplane.io\tv1alpha1\tR2ManagedDomain\ncloudflare.m.crossplane.io\tv1alpha1\tZone\ncloudflare.m.crossplane.io\tv1alpha1\tZoneSetting\ndatabase.vault.m.upbound.io\tv1alpha1\tSecretBackendConnection\ndatabase.vault.m.upbound.io\tv1alpha1\tSecretBackendStaticRole\ndns.unifi.m.crossplane.io\tv1alpha1\tRecord\nenterprise.github.m.upbound.io\tv1alpha1\tOrganizationRuleset\nhealthchecks.m.crossplane.io\tv1alpha1\tCheck\niam.aws.m.upbound.io\tv1beta1\tAccessKey\niam.aws.m.upbound.io\tv1beta1\tOpenIDConnectProvider\niam.aws.m.upbound.io\tv1beta1\tPolicy\niam.aws.m.upbound.io\tv1beta1\tRole\niam.aws.m.upbound.io\tv1beta1\tUser\niam.aws.m.upbound.io\tv1beta1\tUserPolicyAttachment\njwt.vault.m.upbound.io\tv1alpha1\tAuthBackend\njwt.vault.m.upbound.io\tv1alpha1\tAuthBackendRole\nkubernetes.vault.m.upbound.io\tv1alpha1\tAuthBackendRole\nrepo.github.m.upbound.io\tv1alpha1\tBranchProtection\nrepo.github.m.upbound.io\tv1alpha1\tDefaultBranch\nrepo.github.m.upbound.io\tv1alpha1\tEnvironment\nrepo.github.m.upbound.io\tv1alpha1\tEnvironmentDeploymentPolicy\nrepo.github.m.upbound.io\tv1alpha1\tIssueLabels\nrepo.github.m.upbound.io\tv1alpha1\tRepository\nrepo.github.m.upbound.io\tv1alpha1\tRepositoryCustomProperty\nrepo.github.m.upbound.io\tv1alpha1\tRepositoryRuleset\nroute.unifi.m.crossplane.io\tv1alpha1\tTrafficRoute\nsesv2.aws.m.upbound.io\tv1beta1\tEmailIdentity\nsesv2.aws.m.upbound.io\tv1beta1\tEmailIdentityMailFromAttributes\nstalwart.m.crossplane.io\tv1alpha1\tSetting\nteam.github.m.upbound.io\tv1alpha1\tTeam\nteam.github.m.upbound.io\tv1alpha1\tTeamMembership\nteam.github.m.upbound.io\tv1alpha1\tTeamRepository\ntransit.vault.m.upbound.io\tv1alpha1\tSecretBackendKey\numami.m.crossplane.io\tv1alpha1\tTeam\numami.m.crossplane.io\tv1alpha1\tTeamUser\numami.m.crossplane.io\tv1alpha1\tUser\numami.m.crossplane.io\tv1alpha1\tWebsite\nvault.vault.m.upbound.io\tv1alpha1\tMount\nvault.vault.m.upbound.io\tv1alpha1\tPolicy\nvpn.unifi.m.crossplane.io\tv1alpha1\tClient\nzitadel.m.crossplane.io\tv1alpha1\tOIDCApplication\nzitadel.m.crossplane.io\tv1alpha1\tOrganization\nzitadel.m.crossplane.io\tv1alpha1\tProject'
 actual_managed_gvks="$(
   yq eval -r '
     .spec.resources[]
@@ -411,7 +411,7 @@ actual_managed_gvks="$(
 [ "${actual_managed_gvks}" = "${expected_managed_gvks}" ] ||
   fail 'the exporter must describe every installed Crossplane managed-resource GVK'
 
-expected_managed_resources=$'actions.github.m.upbound.io\tv1alpha1\tRepositoryPermissions\trepositorypermissions\nactions.github.m.upbound.io\tv1alpha1\tRunnerGroup\trunnergroups\ndns.unifi.m.crossplane.io\tv1alpha1\tRecord\trecords\nenterprise.github.m.upbound.io\tv1alpha1\tOrganizationRuleset\torganizationrulesets\niam.aws.m.upbound.io\tv1beta1\tOpenIDConnectProvider\topenidconnectproviders\niam.aws.m.upbound.io\tv1beta1\tPolicy\tpolicies\niam.aws.m.upbound.io\tv1beta1\tRole\troles\nrepo.github.m.upbound.io\tv1alpha1\tBranchProtection\tbranchprotections\nrepo.github.m.upbound.io\tv1alpha1\tDefaultBranch\tdefaultbranches\nrepo.github.m.upbound.io\tv1alpha1\tEnvironment\tenvironments\nrepo.github.m.upbound.io\tv1alpha1\tEnvironmentDeploymentPolicy\tenvironmentdeploymentpolicies\nrepo.github.m.upbound.io\tv1alpha1\tIssueLabels\tissuelabels\nrepo.github.m.upbound.io\tv1alpha1\tRepository\trepositories\nrepo.github.m.upbound.io\tv1alpha1\tRepositoryCustomProperty\trepositorycustomproperties\nrepo.github.m.upbound.io\tv1alpha1\tRepositoryRuleset\trepositoryrulesets\nroute.unifi.m.crossplane.io\tv1alpha1\tTrafficRoute\ttrafficroutes\nteam.github.m.upbound.io\tv1alpha1\tTeam\tteams\nteam.github.m.upbound.io\tv1alpha1\tTeamMembership\tteammemberships\nteam.github.m.upbound.io\tv1alpha1\tTeamRepository\tteamrepositories\nvpn.unifi.m.crossplane.io\tv1alpha1\tClient\tclients'
+expected_managed_resources=$'actions.github.m.upbound.io\tv1alpha1\tActionsVariable\tactionsvariables\nactions.github.m.upbound.io\tv1alpha1\tOrganizationActionsVariable\torganizationactionsvariables\nactions.github.m.upbound.io\tv1alpha1\tRepositoryPermissions\trepositorypermissions\nactions.github.m.upbound.io\tv1alpha1\tRunnerGroup\trunnergroups\nanthropic.m.crossplane.io\tv1alpha1\tFederationIssuer\tfederationissuers\nanthropic.m.crossplane.io\tv1alpha1\tFederationRule\tfederationrules\nanthropic.m.crossplane.io\tv1alpha1\tServiceAccount\tserviceaccounts\nanthropic.m.crossplane.io\tv1alpha1\tWorkspace\tworkspaces\ncloudflare.m.crossplane.io\tv1alpha1\tAccountToken\taccounttokens\ncloudflare.m.crossplane.io\tv1alpha1\tBotManagement\tbotmanagements\ncloudflare.m.crossplane.io\tv1alpha1\tDNSRecord\tdnsrecords\ncloudflare.m.crossplane.io\tv1alpha1\tR2Bucket\tr2buckets\ncloudflare.m.crossplane.io\tv1alpha1\tR2BucketLifecycle\tr2bucketlifecycles\ncloudflare.m.crossplane.io\tv1alpha1\tR2BucketLock\tr2bucketlocks\ncloudflare.m.crossplane.io\tv1alpha1\tR2ManagedDomain\tr2manageddomains\ncloudflare.m.crossplane.io\tv1alpha1\tZone\tzones\ncloudflare.m.crossplane.io\tv1alpha1\tZoneSetting\tzonesettings\ndatabase.vault.m.upbound.io\tv1alpha1\tSecretBackendConnection\tsecretbackendconnections\ndatabase.vault.m.upbound.io\tv1alpha1\tSecretBackendStaticRole\tsecretbackendstaticroles\ndns.unifi.m.crossplane.io\tv1alpha1\tRecord\trecords\nenterprise.github.m.upbound.io\tv1alpha1\tOrganizationRuleset\torganizationrulesets\nhealthchecks.m.crossplane.io\tv1alpha1\tCheck\tchecks\niam.aws.m.upbound.io\tv1beta1\tAccessKey\taccesskeys\niam.aws.m.upbound.io\tv1beta1\tOpenIDConnectProvider\topenidconnectproviders\niam.aws.m.upbound.io\tv1beta1\tPolicy\tpolicies\niam.aws.m.upbound.io\tv1beta1\tRole\troles\niam.aws.m.upbound.io\tv1beta1\tUser\tusers\niam.aws.m.upbound.io\tv1beta1\tUserPolicyAttachment\tuserpolicyattachments\njwt.vault.m.upbound.io\tv1alpha1\tAuthBackend\tauthbackends\njwt.vault.m.upbound.io\tv1alpha1\tAuthBackendRole\tauthbackendroles\nkubernetes.vault.m.upbound.io\tv1alpha1\tAuthBackendRole\tauthbackendroles\nrepo.github.m.upbound.io\tv1alpha1\tBranchProtection\tbranchprotections\nrepo.github.m.upbound.io\tv1alpha1\tDefaultBranch\tdefaultbranches\nrepo.github.m.upbound.io\tv1alpha1\tEnvironment\tenvironments\nrepo.github.m.upbound.io\tv1alpha1\tEnvironmentDeploymentPolicy\tenvironmentdeploymentpolicies\nrepo.github.m.upbound.io\tv1alpha1\tIssueLabels\tissuelabels\nrepo.github.m.upbound.io\tv1alpha1\tRepository\trepositories\nrepo.github.m.upbound.io\tv1alpha1\tRepositoryCustomProperty\trepositorycustomproperties\nrepo.github.m.upbound.io\tv1alpha1\tRepositoryRuleset\trepositoryrulesets\nroute.unifi.m.crossplane.io\tv1alpha1\tTrafficRoute\ttrafficroutes\nsesv2.aws.m.upbound.io\tv1beta1\tEmailIdentity\temailidentities\nsesv2.aws.m.upbound.io\tv1beta1\tEmailIdentityMailFromAttributes\temailidentitymailfromattributes\nstalwart.m.crossplane.io\tv1alpha1\tSetting\tsettings\nteam.github.m.upbound.io\tv1alpha1\tTeam\tteams\nteam.github.m.upbound.io\tv1alpha1\tTeamMembership\tteammemberships\nteam.github.m.upbound.io\tv1alpha1\tTeamRepository\tteamrepositories\ntransit.vault.m.upbound.io\tv1alpha1\tSecretBackendKey\tsecretbackendkeys\numami.m.crossplane.io\tv1alpha1\tTeam\tteams\numami.m.crossplane.io\tv1alpha1\tTeamUser\tteamusers\numami.m.crossplane.io\tv1alpha1\tUser\tusers\numami.m.crossplane.io\tv1alpha1\tWebsite\twebsites\nvault.vault.m.upbound.io\tv1alpha1\tMount\tmounts\nvault.vault.m.upbound.io\tv1alpha1\tPolicy\tpolicies\nvpn.unifi.m.crossplane.io\tv1alpha1\tClient\tclients\nzitadel.m.crossplane.io\tv1alpha1\tOIDCApplication\toidcapplications\nzitadel.m.crossplane.io\tv1alpha1\tOrganization\torganizations\nzitadel.m.crossplane.io\tv1alpha1\tProject\tprojects'
 configured_managed_resources="$(
   yq eval -r '.data."managed-resources.tsv"' <<<"${config_map}" |
     sed '/^[[:space:]]*$/d' |
@@ -599,38 +599,35 @@ require_text \
 cluster_role="$(
   extract_resource ClusterRole crossplane-sync-exporter <<<"${rendered}"
 )" || fail 'the component must render the exporter ClusterRole'
-require_rule \
-  "${cluster_role}" \
-  'apiGroups=[actions.github.m.upbound.io] resources=[repositorypermissions,runnergroups] verbs=[get,list,watch]' \
-  'the exporter must read the GitHub Actions managed resource it exports'
-require_rule \
-  "${cluster_role}" \
-  'apiGroups=[dns.unifi.m.crossplane.io] resources=[records] verbs=[get,list,watch]' \
-  'the exporter must read the UniFi DNS managed resource it exports'
-require_rule \
-  "${cluster_role}" \
-  'apiGroups=[enterprise.github.m.upbound.io] resources=[organizationrulesets] verbs=[get,list,watch]' \
-  'the exporter must read the GitHub enterprise managed resource it exports'
-require_rule \
-  "${cluster_role}" \
-  'apiGroups=[iam.aws.m.upbound.io] resources=[openidconnectproviders,policies,roles] verbs=[get,list,watch]' \
-  'the exporter must read the AWS IAM managed resources it exports'
-require_rule \
-  "${cluster_role}" \
-  'apiGroups=[repo.github.m.upbound.io] resources=[branchprotections,defaultbranches,environmentdeploymentpolicies,environments,issuelabels,repositories,repositorycustomproperties,repositoryrulesets] verbs=[get,list,watch]' \
-  'the exporter must read the GitHub repository managed resources it exports'
-require_rule \
-  "${cluster_role}" \
-  'apiGroups=[route.unifi.m.crossplane.io] resources=[trafficroutes] verbs=[get,list,watch]' \
-  'the exporter must read the UniFi route managed resource it exports'
-require_rule \
-  "${cluster_role}" \
-  'apiGroups=[team.github.m.upbound.io] resources=[teams,teammemberships,teamrepositories] verbs=[get,list,watch]' \
-  'the exporter must read the GitHub team managed resources it exports'
-require_rule \
-  "${cluster_role}" \
-  'apiGroups=[vpn.unifi.m.crossplane.io] resources=[clients] verbs=[get,list,watch]' \
-  'the exporter must read the UniFi VPN managed resource it exports'
+# One rule per provider group, naming each exported kind.
+exporter_managed_rules=(
+  'apiGroups=[actions.github.m.upbound.io] resources=[actionsvariables,organizationactionsvariables,repositorypermissions,runnergroups] verbs=[get,list,watch]'
+  'apiGroups=[anthropic.m.crossplane.io] resources=[federationissuers,federationrules,serviceaccounts,workspaces] verbs=[get,list,watch]'
+  'apiGroups=[cloudflare.m.crossplane.io] resources=[accounttokens,botmanagements,dnsrecords,r2bucketlifecycles,r2bucketlocks,r2buckets,r2manageddomains,zones,zonesettings] verbs=[get,list,watch]'
+  'apiGroups=[database.vault.m.upbound.io] resources=[secretbackendconnections,secretbackendstaticroles] verbs=[get,list,watch]'
+  'apiGroups=[dns.unifi.m.crossplane.io] resources=[records] verbs=[get,list,watch]'
+  'apiGroups=[enterprise.github.m.upbound.io] resources=[organizationrulesets] verbs=[get,list,watch]'
+  'apiGroups=[healthchecks.m.crossplane.io] resources=[checks] verbs=[get,list,watch]'
+  'apiGroups=[iam.aws.m.upbound.io] resources=[accesskeys,openidconnectproviders,policies,roles,userpolicyattachments,users] verbs=[get,list,watch]'
+  'apiGroups=[jwt.vault.m.upbound.io] resources=[authbackendroles,authbackends] verbs=[get,list,watch]'
+  'apiGroups=[kubernetes.vault.m.upbound.io] resources=[authbackendroles] verbs=[get,list,watch]'
+  'apiGroups=[repo.github.m.upbound.io] resources=[branchprotections,defaultbranches,environmentdeploymentpolicies,environments,issuelabels,repositories,repositorycustomproperties,repositoryrulesets] verbs=[get,list,watch]'
+  'apiGroups=[route.unifi.m.crossplane.io] resources=[trafficroutes] verbs=[get,list,watch]'
+  'apiGroups=[sesv2.aws.m.upbound.io] resources=[emailidentities,emailidentitymailfromattributes] verbs=[get,list,watch]'
+  'apiGroups=[stalwart.m.crossplane.io] resources=[settings] verbs=[get,list,watch]'
+  'apiGroups=[team.github.m.upbound.io] resources=[teammemberships,teamrepositories,teams] verbs=[get,list,watch]'
+  'apiGroups=[transit.vault.m.upbound.io] resources=[secretbackendkeys] verbs=[get,list,watch]'
+  'apiGroups=[umami.m.crossplane.io] resources=[teams,teamusers,users,websites] verbs=[get,list,watch]'
+  'apiGroups=[vault.vault.m.upbound.io] resources=[mounts,policies] verbs=[get,list,watch]'
+  'apiGroups=[vpn.unifi.m.crossplane.io] resources=[clients] verbs=[get,list,watch]'
+  'apiGroups=[zitadel.m.crossplane.io] resources=[oidcapplications,organizations,projects] verbs=[get,list,watch]'
+)
+for managed_rule in "${exporter_managed_rules[@]}"; do
+  require_rule \
+    "${cluster_role}" \
+    "${managed_rule}" \
+    "the exporter must read the managed resources it exports: ${managed_rule}"
+done
 
 # The DISCOVERY half of the RBAC, and the reason this component shipped dead
 # (#3068). kube-state-metrics resolves a CustomResourceStateMetrics
@@ -655,17 +652,10 @@ require_rule \
   'apiGroups=[apiextensions.k8s.io] resources=[customresourcedefinitions] verbs=[get,list,watch]' \
   'the exporter must hold exactly one read-only rule granting the CRD read its GVK discovery requires'
 
-# Closes the set: the two rules above are the ONLY rules this role may carry.
+# Closes the set: the rules above are the ONLY rules this role may carry.
 reject_unexpected_rules \
   "${cluster_role}" \
-  'apiGroups=[actions.github.m.upbound.io] resources=[repositorypermissions,runnergroups] verbs=[get,list,watch]' \
-  'apiGroups=[dns.unifi.m.crossplane.io] resources=[records] verbs=[get,list,watch]' \
-  'apiGroups=[enterprise.github.m.upbound.io] resources=[organizationrulesets] verbs=[get,list,watch]' \
-  'apiGroups=[iam.aws.m.upbound.io] resources=[openidconnectproviders,policies,roles] verbs=[get,list,watch]' \
-  'apiGroups=[repo.github.m.upbound.io] resources=[branchprotections,defaultbranches,environmentdeploymentpolicies,environments,issuelabels,repositories,repositorycustomproperties,repositoryrulesets] verbs=[get,list,watch]' \
-  'apiGroups=[route.unifi.m.crossplane.io] resources=[trafficroutes] verbs=[get,list,watch]' \
-  'apiGroups=[team.github.m.upbound.io] resources=[teams,teammemberships,teamrepositories] verbs=[get,list,watch]' \
-  'apiGroups=[vpn.unifi.m.crossplane.io] resources=[clients] verbs=[get,list,watch]' \
+  "${exporter_managed_rules[@]}" \
   'apiGroups=[apiextensions.k8s.io] resources=[customresourcedefinitions] verbs=[get,list,watch]'
 
 # A metrics exporter able to read every custom resource could also read provider
