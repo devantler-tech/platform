@@ -1863,11 +1863,20 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
     steps:
       - name: 📑 Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The check resolves each package digest with the pinned `go tool crane`.
+      - name: ⚙️ Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
 
       - name: 🔏 Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
