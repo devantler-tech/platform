@@ -958,6 +958,37 @@ for target in network-policy-kind update-operation missing-namespace other-names
     'reject-cel-policy-producers'
 done
 
+# #4997: the node-spread policy only adds a topology spread to the pod template
+# of Deployments and StatefulSets. Its whole spec is the reviewed exception.
+spread_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/spread-pods-across-topology.yaml")"
+assert_helm_rules_accept \
+  'spread-policy' "${spread_fixture}" \
+  'the complete reviewed node-spread policy must be accepted'
+for target in network-policy-kind extra-kind missing-condition condition-side-effect label-patch patch-side-effect second-mutation background mutate-existing target-constraints variables beta-version; do
+  spread_candidate="${test_temp_root}/spread-${target}.yaml"
+  printf '%s\n' "${spread_fixture}" >"${spread_candidate}"
+  case "${target}" in
+    network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${spread_candidate}" ;;
+    extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["daemonsets"]' "${spread_candidate}" ;;
+    missing-condition) yq -i 'del(.spec.matchConditions[1])' "${spread_candidate}" ;;
+    condition-side-effect) yq -i '.spec.matchConditions[3].expression += " && http.Get(\"https://example.test\") != null"' "${spread_candidate}" ;;
+    label-patch) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/template/spec/topologySpreadConstraints"; "/spec/template/metadata/labels")' "${spread_candidate}" ;;
+    patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${spread_candidate}" ;;
+    second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${spread_candidate}" ;;
+    background) yq -i '.spec.evaluation.background.enabled = true' "${spread_candidate}" ;;
+    mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${spread_candidate}" ;;
+    target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${spread_candidate}" ;;
+    variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${spread_candidate}" ;;
+    beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${spread_candidate}" ;;
+  esac
+  changed_spread_fixture="$(cat "${spread_candidate}")"
+  [ "${changed_spread_fixture}" != "${spread_fixture}" ] || fail "spread/${target} control did not change its policy"
+  assert_helm_rules_reject \
+    "spread-policy-${target}" "${changed_spread_fixture}" \
+    'an altered node-spread policy cannot inherit the reviewed approval' \
+    'reject-cel-policy-producers'
+done
+
 # The variants below edit a reviewed fixture with ${fixture/pattern/replacement}.
 # Bash 3.2 (macOS /bin/bash) keeps a backslash in the replacement half and bash 5
 # removes it, so the replacement halves carry none: a slash needs no escape
