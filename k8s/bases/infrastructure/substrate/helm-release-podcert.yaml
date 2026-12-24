@@ -22,6 +22,7 @@ spec:
   # The defaults already name the Substrate API server's namespace and service
   # account as the only PostgreSQL client-certificate requester; this install
   # uses password logins, so nothing requests one.
+  postRenderStrategy: nohooks
   postRenderers:
     - kustomize:
         patches:

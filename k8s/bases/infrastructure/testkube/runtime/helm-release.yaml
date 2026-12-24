@@ -16,6 +16,7 @@ spec:
     crds: Create
   upgrade:
     crds: CreateReplace
+  postRenderStrategy: nohooks
   postRenderers:
     - kustomize:
         patches:
