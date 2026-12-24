@@ -1231,8 +1231,7 @@
           "kustomize.toolkit.fluxcd.io/prune": "disabled"
         },
         "labels": {
-          "helm.toolkit.fluxcd.io/helm-test": "enabled",
-          "helm.toolkit.fluxcd.io/remediation": "enabled"
+          "helm.toolkit.fluxcd.io/helm-test": "enabled"
         },
         "name": "oauth2-proxy-mail",
         "namespace": "oauth2-proxy"
@@ -1297,8 +1296,7 @@
         },
         "install": {
           "remediation": {
-            "remediateLastFailure": true,
-            "retries": 3
+            "retries": -1
           }
         },
         "interval": "10m",
@@ -1307,7 +1305,7 @@
         "upgrade": {
           "remediation": {
             "remediateLastFailure": true,
-            "retries": 3
+            "retries": -1
           }
         },
         "values": {
