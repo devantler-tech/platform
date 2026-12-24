@@ -231,6 +231,8 @@ spec:
                 namespace: data-product-controller
           # Helm took these over from Flux. A rollback to a release from before that
           # would delete them, and nothing else would create them again (#6428).
+          # Remove this patch once the chart has deployed successfully with them: until
+          # then, turning either workload off in the values leaves it running.
           - target:
               kind: Deployment|Service|ServiceAccount
               name: data-product-controller-(publisher-review|contract-probe)

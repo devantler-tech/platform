@@ -77,6 +77,7 @@ Helm rolls back a release that does not become healthy. Flux applies the chart's
 so KHoist keeps CRD changes additive.
 
 A rollback keeps the publisher and the probe, because releases before 11.5.0 did not contain them.
+While the HelmRelease carries that `keep` patch, turning either off in the values does not stop it.
 
 After each platform deploy, one end-to-end test reads the public product and publisher pages.
 Its result is reported and does not gate the deploy. See the
