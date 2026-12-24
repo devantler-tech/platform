@@ -134,6 +134,17 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		if originalRun != "" || !corootPrometheusReplayConfirm.MatchString(confirmation) {
 			return nil, nil, errors.New("protected Prometheus replay admission dispatch is unverified")
 		}
+	case getenv("LONGHORN_V2_OPERATION") == "replay-actual-budget-offsite":
+		operation, confirmation = "replay-actual-budget-offsite", getenv("LONGHORN_V2_CONFIRM")
+		if originalRun != "" || !actualBudgetOffsiteReplayConfirm.MatchString(confirmation) {
+			return nil, nil, errors.New("protected Actual Budget offsite replay admission dispatch is unverified")
+		}
+	case getenv("LONGHORN_V2_OPERATION") == "recover-actual-budget-offsite":
+		operation, confirmation = "recover-actual-budget-offsite", getenv("LONGHORN_V2_CONFIRM")
+		fields := actualBudgetOffsiteRecoveryConfirm.FindStringSubmatch(confirmation)
+		if fields == nil || fields[1] != originalRun || originalRun == getenv("GITHUB_RUN_ID") {
+			return nil, nil, errors.New("protected Actual Budget offsite recovery inventory is unverified")
+		}
 	case getenv("LONGHORN_V2_OPERATION") == "recover-coroot-prometheus-offsite":
 		operation, confirmation = "recover-coroot-prometheus-offsite", getenv("LONGHORN_V2_CONFIRM")
 		fields := corootPrometheusReplayRecoveryConfirm.FindStringSubmatch(confirmation)
@@ -297,6 +308,10 @@ func LoadBenchmarkAdmissionClient(getenv func(string) string, directIP netip.Add
 		scope = directCreateScope(rustFSReplayRecoveryScopePrefix + originalRun)
 	case "replay-coroot-prometheus-offsite":
 		scope = directCreateScope(corootPrometheusReplayScopePrefix + getenv("GITHUB_RUN_ID"))
+	case "replay-actual-budget-offsite":
+		scope = directCreateScope(actualBudgetOffsiteReplayScopePrefix + getenv("GITHUB_RUN_ID"))
+	case "recover-actual-budget-offsite":
+		scope = directCreateScope(actualBudgetOffsiteRecoveryScopePrefix + originalRun)
 	case "recover-coroot-prometheus-offsite":
 		scope = directCreateScope(corootPrometheusRecoveryScopePrefix + originalRun)
 	case "copy-codex-sign-in-v2":
@@ -406,9 +421,13 @@ var openBaoAuditReplayConfirm = regexp.MustCompile(`^replay-openbao-audit:openba
 var openBaoAuditRecoveryConfirm = regexp.MustCompile(`^recover-openbao-audit-replay:([1-9][0-9]{0,18}):[a-f0-9]{40}:[a-f0-9]{64}$`)
 var corootPrometheusReplayRecoveryConfirm = regexp.MustCompile(`^recover-coroot-prometheus-offsite:([1-9][0-9]{0,18}):[a-f0-9]{40}:[a-f0-9]{64}$`)
 var corootPrometheusReplayConfirm = regexp.MustCompile(`^replay-coroot-prometheus-offsite:[a-f0-9]{64}$`)
+var actualBudgetOffsiteReplayConfirm = regexp.MustCompile(`^replay-actual-budget-offsite:[a-f0-9]{64}$`)
+var actualBudgetOffsiteRecoveryConfirm = regexp.MustCompile(`^recover-actual-budget-offsite:([1-9][0-9]{0,18}):[a-f0-9]{40}:[a-f0-9]{64}$`)
 
 const openBaoAuditReplayScopePrefix = "openbao-audit-replay:"
 const corootPrometheusReplayScopePrefix = "coroot-prometheus-replay:"
+const actualBudgetOffsiteReplayScopePrefix = "actual-budget-offsite-replay:"
+const actualBudgetOffsiteRecoveryScopePrefix = "actual-budget-offsite-recovery:"
 
 const (
 	// HistoricalRootArchiveWorkflow owns the protected archive operations.
@@ -552,6 +571,9 @@ func (scope directCreateScope) replayInventoryNamespace() (namespace, run string
 	if run, exact := strings.CutPrefix(string(scope), corootPrometheusRecoveryScopePrefix); exact {
 		return CorootPrometheusReplayNamespacePrefix + run, run
 	}
+	if run, exact := strings.CutPrefix(string(scope), actualBudgetOffsiteRecoveryScopePrefix); exact {
+		return ActualBudgetOffsiteReplayNamespacePrefix + run, run
+	}
 	return "", ""
 }
 
@@ -640,10 +662,11 @@ func (scope directCreateScope) permits(path string) bool {
 		return path == "/api/v1/namespaces/fleetdm/pods" || path == "/api/v1/namespaces/fleetdm/persistentvolumeclaims"
 	default:
 		for prefix, namespace := range map[string]string{
-			openBaoAuditReplayScopePrefix:     openBaoAuditRestoreNamespacePrefix,
-			corootPrometheusReplayScopePrefix: CorootPrometheusReplayNamespacePrefix,
-			rustFSReplayScopePrefix:           RustFSReplayNamespacePrefix,
-			historicalRootReplayScopePrefix:   HistoricalRootReplayNamespacePrefix,
+			openBaoAuditReplayScopePrefix:        openBaoAuditRestoreNamespacePrefix,
+			corootPrometheusReplayScopePrefix:    CorootPrometheusReplayNamespacePrefix,
+			actualBudgetOffsiteReplayScopePrefix: ActualBudgetOffsiteReplayNamespacePrefix,
+			rustFSReplayScopePrefix:              RustFSReplayNamespacePrefix,
+			historicalRootReplayScopePrefix:      HistoricalRootReplayNamespacePrefix,
 		} {
 			run, exact := strings.CutPrefix(string(scope), prefix)
 			if exact && runPattern.MatchString(run) && path == "/api/v1/namespaces/"+namespace+run+"/pods" {

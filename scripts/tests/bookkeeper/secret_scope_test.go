@@ -26,10 +26,19 @@ func TestReconciledSecretRolesCannotCrossEnvironments(t *testing.T) {
 		if err := json.Unmarshal([]byte(text), &policy); err != nil {
 			t.Fatalf("%s policy: %v", environment, err)
 		}
-		if len(policy.Paths) != 3 || !reflect.DeepEqual(policy.Paths["secret/data/apps/bookkeeper/"+environment].Capabilities, []string{"read"}) ||
+		records := []string{"secret/data/apps/bookkeeper/" + environment}
+		if environment == "dev" {
+			records = append(records, "secret/data/apps/bookkeeper/dev-mailbox")
+		}
+		for _, record := range records {
+			if !reflect.DeepEqual(policy.Paths[record].Capabilities, []string{"read"}) {
+				t.Fatalf("%s collector needs read-only access to its declared record", environment)
+			}
+		}
+		if len(policy.Paths) != len(records)+2 ||
 			!reflect.DeepEqual(policy.Paths["auth/token/lookup-self"].Capabilities, []string{"read"}) ||
 			!reflect.DeepEqual(policy.Paths["auth/token/revoke-self"].Capabilities, []string{"update"}) {
-			t.Fatalf("%s policy needs only its exact environment entry and own-token lifecycle: %+v", environment, policy)
+			t.Fatalf("%s policy needs only its exact environment records and own-token lifecycle: %+v", environment, policy)
 		}
 
 		roleName := "bookkeeper-" + environment
